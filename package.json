@@ -1,0 +1,13 @@
+{
+  "name": "openplan",
+  "version": "0.0.1",
+  "private": true,
+  "description": "A virtual office for managing Claude Code, Codex and Antigravity (agy) agents side by side.",
+  "type": "module",
+  "engines": { "node": ">=25" },
+  "scripts": {
+    "start": "node src/hub/server.ts",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "license": "MIT"
+}

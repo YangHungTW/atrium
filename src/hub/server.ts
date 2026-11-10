@@ -1,0 +1,101 @@
+// HTTP front door: serves the UI, streams hub events over SSE, accepts commands.
+// Binds to 127.0.0.1 only; there is no authentication.
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { readFileSync, mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Hub } from "./hub.ts";
+import { Store } from "./store.ts";
+import { ClaudeAdapter } from "../adapters/claude.ts";
+import { CodexAdapter } from "../adapters/codex.ts";
+import { AgyAdapter } from "../adapters/agy.ts";
+import type { Platform } from "../core/types.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.OPENPLAN_PORT ?? 4800);
+const DATA_DIR = resolve(process.env.OPENPLAN_DATA ?? join(here, "../../data"));
+mkdirSync(DATA_DIR, { recursive: true });
+
+const hubUrl = `http://127.0.0.1:${PORT}`;
+const hub = new Hub({
+  store: new Store(join(DATA_DIR, "openplan.sqlite")),
+  hubUrl,
+  officeScript: join(here, "office-mcp.ts"),
+  createAdapter: (platform: Platform) =>
+    platform === "claude" ? new ClaudeAdapter() : platform === "codex" ? new CodexAdapter() : new AgyAdapter(),
+});
+
+const clients = new Set<ServerResponse>();
+hub.on((event) => {
+  const line = `data: ${JSON.stringify(event)}\n\n`;
+  for (const res of clients) res.write(line);
+});
+
+async function readJson(req: IncomingMessage): Promise<any> {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  return body ? JSON.parse(body) : {};
+}
+
+function json(res: ServerResponse, status: number, data: unknown): void {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(data));
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", hubUrl);
+  try {
+    if (req.method === "GET" && url.pathname === "/") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(readFileSync(join(here, "../ui/index.html")));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/events") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+      res.write(`data: ${JSON.stringify(hub.snapshot())}\n\n`);
+      clients.add(res);
+      req.on("close", () => clients.delete(res));
+      return;
+    }
+    if (req.method !== "POST") return json(res, 404, { error: "not found" });
+    const body = await readJson(req);
+    const [, api, name, id] = url.pathname.split("/");
+    if (api !== "api") return json(res, 404, { error: "not found" });
+
+    if (name === "office") return json(res, 200, { result: officeTool(id, body) });
+    if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: resolve(body.cwd), model: body.model, name: body.name }));
+    if (name === "fire") return json(res, 200, await hub.fire(body.id));
+    if (name === "assign") return json(res, 200, hub.assign({ assigneeId: body.assigneeId, title: body.title, body: body.body }));
+    if (name === "say") return json(res, 200, await hub.say(body.employeeId, body.text));
+    if (name === "interrupt") return json(res, 200, await hub.interrupt(body.employeeId));
+    if (name === "answer") return json(res, 200, hub.answer(body.permissionId, body.decision));
+    if (name === "reply") return json(res, 200, await hub.reply(body.questionId, body.text));
+    return json(res, 404, { error: "unknown command" });
+  } catch (e: any) {
+    json(res, 400, { error: e.message });
+  }
+});
+
+function officeTool(tool: string, body: { agentId: string; args: any }): unknown {
+  const { agentId, args } = body;
+  switch (tool) {
+    case "list_colleagues": return hub.listColleagues(agentId);
+    case "send_message": return hub.sendMessage(agentId, String(args.to ?? ""), String(args.text ?? ""));
+    case "report_done": return hub.reportDone(agentId, String(args.summary ?? ""));
+    case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""));
+    default: return `unknown office tool ${tool}`;
+  }
+}
+
+server.listen(PORT, "127.0.0.1", async () => {
+  console.log(`Openplan hub listening on ${hubUrl} (data: ${DATA_DIR})`);
+  await hub.restore();
+});
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, async () => {
+    await hub.shutdown();
+    server.close();
+    process.exit(0);
+  });
+}

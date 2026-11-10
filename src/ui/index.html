@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Openplan</title>
+<style>
+  :root { --bg: #f6f5f1; --card: #fff; --line: #e2dfd8; --text: #1f1d1a; --muted: #716c64;
+          --claude: #d97757; --codex: #1f1d1a; --agy: #3b82f6; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #15140f; --card: #1f1d18; --line: #35322b; --text: #eae7e0; --muted: #9a958b; --codex: #eae7e0; } }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: 1fr; }
+  @media (min-width: 900px) { main { grid-template-columns: 1fr 1fr; } }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  h1 { font-size: 18px; margin: 16px 16px 0; } h2 { font-size: 14px; margin: 0 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  form { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  input, select, textarea, button { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+  button { cursor: pointer; } button.primary { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .emp { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .badge { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .badge.claude { background: var(--claude); } .badge.codex { background: var(--codex); } .badge.agy { background: var(--agy); }
+  .status { font-size: 12px; color: var(--muted); }
+  .status.working { color: #16a34a; } .status.waiting { color: #dc2626; font-weight: 600; } .status.error { color: #dc2626; }
+  .task { padding: 6px 0; border-top: 1px solid var(--line); } .task .meta { font-size: 12px; color: var(--muted); }
+  .pending { border: 1px solid #dc2626; border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+  #log { font: 12px/1.4 ui-monospace, monospace; max-height: 320px; overflow: auto; white-space: pre-wrap; }
+  .grow { flex: 1; min-width: 160px; }
+</style>
+</head>
+<body>
+<h1>Openplan <span class="status" id="conn">connecting…</span></h1>
+<main>
+  <section>
+    <h2>Employees</h2>
+    <form id="hire">
+      <select name="platform"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="agy">Antigravity</option></select>
+      <input class="grow" name="cwd" placeholder="project path" required>
+      <input name="name" placeholder="name (optional)" size="10">
+      <button class="primary">Hire</button>
+    </form>
+    <div id="employees"></div>
+  </section>
+  <section>
+    <h2>Assign a task</h2>
+    <form id="assign">
+      <select name="assigneeId" id="assignee"></select>
+      <textarea class="grow" name="title" rows="3" placeholder="What should they do?" required></textarea>
+      <button class="primary">Assign</button>
+    </form>
+    <h2>Tasks</h2>
+    <div id="tasks"></div>
+  </section>
+  <section>
+    <h2>Needs you</h2>
+    <div id="pending"></div>
+  </section>
+  <section>
+    <h2>Log</h2>
+    <div id="log"></div>
+  </section>
+</main>
+<script>
+const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map() };
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const post = (name, body) => fetch(`/api/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; })
+  .catch((e) => log(`! ${e.message}`));
+const PLATFORM = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
+
+function render() {
+  const emps = [...state.employees.values()];
+  $("#employees").innerHTML = emps.map((e) => `
+    <div class="emp">
+      <span class="badge ${e.platform}" title="${PLATFORM[e.platform]}"></span>
+      <div class="grow"><b>${esc(e.name)}</b> <span class="status">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]} · ${esc(e.cwd)}</span><br>
+        <span class="status ${e.status}">${e.status}${e.currentTaskId ? " · " + esc(state.tasks.get(e.currentTaskId)?.title ?? "") : ""}</span></div>
+      <button data-say="${e.id}">Say</button>
+      <button data-stop="${e.id}">Stop</button>
+      <button data-fire="${e.id}">Fire</button>
+    </div>`).join("") || '<div class="status">Nobody hired yet.</div>';
+  $("#assignee").innerHTML = emps.map((e) => `<option value="${e.id}">${esc(e.name)} (${PLATFORM[e.platform]})</option>`).join("");
+  $("#tasks").innerHTML = [...state.tasks.values()].reverse().slice(0, 30).map((t) => `
+    <div class="task"><b>${esc(t.title)}</b> <span class="meta">→ ${esc(state.employees.get(t.assigneeId)?.name ?? "?")} · ${t.status}${t.createdBy !== "user" ? " · from " + esc(state.employees.get(t.createdBy)?.name ?? "agent") : ""}</span>
+      ${t.summary ? `<div class="meta">${esc(t.summary)}</div>` : ""}</div>`).join("");
+  $("#pending").innerHTML =
+    [...state.permissions.values()].map((p) => `
+      <div class="pending"><b>${esc(state.employees.get(p.employeeId)?.name ?? "?")}</b> asks permission: ${esc(p.title)}<br>
+        <button class="primary" data-allow="${p.id}">Allow</button> <button data-deny="${p.id}">Deny</button></div>`).join("") +
+    [...state.questions.values()].map((q) => `
+      <div class="pending"><b>${esc(state.employees.get(q.employeeId)?.name ?? "?")}</b> asks: ${esc(q.text)}<br>
+        <form data-reply="${q.id}"><input class="grow" name="text" placeholder="your answer" required><button class="primary">Reply</button></form></div>`).join("") ||
+    '<div class="status">Nothing waiting.</div>';
+}
+
+function log(line) {
+  const el = $("#log");
+  el.textContent += line + "\n";
+  el.scrollTop = el.scrollHeight;
+}
+
+function apply(ev) {
+  switch (ev.type) {
+    case "snapshot":
+      state.employees = new Map(ev.employees.map((e) => [e.id, e]));
+      state.tasks = new Map(ev.tasks.map((t) => [t.id, t]));
+      state.permissions = new Map(ev.permissions.map((p) => [p.id, p]));
+      state.questions = new Map(ev.questions.map((q) => [q.id, q]));
+      break;
+    case "employee": state.employees.set(ev.employee.id, ev.employee); break;
+    case "employee_removed": state.employees.delete(ev.id); break;
+    case "task": state.tasks.set(ev.task.id, ev.task); break;
+    case "permission": state.permissions.set(ev.permission.id, ev.permission); break;
+    case "permission_resolved": state.permissions.delete(ev.id); break;
+    case "question": state.questions.set(ev.question.id, ev.question); break;
+    case "agent": {
+      const name = state.employees.get(ev.employeeId)?.name ?? ev.employeeId.slice(0, 6);
+      const e = ev.event;
+      if (e.type === "text") log(`${name}: ${e.text.trim()}`);
+      else if (e.type === "tool") log(`${name} [${e.state}] ${e.name}${e.title ? " " + e.title : ""}`);
+      else if (e.type === "usage") log(`${name} usage: ${e.totalTokens ?? "?"} tokens${e.costUsd ? ` $${e.costUsd.toFixed(3)}` : ""}`);
+      else if (e.type === "log") log(`${name} · ${e.message}`);
+      else if (e.type === "done") log(`${name} finished (${e.stopReason})`);
+      return;
+    }
+  }
+  render();
+}
+
+const es = new EventSource("/events");
+es.onopen = () => ($("#conn").textContent = "connected");
+es.onerror = () => ($("#conn").textContent = "disconnected");
+es.onmessage = (m) => apply(JSON.parse(m.data));
+
+$("#hire").onsubmit = (e) => { e.preventDefault(); const f = new FormData(e.target); post("hire", Object.fromEntries(f)); e.target.reset(); };
+$("#assign").onsubmit = (e) => { e.preventDefault(); const f = new FormData(e.target); post("assign", Object.fromEntries(f)); e.target.title.value = ""; };
+document.body.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.say) { const text = prompt("Say to " + state.employees.get(b.dataset.say)?.name); if (text) post("say", { employeeId: b.dataset.say, text }); }
+  if (b.dataset.stop) post("interrupt", { employeeId: b.dataset.stop });
+  if (b.dataset.fire && confirm("Fire this employee?")) post("fire", { id: b.dataset.fire });
+  if (b.dataset.allow) post("answer", { permissionId: b.dataset.allow, decision: "allow" });
+  if (b.dataset.deny) post("answer", { permissionId: b.dataset.deny, decision: "deny" });
+});
+document.body.addEventListener("submit", (e) => {
+  const f = e.target; if (!f.dataset.reply) return;
+  e.preventDefault(); post("reply", { questionId: f.dataset.reply, text: new FormData(f).get("text") });
+});
+</script>
+</body>
+</html>
