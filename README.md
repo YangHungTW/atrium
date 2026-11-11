@@ -12,13 +12,15 @@ Supported today, each through its own native entry point (no third-party adapter
 | Codex | `codex app-server` (JSON-RPC over stdio) | 0.167.0 |
 | Antigravity CLI (`agy`) | `agy acp` (Agent Client Protocol) | 1.5.3 |
 
-Status: early. The hub, the three adapters, a manager agent that delegates, and a plain
-list UI work end to end; the pixel-art office is not built yet.
+Status: early. The hub, the three adapters, a manager agent that delegates, and a first
+version of the 3D office work end to end.
 
 ## Requirements
 
 - Node.js 25+ (uses native TypeScript execution and `node:sqlite`; no npm dependencies)
 - The vendor CLIs you want to use, installed and logged in: `claude`, `codex`, `agy`
+- A browser with WebGL; the UI loads three.js from jsdelivr at runtime (the only third-party
+  code in the project)
 
 ## Run
 
@@ -32,6 +34,18 @@ Environment variables: `OPENPLAN_PORT` (default 4800), `OPENPLAN_DATA` (default 
 `OPENPLAN_CLAUDE_BIN` / `OPENPLAN_CODEX_BIN` / `OPENPLAN_AGY_BIN` to point at a specific binary.
 
 The hub binds to localhost only and has no authentication.
+
+## The office
+
+The UI (`src/ui`) is a low-poly archipelago drawn with three.js primitives; there are no art
+assets. One hex island per project directory, workers stand on their project's island, the
+manager stands at HQ in the middle. Tasks are buildings on the island (grey = queued, yellow
+= running, green = done, red = failed); a dashed arc links the agent who created a task to
+the one doing it, and a card flies along it when work is handed over. A red "!" over
+someone's head means they are waiting for you. Click a person, building or island to see it
+in the panel; click a panel row to fly to it. The right panel holds the manager chat, the
+things that need you, the team, tasks with search, and a live log. The old list UI is still
+served at `/list.html`.
 
 ## How it works
 

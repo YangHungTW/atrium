@@ -48,9 +48,16 @@ function json(res: ServerResponse, status: number, data: unknown): void {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", hubUrl);
   try {
-    if (req.method === "GET" && url.pathname === "/") {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(readFileSync(join(here, "../ui/index.html")));
+    if (req.method === "GET" && (url.pathname === "/" || /^\/[\w.-]+\.(html|js|css)$/.test(url.pathname))) {
+      const file = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+      const type = file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html";
+      try {
+        const body = readFileSync(join(here, "../ui", file));
+        res.writeHead(200, { "content-type": `${type}; charset=utf-8` });
+        res.end(body);
+      } catch {
+        json(res, 404, { error: "not found" });
+      }
       return;
     }
     if (req.method === "GET" && url.pathname === "/events") {

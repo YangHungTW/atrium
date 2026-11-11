@@ -1,0 +1,172 @@
+// Panel + state. Talks to the hub over SSE/HTTP and drives the 3D office.
+import { createOffice } from "/office.js";
+
+const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map() };
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const PLATFORM = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
+const post = (name, body) => fetch(`/api/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; })
+  .catch((e) => log(`! ${e.message}`));
+
+let selected = null, search = "";
+const office = createOffice($("#office"), { onSelect: (sel) => { selected = sel; render(); } });
+
+// ---- rendering -------------------------------------------------------------
+function render() {
+  const emps = [...state.employees.values()];
+  const tasks = [...state.tasks.values()];
+  const name = (id) => state.employees.get(id)?.name ?? (id === "user" ? "you" : id === "hub" ? "hub" : "?");
+  $("#counts").textContent = `${emps.length} people · ${tasks.filter((t) => t.status === "running").length} running · ${tasks.filter((t) => t.status === "queued").length} queued`;
+
+  // manager
+  const manager = emps.find((e) => e.role === "manager");
+  for (const el of $("#instruct").elements) el.disabled = !manager;
+  $("#instruct textarea").placeholder = manager ? `Tell ${manager.name} what you want done…` : "Hire a manager first, then tell them what you want done.";
+
+  // needs you
+  $("#pending").innerHTML =
+    [...state.permissions.values()].map((p) => `
+      <div class="pending"><b>${esc(name(p.employeeId))}</b> asks permission<br><code>${esc(p.title)}</code>${p.detail ? `<div class="muted">${esc(p.detail).slice(0, 300)}</div>` : ""}<div style="margin-top:6px">
+        <button class="primary small" data-allow="${p.id}">Allow</button> <button class="small" data-deny="${p.id}">Deny</button></div></div>`).join("") +
+    [...state.questions.values()].map((q) => `
+      <div class="pending${q.forManager ? " soft" : ""}"><b>${esc(name(q.employeeId))}</b> asks${q.forManager ? " the manager" : ""}: ${esc(q.text)}
+        <form data-reply="${q.id}" style="margin-top:6px"><input class="grow" name="text" placeholder="your answer" required><button class="primary small">Reply</button></form></div>`).join("") ||
+    '<div class="muted">Nothing waiting.</div>';
+
+  // selected
+  const det = $("#detail");
+  if (selected?.type === "employee" && state.employees.has(selected.id)) {
+    const e = state.employees.get(selected.id);
+    const mine = tasks.filter((t) => t.assigneeId === e.id).slice(-5).reverse();
+    det.hidden = false;
+    $("#detail-body").innerHTML = `
+      <div><span class="dot ${e.platform}" style="display:inline-block"></span> <b>${esc(e.name)}</b> ${e.role === "manager" ? '<span class="role">manager</span>' : ""} <span class="muted">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]}</span></div>
+      <div class="muted">${esc(e.cwd)}</div>
+      <div class="status ${e.status}">${e.status}${e.currentTaskId ? " · " + esc(state.tasks.get(e.currentTaskId)?.title ?? "") : ""}</div>
+      <div style="margin:8px 0"><button class="small" data-say="${e.id}">Say…</button> <button class="small" data-stop="${e.id}">Stop</button> <button class="small" data-fire="${e.id}">Fire</button></div>
+      ${mine.map((t) => `<div class="tk muted">${esc(t.title)} <span class="st ${t.status}">${t.status}</span></div>`).join("")}`;
+  } else if (selected?.type === "task" && state.tasks.has(selected.id)) {
+    const t = state.tasks.get(selected.id);
+    det.hidden = false;
+    $("#detail-body").innerHTML = `<b>${esc(t.title)}</b> <span class="st ${t.status}">${t.status}</span>
+      <div class="muted">→ ${esc(name(t.assigneeId))} · from ${esc(name(t.createdBy))} · ${new Date(t.createdAt).toLocaleTimeString()}</div>
+      <div style="white-space:pre-wrap;font-size:13px;margin-top:6px">${esc(t.body)}</div>
+      ${t.summary ? `<div style="margin-top:6px"><b>Summary:</b> ${esc(t.summary)}</div>` : ""}`;
+  } else if (selected?.type === "project") {
+    det.hidden = false;
+    const here = emps.filter((e) => e.cwd === selected.id && e.role !== "manager");
+    $("#detail-body").innerHTML = `<b>${esc(selected.id)}</b><div class="muted">${here.map((e) => esc(e.name)).join(", ") || "nobody here"}</div>`;
+  } else det.hidden = true;
+
+  // team
+  $("#employees").innerHTML = emps.map((e) => `
+    <div class="row${selected?.type === "employee" && selected.id === e.id ? " sel" : ""}" data-emp="${e.id}">
+      <span class="dot ${e.platform}" title="${PLATFORM[e.platform]}"></span>
+      <div class="grow"><b>${esc(e.name)}</b> ${e.role === "manager" ? '<span class="role">manager</span>' : ""} <span class="muted">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]} · ${esc(e.cwd.split("/").filter(Boolean).pop() ?? e.cwd)}</span><br>
+        <span class="muted status ${e.status}">${e.status}${e.currentTaskId ? " · " + esc(state.tasks.get(e.currentTaskId)?.title ?? "") : ""}</span></div>
+    </div>`).join("") || '<div class="muted">Nobody hired yet. Open "Hire someone" below.</div>';
+  $("#assignee").innerHTML = emps.filter((e) => e.role !== "manager").map((e) => `<option value="${e.id}">${esc(e.name)} (${PLATFORM[e.platform]})</option>`).join("");
+
+  // tasks
+  const q = search.trim().toLowerCase();
+  const shown = tasks.filter((t) => !q || t.title.toLowerCase().includes(q) || t.body.toLowerCase().includes(q) || (t.summary ?? "").toLowerCase().includes(q)).reverse().slice(0, 40);
+  $("#tasks").innerHTML = shown.map((t) => `
+    <div class="tk${selected?.type === "task" && selected.id === t.id ? " sel" : ""}" data-task="${t.id}"><b>${esc(t.title)}</b><span class="st ${t.status}">${t.status}</span>
+      <div class="muted">→ ${esc(name(t.assigneeId))}${t.createdBy !== "user" ? " · from " + esc(name(t.createdBy)) : ""}${t.summary ? " · " + esc(t.summary).slice(0, 140) : ""}</div></div>`).join("") || '<div class="muted">No tasks yet.</div>';
+
+  office.update(state);
+}
+
+function chat(cls, line) {
+  const el = $("#chat"), div = document.createElement("div");
+  div.className = cls; div.textContent = line; el.append(div); el.scrollTop = el.scrollHeight;
+}
+function log(line) {
+  const el = $("#log");
+  el.textContent += `${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })} ${line}\n`;
+  el.scrollTop = el.scrollHeight;
+}
+
+// ---- events ----------------------------------------------------------------
+function apply(ev) {
+  switch (ev.type) {
+    case "snapshot":
+      state.employees = new Map(ev.employees.map((e) => [e.id, e]));
+      state.tasks = new Map(ev.tasks.map((t) => [t.id, t]));
+      state.permissions = new Map(ev.permissions.map((p) => [p.id, p]));
+      state.questions = new Map(ev.questions.map((q) => [q.id, q]));
+      break;
+    case "employee": {
+      const was = state.employees.get(ev.employee.id);
+      state.employees.set(ev.employee.id, ev.employee);
+      if (!was) log(`${ev.employee.name} joined (${PLATFORM[ev.employee.platform]}${ev.employee.role === "manager" ? ", manager" : ""})`);
+      else if (was.status !== ev.employee.status && ev.employee.status === "waiting") log(`${ev.employee.name} is waiting for you`);
+      break;
+    }
+    case "employee_removed": log(`${state.employees.get(ev.id)?.name ?? "someone"} left`); state.employees.delete(ev.id); break;
+    case "task": {
+      const was = state.tasks.get(ev.task.id);
+      state.tasks.set(ev.task.id, ev.task);
+      const t = ev.task, who = state.employees.get(t.assigneeId)?.name ?? "?";
+      if (!was) {
+        if (state.employees.has(t.createdBy)) { office.carry(t.createdBy, t.assigneeId); log(`${state.employees.get(t.createdBy).name} → ${who}: ${t.title}`); }
+        else if (t.createdBy === "user") log(`you → ${who}: ${t.title}`);
+      } else if (was.status !== t.status && (t.status === "done" || t.status === "failed")) log(`${who} ${t.status}: ${t.title}${t.summary ? " — " + t.summary : ""}`);
+      break;
+    }
+    case "permission": state.permissions.set(ev.permission.id, ev.permission); break;
+    case "permission_resolved": state.permissions.delete(ev.id); break;
+    case "question": state.questions.set(ev.question.id, ev.question); break;
+    case "question_resolved": state.questions.delete(ev.id); break;
+    case "agent": {
+      const e = ev.event, emp = state.employees.get(ev.employeeId), who = emp?.name ?? ev.employeeId.slice(0, 6);
+      if (e.type === "text") { if (emp?.role === "manager") chat("mgr", `${who}: ${e.text.trim()}`); else log(`${who}: ${e.text.trim().slice(0, 200)}`); }
+      else if (e.type === "tool" && e.state !== "started") log(`${who} ${e.name}${e.title ? " " + e.title.split("\n")[0].slice(0, 80) : ""}`);
+      else if (e.type === "usage" && e.costUsd) log(`${who} $${e.costUsd.toFixed(3)}`);
+      else if (e.type === "log") log(`${who} · ${e.message}`);
+      return;
+    }
+  }
+  render();
+}
+
+const es = new EventSource("/events");
+es.onopen = () => ($("#conn").textContent = "connected");
+es.onerror = () => ($("#conn").textContent = "disconnected");
+es.onmessage = (m) => apply(JSON.parse(m.data));
+
+// ---- actions ---------------------------------------------------------------
+$("#instruct").onsubmit = (e) => { e.preventDefault(); const text = e.target.text.value; chat("me", `You: ${text}`); post("instruct", { text }); e.target.text.value = ""; };
+$("#hire").onsubmit = (e) => { e.preventDefault(); post("hire", Object.fromEntries(new FormData(e.target))); e.target.reset(); };
+$("#assign").onsubmit = (e) => { e.preventDefault(); post("assign", Object.fromEntries(new FormData(e.target))); e.target.title.value = ""; };
+$("#search").oninput = (e) => { search = e.target.value; render(); };
+
+document.body.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b) {
+    if (b.dataset.say) { const text = prompt("Say to " + state.employees.get(b.dataset.say)?.name); if (text) post("say", { employeeId: b.dataset.say, text }); }
+    if (b.dataset.stop) post("interrupt", { employeeId: b.dataset.stop });
+    if (b.dataset.fire && confirm("Fire this employee?")) post("fire", { id: b.dataset.fire });
+    if (b.dataset.allow) post("answer", { permissionId: b.dataset.allow, decision: "allow" });
+    if (b.dataset.deny) post("answer", { permissionId: b.dataset.deny, decision: "deny" });
+    if (b.dataset.time) { for (const x of document.querySelectorAll("[data-time]")) x.classList.toggle("on", x === b); office.setDaytime(b.dataset.time); }
+    if (b.dataset.toggle) {
+      const on = b.classList.toggle("on");
+      if (b.dataset.toggle === "names") office.toggleNames(on);
+      if (b.dataset.toggle === "lines") office.toggleLines(on);
+      if (b.dataset.toggle === "birds") office.birdsEye(on);
+    }
+    return;
+  }
+  const row = e.target.closest("[data-emp],[data-task]");
+  if (row) {
+    selected = row.dataset.emp ? { type: "employee", id: row.dataset.emp } : { type: "task", id: row.dataset.task };
+    office.focus(selected);
+    render();
+  }
+});
+document.body.addEventListener("submit", (e) => {
+  const f = e.target; if (!f.dataset.reply) return;
+  e.preventDefault(); post("reply", { questionId: f.dataset.reply, text: new FormData(f).get("text") });
+});

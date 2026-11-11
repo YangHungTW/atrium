@@ -4,173 +4,122 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Openplan</title>
+<link rel="icon" href="data:,">
 <style>
-  :root { --bg: #f6f5f1; --card: #fff; --line: #e2dfd8; --text: #1f1d1a; --muted: #716c64;
-          --claude: #d97757; --codex: #1f1d1a; --agy: #3b82f6; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #15140f; --card: #1f1d18; --line: #35322b; --text: #eae7e0; --muted: #9a958b; --codex: #eae7e0; } }
-  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); }
-  main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: 1fr; }
-  @media (min-width: 900px) { main { grid-template-columns: 1fr 1fr; } }
-  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
-  h1 { font-size: 18px; margin: 16px 16px 0; } h2 { font-size: 14px; margin: 0 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-  form { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-  input, select, textarea, button { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
-  button { cursor: pointer; } button.primary { background: var(--text); color: var(--bg); border-color: var(--text); }
-  .emp { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
-  .badge { width: 10px; height: 10px; border-radius: 50%; flex: none; }
-  .badge.claude { background: var(--claude); } .badge.codex { background: var(--codex); } .badge.agy { background: var(--agy); }
-  .status { font-size: 12px; color: var(--muted); }
-  .status.working { color: #16a34a; } .status.waiting { color: #dc2626; font-weight: 600; } .status.error { color: #dc2626; }
-  .task { padding: 6px 0; border-top: 1px solid var(--line); } .task .meta { font-size: 12px; color: var(--muted); }
-  .pending { border: 1px solid #dc2626; border-radius: 8px; padding: 8px; margin-bottom: 8px; }
-  #log { font: 12px/1.4 ui-monospace, monospace; max-height: 320px; overflow: auto; white-space: pre-wrap; }
-  .grow { flex: 1; min-width: 160px; }
-  .role { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--text); color: var(--bg); }
-  #chat { font-size: 13px; max-height: 260px; overflow: auto; white-space: pre-wrap; margin-top: 8px; }
+  :root { --bg: #fbf7f0; --card: #fff; --line: #e6e0d6; --text: #1f1d1a; --muted: #716c64; --accent: #d97757;
+          --claude: #d97757; --codex: #2b2926; --agy: #3b82f6; --panel: 400px; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px/1.45 system-ui, -apple-system, sans-serif; color: var(--text); background: var(--bg); display: grid; grid-template-columns: 1fr var(--panel); overflow: hidden; }
+  #stage { position: relative; min-width: 0; }
+  #stage canvas { width: 100%; height: 100%; display: block; }
+  .hud { position: absolute; display: flex; gap: 6px; }
+  .hud.brand { top: 14px; left: 14px; background: rgba(255,250,240,.92); border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; align-items: baseline; gap: 10px; }
+  .hud.brand b { font-size: 20px; letter-spacing: -.02em; color: var(--accent); }
+  .hud.tools { top: 14px; left: 50%; transform: translateX(-50%); background: rgba(255,250,240,.92); border: 1px solid var(--line); border-radius: 999px; padding: 4px; }
+  .hud.tools button { border: 0; background: transparent; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 12px; cursor: pointer; color: var(--muted); }
+  .hud.tools button.on { background: var(--text); color: #fff; }
+  .hud.tools .sep { width: 1px; background: var(--line); margin: 4px 2px; }
+  .hud.hint { bottom: 12px; left: 14px; font-size: 12px; color: var(--muted); background: rgba(255,250,240,.8); padding: 4px 8px; border-radius: 8px; }
+  aside { border-left: 1px solid var(--line); background: var(--card); overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -.02em; } h1 small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 8px; }
+  h2 { font-size: 11px; margin: 0 0 8px; color: var(--accent); text-transform: uppercase; letter-spacing: .12em; font-weight: 700; }
+  section { border-top: 1px solid var(--line); padding-top: 12px; }
+  section:first-of-type { border-top: 0; padding-top: 0; }
+  form { display: flex; flex-wrap: wrap; gap: 6px; }
+  input, select, textarea, button { font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+  textarea { resize: vertical; }
+  button { cursor: pointer; background: #fff; } button.primary { background: var(--text); color: #fff; border-color: var(--text); }
+  button.small { padding: 3px 8px; font-size: 12px; }
+  .grow { flex: 1; min-width: 140px; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); cursor: pointer; }
+  .row:first-child { border-top: 0; } .row.sel { background: #fff7f2; margin: 0 -8px; padding-left: 8px; padding-right: 8px; border-radius: 8px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .dot.claude { background: var(--claude); } .dot.codex { background: var(--codex); } .dot.agy { background: var(--agy); }
+  .muted { font-size: 12px; color: var(--muted); }
+  .status.working { color: #16a34a; } .status.waiting { color: #dc2626; font-weight: 600; } .status.error, .status.offline { color: #dc2626; }
+  .role { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--text); color: #fff; vertical-align: middle; }
+  .pending { border: 1px solid #dc2626; border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; background: #fff8f8; }
+  .pending.soft { border-color: var(--line); background: var(--bg); color: var(--muted); }
+  .pending code { white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+  #chat { font-size: 13px; max-height: 220px; overflow: auto; white-space: pre-wrap; margin-top: 8px; }
   #chat .me { color: var(--muted); } #chat .mgr { margin: 4px 0 8px; }
-  .pending.soft { border-color: var(--line); color: var(--muted); }
-  section.wide { grid-column: 1 / -1; }
+  .tk { padding: 6px 0; border-top: 1px solid var(--line); cursor: pointer; } .tk:first-child { border-top: 0; }
+  .tk .st { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #eee; margin-left: 4px; }
+  .tk .st.running { background: #fde68a; } .tk .st.done { background: #bbf7d0; } .tk .st.failed, .tk .st.cancelled { background: #fecaca; } .tk .st.queued { background: #e5e7eb; }
+  #log { font: 11.5px/1.45 ui-monospace, monospace; max-height: 240px; overflow: auto; white-space: pre-wrap; color: var(--muted); }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  @media (max-width: 900px) { body { grid-template-columns: 1fr; grid-template-rows: 55vh 1fr; } aside { border-left: 0; border-top: 1px solid var(--line); } }
 </style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/" } }
+</script>
 </head>
 <body>
-<h1>Openplan <span class="status" id="conn">connecting…</span></h1>
-<main>
-  <section class="wide">
+<div id="stage">
+  <canvas id="office"></canvas>
+  <div class="hud brand"><b>Openplan</b><span class="muted" id="conn">connecting…</span></div>
+  <div class="hud tools">
+    <button data-time="morning">Morning</button><button data-time="day" class="on">Day</button><button data-time="evening">Evening</button><button data-time="night">Night</button>
+    <span class="sep"></span>
+    <button data-toggle="names" class="on">Names</button><button data-toggle="lines" class="on">Lines</button><button data-toggle="birds">Bird's-eye</button>
+  </div>
+  <div class="hud hint">Drag to orbit · scroll to zoom · click a person, building or island</div>
+</div>
+<aside>
+  <h1>The office <small id="counts"></small></h1>
+
+  <section>
     <h2>Manager</h2>
     <form id="instruct">
-      <textarea class="grow" name="text" rows="2" placeholder="Hire a manager first (role: manager), then tell them what you want done." required disabled></textarea>
+      <textarea class="grow" name="text" rows="2" placeholder="Hire a manager first, then tell them what you want done." required disabled></textarea>
       <button class="primary" disabled>Send</button>
     </form>
     <div id="chat"></div>
   </section>
-  <section>
-    <h2>Employees</h2>
-    <form id="hire">
-      <select name="platform"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="agy">Antigravity</option></select>
-      <input class="grow" name="cwd" placeholder="project path" required>
-      <input name="name" placeholder="name (optional)" size="10">
-      <select name="role"><option value="worker">worker</option><option value="manager">manager</option></select>
-      <button class="primary">Hire</button>
-    </form>
-    <div id="employees"></div>
-  </section>
-  <section>
-    <h2>Assign a task</h2>
-    <form id="assign">
-      <select name="assigneeId" id="assignee"></select>
-      <textarea class="grow" name="title" rows="3" placeholder="What should they do?" required></textarea>
-      <button class="primary">Assign</button>
-    </form>
-    <h2>Tasks</h2>
-    <div id="tasks"></div>
-  </section>
-  <section>
+
+  <section id="needs">
     <h2>Needs you</h2>
     <div id="pending"></div>
   </section>
+
+  <section id="detail" hidden>
+    <h2>Selected</h2>
+    <div id="detail-body"></div>
+  </section>
+
   <section>
-    <h2>Log</h2>
+    <h2>Team</h2>
+    <div id="employees"></div>
+    <details style="margin-top:8px">
+      <summary>Hire someone</summary>
+      <form id="hire" style="margin-top:8px">
+        <select name="platform"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="agy">Antigravity</option></select>
+        <select name="role"><option value="worker">worker</option><option value="manager">manager</option></select>
+        <input class="grow" name="cwd" placeholder="project path" required>
+        <input name="name" placeholder="name (optional)" size="10">
+        <button class="primary">Hire</button>
+      </form>
+    </details>
+  </section>
+
+  <section>
+    <h2>Tasks</h2>
+    <form id="assign">
+      <select name="assigneeId" id="assignee"></select>
+      <textarea class="grow" name="title" rows="2" placeholder="Assign directly to a worker…" required></textarea>
+      <button class="primary">Assign</button>
+    </form>
+    <input id="search" placeholder="Search tasks…" style="width:100%;margin:8px 0 6px">
+    <div id="tasks"></div>
+  </section>
+
+  <section>
+    <h2>City log <span style="color:#16a34a">● live</span></h2>
     <div id="log"></div>
   </section>
-</main>
-<script>
-const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map() };
-const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const post = (name, body) => fetch(`/api/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
-  .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; })
-  .catch((e) => log(`! ${e.message}`));
-const PLATFORM = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
-
-function render() {
-  const emps = [...state.employees.values()];
-  $("#employees").innerHTML = emps.map((e) => `
-    <div class="emp">
-      <span class="badge ${e.platform}" title="${PLATFORM[e.platform]}"></span>
-      <div class="grow"><b>${esc(e.name)}</b> ${e.role === "manager" ? '<span class="role">manager</span>' : ""} <span class="status">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]} · ${esc(e.cwd)}</span><br>
-        <span class="status ${e.status}">${e.status}${e.currentTaskId ? " · " + esc(state.tasks.get(e.currentTaskId)?.title ?? "") : ""}</span></div>
-      <button data-say="${e.id}">Say</button>
-      <button data-stop="${e.id}">Stop</button>
-      <button data-fire="${e.id}">Fire</button>
-    </div>`).join("") || '<div class="status">Nobody hired yet.</div>';
-  $("#assignee").innerHTML = emps.filter((e) => e.role !== "manager").map((e) => `<option value="${e.id}">${esc(e.name)} (${PLATFORM[e.platform]})</option>`).join("");
-  const manager = emps.find((e) => e.role === "manager");
-  for (const el of $("#instruct").elements) el.disabled = !manager;
-  $("#instruct textarea").placeholder = manager ? `Tell ${manager.name} what you want done…` : "Hire a manager first (role: manager), then tell them what you want done.";
-  $("#tasks").innerHTML = [...state.tasks.values()].reverse().slice(0, 30).map((t) => `
-    <div class="task"><b>${esc(t.title)}</b> <span class="meta">→ ${esc(state.employees.get(t.assigneeId)?.name ?? "?")} · ${t.status}${t.createdBy !== "user" && t.createdBy !== "hub" ? " · from " + esc(state.employees.get(t.createdBy)?.name ?? "agent") : ""}</span>
-      ${t.summary ? `<div class="meta">${esc(t.summary)}</div>` : ""}</div>`).join("");
-  $("#pending").innerHTML =
-    [...state.permissions.values()].map((p) => `
-      <div class="pending"><b>${esc(state.employees.get(p.employeeId)?.name ?? "?")}</b> asks permission: ${esc(p.title)}<br>
-        <button class="primary" data-allow="${p.id}">Allow</button> <button data-deny="${p.id}">Deny</button></div>`).join("") +
-    [...state.questions.values()].map((q) => `
-      <div class="pending${q.forManager ? " soft" : ""}"><b>${esc(state.employees.get(q.employeeId)?.name ?? "?")}</b> asks${q.forManager ? " the manager" : ""}: ${esc(q.text)}<br>
-        <form data-reply="${q.id}"><input class="grow" name="text" placeholder="your answer" required><button class="primary">Reply</button></form></div>`).join("") ||
-    '<div class="status">Nothing waiting.</div>';
-}
-
-function chat(cls, line) {
-  const el = $("#chat"), div = document.createElement("div");
-  div.className = cls; div.textContent = line; el.append(div); el.scrollTop = el.scrollHeight;
-}
-
-function log(line) {
-  const el = $("#log");
-  el.textContent += line + "\n";
-  el.scrollTop = el.scrollHeight;
-}
-
-function apply(ev) {
-  switch (ev.type) {
-    case "snapshot":
-      state.employees = new Map(ev.employees.map((e) => [e.id, e]));
-      state.tasks = new Map(ev.tasks.map((t) => [t.id, t]));
-      state.permissions = new Map(ev.permissions.map((p) => [p.id, p]));
-      state.questions = new Map(ev.questions.map((q) => [q.id, q]));
-      break;
-    case "employee": state.employees.set(ev.employee.id, ev.employee); break;
-    case "employee_removed": state.employees.delete(ev.id); break;
-    case "task": state.tasks.set(ev.task.id, ev.task); break;
-    case "permission": state.permissions.set(ev.permission.id, ev.permission); break;
-    case "permission_resolved": state.permissions.delete(ev.id); break;
-    case "question": state.questions.set(ev.question.id, ev.question); break;
-    case "question_resolved": state.questions.delete(ev.id); break;
-    case "agent": {
-      const name = state.employees.get(ev.employeeId)?.name ?? ev.employeeId.slice(0, 6);
-      const e = ev.event;
-      if (e.type === "text" && state.employees.get(ev.employeeId)?.role === "manager") chat("mgr", `${name}: ${e.text.trim()}`);
-      if (e.type === "text") log(`${name}: ${e.text.trim()}`);
-      else if (e.type === "tool") log(`${name} [${e.state}] ${e.name}${e.title ? " " + e.title : ""}`);
-      else if (e.type === "usage") log(`${name} usage: ${e.totalTokens ?? "?"} tokens${e.costUsd ? ` $${e.costUsd.toFixed(3)}` : ""}`);
-      else if (e.type === "log") log(`${name} · ${e.message}`);
-      else if (e.type === "done") log(`${name} finished (${e.stopReason})`);
-      return;
-    }
-  }
-  render();
-}
-
-const es = new EventSource("/events");
-es.onopen = () => ($("#conn").textContent = "connected");
-es.onerror = () => ($("#conn").textContent = "disconnected");
-es.onmessage = (m) => apply(JSON.parse(m.data));
-
-$("#hire").onsubmit = (e) => { e.preventDefault(); const f = new FormData(e.target); post("hire", Object.fromEntries(f)); e.target.reset(); };
-$("#instruct").onsubmit = (e) => { e.preventDefault(); const text = e.target.text.value; chat("me", `You: ${text}`); post("instruct", { text }); e.target.text.value = ""; };
-$("#assign").onsubmit = (e) => { e.preventDefault(); const f = new FormData(e.target); post("assign", Object.fromEntries(f)); e.target.title.value = ""; };
-document.body.addEventListener("click", (e) => {
-  const b = e.target.closest("button"); if (!b) return;
-  if (b.dataset.say) { const text = prompt("Say to " + state.employees.get(b.dataset.say)?.name); if (text) post("say", { employeeId: b.dataset.say, text }); }
-  if (b.dataset.stop) post("interrupt", { employeeId: b.dataset.stop });
-  if (b.dataset.fire && confirm("Fire this employee?")) post("fire", { id: b.dataset.fire });
-  if (b.dataset.allow) post("answer", { permissionId: b.dataset.allow, decision: "allow" });
-  if (b.dataset.deny) post("answer", { permissionId: b.dataset.deny, decision: "deny" });
-});
-document.body.addEventListener("submit", (e) => {
-  const f = e.target; if (!f.dataset.reply) return;
-  e.preventDefault(); post("reply", { questionId: f.dataset.reply, text: new FormData(f).get("text") });
-});
-</script>
+</aside>
+<script type="module" src="/app.js"></script>
 </body>
 </html>
