@@ -1,7 +1,7 @@
 // Panel + state. Talks to the hub over SSE/HTTP and drives the 3D office.
 import { createOffice } from "/office.js";
 
-const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map() };
+const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map(), plans: new Map(), meetings: new Map() };
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const PLATFORM = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
@@ -25,7 +25,13 @@ function render() {
   $("#instruct textarea").placeholder = manager ? `Tell ${manager.name} what you want done…` : "Hire a manager first, then tell them what you want done.";
 
   // needs you
+  const meeting = [...state.meetings.values()].find((m) => m.status !== "done");
   $("#pending").innerHTML =
+    [...state.plans.values()].map((p) => `
+      <div class="pending plan"><b>${esc(name(p.proposedBy))}</b> proposes a plan: <b>${esc(p.title)}</b>
+        <ol style="margin:6px 0 6px 18px;padding:0;font-size:13px">${p.items.map((i) => `<li><b>${esc(i.to)}</b>: ${esc(i.title)}<div class="muted">${esc(i.body).slice(0, 200)}</div></li>`).join("")}</ol>
+        <form data-plan="${p.id}"><button class="primary small" name="approve" value="1">Approve &amp; assign</button> <input class="grow" name="note" placeholder="reason (optional)"><button class="small" name="reject" value="1">Reject</button></form></div>`).join("") +
+    (meeting ? `<div class="pending soft">Meeting in progress: <b>${esc(meeting.topic)}</b> · ${meeting.proposals.length}/${meeting.attendees.length} proposals in</div>` : "") +
     [...state.permissions.values()].map((p) => `
       <div class="pending"><b>${esc(name(p.employeeId))}</b> asks permission<br><code>${esc(p.title)}</code>${p.detail ? `<div class="muted">${esc(p.detail).slice(0, 300)}</div>` : ""}<div style="margin-top:6px">
         <button class="primary small" data-allow="${p.id}">Allow</button> <button class="small" data-deny="${p.id}">Deny</button></div></div>`).join("") +
@@ -33,6 +39,7 @@ function render() {
       <div class="pending${q.forManager ? " soft" : ""}"><b>${esc(name(q.employeeId))}</b> asks${q.forManager ? " the manager" : ""}: ${esc(q.text)}
         <form data-reply="${q.id}" style="margin-top:6px"><input class="grow" name="text" placeholder="your answer" required><button class="primary small">Reply</button></form></div>`).join("") ||
     '<div class="muted">Nothing waiting.</div>';
+  $("#needs").classList.toggle("hot", state.plans.size + state.permissions.size + [...state.questions.values()].filter((q) => !q.forManager).length > 0);
 
   // selected
   const det = $("#detail");
@@ -64,7 +71,7 @@ function render() {
     <div class="row${selected?.type === "employee" && selected.id === e.id ? " sel" : ""}" data-emp="${e.id}">
       <span class="dot ${e.platform}" title="${PLATFORM[e.platform]}"></span>
       <div class="grow"><b>${esc(e.name)}</b> ${e.role === "manager" ? '<span class="role">manager</span>' : ""} <span class="muted">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]} · ${esc(e.cwd.split("/").filter(Boolean).pop() ?? e.cwd)}</span><br>
-        <span class="muted status ${e.status}">${e.status}${e.currentTaskId ? " · " + esc(state.tasks.get(e.currentTaskId)?.title ?? "") : ""}</span></div>
+        <span class="muted status ${e.status}">${e.meetingId ? "in a meeting · " : ""}${e.status}${e.currentTaskId ? " · " + esc(state.tasks.get(e.currentTaskId)?.title ?? "") : ""}</span></div>
     </div>`).join("") || '<div class="muted">Nobody hired yet. Open "Hire someone" below.</div>';
   $("#assignee").innerHTML = emps.filter((e) => e.role !== "manager").map((e) => `<option value="${e.id}">${esc(e.name)} (${PLATFORM[e.platform]})</option>`).join("");
 
@@ -96,6 +103,8 @@ function apply(ev) {
       state.tasks = new Map(ev.tasks.map((t) => [t.id, t]));
       state.permissions = new Map(ev.permissions.map((p) => [p.id, p]));
       state.questions = new Map(ev.questions.map((q) => [q.id, q]));
+      state.plans = new Map((ev.plans ?? []).map((p) => [p.id, p]));
+      state.meetings = new Map((ev.meetings ?? []).map((m) => [m.id, m]));
       break;
     case "employee": {
       const was = state.employees.get(ev.employee.id);
@@ -119,6 +128,15 @@ function apply(ev) {
     case "permission_resolved": state.permissions.delete(ev.id); break;
     case "question": state.questions.set(ev.question.id, ev.question); break;
     case "question_resolved": state.questions.delete(ev.id); break;
+    case "plan": state.plans.set(ev.plan.id, ev.plan); log(`${state.employees.get(ev.plan.proposedBy)?.name ?? "manager"} submitted a plan: ${ev.plan.title}`); break;
+    case "plan_resolved": state.plans.delete(ev.id); break;
+    case "meeting": {
+      const was = state.meetings.get(ev.meeting.id);
+      state.meetings.set(ev.meeting.id, ev.meeting);
+      if (!was) log(`meeting convened: ${ev.meeting.topic}`);
+      else if (ev.meeting.status === "done" && was.status !== "done") log(`meeting over: ${ev.meeting.topic} (${ev.meeting.proposals.length} proposals)`);
+      break;
+    }
     case "agent": {
       const e = ev.event, emp = state.employees.get(ev.employeeId), who = emp?.name ?? ev.employeeId.slice(0, 6);
       if (e.type === "text") { if (emp?.role === "manager") chat("mgr", `${who}: ${e.text.trim()}`); else log(`${who}: ${e.text.trim().slice(0, 200)}`); }
@@ -167,6 +185,11 @@ document.body.addEventListener("click", (e) => {
   }
 });
 document.body.addEventListener("submit", (e) => {
-  const f = e.target; if (!f.dataset.reply) return;
-  e.preventDefault(); post("reply", { questionId: f.dataset.reply, text: new FormData(f).get("text") });
+  const f = e.target;
+  if (f.dataset.reply) { e.preventDefault(); post("reply", { questionId: f.dataset.reply, text: new FormData(f).get("text") }); }
+  if (f.dataset.plan) {
+    e.preventDefault();
+    const approved = e.submitter?.name === "approve";
+    post("plan", { planId: f.dataset.plan, approved, note: new FormData(f).get("note") });
+  }
 });

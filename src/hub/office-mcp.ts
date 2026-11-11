@@ -27,6 +27,11 @@ const WORKER_TOOLS = [
     description: "Ask the manager a question when you are blocked on a decision. The answer arrives later as a new message.",
     inputSchema: { type: "object", properties: { question: str }, required: ["question"] },
   },
+  {
+    name: "propose",
+    description: "Meetings only: hand in your proposal (pieces of work, order, risks, who fits what). Call it once, then stop.",
+    inputSchema: { type: "object", properties: { text: str }, required: ["text"] },
+  },
 ];
 
 const MANAGER_TOOLS = [
@@ -35,6 +40,20 @@ const MANAGER_TOOLS = [
     name: "assign_task",
     description: "Assign a task to a worker by name. It is queued and run in their project; you are told when it is done. The body must contain everything the worker needs.",
     inputSchema: { type: "object", properties: { to: str, title: str, body: str }, required: ["to", "title", "body"] },
+  },
+  {
+    name: "convene_meeting",
+    description: "Ask every available worker for a proposal in parallel before planning large or unclear work. Their proposals come back to you as one message.",
+    inputSchema: { type: "object", properties: { topic: str, brief: str }, required: ["topic", "brief"] },
+  },
+  {
+    name: "submit_plan",
+    description: "Submit a plan for the user to approve. Each item is one task for one worker; nothing is assigned until the user approves.",
+    inputSchema: {
+      type: "object",
+      properties: { title: str, items: { type: "array", items: { type: "object", properties: { to: str, title: str, body: str }, required: ["to", "title", "body"] } } },
+      required: ["title", "items"],
+    },
   },
   {
     name: "answer_question",

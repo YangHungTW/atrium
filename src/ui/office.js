@@ -213,6 +213,11 @@ export function createOffice(canvas, { onSelect } = {}) {
     return p;
   }
 
+  function meetingSpot(k) {
+    // a half-circle in front of the manager at HQ
+    const a = Math.PI * 0.25 + (k / 4) * Math.PI * 0.5;
+    return hq.centre.clone().add(new THREE.Vector3(Math.cos(a) * 2.6, 0, 1.2 + Math.sin(a) * 1.6));
+  }
   function standingSpot(island, index, count) {
     if (index < 0) return island.centre.clone().add(new THREE.Vector3(0, 0, 0.6)); // the manager, in front of HQ
     const a = (index / Math.max(count, 1)) * Math.PI * 2 + 0.8, d = count === 1 ? 0 : HEX_R * 0.3;
@@ -266,7 +271,8 @@ export function createOffice(canvas, { onSelect } = {}) {
       p.employee = e;
       const island = e.role === "manager" ? hq : islands.get(e.cwd);
       const n = placed.get(e.cwd) ?? 0; placed.set(e.cwd, n + 1);
-      p.target.copy(e.role === "manager" ? standingSpot(hq, -1) : standingSpot(island, n, perIsland.get(e.cwd)));
+      if (e.meetingId) { const k = placed.get("__meeting__") ?? 0; placed.set("__meeting__", k + 1); p.target.copy(meetingSpot(k)); }
+      else p.target.copy(e.role === "manager" ? standingSpot(hq, -1) : standingSpot(island, n, perIsland.get(e.cwd)));
       if (!p.placed) { p.group.position.copy(p.target); p.placed = true; }
       if (p.status !== e.status) { p.status = e.status; applyStatus(p); }
       p.mark.visible = e.status === "waiting";

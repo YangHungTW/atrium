@@ -83,6 +83,24 @@ the code but not change it. Then type what you want in the Manager box:
 Without a manager, you assign tasks to workers directly and `ask_manager` questions come
 to you.
 
+### Triage and meetings
+
+The manager triages every instruction. Small, clear work is assigned directly. Large or
+unclear work goes through a meeting:
+
+1. `convene_meeting(topic, brief)` gives every available worker (up to 4) a "Meeting" task:
+   read the code, call `propose(text)` once, change nothing. Attendees gather at HQ on the map.
+2. When every attendee has proposed or ended their turn, the manager gets one "Meeting
+   results" message with all proposals.
+3. The manager merges them and calls `submit_plan(title, items)`. The plan shows up under
+   "Needs you" with one line per task; nothing is assigned until you approve it. A rejection
+   (with an optional reason) goes back to the manager as a message.
+
+Verified end to end on 2026-11-11 with a Codex manager, an agy worker and a Codex worker: the
+manager chose to convene, both workers proposed, the merged plan split file ownership between
+them, and after approval they built a small CLI with 18 passing tests, coordinating through
+`send_message`.
+
 ## Commands
 
 | Action | Claude Code | Codex | agy |

@@ -59,6 +59,8 @@ export interface Employee {
   model?: string;
   status: AgentStatus;
   currentTaskId?: string;
+  /** Set while the employee is attending a meeting (they gather at HQ). */
+  meetingId?: string;
   createdAt: number;
 }
 
@@ -73,6 +75,7 @@ export interface Task {
   createdBy: string; // "user" or an employee id
   cwd: string;
   summary?: string;
+  meetingId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -82,6 +85,27 @@ export interface PendingPermission {
   employeeId: string;
   title: string;
   detail?: string;
+  createdAt: number;
+}
+
+/** A manager-convened meeting: attendees propose in parallel, the manager merges. */
+export interface Meeting {
+  id: string;
+  topic: string;
+  brief: string;
+  convenedBy: string;
+  attendees: string[];
+  proposals: { employeeId: string; text: string }[];
+  status: "collecting" | "merging" | "done";
+  createdAt: number;
+}
+
+/** A plan the manager submits; nothing is assigned until the user approves it. */
+export interface Plan {
+  id: string;
+  title: string;
+  proposedBy: string;
+  items: { to: string; title: string; body: string }[];
   createdAt: number;
 }
 

@@ -263,3 +263,68 @@ test("restore closes tasks that were running when the hub stopped and restarts e
   assert.equal(second.manager?.id, e.id);
   assert.equal(second.manager?.status, "idle");
 });
+
+test("a meeting collects one proposal per attendee, then the manager gets the results", async () => {
+  const { hub, adapters, events } = makeHub();
+  const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
+  const a = await hub.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
+  const b = await hub.hire({ platform: "agy", cwd: "/tmp", name: "Lena" });
+  const [mgr, mika, lena] = adapters;
+
+  assert.match(hub.conveneMeeting(a.id, "x", "y"), /Only the manager/);
+  assert.match(hub.conveneMeeting(m.id, "Rewrite the auth flow", "We need SSO and sessions."), /Meeting convened with Mika, Lena/);
+  assert.match(hub.conveneMeeting(m.id, "another", "z"), /already in progress/);
+  const meeting = hub.snapshot().meetings[0];
+  assert.equal(meeting.status, "collecting");
+  assert.deepEqual(meeting.attendees, [a.id, b.id]);
+  assert.equal(hub.snapshot().employees.find((e) => e.id === a.id)?.meetingId, meeting.id);
+  assert.match(mika.prompts[0], /# Meeting: Rewrite the auth flow[\s\S]*We need SSO[\s\S]*propose\(text\)/);
+  assert.match(lena.prompts[0], /Do NOT change any files/);
+
+  assert.match(hub.propose(a.id, "Split into login + session store."), /Proposal recorded/);
+  assert.match(hub.propose(a.id, "again"), /already proposed/);
+  mika.finish();
+  assert.equal(hub.snapshot().employees.find((e) => e.id === a.id)?.meetingId, undefined, "Mika left the meeting");
+  assert.equal(mgr.prompts.length, 0, "manager waits for everyone");
+
+  // Lena ends her turn without proposing: the meeting still closes.
+  lena.finish();
+  const results = mgr.prompts.at(-1)!;
+  assert.match(results, /# Meeting results: Rewrite the auth flow/);
+  assert.match(results, /## Mika \(Claude Code\)\nSplit into login \+ session store\./);
+  assert.match(results, /## Lena \(Antigravity\)\n\(no proposal\)/);
+  assert.match(results, /submit_plan/);
+  assert.equal(hub.snapshot().meetings[0].status, "done");
+  assert.ok(!events.some((e) => e.type === "task" && e.task.title.startsWith("Report from")), "meeting tasks do not produce reports");
+  assert.match(hub.propose(b.id, "late"), /not in a meeting/);
+});
+
+test("submit_plan waits for the user; approval assigns, rejection goes back to the manager", async () => {
+  const { hub, adapters, events } = makeHub();
+  const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
+  const a = await hub.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
+  const [mgr, mika] = adapters;
+
+  assert.match(hub.submitPlan(a.id, "x", []), /Only the manager/);
+  assert.match(hub.submitPlan(m.id, "x", []), /at least one item/);
+  assert.match(hub.submitPlan(m.id, "x", [{ to: "Ghost", title: "t", body: "b" }]), /Unknown workers: Ghost/);
+  assert.match(hub.submitPlan(m.id, "Auth rewrite", [{ to: "mika", title: "Login page", body: "Build it" }, { to: "Mika", title: "Session store", body: "SQLite" }]), /submitted to the user with 2 item/);
+  const plan = hub.snapshot().plans[0];
+  assert.equal(plan.items.length, 2);
+  assert.equal(mika.prompts.length, 0, "nothing assigned before approval");
+
+  hub.resolvePlan(plan.id, false, "too big");
+  assert.equal(hub.snapshot().plans.length, 0);
+  assert.ok(events.some((e) => e.type === "plan_resolved" && e.id === plan.id && !e.approved));
+  assert.match(mgr.prompts.at(-1)!, /# Plan rejected by the user[\s\S]*Reason: too big/);
+  assert.equal(mika.prompts.length, 0);
+
+  hub.submitPlan(m.id, "Auth rewrite v2", [{ to: "Mika", title: "Login page", body: "Build it" }]);
+  const plan2 = hub.snapshot().plans[0];
+  hub.resolvePlan(plan2.id, true);
+  const task = hub.snapshot().tasks.find((t) => t.title === "Login page")!;
+  assert.equal(task.createdBy, m.id);
+  assert.equal(task.status, "running");
+  assert.match(mika.prompts[0], /Build it/);
+  assert.throws(() => hub.resolvePlan(plan2.id, true), /unknown plan/);
+});

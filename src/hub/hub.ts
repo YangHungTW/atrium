@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import type {
-  AgentAdapter, AgentEvent, Decision, Employee, PendingPermission, Platform, Question, Role, Task,
+  AgentAdapter, AgentEvent, Decision, Employee, Meeting, PendingPermission, Plan, Platform, Question, Role, Task,
 } from "../core/types.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
@@ -17,8 +17,11 @@ export type HubEvent =
   | { type: "permission_resolved"; id: string; decision: Decision }
   | { type: "question"; question: Question }
   | { type: "question_resolved"; id: string }
+  | { type: "meeting"; meeting: Meeting }
+  | { type: "plan"; plan: Plan }
+  | { type: "plan_resolved"; id: string; approved: boolean }
   | { type: "agent"; employeeId: string; event: AgentEvent }
-  | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[] };
+  | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: Plan[] };
 
 export interface HubOptions {
   store: Store;
@@ -27,6 +30,8 @@ export interface HubOptions {
   createAdapter: (platform: Platform) => AgentAdapter;
   /** How many agent-to-agent messages one task may trigger before the user is asked. */
   maxRelaysPerTask?: number;
+  /** How many workers a meeting may pull in (default 4). */
+  maxAttendees?: number;
 }
 
 export class Hub {
@@ -37,6 +42,8 @@ export class Hub {
   #tasks = new Map<string, Task>();
   #permissions = new Map<string, PendingPermission>();
   #questions = new Map<string, Question>();
+  #meetings = new Map<string, Meeting>();
+  #plans = new Map<string, Plan>();
   #relayCount = new Map<string, number>();
 
   constructor(opts: HubOptions) {
@@ -55,6 +62,8 @@ export class Hub {
       tasks: [...this.#tasks.values()],
       permissions: [...this.#permissions.values()],
       questions: [...this.#questions.values()],
+      meetings: [...this.#meetings.values()],
+      plans: [...this.#plans.values()],
     };
   }
 
@@ -99,6 +108,7 @@ export class Hub {
     for (const t of this.#tasks.values())
       if (t.assigneeId === id && (t.status === "queued" || t.status === "running")) this.#updateTask(t, { status: "cancelled" });
     this.#events.emit({ type: "employee_removed", id });
+    for (const mt of this.#meetings.values()) if (mt.status === "collecting") this.#closeMeetingIfDone(mt);
   }
 
   async #spawn(employee: Employee): Promise<void> {
@@ -132,13 +142,13 @@ export class Hub {
     return this.assign({ assigneeId: m.id, title: text.trim().split("\n")[0].slice(0, 80), body: `# Instruction from the user\n${text.trim()}` });
   }
 
-  assign(input: { assigneeId: string; title: string; body?: string; createdBy?: string }): Task {
+  assign(input: { assigneeId: string; title: string; body?: string; createdBy?: string; meetingId?: string }): Task {
     const employee = this.#mustEmployee(input.assigneeId);
     const now = Date.now();
     const task: Task = {
       id: randomUUID(), title: input.title.trim(), body: (input.body ?? input.title).trim(),
       assigneeId: employee.id, status: "queued", createdBy: input.createdBy ?? "user",
-      cwd: employee.cwd, createdAt: now, updatedAt: now,
+      cwd: employee.cwd, meetingId: input.meetingId, createdAt: now, updatedAt: now,
     };
     this.#tasks.set(task.id, task);
     this.#opts.store.saveTask(task);
@@ -163,6 +173,26 @@ export class Hub {
     this.#permissions.delete(permissionId);
     this.#adapters.get(p.employeeId)?.answer(permissionId, decision);
     this.#events.emit({ type: "permission_resolved", id: permissionId, decision });
+  }
+
+  /** Approve a plan: every item becomes a task created by the manager. Reject: the manager hears why. */
+  resolvePlan(planId: string, approved: boolean, note?: string): void {
+    const plan = this.#plans.get(planId);
+    if (!plan) throw new Error(`unknown plan ${planId}`);
+    this.#plans.delete(planId);
+    this.#events.emit({ type: "plan_resolved", id: planId, approved });
+    const m = this.#employees.get(plan.proposedBy);
+    if (approved) {
+      const missing: string[] = [];
+      for (const item of plan.items) {
+        const to = this.#byName(item.to);
+        if (!to || to.role !== "worker") { missing.push(item.to); continue; }
+        this.assign({ assigneeId: to.id, title: item.title, body: item.body, createdBy: plan.proposedBy });
+      }
+      if (m && missing.length) this.assign({ assigneeId: m.id, title: `Plan "${plan.title}" partly assigned`, createdBy: "hub", body: `# Plan approved\nThe user approved "${plan.title}", but these assignees do not exist: ${missing.join(", ")}. Reassign that work with assign_task.` });
+    } else if (m) {
+      this.assign({ assigneeId: m.id, title: `Plan "${plan.title}" rejected`, createdBy: "hub", body: `# Plan rejected by the user\nPlan: ${plan.title}\n${note ? `Reason: ${note}` : "No reason given."}\n\nRevise it (convene_meeting again if you need new proposals) or ask_user if the direction is unclear.` });
+    }
   }
 
   /** The user's reply to an ask_manager question is delivered as a follow-up instruction. */
@@ -191,6 +221,76 @@ export class Hub {
     if (to.role !== "worker") return `${to.name} is not a worker.`;
     const task = this.assign({ assigneeId: to.id, title, body, createdBy: from.id });
     return `Assigned to ${to.name} (task ${task.id.slice(0, 8)}). Their report will arrive as a NEW message after your turn ends, so do not wait, sleep or poll: finish your reply now.`;
+  }
+
+  /** Manager only: ask the idle workers for proposals in parallel. */
+  conveneMeeting(fromId: string, topic: string, brief: string): string {
+    const from = this.#mustEmployee(fromId);
+    if (from.role !== "manager") return "Only the manager can convene a meeting.";
+    if ([...this.#meetings.values()].some((mt) => mt.status !== "done")) return "A meeting is already in progress; wait for its results.";
+    const attendees = [...this.#employees.values()]
+      .filter((e) => e.role === "worker" && e.status !== "offline" && e.status !== "error")
+      .slice(0, this.#opts.maxAttendees ?? 4);
+    if (!attendees.length) return "No workers available to attend.";
+    const meeting: Meeting = { id: randomUUID(), topic, brief, convenedBy: fromId, attendees: attendees.map((e) => e.id), proposals: [], status: "collecting", createdAt: Date.now() };
+    this.#meetings.set(meeting.id, meeting);
+    this.#events.emit({ type: "meeting", meeting });
+    for (const e of attendees) {
+      e.meetingId = meeting.id;
+      this.#events.emit({ type: "employee", employee: e });
+      this.assign({
+        assigneeId: e.id, title: `Meeting: ${topic}`, createdBy: fromId, meetingId: meeting.id,
+        body: `# Meeting: ${topic}\nThe manager wants a proposal from you and your colleagues before any work starts.\n\n${brief}\n\nLook at the code in your project if useful, then call propose(text) ONCE with a concrete proposal: the pieces of work, suggested order, risks, and which colleague fits each piece. Do NOT change any files. Then stop.`,
+      });
+    }
+    return `Meeting convened with ${attendees.map((e) => e.name).join(", ")}. Their proposals come back to you as ONE message once all are in; end your turn now.`;
+  }
+
+  /** Worker tool: hand in a proposal for the meeting they are attending. */
+  propose(employeeId: string, text: string): string {
+    const e = this.#mustEmployee(employeeId);
+    const meeting = e.meetingId ? this.#meetings.get(e.meetingId) : undefined;
+    if (!meeting || meeting.status !== "collecting") return "You are not in a meeting right now.";
+    if (meeting.proposals.some((p) => p.employeeId === employeeId)) return "You already proposed; finish your reply and stop.";
+    meeting.proposals.push({ employeeId, text });
+    this.#events.emit({ type: "meeting", meeting });
+    this.#closeMeetingIfDone(meeting);
+    return "Proposal recorded. Finish your reply and stop.";
+  }
+
+  /** Manager only: a plan for the user to approve; nothing is assigned until then. */
+  submitPlan(fromId: string, title: string, items: Plan["items"]): string {
+    const from = this.#mustEmployee(fromId);
+    if (from.role !== "manager") return "Only the manager can submit a plan.";
+    const clean = (items ?? []).filter((i) => i && i.to && i.title).map((i) => ({ to: String(i.to), title: String(i.title), body: String(i.body ?? i.title) }));
+    if (!clean.length) return "A plan needs at least one item with to, title and body.";
+    const unknown = clean.map((i) => i.to).filter((n) => !this.#byName(n));
+    if (unknown.length) return `Unknown workers: ${unknown.join(", ")}. Use names from list_colleagues.`;
+    const plan: Plan = { id: randomUUID(), title: title || "Plan", proposedBy: fromId, items: clean, createdAt: Date.now() };
+    this.#plans.set(plan.id, plan);
+    this.#events.emit({ type: "plan", plan });
+    return `Plan submitted to the user with ${clean.length} item(s). You will hear whether it was approved as a new message; end your turn now.`;
+  }
+
+  #closeMeetingIfDone(meeting: Meeting): void {
+    const answered = new Set(meeting.proposals.map((p) => p.employeeId));
+    const stillIn = meeting.attendees.filter((id) => !answered.has(id) && this.#employees.get(id)?.meetingId === meeting.id);
+    if (stillIn.length) return;
+    meeting.status = "merging";
+    this.#events.emit({ type: "meeting", meeting });
+    const m = this.#employees.get(meeting.convenedBy);
+    if (!m) return;
+    const lines = meeting.attendees.map((id) => {
+      const e = this.#employees.get(id);
+      const p = meeting.proposals.find((x) => x.employeeId === id);
+      return `## ${e?.name ?? id} (${e ? PLATFORM_LABEL[e.platform] : "?"})\n${p ? p.text : "(no proposal)"}`;
+    });
+    this.assign({
+      assigneeId: m.id, title: `Meeting results: ${meeting.topic}`, createdBy: "hub", meetingId: meeting.id,
+      body: `# Meeting results: ${meeting.topic}\n\n${lines.join("\n\n")}\n\nMerge these into one plan and call submit_plan(title, items) where each item is {to, title, body}. The user approves the plan before anything is assigned; do not assign_task directly.`,
+    });
+    meeting.status = "done";
+    this.#events.emit({ type: "meeting", meeting });
   }
 
   /** Manager only: answer a worker's question (routed to the manager by askManager). */
@@ -286,9 +386,11 @@ export class Hub {
       return [
         `You are ${e.name}, the manager of the Openplan office, running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
         `Team:\n${colleagues}`,
-        `Office tools (MCP server "office"): list_colleagues, assign_task(to, title, body), answer_question(question_id, text), ask_user(question).`,
+        `Office tools (MCP server "office"): list_colleagues, assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items), answer_question(question_id, text), ask_user(question).`,
         `How to work:`,
-        `- Instruction from the user: read the code in ${t.cwd} if you need to, then split the work into tasks that can run independently and assign each to one worker with assign_task. Small jobs go to one worker; do not over-split. The body must contain everything the worker needs. Prefer idle workers whose project matches. Finish with a short summary of who got what.`,
+        `- Instruction from the user: first triage it. SMALL and clear (one worker, a few steps, no design decision): assign_task directly, then summarise who got what. LARGE or unclear (several areas, design choices, more than about three tasks, or you would be guessing): convene_meeting(topic, brief) so the workers propose in parallel; do not assign anything yet.`,
+        `- Meeting results: merge the proposals into one plan and submit_plan(title, items) with items [{to, title, body}]. The user approves it before anything is assigned. If the plan is rejected you get the reason as a new message.`,
+        `- When you do assign: one worker per task, the body must contain everything the worker needs, prefer idle workers whose project matches.`,
         `- After assigning, end your turn immediately. Reports arrive as new messages only after your turn ends; never wait, sleep or poll for them.`,
         `- Report from a worker: decide whether follow-up work is needed (assign it) or the job is complete, and say so in one or two sentences.`,
         `- Question from a worker: answer with answer_question. Use ask_user only for decisions that are the user's.`,
@@ -300,13 +402,14 @@ export class Hub {
     return [
       `You are ${e.name}, an engineer in the Openplan office, running on ${PLATFORM_LABEL[e.platform]}.`,
       `Colleagues:\n${colleagues}`,
-      `Office tools (MCP server "office"): list_colleagues, send_message(to, text), report_done(summary), ask_manager(question).`,
+      `Office tools (MCP server "office"): list_colleagues, send_message(to, text), report_done(summary), ask_manager(question), propose(text) (meetings only).`,
       `Work in ${t.cwd}.`,
       ``,
       `# Task: ${t.title}`,
       t.body,
       ``,
       `When finished call report_done with a short summary. If you are blocked on a decision, call ask_manager and stop.`,
+      `If this is a message from a colleague that needs no action from you, do not reply to it; just call report_done("acknowledged") and stop.`,
     ].join("\n");
   }
 
@@ -325,7 +428,12 @@ export class Hub {
       const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
       e.currentTaskId = undefined;
       if (task && task.status === "running") this.#updateTask(task, { status: event.stopReason === "failed" || event.stopReason === "error" ? "failed" : "done" });
-      if (task) this.#reportToManager(task);
+      if (task?.meetingId && e.meetingId === task.meetingId && e.role === "worker") {
+        e.meetingId = undefined;
+        this.#events.emit({ type: "employee", employee: e });
+        const meeting = this.#meetings.get(task.meetingId);
+        if (meeting?.status === "collecting") this.#closeMeetingIfDone(meeting);
+      } else if (task) this.#reportToManager(task);
     }
   }
 

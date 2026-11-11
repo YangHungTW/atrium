@@ -81,6 +81,7 @@ const server = createServer(async (req, res) => {
     if (name === "interrupt") return json(res, 200, await hub.interrupt(body.employeeId));
     if (name === "answer") return json(res, 200, hub.answer(body.permissionId, body.decision));
     if (name === "reply") return json(res, 200, await hub.reply(body.questionId, body.text));
+    if (name === "plan") return json(res, 200, hub.resolvePlan(body.planId, Boolean(body.approved), body.note));
     return json(res, 404, { error: "unknown command" });
   } catch (e: any) {
     json(res, 400, { error: e.message });
@@ -97,6 +98,9 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
     case "assign_task": return hub.assignTask(agentId, String(args.to ?? ""), String(args.title ?? ""), String(args.body ?? ""));
     case "answer_question": return hub.answerQuestion(agentId, String(args.question_id ?? ""), String(args.text ?? ""));
     case "ask_user": return hub.askManager(agentId, String(args.question ?? ""));
+    case "convene_meeting": return hub.conveneMeeting(agentId, String(args.topic ?? ""), String(args.brief ?? ""));
+    case "propose": return hub.propose(agentId, String(args.text ?? ""));
+    case "submit_plan": return hub.submitPlan(agentId, String(args.title ?? ""), Array.isArray(args.items) ? args.items : []);
     default: return `unknown office tool ${tool}`;
   }
 }
