@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import type {
-  AgentAdapter, AgentEvent, Decision, Employee, PendingPermission, Platform, Question, Task,
+  AgentAdapter, AgentEvent, Decision, Employee, PendingPermission, Platform, Question, Role, Task,
 } from "../core/types.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
@@ -16,6 +16,7 @@ export type HubEvent =
   | { type: "permission"; permission: PendingPermission }
   | { type: "permission_resolved"; id: string; decision: Decision }
   | { type: "question"; question: Question }
+  | { type: "question_resolved"; id: string }
   | { type: "agent"; employeeId: string; event: AgentEvent }
   | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[] };
 
@@ -57,8 +58,10 @@ export class Hub {
     };
   }
 
-  /** Restart every employee persisted from a previous run. */
+  /** Restart every employee persisted from a previous run. Turns do not survive a restart, so running tasks are closed. */
   async restore(): Promise<void> {
+    for (const t of this.#tasks.values())
+      if (t.status === "running") this.#updateTask(t, { status: "failed", summary: "interrupted by a hub restart" });
     for (const e of this.#opts.store.listEmployees()) await this.#spawn({ ...e, status: "starting" });
   }
 
@@ -70,13 +73,15 @@ export class Hub {
 
   // ---- hire / fire ------------------------------------------------------
 
-  async hire(input: { platform: Platform; cwd: string; model?: string; name?: string }): Promise<Employee> {
+  async hire(input: { platform: Platform; cwd: string; model?: string; name?: string; role?: Role }): Promise<Employee> {
     if (!statSync(input.cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`project path is not a directory: ${input.cwd}`);
+    const role = input.role ?? "worker";
+    if (role === "manager" && this.manager) throw new Error(`there is already a manager: ${this.manager.name}`);
     const id = randomUUID();
     const taken = new Set([...this.#employees.values()].map((e) => e.name));
     const p = persona(id, taken);
     const employee: Employee = {
-      id, platform: input.platform, cwd: input.cwd, model: input.model,
+      id, platform: input.platform, role, cwd: input.cwd, model: input.model,
       name: input.name?.trim() || p.name, gender: p.gender, seed: p.seed,
       status: "starting", createdAt: Date.now(),
     };
@@ -106,7 +111,8 @@ export class Hub {
       await adapter.start({
         cwd: employee.cwd,
         model: employee.model,
-        office: { script: this.#opts.officeScript, hubUrl: this.#opts.hubUrl, agentId: employee.id },
+        readOnly: employee.role === "manager",
+        office: { script: this.#opts.officeScript, hubUrl: this.#opts.hubUrl, agentId: employee.id, role: employee.role },
       });
     } catch (e: any) {
       this.#setStatus(employee.id, "error", e.message);
@@ -114,6 +120,17 @@ export class Hub {
   }
 
   // ---- commands ---------------------------------------------------------
+
+  get manager(): Employee | undefined {
+    return [...this.#employees.values()].find((e) => e.role === "manager");
+  }
+
+  /** An instruction from the user to the manager, who splits and delegates it. */
+  instruct(text: string): Task {
+    const m = this.manager;
+    if (!m) throw new Error("no manager hired");
+    return this.assign({ assigneeId: m.id, title: text.trim().split("\n")[0].slice(0, 80), body: `# Instruction from the user\n${text.trim()}` });
+  }
 
   assign(input: { assigneeId: string; title: string; body?: string; createdBy?: string }): Task {
     const employee = this.#mustEmployee(input.assigneeId);
@@ -153,6 +170,7 @@ export class Hub {
     const q = this.#questions.get(questionId);
     if (!q) throw new Error(`unknown question ${questionId}`);
     this.#questions.delete(questionId);
+    this.#events.emit({ type: "question_resolved", id: questionId });
     await this.say(q.employeeId, `Answer from the manager to your question "${q.text}":\n${text}`);
   }
 
@@ -161,12 +179,33 @@ export class Hub {
   listColleagues(selfId: string) {
     return [...this.#employees.values()]
       .filter((e) => e.id !== selfId)
-      .map((e) => ({ name: e.name, platform: PLATFORM_LABEL[e.platform], status: e.status, project: e.cwd }));
+      .map((e) => ({ name: e.name, platform: PLATFORM_LABEL[e.platform], role: e.role, status: e.status, project: e.cwd }));
+  }
+
+  /** Manager only: delegate a task to a worker. The manager is told when it finishes. */
+  assignTask(fromId: string, toName: string, title: string, body: string): string {
+    const from = this.#mustEmployee(fromId);
+    if (from.role !== "manager") return "Only the manager can assign tasks; use send_message.";
+    const to = this.#byName(toName);
+    if (!to) return `No colleague named ${toName}.`;
+    if (to.role !== "worker") return `${to.name} is not a worker.`;
+    const task = this.assign({ assigneeId: to.id, title, body, createdBy: from.id });
+    return `Assigned to ${to.name} (task ${task.id.slice(0, 8)}). Their report will arrive as a NEW message after your turn ends, so do not wait, sleep or poll: finish your reply now.`;
+  }
+
+  /** Manager only: answer a worker's question (routed to the manager by askManager). */
+  answerQuestion(fromId: string, questionId: string, text: string): string {
+    const from = this.#mustEmployee(fromId);
+    if (from.role !== "manager") return "Only the manager can answer questions.";
+    const q = this.#questions.get(questionId) ?? [...this.#questions.values()].find((x) => x.id.startsWith(questionId));
+    if (!q) return `No open question ${questionId}.`;
+    void this.reply(q.id, text).catch(() => {});
+    return `Answer delivered to ${this.#employees.get(q.employeeId)?.name ?? "the worker"}.`;
   }
 
   sendMessage(fromId: string, toName: string, text: string): string {
     const from = this.#mustEmployee(fromId);
-    const to = [...this.#employees.values()].find((e) => e.name.toLowerCase() === toName.toLowerCase());
+    const to = this.#byName(toName);
     if (!to) return `No colleague named ${toName}.`;
     const taskId = from.currentTaskId ?? "none";
     const used = (this.#relayCount.get(taskId) ?? 0) + 1;
@@ -186,15 +225,42 @@ export class Hub {
     return "Recorded. Finish your reply and stop.";
   }
 
+  /** A worker's question goes to the manager agent if there is one, otherwise to the user. */
   askManager(employeeId: string, question: string): string {
-    this.#ask(employeeId, question);
-    return "The manager has been asked; you will receive the answer as a new message. Finish your reply and stop.";
+    const from = this.#mustEmployee(employeeId);
+    const m = this.manager;
+    if (!m || from.role === "manager" || m.status === "error" || m.status === "offline") {
+      this.#ask(employeeId, question);
+      return "The user has been asked; you will receive the answer as a new message. Finish your reply and stop.";
+    }
+    const q = this.#ask(employeeId, question, true);
+    this.assign({
+      assigneeId: m.id, title: `Question from ${from.name}`, createdBy: from.id,
+      body: `# Question from ${from.name} (${PLATFORM_LABEL[from.platform]})\nquestion_id: ${q.id}\n\n${question}\n\nAnswer with answer_question, or ask_user if only the user can decide.`,
+    });
+    return `${m.name} (the manager) has been asked; you will receive the answer as a new message. Finish your reply and stop.`;
   }
 
-  #ask(employeeId: string, text: string): void {
-    const q: Question = { id: randomUUID(), employeeId, text, createdAt: Date.now() };
+  #ask(employeeId: string, text: string, forManager = false): Question {
+    const q: Question = { id: randomUUID(), employeeId, text, forManager, createdAt: Date.now() };
     this.#questions.set(q.id, q);
     this.#events.emit({ type: "question", question: q });
+    return q;
+  }
+
+  #byName(name: string): Employee | undefined {
+    return [...this.#employees.values()].find((e) => e.name.toLowerCase() === name.trim().toLowerCase());
+  }
+
+  /** Tell the manager that a task it delegated has finished. */
+  #reportToManager(task: Task): void {
+    const m = this.manager;
+    const worker = this.#employees.get(task.assigneeId);
+    if (!m || task.createdBy !== m.id || !worker) return;
+    this.assign({
+      assigneeId: m.id, title: `Report from ${worker.name}: ${task.title}`, createdBy: "hub",
+      body: `# Report from ${worker.name} (${PLATFORM_LABEL[worker.platform]})\nTask "${task.title}" ended with status: ${task.status}.\n${task.summary ? `Summary: ${task.summary}` : "No summary was given."}`,
+    });
   }
 
   // ---- internals --------------------------------------------------------
@@ -215,7 +281,22 @@ export class Hub {
   }
 
   #composePrompt(e: Employee, t: Task): string {
-    const colleagues = this.listColleagues(e.id).map((c) => `- ${c.name} (${c.platform}, ${c.status})`).join("\n") || "- (nobody else yet)";
+    const colleagues = this.listColleagues(e.id).map((c) => `- ${c.name} (${c.platform}, ${c.role}, ${c.status}, project ${c.project})`).join("\n") || "- (nobody else yet)";
+    if (e.role === "manager") {
+      return [
+        `You are ${e.name}, the manager of the Openplan office, running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
+        `Team:\n${colleagues}`,
+        `Office tools (MCP server "office"): list_colleagues, assign_task(to, title, body), answer_question(question_id, text), ask_user(question).`,
+        `How to work:`,
+        `- Instruction from the user: read the code in ${t.cwd} if you need to, then split the work into tasks that can run independently and assign each to one worker with assign_task. Small jobs go to one worker; do not over-split. The body must contain everything the worker needs. Prefer idle workers whose project matches. Finish with a short summary of who got what.`,
+        `- After assigning, end your turn immediately. Reports arrive as new messages only after your turn ends; never wait, sleep or poll for them.`,
+        `- Report from a worker: decide whether follow-up work is needed (assign it) or the job is complete, and say so in one or two sentences.`,
+        `- Question from a worker: answer with answer_question. Use ask_user only for decisions that are the user's.`,
+        `Permissions for risky actions are approved by the user, not by you.`,
+        ``,
+        t.body,
+      ].join("\n");
+    }
     return [
       `You are ${e.name}, an engineer in the Openplan office, running on ${PLATFORM_LABEL[e.platform]}.`,
       `Colleagues:\n${colleagues}`,
@@ -242,8 +323,9 @@ export class Hub {
       this.#events.emit({ type: "permission", permission: p });
     } else if (event.type === "done") {
       const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
-      if (task && task.status === "running") this.#updateTask(task, { status: event.stopReason === "failed" || event.stopReason === "error" ? "failed" : "done" });
       e.currentTaskId = undefined;
+      if (task && task.status === "running") this.#updateTask(task, { status: event.stopReason === "failed" || event.stopReason === "error" ? "failed" : "done" });
+      if (task) this.#reportToManager(task);
     }
   }
 

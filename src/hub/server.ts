@@ -66,7 +66,8 @@ const server = createServer(async (req, res) => {
     if (api !== "api") return json(res, 404, { error: "not found" });
 
     if (name === "office") return json(res, 200, { result: officeTool(id, body) });
-    if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: resolve(body.cwd), model: body.model, name: body.name }));
+    if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: resolve(body.cwd), model: body.model, name: body.name, role: body.role }));
+    if (name === "instruct") return json(res, 200, hub.instruct(body.text));
     if (name === "fire") return json(res, 200, await hub.fire(body.id));
     if (name === "assign") return json(res, 200, hub.assign({ assigneeId: body.assigneeId, title: body.title, body: body.body }));
     if (name === "say") return json(res, 200, await hub.say(body.employeeId, body.text));
@@ -86,6 +87,9 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
     case "send_message": return hub.sendMessage(agentId, String(args.to ?? ""), String(args.text ?? ""));
     case "report_done": return hub.reportDone(agentId, String(args.summary ?? ""));
     case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""));
+    case "assign_task": return hub.assignTask(agentId, String(args.to ?? ""), String(args.title ?? ""), String(args.body ?? ""));
+    case "answer_question": return hub.answerQuestion(agentId, String(args.question_id ?? ""), String(args.text ?? ""));
+    case "ask_user": return hub.askManager(agentId, String(args.question ?? ""));
     default: return `unknown office tool ${tool}`;
   }
 }

@@ -40,6 +40,7 @@ export class AgyAdapter implements AgentAdapter {
           env: [
             { name: "OPENPLAN_HUB_URL", value: opts.office.hubUrl },
             { name: "OPENPLAN_AGENT_ID", value: opts.office.agentId },
+            { name: "OPENPLAN_ROLE", value: opts.office.role },
           ],
         },
       ],

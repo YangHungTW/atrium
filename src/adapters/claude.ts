@@ -32,7 +32,7 @@ export class ClaudeAdapter implements AgentAdapter {
           office: {
             command: process.execPath,
             args: [opts.office.script],
-            env: { OPENPLAN_HUB_URL: opts.office.hubUrl, OPENPLAN_AGENT_ID: opts.office.agentId },
+            env: { OPENPLAN_HUB_URL: opts.office.hubUrl, OPENPLAN_AGENT_ID: opts.office.agentId, OPENPLAN_ROLE: opts.office.role },
           },
         },
       }),

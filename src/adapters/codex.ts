@@ -40,7 +40,7 @@ export class CodexAdapter implements AgentAdapter {
           office: {
             command: process.execPath,
             args: [opts.office.script],
-            env: { OPENPLAN_HUB_URL: opts.office.hubUrl, OPENPLAN_AGENT_ID: opts.office.agentId },
+            env: { OPENPLAN_HUB_URL: opts.office.hubUrl, OPENPLAN_AGENT_ID: opts.office.agentId, OPENPLAN_ROLE: opts.office.role },
           },
         },
       },
@@ -85,12 +85,15 @@ export class CodexAdapter implements AgentAdapter {
   #onNotification(method: string, p: any): void {
     switch (method) {
       case "item/agentMessage/delta":
-        this.#events.emit({ type: "text", text: p.delta ?? "" });
-        break;
+        break; // token deltas; the whole message is emitted on item/completed
       case "item/started":
       case "item/completed": {
         const it = p.item ?? {};
-        if (it.type === "userMessage" || it.type === "agentMessage" || it.type === "reasoning") break;
+        if (it.type === "agentMessage") {
+          if (method === "item/completed" && it.text) this.#events.emit({ type: "text", text: it.text });
+          break;
+        }
+        if (it.type === "userMessage" || it.type === "reasoning") break;
         const state = method === "item/started" ? "started" : it.status === "failed" || it.status === "declined" ? "failed" : "completed";
         const name = it.type === "mcpToolCall" ? `${it.server}.${it.tool}` : it.type;
         this.#events.emit({ type: "tool", name, title: it.command ?? it.tool, state });

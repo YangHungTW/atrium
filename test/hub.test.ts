@@ -132,6 +132,85 @@ test("ask_manager pauses on the user; reply is delivered as a follow-up prompt",
   assert.equal(hub.snapshot().questions.length, 0);
 });
 
+test("the manager starts read-only with manager tools, and there can be only one", async () => {
+  const { hub, adapters } = makeHub();
+  const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
+  assert.equal(m.role, "manager");
+  assert.equal(adapters[0].started?.readOnly, true);
+  assert.equal(adapters[0].started?.office.role, "manager");
+  assert.equal(hub.manager?.id, m.id);
+  await assert.rejects(hub.hire({ platform: "agy", cwd: "/tmp", role: "manager" }), /already a manager/);
+  const w = await hub.hire({ platform: "agy", cwd: "/tmp" });
+  assert.equal(w.role, "worker");
+  assert.ok(!adapters[1].started?.readOnly);
+});
+
+test("instruct goes to the manager, who delegates with assign_task and gets a report back", async () => {
+  const { hub, adapters } = makeHub();
+  const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
+  const w = await hub.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
+  const [mgr, worker] = adapters;
+
+  const instruction = hub.instruct("Add a /health endpoint\nIt should return 200.");
+  assert.equal(instruction.assigneeId, m.id);
+  assert.equal(instruction.title, "Add a /health endpoint");
+  assert.match(mgr.prompts[0], /You are Nadia, the manager/);
+  assert.match(mgr.prompts[0], /assign_task/);
+  assert.match(mgr.prompts[0], /# Instruction from the user\nAdd a \/health endpoint\nIt should return 200\./);
+
+  // Workers cannot assign; the manager can.
+  assert.match(hub.assignTask(w.id, "Nadia", "x", "y"), /Only the manager/);
+  assert.match(hub.assignTask(m.id, "Nobody", "x", "y"), /No colleague/);
+  assert.match(hub.assignTask(m.id, "mika", "Add route", "Return 200 from GET /health"), /Assigned to Mika/);
+  mgr.finish();
+
+  const task = hub.snapshot().tasks.find((t) => t.title === "Add route")!;
+  assert.equal(task.createdBy, m.id);
+  assert.equal(task.status, "running");
+  assert.match(worker.prompts[0], /You are Mika, an engineer/);
+  assert.match(worker.prompts[0], /Return 200 from GET \/health/);
+
+  hub.reportDone(w.id, "added the route and a test");
+  worker.finish();
+  const report = hub.snapshot().tasks.find((t) => t.title.startsWith("Report from Mika"))!;
+  assert.equal(report.assigneeId, m.id);
+  assert.match(mgr.prompts.at(-1)!, /# Report from Mika \(Claude Code\)\nTask "Add route" ended with status: done\.\nSummary: added the route and a test/);
+  mgr.finish();
+  // Finishing a report does not trigger another report (no loop).
+  assert.equal(hub.snapshot().tasks.filter((t) => t.title.startsWith("Report from")).length, 1);
+});
+
+test("a worker's ask_manager is routed to the manager agent, who answers with answer_question", async () => {
+  const { hub, adapters, events } = makeHub();
+  const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
+  const w = await hub.hire({ platform: "agy", cwd: "/tmp", name: "Lena" });
+  const [mgr, worker] = adapters;
+
+  assert.match(hub.askManager(w.id, "Which database?"), /Nadia \(the manager\) has been asked/);
+  const q = hub.snapshot().questions[0];
+  assert.equal(q.forManager, true);
+  assert.match(mgr.prompts[0], new RegExp(`# Question from Lena \\(Antigravity\\)\\nquestion_id: ${q.id}\\n\\nWhich database\\?`));
+
+  assert.match(hub.answerQuestion(w.id, q.id, "no"), /Only the manager/);
+  assert.match(hub.answerQuestion(m.id, q.id.slice(0, 8), "SQLite"), /Answer delivered to Lena/);
+  await new Promise((r) => setImmediate(r));
+  assert.match(worker.prompts.at(-1)!, /Answer from the manager.*Which database\?[\s\S]*SQLite/);
+  assert.equal(hub.snapshot().questions.length, 0);
+  assert.ok(events.some((e) => e.type === "question_resolved" && e.id === q.id));
+
+  // The manager's own questions go to the user.
+  assert.match(hub.askManager(m.id, "Ship it?"), /The user has been asked/);
+  assert.equal(hub.snapshot().questions[0].forManager, false);
+});
+
+test("without a manager, instruct fails and ask_manager goes to the user", async () => {
+  const { hub } = makeHub();
+  const w = await hub.hire({ platform: "agy", cwd: "/tmp" });
+  assert.throws(() => hub.instruct("do it"), /no manager/);
+  assert.match(hub.askManager(w.id, "?"), /The user has been asked/);
+  assert.equal(hub.snapshot().questions[0].forManager, false);
+});
+
 test("fire stops the adapter and cancels its open tasks", async () => {
   const { hub, adapters } = makeHub();
   const e = await hub.hire({ platform: "codex", cwd: "/tmp" });
@@ -145,10 +224,42 @@ test("fire stops the adapter and cancels its open tasks", async () => {
 test("store round-trips employees and tasks", () => {
   const store = new Store(":memory:");
   const now = Date.now();
-  store.saveEmployee({ id: "e1", name: "Mika", platform: "claude", gender: "f", seed: 7, cwd: "/p", status: "idle", createdAt: now });
+  store.saveEmployee({ id: "e1", name: "Mika", platform: "claude", role: "manager", gender: "f", seed: 7, cwd: "/p", status: "idle", createdAt: now });
   store.saveTask({ id: "t1", title: "T", body: "B", assigneeId: "e1", status: "queued", createdBy: "user", cwd: "/p", createdAt: now, updatedAt: now });
   assert.equal(store.listEmployees()[0].name, "Mika");
+  assert.equal(store.listEmployees()[0].role, "manager");
   assert.equal(store.listTasks()[0].body, "B");
   store.deleteEmployee("e1");
   assert.equal(store.listEmployees().length, 0);
+});
+
+test("store adds the role column to databases created before roles existed", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const path = join(mkdtempSync(join(tmpdir(), "openplan-")), "old.sqlite");
+  const old = new DatabaseSync(path);
+  old.exec(`CREATE TABLE employees (id TEXT PRIMARY KEY, name TEXT, platform TEXT, gender TEXT, seed INTEGER, cwd TEXT, model TEXT, createdAt INTEGER);
+            INSERT INTO employees VALUES ('e1', 'Kai', 'codex', 'm', 3, '/p', NULL, 1)`);
+  old.close();
+  const store = new Store(path);
+  assert.equal(store.listEmployees()[0].role, "worker");
+  store.close();
+});
+
+test("restore closes tasks that were running when the hub stopped and restarts employees", async () => {
+  const store = new Store(":memory:");
+  const mk = () => new Hub({ store, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => new FakeAdapter(p) });
+  const first = mk();
+  const e = await first.hire({ platform: "codex", cwd: "/tmp", role: "manager" });
+  const t = first.assign({ assigneeId: e.id, title: "Long job" });
+  assert.equal(t.status, "running");
+  await first.shutdown();
+
+  const second = mk();
+  await second.restore();
+  assert.equal(second.snapshot().tasks.find((x) => x.id === t.id)?.status, "failed");
+  assert.equal(second.manager?.id, e.id);
+  assert.equal(second.manager?.status, "idle");
 });

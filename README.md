@@ -12,8 +12,8 @@ Supported today, each through its own native entry point (no third-party adapter
 | Codex | `codex app-server` (JSON-RPC over stdio) | 0.167.0 |
 | Antigravity CLI (`agy`) | `agy acp` (Agent Client Protocol) | 1.5.3 |
 
-Status: early. The hub, the three adapters and a plain list UI work end to end; the
-pixel-art office is not built yet.
+Status: early. The hub, the three adapters, a manager agent that delegates, and a plain
+list UI work end to end; the pixel-art office is not built yet.
 
 ## Requirements
 
@@ -23,7 +23,8 @@ pixel-art office is not built yet.
 ## Run
 
 ```sh
-npm start            # http://127.0.0.1:4800
+npm start                  # http://127.0.0.1:4800
+OPENPLAN_DEMO=1 npm start  # fake agents, no vendor CLIs, no tokens (for UI work)
 npm test
 ```
 
@@ -45,10 +46,28 @@ browser UI  ──HTTP/SSE──▶  hub (src/hub)  ──stdio──▶  one ad
   `interrupt`, `answer`, `stop`). See `src/core/types.ts`.
 - **Hub** owns employees, the per-employee task queue, pending permissions and questions.
   Tasks are persisted in SQLite; employees are restarted on the next run.
-- **Office MCP bridge** (`src/hub/office-mcp.ts`) is injected into every agent session and
-  exposes `list_colleagues`, `send_message`, `report_done` and `ask_manager`. A message to a
+- **Office MCP bridge** (`src/hub/office-mcp.ts`) is injected into every agent session.
+  Workers get `list_colleagues`, `send_message`, `report_done` and `ask_manager`; the manager
+  gets `list_colleagues`, `assign_task`, `answer_question` and `ask_user`. A message to a
   colleague becomes a task in their queue, so cross-vendor collaboration goes through the hub,
   where it is visible and rate-limited.
+
+## The manager
+
+Hire one employee with role `manager` (any platform). It is started in that vendor's
+read-only mode (Codex `read-only` sandbox, Claude Code `plan`, agy `plan`), so it can read
+the code but not change it. Then type what you want in the Manager box:
+
+1. Your instruction becomes a task for the manager, who reads the code if needed and calls
+   `assign_task` once per piece of work. Each call queues a task for a worker.
+2. The manager ends its turn. When a worker finishes (`report_done` or end of turn), the hub
+   queues a "Report from …" task for the manager, who decides whether follow-up is needed.
+3. A worker's `ask_manager` goes to the manager (as a "Question from …" task, answered with
+   `answer_question`); the manager's own `ask_user` goes to you. Permission requests always
+   go to you.
+
+Without a manager, you assign tasks to workers directly and `ask_manager` questions come
+to you.
 
 ## Commands
 
@@ -67,6 +86,9 @@ browser UI  ──HTTP/SSE──▶  hub (src/hub)  ──stdio──▶  one ad
 - Claude Code loads the user's global settings and skills, which makes even a trivial turn
   cost roughly 90k (mostly cached) tokens. `--setting-sources project` is passed but does not
   remove all of it yet.
+- Codex text is emitted once per completed message, not per token delta.
+- Tasks that were running when the hub stopped are marked failed on restart; employees are
+  restarted but their conversation history is not restored.
 
 ## License
 

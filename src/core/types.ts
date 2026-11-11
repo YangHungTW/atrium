@@ -6,6 +6,9 @@ export type Platform = "claude" | "codex" | "agy";
 
 export type AgentStatus = "starting" | "idle" | "working" | "waiting" | "error" | "offline";
 
+/** Workers change code; the (single) manager runs read-only, plans and delegates. */
+export type Role = "worker" | "manager";
+
 export type AgentEvent =
   | { type: "status"; status: AgentStatus; detail?: string }
   | { type: "text"; text: string }
@@ -22,6 +25,8 @@ export interface OfficeMcpConfig {
   script: string;
   hubUrl: string;
   agentId: string;
+  /** Decides which office tools the bridge exposes. */
+  role: Role;
 }
 
 export interface StartOptions {
@@ -47,6 +52,7 @@ export interface Employee {
   id: string;
   name: string;
   platform: Platform;
+  role: Role;
   gender: "f" | "m";
   seed: number;
   cwd: string;
@@ -83,5 +89,7 @@ export interface Question {
   id: string;
   employeeId: string;
   text: string;
+  /** Routed to the manager agent; the user may still answer it. */
+  forManager?: boolean;
   createdAt: number;
 }
