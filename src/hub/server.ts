@@ -9,11 +9,13 @@ import { Store } from "./store.ts";
 import { ClaudeAdapter } from "../adapters/claude.ts";
 import { CodexAdapter } from "../adapters/codex.ts";
 import { AgyAdapter } from "../adapters/agy.ts";
+import { DemoAdapter } from "../adapters/demo.ts";
 import type { Platform } from "../core/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.OPENPLAN_PORT ?? 4800);
-const DATA_DIR = resolve(process.env.OPENPLAN_DATA ?? join(here, "../../data"));
+const DEMO = process.env.OPENPLAN_DEMO === "1"; // fake agents, no vendor CLIs, no tokens
+const DATA_DIR = resolve(process.env.OPENPLAN_DATA ?? join(here, DEMO ? "../../data-demo" : "../../data"));
 mkdirSync(DATA_DIR, { recursive: true });
 
 const hubUrl = `http://127.0.0.1:${PORT}`;
@@ -22,7 +24,8 @@ const hub = new Hub({
   hubUrl,
   officeScript: join(here, "office-mcp.ts"),
   createAdapter: (platform: Platform) =>
-    platform === "claude" ? new ClaudeAdapter() : platform === "codex" ? new CodexAdapter() : new AgyAdapter(),
+    DEMO ? new DemoAdapter(platform)
+      : platform === "claude" ? new ClaudeAdapter() : platform === "codex" ? new CodexAdapter() : new AgyAdapter(),
 });
 
 const clients = new Set<ServerResponse>();
@@ -39,7 +42,7 @@ async function readJson(req: IncomingMessage): Promise<any> {
 
 function json(res: ServerResponse, status: number, data: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
-  res.end(JSON.stringify(data));
+  res.end(JSON.stringify(data ?? { ok: true }));
 }
 
 const server = createServer(async (req, res) => {
@@ -88,7 +91,7 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
 }
 
 server.listen(PORT, "127.0.0.1", async () => {
-  console.log(`Openplan hub listening on ${hubUrl} (data: ${DATA_DIR})`);
+  console.log(`Openplan hub listening on ${hubUrl} (data: ${DATA_DIR}${DEMO ? ", DEMO mode" : ""})`);
   await hub.restore();
 });
 
