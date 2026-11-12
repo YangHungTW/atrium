@@ -64,6 +64,7 @@
   .gate { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13px; } .gate code, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
   .gate pre { max-height: 180px; overflow: auto; background: #111; color: #eee; padding: 8px; border-radius: 6px; font-size: 11px; white-space: pre-wrap; }
   .gateline { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; width: 100%; }
+  .notice { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 8px; background: #fdf3ee; font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .gatehint { width: 100%; font-size: 11px; color: var(--muted); }
   #log { font: 11.5px/1.45 ui-monospace, monospace; max-height: 240px; overflow: auto; white-space: pre-wrap; color: var(--muted); }
   details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
@@ -102,6 +103,7 @@
         <label><input type="checkbox" id="micsend"> auto-send</label>
       </div>
     </form>
+    <div id="nomanager" class="notice" hidden>Nobody is the manager yet, so the box above is switched off. <button type="button" class="small primary" id="hire-manager">Hire a manager</button></div>
     <div id="chat"></div>
   </section>
 
@@ -123,7 +125,7 @@
   <section>
     <h2>Team</h2>
     <div id="employees"></div>
-    <details style="margin-top:8px">
+    <details style="margin-top:8px" id="hirebox">
       <summary>Hire someone</summary>
       <form id="hire" style="margin-top:8px">
         <select name="platform"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="agy">Antigravity</option></select>

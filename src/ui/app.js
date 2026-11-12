@@ -22,6 +22,7 @@ function render() {
   // manager
   const manager = emps.find((e) => e.role === "manager");
   for (const el of $("#instruct").elements) el.disabled = !manager;
+  $("#nomanager").hidden = Boolean(manager);
   $("#instruct textarea").placeholder = manager ? `Tell ${manager.name} what you want done…` : "Hire a manager first, then tell them what you want done.";
 
   // needs you
@@ -242,6 +243,11 @@ if (Speech) {
   });
   document.addEventListener("keyup", (e) => { if (e.code === "Space" && held) { held = false; stop(); } });
 }
+$("#hire-manager").onclick = () => {
+  const box = $("#hirebox"), form = $("#hire");
+  box.open = true; form.role.value = "manager";
+  box.scrollIntoView({ block: "center" }); form.cwd.focus();
+};
 $("#hire").onsubmit = (e) => { e.preventDefault(); post("hire", Object.fromEntries(new FormData(e.target))); e.target.reset(); };
 $("#assign").onsubmit = (e) => { e.preventDefault(); post("assign", Object.fromEntries(new FormData(e.target))); e.target.title.value = ""; };
 $("#search").oninput = (e) => { search = e.target.value; render(); };
