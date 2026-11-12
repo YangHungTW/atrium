@@ -28,7 +28,7 @@ class FakeAdapter implements AgentAdapter {
   finish(stopReason = "end_turn") { this.events.emit({ type: "done", stopReason }); this.events.emit({ type: "status", status: "idle" }); }
 }
 
-function makeHub(opts: { worktreeRoot?: string } = {}) {
+function makeHub(opts: { worktreeRoot?: string; gateTimeoutMs?: number } = {}) {
   const adapters: FakeAdapter[] = [];
   const events: HubEvent[] = [];
   const hub = new Hub({
@@ -41,6 +41,15 @@ function makeHub(opts: { worktreeRoot?: string } = {}) {
   });
   hub.on((e) => events.push(e));
   return { hub, adapters, events };
+}
+
+/** Wait for something the hub does on its own time (a gate command finishing). */
+async function until(ok: () => boolean, ms = 10_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await new Promise((r) => setTimeout(r, 10));
+  }
 }
 
 test("persona is deterministic and avoids taken names", () => {
@@ -312,8 +321,8 @@ test("submit_plan waits for the user; approval assigns, rejection goes back to t
 
   assert.match(hub.submitPlan(a.id, "x", []), /Only the manager/);
   assert.match(hub.submitPlan(m.id, "x", []), /at least one item/);
-  assert.match(hub.submitPlan(m.id, "x", [{ to: "Ghost", title: "t", body: "b" }]), /Unknown workers: Ghost/);
-  assert.match(hub.submitPlan(m.id, "Auth rewrite", [{ to: "mika", title: "Login page", body: "Build it" }, { to: "Mika", title: "Session store", body: "SQLite" }]), /submitted to the user with 2 item/);
+  assert.match(hub.submitPlan(m.id, "x", [{ to: "Ghost", title: "t", body: "b", accept: ["ok"] }]), /Unknown workers: Ghost/);
+  assert.match(hub.submitPlan(m.id, "Auth rewrite", [{ to: "mika", title: "Login page", body: "Build it", accept: ["ok"] }, { to: "Mika", title: "Session store", body: "SQLite", accept: ["ok"] }]), /submitted to the user with 2 item/);
   const plan = hub.snapshot().plans[0];
   assert.equal(plan.items.length, 2);
   assert.equal(mika.prompts.length, 0, "nothing assigned before approval");
@@ -324,7 +333,7 @@ test("submit_plan waits for the user; approval assigns, rejection goes back to t
   assert.match(mgr.prompts.at(-1)!, /# Plan rejected by the user[\s\S]*Reason: too big/);
   assert.equal(mika.prompts.length, 0);
 
-  hub.submitPlan(m.id, "Auth rewrite v2", [{ to: "Mika", title: "Login page", body: "Build it" }]);
+  hub.submitPlan(m.id, "Auth rewrite v2", [{ to: "Mika", title: "Login page", body: "Build it", accept: ["ok"] }]);
   const plan2 = hub.snapshot().plans[0];
   hub.resolvePlan(plan2.id, true);
   const task = hub.snapshot().tasks.find((t) => t.title === "Login page")!;
@@ -338,12 +347,12 @@ test("plan validation: ids, depends_on, cycles, non-workers", async () => {
   const { hub } = makeHub();
   const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
   await hub.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
-  const item = (id: string, depends_on: string[] = []) => ({ id, to: "Mika", title: id, body: id, depends_on });
+  const item = (id: string, depends_on: string[] = []) => ({ id, to: "Mika", title: id, body: id, depends_on, accept: ["ok"] });
   assert.match(hub.submitPlan(m.id, "p", [item("a"), item("a")]), /Duplicate item id a/);
   assert.match(hub.submitPlan(m.id, "p", [item("a", ["zz"])]), /a depends on unknown zz/);
   assert.match(hub.submitPlan(m.id, "p", [item("a", ["b"]), item("b", ["a"])]), /cycle/);
-  assert.match(hub.submitPlan(m.id, "p", [{ to: "Nadia", title: "x", body: "x" }]), /Nadia: not a worker/);
-  assert.match(hub.submitPlan(m.id, "p", [{ to: "Mika", title: "x", body: "x" }, { to: "Mika", title: "y", body: "y", depends_on: ["t1"], check: true }]), /2 item/);
+  assert.match(hub.submitPlan(m.id, "p", [{ to: "Nadia", title: "x", body: "x", accept: ["ok"] }]), /Nadia: not a worker/);
+  assert.match(hub.submitPlan(m.id, "p", [{ to: "Mika", title: "x", body: "x", accept: ["ok"] }, { to: "Mika", title: "y", body: "y", depends_on: ["t1"], check: true }]), /2 item/);
   const plan = hub.snapshot().plans[0];
   assert.deepEqual(plan.items.map((i) => [i.id, i.dependsOn, i.kind, i.status]), [["t1", [], "work", "planned"], ["t2", ["t1"], "check", "planned"]]);
 });
@@ -355,9 +364,9 @@ test("the plan loop: dependencies gate assignment, the cap limits in-flight, the
   const b = await hub.hire({ platform: "agy", cwd: "/tmp", name: "Jun" });
   const [mgr, mika, jun] = adapters;
   hub.submitPlan(m.id, "Greet CLI", [
-    { id: "parser", to: "Mika", title: "Parser", body: "Write the parser" },
-    { id: "cli", to: "Jun", title: "CLI", body: "Write the CLI" },
-    { id: "wire", to: "Jun", title: "Wire up", body: "Connect CLI to parser", depends_on: ["parser", "cli"] },
+    { id: "parser", to: "Mika", title: "Parser", body: "Write the parser", accept: ["ok"] },
+    { id: "cli", to: "Jun", title: "CLI", body: "Write the CLI", accept: ["ok"] },
+    { id: "wire", to: "Jun", title: "Wire up", body: "Connect CLI to parser", depends_on: ["parser", "cli"], accept: ["ok"] },
     { id: "check", to: "Mika", title: "Verify", body: "Run the suite", depends_on: ["wire"], check: true },
   ]);
   const plan = hub.snapshot().plans[0];
@@ -397,8 +406,8 @@ test("the plan loop: a failed item blocks its dependents; the manager can retry;
   const a = await hub.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
   const [mgr, mika] = adapters;
   hub.submitPlan(m.id, "Two steps", [
-    { id: "t1", to: "Mika", title: "First", body: "Do first" },
-    { id: "t2", to: "Mika", title: "Second", body: "Do second", depends_on: ["t1"] },
+    { id: "t1", to: "Mika", title: "First", body: "Do first", accept: ["ok"] },
+    { id: "t2", to: "Mika", title: "Second", body: "Do second", depends_on: ["t1"], accept: ["ok"] },
   ]);
   const plan = hub.snapshot().plans[0];
   hub.resolvePlan(plan.id, true);
@@ -442,7 +451,7 @@ test("plans and their progress survive a restart; an interrupted item is re-assi
   const hub1 = mk();
   const m = await hub1.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
   const a = await hub1.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
-  hub1.submitPlan(m.id, "Persist", [{ id: "t1", to: "Mika", title: "First", body: "Do first" }, { id: "t2", to: "Mika", title: "Second", body: "Do second", depends_on: ["t1"] }]);
+  hub1.submitPlan(m.id, "Persist", [{ id: "t1", to: "Mika", title: "First", body: "Do first", accept: ["ok"] }, { id: "t2", to: "Mika", title: "Second", body: "Do second", depends_on: ["t1"], accept: ["ok"] }]);
   hub1.resolvePlan(hub1.snapshot().plans[0].id, true);
   hub1.reportDone(a.id, "first done");
   adapters[1].finish();
@@ -520,8 +529,8 @@ test("work outside a plan is committed on the worker's branch and lands when the
 test("plan items are integrated into the plan branch; dependents start from it; the user lands the result", async () => {
   const { hub, root, m, a, b, mgr, mika, jun } = await makeOffice();
   hub.submitPlan(m.id, "Greet", [
-    { id: "lib", to: "Mika", title: "Library", body: "Write lib.js" },
-    { id: "cli", to: "Jun", title: "CLI", body: "Write cli.js" },
+    { id: "lib", to: "Mika", title: "Library", body: "Write lib.js", accept: ["ok"] },
+    { id: "cli", to: "Jun", title: "CLI", body: "Write cli.js", accept: ["ok"] },
     { id: "check", to: "Mika", title: "Verify", body: "Run it", depends_on: ["lib", "cli"], check: true },
   ]);
   const plan = hub.snapshot().plans[0];
@@ -565,8 +574,8 @@ test("plan items are integrated into the plan branch; dependents start from it; 
 test("an item that conflicts with integrated work goes back to its worker once, with the markers in place", async () => {
   const { hub, root, m, a, b, mgr, mika, jun } = await makeOffice();
   hub.submitPlan(m.id, "Readme", [
-    { id: "intro", to: "Mika", title: "Intro", body: "Rewrite the title" },
-    { id: "usage", to: "Jun", title: "Usage", body: "Rewrite the title too" },
+    { id: "intro", to: "Mika", title: "Intro", body: "Rewrite the title", accept: ["ok"] },
+    { id: "usage", to: "Jun", title: "Usage", body: "Rewrite the title too", accept: ["ok"] },
   ]);
   const plan = hub.snapshot().plans[0];
   hub.resolvePlan(plan.id, true);
@@ -603,9 +612,9 @@ test("an item that conflicts with integrated work goes back to its worker once, 
 test("leftover conflict markers fail the item; a failed turn keeps its work on the item branch for the retry", async () => {
   const { hub, root, m, a, b, mgr, mika, jun } = await makeOffice();
   hub.submitPlan(m.id, "Readme", [
-    { id: "intro", to: "Mika", title: "Intro", body: "Rewrite the title" },
-    { id: "usage", to: "Jun", title: "Usage", body: "Rewrite the title too" },
-    { id: "extra", to: "Mika", title: "Extra", body: "Add extra.txt", depends_on: ["intro"] },
+    { id: "intro", to: "Mika", title: "Intro", body: "Rewrite the title", accept: ["ok"] },
+    { id: "usage", to: "Jun", title: "Usage", body: "Rewrite the title too", accept: ["ok"] },
+    { id: "extra", to: "Mika", title: "Extra", body: "Add extra.txt", depends_on: ["intro"], accept: ["ok"] },
   ]);
   const plan = hub.snapshot().plans[0];
   hub.resolvePlan(plan.id, true);
@@ -653,4 +662,226 @@ test("firing a worker removes the worktree and keeps unlanded work on its branch
   assert.ok(!existsSync(wa) && !existsSync(wb));
   assert.equal(git(root, ["ls-tree", "--name-only", branchA]), "NOTES.md\nREADME.md\nlater.txt");
   assert.ok(!branchExists(root, branchB), "a branch with nothing on it is removed");
+});
+
+// ---- acceptance criteria, check verdicts and the gate -----------------------
+
+test("work items need acceptance criteria; the worker and the check get them", async () => {
+  const { hub, adapters } = makeHub();
+  const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
+  const a = await hub.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
+  const b = await hub.hire({ platform: "agy", cwd: "/tmp", name: "Jun" });
+  const [, mika, jun] = adapters;
+  assert.match(hub.submitPlan(m.id, "p", [{ id: "a", to: "Mika", title: "x", body: "x", accept: ["ok"] }, { id: "b", to: "Mika", title: "y", body: "y" }, { id: "c", to: "Jun", title: "z", body: "z", accept: [" "] }]), /No acceptance criteria for b, c\. Give every work item accept/);
+  assert.match(hub.submitPlan(m.id, "p", [{ id: "gate", to: "Mika", title: "x", body: "x", accept: ["ok"] }]), /"gate" is reserved/);
+  assert.equal(hub.snapshot().plans.length, 0, "a rejected submission leaves no plan behind");
+
+  assert.match(hub.submitPlan(m.id, "Limit flag", [
+    { id: "flag", to: "Mika", title: "Add --limit", body: "Parse it", accept: ["`greet --limit 2` prints two names and exits 0", "`greet --limit 0` exits 2"] },
+    { id: "docs", to: "Mika", title: "Document it", body: "README", depends_on: ["flag"], accept: "README shows --limit" },
+    { id: "verify", to: "Jun", title: "Verify", body: "Check it", depends_on: ["docs"], check: true, accept: ["npm test exits 0"] },
+  ], " npm test "), /3 item\(s\) and the gate `npm test`/);
+  const plan = hub.snapshot().plans[0];
+  assert.equal(plan.gate, "npm test");
+  assert.deepEqual(plan.items.map((i) => i.accept), [["`greet --limit 2` prints two names and exits 0", "`greet --limit 0` exits 2"], ["README shows --limit"], ["npm test exits 0"]]);
+
+  hub.resolvePlan(plan.id, true, undefined, ""); // the user removes the gate when approving
+  assert.equal(plan.gate, undefined);
+  assert.match(mika.prompts[0], /Acceptance criteria \(the item is done only when every one holds[\s\S]*- `greet --limit 2` prints two names and exits 0\n- `greet --limit 0` exits 2/);
+  hub.reportDone(a.id, "flag added"); mika.finish();
+  hub.reportDone(a.id, "documented"); mika.finish();
+  // The check gets the criteria of everything it depends on, also transitively, and its own.
+  assert.match(jun.prompts[0], /Acceptance criteria to verify, one by one[\s\S]*- \[flag\] `greet --limit 2` prints two names and exits 0\n- \[flag\] `greet --limit 0` exits 2\n- \[docs\] README shows --limit\n- npm test exits 0\nPASS only if every criterion holds[\s\S]*verdict "pass" or "fail"/);
+  hub.reportDone(b.id, "all four hold", "pass"); jun.finish();
+  assert.equal(plan.items[2].summary, "PASS: all four hold");
+  assert.equal(plan.status, "done");
+  assert.match(adapters[0].prompts[0], /# Plan "Limit flag" finished[\s\S]*No gate command ran for this plan/);
+});
+
+test("a check passes only with an explicit PASS: FAIL or no verdict fails the item and stops the plan", async () => {
+  const { hub, adapters } = makeHub();
+  const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
+  const a = await hub.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
+  const [mgr, mika] = adapters;
+  const run = (title: string) => {
+    hub.submitPlan(m.id, title, [{ id: "t1", to: "Mika", title: "Work", body: "w", accept: ["ok"] }, { id: "v", to: "Mika", title: "Verify", body: "v", depends_on: ["t1"], check: true }]);
+    const plan = hub.snapshot().plans.find((p) => p.title === title)!;
+    hub.resolvePlan(plan.id, true);
+    hub.reportDone(a.id, "worked"); mika.finish();
+    return plan;
+  };
+
+  const failed = run("Says fail");
+  hub.reportDone(a.id, "FAIL: `greet --limit 2` exits 1"); mika.finish();
+  assert.equal(failed.items[1].status, "failed");
+  assert.equal(failed.status, "blocked");
+  assert.match(mgr.prompts[0], /# Plan "Says fail" is stuck[\s\S]*- v \[check\] "Verify" \(Mika, Claude Code\): failed — FAIL: `greet --limit 2` exits 1/);
+  mgr.finish();
+
+  const silent = run("Says nothing clear");
+  hub.reportDone(a.id, "Looked at it, the errors are expected."); mika.finish();
+  assert.equal(silent.items[1].status, "failed");
+  assert.match(silent.items[1].summary!, /^the check ended without a PASS or FAIL verdict\nLooked at it/);
+
+  const noReport = run("Ends without a report");
+  mika.events.emit({ type: "text", text: "seems fine" }); mika.finish();
+  assert.equal(noReport.items[1].status, "failed");
+
+  const argWins = run("Verdict argument wins");
+  hub.reportDone(a.id, "Passed two of three, the third errors", "fail"); mika.finish();
+  assert.equal(argWins.items[1].status, "failed");
+  assert.equal(argWins.items[1].summary, "FAIL: two of three, the third errors");
+
+  const passed = run("Says pass");
+  hub.reportDone(a.id, "**PASS** 30 tests"); mika.finish();
+  assert.equal(passed.items[1].status, "done");
+  assert.equal(passed.status, "done");
+});
+
+test("the gate: the hub runs the approved command itself; a failure reopens the work; exit 0 finishes the plan", async () => {
+  const { hub, adapters, events } = makeHub();
+  const dir = tmp();
+  const m = await hub.hire({ platform: "codex", cwd: dir, role: "manager", name: "Nadia" });
+  const a = await hub.hire({ platform: "claude", cwd: dir, name: "Mika" });
+  const [mgr, mika] = adapters;
+  hub.submitPlan(m.id, "Ship it", [{ id: "t1", to: "Mika", title: "Write ok.txt", body: "Write it", accept: ["ok.txt exists"] }], "echo checking; cat ok.txt");
+  const plan = hub.snapshot().plans[0];
+  hub.resolvePlan(plan.id, true);
+  assert.match(hub.retryItem(m.id, plan.id, "gate"), /no failed gate/);
+
+  // Mika says it is done, but wrote nothing: the worker's word does not finish the plan.
+  hub.reportDone(a.id, "ok.txt written"); mika.finish();
+  assert.equal(plan.items[0].status, "done");
+  assert.equal(plan.status, "gating");
+  assert.equal(plan.gateRun?.status, "running");
+  assert.equal(mgr.prompts.length, 0, "the manager hears only once the gate has run");
+  assert.throws(() => hub.landPlan(plan.id), /no branch to land|only a finished plan/);
+  await until(() => plan.status !== "gating");
+  assert.equal(plan.status, "blocked");
+  assert.equal(plan.gateRun?.status, "failed");
+  assert.deepEqual(plan.gateRun?.results.map((r) => [r.dir, r.exitCode, r.timedOut]), [[dir, 1, false]]);
+  assert.match(plan.gateRun!.results[0].output, /checking[\s\S]*ok\.txt/);
+  assert.match(mgr.prompts[0], /# Plan "Ship it" is stuck[\s\S]*- t1 "Write ok\.txt" \(Mika, Claude Code\): done — ok\.txt written[\s\S]*# Gate failed\nThe office itself ran `echo checking; cat ok\.txt` on the result:\n- in .*: exit 1\nOutput \(last lines\):[\s\S]*ok\.txt[\s\S]*does not pass the gate[\s\S]*retry_item\(plan_id, "gate"\)/);
+  mgr.finish();
+
+  // Running the gate again without a fix fails again, and the manager hears again.
+  assert.match(hub.retryItem(m.id, plan.id, "gate"), /gate is running again/);
+  assert.equal(plan.status, "gating");
+  await until(() => plan.status !== "gating");
+  assert.equal(plan.status, "blocked");
+  assert.equal(mgr.prompts.length, 2);
+  mgr.finish();
+
+  // The manager reopens the item that was "done"; its worker gets the gate's output.
+  assert.match(hub.retryItem(m.id, plan.id, "t1", "the file is missing"), /back in the plan; the gate runs again/);
+  assert.equal(plan.status, "running");
+  assert.equal(plan.items[0].status, "running");
+  assert.match(mika.prompts[1], /reported done and integrated, but the office's gate \(`echo checking; cat ok\.txt`\) then failed[\s\S]*Note from the manager: the file is missing\nGate output \(last lines\):[\s\S]*ok\.txt/);
+  writeFileSync(join(dir, "ok.txt"), "fine\n");
+  hub.reportDone(a.id, "really written now"); mika.finish();
+  await until(() => plan.status !== "gating");
+  assert.equal(plan.status, "done");
+  assert.equal(plan.gateRun?.status, "passed");
+  assert.match(mgr.prompts[2], /# Plan "Ship it" finished[\s\S]*# Gate passed[\s\S]*exit 0/);
+  assert.doesNotMatch(mgr.prompts[2], /No gate command ran|Output \(last lines\)/);
+  assert.match(hub.retryItem(m.id, plan.id, "t1"), /is done; only failed or blocked/);
+  assert.deepEqual(events.filter((e) => e.type === "plan").map((e) => (e as any).plan.id).filter((id) => id !== plan.id), []);
+});
+
+test("the gate: a command that runs too long fails; the user can correct and re-run it, or cancel while it runs", async () => {
+  const { hub, adapters } = makeHub({ gateTimeoutMs: 150 });
+  const dir = tmp();
+  const m = await hub.hire({ platform: "codex", cwd: dir, role: "manager", name: "Nadia" });
+  const a = await hub.hire({ platform: "claude", cwd: dir, name: "Mika" });
+  const [mgr, mika] = adapters;
+  hub.submitPlan(m.id, "Slow", [{ id: "t1", to: "Mika", title: "Work", body: "w", accept: ["ok"] }]);
+  const plan = hub.snapshot().plans[0];
+  assert.equal(plan.gate, undefined);
+  hub.resolvePlan(plan.id, true, undefined, "sleep 20"); // the user adds the gate when approving
+  assert.throws(() => hub.rerunGate(plan.id), /no failed gate/);
+  hub.reportDone(a.id, "done"); mika.finish();
+  await until(() => plan.status !== "gating");
+  assert.equal(plan.status, "blocked");
+  assert.deepEqual([plan.gateRun?.results[0].exitCode, plan.gateRun?.results[0].timedOut], [null, true]);
+  assert.match(mgr.prompts[0], /# Gate failed[\s\S]*killed after the time limit/);
+  mgr.finish();
+
+  hub.rerunGate(plan.id, "echo fixed command");
+  assert.equal(plan.gate, "echo fixed command");
+  await until(() => plan.status !== "gating");
+  assert.equal(plan.status, "done");
+  mgr.finish();
+
+  // Cancelling while the gate runs stops it; its result is not reported.
+  hub.submitPlan(m.id, "Cancelled", [{ id: "t1", to: "Mika", title: "Work", body: "w", accept: ["ok"] }], "sleep 20");
+  const second = hub.snapshot().plans[1];
+  hub.resolvePlan(second.id, true);
+  hub.reportDone(a.id, "done"); mika.finish();
+  assert.equal(second.status, "gating");
+  const before = mgr.prompts.length;
+  hub.cancelPlan(second.id);
+  assert.equal(second.status, "cancelled");
+  assert.equal(second.gateRun?.status, "cancelled");
+  mgr.finish();
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(second.status, "cancelled");
+  assert.deepEqual(mgr.prompts.slice(before).map((p) => /# Plan cancelled by the user/.test(p)), [true]);
+});
+
+test("the gate starts over after a restart", async () => {
+  const dir = tmp();
+  const path = join(tmp(), "gate.sqlite");
+  const adapters: FakeAdapter[] = [];
+  const mk = () => new Hub({ store: new Store(path), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new FakeAdapter(p); adapters.push(a); return a; } });
+  const hub1 = mk();
+  const m = await hub1.hire({ platform: "codex", cwd: dir, role: "manager", name: "Nadia" });
+  const a = await hub1.hire({ platform: "claude", cwd: dir, name: "Mika" });
+  hub1.submitPlan(m.id, "Restart", [{ id: "t1", to: "Mika", title: "Work", body: "w", accept: ["ok"] }], "test -f go.txt || sleep 20");
+  hub1.resolvePlan(hub1.snapshot().plans[0].id, true);
+  hub1.reportDone(a.id, "done"); adapters[1].finish();
+  assert.equal(hub1.snapshot().plans[0].status, "gating");
+  await hub1.shutdown();
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(hub1.snapshot().plans[0].status, "gating", "an interrupted gate decides nothing");
+
+  writeFileSync(join(dir, "go.txt"), "");
+  const hub2 = mk();
+  await hub2.restore();
+  const plan = hub2.snapshot().plans[0];
+  assert.equal(plan.status, "gating");
+  await until(() => plan.status !== "gating");
+  assert.equal(plan.status, "done");
+  assert.equal(plan.gateRun?.status, "passed");
+});
+
+test("worktrees: the gate tests the plan branch in a throwaway checkout, never the user's checkout", async () => {
+  const { hub, root, worktreeRoot, m, a, mgr, mika } = await makeOffice();
+  hub.submitPlan(m.id, "Lib", [{ id: "lib", to: "Mika", title: "Write lib.js", body: "Write it", accept: ["lib.js exports 42"] }], `node -e "process.exit(require('./lib.js') === 42 ? 0 : 1)"`);
+  const plan = hub.snapshot().plans[0];
+  hub.resolvePlan(plan.id, true);
+  const desk = hub.snapshot().employees.find((e) => e.id === a.id)!.worktree!;
+  writeFileSync(join(desk, "lib.js"), "module.exports = 41;\n");
+  hub.reportDone(a.id, "lib written"); mika.finish();
+  assert.equal(plan.status, "gating");
+  await until(() => plan.status !== "gating");
+  assert.equal(plan.status, "blocked", "the integrated result is wrong although the item is done");
+  assert.equal(plan.gateRun?.results[0].exitCode, 1);
+  assert.equal(plan.gateRun?.results[0].commit, headOf(root, plan.branch!), "the gate ran on the plan branch");
+  assert.ok(!existsSync(join(root, "lib.js")), "nothing reached the user's checkout");
+  assert.ok(!existsSync(join(worktreeRoot, `gate-${plan.id.slice(0, 8)}-1`)), "the gate's checkout is removed");
+  assert.doesNotMatch(git(root, ["worktree", "list"]), /gate-/);
+  assert.throws(() => hub.landPlan(plan.id), /only a finished plan can be landed/);
+  assert.match(mgr.prompts[0], /# Gate failed[\s\S]*on the integrated result \(branch openplan\/plan-/);
+  mgr.finish();
+
+  // Reopened, the worker starts from the integrated result; the fix is integrated and gated again.
+  hub.retryItem(m.id, plan.id, "lib", "it must export 42");
+  assert.equal(readFileSync(join(desk, "lib.js"), "utf8"), "module.exports = 41;\n");
+  writeFileSync(join(desk, "lib.js"), "module.exports = 42;\n");
+  hub.reportDone(a.id, "fixed"); mika.finish();
+  await until(() => plan.status !== "gating");
+  assert.equal(plan.status, "done");
+  assert.equal(plan.gateRun?.results[0].commit, headOf(root, plan.branch!));
+  hub.landPlan(plan.id);
+  assert.equal(readFileSync(join(root, "lib.js"), "utf8"), "module.exports = 42;\n");
 });

@@ -33,7 +33,8 @@ npm test
 Environment variables: `OPENPLAN_PORT` (default 4800), `OPENPLAN_DATA` (default `./data`),
 `OPENPLAN_CLAUDE_BIN` / `OPENPLAN_CODEX_BIN` / `OPENPLAN_AGY_BIN` to point at a specific binary,
 `OPENPLAN_WORKTREES=0` to let everyone work in the project directory itself (see
-[Worktrees and landing](#worktrees-and-landing)).
+[Worktrees and landing](#worktrees-and-landing)), `OPENPLAN_GATE_TIMEOUT` (seconds, default 600)
+for a plan's gate command (see [Acceptance criteria and the gate](#acceptance-criteria-and-the-gate)).
 
 The hub binds to localhost only and has no authentication.
 
@@ -104,8 +105,9 @@ unclear work goes through a meeting:
    read the code, call `propose(text)` once, change nothing. Attendees gather at HQ on the map.
 2. When every attendee has proposed or ended their turn, the manager gets one "Meeting
    results" message with all proposals.
-3. The manager merges them and calls `submit_plan(title, items)`. The plan shows up under
-   "Needs you" with one line per task; nothing is assigned until you approve it. A rejection
+3. The manager merges them and calls `submit_plan(title, items, gate)`. The plan shows up under
+   "Needs you" with one line per task, each task's acceptance criteria and the gate command;
+   nothing is assigned until you approve it. A rejection
    (with an optional reason) goes back to the manager as a message.
 
 Verified end to end on 2026-11-11 with a Codex manager, an agy worker and a Codex worker: the
@@ -127,7 +129,8 @@ coordinator hears once):
   downstream `blocked`; items that do not depend on it keep going.
 - An item with `check: true` is a checkpoint: its body says what to verify and the worker is
   told to report PASS or FAIL with findings, not to extend the work. Plans are expected to end
-  with one.
+  with one. What it verifies, and what makes a plan `done`, is described under
+  [Acceptance criteria and the gate](#acceptance-criteria-and-the-gate).
 - When every item is terminal the manager gets ONE message listing each item's result. A
   finished plan is summarised to you; a stuck plan is the manager's call: `retry_item(plan_id,
   item_id, note)` re-runs a failed item with a fresh instruction (its blocked dependents
@@ -195,6 +198,54 @@ parallel items each added a CLI flag to the same three files. The first to finis
 the second conflicted, went back to its worker with the markers in place, was resolved and
 merged about three minutes later; the check then ran on the merged result (30 tests) and
 passed. The project's checkout did not move until Land was pressed.
+
+### Acceptance criteria and the gate
+
+A worker saying "done" and a checker saying "PASS" are both reports. In the first real run of
+the plan loop a check item reported PASS although the two commands it was asked to run had
+exited 1. Three things now stand between a report and a finished plan:
+
+- **Acceptance criteria.** Every work item in `submit_plan` must carry `accept`: a list of
+  observable conditions ("`greet --limit 2` prints two names and exits 0"). A plan without
+  them is rejected back to the manager. You see them on the plan before you approve it, the
+  worker gets them with the task, and a check item gets the criteria of everything it depends
+  on (also transitively) to go through one by one.
+- **Verdicts are explicit.** A check item is `done` only if its report starts with PASS (or
+  `report_done` is called with `verdict: "pass"`). FAIL, or no clear verdict, fails the item,
+  which blocks the plan and wakes the manager like any other failure. The check is told that a
+  command that errors where a criterion expects success is a FAIL.
+- **The gate.** A plan can carry one shell command, typically the project's real test or build
+  command. When every item is done the hub runs it itself and the plan becomes `done` only if
+  it exits 0. No agent is involved in that decision.
+
+How the gate runs:
+
+- The manager proposes the command in `submit_plan`; it is shown in the approval form, where
+  you can edit it, add one, or clear it. **The hub runs it through your shell with your
+  permissions and without a permission prompt; approving the plan is approving that command.**
+  Read it like you would read a command an agent asks to run. A plan with no gate still
+  works; it is marked "no gate: rests on the workers' own reports" and the manager is told to
+  say so.
+- In a git project it runs in a throwaway checkout of the plan branch (under
+  `<data>/worktrees/gate-*`, removed afterwards), so it tests the integrated result and never
+  your checkout. That checkout has only tracked files: no `node_modules`, no `.env`, no build
+  output, so the command has to include its own setup (`npm ci && npm test`). Without
+  worktrees it runs in the project directory itself.
+- `CI=1` is set, stdin is closed, and the command is killed with everything it started after
+  `OPENPLAN_GATE_TIMEOUT` seconds (default 600). The last 8000 characters of output are kept.
+- While it runs the plan is `gating`. A failure (non-zero exit, time limit, could not start)
+  leaves the plan `blocked`, and a blocked plan cannot be landed. The manager gets the command, the exit code
+  and the end of the output, and can `retry_item(plan_id, item_id, note)` on the item that
+  caused it (a `done` item can be reopened only in this situation; its worker continues from
+  the integrated result and gets the gate output), `retry_item(plan_id, "gate")` when the
+  failure was transient, cancel, or ask you. In the Plans section you see the result and the
+  output, and **Re-run** lets you run it again or correct the command.
+- A hub restart while the gate is running starts the gate over.
+
+What this does not do yet: nothing stops the manager from giving the check to the same worker
+who wrote the code (it is only told not to), criteria are checked by an agent rather than
+turned into commands, and the gate is one command per plan, not per item. Verified so far by
+the test suite and by hand in demo mode; not yet with real agents.
 
 ## Commands
 

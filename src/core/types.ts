@@ -123,6 +123,11 @@ export interface PlanItem {
   dependsOn: string[];
   /** A check verifies the items it depends on (tests, review) instead of building something. */
   kind: "work" | "check";
+  /**
+   * Acceptance criteria: observable statements that must hold for the item to count as done.
+   * The user sees them when approving the plan; the worker and the check items get them.
+   */
+  accept?: string[];
   status: PlanItemStatus;
   taskId?: string;
   summary?: string;
@@ -136,18 +141,37 @@ export interface PlanItem {
   reworks?: number;
 }
 
+/** One run of a plan's gate command by the hub itself, once per project directory of the plan. */
+export interface GateRun {
+  status: "running" | "passed" | "failed" | "cancelled";
+  command: string;
+  startedAt: number;
+  endedAt?: number;
+  /** `output` is the tail of stdout+stderr; `commit` is the plan-branch commit that was tested (worktree mode). */
+  results: { dir: string; commit?: string; exitCode: number | null; timedOut: boolean; output: string }[];
+}
+
 /**
  * A plan the manager submits. Nothing is assigned until the user approves it; after that the
  * hub schedules it: items whose dependencies are done are assigned (up to a cap in flight), a
  * failed item blocks its dependents, and the manager hears about the whole plan once, when it
- * is finished or stuck.
+ * is finished or stuck. With a `gate`, "finished" is decided by the hub: when every item is
+ * done it runs the command on the result itself, and only exit code 0 makes the plan done.
  */
 export interface Plan {
   id: string;
   title: string;
   proposedBy: string;
   items: PlanItem[];
-  status: "proposed" | "running" | "done" | "blocked" | "rejected" | "cancelled";
+  status: "proposed" | "running" | "gating" | "done" | "blocked" | "rejected" | "cancelled";
+  /**
+   * A shell command proposed by the manager and approved (or edited) by the user with the
+   * plan. The hub runs it, not an agent, so no agent's word is needed to call the plan done.
+   */
+  gate?: string;
+  gateRun?: GateRun;
+  /** The project directories of the workers that got items; the gate runs once for each. */
+  dirs?: string[];
   /**
    * Worktree mode: finished items are merged into this branch (one per repository in
    * `repos`), never into the user's checkout. The user lands it when the plan is done.

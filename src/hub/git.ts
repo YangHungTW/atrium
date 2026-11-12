@@ -2,7 +2,7 @@
 // integrate finished work. All calls are synchronous: the hub is single-threaded, so
 // integrations are serialized for free (one car at a time, in merge-train terms).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 
 export interface GitResult { ok: boolean; out: string; err: string }
@@ -46,6 +46,16 @@ export function ensureWorktree(root: string, path: string, branch: string): void
 
 export function removeWorktree(root: string, path: string): void {
   tryGit(root, ["worktree", "remove", "--force", path]);
+}
+
+/** A throwaway worktree of `root` at `path` with `ref` checked out detached; replaces whatever was at `path`. Returns its commit. */
+export function scratchWorktree(root: string, path: string, ref: string): string {
+  removeWorktree(root, path);
+  rmSync(path, { recursive: true, force: true });
+  tryGit(root, ["worktree", "prune"]);
+  mkdirSync(dirname(path), { recursive: true });
+  git(root, ["worktree", "add", "-f", "--detach", path, ref]);
+  return headOf(path);
 }
 
 /**

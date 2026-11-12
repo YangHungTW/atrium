@@ -4,12 +4,13 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type {
-  AgentAdapter, AgentEvent, Decision, Employee, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Task,
+  AgentAdapter, AgentEvent, Decision, Employee, GateRun, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Task,
 } from "../core/types.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
-import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, tryGit, unmerged } from "./git.ts";
+import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged } from "./git.ts";
+import { runCommand } from "./gate.ts";
 
 export type HubEvent =
   | { type: "employee"; employee: Employee }
@@ -43,6 +44,8 @@ export interface HubOptions {
    * project is not a git repository) everyone works in the project directory itself.
    */
   worktreeRoot?: string;
+  /** How long a plan's gate command may run before it is killed and counts as failed (default 10 minutes). */
+  gateTimeoutMs?: number;
 }
 
 /** A worker's own worktree: `path` is the worktree root, `root` the project's repository. */
@@ -52,6 +55,11 @@ const TERMINAL: ReadonlySet<PlanItem["status"]> = new Set(["done", "failed", "bl
 const FAILED: ReadonlySet<PlanItem["status"]> = new Set(["failed", "blocked", "cancelled"]);
 /** How often the hub sends an item back by itself to resolve conflicts before the manager hears. */
 const MAX_REWORKS = 1;
+/** The item id that stands for the plan's gate in retry_item. */
+const GATE_ID = "gate";
+/** A check's verdict is the first word of its summary. */
+const VERDICT = /^\W*(pass|fail)(ed|ure|s)?\b/i;
+const tail = (text: string, max = 3000): string => (text.length > max ? `…${text.slice(-max)}` : text) || "(no output)";
 
 export class Hub {
   #opts: HubOptions;
@@ -69,6 +77,8 @@ export class Hub {
   #desks = new Map<string, Desk>();
   /** Tasks that started on an item branch which already held an earlier attempt. */
   #resumed = new Set<string>();
+  /** Gate commands that are running, by plan id. */
+  #gates = new Map<string, AbortController>();
 
   constructor(opts: HubOptions) {
     this.#opts = opts;
@@ -95,7 +105,7 @@ export class Hub {
   /**
    * Restart every employee persisted from a previous run. Turns do not survive a restart, so
    * running tasks are closed; a plan item that was running is put back in the plan and
-   * re-assigned with a fresh instruction once its worker is up.
+   * re-assigned with a fresh instruction once its worker is up. A gate that was running starts over.
    */
   async restore(): Promise<void> {
     for (const e of this.#opts.store.listEmployees()) await this.#spawn({ ...e, status: "starting" });
@@ -107,11 +117,16 @@ export class Hub {
       this.#events.emit({ type: "task", task: t });
       if (item) { item.status = "planned"; item.taskId = undefined; }
     }
-    for (const p of this.#plans.values()) if (p.status === "running") this.#schedule(p);
+    for (const p of this.#plans.values()) {
+      if (p.status === "running") this.#schedule(p);
+      else if (p.status === "gating") this.#startGate(p);
+    }
   }
 
   /** Stop every agent process without forgetting the employees (they restart on the next run). */
   async shutdown(): Promise<void> {
+    for (const ctl of this.#gates.values()) ctl.abort(); // the plan stays "gating"; the gate starts over on the next run
+    this.#gates.clear();
     await Promise.all([...this.#adapters.values()].map((a) => a.stop().catch(() => {})));
     this.#adapters.clear();
   }
@@ -368,12 +383,17 @@ export class Hub {
     this.#events.emit({ type: "permission_resolved", id: permissionId, decision });
   }
 
-  /** Approve a plan: the hub starts scheduling it. Reject: the manager hears why. */
-  resolvePlan(planId: string, approved: boolean, note?: string): void {
+  /**
+   * Approve a plan: the hub starts scheduling it. Reject: the manager hears why. `gate`, when
+   * given, replaces the gate command the manager proposed (an empty string removes it): the
+   * hub will run that command by itself, so the user has the last word on it.
+   */
+  resolvePlan(planId: string, approved: boolean, note?: string, gate?: string): void {
     const plan = this.#plans.get(planId);
     if (!plan || plan.status !== "proposed") throw new Error(`unknown plan ${planId}`);
     this.#events.emit({ type: "plan_resolved", id: planId, approved });
     if (approved) {
+      if (gate !== undefined) plan.gate = gate.trim() || undefined;
       plan.status = "running";
       this.#schedule(plan);
       return;
@@ -392,6 +412,9 @@ export class Hub {
     if (!plan) throw new Error(`unknown plan ${planId}`);
     for (const t of this.#tasks.values()) if (t.planId === plan.id && t.status === "queued") this.#updateTask(t, { status: "cancelled" }, true);
     for (const i of plan.items) if (!TERMINAL.has(i.status) && i.status !== "running") i.status = "cancelled";
+    this.#gates.get(plan.id)?.abort();
+    this.#gates.delete(plan.id);
+    if (plan.gateRun?.status === "running") Object.assign(plan.gateRun, { status: "cancelled", endedAt: Date.now() });
     plan.status = "cancelled";
     this.#savePlan(plan);
     const m = this.#employees.get(plan.proposedBy);
@@ -418,28 +441,109 @@ export class Hub {
         if (!deps.every((d) => d.status === "done")) continue;
         const to = this.#byName(item.to);
         if (!to || to.role !== "worker") { item.status = "failed"; item.summary = `no worker named ${item.to}`; changed = true; continue; }
+        plan.dirs ??= [];
+        if (!plan.dirs.includes(to.cwd)) plan.dirs.push(to.cwd);
         this.assign({ assigneeId: to.id, title: item.title, body: this.#itemBody(plan, item), createdBy: plan.proposedBy, planId: plan.id, itemId: item.id });
         changed = true;
         break; // re-count in-flight
       }
     }
-    if (plan.items.every((i) => TERMINAL.has(i.status))) {
-      plan.status = plan.items.every((i) => i.status === "done") ? "done" : "blocked";
-      this.#savePlan(plan);
-      this.#reportPlan(plan);
-    } else this.#savePlan(plan);
+    if (!plan.items.every((i) => TERMINAL.has(i.status))) return this.#savePlan(plan);
+    const allDone = plan.items.every((i) => i.status === "done");
+    if (allDone && plan.gate) return this.#startGate(plan);
+    plan.status = allDone ? "done" : "blocked";
+    this.#savePlan(plan);
+    this.#reportPlan(plan);
+  }
+
+  // ---- the gate ---------------------------------------------------------
+  // Every item being done only means every worker said so. With a gate the hub checks the
+  // result itself: it runs the command the user approved with the plan, on the integrated
+  // result, and only exit code 0 makes the plan done.
+
+  #startGate(plan: Plan): void {
+    this.#gates.get(plan.id)?.abort();
+    const ctl = new AbortController();
+    this.#gates.set(plan.id, ctl);
+    const run: GateRun = { status: "running", command: plan.gate!, startedAt: Date.now(), results: [] };
+    Object.assign(plan, { status: "gating", gateRun: run });
+    this.#savePlan(plan);
+    void this.#runGate(plan, run, ctl.signal)
+      .catch((err) => { run.results.push({ dir: "", exitCode: null, timedOut: false, output: `the office could not run the gate: ${err.message}` }); })
+      .then(() => {
+        if (this.#gates.get(plan.id) === ctl) this.#gates.delete(plan.id);
+        if (ctl.signal.aborted || plan.gateRun !== run || plan.status !== "gating") return; // cancelled, superseded or shutting down
+        const passed = run.results.length > 0 && run.results.every((r) => r.exitCode === 0);
+        Object.assign(run, { status: passed ? "passed" : "failed", endedAt: Date.now() });
+        plan.status = passed ? "done" : "blocked";
+        this.#savePlan(plan);
+        this.#reportPlan(plan);
+      });
+  }
+
+  /**
+   * Run the gate once per project directory of the plan, stopping at the first failure. In
+   * worktree mode it runs in a throwaway checkout of the plan branch (so it tests exactly
+   * what Land would merge, and never the user's checkout); otherwise in the directory itself.
+   */
+  async #runGate(plan: Plan, run: GateRun, signal: AbortSignal): Promise<void> {
+    for (const [n, dir] of (plan.dirs ?? []).entries()) {
+      const repo = repoOf(dir);
+      const path = this.#opts.worktreeRoot && plan.branch && repo && plan.repos?.includes(repo.root)
+        ? join(this.#opts.worktreeRoot, `gate-${plan.id.slice(0, 8)}-${n + 1}`) : undefined;
+      try {
+        const commit = path ? scratchWorktree(repo!.root, path, plan.branch!) : undefined;
+        const r = await runCommand(run.command, path ? join(path, repo!.prefix) : dir, { timeoutMs: this.#opts.gateTimeoutMs ?? 600_000, signal });
+        if (signal.aborted) return;
+        run.results.push({ dir, commit, ...r });
+        if (r.exitCode !== 0) return;
+      } finally {
+        if (path) removeWorktree(repo!.root, path);
+      }
+    }
+  }
+
+  /** The user runs a failed gate again, optionally with a corrected command. */
+  rerunGate(planId: string, gate?: string): void {
+    const plan = this.#plans.get(planId);
+    if (!plan) throw new Error(`unknown plan ${planId}`);
+    if (plan.status !== "blocked" || plan.gateRun?.status !== "failed") throw new Error("this plan has no failed gate to run again");
+    if (gate?.trim()) plan.gate = gate.trim();
+    this.#startGate(plan);
   }
 
   #itemBody(plan: Plan, item: PlanItem): string {
     const byId = new Map(plan.items.map((i) => [i.id, i]));
     const before = item.dependsOn.map((d) => byId.get(d)!).map((d) => `- ${d.id} "${d.title}" by ${d.to}: ${d.summary ?? "done"}`);
+    // A check verifies the criteria of everything it (transitively) depends on, plus its own.
+    const upstream = new Map<string, PlanItem>();
+    const visit = (i: PlanItem): void => { for (const d of i.dependsOn.map((x) => byId.get(x)!)) if (!upstream.has(d.id)) { upstream.set(d.id, d); visit(d); } };
+    visit(item);
+    const criteria = item.kind === "check"
+      ? [...plan.items.filter((i) => upstream.has(i.id)).flatMap((i) => (i.accept ?? []).map((a) => `- [${i.id}] ${a}`)), ...(item.accept ?? []).map((a) => `- ${a}`)]
+      : (item.accept ?? []).map((a) => `- ${a}`);
     return [
       `Part of plan "${plan.title}" (item ${item.id}${item.kind === "check" ? ", a check" : ""}).`,
       before.length ? `Already done before you:\n${before.join("\n")}` : "",
       item.kind === "check" ? "Your job is to verify the work above, not to extend it: run what can be run, read the changes, and report_done with PASS or FAIL plus the concrete findings. If it fails, say exactly what is wrong; do not fix it unless the body below tells you to." : "",
+      item.kind === "check" && criteria.length
+        ? `Acceptance criteria to verify, one by one. For each, run the command or read the code that proves it and quote the evidence (the command, its exit code, the relevant output):\n${criteria.join("\n")}\nPASS only if every criterion holds. A criterion you could not verify is a FAIL, and so is a command that errors where the criterion expects it to succeed, however reasonable the error looks.`
+        : "",
+      item.kind === "work" && criteria.length
+        ? `Acceptance criteria (the item is done only when every one holds; in report_done say for each how you verified it):\n${criteria.join("\n")}`
+        : "",
+      item.kind === "check" ? `The verdict decides the item: call report_done with verdict "pass" or "fail" (or start the summary with PASS or FAIL). Without a PASS the check counts as failed and the plan stops.` : "",
       "",
       item.body,
     ].filter((x) => x !== "").join("\n");
+  }
+
+  /** How a finished task closes: a check item is done only with an explicit PASS. */
+  #verdict(task: Task, summary: string | undefined): Pick<Task, "status" | "summary"> {
+    if (this.#itemOf(task)?.kind !== "check") return { status: "done", summary };
+    const said = VERDICT.exec(summary ?? "")?.[1];
+    if (said?.toLowerCase() === "pass") return { status: "done", summary };
+    return { status: "failed", summary: said ? summary : `the check ended without a PASS or FAIL verdict${summary ? `\n${summary}` : ""}` };
   }
 
   /** One message to the manager for the whole plan. */
@@ -453,6 +557,15 @@ export class Hub {
       return `- ${i.id} ${i.kind === "check" ? "[check] " : ""}"${i.title}" (${who}): ${i.status}${why}${i.summary ? ` — ${i.summary}` : ""}`;
     });
     const stuck = plan.status === "blocked";
+    const gate = plan.gateRun, gateFailed = stuck && gate?.status === "failed";
+    const gateLines = !gate || gate.status === "running" || gate.status === "cancelled" || !plan.items.every((i) => i.status === "done") ? [] : [
+      ``,
+      `# Gate ${gate.status}`,
+      `The office itself ran \`${gate.command}\` on the ${plan.branch ? `integrated result (branch ${plan.branch})` : "result"}:`,
+      ...gate.results.map((r) => `- ${r.dir ? `in ${r.dir}${r.commit ? ` at ${r.commit.slice(0, 8)}` : ""}: ` : ""}${r.timedOut ? "killed after the time limit" : r.exitCode === null ? "could not run" : `exit ${r.exitCode}`}`),
+      ...(gate.results.length ? [] : [`- it could not run: the plan has no project directory`]),
+      ...(gateFailed ? [`Output (last lines):`, tail(gate.results.at(-1)?.output ?? "")] : []),
+    ];
     this.assign({
       assigneeId: m.id, title: `Plan ${stuck ? "stuck" : "finished"}: ${plan.title}`, createdBy: "hub",
       body: [
@@ -460,11 +573,14 @@ export class Hub {
         `plan_id: ${plan.id}`,
         ``,
         ...lines,
+        ...gateLines,
         ...(plan.branch ? [``, `The integrated result is on branch ${plan.branch} in ${plan.repos!.join(", ")}. It is not in the user's checkout (read it with git diff HEAD...${plan.branch}): ${stuck ? "nothing can be landed until the plan is done" : "the user lands it with the Land button in the Plans section"}.`] : []),
         ``,
-        stuck
+        gateFailed
+          ? `Every item was reported done, but the result does not pass the gate, so the plan is not done. Decide what to do: retry_item(plan_id, item_id, note) for the item whose work causes the failure, with a note saying what to fix (its worker continues from the integrated result, and the gate runs again once all items are done); retry_item(plan_id, "${GATE_ID}") only if the failure looks transient; cancel_plan(plan_id) and tell the user why; or ask_user if the gate command itself looks wrong, because only the user can change it.`
+          : stuck
           ? `Decide what to do: assign_task a fix to a worker and, when its report comes back, retry_item(plan_id, item_id, note) for the failed item (its blocked dependents resume by themselves); or retry_item right away if the failure looks transient; or cancel_plan(plan_id) and tell the user why; or ask_user if the decision is theirs.`
-          : `Tell the user in two or three sentences what was done and anything they should look at${plan.branch ? `, and that it waits on branch ${plan.branch} for them to land` : ""}. Assign follow-up work only if something is clearly missing.`,
+          : `Tell the user in two or three sentences what was done and anything they should look at${plan.branch ? `, and that it waits on branch ${plan.branch} for them to land` : ""}.${gate?.status === "passed" ? "" : " No gate command ran for this plan, so the result rests on the workers' own reports: say that too."} Assign follow-up work only if something is clearly missing.`,
       ].join("\n"),
     });
   }
@@ -475,9 +591,23 @@ export class Hub {
     if (from.role !== "manager") return "Only the manager can retry plan items.";
     const plan = this.#planByPrefix(planId);
     if (!plan) return `No plan ${planId}.`;
+    const gateFailed = plan.status === "blocked" && plan.gateRun?.status === "failed";
+    if (itemId.trim() === GATE_ID) {
+      if (!gateFailed) return `Plan "${plan.title}" has no failed gate to run again.`;
+      this.#startGate(plan);
+      return `The gate is running again; you will hear once when it has passed or failed. End your turn now.`;
+    }
     const item = plan.items.find((i) => i.id === itemId.trim());
     if (!item) return `Plan "${plan.title}" has no item ${itemId}. Items: ${plan.items.map((i) => i.id).join(", ")}.`;
-    if (item.status !== "failed" && item.status !== "blocked") return `Item ${item.id} is ${item.status}; only failed or blocked items can be retried.`;
+    if (item.status === "done" && gateFailed) {
+      // Reopen integrated work: the worker starts from the integrated result and the gate runs again afterwards.
+      item.body += `\n\nThis item was reported done and integrated, but the office's gate (\`${plan.gateRun!.command}\`) then failed on the whole result. Everything the plan produced so far is in your working directory: fix the cause there, run the gate command yourself, then report_done.${note ? `\nNote from the manager: ${note}` : ""}\nGate output (last lines):\n${tail(plan.gateRun!.results.at(-1)?.output ?? "", 2000)}`;
+      Object.assign(item, { status: "planned", taskId: undefined, summary: undefined, reworks: 0 });
+      plan.status = "running";
+      this.#schedule(plan);
+      return `Item ${item.id} is back in the plan; the gate runs again when it is done, and you will hear once when the plan finishes or gets stuck again. End your turn now.`;
+    }
+    if (item.status !== "failed" && item.status !== "blocked") return `Item ${item.id} is ${item.status}; only failed or blocked items can be retried${plan.gateRun?.status === "failed" ? "" : " (a done item only after the plan's gate failed)"}.`;
     if (item.status === "blocked") {
       const bad = item.dependsOn.filter((d) => FAILED.has(plan.items.find((x) => x.id === d)!.status));
       if (bad.length) return `Item ${item.id} is blocked by ${bad.join(", ")}; retry those first.`;
@@ -570,7 +700,7 @@ export class Hub {
   }
 
   /** Manager only: a plan for the user to approve; nothing is assigned until then. */
-  submitPlan(fromId: string, title: string, items: unknown[]): string {
+  submitPlan(fromId: string, title: string, items: unknown[], gate?: string): string {
     const from = this.#mustEmployee(fromId);
     if (from.role !== "manager") return "Only the manager can submit a plan.";
     const raw = (items ?? []).filter((i: any) => i && i.to && i.title) as any[];
@@ -578,10 +708,16 @@ export class Hub {
     const clean: PlanItem[] = raw.map((i, n) => ({
       id: String(i.id ?? `t${n + 1}`).trim(), to: String(i.to), title: String(i.title), body: String(i.body ?? i.title),
       dependsOn: [...new Set(((Array.isArray(i.depends_on) ? i.depends_on : Array.isArray(i.dependsOn) ? i.dependsOn : []) as unknown[]).map((d) => String(d).trim()))],
-      kind: i.check === true || i.kind === "check" ? "check" : "work", status: "planned",
+      kind: i.check === true || i.kind === "check" ? "check" : "work",
+      accept: ((Array.isArray(i.accept) ? i.accept : typeof i.accept === "string" ? [i.accept] : []) as unknown[]).map((a) => String(a).trim()).filter(Boolean),
+      status: "planned",
     }));
     const ids = new Set<string>();
     for (const i of clean) { if (ids.has(i.id)) return `Duplicate item id ${i.id}.`; ids.add(i.id); }
+    if (ids.has(GATE_ID)) return `The item id "${GATE_ID}" is reserved for the plan's gate command; pick another id.`;
+    const bare = clean.filter((i) => i.kind === "work" && !i.accept!.length).map((i) => i.id);
+    if (bare.length) return `No acceptance criteria for ${bare.join(", ")}. Give every work item accept: [...]: statements someone else can check without asking you, such as a command and what it must print or exit with.`;
+    for (const i of clean) if (!i.accept!.length) i.accept = undefined;
     const unknownDeps = clean.flatMap((i) => i.dependsOn.filter((d) => !ids.has(d)).map((d) => `${i.id} depends on unknown ${d}`));
     if (unknownDeps.length) return unknownDeps.join("; ") + ".";
     const unknown = [...new Set(clean.map((i) => i.to).filter((n) => !this.#byName(n)))];
@@ -589,10 +725,10 @@ export class Hub {
     const notWorker = [...new Set(clean.map((i) => i.to).filter((n) => this.#byName(n)?.role !== "worker"))];
     if (notWorker.length) return `${notWorker.join(", ")}: not a worker.`;
     if (hasCycle(clean)) return "The dependencies form a cycle.";
-    const plan: Plan = { id: randomUUID(), title: title || "Plan", proposedBy: fromId, items: clean, status: "proposed", createdAt: Date.now(), updatedAt: Date.now() };
+    const plan: Plan = { id: randomUUID(), title: title || "Plan", proposedBy: fromId, items: clean, gate: gate?.trim() || undefined, status: "proposed", createdAt: Date.now(), updatedAt: Date.now() };
     this.#plans.set(plan.id, plan);
     this.#savePlan(plan);
-    return `Plan submitted to the user with ${clean.length} item(s). You will hear whether it was approved as a new message; end your turn now.`;
+    return `Plan submitted to the user with ${clean.length} item(s)${plan.gate ? ` and the gate \`${plan.gate}\`` : " and no gate command"}. You will hear whether it was approved as a new message; end your turn now.`;
   }
 
   /** Manager only: stop a plan. */
@@ -601,7 +737,7 @@ export class Hub {
     if (from.role !== "manager") return "Only the manager can cancel a plan.";
     const plan = this.#planByPrefix(planId);
     if (!plan) return `No plan ${planId}.`;
-    if (plan.status !== "running" && plan.status !== "blocked") return `Plan "${plan.title}" is ${plan.status}.`;
+    if (plan.status !== "running" && plan.status !== "gating" && plan.status !== "blocked") return `Plan "${plan.title}" is ${plan.status}.`;
     this.cancelPlan(plan.id, fromId);
     return `Plan "${plan.title}" cancelled. Tell the user what happened and why.`;
   }
@@ -621,7 +757,7 @@ export class Hub {
     });
     this.assign({
       assigneeId: m.id, title: `Meeting results: ${meeting.topic}`, createdBy: "hub", meetingId: meeting.id,
-      body: `# Meeting results: ${meeting.topic}\n\n${lines.join("\n\n")}\n\nMerge these into one plan and call submit_plan(title, items) where each item is {id, to, title, body, depends_on}. Use depends_on for anything that must wait for another item (only finished items unblock); independent items run in parallel. End with one item marked check: true that depends on the work items and verifies the whole result (run the tests, read the diff). The user approves the plan before anything is assigned; do not assign_task directly.`,
+      body: `# Meeting results: ${meeting.topic}\n\n${lines.join("\n\n")}\n\nMerge these into one plan and call submit_plan(title, items, gate) where each item is {id, to, title, body, depends_on, accept}. Use depends_on for anything that must wait for another item (only finished items unblock); independent items run in parallel. Every work item needs accept: its acceptance criteria as checkable statements. End with one item marked check: true that depends on the work items and verifies those criteria on the whole result, given to someone who did not write the work when you can. gate is the project's own test or build command; the office runs it itself at the end. The user approves the plan before anything is assigned; do not assign_task directly.`,
     });
     meeting.status = "done";
     this.#events.emit({ type: "meeting", meeting });
@@ -652,15 +788,18 @@ export class Hub {
     return `Delivered to ${to.name}.`;
   }
 
-  reportDone(employeeId: string, summary: string): string {
+  reportDone(employeeId: string, summary: string, verdict?: string): string {
     const e = this.#mustEmployee(employeeId);
     const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
+    // A check's verdict travels as the first word of the summary, so it is still there when the turn ends.
+    const v = /^(pass|fail)/i.exec(verdict?.trim() ?? "")?.[1].toUpperCase();
+    if (v && task && this.#itemOf(task)?.kind === "check") summary = `${v}: ${summary.replace(VERDICT, "").replace(/^[\s:,.—-]+/, "")}`.replace(/: $/, "");
     if (task && this.#desks.has(e.id)) {
       // In a worktree the task is done only once the turn has ended and its work is integrated.
       this.#updateTask(task, { summary });
       return "Recorded. Finish your reply and stop; the office integrates your work when your turn ends.";
     }
-    if (task) this.#updateTask(task, { status: "done", summary });
+    if (task) this.#updateTask(task, this.#verdict(task, summary));
     return "Recorded. Finish your reply and stop.";
   }
 
@@ -732,11 +871,11 @@ export class Hub {
       return [
         `You are ${e.name}, the manager of the Openplan office, running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
         `Team:\n${colleagues}`,
-        `Office tools (MCP server "office"): list_colleagues, assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items), retry_item(plan_id, item_id, note), cancel_plan(plan_id), answer_question(question_id, text), ask_user(question).`,
+        `Office tools (MCP server "office"): list_colleagues, assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items, gate), retry_item(plan_id, item_id, note), cancel_plan(plan_id), answer_question(question_id, text), ask_user(question).`,
         `How to work:`,
         `- Instruction from the user: first triage it. SMALL and clear (one worker, a few steps, no design decision): assign_task directly, then summarise who got what. LARGE or unclear (several areas, design choices, more than about three tasks, or you would be guessing): convene_meeting(topic, brief) so the workers propose in parallel; do not assign anything yet.`,
-        `- Meeting results: merge the proposals into one plan and submit_plan(title, items) with items [{id, to, title, body, depends_on, check}]. Use depends_on to order work (only a finished item unblocks the next); independent items run in parallel; end with a check item (check: true, depends_on the work items) that verifies the result. The user approves it before anything is assigned. If the plan is rejected you get the reason as a new message.`,
-        `- Once approved, the office runs the plan by itself: it assigns items as their dependencies finish and blocks the rest when something fails. You hear ONCE, when the plan has finished or is stuck, with every item's result. Do not ask workers about progress in the meantime.`,
+        `- Meeting results: merge the proposals into one plan and submit_plan(title, items, gate) with items [{id, to, title, body, depends_on, accept, check}]. Use depends_on to order work (only a finished item unblocks the next); independent items run in parallel. Every work item needs accept: acceptance criteria someone else can check without asking the author (a command and what it must print or exit with, a behaviour of the code), derived from what the user asked for; the user reads them when approving. End with a check item (check: true, depends_on the work items) that verifies those criteria, assigned to someone who did not write the work when the team allows it. gate is ONE shell command that proves the whole result, normally the project's own test or build command: look it up in the project (package.json, Makefile, README), do not invent it. The office itself runs the gate at the end, in a clean checkout of the integrated result, so add the setup it needs (for example "npm ci && npm test") and leave gate out only if the project has nothing runnable. The user approves the plan, criteria and gate before anything is assigned. If the plan is rejected you get the reason as a new message.`,
+        `- Once approved, the office runs the plan by itself: it assigns items as their dependencies finish and blocks the rest when something fails. When every item is done it runs the gate, and only exit code 0 makes the plan done; a failing gate makes it stuck. You hear ONCE, when the plan has finished or is stuck, with every item's result. Do not ask workers about progress in the meantime.`,
         `- When you do assign: one worker per task, the body must contain everything the worker needs, prefer idle workers whose project matches.`,
         `- After assigning, end your turn immediately. Reports arrive as new messages only after your turn ends; never wait, sleep or poll for them.`,
         `- Report from a worker: decide whether follow-up work is needed (assign it) or the job is complete, and say so in one or two sentences.`,
@@ -802,7 +941,7 @@ export class Hub {
           this.#updateTask(task, { status: "done", summary: `${summary ?? ""}\n(sent back once: conflicts with integrated work in ${item.conflicts!.join(", ")})`.trim() });
           this.#schedule(this.#plans.get(task.planId!)!);
         } else {
-          this.#updateTask(task, out.failed ? { status: "failed", summary: `${out.failed}${summary ? `\nThe worker reported: ${summary}` : ""}` } : { status: failed ? "failed" : "done", summary });
+          this.#updateTask(task, out.failed ? { status: "failed", summary: `${out.failed}${summary ? `\nThe worker reported: ${summary}` : ""}` } : failed ? { status: "failed", summary } : this.#verdict(task, summary));
         }
       }
       if (task?.meetingId && e.meetingId === task.meetingId && e.role === "worker") {

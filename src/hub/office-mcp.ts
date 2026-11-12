@@ -19,8 +19,8 @@ const WORKER_TOOLS = [
   },
   {
     name: "report_done",
-    description: "Report that the current task is finished, with a short summary.",
-    inputSchema: { type: "object", properties: { summary: str }, required: ["summary"] },
+    description: "Report that the current task is finished, with a short summary. For a check item also give the verdict: without a pass the check counts as failed.",
+    inputSchema: { type: "object", properties: { summary: str, verdict: { type: "string", enum: ["pass", "fail"], description: "Check items only: whether every acceptance criterion holds." } }, required: ["summary"] },
   },
   {
     name: "ask_manager",
@@ -51,7 +51,8 @@ const MANAGER_TOOLS = [
     description:
       "Submit a plan for the user to approve. Each item is one task for one worker; nothing is assigned until the user approves. " +
       "After approval the office schedules the plan itself: items run as soon as their depends_on items are done (independent items in parallel), a failed item blocks its dependents, and you hear once when the plan finishes or is stuck. " +
-      "End with a check item (check: true, depends_on the work) that verifies the whole result.",
+      "Every work item needs accept (its acceptance criteria). End with a check item (check: true, depends_on the work) that verifies them on the whole result. " +
+      "With a gate, the office itself runs that command on the integrated result when every item is done, and the plan is done only if it exits 0.",
     inputSchema: {
       type: "object",
       properties: {
@@ -64,18 +65,20 @@ const MANAGER_TOOLS = [
               id: { type: "string", description: "Short unique id such as t1, t2 (default: position)." },
               to: str, title: str, body: str,
               depends_on: { type: "array", items: str, description: "Ids of items that must be done before this one starts." },
+              accept: { type: "array", items: str, description: "Acceptance criteria: statements someone else can check, e.g. a command and what it must print or exit with. Required for work items." },
               check: { type: "boolean", description: "This item verifies the items it depends on instead of building something." },
             },
             required: ["to", "title", "body"],
           },
         },
+        gate: { type: "string", description: "One shell command that proves the whole result, normally the project's own test or build command (look it up, do not invent it). It runs in a clean checkout, so include setup such as 'npm ci && npm test'. The user sees and may change it when approving." },
       },
       required: ["title", "items"],
     },
   },
   {
     name: "retry_item",
-    description: "Re-run a failed item of a stuck plan with a fresh instruction (its blocked dependents resume by themselves). plan_id and item ids come from the plan message.",
+    description: "Re-run a failed item of a stuck plan with a fresh instruction (its blocked dependents resume by themselves). After a failed gate: reopen the done item whose work causes the failure, or pass item_id \"gate\" to run the gate again. plan_id and item ids come from the plan message.",
     inputSchema: { type: "object", properties: { plan_id: str, item_id: str, note: { type: "string", description: "What to do differently this time." } }, required: ["plan_id", "item_id"] },
   },
   {

@@ -28,6 +28,8 @@ const hub = new Hub({
       : platform === "claude" ? new ClaudeAdapter() : platform === "codex" ? new CodexAdapter() : new AgyAdapter(),
   // Fake agents write nothing, so the demo needs no worktrees.
   worktreeRoot: DEMO || process.env.OPENPLAN_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
+  // Seconds a plan's gate command may run before it is killed and counts as failed.
+  gateTimeoutMs: Number(process.env.OPENPLAN_GATE_TIMEOUT) > 0 ? Number(process.env.OPENPLAN_GATE_TIMEOUT) * 1000 : undefined,
 });
 
 const clients = new Set<ServerResponse>();
@@ -86,7 +88,8 @@ const server = createServer(async (req, res) => {
     if (name === "interrupt") return json(res, 200, await hub.interrupt(body.employeeId));
     if (name === "answer") return json(res, 200, hub.answer(body.permissionId, body.decision));
     if (name === "reply") return json(res, 200, await hub.reply(body.questionId, body.text));
-    if (name === "plan") return json(res, 200, hub.resolvePlan(body.planId, Boolean(body.approved), body.note));
+    if (name === "plan") return json(res, 200, hub.resolvePlan(body.planId, Boolean(body.approved), body.note, typeof body.gate === "string" ? body.gate : undefined));
+    if (name === "gate") return json(res, 200, hub.rerunGate(body.planId, typeof body.gate === "string" ? body.gate : undefined));
     if (name === "cancel_plan") return json(res, 200, hub.cancelPlan(body.planId));
     if (name === "land") return json(res, 200, body.planId ? hub.landPlan(body.planId) : hub.landDesk(body.employeeId));
     return json(res, 404, { error: "unknown command" });
@@ -100,14 +103,14 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
   switch (tool) {
     case "list_colleagues": return hub.listColleagues(agentId);
     case "send_message": return hub.sendMessage(agentId, String(args.to ?? ""), String(args.text ?? ""));
-    case "report_done": return hub.reportDone(agentId, String(args.summary ?? ""));
+    case "report_done": return hub.reportDone(agentId, String(args.summary ?? ""), args.verdict ? String(args.verdict) : undefined);
     case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""));
     case "assign_task": return hub.assignTask(agentId, String(args.to ?? ""), String(args.title ?? ""), String(args.body ?? ""));
     case "answer_question": return hub.answerQuestion(agentId, String(args.question_id ?? ""), String(args.text ?? ""));
     case "ask_user": return hub.askManager(agentId, String(args.question ?? ""));
     case "convene_meeting": return hub.conveneMeeting(agentId, String(args.topic ?? ""), String(args.brief ?? ""));
     case "propose": return hub.propose(agentId, String(args.text ?? ""));
-    case "submit_plan": return hub.submitPlan(agentId, String(args.title ?? ""), Array.isArray(args.items) ? args.items : []);
+    case "submit_plan": return hub.submitPlan(agentId, String(args.title ?? ""), Array.isArray(args.items) ? args.items : [], args.gate ? String(args.gate) : undefined);
     case "retry_item": return hub.retryItem(agentId, String(args.plan_id ?? ""), String(args.item_id ?? ""), args.note ? String(args.note) : undefined);
     case "cancel_plan": return hub.cancelPlanByManager(agentId, String(args.plan_id ?? ""));
     default: return `unknown office tool ${tool}`;

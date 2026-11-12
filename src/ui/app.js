@@ -28,11 +28,26 @@ function render() {
   const meeting = [...state.meetings.values()].find((m) => m.status !== "done");
   const plans = [...state.plans.values()];
   const deps = (i) => (i.dependsOn?.length ? `<span class="muted"> ← ${i.dependsOn.join(", ")}</span>` : "");
+  const accept = (i) => (i.accept?.length ? `<ul class="accept">${i.accept.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : "");
+  // The gate is run by the office itself, so its result is shown apart from what the workers reported.
+  const gateOf = (p) => {
+    const g = p.gateRun;
+    if (!p.gate) return p.status === "done" || p.status === "running" ? '<div class="muted">no gate: rests on the workers\' own reports</div>' : "";
+    if (!g || (p.status === "running" && g.status !== "running")) return `<div class="muted">gate <code>${esc(p.gate)}</code> runs when every item is done${g?.status === "failed" ? " (failed last time)" : ""}</div>`;
+    const last = g.results.at(-1);
+    const how = g.status === "running" ? "running…" : g.status === "passed" ? "passed" : g.status === "cancelled" ? "cancelled" : last?.timedOut ? "failed: time limit" : last?.exitCode == null ? "failed: could not run" : `failed: exit ${last.exitCode}`;
+    return `<div class="gate"><span class="st ${g.status === "passed" ? "done" : g.status === "failed" ? "failed" : "running"}">gate ${how}</span> <code>${esc(g.command)}</code>
+      ${p.status === "blocked" && g.status === "failed" ? `<button class="small" data-gate="${p.id}" title="Run the gate again; you can correct the command first">Re-run</button>` : ""}
+      ${last?.output && g.status !== "passed" ? `<details><summary class="muted">output</summary><pre>${esc(last.output.slice(-3000))}</pre></details>` : ""}</div>`;
+  };
   $("#pending").innerHTML =
     plans.filter((p) => p.status === "proposed").map((p) => `
       <div class="pending plan"><b>${esc(name(p.proposedBy))}</b> proposes a plan: <b>${esc(p.title)}</b>
-        <ul class="items">${p.items.map((i) => `<li><code>${esc(i.id)}</code> ${i.kind === "check" ? '<span class="st">check</span> ' : ""}<b>${esc(i.to)}</b>: ${esc(i.title)}${deps(i)}<div class="muted">${esc(i.body).slice(0, 200)}</div></li>`).join("")}</ul>
-        <form data-plan="${p.id}"><button class="primary small" name="approve" value="1">Approve &amp; run</button> <input class="grow" name="note" placeholder="reason (optional)"><button class="small" name="reject" value="1">Reject</button></form></div>`).join("") +
+        <ul class="items">${p.items.map((i) => `<li><code>${esc(i.id)}</code> ${i.kind === "check" ? '<span class="st">check</span> ' : ""}<b>${esc(i.to)}</b>: ${esc(i.title)}${deps(i)}<div class="muted">${esc(i.body).slice(0, 200)}</div>${accept(i)}</li>`).join("")}</ul>
+        <form data-plan="${p.id}">
+          <label class="gateline" title="A shell command the office itself runs on the result when every item is done. Exit code 0 means the plan is done; anything else sends it back. It runs with your permissions and without a permission prompt: approving the plan approves this command.">Gate <input class="grow mono" name="gate" value="${esc(p.gate ?? "")}" placeholder="e.g. npm ci && npm test (empty: trust the workers' reports)"></label>
+          <div class="gatehint">The office runs this itself when every item is done, with your permissions and without a prompt. Approving the plan approves this command. Empty: the result rests on the workers' reports.</div>
+          <div style="display:flex;gap:6px;margin-top:6px"><button class="primary small" name="approve" value="1">Approve &amp; run</button> <input class="grow" name="note" placeholder="reason (optional)"><button class="small" name="reject" value="1">Reject</button></div></form></div>`).join("") +
     (meeting ? `<div class="pending soft">Meeting in progress: <b>${esc(meeting.topic)}</b> · ${meeting.proposals.length}/${meeting.attendees.length} proposals in</div>` : "") +
     [...state.permissions.values()].map((p) => `
       <div class="pending"><b>${esc(name(p.employeeId))}</b> asks permission<br><code>${esc(p.title)}</code>${p.detail ? `<div class="muted">${esc(p.detail).slice(0, 300)}</div>` : ""}<div style="margin-top:6px">
@@ -47,10 +62,11 @@ function render() {
   const live = plans.filter((p) => p.status !== "proposed").sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 6);
   $("#plans").innerHTML = live.map((p) => `
     <div class="plan ${p.status}"><div><b>${esc(p.title)}</b> <span class="st ${p.status}">${p.status}</span>
-      ${p.status === "running" || p.status === "blocked" ? `<button class="small" data-cancel-plan="${p.id}" style="float:right">Cancel</button>` : ""}
+      ${p.status === "running" || p.status === "gating" || p.status === "blocked" ? `<button class="small" data-cancel-plan="${p.id}" style="float:right">Cancel</button>` : ""}
       ${p.status === "done" && p.branch && !p.landed?.at ? `<button class="primary small" data-land-plan="${p.id}" style="float:right" title="Merge ${esc(p.branch)} into the project's checkout">Land</button>` : ""}</div>
       ${p.branch ? `<div class="muted">${p.landed?.at ? "landed in the project" : `on branch <code>${esc(p.branch)}</code>${p.status === "done" ? ", not in your checkout yet" : ""}`}</div>` : ""}
       <ul class="items">${p.items.map((i) => `<li data-task="${i.taskId ?? ""}"><span class="st ${i.status}">${i.status}</span> <code>${esc(i.id)}</code> ${i.kind === "check" ? "🔍 " : ""}${esc(i.title)} <span class="muted">→ ${esc(i.to)}</span>${deps(i)}${i.reworks ? ` <span class="muted" title="Sent back to resolve conflicts with integrated work${i.conflicts ? ` in ${esc(i.conflicts.join(", "))}` : ""}">↻ conflict</span>` : ""}${i.summary ? `<div class="muted">${esc(i.summary).slice(0, 160)}</div>` : ""}</li>`).join("")}</ul>
+      ${gateOf(p)}
     </div>`).join("") || '<div class="muted">No plan running. Large instructions become plans; the office runs them step by step.</div>';
 
   // selected
@@ -145,7 +161,7 @@ function apply(ev) {
       const was = state.plans.get(ev.plan.id), p = ev.plan;
       state.plans.set(p.id, p);
       if (!was) log(`${state.employees.get(p.proposedBy)?.name ?? "manager"} submitted a plan: ${p.title}`);
-      else if (was.status !== p.status) log(`plan ${p.status}: ${p.title}`);
+      else if (was.status !== p.status) log(p.status === "gating" ? `running the gate for ${p.title}: ${p.gate}` : `plan ${p.status}${p.gateRun?.status === "failed" && p.status === "blocked" ? " (the gate failed)" : p.gateRun?.status === "passed" && p.status === "done" ? " (the gate passed)" : ""}: ${p.title}`);
       else if (!was.landed?.at && p.landed?.at) log(`plan landed in the project: ${p.title}`);
       else for (const i of p.items) {
         const w = was.items.find((x) => x.id === i.id);
@@ -237,6 +253,7 @@ document.body.addEventListener("click", (e) => {
     if (b.dataset.stop) post("interrupt", { employeeId: b.dataset.stop });
     if (b.dataset.fire && confirm("Fire this employee?")) post("fire", { id: b.dataset.fire });
     if (b.dataset.cancelPlan && confirm("Stop this plan? Items already running will finish.")) post("cancel_plan", { planId: b.dataset.cancelPlan });
+    if (b.dataset.gate) { const gate = prompt("Run the gate again. The office runs this command itself, with your permissions:", state.plans.get(b.dataset.gate)?.gate ?? ""); if (gate?.trim()) post("gate", { planId: b.dataset.gate, gate }); }
     if (b.dataset.landPlan && confirm("Merge this plan's branch into the project's checkout?")) post("land", { planId: b.dataset.landPlan });
     if (b.dataset.landDesk && confirm("Merge this worker's branch into the project's checkout?")) post("land", { employeeId: b.dataset.landDesk });
     if (b.dataset.allow) post("answer", { permissionId: b.dataset.allow, decision: "allow" });
@@ -263,6 +280,6 @@ document.body.addEventListener("submit", (e) => {
   if (f.dataset.plan) {
     e.preventDefault();
     const approved = e.submitter?.name === "approve";
-    post("plan", { planId: f.dataset.plan, approved, note: new FormData(f).get("note") });
+    post("plan", { planId: f.dataset.plan, approved, note: new FormData(f).get("note"), gate: new FormData(f).get("gate") ?? undefined });
   }
 });
