@@ -31,7 +31,9 @@ npm test
 ```
 
 Environment variables: `OPENPLAN_PORT` (default 4800), `OPENPLAN_DATA` (default `./data`),
-`OPENPLAN_CLAUDE_BIN` / `OPENPLAN_CODEX_BIN` / `OPENPLAN_AGY_BIN` to point at a specific binary.
+`OPENPLAN_CLAUDE_BIN` / `OPENPLAN_CODEX_BIN` / `OPENPLAN_AGY_BIN` to point at a specific binary,
+`OPENPLAN_WORKTREES=0` to let everyone work in the project directory itself (see
+[Worktrees and landing](#worktrees-and-landing)).
 
 The hub binds to localhost only and has no authentication.
 
@@ -59,7 +61,9 @@ browser UI  ──HTTP/SSE──▶  hub (src/hub)  ──stdio──▶  one ad
   `tool`, `permission`, `done`, `usage`) and accept the same commands (`prompt`,
   `interrupt`, `answer`, `stop`). See `src/core/types.ts`.
 - **Hub** owns employees, the per-employee task queue, pending permissions and questions.
-  Tasks are persisted in SQLite; employees are restarted on the next run.
+  Tasks are persisted in SQLite; employees are restarted on the next run. In git projects it
+  also owns every worker's worktree and is the only one that commits and merges
+  (`src/hub/git.ts`).
 - **Office MCP bridge** (`src/hub/office-mcp.ts`) is injected into every agent session.
   Workers get `list_colleagues`, `send_message`, `report_done`, `ask_manager` and `propose`;
   the manager gets `list_colleagues`, `assign_task`, `convene_meeting`, `submit_plan`,
@@ -138,6 +142,59 @@ Verified end to end on 2026-11-12 with the same team (Codex manager, agy and Cod
 after a meeting the manager submitted two parallel items plus a check depending on both; once
 approved, the hub ran all three with no worker-to-worker messages and woke the manager exactly
 once, with the check's PASS and the 24 passing tests in the report.
+
+### Worktrees and landing
+
+Two agents editing one directory overwrite each other and run tests against half-finished
+work, so a worker hired in a git project does not work in your checkout. It gets its own
+linked worktree under `<data>/worktrees/` and the hub does all the git:
+
+- **Plan items.** A plan gets a branch `openplan/plan-<id>` (created from your current HEAD
+  when its first item starts). Each item starts on its own branch cut from the plan branch, so
+  it already contains every item finished before it. When the worker's turn ends the hub
+  commits what it left and merges the item into the plan branch (with `git merge-tree`, so no
+  checkout is touched). The item counts as `done` only after that merge; `report_done` alone
+  just records the summary. A check item therefore runs on the integrated result, not on one
+  worker's copy.
+- **Conflicts.** If the merge conflicts with work integrated meanwhile, nothing is merged and
+  the item goes back to the same worker once: the integrated work is merged into their
+  worktree, the conflict markers are left in the files, and the instruction names those files.
+  A second conflict, or markers still present at the end of that turn, fails the item (its
+  dependents block and the manager hears as usual). A failed item keeps its work on its item
+  branch and a retry continues from there.
+- **Other tasks** (direct assignments, messages) are committed on the worker's own branch
+  `openplan/desk-<name>-<id>`, which restarts from your HEAD whenever it holds nothing unlanded.
+- **Landing is yours.** Nothing reaches your checkout by itself. A finished plan shows its
+  branch and a **Land** button in the Plans section; a worker with unlanded commits shows one
+  in the Team section. Land runs a normal `git merge` of that branch into whatever you have
+  checked out; if git refuses (conflicts with your own changes, a dirty file in the way) the
+  merge is aborted and you see the error. A stuck or cancelled plan cannot be landed from the
+  UI; its branch stays in the repository for you to inspect or merge by hand.
+
+Things to know:
+
+- The hub's commits on `openplan/*` branches are made with `--no-verify` and without GPG
+  signing (nobody is there to answer a hook or a passphrase prompt), under your git identity
+  (or `Openplan <openplan@localhost>` when none is configured). The Land merge itself is an
+  ordinary merge in your repository: your hooks and signing settings apply.
+- A fresh worktree has only tracked files. `node_modules`, `.env` and build output are not
+  there; a worker that needs them has to install or build first.
+- Workers are told not to commit, switch branches or push. Whatever they leave uncommitted is
+  committed for them, so nothing is lost when a turn fails or a worker is fired (firing removes
+  the worktree; branches that still hold work stay).
+- The manager stays in the project directory, read-only. It reads unlanded work with
+  `git diff HEAD...<branch>`.
+- A project that is not a git repository (or has no commit yet) works as before: everyone
+  shares the directory and `report_done` closes the task immediately. The demo mode never
+  uses worktrees.
+- Git calls are synchronous, so the hub pauses for a moment (well under a second per finished
+  turn on a small repository) while it commits and merges.
+
+Verified end to end on 2026-11-12 with a Codex manager, an agy worker and a Codex worker: two
+parallel items each added a CLI flag to the same three files. The first to finish was merged;
+the second conflicted, went back to its worker with the markers in place, was resolved and
+merged about three minutes later; the check then ran on the merged result (30 tests) and
+passed. The project's checkout did not move until Land was pressed.
 
 ## Commands
 

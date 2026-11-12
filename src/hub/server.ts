@@ -26,6 +26,8 @@ const hub = new Hub({
   createAdapter: (platform: Platform) =>
     DEMO ? new DemoAdapter(platform)
       : platform === "claude" ? new ClaudeAdapter() : platform === "codex" ? new CodexAdapter() : new AgyAdapter(),
+  // Fake agents write nothing, so the demo needs no worktrees.
+  worktreeRoot: DEMO || process.env.OPENPLAN_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
 });
 
 const clients = new Set<ServerResponse>();
@@ -86,6 +88,7 @@ const server = createServer(async (req, res) => {
     if (name === "reply") return json(res, 200, await hub.reply(body.questionId, body.text));
     if (name === "plan") return json(res, 200, hub.resolvePlan(body.planId, Boolean(body.approved), body.note));
     if (name === "cancel_plan") return json(res, 200, hub.cancelPlan(body.planId));
+    if (name === "land") return json(res, 200, body.planId ? hub.landPlan(body.planId) : hub.landDesk(body.employeeId));
     return json(res, 404, { error: "unknown command" });
   } catch (e: any) {
     json(res, 400, { error: e.message });

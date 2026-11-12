@@ -5,6 +5,10 @@ import { Store } from "../src/hub/store.ts";
 import { persona } from "../src/hub/persona.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Decision, Platform, StartOptions } from "../src/core/types.ts";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { branchExists, git, headOf } from "../src/hub/git.ts";
+import { makeRepo, tmp } from "./repo.ts";
 
 /** Scripted adapter: records prompts, lets the test drive events by hand. */
 class FakeAdapter implements AgentAdapter {
@@ -24,10 +28,11 @@ class FakeAdapter implements AgentAdapter {
   finish(stopReason = "end_turn") { this.events.emit({ type: "done", stopReason }); this.events.emit({ type: "status", status: "idle" }); }
 }
 
-function makeHub() {
+function makeHub(opts: { worktreeRoot?: string } = {}) {
   const adapters: FakeAdapter[] = [];
   const events: HubEvent[] = [];
   const hub = new Hub({
+    ...opts,
     store: new Store(":memory:"),
     hubUrl: "http://127.0.0.1:0",
     officeScript: "/dev/null",
@@ -453,4 +458,199 @@ test("plans and their progress survive a restart; an interrupted item is re-assi
   const tasks = hub2.snapshot().tasks.filter((t) => t.itemId === "t2");
   assert.deepEqual(tasks.map((t) => t.status), ["failed", "running"]);
   assert.match(adapters.at(-1)!.prompts[0], /Do second/);
+});
+
+// ---- worktrees ------------------------------------------------------------
+
+/** A hub with worktrees on, a repository, a manager and two workers hired in it. */
+async function makeOffice() {
+  const root = makeRepo();
+  const worktreeRoot = tmp("openplan-wt-");
+  const made = makeHub({ worktreeRoot });
+  const m = await made.hub.hire({ platform: "codex", cwd: root, role: "manager", name: "Nadia" });
+  const a = await made.hub.hire({ platform: "claude", cwd: root, name: "Mika" });
+  const b = await made.hub.hire({ platform: "agy", cwd: root, name: "Jun" });
+  const [mgr, mika, jun] = made.adapters;
+  return { ...made, root, worktreeRoot, m, a, b, mgr, mika, jun };
+}
+
+test("a worker in a git project gets its own worktree; the manager and non-git projects do not", async () => {
+  const { hub, adapters, root, worktreeRoot, m, a, b, mgr, mika } = await makeOffice();
+  assert.equal(m.worktree, undefined);
+  assert.equal(mgr.started?.cwd, root);
+  assert.ok(a.worktree!.startsWith(worktreeRoot) && a.worktree !== b.worktree);
+  assert.equal(mika.started?.cwd, a.worktree);
+  assert.equal(a.cwd, root, "the employee still belongs to the project");
+  assert.ok(existsSync(join(a.worktree!, "README.md")));
+  assert.match(a.branch!, /^openplan\/desk-mika-/);
+
+  const plain = await hub.hire({ platform: "codex", cwd: tmp("openplan-plain-"), name: "Kai" });
+  assert.equal(plain.worktree, undefined);
+  assert.equal(adapters[3].started?.cwd, plain.cwd);
+  hub.assign({ assigneeId: plain.id, title: "No git here" });
+  assert.equal(hub.reportDone(plain.id, "ok"), "Recorded. Finish your reply and stop.");
+  assert.equal(hub.snapshot().tasks.at(-1)?.status, "done", "without a worktree report_done closes the task as before");
+});
+
+test("work outside a plan is committed on the worker's branch and lands when the user says so", async () => {
+  const { hub, root, a, mika } = await makeOffice();
+  const t = hub.assign({ assigneeId: a.id, title: "Add a changelog" });
+  assert.match(mika.prompts[0], new RegExp(`Work in ${a.worktree}\\.[\\s\\S]*your own git worktree of ${root}[\\s\\S]*do not commit`));
+  writeFileSync(join(a.worktree!, "CHANGELOG.md"), "# Changes\n");
+  assert.match(hub.reportDone(a.id, "added"), /integrates your work when your turn ends/);
+  assert.equal(hub.snapshot().tasks.find((x) => x.id === t.id)?.status, "running", "done only once the turn has ended");
+  mika.finish();
+  assert.equal(hub.snapshot().tasks.find((x) => x.id === t.id)?.status, "done");
+  assert.equal(a.unlanded, 1);
+  assert.match(git(root, ["log", "-1", "--format=%B", a.branch!]), /Add a changelog\n\nOpenplan task by Mika \(Claude Code\)/);
+  assert.ok(!existsSync(join(root, "CHANGELOG.md")), "nothing reaches the project until it is landed");
+
+  assert.throws(() => hub.landDesk("nope"), /unknown employee/);
+  hub.landDesk(a.id);
+  assert.equal(readFileSync(join(root, "CHANGELOG.md"), "utf8"), "# Changes\n");
+  assert.equal(a.unlanded, 0);
+
+  // The project moves on; the next task starts from the new HEAD.
+  writeFileSync(join(root, "LICENSE"), "MIT\n");
+  git(root, ["add", "-A"]); git(root, ["commit", "-q", "-m", "license"]);
+  hub.assign({ assigneeId: a.id, title: "Next" });
+  assert.ok(existsSync(join(a.worktree!, "LICENSE")));
+});
+
+test("plan items are integrated into the plan branch; dependents start from it; the user lands the result", async () => {
+  const { hub, root, m, a, b, mgr, mika, jun } = await makeOffice();
+  hub.submitPlan(m.id, "Greet", [
+    { id: "lib", to: "Mika", title: "Library", body: "Write lib.js" },
+    { id: "cli", to: "Jun", title: "CLI", body: "Write cli.js" },
+    { id: "check", to: "Mika", title: "Verify", body: "Run it", depends_on: ["lib", "cli"], check: true },
+  ]);
+  const plan = hub.snapshot().plans[0];
+  hub.resolvePlan(plan.id, true);
+  assert.equal(plan.branch, `openplan/plan-${plan.id.slice(0, 8)}`);
+  assert.deepEqual(plan.repos, [root]);
+  const before = headOf(root);
+
+  writeFileSync(join(a.worktree!, "lib.js"), "export const greet = () => 'hi';\n");
+  writeFileSync(join(b.worktree!, "cli.js"), "import './lib.js';\n");
+  hub.reportDone(a.id, "lib written");
+  assert.equal(plan.items[0].status, "running", "not done before the turn ends");
+  mika.finish();
+  assert.equal(plan.items[0].status, "done");
+  assert.equal(plan.items[0].commit, headOf(root, plan.branch));
+  assert.equal(plan.items[2].status, "planned");
+  hub.reportDone(b.id, "cli written");
+  jun.finish();
+
+  // The check runs in Mika's worktree on the integrated state: both files are there.
+  assert.equal(plan.items[2].status, "running");
+  assert.ok(existsSync(join(a.worktree!, "lib.js")) && existsSync(join(a.worktree!, "cli.js")));
+  assert.match(mika.prompts[1], /already merged into your worktree/);
+  hub.reportDone(a.id, "PASS");
+  mika.finish();
+  assert.equal(plan.status, "done");
+  assert.match(mgr.prompts[0], new RegExp(`The integrated result is on branch ${plan.branch} in ${root}[\\s\\S]*Land button`));
+  assert.equal(headOf(root), before, "the user's checkout has not moved");
+  assert.ok(!existsSync(join(root, "lib.js")));
+  assert.deepEqual(git(root, ["branch", "--list", "openplan/item-*"]), "", "item branches are gone once integrated");
+
+  hub.landPlan(plan.id);
+  assert.ok(existsSync(join(root, "lib.js")) && existsSync(join(root, "cli.js")));
+  assert.equal(plan.landed!.commits[root], headOf(root));
+  assert.ok(plan.landed!.at > 0);
+  assert.ok(!branchExists(root, plan.branch!));
+  assert.equal(git(root, ["status", "--porcelain"]), "");
+  assert.throws(() => hub.landPlan(plan.id), /already landed/);
+});
+
+test("an item that conflicts with integrated work goes back to its worker once, with the markers in place", async () => {
+  const { hub, root, m, a, b, mgr, mika, jun } = await makeOffice();
+  hub.submitPlan(m.id, "Readme", [
+    { id: "intro", to: "Mika", title: "Intro", body: "Rewrite the title" },
+    { id: "usage", to: "Jun", title: "Usage", body: "Rewrite the title too" },
+  ]);
+  const plan = hub.snapshot().plans[0];
+  hub.resolvePlan(plan.id, true);
+  writeFileSync(join(a.worktree!, "README.md"), "# Demo by Mika\n");
+  writeFileSync(join(b.worktree!, "README.md"), "# Demo by Jun\n");
+  mika.finish();
+  assert.equal(plan.items[0].status, "done");
+
+  hub.reportDone(b.id, "title rewritten");
+  jun.finish();
+  const usage = plan.items[1];
+  assert.equal(usage.status, "running", "re-assigned by the hub, not reported to the manager");
+  assert.equal(usage.reworks, 1);
+  assert.deepEqual(usage.conflicts, ["README.md"]);
+  assert.equal(mgr.prompts.length, 0);
+  assert.match(jun.prompts[1], /conflicts with what colleagues finished[\s\S]*conflict markers[\s\S]*README\.md/);
+  const text = readFileSync(join(b.worktree!, "README.md"), "utf8");
+  assert.match(text, /<<<<<<< [\s\S]*# Demo by Jun[\s\S]*=======[\s\S]*# Demo by Mika[\s\S]*>>>>>>> /);
+  const tasks = hub.snapshot().tasks.filter((t) => t.itemId === "usage");
+  assert.deepEqual(tasks.map((t) => t.status), ["done", "running"]);
+  assert.match(tasks[0].summary!, /title rewritten\n\(sent back once: conflicts with integrated work in README\.md\)/);
+
+  writeFileSync(join(b.worktree!, "README.md"), "# Demo by Mika and Jun\n");
+  hub.reportDone(b.id, "resolved");
+  jun.finish();
+  assert.equal(usage.status, "done");
+  assert.equal(usage.conflicts, undefined);
+  assert.equal(plan.status, "done");
+  assert.equal(git(root, ["show", `${plan.branch}:README.md`]), "# Demo by Mika and Jun");
+  hub.landPlan(plan.id);
+  assert.equal(readFileSync(join(root, "README.md"), "utf8"), "# Demo by Mika and Jun\n");
+});
+
+test("leftover conflict markers fail the item; a failed turn keeps its work on the item branch for the retry", async () => {
+  const { hub, root, m, a, b, mgr, mika, jun } = await makeOffice();
+  hub.submitPlan(m.id, "Readme", [
+    { id: "intro", to: "Mika", title: "Intro", body: "Rewrite the title" },
+    { id: "usage", to: "Jun", title: "Usage", body: "Rewrite the title too" },
+    { id: "extra", to: "Mika", title: "Extra", body: "Add extra.txt", depends_on: ["intro"] },
+  ]);
+  const plan = hub.snapshot().plans[0];
+  hub.resolvePlan(plan.id, true);
+  writeFileSync(join(a.worktree!, "README.md"), "# Demo by Mika\n");
+  writeFileSync(join(b.worktree!, "README.md"), "# Demo by Jun\n");
+  mika.finish();
+  jun.finish(); // conflict: sent back
+  jun.finish(); // ends the second turn without resolving anything
+  const [, usage, extra] = plan.items;
+  assert.equal(usage.status, "failed");
+  assert.match(usage.summary!, /conflict markers are still in README\.md/);
+  assert.notEqual(git(root, ["show", `${plan.branch}:README.md`]), "", "the plan branch keeps the integrated state");
+  assert.equal(git(root, ["show", `${plan.branch}:README.md`]), "# Demo by Mika");
+
+  // Mika's second item fails mid-way: the work in progress is committed on the item branch, not merged.
+  assert.equal(extra.status, "running");
+  writeFileSync(join(a.worktree!, "extra.txt"), "half\n");
+  mika.finish("error");
+  assert.equal(extra.status, "failed");
+  assert.equal(git(root, ["show", `${extra.branch}:extra.txt`]), "half");
+  assert.ok(!git(root, ["ls-tree", "--name-only", plan.branch!]).includes("extra.txt"));
+  assert.equal(plan.status, "blocked");
+  assert.match(mgr.prompts[0], /is stuck[\s\S]*nothing can be landed until the plan is done/);
+  assert.throws(() => hub.landPlan(plan.id), /only a finished plan can be landed/);
+
+  mgr.finish();
+  hub.retryItem(m.id, plan.id, "extra", "finish it");
+  assert.equal(readFileSync(join(a.worktree!, "extra.txt"), "utf8"), "half\n", "the retry continues from the earlier work");
+  assert.match(mika.prompts.at(-1)!, /Your earlier work on this item is still in the worktree/);
+  writeFileSync(join(a.worktree!, "extra.txt"), "whole\n");
+  mika.finish();
+  assert.equal(extra.status, "done");
+  assert.equal(git(root, ["show", `${plan.branch}:extra.txt`]), "whole");
+});
+
+test("firing a worker removes the worktree and keeps unlanded work on its branch", async () => {
+  const { hub, root, a, b, mika } = await makeOffice();
+  hub.assign({ assigneeId: a.id, title: "Add notes" });
+  writeFileSync(join(a.worktree!, "NOTES.md"), "notes\n");
+  mika.finish();
+  writeFileSync(join(a.worktree!, "later.txt"), "typed after the task\n");
+  const [wa, wb, branchA, branchB] = [a.worktree!, b.worktree!, a.branch!, b.branch!];
+  await hub.fire(a.id);
+  await hub.fire(b.id);
+  assert.ok(!existsSync(wa) && !existsSync(wb));
+  assert.equal(git(root, ["ls-tree", "--name-only", branchA]), "NOTES.md\nREADME.md\nlater.txt");
+  assert.ok(!branchExists(root, branchB), "a branch with nothing on it is removed");
 });

@@ -61,6 +61,15 @@ export interface Employee {
   currentTaskId?: string;
   /** Set while the employee is attending a meeting (they gather at HQ). */
   meetingId?: string;
+  /**
+   * A worker in a git project works in its own linked worktree, not in the project
+   * directory (`cwd`), so colleagues never edit the same files on disk. `branch` is the
+   * worker's own branch for work outside plans; `unlanded` counts its commits the project's
+   * checkout does not have yet.
+   */
+  worktree?: string;
+  branch?: string;
+  unlanded?: number;
   createdAt: number;
 }
 
@@ -117,6 +126,14 @@ export interface PlanItem {
   status: PlanItemStatus;
   taskId?: string;
   summary?: string;
+  /** Worktree mode: the item's own branch while it is being worked on or after it failed. */
+  branch?: string;
+  /** Worktree mode: the commit on the plan branch that contains this item. */
+  commit?: string;
+  /** Files that conflicted with already integrated work; the worker is asked to resolve them. */
+  conflicts?: string[];
+  /** How many times the hub sent the item back by itself to resolve conflicts. */
+  reworks?: number;
 }
 
 /**
@@ -131,6 +148,13 @@ export interface Plan {
   proposedBy: string;
   items: PlanItem[];
   status: "proposed" | "running" | "done" | "blocked" | "rejected" | "cancelled";
+  /**
+   * Worktree mode: finished items are merged into this branch (one per repository in
+   * `repos`), never into the user's checkout. The user lands it when the plan is done.
+   */
+  branch?: string;
+  repos?: string[];
+  landed?: { at: number; commits: Record<string, string> };
   createdAt: number;
   updatedAt: number;
 }

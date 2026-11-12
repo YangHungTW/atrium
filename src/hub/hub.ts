@@ -1,13 +1,15 @@
 // The office hub: owns employees, tasks, queues, permissions and questions.
 // The UI and the office MCP bridge only talk to this class; it alone talks to adapters.
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import type {
   AgentAdapter, AgentEvent, Decision, Employee, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Task,
 } from "../core/types.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
+import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, tryGit, unmerged } from "./git.ts";
 
 export type HubEvent =
   | { type: "employee"; employee: Employee }
@@ -35,10 +37,21 @@ export interface HubOptions {
   maxAttendees?: number;
   /** How many items of one plan may be queued or running at once (default 4). */
   maxInFlight?: number;
+  /**
+   * Where workers' git worktrees live. When set, a worker hired in a git project gets its
+   * own worktree and finished plan items are merged into a plan branch; when absent (or the
+   * project is not a git repository) everyone works in the project directory itself.
+   */
+  worktreeRoot?: string;
 }
+
+/** A worker's own worktree: `path` is the worktree root, `root` the project's repository. */
+interface Desk { root: string; prefix: string; path: string }
 
 const TERMINAL: ReadonlySet<PlanItem["status"]> = new Set(["done", "failed", "blocked", "cancelled"]);
 const FAILED: ReadonlySet<PlanItem["status"]> = new Set(["failed", "blocked", "cancelled"]);
+/** How often the hub sends an item back by itself to resolve conflicts before the manager hears. */
+const MAX_REWORKS = 1;
 
 export class Hub {
   #opts: HubOptions;
@@ -53,6 +66,9 @@ export class Hub {
   #relayCount = new Map<string, number>();
   /** The last thing each employee said during its current task; the fallback summary when it ends without report_done. */
   #lastText = new Map<string, string>();
+  #desks = new Map<string, Desk>();
+  /** Tasks that started on an item branch which already held an earlier attempt. */
+  #resumed = new Set<string>();
 
   constructor(opts: HubOptions) {
     this.#opts = opts;
@@ -122,6 +138,15 @@ export class Hub {
   async fire(id: string): Promise<void> {
     const adapter = this.#adapters.get(id);
     await adapter?.stop();
+    const desk = this.#desks.get(id);
+    if (desk) {
+      // Nothing is lost: leftovers are committed and the worker's branches stay in the repository.
+      const e = this.#employees.get(id);
+      try { if (e) this.#keepLeftovers(e, desk); } catch {}
+      removeWorktree(desk.root, desk.path);
+      if (e?.branch && ahead(desk.root, "HEAD", e.branch) === 0) tryGit(desk.root, ["branch", "-D", e.branch]);
+      this.#desks.delete(id);
+    }
     this.#adapters.delete(id);
     this.#employees.delete(id);
     this.#opts.store.deleteEmployee(id);
@@ -136,10 +161,12 @@ export class Hub {
     this.#employees.set(employee.id, employee);
     this.#adapters.set(employee.id, adapter);
     adapter.on((event) => this.#onAgentEvent(employee.id, event));
+    const deskError = this.#openDesk(employee);
     this.#events.emit({ type: "employee", employee });
+    if (deskError) this.#events.emit({ type: "agent", employeeId: employee.id, event: { type: "log", message: `no worktree, working in the project directory: ${deskError}` } });
     try {
       await adapter.start({
-        cwd: employee.cwd,
+        cwd: employee.worktree ?? employee.cwd,
         model: employee.model,
         readOnly: employee.role === "manager",
         office: { script: this.#opts.officeScript, hubUrl: this.#opts.hubUrl, agentId: employee.id, role: employee.role },
@@ -147,6 +174,150 @@ export class Hub {
     } catch (e: any) {
       this.#setStatus(employee.id, "error", e.message);
     }
+  }
+
+  // ---- worktrees --------------------------------------------------------
+  // Every worker in a git project edits its own linked worktree. The hub commits what a
+  // turn left behind and is the only one that merges: plan items into the plan's branch (so
+  // the next item starts from the integrated state), other work onto the worker's own
+  // branch. Nothing reaches the user's checkout until the user lands it.
+
+  /** Give a worker its worktree. Returns why not, when the project is a repository but it failed. */
+  #openDesk(e: Employee): string | undefined {
+    e.worktree = e.branch = e.unlanded = undefined;
+    if (!this.#opts.worktreeRoot || e.role !== "worker") return;
+    const repo = repoOf(e.cwd);
+    if (!repo) return;
+    const tag = `${safeRef(e.name)}-${e.id.slice(0, 8)}`;
+    const path = join(this.#opts.worktreeRoot, tag);
+    try {
+      ensureWorktree(repo.root, path, `openplan/desk-${tag}`);
+      e.branch = `openplan/desk-${tag}`;
+      e.worktree = join(path, repo.prefix);
+      e.unlanded = ahead(repo.root, "HEAD", e.branch);
+      this.#desks.set(e.id, { ...repo, path });
+    } catch (err: any) {
+      return err.message;
+    }
+  }
+
+  /** Commit what was left uncommitted; on a detached HEAD give it a branch so it stays reachable. */
+  #keepLeftovers(e: Employee, desk: Desk): void {
+    const sha = commitAll(desk.path, "Leftover changes (Openplan)");
+    if (sha && !tryGit(desk.path, ["symbolic-ref", "-q", "HEAD"]).ok) git(desk.root, ["branch", `openplan/leftover-${safeRef(e.name)}-${sha.slice(0, 8)}`, sha]);
+  }
+
+  /** Put the worker's worktree on the right branch before a task starts. */
+  #prepare(e: Employee, task: Task): void {
+    const desk = this.#desks.get(e.id);
+    if (!desk) return;
+    const { root, path } = desk;
+    this.#keepLeftovers(e, desk);
+    const item = this.#itemOf(task), plan = task.planId ? this.#plans.get(task.planId) : undefined;
+    if (!item || !plan) {
+      // Outside a plan: the worker's own branch, refreshed from the project when it holds nothing unlanded.
+      if (ahead(root, "HEAD", e.branch!) === 0) git(path, ["checkout", "-q", "-B", e.branch!, headOf(root)]);
+      else git(path, ["checkout", "-q", e.branch!]);
+      return;
+    }
+    plan.branch ??= `openplan/plan-${plan.id.slice(0, 8)}`;
+    plan.repos ??= [];
+    if (!plan.repos.includes(root)) {
+      if (!branchExists(root, plan.branch)) git(root, ["branch", plan.branch, "HEAD"]);
+      plan.repos.push(root);
+    }
+    item.branch = `openplan/item-${plan.id.slice(0, 8)}-${plan.items.indexOf(item) + 1}-${safeRef(item.id)}`;
+    if (!branchExists(root, item.branch)) {
+      git(path, ["checkout", "-q", "-B", item.branch, plan.branch]);
+      item.conflicts = undefined;
+      return;
+    }
+    // A second attempt keeps the earlier work and takes in what was integrated meanwhile;
+    // conflicts stay in the files as markers for the worker to resolve.
+    git(path, ["checkout", "-q", item.branch]);
+    this.#resumed.add(task.id);
+    tryGit(path, [...identity(path), "merge", "--no-commit", "--no-ff", plan.branch]);
+    const files = unmerged(path);
+    item.conflicts = files.length ? files : undefined;
+  }
+
+  /**
+   * A turn ended: commit what it left and, for a plan item, merge it into the plan branch.
+   * `rework` means the merge conflicted and the item goes back to its worker once.
+   */
+  #integrate(e: Employee, task: Task, failed: boolean): { failed?: string; rework?: boolean } {
+    const desk = this.#desks.get(e.id);
+    if (!desk) return {};
+    const who = `${e.name} (${PLATFORM_LABEL[e.platform]})`;
+    const item = this.#itemOf(task), plan = task.planId ? this.#plans.get(task.planId) : undefined;
+    if (!item || !plan?.branch || !item.branch) {
+      commitAll(desk.path, `${task.title}\n\nOpenplan task by ${who}`);
+      e.unlanded = ahead(desk.root, "HEAD", e.branch!);
+      return {};
+    }
+    const left = (item.conflicts ?? []).filter((f) => {
+      try { return /^(<<<<<<<|>>>>>>>)( |$)/m.test(readFileSync(join(desk.path, f), "utf8")); } catch { return false; }
+    });
+    commitAll(desk.path, `${item.title}\n\nOpenplan plan "${plan.title}", item ${item.id}, by ${who}`);
+    if (failed) return {};
+    if (left.length) return { failed: `conflict markers are still in ${left.join(", ")}` };
+    const merged = mergeInto(desk.root, plan.branch, item.branch, `Integrate ${item.id}: ${item.title}\n\nOpenplan plan "${plan.title}", by ${who}`);
+    if (merged.ok) {
+      git(desk.path, ["checkout", "-q", "--detach"]);
+      tryGit(desk.root, ["branch", "-D", item.branch]);
+      Object.assign(item, { commit: merged.commit, branch: undefined, conflicts: undefined });
+      return {};
+    }
+    item.conflicts = merged.files;
+    if ((item.reworks ?? 0) >= MAX_REWORKS) return { failed: `still conflicts with integrated work in ${merged.files.join(", ")}` };
+    item.reworks = (item.reworks ?? 0) + 1;
+    return { rework: true };
+  }
+
+  #land(root: string, branch: string, message: string): string {
+    const r = tryGit(root, [...identity(root), "merge", "--no-edit", "-m", message, branch]);
+    if (!r.ok) {
+      tryGit(root, ["merge", "--abort"]);
+      throw new Error(`could not land ${branch} in ${root}: ${(r.err || r.out).slice(0, 500)}`);
+    }
+    return headOf(root);
+  }
+
+  #refreshUnlanded(): void {
+    for (const [id, desk] of this.#desks) {
+      const e = this.#employees.get(id);
+      if (!e?.branch) continue;
+      const n = ahead(desk.root, "HEAD", e.branch);
+      if (n !== e.unlanded) { e.unlanded = n; this.#events.emit({ type: "employee", employee: e }); }
+    }
+  }
+
+  /** The user merges a finished plan's branch into the project's checkout. */
+  landPlan(planId: string): void {
+    const plan = this.#plans.get(planId);
+    if (!plan?.branch || !plan.repos?.length) throw new Error("this plan has no branch to land");
+    if (plan.status !== "done") throw new Error(`the plan is ${plan.status}; only a finished plan can be landed`);
+    if (plan.landed?.at) throw new Error("this plan is already landed");
+    plan.landed ??= { at: 0, commits: {} };
+    try {
+      for (const root of plan.repos) {
+        if (plan.landed.commits[root]) continue;
+        plan.landed.commits[root] = this.#land(root, plan.branch, `Land plan: ${plan.title}`);
+        tryGit(root, ["branch", "-d", plan.branch]);
+      }
+      plan.landed.at = Date.now();
+    } finally {
+      this.#savePlan(plan);
+      this.#refreshUnlanded();
+    }
+  }
+
+  /** The user merges a worker's own branch (work done outside plans) into the project's checkout. */
+  landDesk(employeeId: string): void {
+    const e = this.#mustEmployee(employeeId), desk = this.#desks.get(employeeId);
+    if (!desk || !e.branch) throw new Error(`${e.name} has no worktree`);
+    if (e.currentTaskId) throw new Error(`${e.name} is working; land when the task has ended`);
+    try { this.#land(desk.root, e.branch, `Land ${e.name}'s work`); } finally { this.#refreshUnlanded(); }
   }
 
   // ---- commands ---------------------------------------------------------
@@ -289,10 +460,11 @@ export class Hub {
         `plan_id: ${plan.id}`,
         ``,
         ...lines,
+        ...(plan.branch ? [``, `The integrated result is on branch ${plan.branch} in ${plan.repos!.join(", ")}. It is not in the user's checkout (read it with git diff HEAD...${plan.branch}): ${stuck ? "nothing can be landed until the plan is done" : "the user lands it with the Land button in the Plans section"}.`] : []),
         ``,
         stuck
           ? `Decide what to do: assign_task a fix to a worker and, when its report comes back, retry_item(plan_id, item_id, note) for the failed item (its blocked dependents resume by themselves); or retry_item right away if the failure looks transient; or cancel_plan(plan_id) and tell the user why; or ask_user if the decision is theirs.`
-          : `Tell the user in two or three sentences what was done and anything they should look at. Assign follow-up work only if something is clearly missing.`,
+          : `Tell the user in two or three sentences what was done and anything they should look at${plan.branch ? `, and that it waits on branch ${plan.branch} for them to land` : ""}. Assign follow-up work only if something is clearly missing.`,
       ].join("\n"),
     });
   }
@@ -312,7 +484,7 @@ export class Hub {
     }
     if (item.status === "failed" && item.summary) item.body += `\n\nA previous attempt failed: ${item.summary}${note ? `\nNote from the manager: ${note}` : ""}`;
     else if (note) item.body += `\n\nNote from the manager: ${note}`;
-    item.status = "planned"; item.taskId = undefined; item.summary = undefined;
+    item.status = "planned"; item.taskId = undefined; item.summary = undefined; item.reworks = 0;
     // Dependents that were blocked only by this item get another chance.
     for (const d of plan.items) if (d.status === "blocked" && d.dependsOn.includes(item.id)) { d.status = "planned"; }
     plan.status = "running";
@@ -483,6 +655,11 @@ export class Hub {
   reportDone(employeeId: string, summary: string): string {
     const e = this.#mustEmployee(employeeId);
     const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
+    if (task && this.#desks.has(e.id)) {
+      // In a worktree the task is done only once the turn has ended and its work is integrated.
+      this.#updateTask(task, { summary });
+      return "Recorded. Finish your reply and stop; the office integrates your work when your turn ends.";
+    }
     if (task) this.#updateTask(task, { status: "done", summary });
     return "Recorded. Finish your reply and stop.";
   }
@@ -521,7 +698,7 @@ export class Hub {
     if (!m || task.createdBy !== m.id || !worker || task.planId) return; // plan items report as one message when the plan ends
     this.assign({
       assigneeId: m.id, title: `Report from ${worker.name}: ${task.title}`, createdBy: "hub",
-      body: `# Report from ${worker.name} (${PLATFORM_LABEL[worker.platform]})\nTask "${task.title}" ended with status: ${task.status}.\n${task.summary ? `Summary: ${task.summary}` : "No summary was given."}`,
+      body: `# Report from ${worker.name} (${PLATFORM_LABEL[worker.platform]})\nTask "${task.title}" ended with status: ${task.status}.\n${task.summary ? `Summary: ${task.summary}` : "No summary was given."}${worker.branch && worker.unlanded ? `\nThe changes are on ${worker.name}'s branch ${worker.branch} (${worker.unlanded} commit(s) not in the user's checkout; read them with git diff HEAD...${worker.branch}). The user lands them with the Land button next to ${worker.name} in the Team section.` : ""}`,
     });
   }
 
@@ -532,6 +709,12 @@ export class Hub {
     if (!e || e.status !== "idle" || e.currentTaskId) return;
     const next = [...this.#tasks.values()].find((t) => t.assigneeId === employeeId && t.status === "queued");
     if (!next) return;
+    try {
+      this.#prepare(e, next);
+    } catch (err: any) {
+      this.#updateTask(next, { status: "failed", summary: `could not prepare the worktree: ${err.message}` });
+      return this.#pump(employeeId);
+    }
     e.currentTaskId = next.id;
     this.#lastText.delete(employeeId);
     this.#updateTask(next, { status: "running" });
@@ -567,7 +750,8 @@ export class Hub {
       `You are ${e.name}, an engineer in the Openplan office, running on ${PLATFORM_LABEL[e.platform]}.`,
       `Colleagues:\n${colleagues}`,
       `Office tools (MCP server "office"): list_colleagues, send_message(to, text), report_done(summary), ask_manager(question), propose(text) (meetings only).`,
-      `Work in ${t.cwd}.`,
+      `Work in ${e.worktree ?? t.cwd}.`,
+      ...this.#worktreeNotes(e, t),
       ``,
       `# Task: ${t.title}`,
       t.body,
@@ -575,6 +759,18 @@ export class Hub {
       `When finished call report_done with a short summary. If you are blocked on a decision, call ask_manager and stop.`,
       `If this is a message from a colleague that needs no action from you, do not reply to it; just call report_done("acknowledged") and stop.`,
     ].join("\n");
+  }
+
+  #worktreeNotes(e: Employee, t: Task): string[] {
+    if (!e.worktree) return [];
+    const item = this.#itemOf(t);
+    return [
+      `This is your own git worktree of ${e.cwd}. Colleagues work in theirs and get your changes only after the office integrates them when your turn ends. Just edit files and run what you need: do not commit, switch branches, merge or push. You need not coordinate edits to shared files with colleagues: the office merges, and if two changes collide the one who finished later gets the conflict back to resolve. Files git does not track in the main checkout (node_modules, .env, build output) are not here.`,
+      item?.dependsOn.length ? `The finished items listed below are already merged into your worktree.` : "",
+      item?.conflicts?.length
+        ? `IMPORTANT: your earlier work on this item is still here, but it conflicts with what colleagues finished meanwhile. Their work has been merged into your worktree and these files now contain conflict markers (<<<<<<< ======= >>>>>>>): ${item.conflicts.join(", ")}. Resolve every marker so that both changes keep working, run the tests, then report_done.`
+        : this.#resumed.has(t.id) ? `Your earlier work on this item is still in the worktree; continue from it.` : "",
+    ].filter(Boolean);
   }
 
   #onAgentEvent(employeeId: string, event: AgentEvent): void {
@@ -596,7 +792,18 @@ export class Hub {
       if (task && task.status === "running") {
         const failed = event.stopReason === "failed" || event.stopReason === "error";
         const last = this.#lastText.get(employeeId);
-        this.#updateTask(task, { status: failed ? "failed" : "done", summary: task.summary ?? (last ? `(no report; last words) ${last.slice(0, 600)}` : undefined) });
+        const summary = task.summary ?? (last ? `(no report; last words) ${last.slice(0, 600)}` : undefined);
+        let out: { failed?: string; rework?: boolean };
+        try { out = this.#integrate(e, task, failed); } catch (err: any) { out = { failed: `could not integrate the work: ${err.message}` }; }
+        const item = this.#itemOf(task);
+        if (out.rework && item) {
+          // Detach the item from this task so that closing the task does not finish the item.
+          Object.assign(item, { status: "planned", taskId: undefined });
+          this.#updateTask(task, { status: "done", summary: `${summary ?? ""}\n(sent back once: conflicts with integrated work in ${item.conflicts!.join(", ")})`.trim() });
+          this.#schedule(this.#plans.get(task.planId!)!);
+        } else {
+          this.#updateTask(task, out.failed ? { status: "failed", summary: `${out.failed}${summary ? `\nThe worker reported: ${summary}` : ""}` } : { status: failed ? "failed" : "done", summary });
+        }
       }
       if (task?.meetingId && e.meetingId === task.meetingId && e.role === "worker") {
         e.meetingId = undefined;

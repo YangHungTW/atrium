@@ -47,8 +47,10 @@ function render() {
   const live = plans.filter((p) => p.status !== "proposed").sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 6);
   $("#plans").innerHTML = live.map((p) => `
     <div class="plan ${p.status}"><div><b>${esc(p.title)}</b> <span class="st ${p.status}">${p.status}</span>
-      ${p.status === "running" || p.status === "blocked" ? `<button class="small" data-cancel-plan="${p.id}" style="float:right">Cancel</button>` : ""}</div>
-      <ul class="items">${p.items.map((i) => `<li data-task="${i.taskId ?? ""}"><span class="st ${i.status}">${i.status}</span> <code>${esc(i.id)}</code> ${i.kind === "check" ? "🔍 " : ""}${esc(i.title)} <span class="muted">→ ${esc(i.to)}</span>${deps(i)}${i.summary ? `<div class="muted">${esc(i.summary).slice(0, 160)}</div>` : ""}</li>`).join("")}</ul>
+      ${p.status === "running" || p.status === "blocked" ? `<button class="small" data-cancel-plan="${p.id}" style="float:right">Cancel</button>` : ""}
+      ${p.status === "done" && p.branch && !p.landed?.at ? `<button class="primary small" data-land-plan="${p.id}" style="float:right" title="Merge ${esc(p.branch)} into the project's checkout">Land</button>` : ""}</div>
+      ${p.branch ? `<div class="muted">${p.landed?.at ? "landed in the project" : `on branch <code>${esc(p.branch)}</code>${p.status === "done" ? ", not in your checkout yet" : ""}`}</div>` : ""}
+      <ul class="items">${p.items.map((i) => `<li data-task="${i.taskId ?? ""}"><span class="st ${i.status}">${i.status}</span> <code>${esc(i.id)}</code> ${i.kind === "check" ? "🔍 " : ""}${esc(i.title)} <span class="muted">→ ${esc(i.to)}</span>${deps(i)}${i.reworks ? ` <span class="muted" title="Sent back to resolve conflicts with integrated work${i.conflicts ? ` in ${esc(i.conflicts.join(", "))}` : ""}">↻ conflict</span>` : ""}${i.summary ? `<div class="muted">${esc(i.summary).slice(0, 160)}</div>` : ""}</li>`).join("")}</ul>
     </div>`).join("") || '<div class="muted">No plan running. Large instructions become plans; the office runs them step by step.</div>';
 
   // selected
@@ -81,7 +83,8 @@ function render() {
     <div class="row${selected?.type === "employee" && selected.id === e.id ? " sel" : ""}" data-emp="${e.id}">
       <span class="dot ${e.platform}" title="${PLATFORM[e.platform]}"></span>
       <div class="grow"><b>${esc(e.name)}</b> ${e.role === "manager" ? '<span class="role">manager</span>' : ""} <span class="muted">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]} · ${esc(e.cwd.split("/").filter(Boolean).pop() ?? e.cwd)}</span><br>
-        <span class="muted status ${e.status}">${e.meetingId ? "in a meeting · " : ""}${e.status}${e.currentTaskId ? " · " + esc(state.tasks.get(e.currentTaskId)?.title ?? "") : ""}</span></div>
+        <span class="muted status ${e.status}">${e.meetingId ? "in a meeting · " : ""}${e.status}${e.currentTaskId ? " · " + esc(state.tasks.get(e.currentTaskId)?.title ?? "") : ""}</span>${e.unlanded ? `<br><span class="muted">${e.unlanded} unlanded commit${e.unlanded > 1 ? "s" : ""} on <code>${esc(e.branch)}</code></span>` : ""}</div>
+      ${e.unlanded && !e.currentTaskId ? `<button class="primary small" data-land-desk="${e.id}" title="Merge ${esc(e.branch)} into the project's checkout">Land</button>` : ""}
     </div>`).join("") || '<div class="muted">Nobody hired yet. Open "Hire someone" below.</div>';
   $("#assignee").innerHTML = emps.filter((e) => e.role !== "manager").map((e) => `<option value="${e.id}">${esc(e.name)} (${PLATFORM[e.platform]})</option>`).join("");
 
@@ -143,7 +146,12 @@ function apply(ev) {
       state.plans.set(p.id, p);
       if (!was) log(`${state.employees.get(p.proposedBy)?.name ?? "manager"} submitted a plan: ${p.title}`);
       else if (was.status !== p.status) log(`plan ${p.status}: ${p.title}`);
-      else for (const i of p.items) { const w = was.items.find((x) => x.id === i.id); if (w && w.status !== i.status && (i.status === "blocked" || i.status === "failed")) log(`plan item ${i.id} ${i.status}: ${i.title}`); }
+      else if (!was.landed?.at && p.landed?.at) log(`plan landed in the project: ${p.title}`);
+      else for (const i of p.items) {
+        const w = was.items.find((x) => x.id === i.id);
+        if (w && w.status !== i.status && (i.status === "blocked" || i.status === "failed")) log(`plan item ${i.id} ${i.status}: ${i.title}`);
+        if (w && (i.reworks ?? 0) > (w.reworks ?? 0)) log(`plan item ${i.id} conflicts with integrated work (${(i.conflicts ?? []).join(", ")}); sent back to ${i.to}`);
+      }
       break;
     }
     case "plan_resolved": break;
@@ -229,6 +237,8 @@ document.body.addEventListener("click", (e) => {
     if (b.dataset.stop) post("interrupt", { employeeId: b.dataset.stop });
     if (b.dataset.fire && confirm("Fire this employee?")) post("fire", { id: b.dataset.fire });
     if (b.dataset.cancelPlan && confirm("Stop this plan? Items already running will finish.")) post("cancel_plan", { planId: b.dataset.cancelPlan });
+    if (b.dataset.landPlan && confirm("Merge this plan's branch into the project's checkout?")) post("land", { planId: b.dataset.landPlan });
+    if (b.dataset.landDesk && confirm("Merge this worker's branch into the project's checkout?")) post("land", { employeeId: b.dataset.landDesk });
     if (b.dataset.allow) post("answer", { permissionId: b.dataset.allow, decision: "allow" });
     if (b.dataset.deny) post("answer", { permissionId: b.dataset.deny, decision: "deny" });
     if (b.dataset.time) { for (const x of document.querySelectorAll("[data-time]")) x.classList.toggle("on", x === b); office.setDaytime(b.dataset.time); }
