@@ -9,6 +9,7 @@
   :root { --bg: #fbf7f0; --card: #fff; --line: #e6e0d6; --text: #1f1d1a; --muted: #716c64; --accent: #d97757;
           --claude: #d97757; --codex: #2b2926; --agy: #3b82f6; --panel: 400px; }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { height: 100%; margin: 0; }
   body { font: 14px/1.45 system-ui, -apple-system, sans-serif; color: var(--text); background: var(--bg); display: grid; grid-template-columns: 1fr var(--panel); overflow: hidden; }
   #stage { position: relative; min-width: 0; }
@@ -52,7 +53,12 @@
   #chat .me { color: var(--muted); } #chat .mgr { margin: 4px 0 8px; }
   .tk { padding: 6px 0; border-top: 1px solid var(--line); cursor: pointer; } .tk:first-child { border-top: 0; }
   .tk .st { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #eee; margin-left: 4px; }
-  .tk .st.running { background: #fde68a; } .tk .st.done { background: #bbf7d0; } .tk .st.failed, .tk .st.cancelled { background: #fecaca; } .tk .st.queued { background: #e5e7eb; }
+  .st { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #eee; }
+  .st.running { background: #fde68a; } .st.done { background: #bbf7d0; } .st.failed, .st.cancelled, .st.blocked { background: #fecaca; } .st.queued, .st.planned { background: #e5e7eb; }
+  .plan { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; background: var(--bg); }
+  .plan.done, .plan.cancelled { opacity: .6; } .plan.blocked { border-color: #dc2626; }
+  ul.items { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13px; } ul.items li { padding: 3px 0; border-top: 1px dashed var(--line); } ul.items li:first-child { border-top: 0; }
+  ul.items code { font-size: 11px; background: #eee; padding: 0 4px; border-radius: 4px; }
   #log { font: 11.5px/1.45 ui-monospace, monospace; max-height: 240px; overflow: auto; white-space: pre-wrap; color: var(--muted); }
   details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
   @media (max-width: 900px) { body { grid-template-columns: 1fr; grid-template-rows: 55vh 1fr; } aside { border-left: 0; border-top: 1px solid var(--line); } }
@@ -96,6 +102,11 @@
   <section id="needs">
     <h2>Needs you</h2>
     <div id="pending"></div>
+  </section>
+
+  <section>
+    <h2>Plans</h2>
+    <div id="plans"></div>
   </section>
 
   <section id="detail" hidden>

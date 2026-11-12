@@ -48,12 +48,40 @@ const MANAGER_TOOLS = [
   },
   {
     name: "submit_plan",
-    description: "Submit a plan for the user to approve. Each item is one task for one worker; nothing is assigned until the user approves.",
+    description:
+      "Submit a plan for the user to approve. Each item is one task for one worker; nothing is assigned until the user approves. " +
+      "After approval the office schedules the plan itself: items run as soon as their depends_on items are done (independent items in parallel), a failed item blocks its dependents, and you hear once when the plan finishes or is stuck. " +
+      "End with a check item (check: true, depends_on the work) that verifies the whole result.",
     inputSchema: {
       type: "object",
-      properties: { title: str, items: { type: "array", items: { type: "object", properties: { to: str, title: str, body: str }, required: ["to", "title", "body"] } } },
+      properties: {
+        title: str,
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", description: "Short unique id such as t1, t2 (default: position)." },
+              to: str, title: str, body: str,
+              depends_on: { type: "array", items: str, description: "Ids of items that must be done before this one starts." },
+              check: { type: "boolean", description: "This item verifies the items it depends on instead of building something." },
+            },
+            required: ["to", "title", "body"],
+          },
+        },
+      },
       required: ["title", "items"],
     },
+  },
+  {
+    name: "retry_item",
+    description: "Re-run a failed item of a stuck plan with a fresh instruction (its blocked dependents resume by themselves). plan_id and item ids come from the plan message.",
+    inputSchema: { type: "object", properties: { plan_id: str, item_id: str, note: { type: "string", description: "What to do differently this time." } }, required: ["plan_id", "item_id"] },
+  },
+  {
+    name: "cancel_plan",
+    description: "Stop a running or stuck plan: nothing else from it is assigned; items already running finish.",
+    inputSchema: { type: "object", properties: { plan_id: str }, required: ["plan_id"] },
   },
   {
     name: "answer_question",

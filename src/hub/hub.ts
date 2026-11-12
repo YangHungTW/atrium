@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import type {
-  AgentAdapter, AgentEvent, Decision, Employee, Meeting, PendingPermission, Plan, Platform, Question, Role, Task,
+  AgentAdapter, AgentEvent, Decision, Employee, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Task,
 } from "../core/types.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
@@ -20,6 +20,7 @@ export type HubEvent =
   | { type: "meeting"; meeting: Meeting }
   | { type: "plan"; plan: Plan }
   | { type: "plan_resolved"; id: string; approved: boolean }
+  | { type: "plan_removed"; id: string }
   | { type: "agent"; employeeId: string; event: AgentEvent }
   | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: Plan[] };
 
@@ -32,7 +33,12 @@ export interface HubOptions {
   maxRelaysPerTask?: number;
   /** How many workers a meeting may pull in (default 4). */
   maxAttendees?: number;
+  /** How many items of one plan may be queued or running at once (default 4). */
+  maxInFlight?: number;
 }
+
+const TERMINAL: ReadonlySet<PlanItem["status"]> = new Set(["done", "failed", "blocked", "cancelled"]);
+const FAILED: ReadonlySet<PlanItem["status"]> = new Set(["failed", "blocked", "cancelled"]);
 
 export class Hub {
   #opts: HubOptions;
@@ -45,10 +51,13 @@ export class Hub {
   #meetings = new Map<string, Meeting>();
   #plans = new Map<string, Plan>();
   #relayCount = new Map<string, number>();
+  /** The last thing each employee said during its current task; the fallback summary when it ends without report_done. */
+  #lastText = new Map<string, string>();
 
   constructor(opts: HubOptions) {
     this.#opts = opts;
     for (const t of opts.store.listTasks()) this.#tasks.set(t.id, t);
+    for (const p of opts.store.listPlans()) this.#plans.set(p.id, p);
   }
 
   on(listener: (e: HubEvent) => void) {
@@ -67,11 +76,22 @@ export class Hub {
     };
   }
 
-  /** Restart every employee persisted from a previous run. Turns do not survive a restart, so running tasks are closed. */
+  /**
+   * Restart every employee persisted from a previous run. Turns do not survive a restart, so
+   * running tasks are closed; a plan item that was running is put back in the plan and
+   * re-assigned with a fresh instruction once its worker is up.
+   */
   async restore(): Promise<void> {
-    for (const t of this.#tasks.values())
-      if (t.status === "running") this.#updateTask(t, { status: "failed", summary: "interrupted by a hub restart" });
     for (const e of this.#opts.store.listEmployees()) await this.#spawn({ ...e, status: "starting" });
+    for (const t of this.#tasks.values()) {
+      if (t.status !== "running") continue;
+      const item = this.#itemOf(t);
+      Object.assign(t, { status: "failed", summary: "interrupted by a hub restart", updatedAt: Date.now() });
+      this.#opts.store.saveTask(t);
+      this.#events.emit({ type: "task", task: t });
+      if (item) { item.status = "planned"; item.taskId = undefined; }
+    }
+    for (const p of this.#plans.values()) if (p.status === "running") this.#schedule(p);
   }
 
   /** Stop every agent process without forgetting the employees (they restart on the next run). */
@@ -142,16 +162,18 @@ export class Hub {
     return this.assign({ assigneeId: m.id, title: text.trim().split("\n")[0].slice(0, 80), body: `# Instruction from the user\n${text.trim()}` });
   }
 
-  assign(input: { assigneeId: string; title: string; body?: string; createdBy?: string; meetingId?: string }): Task {
+  assign(input: { assigneeId: string; title: string; body?: string; createdBy?: string; meetingId?: string; planId?: string; itemId?: string }): Task {
     const employee = this.#mustEmployee(input.assigneeId);
     const now = Date.now();
     const task: Task = {
       id: randomUUID(), title: input.title.trim(), body: (input.body ?? input.title).trim(),
       assigneeId: employee.id, status: "queued", createdBy: input.createdBy ?? "user",
-      cwd: employee.cwd, meetingId: input.meetingId, createdAt: now, updatedAt: now,
+      cwd: employee.cwd, meetingId: input.meetingId, planId: input.planId, itemId: input.itemId, createdAt: now, updatedAt: now,
     };
     this.#tasks.set(task.id, task);
     this.#opts.store.saveTask(task);
+    const item = this.#itemOf(task);
+    if (item) { item.taskId = task.id; item.status = "queued"; }
     this.#events.emit({ type: "task", task });
     this.#pump(employee.id);
     return task;
@@ -175,24 +197,141 @@ export class Hub {
     this.#events.emit({ type: "permission_resolved", id: permissionId, decision });
   }
 
-  /** Approve a plan: every item becomes a task created by the manager. Reject: the manager hears why. */
+  /** Approve a plan: the hub starts scheduling it. Reject: the manager hears why. */
   resolvePlan(planId: string, approved: boolean, note?: string): void {
     const plan = this.#plans.get(planId);
-    if (!plan) throw new Error(`unknown plan ${planId}`);
-    this.#plans.delete(planId);
+    if (!plan || plan.status !== "proposed") throw new Error(`unknown plan ${planId}`);
     this.#events.emit({ type: "plan_resolved", id: planId, approved });
-    const m = this.#employees.get(plan.proposedBy);
     if (approved) {
-      const missing: string[] = [];
-      for (const item of plan.items) {
-        const to = this.#byName(item.to);
-        if (!to || to.role !== "worker") { missing.push(item.to); continue; }
-        this.assign({ assigneeId: to.id, title: item.title, body: item.body, createdBy: plan.proposedBy });
-      }
-      if (m && missing.length) this.assign({ assigneeId: m.id, title: `Plan "${plan.title}" partly assigned`, createdBy: "hub", body: `# Plan approved\nThe user approved "${plan.title}", but these assignees do not exist: ${missing.join(", ")}. Reassign that work with assign_task.` });
-    } else if (m) {
-      this.assign({ assigneeId: m.id, title: `Plan "${plan.title}" rejected`, createdBy: "hub", body: `# Plan rejected by the user\nPlan: ${plan.title}\n${note ? `Reason: ${note}` : "No reason given."}\n\nRevise it (convene_meeting again if you need new proposals) or ask_user if the direction is unclear.` });
+      plan.status = "running";
+      this.#schedule(plan);
+      return;
     }
+    plan.status = "rejected";
+    this.#plans.delete(planId);
+    this.#opts.store.savePlan(plan);
+    this.#events.emit({ type: "plan_removed", id: planId });
+    const m = this.#employees.get(plan.proposedBy);
+    if (m) this.assign({ assigneeId: m.id, title: `Plan "${plan.title}" rejected`, createdBy: "hub", body: `# Plan rejected by the user\nPlan: ${plan.title}\n${note ? `Reason: ${note}` : "No reason given."}\n\nRevise it (convene_meeting again if you need new proposals) or ask_user if the direction is unclear.` });
+  }
+
+  /** Stop a running or stuck plan: planned and blocked items are cancelled, running ones finish. */
+  cancelPlan(planId: string, by = "user"): void {
+    const plan = this.#plans.get(planId);
+    if (!plan) throw new Error(`unknown plan ${planId}`);
+    for (const t of this.#tasks.values()) if (t.planId === plan.id && t.status === "queued") this.#updateTask(t, { status: "cancelled" }, true);
+    for (const i of plan.items) if (!TERMINAL.has(i.status) && i.status !== "running") i.status = "cancelled";
+    plan.status = "cancelled";
+    this.#savePlan(plan);
+    const m = this.#employees.get(plan.proposedBy);
+    if (by === "user" && m) this.assign({ assigneeId: m.id, title: `Plan "${plan.title}" cancelled`, createdBy: "hub", body: `# Plan cancelled by the user\nPlan "${plan.title}" was stopped. Items still running will finish; nothing else from it will be assigned. Wait for the user's next instruction.` });
+  }
+
+  // ---- the scheduling loop ----------------------------------------------
+  // Persisted status is the authority: on approval and on every terminal
+  // item, assign the items whose dependencies are done, up to the in-flight cap; a failed
+  // item blocks its dependents; the manager hears once, when the whole plan is done or stuck.
+
+  #schedule(plan: Plan): void {
+    if (plan.status !== "running") return;
+    const byId = new Map(plan.items.map((i) => [i.id, i]));
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const inFlight = plan.items.filter((i) => i.status === "queued" || i.status === "running").length;
+      if (inFlight >= (this.#opts.maxInFlight ?? 4)) break;
+      for (const item of plan.items) {
+        if (item.status !== "planned") continue;
+        const deps = item.dependsOn.map((d) => byId.get(d)!);
+        if (deps.some((d) => FAILED.has(d.status))) { item.status = "blocked"; changed = true; continue; }
+        if (!deps.every((d) => d.status === "done")) continue;
+        const to = this.#byName(item.to);
+        if (!to || to.role !== "worker") { item.status = "failed"; item.summary = `no worker named ${item.to}`; changed = true; continue; }
+        this.assign({ assigneeId: to.id, title: item.title, body: this.#itemBody(plan, item), createdBy: plan.proposedBy, planId: plan.id, itemId: item.id });
+        changed = true;
+        break; // re-count in-flight
+      }
+    }
+    if (plan.items.every((i) => TERMINAL.has(i.status))) {
+      plan.status = plan.items.every((i) => i.status === "done") ? "done" : "blocked";
+      this.#savePlan(plan);
+      this.#reportPlan(plan);
+    } else this.#savePlan(plan);
+  }
+
+  #itemBody(plan: Plan, item: PlanItem): string {
+    const byId = new Map(plan.items.map((i) => [i.id, i]));
+    const before = item.dependsOn.map((d) => byId.get(d)!).map((d) => `- ${d.id} "${d.title}" by ${d.to}: ${d.summary ?? "done"}`);
+    return [
+      `Part of plan "${plan.title}" (item ${item.id}${item.kind === "check" ? ", a check" : ""}).`,
+      before.length ? `Already done before you:\n${before.join("\n")}` : "",
+      item.kind === "check" ? "Your job is to verify the work above, not to extend it: run what can be run, read the changes, and report_done with PASS or FAIL plus the concrete findings. If it fails, say exactly what is wrong; do not fix it unless the body below tells you to." : "",
+      "",
+      item.body,
+    ].filter((x) => x !== "").join("\n");
+  }
+
+  /** One message to the manager for the whole plan. */
+  #reportPlan(plan: Plan): void {
+    const m = this.#employees.get(plan.proposedBy) ?? this.manager;
+    if (!m) return;
+    const lines = plan.items.map((i) => {
+      const w = this.#byName(i.to);
+      const who = w ? `${w.name}, ${PLATFORM_LABEL[w.platform]}` : i.to;
+      const why = i.status === "blocked" ? ` (needs ${i.dependsOn.filter((d) => FAILED.has(plan.items.find((x) => x.id === d)!.status)).join(", ")})` : "";
+      return `- ${i.id} ${i.kind === "check" ? "[check] " : ""}"${i.title}" (${who}): ${i.status}${why}${i.summary ? ` — ${i.summary}` : ""}`;
+    });
+    const stuck = plan.status === "blocked";
+    this.assign({
+      assigneeId: m.id, title: `Plan ${stuck ? "stuck" : "finished"}: ${plan.title}`, createdBy: "hub",
+      body: [
+        `# Plan "${plan.title}" ${stuck ? "is stuck" : "finished"}`,
+        `plan_id: ${plan.id}`,
+        ``,
+        ...lines,
+        ``,
+        stuck
+          ? `Decide what to do: assign_task a fix to a worker and, when its report comes back, retry_item(plan_id, item_id, note) for the failed item (its blocked dependents resume by themselves); or retry_item right away if the failure looks transient; or cancel_plan(plan_id) and tell the user why; or ask_user if the decision is theirs.`
+          : `Tell the user in two or three sentences what was done and anything they should look at. Assign follow-up work only if something is clearly missing.`,
+      ].join("\n"),
+    });
+  }
+
+  /** Manager only: re-run a failed item of a stuck plan with a fresh instruction. */
+  retryItem(fromId: string, planId: string, itemId: string, note?: string): string {
+    const from = this.#mustEmployee(fromId);
+    if (from.role !== "manager") return "Only the manager can retry plan items.";
+    const plan = this.#planByPrefix(planId);
+    if (!plan) return `No plan ${planId}.`;
+    const item = plan.items.find((i) => i.id === itemId.trim());
+    if (!item) return `Plan "${plan.title}" has no item ${itemId}. Items: ${plan.items.map((i) => i.id).join(", ")}.`;
+    if (item.status !== "failed" && item.status !== "blocked") return `Item ${item.id} is ${item.status}; only failed or blocked items can be retried.`;
+    if (item.status === "blocked") {
+      const bad = item.dependsOn.filter((d) => FAILED.has(plan.items.find((x) => x.id === d)!.status));
+      if (bad.length) return `Item ${item.id} is blocked by ${bad.join(", ")}; retry those first.`;
+    }
+    if (item.status === "failed" && item.summary) item.body += `\n\nA previous attempt failed: ${item.summary}${note ? `\nNote from the manager: ${note}` : ""}`;
+    else if (note) item.body += `\n\nNote from the manager: ${note}`;
+    item.status = "planned"; item.taskId = undefined; item.summary = undefined;
+    // Dependents that were blocked only by this item get another chance.
+    for (const d of plan.items) if (d.status === "blocked" && d.dependsOn.includes(item.id)) { d.status = "planned"; }
+    plan.status = "running";
+    this.#schedule(plan);
+    return `Item ${item.id} is back in the plan; you will hear once when the plan finishes or gets stuck again. End your turn now.`;
+  }
+
+  #planByPrefix(id: string): Plan | undefined {
+    return this.#plans.get(id) ?? [...this.#plans.values()].find((p) => p.id.startsWith(id.trim()));
+  }
+
+  #itemOf(t: Task): PlanItem | undefined {
+    return t.planId ? this.#plans.get(t.planId)?.items.find((i) => i.id === t.itemId) : undefined;
+  }
+
+  #savePlan(plan: Plan): void {
+    plan.updatedAt = Date.now();
+    this.#opts.store.savePlan(plan);
+    this.#events.emit({ type: "plan", plan });
   }
 
   /** The user's reply to an ask_manager question is delivered as a follow-up instruction. */
@@ -259,17 +398,40 @@ export class Hub {
   }
 
   /** Manager only: a plan for the user to approve; nothing is assigned until then. */
-  submitPlan(fromId: string, title: string, items: Plan["items"]): string {
+  submitPlan(fromId: string, title: string, items: unknown[]): string {
     const from = this.#mustEmployee(fromId);
     if (from.role !== "manager") return "Only the manager can submit a plan.";
-    const clean = (items ?? []).filter((i) => i && i.to && i.title).map((i) => ({ to: String(i.to), title: String(i.title), body: String(i.body ?? i.title) }));
-    if (!clean.length) return "A plan needs at least one item with to, title and body.";
-    const unknown = clean.map((i) => i.to).filter((n) => !this.#byName(n));
+    const raw = (items ?? []).filter((i: any) => i && i.to && i.title) as any[];
+    if (!raw.length) return "A plan needs at least one item with to, title and body.";
+    const clean: PlanItem[] = raw.map((i, n) => ({
+      id: String(i.id ?? `t${n + 1}`).trim(), to: String(i.to), title: String(i.title), body: String(i.body ?? i.title),
+      dependsOn: [...new Set(((Array.isArray(i.depends_on) ? i.depends_on : Array.isArray(i.dependsOn) ? i.dependsOn : []) as unknown[]).map((d) => String(d).trim()))],
+      kind: i.check === true || i.kind === "check" ? "check" : "work", status: "planned",
+    }));
+    const ids = new Set<string>();
+    for (const i of clean) { if (ids.has(i.id)) return `Duplicate item id ${i.id}.`; ids.add(i.id); }
+    const unknownDeps = clean.flatMap((i) => i.dependsOn.filter((d) => !ids.has(d)).map((d) => `${i.id} depends on unknown ${d}`));
+    if (unknownDeps.length) return unknownDeps.join("; ") + ".";
+    const unknown = [...new Set(clean.map((i) => i.to).filter((n) => !this.#byName(n)))];
     if (unknown.length) return `Unknown workers: ${unknown.join(", ")}. Use names from list_colleagues.`;
-    const plan: Plan = { id: randomUUID(), title: title || "Plan", proposedBy: fromId, items: clean, createdAt: Date.now() };
+    const notWorker = [...new Set(clean.map((i) => i.to).filter((n) => this.#byName(n)?.role !== "worker"))];
+    if (notWorker.length) return `${notWorker.join(", ")}: not a worker.`;
+    if (hasCycle(clean)) return "The dependencies form a cycle.";
+    const plan: Plan = { id: randomUUID(), title: title || "Plan", proposedBy: fromId, items: clean, status: "proposed", createdAt: Date.now(), updatedAt: Date.now() };
     this.#plans.set(plan.id, plan);
-    this.#events.emit({ type: "plan", plan });
+    this.#savePlan(plan);
     return `Plan submitted to the user with ${clean.length} item(s). You will hear whether it was approved as a new message; end your turn now.`;
+  }
+
+  /** Manager only: stop a plan. */
+  cancelPlanByManager(fromId: string, planId: string): string {
+    const from = this.#mustEmployee(fromId);
+    if (from.role !== "manager") return "Only the manager can cancel a plan.";
+    const plan = this.#planByPrefix(planId);
+    if (!plan) return `No plan ${planId}.`;
+    if (plan.status !== "running" && plan.status !== "blocked") return `Plan "${plan.title}" is ${plan.status}.`;
+    this.cancelPlan(plan.id, fromId);
+    return `Plan "${plan.title}" cancelled. Tell the user what happened and why.`;
   }
 
   #closeMeetingIfDone(meeting: Meeting): void {
@@ -287,7 +449,7 @@ export class Hub {
     });
     this.assign({
       assigneeId: m.id, title: `Meeting results: ${meeting.topic}`, createdBy: "hub", meetingId: meeting.id,
-      body: `# Meeting results: ${meeting.topic}\n\n${lines.join("\n\n")}\n\nMerge these into one plan and call submit_plan(title, items) where each item is {to, title, body}. The user approves the plan before anything is assigned; do not assign_task directly.`,
+      body: `# Meeting results: ${meeting.topic}\n\n${lines.join("\n\n")}\n\nMerge these into one plan and call submit_plan(title, items) where each item is {id, to, title, body, depends_on}. Use depends_on for anything that must wait for another item (only finished items unblock); independent items run in parallel. End with one item marked check: true that depends on the work items and verifies the whole result (run the tests, read the diff). The user approves the plan before anything is assigned; do not assign_task directly.`,
     });
     meeting.status = "done";
     this.#events.emit({ type: "meeting", meeting });
@@ -356,7 +518,7 @@ export class Hub {
   #reportToManager(task: Task): void {
     const m = this.manager;
     const worker = this.#employees.get(task.assigneeId);
-    if (!m || task.createdBy !== m.id || !worker) return;
+    if (!m || task.createdBy !== m.id || !worker || task.planId) return; // plan items report as one message when the plan ends
     this.assign({
       assigneeId: m.id, title: `Report from ${worker.name}: ${task.title}`, createdBy: "hub",
       body: `# Report from ${worker.name} (${PLATFORM_LABEL[worker.platform]})\nTask "${task.title}" ended with status: ${task.status}.\n${task.summary ? `Summary: ${task.summary}` : "No summary was given."}`,
@@ -371,6 +533,7 @@ export class Hub {
     const next = [...this.#tasks.values()].find((t) => t.assigneeId === employeeId && t.status === "queued");
     if (!next) return;
     e.currentTaskId = next.id;
+    this.#lastText.delete(employeeId);
     this.#updateTask(next, { status: "running" });
     this.#events.emit({ type: "employee", employee: e });
     void this.#adapters.get(employeeId)!.prompt(this.#composePrompt(e, next)).catch((err) => {
@@ -386,10 +549,11 @@ export class Hub {
       return [
         `You are ${e.name}, the manager of the Openplan office, running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
         `Team:\n${colleagues}`,
-        `Office tools (MCP server "office"): list_colleagues, assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items), answer_question(question_id, text), ask_user(question).`,
+        `Office tools (MCP server "office"): list_colleagues, assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items), retry_item(plan_id, item_id, note), cancel_plan(plan_id), answer_question(question_id, text), ask_user(question).`,
         `How to work:`,
         `- Instruction from the user: first triage it. SMALL and clear (one worker, a few steps, no design decision): assign_task directly, then summarise who got what. LARGE or unclear (several areas, design choices, more than about three tasks, or you would be guessing): convene_meeting(topic, brief) so the workers propose in parallel; do not assign anything yet.`,
-        `- Meeting results: merge the proposals into one plan and submit_plan(title, items) with items [{to, title, body}]. The user approves it before anything is assigned. If the plan is rejected you get the reason as a new message.`,
+        `- Meeting results: merge the proposals into one plan and submit_plan(title, items) with items [{id, to, title, body, depends_on, check}]. Use depends_on to order work (only a finished item unblocks the next); independent items run in parallel; end with a check item (check: true, depends_on the work items) that verifies the result. The user approves it before anything is assigned. If the plan is rejected you get the reason as a new message.`,
+        `- Once approved, the office runs the plan by itself: it assigns items as their dependencies finish and blocks the rest when something fails. You hear ONCE, when the plan has finished or is stuck, with every item's result. Do not ask workers about progress in the meantime.`,
         `- When you do assign: one worker per task, the body must contain everything the worker needs, prefer idle workers whose project matches.`,
         `- After assigning, end your turn immediately. Reports arrive as new messages only after your turn ends; never wait, sleep or poll for them.`,
         `- Report from a worker: decide whether follow-up work is needed (assign it) or the job is complete, and say so in one or two sentences.`,
@@ -424,10 +588,16 @@ export class Hub {
       const p: PendingPermission = { id: event.requestId, employeeId, title: event.title, detail: event.detail, createdAt: Date.now() };
       this.#permissions.set(p.id, p);
       this.#events.emit({ type: "permission", permission: p });
+    } else if (event.type === "text") {
+      if (event.text.trim()) this.#lastText.set(employeeId, event.text.trim());
     } else if (event.type === "done") {
       const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
       e.currentTaskId = undefined;
-      if (task && task.status === "running") this.#updateTask(task, { status: event.stopReason === "failed" || event.stopReason === "error" ? "failed" : "done" });
+      if (task && task.status === "running") {
+        const failed = event.stopReason === "failed" || event.stopReason === "error";
+        const last = this.#lastText.get(employeeId);
+        this.#updateTask(task, { status: failed ? "failed" : "done", summary: task.summary ?? (last ? `(no report; last words) ${last.slice(0, 600)}` : undefined) });
+      }
       if (task?.meetingId && e.meetingId === task.meetingId && e.role === "worker") {
         e.meetingId = undefined;
         this.#events.emit({ type: "employee", employee: e });
@@ -445,10 +615,17 @@ export class Hub {
     if (detail) this.#events.emit({ type: "agent", employeeId: id, event: { type: "log", message: detail } });
   }
 
-  #updateTask(task: Task, patch: Partial<Task>): void {
+  #updateTask(task: Task, patch: Partial<Task>, skipSchedule = false): void {
     Object.assign(task, patch, { updatedAt: Date.now() });
     this.#opts.store.saveTask(task);
     this.#events.emit({ type: "task", task });
+    const item = this.#itemOf(task);
+    if (!item || item.taskId !== task.id) return;
+    item.status = task.status;
+    if (task.summary) item.summary = task.summary;
+    const plan = this.#plans.get(task.planId!)!;
+    if (TERMINAL.has(item.status) && !skipSchedule) this.#schedule(plan);
+    else this.#savePlan(plan);
   }
 
   #mustEmployee(id: string): Employee {
@@ -456,4 +633,18 @@ export class Hub {
     if (!e) throw new Error(`unknown employee ${id}`);
     return e;
   }
+}
+
+function hasCycle(items: PlanItem[]): boolean {
+  const deps = new Map(items.map((i) => [i.id, i.dependsOn]));
+  const state = new Map<string, 1 | 2>();
+  const visit = (id: string): boolean => {
+    if (state.get(id) === 2) return false;
+    if (state.get(id) === 1) return true;
+    state.set(id, 1);
+    for (const d of deps.get(id) ?? []) if (visit(d)) return true;
+    state.set(id, 2);
+    return false;
+  };
+  return items.some((i) => visit(i.id));
 }

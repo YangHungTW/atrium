@@ -61,8 +61,9 @@ browser UI  ──HTTP/SSE──▶  hub (src/hub)  ──stdio──▶  one ad
 - **Hub** owns employees, the per-employee task queue, pending permissions and questions.
   Tasks are persisted in SQLite; employees are restarted on the next run.
 - **Office MCP bridge** (`src/hub/office-mcp.ts`) is injected into every agent session.
-  Workers get `list_colleagues`, `send_message`, `report_done` and `ask_manager`; the manager
-  gets `list_colleagues`, `assign_task`, `answer_question` and `ask_user`. A message to a
+  Workers get `list_colleagues`, `send_message`, `report_done`, `ask_manager` and `propose`;
+  the manager gets `list_colleagues`, `assign_task`, `convene_meeting`, `submit_plan`,
+  `retry_item`, `cancel_plan`, `answer_question` and `ask_user`. A message to a
   colleague becomes a task in their queue, so cross-vendor collaboration goes through the hub,
   where it is visible and rate-limited.
 
@@ -107,6 +108,31 @@ Verified end to end on 2026-11-11 with a Codex manager, an agy worker and a Code
 manager chose to convene, both workers proposed, the merged plan split file ownership between
 them, and after approval they built a small CLI with 18 passing tests, coordinating through
 `send_message`.
+
+### The plan loop
+
+Once you approve a plan, the hub runs it; the manager is not in the loop. The scheduling
+rules (persisted
+status is the authority, dependencies gate dispatch, a failure blocks its dependents, the
+coordinator hears once):
+
+- Every item has an `id`, a worker, and `depends_on` (other item ids). An item is assigned as
+  soon as all its dependencies are `done`; independent items run in parallel, at most 4 of
+  one plan in flight at a time.
+- Only `done` satisfies a dependency. A `failed` (or cancelled) item marks everything
+  downstream `blocked`; items that do not depend on it keep going.
+- An item with `check: true` is a checkpoint: its body says what to verify and the worker is
+  told to report PASS or FAIL with findings, not to extend the work. Plans are expected to end
+  with one.
+- When every item is terminal the manager gets ONE message listing each item's result. A
+  finished plan is summarised to you; a stuck plan is the manager's call: `retry_item(plan_id,
+  item_id, note)` re-runs a failed item with a fresh instruction (its blocked dependents
+  resume), `cancel_plan(plan_id)` stops it, or `ask_user`. You can also cancel from the Plans
+  section.
+- A worker that ends its turn without `report_done` gets its last message recorded as the
+  summary ("no report; last words …"), so the plan report is never empty.
+- Plans and item status are persisted. After a hub restart an item that was running is
+  re-assigned with a fresh instruction and the plan continues.
 
 ## Commands
 

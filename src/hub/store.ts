@@ -1,6 +1,9 @@
 // SQLite persistence for employees and tasks (node:sqlite, no dependencies).
 import { DatabaseSync } from "node:sqlite";
-import type { Employee, Task } from "../core/types.ts";
+import type { Employee, Plan, Task } from "../core/types.ts";
+
+/** SQLite returns NULL for absent optional columns; keep them absent instead. */
+const strip = <T extends object>(row: T): T => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null)) as T;
 
 export class Store {
   #db: DatabaseSync;
@@ -14,12 +17,16 @@ export class Store {
       );
       CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY, title TEXT, body TEXT, assigneeId TEXT, status TEXT,
-        createdBy TEXT, cwd TEXT, summary TEXT, createdAt INTEGER, updatedAt INTEGER
+        createdBy TEXT, cwd TEXT, summary TEXT, createdAt INTEGER, updatedAt INTEGER,
+        planId TEXT, itemId TEXT
       );
+      CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY, json TEXT, createdAt INTEGER);
     `);
     // Databases created before roles existed.
     const cols = this.#db.prepare("PRAGMA table_info(employees)").all() as { name: string }[];
     if (!cols.some((c) => c.name === "role")) this.#db.exec("ALTER TABLE employees ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'");
+    const tcols = this.#db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
+    if (!tcols.some((c) => c.name === "planId")) this.#db.exec("ALTER TABLE tasks ADD COLUMN planId TEXT; ALTER TABLE tasks ADD COLUMN itemId TEXT");
   }
 
   listEmployees(): Omit<Employee, "status">[] {
@@ -40,16 +47,24 @@ export class Store {
   }
 
   listTasks(): Task[] {
-    return this.#db.prepare("SELECT * FROM tasks ORDER BY createdAt").all() as any;
+    return (this.#db.prepare("SELECT * FROM tasks ORDER BY createdAt").all() as any[]).map(strip) as Task[];
   }
 
   saveTask(t: Task): void {
     this.#db
       .prepare(
-        `INSERT OR REPLACE INTO tasks (id, title, body, assigneeId, status, createdBy, cwd, summary, createdAt, updatedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO tasks (id, title, body, assigneeId, status, createdBy, cwd, summary, createdAt, updatedAt, planId, itemId)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(t.id, t.title, t.body, t.assigneeId, t.status, t.createdBy, t.cwd, t.summary ?? null, t.createdAt, t.updatedAt);
+      .run(t.id, t.title, t.body, t.assigneeId, t.status, t.createdBy, t.cwd, t.summary ?? null, t.createdAt, t.updatedAt, t.planId ?? null, t.itemId ?? null);
+  }
+
+  listPlans(): Plan[] {
+    return (this.#db.prepare("SELECT json FROM plans ORDER BY createdAt").all() as { json: string }[]).map((r) => JSON.parse(r.json));
+  }
+
+  savePlan(p: Plan): void {
+    this.#db.prepare("INSERT OR REPLACE INTO plans (id, json, createdAt) VALUES (?, ?, ?)").run(p.id, JSON.stringify(p), p.createdAt);
   }
 
   close(): void {

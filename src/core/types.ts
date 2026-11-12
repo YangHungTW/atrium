@@ -76,6 +76,9 @@ export interface Task {
   cwd: string;
   summary?: string;
   meetingId?: string;
+  /** Set when the task is one item of a scheduled plan. */
+  planId?: string;
+  itemId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -100,13 +103,36 @@ export interface Meeting {
   createdAt: number;
 }
 
-/** A plan the manager submits; nothing is assigned until the user approves it. */
+export type PlanItemStatus = "planned" | "queued" | "running" | "done" | "failed" | "blocked" | "cancelled";
+
+/** One task in a plan. `dependsOn` lists item ids that must be done first; only `done` satisfies a dependency. */
+export interface PlanItem {
+  id: string;
+  to: string;
+  title: string;
+  body: string;
+  dependsOn: string[];
+  /** A check verifies the items it depends on (tests, review) instead of building something. */
+  kind: "work" | "check";
+  status: PlanItemStatus;
+  taskId?: string;
+  summary?: string;
+}
+
+/**
+ * A plan the manager submits. Nothing is assigned until the user approves it; after that the
+ * hub schedules it: items whose dependencies are done are assigned (up to a cap in flight), a
+ * failed item blocks its dependents, and the manager hears about the whole plan once, when it
+ * is finished or stuck.
+ */
 export interface Plan {
   id: string;
   title: string;
   proposedBy: string;
-  items: { to: string; title: string; body: string }[];
+  items: PlanItem[];
+  status: "proposed" | "running" | "done" | "blocked" | "rejected" | "cancelled";
   createdAt: number;
+  updatedAt: number;
 }
 
 export interface Question {

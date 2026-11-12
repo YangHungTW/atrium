@@ -26,11 +26,13 @@ function render() {
 
   // needs you
   const meeting = [...state.meetings.values()].find((m) => m.status !== "done");
+  const plans = [...state.plans.values()];
+  const deps = (i) => (i.dependsOn?.length ? `<span class="muted"> ← ${i.dependsOn.join(", ")}</span>` : "");
   $("#pending").innerHTML =
-    [...state.plans.values()].map((p) => `
+    plans.filter((p) => p.status === "proposed").map((p) => `
       <div class="pending plan"><b>${esc(name(p.proposedBy))}</b> proposes a plan: <b>${esc(p.title)}</b>
-        <ol style="margin:6px 0 6px 18px;padding:0;font-size:13px">${p.items.map((i) => `<li><b>${esc(i.to)}</b>: ${esc(i.title)}<div class="muted">${esc(i.body).slice(0, 200)}</div></li>`).join("")}</ol>
-        <form data-plan="${p.id}"><button class="primary small" name="approve" value="1">Approve &amp; assign</button> <input class="grow" name="note" placeholder="reason (optional)"><button class="small" name="reject" value="1">Reject</button></form></div>`).join("") +
+        <ul class="items">${p.items.map((i) => `<li><code>${esc(i.id)}</code> ${i.kind === "check" ? '<span class="st">check</span> ' : ""}<b>${esc(i.to)}</b>: ${esc(i.title)}${deps(i)}<div class="muted">${esc(i.body).slice(0, 200)}</div></li>`).join("")}</ul>
+        <form data-plan="${p.id}"><button class="primary small" name="approve" value="1">Approve &amp; run</button> <input class="grow" name="note" placeholder="reason (optional)"><button class="small" name="reject" value="1">Reject</button></form></div>`).join("") +
     (meeting ? `<div class="pending soft">Meeting in progress: <b>${esc(meeting.topic)}</b> · ${meeting.proposals.length}/${meeting.attendees.length} proposals in</div>` : "") +
     [...state.permissions.values()].map((p) => `
       <div class="pending"><b>${esc(name(p.employeeId))}</b> asks permission<br><code>${esc(p.title)}</code>${p.detail ? `<div class="muted">${esc(p.detail).slice(0, 300)}</div>` : ""}<div style="margin-top:6px">
@@ -39,7 +41,15 @@ function render() {
       <div class="pending${q.forManager ? " soft" : ""}"><b>${esc(name(q.employeeId))}</b> asks${q.forManager ? " the manager" : ""}: ${esc(q.text)}
         <form data-reply="${q.id}" style="margin-top:6px"><input class="grow" name="text" placeholder="your answer" required><button class="primary small">Reply</button></form></div>`).join("") ||
     '<div class="muted">Nothing waiting.</div>';
-  $("#needs").classList.toggle("hot", state.plans.size + state.permissions.size + [...state.questions.values()].filter((q) => !q.forManager).length > 0);
+  $("#needs").classList.toggle("hot", plans.filter((p) => p.status === "proposed").length + state.permissions.size + [...state.questions.values()].filter((q) => !q.forManager).length > 0);
+
+  // plans in progress (the hub's loop), newest first; finished ones linger at the bottom
+  const live = plans.filter((p) => p.status !== "proposed").sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 6);
+  $("#plans").innerHTML = live.map((p) => `
+    <div class="plan ${p.status}"><div><b>${esc(p.title)}</b> <span class="st ${p.status}">${p.status}</span>
+      ${p.status === "running" || p.status === "blocked" ? `<button class="small" data-cancel-plan="${p.id}" style="float:right">Cancel</button>` : ""}</div>
+      <ul class="items">${p.items.map((i) => `<li data-task="${i.taskId ?? ""}"><span class="st ${i.status}">${i.status}</span> <code>${esc(i.id)}</code> ${i.kind === "check" ? "🔍 " : ""}${esc(i.title)} <span class="muted">→ ${esc(i.to)}</span>${deps(i)}${i.summary ? `<div class="muted">${esc(i.summary).slice(0, 160)}</div>` : ""}</li>`).join("")}</ul>
+    </div>`).join("") || '<div class="muted">No plan running. Large instructions become plans; the office runs them step by step.</div>';
 
   // selected
   const det = $("#detail");
@@ -128,8 +138,16 @@ function apply(ev) {
     case "permission_resolved": state.permissions.delete(ev.id); break;
     case "question": state.questions.set(ev.question.id, ev.question); break;
     case "question_resolved": state.questions.delete(ev.id); break;
-    case "plan": state.plans.set(ev.plan.id, ev.plan); log(`${state.employees.get(ev.plan.proposedBy)?.name ?? "manager"} submitted a plan: ${ev.plan.title}`); break;
-    case "plan_resolved": state.plans.delete(ev.id); break;
+    case "plan": {
+      const was = state.plans.get(ev.plan.id), p = ev.plan;
+      state.plans.set(p.id, p);
+      if (!was) log(`${state.employees.get(p.proposedBy)?.name ?? "manager"} submitted a plan: ${p.title}`);
+      else if (was.status !== p.status) log(`plan ${p.status}: ${p.title}`);
+      else for (const i of p.items) { const w = was.items.find((x) => x.id === i.id); if (w && w.status !== i.status && (i.status === "blocked" || i.status === "failed")) log(`plan item ${i.id} ${i.status}: ${i.title}`); }
+      break;
+    }
+    case "plan_resolved": break;
+    case "plan_removed": state.plans.delete(ev.id); break;
     case "meeting": {
       const was = state.meetings.get(ev.meeting.id);
       state.meetings.set(ev.meeting.id, ev.meeting);
@@ -210,6 +228,7 @@ document.body.addEventListener("click", (e) => {
     if (b.dataset.say) { const text = prompt("Say to " + state.employees.get(b.dataset.say)?.name); if (text) post("say", { employeeId: b.dataset.say, text }); }
     if (b.dataset.stop) post("interrupt", { employeeId: b.dataset.stop });
     if (b.dataset.fire && confirm("Fire this employee?")) post("fire", { id: b.dataset.fire });
+    if (b.dataset.cancelPlan && confirm("Stop this plan? Items already running will finish.")) post("cancel_plan", { planId: b.dataset.cancelPlan });
     if (b.dataset.allow) post("answer", { permissionId: b.dataset.allow, decision: "allow" });
     if (b.dataset.deny) post("answer", { permissionId: b.dataset.deny, decision: "deny" });
     if (b.dataset.time) { for (const x of document.querySelectorAll("[data-time]")) x.classList.toggle("on", x === b); office.setDaytime(b.dataset.time); }
@@ -222,7 +241,7 @@ document.body.addEventListener("click", (e) => {
     return;
   }
   const row = e.target.closest("[data-emp],[data-task]");
-  if (row) {
+  if (row && (row.dataset.emp || row.dataset.task)) {
     selected = row.dataset.emp ? { type: "employee", id: row.dataset.emp } : { type: "task", id: row.dataset.task };
     office.focus(selected);
     render();

@@ -328,3 +328,129 @@ test("submit_plan waits for the user; approval assigns, rejection goes back to t
   assert.match(mika.prompts[0], /Build it/);
   assert.throws(() => hub.resolvePlan(plan2.id, true), /unknown plan/);
 });
+
+test("plan validation: ids, depends_on, cycles, non-workers", async () => {
+  const { hub } = makeHub();
+  const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
+  await hub.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
+  const item = (id: string, depends_on: string[] = []) => ({ id, to: "Mika", title: id, body: id, depends_on });
+  assert.match(hub.submitPlan(m.id, "p", [item("a"), item("a")]), /Duplicate item id a/);
+  assert.match(hub.submitPlan(m.id, "p", [item("a", ["zz"])]), /a depends on unknown zz/);
+  assert.match(hub.submitPlan(m.id, "p", [item("a", ["b"]), item("b", ["a"])]), /cycle/);
+  assert.match(hub.submitPlan(m.id, "p", [{ to: "Nadia", title: "x", body: "x" }]), /Nadia: not a worker/);
+  assert.match(hub.submitPlan(m.id, "p", [{ to: "Mika", title: "x", body: "x" }, { to: "Mika", title: "y", body: "y", depends_on: ["t1"], check: true }]), /2 item/);
+  const plan = hub.snapshot().plans[0];
+  assert.deepEqual(plan.items.map((i) => [i.id, i.dependsOn, i.kind, i.status]), [["t1", [], "work", "planned"], ["t2", ["t1"], "check", "planned"]]);
+});
+
+test("the plan loop: dependencies gate assignment, the cap limits in-flight, the manager hears once at the end", async () => {
+  const { hub, adapters } = makeHub();
+  const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
+  const a = await hub.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
+  const b = await hub.hire({ platform: "agy", cwd: "/tmp", name: "Jun" });
+  const [mgr, mika, jun] = adapters;
+  hub.submitPlan(m.id, "Greet CLI", [
+    { id: "parser", to: "Mika", title: "Parser", body: "Write the parser" },
+    { id: "cli", to: "Jun", title: "CLI", body: "Write the CLI" },
+    { id: "wire", to: "Jun", title: "Wire up", body: "Connect CLI to parser", depends_on: ["parser", "cli"] },
+    { id: "check", to: "Mika", title: "Verify", body: "Run the suite", depends_on: ["wire"], check: true },
+  ]);
+  const plan = hub.snapshot().plans[0];
+  hub.resolvePlan(plan.id, true);
+  const items = () => Object.fromEntries(plan.items.map((i) => [i.id, i.status]));
+  assert.deepEqual(items(), { parser: "running", cli: "running", wire: "planned", check: "planned" });
+  assert.equal(plan.status, "running");
+  assert.match(mika.prompts[0], /Part of plan "Greet CLI" \(item parser\)[\s\S]*Write the parser/);
+
+  // Jun finishes the CLI without report_done: the last text becomes the summary; "wire" still waits for the parser.
+  jun.events.emit({ type: "text", text: "CLI written in bin/greet.js" });
+  jun.finish();
+  assert.equal(items().cli, "done");
+  assert.match(plan.items[1].summary!, /no report; last words.*bin\/greet\.js/);
+  assert.equal(items().wire, "planned");
+  assert.equal(mgr.prompts.length, 0, "no per-item report to the manager");
+
+  hub.reportDone(a.id, "parser in lib/parse.js");
+  mika.finish();
+  assert.deepEqual(items(), { parser: "done", cli: "done", wire: "running", check: "planned" });
+  assert.match(jun.prompts[1], /Already done before you:[\s\S]*parser "Parser" by Mika: parser in lib\/parse\.js[\s\S]*Connect CLI to parser/);
+
+  hub.reportDone(b.id, "wired");
+  jun.finish();
+  assert.equal(items().check, "running");
+  assert.match(mika.prompts[1], /a check[\s\S]*PASS or FAIL[\s\S]*Run the suite/);
+  hub.reportDone(a.id, "PASS: 18 tests");
+  mika.finish();
+  assert.equal(plan.status, "done");
+  assert.equal(mgr.prompts.length, 1);
+  assert.match(mgr.prompts[0], /# Plan "Greet CLI" finished[\s\S]*- parser "Parser" \(Mika, Claude Code\): done — parser in lib\/parse\.js[\s\S]*- check \[check\] "Verify" \(Mika, Claude Code\): done — PASS: 18 tests/);
+});
+
+test("the plan loop: a failed item blocks its dependents; the manager can retry; the user can cancel", async () => {
+  const { hub, adapters, events } = makeHub();
+  const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
+  const a = await hub.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
+  const [mgr, mika] = adapters;
+  hub.submitPlan(m.id, "Two steps", [
+    { id: "t1", to: "Mika", title: "First", body: "Do first" },
+    { id: "t2", to: "Mika", title: "Second", body: "Do second", depends_on: ["t1"] },
+  ]);
+  const plan = hub.snapshot().plans[0];
+  hub.resolvePlan(plan.id, true);
+  mika.finish("error");
+  assert.equal(plan.items[0].status, "failed");
+  assert.equal(plan.items[1].status, "blocked");
+  assert.equal(plan.status, "blocked");
+  assert.match(mgr.prompts[0], /# Plan "Two steps" is stuck[\s\S]*- t1 "First" \(Mika, Claude Code\): failed[\s\S]*- t2 "Second" \(Mika, Claude Code\): blocked \(needs t1\)[\s\S]*retry_item/);
+
+  assert.match(hub.retryItem(a.id, plan.id, "t1"), /Only the manager/);
+  assert.match(hub.retryItem(m.id, "nope", "t1"), /No plan/);
+  assert.match(hub.retryItem(m.id, plan.id.slice(0, 8), "t9"), /no item t9/);
+  assert.match(hub.retryItem(m.id, plan.id, "t2"), /blocked by t1; retry those first/);
+  assert.match(hub.retryItem(m.id, plan.id, "t1", "use the other API"), /back in the plan/);
+  assert.equal(plan.status, "running");
+  assert.equal(plan.items[0].status, "running");
+  assert.equal(plan.items[1].status, "planned");
+  assert.match(mika.prompts[1], /Do first[\s\S]*Note from the manager: use the other API/);
+  assert.match(hub.retryItem(m.id, plan.id, "t1"), /is running; only failed or blocked/);
+
+  mgr.finish();
+  hub.cancelPlan(plan.id);
+  assert.equal(plan.status, "cancelled");
+  assert.equal(plan.items[1].status, "cancelled");
+  assert.equal(plan.items[0].status, "running", "a running item finishes");
+  assert.match(mgr.prompts.at(-1)!, /# Plan cancelled by the user/);
+  hub.reportDone(a.id, "done anyway");
+  mika.finish();
+  assert.equal(plan.items[0].status, "done");
+  assert.equal(plan.status, "cancelled", "a cancelled plan does not resume");
+  assert.ok(!events.some((e) => e.type === "task" && e.task.title.startsWith("Report from")));
+});
+
+test("plans and their progress survive a restart; an interrupted item is re-assigned", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const path = join(mkdtempSync(join(tmpdir(), "openplan-")), "loop.sqlite");
+  const adapters: FakeAdapter[] = [];
+  const mk = () => new Hub({ store: new Store(path), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new FakeAdapter(p); adapters.push(a); return a; } });
+  const hub1 = mk();
+  const m = await hub1.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
+  const a = await hub1.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
+  hub1.submitPlan(m.id, "Persist", [{ id: "t1", to: "Mika", title: "First", body: "Do first" }, { id: "t2", to: "Mika", title: "Second", body: "Do second", depends_on: ["t1"] }]);
+  hub1.resolvePlan(hub1.snapshot().plans[0].id, true);
+  hub1.reportDone(a.id, "first done");
+  adapters[1].finish();
+  assert.equal(hub1.snapshot().plans[0].items[1].status, "running");
+  await hub1.shutdown();
+
+  const hub2 = mk();
+  await hub2.restore();
+  const plan = hub2.snapshot().plans[0];
+  assert.equal(plan.status, "running");
+  assert.equal(plan.items[0].status, "done");
+  assert.equal(plan.items[1].status, "running", "re-assigned with a fresh task");
+  const tasks = hub2.snapshot().tasks.filter((t) => t.itemId === "t2");
+  assert.deepEqual(tasks.map((t) => t.status), ["failed", "running"]);
+  assert.match(adapters.at(-1)!.prompts[0], /Do second/);
+});
