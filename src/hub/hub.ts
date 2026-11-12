@@ -2,7 +2,7 @@
 // The UI and the office MCP bridge only talk to this class; it alone talks to adapters.
 import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type {
   AgentAdapter, AgentEvent, Decision, Employee, GateRun, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Task,
 } from "../core/types.ts";
@@ -11,6 +11,7 @@ import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged } from "./git.ts";
 import { runCommand } from "./gate.ts";
+import { findProjects, resolveProject, type Project } from "./projects.ts";
 
 export type HubEvent =
   | { type: "employee"; employee: Employee }
@@ -46,6 +47,12 @@ export interface HubOptions {
   worktreeRoot?: string;
   /** How long a plan's gate command may run before it is killed and counts as failed (default 10 minutes). */
   gateTimeoutMs?: number;
+  /**
+   * The folder the user's projects live in. The manager is started there (read-only), may
+   * list the projects and ask to hire a worker in one; a project can then be given by name
+   * instead of by path. Absent: every hire needs a path and the manager cannot hire.
+   */
+  projectsRoot?: string;
 }
 
 /** A worker's own worktree: `path` is the worktree root, `root` the project's repository. */
@@ -59,6 +66,7 @@ const MAX_REWORKS = 1;
 const GATE_ID = "gate";
 /** A check's verdict is the first word of its summary. */
 const VERDICT = /^\W*(pass|fail)(ed|ure|s)?\b/i;
+const PLATFORMS: Record<string, Platform> = { claude: "claude", "claude code": "claude", codex: "codex", agy: "agy", antigravity: "agy" };
 const tail = (text: string, max = 3000): string => (text.length > max ? `…${text.slice(-max)}` : text) || "(no output)";
 
 export class Hub {
@@ -79,6 +87,8 @@ export class Hub {
   #resumed = new Set<string>();
   /** Gate commands that are running, by plan id. */
   #gates = new Map<string, AbortController>();
+  /** Hires the manager asked for that wait for the user's answer, by permission id. */
+  #hires = new Map<string, { platform: Platform; cwd: string; name?: string }>();
 
   constructor(opts: HubOptions) {
     this.#opts = opts;
@@ -133,15 +143,23 @@ export class Hub {
 
   // ---- hire / fire ------------------------------------------------------
 
-  async hire(input: { platform: Platform; cwd: string; model?: string; name?: string; role?: Role }): Promise<Employee> {
-    if (!statSync(input.cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`project path is not a directory: ${input.cwd}`);
+  /**
+   * `cwd` is a path or, with a projects root, a project's name. A manager needs none: it
+   * sits at the projects root so that it can look into every project.
+   */
+  async hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role }): Promise<Employee> {
     const role = input.role ?? "worker";
+    if (!PLATFORM_LABEL[input.platform]) throw new Error(`unknown platform: ${input.platform}`);
+    const root = this.#opts.projectsRoot, given = input.cwd?.trim();
+    if (!given && !(role === "manager" && root)) throw new Error(role === "manager" ? "a manager needs a folder to start in (no projects root is set)" : "which project? give its name or path");
+    const cwd = given ? this.#projectPath(given) : root!;
+    if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`project path is not a directory: ${cwd}`);
     if (role === "manager" && this.manager) throw new Error(`there is already a manager: ${this.manager.name}`);
     const id = randomUUID();
     const taken = new Set([...this.#employees.values()].map((e) => e.name));
     const p = persona(id, taken);
     const employee: Employee = {
-      id, platform: input.platform, role, cwd: input.cwd, model: input.model,
+      id, platform: input.platform, role, cwd, model: input.model,
       name: input.name?.trim() || p.name, gender: p.gender, seed: p.seed,
       status: "starting", createdAt: Date.now(),
     };
@@ -168,6 +186,12 @@ export class Hub {
     for (const t of this.#tasks.values())
       if (t.assigneeId === id && (t.status === "queued" || t.status === "running")) this.#updateTask(t, { status: "cancelled" });
     this.#events.emit({ type: "employee_removed", id });
+    for (const p of [...this.#permissions.values()]) {
+      if (p.employeeId !== id) continue; // nobody is left to hear the answer
+      this.#permissions.delete(p.id);
+      this.#hires.delete(p.id);
+      this.#events.emit({ type: "permission_resolved", id: p.id, decision: "deny" });
+    }
     for (const mt of this.#meetings.values()) if (mt.status === "collecting") this.#closeMeetingIfDone(mt);
   }
 
@@ -379,8 +403,52 @@ export class Hub {
     const p = this.#permissions.get(permissionId);
     if (!p) throw new Error(`unknown permission ${permissionId}`);
     this.#permissions.delete(permissionId);
-    this.#adapters.get(p.employeeId)?.answer(permissionId, decision);
+    const hire = this.#hires.get(permissionId);
+    this.#hires.delete(permissionId);
+    if (hire) void this.#resolveHire(p.employeeId, hire, decision);
+    else this.#adapters.get(p.employeeId)?.answer(permissionId, decision);
     this.#events.emit({ type: "permission_resolved", id: permissionId, decision });
+  }
+
+  /** The user answered a hire the manager asked for: do it (or not) and tell the manager. */
+  async #resolveHire(managerId: string, hire: { platform: Platform; cwd: string; name?: string }, decision: Decision): Promise<void> {
+    const what = `${PLATFORM_LABEL[hire.platform]} worker in ${hire.cwd}`;
+    let title: string, body: string;
+    if (decision === "allow") {
+      try {
+        const e = await this.hire({ ...hire, role: "worker" });
+        title = `Hired ${e.name}`;
+        body = `# Hired\nThe user agreed: ${e.name} (${PLATFORM_LABEL[e.platform]}) is now a worker in ${e.cwd}. Assign to them by name.`;
+      } catch (err: any) {
+        title = `Hiring failed`;
+        body = `# Hiring failed\nThe user agreed to hire the ${what}, but it failed: ${err.message}`;
+      }
+    } else {
+      title = `Hire declined`;
+      body = `# Hire declined\nThe user declined to hire the ${what}. Do not ask for the same hire again: work with the team you have, or ask_user what they want instead.`;
+    }
+    if (this.#employees.get(managerId)?.role === "manager") this.assign({ assigneeId: managerId, title, createdBy: "hub", body });
+  }
+
+  // ---- projects ---------------------------------------------------------
+
+  get projectsRoot(): string | undefined {
+    return this.#opts.projectsRoot;
+  }
+
+  /** The projects under the root plus any folder a worker sits in elsewhere, each with who is there. */
+  listProjects(): Array<Project & { workers: string[] }> {
+    const root = this.#opts.projectsRoot;
+    const projects = root ? findProjects(root) : [];
+    const workers = [...this.#employees.values()].filter((e) => e.role === "worker");
+    for (const w of workers)
+      if (!projects.some((p) => w.cwd === p.path || w.cwd.startsWith(p.path + sep))) projects.push({ name: w.cwd, path: w.cwd, git: Boolean(repoOf(w.cwd)), activeAt: w.createdAt });
+    return projects.map((p) => ({ ...p, workers: workers.filter((w) => w.cwd === p.path || w.cwd.startsWith(p.path + sep)).map((w) => w.name) }));
+  }
+
+  #projectPath(input: string): string {
+    const root = this.#opts.projectsRoot;
+    return root ? resolveProject(this.listProjects(), root, input) : resolve(input);
   }
 
   /**
@@ -574,7 +642,7 @@ export class Hub {
         ``,
         ...lines,
         ...gateLines,
-        ...(plan.branch ? [``, `The integrated result is on branch ${plan.branch} in ${plan.repos!.join(", ")}. It is not in the user's checkout (read it with git diff HEAD...${plan.branch}): ${stuck ? "nothing can be landed until the plan is done" : "the user lands it with the Land button in the Plans section"}.`] : []),
+        ...(plan.branch ? [``, `The integrated result is on branch ${plan.branch} in ${plan.repos!.join(", ")}. It is not in the user's checkout (read it with git -C <repository> diff HEAD...${plan.branch}): ${stuck ? "nothing can be landed until the plan is done" : "the user lands it with the Land button in the Plans section"}.`] : []),
         ``,
         gateFailed
           ? `Every item was reported done, but the result does not pass the gate, so the plan is not done. Decide what to do: retry_item(plan_id, item_id, note) for the item whose work causes the failure, with a note saying what to fix (its worker continues from the integrated result, and the gate runs again once all items are done); retry_item(plan_id, "${GATE_ID}") only if the failure looks transient; cancel_plan(plan_id) and tell the user why; or ask_user if the gate command itself looks wrong, because only the user can change it.`
@@ -651,6 +719,44 @@ export class Hub {
     return [...this.#employees.values()]
       .filter((e) => e.id !== selfId)
       .map((e) => ({ name: e.name, platform: PLATFORM_LABEL[e.platform], role: e.role, status: e.status, project: e.cwd }));
+  }
+
+  /** Manager only: the projects it may send work to, most recently active first. */
+  listProjectsFor(fromId: string): unknown {
+    if (this.#mustEmployee(fromId).role !== "manager") return "Only the manager can list projects.";
+    const root = this.#opts.projectsRoot;
+    if (!root) return "No projects folder is configured; ask_user for the project's path.";
+    return { root, projects: this.listProjects().map((p) => ({ name: p.name, path: p.path, git: p.git, last_active: new Date(p.activeAt).toISOString().slice(0, 10), workers: p.workers })) };
+  }
+
+  /**
+   * Manager only: ask the user to hire a worker in a project. Nothing starts until the user
+   * allows it in the UI (it is their account and their folder); the manager hears the outcome
+   * as a new message.
+   */
+  hireWorker(fromId: string, platform: string, project: string, name?: string, reason?: string): string {
+    const from = this.#mustEmployee(fromId);
+    if (from.role !== "manager") return "Only the manager can hire.";
+    if (!this.#opts.projectsRoot) return "No projects folder is configured; ask_user to hire the worker.";
+    const pf = PLATFORMS[platform.trim().toLowerCase()];
+    if (!pf) return `Unknown platform "${platform}": use claude, codex or agy.`;
+    let cwd: string;
+    try {
+      cwd = this.#projectPath(project);
+    } catch (err: any) {
+      return `Cannot hire: ${err.message} Call list_projects to see the names.`;
+    }
+    if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return `Cannot hire: ${cwd} is not a folder. Call list_projects to see the names.`;
+    if ([...this.#hires.values()].some((h) => h.platform === pf && h.cwd === cwd)) return "That hire is already waiting for the user's answer; end your turn.";
+    const p: PendingPermission = {
+      id: `hire-${randomUUID()}`, employeeId: from.id, createdAt: Date.now(),
+      title: `Hire: ${PLATFORM_LABEL[pf]} worker in ${cwd}`,
+      detail: reason?.trim() || undefined,
+    };
+    this.#permissions.set(p.id, p);
+    this.#hires.set(p.id, { platform: pf, cwd, name: name?.trim() || undefined });
+    this.#events.emit({ type: "permission", permission: p });
+    return `Asked the user to hire the ${PLATFORM_LABEL[pf]} worker in ${cwd}. Their answer arrives as a NEW message after your turn ends (with the worker's name if they agree), so do not wait, sleep or poll and do not assign to them yet: finish your reply now.`;
   }
 
   /** Manager only: delegate a task to a worker. The manager is told when it finishes. */
@@ -837,7 +943,7 @@ export class Hub {
     if (!m || task.createdBy !== m.id || !worker || task.planId) return; // plan items report as one message when the plan ends
     this.assign({
       assigneeId: m.id, title: `Report from ${worker.name}: ${task.title}`, createdBy: "hub",
-      body: `# Report from ${worker.name} (${PLATFORM_LABEL[worker.platform]})\nTask "${task.title}" ended with status: ${task.status}.\n${task.summary ? `Summary: ${task.summary}` : "No summary was given."}${worker.branch && worker.unlanded ? `\nThe changes are on ${worker.name}'s branch ${worker.branch} (${worker.unlanded} commit(s) not in the user's checkout; read them with git diff HEAD...${worker.branch}). The user lands them with the Land button next to ${worker.name} in the Team section.` : ""}`,
+      body: `# Report from ${worker.name} (${PLATFORM_LABEL[worker.platform]})\nTask "${task.title}" ended with status: ${task.status}.\n${task.summary ? `Summary: ${task.summary}` : "No summary was given."}${worker.branch && worker.unlanded ? `\nThe changes are on ${worker.name}'s branch ${worker.branch} (${worker.unlanded} commit(s) not in the user's checkout; read them with git -C ${worker.cwd} diff HEAD...${worker.branch}). The user lands them with the Land button next to ${worker.name} in the Team section.` : ""}`,
     });
   }
 
@@ -871,8 +977,13 @@ export class Hub {
       return [
         `You are ${e.name}, the manager of the Openplan office, running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
         `Team:\n${colleagues}`,
-        `Office tools (MCP server "office"): list_colleagues, assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items, gate), retry_item(plan_id, item_id, note), cancel_plan(plan_id), answer_question(question_id, text), ask_user(question).`,
+        ...(this.#opts.projectsRoot ? [`You are not tied to one project. The user's projects are the folders under ${this.#opts.projectsRoot}; you may read them, and git commands about a project need git -C <its path>.`] : []),
+        `Office tools (MCP server "office"): list_colleagues, ${this.#opts.projectsRoot ? "list_projects, hire_worker(platform, project, name, reason), " : ""}assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items, gate), retry_item(plan_id, item_id, note), cancel_plan(plan_id), answer_question(question_id, text), ask_user(question).`,
         `How to work:`,
+        ...(this.#opts.projectsRoot ? [
+          `- Which project: the user names projects loosely ("the blog", "openplan") or not at all. Work out which folder is meant yourself: call list_projects (names, paths, last activity, who works there) and look into the folders if the name alone does not settle it. Only when several fit equally or none does, ask_user, naming the candidates. Never make the user type a path.`,
+          `- Nobody in that project yet: call hire_worker(platform, project, name, reason), once per worker you need, then end your turn. The user allows or denies each hire and you get a new message with the worker's name; assign to them only after that (work for people already on the team need not wait: assign it in the same turn). Platform: the one the user asked for, else one the team already uses, else your own (claude, codex or agy). Hire the fewest workers the job needs (one for a small task) and do not hire where an idle worker already sits in that project.`,
+        ] : []),
         `- Instruction from the user: first triage it. SMALL and clear (one worker, a few steps, no design decision): assign_task directly, then summarise who got what. LARGE or unclear (several areas, design choices, more than about three tasks, or you would be guessing): convene_meeting(topic, brief) so the workers propose in parallel; do not assign anything yet.`,
         `- Meeting results: merge the proposals into one plan and submit_plan(title, items, gate) with items [{id, to, title, body, depends_on, accept, check}]. Use depends_on to order work (only a finished item unblocks the next); independent items run in parallel. Every work item needs accept: acceptance criteria someone else can check without asking the author (a command and what it must print or exit with, a behaviour of the code), derived from what the user asked for; the user reads them when approving. End with a check item (check: true, depends_on the work items) that verifies those criteria, assigned to someone who did not write the work when the team allows it. gate is ONE shell command that proves the whole result, normally the project's own test or build command: look it up in the project (package.json, Makefile, README), do not invent it. The office itself runs the gate at the end, in a clean checkout of the integrated result, so add the setup it needs (for example "npm ci && npm test") and leave gate out only if the project has nothing runnable. The user approves the plan, criteria and gate before anything is assigned. If the plan is rejected you get the reason as a new message.`,
         `- Once approved, the office runs the plan by itself: it assigns items as their dependencies finish and blocks the rest when something fails. When every item is done it runs the gate, and only exit code 0 makes the plan done; a failing gate makes it stuck. You hear ONCE, when the plan has finished or is stuck, with every item's result. Do not ask workers about progress in the meantime.`,

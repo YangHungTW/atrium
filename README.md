@@ -31,6 +31,9 @@ npm test
 ```
 
 Environment variables: `OPENPLAN_PORT` (default 4800), `OPENPLAN_DATA` (default `./data`),
+`OPENPLAN_PROJECTS` (the folder your projects live in; default: the first that exists of
+`~/Projects`, `~/projects`, `~/code`, `~/src`, `~/dev`, `~/Developer`, `~/workspace`, else your
+home folder; see [Finding the project](#finding-the-project)),
 `OPENPLAN_CLAUDE_BIN` / `OPENPLAN_CODEX_BIN` / `OPENPLAN_AGY_BIN` to point at a specific binary,
 `OPENPLAN_WORKTREES=0` to let everyone work in the project directory itself (see
 [Worktrees and landing](#worktrees-and-landing)), `OPENPLAN_GATE_TIMEOUT` (seconds, default 600)
@@ -74,9 +77,10 @@ browser UI  ──HTTP/SSE──▶  hub (src/hub)  ──stdio──▶  one ad
 
 ## The manager
 
-Hire one employee with role `manager` (any platform). It is started in that vendor's
-read-only mode (Codex `read-only` sandbox, Claude Code `plan`, agy `plan`), so it can read
-the code but not change it. Then type what you want in the Manager box:
+Hire one employee with role `manager` (any platform): with nobody hired, the Manager section
+offers one button per platform. It needs no folder: it is started in your projects folder,
+in that vendor's read-only mode (Codex `read-only` sandbox, Claude Code `plan`, agy `plan`),
+so it can read your projects but not change them. Then type what you want in the Manager box:
 
 1. Your instruction becomes a task for the manager, who reads the code if needed and calls
    `assign_task` once per piece of work. Each call queues a task for a worker.
@@ -88,6 +92,39 @@ the code but not change it. Then type what you want in the Manager box:
 
 Without a manager, you assign tasks to workers directly and `ask_manager` questions come
 to you.
+
+### Finding the project
+
+You do not pick a project for the manager, and you do not type paths. Say "add a `--shout`
+flag to the greeting CLI" and the manager works out which folder that is:
+
+- `list_projects` gives it the projects under `OPENPLAN_PROJECTS`: every folder holding a
+  `.git` up to two levels down (so `clients/acme/site` is found, a project's submodules are
+  not), plus top-level folders without a repository, each with its last activity and the
+  workers already there. Hidden folders, `node_modules` and the like, and symlinks are
+  skipped. The manager may also read the folders themselves when a name does not settle it,
+  and asks you (`ask_user`) only when several projects fit or none does.
+- If nobody works in that project yet, it calls `hire_worker(platform, project, name,
+  reason)`. That starts nothing: a card appears under "Needs you" with the platform, the
+  full path and the reason, and only **Hire** starts that agent in that folder, under your
+  own account (worth a look: a worker can change files there, in its own worktree when the
+  project is a git checkout). The manager hears the outcome as a new message and assigns
+  the work after that. **No** tells it not to ask for the same hire again. These requests
+  live in memory: restart the hub and a pending one is gone.
+- The hire form takes the same names: type `openplan` (it completes from the list) or a
+  path. A name that matches nothing, or more than one project, is refused with the
+  candidates rather than guessed.
+
+The manager's read-only mode is the vendor's, not a sandbox of ours: it can read whatever
+your account can read under the folder it starts in, and what it reads goes to that vendor
+as model input, like any file an agent opens. Point `OPENPLAN_PROJECTS` at a narrower
+folder if your projects folder holds things you would not show an agent.
+
+Checked with real agents on 2026-11-12 (a Codex manager over a folder of three projects): an
+instruction that named no folder ("add `--shout` to the greeting CLI project") led to
+`list_projects`, a hire request for `greeter` ten seconds later and, once allowed, the
+assignment; a second instruction about two projects reused the worker already in one and
+asked to hire only for the other.
 
 **Voice.** The microphone button next to Send (or holding the space bar anywhere outside a
 text field) dictates into the manager box with the browser's Web Speech API; Enter sends,

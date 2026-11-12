@@ -4,8 +4,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { readFileSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { homedir } from "node:os";
 import { Hub } from "./hub.ts";
 import { Store } from "./store.ts";
+import { defaultProjectsRoot } from "./projects.ts";
 import { ClaudeAdapter } from "../adapters/claude.ts";
 import { CodexAdapter } from "../adapters/codex.ts";
 import { AgyAdapter } from "../adapters/agy.ts";
@@ -17,6 +19,8 @@ const PORT = Number(process.env.OPENPLAN_PORT ?? 4800);
 const DEMO = process.env.OPENPLAN_DEMO === "1"; // fake agents, no vendor CLIs, no tokens
 const DATA_DIR = resolve(process.env.OPENPLAN_DATA ?? join(here, DEMO ? "../../data-demo" : "../../data"));
 mkdirSync(DATA_DIR, { recursive: true });
+// Where the user's projects live: the manager starts here and projects can be named instead of typed as paths.
+const PROJECTS = process.env.OPENPLAN_PROJECTS ? resolve(process.env.OPENPLAN_PROJECTS.replace(/^~(?=\/|$)/, homedir())) : defaultProjectsRoot();
 
 const hubUrl = `http://127.0.0.1:${PORT}`;
 const hub = new Hub({
@@ -30,6 +34,7 @@ const hub = new Hub({
   worktreeRoot: DEMO || process.env.OPENPLAN_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
   // Seconds a plan's gate command may run before it is killed and counts as failed.
   gateTimeoutMs: Number(process.env.OPENPLAN_GATE_TIMEOUT) > 0 ? Number(process.env.OPENPLAN_GATE_TIMEOUT) * 1000 : undefined,
+  projectsRoot: PROJECTS,
 });
 
 const clients = new Set<ServerResponse>();
@@ -74,13 +79,14 @@ const server = createServer(async (req, res) => {
       req.on("close", () => clients.delete(res));
       return;
     }
+    if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });
     if (req.method !== "POST") return json(res, 404, { error: "not found" });
     const body = await readJson(req);
     const [, api, name, id] = url.pathname.split("/");
     if (api !== "api") return json(res, 404, { error: "not found" });
 
     if (name === "office") return json(res, 200, { result: officeTool(id, body) });
-    if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: resolve(body.cwd), model: body.model, name: body.name, role: body.role }));
+    if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role }));
     if (name === "instruct") return json(res, 200, hub.instruct(body.text));
     if (name === "fire") return json(res, 200, await hub.fire(body.id));
     if (name === "assign") return json(res, 200, hub.assign({ assigneeId: body.assigneeId, title: body.title, body: body.body }));
@@ -102,6 +108,8 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
   const { agentId, args } = body;
   switch (tool) {
     case "list_colleagues": return hub.listColleagues(agentId);
+    case "list_projects": return hub.listProjectsFor(agentId);
+    case "hire_worker": return hub.hireWorker(agentId, String(args.platform ?? ""), String(args.project ?? ""), args.name ? String(args.name) : undefined, args.reason ? String(args.reason) : undefined);
     case "send_message": return hub.sendMessage(agentId, String(args.to ?? ""), String(args.text ?? ""));
     case "report_done": return hub.reportDone(agentId, String(args.summary ?? ""), args.verdict ? String(args.verdict) : undefined);
     case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""));
@@ -118,7 +126,7 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
 }
 
 server.listen(PORT, "127.0.0.1", async () => {
-  console.log(`Openplan hub listening on ${hubUrl} (data: ${DATA_DIR}${DEMO ? ", DEMO mode" : ""})`);
+  console.log(`Openplan hub listening on ${hubUrl} (data: ${DATA_DIR}, projects: ${PROJECTS}${DEMO ? ", DEMO mode" : ""})`);
   await hub.restore();
 });
 

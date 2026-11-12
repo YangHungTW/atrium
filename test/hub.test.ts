@@ -5,7 +5,7 @@ import { Store } from "../src/hub/store.ts";
 import { persona } from "../src/hub/persona.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Decision, Platform, StartOptions } from "../src/core/types.ts";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { branchExists, git, headOf } from "../src/hub/git.ts";
 import { makeRepo, tmp } from "./repo.ts";
@@ -28,7 +28,7 @@ class FakeAdapter implements AgentAdapter {
   finish(stopReason = "end_turn") { this.events.emit({ type: "done", stopReason }); this.events.emit({ type: "status", status: "idle" }); }
 }
 
-function makeHub(opts: { worktreeRoot?: string; gateTimeoutMs?: number } = {}) {
+function makeHub(opts: { worktreeRoot?: string; gateTimeoutMs?: number; projectsRoot?: string } = {}) {
   const adapters: FakeAdapter[] = [];
   const events: HubEvent[] = [];
   const hub = new Hub({
@@ -884,4 +884,115 @@ test("worktrees: the gate tests the plan branch in a throwaway checkout, never t
   assert.equal(plan.gateRun?.results[0].commit, headOf(root, plan.branch!));
   hub.landPlan(plan.id);
   assert.equal(readFileSync(join(root, "lib.js"), "utf8"), "module.exports = 42;\n");
+});
+
+// ---- projects: the manager finds the project and asks to hire there ---------
+
+/** A projects root holding two repositories, `blog` and `shop`. */
+function makeProjectsRoot(): string {
+  const root = tmp("openplan-root-");
+  for (const name of ["blog", "shop"]) mkdirSync(join(root, name, ".git"), { recursive: true });
+  return root;
+}
+
+test("with a projects root, a manager needs no folder and a worker can be hired by project name", async () => {
+  const root = makeProjectsRoot();
+  const { hub, adapters } = makeHub({ projectsRoot: root });
+  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  assert.equal(boss.cwd, root);
+  assert.equal(adapters[0].started?.cwd, root);
+  assert.equal(adapters[0].started?.readOnly, true);
+  const w = await hub.hire({ platform: "codex", cwd: "Blog", name: "Kai" });
+  assert.equal(w.cwd, join(root, "blog"));
+  await assert.rejects(hub.hire({ platform: "codex" }), /which project/);
+  await assert.rejects(hub.hire({ platform: "codex", cwd: "nowhere" }), /no project called "nowhere"/);
+  await assert.rejects(hub.hire({ platform: "gpt" as Platform, cwd: "blog" }), /unknown platform/);
+  const elsewhere = tmp();
+  await hub.hire({ platform: "agy", cwd: elsewhere, name: "Jun" });
+  const projects = hub.listProjects();
+  assert.deepEqual(projects.find((p) => p.name === "blog")?.workers, ["Kai"]);
+  assert.deepEqual(projects.find((p) => p.name === "shop")?.workers, []);
+  assert.deepEqual(projects.find((p) => p.path === elsewhere)?.workers, ["Jun"], "a worker's folder outside the root is listed too");
+  assert.ok(!projects.some((p) => p.path === root), "the manager's own folder is not a project");
+});
+
+test("without a projects root a manager still needs a folder", async () => {
+  const { hub } = makeHub();
+  await assert.rejects(hub.hire({ platform: "claude", role: "manager" }), /needs a folder/);
+  const boss = await hub.hire({ platform: "claude", role: "manager", cwd: "/tmp" });
+  assert.match(String(hub.listProjectsFor(boss.id)), /No projects folder/);
+  assert.match(hub.hireWorker(boss.id, "codex", "/tmp"), /No projects folder/);
+});
+
+test("the manager is told about projects and can list them", async () => {
+  const root = makeProjectsRoot();
+  const { hub, adapters } = makeHub({ projectsRoot: root });
+  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  const kai = await hub.hire({ platform: "codex", cwd: "blog", name: "Kai" });
+  hub.instruct("Fix the typo on the shop's front page");
+  assert.match(adapters[0].prompts[0], /list_projects, hire_worker\(platform, project, name, reason\)/);
+  assert.ok(adapters[0].prompts[0].includes(`folders under ${root}`));
+  assert.match(adapters[0].prompts[0], /Never make the user type a path/);
+  const listed = hub.listProjectsFor(boss.id) as { root: string; projects: Array<{ name: string; path: string; workers: string[] }> };
+  assert.equal(listed.root, root);
+  assert.deepEqual(listed.projects.map((p) => [p.name, p.workers]).sort(), [["blog", ["Kai"]], ["shop", []]]);
+  assert.match(String(hub.listProjectsFor(kai.id)), /Only the manager/);
+});
+
+test("hire_worker waits for the user: allow hires the worker and tells the manager", async () => {
+  const root = makeProjectsRoot();
+  const { hub, adapters, events } = makeHub({ projectsRoot: root });
+  const boss = await hub.hire({ platform: "claude", role: "manager", name: "Vera" });
+  hub.instruct("Fix the typo on the shop's front page");
+  assert.match(hub.hireWorker(boss.id, "Codex", "Shop", "Otto", "to fix the typo"), /Asked the user to hire the Codex worker in .*shop.*finish your reply now/);
+  assert.equal(adapters.length, 1, "nothing starts before the user answers");
+  const asked = hub.snapshot().permissions;
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].employeeId, boss.id);
+  assert.equal(asked[0].title, `Hire: Codex worker in ${join(root, "shop")}`);
+  assert.equal(asked[0].detail, "to fix the typo");
+  assert.match(hub.hireWorker(boss.id, "codex", "shop"), /already waiting/);
+  assert.match(hub.hireWorker(boss.id, "codex", "nowhere"), /Cannot hire: no project called "nowhere".*list_projects/);
+  assert.match(hub.hireWorker(boss.id, "gemini", "shop"), /Unknown platform/);
+  assert.equal(hub.snapshot().permissions.length, 1);
+
+  hub.answer(asked[0].id, "allow");
+  await until(() => adapters.length === 2 && hub.snapshot().tasks.some((t) => t.title === "Hired Otto"));
+  assert.deepEqual(adapters[0].answers, [], "the answer is the hub's business, not the manager's adapter");
+  assert.equal(hub.snapshot().permissions.length, 0);
+  assert.ok(events.some((e) => e.type === "permission_resolved" && e.id === asked[0].id && e.decision === "allow"));
+  const otto = hub.snapshot().employees.find((e) => e.name === "Otto")!;
+  assert.deepEqual([otto.platform, otto.role, otto.cwd], ["codex", "worker", join(root, "shop")]);
+  assert.equal(adapters[1].started?.readOnly, false);
+  adapters[0].finish(); // the manager's turn ends; the news is its next message
+  assert.match(adapters[0].prompts[1], /Otto \(Codex\) is now a worker in .*shop\. Assign to them by name\./);
+  assert.match(hub.assignTask(boss.id, "Otto", "Fix the typo", "…"), /Assigned to Otto/);
+});
+
+test("hire_worker denied: nobody is hired and the manager hears it; only the manager may ask", async () => {
+  const root = makeProjectsRoot();
+  const { hub, adapters } = makeHub({ projectsRoot: root });
+  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  const kai = await hub.hire({ platform: "codex", cwd: "blog", name: "Kai" });
+  assert.match(hub.hireWorker(kai.id, "codex", "shop"), /Only the manager can hire/);
+  hub.hireWorker(boss.id, "agy", "shop");
+  const [p] = hub.snapshot().permissions;
+  hub.answer(p.id, "deny");
+  await until(() => hub.snapshot().tasks.some((t) => t.title === "Hire declined"));
+  assert.equal(adapters.length, 2);
+  assert.match(adapters[0].prompts[0], /declined to hire the Antigravity worker in .*shop.*Do not ask for the same hire again/s);
+  assert.match(hub.hireWorker(boss.id, "agy", "shop"), /Asked the user/, "a later, new request is possible");
+});
+
+test("firing the manager withdraws the hires it was waiting on", async () => {
+  const root = makeProjectsRoot();
+  const { hub, adapters, events } = makeHub({ projectsRoot: root });
+  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  hub.hireWorker(boss.id, "codex", "shop");
+  const [p] = hub.snapshot().permissions;
+  await hub.fire(boss.id);
+  assert.equal(hub.snapshot().permissions.length, 0);
+  assert.ok(events.some((e) => e.type === "permission_resolved" && e.id === p.id && e.decision === "deny"));
+  assert.throws(() => hub.answer(p.id, "allow"), /unknown permission/);
+  assert.equal(adapters.length, 1);
 });

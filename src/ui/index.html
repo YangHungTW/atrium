@@ -103,7 +103,9 @@
         <label><input type="checkbox" id="micsend"> auto-send</label>
       </div>
     </form>
-    <div id="nomanager" class="notice" hidden>Nobody is the manager yet, so the box above is switched off. <button type="button" class="small primary" id="hire-manager">Hire a manager</button></div>
+    <div id="nomanager" class="notice" hidden>Nobody is the manager yet, so the box above is switched off. Hire one on:
+      <button type="button" class="small primary" data-hire-manager="claude">Claude Code</button><button type="button" class="small primary" data-hire-manager="codex">Codex</button><button type="button" class="small primary" data-hire-manager="agy">Antigravity</button>
+      <div class="gatehint" id="rootnote"></div></div>
     <div id="chat"></div>
   </section>
 
@@ -130,7 +132,8 @@
       <form id="hire" style="margin-top:8px">
         <select name="platform"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="agy">Antigravity</option></select>
         <select name="role"><option value="worker">worker</option><option value="manager">manager</option></select>
-        <input class="grow" name="cwd" placeholder="project path" required>
+        <input class="grow" name="cwd" list="projects" placeholder="project (name or path)" required autocomplete="off">
+        <datalist id="projects"></datalist>
         <input name="name" placeholder="name (optional)" size="10">
         <button class="primary">Hire</button>
       </form>

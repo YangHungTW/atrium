@@ -37,6 +37,25 @@ const WORKER_TOOLS = [
 const MANAGER_TOOLS = [
   LIST_COLLEAGUES,
   {
+    name: "list_projects",
+    description: "List the user's projects (folders under their projects root): name, path, whether it is a git checkout, when it was last active and which workers sit there. Use it to work out which project the user means.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "hire_worker",
+    description: "Ask the user to hire a worker in a project that has nobody (or not enough people) yet. The user allows or denies it; the outcome, with the new worker's name, arrives later as a new message, so end your turn after calling it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        platform: { type: "string", enum: ["claude", "codex", "agy"], description: "Which agent: claude (Claude Code), codex (Codex) or agy (Antigravity)." },
+        project: { type: "string", description: "A project name from list_projects, or an absolute path." },
+        name: { type: "string", description: "A first name for the worker (optional; one is picked otherwise)." },
+        reason: { type: "string", description: "One line the user reads when deciding: what this worker is needed for." },
+      },
+      required: ["platform", "project"],
+    },
+  },
+  {
     name: "assign_task",
     description: "Assign a task to a worker by name. It is queued and run in their project; you are told when it is done. The body must contain everything the worker needs.",
     inputSchema: { type: "object", properties: { to: str, title: str, body: str }, required: ["to", "title", "body"] },

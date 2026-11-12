@@ -50,9 +50,9 @@ function render() {
           <div class="gatehint">The office runs this itself when every item is done, with your permissions and without a prompt. Approving the plan approves this command. Empty: the result rests on the workers' reports.</div>
           <div style="display:flex;gap:6px;margin-top:6px"><button class="primary small" name="approve" value="1">Approve &amp; run</button> <input class="grow" name="note" placeholder="reason (optional)"><button class="small" name="reject" value="1">Reject</button></div></form></div>`).join("") +
     (meeting ? `<div class="pending soft">Meeting in progress: <b>${esc(meeting.topic)}</b> · ${meeting.proposals.length}/${meeting.attendees.length} proposals in</div>` : "") +
-    [...state.permissions.values()].map((p) => `
-      <div class="pending"><b>${esc(name(p.employeeId))}</b> asks permission<br><code>${esc(p.title)}</code>${p.detail ? `<div class="muted">${esc(p.detail).slice(0, 300)}</div>` : ""}<div style="margin-top:6px">
-        <button class="primary small" data-allow="${p.id}">Allow</button> <button class="small" data-deny="${p.id}">Deny</button></div></div>`).join("") +
+    [...state.permissions.values()].map((p) => { const hire = p.id.startsWith("hire-"); return `
+      <div class="pending"><b>${esc(name(p.employeeId))}</b> ${hire ? "wants to hire" : "asks permission"}<br><code>${esc(p.title)}</code>${p.detail ? `<div class="muted">${esc(p.detail).slice(0, 300)}</div>` : ""}${hire ? '<div class="gatehint">Starts that agent in this folder under your own account.</div>' : ""}<div style="margin-top:6px">
+        <button class="primary small" data-allow="${p.id}">${hire ? "Hire" : "Allow"}</button> <button class="small" data-deny="${p.id}">${hire ? "No" : "Deny"}</button></div></div>`; }).join("") +
     [...state.questions.values()].map((q) => `
       <div class="pending${q.forManager ? " soft" : ""}"><b>${esc(name(q.employeeId))}</b> asks${q.forManager ? " the manager" : ""}: ${esc(q.text)}
         <form data-reply="${q.id}" style="margin-top:6px"><input class="grow" name="text" placeholder="your answer" required><button class="primary small">Reply</button></form></div>`).join("") ||
@@ -243,12 +243,25 @@ if (Speech) {
   });
   document.addEventListener("keyup", (e) => { if (e.code === "Space" && held) { held = false; stop(); } });
 }
-$("#hire-manager").onclick = () => {
-  const box = $("#hirebox"), form = $("#hire");
-  box.open = true; form.role.value = "manager";
-  box.scrollIntoView({ block: "center" }); form.cwd.focus();
-};
-$("#hire").onsubmit = (e) => { e.preventDefault(); post("hire", Object.fromEntries(new FormData(e.target))); e.target.reset(); };
+// ---- projects: named, not typed as paths ----------------------------------
+// The hub knows the folder the user's projects live in; the hire form offers them by name
+// and a manager needs no folder at all (it sits at that root and finds projects itself).
+async function loadProjects() {
+  try {
+    const { root, projects } = await (await fetch("/api/projects")).json();
+    $("#projects").innerHTML = projects.map((p) => `<option value="${esc(p.name)}">${esc(p.path)}${p.workers.length ? " · " + esc(p.workers.join(", ")) : ""}</option>`).join("");
+    $("#rootnote").textContent = root ? `The manager starts read-only in ${root} and finds the project you mean by itself.` : "";
+  } catch {}
+}
+function hireRole() {
+  const f = $("#hire"), mgr = f.role.value === "manager";
+  f.cwd.required = !mgr;
+  f.cwd.placeholder = mgr ? "projects folder (default)" : "project (name or path)";
+}
+$("#hire").role.onchange = hireRole;
+$("#hirebox").ontoggle = () => { if ($("#hirebox").open) loadProjects(); };
+loadProjects();
+$("#hire").onsubmit = (e) => { e.preventDefault(); post("hire", Object.fromEntries(new FormData(e.target))); e.target.reset(); hireRole(); };
 $("#assign").onsubmit = (e) => { e.preventDefault(); post("assign", Object.fromEntries(new FormData(e.target))); e.target.title.value = ""; };
 $("#search").oninput = (e) => { search = e.target.value; render(); };
 
@@ -262,6 +275,7 @@ document.body.addEventListener("click", (e) => {
     if (b.dataset.gate) { const gate = prompt("Run the gate again. The office runs this command itself, with your permissions:", state.plans.get(b.dataset.gate)?.gate ?? ""); if (gate?.trim()) post("gate", { planId: b.dataset.gate, gate }); }
     if (b.dataset.landPlan && confirm("Merge this plan's branch into the project's checkout?")) post("land", { planId: b.dataset.landPlan });
     if (b.dataset.landDesk && confirm("Merge this worker's branch into the project's checkout?")) post("land", { employeeId: b.dataset.landDesk });
+    if (b.dataset.hireManager) post("hire", { platform: b.dataset.hireManager, role: "manager" });
     if (b.dataset.allow) post("answer", { permissionId: b.dataset.allow, decision: "allow" });
     if (b.dataset.deny) post("answer", { permissionId: b.dataset.deny, decision: "deny" });
     if (b.dataset.time) { for (const x of document.querySelectorAll("[data-time]")) x.classList.toggle("on", x === b); office.setDaytime(b.dataset.time); }

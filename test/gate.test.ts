@@ -11,7 +11,7 @@ test("runCommand reports the exit code and the tail of stdout and stderr", async
   assert.match(ok.output, /out/);
   assert.match(ok.output, /err/);
   assert.match(ok.output, /ci=1/, "test runners must not go into watch mode");
-  assert.ok(ok.output.endsWith(dir), "runs in the given directory");
+  assert.ok(ok.output.includes(dir), "runs in the given directory"); // stderr is a second pipe, so "err" may arrive after it
 
   const bad = await runCommand(`echo nope; exit 3`, dir, { timeoutMs: 5000 });
   assert.deepEqual(bad, { exitCode: 3, timedOut: false, output: "nope" });
