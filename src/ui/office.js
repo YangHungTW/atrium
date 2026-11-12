@@ -2,6 +2,7 @@
 // collaboration arcs. Everything is built from three.js primitives; there are no assets.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { amount, teamRows, total } from "/spend.js";
 
 const VENDOR = { claude: 0xd97757, codex: 0x2b2926, agy: 0x3b82f6 };
 const STATUS_BUILDING = { queued: 0xbdb7ad, running: 0xf2c14e, done: 0x7fb069, failed: 0xd9534f, cancelled: 0x8a8580 };
@@ -62,6 +63,16 @@ function box(w, h, d, color, opts = {}) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...opts }));
   m.castShadow = true; m.receiveShadow = true;
   return m;
+}
+
+/** A label's canvas is drawn once, so new text means a new sprite in the old one's place. */
+function relabel(parent, old, text, opts) {
+  if (old.userData.text === text) return old;
+  const sp = labelSprite(text, opts);
+  sp.position.copy(old.position); sp.visible = old.visible; sp.userData = { ...old.userData, text };
+  parent.remove(old); old.material.map.dispose(); old.material.dispose();
+  parent.add(sp);
+  return sp;
 }
 
 export function createOffice(canvas, { onSelect } = {}) {
@@ -145,11 +156,12 @@ export function createOffice(canvas, { onSelect } = {}) {
       const flag = box(0.7, 0.4, 0.04, 0xd97757); flag.position.set(0.9, 4.9, -1.8);
       group.add(tower, roof, pole, flag);
     }
-    const label = labelSprite(isHq ? "HQ" : project.split("/").filter(Boolean).pop() || project, { bg: "rgba(255,250,240,0.9)" });
-    label.position.set(0, -0.2, r * 0.95); label.userData.nameplate = true;
+    const title = isHq ? "HQ" : project.split("/").filter(Boolean).pop() || project;
+    const label = labelSprite(title, { bg: "rgba(255,250,240,0.9)" });
+    label.position.set(0, -0.2, r * 0.95); label.userData = { nameplate: true, text: title }; label.visible = showNames;
     group.add(label);
     world.add(group);
-    const island = { group, centre, slots: islandSlots(), buildings: new Map(), project, isHq, bob: seed % 100 };
+    const island = { group, centre, slots: islandSlots(), buildings: new Map(), project, isHq, bob: seed % 100, title, label };
     islands.set(project, island);
     return island;
   }
@@ -200,15 +212,16 @@ export function createOffice(canvas, { onSelect } = {}) {
     const eyeL = new THREE.Mesh(new THREE.PlaneGeometry(0.07, 0.09), new THREE.MeshBasicMaterial({ color: 0x1a1a1a })); eyeL.position.set(-0.11, 1.48, 0.251);
     const eyeR = eyeL.clone(); eyeR.position.x = 0.11;
     g.add(eyeL, eyeR);
-    const plate = labelSprite((e.role === "manager" ? "★ " : "") + e.name, { dot: "#" + vendor.toString(16).padStart(6, "0") });
-    plate.position.y = 2.2; plate.userData.nameplate = true;
+    const title = (e.role === "manager" ? "★ " : "") + e.name, dot = "#" + vendor.toString(16).padStart(6, "0");
+    const plate = labelSprite(title, { dot });
+    plate.position.y = 2.2; plate.userData = { nameplate: true, text: title }; plate.visible = showNames;
     g.add(plate);
     const mark = labelSprite("!", { color: "#fff", bg: "#dc2626" }); mark.position.y = 2.9; mark.visible = false; mark.renderOrder = 11;
     g.add(mark);
     g.traverse((o) => { if (o.isMesh) o.userData.employeeId = e.id; });
     g.userData = { employeeId: e.id, mark, plate, parts: [legL, legR, body, head, hairTop] };
     world.add(g);
-    const p = { group: g, employee: e, target: new THREE.Vector3(), status: e.status, phase: seed % 7, mark };
+    const p = { group: g, employee: e, target: new THREE.Vector3(), status: e.status, phase: seed % 7, mark, title, dot, plate };
     people.set(e.id, p);
     return p;
   }
@@ -278,6 +291,14 @@ export function createOffice(canvas, { onSelect } = {}) {
       p.mark.visible = e.status === "waiting";
     }
     for (const [id, p] of people) if (!employees.some((e) => e.id === id)) { world.remove(p.group); people.delete(id); }
+
+    // what each person and each team (island) has spent, after the name on their plate
+    const spend = state.spend ?? new Map();
+    for (const [id, p] of people) { const a = amount(spend.get(id)); p.plate = relabel(p.group, p.plate, p.title + (a ? `  ${a}` : ""), { dot: p.dot }); }
+    for (const isl of islands.values()) {
+      const a = amount(total(isl.isHq ? [...spend.values()].filter((s) => s.role === "manager") : teamRows(spend, isl.project)));
+      isl.label = relabel(isl.group, isl.label, isl.title + (a ? `  ${a}` : ""), { bg: "rgba(255,250,240,0.9)" });
+    }
 
     // buildings: the latest 12 tasks per island (instructions and reports to the manager are not buildings)
     const byIsland = new Map();

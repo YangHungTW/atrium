@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { Hub } from "./hub.ts";
 import { Store } from "./store.ts";
 import { defaultProjectsRoot } from "./projects.ts";
+import { loadPrices } from "./prices.ts";
 import { ClaudeAdapter } from "../adapters/claude.ts";
 import { CodexAdapter } from "../adapters/codex.ts";
 import { AgyAdapter } from "../adapters/agy.ts";
@@ -35,6 +36,8 @@ const hub = new Hub({
   // Seconds a plan's gate command may run before it is killed and counts as failed.
   gateTimeoutMs: Number(process.env.OPENPLAN_GATE_TIMEOUT) > 0 ? Number(process.env.OPENPLAN_GATE_TIMEOUT) * 1000 : undefined,
   projectsRoot: PROJECTS,
+  // API prices for the vendors that report tokens but no money; a file of your own overrides the built-in list.
+  prices: loadPrices(process.env.OPENPLAN_PRICES ? resolve(process.env.OPENPLAN_PRICES.replace(/^~(?=\/|$)/, homedir())) : undefined),
   // The manager hires by itself; this is how large it may let the office grow.
   maxWorkers: Number(process.env.OPENPLAN_MAX_WORKERS) > 0 ? Number(process.env.OPENPLAN_MAX_WORKERS) : undefined,
 });

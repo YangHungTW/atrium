@@ -900,7 +900,7 @@ function makeProjectsRoot(): string {
 test("with a projects root, a manager needs no folder and a worker can be hired by project name", async () => {
   const root = makeProjectsRoot();
   const { hub, adapters } = makeHub({ projectsRoot: root });
-  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  const boss = await hub.hire({ platform: "claude", role: "manager", name: "Boss" });
   assert.equal(boss.cwd, root);
   assert.equal(adapters[0].started?.cwd, root);
   assert.equal(adapters[0].started?.readOnly, true);
@@ -929,7 +929,7 @@ test("without a projects root a manager still needs a folder", async () => {
 test("the manager is told about projects and can list them", async () => {
   const root = makeProjectsRoot();
   const { hub, adapters } = makeHub({ projectsRoot: root });
-  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  const boss = await hub.hire({ platform: "claude", role: "manager", name: "Boss" });
   const kai = await hub.hire({ platform: "codex", cwd: "blog", name: "Kai" });
   hub.instruct("Fix the typo on the shop's front page");
   assert.match(adapters[0].prompts[0], /list_projects, hire_worker\(platform, project, name, reason\)/);
@@ -960,7 +960,7 @@ test("hire_worker hires at once, without asking the user, and the manager can as
 test("hire_worker refuses what it cannot or should not do", async () => {
   const root = makeProjectsRoot();
   const { hub, adapters } = makeHub({ projectsRoot: root });
-  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  const boss = await hub.hire({ platform: "claude", role: "manager", name: "Boss" });
   const kai = await hub.hire({ platform: "codex", cwd: "blog", name: "Kai" });
   assert.match(await hub.hireWorker(kai.id, "codex", "shop"), /Only the manager can hire/);
   assert.match(await hub.hireWorker(boss.id, "codex", "nowhere"), /Cannot hire: no project called "nowhere".*list_projects/);
@@ -975,7 +975,8 @@ test("hire_worker refuses what it cannot or should not do", async () => {
 test("hire_worker does not hire where a worker of that platform has nothing to do", async () => {
   const root = makeProjectsRoot();
   const { hub, adapters } = makeHub({ projectsRoot: root });
-  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  // named, so that the manager's random name cannot be one the test hires under
+  const boss = await hub.hire({ platform: "claude", role: "manager", name: "Boss" });
   assert.match(await hub.hireWorker(boss.id, "codex", "shop", "Otto"), /Hired Otto/);
   assert.match(await hub.hireWorker(boss.id, "codex", "shop", "Pia"), /Otto \(Codex\) already works in .*shop and has nothing to do: assign to them/);
   assert.equal(adapters.length, 2);
@@ -986,10 +987,22 @@ test("hire_worker does not hire where a worker of that platform has nothing to d
   assert.equal(adapters.length, 5);
 });
 
+test("a name is given out once, because people are addressed by it", async () => {
+  const root = makeProjectsRoot();
+  const { hub, adapters } = makeHub({ projectsRoot: root });
+  const boss = await hub.hire({ platform: "claude", role: "manager", name: "Otto" });
+  assert.match(await hub.hireWorker(boss.id, "codex", "shop", "otto"), /Hiring failed: there is already someone called Otto in the office: choose another name/);
+  await assert.rejects(hub.hire({ platform: "agy", cwd: "shop", name: " OTTO " }), /already someone called Otto/);
+  assert.equal(adapters.length, 1, "nobody was started");
+  assert.match(await hub.hireWorker(boss.id, "codex", "shop"), /Hired \S+ \(Codex\)/, "without a name one is given");
+  const worker = hub.snapshot().employees.find((e) => e.role === "worker")!;
+  assert.notEqual(worker.name.toLowerCase(), "otto");
+});
+
 test("hire_worker stops at the office's size, which the user's own hires may exceed", async () => {
   const root = makeProjectsRoot();
   const { hub, adapters } = makeHub({ projectsRoot: root, maxWorkers: 2 });
-  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  const boss = await hub.hire({ platform: "claude", role: "manager", name: "Boss" });
   await hub.hire({ platform: "codex", cwd: "blog", name: "Kai" });
   assert.match(await hub.hireWorker(boss.id, "agy", "shop"), /Hired/);
   assert.match(await hub.hireWorker(boss.id, "claude", "shop"), /The office is full: 2 workers.*only up to 2.*ask_user/);
@@ -1001,7 +1014,7 @@ test("hire_worker stops at the office's size, which the user's own hires may exc
 test("hire_worker says so when the agent does not start", async () => {
   const root = makeProjectsRoot();
   const { hub, adapters } = makeHub({ projectsRoot: root });
-  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  const boss = await hub.hire({ platform: "claude", role: "manager", name: "Boss" });
   FakeAdapter.failStart = "codex: not logged in";
   try {
     assert.match(await hub.hireWorker(boss.id, "codex", "shop", "Otto"), /Hired Otto \(Codex\) in .*but the agent did not start, so do not assign to them/);

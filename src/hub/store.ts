@@ -1,6 +1,6 @@
 // SQLite persistence for employees and tasks (node:sqlite, no dependencies).
 import { DatabaseSync } from "node:sqlite";
-import type { Employee, Plan, Task } from "../core/types.ts";
+import type { Employee, Plan, Spend, Task } from "../core/types.ts";
 
 /** SQLite returns NULL for absent optional columns; keep them absent instead. */
 const strip = <T extends object>(row: T): T => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null)) as T;
@@ -21,6 +21,7 @@ export class Store {
         planId TEXT, itemId TEXT
       );
       CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY, json TEXT, createdAt INTEGER);
+      CREATE TABLE IF NOT EXISTS spend (employeeId TEXT PRIMARY KEY, json TEXT);
     `);
     // Databases created before roles existed.
     const cols = this.#db.prepare("PRAGMA table_info(employees)").all() as { name: string }[];
@@ -65,6 +66,15 @@ export class Store {
 
   savePlan(p: Plan): void {
     this.#db.prepare("INSERT OR REPLACE INTO plans (id, json, createdAt) VALUES (?, ?, ?)").run(p.id, JSON.stringify(p), p.createdAt);
+  }
+
+  /** One row per employee ever hired who used anything; rows are kept when the employee is fired. */
+  listSpend(): Spend[] {
+    return (this.#db.prepare("SELECT json FROM spend").all() as { json: string }[]).map((r) => JSON.parse(r.json));
+  }
+
+  saveSpend(s: Spend): void {
+    this.#db.prepare("INSERT OR REPLACE INTO spend (employeeId, json) VALUES (?, ?)").run(s.employeeId, JSON.stringify(s));
   }
 
   close(): void {

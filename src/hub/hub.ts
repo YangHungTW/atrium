@@ -4,13 +4,14 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type {
-  AgentAdapter, AgentEvent, Decision, Employee, GateRun, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Task,
+  AgentAdapter, AgentEvent, Decision, Employee, GateRun, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Spend, Task,
 } from "../core/types.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged } from "./git.ts";
 import { runCommand } from "./gate.ts";
+import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, resolveProject, type Project } from "./projects.ts";
 
 export type HubEvent =
@@ -26,7 +27,8 @@ export type HubEvent =
   | { type: "plan_resolved"; id: string; approved: boolean }
   | { type: "plan_removed"; id: string }
   | { type: "agent"; employeeId: string; event: AgentEvent }
-  | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: Plan[] };
+  | { type: "spend"; spend: Spend }
+  | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: Plan[]; spend: Spend[] };
 
 export interface HubOptions {
   store: Store;
@@ -53,6 +55,8 @@ export interface HubOptions {
    * instead of by path. Absent: every hire needs a path and the manager cannot hire.
    */
   projectsRoot?: string;
+  /** What tokens cost, for vendors that report no money (default: the built-in list). */
+  prices?: PriceList;
   /** How many workers the office may hold before the manager can no longer hire by itself (default 8). The user's own hires are not limited. */
   maxWorkers?: number;
 }
@@ -89,11 +93,14 @@ export class Hub {
   #resumed = new Set<string>();
   /** Gate commands that are running, by plan id. */
   #gates = new Map<string, AbortController>();
+  /** What everyone has used, by employee id; people who were fired stay in it. */
+  #spend = new Map<string, Spend>();
 
   constructor(opts: HubOptions) {
     this.#opts = opts;
     for (const t of opts.store.listTasks()) this.#tasks.set(t.id, t);
     for (const p of opts.store.listPlans()) this.#plans.set(p.id, p);
+    for (const s of opts.store.listSpend()) this.#spend.set(s.employeeId, s);
   }
 
   on(listener: (e: HubEvent) => void) {
@@ -109,6 +116,7 @@ export class Hub {
       questions: [...this.#questions.values()],
       meetings: [...this.#meetings.values()],
       plans: [...this.#plans.values()],
+      spend: [...this.#spend.values()],
     };
   }
 
@@ -155,6 +163,9 @@ export class Hub {
     const cwd = given ? this.#projectPath(given) : root!;
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`project path is not a directory: ${cwd}`);
     if (role === "manager" && this.manager) throw new Error(`there is already a manager: ${this.manager.name}`);
+    // People are addressed by name (assign_task, send_message), so a name is given out once.
+    const twin = input.name?.trim() ? this.#byName(input.name) : undefined;
+    if (twin) throw new Error(`there is already someone called ${twin.name} in the office: choose another name, or leave it out to get one.`);
     const id = randomUUID();
     const taken = new Set([...this.#employees.values()].map((e) => e.name));
     const p = persona(id, taken);
@@ -1010,6 +1021,30 @@ export class Hub {
     ].filter(Boolean);
   }
 
+  /**
+   * Add what an agent just used to its row. Money the vendor reports is taken as it is;
+   * otherwise the tokens are priced from the list, and tokens of a model the list does not
+   * know are counted without a price rather than guessed.
+   */
+  #addUsage(e: Employee, u: Extract<AgentEvent, { type: "usage" }>): void {
+    const s: Spend = this.#spend.get(e.id) ?? {
+      employeeId: e.id, name: e.name, platform: e.platform, role: e.role, project: e.cwd,
+      inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usd: 0, estimated: false, unpricedTokens: 0, updatedAt: 0,
+    };
+    s.inputTokens += u.inputTokens;
+    s.cachedInputTokens += u.cachedInputTokens;
+    s.outputTokens += u.outputTokens;
+    if (u.model) s.model = u.model;
+    const price = u.costUsd === undefined ? priceOf(this.#opts.prices ?? DEFAULT_PRICES, u.model ?? e.model) : undefined;
+    if (u.costUsd !== undefined) s.usd += u.costUsd;
+    else if (price) { s.usd += costOf(price, u); s.estimated = true; }
+    else s.unpricedTokens += u.inputTokens + u.cachedInputTokens + u.outputTokens;
+    s.updatedAt = Date.now();
+    this.#spend.set(e.id, s);
+    this.#opts.store.saveSpend(s);
+    this.#events.emit({ type: "spend", spend: s });
+  }
+
   #onAgentEvent(employeeId: string, event: AgentEvent): void {
     const e = this.#employees.get(employeeId);
     if (!e) return;
@@ -1021,6 +1056,8 @@ export class Hub {
       const p: PendingPermission = { id: event.requestId, employeeId, title: event.title, detail: event.detail, createdAt: Date.now() };
       this.#permissions.set(p.id, p);
       this.#events.emit({ type: "permission", permission: p });
+    } else if (event.type === "usage") {
+      this.#addUsage(e, event);
     } else if (event.type === "text") {
       if (event.text.trim()) this.#lastText.set(employeeId, event.text.trim());
     } else if (event.type === "done") {

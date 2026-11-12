@@ -15,6 +15,9 @@ export class ClaudeAdapter implements AgentAdapter {
   #events = emitter<AgentEvent>();
   #child?: ChildProcess;
   #busy = false;
+  #model?: string;
+  /** The session's cost as of the last result message. */
+  #costSoFar = 0;
   #pendingAnswers = new Map<string, (decision: Decision) => void>();
 
   on(listener: (e: AgentEvent) => void) {
@@ -89,6 +92,12 @@ export class ClaudeAdapter implements AgentAdapter {
     this.#child?.kill();
   }
 
+  #reportUsage(msg: any): void {
+    const { total, ...usage } = claudeUsage(msg, this.#costSoFar, this.#model);
+    this.#costSoFar = total;
+    this.#events.emit(usage);
+  }
+
   #send(obj: unknown): void {
     this.#child?.stdin?.write(JSON.stringify(obj) + "\n");
   }
@@ -103,7 +112,10 @@ export class ClaudeAdapter implements AgentAdapter {
     }
     switch (msg.type) {
       case "system":
-        if (msg.subtype === "init") this.#events.emit({ type: "status", status: this.#busy ? "working" : "idle", detail: msg.model });
+        if (msg.subtype === "init") {
+          this.#model = msg.model;
+          this.#events.emit({ type: "status", status: this.#busy ? "working" : "idle", detail: msg.model });
+        }
         break;
       case "control_request": {
         const req = msg.request ?? {};
@@ -142,12 +154,31 @@ export class ClaudeAdapter implements AgentAdapter {
         break;
       case "result":
         this.#busy = false;
-        this.#events.emit({ type: "usage", totalTokens: totalTokens(msg.usage), costUsd: msg.total_cost_usd });
+        this.#reportUsage(msg);
         this.#events.emit({ type: "done", stopReason: msg.subtype ?? "end_turn" });
         this.#events.emit({ type: "status", status: msg.subtype === "success" ? "idle" : "error", detail: msg.subtype });
         break;
     }
   }
+}
+
+/**
+ * What a `result` message adds: its `usage` is that turn's alone, but `total_cost_usd` runs
+ * on for the whole session (checked on 2.1.319: 0.43 after the first turn, 0.55 after the
+ * second), so the cost reported is the difference to `before`.
+ */
+export function claudeUsage(msg: any, before: number, model?: string): Extract<AgentEvent, { type: "usage" }> & { total: number } {
+  const u = msg.usage ?? {};
+  const total = typeof msg.total_cost_usd === "number" ? msg.total_cost_usd : before;
+  return {
+    type: "usage",
+    inputTokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
+    cachedInputTokens: u.cache_read_input_tokens ?? 0,
+    outputTokens: u.output_tokens ?? 0,
+    costUsd: total >= before ? total - before : total, // a smaller total is a new session
+    model,
+    total,
+  };
 }
 
 function summarize(input: unknown): string {
@@ -157,7 +188,3 @@ function summarize(input: unknown): string {
   return String(v).slice(0, 160);
 }
 
-function totalTokens(u: any): number | undefined {
-  if (!u) return undefined;
-  return (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-}

@@ -38,7 +38,8 @@ many workers the office may hold before the manager stops hiring by itself; defa
 `OPENPLAN_CLAUDE_BIN` / `OPENPLAN_CODEX_BIN` / `OPENPLAN_AGY_BIN` to point at a specific binary,
 `OPENPLAN_WORKTREES=0` to let everyone work in the project directory itself (see
 [Worktrees and landing](#worktrees-and-landing)), `OPENPLAN_GATE_TIMEOUT` (seconds, default 600)
-for a plan's gate command (see [Acceptance criteria and the gate](#acceptance-criteria-and-the-gate)).
+for a plan's gate command (see [Acceptance criteria and the gate](#acceptance-criteria-and-the-gate)),
+`OPENPLAN_PRICES` (a JSON file of your own token prices; see [What it costs](#what-it-costs)).
 
 The hub binds to localhost only and has no authentication.
 
@@ -52,7 +53,8 @@ the one doing it, and a card flies along it when work is handed over. A red "!" 
 someone's head means they are waiting for you. Click a person, building or island to see it
 in the panel; click a panel row to fly to it. The right panel holds the manager chat, the
 things that need you, the team, tasks with search, and a live log. The old list UI is still
-served at `/list.html`.
+served at `/list.html`. Every person and every team carries what they have spent so far, in
+the panel and on their nameplate on the map (see [What it costs](#what-it-costs)).
 
 ## How it works
 
@@ -118,8 +120,10 @@ flag to the greeting CLI" and the manager works out which folder that is:
   path elsewhere on the disk: for those it has to ask you); it cannot grow the office
   past `OPENPLAN_MAX_WORKERS` workers (default 8, counting the ones you hired; your own
   hires through the form are not limited); and it is refused a hire where a worker of that
-  platform already sits in that folder with nothing queued or running. Fire workers you
-  no longer need: nothing fires them automatically, and each one is a running agent process.
+  platform already sits in that folder with nothing queued or running. A name is given
+  out once (people are addressed by it), so a hire under a name someone already has is
+  refused, for the manager and in the form alike. Fire workers you no longer need: nothing
+  fires them automatically, and each one is a running agent process.
 - The hire form takes the same names: type `openplan` (it completes from the list) or a
   path. A name that matches nothing, or more than one project, is refused with the
   candidates rather than guessed.
@@ -305,6 +309,67 @@ read the output ("the gate failed because `CHANGELOG.md` is missing") and reopen
 with `retry_item`; its worker added the file on top of the integrated result, the gate ran
 again and passed, and only then could the plan be landed.
 
+## What it costs
+
+After each person's name stands what they have used since they were hired, in US dollars;
+each project's team (the workers on one island) has the sum, and the top of the panel has the
+office's. Hover a figure for the tokens behind it. The numbers are kept in SQLite: they
+survive a restart, and someone you fire stays in their team's total ("≈$0.03 of it by Ken,
+who left"). The manager is counted on its own row and in the office total, not in any team.
+
+Where a figure comes from decides how it is written:
+
+| Shown | Meaning | Who |
+|---|---|---|
+| `$0.47` | the agent's own CLI reported this amount | Claude Code (`total_cost_usd`, at API list prices) |
+| `≈$0.02` | the CLI reported only tokens; the hub priced them from a list | Codex, agy |
+| `45k tok` | tokens of a model the price list does not know: counted, never priced by guessing | e.g. a Claude or open model run through agy |
+| `≈$2.00+` | an amount, plus some tokens that could not be priced | mixed |
+
+**These are API list prices, not your bill.** On a ChatGPT, Google AI or Claude subscription
+you pay a flat fee and nothing per token; the figure is what the same work would have cost on
+the vendor's API. It is there to compare people, teams and vendors with one yardstick, and to
+see where the tokens go. It also only counts what went through the office: what you do in the
+same CLIs yourself is not in it.
+
+The built-in list (`src/hub/prices.ts`), in US dollars per million tokens, as read from the
+vendors' pricing pages on 2026-11-12:
+
+| Model | Input | Cached input | Output | Source |
+|---|---|---|---|---|
+| `gpt-6.1-sol` (Codex default) | 2.00 | 0.10 | 10.00 | [OpenAI](https://developers.openai.com/api/docs/pricing) |
+| `gemini-4-argon` (agy default) | 2.00 | 0.10 | 10.00 until 2026-11-30, then 4.00 / 0.20 / 20.00 | [Google](https://aistudio.google.com/docs/pricing) |
+| `gemini-3.8-flash` | 0.75 | 0.075 | 3.75 until 2026-12-31, then 1.50 / 0.15 / 7.50 | [Google](https://aistudio.google.com/docs/pricing) |
+
+Prices change and this list will go stale. To correct it or to add a model, point
+`OPENPLAN_PRICES` at a JSON file; an entry there replaces the built-in one of the same name,
+and a list of entries with `from` dates describes a price that changes on a day:
+
+```json
+{
+  "gpt-6.1-sol": { "input": 2, "cached": 0.1, "output": 10 },
+  "claude-opus-5-5": [
+    { "input": 5, "cached": 0.5, "output": 25 },
+    { "from": "2027-01-01", "input": 6, "cached": 0.6, "output": 30 }
+  ]
+}
+```
+
+(The numbers in this example are placeholders, not anyone's real prices.) A model id is
+matched exactly, or without the thinking level some vendors append (`gemini-4-argon-medium` →
+`gemini-4-argon`). The file is read at start; a malformed one stops the hub with the reason.
+
+What the estimate leaves out: OpenAI's higher rate for requests over 272K input tokens, batch
+and priority tiers, and cache-write surcharges (cache writes are priced as plain input). Each
+turn is priced at the price of the day it ran. Spend is kept per person, not yet per task or
+per plan.
+
+Checked on 2026-11-12 with one real worker per vendor doing two trivial turns each: Codex's
+running thread totals and Claude Code's running session cost were both turned into per-turn
+additions without double counting (Claude Code: $0.470 for the first turn, $0.028 for the
+second, $0.498 on the row), and agy's two turns added up to the 10.6k input / 6.3k cached /
+120 output tokens its results reported.
+
 ## Commands
 
 | Action | Claude Code | Codex | agy |
@@ -313,6 +378,7 @@ again and passed, and only then could the plan be landed.
 | interrupt | `control_request` interrupt | `turn/interrupt` | `session/cancel` |
 | approve / deny | `control_response` | `requestApproval` / `elicitation` replies | `session/request_permission` reply |
 | done | `result` | `turn/completed` | `stopReason` |
+| usage | `result`: this turn's tokens, the session's running cost | `thread/tokenUsage/updated`: the thread's running token totals | `session/prompt` result: this turn's tokens |
 
 ## Known behaviour differences
 
@@ -321,7 +387,9 @@ again and passed, and only then could the plan be landed.
 - After a denial Codex and Claude Code explain themselves; agy ends the turn silently.
 - Claude Code loads the user's global settings and skills, which makes even a trivial turn
   cost roughly 90k (mostly cached) tokens. `--setting-sources project` is passed but does not
-  remove all of it yet.
+  remove all of it yet. A worker's first turn writes about 22k tokens to the cache, which is
+  why it shows around $0.47 at list price before it has done anything; the next turn of the
+  same kind was $0.03.
 - Codex text is emitted once per completed message, not per token delta.
 - Tasks that were running when the hub stopped are marked failed on restart; employees are
   restarted but their conversation history is not restored.

@@ -66,7 +66,10 @@ export class DemoAdapter implements AgentAdapter {
       } else {
         this.#events.emit({ type: "text", text: "Permission denied; stopping here." });
       }
-      this.#events.emit({ type: "usage", totalTokens: 1234, costUsd: 0.01 });
+      // Made-up numbers in each vendor's style: Claude Code reports money, the others only tokens.
+      this.#events.emit(this.platform === "claude"
+        ? { type: "usage", inputTokens: 900, cachedInputTokens: 12000, outputTokens: 334, costUsd: 0.12, model: "demo-claude" }
+        : { type: "usage", inputTokens: 4000, cachedInputTokens: 30000, outputTokens: 1500, model: this.platform === "codex" ? "gpt-6.1-sol" : "gemini-4-argon-medium" });
       this.#events.emit({ type: "done", stopReason: "end_turn" });
       this.#events.emit({ type: "status", status: "idle" });
     }

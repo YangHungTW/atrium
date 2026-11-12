@@ -10,6 +10,7 @@ export class AgyAdapter implements AgentAdapter {
   #rpc?: JsonRpcProcess;
   #sessionId?: string;
   #busy = false;
+  #model?: string;
   #queue: string[] = [];
   #pendingAnswers = new Map<string, (decision: Decision) => void>();
 
@@ -47,8 +48,9 @@ export class AgyAdapter implements AgentAdapter {
     });
     this.#sessionId = session.sessionId;
     if (opts.readOnly) await this.#rpc.request("session/set_mode", { sessionId: this.#sessionId, modeId: "plan" }).catch(() => {});
-    if (opts.model) await this.#rpc.request("session/set_model", { sessionId: this.#sessionId, modelId: opts.model }).catch(() => {});
-    this.#events.emit({ type: "status", status: "idle", detail: session.models?.currentModelId });
+    this.#model = session.models?.currentModelId;
+    if (opts.model) await this.#rpc.request("session/set_model", { sessionId: this.#sessionId, modelId: opts.model }).then(() => { this.#model = opts.model; }).catch(() => {});
+    this.#events.emit({ type: "status", status: "idle", detail: this.#model });
   }
 
   async prompt(text: string): Promise<void> {
@@ -62,7 +64,7 @@ export class AgyAdapter implements AgentAdapter {
     this.#rpc
       .request("session/prompt", { sessionId: this.#sessionId, prompt: [{ type: "text", text }] })
       .then((res) => {
-        if (res.usage) this.#events.emit({ type: "usage", totalTokens: res.usage.totalTokens });
+        if (res.usage) this.#events.emit(agyUsage(res.usage, this.#model));
         this.#finishTurn(res.stopReason ?? "end_turn");
       })
       .catch((e) => {
@@ -128,4 +130,19 @@ export class AgyAdapter implements AgentAdapter {
     this.#events.emit({ type: "status", status: "waiting" });
     this.#events.emit({ type: "permission", requestId: id, title: p.toolCall?.title ?? p.toolCall?.name ?? "permission", detail: p.toolCall?.kind });
   }
+}
+
+/**
+ * The `usage` of a session/prompt result is that turn's alone (checked on agy 1.5.3):
+ * `inputTokens` already leaves out `cachedReadTokens`, and `outputTokens` includes
+ * `thoughtTokens`.
+ */
+export function agyUsage(u: any, model?: string): Extract<AgentEvent, { type: "usage" }> {
+  return {
+    type: "usage",
+    inputTokens: (u.inputTokens ?? 0) + (u.cachedWriteTokens ?? 0),
+    cachedInputTokens: u.cachedReadTokens ?? 0,
+    outputTokens: u.outputTokens ?? 0,
+    model,
+  };
 }

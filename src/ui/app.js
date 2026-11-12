@@ -1,7 +1,8 @@
 // Panel + state. Talks to the hub over SSE/HTTP and drives the 3D office.
 import { createOffice } from "/office.js";
+import { amount, explain, teamRows, total } from "/spend.js";
 
-const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map(), plans: new Map(), meetings: new Map() };
+const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map(), plans: new Map(), meetings: new Map(), spend: new Map() };
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const PLATFORM = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
@@ -16,8 +17,14 @@ const office = createOffice($("#office"), { onSelect: (sel) => { selected = sel;
 function render() {
   const emps = [...state.employees.values()];
   const tasks = [...state.tasks.values()];
-  const name = (id) => state.employees.get(id)?.name ?? (id === "user" ? "you" : id === "hub" ? "hub" : "?");
-  $("#counts").textContent = `${emps.length} people · ${tasks.filter((t) => t.status === "running").length} running · ${tasks.filter((t) => t.status === "queued").length} queued`;
+  // someone who has left is still known by name from the spend ledger
+  const name = (id) => state.employees.get(id)?.name ?? (id === "user" ? "you" : id === "hub" ? "hub" : state.spend.get(id)?.name ?? "?");
+  const office$ = total([...state.spend.values()]);
+  $("#counts").textContent = `${emps.length} people · ${tasks.filter((t) => t.status === "running").length} running · ${tasks.filter((t) => t.status === "queued").length} queued${amount(office$) ? ` · ${amount(office$)} spent` : ""}`;
+  $("#counts").title = amount(office$) ? `Everyone, the people who left included.\n${explain(office$)}` : "";
+  // what one person or one team has spent, as a small figure with the breakdown on hover
+  const cost = (s) => (amount(s) ? `<span class="cost" title="${esc(explain(s))}">${amount(s)}</span>` : "");
+  const folder = (p) => esc(p.split("/").filter(Boolean).pop() ?? p);
 
   // manager
   const manager = emps.find((e) => e.role === "manager");
@@ -79,6 +86,7 @@ function render() {
     $("#detail-body").innerHTML = `
       <div><span class="dot ${e.platform}" style="display:inline-block"></span> <b>${esc(e.name)}</b> ${e.role === "manager" ? '<span class="role">manager</span>' : ""} <span class="muted">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]}</span></div>
       <div class="muted">${esc(e.cwd)}</div>
+      <div class="muted" style="white-space:pre-wrap">${state.spend.has(e.id) ? `Spent ${cost(state.spend.get(e.id))} · ${esc(explain(state.spend.get(e.id)))}` : "Nothing used yet."}</div>
       <div class="status ${e.status}">${e.status}${e.currentTaskId ? " · " + esc(state.tasks.get(e.currentTaskId)?.title ?? "") : ""}</div>
       <div style="margin:8px 0"><button class="small" data-say="${e.id}">Say…</button> <button class="small" data-stop="${e.id}">Stop</button> <button class="small" data-fire="${e.id}">Fire</button></div>
       ${mine.map((t) => `<div class="tk muted">${esc(t.title)} <span class="st ${t.status}">${t.status}</span></div>`).join("")}`;
@@ -92,17 +100,26 @@ function render() {
   } else if (selected?.type === "project") {
     det.hidden = false;
     const here = emps.filter((e) => e.cwd === selected.id && e.role !== "manager");
-    $("#detail-body").innerHTML = `<b>${esc(selected.id)}</b><div class="muted">${here.map((e) => esc(e.name)).join(", ") || "nobody here"}</div>`;
+    const team = teamRows(state.spend, selected.id).sort((x, y) => y.usd - x.usd);
+    $("#detail-body").innerHTML = `<b>${esc(selected.id)}</b><div class="muted">${here.map((e) => esc(e.name)).join(", ") || "nobody here"}</div>
+      ${team.length ? `<div style="margin-top:6px">Team spend ${cost(total(team))}</div>${team.map((s) => `<div class="tk muted">${esc(s.name)} · ${PLATFORM[s.platform]}${state.employees.has(s.employeeId) ? "" : " · left"} ${cost(s)}</div>`).join("")}` : '<div class="muted">Nothing used yet.</div>'}`;
   } else det.hidden = true;
 
-  // team
-  $("#employees").innerHTML = emps.map((e) => `
+  // team: the manager, then one group per project with what that team has spent
+  const person = (e) => `
     <div class="row${selected?.type === "employee" && selected.id === e.id ? " sel" : ""}" data-emp="${e.id}">
       <span class="dot ${e.platform}" title="${PLATFORM[e.platform]}"></span>
-      <div class="grow"><b>${esc(e.name)}</b> ${e.role === "manager" ? '<span class="role">manager</span>' : ""} <span class="muted">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]} · ${esc(e.cwd.split("/").filter(Boolean).pop() ?? e.cwd)}</span><br>
+      <div class="grow"><b>${esc(e.name)}</b> ${e.role === "manager" ? '<span class="role">manager</span>' : ""} ${cost(state.spend.get(e.id))} <span class="muted">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]}${e.role === "manager" ? " · " + folder(e.cwd) : ""}</span><br>
         <span class="muted status ${e.status}">${e.meetingId ? "in a meeting · " : ""}${e.status}${e.currentTaskId ? " · " + esc(state.tasks.get(e.currentTaskId)?.title ?? "") : ""}</span>${e.unlanded ? `<br><span class="muted">${e.unlanded} unlanded commit${e.unlanded > 1 ? "s" : ""} on <code>${esc(e.branch)}</code></span>` : ""}</div>
       ${e.unlanded && !e.currentTaskId ? `<button class="primary small" data-land-desk="${e.id}" title="Merge ${esc(e.branch)} into the project's checkout">Land</button>` : ""}
-    </div>`).join("") || '<div class="muted">Nobody hired yet. Open "Hire someone" below.</div>';
+    </div>`;
+  const workers = emps.filter((e) => e.role !== "manager");
+  // projects with someone in them first, then those whose whole team has left but whose spend stays
+  const projects = [...new Set([...workers.map((e) => e.cwd), ...[...state.spend.values()].filter((s) => s.role !== "manager").map((s) => s.project)])];
+  $("#employees").innerHTML = emps.filter((e) => e.role === "manager").map(person).join("") + projects.map((p) => {
+    const here = workers.filter((e) => e.cwd === p), rows = teamRows(state.spend, p), left = rows.filter((s) => !state.employees.has(s.employeeId));
+    return `<div class="team${selected?.type === "project" && selected.id === p ? " sel" : ""}" data-project="${esc(p)}" title="${esc(p)}"><b>${folder(p)}</b> ${cost(total(rows))} <span class="muted">${here.length ? `${here.length} ${here.length > 1 ? "people" : "person"}` : "nobody here now"}${left.length ? ` · ${amount(total(left))} of it by ${left.map((s) => esc(s.name)).join(", ")}, who left` : ""}</span></div>` + here.map(person).join("");
+  }).join("") || '<div class="muted">Nobody hired yet. Open "Hire someone" below.</div>';
   $("#assignee").innerHTML = emps.filter((e) => e.role !== "manager").map((e) => `<option value="${e.id}">${esc(e.name)} (${PLATFORM[e.platform]})</option>`).join("");
 
   // tasks
@@ -135,7 +152,9 @@ function apply(ev) {
       state.questions = new Map(ev.questions.map((q) => [q.id, q]));
       state.plans = new Map((ev.plans ?? []).map((p) => [p.id, p]));
       state.meetings = new Map((ev.meetings ?? []).map((m) => [m.id, m]));
+      state.spend = new Map((ev.spend ?? []).map((s) => [s.employeeId, s]));
       break;
+    case "spend": state.spend.set(ev.spend.employeeId, ev.spend); break;
     case "employee": {
       const was = state.employees.get(ev.employee.id);
       state.employees.set(ev.employee.id, ev.employee);
@@ -184,7 +203,6 @@ function apply(ev) {
       const e = ev.event, emp = state.employees.get(ev.employeeId), who = emp?.name ?? ev.employeeId.slice(0, 6);
       if (e.type === "text") { if (emp?.role === "manager") chat("mgr", `${who}: ${e.text.trim()}`); else log(`${who}: ${e.text.trim().slice(0, 200)}`); }
       else if (e.type === "tool" && e.state !== "started") log(`${who} ${e.name}${e.title ? " " + e.title.split("\n")[0].slice(0, 80) : ""}`);
-      else if (e.type === "usage" && e.costUsd) log(`${who} $${e.costUsd.toFixed(3)}`);
       else if (e.type === "log") log(`${who} · ${e.message}`);
       return;
     }
@@ -287,9 +305,9 @@ document.body.addEventListener("click", (e) => {
     }
     return;
   }
-  const row = e.target.closest("[data-emp],[data-task]");
-  if (row && (row.dataset.emp || row.dataset.task)) {
-    selected = row.dataset.emp ? { type: "employee", id: row.dataset.emp } : { type: "task", id: row.dataset.task };
+  const row = e.target.closest("[data-emp],[data-task],[data-project]");
+  if (row && (row.dataset.emp || row.dataset.task || row.dataset.project)) {
+    selected = row.dataset.emp ? { type: "employee", id: row.dataset.emp } : row.dataset.task ? { type: "task", id: row.dataset.task } : { type: "project", id: row.dataset.project };
     office.focus(selected);
     render();
   }

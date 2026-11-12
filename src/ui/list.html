@@ -74,7 +74,9 @@
   </section>
 </main>
 <script>
-const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map() };
+const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map(), spend: new Map() };
+// "$1.23" as the vendor reported it, "≈$1.23" when worked out from API list prices (see the README).
+const spent = (id) => { const s = state.spend.get(id); return !s ? "" : !s.usd && s.unpricedTokens ? ` · ${s.unpricedTokens} tokens` : ` · ${s.estimated ? "≈" : ""}$${s.usd.toFixed(2)}`; };
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const post = (name, body) => fetch(`/api/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
@@ -87,7 +89,7 @@ function render() {
   $("#employees").innerHTML = emps.map((e) => `
     <div class="emp">
       <span class="badge ${e.platform}" title="${PLATFORM[e.platform]}"></span>
-      <div class="grow"><b>${esc(e.name)}</b> ${e.role === "manager" ? '<span class="role">manager</span>' : ""} <span class="status">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]} · ${esc(e.cwd)}</span><br>
+      <div class="grow"><b>${esc(e.name)}</b> ${e.role === "manager" ? '<span class="role">manager</span>' : ""} <span class="status">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]} · ${esc(e.cwd)}${spent(e.id)}</span><br>
         <span class="status ${e.status}">${e.status}${e.currentTaskId ? " · " + esc(state.tasks.get(e.currentTaskId)?.title ?? "") : ""}</span></div>
       <button data-say="${e.id}">Say</button>
       <button data-stop="${e.id}">Stop</button>
@@ -128,7 +130,9 @@ function apply(ev) {
       state.tasks = new Map(ev.tasks.map((t) => [t.id, t]));
       state.permissions = new Map(ev.permissions.map((p) => [p.id, p]));
       state.questions = new Map(ev.questions.map((q) => [q.id, q]));
+      state.spend = new Map((ev.spend ?? []).map((s) => [s.employeeId, s]));
       break;
+    case "spend": state.spend.set(ev.spend.employeeId, ev.spend); break;
     case "employee": state.employees.set(ev.employee.id, ev.employee); break;
     case "employee_removed": state.employees.delete(ev.id); break;
     case "task": state.tasks.set(ev.task.id, ev.task); break;
@@ -142,7 +146,7 @@ function apply(ev) {
       if (e.type === "text" && state.employees.get(ev.employeeId)?.role === "manager") chat("mgr", `${name}: ${e.text.trim()}`);
       if (e.type === "text") log(`${name}: ${e.text.trim()}`);
       else if (e.type === "tool") log(`${name} [${e.state}] ${e.name}${e.title ? " " + e.title : ""}`);
-      else if (e.type === "usage") log(`${name} usage: ${e.totalTokens ?? "?"} tokens${e.costUsd ? ` $${e.costUsd.toFixed(3)}` : ""}`);
+      else if (e.type === "usage") log(`${name} used ${e.inputTokens + e.cachedInputTokens + e.outputTokens} tokens${e.costUsd ? ` $${e.costUsd.toFixed(3)}` : ""}`);
       else if (e.type === "log") log(`${name} · ${e.message}`);
       else if (e.type === "done") log(`${name} finished (${e.stopReason})`);
       return;

@@ -11,6 +11,9 @@ export class CodexAdapter implements AgentAdapter {
   #rpc?: JsonRpcProcess;
   #threadId?: string;
   #turnId?: string;
+  #model?: string;
+  /** The thread's token totals as of the last usage notification. */
+  #seen?: CodexTotals;
   #pendingAnswers = new Map<string, (decision: Decision) => void>();
 
   on(listener: (e: AgentEvent) => void) {
@@ -46,6 +49,8 @@ export class CodexAdapter implements AgentAdapter {
       },
     });
     this.#threadId = started.thread.id;
+    this.#model = started.model;
+    this.#seen = undefined;
     this.#events.emit({ type: "status", status: "idle", detail: started.model });
   }
 
@@ -100,7 +105,11 @@ export class CodexAdapter implements AgentAdapter {
         break;
       }
       case "thread/tokenUsage/updated":
-        this.#events.emit({ type: "usage", totalTokens: p.tokenUsage?.total?.totalTokens });
+        if (p.tokenUsage?.total) {
+          const { usage, seen } = codexUsage(p.tokenUsage.total, this.#seen, this.#model);
+          this.#seen = seen;
+          if (usage.inputTokens || usage.cachedInputTokens || usage.outputTokens) this.#events.emit(usage);
+        }
         break;
       case "turn/completed": {
         const status = p.turn?.status ?? "completed";
@@ -144,4 +153,22 @@ export class CodexAdapter implements AgentAdapter {
     this.#events.emit({ type: "status", status: "waiting" });
     this.#events.emit({ type: "permission", requestId: id, title, detail: p.reason ?? undefined });
   }
+}
+
+/** The running totals in `thread/tokenUsage/updated`; `inputTokens` includes the cached ones. */
+export interface CodexTotals { inputTokens: number; cachedInputTokens: number; outputTokens: number }
+
+/**
+ * Codex reports the thread's running totals after every model call, so what a notification
+ * adds is the difference to the totals `seen` before. Totals that went down mean a new
+ * thread: then the new totals are the addition.
+ */
+export function codexUsage(total: CodexTotals, seen: CodexTotals | undefined, model?: string): { usage: Extract<AgentEvent, { type: "usage" }>; seen: CodexTotals } {
+  const now = { inputTokens: total.inputTokens ?? 0, cachedInputTokens: total.cachedInputTokens ?? 0, outputTokens: total.outputTokens ?? 0 };
+  const base = seen && now.inputTokens >= seen.inputTokens && now.outputTokens >= seen.outputTokens && now.cachedInputTokens >= seen.cachedInputTokens ? seen : { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
+  const cached = now.cachedInputTokens - base.cachedInputTokens;
+  return {
+    usage: { type: "usage", inputTokens: Math.max(0, now.inputTokens - base.inputTokens - cached), cachedInputTokens: cached, outputTokens: now.outputTokens - base.outputTokens, model },
+    seen: now,
+  };
 }

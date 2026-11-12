@@ -15,7 +15,12 @@ export type AgentEvent =
   | { type: "tool"; name: string; title?: string; state: "started" | "completed" | "failed" }
   | { type: "permission"; requestId: string; title: string; detail?: string }
   | { type: "done"; stopReason: string }
-  | { type: "usage"; totalTokens?: number; costUsd?: number }
+  /**
+   * What the agent used since its previous usage event (one turn or one model call), never a
+   * running total. `inputTokens` leaves out what was read from the cache (`cachedInputTokens`);
+   * `outputTokens` includes thinking. `costUsd` is set only when the vendor reports money.
+   */
+  | { type: "usage"; inputTokens: number; cachedInputTokens: number; outputTokens: number; costUsd?: number; model?: string }
   | { type: "log"; message: string };
 
 export type Decision = "allow" | "deny";
@@ -46,6 +51,31 @@ export interface AgentAdapter {
   answer(requestId: string, decision: Decision): void;
   stop(): Promise<void>;
   on(listener: (event: AgentEvent) => void): () => void;
+}
+
+/**
+ * What one employee has used since they were hired. The row outlives the employee, so that
+ * a team's total still counts the people who were fired from it.
+ */
+export interface Spend {
+  employeeId: string;
+  name: string;
+  platform: Platform;
+  role: Role;
+  /** The project folder the work was for (for the manager: the folder it was started in). */
+  project: string;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  /** US dollars: what the vendor reported plus what the price list makes of the tokens. */
+  usd: number;
+  /** Part of `usd` was worked out from the price list rather than reported by the vendor. */
+  estimated: boolean;
+  /** Tokens of a model the price list does not know: in the token counts, not in `usd`. */
+  unpricedTokens: number;
+  /** The model last seen. */
+  model?: string;
+  updatedAt: number;
 }
 
 export interface Employee {
