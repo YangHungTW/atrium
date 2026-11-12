@@ -50,9 +50,9 @@ function render() {
           <div class="gatehint">The office runs this itself when every item is done, with your permissions and without a prompt. Approving the plan approves this command. Empty: the result rests on the workers' reports.</div>
           <div style="display:flex;gap:6px;margin-top:6px"><button class="primary small" name="approve" value="1">Approve &amp; run</button> <input class="grow" name="note" placeholder="reason (optional)"><button class="small" name="reject" value="1">Reject</button></div></form></div>`).join("") +
     (meeting ? `<div class="pending soft">Meeting in progress: <b>${esc(meeting.topic)}</b> · ${meeting.proposals.length}/${meeting.attendees.length} proposals in</div>` : "") +
-    [...state.permissions.values()].map((p) => { const hire = p.id.startsWith("hire-"); return `
-      <div class="pending"><b>${esc(name(p.employeeId))}</b> ${hire ? "wants to hire" : "asks permission"}<br><code>${esc(p.title)}</code>${p.detail ? `<div class="muted">${esc(p.detail).slice(0, 300)}</div>` : ""}${hire ? '<div class="gatehint">Starts that agent in this folder under your own account.</div>' : ""}<div style="margin-top:6px">
-        <button class="primary small" data-allow="${p.id}">${hire ? "Hire" : "Allow"}</button> <button class="small" data-deny="${p.id}">${hire ? "No" : "Deny"}</button></div></div>`; }).join("") +
+    [...state.permissions.values()].map((p) => `
+      <div class="pending"><b>${esc(name(p.employeeId))}</b> asks permission<br><code>${esc(p.title)}</code>${p.detail ? `<div class="muted">${esc(p.detail).slice(0, 300)}</div>` : ""}<div style="margin-top:6px">
+        <button class="primary small" data-allow="${p.id}">Allow</button> <button class="small" data-deny="${p.id}">Deny</button></div></div>`).join("") +
     [...state.questions.values()].map((q) => `
       <div class="pending${q.forManager ? " soft" : ""}"><b>${esc(name(q.employeeId))}</b> asks${q.forManager ? " the manager" : ""}: ${esc(q.text)}
         <form data-reply="${q.id}" style="margin-top:6px"><input class="grow" name="text" placeholder="your answer" required><button class="primary small">Reply</button></form></div>`).join("") ||

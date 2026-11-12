@@ -20,7 +20,9 @@ class FakeAdapter implements AgentAdapter {
   started?: StartOptions;
   constructor(platform: Platform) { this.platform = platform; }
   on(l: (e: AgentEvent) => void) { return this.events.on(l); }
-  async start(opts: StartOptions) { this.started = opts; this.events.emit({ type: "status", status: "idle" }); }
+  /** Set to make the next adapters fail to start, the way a vendor CLI does when it is not logged in. */
+  static failStart?: string;
+  async start(opts: StartOptions) { this.started = opts; if (FakeAdapter.failStart) throw new Error(FakeAdapter.failStart); this.events.emit({ type: "status", status: "idle" }); }
   async prompt(text: string) { this.prompts.push(text); this.events.emit({ type: "status", status: "working" }); }
   async interrupt() { this.interrupted++; }
   answer(id: string, d: Decision) { this.answers.push([id, d]); }
@@ -28,7 +30,7 @@ class FakeAdapter implements AgentAdapter {
   finish(stopReason = "end_turn") { this.events.emit({ type: "done", stopReason }); this.events.emit({ type: "status", status: "idle" }); }
 }
 
-function makeHub(opts: { worktreeRoot?: string; gateTimeoutMs?: number; projectsRoot?: string } = {}) {
+function makeHub(opts: { worktreeRoot?: string; gateTimeoutMs?: number; projectsRoot?: string; maxWorkers?: number } = {}) {
   const adapters: FakeAdapter[] = [];
   const events: HubEvent[] = [];
   const hub = new Hub({
@@ -886,7 +888,7 @@ test("worktrees: the gate tests the plan branch in a throwaway checkout, never t
   assert.equal(readFileSync(join(root, "lib.js"), "utf8"), "module.exports = 42;\n");
 });
 
-// ---- projects: the manager finds the project and asks to hire there ---------
+// ---- projects: the manager finds the project and hires there -----------------
 
 /** A projects root holding two repositories, `blog` and `shop`. */
 function makeProjectsRoot(): string {
@@ -921,7 +923,7 @@ test("without a projects root a manager still needs a folder", async () => {
   await assert.rejects(hub.hire({ platform: "claude", role: "manager" }), /needs a folder/);
   const boss = await hub.hire({ platform: "claude", role: "manager", cwd: "/tmp" });
   assert.match(String(hub.listProjectsFor(boss.id)), /No projects folder/);
-  assert.match(hub.hireWorker(boss.id, "codex", "/tmp"), /No projects folder/);
+  assert.match(await hub.hireWorker(boss.id, "codex", "/tmp"), /No projects folder/);
 });
 
 test("the manager is told about projects and can list them", async () => {
@@ -939,60 +941,82 @@ test("the manager is told about projects and can list them", async () => {
   assert.match(String(hub.listProjectsFor(kai.id)), /Only the manager/);
 });
 
-test("hire_worker waits for the user: allow hires the worker and tells the manager", async () => {
+test("hire_worker hires at once, without asking the user, and the manager can assign in the same turn", async () => {
   const root = makeProjectsRoot();
   const { hub, adapters, events } = makeHub({ projectsRoot: root });
   const boss = await hub.hire({ platform: "claude", role: "manager", name: "Vera" });
   hub.instruct("Fix the typo on the shop's front page");
-  assert.match(hub.hireWorker(boss.id, "Codex", "Shop", "Otto", "to fix the typo"), /Asked the user to hire the Codex worker in .*shop.*finish your reply now/);
-  assert.equal(adapters.length, 1, "nothing starts before the user answers");
-  const asked = hub.snapshot().permissions;
-  assert.equal(asked.length, 1);
-  assert.equal(asked[0].employeeId, boss.id);
-  assert.equal(asked[0].title, `Hire: Codex worker in ${join(root, "shop")}`);
-  assert.equal(asked[0].detail, "to fix the typo");
-  assert.match(hub.hireWorker(boss.id, "codex", "shop"), /already waiting/);
-  assert.match(hub.hireWorker(boss.id, "codex", "nowhere"), /Cannot hire: no project called "nowhere".*list_projects/);
-  assert.match(hub.hireWorker(boss.id, "gemini", "shop"), /Unknown platform/);
-  assert.equal(hub.snapshot().permissions.length, 1);
-
-  hub.answer(asked[0].id, "allow");
-  await until(() => adapters.length === 2 && hub.snapshot().tasks.some((t) => t.title === "Hired Otto"));
-  assert.deepEqual(adapters[0].answers, [], "the answer is the hub's business, not the manager's adapter");
-  assert.equal(hub.snapshot().permissions.length, 0);
-  assert.ok(events.some((e) => e.type === "permission_resolved" && e.id === asked[0].id && e.decision === "allow"));
+  assert.match(await hub.hireWorker(boss.id, "Codex", "Shop", "Otto", "to fix the typo"), /Hired Otto \(Codex\) in .*shop\. .*assign to them by name in this same turn/);
+  assert.equal(hub.snapshot().permissions.length, 0, "no card for the user to answer");
+  assert.equal(adapters.length, 2);
   const otto = hub.snapshot().employees.find((e) => e.name === "Otto")!;
   assert.deepEqual([otto.platform, otto.role, otto.cwd], ["codex", "worker", join(root, "shop")]);
   assert.equal(adapters[1].started?.readOnly, false);
-  adapters[0].finish(); // the manager's turn ends; the news is its next message
-  assert.match(adapters[0].prompts[1], /Otto \(Codex\) is now a worker in .*shop\. Assign to them by name\./);
+  assert.ok(events.some((e) => e.type === "agent" && e.employeeId === otto.id && e.event.type === "log" && e.event.message === "hired by Vera: to fix the typo"), "the office log says who hired and why");
   assert.match(hub.assignTask(boss.id, "Otto", "Fix the typo", "…"), /Assigned to Otto/);
+  assert.equal(adapters[1].prompts.length, 1);
 });
 
-test("hire_worker denied: nobody is hired and the manager hears it; only the manager may ask", async () => {
+test("hire_worker refuses what it cannot or should not do", async () => {
   const root = makeProjectsRoot();
   const { hub, adapters } = makeHub({ projectsRoot: root });
   const boss = await hub.hire({ platform: "claude", role: "manager" });
   const kai = await hub.hire({ platform: "codex", cwd: "blog", name: "Kai" });
-  assert.match(hub.hireWorker(kai.id, "codex", "shop"), /Only the manager can hire/);
-  hub.hireWorker(boss.id, "agy", "shop");
-  const [p] = hub.snapshot().permissions;
-  hub.answer(p.id, "deny");
-  await until(() => hub.snapshot().tasks.some((t) => t.title === "Hire declined"));
-  assert.equal(adapters.length, 2);
-  assert.match(adapters[0].prompts[0], /declined to hire the Antigravity worker in .*shop.*Do not ask for the same hire again/s);
-  assert.match(hub.hireWorker(boss.id, "agy", "shop"), /Asked the user/, "a later, new request is possible");
+  assert.match(await hub.hireWorker(kai.id, "codex", "shop"), /Only the manager can hire/);
+  assert.match(await hub.hireWorker(boss.id, "codex", "nowhere"), /Cannot hire: no project called "nowhere".*list_projects/);
+  assert.match(await hub.hireWorker(boss.id, "gemini", "shop"), /Unknown platform/);
+  const outside = tmp();
+  assert.match(await hub.hireWorker(boss.id, "codex", outside), /you hire only in projects inside .*ask_user/);
+  assert.match(await hub.hireWorker(boss.id, "codex", root), /you hire only in projects inside/, "not in the projects folder itself");
+  assert.match(await hub.hireWorker(boss.id, "codex", "shop/../.."), /Cannot hire/);
+  assert.equal(adapters.length, 2, "none of these started an agent");
 });
 
-test("firing the manager withdraws the hires it was waiting on", async () => {
+test("hire_worker does not hire where a worker of that platform has nothing to do", async () => {
   const root = makeProjectsRoot();
-  const { hub, adapters, events } = makeHub({ projectsRoot: root });
+  const { hub, adapters } = makeHub({ projectsRoot: root });
   const boss = await hub.hire({ platform: "claude", role: "manager" });
-  hub.hireWorker(boss.id, "codex", "shop");
-  const [p] = hub.snapshot().permissions;
-  await hub.fire(boss.id);
+  assert.match(await hub.hireWorker(boss.id, "codex", "shop", "Otto"), /Hired Otto/);
+  assert.match(await hub.hireWorker(boss.id, "codex", "shop", "Pia"), /Otto \(Codex\) already works in .*shop and has nothing to do: assign to them/);
+  assert.equal(adapters.length, 2);
+  assert.match(await hub.hireWorker(boss.id, "agy", "shop", "Pia"), /Hired Pia \(Antigravity\)/, "another platform in the same project is a different hire");
+  assert.match(await hub.hireWorker(boss.id, "codex", "blog", "Quin"), /Hired Quin/, "so is the same platform in another project");
+  hub.assignTask(boss.id, "Otto", "Fix the typo", "…");
+  assert.match(await hub.hireWorker(boss.id, "codex", "shop", "Rob"), /Hired Rob/, "a second one once the first is busy");
+  assert.equal(adapters.length, 5);
+});
+
+test("hire_worker stops at the office's size, which the user's own hires may exceed", async () => {
+  const root = makeProjectsRoot();
+  const { hub, adapters } = makeHub({ projectsRoot: root, maxWorkers: 2 });
+  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  await hub.hire({ platform: "codex", cwd: "blog", name: "Kai" });
+  assert.match(await hub.hireWorker(boss.id, "agy", "shop"), /Hired/);
+  assert.match(await hub.hireWorker(boss.id, "claude", "shop"), /The office is full: 2 workers.*only up to 2.*ask_user/);
+  assert.equal(adapters.length, 3);
+  await hub.hire({ platform: "claude", cwd: "shop", name: "Uma" });
+  assert.equal(hub.snapshot().employees.length, 4);
+});
+
+test("hire_worker says so when the agent does not start", async () => {
+  const root = makeProjectsRoot();
+  const { hub, adapters } = makeHub({ projectsRoot: root });
+  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  FakeAdapter.failStart = "codex: not logged in";
+  try {
+    assert.match(await hub.hireWorker(boss.id, "codex", "shop", "Otto"), /Hired Otto \(Codex\) in .*but the agent did not start, so do not assign to them/);
+  } finally { FakeAdapter.failStart = undefined; }
+  assert.equal(adapters.length, 2);
+  assert.match(await hub.hireWorker(boss.id, "codex", "shop", "Pia"), /Hired Pia/, "a worker that failed to start does not count as free");
+});
+
+test("firing an employee withdraws the permissions it was waiting on", async () => {
+  const { hub, adapters, events } = makeHub();
+  const e = await hub.hire({ platform: "codex", cwd: "/tmp" });
+  adapters[0].events.emit({ type: "permission", requestId: "p1", title: "Run: rm -rf build" });
+  assert.equal(hub.snapshot().permissions.length, 1);
+  await hub.fire(e.id);
   assert.equal(hub.snapshot().permissions.length, 0);
-  assert.ok(events.some((e) => e.type === "permission_resolved" && e.id === p.id && e.decision === "deny"));
-  assert.throws(() => hub.answer(p.id, "allow"), /unknown permission/);
-  assert.equal(adapters.length, 1);
+  assert.ok(events.some((ev) => ev.type === "permission_resolved" && ev.id === "p1" && ev.decision === "deny"));
+  assert.throws(() => hub.answer("p1", "allow"), /unknown permission/);
 });

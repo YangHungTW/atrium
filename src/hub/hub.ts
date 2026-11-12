@@ -1,7 +1,7 @@
 // The office hub: owns employees, tasks, queues, permissions and questions.
 // The UI and the office MCP bridge only talk to this class; it alone talks to adapters.
 import { randomUUID } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type {
   AgentAdapter, AgentEvent, Decision, Employee, GateRun, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Task,
@@ -49,10 +49,12 @@ export interface HubOptions {
   gateTimeoutMs?: number;
   /**
    * The folder the user's projects live in. The manager is started there (read-only), may
-   * list the projects and ask to hire a worker in one; a project can then be given by name
+   * list the projects and hire workers in them; a project can then be given by name
    * instead of by path. Absent: every hire needs a path and the manager cannot hire.
    */
   projectsRoot?: string;
+  /** How many workers the office may hold before the manager can no longer hire by itself (default 8). The user's own hires are not limited. */
+  maxWorkers?: number;
 }
 
 /** A worker's own worktree: `path` is the worktree root, `root` the project's repository. */
@@ -87,8 +89,6 @@ export class Hub {
   #resumed = new Set<string>();
   /** Gate commands that are running, by plan id. */
   #gates = new Map<string, AbortController>();
-  /** Hires the manager asked for that wait for the user's answer, by permission id. */
-  #hires = new Map<string, { platform: Platform; cwd: string; name?: string }>();
 
   constructor(opts: HubOptions) {
     this.#opts = opts;
@@ -189,7 +189,6 @@ export class Hub {
     for (const p of [...this.#permissions.values()]) {
       if (p.employeeId !== id) continue; // nobody is left to hear the answer
       this.#permissions.delete(p.id);
-      this.#hires.delete(p.id);
       this.#events.emit({ type: "permission_resolved", id: p.id, decision: "deny" });
     }
     for (const mt of this.#meetings.values()) if (mt.status === "collecting") this.#closeMeetingIfDone(mt);
@@ -403,31 +402,8 @@ export class Hub {
     const p = this.#permissions.get(permissionId);
     if (!p) throw new Error(`unknown permission ${permissionId}`);
     this.#permissions.delete(permissionId);
-    const hire = this.#hires.get(permissionId);
-    this.#hires.delete(permissionId);
-    if (hire) void this.#resolveHire(p.employeeId, hire, decision);
-    else this.#adapters.get(p.employeeId)?.answer(permissionId, decision);
+    this.#adapters.get(p.employeeId)?.answer(permissionId, decision);
     this.#events.emit({ type: "permission_resolved", id: permissionId, decision });
-  }
-
-  /** The user answered a hire the manager asked for: do it (or not) and tell the manager. */
-  async #resolveHire(managerId: string, hire: { platform: Platform; cwd: string; name?: string }, decision: Decision): Promise<void> {
-    const what = `${PLATFORM_LABEL[hire.platform]} worker in ${hire.cwd}`;
-    let title: string, body: string;
-    if (decision === "allow") {
-      try {
-        const e = await this.hire({ ...hire, role: "worker" });
-        title = `Hired ${e.name}`;
-        body = `# Hired\nThe user agreed: ${e.name} (${PLATFORM_LABEL[e.platform]}) is now a worker in ${e.cwd}. Assign to them by name.`;
-      } catch (err: any) {
-        title = `Hiring failed`;
-        body = `# Hiring failed\nThe user agreed to hire the ${what}, but it failed: ${err.message}`;
-      }
-    } else {
-      title = `Hire declined`;
-      body = `# Hire declined\nThe user declined to hire the ${what}. Do not ask for the same hire again: work with the team you have, or ask_user what they want instead.`;
-    }
-    if (this.#employees.get(managerId)?.role === "manager") this.assign({ assigneeId: managerId, title, createdBy: "hub", body });
   }
 
   // ---- projects ---------------------------------------------------------
@@ -730,14 +706,15 @@ export class Hub {
   }
 
   /**
-   * Manager only: ask the user to hire a worker in a project. Nothing starts until the user
-   * allows it in the UI (it is their account and their folder); the manager hears the outcome
-   * as a new message.
+   * Manager only: hire a worker in a project, without asking the user. What keeps that in
+   * bounds: only folders inside the projects root, a cap on the size of the office, and no
+   * second hire where a worker of that platform sits free in the same folder.
    */
-  hireWorker(fromId: string, platform: string, project: string, name?: string, reason?: string): string {
+  async hireWorker(fromId: string, platform: string, project: string, name?: string, reason?: string): Promise<string> {
     const from = this.#mustEmployee(fromId);
     if (from.role !== "manager") return "Only the manager can hire.";
-    if (!this.#opts.projectsRoot) return "No projects folder is configured; ask_user to hire the worker.";
+    const root = this.#opts.projectsRoot;
+    if (!root) return "No projects folder is configured; ask_user to hire the worker.";
     const pf = PLATFORMS[platform.trim().toLowerCase()];
     if (!pf) return `Unknown platform "${platform}": use claude, codex or agy.`;
     let cwd: string;
@@ -747,16 +724,26 @@ export class Hub {
       return `Cannot hire: ${err.message} Call list_projects to see the names.`;
     }
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return `Cannot hire: ${cwd} is not a folder. Call list_projects to see the names.`;
-    if ([...this.#hires.values()].some((h) => h.platform === pf && h.cwd === cwd)) return "That hire is already waiting for the user's answer; end your turn.";
-    const p: PendingPermission = {
-      id: `hire-${randomUUID()}`, employeeId: from.id, createdAt: Date.now(),
-      title: `Hire: ${PLATFORM_LABEL[pf]} worker in ${cwd}`,
-      detail: reason?.trim() || undefined,
-    };
-    this.#permissions.set(p.id, p);
-    this.#hires.set(p.id, { platform: pf, cwd, name: name?.trim() || undefined });
-    this.#events.emit({ type: "permission", permission: p });
-    return `Asked the user to hire the ${PLATFORM_LABEL[pf]} worker in ${cwd}. Their answer arrives as a NEW message after your turn ends (with the worker's name if they agree), so do not wait, sleep or poll and do not assign to them yet: finish your reply now.`;
+    if (!realpathSync(cwd).startsWith(realpathSync(root) + sep)) return `Cannot hire in ${cwd}: you hire only in projects inside ${root}. If the work really belongs there, ask_user to hire the worker.`;
+    const workers = [...this.#employees.values()].filter((e) => e.role === "worker");
+    const free = workers.find((e) => e.platform === pf && e.cwd === cwd && e.status !== "error" && e.status !== "offline" && !this.#hasWork(e.id));
+    if (free) return `${free.name} (${PLATFORM_LABEL[pf]}) already works in ${cwd} and has nothing to do: assign to them. If you need a second worker there in parallel, assign to ${free.name} first, then hire.`;
+    const max = this.#opts.maxWorkers ?? 8;
+    if (workers.length >= max) return `The office is full: ${workers.length} workers, and you may hire by yourself only up to ${max}. Give the work to someone already on the team (list_colleagues), or ask_user to hire more or to fire someone.`;
+    let e: Employee;
+    try {
+      e = await this.hire({ platform: pf, cwd, name: name?.trim() || undefined, role: "worker" });
+    } catch (err: any) {
+      return `Hiring failed: ${err.message}`;
+    }
+    this.#events.emit({ type: "agent", employeeId: e.id, event: { type: "log", message: `hired by ${from.name}${reason?.trim() ? `: ${reason.trim()}` : ""}` } });
+    if (e.status === "error") return `Hired ${e.name} (${PLATFORM_LABEL[pf]}) in ${cwd}, but the agent did not start, so do not assign to them. Tell the user, or hire on another platform.`;
+    return `Hired ${e.name} (${PLATFORM_LABEL[pf]}) in ${cwd}. They are on the team now: assign to them by name in this same turn.`;
+  }
+
+  /** Whether an employee has a task queued or running. */
+  #hasWork(id: string): boolean {
+    return [...this.#tasks.values()].some((t) => t.assigneeId === id && (t.status === "queued" || t.status === "running"));
   }
 
   /** Manager only: delegate a task to a worker. The manager is told when it finishes. */
@@ -982,7 +969,7 @@ export class Hub {
         `How to work:`,
         ...(this.#opts.projectsRoot ? [
           `- Which project: the user names projects loosely ("the blog", "openplan") or not at all. Work out which folder is meant yourself: call list_projects (names, paths, last activity, who works there) and look into the folders if the name alone does not settle it. Only when several fit equally or none does, ask_user, naming the candidates. Never make the user type a path.`,
-          `- Nobody in that project yet: call hire_worker(platform, project, name, reason), once per worker you need, then end your turn. The user allows or denies each hire and you get a new message with the worker's name; assign to them only after that (work for people already on the team need not wait: assign it in the same turn). Platform: the one the user asked for, else one the team already uses, else your own (claude, codex or agy). Hire the fewest workers the job needs (one for a small task) and do not hire where an idle worker already sits in that project.`,
+          `- Nobody in that project yet: call hire_worker(platform, project, name, reason), once per worker you need. Hiring is yours to decide, the user is not asked: the worker is on the team as soon as the call returns their name, so assign to them in the same turn. Platform: the one the user asked for, else one the team already uses, else your own (claude, codex or agy). Hire the fewest workers the job needs (one for a small task), never where a worker with nothing to do already sits in that project, and only in projects under that folder; the office holds a limited number of workers, and when it is full you reuse the team or ask_user.`,
         ] : []),
         `- Instruction from the user: first triage it. SMALL and clear (one worker, a few steps, no design decision): assign_task directly, then summarise who got what. LARGE or unclear (several areas, design choices, more than about three tasks, or you would be guessing): convene_meeting(topic, brief) so the workers propose in parallel; do not assign anything yet.`,
         `- Meeting results: merge the proposals into one plan and submit_plan(title, items, gate) with items [{id, to, title, body, depends_on, accept, check}]. Use depends_on to order work (only a finished item unblocks the next); independent items run in parallel. Every work item needs accept: acceptance criteria someone else can check without asking the author (a command and what it must print or exit with, a behaviour of the code), derived from what the user asked for; the user reads them when approving. End with a check item (check: true, depends_on the work items) that verifies those criteria, assigned to someone who did not write the work when the team allows it. gate is ONE shell command that proves the whole result, normally the project's own test or build command: look it up in the project (package.json, Makefile, README), do not invent it. The office itself runs the gate at the end, in a clean checkout of the integrated result, so add the setup it needs (for example "npm ci && npm test") and leave gate out only if the project has nothing runnable. The user approves the plan, criteria and gate before anything is assigned. If the plan is rejected you get the reason as a new message.`,

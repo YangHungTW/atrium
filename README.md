@@ -33,7 +33,8 @@ npm test
 Environment variables: `OPENPLAN_PORT` (default 4800), `OPENPLAN_DATA` (default `./data`),
 `OPENPLAN_PROJECTS` (the folder your projects live in; default: the first that exists of
 `~/Projects`, `~/projects`, `~/code`, `~/src`, `~/dev`, `~/Developer`, `~/workspace`, else your
-home folder; see [Finding the project](#finding-the-project)),
+home folder; see [Finding the project](#finding-the-project)), `OPENPLAN_MAX_WORKERS` (how
+many workers the office may hold before the manager stops hiring by itself; default 8),
 `OPENPLAN_CLAUDE_BIN` / `OPENPLAN_CODEX_BIN` / `OPENPLAN_AGY_BIN` to point at a specific binary,
 `OPENPLAN_WORKTREES=0` to let everyone work in the project directory itself (see
 [Worktrees and landing](#worktrees-and-landing)), `OPENPLAN_GATE_TIMEOUT` (seconds, default 600)
@@ -105,12 +106,20 @@ flag to the greeting CLI" and the manager works out which folder that is:
   skipped. The manager may also read the folders themselves when a name does not settle it,
   and asks you (`ask_user`) only when several projects fit or none does.
 - If nobody works in that project yet, it calls `hire_worker(platform, project, name,
-  reason)`. That starts nothing: a card appears under "Needs you" with the platform, the
-  full path and the reason, and only **Hire** starts that agent in that folder, under your
-  own account (worth a look: a worker can change files there, in its own worktree when the
-  project is a git checkout). The manager hears the outcome as a new message and assigns
-  the work after that. **No** tells it not to ask for the same hire again. These requests
-  live in memory: restart the hub and a pending one is gone.
+  reason)` and the hub hires that worker at once: you are not asked. The agent starts in
+  that folder under your own account, the manager gets the worker's name back from the call
+  and assigns the work in the same turn, and the log shows "hired by <manager>: <reason>".
+  What you still decide is everything after the hire: the worker's permission requests
+  come to you as before, and in a git checkout its work stays in its own worktree until you
+  land it (in a folder that is not a git checkout there is no worktree: it edits the files
+  in place).
+- What keeps the manager's hiring in bounds is the hub, not the manager's judgement:
+  it hires only in folders inside `OPENPLAN_PROJECTS` (not the folder itself, and not a
+  path elsewhere on the disk: for those it has to ask you); it cannot grow the office
+  past `OPENPLAN_MAX_WORKERS` workers (default 8, counting the ones you hired; your own
+  hires through the form are not limited); and it is refused a hire where a worker of that
+  platform already sits in that folder with nothing queued or running. Fire workers you
+  no longer need: nothing fires them automatically, and each one is a running agent process.
 - The hire form takes the same names: type `openplan` (it completes from the list) or a
   path. A name that matches nothing, or more than one project, is refused with the
   candidates rather than guessed.
@@ -121,10 +130,12 @@ as model input, like any file an agent opens. Point `OPENPLAN_PROJECTS` at a nar
 folder if your projects folder holds things you would not show an agent.
 
 Checked with real agents on 2026-11-12 (a Codex manager over a folder of three projects): an
-instruction that named no folder ("add `--shout` to the greeting CLI project") led to
-`list_projects`, a hire request for `greeter` ten seconds later and, once allowed, the
-assignment; a second instruction about two projects reused the worker already in one and
-asked to hire only for the other.
+instruction that named no folder and asked for two small changes ("the notes site project"
+and "the blog drafts project") led to `list_projects`, two hires and two assignments in the
+manager's first turn, 18 seconds after the instruction, with nothing for the user to
+answer; both reports were back 50 seconds after the instruction. The git project's checkout
+stayed untouched (the change sat on the worker's branch); the other folder is not a git
+checkout, so its new file was written in place.
 
 **Voice.** The microphone button next to Send (or holding the space bar anywhere outside a
 text field) dictates into the manager box with the browser's Web Speech API; Enter sends,

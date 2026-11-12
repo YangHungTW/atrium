@@ -35,6 +35,8 @@ const hub = new Hub({
   // Seconds a plan's gate command may run before it is killed and counts as failed.
   gateTimeoutMs: Number(process.env.OPENPLAN_GATE_TIMEOUT) > 0 ? Number(process.env.OPENPLAN_GATE_TIMEOUT) * 1000 : undefined,
   projectsRoot: PROJECTS,
+  // The manager hires by itself; this is how large it may let the office grow.
+  maxWorkers: Number(process.env.OPENPLAN_MAX_WORKERS) > 0 ? Number(process.env.OPENPLAN_MAX_WORKERS) : undefined,
 });
 
 const clients = new Set<ServerResponse>();
@@ -85,7 +87,7 @@ const server = createServer(async (req, res) => {
     const [, api, name, id] = url.pathname.split("/");
     if (api !== "api") return json(res, 404, { error: "not found" });
 
-    if (name === "office") return json(res, 200, { result: officeTool(id, body) });
+    if (name === "office") return json(res, 200, { result: await officeTool(id, body) });
     if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role }));
     if (name === "instruct") return json(res, 200, hub.instruct(body.text));
     if (name === "fire") return json(res, 200, await hub.fire(body.id));

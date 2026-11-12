@@ -43,14 +43,14 @@ const MANAGER_TOOLS = [
   },
   {
     name: "hire_worker",
-    description: "Ask the user to hire a worker in a project that has nobody (or not enough people) yet. The user allows or denies it; the outcome, with the new worker's name, arrives later as a new message, so end your turn after calling it.",
+    description: "Hire a worker in a project that has nobody (or not enough people) yet. The user is not asked: the call returns the new worker's name and you can assign to them right away. Refused outside the user's projects folder, when the office is full, or when a worker of that platform already sits there with nothing to do.",
     inputSchema: {
       type: "object",
       properties: {
         platform: { type: "string", enum: ["claude", "codex", "agy"], description: "Which agent: claude (Claude Code), codex (Codex) or agy (Antigravity)." },
         project: { type: "string", description: "A project name from list_projects, or an absolute path." },
         name: { type: "string", description: "A first name for the worker (optional; one is picked otherwise)." },
-        reason: { type: "string", description: "One line the user reads when deciding: what this worker is needed for." },
+        reason: { type: "string", description: "One line for the office log: what this worker is needed for." },
       },
       required: ["platform", "project"],
     },
