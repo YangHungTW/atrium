@@ -33,6 +33,9 @@ hub.on((event) => {
   const line = `data: ${JSON.stringify(event)}\n\n`;
   for (const res of clients) res.write(line);
 });
+// An SSE comment every 25s: a quiet office otherwise looks like a dead connection to clients
+// with a body timeout (Node's fetch gives up after 5 idle minutes) and to proxies.
+setInterval(() => { for (const res of clients) res.write(": ping\n\n"); }, 25_000).unref();
 
 async function readJson(req: IncomingMessage): Promise<any> {
   let body = "";

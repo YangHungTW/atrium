@@ -134,6 +134,11 @@ coordinator hears once):
 - Plans and item status are persisted. After a hub restart an item that was running is
   re-assigned with a fresh instruction and the plan continues.
 
+Verified end to end on 2026-11-12 with the same team (Codex manager, agy and Codex workers):
+after a meeting the manager submitted two parallel items plus a check depending on both; once
+approved, the hub ran all three with no worker-to-worker messages and woke the manager exactly
+once, with the check's PASS and the 24 passing tests in the report.
+
 ## Commands
 
 | Action | Claude Code | Codex | agy |
