@@ -244,8 +244,18 @@ How the gate runs:
 
 What this does not do yet: nothing stops the manager from giving the check to the same worker
 who wrote the code (it is only told not to), criteria are checked by an agent rather than
-turned into commands, and the gate is one command per plan, not per item. Verified so far by
-the test suite and by hand in demo mode; not yet with real agents.
+turned into commands, the gate is one command per plan, not per item, and reopening a done
+item after a failed gate does not re-run the check items that depend on it (the gate itself
+runs again).
+
+Verified end to end on 2026-11-12 with a Codex manager, an agy worker and a Codex worker. The
+manager proposed two parallel items and a check, each with concrete criteria, and the gate
+`npm test`; at approval the gate was edited to also require CHANGELOG entries that the plan
+did not cover. Both items and the check finished (36 tests, PASS), the hub ran the gate on the
+plan branch and it exited 2, and the plan was `blocked`. Eight seconds later the manager had
+read the output ("the gate failed because `CHANGELOG.md` is missing") and reopened one item
+with `retry_item`; its worker added the file on top of the integrated result, the gate ran
+again and passed, and only then could the plan be landed.
 
 ## Commands
 
