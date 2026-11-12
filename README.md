@@ -83,6 +83,13 @@ the code but not change it. Then type what you want in the Manager box:
 Without a manager, you assign tasks to workers directly and `ask_manager` questions come
 to you.
 
+**Voice.** The microphone button next to Send (or holding the space bar anywhere outside a
+text field) dictates into the manager box with the browser's Web Speech API; Enter sends,
+Shift+Enter is a newline, and "auto-send" sends as soon as you stop talking. Language is
+picked from the browser and remembered. Chrome, Edge and Safari support it on localhost;
+Chrome sends the audio to Google for recognition, so skip it if that matters to you.
+Firefox shows no button.
+
 ### Triage and meetings
 
 The manager triages every instruction. Small, clear work is assigned directly. Large or

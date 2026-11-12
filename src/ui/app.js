@@ -155,7 +155,51 @@ es.onerror = () => ($("#conn").textContent = "disconnected");
 es.onmessage = (m) => apply(JSON.parse(m.data));
 
 // ---- actions ---------------------------------------------------------------
-$("#instruct").onsubmit = (e) => { e.preventDefault(); const text = e.target.text.value; chat("me", `You: ${text}`); post("instruct", { text }); e.target.text.value = ""; };
+function sendInstruction() {
+  const ta = $("#instruct textarea"), text = ta.value.trim();
+  if (!text || ta.disabled) return;
+  chat("me", `You: ${text}`); post("instruct", { text }); ta.value = "";
+}
+$("#instruct").onsubmit = (e) => { e.preventDefault(); sendInstruction(); };
+$("#instruct textarea").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendInstruction(); } };
+
+// ---- voice input (Web Speech API; Chrome/Safari/Edge on localhost) --------
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (Speech) {
+  const mic = $("#mic"), bar = $("#micbar"), lang = $("#miclang"), ta = $("#instruct textarea");
+  mic.hidden = false;
+  try { lang.value = localStorage.getItem("openplan.lang") || (navigator.language.startsWith("zh") ? "zh-TW" : navigator.language.startsWith("ja") ? "ja-JP" : "en-US"); } catch {}
+  lang.onchange = () => { try { localStorage.setItem("openplan.lang", lang.value); } catch {} };
+  let rec = null, base = "";
+  const stop = () => { rec?.stop(); };
+  const start = () => {
+    rec = new Speech();
+    rec.lang = lang.value; rec.continuous = true; rec.interimResults = true;
+    base = ta.value ? ta.value.replace(/\s*$/, " ") : "";
+    rec.onresult = (ev) => {
+      let final = "", interim = "";
+      for (let i = 0; i < ev.results.length; i++) (ev.results[i].isFinal ? (final += ev.results[i][0].transcript) : (interim += ev.results[i][0].transcript));
+      ta.value = base + final + interim;
+      $("#micstate").textContent = interim ? "Listening… " + interim.slice(-40) : "Listening…";
+    };
+    let failed = false;
+    rec.onerror = (ev) => { failed = true; log(`! mic: ${ev.error}`); $("#micstate").textContent = `mic error: ${ev.error}`; };
+    rec.onend = () => {
+      rec = null; mic.classList.remove("on"); bar.hidden = !failed;
+      if (!failed && $("#micsend").checked && ta.value.trim()) sendInstruction();
+    };
+    rec.start();
+    mic.classList.add("on"); bar.hidden = false; $("#micstate").textContent = "Listening…";
+  };
+  mic.onclick = () => (rec ? stop() : start());
+  // Space bar (outside inputs) is push-to-talk: hold to dictate.
+  let held = false;
+  document.addEventListener("keydown", (e) => {
+    if (e.code !== "Space" || e.repeat || held || e.target.matches("input,textarea,select") || mic.disabled) return;
+    e.preventDefault(); held = true; if (!rec) start();
+  });
+  document.addEventListener("keyup", (e) => { if (e.code === "Space" && held) { held = false; stop(); } });
+}
 $("#hire").onsubmit = (e) => { e.preventDefault(); post("hire", Object.fromEntries(new FormData(e.target))); e.target.reset(); };
 $("#assign").onsubmit = (e) => { e.preventDefault(); post("assign", Object.fromEntries(new FormData(e.target))); e.target.title.value = ""; };
 $("#search").oninput = (e) => { search = e.target.value; render(); };

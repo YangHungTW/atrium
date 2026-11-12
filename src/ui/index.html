@@ -32,6 +32,11 @@
   button { cursor: pointer; background: #fff; } button.primary { background: var(--text); color: #fff; border-color: var(--text); }
   button.small { padding: 3px 8px; font-size: 12px; }
   .grow { flex: 1; min-width: 140px; }
+  .col { display: flex; flex-direction: column; gap: 6px; }
+  .mic { font-size: 16px; padding: 4px 9px; }
+  .mic.on { background: #dc2626; border-color: #dc2626; color: #fff; animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(220,38,38,.25); } }
+  #micbar label { display: flex; align-items: center; gap: 4px; }
   .row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); cursor: pointer; }
   .row:first-child { border-top: 0; } .row.sel { background: #fff7f2; margin: 0 -8px; padding-left: 8px; padding-right: 8px; border-radius: 8px; }
   .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
@@ -66,7 +71,7 @@
     <span class="sep"></span>
     <button data-toggle="names" class="on">Names</button><button data-toggle="lines" class="on">Lines</button><button data-toggle="birds">Bird's-eye</button>
   </div>
-  <div class="hud hint">Drag to orbit · scroll to zoom · click a person, building or island</div>
+  <div class="hud hint">Drag to orbit · scroll to zoom · click a person, building or island · hold Space to talk to the manager</div>
 </div>
 <aside>
   <h1>The office <small id="counts"></small></h1>
@@ -75,7 +80,15 @@
     <h2>Manager</h2>
     <form id="instruct">
       <textarea class="grow" name="text" rows="2" placeholder="Hire a manager first, then tell them what you want done." required disabled></textarea>
-      <button class="primary" disabled>Send</button>
+      <div class="col">
+        <button class="primary" disabled>Send</button>
+        <button type="button" id="mic" class="mic" title="Dictate (Web Speech API)" hidden>🎤</button>
+      </div>
+      <div class="muted" style="width:100%;display:flex;gap:8px;align-items:center" id="micbar" hidden>
+        <span id="micstate">Listening…</span>
+        <select id="miclang" class="small" style="margin-left:auto"><option value="zh-TW">中文（台灣）</option><option value="en-US">English</option><option value="ja-JP">日本語</option></select>
+        <label><input type="checkbox" id="micsend"> auto-send</label>
+      </div>
     </form>
     <div id="chat"></div>
   </section>
