@@ -45,6 +45,13 @@
   .muted { font-size: 12px; color: var(--muted); }
   .status.working { color: #16a34a; } .status.waiting { color: #dc2626; font-weight: 600; } .status.error, .status.offline { color: #dc2626; }
   .cost { font-size: 12px; font-variant-numeric: tabular-nums; padding: 0 5px; border-radius: 6px; background: #f1ebe0; color: #5b4a2f; cursor: help; white-space: nowrap; }
+  #accounts { position: relative; display: flex; flex-direction: column; gap: 2px; margin-top: -6px; padding-right: 34px; }
+  #accounts:empty { display: none; }
+  .acct { display: flex; align-items: baseline; gap: 6px; font-size: 13px; cursor: help; }
+  .acct .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lamp { width: 9px; height: 9px; border-radius: 50%; flex: none; align-self: center; background: #c9c3b8; }
+  .lamp.ok { background: #16a34a; } .lamp.low { background: #f59e0b; } .lamp.stop { background: #dc2626; }
+  #recheck { position: absolute; top: 0; right: 0; }
   .team { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: 10px; padding: 6px 0 4px; border-top: 2px solid var(--line); cursor: pointer; }
   .team.sel b { color: var(--accent); } .team + .row { border-top: 0; }
   .role { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--text); color: #fff; vertical-align: middle; }
@@ -91,6 +98,7 @@
 </div>
 <aside>
   <h1>The office <small id="counts"></small></h1>
+  <div id="accounts"></div>
 
   <section>
     <h2>Manager</h2>

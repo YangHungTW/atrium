@@ -2,7 +2,7 @@
 // Verified against codex-cli 0.167.0. The app server is marked experimental
 // upstream, so regenerate the schema (`codex app-server generate-json-schema`)
 // when something stops matching.
-import type { AgentAdapter, AgentEvent, Decision, StartOptions } from "../core/types.ts";
+import type { AgentAdapter, AgentEvent, Decision, Limit, StartOptions } from "../core/types.ts";
 import { JsonRpcProcess, emitter } from "./jsonrpc.ts";
 
 export class CodexAdapter implements AgentAdapter {
@@ -111,6 +111,11 @@ export class CodexAdapter implements AgentAdapter {
           if (usage.inputTokens || usage.cachedInputTokens || usage.outputTokens) this.#events.emit(usage);
         }
         break;
+      case "account/rateLimits/updated": {
+        const limits = codexLimits(p.rateLimits);
+        if (limits.length) this.#events.emit({ type: "limits", limits });
+        break;
+      }
       case "turn/completed": {
         const status = p.turn?.status ?? "completed";
         this.#turnId = undefined;
@@ -171,4 +176,22 @@ export function codexUsage(total: CodexTotals, seen: CodexTotals | undefined, mo
     usage: { type: "usage", inputTokens: Math.max(0, now.inputTokens - base.inputTokens - cached), cachedInputTokens: cached, outputTokens: now.outputTokens - base.outputTokens, model },
     seen: now,
   };
+}
+
+/** From this share of a window on, the account counts as running low. */
+const WARN_AT = 80;
+
+/** Codex's `RateLimitSnapshot`: a primary and a secondary window, each with a share used. */
+export function codexLimits(snapshot: any): Limit[] {
+  const out: Limit[] = [];
+  for (const w of [snapshot?.primary, snapshot?.secondary]) {
+    if (!w || typeof w.usedPercent !== "number") continue;
+    out.push({
+      windowMins: typeof w.windowDurationMins === "number" ? w.windowDurationMins : undefined,
+      usedPercent: w.usedPercent,
+      state: w.usedPercent >= 100 ? "reached" : w.usedPercent >= WARN_AT ? "warning" : "ok",
+      resetsAt: typeof w.resetsAt === "number" ? w.resetsAt * 1000 : undefined,
+    });
+  }
+  return out;
 }

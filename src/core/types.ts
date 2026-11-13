@@ -21,7 +21,42 @@ export type AgentEvent =
    * `outputTokens` includes thinking. `costUsd` is set only when the vendor reports money.
    */
   | { type: "usage"; inputTokens: number; cachedInputTokens: number; outputTokens: number; costUsd?: number; model?: string }
+  /** What the vendor just said about the account's usage windows; only the windows it mentions. */
+  | { type: "limits"; limits: Limit[] }
   | { type: "log"; message: string };
+
+/** One usage window of a vendor account (five hours, a week), as that vendor's CLI reports it. */
+export interface Limit {
+  /** The window's length in minutes: 300 is five hours, 10080 a week. Absent when the vendor names none. */
+  windowMins?: number;
+  /** The vendor's own name for the window when its length does not say it all ("opus"). */
+  label?: string;
+  /** 0 to 100. Absent when the vendor reports a state but no number. */
+  usedPercent?: number;
+  /** "reached": no more work on this account until the window starts over. */
+  state: "ok" | "warning" | "reached";
+  /** When the window starts over, in milliseconds since the epoch. */
+  resetsAt?: number;
+}
+
+/**
+ * Whether a vendor's CLI is signed in on this machine and how much of the account's usage
+ * windows is used. Read from the CLI, never from its credential files, and it holds no
+ * e-mail address, account id or token.
+ */
+export interface Account {
+  platform: Platform;
+  /** "in": signed in. "out": signed out. "missing": the CLI was not found. "unknown": the check itself failed (see `detail`). */
+  state: "in" | "out" | "missing" | "unknown";
+  /** How it is signed in, in the vendor's words made readable: "ChatGPT Plus", "Claude Max", "API key". */
+  plan?: string;
+  /** For "unknown": what the CLI said. */
+  detail?: string;
+  limits: Limit[];
+  /** When `limits` was last heard, which may be later than `checkedAt`: running agents report limits too. */
+  limitsAt?: number;
+  checkedAt: number;
+}
 
 export type Decision = "allow" | "deny";
 

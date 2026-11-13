@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type {
-  AgentAdapter, AgentEvent, Decision, Employee, GateRun, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Spend, Task,
+  Account, AgentAdapter, AgentEvent, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Spend, Task,
 } from "../core/types.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
@@ -28,7 +28,8 @@ export type HubEvent =
   | { type: "plan_removed"; id: string }
   | { type: "agent"; employeeId: string; event: AgentEvent }
   | { type: "spend"; spend: Spend }
-  | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: Plan[]; spend: Spend[] };
+  | { type: "account"; account: Account }
+  | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: Plan[]; spend: Spend[]; accounts: Account[] };
 
 export interface HubOptions {
   store: Store;
@@ -59,6 +60,11 @@ export interface HubOptions {
   prices?: PriceList;
   /** How many workers the office may hold before the manager can no longer hire by itself (default 8). The user's own hires are not limited. */
   maxWorkers?: number;
+  /**
+   * Asks one vendor's CLI whether it is signed in and what its usage limits are (see
+   * accounts.ts). Absent: the hub knows nothing about the accounts and shows nothing.
+   */
+  checkAccount?: (platform: Platform) => Promise<Account>;
 }
 
 /** A worker's own worktree: `path` is the worktree root, `root` the project's repository. */
@@ -73,6 +79,7 @@ const GATE_ID = "gate";
 /** A check's verdict is the first word of its summary. */
 const VERDICT = /^\W*(pass|fail)(ed|ure|s)?\b/i;
 const PLATFORMS: Record<string, Platform> = { claude: "claude", "claude code": "claude", codex: "codex", agy: "agy", antigravity: "agy" };
+const ALL_PLATFORMS: Platform[] = ["claude", "codex", "agy"];
 const tail = (text: string, max = 3000): string => (text.length > max ? `…${text.slice(-max)}` : text) || "(no output)";
 
 export class Hub {
@@ -95,6 +102,9 @@ export class Hub {
   #gates = new Map<string, AbortController>();
   /** What everyone has used, by employee id; people who were fired stay in it. */
   #spend = new Map<string, Spend>();
+  /** The vendor accounts as last checked, and the checks that are running right now. */
+  #accounts = new Map<Platform, Account>();
+  #checking = new Map<Platform, Promise<void>>();
 
   constructor(opts: HubOptions) {
     this.#opts = opts;
@@ -117,7 +127,54 @@ export class Hub {
       meetings: [...this.#meetings.values()],
       plans: [...this.#plans.values()],
       spend: [...this.#spend.values()],
+      accounts: ALL_PLATFORMS.flatMap((p) => this.#accounts.get(p) ?? []),
     };
+  }
+
+  // ---- vendor accounts --------------------------------------------------
+
+  /**
+   * Ask the vendors' CLIs again whether they are signed in and what their limits are. A
+   * check that is still running is waited for, not started a second time. A check that
+   * fails leaves the account "unknown" with the reason; it never throws.
+   */
+  async refreshAccounts(platforms: Platform[] = ALL_PLATFORMS): Promise<Account[]> {
+    const check = this.#opts.checkAccount;
+    if (!check) return [];
+    await Promise.all(platforms.map((p) => {
+      let running = this.#checking.get(p);
+      if (!running) {
+        running = check(p)
+          .catch((e): Account => ({ platform: p, state: "unknown", detail: String(e?.message ?? e).slice(0, 200), limits: [], checkedAt: Date.now() }))
+          .then((a) => this.#setAccount(a))
+          .finally(() => this.#checking.delete(p));
+        this.#checking.set(p, running);
+      }
+      return running;
+    }));
+    return this.snapshot().accounts;
+  }
+
+  #setAccount(a: Account): void {
+    const was = this.#accounts.get(a.platform);
+    if (a.limits.length) a.limitsAt ??= a.checkedAt;
+    // Claude Code tells its limits only to a running agent: a check that cannot ask keeps what an agent heard.
+    else if (a.state === "in" && was?.state === "in" && was.limits.length) Object.assign(a, { limits: was.limits, limitsAt: was.limitsAt });
+    this.#accounts.set(a.platform, a);
+    this.#events.emit({ type: "account", account: a });
+  }
+
+  /** A running agent heard about some of its account's usage windows: those replace what was known of them. */
+  #noteLimits(platform: Platform, limits: Limit[]): void {
+    const a = this.#accounts.get(platform);
+    if (!a || !limits.length) return; // accounts are not being watched
+    const key = (l: Limit) => `${l.windowMins ?? ""}/${l.label ?? ""}`;
+    const heard = new Set(limits.map(key));
+    const merged = [...a.limits.filter((l) => !heard.has(key(l))), ...limits].sort((x, y) => (x.windowMins ?? Infinity) - (y.windowMins ?? Infinity));
+    if (JSON.stringify(merged) === JSON.stringify(a.limits)) return;
+    // An agent that is being answered is signed in, whatever the last check said.
+    Object.assign(a, { limits: merged, limitsAt: Date.now(), ...(a.state === "in" ? {} : { state: "in", detail: undefined }) });
+    this.#events.emit({ type: "account", account: a });
   }
 
   /**
@@ -1058,6 +1115,8 @@ export class Hub {
       this.#events.emit({ type: "permission", permission: p });
     } else if (event.type === "usage") {
       this.#addUsage(e, event);
+    } else if (event.type === "limits") {
+      this.#noteLimits(e.platform, event.limits);
     } else if (event.type === "text") {
       if (event.text.trim()) this.#lastText.set(employeeId, event.text.trim());
     } else if (event.type === "done") {

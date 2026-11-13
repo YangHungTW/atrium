@@ -9,10 +9,11 @@ import { Hub } from "./hub.ts";
 import { Store } from "./store.ts";
 import { defaultProjectsRoot } from "./projects.ts";
 import { loadPrices } from "./prices.ts";
+import { checkAccount } from "./accounts.ts";
 import { ClaudeAdapter } from "../adapters/claude.ts";
 import { CodexAdapter } from "../adapters/codex.ts";
 import { AgyAdapter } from "../adapters/agy.ts";
-import { DemoAdapter } from "../adapters/demo.ts";
+import { DemoAdapter, demoAccount } from "../adapters/demo.ts";
 import type { Platform } from "../core/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -20,6 +21,9 @@ const PORT = Number(process.env.OPENPLAN_PORT ?? 4800);
 const DEMO = process.env.OPENPLAN_DEMO === "1"; // fake agents, no vendor CLIs, no tokens
 const DATA_DIR = resolve(process.env.OPENPLAN_DATA ?? join(here, DEMO ? "../../data-demo" : "../../data"));
 mkdirSync(DATA_DIR, { recursive: true });
+// Whether to ask the vendors' CLIs if they are signed in and what their limits are, and how often.
+const ACCOUNTS = process.env.OPENPLAN_ACCOUNTS !== "0";
+const ACCOUNTS_EVERY_MS = 5 * 60_000;
 // Where the user's projects live: the manager starts here and projects can be named instead of typed as paths.
 const PROJECTS = process.env.OPENPLAN_PROJECTS ? resolve(process.env.OPENPLAN_PROJECTS.replace(/^~(?=\/|$)/, homedir())) : defaultProjectsRoot();
 
@@ -40,6 +44,7 @@ const hub = new Hub({
   prices: loadPrices(process.env.OPENPLAN_PRICES ? resolve(process.env.OPENPLAN_PRICES.replace(/^~(?=\/|$)/, homedir())) : undefined),
   // The manager hires by itself; this is how large it may let the office grow.
   maxWorkers: Number(process.env.OPENPLAN_MAX_WORKERS) > 0 ? Number(process.env.OPENPLAN_MAX_WORKERS) : undefined,
+  checkAccount: !ACCOUNTS ? undefined : DEMO ? demoAccount : checkAccount,
 });
 
 const clients = new Set<ServerResponse>();
@@ -90,6 +95,7 @@ const server = createServer(async (req, res) => {
     const [, api, name, id] = url.pathname.split("/");
     if (api !== "api") return json(res, 404, { error: "not found" });
 
+    if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
     if (name === "office") return json(res, 200, { result: await officeTool(id, body) });
     if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role }));
     if (name === "instruct") return json(res, 200, hub.instruct(body.text));
@@ -132,6 +138,8 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
 
 server.listen(PORT, "127.0.0.1", async () => {
   console.log(`Openplan hub listening on ${hubUrl} (data: ${DATA_DIR}, projects: ${PROJECTS}${DEMO ? ", DEMO mode" : ""})`);
+  void hub.refreshAccounts();
+  setInterval(() => void hub.refreshAccounts(), ACCOUNTS_EVERY_MS).unref();
   await hub.restore();
 });
 

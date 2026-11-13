@@ -1,8 +1,9 @@
 // Panel + state. Talks to the hub over SSE/HTTP and drives the 3D office.
 import { createOffice } from "/office.js";
 import { amount, explain, teamRows, total } from "/spend.js";
+import { light, summary, explain as explainAccount } from "/accounts.js";
 
-const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map(), plans: new Map(), meetings: new Map(), spend: new Map() };
+const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map(), plans: new Map(), meetings: new Map(), spend: new Map(), accounts: new Map() };
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const PLATFORM = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
@@ -25,6 +26,12 @@ function render() {
   // what one person or one team has spent, as a small figure with the breakdown on hover
   const cost = (s) => (amount(s) ? `<span class="cost" title="${esc(explain(s))}">${amount(s)}</span>` : "");
   const folder = (p) => esc(p.split("/").filter(Boolean).pop() ?? p);
+
+  // the vendor accounts: signed in or not, and how their usage limits stand
+  $("#accounts").innerHTML = state.watched ? Object.keys(PLATFORM).map((p) => {
+    const a = state.accounts.get(p);
+    return `<div class="acct" title="${esc(explainAccount(a, PLATFORM[p]))}"><i class="lamp ${light(a)}"></i><b>${PLATFORM[p]}</b> <span class="muted">${esc(summary(a))}</span></div>`;
+  }).join("") + '<button class="small" id="recheck" title="Ask the three CLIs again. The office also asks every five minutes.">↻</button>' : "";
 
   // manager
   const manager = emps.find((e) => e.role === "manager");
@@ -153,7 +160,16 @@ function apply(ev) {
       state.plans = new Map((ev.plans ?? []).map((p) => [p.id, p]));
       state.meetings = new Map((ev.meetings ?? []).map((m) => [m.id, m]));
       state.spend = new Map((ev.spend ?? []).map((s) => [s.employeeId, s]));
+      state.accounts = new Map((ev.accounts ?? []).map((a) => [a.platform, a]));
+      state.watched ||= state.accounts.size > 0;
       break;
+    case "account": {
+      const was = state.accounts.get(ev.account.platform), a = ev.account;
+      state.accounts.set(a.platform, a); state.watched = true;
+      if (was && light(was) !== light(a)) log(`${PLATFORM[a.platform]}: ${summary(a)}`);
+      else if (!was && light(a) !== "ok") log(`${PLATFORM[a.platform]}: ${summary(a)}`);
+      break;
+    }
     case "spend": state.spend.set(ev.spend.employeeId, ev.spend); break;
     case "employee": {
       const was = state.employees.get(ev.employee.id);
@@ -286,6 +302,7 @@ $("#search").oninput = (e) => { search = e.target.value; render(); };
 document.body.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (b) {
+    if (b.id === "recheck") { b.disabled = true; post("accounts", {}).finally(() => render()); }
     if (b.dataset.say) { const text = prompt("Say to " + state.employees.get(b.dataset.say)?.name); if (text) post("say", { employeeId: b.dataset.say, text }); }
     if (b.dataset.stop) post("interrupt", { employeeId: b.dataset.stop });
     if (b.dataset.fire && confirm("Fire this employee?")) post("fire", { id: b.dataset.fire });

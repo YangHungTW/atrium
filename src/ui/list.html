@@ -34,6 +34,7 @@
 </head>
 <body>
 <h1>Openplan <span class="status" id="conn">connecting…</span></h1>
+<div class="status" id="accounts" style="margin:-8px 0 12px"></div>
 <main>
   <section class="wide">
     <h2>Manager</h2>
@@ -74,7 +75,9 @@
   </section>
 </main>
 <script>
-const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map(), spend: new Map() };
+const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map(), spend: new Map(), accounts: new Map() };
+// Signed in or not, and the usage limits, worded by the same module as the main UI.
+let accountWords; import("/accounts.js").then((m) => { accountWords = m; render(); });
 // "$1.23" as the vendor reported it, "≈$1.23" when worked out from API list prices (see the README).
 const spent = (id) => { const s = state.spend.get(id); return !s ? "" : !s.usd && s.unpricedTokens ? ` · ${s.unpricedTokens} tokens` : ` · ${s.estimated ? "≈" : ""}$${s.usd.toFixed(2)}`; };
 const $ = (s) => document.querySelector(s);
@@ -98,6 +101,8 @@ function render() {
   $("#assignee").innerHTML = emps.filter((e) => e.role !== "manager").map((e) => `<option value="${e.id}">${esc(e.name)} (${PLATFORM[e.platform]})</option>`).join("");
   const manager = emps.find((e) => e.role === "manager");
   for (const el of $("#instruct").elements) el.disabled = !manager;
+  $("#accounts").textContent = accountWords && state.accounts.size ? Object.entries(PLATFORM).map(([p, n]) => `${n}: ${accountWords.summary(state.accounts.get(p))}`).join("  |  ") : "";
+  $("#accounts").title = accountWords ? [...state.accounts.values()].map((a) => accountWords.explain(a, PLATFORM[a.platform])).join("\n\n") : "";
   $("#instruct textarea").placeholder = manager ? `Tell ${manager.name} what you want done…` : "Hire a manager first (role: manager), then tell them what you want done.";
   $("#tasks").innerHTML = [...state.tasks.values()].reverse().slice(0, 30).map((t) => `
     <div class="task"><b>${esc(t.title)}</b> <span class="meta">→ ${esc(state.employees.get(t.assigneeId)?.name ?? "?")} · ${t.status}${t.createdBy !== "user" && t.createdBy !== "hub" ? " · from " + esc(state.employees.get(t.createdBy)?.name ?? "agent") : ""}</span>
@@ -131,7 +136,9 @@ function apply(ev) {
       state.permissions = new Map(ev.permissions.map((p) => [p.id, p]));
       state.questions = new Map(ev.questions.map((q) => [q.id, q]));
       state.spend = new Map((ev.spend ?? []).map((s) => [s.employeeId, s]));
+      state.accounts = new Map((ev.accounts ?? []).map((a) => [a.platform, a]));
       break;
+    case "account": state.accounts.set(ev.account.platform, ev.account); break;
     case "spend": state.spend.set(ev.spend.employeeId, ev.spend); break;
     case "employee": state.employees.set(ev.employee.id, ev.employee); break;
     case "employee_removed": state.employees.delete(ev.id); break;

@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentAdapter, AgentEvent, Decision, StartOptions } from "../core/types.ts";
+import type { AgentAdapter, AgentEvent, Decision, Limit, StartOptions } from "../core/types.ts";
 import { emitter, resolveCommand } from "./jsonrpc.ts";
 
 export class ClaudeAdapter implements AgentAdapter {
@@ -152,6 +152,11 @@ export class ClaudeAdapter implements AgentAdapter {
           if (c.type === "tool_result") this.#events.emit({ type: "tool", name: "result", state: c.is_error ? "failed" : "completed" });
         }
         break;
+      case "rate_limit_event": {
+        const limit = claudeLimit(msg.rate_limit_info);
+        if (limit) this.#events.emit({ type: "limits", limits: [limit] });
+        break;
+      }
       case "result":
         this.#busy = false;
         this.#reportUsage(msg);
@@ -178,6 +183,22 @@ export function claudeUsage(msg: any, before: number, model?: string): Extract<A
     costUsd: total >= before ? total - before : total, // a smaller total is a new session
     model,
     total,
+  };
+}
+
+/**
+ * The `rate_limit_info` of a Claude Code `rate_limit_event` (stream-json): one window per
+ * event, with a state and a reset time but no share used.
+ */
+export function claudeLimit(info: any): Limit | undefined {
+  const state = info?.status === "allowed" ? "ok" : info?.status === "allowed_warning" ? "warning" : info?.status === "rejected" ? "reached" : undefined;
+  if (!state) return undefined;
+  const type = typeof info.rateLimitType === "string" ? info.rateLimitType : "";
+  const week = /^seven_day(?:_(.+))?$/.exec(type);
+  return {
+    ...(type === "five_hour" ? { windowMins: 300 } : week ? { windowMins: 10080, ...(week[1] ? { label: week[1] } : {}) } : type ? { label: type } : {}),
+    state,
+    resetsAt: typeof info.resetsAt === "number" ? info.resetsAt * 1000 : undefined,
   };
 }
 

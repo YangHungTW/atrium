@@ -1,9 +1,18 @@
 // Demo adapter: no vendor CLI, no tokens. Pretends to work on every prompt so the UI can be
 // developed and screenshotted offline. Enabled with OPENPLAN_DEMO=1.
 import { emitter } from "./jsonrpc.ts";
-import type { AgentAdapter, AgentEvent, Decision, Platform, StartOptions } from "../core/types.ts";
+import type { Account, AgentAdapter, AgentEvent, Decision, Platform, StartOptions } from "../core/types.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Made-up accounts in each vendor's style, one of them running low, so the lights can be looked at offline. */
+export async function demoAccount(platform: Platform): Promise<Account> {
+  const now = Date.now(), hour = 3_600_000;
+  const base = { platform, state: "in" as const, checkedAt: now };
+  if (platform === "claude") return { ...base, plan: "Claude Max", limits: [{ windowMins: 300, state: "ok", resetsAt: now + 2 * hour }] };
+  if (platform === "codex") return { ...base, plan: "ChatGPT Plus", limits: [{ windowMins: 300, usedPercent: 37, state: "ok", resetsAt: now + 3 * hour }, { windowMins: 10080, usedPercent: 86, state: "warning", resetsAt: now + 60 * hour }] };
+  return { ...base, limits: [] };
+}
 
 export class DemoAdapter implements AgentAdapter {
   platform: Platform;

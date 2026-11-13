@@ -39,7 +39,9 @@ many workers the office may hold before the manager stops hiring by itself; defa
 `OPENPLAN_WORKTREES=0` to let everyone work in the project directory itself (see
 [Worktrees and landing](#worktrees-and-landing)), `OPENPLAN_GATE_TIMEOUT` (seconds, default 600)
 for a plan's gate command (see [Acceptance criteria and the gate](#acceptance-criteria-and-the-gate)),
-`OPENPLAN_PRICES` (a JSON file of your own token prices; see [What it costs](#what-it-costs)).
+`OPENPLAN_PRICES` (a JSON file of your own token prices; see [What it costs](#what-it-costs)),
+`OPENPLAN_ACCOUNTS=0` to stop the hub asking the CLIs whether they are signed in (see
+[Accounts and limits](#accounts-and-limits)).
 
 The hub binds to localhost only and has no authentication.
 
@@ -54,7 +56,9 @@ someone's head means they are waiting for you. Click a person, building or islan
 in the panel; click a panel row to fly to it. The right panel holds the manager chat, the
 things that need you, the team, tasks with search, and a live log. The old list UI is still
 served at `/list.html`. Every person and every team carries what they have spent so far, in
-the panel and on their nameplate on the map (see [What it costs](#what-it-costs)).
+the panel and on their nameplate on the map (see [What it costs](#what-it-costs)). Under
+the panel's title three lights say whether each vendor's CLI is signed in and how its usage
+limits stand (see [Accounts and limits](#accounts-and-limits)).
 
 ## How it works
 
@@ -370,6 +374,49 @@ additions without double counting (Claude Code: $0.470 for the first turn, $0.02
 second, $0.498 on the row), and agy's two turns added up to the 10.6k input / 6.3k cached /
 120 output tokens its results reported.
 
+## Accounts and limits
+
+The top of the panel has one light per vendor, and `/list.html` has the same in one line:
+
+| Light | Meaning |
+|---|---|
+| green | the CLI is signed in on this machine |
+| amber | signed in, and a usage window is nearly used up (Codex: 80% or more; Claude Code: when it warns) |
+| red | signed out, or a usage window is used up: no more work on that account until it starts over |
+| grey | the CLI is not installed, the check failed, or it has not come back yet |
+
+Next to it stand the plan and the windows ("ChatGPT Plus · 5h 37% · week 86% used"); hover
+for when each window starts over and when the answer was read. The hub asks at start, every
+five minutes, and when you press ↻.
+
+What is asked, and of whom. The hub runs the vendors' own CLIs with your account, the way
+you would in a terminal, and keeps what they answer in memory only:
+
+| Vendor | Signed in? | Limits |
+|---|---|---|
+| Claude Code | `claude auth status` | none on request. A running agent's stream says how the five-hour and weekly windows stand (`rate_limit_event`: allowed, warning, rejected, and when the window starts over), without a percentage. So Claude Code shows a plan only until one of its agents has worked. |
+| Codex | `codex app-server`: `account/read` | `account/rateLimits/read`: percent used and reset time of the five-hour and weekly windows; also `account/rateLimits/updated` while an agent runs |
+| agy | `agy models` (lists models when signed in, asks to sign in otherwise) | none: the CLI does not report them |
+
+The hub does not read the CLIs' credential files or the keychain, never sees a token, and
+drops the e-mail address and organisation the CLIs include in their answers: a row holds the
+state, the plan's name ("Claude Max", "ChatGPT Plus", "API key") and the windows. It also
+signs nobody in or out. A red light's tooltip names the command to run in a terminal
+(`claude auth login`, `codex login`, `agy`); press ↻ afterwards. `agy models` asks Google for
+the model list, so that check needs the network; `OPENPLAN_ACCOUNTS=0` turns all three off.
+
+What the lights do not do yet: they do not stop the manager hiring on a signed-out account
+(that worker then fails with the CLI's own error), and nobody is moved to another
+vendor when a window is used up. A window that has started over is dropped from the display,
+since what was heard about it says nothing about now. The limits are the account's, not the
+office's: what you use in the same CLIs yourself counts toward them too.
+
+Checked on 2026-11-13 against Claude Code 2.1.319, codex-cli 0.167.0 and agy 1.5.3: all three
+signed in (Codex answered 0% of five hours and 2% of the week), all three signed out (by
+pointing the CLIs at empty config folders, not by signing out), and one trivial real turn on
+Claude Code and on Codex, after which the hub held Claude Code's five-hour window and Codex's
+refreshed windows.
+
 ## Commands
 
 | Action | Claude Code | Codex | agy |
@@ -379,6 +426,7 @@ second, $0.498 on the row), and agy's two turns added up to the 10.6k input / 6.
 | approve / deny | `control_response` | `requestApproval` / `elicitation` replies | `session/request_permission` reply |
 | done | `result` | `turn/completed` | `stopReason` |
 | usage | `result`: this turn's tokens, the session's running cost | `thread/tokenUsage/updated`: the thread's running token totals | `session/prompt` result: this turn's tokens |
+| limits | `rate_limit_event` | `account/rateLimits/updated` | not reported |
 
 ## Known behaviour differences
 
