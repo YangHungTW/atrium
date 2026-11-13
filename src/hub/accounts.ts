@@ -13,6 +13,12 @@ import type { Account, Platform } from "../core/types.ts";
 import { JsonRpcProcess, resolveCommand } from "../adapters/jsonrpc.ts";
 import { codexLimits } from "../adapters/codex.ts";
 
+/**
+ * What to type in a terminal to sign in. The office never signs anyone in itself. The UI has
+ * the same three lines (src/ui/accounts.js); a test keeps them equal.
+ */
+export const SIGN_IN: Record<Platform, string> = { claude: "claude auth login", codex: "codex login", agy: "agy" };
+
 const TIMEOUT_MS = 20_000;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** The last line a CLI printed: where it says what went wrong. */

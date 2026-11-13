@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Hub, type HubEvent } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
-import { agyAccount, checkAccount, claudeAccount, codexAccount } from "../src/hub/accounts.ts";
+import { SIGN_IN as HUB_SIGN_IN, agyAccount, checkAccount, claudeAccount, codexAccount } from "../src/hub/accounts.ts";
 import { codexLimits } from "../src/adapters/codex.ts";
 import { claudeLimit } from "../src/adapters/claude.ts";
 import { demoAccount } from "../src/adapters/demo.ts";
@@ -181,10 +181,10 @@ class FakeAdapter implements AgentAdapter {
   async stop() {}
 }
 
-function makeHub(checkAccount?: (p: Platform) => Promise<Account>) {
+function makeHub(checkAccount?: (p: Platform) => Promise<Account>, opts: { projectsRoot?: string; maxWorkers?: number } = {}) {
   const adapters: FakeAdapter[] = [];
   const events: HubEvent[] = [];
-  const hub = new Hub({ store: new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", checkAccount, createAdapter: (p) => { const a = new FakeAdapter(p); adapters.push(a); return a; } });
+  const hub = new Hub({ ...opts, store: new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", checkAccount, createAdapter: (p) => { const a = new FakeAdapter(p); adapters.push(a); return a; } });
   hub.on((e) => events.push(e));
   const accountEvents = () => events.flatMap((e) => (e.type === "account" ? [e.account] : []));
   return { hub, adapters, events, accountEvents };
@@ -279,6 +279,105 @@ test("an agent that is being answered is signed in, whatever the last check said
   adapters[0].events.emit({ type: "limits", limits: [FIVE_H] });
   const claude = hub.snapshot().accounts[0];
   assert.deepEqual([claude.state, claude.detail, claude.limits], ["in", undefined, [FIVE_H]]);
+});
+
+// ---- hiring goes by the account ------------------------------------------------------------
+
+test("hiring on a signed-out or missing CLI is refused with what to do, and nobody is hired", async () => {
+  const states: Partial<Record<Platform, Account["state"]>> = { codex: "out", agy: "missing" };
+  const { hub, adapters } = makeHub(async (p) => signedIn(p, { state: states[p] ?? "in" }));
+  await hub.refreshAccounts();
+  const cwd = project();
+  await assert.rejects(hub.hire({ platform: "codex", cwd }), /Codex is not signed in on this machine\. Sign in from a terminal \(codex login\), then hire again\./);
+  await assert.rejects(hub.hire({ platform: "agy", cwd }), /The agy command was not found/);
+  await assert.rejects(hub.hire({ platform: "codex", cwd, role: "manager" }), /not signed in/);
+  assert.deepEqual([hub.snapshot().employees.length, adapters.length], [0, 0]);
+  assert.equal((await hub.hire({ platform: "claude", cwd })).status, "idle");
+});
+
+test("before refusing, the hub asks the CLI again: signing in is enough, no button to press", async () => {
+  let state: Account["state"] = "out", calls = 0;
+  const { hub } = makeHub(async (p) => { calls++; return signedIn(p, { state }); });
+  await hub.refreshAccounts(["codex"]);
+  state = "in"; // the user ran `codex login` in a terminal
+  assert.equal((await hub.hire({ platform: "codex", cwd: project() })).platform, "codex");
+  assert.equal(calls, 2);
+  // signed in as last checked: hired without asking again
+  await hub.hire({ platform: "codex", cwd: project() });
+  assert.equal(calls, 2);
+});
+
+test("a hire before the first check waits for it; a check that failed holds nobody back", async () => {
+  let calls = 0;
+  const first = makeHub(async (p) => { calls++; return signedIn(p, { state: "out" }); });
+  await assert.rejects(first.hub.hire({ platform: "claude", cwd: project() }), /not signed in/);
+  assert.equal(calls, 1, "that answer is fresh: it is not asked for twice");
+  const doubt = makeHub(async (p) => signedIn(p, { state: "unknown", detail: "codex app-server did not answer in 20s" }));
+  assert.equal((await doubt.hub.hire({ platform: "codex", cwd: project() })).status, "idle");
+});
+
+/** A projects root with one project in it, and a hub whose Codex account has used up `limit`. */
+function quotaOffice(limit: Limit, others: Partial<Record<Platform, Partial<Account>>> = {}) {
+  const root = tmp("openplan-acct-root-");
+  mkdirSync(join(root, "shop"));
+  const office = makeHub(async (p) => signedIn(p, p === "codex" ? { limits: [limit] } : others[p] ?? {}), { projectsRoot: root });
+  return { ...office, root };
+}
+
+test("the manager is kept off an account whose window is used up and told where it can hire", async () => {
+  const until = Date.now() + 3_600_000;
+  const { hub } = quotaOffice({ windowMins: 300, usedPercent: 100, state: "reached", resetsAt: until });
+  await hub.refreshAccounts();
+  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  const said = await hub.hireWorker(boss.id, "codex", "shop", "Otto");
+  assert.match(said, /^Cannot hire on Codex: Codex's account has used up the five-hour limit, which starts over \S+.*\. Hire on another platform instead: claude \(Claude Code\) or agy \(Antigravity\)\.$/);
+  assert.equal(hub.snapshot().employees.length, 1);
+  assert.match(await hub.hireWorker(boss.id, "agy", "shop", "Otto"), /^Hired Otto \(Antigravity\)/);
+  // the user knows their own account (credits, a reset they bought): their hire is not held back by a window
+  assert.equal((await hub.hire({ platform: "codex", cwd: "shop" })).platform, "codex");
+});
+
+test("the refusal names only platforms that can work, and says so when none can", async () => {
+  const { hub } = quotaOffice({ windowMins: 10080, label: "opus", usedPercent: 100, state: "reached" }, { agy: { state: "out" } });
+  await hub.refreshAccounts();
+  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  const said = await hub.hireWorker(boss.id, "codex", "shop");
+  assert.match(said, /used up the weekly opus limit\. Hire on another platform instead: claude \(Claude Code\)\.$/);
+  assert.match(await hub.hireWorker(boss.id, "agy", "shop"), /^Cannot hire on Antigravity: Antigravity is not signed in.*\(agy\).*Hire on another platform instead: claude \(Claude Code\)\.$/);
+
+  const alone = quotaOffice({ windowMins: 300, state: "reached" }, { agy: { state: "missing" }, claude: { limits: [{ windowMins: 300, state: "reached" }] } });
+  await alone.hub.refreshAccounts();
+  const lead = await alone.hub.hire({ platform: "claude", role: "manager" });
+  assert.match(await alone.hub.hireWorker(lead.id, "codex", "shop"), /No other platform can take work now either: tell the user with ask_user\.$/);
+});
+
+test("a window that has started over, or is only nearly used up, holds nobody back", async () => {
+  const over = quotaOffice({ windowMins: 300, usedPercent: 100, state: "reached", resetsAt: Date.now() - 1000 });
+  await over.hub.refreshAccounts();
+  const boss = await over.hub.hire({ platform: "claude", role: "manager" });
+  assert.match(await over.hub.hireWorker(boss.id, "codex", "shop"), /^Hired /);
+  const low = quotaOffice({ windowMins: 10080, usedPercent: 86, state: "warning" });
+  await low.hub.refreshAccounts();
+  const lead = await low.hub.hire({ platform: "claude", role: "manager" });
+  assert.match(await low.hub.hireWorker(lead.id, "codex", "shop"), /^Hired /);
+});
+
+test("asking the account first does not let two hires at once slip past the office's size", async () => {
+  const root = tmp("openplan-acct-root-");
+  mkdirSync(join(root, "shop")); mkdirSync(join(root, "blog"));
+  const { hub } = makeHub(async (p) => { await new Promise((r) => setTimeout(r, 5)); return signedIn(p); }, { projectsRoot: root, maxWorkers: 1 });
+  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  const said = await Promise.all([hub.hireWorker(boss.id, "codex", "shop"), hub.hireWorker(boss.id, "agy", "blog")]);
+  assert.deepEqual(said.map((s) => /^Hired /.test(s)).sort(), [false, true]);
+  assert.match(said.find((s) => !/^Hired /.test(s))!, /The office is full/);
+  // and two managers at once are still one
+  const two = makeHub(async (p) => { await new Promise((r) => setTimeout(r, 5)); return signedIn(p); }, { projectsRoot: root });
+  const res = await Promise.allSettled([two.hub.hire({ platform: "claude", role: "manager" }), two.hub.hire({ platform: "codex", role: "manager" })]);
+  assert.deepEqual(res.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
+});
+
+test("the hub and the UI name the same sign-in commands", () => {
+  assert.deepEqual(HUB_SIGN_IN, SIGN_IN);
 });
 
 // ---- how the UI words it -------------------------------------------------------------------

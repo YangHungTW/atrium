@@ -9,6 +9,7 @@ import type {
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
+import { SIGN_IN } from "./accounts.ts";
 import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged } from "./git.ts";
 import { runCommand } from "./gate.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
@@ -178,6 +179,30 @@ export class Hub {
   }
 
   /**
+   * Why nobody can start on this platform, going by the last check: signed out, not installed
+   * or, with `quota`, a usage window used up. Undefined when they can, and also when the
+   * check failed or nothing is known: a doubt holds nobody back.
+   */
+  #whyNot(platform: Platform, quota: boolean): string | undefined {
+    const a = this.#accounts.get(platform), label = PLATFORM_LABEL[platform];
+    if (!a) return undefined;
+    if (a.state === "out") return `${label} is not signed in on this machine. Sign in from a terminal (${SIGN_IN[platform]}), then hire again.`;
+    if (a.state === "missing") return `The ${platform} command was not found on this machine.`;
+    if (!quota || a.state !== "in") return undefined;
+    const used = a.limits.find((l) => l.state === "reached" && (!l.resetsAt || l.resetsAt > Date.now()));
+    if (!used) return undefined;
+    const window = used.windowMins === 300 ? "five-hour" : used.windowMins === 10080 ? "weekly" : used.label ?? "usage";
+    return `${label}'s account has used up the ${[window, used.windowMins && used.label].filter(Boolean).join(" ")} limit${used.resetsAt ? `, which starts over ${new Date(used.resetsAt).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : ""}.`;
+  }
+
+  /** `#whyNot`, after asking the CLI once more before saying no: the user may just have signed in. */
+  async #cannotStart(platform: Platform, quota: boolean): Promise<string | undefined> {
+    if (!this.#opts.checkAccount) return undefined;
+    if (!this.#accounts.has(platform) || this.#whyNot(platform, quota)) await this.refreshAccounts([platform]);
+    return this.#whyNot(platform, quota);
+  }
+
+  /**
    * Restart every employee persisted from a previous run. Turns do not survive a restart, so
    * running tasks are closed; a plan item that was running is put back in the plan and
    * re-assigned with a fresh instruction once its worker is up. A gate that was running starts over.
@@ -213,8 +238,16 @@ export class Hub {
    * sits at the projects root so that it can look into every project.
    */
   async hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role }): Promise<Employee> {
-    const role = input.role ?? "worker";
     if (!PLATFORM_LABEL[input.platform]) throw new Error(`unknown platform: ${input.platform}`);
+    // An agent on a signed-out account only fails to start: say why instead, before anyone is hired.
+    const why = await this.#cannotStart(input.platform, false);
+    if (why) throw new Error(why);
+    return this.#hire(input);
+  }
+
+  /** Hiring itself. Everything it checks is checked without waiting, so two hires at once cannot both pass. */
+  async #hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role }): Promise<Employee> {
+    const role = input.role ?? "worker";
     const root = this.#opts.projectsRoot, given = input.cwd?.trim();
     if (!given && !(role === "manager" && root)) throw new Error(role === "manager" ? "a manager needs a folder to start in (no projects root is set)" : "which project? give its name or path");
     const cwd = given ? this.#projectPath(given) : root!;
@@ -793,6 +826,12 @@ export class Hub {
     }
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return `Cannot hire: ${cwd} is not a folder. Call list_projects to see the names.`;
     if (!realpathSync(cwd).startsWith(realpathSync(root) + sep)) return `Cannot hire in ${cwd}: you hire only in projects inside ${root}. If the work really belongs there, ask_user to hire the worker.`;
+    // The manager is also kept off an account whose usage window is used up: the work would only fail there.
+    const why = await this.#cannotStart(pf, true);
+    if (why) {
+      const others = ALL_PLATFORMS.filter((p) => p !== pf && !this.#whyNot(p, true));
+      return `Cannot hire on ${PLATFORM_LABEL[pf]}: ${why} ${others.length ? `Hire on another platform instead: ${others.map((p) => `${p} (${PLATFORM_LABEL[p]})`).join(" or ")}.` : "No other platform can take work now either: tell the user with ask_user."}`;
+    }
     const workers = [...this.#employees.values()].filter((e) => e.role === "worker");
     const free = workers.find((e) => e.platform === pf && e.cwd === cwd && e.status !== "error" && e.status !== "offline" && !this.#hasWork(e.id));
     if (free) return `${free.name} (${PLATFORM_LABEL[pf]}) already works in ${cwd} and has nothing to do: assign to them. If you need a second worker there in parallel, assign to ${free.name} first, then hire.`;
@@ -800,7 +839,7 @@ export class Hub {
     if (workers.length >= max) return `The office is full: ${workers.length} workers, and you may hire by yourself only up to ${max}. Give the work to someone already on the team (list_colleagues), or ask_user to hire more or to fire someone.`;
     let e: Employee;
     try {
-      e = await this.hire({ platform: pf, cwd, name: name?.trim() || undefined, role: "worker" });
+      e = await this.#hire({ platform: pf, cwd, name: name?.trim() || undefined, role: "worker" });
     } catch (err: any) {
       return `Hiring failed: ${err.message}`;
     }
@@ -1037,7 +1076,7 @@ export class Hub {
         `How to work:`,
         ...(this.#opts.projectsRoot ? [
           `- Which project: the user names projects loosely ("the blog", "openplan") or not at all. Work out which folder is meant yourself: call list_projects (names, paths, last activity, who works there) and look into the folders if the name alone does not settle it. Only when several fit equally or none does, ask_user, naming the candidates. Never make the user type a path.`,
-          `- Nobody in that project yet: call hire_worker(platform, project, name, reason), once per worker you need. Hiring is yours to decide, the user is not asked: the worker is on the team as soon as the call returns their name, so assign to them in the same turn. Platform: the one the user asked for, else one the team already uses, else your own (claude, codex or agy). Hire the fewest workers the job needs (one for a small task), never where a worker with nothing to do already sits in that project, and only in projects under that folder; the office holds a limited number of workers, and when it is full you reuse the team or ask_user.`,
+          `- Nobody in that project yet: call hire_worker(platform, project, name, reason), once per worker you need. Hiring is yours to decide, the user is not asked: the worker is on the team as soon as the call returns their name, so assign to them in the same turn. Platform: the one the user asked for, else one the team already uses, else your own (claude, codex or agy). Hire the fewest workers the job needs (one for a small task), never where a worker with nothing to do already sits in that project, and only in projects under that folder; the office holds a limited number of workers, and when it is full you reuse the team or ask_user. A platform that is signed out or has used up its usage limit is refused, and the refusal names the platforms that can work: hire on one of those.`,
         ] : []),
         `- Instruction from the user: first triage it. SMALL and clear (one worker, a few steps, no design decision): assign_task directly, then summarise who got what. LARGE or unclear (several areas, design choices, more than about three tasks, or you would be guessing): convene_meeting(topic, brief) so the workers propose in parallel; do not assign anything yet.`,
         `- Meeting results: merge the proposals into one plan and submit_plan(title, items, gate) with items [{id, to, title, body, depends_on, accept, check}]. Use depends_on to order work (only a finished item unblocks the next); independent items run in parallel. Every work item needs accept: acceptance criteria someone else can check without asking the author (a command and what it must print or exit with, a behaviour of the code), derived from what the user asked for; the user reads them when approving. End with a check item (check: true, depends_on the work items) that verifies those criteria, assigned to someone who did not write the work when the team allows it. gate is ONE shell command that proves the whole result, normally the project's own test or build command: look it up in the project (package.json, Makefile, README), do not invent it. The office itself runs the gate at the end, in a clean checkout of the integrated result, so add the setup it needs (for example "npm ci && npm test") and leave gate out only if the project has nothing runnable. The user approves the plan, criteria and gate before anything is assigned. If the plan is rejected you get the reason as a new message.`,

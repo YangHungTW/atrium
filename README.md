@@ -121,8 +121,9 @@ flag to the greeting CLI" and the manager works out which folder that is:
   in place).
 - What keeps the manager's hiring in bounds is the hub, not the manager's judgement:
   it hires only in folders inside `OPENPLAN_PROJECTS` (not the folder itself, and not a
-  path elsewhere on the disk: for those it has to ask you); it cannot grow the office
-  past `OPENPLAN_MAX_WORKERS` workers (default 8, counting the ones you hired; your own
+  path elsewhere on the disk: for those it has to ask you); it cannot hire on a
+  platform that is signed out or out of quota (see [Accounts and limits](#accounts-and-limits));
+  it cannot grow the office past `OPENPLAN_MAX_WORKERS` workers (default 8, counting the ones you hired; your own
   hires through the form are not limited); and it is refused a hire where a worker of that
   platform already sits in that folder with nothing queued or running. A name is given
   out once (people are addressed by it), so a hire under a name someone already has is
@@ -405,17 +406,31 @@ signs nobody in or out. A red light's tooltip names the command to run in a term
 (`claude auth login`, `codex login`, `agy`); press ↻ afterwards. `agy models` asks Google for
 the model list, so that check needs the network; `OPENPLAN_ACCOUNTS=0` turns all three off.
 
-What the lights do not do yet: they do not stop the manager hiring on a signed-out account
-(that worker then fails with the CLI's own error), and nobody is moved to another
-vendor when a window is used up. A window that has started over is dropped from the display,
-since what was heard about it says nothing about now. The limits are the account's, not the
-office's: what you use in the same CLIs yourself counts toward them too.
+Hiring goes by the same answers:
+
+- Nobody is hired on a CLI that is signed out or not installed, by you or by the manager. The
+  hub first asks that CLI once more, so after signing in you just hire again; the refusal
+  names the command to run.
+- The manager is also refused a platform whose usage window is used up, and is told which
+  platforms can work, so it hires there instead (or asks you when none can). Your own hires
+  are not held back by a window: you know your account (credits, a reset) better than a
+  number does.
+- A check that failed (grey light) holds nobody back, and with `OPENPLAN_ACCOUNTS=0` nothing
+  is checked at all.
+
+What this does not do yet: work already given to someone is not moved when their account's
+window runs out mid-plan (the turn fails with the vendor's own error and the plan blocks as
+for any failure), and the manager does not choose a platform by how much room its account has
+left. A window that has started over is dropped from the display, since what was heard about
+it says nothing about now. The limits are the account's, not the office's: what you use in
+the same CLIs yourself counts toward them too.
 
 Checked on 2026-11-13 against Claude Code 2.1.319, codex-cli 0.167.0 and agy 1.5.3: all three
 signed in (Codex answered 0% of five hours and 2% of the week), all three signed out (by
 pointing the CLIs at empty config folders, not by signing out), and one trivial real turn on
 Claude Code and on Codex, after which the hub held Claude Code's five-hour window and Codex's
-refreshed windows.
+refreshed windows. Hiring was refused for all three while signed out and went through while
+signed in. A used-up window is covered by tests only: the real accounts were nowhere near one.
 
 ## Commands
 
