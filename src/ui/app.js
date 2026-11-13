@@ -2,8 +2,16 @@
 import { createOffice } from "/office.js";
 import { amount, explain, teamRows, total } from "/spend.js";
 import { light, summary, explain as explainAccount } from "/accounts.js";
+import { conversation, createTalk, snippet } from "/talk.js";
 
-const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map(), plans: new Map(), meetings: new Map(), spend: new Map(), accounts: new Map() };
+// Which of each person's words you have opened is this browser's own note, kept across reloads.
+const READ_KEY = "openplan.read";
+const loadRead = () => { try { return JSON.parse(localStorage.getItem(READ_KEY)) ?? {}; } catch { return {}; } };
+const saveRead = () => { try { localStorage.setItem(READ_KEY, JSON.stringify(state.talk.readAt)); } catch {} };
+
+const state = { employees: new Map(), tasks: new Map(), permissions: new Map(), questions: new Map(), plans: new Map(), meetings: new Map(), spend: new Map(), accounts: new Map(),
+  talk: createTalk(loadRead()), // what everyone said, and what of it is unopened
+  doing: new Map() };           // employeeId -> the last tool they used in the turn that is running
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const PLATFORM = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
@@ -12,7 +20,66 @@ const post = (name, body) => fetch(`/api/${name}`, { method: "POST", headers: { 
   .catch((e) => log(`! ${e.message}`));
 
 let selected = null, search = "";
-const office = createOffice($("#office"), { onSelect: (sel) => { selected = sel; render(); } });
+let talking = null, talkingSince = 0; // whose balloon is open on the map, and what was already read when it opened
+const office = createOffice($("#office"), {
+  onSelect: (sel) => {
+    selected = sel;
+    if (!(sel?.type === "employee" && sel.id === talking)) closeTalk();
+    if (sel?.type === "employee" && state.talk.unread(sel.id)) openTalk(sel.id); else render();
+  },
+  onTalk: (id) => openTalk(id),
+});
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+// ---- the balloon: what one person said, over their head on the map ------------------------
+function openTalk(id) {
+  if (!state.employees.has(id)) return;
+  if (talking !== id) { talking = id; talkingSince = state.talk.readAt[id] ?? 0; $("#say-body").dataset.key = ""; }
+  if (state.talk.read(id)) saveRead();
+  $("#say").hidden = false;
+  office.pin($("#say"), id);
+  render();
+}
+function closeTalk() {
+  if (!talking) return;
+  talking = null;
+  $("#say").hidden = true;
+  office.pin(null, null);
+}
+const STATUS = { working: "working", waiting: "waiting for you", starting: "starting", idle: "idle", offline: "offline", error: "error" };
+function renderSay() {
+  if (!talking) return;
+  const e = state.employees.get(talking);
+  if (!e) return closeTalk();
+  const doing = e.status === "working" ? state.doing.get(e.id) : undefined;
+  $("#say-dot").className = `dot ${e.platform}`;
+  $("#say-name").textContent = (e.role === "manager" ? "★ " : "") + e.name;
+  $("#say-status").textContent = `${PLATFORM[e.platform]} · ${STATUS[e.status] ?? e.status}${doing ? ` · ${snippet(doing, 40)}` : ""}`;
+  $("#say-form").text.placeholder = e.role === "manager" ? `Tell ${e.name} what you want done…` : `Say to ${e.name}…`;
+  const lines = conversation([...state.tasks.values()], state.talk, e.id).slice(-30);
+  const body = $("#say-body"), key = `${e.id}:${lines.length}:${lines.at(-1)?.at ?? 0}:${e.status === "working"}`;
+  if (body.dataset.key === key) return;
+  body.dataset.key = key;
+  let about;
+  body.innerHTML = lines.map((l) => {
+    const task = l.taskId !== about ? state.tasks.get(l.taskId) : undefined;
+    about = l.taskId;
+    const re = l.who === "them" && task ? ` · on “${esc(snippet(task.title, 48))}”` : "";
+    return `<div class="line ${l.who}${l.who === "them" && l.at > talkingSince ? " unread" : ""}"><time>${clock(l.at)}${re}</time>${esc(l.text)}</div>`;
+  }).join("") + (e.status === "working" ? '<div><span class="typing"><i></i><i></i><i></i></span></div>' : "") ||
+    `<div class="muted">${esc(e.name)} has not said anything yet.</div>`;
+  body.scrollTop = body.scrollHeight;
+}
+// The line under the manager chat: something is happening even before the first word comes back.
+function renderTyping() {
+  const m = [...state.employees.values()].find((e) => e.role === "manager"), el = $("#typing");
+  const doing = m && state.doing.get(m.id);
+  const html = !m ? "" : m.status === "working" ? `<span class="typing"><i></i><i></i><i></i></span><span>${esc(m.name)} is working${doing ? ` · ${esc(snippet(doing, 60))}` : "…"}</span>`
+    : m.status === "waiting" ? `${esc(m.name)} is waiting for you: see “Needs you” below.` : m.status === "starting" ? `${esc(m.name)} is starting…` : "";
+  if (el.dataset.html === html) return; // rewriting it would start the dots' animation over
+  el.dataset.html = html; el.innerHTML = html; el.hidden = !html;
+  el.classList.toggle("waiting", m?.status === "waiting");
+}
 
 // ---- rendering -------------------------------------------------------------
 function render() {
@@ -38,6 +105,18 @@ function render() {
   for (const el of $("#instruct").elements) el.disabled = !manager;
   $("#nomanager").hidden = Boolean(manager);
   $("#instruct textarea").placeholder = manager ? `Tell ${manager.name} what you want done…` : "Hire a manager first, then tell them what you want done.";
+  // the exchange with the manager, rebuilt from what the hub keeps, so it is still there after a reload
+  const chat = $("#chat"), said = manager ? conversation(tasks, state.talk, manager.id).slice(-40) : [];
+  const chatKey = `${manager?.id}:${said.length}:${said.at(-1)?.at ?? 0}:${state.talk.readAt[manager?.id] ?? 0}`;
+  if (chat.dataset.key !== chatKey) {
+    chat.dataset.key = chatKey;
+    chat.innerHTML = said.map((l) => (l.who === "you" ? `<div class="me">You: ${esc(l.text)}</div>`
+      : `<div class="mgr${l.unread ? " unread" : ""}" data-talk="${manager.id}" title="Open over ${esc(manager.name)}'s head on the map">${esc(manager.name)}: ${esc(l.text)}</div>`)).join("");
+    chat.scrollTop = chat.scrollHeight;
+  }
+  renderTyping();
+  const unread = state.talk.unreadTotal();
+  document.title = unread ? `(${unread}) Openplan` : "Openplan";
 
   // needs you
   const meeting = [...state.meetings.values()].find((m) => m.status !== "done");
@@ -89,13 +168,15 @@ function render() {
   if (selected?.type === "employee" && state.employees.has(selected.id)) {
     const e = state.employees.get(selected.id);
     const mine = tasks.filter((t) => t.assigneeId === e.id).slice(-5).reverse();
+    const last = state.talk.of(e.id).filter((s) => !s.fromUser).at(-1);
     det.hidden = false;
     $("#detail-body").innerHTML = `
       <div><span class="dot ${e.platform}" style="display:inline-block"></span> <b>${esc(e.name)}</b> ${e.role === "manager" ? '<span class="role">manager</span>' : ""} <span class="muted">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]}</span></div>
       <div class="muted">${esc(e.cwd)}</div>
       <div class="muted" style="white-space:pre-wrap">${state.spend.has(e.id) ? `Spent ${cost(state.spend.get(e.id))} · ${esc(explain(state.spend.get(e.id)))}` : "Nothing used yet."}</div>
       <div class="status ${e.status}">${e.status}${e.currentTaskId ? " · " + esc(state.tasks.get(e.currentTaskId)?.title ?? "") : ""}</div>
-      <div style="margin:8px 0"><button class="small" data-say="${e.id}">Say…</button> <button class="small" data-stop="${e.id}">Stop</button> <button class="small" data-fire="${e.id}">Fire</button></div>
+      ${last ? `<div class="tk lastsaid" data-talk="${e.id}" title="Open what ${esc(e.name)} said, over their head on the map"><span class="muted">said at ${clock(last.at)}:</span> ${esc(snippet(last.text, 160))}</div>` : ""}
+      <div style="margin:8px 0"><button class="small" data-talk="${e.id}" data-write="1">Talk…</button> <button class="small" data-stop="${e.id}">Stop</button> <button class="small" data-fire="${e.id}">Fire</button></div>
       ${mine.map((t) => `<div class="tk muted">${esc(t.title)} <span class="st ${t.status}">${t.status}</span></div>`).join("")}`;
   } else if (selected?.type === "task" && state.tasks.has(selected.id)) {
     const t = state.tasks.get(selected.id);
@@ -116,7 +197,7 @@ function render() {
   const person = (e) => `
     <div class="row${selected?.type === "employee" && selected.id === e.id ? " sel" : ""}" data-emp="${e.id}">
       <span class="dot ${e.platform}" title="${PLATFORM[e.platform]}"></span>
-      <div class="grow"><b>${esc(e.name)}</b> ${e.role === "manager" ? '<span class="role">manager</span>' : ""} ${cost(state.spend.get(e.id))} <span class="muted">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]}${e.role === "manager" ? " · " + folder(e.cwd) : ""}</span><br>
+      <div class="grow"><b>${esc(e.name)}</b> ${e.role === "manager" ? '<span class="role">manager</span>' : ""} ${state.talk.unread(e.id) ? `<button class="unreadbadge" data-talk="${e.id}" title="${esc(e.name)} said something you have not opened">💬 ${state.talk.unread(e.id)}</button>` : ""} ${cost(state.spend.get(e.id))} <span class="muted">${e.gender === "f" ? "♀" : "♂"} · ${PLATFORM[e.platform]}${e.role === "manager" ? " · " + folder(e.cwd) : ""}</span><br>
         <span class="muted status ${e.status}">${e.meetingId ? "in a meeting · " : ""}${e.status}${e.currentTaskId ? " · " + esc(state.tasks.get(e.currentTaskId)?.title ?? "") : ""}</span>${e.unlanded ? `<br><span class="muted">${e.unlanded} unlanded commit${e.unlanded > 1 ? "s" : ""} on <code>${esc(e.branch)}</code></span>` : ""}</div>
       ${e.unlanded && !e.currentTaskId ? `<button class="primary small" data-land-desk="${e.id}" title="Merge ${esc(e.branch)} into the project's checkout">Land</button>` : ""}
     </div>`;
@@ -136,13 +217,10 @@ function render() {
     <div class="tk${selected?.type === "task" && selected.id === t.id ? " sel" : ""}" data-task="${t.id}"><b>${esc(t.title)}</b><span class="st ${t.status}">${t.status}</span>
       <div class="muted">→ ${esc(name(t.assigneeId))}${t.createdBy !== "user" ? " · from " + esc(name(t.createdBy)) : ""}${t.summary ? " · " + esc(t.summary).slice(0, 140) : ""}</div></div>`).join("") || '<div class="muted">No tasks yet.</div>';
 
+  renderSay();
   office.update(state);
 }
 
-function chat(cls, line) {
-  const el = $("#chat"), div = document.createElement("div");
-  div.className = cls; div.textContent = line; el.append(div); el.scrollTop = el.scrollHeight;
-}
 function log(line) {
   const el = $("#log");
   el.textContent += `${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })} ${line}\n`;
@@ -162,7 +240,16 @@ function apply(ev) {
       state.spend = new Map((ev.spend ?? []).map((s) => [s.employeeId, s]));
       state.accounts = new Map((ev.accounts ?? []).map((a) => [a.platform, a]));
       state.watched ||= state.accounts.size > 0;
+      state.talk.load(ev.said ?? []);
+      for (const id of Object.keys(state.talk.readAt)) if (!state.employees.has(id)) delete state.talk.readAt[id];
       break;
+    case "said": {
+      const s = ev.said, emp = state.employees.get(s.employeeId);
+      state.talk.add(s);
+      if (talking === s.employeeId && state.talk.read(talking)) saveRead(); // the balloon is open: it is being read
+      if (!s.fromUser && emp?.role !== "manager") log(`${emp?.name ?? s.employeeId.slice(0, 6)}: ${snippet(s.text, 200)}`);
+      break;
+    }
     case "account": {
       const was = state.accounts.get(ev.account.platform), a = ev.account;
       state.accounts.set(a.platform, a); state.watched = true;
@@ -178,7 +265,11 @@ function apply(ev) {
       else if (was.status !== ev.employee.status && ev.employee.status === "waiting") log(`${ev.employee.name} is waiting for you`);
       break;
     }
-    case "employee_removed": log(`${state.employees.get(ev.id)?.name ?? "someone"} left`); state.employees.delete(ev.id); break;
+    case "employee_removed":
+      log(`${state.employees.get(ev.id)?.name ?? "someone"} left`);
+      state.employees.delete(ev.id); state.doing.delete(ev.id); state.talk.forget(ev.id); saveRead();
+      if (talking === ev.id) closeTalk();
+      break;
     case "task": {
       const was = state.tasks.get(ev.task.id);
       state.tasks.set(ev.task.id, ev.task);
@@ -217,9 +308,15 @@ function apply(ev) {
     }
     case "agent": {
       const e = ev.event, emp = state.employees.get(ev.employeeId), who = emp?.name ?? ev.employeeId.slice(0, 6);
-      if (e.type === "text") { if (emp?.role === "manager") chat("mgr", `${who}: ${e.text.trim()}`); else log(`${who}: ${e.text.trim().slice(0, 200)}`); }
-      else if (e.type === "tool" && e.state !== "started") log(`${who} ${e.name}${e.title ? " " + e.title.split("\n")[0].slice(0, 80) : ""}`);
+      // their words arrive as "said"; here only what they do
+      if (e.type === "tool") {
+        const what = `${e.name}${e.title ? " " + e.title.split("\n")[0].slice(0, 80) : ""}`;
+        state.doing.set(ev.employeeId, what);
+        if (e.state !== "started") log(`${who} ${what}`);
+      } else if (e.type === "done") state.doing.delete(ev.employeeId);
       else if (e.type === "log") log(`${who} · ${e.message}`);
+      else return;
+      renderTyping(); renderSay();
       return;
     }
   }
@@ -235,7 +332,10 @@ es.onmessage = (m) => apply(JSON.parse(m.data));
 function sendInstruction() {
   const ta = $("#instruct textarea"), text = ta.value.trim();
   if (!text || ta.disabled) return;
-  chat("me", `You: ${text}`); post("instruct", { text }); ta.value = "";
+  post("instruct", { text }); ta.value = "";
+  // answering the manager means its words were read
+  const m = [...state.employees.values()].find((e) => e.role === "manager");
+  if (m && state.talk.read(m.id)) { saveRead(); render(); }
 }
 $("#instruct").onsubmit = (e) => { e.preventDefault(); sendInstruction(); };
 $("#instruct textarea").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendInstruction(); } };
@@ -299,11 +399,29 @@ $("#hire").onsubmit = (e) => { e.preventDefault(); post("hire", Object.fromEntri
 $("#assign").onsubmit = (e) => { e.preventDefault(); post("assign", Object.fromEntries(new FormData(e.target))); e.target.title.value = ""; };
 $("#search").oninput = (e) => { search = e.target.value; render(); };
 
+$("#say-close").onclick = () => { closeTalk(); render(); };
+$("#say-form").onsubmit = (e) => {
+  e.preventDefault();
+  const text = e.target.text.value.trim(), to = state.employees.get(talking);
+  if (!text || !to) return;
+  post(to.role === "manager" ? "instruct" : "say", to.role === "manager" ? { text } : { employeeId: to.id, text });
+  e.target.text.value = "";
+};
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && talking) { closeTalk(); render(); } });
+
 document.body.addEventListener("click", (e) => {
+  // anything that stands for someone's words opens them over that person's head
+  const words = e.target.closest("[data-talk]");
+  if (words) {
+    selected = { type: "employee", id: words.dataset.talk };
+    office.focus(selected);
+    openTalk(selected.id);
+    if (words.dataset.write) $("#say-form").text.focus();
+    return;
+  }
   const b = e.target.closest("button");
   if (b) {
     if (b.id === "recheck") { b.disabled = true; post("accounts", {}).finally(() => render()); }
-    if (b.dataset.say) { const text = prompt("Say to " + state.employees.get(b.dataset.say)?.name); if (text) post("say", { employeeId: b.dataset.say, text }); }
     if (b.dataset.stop) post("interrupt", { employeeId: b.dataset.stop });
     if (b.dataset.fire && confirm("Fire this employee?")) post("fire", { id: b.dataset.fire });
     if (b.dataset.cancelPlan && confirm("Stop this plan? Items already running will finish.")) post("cancel_plan", { planId: b.dataset.cancelPlan });
@@ -326,7 +444,8 @@ document.body.addEventListener("click", (e) => {
   if (row && (row.dataset.emp || row.dataset.task || row.dataset.project)) {
     selected = row.dataset.emp ? { type: "employee", id: row.dataset.emp } : row.dataset.task ? { type: "task", id: row.dataset.task } : { type: "project", id: row.dataset.project };
     office.focus(selected);
-    render();
+    if (selected.type !== "employee" || selected.id !== talking) closeTalk();
+    if (selected.type === "employee" && state.talk.unread(selected.id)) openTalk(selected.id); else render();
   }
 });
 document.body.addEventListener("submit", (e) => {

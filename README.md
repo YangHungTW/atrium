@@ -60,6 +60,27 @@ the panel and on their nameplate on the map (see [What it costs](#what-it-costs)
 the panel's title three lights say whether each vendor's CLI is signed in and how its usage
 limits stand (see [Accounts and limits](#accounts-and-limits)).
 
+**Seeing who is doing what, and what they said.** Someone who is working stands at a desk
+and types, with a "…" bubble over their head; under the manager chat a line says what the
+manager is doing right now (the last tool it used). When someone says something meant for
+you, an orange speech bubble appears over their head, with a count when there is more than
+one message, and the same count sits next to their name in the Team list and in the browser
+tab's title. Click the bubble (or the count, or the person) and a balloon opens next to them
+with the exchange so far and a box to answer in: for the manager that is a new instruction,
+for a worker it is the same as "Say". Esc or × closes it.
+
+"Meant for you" is everything the manager says, and what a worker says while it works on
+something you gave it or said to it yourself. What a worker says while working for the
+manager goes to the log and the balloon, without a bubble; the manager is the one who
+reports on that.
+
+The hub keeps what was said (the agents' messages and what you typed to them) in the
+`said` table of the SQLite file in the data folder, so the conversation is still there after
+a reload or a restart: the newest 300 messages of the whole office, each cut at 20,000
+characters, and a person's messages are deleted when they are fired. Which messages you
+have opened is remembered by the browser (`localStorage`), not by the hub, so another
+browser shows them as new again.
+
 ## How it works
 
 ```

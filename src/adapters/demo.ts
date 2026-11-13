@@ -4,6 +4,7 @@ import { emitter } from "./jsonrpc.ts";
 import type { Account, AgentAdapter, AgentEvent, Decision, Platform, StartOptions } from "../core/types.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let asked = Date.now(); // permission ids: two agents asking in the same millisecond must not share one
 
 /** Made-up accounts in each vendor's style, one of them running low, so the lights can be looked at offline. */
 export async function demoAccount(platform: Platform): Promise<Account> {
@@ -56,14 +57,16 @@ export class DemoAdapter implements AgentAdapter {
     this.#busy = true;
     while (this.#queue.length && !this.#stopped) {
       const text = this.#queue.shift()!;
-      const title = /# Task: (.*)/.exec(text)?.[1] ?? text.slice(0, 60);
+      // An instruction from the user gets an answer worth opening; everything else a one-liner.
+      const instruction = /# Instruction from the user\n([\s\S]*)$/.exec(text)?.[1]?.trim();
+      const title = /# Task: (.*)/.exec(text)?.[1] ?? (instruction ?? text).split("\n")[0].slice(0, 60);
       this.#events.emit({ type: "status", status: "working" });
       this.#events.emit({ type: "text", text: `Looking at "${title}"…` });
       await sleep(1200);
       this.#events.emit({ type: "tool", name: "read", state: "completed", title: "README.md" });
       await sleep(800);
 
-      const requestId = `demo-${Date.now()}`;
+      const requestId = `demo-${++asked}`;
       this.#events.emit({ type: "status", status: "waiting" });
       this.#events.emit({ type: "permission", requestId, title: `Run: npm test`, detail: `Needed for "${title}"` });
       const decision = await new Promise<Decision>((resolve) => this.#pending.set(requestId, resolve));
@@ -71,7 +74,9 @@ export class DemoAdapter implements AgentAdapter {
       if (decision === "allow") {
         this.#events.emit({ type: "tool", name: "bash", state: "completed", title: "npm test" });
         await sleep(1000);
-        this.#events.emit({ type: "text", text: `Done with "${title}".` });
+        this.#events.emit({ type: "text", text: instruction
+          ? `Here is where "${title}" stands.\n\n1. I read the README and the tests to see what is there.\n2. npm test passes.\n3. Nothing needed to change for this one.\n\nTell me if you want it taken further.`
+          : `Done with "${title}".` });
       } else {
         this.#events.emit({ type: "text", text: "Permission denied; stopping here." });
       }

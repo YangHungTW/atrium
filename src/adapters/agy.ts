@@ -13,6 +13,8 @@ export class AgyAdapter implements AgentAdapter {
   #model?: string;
   #queue: string[] = [];
   #pendingAnswers = new Map<string, (decision: Decision) => void>();
+  /** The message being streamed: ACP sends it in chunks, the office wants whole messages. */
+  #saying = "";
 
   on(listener: (e: AgentEvent) => void) {
     return this.#events.on(listener);
@@ -90,7 +92,15 @@ export class AgyAdapter implements AgentAdapter {
     this.#rpc?.kill();
   }
 
+  /** The message so far is complete: something else follows it (a tool call, a permission request, the end of the turn). */
+  #said(): void {
+    const text = this.#saying;
+    this.#saying = "";
+    if (text.trim()) this.#events.emit({ type: "text", text });
+  }
+
   #finishTurn(stopReason: string): void {
+    this.#said();
     this.#busy = false;
     this.#events.emit({ type: "done", stopReason });
     this.#events.emit({ type: "status", status: stopReason === "error" ? "error" : "idle" });
@@ -103,9 +113,10 @@ export class AgyAdapter implements AgentAdapter {
     const u = p.update ?? {};
     switch (u.sessionUpdate) {
       case "agent_message_chunk":
-        if (u.content?.type === "text") this.#events.emit({ type: "text", text: u.content.text });
+        if (u.content?.type === "text") this.#saying += u.content.text;
         break;
       case "tool_call":
+        this.#said();
         this.#events.emit({ type: "tool", name: u.name ?? u.kind, title: u.title, state: "started" });
         break;
       case "tool_call_update":
@@ -127,6 +138,7 @@ export class AgyAdapter implements AgentAdapter {
       const opt = d === "allow" ? pick("allow_once") : pick("reject_once");
       reply({ outcome: { outcome: "selected", optionId: opt?.optionId ?? options[0]?.optionId } });
     });
+    this.#said();
     this.#events.emit({ type: "status", status: "waiting" });
     this.#events.emit({ type: "permission", requestId: id, title: p.toolCall?.title ?? p.toolCall?.name ?? "permission", detail: p.toolCall?.kind });
   }

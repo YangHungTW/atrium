@@ -60,8 +60,35 @@
   .pending.plan { border-color: var(--accent); background: #fff7f2; }
   .pending code { white-space: pre-wrap; word-break: break-all; font-size: 12px; }
   #chat { font-size: 13px; max-height: 220px; overflow: auto; white-space: pre-wrap; margin-top: 8px; }
-  #chat .me { color: var(--muted); } #chat .mgr { margin: 4px 0 8px; }
+  #chat .me { color: var(--muted); } #chat .mgr { margin: 4px 0 8px; cursor: pointer; }
+  #chat .mgr.unread { border-left: 3px solid var(--accent); padding-left: 7px; }
+  #typing { font-size: 13px; color: var(--muted); margin-top: 6px; display: flex; align-items: center; gap: 8px; }
+  #typing.waiting { color: #dc2626; font-weight: 600; }
+  .typing { display: inline-flex; gap: 3px; padding: 5px 8px; border-radius: 10px; background: #f1ebe0; flex: none; }
+  .typing i { width: 5px; height: 5px; border-radius: 50%; background: #8a8378; animation: typing 1s ease-in-out infinite; }
+  .typing i:nth-child(2) { animation-delay: .15s; } .typing i:nth-child(3) { animation-delay: .3s; }
+  @keyframes typing { 0%, 60%, 100% { transform: none; opacity: .5; } 30% { transform: translateY(-3px); opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .typing i { animation: none; } }
+  .unreadbadge { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: #fff; border: 0; cursor: pointer; }
+  /* the balloon over someone's head on the map: what they said, opened from their speech bubble */
+  .say { position: absolute; top: 0; left: 0; z-index: 5; width: min(380px, calc(100% - 16px)); display: flex; flex-direction: column; gap: 8px;
+         background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; box-shadow: 0 10px 30px rgba(31,29,26,.22); will-change: transform; }
+  .say::after { content: ""; position: absolute; left: var(--tail, 50%); bottom: -8px; width: 14px; height: 14px; margin-left: -7px; background: #fff;
+                border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); transform: rotate(45deg); }
+  /* no room over the head: the balloon stands beside the person and its tail points sideways */
+  .say.east::after { left: -8px; top: var(--tail, 50%); bottom: auto; margin: -7px 0 0; transform: rotate(135deg); }
+  .say.west::after { left: auto; right: -8px; top: var(--tail, 50%); bottom: auto; margin: -7px 0 0; transform: rotate(-45deg); }
+  .say.adrift::after { display: none; }
+  .say-head { display: flex; align-items: center; gap: 6px; }
+  .say-head .x { margin-left: auto; border: 0; background: transparent; font-size: 18px; line-height: 1; padding: 2px 6px; color: var(--muted); }
+  #say-body { max-height: min(46vh, 380px); overflow-y: auto; font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
+  .line { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .line.you { align-self: flex-end; max-width: 88%; background: #f1ebe0; border-radius: 10px 10px 2px 10px; padding: 5px 9px; }
+  .line.them.unread { border-left: 3px solid var(--accent); padding-left: 7px; }
+  .line time { display: block; font-size: 10.5px; color: var(--muted); }
+  .say form { flex-wrap: nowrap; } .say form input { min-width: 0; }
   .tk { padding: 6px 0; border-top: 1px solid var(--line); cursor: pointer; } .tk:first-child { border-top: 0; }
+  .tk.lastsaid { font-size: 12.5px; border-top: 0; }
   .tk .st { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #eee; margin-left: 4px; }
   .st { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #eee; }
   .st.running { background: #fde68a; } .st.done { background: #bbf7d0; } .st.failed, .st.cancelled, .st.blocked { background: #fecaca; } .st.queued, .st.planned { background: #e5e7eb; }
@@ -94,7 +121,12 @@
     <span class="sep"></span>
     <button data-toggle="names" class="on">Names</button><button data-toggle="lines" class="on">Lines</button><button data-toggle="birds">Bird's-eye</button>
   </div>
-  <div class="hud hint">Drag to orbit · scroll to zoom · click a person, building or island · hold Space to talk to the manager</div>
+  <div id="say" class="say" role="dialog" aria-label="What they said" hidden>
+    <div class="say-head"><span class="dot" id="say-dot"></span><b id="say-name"></b><span class="muted" id="say-status"></span><button type="button" class="x" id="say-close" title="Close (Esc)" aria-label="Close">×</button></div>
+    <div id="say-body"></div>
+    <form id="say-form"><input class="grow" name="text" placeholder="Reply…" autocomplete="off" required><button class="primary small">Send</button></form>
+  </div>
+  <div class="hud hint">Drag to orbit · scroll to zoom · click a person, building, island or speech bubble · hold Space to talk to the manager</div>
 </div>
 <aside>
   <h1>The office <small id="counts"></small></h1>
@@ -118,6 +150,7 @@
       <button type="button" class="small primary" data-hire-manager="claude">Claude Code</button><button type="button" class="small primary" data-hire-manager="codex">Codex</button><button type="button" class="small primary" data-hire-manager="agy">Antigravity</button>
       <div class="gatehint" id="rootnote"></div></div>
     <div id="chat"></div>
+    <div id="typing" hidden></div>
   </section>
 
   <section id="needs">

@@ -140,6 +140,24 @@ export interface Employee {
 
 export type TaskStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 
+/**
+ * Something said in words in the office, kept so that it can still be read after the moment
+ * has passed: what an employee said (not its tool calls), or what the user said to one.
+ */
+export interface Said {
+  /** Who said it, or with `fromUser` whom the user said it to. */
+  employeeId: string;
+  text: string;
+  /** Hub time; later words always carry a later time, so "read up to here" is a single number. */
+  at: number;
+  /** The task the employee was on, when there was one. */
+  taskId?: string;
+  /** Meant for the user to read: the manager's words, and a worker's once the user gave it work or spoke to it. */
+  toUser: boolean;
+  /** The user's own words to this employee (Say…, or an answer to its question). */
+  fromUser?: true;
+}
+
 export interface Task {
   id: string;
   title: string;

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type {
-  Account, AgentAdapter, AgentEvent, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Spend, Task,
+  Account, AgentAdapter, AgentEvent, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Said, Spend, Task,
 } from "../core/types.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
@@ -14,6 +14,10 @@ import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, identity, 
 import { runCommand } from "./gate.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, resolveProject, type Project } from "./projects.ts";
+
+/** How much of what was said is kept, for the whole office, and how long one piece may be. */
+const SAID_KEEP = 300;
+const SAID_MAX_CHARS = 20_000;
 
 export type HubEvent =
   | { type: "employee"; employee: Employee }
@@ -29,8 +33,9 @@ export type HubEvent =
   | { type: "plan_removed"; id: string }
   | { type: "agent"; employeeId: string; event: AgentEvent }
   | { type: "spend"; spend: Spend }
+  | { type: "said"; said: Said }
   | { type: "account"; account: Account }
-  | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: Plan[]; spend: Spend[]; accounts: Account[] };
+  | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: Plan[]; spend: Spend[]; accounts: Account[]; said: Said[] };
 
 export interface HubOptions {
   store: Store;
@@ -96,6 +101,10 @@ export class Hub {
   #relayCount = new Map<string, number>();
   /** The last thing each employee said during its current task; the fallback summary when it ends without report_done. */
   #lastText = new Map<string, string>();
+  /** What was said in words, oldest first: the newest SAID_KEEP of the whole office, also in the store. */
+  #said: Said[] = [];
+  /** Workers whose words are for the user to read: the user gave them their work or spoke to them. */
+  #forUser = new Set<string>();
   #desks = new Map<string, Desk>();
   /** Tasks that started on an item branch which already held an earlier attempt. */
   #resumed = new Set<string>();
@@ -112,6 +121,7 @@ export class Hub {
     for (const t of opts.store.listTasks()) this.#tasks.set(t.id, t);
     for (const p of opts.store.listPlans()) this.#plans.set(p.id, p);
     for (const s of opts.store.listSpend()) this.#spend.set(s.employeeId, s);
+    this.#said = opts.store.listSaid();
   }
 
   on(listener: (e: HubEvent) => void) {
@@ -129,6 +139,7 @@ export class Hub {
       plans: [...this.#plans.values()],
       spend: [...this.#spend.values()],
       accounts: ALL_PLATFORMS.flatMap((p) => this.#accounts.get(p) ?? []),
+      said: [...this.#said],
     };
   }
 
@@ -284,6 +295,9 @@ export class Hub {
     this.#adapters.delete(id);
     this.#employees.delete(id);
     this.#opts.store.deleteEmployee(id);
+    this.#said = this.#said.filter((s) => s.employeeId !== id);
+    this.#opts.store.forgetSaid(id);
+    this.#forUser.delete(id);
     for (const t of this.#tasks.values())
       if (t.assigneeId === id && (t.status === "queued" || t.status === "running")) this.#updateTask(t, { status: "cancelled" });
     this.#events.emit({ type: "employee_removed", id });
@@ -489,9 +503,27 @@ export class Hub {
     return task;
   }
 
+  /** The user speaks to one employee directly; what it says from then on is for the user to read. */
   async say(employeeId: string, text: string): Promise<void> {
+    await this.#tell(employeeId, text, text);
+  }
+
+  /** `shown` is what the user typed; `prompt` is what the agent is sent (the same, or with a line of context). */
+  async #tell(employeeId: string, shown: string, prompt: string): Promise<void> {
     this.#mustEmployee(employeeId);
-    await this.#adapters.get(employeeId)!.prompt(text);
+    this.#forUser.add(employeeId);
+    this.#note({ employeeId, text: shown.trim(), toUser: false, fromUser: true });
+    await this.#adapters.get(employeeId)!.prompt(prompt);
+  }
+
+  /** Keep something that was said and tell the UI. */
+  #note(s: Omit<Said, "at">): void {
+    if (!s.text) return;
+    const said: Said = { ...s, text: s.text.length > SAID_MAX_CHARS ? `${s.text.slice(0, SAID_MAX_CHARS)}\n… (cut here; ${s.text.length - SAID_MAX_CHARS} more characters)` : s.text, at: Math.max(Date.now(), (this.#said.at(-1)?.at ?? 0) + 1) };
+    this.#said.push(said);
+    if (this.#said.length > SAID_KEEP) this.#said.splice(0, this.#said.length - SAID_KEEP);
+    this.#opts.store.saveSaid(said, SAID_KEEP);
+    this.#events.emit({ type: "said", said });
   }
 
   async interrupt(employeeId: string): Promise<void> {
@@ -787,7 +819,7 @@ export class Hub {
     if (!q) throw new Error(`unknown question ${questionId}`);
     this.#questions.delete(questionId);
     this.#events.emit({ type: "question_resolved", id: questionId });
-    await this.say(q.employeeId, `Answer from the manager to your question "${q.text}":\n${text}`);
+    await this.#tell(q.employeeId, text, `Answer from the manager to your question "${q.text}":\n${text}`);
   }
 
   // ---- office tools (called by agents through the MCP bridge) -----------
@@ -1056,6 +1088,8 @@ export class Hub {
     }
     e.currentTaskId = next.id;
     this.#lastText.delete(employeeId);
+    // Work the user gave directly is answered to the user; work from a colleague is not.
+    if (next.createdBy === "user") this.#forUser.add(employeeId); else this.#forUser.delete(employeeId);
     this.#updateTask(next, { status: "running" });
     this.#events.emit({ type: "employee", employee: e });
     void this.#adapters.get(employeeId)!.prompt(this.#composePrompt(e, next)).catch((err) => {
@@ -1157,7 +1191,10 @@ export class Hub {
     } else if (event.type === "limits") {
       this.#noteLimits(e.platform, event.limits);
     } else if (event.type === "text") {
-      if (event.text.trim()) this.#lastText.set(employeeId, event.text.trim());
+      const text = event.text.trim();
+      if (!text) return;
+      this.#lastText.set(employeeId, text);
+      this.#note({ employeeId, text, taskId: e.currentTaskId, toUser: e.role === "manager" || this.#forUser.has(employeeId) });
     } else if (event.type === "done") {
       const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
       e.currentTaskId = undefined;
