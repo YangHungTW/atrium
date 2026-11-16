@@ -453,6 +453,33 @@ Claude Code and on Codex, after which the hub held Claude Code's five-hour windo
 refreshed windows. Hiring was refused for all three while signed out and went through while
 signed in. A used-up window is covered by tests only: the real accounts were nowhere near one.
 
+## Running on Herdr (work in progress, branch `herdr`)
+
+With `OPENPLAN_RUNTIME=herdr` every agent runs as the vendor's own interactive CLI in a real
+terminal under [Herdr](https://herdr.dev), and you meet the office in
+[Herdr World](https://github.com/IvoryHeart/herdr-world) instead of this page:
+
+- Each employee gets its own Herdr workspace (the manager's is labelled `HQ`). You can watch
+  it, type to it and answer its permission questions in Herdr or World. The office tools still
+  reach it through the office MCP bridge, passed on its command line.
+- You talk to the manager directly in its terminal (World's Chat). A new manager is briefed
+  once so that it knows the office before your first word.
+- What needs you becomes a card at World's reception: a plan to approve (answer `approve`,
+  `gate: <command>` to approve with another gate, or anything else to send it back with that
+  reason), a finished plan to land (`land`), a worker's question. The hub reads the answers.
+- A running task labels its worker's desk; every finished plan item leaves a result in World.
+- Agents outlive the hub: after a restart it picks them up and follows a running turn to its end.
+
+Settings: `OPENPLAN_HERDR_SESSION` (a named Herdr session), `HERDR_WORLD_URL` (World's address
+when it is not the default one), `OPENPLAN_WORLD=0` (no cards). Herdr's integrations for Claude
+Code and Codex (`herdr integration install claude|codex`) make its state readings reliable.
+
+Limits so far: Antigravity cannot be hired (it reads MCP servers only from its global
+configuration). On macOS World cannot verify which pane a caller runs in, so the hub cannot
+withdraw a card it no longer needs: dismiss it at reception. Claude Code asks once per new
+folder whether to trust it; answer it in the terminal. Spend and account lights are not
+collected in this mode (World shows its own).
+
 ## Commands
 
 | Action | Claude Code | Codex | agy |

@@ -75,6 +75,10 @@ export interface StartOptions {
   office: OfficeMcpConfig;
   /** When true the agent may read but not change anything (manager mode). */
   readOnly?: boolean;
+  /** The employee's name, for runtimes that show agents by name (Herdr). */
+  name?: string;
+  /** A short label for where the agent works, for runtimes that show one (Herdr's workspace label). */
+  label?: string;
 }
 
 export interface AgentAdapter {
@@ -85,6 +89,10 @@ export interface AgentAdapter {
   interrupt(): Promise<void>;
   answer(requestId: string, decision: Decision): void;
   stop(): Promise<void>;
+  /** The hub is stopping but the agent may keep running (Herdr); absent: the hub stops it. */
+  detach?(): void;
+  /** After a hub restart: the agent was given a turn before, which may still be running; report its end. */
+  resumeTurn?(): void;
   on(listener: (event: AgentEvent) => void): () => void;
 }
 

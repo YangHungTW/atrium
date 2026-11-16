@@ -71,6 +71,15 @@ export interface HubOptions {
    * accounts.ts). Absent: the hub knows nothing about the accounts and shows nothing.
    */
   checkAccount?: (platform: Platform) => Promise<Account>;
+  /**
+   * The user talks to the manager directly, in its own terminal (Herdr), not through the hub.
+   * A new manager is then briefed once, so that it knows the office before the user's first word.
+   */
+  briefManager?: boolean;
+  /** Agents keep running while the hub restarts (Herdr): their turns are followed to the end instead of closed. */
+  turnsSurviveRestart?: boolean;
+  /** Platforms the runtime cannot give the office tools to: nobody is hired on them. */
+  unsupported?: Partial<Record<Platform, string>>;
 }
 
 /** A worker's own worktree: `path` is the worktree root, `root` the project's repository. */
@@ -219,9 +228,15 @@ export class Hub {
    * re-assigned with a fresh instruction once its worker is up. A gate that was running starts over.
    */
   async restore(): Promise<void> {
-    for (const e of this.#opts.store.listEmployees()) await this.#spawn({ ...e, status: "starting" });
+    // Agents that outlive the hub (Herdr) are still on their turn: it is followed to its end, not closed.
+    const resumed = new Set<string>();
+    for (const e of this.#opts.store.listEmployees()) {
+      const running = this.#opts.turnsSurviveRestart ? [...this.#tasks.values()].find((t) => t.assigneeId === e.id && t.status === "running") : undefined;
+      await this.#spawn({ ...e, status: "starting", currentTaskId: running?.id });
+      if (running) { this.#adapters.get(e.id)?.resumeTurn?.(); resumed.add(running.id); }
+    }
     for (const t of this.#tasks.values()) {
-      if (t.status !== "running") continue;
+      if (t.status !== "running" || resumed.has(t.id)) continue;
       const item = this.#itemOf(t);
       Object.assign(t, { status: "failed", summary: "interrupted by a hub restart", updatedAt: Date.now() });
       this.#opts.store.saveTask(t);
@@ -238,7 +253,7 @@ export class Hub {
   async shutdown(): Promise<void> {
     for (const ctl of this.#gates.values()) ctl.abort(); // the plan stays "gating"; the gate starts over on the next run
     this.#gates.clear();
-    await Promise.all([...this.#adapters.values()].map((a) => a.stop().catch(() => {})));
+    await Promise.all([...this.#adapters.values()].map((a) => (a.detach ? a.detach() : a.stop().catch(() => {}))));
     this.#adapters.clear();
   }
 
@@ -250,6 +265,8 @@ export class Hub {
    */
   async hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role }): Promise<Employee> {
     if (!PLATFORM_LABEL[input.platform]) throw new Error(`unknown platform: ${input.platform}`);
+    const no = this.#opts.unsupported?.[input.platform];
+    if (no) throw new Error(no);
     // An agent on a signed-out account only fails to start: say why instead, before anyone is hired.
     const why = await this.#cannotStart(input.platform, false);
     if (why) throw new Error(why);
@@ -277,6 +294,12 @@ export class Hub {
     };
     this.#opts.store.saveEmployee(employee);
     await this.#spawn(employee);
+    if (role === "manager" && this.#opts.briefManager) {
+      this.assign({
+        assigneeId: id, title: "Briefing", createdBy: "hub",
+        body: `# Briefing\nThis is your briefing; there is no work yet. From now on the user talks to you directly in this terminal, and messages from the office (reports, plan results, questions) arrive here too, each starting with a "# " heading. Reply with one line: ready.`,
+      });
+    }
     return employee;
   }
 
@@ -322,6 +345,8 @@ export class Hub {
         cwd: employee.worktree ?? employee.cwd,
         model: employee.model,
         readOnly: employee.role === "manager",
+        name: employee.name,
+        label: employee.role === "manager" ? `HQ · ${employee.name}` : `${employee.name} · ${employee.cwd.split(sep).pop()}`,
         office: { script: this.#opts.officeScript, hubUrl: this.#opts.hubUrl, agentId: employee.id, role: employee.role },
       });
     } catch (e: any) {
@@ -850,6 +875,8 @@ export class Hub {
     if (!root) return "No projects folder is configured; ask_user to hire the worker.";
     const pf = PLATFORMS[platform.trim().toLowerCase()];
     if (!pf) return `Unknown platform "${platform}": use claude, codex or agy.`;
+    const no = this.#opts.unsupported?.[pf];
+    if (no) return `Cannot hire on ${PLATFORM_LABEL[pf]}: ${no} Hire on ${ALL_PLATFORMS.filter((p) => !this.#opts.unsupported?.[p]).join(" or ")} instead.`;
     let cwd: string;
     try {
       cwd = this.#projectPath(project);

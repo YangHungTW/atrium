@@ -14,6 +14,8 @@ import { ClaudeAdapter } from "../adapters/claude.ts";
 import { CodexAdapter } from "../adapters/codex.ts";
 import { AgyAdapter } from "../adapters/agy.ts";
 import { DemoAdapter, demoAccount } from "../adapters/demo.ts";
+import { HerdrAdapter, herdrCli, herdrName } from "../adapters/herdr.ts";
+import { WorldBridge } from "./world.ts";
 import type { Platform } from "../core/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -27,6 +29,12 @@ const ACCOUNTS_EVERY_MS = 5 * 60_000;
 // Where the user's projects live: the manager starts here and projects can be named instead of typed as paths.
 const PROJECTS = process.env.OPENPLAN_PROJECTS ? resolve(process.env.OPENPLAN_PROJECTS.replace(/^~(?=\/|$)/, homedir())) : defaultProjectsRoot();
 
+// "herdr": every agent runs in its own terminal under Herdr, and the user meets the office in
+// Herdr World (cards at its reception) instead of this page. OPENPLAN_HERDR_SESSION names a Herdr session.
+const HERDR = process.env.OPENPLAN_RUNTIME === "herdr";
+const HERDR_SESSION = process.env.OPENPLAN_HERDR_SESSION || undefined;
+const herdr = herdrCli({ session: HERDR_SESSION });
+
 const hubUrl = `http://127.0.0.1:${PORT}`;
 const hub = new Hub({
   store: new Store(join(DATA_DIR, "openplan.sqlite")),
@@ -34,6 +42,7 @@ const hub = new Hub({
   officeScript: join(here, "office-mcp.ts"),
   createAdapter: (platform: Platform) =>
     DEMO ? new DemoAdapter(platform)
+      : HERDR ? new HerdrAdapter(platform, { session: HERDR_SESSION, dir: join(DATA_DIR, "herdr") })
       : platform === "claude" ? new ClaudeAdapter() : platform === "codex" ? new CodexAdapter() : new AgyAdapter(),
   // Fake agents write nothing, so the demo needs no worktrees.
   worktreeRoot: DEMO || process.env.OPENPLAN_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
@@ -45,7 +54,19 @@ const hub = new Hub({
   // The manager hires by itself; this is how large it may let the office grow.
   maxWorkers: Number(process.env.OPENPLAN_MAX_WORKERS) > 0 ? Number(process.env.OPENPLAN_MAX_WORKERS) : undefined,
   checkAccount: !ACCOUNTS ? undefined : DEMO ? demoAccount : checkAccount,
+  briefManager: HERDR,
+  turnsSurviveRestart: HERDR,
+  // Antigravity reads MCP servers only from its own global configuration, so in a terminal it would have no office tools.
+  unsupported: HERDR ? { agy: "Antigravity in Herdr gets no office tools yet (it reads MCP servers only from its global configuration)." } : undefined,
 });
+const world = HERDR && process.env.OPENPLAN_WORLD !== "0"
+  ? new WorldBridge(hub, {
+      session: HERDR_SESSION,
+      file: join(DATA_DIR, "world-cards.json"),
+      paneOf: async (e) => (await herdr(["agent", "get", herdrName(e.name, e.id)])).agent?.pane_id,
+      log: (m) => console.error(m),
+    })
+  : undefined;
 
 const clients = new Set<ServerResponse>();
 hub.on((event) => {
@@ -141,10 +162,12 @@ server.listen(PORT, "127.0.0.1", async () => {
   void hub.refreshAccounts();
   setInterval(() => void hub.refreshAccounts(), ACCOUNTS_EVERY_MS).unref();
   await hub.restore();
+  world?.start();
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, async () => {
+    world?.stop();
     await hub.shutdown();
     server.close();
     process.exit(0);
