@@ -22,6 +22,8 @@ export interface HerdrOptions {
   dir: string;
   /** How often the agent's state is read (default 1500 ms). */
   pollMs?: number;
+  /** How long a prompt waits for an agent that is asking the user something. */
+  readyMs?: number;
 }
 
 /** What Herdr says about one agent (the fields the adapter uses). */
@@ -163,6 +165,16 @@ export class HerdrAdapter implements AgentAdapter {
 
   async prompt(text: string): Promise<void> {
     if (!this.#pane) throw new Error("herdr: not started");
+    // Typed into a question on the agent's screen, the prompt would answer it (it once chose
+    // "Update now" on Codex's update question): wait until the user has answered in Herdr.
+    const end = Date.now() + (this.#opts.readyMs ?? 10 * 60_000);
+    for (;;) {
+      const a = await this.#get();
+      if (a.agent_status !== "blocked" && a.interactive_ready !== false) break;
+      if (Date.now() > end) throw new Error(`${this.#name} is waiting for an answer in Herdr`);
+      this.#emitStatus("waiting");
+      await new Promise((r) => setTimeout(r, this.#opts.pollMs ?? 1500));
+    }
     await this.#cli(["agent", "prompt", this.#name, text], 60_000);
     this.#turn = { at: Date.now(), busy: false };
   }

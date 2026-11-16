@@ -19,15 +19,18 @@ const S = ${JSON.stringify(state)};
 let args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
 if (args[0] === "--session") args = args.slice(2);
+// One call at a time: the adapter's poll and its prompt may run side by side.
+for (;;) { try { fs.mkdirSync(S + ".lock"); break; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); } }
+process.on("exit", () => fs.rmdirSync(S + ".lock"));
 const st = JSON.parse(fs.readFileSync(S, "utf8"));
-const save = () => fs.writeFileSync(S, JSON.stringify(st));
+const save = () => { fs.writeFileSync(S + "." + process.pid, JSON.stringify(st)); fs.renameSync(S + "." + process.pid, S); };
 const out = (result) => console.log(JSON.stringify({ result }));
 const fail = (code) => console.log(JSON.stringify({ error: { code, message: code } }));
 const [a, b, name] = args;
 if (a === "workspace" && b === "create") { st.ws++; save(); out({ root_pane: { pane_id: "w" + st.ws + ":p1" }, workspace: { workspace_id: "w" + st.ws } }); }
 else if (a === "workspace" && b === "close") { st.closed = name; for (const k in st.agents) if (st.agents[k].workspace_id === name) delete st.agents[k]; save(); out({ type: "ok" }); }
 else if (a === "agent" && b === "start") { const pane = args[args.indexOf("--pane") + 1]; st.agents[name] = { name, agent_status: "idle", pane_id: pane, workspace_id: pane.split(":")[0], interactive_ready: true }; save(); out({ agent: st.agents[name] }); }
-else if (a === "agent" && b === "get") { const ag = st.agents[name]; if (!ag) fail("agent_not_found"); else { if (ag.busy > 0 && --ag.busy === 0) ag.agent_status = "done"; save(); out({ agent: ag }); } }
+else if (a === "agent" && b === "get") { const ag = st.agents[name]; if (!ag) fail("agent_not_found"); else { if (ag.agent_status === "blocked" && fs.existsSync(S + ".answered")) ag.agent_status = "idle"; if (ag.busy > 0 && --ag.busy === 0) ag.agent_status = "done"; save(); out({ agent: ag }); } }
 else if (a === "agent" && b === "prompt") { const ag = st.agents[name]; ag.agent_status = "working"; ag.busy = 2; ag.last = args[3]; save(); out({ agent: ag }); }
 else if (a === "agent" && b === "read") { process.stdout.write("• Did the work.\\n\\n› Ask Codex to do anything\\n"); }
 else out({});
@@ -135,4 +138,26 @@ test("firing closes the workspace the adapter made; an agent closed in Herdr goe
   await b.stop();
   assert.equal(h.state().closed, "w2");
   assert.ok(existsSync(join(dir, "kai-bbbbbb")), "launch files are kept per agent");
+});
+
+test("a prompt is not typed into a question on the agent's screen: it waits until the user has answered", async () => {
+  const blocked = { name: "kai-fa6592", agent_status: "blocked", pane_id: "w4:p1", workspace_id: "w4", interactive_ready: true };
+  const dir = tmp(), h = fakeHerdr(dir, { "kai-fa6592": blocked });
+  const a = new HerdrAdapter("codex", { bin: h.bin, dir, pollMs: 30, readyMs: 5000 });
+  await a.start(options("/work/demo"));
+  const sent = a.prompt("work");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!h.calls().some((c) => c[1] === "prompt"), "nothing is typed while the agent asks");
+  // The user answers in Herdr.
+  writeFileSync(join(dir, "state.json.answered"), "");
+  await sent;
+  assert.ok(h.calls().some((c) => c[1] === "prompt" && c[3] === "work"));
+  a.detach();
+
+  const dir2 = tmp(), h2 = fakeHerdr(dir2, { "kai-fa6592": blocked });
+  const b = new HerdrAdapter("codex", { bin: h2.bin, dir: dir2, pollMs: 30, readyMs: 200 });
+  await b.start(options("/work/demo"));
+  await assert.rejects(b.prompt("work"), /waiting for an answer in Herdr/);
+  assert.ok(!h2.calls().some((c) => c[1] === "prompt"));
+  b.detach();
 });
