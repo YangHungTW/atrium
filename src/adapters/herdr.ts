@@ -121,46 +121,8 @@ export class HerdrAdapter implements AgentAdapter {
     await this.#poll();
   }
 
-  /** The vendor CLI's arguments: the office MCP bridge, and read-only for the manager. */
   #args(opts: StartOptions): string[] {
-    const env = { OPENPLAN_HUB_URL: opts.office.hubUrl, OPENPLAN_AGENT_ID: opts.office.agentId, OPENPLAN_ROLE: opts.office.role };
-    const dir = join(this.#opts.dir, this.#name);
-    mkdirSync(dir, { recursive: true });
-    if (this.platform === "claude") {
-      const mcp = join(dir, "mcp.json"), settings = join(dir, "settings.json");
-      writeFileSync(mcp, JSON.stringify({ mcpServers: { office: { command: process.execPath, args: [opts.office.script], env } } }));
-      // Only the project's settings plus these: the user's plugins cost ~100k tokens a turn. Herdr's
-      // hook is kept so that Herdr reads the state from Claude Code itself, not from the screen.
-      const hook = join(homedir(), ".claude/hooks/herdr-agent-state.sh");
-      writeFileSync(settings, JSON.stringify({
-        // The office tools are the office's own: never a question for the user, also in plan mode.
-        permissions: { allow: ["mcp__office", "mcp__office__*"] },
-        hooks: { SessionStart: [{ matcher: "^(startup|resume|clear|compact|fork)$", hooks: [{ type: "command", command: `bash '${hook}' session`, timeout: 10 }] }] },
-      }));
-      const args = ["--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "project", "--settings", settings, "--allowedTools", "mcp__office"];
-      if (opts.readOnly) args.push("--permission-mode", "plan");
-      if (opts.model) args.push("--model", opts.model);
-      return args;
-    }
-    if (this.platform === "codex") {
-      const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(",")}}`;
-      const args = [
-        "-c", `mcp_servers.office.command=${JSON.stringify(process.execPath)}`,
-        "-c", `mcp_servers.office.args=${JSON.stringify([opts.office.script])}`,
-        "-c", `mcp_servers.office.env=${toml(env)}`,
-        "-c", "mcp_servers.office.default_tools_approval_mode=\"approve\"",
-        // The hub made this folder (a worktree) or the user chose it: no trust question for it.
-        "-c", `projects.${JSON.stringify(opts.cwd)}.trust_level="trusted"`,
-        "-c", "check_for_update_on_startup=false",
-        "-s", opts.readOnly ? "read-only" : "workspace-write",
-      ];
-      if (opts.model) args.push("-m", opts.model);
-      return args;
-    }
-    // Antigravity takes MCP servers only from its own configuration.
-    const args = opts.readOnly ? ["--mode", "plan"] : [];
-    if (opts.model) args.push("--model", opts.model);
-    return args;
+    return vendorArgs(this.platform, join(this.#opts.dir, this.#name), opts, "herdr");
   }
 
   async prompt(text: string): Promise<void> {
@@ -252,4 +214,51 @@ export class HerdrAdapter implements AgentAdapter {
     this.#status = status;
     this.#events.emit({ type: "status", status });
   }
+}
+
+/**
+ * The vendor CLI's arguments: the office MCP bridge, and read-only for the manager. `dir` holds
+ * the agent's launch files. `runtime` is what runs the terminal: Herdr (the TUI) reads Claude
+ * Code's state through its hook; herdr-core hears it from the program itself.
+ */
+export function vendorArgs(platform: Platform, dir: string, opts: StartOptions, runtime: "herdr" | "hc"): string[] {
+  const env = { OPENPLAN_HUB_URL: opts.office.hubUrl, OPENPLAN_AGENT_ID: opts.office.agentId, OPENPLAN_ROLE: opts.office.role };
+  mkdirSync(dir, { recursive: true });
+  if (platform === "claude") {
+    const mcp = join(dir, "mcp.json"), settings = join(dir, "settings.json");
+    writeFileSync(mcp, JSON.stringify({ mcpServers: { office: { command: process.execPath, args: [opts.office.script], env } } }));
+    // Only the project's settings plus these: the user's plugins cost ~100k tokens a turn. Herdr's
+    // hook is kept so that Herdr reads the state from Claude Code itself, not from the screen.
+    const hook = join(homedir(), ".claude/hooks/herdr-agent-state.sh");
+    writeFileSync(settings, JSON.stringify({
+      // The office tools are the office's own: never a question for the user, also in plan mode.
+      permissions: { allow: ["mcp__office", "mcp__office__*"] },
+      ...(runtime === "herdr" ? { hooks: { SessionStart: [{ matcher: "^(startup|resume|clear|compact|fork)$", hooks: [{ type: "command", command: `bash '${hook}' session`, timeout: 10 }] }] } } : {}),
+    }));
+    const args = ["--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "project", "--settings", settings, "--allowedTools", "mcp__office"];
+    if (opts.readOnly) args.push("--permission-mode", "plan");
+    if (opts.model) args.push("--model", opts.model);
+    return args;
+  }
+  if (platform === "codex") {
+    const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(",")}}`;
+    const args = [
+      // A shared Codex daemon would run its commands outside herdr-core's terminal.
+      ...(runtime === "hc" ? ["--no-daemon"] : []),
+      "-c", `mcp_servers.office.command=${JSON.stringify(process.execPath)}`,
+      "-c", `mcp_servers.office.args=${JSON.stringify([opts.office.script])}`,
+      "-c", `mcp_servers.office.env=${toml(env)}`,
+      "-c", "mcp_servers.office.default_tools_approval_mode=\"approve\"",
+      // The hub made this folder (a worktree) or the user chose it: no trust question for it.
+      "-c", `projects.${JSON.stringify(opts.cwd)}.trust_level="trusted"`,
+      "-c", "check_for_update_on_startup=false",
+      "-s", opts.readOnly ? "read-only" : "workspace-write",
+    ];
+    if (opts.model) args.push("-m", opts.model);
+    return args;
+  }
+  // Antigravity takes MCP servers only from its own configuration.
+  const args = opts.readOnly ? ["--mode", "plan"] : [];
+  if (opts.model) args.push("--model", opts.model);
+  return args;
 }

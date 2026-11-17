@@ -15,6 +15,8 @@ import { CodexAdapter } from "../adapters/codex.ts";
 import { AgyAdapter } from "../adapters/agy.ts";
 import { DemoAdapter, demoAccount } from "../adapters/demo.ts";
 import { HerdrAdapter, herdrCli, herdrName } from "../adapters/herdr.ts";
+import { HcAdapter } from "../adapters/hc.ts";
+import { answerNeed, needs } from "./needs.ts";
 import { WorldBridge } from "./world.ts";
 import type { Platform } from "../core/types.ts";
 
@@ -32,6 +34,12 @@ const PROJECTS = process.env.OPENPLAN_PROJECTS ? resolve(process.env.OPENPLAN_PR
 // "herdr": every agent runs in its own terminal under Herdr, and the user meets the office in
 // Herdr World (cards at its reception) instead of this page. OPENPLAN_HERDR_SESSION names a Herdr session.
 const HERDR = process.env.OPENPLAN_RUNTIME === "herdr";
+// "hc": the same in herdr-core, the runtime under the Herdr app, where the agents show up in the
+// app's window and what needs the user is shown by the Openplan mod (herdr-app/ in this repository).
+// OPENPLAN_HC_SESSION names an hc session of its own, apart from the user's core.
+const HC = process.env.OPENPLAN_RUNTIME === "hc";
+/** Agents run in terminals that are the user's to watch and answer, and that outlive the hub. */
+const TERMINALS = HERDR || HC;
 const HERDR_SESSION = process.env.OPENPLAN_HERDR_SESSION || undefined;
 const herdr = herdrCli({ session: HERDR_SESSION });
 
@@ -43,6 +51,7 @@ const hub = new Hub({
   createAdapter: (platform: Platform) =>
     DEMO ? new DemoAdapter(platform)
       : HERDR ? new HerdrAdapter(platform, { session: HERDR_SESSION, dir: join(DATA_DIR, "herdr") })
+      : HC ? new HcAdapter(platform, { session: process.env.OPENPLAN_HC_SESSION || undefined, dir: join(DATA_DIR, "hc") })
       : platform === "claude" ? new ClaudeAdapter() : platform === "codex" ? new CodexAdapter() : new AgyAdapter(),
   // Fake agents write nothing, so the demo needs no worktrees.
   worktreeRoot: DEMO || process.env.OPENPLAN_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
@@ -54,10 +63,10 @@ const hub = new Hub({
   // The manager hires by itself; this is how large it may let the office grow.
   maxWorkers: Number(process.env.OPENPLAN_MAX_WORKERS) > 0 ? Number(process.env.OPENPLAN_MAX_WORKERS) : undefined,
   checkAccount: !ACCOUNTS ? undefined : DEMO ? demoAccount : checkAccount,
-  briefManager: HERDR,
-  turnsSurviveRestart: HERDR,
+  briefManager: TERMINALS,
+  turnsSurviveRestart: TERMINALS,
   // Antigravity reads MCP servers only from its own global configuration, so in a terminal it would have no office tools.
-  unsupported: HERDR ? { agy: "Antigravity in Herdr gets no office tools yet (it reads MCP servers only from its global configuration)." } : undefined,
+  unsupported: TERMINALS ? { agy: "Antigravity in Herdr gets no office tools yet (it reads MCP servers only from its global configuration)." } : undefined,
 });
 const world = HERDR && process.env.OPENPLAN_WORLD !== "0"
   ? new WorldBridge(hub, {
@@ -67,6 +76,9 @@ const world = HERDR && process.env.OPENPLAN_WORLD !== "0"
       log: (m) => console.error(m),
     })
   : undefined;
+
+/** Needs the user put aside (a plan left on its branch): not shown again while the hub runs. */
+const dismissed = new Set<string>();
 
 const clients = new Set<ServerResponse>();
 hub.on((event) => {
@@ -110,12 +122,15 @@ const server = createServer(async (req, res) => {
       req.on("close", () => clients.delete(res));
       return;
     }
+    if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub, dismissed) });
     if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });
     if (req.method !== "POST") return json(res, 404, { error: "not found" });
     const body = await readJson(req);
     const [, api, name, id] = url.pathname.split("/");
     if (api !== "api") return json(res, 404, { error: "not found" });
 
+    if (name === "needs" && id === "answer") { await answerNeed(hub, String(body.id ?? ""), String(body.text ?? "")); return json(res, 200, { ok: true }); }
+    if (name === "needs" && id === "dismiss") { dismissed.add(String(body.id ?? "")); return json(res, 200, { ok: true }); }
     if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
     if (name === "office") return json(res, 200, { result: await officeTool(id, body) });
     if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role }));

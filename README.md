@@ -480,6 +480,26 @@ withdraw a card it no longer needs: dismiss it at reception. Claude Code asks on
 folder whether to trust it; answer it in the terminal. Spend and account lights are not
 collected in this mode (World shows its own).
 
+## Running on the Herdr app (work in progress, branch `herdr-app`)
+
+With `OPENPLAN_RUNTIME=hc` every agent runs as the vendor's own interactive CLI in a terminal of
+[herdr-core](https://github.com/herdrdev/herdr-core) (`hc`), the runtime under the
+[Herdr app](https://herdr.dev). It shows up in the app's window like an agent you started there:
+one space per project (the manager's is `HQ`), one tab per agent. In an office layout such as
+[Office for Herdr](https://github.com/DustyPolk/herdr-office) each one is a coworker at a desk.
+
+- The agents are started with `hc run --keep` and the app's `herdr.space` / `herdr.tab` labels,
+  with the office tools on their command line. They outlive the hub, which picks them up again.
+- herdr-core refuses to type into a question on an agent's screen, so a task waits until you have
+  answered it there.
+- What needs you (a plan to approve, a finished plan to land, a worker's question) is listed at
+  `GET /api/needs` and answered with `POST /api/needs/answer {id, text}` (`approve`,
+  `gate: <command>`, `land`, or any text as a reason or a reply); `POST /api/needs/dismiss {id}`
+  puts one aside. A mod for the app that shows this list is still to be written.
+- `OPENPLAN_HC_SESSION` names an hc session apart from your own core.
+
+Not yet run against a real herdr-core: only against a stand-in in the tests.
+
 ## Commands
 
 | Action | Claude Code | Codex | agy |

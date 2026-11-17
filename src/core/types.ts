@@ -79,6 +79,8 @@ export interface StartOptions {
   name?: string;
   /** A short label for where the agent works, for runtimes that show one (Herdr's workspace label). */
   label?: string;
+  /** The project the agent works in ("HQ" for the manager), for runtimes that group agents by one (a Herdr app space). */
+  space?: string;
 }
 
 export interface AgentAdapter {

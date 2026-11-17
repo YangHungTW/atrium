@@ -347,6 +347,7 @@ export class Hub {
         readOnly: employee.role === "manager",
         name: employee.name,
         label: employee.role === "manager" ? `HQ · ${employee.name}` : `${employee.name} · ${employee.cwd.split(sep).pop()}`,
+        space: employee.role === "manager" ? "HQ" : employee.cwd.split(sep).pop(),
         office: { script: this.#opts.officeScript, hubUrl: this.#opts.hubUrl, agentId: employee.id, role: employee.role },
       });
     } catch (e: any) {
