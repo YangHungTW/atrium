@@ -24,6 +24,8 @@ export interface HcOptions {
   pollMs?: number;
   /** How long a prompt waits for an agent that is asking the user something. */
   readyMs?: number;
+  /** The herdr-app executable, to name the agent's space and tab (default: ~/.local/bin/herdr-app); false: leave the app's own names. */
+  app?: string | false;
 }
 
 /** What herdr-core says about one terminal (the fields the adapter uses). */
@@ -110,6 +112,7 @@ export class HcAdapter implements AgentAdapter {
         "--label", `openplan.agent=${opts.office.agentId}`,
         "--", BIN[this.platform], ...vendorArgs(this.platform, join(this.#opts.dir, this.#name), opts, "hc"),
       ]);
+      void this.#nameInApp(spaceId(opts.space ?? "office"), opts.space, opts.name);
     }
     this.#started = true;
     this.#timer = setInterval(() => void this.#poll(), this.#opts.pollMs ?? 1500);
@@ -159,6 +162,23 @@ export class HcAdapter implements AgentAdapter {
   detach(): void {
     clearInterval(this.#timer);
     this.#timer = undefined;
+  }
+
+  /**
+   * The app calls a space after its first terminal's folder (a worktree) and a tab by its number:
+   * give them the project's and the employee's names. The app takes a moment to show a new
+   * terminal, and may not be open at all, which is fine.
+   */
+  async #nameInApp(space: string, spaceName?: string, tabName?: string): Promise<void> {
+    if (this.#opts.app === false) return;
+    const bin = this.#opts.app ?? join(homedir(), ".local/bin/herdr-app");
+    const run = (args: string[]) => new Promise<boolean>((resolve) => execFile(bin, ["do", ...args], { timeout: 10_000 }, (err) => resolve(!err)));
+    for (let i = 0; i < 8; i++) {
+      await new Promise((r) => setTimeout(r, this.#opts.pollMs ?? 1500));
+      if (tabName && !(await run(["tab.rename", "--id", this.#name, "--name", tabName]))) continue;
+      if (spaceName) await run(["space.rename", "--id", space, "--name", spaceName]);
+      return;
+    }
   }
 
   async #get(): Promise<HcTerminal> {

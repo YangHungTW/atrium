@@ -86,7 +86,7 @@ test("a space id is made of the project's name", () => {
 test("a codex worker starts as a kept herdr-core terminal in its project's space, with the office tools, and runs a turn to its end", async () => {
   const dir = tmp(), h = fakeHc(dir);
   process.env.HC_TERMINAL_ID = "t99"; // the hub itself may have been started from an hc terminal
-  const a = new HcAdapter("codex", { bin: h.bin, session: "lab", dir, pollMs: 30 });
+  const a = new HcAdapter("codex", { app: false, bin: h.bin, session: "lab", dir, pollMs: 30 });
   const events: AgentEvent[] = [];
   a.on((e) => events.push(e));
   await a.start(options("/work/demo"));
@@ -118,7 +118,7 @@ test("a codex worker starts as a kept herdr-core terminal in its project's space
 
 test("a claude manager starts in the HQ space, in plan mode, without the Herdr TUI's hook", async () => {
   const dir = tmp(), h = fakeHc(dir);
-  const a = new HcAdapter("claude", { bin: h.bin, dir, pollMs: 30 });
+  const a = new HcAdapter("claude", { app: false, bin: h.bin, dir, pollMs: 30 });
   await a.start(options("/work", "manager"));
   const run = h.calls().find((c) => c.args[0] === "run")!;
   assert.equal(run.session, null);
@@ -134,7 +134,7 @@ test("a claude manager starts in the HQ space, in plan mode, without the Herdr T
 
 test("an agent that outlived the hub is picked up, not started again; a finished one of that name is replaced", async () => {
   const dir = tmp(), h = fakeHc(dir, { "kai-fa6592": { address: "t4", name: "kai-fa6592", state: "live", status: { state: "working" }, busy: 3, reported: true } });
-  const a = new HcAdapter("codex", { bin: h.bin, dir, pollMs: 30 });
+  const a = new HcAdapter("codex", { app: false, bin: h.bin, dir, pollMs: 30 });
   const events: AgentEvent[] = [];
   a.on((e) => events.push(e));
   await a.start(options("/work/demo"));
@@ -144,7 +144,7 @@ test("an agent that outlived the hub is picked up, not started again; a finished
   a.detach();
 
   const dir2 = tmp(), h2 = fakeHc(dir2, { "kai-fa6592": { address: "t4", name: "kai-fa6592", state: "finished", status: null } });
-  const b = new HcAdapter("codex", { bin: h2.bin, dir: dir2, pollMs: 30 });
+  const b = new HcAdapter("codex", { app: false, bin: h2.bin, dir: dir2, pollMs: 30 });
   await b.start(options("/work/demo"));
   const cmds = h2.calls().map((c) => c.args[0]);
   assert.ok(cmds.indexOf("rm") < cmds.indexOf("run"), "the finished one is removed first");
@@ -154,7 +154,7 @@ test("an agent that outlived the hub is picked up, not started again; a finished
 
 test("an agent that has not reported yet is starting; one that exits mid-turn goes offline as failed; firing ends and removes it", async () => {
   const dir = tmp(), h = fakeHc(dir);
-  const a = new HcAdapter("codex", { bin: h.bin, dir, pollMs: 30 });
+  const a = new HcAdapter("codex", { app: false, bin: h.bin, dir, pollMs: 30 });
   const events: AgentEvent[] = [];
   a.on((e) => events.push(e));
   await a.start(options("/work/demo"));
@@ -172,7 +172,7 @@ test("an agent that has not reported yet is starting; one that exits mid-turn go
 test("a prompt hc refuses because the agent asks something waits until the user has answered", async () => {
   const blocked = { address: "t4", name: "kai-fa6592", state: "live", status: { state: "blocked", kind: "question" }, reported: true };
   const dir = tmp(), h = fakeHc(dir, { "kai-fa6592": blocked });
-  const a = new HcAdapter("codex", { bin: h.bin, dir, pollMs: 30, readyMs: 5000 });
+  const a = new HcAdapter("codex", { app: false, bin: h.bin, dir, pollMs: 30, readyMs: 5000 });
   await a.start(options("/work/demo"));
   const sent = a.prompt("work");
   await new Promise((r) => setTimeout(r, 300));
@@ -184,8 +184,32 @@ test("a prompt hc refuses because the agent asks something waits until the user 
   a.detach();
 
   const dir2 = tmp(), h2 = fakeHc(dir2, { "kai-fa6592": blocked });
-  const b = new HcAdapter("codex", { bin: h2.bin, dir: dir2, pollMs: 30, readyMs: 200 });
+  const b = new HcAdapter("codex", { app: false, bin: h2.bin, dir: dir2, pollMs: 30, readyMs: 200 });
   await b.start(options("/work/demo"));
   await assert.rejects(b.prompt("work"), /waiting for an answer in Herdr/);
   b.detach();
+});
+
+test("a new agent's space and tab get the project's and the employee's names in the app, once the app shows them", async () => {
+  const dir = tmp(), h = fakeHc(dir);
+  // A stand-in herdr-app: it does not know the tab on the first try.
+  const app = join(dir, "herdr-app"), log = join(dir, "app.log");
+  writeFileSync(app, `#!${process.execPath}
+const fs = require("node:fs");
+const n = fs.existsSync(${JSON.stringify(log)}) ? fs.readFileSync(${JSON.stringify(log)}, "utf8").split("\\n").filter(Boolean).length : 0;
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+if (n === 0) { console.log(JSON.stringify({ error: "no tab" })); process.exit(1); }
+console.log(JSON.stringify({ ok: true }));
+`);
+  chmodSync(app, 0o755);
+  const a = new HcAdapter("codex", { bin: h.bin, dir, pollMs: 30, app });
+  await a.start(options("/work/demo"));
+  const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
+  await until(() => calls().length >= 3);
+  assert.deepEqual(calls(), [
+    ["do", "tab.rename", "--id", "kai-fa6592", "--name", "Kai"],
+    ["do", "tab.rename", "--id", "kai-fa6592", "--name", "Kai"],
+    ["do", "space.rename", "--id", "openplan-demo", "--name", "demo"],
+  ]);
+  a.detach();
 });

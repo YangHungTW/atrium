@@ -492,13 +492,27 @@ one space per project (the manager's is `HQ`), one tab per agent. In an office l
   with the office tools on their command line. They outlive the hub, which picks them up again.
 - herdr-core refuses to type into a question on an agent's screen, so a task waits until you have
   answered it there.
-- What needs you (a plan to approve, a finished plan to land, a worker's question) is listed at
-  `GET /api/needs` and answered with `POST /api/needs/answer {id, text}` (`approve`,
-  `gate: <command>`, `land`, or any text as a reason or a reply); `POST /api/needs/dismiss {id}`
-  puts one aside. A mod for the app that shows this list is still to be written.
+- What needs you (a plan to approve, a finished plan to land, a worker's question) is shown by the
+  `openplan` mod in the app's window, beside the office: open a row to read it, answer with a
+  button or in your own words (`gate: <command>`, a reason for sending a plan back, a reply).
+  The mod reads `GET /api/needs` on the hub and posts to `/api/needs/answer` and
+  `/api/needs/dismiss`; it reaches nothing else.
 - `OPENPLAN_HC_SESSION` names an hc session apart from your own core.
 
-Not yet run against a real herdr-core: only against a stand-in in the tests.
+Set it up once the Herdr app and the office layout are installed:
+
+```sh
+node herdr-app/install.mjs            # --hub http://127.0.0.1:4800 --base office --width 340
+herdr-app do layout.switch --name openplan-office
+OPENPLAN_RUNTIME=hc npm start
+```
+
+The installer copies the mod to `~/.config/herdr-app/mods/openplan` and writes the layout
+`openplan-office`: your installed `office` layout with the mod to the right of the office.
+
+Run for real with herdr-core 0.1.21 and the Herdr app 0.1.16: a Codex worker and a Claude manager
+start, report their state, show up in the office, and a plan goes from approval to a passed gate.
+The mod's buttons have been looked at in the window but not yet clicked.
 
 ## Commands
 
