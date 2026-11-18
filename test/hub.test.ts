@@ -561,7 +561,7 @@ test("plan items are integrated into the plan branch; dependents start from it; 
   hub.reportDone(a.id, "PASS");
   mika.finish();
   assert.equal(plan.status, "done");
-  assert.match(mgr.prompts[0], new RegExp(`The integrated result is on branch ${plan.branch} in ${root}[\\s\\S]*Land button`));
+  assert.match(mgr.prompts[0], new RegExp(`The integrated result is on branch ${plan.branch} in ${root}[\\s\\S]*lands it from the Openplan panel`));
   assert.equal(headOf(root), before, "the user's checkout has not moved");
   assert.ok(!existsSync(join(root, "lib.js")));
   assert.deepEqual(git(root, ["branch", "--list", "openplan/item-*"]), "", "item branches are gone once integrated");

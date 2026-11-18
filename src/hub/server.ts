@@ -87,10 +87,19 @@ function settingsView() {
   };
 }
 
+/** What the panel needs to know besides the needs: is there a manager, and who could be hired as one. */
+function officeView() {
+  const s = hub.settings.platforms;
+  return {
+    manager: hub.manager?.name ?? null,
+    managerPlatforms: ALL_PLATFORMS.filter((id) => !UNSUPPORTED[id] && s[id].enabled && s[id].manager).map((id) => ({ id, label: PLATFORM_LABEL[id] })),
+  };
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", hubUrl);
   try {
-    if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub) });
+    if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub), office: officeView() });
     if (req.method === "GET" && url.pathname === "/api/settings") return json(res, 200, settingsView());
     if (req.method === "GET" && url.pathname === "/api/state") return json(res, 200, hub.snapshot());
     if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });

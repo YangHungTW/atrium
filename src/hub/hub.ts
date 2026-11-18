@@ -618,7 +618,7 @@ export class Hub {
     await this.#adapters.get(employeeId)!.prompt(prompt);
   }
 
-  /** Keep something that was said and tell the UI. */
+  /** Keep something that was said. */
   #note(s: Omit<Said, "at">): void {
     if (!s.text) return;
     const said: Said = { ...s, text: s.text.length > SAID_MAX_CHARS ? `${s.text.slice(0, SAID_MAX_CHARS)}\n… (cut here; ${s.text.length - SAID_MAX_CHARS} more characters)` : s.text, at: Math.max(Date.now(), (this.#said.at(-1)?.at ?? 0) + 1) };
@@ -859,7 +859,7 @@ export class Hub {
         ``,
         ...lines,
         ...gateLines,
-        ...(plan.branch ? [``, `The integrated result is on branch ${plan.branch} in ${plan.repos!.join(", ")}. It is not in the user's checkout (read it with git -C <repository> diff HEAD...${plan.branch}): ${stuck ? "nothing can be landed until the plan is done" : "the user lands it with the Land button in the Plans section"}.`] : []),
+        ...(plan.branch ? [``, `The integrated result is on branch ${plan.branch} in ${plan.repos!.join(", ")}. It is not in the user's checkout (read it with git -C <repository> diff HEAD...${plan.branch}): ${stuck ? "nothing can be landed until the plan is done" : "the user lands it from the Openplan panel in the Herdr app"}.`] : []),
         ``,
         gateFailed
           ? `Every item was reported done, but the result does not pass the gate, so the plan is not done. Decide what to do: retry_item(plan_id, item_id, note) for the item whose work causes the failure, with a note saying what to fix (its worker continues from the integrated result, and the gate runs again once all items are done); retry_item(plan_id, "${GATE_ID}") only if the failure looks transient; cancel_plan(plan_id) and tell the user why; or ask_user if the gate command itself looks wrong, because only the user can change it.`
@@ -1200,7 +1200,7 @@ export class Hub {
     if (!m || task.createdBy !== m.id || !worker || task.planId) return; // plan items report as one message when the plan ends
     this.assign({
       assigneeId: m.id, title: `Report from ${worker.name}: ${task.title}`, createdBy: "hub",
-      body: `# Report from ${worker.name} (${PLATFORM_LABEL[worker.platform]})\nTask "${task.title}" ended with status: ${task.status}.\n${task.summary ? `Summary: ${task.summary}` : "No summary was given."}${worker.branch && worker.unlanded ? `\nThe changes are on ${worker.name}'s branch ${worker.branch} (${worker.unlanded} commit(s) not in the user's checkout; read them with git -C ${worker.cwd} diff HEAD...${worker.branch}). The user lands them with the Land button next to ${worker.name} in the Team section.` : ""}`,
+      body: `# Report from ${worker.name} (${PLATFORM_LABEL[worker.platform]})\nTask "${task.title}" ended with status: ${task.status}.\n${task.summary ? `Summary: ${task.summary}` : "No summary was given."}${worker.branch && worker.unlanded ? `\nThe changes are on ${worker.name}'s branch ${worker.branch} (${worker.unlanded} commit(s) not in the user's checkout; read them with git -C ${worker.cwd} diff HEAD...${worker.branch}). The user lands them (POST /api/land with this worker's id); tell them so.` : ""}`,
     });
   }
 

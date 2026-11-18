@@ -1,114 +1,90 @@
 # Openplan
 
-A virtual office for managing AI coding agents from different vendors side by side.
-Each agent is an employee with a name, a gender and a desk; you hand out tasks, answer
-their permission requests, and they can message each other across vendors.
+An outer loop for AI coding agents from different vendors. Openplan does not write code: a
+manager agent plans, worker agents in their own git worktrees do the work, and the hub in
+between schedules the plan, **proves the work itself**, follows it until it can be landed,
+and comes to you only for what is yours to decide.
 
-Supported today, each through its own native entry point (no third-party adapters):
+Every agent runs as its vendor's own interactive CLI in a terminal of
+[herdr-core](https://github.com/herdrdev/herdr-core) (`hc`), the runtime under the
+[Herdr app](https://herdr.dev). You watch and answer the agents in the app; Openplan adds a
+panel there with what needs you and the office's settings. There is no other UI.
 
-| Platform | Entry point | Verified version |
+| Platform | Started as | State |
 |---|---|---|
-| Claude Code | `claude -p` in bidirectional stream-json mode | 2.1.319 |
-| Codex | `codex app-server` (JSON-RPC over stdio) | 0.167.0 |
-| Antigravity CLI (`agy`) | `agy acp` (Agent Client Protocol) | 1.5.3 |
-
-Status: early. The hub, the three adapters, a manager agent that delegates, and a first
-version of the 3D office work end to end.
+| Claude Code | `claude` with the office tools in `--mcp-config` | run for real |
+| Codex | `codex --no-daemon` with the office tools in `-c mcp_servers.office…` | run for real |
+| Pi | `pi -e <extension>` that registers the office tools | written and unit-tested, **not yet run with a real Pi** (no provider was signed in) |
+| Antigravity (`agy`) | not possible yet | it reads MCP servers only from its global configuration, so in a terminal it gets no office tools |
 
 ## Requirements
 
-- Node.js 25+ (uses native TypeScript execution and `node:sqlite`; no npm dependencies)
-- The vendor CLIs you want to use, installed and logged in: `claude`, `codex`, `agy`
-- A browser with WebGL; the UI loads three.js from jsdelivr at runtime (the only third-party
-  code in the project)
+- Node.js 25+ (native TypeScript execution and `node:sqlite`; no npm dependencies)
+- The Herdr app with herdr-core (`hc` in `~/.local/bin`)
+- The vendor CLIs you want to use, installed and signed in
 
 ## Run
 
 ```sh
-npm start                  # http://127.0.0.1:4800
-OPENPLAN_DEMO=1 npm start  # fake agents, no vendor CLIs, no tokens (for UI work)
+node herdr-app/install.mjs            # once: the Openplan panel and the layout "openplan-office"
+herdr-app do layout.switch --name openplan-office
+npm start                             # the hub, http://127.0.0.1:4800
 npm test
 ```
+
+The installer copies the mod to `~/.config/herdr-app/mods/openplan` and writes the layout
+`openplan-office`: your installed `office` layout
+([Office for Herdr](https://github.com/DustyPolk/herdr-office)) with the panel to the right
+(`--hub`, `--base`, `--width` change the hub address, the layout it starts from and the
+panel's width). Run it again after updating Openplan.
 
 Environment variables: `OPENPLAN_PORT` (default 4800), `OPENPLAN_DATA` (default `./data`),
 `OPENPLAN_PROJECTS` (the folder your projects live in; default: the first that exists of
 `~/Projects`, `~/projects`, `~/code`, `~/src`, `~/dev`, `~/Developer`, `~/workspace`, else your
 home folder; see [Finding the project](#finding-the-project)), `OPENPLAN_MAX_WORKERS` (how
 many workers the office may hold before the manager stops hiring by itself; default 8),
-`OPENPLAN_CLAUDE_BIN` / `OPENPLAN_CODEX_BIN` / `OPENPLAN_AGY_BIN` to point at a specific binary,
 `OPENPLAN_WORKTREES=0` to let everyone work in the project directory itself (see
 [Worktrees and landing](#worktrees-and-landing)), `OPENPLAN_GATE_TIMEOUT` (seconds, default 600)
-for a plan's gate command (see [Acceptance criteria and the gate](#acceptance-criteria-and-the-gate)),
-`OPENPLAN_PRICES` (a JSON file of your own token prices; see [What it costs](#what-it-costs)),
-`OPENPLAN_ACCOUNTS=0` to stop the hub asking the CLIs whether they are signed in (see
-[Accounts and limits](#accounts-and-limits)).
+for a gate or verify command, `OPENPLAN_ACCOUNTS=0` to stop the hub asking the CLIs whether
+they are signed in, `OPENPLAN_HC_SESSION` for an hc session apart from your own core.
 
-The hub binds to localhost only and has no authentication.
-
-## The office
-
-The UI (`src/ui`) is a low-poly archipelago drawn with three.js primitives; there are no art
-assets. One hex island per project directory, workers stand on their project's island, the
-manager stands at HQ in the middle. Tasks are buildings on the island (grey = queued, yellow
-= running, green = done, red = failed); a dashed arc links the agent who created a task to
-the one doing it, and a card flies along it when work is handed over. A red "!" over
-someone's head means they are waiting for you. Click a person, building or island to see it
-in the panel; click a panel row to fly to it. The right panel holds the manager chat, the
-things that need you, the team, tasks with search, and a live log. The old list UI is still
-served at `/list.html`. Every person and every team carries what they have spent so far, in
-the panel and on their nameplate on the map (see [What it costs](#what-it-costs)). Under
-the panel's title three lights say whether each vendor's CLI is signed in and how its usage
-limits stand (see [Accounts and limits](#accounts-and-limits)).
-
-**Seeing who is doing what, and what they said.** Someone who is working stands at a desk
-and types, with a "…" bubble over their head; under the manager chat a line says what the
-manager is doing right now (the last tool it used). When someone says something meant for
-you, an orange speech bubble appears over their head, with a count when there is more than
-one message, and the same count sits next to their name in the Team list and in the browser
-tab's title. Click the bubble (or the count, or the person) and a balloon opens next to them
-with the exchange so far and a box to answer in: for the manager that is a new instruction,
-for a worker it is the same as "Say". Esc or × closes it.
-
-"Meant for you" is everything the manager says, and what a worker says while it works on
-something you gave it or said to it yourself. What a worker says while working for the
-manager goes to the log and the balloon, without a bubble; the manager is the one who
-reports on that.
-
-The hub keeps what was said (the agents' messages and what you typed to them) in the
-`said` table of the SQLite file in the data folder, so the conversation is still there after
-a reload or a restart: the newest 300 messages of the whole office, each cut at 20,000
-characters, and a person's messages are deleted when they are fired. Which messages you
-have opened is remembered by the browser (`localStorage`), not by the hub, so another
-browser shows them as new again.
+The hub binds to localhost only and has no authentication. One hub runs per data folder: a
+second one started on the same folder is refused and names the first.
 
 ## How it works
 
 ```
-browser UI  ──HTTP/SSE──▶  hub (src/hub)  ──stdio──▶  one adapter per employee (src/adapters)
-                              ▲                              │
-                              └──HTTP── office MCP bridge ◀──┘  (tools every agent gets)
+Herdr app ── Openplan panel ──HTTP──▶  hub (src/hub)  ──hc──▶  one terminal per agent
+                                         ▲                         │
+                                         └──HTTP── office MCP bridge ◀──┘  (tools every agent gets)
 ```
 
-- **Adapters** translate each vendor's protocol into one event stream (`status`, `text`,
-  `tool`, `permission`, `done`, `usage`) and accept the same commands (`prompt`,
-  `interrupt`, `answer`, `stop`). See `src/core/types.ts`.
-- **Hub** owns employees, the per-employee task queue, pending permissions and questions.
-  Tasks are persisted in SQLite; employees are restarted on the next run. In git projects it
-  also owns every worker's worktree and is the only one that commits and merges
-  (`src/hub/git.ts`).
-- **Office MCP bridge** (`src/hub/office-mcp.ts`) is injected into every agent session.
-  Workers get `list_colleagues`, `send_message`, `report_done`, `ask_manager` and `propose`;
-  the manager gets `list_colleagues`, `assign_task`, `convene_meeting`, `submit_plan`,
-  `retry_item`, `cancel_plan`, `answer_question` and `ask_user`. A message to a
-  colleague becomes a task in their queue, so cross-vendor collaboration goes through the hub,
-  where it is visible and rate-limited.
+- **Terminals.** An agent is started with `hc run --keep` and the app's `herdr.space` /
+  `herdr.tab` labels: one space per project (the manager's is `HQ`), one tab per agent. The
+  agents outlive the hub, which picks them up again and follows a running turn to its end.
+  herdr-core refuses to type into a question on an agent's screen, so a task waits until you
+  have answered it there, and the panel tells you that someone is waiting.
+- **Hub.** Owns the employees, each one's task queue, the plans and the questions, in SQLite.
+  In git projects it also owns every worker's worktree and is the only one that commits and
+  merges (`src/hub/git.ts`).
+- **Office MCP bridge** (`src/hub/office-mcp.ts`). Workers get `list_colleagues`,
+  `send_message`, `report_done`, `ask_manager` and `propose`; the manager gets
+  `list_colleagues`, `list_projects`, `hire_worker`, `assign_task`, `convene_meeting`,
+  `submit_plan`, `retry_item`, `cancel_plan`, `answer_question` and `ask_user`.
+- **Panel** (`herdr-app/mods/openplan`). Lists what needs you (a plan to approve, a finished
+  plan to land, a worker's question, an agent stuck at a question in its terminal): open a row
+  to read it, answer with a button or in your own words (`gate: <command>`, a reason for
+  sending a plan back, a reply). "settings" switches to the [settings](#settings). It reads
+  `GET /api/needs` and `/api/settings` and posts to `/api/needs/answer`, `/api/needs/dismiss`
+  and `/api/settings`; it reaches nothing else.
 
 ## The manager
 
-Hire one employee with role `manager` (any platform): with nobody hired, the Manager section
-offers one button per platform. It needs no folder: it is started in your projects folder,
-in that vendor's read-only mode (Codex `read-only` sandbox, Claude Code `plan`, agy `plan`),
-so it can read your projects but not change them. Then type what you want in the Manager box:
+Hire one employee with role `manager`: with no manager in the office, the panel offers one
+button per platform that the [settings](#settings) allow as manager. It needs no folder: it is
+started in your projects folder, read-only (Codex `read-only` sandbox, Claude Code `plan`, Pi
+with no tool that writes), so it can read your projects but not change them. It gets a tab in
+the space `HQ`; type what you want there, in its own terminal:
 
 1. Your instruction becomes a task for the manager, who reads the code if needed and calls
    `assign_task` once per piece of work. Each call queues a task for a worker.
@@ -167,24 +143,17 @@ answer; both reports were back 50 seconds after the instruction. The git project
 stayed untouched (the change sat on the worker's branch); the other folder is not a git
 checkout, so its new file was written in place.
 
-**Voice.** The microphone button next to Send (or holding the space bar anywhere outside a
-text field) dictates into the manager box with the browser's Web Speech API; Enter sends,
-Shift+Enter is a newline, and "auto-send" sends as soon as you stop talking. Language is
-picked from the browser and remembered. Chrome, Edge and Safari support it on localhost;
-Chrome sends the audio to Google for recognition, so skip it if that matters to you.
-Firefox shows no button.
-
 ### Triage and meetings
 
 The manager triages every instruction. Small, clear work is assigned directly. Large or
 unclear work goes through a meeting:
 
 1. `convene_meeting(topic, brief)` gives every available worker (up to 4) a "Meeting" task:
-   read the code, call `propose(text)` once, change nothing. Attendees gather at HQ on the map.
+   read the code, call `propose(text)` once, change nothing.
 2. When every attendee has proposed or ended their turn, the manager gets one "Meeting
    results" message with all proposals.
-3. The manager merges them and calls `submit_plan(title, items, gate)`. The plan shows up under
-   "Needs you" with one line per task, each task's acceptance criteria and the gate command;
+3. The manager merges them and calls `submit_plan(title, items, gate)`. The plan shows up in the
+   panel with one line per task, each task's acceptance criteria, its verify command and the gate;
    nothing is assigned until you approve it. A rejection
    (with an optional reason) goes back to the manager as a message.
 
@@ -245,12 +214,12 @@ linked worktree under `<data>/worktrees/` and the hub does all the git:
   branch and a retry continues from there.
 - **Other tasks** (direct assignments, messages) are committed on the worker's own branch
   `openplan/desk-<name>-<id>`, which restarts from your HEAD whenever it holds nothing unlanded.
-- **Landing is yours.** Nothing reaches your checkout by itself. A finished plan shows its
-  branch and a **Land** button in the Plans section; a worker with unlanded commits shows one
-  in the Team section. Land runs a normal `git merge` of that branch into whatever you have
+- **Landing is yours.** Nothing reaches your checkout by itself. A finished plan is listed
+  in the panel with a **land** button (`POST /api/land` with `planId`, or with `employeeId` for
+  a worker's own branch). Land runs a normal `git merge` of that branch into whatever you have
   checked out; if git refuses (conflicts with your own changes, a dirty file in the way) the
-  merge is aborted and you see the error. A stuck or cancelled plan cannot be landed from the
-  UI; its branch stays in the repository for you to inspect or merge by hand.
+  merge is aborted and you see the error. A stuck or cancelled plan cannot be landed;
+  its branch stays in the repository for you to inspect or merge by hand.
 
 Things to know:
 
@@ -316,15 +285,14 @@ How the gate runs:
   and the end of the output, and can `retry_item(plan_id, item_id, note)` on the item that
   caused it (a `done` item can be reopened only in this situation; its worker continues from
   the integrated result and gets the gate output), `retry_item(plan_id, "gate")` when the
-  failure was transient, cancel, or ask you. In the Plans section you see the result and the
-  output, and **Re-run** lets you run it again or correct the command.
+  failure was transient, cancel, or ask you. `POST /api/gate` with `planId` (and
+  optionally a corrected `gate`) runs it again.
 - A hub restart while the gate is running starts the gate over.
 
-What this does not do yet: nothing stops the manager from giving the check to the same worker
-who wrote the code (it is only told not to), criteria are checked by an agent rather than
-turned into commands, the gate is one command per plan, not per item, and reopening a done
-item after a failed gate does not re-run the check items that depend on it (the gate itself
-runs again).
+What this does not do yet: reopening a done item after a failed gate does not re-run the
+check items that depend on it (the gate itself runs again). Per-item commands and the rule
+that a check is not done by an author are described under
+[What keeps the loop honest](#what-keeps-the-loop-honest).
 
 Verified end to end on 2026-11-12 with a Codex manager, an agy worker and a Codex worker. The
 manager proposed two parallel items and a check, each with concrete criteria, and the gate
@@ -335,209 +303,77 @@ read the output ("the gate failed because `CHANGELOG.md` is missing") and reopen
 with `retry_item`; its worker added the file on top of the integrated result, the gate ran
 again and passed, and only then could the plan be landed.
 
-## What it costs
+## What keeps the loop honest
 
-After each person's name stands what they have used since they were hired, in US dollars;
-each project's team (the workers on one island) has the sum, and the top of the panel has the
-office's. Hover a figure for the tokens behind it. The numbers are kept in SQLite: they
-survive a restart, and someone you fire stays in their team's total ("≈$0.03 of it by Ken,
-who left"). The manager is counted on its own row and in the office total, not in any team.
+An agent saying "done" proves nothing, and an agent that stops saying anything must not hold
+the office up for ever. What the hub does about it, in its own code rather than in a prompt:
 
-Where a figure comes from decides how it is written:
+- **Verify commands.** A work item may carry `verify`: one shell command that proves it (a
+  test file, a build). You see it in the plan card as a line starting with `$` and approve it
+  with the plan. When the worker's turn ends the hub runs it in the worker's directory, with
+  your permissions and no prompt: only exit code 0 lets the item be integrated. A failure
+  goes back to the same worker once, with the command's output; a second failure fails the
+  item and the manager hears. In a worktree, what the worker made is committed first and what
+  the command left behind (build output, logs) is thrown away, so it is never integrated.
+- **The gate** proves the whole result the same way, once every item is done (above).
+- **Independent checks.** A check item may not be given to a worker who wrote any of the work
+  it checks: the plan is refused and the manager is told who can take it, or to hire a second
+  worker (on another platform when it can: it sees other mistakes).
+- **The round.** Every 30 seconds the hub goes round the office. A task that has run longer
+  than the task limit (60 minutes; time spent waiting for you in the terminal not counted) is
+  told to stop and fails with that reason; if the agent has not stopped a minute later the
+  hub closes the turn itself. Work queued for someone whose terminal is gone fails after a
+  minute. Either way the plan gets stuck and the manager hears, instead of hanging.
+- **Waiting on you.** An agent that sits at a question in its terminal (a permission, a
+  choice) for longer than three minutes is listed in the panel. The hub does not answer it.
+- **Limits.** At most six workers are on a turn at once, and at most three per platform;
+  work over the limit waits in the queue. The manager is never held back.
+- **Restarts.** Plans, tasks, open questions and what you put aside are in SQLite. A gate
+  that was running starts over; a turn that was running is followed to its end.
 
-| Shown | Meaning | Who |
+What still rests on an agent's word: a check item's PASS (a review cannot be reduced to an
+exit code), and a work item without a verify command.
+
+## Settings
+
+The panel's "settings" view changes these while the office runs; the hub goes by them from
+its next decision and keeps them in its data folder. The same over HTTP: `GET /api/settings`,
+and `POST /api/settings` with only what changes, e.g.
+`{"platforms": {"pi": {"manager": true, "worker": false, "model": "anthropic/claude-haiku-5-5"}}}`.
+
+| Setting | Default | Meaning |
 |---|---|---|
-| `$0.47` | the agent's own CLI reported this amount | Claude Code (`total_cost_usd`, at API list prices) |
-| `≈$0.02` | the CLI reported only tokens; the hub priced them from a list | Codex, agy |
-| `45k tok` | tokens of a model the price list does not know: counted, never priced by guessing | e.g. a Claude or open model run through agy |
-| `≈$2.00+` | an amount, plus some tokens that could not be priced | mixed |
+| per platform: `enabled` | on | off: nobody is hired on it, its workers get no new work, its CLI is not asked about its account |
+| per platform: `manager`, `worker`, `checker` | all on | what it may be hired as, and whether its workers may be given check items |
+| per platform: `model` | the CLI's own | the model a new hire gets when none is named (Pi: `provider/model`, which also decides which provider's sign-in is checked) |
+| per platform: `maxConcurrent` | 3 | how many of its workers may be on a turn at once |
+| `maxConcurrent` | 6 | the same for the whole office |
+| `taskTimeoutMin` | 60 | the task limit of the round; 0 for none |
+| `waitingAlertMin` | 3 | how long an agent waits in its terminal before the panel lists it |
+| `independentChecks` | on | whether a check by an author is refused |
 
-**These are API list prices, not your bill.** On a ChatGPT, Google AI or Claude subscription
-you pay a flat fee and nothing per token; the figure is what the same work would have cost on
-the vendor's API. It is there to compare people, teams and vendors with one yardstick, and to
-see where the tokens go. It also only counts what went through the office: what you do in the
-same CLIs yourself is not in it.
+A change applies to what the hub decides next: someone already hired keeps their role and
+model, and a turn that is running is not stopped by a lowered limit.
 
-The built-in list (`src/hub/prices.ts`), in US dollars per million tokens, as read from the
-vendors' pricing pages on 2026-11-12:
+## Accounts
 
-| Model | Input | Cached input | Output | Source |
-|---|---|---|---|---|
-| `gpt-6.1-sol` (Codex default) | 2.00 | 0.10 | 10.00 | [OpenAI](https://developers.openai.com/api/docs/pricing) |
-| `gemini-4-argon` (agy default) | 2.00 | 0.10 | 10.00 until 2026-11-30, then 4.00 / 0.20 / 20.00 | [Google](https://aistudio.google.com/docs/pricing) |
-| `gemini-3.8-flash` | 0.75 | 0.075 | 3.75 until 2026-12-31, then 1.50 / 0.15 / 7.50 | [Google](https://aistudio.google.com/docs/pricing) |
+Every five minutes the hub asks each enabled CLI whether it is signed in (`claude auth
+status`, `codex app-server` `account/read` and `account/rateLimits/read`, `agy models`,
+`pi auth check --model <model>`), and the settings view shows the answer. Nobody is hired on
+a CLI that is signed out or missing, and the manager is also kept off an account whose usage
+window is used up and told which platforms can work. The hub handles no credentials, keeps no
+e-mail or organisation, and signs nobody in. Only Codex tells its limits on request.
 
-Prices change and this list will go stale. To correct it or to add a model, point
-`OPENPLAN_PRICES` at a JSON file; an entry there replaces the built-in one of the same name,
-and a list of entries with `from` dates describes a price that changes on a day:
+Not collected in terminals: what each agent spent. The code that adds it up is still there
+(`src/hub/prices.ts`, the `spend` table) for when usage is read from the CLIs' own session files.
 
-```json
-{
-  "gpt-6.1-sol": { "input": 2, "cached": 0.1, "output": 10 },
-  "claude-opus-5-5": [
-    { "input": 5, "cached": 0.5, "output": 25 },
-    { "from": "2027-01-01", "input": 6, "cached": 0.6, "output": 30 }
-  ]
-}
-```
+## Limits so far
 
-(The numbers in this example are placeholders, not anyone's real prices.) A model id is
-matched exactly, or without the thinking level some vendors append (`gemini-4-argon-medium` →
-`gemini-4-argon`). The file is read at start; a malformed one stops the hub with the reason.
-
-What the estimate leaves out: OpenAI's higher rate for requests over 272K input tokens, batch
-and priority tiers, and cache-write surcharges (cache writes are priced as plain input). Each
-turn is priced at the price of the day it ran. Spend is kept per person, not yet per task or
-per plan.
-
-Checked on 2026-11-12 with one real worker per vendor doing two trivial turns each: Codex's
-running thread totals and Claude Code's running session cost were both turned into per-turn
-additions without double counting (Claude Code: $0.470 for the first turn, $0.028 for the
-second, $0.498 on the row), and agy's two turns added up to the 10.6k input / 6.3k cached /
-120 output tokens its results reported.
-
-## Accounts and limits
-
-The top of the panel has one light per vendor, and `/list.html` has the same in one line:
-
-| Light | Meaning |
-|---|---|
-| green | the CLI is signed in on this machine |
-| amber | signed in, and a usage window is nearly used up (Codex: 80% or more; Claude Code: when it warns) |
-| red | signed out, or a usage window is used up: no more work on that account until it starts over |
-| grey | the CLI is not installed, the check failed, or it has not come back yet |
-
-Next to it stand the plan and the windows ("ChatGPT Plus · 5h 37% · week 86% used"); hover
-for when each window starts over and when the answer was read. The hub asks at start, every
-five minutes, and when you press ↻.
-
-What is asked, and of whom. The hub runs the vendors' own CLIs with your account, the way
-you would in a terminal, and keeps what they answer in memory only:
-
-| Vendor | Signed in? | Limits |
-|---|---|---|
-| Claude Code | `claude auth status` | none on request. A running agent's stream says how the five-hour and weekly windows stand (`rate_limit_event`: allowed, warning, rejected, and when the window starts over), without a percentage. So Claude Code shows a plan only until one of its agents has worked. |
-| Codex | `codex app-server`: `account/read` | `account/rateLimits/read`: percent used and reset time of the five-hour and weekly windows; also `account/rateLimits/updated` while an agent runs |
-| agy | `agy models` (lists models when signed in, asks to sign in otherwise) | none: the CLI does not report them |
-
-The hub does not read the CLIs' credential files or the keychain, never sees a token, and
-drops the e-mail address and organisation the CLIs include in their answers: a row holds the
-state, the plan's name ("Claude Max", "ChatGPT Plus", "API key") and the windows. It also
-signs nobody in or out. A red light's tooltip names the command to run in a terminal
-(`claude auth login`, `codex login`, `agy`); press ↻ afterwards. `agy models` asks Google for
-the model list, so that check needs the network; `OPENPLAN_ACCOUNTS=0` turns all three off.
-
-Hiring goes by the same answers:
-
-- Nobody is hired on a CLI that is signed out or not installed, by you or by the manager. The
-  hub first asks that CLI once more, so after signing in you just hire again; the refusal
-  names the command to run.
-- The manager is also refused a platform whose usage window is used up, and is told which
-  platforms can work, so it hires there instead (or asks you when none can). Your own hires
-  are not held back by a window: you know your account (credits, a reset) better than a
-  number does.
-- A check that failed (grey light) holds nobody back, and with `OPENPLAN_ACCOUNTS=0` nothing
-  is checked at all.
-
-What this does not do yet: work already given to someone is not moved when their account's
-window runs out mid-plan (the turn fails with the vendor's own error and the plan blocks as
-for any failure), and the manager does not choose a platform by how much room its account has
-left. A window that has started over is dropped from the display, since what was heard about
-it says nothing about now. The limits are the account's, not the office's: what you use in
-the same CLIs yourself counts toward them too.
-
-Checked on 2026-11-13 against Claude Code 2.1.319, codex-cli 0.167.0 and agy 1.5.3: all three
-signed in (Codex answered 0% of five hours and 2% of the week), all three signed out (by
-pointing the CLIs at empty config folders, not by signing out), and one trivial real turn on
-Claude Code and on Codex, after which the hub held Claude Code's five-hour window and Codex's
-refreshed windows. Hiring was refused for all three while signed out and went through while
-signed in. A used-up window is covered by tests only: the real accounts were nowhere near one.
-
-## Running on Herdr (work in progress, branch `herdr`)
-
-With `OPENPLAN_RUNTIME=herdr` every agent runs as the vendor's own interactive CLI in a real
-terminal under [Herdr](https://herdr.dev), and you meet the office in
-[Herdr World](https://github.com/IvoryHeart/herdr-world) instead of this page:
-
-- Each employee gets its own Herdr workspace (the manager's is labelled `HQ`). You can watch
-  it, type to it and answer its permission questions in Herdr or World. The office tools still
-  reach it through the office MCP bridge, passed on its command line.
-- You talk to the manager directly in its terminal (World's Chat). A new manager is briefed
-  once so that it knows the office before your first word.
-- What needs you becomes a card at World's reception: a plan to approve (answer `approve`,
-  `gate: <command>` to approve with another gate, or anything else to send it back with that
-  reason), a finished plan to land (`land`), a worker's question. The hub reads the answers.
-- A running task labels its worker's desk; every finished plan item leaves a result in World.
-- Agents outlive the hub: after a restart it picks them up and follows a running turn to its end.
-
-Settings: `OPENPLAN_HERDR_SESSION` (a named Herdr session), `HERDR_WORLD_URL` (World's address
-when it is not the default one), `OPENPLAN_WORLD=0` (no cards). Herdr's integrations for Claude
-Code and Codex (`herdr integration install claude|codex`) make its state readings reliable.
-
-Limits so far: Antigravity cannot be hired (it reads MCP servers only from its global
-configuration). On macOS World cannot verify which pane a caller runs in, so the hub cannot
-withdraw a card it no longer needs: dismiss it at reception. Claude Code asks once per new
-folder whether to trust it; answer it in the terminal. Spend and account lights are not
-collected in this mode (World shows its own).
-
-## Running on the Herdr app (work in progress, branch `herdr-app`)
-
-With `OPENPLAN_RUNTIME=hc` every agent runs as the vendor's own interactive CLI in a terminal of
-[herdr-core](https://github.com/herdrdev/herdr-core) (`hc`), the runtime under the
-[Herdr app](https://herdr.dev). It shows up in the app's window like an agent you started there:
-one space per project (the manager's is `HQ`), one tab per agent. In an office layout such as
-[Office for Herdr](https://github.com/DustyPolk/herdr-office) each one is a coworker at a desk.
-
-- The agents are started with `hc run --keep` and the app's `herdr.space` / `herdr.tab` labels,
-  with the office tools on their command line. They outlive the hub, which picks them up again.
-- herdr-core refuses to type into a question on an agent's screen, so a task waits until you have
-  answered it there.
-- What needs you (a plan to approve, a finished plan to land, a worker's question) is shown by the
-  `openplan` mod in the app's window, beside the office: open a row to read it, answer with a
-  button or in your own words (`gate: <command>`, a reason for sending a plan back, a reply).
-  The mod reads `GET /api/needs` on the hub and posts to `/api/needs/answer` and
-  `/api/needs/dismiss`; it reaches nothing else.
-- `OPENPLAN_HC_SESSION` names an hc session apart from your own core.
-
-Set it up once the Herdr app and the office layout are installed:
-
-```sh
-node herdr-app/install.mjs            # --hub http://127.0.0.1:4800 --base office --width 340
-herdr-app do layout.switch --name openplan-office
-OPENPLAN_RUNTIME=hc npm start
-```
-
-The installer copies the mod to `~/.config/herdr-app/mods/openplan` and writes the layout
-`openplan-office`: your installed `office` layout with the mod to the right of the office.
-
-Run for real with herdr-core 0.1.21 and the Herdr app 0.1.16: a Codex worker and a Claude manager
-start, report their state, show up in the office, and a plan goes from approval to a passed gate.
-The mod's buttons have been looked at in the window but not yet clicked.
-
-## Commands
-
-| Action | Claude Code | Codex | agy |
-|---|---|---|---|
-| assign / say | user message on stdin | `turn/start`, `turn/steer` while running | `session/prompt`, queued while running |
-| interrupt | `control_request` interrupt | `turn/interrupt` | `session/cancel` |
-| approve / deny | `control_response` | `requestApproval` / `elicitation` replies | `session/request_permission` reply |
-| done | `result` | `turn/completed` | `stopReason` |
-| usage | `result`: this turn's tokens, the session's running cost | `thread/tokenUsage/updated`: the thread's running token totals | `session/prompt` result: this turn's tokens |
-| limits | `rate_limit_event` | `account/rateLimits/updated` | not reported |
-
-## Known behaviour differences
-
-- Codex asks approval for every office tool call under the `untrusted` policy; the hub
-  auto-approves office tools for all vendors. agy does not gate MCP tools in default mode.
-- After a denial Codex and Claude Code explain themselves; agy ends the turn silently.
-- Claude Code loads the user's global settings and skills, which makes even a trivial turn
-  cost roughly 90k (mostly cached) tokens. `--setting-sources project` is passed but does not
-  remove all of it yet. A worker's first turn writes about 22k tokens to the cache, which is
-  why it shows around $0.47 at list price before it has done anything; the next turn of the
-  same kind was $0.03.
-- Codex text is emitted once per completed message, not per token delta.
-- Tasks that were running when the hub stopped are marked failed on restart; employees are
-  restarted but their conversation history is not restored.
+- Antigravity cannot be hired; Pi has not been run for real.
+- Claude Code asks once per new folder whether to trust it; answer it in the terminal.
+- When an agent ends a turn without `report_done`, the summary is the last lines of its
+  screen, terminal decorations included.
+- A lowered limit or a platform switched off holds queued work back without telling anyone.
 
 ## License
 

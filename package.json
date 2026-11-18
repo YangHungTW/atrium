@@ -2,7 +2,7 @@
   "name": "openplan",
   "version": "0.0.1",
   "private": true,
-  "description": "A virtual office for managing Claude Code, Codex and Antigravity (agy) agents side by side.",
+  "description": "An outer loop for Claude Code, Codex and Pi agents in Herdr: plans, proves the work itself, and comes to you only for what is yours.",
   "type": "module",
   "engines": { "node": ">=25" },
   "scripts": {
