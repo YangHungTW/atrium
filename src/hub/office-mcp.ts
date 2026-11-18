@@ -85,6 +85,7 @@ const MANAGER_TOOLS = [
               to: str, title: str, body: str,
               depends_on: { type: "array", items: str, description: "Ids of items that must be done before this one starts." },
               accept: { type: "array", items: str, description: "Acceptance criteria: statements someone else can check, e.g. a command and what it must print or exit with. Required for work items." },
+              verify: { type: "string", description: "Work items: ONE shell command that proves this item (a test file, a build, a lint), which the office runs itself in the worker's directory when the turn ends; the item is done only if it exits 0. Include the setup it needs (e.g. \"npm ci && npm test -- notes\"). Leave out only when nothing runnable proves the item." },
               check: { type: "boolean", description: "This item verifies the items it depends on instead of building something." },
             },
             required: ["to", "title", "body"],

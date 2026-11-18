@@ -1,6 +1,6 @@
 // SQLite persistence for employees and tasks (node:sqlite, no dependencies).
 import { DatabaseSync } from "node:sqlite";
-import type { Employee, Plan, Said, Spend, Task } from "../core/types.ts";
+import type { Employee, Plan, Question, Said, Spend, Task } from "../core/types.ts";
 
 /** SQLite returns NULL for absent optional columns; keep them absent instead. */
 const strip = <T extends object>(row: T): T => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null)) as T;
@@ -23,6 +23,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY, json TEXT, createdAt INTEGER);
       CREATE TABLE IF NOT EXISTS spend (employeeId TEXT PRIMARY KEY, json TEXT);
       CREATE TABLE IF NOT EXISTS said (id INTEGER PRIMARY KEY AUTOINCREMENT, employeeId TEXT, json TEXT);
+      CREATE TABLE IF NOT EXISTS questions (id TEXT PRIMARY KEY, json TEXT);
+      CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, json TEXT);
     `);
     // Databases created before roles existed.
     const cols = this.#db.prepare("PRAGMA table_info(employees)").all() as { name: string }[];
@@ -91,6 +93,29 @@ export class Store {
 
   forgetSaid(employeeId: string): void {
     this.#db.prepare("DELETE FROM said WHERE employeeId = ?").run(employeeId);
+  }
+
+  /** Questions nobody has answered yet: an asker still waits for them after a restart. */
+  listQuestions(): Question[] {
+    return (this.#db.prepare("SELECT json FROM questions").all() as { json: string }[]).map((r) => JSON.parse(r.json));
+  }
+
+  saveQuestion(q: Question): void {
+    this.#db.prepare("INSERT OR REPLACE INTO questions (id, json) VALUES (?, ?)").run(q.id, JSON.stringify(q));
+  }
+
+  deleteQuestion(id: string): void {
+    this.#db.prepare("DELETE FROM questions WHERE id = ?").run(id);
+  }
+
+  /** Single values kept by name: the settings, what the user put aside. */
+  get<T>(key: string): T | undefined {
+    const row = this.#db.prepare("SELECT json FROM kv WHERE key = ?").get(key) as { json: string } | undefined;
+    return row ? JSON.parse(row.json) : undefined;
+  }
+
+  set(key: string, value: unknown): void {
+    this.#db.prepare("INSERT OR REPLACE INTO kv (key, json) VALUES (?, ?)").run(key, JSON.stringify(value));
   }
 
   close(): void {

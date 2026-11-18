@@ -75,5 +75,6 @@ test("a need the user put aside is left out", async () => {
   const { hub, m } = await office();
   hub.submitPlan(m!.id, "Notes", ITEMS);
   const id = needs(hub)[0].id;
-  assert.deepEqual(needs(hub, new Set([id])), []);
+  hub.dismiss(id);
+  assert.deepEqual(needs(hub), []);
 });

@@ -10,7 +10,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentAdapter, AgentEvent, AgentStatus, Platform, StartOptions } from "../core/types.ts";
-import { herdrName, vendorArgs } from "./herdr.ts";
+import { terminalName, vendorArgs } from "./launch.ts";
 import { emitter } from "./jsonrpc.ts";
 
 export interface HcOptions {
@@ -67,7 +67,7 @@ export function spaceId(name: string): string {
   return `openplan-${name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "office"}`;
 }
 
-const BIN: Record<Platform, string> = { claude: "claude", codex: "codex", agy: "agy" };
+const BIN: Record<Platform, string> = { claude: "claude", codex: "codex", agy: "agy", pi: "pi" };
 
 export class HcAdapter implements AgentAdapter {
   readonly platform: Platform;
@@ -95,7 +95,7 @@ export class HcAdapter implements AgentAdapter {
   get name(): string { return this.#name; }
 
   async start(opts: StartOptions): Promise<void> {
-    this.#name = herdrName(opts.name ?? this.platform, opts.office.agentId);
+    this.#name = terminalName(opts.name ?? this.platform, opts.office.agentId);
     this.#emitStatus("starting");
     // An agent of ours that outlived the hub (herdr-core keeps it running) is picked up again.
     const live = await this.#get().catch(() => undefined);
@@ -110,7 +110,7 @@ export class HcAdapter implements AgentAdapter {
         // then keeps the terminal: if it is lost, a shell takes its place, never a second agent.
         "--keep", "--label", `herdr.space=${spaceId(opts.space ?? "office")}`, "--label", `herdr.tab=${this.#name}`,
         "--label", `openplan.agent=${opts.office.agentId}`,
-        "--", BIN[this.platform], ...vendorArgs(this.platform, join(this.#opts.dir, this.#name), opts, "hc"),
+        "--", BIN[this.platform], ...vendorArgs(this.platform, join(this.#opts.dir, this.#name), opts),
       ]);
       void this.#nameInApp(spaceId(opts.space ?? "office"), opts.space, opts.name);
     }

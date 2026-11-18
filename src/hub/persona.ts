@@ -25,4 +25,4 @@ export function persona(id: string, taken: Set<string> = new Set()): Persona {
   return { gender, name, seed };
 }
 
-export const PLATFORM_LABEL: Record<Platform, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
+export const PLATFORM_LABEL: Record<Platform, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", pi: "Pi" };

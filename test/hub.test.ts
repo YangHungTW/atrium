@@ -30,17 +30,19 @@ class FakeAdapter implements AgentAdapter {
   finish(stopReason = "end_turn") { this.events.emit({ type: "done", stopReason }); this.events.emit({ type: "status", status: "idle" }); }
 }
 
-function makeHub(opts: { worktreeRoot?: string; gateTimeoutMs?: number; projectsRoot?: string; maxWorkers?: number } = {}) {
+function makeHub(opts: { worktreeRoot?: string; gateTimeoutMs?: number; projectsRoot?: string; maxWorkers?: number; store?: Store; settings?: object } = {}) {
   const adapters: FakeAdapter[] = [];
   const events: HubEvent[] = [];
   const hub = new Hub({
     ...opts,
-    store: new Store(":memory:"),
+    store: opts.store ?? new Store(":memory:"),
     hubUrl: "http://127.0.0.1:0",
     officeScript: "/dev/null",
     createAdapter: (p) => { const a = new FakeAdapter(p); adapters.push(a); return a; },
     maxRelaysPerTask: 2,
   });
+  // Most tests here are about scheduling and use one worker for work and check alike; the rule against that has its own tests.
+  hub.updateSettings({ independentChecks: false, ...opts.settings });
   hub.on((e) => events.push(e));
   return { hub, adapters, events };
 }
@@ -682,7 +684,7 @@ test("work items need acceptance criteria; the worker and the check get them", a
     { id: "flag", to: "Mika", title: "Add --limit", body: "Parse it", accept: ["`greet --limit 2` prints two names and exits 0", "`greet --limit 0` exits 2"] },
     { id: "docs", to: "Mika", title: "Document it", body: "README", depends_on: ["flag"], accept: "README shows --limit" },
     { id: "verify", to: "Jun", title: "Verify", body: "Check it", depends_on: ["docs"], check: true, accept: ["npm test exits 0"] },
-  ], " npm test "), /3 item\(s\) and the gate `npm test`/);
+  ], " npm test "), /3 item\(s\) \(2 work item\(s\) without a verify command rest on their worker's word until the check and the gate\) and the gate `npm test`/);
   const plan = hub.snapshot().plans[0];
   assert.equal(plan.gate, "npm test");
   assert.deepEqual(plan.items.map((i) => i.accept), [["`greet --limit 2` prints two names and exits 0", "`greet --limit 0` exits 2"], ["README shows --limit"], ["npm test exits 0"]]);

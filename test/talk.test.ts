@@ -7,10 +7,7 @@ import { join } from "node:path";
 import { Hub, type HubEvent } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
-import { AgyAdapter } from "../src/adapters/agy.ts";
 import type { AgentAdapter, AgentEvent, Decision, Platform, Said, StartOptions } from "../src/core/types.ts";
-// @ts-ignore: the browser's module, plain JavaScript
-import { badge, conversation, createTalk, snippet } from "../src/ui/talk.js";
 import { tmp } from "./repo.ts";
 
 class FakeAdapter implements AgentAdapter {
@@ -116,108 +113,4 @@ test("the store keeps only the newest rows", () => {
   assert.deepEqual(store.listSaid().map((s) => s.text), ["t3", "t4", "t5"]);
   store.forgetSaid("a");
   assert.deepEqual(store.listSaid(), []);
-});
-
-// ---- agy: a streamed message arrives as one ------------------------------------------------
-
-/** A stand-in `agy acp` that streams one message in pieces around a tool call. */
-function fakeAgy(dir: string): string {
-  const path = join(dir, "agy");
-  writeFileSync(path, `#!${process.execPath}
-const out = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
-const update = (u) => out({ method: "session/update", params: { sessionId: "s1", update: u } });
-const chunk = (text) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
-require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
-  const m = JSON.parse(line);
-  if (m.method === "initialize") out({ id: m.id, result: { protocolVersion: 1 } });
-  else if (m.method === "session/new") out({ id: m.id, result: { sessionId: "s1" } });
-  else if (m.method === "session/prompt") {
-    chunk("I will look "); chunk("at the file"); chunk(" first.");
-    update({ sessionUpdate: "tool_call", kind: "read", title: "README.md" });
-    update({ sessionUpdate: "tool_call_update", kind: "read", title: "README.md", status: "completed" });
-    chunk("It says "); chunk("hello.\\n");
-    out({ id: m.id, result: { stopReason: "end_turn" } });
-  } else if (m.id !== undefined) out({ id: m.id, error: { code: -32601, message: "no such method" } });
-});
-`);
-  chmodSync(path, 0o755);
-  return path;
-}
-
-test("agy: the chunks of a message are handed over as one message, split where a tool call falls", async () => {
-  const dir = tmp();
-  const before = process.env.OPENPLAN_AGY_BIN;
-  process.env.OPENPLAN_AGY_BIN = fakeAgy(dir);
-  const agy = new AgyAdapter();
-  try {
-    const seen: AgentEvent[] = [];
-    const done = new Promise<void>((resolve) => agy.on((e) => { seen.push(e); if (e.type === "done") resolve(); }));
-    await agy.start({ cwd: dir, office: { script: "/dev/null", hubUrl: "http://127.0.0.1:0", agentId: "a", role: "worker" } } as StartOptions);
-    await agy.prompt("say hello");
-    await done;
-    assert.deepEqual(
-      seen.filter((e) => e.type === "text" || e.type === "tool" || e.type === "done").map((e: any) => e.type === "text" ? e.text : `<${e.type}${e.state ? " " + e.state : ""}>`),
-      ["I will look at the file first.", "<tool started>", "<tool completed>", "It says hello.\n", "<done>"],
-    );
-  } finally {
-    await agy.stop();
-    if (before === undefined) delete process.env.OPENPLAN_AGY_BIN; else process.env.OPENPLAN_AGY_BIN = before;
-  }
-});
-
-// ---- the browser's model -------------------------------------------------------------------
-
-const row = (employeeId: string, at: number, text: string, extra: Partial<Said> = {}): Said => ({ employeeId, at, text, toUser: true, ...extra });
-
-test("talk: unread counts what was said to the user since they last opened it", () => {
-  const readAt: Record<string, number> = { m: 2 };
-  const talk = createTalk(readAt);
-  talk.load([row("m", 1, "old"), row("m", 2, "seen"), row("m", 3, "new"), row("m", 4, "mine", { fromUser: true, toUser: false }), row("w", 5, "to the manager", { toUser: false }), row("w", 6, "to you")]);
-  assert.equal(talk.unread("m"), 1);
-  assert.equal(talk.unread("w"), 1);
-  assert.equal(talk.unread("nobody"), 0);
-  assert.equal(talk.unreadTotal(), 2);
-
-  assert.equal(talk.read("m"), true);
-  assert.equal(readAt.m, 4, "read up to the last thing in the exchange, the caller's object is the one changed");
-  assert.equal(talk.read("m"), false, "nothing new to read");
-  assert.equal(talk.read("nobody"), false);
-  assert.equal(talk.unreadTotal(), 1);
-
-  talk.add(row("m", 7, "newer"));
-  assert.equal(talk.unread("m"), 1);
-  talk.forget("m");
-  assert.deepEqual([talk.of("m"), readAt.m, talk.unreadTotal()], [[], undefined, 1]);
-});
-
-test("talk: only the newest hundred per person are kept, and a snapshot starts over", () => {
-  const talk = createTalk();
-  for (let i = 1; i <= 130; i++) talk.add(row("m", i, `t${i}`));
-  assert.deepEqual([talk.of("m").length, talk.of("m")[0].text], [100, "t31"]);
-  talk.load([row("w", 1, "only this")]);
-  assert.deepEqual([talk.of("m").length, talk.of("w").length], [0, 1]);
-});
-
-test("conversation: the work you gave, what you said and what they said, in order", () => {
-  const talk = createTalk({ m: 25 });
-  talk.load([row("m", 20, "Looking.", { taskId: "t1" }), row("m", 30, "Done.", { taskId: "t1" }), row("m", 40, "and the tests?", { fromUser: true, toUser: false }), row("w", 35, "elsewhere")]);
-  const tasks = [
-    { id: "t1", assigneeId: "m", createdBy: "user", body: "# Instruction from the user\nship it", createdAt: 10 },
-    { id: "t2", assigneeId: "m", createdBy: "w", body: "Report from Wen", createdAt: 15 },
-    { id: "t3", assigneeId: "w", createdBy: "user", body: "not theirs", createdAt: 16 },
-  ];
-  assert.deepEqual(conversation(tasks, talk, "m"), [
-    { who: "you", text: "ship it", at: 10, taskId: "t1" },
-    { who: "them", text: "Looking.", at: 20, taskId: "t1", unread: false },
-    { who: "them", text: "Done.", at: 30, taskId: "t1", unread: true },
-    { who: "you", text: "and the tests?", at: 40 },
-  ]);
-  assert.deepEqual(conversation(tasks, talk, "nobody"), []);
-});
-
-test("snippet and badge fit small places", () => {
-  assert.equal(snippet("  one\n\n  two  \nthree "), "one ⏎ two ⏎ three");
-  assert.equal(snippet("abcdefghij", 5), "abcd…");
-  assert.equal(snippet(undefined), "");
-  assert.deepEqual([0, 1, 9, 10, 42].map(badge), ["", "1", "9", "9+", "9+"]);
 });

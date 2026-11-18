@@ -4,14 +4,15 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type {
-  Account, AgentAdapter, AgentEvent, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Said, Spend, Task,
+  Account, AgentAdapter, AgentEvent, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Said, Settings, Spend, Task,
 } from "../core/types.ts";
+import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
 import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged } from "./git.ts";
-import { runCommand } from "./gate.ts";
+import { runCommand, type CommandResult } from "./gate.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, resolveProject, type Project } from "./projects.ts";
 
@@ -35,6 +36,7 @@ export type HubEvent =
   | { type: "spend"; spend: Spend }
   | { type: "said"; said: Said }
   | { type: "account"; account: Account }
+  | { type: "settings"; settings: Settings }
   | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: Plan[]; spend: Spend[]; accounts: Account[]; said: Said[] };
 
 export interface HubOptions {
@@ -70,7 +72,7 @@ export interface HubOptions {
    * Asks one vendor's CLI whether it is signed in and what its usage limits are (see
    * accounts.ts). Absent: the hub knows nothing about the accounts and shows nothing.
    */
-  checkAccount?: (platform: Platform) => Promise<Account>;
+  checkAccount?: (platform: Platform, model?: string) => Promise<Account>;
   /**
    * The user talks to the manager directly, in its own terminal (Herdr), not through the hub.
    * A new manager is then briefed once, so that it knows the office before the user's first word.
@@ -93,8 +95,13 @@ const MAX_REWORKS = 1;
 const GATE_ID = "gate";
 /** A check's verdict is the first word of its summary. */
 const VERDICT = /^\W*(pass|fail)(ed|ure|s)?\b/i;
-const PLATFORMS: Record<string, Platform> = { claude: "claude", "claude code": "claude", codex: "codex", agy: "agy", antigravity: "agy" };
-const ALL_PLATFORMS: Platform[] = ["claude", "codex", "agy"];
+/** How often the hub sends an item back by itself because its verify command failed. */
+const MAX_VERIFY_REWORKS = 1;
+/** How long an agent that was told to stop gets to end its turn before the hub ends it itself. */
+const STOP_GRACE_MS = 60_000;
+/** How long work waits in the queue of someone whose terminal is gone before it fails. */
+const OFFLINE_GRACE_MS = 60_000;
+const PLATFORMS: Record<string, Platform> = { claude: "claude", "claude code": "claude", codex: "codex", agy: "agy", antigravity: "agy", pi: "pi" };
 const tail = (text: string, max = 3000): string => (text.length > max ? `…${text.slice(-max)}` : text) || "(no output)";
 
 export class Hub {
@@ -124,6 +131,17 @@ export class Hub {
   /** The vendor accounts as last checked, and the checks that are running right now. */
   #accounts = new Map<Platform, Account>();
   #checking = new Map<Platform, Promise<void>>();
+  #settings: Settings;
+  /** When each employee's running turn started, pushed forward by the time it spent waiting for the user. */
+  #turnStart = new Map<string, number>();
+  /** Since when an employee has been waiting in its terminal for the user. */
+  #waitingSince = new Map<string, number>();
+  /** Tasks the hub told to stop (they ran out of time), by task id, and when. */
+  #stopping = new Map<string, number>();
+  /** Verify commands that are running, by task id. */
+  #verifies = new Map<string, AbortController>();
+  /** Needs the user put aside; kept so that they stay aside after a restart. */
+  #dismissed: Set<string>;
 
   constructor(opts: HubOptions) {
     this.#opts = opts;
@@ -131,6 +149,51 @@ export class Hub {
     for (const p of opts.store.listPlans()) this.#plans.set(p.id, p);
     for (const s of opts.store.listSpend()) this.#spend.set(s.employeeId, s);
     this.#said = opts.store.listSaid();
+    for (const q of opts.store.listQuestions()) this.#questions.set(q.id, q);
+    this.#settings = loadSettings(opts.store.get("settings"));
+    this.#dismissed = new Set(opts.store.get<string[]>("dismissed") ?? []);
+  }
+
+  // ---- settings ---------------------------------------------------------
+
+  get settings(): Settings {
+    return structuredClone(this.#settings);
+  }
+
+  /** Change some settings; they hold from the next thing the hub decides. Throws, changing nothing, on a value that makes no sense. */
+  updateSettings(patch: unknown): Settings {
+    this.#settings = mergeSettings(this.#settings, patch);
+    this.#opts.store.set("settings", this.#settings);
+    this.#events.emit({ type: "settings", settings: this.settings });
+    this.#pumpAll(); // a raised cap or a platform switched on lets waiting work start
+    return this.settings;
+  }
+
+  /** Why nobody may be hired on this platform in this role, by the user's settings. */
+  #notAllowed(platform: Platform, role: Role): string | undefined {
+    const p = this.#settings.platforms[platform], label = PLATFORM_LABEL[platform];
+    if (!p.enabled) return `${label} is switched off in the office's settings.`;
+    if (!p[role]) return `${label} is not to be used as a ${role} (the office's settings).`;
+    return undefined;
+  }
+
+  /** The user put a need aside: it is not shown again. */
+  dismiss(needId: string): void {
+    this.#dismissed.add(needId);
+    this.#opts.store.set("dismissed", [...this.#dismissed].slice(-500));
+  }
+
+  get dismissed(): ReadonlySet<string> {
+    return this.#dismissed;
+  }
+
+  /** Who has been waiting in its terminal for the user for longer than the settings allow, and since when. */
+  waiting(now = Date.now()): { employee: Employee; since: number }[] {
+    const after = this.#settings.waitingAlertMin * 60_000;
+    return [...this.#waitingSince].flatMap(([id, since]) => {
+      const e = this.#employees.get(id);
+      return e && now - since >= after ? [{ employee: e, since }] : [];
+    });
   }
 
   on(listener: (e: HubEvent) => void) {
@@ -162,10 +225,13 @@ export class Hub {
   async refreshAccounts(platforms: Platform[] = ALL_PLATFORMS): Promise<Account[]> {
     const check = this.#opts.checkAccount;
     if (!check) return [];
+    // A platform the user switched off is not asked (no CLI is started for it) and not shown.
+    platforms = platforms.filter((p) => this.#settings.platforms[p].enabled);
+    for (const p of ALL_PLATFORMS) if (!this.#settings.platforms[p].enabled) this.#accounts.delete(p);
     await Promise.all(platforms.map((p) => {
       let running = this.#checking.get(p);
       if (!running) {
-        running = check(p)
+        running = check(p, this.#settings.platforms[p].model)
           .catch((e): Account => ({ platform: p, state: "unknown", detail: String(e?.message ?? e).slice(0, 200), limits: [], checkedAt: Date.now() }))
           .then((a) => this.#setAccount(a))
           .finally(() => this.#checking.delete(p));
@@ -233,7 +299,7 @@ export class Hub {
     for (const e of this.#opts.store.listEmployees()) {
       const running = this.#opts.turnsSurviveRestart ? [...this.#tasks.values()].find((t) => t.assigneeId === e.id && t.status === "running") : undefined;
       await this.#spawn({ ...e, status: "starting", currentTaskId: running?.id });
-      if (running) { this.#adapters.get(e.id)?.resumeTurn?.(); resumed.add(running.id); }
+      if (running) { this.#adapters.get(e.id)?.resumeTurn?.(); resumed.add(running.id); this.#turnStart.set(e.id, Date.now()); }
     }
     for (const t of this.#tasks.values()) {
       if (t.status !== "running" || resumed.has(t.id)) continue;
@@ -253,6 +319,8 @@ export class Hub {
   async shutdown(): Promise<void> {
     for (const ctl of this.#gates.values()) ctl.abort(); // the plan stays "gating"; the gate starts over on the next run
     this.#gates.clear();
+    for (const ctl of this.#verifies.values()) ctl.abort(); // the task stays running; its turn is followed again on the next run
+    this.#verifies.clear();
     await Promise.all([...this.#adapters.values()].map((a) => (a.detach ? a.detach() : a.stop().catch(() => {}))));
     this.#adapters.clear();
   }
@@ -265,7 +333,7 @@ export class Hub {
    */
   async hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role }): Promise<Employee> {
     if (!PLATFORM_LABEL[input.platform]) throw new Error(`unknown platform: ${input.platform}`);
-    const no = this.#opts.unsupported?.[input.platform];
+    const no = this.#opts.unsupported?.[input.platform] ?? this.#notAllowed(input.platform, input.role ?? "worker");
     if (no) throw new Error(no);
     // An agent on a signed-out account only fails to start: say why instead, before anyone is hired.
     const why = await this.#cannotStart(input.platform, false);
@@ -288,7 +356,7 @@ export class Hub {
     const taken = new Set([...this.#employees.values()].map((e) => e.name));
     const p = persona(id, taken);
     const employee: Employee = {
-      id, platform: input.platform, role, cwd, model: input.model,
+      id, platform: input.platform, role, cwd, model: input.model || this.#settings.platforms[input.platform].model,
       name: input.name?.trim() || p.name, gender: p.gender, seed: p.seed,
       status: "starting", createdAt: Date.now(),
     };
@@ -321,6 +389,14 @@ export class Hub {
     this.#said = this.#said.filter((s) => s.employeeId !== id);
     this.#opts.store.forgetSaid(id);
     this.#forUser.delete(id);
+    this.#turnStart.delete(id);
+    this.#waitingSince.delete(id);
+    for (const q of [...this.#questions.values()]) {
+      if (q.employeeId !== id) continue; // nobody is left to hear the answer
+      this.#questions.delete(q.id);
+      this.#opts.store.deleteQuestion(q.id);
+      this.#events.emit({ type: "question_resolved", id: q.id });
+    }
     for (const t of this.#tasks.values())
       if (t.assigneeId === id && (t.status === "queued" || t.status === "running")) this.#updateTask(t, { status: "cancelled" });
     this.#events.emit({ type: "employee_removed", id });
@@ -735,6 +811,12 @@ export class Hub {
       item.kind === "work" && criteria.length
         ? `Acceptance criteria (the item is done only when every one holds; in report_done say for each how you verified it):\n${criteria.join("\n")}`
         : "",
+      item.kind === "work" && item.verify
+        ? `When your turn ends the office itself runs \`${item.verify}\` in your working directory, and the item is done only if it exits 0. Run it yourself before you report_done.`
+        : "",
+      item.kind === "work" && item.verifyRun?.status === "failed"
+        ? `IMPORTANT: your earlier work on this item is still here, but the office ran that command on it and it ${item.verifyRun.timedOut ? "was killed after the time limit" : `exited ${item.verifyRun.exitCode}`}. Fix the cause (not the command), run it until it exits 0, then report_done. Its output (last lines):\n${tail(item.verifyRun.output, 2000)}`
+        : "",
       item.kind === "check" ? `The verdict decides the item: call report_done with verdict "pass" or "fail" (or start the summary with PASS or FAIL). Without a PASS the check counts as failed and the plan stops.` : "",
       "",
       item.body,
@@ -805,7 +887,7 @@ export class Hub {
     if (item.status === "done" && gateFailed) {
       // Reopen integrated work: the worker starts from the integrated result and the gate runs again afterwards.
       item.body += `\n\nThis item was reported done and integrated, but the office's gate (\`${plan.gateRun!.command}\`) then failed on the whole result. Everything the plan produced so far is in your working directory: fix the cause there, run the gate command yourself, then report_done.${note ? `\nNote from the manager: ${note}` : ""}\nGate output (last lines):\n${tail(plan.gateRun!.results.at(-1)?.output ?? "", 2000)}`;
-      Object.assign(item, { status: "planned", taskId: undefined, summary: undefined, reworks: 0 });
+      Object.assign(item, { status: "planned", taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, verifyRun: undefined });
       plan.status = "running";
       this.#schedule(plan);
       return `Item ${item.id} is back in the plan; the gate runs again when it is done, and you will hear once when the plan finishes or gets stuck again. End your turn now.`;
@@ -817,7 +899,7 @@ export class Hub {
     }
     if (item.status === "failed" && item.summary) item.body += `\n\nA previous attempt failed: ${item.summary}${note ? `\nNote from the manager: ${note}` : ""}`;
     else if (note) item.body += `\n\nNote from the manager: ${note}`;
-    item.status = "planned"; item.taskId = undefined; item.summary = undefined; item.reworks = 0;
+    Object.assign(item, { status: "planned", taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, verifyRun: undefined });
     // Dependents that were blocked only by this item get another chance.
     for (const d of plan.items) if (d.status === "blocked" && d.dependsOn.includes(item.id)) { d.status = "planned"; }
     plan.status = "running";
@@ -844,6 +926,7 @@ export class Hub {
     const q = this.#questions.get(questionId);
     if (!q) throw new Error(`unknown question ${questionId}`);
     this.#questions.delete(questionId);
+    this.#opts.store.deleteQuestion(questionId);
     this.#events.emit({ type: "question_resolved", id: questionId });
     await this.#tell(q.employeeId, text, `Answer from the manager to your question "${q.text}":\n${text}`);
   }
@@ -875,9 +958,9 @@ export class Hub {
     const root = this.#opts.projectsRoot;
     if (!root) return "No projects folder is configured; ask_user to hire the worker.";
     const pf = PLATFORMS[platform.trim().toLowerCase()];
-    if (!pf) return `Unknown platform "${platform}": use claude, codex or agy.`;
-    const no = this.#opts.unsupported?.[pf];
-    if (no) return `Cannot hire on ${PLATFORM_LABEL[pf]}: ${no} Hire on ${ALL_PLATFORMS.filter((p) => !this.#opts.unsupported?.[p]).join(" or ")} instead.`;
+    if (!pf) return `Unknown platform "${platform}": use ${ALL_PLATFORMS.join(", ")}.`;
+    const no = this.#opts.unsupported?.[pf] ?? this.#notAllowed(pf, "worker");
+    if (no) return `Cannot hire on ${PLATFORM_LABEL[pf]}: ${no} Hire on ${ALL_PLATFORMS.filter((p) => !this.#opts.unsupported?.[p] && !this.#notAllowed(p, "worker")).join(" or ") || "no platform; tell the user with ask_user"} instead.`;
     let cwd: string;
     try {
       cwd = this.#projectPath(project);
@@ -889,7 +972,7 @@ export class Hub {
     // The manager is also kept off an account whose usage window is used up: the work would only fail there.
     const why = await this.#cannotStart(pf, true);
     if (why) {
-      const others = ALL_PLATFORMS.filter((p) => p !== pf && !this.#whyNot(p, true));
+      const others = ALL_PLATFORMS.filter((p) => p !== pf && !this.#whyNot(p, true) && !this.#opts.unsupported?.[p] && !this.#notAllowed(p, "worker"));
       return `Cannot hire on ${PLATFORM_LABEL[pf]}: ${why} ${others.length ? `Hire on another platform instead: ${others.map((p) => `${p} (${PLATFORM_LABEL[p]})`).join(" or ")}.` : "No other platform can take work now either: tell the user with ask_user."}`;
     }
     const workers = [...this.#employees.values()].filter((e) => e.role === "worker");
@@ -970,8 +1053,10 @@ export class Hub {
       dependsOn: [...new Set(((Array.isArray(i.depends_on) ? i.depends_on : Array.isArray(i.dependsOn) ? i.dependsOn : []) as unknown[]).map((d) => String(d).trim()))],
       kind: i.check === true || i.kind === "check" ? "check" : "work",
       accept: ((Array.isArray(i.accept) ? i.accept : typeof i.accept === "string" ? [i.accept] : []) as unknown[]).map((a) => String(a).trim()).filter(Boolean),
+      verify: typeof i.verify === "string" && i.verify.trim() ? i.verify.trim() : undefined,
       status: "planned",
     }));
+    for (const i of clean) if (i.kind === "check" && i.verify) return `${i.id} is a check: it has no verify command of its own. Put the command on the work item it proves, or in the plan's gate.`;
     const ids = new Set<string>();
     for (const i of clean) { if (ids.has(i.id)) return `Duplicate item id ${i.id}.`; ids.add(i.id); }
     if (ids.has(GATE_ID)) return `The item id "${GATE_ID}" is reserved for the plan's gate command; pick another id.`;
@@ -985,10 +1070,26 @@ export class Hub {
     const notWorker = [...new Set(clean.map((i) => i.to).filter((n) => this.#byName(n)?.role !== "worker"))];
     if (notWorker.length) return `${notWorker.join(", ")}: not a worker.`;
     if (hasCycle(clean)) return "The dependencies form a cycle.";
+    const byId = new Map(clean.map((i) => [i.id, i]));
+    for (const c of clean.filter((i) => i.kind === "check")) {
+      const who = this.#byName(c.to)!;
+      if (!this.#settings.platforms[who.platform].checker) return `${c.id} is a check given to ${who.name}, but ${PLATFORM_LABEL[who.platform]} is not to be used for checks (the office's settings). Give it to a worker on another platform.`;
+      if (!this.#settings.independentChecks) continue;
+      // A check is worth something only from someone who did not write what it checks.
+      const seen = new Set<string>();
+      const visit = (i: PlanItem): void => { for (const d of i.dependsOn.map((x) => byId.get(x)!)) if (!seen.has(d.id)) { seen.add(d.id); visit(d); } };
+      visit(c);
+      const wrote = clean.filter((i) => seen.has(i.id) && i.kind === "work" && this.#byName(i.to)?.id === who.id).map((i) => i.id);
+      if (!wrote.length) continue;
+      const authors = new Set(clean.filter((i) => seen.has(i.id) && i.kind === "work").map((i) => this.#byName(i.to)!.id));
+      const others = [...this.#employees.values()].filter((e) => e.role === "worker" && !authors.has(e.id) && this.#settings.platforms[e.platform].checker).map((e) => `${e.name} (${PLATFORM_LABEL[e.platform]})`);
+      return `${c.id} is a check given to ${who.name}, who also wrote ${wrote.join(", ")}: a check is done by someone who did not write the work. ${others.length ? `Give it to ${others.join(" or ")}.` : `Nobody else on the team can take it: hire_worker one more in that project (on another platform when you can: it sees other mistakes), then submit the plan again.`}`;
+    }
     const plan: Plan = { id: randomUUID(), title: title || "Plan", proposedBy: fromId, items: clean, gate: gate?.trim() || undefined, status: "proposed", createdAt: Date.now(), updatedAt: Date.now() };
     this.#plans.set(plan.id, plan);
     this.#savePlan(plan);
-    return `Plan submitted to the user with ${clean.length} item(s)${plan.gate ? ` and the gate \`${plan.gate}\`` : " and no gate command"}. You will hear whether it was approved as a new message; end your turn now.`;
+    const bareWork = clean.filter((i) => i.kind === "work" && !i.verify).length;
+    return `Plan submitted to the user with ${clean.length} item(s)${bareWork ? ` (${bareWork} work item(s) without a verify command rest on their worker's word until the check and the gate)` : ""}${plan.gate ? ` and the gate \`${plan.gate}\`` : " and no gate command"}. You will hear whether it was approved as a new message; end your turn now.`;
   }
 
   /** Manager only: stop a plan. */
@@ -1017,7 +1118,7 @@ export class Hub {
     });
     this.assign({
       assigneeId: m.id, title: `Meeting results: ${meeting.topic}`, createdBy: "hub", meetingId: meeting.id,
-      body: `# Meeting results: ${meeting.topic}\n\n${lines.join("\n\n")}\n\nMerge these into one plan and call submit_plan(title, items, gate) where each item is {id, to, title, body, depends_on, accept}. Use depends_on for anything that must wait for another item (only finished items unblock); independent items run in parallel. Every work item needs accept: its acceptance criteria as checkable statements. End with one item marked check: true that depends on the work items and verifies those criteria on the whole result, given to someone who did not write the work when you can. gate is the project's own test or build command; the office runs it itself at the end. The user approves the plan before anything is assigned; do not assign_task directly.`,
+      body: `# Meeting results: ${meeting.topic}\n\n${lines.join("\n\n")}\n\nMerge these into one plan and call submit_plan(title, items, gate) where each item is {id, to, title, body, depends_on, accept, verify}. Use depends_on for anything that must wait for another item (only finished items unblock); independent items run in parallel. Every work item needs accept: its acceptance criteria as checkable statements, and verify whenever one shell command can prove it (the office runs it itself when the worker's turn ends). End with one item marked check: true that depends on the work items and verifies those criteria on the whole result, given to a worker who wrote none of it. gate is the project's own test or build command; the office runs it itself at the end. The user approves the plan before anything is assigned; do not assign_task directly.`,
     });
     meeting.status = "done";
     this.#events.emit({ type: "meeting", meeting });
@@ -1054,10 +1155,11 @@ export class Hub {
     // A check's verdict travels as the first word of the summary, so it is still there when the turn ends.
     const v = /^(pass|fail)/i.exec(verdict?.trim() ?? "")?.[1].toUpperCase();
     if (v && task && this.#itemOf(task)?.kind === "check") summary = `${v}: ${summary.replace(VERDICT, "").replace(/^[\s:,.—-]+/, "")}`.replace(/: $/, "");
-    if (task && this.#desks.has(e.id)) {
-      // In a worktree the task is done only once the turn has ended and its work is integrated.
+    if (task && (this.#desks.has(e.id) || this.#itemOf(task)?.verify)) {
+      // In a worktree the task is done only once the turn has ended and its work is integrated;
+      // with a verify command, only once the office has run it.
       this.#updateTask(task, { summary });
-      return "Recorded. Finish your reply and stop; the office integrates your work when your turn ends.";
+      return "Recorded. Finish your reply and stop; the office checks and integrates your work when your turn ends.";
     }
     if (task) this.#updateTask(task, this.#verdict(task, summary));
     return "Recorded. Finish your reply and stop.";
@@ -1082,6 +1184,7 @@ export class Hub {
   #ask(employeeId: string, text: string, forManager = false): Question {
     const q: Question = { id: randomUUID(), employeeId, text, forManager, createdAt: Date.now() };
     this.#questions.set(q.id, q);
+    this.#opts.store.saveQuestion(q);
     this.#events.emit({ type: "question", question: q });
     return q;
   }
@@ -1108,6 +1211,12 @@ export class Hub {
     if (!e || e.status !== "idle" || e.currentTaskId) return;
     const next = [...this.#tasks.values()].find((t) => t.assigneeId === employeeId && t.status === "queued");
     if (!next) return;
+    if (e.role === "worker") {
+      // The user's limits on how much runs at once; work over them waits in the queue. The manager is never held back.
+      const p = this.#settings.platforms[e.platform];
+      const busy = [...this.#employees.values()].filter((x) => x.role === "worker" && x.currentTaskId);
+      if (!p.enabled || busy.length >= this.#settings.maxConcurrent || busy.filter((x) => x.platform === e.platform).length >= p.maxConcurrent) return;
+    }
     try {
       this.#prepare(e, next);
     } catch (err: any) {
@@ -1115,6 +1224,7 @@ export class Hub {
       return this.#pump(employeeId);
     }
     e.currentTaskId = next.id;
+    this.#turnStart.set(employeeId, Date.now());
     this.#lastText.delete(employeeId);
     // Work the user gave directly is answered to the user; work from a colleague is not.
     if (next.createdBy === "user") this.#forUser.add(employeeId); else this.#forUser.delete(employeeId);
@@ -1123,6 +1233,7 @@ export class Hub {
     void this.#adapters.get(employeeId)!.prompt(this.#composePrompt(e, next)).catch((err) => {
       this.#updateTask(next, { status: "failed", summary: err.message });
       e.currentTaskId = undefined;
+      this.#turnStart.delete(employeeId);
       this.#setStatus(employeeId, "error", err.message);
     });
   }
@@ -1141,7 +1252,7 @@ export class Hub {
           `- Nobody in that project yet: call hire_worker(platform, project, name, reason), once per worker you need. Hiring is yours to decide, the user is not asked: the worker is on the team as soon as the call returns their name, so assign to them in the same turn. Platform: the one the user asked for, else one the team already uses, else your own (claude, codex or agy). Hire the fewest workers the job needs (one for a small task), never where a worker with nothing to do already sits in that project, and only in projects under that folder; the office holds a limited number of workers, and when it is full you reuse the team or ask_user. A platform that is signed out or has used up its usage limit is refused, and the refusal names the platforms that can work: hire on one of those.`,
         ] : []),
         `- Instruction from the user: first triage it. SMALL and clear (one worker, a few steps, no design decision): assign_task directly, then summarise who got what. LARGE or unclear (several areas, design choices, more than about three tasks, or you would be guessing): convene_meeting(topic, brief) so the workers propose in parallel; do not assign anything yet.`,
-        `- Meeting results: merge the proposals into one plan and submit_plan(title, items, gate) with items [{id, to, title, body, depends_on, accept, check}]. Use depends_on to order work (only a finished item unblocks the next); independent items run in parallel. Every work item needs accept: acceptance criteria someone else can check without asking the author (a command and what it must print or exit with, a behaviour of the code), derived from what the user asked for; the user reads them when approving. End with a check item (check: true, depends_on the work items) that verifies those criteria, assigned to someone who did not write the work when the team allows it. gate is ONE shell command that proves the whole result, normally the project's own test or build command: look it up in the project (package.json, Makefile, README), do not invent it. The office itself runs the gate at the end, in a clean checkout of the integrated result, so add the setup it needs (for example "npm ci && npm test") and leave gate out only if the project has nothing runnable. The user approves the plan, criteria and gate before anything is assigned. If the plan is rejected you get the reason as a new message.`,
+        `- Meeting results: merge the proposals into one plan and submit_plan(title, items, gate) with items [{id, to, title, body, depends_on, accept, verify, check}]. Use depends_on to order work (only a finished item unblocks the next); independent items run in parallel. Every work item needs accept: acceptance criteria someone else can check without asking the author (a command and what it must print or exit with, a behaviour of the code), derived from what the user asked for; the user reads them when approving. Give a work item verify whenever a command can prove it: ONE shell command (a test, a build) that the office runs itself in the worker's directory when the turn ends; the item is done only if it exits 0, and a failure goes back to the worker once before you hear. Look the command up in the project, do not invent it, and include the setup it needs. End with a check item (check: true, depends_on the work items) that verifies the criteria a command cannot, given to a worker who wrote none of that work${this.#settings.independentChecks ? " (the office refuses a check by an author: hire a second worker for it, on another platform when you can)" : " when the team allows it"}. gate is ONE shell command that proves the whole result, normally the project's own test or build command: look it up in the project (package.json, Makefile, README), do not invent it. The office itself runs the gate at the end, in a clean checkout of the integrated result, so add the setup it needs (for example "npm ci && npm test") and leave gate out only if the project has nothing runnable. The user approves the plan, criteria and gate before anything is assigned. If the plan is rejected you get the reason as a new message.`,
         `- Once approved, the office runs the plan by itself: it assigns items as their dependencies finish and blocks the rest when something fails. When every item is done it runs the gate, and only exit code 0 makes the plan done; a failing gate makes it stuck. You hear ONCE, when the plan has finished or is stuck, with every item's result. Do not ask workers about progress in the meantime.`,
         `- When you do assign: one worker per task, the body must contain everything the worker needs, prefer idle workers whose project matches.`,
         `- After assigning, end your turn immediately. Reports arrive as new messages only after your turn ends; never wait, sleep or poll for them.`,
@@ -1208,6 +1319,14 @@ export class Hub {
     if (!e) return;
     this.#events.emit({ type: "agent", employeeId, event });
     if (event.type === "status") {
+      // Time spent waiting for the user in the terminal is the user's, not the task's.
+      const since = this.#waitingSince.get(employeeId);
+      if (event.status === "waiting") { if (since === undefined) this.#waitingSince.set(employeeId, Date.now()); }
+      else if (since !== undefined) {
+        this.#waitingSince.delete(employeeId);
+        const start = this.#turnStart.get(employeeId);
+        if (start !== undefined) this.#turnStart.set(employeeId, start + Date.now() - since);
+      }
       this.#setStatus(employeeId, event.status);
       if (event.status === "idle") this.#pump(employeeId);
     } else if (event.type === "permission") {
@@ -1224,31 +1343,127 @@ export class Hub {
       this.#lastText.set(employeeId, text);
       this.#note({ employeeId, text, taskId: e.currentTaskId, toUser: e.role === "manager" || this.#forUser.has(employeeId) });
     } else if (event.type === "done") {
-      const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
+      this.#endTurn(e, event.stopReason === "failed" || event.stopReason === "error");
+    }
+  }
+
+  /**
+   * An employee's turn is over. A work item with a verify command is not closed yet: the hub
+   * first runs the command on what the turn left, and the worker gets nothing else meanwhile.
+   */
+  #endTurn(e: Employee, failed: boolean): void {
+    const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
+    if (task && this.#verifies.has(task.id)) return; // the hub is verifying this very turn
+    this.#turnStart.delete(e.id);
+    let why: string | undefined;
+    if (task && this.#stopping.delete(task.id)) {
+      failed = true;
+      why = `stopped by the office: still not finished after ${this.#settings.taskTimeoutMin} minutes`;
+    }
+    const item = task ? this.#itemOf(task) : undefined;
+    if (task && task.status === "running" && !failed && item?.kind === "work" && item.verify) return this.#verify(e, task, item);
+    e.currentTaskId = undefined;
+    this.#closeTurn(e, task, failed, why);
+  }
+
+  /** Run a work item's verify command on what its worker left, then close the turn with the result. */
+  #verify(e: Employee, task: Task, item: PlanItem): void {
+    const plan = this.#plans.get(task.planId!)!, desk = this.#desks.get(e.id);
+    const dir = e.worktree ?? e.cwd;
+    // What the worker made is committed first, so that whatever the command leaves behind can be thrown away.
+    try { if (desk) commitAll(desk.path, `${item.title}\n\nOpenplan plan "${plan.title}", item ${item.id}, by ${e.name} (${PLATFORM_LABEL[e.platform]})`); } catch {}
+    const ctl = new AbortController();
+    this.#verifies.set(task.id, ctl);
+    item.verifyRun = { status: "running", exitCode: null, timedOut: false, output: "", at: Date.now() };
+    this.#savePlan(plan);
+    this.#events.emit({ type: "agent", employeeId: e.id, event: { type: "log", message: `the office runs \`${item.verify}\` on ${item.id}` } });
+    void runCommand(item.verify!, dir, { timeoutMs: this.#opts.gateTimeoutMs ?? 600_000, signal: ctl.signal }).then((r) => {
+      if (this.#verifies.get(task.id) !== ctl) return;
+      this.#verifies.delete(task.id);
+      if (ctl.signal.aborted) return; // shutting down
+      if (desk) { tryGit(desk.path, ["reset", "-q", "--hard"]); tryGit(desk.path, ["clean", "-fdq"]); }
+      item.verifyRun = { status: r.exitCode === 0 ? "passed" : "failed", ...r, at: Date.now() };
+      if (this.#employees.get(e.id) !== e) return this.#savePlan(plan); // fired meanwhile
       e.currentTaskId = undefined;
-      if (task && task.status === "running") {
-        const failed = event.stopReason === "failed" || event.stopReason === "error";
-        const last = this.#lastText.get(employeeId);
-        const summary = task.summary ?? (last ? `(no report; last words) ${last.slice(0, 600)}` : undefined);
+      this.#closeTurn(e, task, false, undefined, r.exitCode === 0 ? undefined : r);
+    });
+  }
+
+  /** Commit and integrate what a turn left, close its task, tell whoever waits for it, and let the next work start. */
+  #closeTurn(e: Employee, task: Task | undefined, failed: boolean, why?: string, unverified?: CommandResult): void {
+    const employeeId = e.id;
+    if (task && task.status === "running") {
+      const last = this.#lastText.get(employeeId);
+      const summary = task.summary ?? (last ? `(no report; last words) ${last.slice(0, 600)}` : undefined);
+      const item = this.#itemOf(task);
+      if (unverified && item) {
+        // The worker said done; the command says no. Once it goes back by itself, then the manager hears.
+        const said = `the office ran \`${item.verify}\` on the result and it ${unverified.timedOut ? "was killed after the time limit" : `exited ${unverified.exitCode}`}`;
+        if ((item.verifyReworks ?? 0) < MAX_VERIFY_REWORKS) {
+          item.verifyReworks = (item.verifyReworks ?? 0) + 1;
+          Object.assign(item, { status: "planned", taskId: undefined });
+          this.#updateTask(task, { status: "done", summary: `${summary ?? ""}\n(sent back once: ${said})`.trim() });
+          this.#schedule(this.#plans.get(task.planId!)!);
+        } else {
+          this.#updateTask(task, { status: "failed", summary: `${said}\nOutput (last lines):\n${tail(unverified.output, 1500)}${summary ? `\nThe worker reported: ${summary}` : ""}` });
+        }
+      } else {
         let out: { failed?: string; rework?: boolean };
         try { out = this.#integrate(e, task, failed); } catch (err: any) { out = { failed: `could not integrate the work: ${err.message}` }; }
-        const item = this.#itemOf(task);
         if (out.rework && item) {
           // Detach the item from this task so that closing the task does not finish the item.
           Object.assign(item, { status: "planned", taskId: undefined });
           this.#updateTask(task, { status: "done", summary: `${summary ?? ""}\n(sent back once: conflicts with integrated work in ${item.conflicts!.join(", ")})`.trim() });
           this.#schedule(this.#plans.get(task.planId!)!);
         } else {
-          this.#updateTask(task, out.failed ? { status: "failed", summary: `${out.failed}${summary ? `\nThe worker reported: ${summary}` : ""}` } : failed ? { status: "failed", summary } : this.#verdict(task, summary));
+          const told = [why, summary && why ? `The worker reported: ${summary}` : summary].filter(Boolean).join("\n") || undefined;
+          this.#updateTask(task, out.failed ? { status: "failed", summary: `${out.failed}${summary ? `\nThe worker reported: ${summary}` : ""}` } : failed ? { status: "failed", summary: told } : this.#verdict(task, summary));
         }
       }
-      if (task?.meetingId && e.meetingId === task.meetingId && e.role === "worker") {
-        e.meetingId = undefined;
-        this.#events.emit({ type: "employee", employee: e });
-        const meeting = this.#meetings.get(task.meetingId);
-        if (meeting?.status === "collecting") this.#closeMeetingIfDone(meeting);
-      } else if (task) this.#reportToManager(task);
     }
+    if (task?.meetingId && e.meetingId === task.meetingId && e.role === "worker") {
+      e.meetingId = undefined;
+      this.#events.emit({ type: "employee", employee: e });
+      const meeting = this.#meetings.get(task.meetingId);
+      if (meeting?.status === "collecting") this.#closeMeetingIfDone(meeting);
+    } else if (task) this.#reportToManager(task);
+    this.#pumpAll();
+  }
+
+  /** Start whatever can start now: a turn that ended or a changed limit may have made room. */
+  #pumpAll(): void {
+    for (const id of [...this.#employees.keys()]) this.#pump(id);
+  }
+
+  /**
+   * The hub's round, every half minute or so: nothing in the office may wait for ever without
+   * anyone hearing of it. A task that ran out of time is told to stop and fails (its plan then
+   * gets stuck and the manager hears); work queued for someone whose terminal is gone fails too.
+   */
+  sweep(now = Date.now()): void {
+    const timeout = this.#settings.taskTimeoutMin * 60_000;
+    for (const e of [...this.#employees.values()]) {
+      const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
+      if (!task || task.status !== "running" || this.#verifies.has(task.id)) continue;
+      const told = this.#stopping.get(task.id);
+      if (told !== undefined) {
+        if (now - told >= STOP_GRACE_MS) this.#endTurn(e, true); // it did not stop by itself
+        continue;
+      }
+      const start = this.#turnStart.get(e.id);
+      if (!timeout || start === undefined || this.#waitingSince.has(e.id) || now - start < timeout) continue;
+      this.#stopping.set(task.id, now);
+      this.#events.emit({ type: "agent", employeeId: e.id, event: { type: "log", message: `"${task.title}" has run for ${this.#settings.taskTimeoutMin} minutes: told to stop` } });
+      void this.#adapters.get(e.id)?.interrupt().catch(() => {});
+    }
+    for (const t of [...this.#tasks.values()]) {
+      if (t.status !== "queued") continue;
+      const e = this.#employees.get(t.assigneeId);
+      if (e && !((e.status === "offline" || e.status === "error") && now - t.updatedAt >= OFFLINE_GRACE_MS)) continue;
+      this.#updateTask(t, { status: "failed", summary: e ? `${e.name} is ${e.status}: its terminal is gone or it did not start` : "its worker is no longer in the office" });
+      if (e) this.#reportToManager(t);
+    }
+    this.#pumpAll();
   }
 
   #setStatus(id: string, status: Employee["status"], detail?: string): void {

@@ -1,7 +1,11 @@
-// HTTP front door: serves the UI, streams hub events over SSE, accepts commands.
-// Binds to 127.0.0.1 only; there is no authentication.
+// HTTP front door of the hub: what the Herdr app's Openplan mod and the office MCP bridge talk
+// to. Binds to 127.0.0.1 only; there is no authentication.
+//
+// Every agent runs as its vendor's own interactive CLI in a terminal of herdr-core (`hc`), the
+// runtime under the Herdr app: it shows up in the app's window, and what needs the user is
+// shown by the Openplan mod (herdr-app/ in this repository).
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { readFileSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
@@ -9,85 +13,59 @@ import { Hub } from "./hub.ts";
 import { Store } from "./store.ts";
 import { defaultProjectsRoot } from "./projects.ts";
 import { loadPrices } from "./prices.ts";
-import { checkAccount } from "./accounts.ts";
-import { ClaudeAdapter } from "../adapters/claude.ts";
-import { CodexAdapter } from "../adapters/codex.ts";
-import { AgyAdapter } from "../adapters/agy.ts";
-import { DemoAdapter, demoAccount } from "../adapters/demo.ts";
-import { HerdrAdapter, herdrCli, herdrName } from "../adapters/herdr.ts";
+import { checkAccount, SIGN_IN } from "./accounts.ts";
+import { PLATFORM_LABEL } from "./persona.ts";
+import { ALL_PLATFORMS } from "./settings.ts";
+import { takeLock } from "./lock.ts";
 import { HcAdapter } from "../adapters/hc.ts";
 import { answerNeed, needs } from "./needs.ts";
-import { WorldBridge } from "./world.ts";
 import type { Platform } from "../core/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.OPENPLAN_PORT ?? 4800);
-const DEMO = process.env.OPENPLAN_DEMO === "1"; // fake agents, no vendor CLIs, no tokens
-const DATA_DIR = resolve(process.env.OPENPLAN_DATA ?? join(here, DEMO ? "../../data-demo" : "../../data"));
+const DATA_DIR = resolve(process.env.OPENPLAN_DATA ?? join(here, "../../data"));
 mkdirSync(DATA_DIR, { recursive: true });
 // Whether to ask the vendors' CLIs if they are signed in and what their limits are, and how often.
 const ACCOUNTS = process.env.OPENPLAN_ACCOUNTS !== "0";
 const ACCOUNTS_EVERY_MS = 5 * 60_000;
+// How often the hub goes round the office looking for work that is stuck.
+const SWEEP_EVERY_MS = 30_000;
 // Where the user's projects live: the manager starts here and projects can be named instead of typed as paths.
 const PROJECTS = process.env.OPENPLAN_PROJECTS ? resolve(process.env.OPENPLAN_PROJECTS.replace(/^~(?=\/|$)/, homedir())) : defaultProjectsRoot();
-
-// "herdr": every agent runs in its own terminal under Herdr, and the user meets the office in
-// Herdr World (cards at its reception) instead of this page. OPENPLAN_HERDR_SESSION names a Herdr session.
-const HERDR = process.env.OPENPLAN_RUNTIME === "herdr";
-// "hc": the same in herdr-core, the runtime under the Herdr app, where the agents show up in the
-// app's window and what needs the user is shown by the Openplan mod (herdr-app/ in this repository).
-// OPENPLAN_HC_SESSION names an hc session of its own, apart from the user's core.
-const HC = process.env.OPENPLAN_RUNTIME === "hc";
-/** Agents run in terminals that are the user's to watch and answer, and that outlive the hub. */
-const TERMINALS = HERDR || HC;
-const HERDR_SESSION = process.env.OPENPLAN_HERDR_SESSION || undefined;
-const herdr = herdrCli({ session: HERDR_SESSION });
+// Platforms the terminal cannot give the office tools to.
+const UNSUPPORTED: Partial<Record<Platform, string>> = {
+  agy: "Antigravity in a terminal gets no office tools yet (it reads MCP servers only from its global configuration).",
+};
 
 const hubUrl = `http://127.0.0.1:${PORT}`;
+let unlock: () => void;
+try {
+  unlock = takeLock(join(DATA_DIR, "hub.lock"), hubUrl);
+} catch (e: any) {
+  console.error(e.message);
+  process.exit(1);
+}
+
 const hub = new Hub({
   store: new Store(join(DATA_DIR, "openplan.sqlite")),
   hubUrl,
   officeScript: join(here, "office-mcp.ts"),
-  createAdapter: (platform: Platform) =>
-    DEMO ? new DemoAdapter(platform)
-      : HERDR ? new HerdrAdapter(platform, { session: HERDR_SESSION, dir: join(DATA_DIR, "herdr") })
-      : HC ? new HcAdapter(platform, { session: process.env.OPENPLAN_HC_SESSION || undefined, dir: join(DATA_DIR, "hc") })
-      : platform === "claude" ? new ClaudeAdapter() : platform === "codex" ? new CodexAdapter() : new AgyAdapter(),
-  // Fake agents write nothing, so the demo needs no worktrees.
-  worktreeRoot: DEMO || process.env.OPENPLAN_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
-  // Seconds a plan's gate command may run before it is killed and counts as failed.
+  // OPENPLAN_HC_SESSION names an hc session of its own, apart from the user's core.
+  createAdapter: (platform: Platform) => new HcAdapter(platform, { session: process.env.OPENPLAN_HC_SESSION || undefined, dir: join(DATA_DIR, "hc") }),
+  worktreeRoot: process.env.OPENPLAN_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
+  // Seconds a gate or verify command may run before it is killed and counts as failed.
   gateTimeoutMs: Number(process.env.OPENPLAN_GATE_TIMEOUT) > 0 ? Number(process.env.OPENPLAN_GATE_TIMEOUT) * 1000 : undefined,
   projectsRoot: PROJECTS,
   // API prices for the vendors that report tokens but no money; a file of your own overrides the built-in list.
   prices: loadPrices(process.env.OPENPLAN_PRICES ? resolve(process.env.OPENPLAN_PRICES.replace(/^~(?=\/|$)/, homedir())) : undefined),
   // The manager hires by itself; this is how large it may let the office grow.
   maxWorkers: Number(process.env.OPENPLAN_MAX_WORKERS) > 0 ? Number(process.env.OPENPLAN_MAX_WORKERS) : undefined,
-  checkAccount: !ACCOUNTS ? undefined : DEMO ? demoAccount : checkAccount,
-  briefManager: TERMINALS,
-  turnsSurviveRestart: TERMINALS,
-  // Antigravity reads MCP servers only from its own global configuration, so in a terminal it would have no office tools.
-  unsupported: TERMINALS ? { agy: "Antigravity in Herdr gets no office tools yet (it reads MCP servers only from its global configuration)." } : undefined,
+  checkAccount: ACCOUNTS ? checkAccount : undefined,
+  // Agents live in terminals that are the user's to watch and answer, and that outlive the hub.
+  briefManager: true,
+  turnsSurviveRestart: true,
+  unsupported: UNSUPPORTED,
 });
-const world = HERDR && process.env.OPENPLAN_WORLD !== "0"
-  ? new WorldBridge(hub, {
-      session: HERDR_SESSION,
-      file: join(DATA_DIR, "world-cards.json"),
-      paneOf: async (e) => (await herdr(["agent", "get", herdrName(e.name, e.id)])).agent?.pane_id,
-      log: (m) => console.error(m),
-    })
-  : undefined;
-
-/** Needs the user put aside (a plan left on its branch): not shown again while the hub runs. */
-const dismissed = new Set<string>();
-
-const clients = new Set<ServerResponse>();
-hub.on((event) => {
-  const line = `data: ${JSON.stringify(event)}\n\n`;
-  for (const res of clients) res.write(line);
-});
-// An SSE comment every 25s: a quiet office otherwise looks like a dead connection to clients
-// with a body timeout (Node's fetch gives up after 5 idle minutes) and to proxies.
-setInterval(() => { for (const res of clients) res.write(": ping\n\n"); }, 25_000).unref();
 
 async function readJson(req: IncomingMessage): Promise<any> {
   let body = "";
@@ -100,29 +78,21 @@ function json(res: ServerResponse, status: number, data: unknown): void {
   res.end(JSON.stringify(data ?? { ok: true }));
 }
 
+/** The settings with what a screen needs to show them: each platform's name, account and whether it can be used at all. */
+function settingsView() {
+  const accounts = hub.snapshot().accounts;
+  return {
+    settings: hub.settings,
+    platforms: ALL_PLATFORMS.map((id) => ({ id, label: PLATFORM_LABEL[id], unsupported: UNSUPPORTED[id], signIn: SIGN_IN[id], account: accounts.find((a) => a.platform === id) })),
+  };
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", hubUrl);
   try {
-    if (req.method === "GET" && (url.pathname === "/" || /^\/[\w.-]+\.(html|js|css)$/.test(url.pathname))) {
-      const file = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-      const type = file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html";
-      try {
-        const body = readFileSync(join(here, "../ui", file));
-        res.writeHead(200, { "content-type": `${type}; charset=utf-8` });
-        res.end(body);
-      } catch {
-        json(res, 404, { error: "not found" });
-      }
-      return;
-    }
-    if (req.method === "GET" && url.pathname === "/events") {
-      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-      res.write(`data: ${JSON.stringify(hub.snapshot())}\n\n`);
-      clients.add(res);
-      req.on("close", () => clients.delete(res));
-      return;
-    }
-    if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub, dismissed) });
+    if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub) });
+    if (req.method === "GET" && url.pathname === "/api/settings") return json(res, 200, settingsView());
+    if (req.method === "GET" && url.pathname === "/api/state") return json(res, 200, hub.snapshot());
     if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });
     if (req.method !== "POST") return json(res, 404, { error: "not found" });
     const body = await readJson(req);
@@ -130,7 +100,13 @@ const server = createServer(async (req, res) => {
     if (api !== "api") return json(res, 404, { error: "not found" });
 
     if (name === "needs" && id === "answer") { await answerNeed(hub, String(body.id ?? ""), String(body.text ?? "")); return json(res, 200, { ok: true }); }
-    if (name === "needs" && id === "dismiss") { dismissed.add(String(body.id ?? "")); return json(res, 200, { ok: true }); }
+    if (name === "needs" && id === "dismiss") { hub.dismiss(String(body.id ?? "")); return json(res, 200, { ok: true }); }
+    if (name === "settings") {
+      hub.updateSettings(body);
+      // Pi's "signed in" depends on its model's provider: ask again when that may have changed.
+      if (body?.platforms) void hub.refreshAccounts(Object.keys(body.platforms).filter((p): p is Platform => ALL_PLATFORMS.includes(p as Platform)));
+      return json(res, 200, settingsView());
+    }
     if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
     if (name === "office") return json(res, 200, { result: await officeTool(id, body) });
     if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role }));
@@ -139,7 +115,6 @@ const server = createServer(async (req, res) => {
     if (name === "assign") return json(res, 200, hub.assign({ assigneeId: body.assigneeId, title: body.title, body: body.body }));
     if (name === "say") return json(res, 200, await hub.say(body.employeeId, body.text));
     if (name === "interrupt") return json(res, 200, await hub.interrupt(body.employeeId));
-    if (name === "answer") return json(res, 200, hub.answer(body.permissionId, body.decision));
     if (name === "reply") return json(res, 200, await hub.reply(body.questionId, body.text));
     if (name === "plan") return json(res, 200, hub.resolvePlan(body.planId, Boolean(body.approved), body.note, typeof body.gate === "string" ? body.gate : undefined));
     if (name === "gate") return json(res, 200, hub.rerunGate(body.planId, typeof body.gate === "string" ? body.gate : undefined));
@@ -172,19 +147,25 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
   }
 }
 
+server.on("error", (e: any) => {
+  console.error(e?.code === "EADDRINUSE" ? `Port ${PORT} is taken (another hub, or another program): stop it, or set OPENPLAN_PORT.` : `The hub could not listen: ${e?.message ?? e}`);
+  unlock();
+  process.exit(1);
+});
+
 server.listen(PORT, "127.0.0.1", async () => {
-  console.log(`Openplan hub listening on ${hubUrl} (data: ${DATA_DIR}, projects: ${PROJECTS}${DEMO ? ", DEMO mode" : ""})`);
+  console.log(`Openplan hub listening on ${hubUrl} (data: ${DATA_DIR}, projects: ${PROJECTS})`);
   void hub.refreshAccounts();
   setInterval(() => void hub.refreshAccounts(), ACCOUNTS_EVERY_MS).unref();
   await hub.restore();
-  world?.start();
+  setInterval(() => { try { hub.sweep(); } catch (e: any) { console.error(`sweep: ${e?.message ?? e}`); } }, SWEEP_EVERY_MS).unref();
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, async () => {
-    world?.stop();
     await hub.shutdown();
     server.close();
+    unlock();
     process.exit(0);
   });
 }

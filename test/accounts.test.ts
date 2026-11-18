@@ -5,13 +5,8 @@ import { join } from "node:path";
 import { Hub, type HubEvent } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
-import { SIGN_IN as HUB_SIGN_IN, agyAccount, checkAccount, claudeAccount, codexAccount } from "../src/hub/accounts.ts";
-import { codexLimits } from "../src/adapters/codex.ts";
-import { claudeLimit } from "../src/adapters/claude.ts";
-import { demoAccount } from "../src/adapters/demo.ts";
+import { SIGN_IN as HUB_SIGN_IN, agyAccount, checkAccount, claudeAccount, codexAccount, codexLimits } from "../src/hub/accounts.ts";
 import type { Account, AgentAdapter, AgentEvent, Limit, Platform } from "../src/core/types.ts";
-// @ts-ignore: plain browser module, shared with the UI
-import { SIGN_IN, current, explain, light, summary, windowName } from "../src/ui/accounts.js";
 import { tmp } from "./repo.ts";
 
 // ---- what the CLIs answer (shapes recorded from the real ones, personal fields made up) ----
@@ -62,15 +57,6 @@ test("codex windows: warning from 80 percent, reached at 100, seconds become mil
   assert.deepEqual(codexLimits(undefined), []);
 });
 
-test("claude rate_limit_event: the window, its state and when it starts over", () => {
-  assert.deepEqual(claudeLimit({ status: "allowed", resetsAt: 1794000000, rateLimitType: "five_hour", overageStatus: "rejected" }), { windowMins: 300, state: "ok", resetsAt: 1794000000000 });
-  assert.deepEqual(claudeLimit({ status: "allowed_warning", rateLimitType: "seven_day" }), { windowMins: 10080, state: "warning", resetsAt: undefined });
-  assert.deepEqual(claudeLimit({ status: "rejected", rateLimitType: "seven_day_opus", resetsAt: 5 }), { windowMins: 10080, label: "opus", state: "reached", resetsAt: 5000 });
-  assert.deepEqual(claudeLimit({ status: "allowed", rateLimitType: "overage" }), { label: "overage", state: "ok", resetsAt: undefined });
-  // a status the adapter does not know is not turned into a state
-  assert.equal(claudeLimit({ status: "throttled", rateLimitType: "five_hour" }), undefined);
-  assert.equal(claudeLimit(undefined), undefined);
-});
 
 test("agy models: listed is signed in, the sign-in message is signed out, anything else unknown", () => {
   assert.deepEqual(agyAccount(0, "gemini-4-argon\ngemini-3.8-flash\n"), { state: "in", limits: [] });
@@ -185,6 +171,7 @@ function makeHub(checkAccount?: (p: Platform) => Promise<Account>, opts: { proje
   const adapters: FakeAdapter[] = [];
   const events: HubEvent[] = [];
   const hub = new Hub({ ...opts, store: new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", checkAccount, createAdapter: (p) => { const a = new FakeAdapter(p); adapters.push(a); return a; } });
+  hub.updateSettings({ platforms: { pi: { enabled: false } } }); // these tests are about the three vendor accounts
   hub.on((e) => events.push(e));
   const accountEvents = () => events.flatMap((e) => (e.type === "account" ? [e.account] : []));
   return { hub, adapters, events, accountEvents };
@@ -374,84 +361,4 @@ test("asking the account first does not let two hires at once slip past the offi
   const two = makeHub(async (p) => { await new Promise((r) => setTimeout(r, 5)); return signedIn(p); }, { projectsRoot: root });
   const res = await Promise.allSettled([two.hub.hire({ platform: "claude", role: "manager" }), two.hub.hire({ platform: "codex", role: "manager" })]);
   assert.deepEqual(res.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
-});
-
-test("the hub and the UI name the same sign-in commands", () => {
-  assert.deepEqual(HUB_SIGN_IN, SIGN_IN);
-});
-
-// ---- how the UI words it -------------------------------------------------------------------
-
-const NOW = Date.parse("2026-11-13T10:00:00");
-const acct = (more: Partial<Account> = {}): Account => ({ platform: "codex", state: "in", limits: [], checkedAt: NOW, ...more });
-
-test("the light: green signed in, amber nearly used up, red signed out or used up, off when unknown", () => {
-  assert.equal(light(undefined, NOW), "off");
-  assert.equal(light(acct({ state: "missing" }), NOW), "off");
-  assert.equal(light(acct({ state: "unknown" }), NOW), "off");
-  assert.equal(light(acct({ state: "out" }), NOW), "stop");
-  assert.equal(light(acct(), NOW), "ok");
-  assert.equal(light(acct({ limits: [{ windowMins: 300, state: "ok" }, { windowMins: 10080, state: "warning" }] }), NOW), "low");
-  assert.equal(light(acct({ limits: [{ windowMins: 300, state: "reached" }, { windowMins: 10080, state: "warning" }] }), NOW), "stop");
-});
-
-test("a limit whose window has started over no longer counts", () => {
-  const a = acct({ limits: [{ windowMins: 300, usedPercent: 100, state: "reached", resetsAt: NOW - 1 }, { windowMins: 10080, usedPercent: 12, state: "ok", resetsAt: NOW + 1 }] });
-  assert.deepEqual(current(a, NOW).map((l: Limit) => l.windowMins), [10080]);
-  assert.equal(light(a, NOW), "ok");
-  assert.equal(summary(a, NOW), "week 12% used");
-  assert.equal(light(a, NOW - 2), "stop");
-});
-
-test("the few words next to the light", () => {
-  assert.equal(summary(undefined, NOW), "checking…");
-  assert.equal(summary(acct({ state: "out" }), NOW), "signed out");
-  assert.equal(summary(acct({ state: "missing" }), NOW), "not installed");
-  assert.equal(summary(acct({ state: "unknown" }), NOW), "could not check");
-  assert.equal(summary(acct(), NOW), "signed in");
-  assert.equal(summary(acct({ plan: "ChatGPT Plus", limits: [{ windowMins: 300, usedPercent: 36.6, state: "ok" }, { windowMins: 10080, usedPercent: 86, state: "warning" }] }), NOW), "ChatGPT Plus · 5h 37% · week 86% used");
-  // a vendor that gives a state but no number
-  assert.equal(summary(acct({ platform: "claude", plan: "Claude Max", limits: [{ windowMins: 300, state: "ok" }] }), NOW), "Claude Max · 5h ok");
-  assert.equal(summary(acct({ platform: "claude", limits: [{ windowMins: 10080, label: "opus", state: "reached" }] }), NOW), "week opus used up");
-  assert.equal(summary(acct({ platform: "claude", limits: [{ windowMins: 300, state: "warning" }] }), NOW), "5h nearly used up");
-});
-
-test("a window is named by its length and the vendor's own name for it", () => {
-  assert.deepEqual([300, 10080, 4320, 90, undefined].map((windowMins) => windowName({ windowMins })), ["5h", "week", "3d", "90min", "limit"]);
-  assert.equal(windowName({ windowMins: 10080, label: "opus" }), "week opus");
-  assert.equal(windowName({ label: "overage" }), "overage");
-});
-
-test("the tooltip says what to do when signed out or not installed, and never signs in itself", () => {
-  const out = explain(acct({ state: "out" }), "Codex", NOW);
-  assert.match(out, /not signed in on this machine/);
-  assert.ok(out.includes(`  ${SIGN_IN.codex}\n`));
-  assert.match(out, /does not sign in for you/);
-  assert.deepEqual(SIGN_IN, { claude: "claude auth login", codex: "codex login", agy: "agy" });
-  assert.match(explain(acct({ platform: "agy", state: "missing" }), "Antigravity", NOW), /agy command was not found.*OPENPLAN_AGY_BIN/);
-  assert.match(explain(acct({ state: "unknown", detail: "codex app-server did not answer in 20s" }), "Codex", NOW), /Could not tell whether Codex is signed in: codex app-server did not answer in 20s\./);
-  assert.match(explain(undefined, "Codex", NOW), /Asking the Codex CLI/);
-});
-
-test("the tooltip lists each window, when it starts over, and why a vendor shows none", () => {
-  const text = explain(acct({ plan: "ChatGPT Plus", limitsAt: NOW, limits: [
-    { windowMins: 300, usedPercent: 100, state: "reached", resetsAt: NOW + 3_600_000 },
-    { windowMins: 10080, usedPercent: 86, state: "warning", resetsAt: NOW + 3 * 86_400_000 },
-  ] }), "Codex", NOW).split("\n");
-  assert.equal(text[0], "Codex is signed in (ChatGPT Plus).");
-  assert.match(text[1], /^5h window: 100% used, starts over \S+.* \(no more work on this account until then\)$/);
-  assert.match(text[2], /^week window: 86% used, starts over \S+/);
-  assert.doesNotMatch(text[2], /no more work/);
-  assert.match(text[3], /^Limits as of .*Checked /);
-
-  assert.match(explain(acct({ platform: "claude", plan: "Claude Max" }), "Claude Code", NOW), /only while one of its agents is working/);
-  assert.match(explain(acct({ platform: "agy" }), "Antigravity", NOW), /does not say how much of its limits is used/);
-  assert.match(explain(acct(), "Codex", NOW), /No usage limits reported/);
-  assert.match(explain(acct({ platform: "claude", limits: [{ windowMins: 300, state: "ok" }] }), "Claude Code", NOW), /5h window: within the limit/);
-});
-
-test("the demo accounts are signed in, one of them with a window nearly used up", async () => {
-  const accounts = await Promise.all((["claude", "codex", "agy"] as Platform[]).map(demoAccount));
-  assert.deepEqual(accounts.map((a) => a.state), ["in", "in", "in"]);
-  assert.deepEqual(accounts.map((a) => light(a)), ["ok", "low", "ok"]);
 });

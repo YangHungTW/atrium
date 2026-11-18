@@ -2,7 +2,7 @@
 // Every vendor adapter translates its native protocol into AgentEvent, and
 // accepts the same small set of commands, so the office never sees a vendor.
 
-export type Platform = "claude" | "codex" | "agy";
+export type Platform = "claude" | "codex" | "agy" | "pi";
 
 export type AgentStatus = "starting" | "idle" | "working" | "waiting" | "error" | "offline";
 
@@ -232,6 +232,16 @@ export interface PlanItem {
   conflicts?: string[];
   /** How many times the hub sent the item back by itself to resolve conflicts. */
   reworks?: number;
+  /**
+   * A shell command that proves this item, approved by the user with the plan. The hub runs
+   * it itself on the worker's result when the turn ends: only exit code 0 lets the item be
+   * integrated, so "done" does not rest on the worker saying so.
+   */
+  verify?: string;
+  /** The last run of `verify`: `output` is the tail of stdout and stderr. */
+  verifyRun?: { status: "running" | "passed" | "failed"; exitCode: number | null; timedOut: boolean; output: string; at: number };
+  /** How many times the hub sent the item back by itself because `verify` failed. */
+  verifyReworks?: number;
 }
 
 /** One run of a plan's gate command by the hub itself, once per project directory of the plan. */
@@ -274,6 +284,33 @@ export interface Plan {
   landed?: { at: number; commits: Record<string, string> };
   createdAt: number;
   updatedAt: number;
+}
+
+/** What one vendor's CLI may be used for in the office. Changed while the office runs. */
+export interface PlatformSettings {
+  /** Off: nobody is hired on it and its workers get no new work. */
+  enabled: boolean;
+  /** May be hired as the manager, as a worker, and be given check items. */
+  manager: boolean;
+  worker: boolean;
+  checker: boolean;
+  /** The model a new hire gets when none is named. */
+  model?: string;
+  /** How many of its workers may be on a turn at once. */
+  maxConcurrent: number;
+}
+
+/** The office's rules that the user sets while it runs; kept in the store. */
+export interface Settings {
+  platforms: Record<Platform, PlatformSettings>;
+  /** How many workers of the whole office may be on a turn at once. */
+  maxConcurrent: number;
+  /** A task still running after this many minutes (time spent waiting for the user not counted) is stopped and fails. 0: never. */
+  taskTimeoutMin: number;
+  /** An agent waiting in its terminal for this many minutes is listed among what needs the user. */
+  waitingAlertMin: number;
+  /** A check item may not be given to someone who wrote the work it checks. */
+  independentChecks: boolean;
 }
 
 export interface Question {

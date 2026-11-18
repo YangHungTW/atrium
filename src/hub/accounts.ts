@@ -9,22 +9,25 @@
 // Nothing here signs anyone in or out.
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
-import type { Account, Platform } from "../core/types.ts";
+import type { Account, Limit, Platform } from "../core/types.ts";
 import { JsonRpcProcess, resolveCommand } from "../adapters/jsonrpc.ts";
-import { codexLimits } from "../adapters/codex.ts";
 
 /**
  * What to type in a terminal to sign in. The office never signs anyone in itself. The UI has
  * the same three lines (src/ui/accounts.js); a test keeps them equal.
  */
-export const SIGN_IN: Record<Platform, string> = { claude: "claude auth login", codex: "codex login", agy: "agy" };
+export const SIGN_IN: Record<Platform, string> = { claude: "claude auth login", codex: "codex login", agy: "agy", pi: "pi auth login <provider>" };
 
 const TIMEOUT_MS = 20_000;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** The last line a CLI printed: where it says what went wrong. */
 const lastLine = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean).pop()?.slice(0, 200);
 
-export async function checkAccount(platform: Platform): Promise<Account> {
+/**
+ * `model` matters for Pi only: it has no account of its own, it signs in to model providers,
+ * so "signed in" is asked about the provider of the model its agents would run on.
+ */
+export async function checkAccount(platform: Platform, model?: string): Promise<Account> {
   const at = Date.now();
   const found = (a: Omit<Account, "platform" | "checkedAt">): Account => ({ platform, checkedAt: at, ...a });
   try {
@@ -33,6 +36,11 @@ export async function checkAccount(platform: Platform): Promise<Account> {
       delete env.CLAUDECODE;
       delete env.CLAUDE_CODE_ENTRYPOINT;
       return found(claudeAccount((await run("claude", ["auth", "status"], env)).stdout));
+    }
+    if (platform === "pi") {
+      if (!model) return found({ state: "unknown", detail: "set Pi's model (provider/id) in the settings to check its provider", limits: [] });
+      const r = await run("pi", ["auth", "check", "--model", model, "--json", "--no-refresh"], process.env);
+      return found(piAccount(r.stdout, model));
     }
     if (platform === "agy") {
       const r = await run("agy", ["models"], process.env);
@@ -110,4 +118,30 @@ export function agyAccount(code: number | null, output: string): Omit<Account, "
   if (code === 0) return { state: "in", limits: [] };
   if (/sign in|log ?in|authenticat/i.test(output)) return { state: "out", limits: [] };
   return { state: "unknown", detail: lastLine(output) ?? `agy models exited with ${code}`, limits: [] };
+}
+
+/** The JSON `pi auth check --json` prints: ready, not_ready or invalid for one provider. */
+export function piAccount(stdout: string, model: string): Omit<Account, "platform" | "checkedAt"> {
+  let j: any;
+  try { j = JSON.parse(stdout); } catch { return { state: "unknown", detail: lastLine(stdout) ?? "pi auth check printed nothing", limits: [] }; }
+  if (j.status === "ready") return { state: "in", plan: String(j.provider ?? model.split("/")[0]), limits: [] };
+  if (j.status === "not_ready") return { state: "out", detail: `not signed in to ${j.provider ?? "the provider of " + model}: pi auth login ${j.provider ?? "<provider>"}`, limits: [] };
+  return { state: "unknown", detail: String(j.reason ?? j.status ?? "unknown answer").slice(0, 200), limits: [] };
+}
+
+const WARN_AT = 80;
+
+/** Codex's `RateLimitSnapshot`: a primary and a secondary window, each with a share used. */
+export function codexLimits(snapshot: any): Limit[] {
+  const out: Limit[] = [];
+  for (const w of [snapshot?.primary, snapshot?.secondary]) {
+    if (!w || typeof w.usedPercent !== "number") continue;
+    out.push({
+      windowMins: typeof w.windowDurationMins === "number" ? w.windowDurationMins : undefined,
+      usedPercent: w.usedPercent,
+      state: w.usedPercent >= 100 ? "reached" : w.usedPercent >= WARN_AT ? "warning" : "ok",
+      resetsAt: typeof w.resetsAt === "number" ? w.resetsAt * 1000 : undefined,
+    });
+  }
+  return out;
 }
