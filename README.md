@@ -356,7 +356,7 @@ and git.
   again, and so does the gate. Comments are kept in the browser until they are sent.
 - **Land** is on the page too, and stays yours.
 
-Unified or side by side; it follows the system's light or dark theme and fits a phone. The
+Unified or side by side; light or dark follows the system, or choose with the Theme button; it fits a phone. The
 hub listens on this computer only: to read the page from another device, put a private tunnel
 in front of it and name the tunnel's host in `OPENPLAN_HOSTS` (comma-separated). The hub
 refuses requests that name any other host or come from another site's page.
