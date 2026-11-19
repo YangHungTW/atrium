@@ -15,6 +15,8 @@ export interface Need {
   text: string;
   /** Answers offered as buttons; any other text is an answer too (a reason, a gate, a reply). */
   options: string[];
+  /** Where on the hub the result can be read before answering (a finished plan's review page). */
+  review?: string;
 }
 
 export function needs(hub: Hub, now = Date.now()): Need[] {
@@ -23,7 +25,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
   const out: Need[] = [];
   for (const p of s.plans) {
     if (p.status === "proposed") out.push({ id: `plan:${p.id}`, kind: "plan", title: `Approve plan: ${p.title}`, text: planCard(p, (to) => to), options: ["approve", "reject"] });
-    else if (p.status === "done" && p.branch && p.repos?.length && !p.landed?.at) out.push({ id: `land:${p.id}`, kind: "land", title: `Land plan: ${p.title}`, text: landCard(p), options: ["land"] });
+    else if (p.status === "done" && p.branch && p.repos?.length && !p.landed?.at) out.push({ id: `land:${p.id}`, kind: "land", title: `Land plan: ${p.title}`, text: landCard(p), options: ["land"], review: `/review/${p.id}` });
   }
   for (const q of s.questions) {
     if (q.forManager) continue; // the manager answers it
@@ -106,6 +108,7 @@ export function landCard(plan: Plan): string {
   return clip([
     `Openplan: plan "${plan.title}" is done${plan.gateRun?.status === "passed" ? " and passed its gate" : ""}.`,
     `Its work is on branch ${plan.branch} in ${plan.repos?.join(", ")}, not yet in your checkout.`,
+    `Review shows what each item changed beside the proof for it; from there an item can be sent back with your comments.`,
     `Answer "land" to merge it into the checkout now, or dismiss this to leave it on the branch.`,
   ].join("\n"));
 }

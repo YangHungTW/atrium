@@ -1,0 +1,211 @@
+// What a person needs to judge a plan's result before landing it: for every item the proof
+// the office holds (acceptance criteria, the command it ran itself and how that ended, the
+// verdict of whoever checked it) next to exactly what the item changed, and the whole
+// difference that Land would merge. Read off the plan and git; nothing is kept here.
+import type { Employee, Plan, PlanItem } from "../core/types.ts";
+import { branchExists, tryGit } from "./git.ts";
+
+export interface DiffLine { t: " " | "+" | "-"; o?: number; n?: number; s: string }
+export interface DiffFile {
+  path: string;
+  /** The earlier path of a renamed file. */
+  from?: string;
+  status: "added" | "deleted" | "modified" | "renamed";
+  binary: boolean;
+  add: number;
+  del: number;
+  hunks: { head: string; lines: DiffLine[] }[];
+  /** The file's difference was longer than a page should carry and is cut here. */
+  cut?: boolean;
+  /** Why this file deserves a closer look than its neighbours. */
+  flags: string[];
+}
+
+/** Lines of one file's difference that a page carries; the rest is read in git. */
+const MAX_LINES = 1500;
+/** Bytes of difference git may hand over for one comparison. */
+const MAX_DIFF = 8 * 1024 * 1024;
+
+/** A unified diff as git prints it, as files with numbered lines. */
+export function parseDiff(text: string): DiffFile[] {
+  const files: DiffFile[] = [];
+  let f: DiffFile | undefined, hunk: DiffFile["hunks"][number] | undefined, o = 0, n = 0, kept = 0;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      // "a/<path> b/<path>": for anything but a rename both halves are the same path.
+      const rest = line.slice(11), half = (rest.length - 5) / 2;
+      f = { path: Number.isInteger(half) && half > 0 ? rest.slice(2, 2 + half) : rest, status: "modified", binary: false, add: 0, del: 0, hunks: [], flags: [] };
+      files.push(f);
+      hunk = undefined; kept = 0;
+      continue;
+    }
+    if (!f) continue;
+    if (!hunk) {
+      if (line.startsWith("new file mode")) f.status = "added";
+      else if (line.startsWith("deleted file mode")) f.status = "deleted";
+      else if (line.startsWith("rename from ")) { f.from = line.slice(12); f.status = "renamed"; }
+      else if (line.startsWith("rename to ")) f.path = line.slice(10);
+      else if (line.startsWith("Binary files ") || line === "GIT binary patch") f.binary = true;
+      else if (line.startsWith("+++ b/")) f.path = line.slice(6);
+      else if (line.startsWith("--- a/") && f.status === "deleted") f.path = line.slice(6);
+    }
+    const at = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line);
+    if (at) {
+      o = Number(at[1]); n = Number(at[2]);
+      hunk = { head: at[3].trim(), lines: [] };
+      if (kept < MAX_LINES) f.hunks.push(hunk);
+      continue;
+    }
+    if (!hunk) continue;
+    const t = line[0];
+    if (t !== "+" && t !== "-" && t !== " ") continue; // "\ No newline at end of file", the empty tail
+    if (t === "+") f.add++;
+    if (t === "-") f.del++;
+    const l: DiffLine = t === "+" ? { t, n: n++, s: line.slice(1) } : t === "-" ? { t, o: o++, s: line.slice(1) } : { t, o: o++, n: n++, s: line.slice(1) };
+    if (kept++ < MAX_LINES) hunk.lines.push(l);
+    else f.cut = true;
+  }
+  for (const x of files) x.flags = flagsOf(x);
+  return files;
+}
+
+const FLAGS: [string, RegExp][] = [
+  ["tests", /(^|\/)(tests?|__tests__|specs?|e2e)\/|[._-](test|spec)\.[a-z]+$|(^|\/)test_[^/]+\.py$/i],
+  ["ci", /(^|\/)\.github\/|(^|\/)\.gitlab-ci|(^|\/)\.circleci\/|(^|\/)Jenkinsfile$/],
+  ["dependencies", /(^|\/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.(toml|lock)|go\.(mod|sum)|requirements[^/]*\.txt|pyproject\.toml|uv\.lock|Gemfile(\.lock)?|composer\.(json|lock))$/],
+  ["build", /(^|\/)(Dockerfile[^/]*|docker-compose[^/]*\.ya?ml|Makefile|tsconfig[^/]*\.json|vite\.config\.[a-z]+|webpack\.config\.[a-z]+|wrangler\.(toml|jsonc?))$/],
+  ["migration", /(^|\/)migrations?\/|\.sql$/i],
+  ["secrets", /(^|\/)\.env[^/]*$|\.(pem|key|p12|keystore)$|(^|\/)(credentials|secrets?)[^/]*$/i],
+  ["sensitive", /auth|login|session|token|password|permission|payment|billing|invoice|crypt|wallet/i],
+  ["agent rules", /(^|\/)(CLAUDE|AGENTS|GEMINI)\.md$|(^|\/)\.(claude|codex|cursor)\//],
+];
+
+/**
+ * Why a file should be read before the others: it is what proves the work (tests, CI), what
+ * the work runs on (dependencies, build), or where a mistake costs most. A guess from the
+ * path, there to order the reading, not to judge the change.
+ */
+export function flagsOf(f: Pick<DiffFile, "path" | "status">): string[] {
+  const flags = FLAGS.filter(([, re]) => re.test(f.path)).map(([name]) => name);
+  // A test that disappears makes whatever ran afterwards easier to pass.
+  if (flags.includes("tests") && f.status === "deleted") flags.unshift("test removed");
+  return flags;
+}
+
+const READ = ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--unified=3"];
+
+function diffOf(root: string, range: string[]): DiffFile[] | undefined {
+  const r = tryGit(root, [...READ, ...range]);
+  if (!r.ok) return undefined;
+  const files = parseDiff(r.out.length > MAX_DIFF ? r.out.slice(0, MAX_DIFF) : r.out);
+  // What the user must not miss comes first; git's order (by path) otherwise.
+  return files.map((f, i) => ({ f, i })).sort((a, b) => Number(b.f.flags.length > 0) - Number(a.f.flags.length > 0) || a.i - b.i).map((x) => x.f);
+}
+
+export interface ReviewItem {
+  id: string;
+  title: string;
+  to: string;
+  kind: PlanItem["kind"];
+  status: PlanItem["status"];
+  dependsOn: string[];
+  accept: string[];
+  verify?: string;
+  verifyRun?: PlanItem["verifyRun"];
+  summary?: string;
+  /** The checks that rest on this item, with their verdicts. */
+  checks: { id: string; to: string; status: PlanItem["status"]; summary?: string }[];
+  /** What stands behind "done" besides the worker's own word. */
+  proof: { command: boolean; check: boolean };
+  /** What the item changed, once per time it was integrated. `pending`: not integrated, still on the item's own branch. */
+  rounds: { repo: string; commit?: string; pending?: boolean; files: DiffFile[] }[];
+  canRevise: boolean;
+}
+
+export interface Review {
+  plan: Pick<Plan, "id" | "title" | "status" | "branch" | "gate" | "gateRun" | "landed" | "updatedAt">;
+  manager?: string;
+  items: ReviewItem[];
+  /** Per repository, everything Land would merge (or did merge). `clean` false: it conflicts with the checkout as it is now. */
+  whole: { repo: string; clean: boolean; files: DiffFile[] }[];
+  canLand: boolean;
+  totals: { files: number; add: number; del: number; flagged: number; unproven: number };
+}
+
+export function listReviews(plans: Plan[]): { id: string; title: string; status: Plan["status"]; landed: boolean; items: number; updatedAt: number }[] {
+  return plans.filter((p) => p.status !== "proposed").sort((a, b) => b.updatedAt - a.updatedAt)
+    .map((p) => ({ id: p.id, title: p.title, status: p.status, landed: Boolean(p.landed?.at), items: p.items.length, updatedAt: p.updatedAt }));
+}
+
+export function reviewOf(plan: Plan, employees: Employee[] = []): Review {
+  const repos = plan.repos ?? [];
+  const stopped = plan.status === "done" || plan.status === "blocked";
+  const landed = Boolean(plan.landed?.at);
+  const has = (root: string, commit: string) => tryGit(root, ["cat-file", "-e", `${commit}^{commit}`]).ok;
+
+  const items = plan.items.map((i): ReviewItem => {
+    const checks = plan.items.filter((c) => c.kind === "check" && restsOn(plan, c, i.id)).map((c) => ({ id: c.id, to: c.to, status: c.status, summary: c.summary }));
+    const rounds: ReviewItem["rounds"] = [];
+    // Plans from before rounds were recorded: the integration commit against its first parent.
+    const known = i.rounds ?? (i.commit ? [{ base: `${i.commit}^1`, commit: i.commit }] : []);
+    for (const r of known) {
+      const repo = repos.find((root) => has(root, r.commit));
+      const files = repo && diffOf(repo, [r.base, r.commit]);
+      if (repo && files) rounds.push({ repo, commit: r.commit, files });
+    }
+    if (i.branch && plan.branch) {
+      for (const repo of repos) {
+        if (!branchExists(repo, i.branch) || !branchExists(repo, plan.branch)) continue;
+        const files = diffOf(repo, [`${plan.branch}...${i.branch}`]);
+        if (files?.length) rounds.push({ repo, pending: true, files });
+      }
+    }
+    return {
+      id: i.id, title: i.title, to: i.to, kind: i.kind, status: i.status, dependsOn: i.dependsOn, accept: i.accept ?? [],
+      verify: i.verify, verifyRun: i.verifyRun, summary: i.summary, checks,
+      proof: { command: i.verifyRun?.status === "passed", check: checks.some((c) => c.status === "done") },
+      rounds,
+      canRevise: stopped && !landed && i.kind === "work" && (i.status === "done" || i.status === "failed"),
+    };
+  });
+
+  const whole: Review["whole"] = [];
+  for (const repo of repos) {
+    const at = plan.landed?.commits[repo];
+    if (at) {
+      // A merge commit shows what it brought in; a fast-forward leaves nothing to compare with.
+      const merge = tryGit(repo, ["rev-parse", "--verify", "-q", `${at}^2`]).ok;
+      const files = merge ? diffOf(repo, [`${at}^1`, at]) : undefined;
+      if (files) whole.push({ repo, clean: true, files });
+    } else if (plan.branch && branchExists(repo, plan.branch)) {
+      const files = diffOf(repo, [`HEAD...${plan.branch}`]);
+      if (files) whole.push({ repo, clean: tryGit(repo, ["merge-tree", "--write-tree", "--no-messages", "HEAD", plan.branch]).ok, files });
+    }
+  }
+
+  const all = whole.length ? whole.flatMap((w) => w.files) : items.flatMap((i) => i.rounds.flatMap((r) => r.files));
+  return {
+    plan: { id: plan.id, title: plan.title, status: plan.status, branch: plan.branch, gate: plan.gate, gateRun: plan.gateRun, landed: plan.landed, updatedAt: plan.updatedAt },
+    manager: employees.find((e) => e.id === plan.proposedBy)?.name,
+    items, whole,
+    canLand: plan.status === "done" && Boolean(plan.branch) && repos.length > 0 && !landed,
+    totals: {
+      files: all.length,
+      add: all.reduce((s, f) => s + f.add, 0),
+      del: all.reduce((s, f) => s + f.del, 0),
+      flagged: all.filter((f) => f.flags.length).length,
+      unproven: items.filter((i) => i.kind === "work" && i.status === "done" && !i.proof.command && !i.proof.check).length,
+    },
+  };
+}
+
+/** Whether `item` depends on `id`, directly or through other items. */
+function restsOn(plan: Plan, item: PlanItem, id: string, seen = new Set<string>()): boolean {
+  return item.dependsOn.some((d) => {
+    if (d === id) return true;
+    if (seen.has(d)) return false;
+    seen.add(d);
+    const next = plan.items.find((x) => x.id === d);
+    return next ? restsOn(plan, next, id, seen) : false;
+  });
+}

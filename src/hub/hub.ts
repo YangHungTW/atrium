@@ -516,8 +516,11 @@ export class Hub {
     commitAll(desk.path, `${item.title}\n\nOpenplan plan "${plan.title}", item ${item.id}, by ${who}`);
     if (failed) return {};
     if (left.length) return { failed: `conflict markers are still in ${left.join(", ")}` };
+    const base = headOf(desk.root, `refs/heads/${plan.branch}`);
     const merged = mergeInto(desk.root, plan.branch, item.branch, `Integrate ${item.id}: ${item.title}\n\nOpenplan plan "${plan.title}", by ${who}`);
     if (merged.ok) {
+      item.rounds ??= [];
+      if (merged.commit !== base) item.rounds.push({ base, commit: merged.commit });
       git(desk.path, ["checkout", "-q", "--detach"]);
       tryGit(desk.root, ["branch", "-D", item.branch]);
       Object.assign(item, { commit: merged.commit, branch: undefined, conflicts: undefined });
@@ -905,6 +908,39 @@ export class Hub {
     plan.status = "running";
     this.#schedule(plan);
     return `Item ${item.id} is back in the plan; you will hear once when the plan finishes or gets stuck again. End your turn now.`;
+  }
+
+  /**
+   * The user read an item's result and wants it changed: the item goes back to its worker
+   * with the review as its instruction, on top of what is integrated. Every check that rests
+   * on it runs again, and so does the gate: an old PASS says nothing about new work.
+   */
+  reviseItem(planId: string, itemId: string, note: string): void {
+    const plan = this.#plans.get(planId);
+    if (!plan) throw new Error(`unknown plan ${planId}`);
+    if (plan.landed?.at) throw new Error("this plan is already landed: ask the manager for a follow-up instead");
+    if (plan.status !== "done" && plan.status !== "blocked") throw new Error(`the plan is ${plan.status}; an item can be sent back when the plan has stopped`);
+    const item = plan.items.find((i) => i.id === itemId);
+    if (!item) throw new Error(`the plan has no item ${itemId}`);
+    if (item.kind !== "work") throw new Error("only work items can be sent back; a check runs again with the work it checks");
+    if (item.status !== "done" && item.status !== "failed") throw new Error(`item ${item.id} is ${item.status}; only a done or failed item can be sent back`);
+    if (!note.trim()) throw new Error("say what must change");
+    item.body += `\n\nThe user reviewed the result of this item and sent it back.${item.status === "done" ? " Your earlier work is integrated and is in your working directory: change it there." : ""} Do what the review says, nothing else, then report_done.\nThe user's review:\n${note.trim()}`;
+    const fresh = { status: "planned" as const, taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, verifyRun: undefined };
+    Object.assign(item, fresh);
+    const byId = new Map(plan.items.map((i) => [i.id, i]));
+    const restsOn = (i: PlanItem, seen = new Set<string>()): boolean => i.dependsOn.some((d) => d === item.id || (!seen.has(d) && (seen.add(d), restsOn(byId.get(d)!, seen))));
+    for (const i of plan.items) {
+      if (i === item || !restsOn(i)) continue;
+      if (i.kind === "check" && i.status !== "running" && i.status !== "queued") {
+        if (i.status === "done" || i.status === "failed") i.body += `\n\nItem ${item.id} was changed after the user's review. Check again, on the result as it is now.`;
+        Object.assign(i, fresh);
+      } else if (i.status === "blocked") i.status = "planned";
+    }
+    // The gate's last result was about the work as it was.
+    plan.gateRun = undefined;
+    plan.status = "running";
+    this.#schedule(plan);
   }
 
   #planByPrefix(id: string): Plan | undefined {

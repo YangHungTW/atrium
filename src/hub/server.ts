@@ -5,7 +5,7 @@
 // runtime under the Herdr app: it shows up in the app's window, and what needs the user is
 // shown by the Openplan mod (herdr-app/ in this repository).
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
@@ -19,6 +19,7 @@ import { ALL_PLATFORMS } from "./settings.ts";
 import { takeLock } from "./lock.ts";
 import { HcAdapter } from "../adapters/hc.ts";
 import { answerNeed, needs } from "./needs.ts";
+import { listReviews, reviewOf } from "./review.ts";
 import type { Platform } from "../core/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -38,6 +39,11 @@ const UNSUPPORTED: Partial<Record<Platform, string>> = {
 };
 
 const hubUrl = `http://127.0.0.1:${PORT}`;
+// The names this hub answers to. A page in a browser can be made to call any address, so a
+// request that names another host, or comes from another site's page, is refused. To read the
+// review page from another device, put a private tunnel in front and name its host here.
+const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, ...(process.env.OPENPLAN_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)]);
+const REVIEW_PAGE = join(here, "review.html");
 let unlock: () => void;
 try {
   unlock = takeLock(join(DATA_DIR, "hub.lock"), hubUrl);
@@ -99,6 +105,19 @@ function officeView() {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", hubUrl);
   try {
+    if (!HOSTS.has(String(req.headers.host ?? "").toLowerCase())) return json(res, 403, { error: "this hub does not answer to that host (OPENPLAN_HOSTS)" });
+    const origin = req.headers.origin;
+    if (origin !== undefined && !HOSTS.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
+    // The review page: what a plan produced and the proof for it, to read before landing.
+    if (req.method === "GET" && (url.pathname === "/review" || url.pathname.startsWith("/review/"))) {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" });
+      return void res.end(readFileSync(REVIEW_PAGE));
+    }
+    if (req.method === "GET" && url.pathname === "/api/review") return json(res, 200, { plans: listReviews(hub.snapshot().plans) });
+    if (req.method === "GET" && url.pathname.startsWith("/api/review/")) {
+      const s = hub.snapshot(), plan = s.plans.find((p) => p.id === url.pathname.slice(12));
+      return plan ? json(res, 200, reviewOf(plan, s.employees)) : json(res, 404, { error: "no such plan" });
+    }
     if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub), office: officeView() });
     if (req.method === "GET" && url.pathname === "/api/settings") return json(res, 200, settingsView());
     if (req.method === "GET" && url.pathname === "/api/state") return json(res, 200, hub.snapshot());
@@ -128,6 +147,7 @@ const server = createServer(async (req, res) => {
     if (name === "plan") return json(res, 200, hub.resolvePlan(body.planId, Boolean(body.approved), body.note, typeof body.gate === "string" ? body.gate : undefined));
     if (name === "gate") return json(res, 200, hub.rerunGate(body.planId, typeof body.gate === "string" ? body.gate : undefined));
     if (name === "cancel_plan") return json(res, 200, hub.cancelPlan(body.planId));
+    if (name === "revise") return json(res, 200, hub.reviseItem(String(body.planId ?? ""), String(body.itemId ?? ""), String(body.note ?? "")));
     if (name === "land") return json(res, 200, body.planId ? hub.landPlan(body.planId) : hub.landDesk(body.employeeId));
     return json(res, 404, { error: "unknown command" });
   } catch (e: any) {

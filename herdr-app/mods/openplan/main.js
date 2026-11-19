@@ -6,7 +6,8 @@
 // hold from the hub's next decision; nothing needs a restart.
 //
 // It asks the Openplan hub on this computer (props.hub, default http://127.0.0.1:4800) every
-// few seconds and posts your answers back. Nothing else: no programs, no other hosts.
+// few seconds and posts your answers back. "review" on a finished plan opens the hub's review
+// page for it in your browser. Nothing else: no programs, no other hosts.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, theme, notify, checking } from "herdr";
@@ -174,6 +175,7 @@ export default class Openplan extends View {
           if (o === "reject" && !this.text.trim()) { this.failed = { id: need.id, message: "say why below, then press Enter" }; this.input.focus(); cx.notify(); }
           else this.answer(need.id, o === "reject" ? this.text.trim() : o, cx);
         })))
+        .when(Boolean(need.review), (el) => el.child(button(`op-${need.id}-review`, "review", false, (_e, cx) => cx.open_url(`${this.hub}${need.review}`))))
         .when(need.kind === "land", (el) => el.child(button(`op-${need.id}-dismiss`, "leave on branch", false, (_e, cx) => this.post("dismiss", { id: need.id }, need.id, cx)))))
       .child(Input.new(this.input).h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12).text_color(t.foreground))
       .when(this.failed?.id === need.id, (el) => el.child(div().text_size(11.5).text_color(t.blocked ?? t.accent).child(this.failed.message)));

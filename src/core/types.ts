@@ -228,6 +228,12 @@ export interface PlanItem {
   branch?: string;
   /** Worktree mode: the commit on the plan branch that contains this item. */
   commit?: string;
+  /**
+   * Worktree mode: every time the item was integrated, the plan branch before (`base`) and
+   * after (`commit`). The difference between the two is what that round added, which is what
+   * a review of the item shows. More than one entry: the item was sent back and redone.
+   */
+  rounds?: { base: string; commit: string }[];
   /** Files that conflicted with already integrated work; the worker is asked to resolve them. */
   conflicts?: string[];
   /** How many times the hub sent the item back by itself to resolve conflicts. */

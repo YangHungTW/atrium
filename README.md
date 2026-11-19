@@ -334,6 +334,33 @@ the office up for ever. What the hub does about it, in its own code rather than 
 What still rests on an agent's word: a check item's PASS (a review cannot be reduced to an
 exit code), and a work item without a verify command.
 
+## Review before landing
+
+A finished plan asks to be landed. Before answering, press **review** on that row in the panel
+(or open `http://127.0.0.1:4800/review`): the hub serves one page per plan, read off the plan
+and git.
+
+- **Proof first.** For every item: its acceptance criteria, the command the office ran on it
+  and how that ended (with the output), who checked it and what they found, and the worker's
+  own report. An item that rests on the worker's word only is marked, and counted at the top.
+- **Then what changed, item by item.** Each item shows only what it added to the plan branch;
+  an item that was sent back shows each round apart. "Everything that lands" shows the whole
+  difference Land would merge, and says so when it no longer merges cleanly into your checkout.
+- **What to read first.** Files that prove the work (tests, CI), that it runs on (dependencies,
+  build), or where a mistake costs most (migrations, secrets, auth, payment, agent rules) come
+  first and are listed at the top. A removed test is called out. It is a guess from the path,
+  there to order the reading.
+- **A comment is an instruction.** Click a line number to comment on that line; "Send back"
+  returns the item to its worker with your note and the commented lines. The worker changes
+  the integrated result, the item's command runs again, every check that rests on it runs
+  again, and so does the gate. Comments are kept in the browser until they are sent.
+- **Land** is on the page too, and stays yours.
+
+Unified or side by side; it follows the system's light or dark theme and fits a phone. The
+hub listens on this computer only: to read the page from another device, put a private tunnel
+in front of it and name the tunnel's host in `OPENPLAN_HOSTS` (comma-separated). The hub
+refuses requests that name any other host or come from another site's page.
+
 ## Settings
 
 The panel's "settings" view changes these while the office runs; the hub goes by them from
