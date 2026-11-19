@@ -418,7 +418,7 @@ function renderList(plans) {
         h("h2", { style: "flex:1 1 200px;min-width:0" }, p.title),
         h("span", { class: "muted" }, p.items + " item" + (p.items === 1 ? "" : "s") + " · " + new Date(p.updatedAt).toLocaleString()),
         pill(p.landed ? "landed" : p.status, p.landed ? "ok" : STATUS[p.status] ?? "")))
-      : h("div", { class: "empty card" }, "No approved plans yet."))));
+      : h("div", { class: "empty card" }, "No approved plans yet. A plan shows up here once you approve it; when it is done, this is where you read it before landing."))));
 }
 
 async function start() {
@@ -428,7 +428,7 @@ async function start() {
     stale = false;
     render();
   } catch (e) {
-    app.replaceChildren(h("div", { class: "empty" }, e.message, h("div", {}, h("a", { href: "/review" }, "All plans"))));
+    app.replaceChildren(h("div", { class: "empty" }, e.message === "no such plan" ? "There is no plan at this address (it may be from an earlier run of the hub)." : e.message, h("div", {}, h("a", { href: "/review" }, "All plans"))));
   }
 }
 // The page is not redrawn under the reader: it only says that there is something newer.

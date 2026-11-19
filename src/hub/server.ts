@@ -108,6 +108,8 @@ const server = createServer(async (req, res) => {
     if (!HOSTS.has(String(req.headers.host ?? "").toLowerCase())) return json(res, 403, { error: "this hub does not answer to that host (OPENPLAN_HOSTS)" });
     const origin = req.headers.origin;
     if (origin !== undefined && !HOSTS.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
+    // Someone typed the hub's address into a browser: the review pages are what there is to see.
+    if (req.method === "GET" && url.pathname === "/") { res.writeHead(302, { location: "/review" }); return void res.end(); }
     // The review page: what a plan produced and the proof for it, to read before landing.
     if (req.method === "GET" && (url.pathname === "/review" || url.pathname.startsWith("/review/"))) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" });
