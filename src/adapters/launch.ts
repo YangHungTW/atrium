@@ -1,13 +1,23 @@
 // How a vendor's own interactive CLI is started in a terminal: its name there, and the
 // arguments that give it the office tools and, for the manager, read-only mode.
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { execFileSync } from "node:child_process";
 import type { Platform, StartOptions } from "../core/types.ts";
 
 /** Terminal names are `[a-z][a-z0-9_-]{0,31}`: the employee's name plus a piece of its id keeps them unique. */
 export function terminalName(name: string, id: string): string {
   const base = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 20) || "agent";
   return `${base}-${id.replace(/[^a-z0-9]/gi, "").slice(0, 6).toLowerCase()}`;
+}
+
+/** The main checkout of the repository `dir` is in (a worktree's project), or `dir` itself outside git. */
+function repositoryOf(dir: string): string {
+  try {
+    return dirname(execFileSync("git", ["-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim());
+  } catch {
+    return dir;
+  }
 }
 
 /**
@@ -40,7 +50,8 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
       "-c", `mcp_servers.office.env=${toml(env)}`,
       "-c", "mcp_servers.office.default_tools_approval_mode=\"approve\"",
       // The hub made this folder (a worktree) or the user chose it: no trust question for it.
-      "-c", `projects.${JSON.stringify(opts.cwd)}.trust_level="trusted"`,
+      // Codex asks about the repository a folder belongs to, which for a worktree is the project itself.
+      ...[...new Set([opts.cwd, repositoryOf(opts.cwd)])].flatMap((d) => ["-c", `projects.${JSON.stringify(d)}.trust_level="trusted"`]),
       "-c", "check_for_update_on_startup=false",
       "-s", opts.readOnly ? "read-only" : "workspace-write",
     ];

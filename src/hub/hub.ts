@@ -1357,7 +1357,8 @@ export class Hub {
     if (event.type === "status") {
       // Time spent waiting for the user in the terminal is the user's, not the task's.
       const since = this.#waitingSince.get(employeeId);
-      if (event.status === "waiting") { if (since === undefined) this.#waitingSince.set(employeeId, Date.now()); }
+      // A CLI that never gets past starting is at a question of its own (trust this folder?) that the terminal cannot tell from loading.
+      if (event.status === "waiting" || event.status === "starting") { if (since === undefined) this.#waitingSince.set(employeeId, Date.now()); }
       else if (since !== undefined) {
         this.#waitingSince.delete(employeeId);
         const start = this.#turnStart.get(employeeId);

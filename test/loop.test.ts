@@ -356,3 +356,25 @@ test("a plan card without commands says what the result rests on", () => {
   const plan = { id: "p", title: "Notes", items: [{ id: "t1", to: "Kai", title: "Add notes", body: "", dependsOn: [], kind: "work", accept: ["notes.md exists"], status: "planned" }], status: "proposed", proposedBy: "m", createdAt: 0, updatedAt: 0 } as Plan;
   assert.match(planCard(plan, (to) => to), /No gate command: the result rests on the workers' own reports\./);
 });
+
+test("codex in a worktree: the project it belongs to is trusted too, so it starts without a question", () => {
+  const root = makeRepo(), wt = join(tmp("openplan-wt-"), "desk");
+  git(root, ["worktree", "add", "-q", "-b", "desk", wt]);
+  const args = vendorArgs("codex", tmp("openplan-codex-"), { cwd: wt, readOnly: false, office: { script: "/x/office-mcp.ts", hubUrl: "http://127.0.0.1:4800", agentId: "abc", role: "worker" } });
+  assert.deepEqual(args.filter((a) => a.includes("trust_level")), [`projects.${JSON.stringify(wt)}.trust_level="trusted"`, `projects.${JSON.stringify(root)}.trust_level="trusted"`]);
+  const plain = vendorArgs("codex", tmp("openplan-codex-"), { cwd: "/tmp", readOnly: false, office: { script: "/x", hubUrl: "http://x", agentId: "a", role: "worker" } });
+  assert.equal(plain.filter((a) => a.includes("trust_level")).length, 1, "outside git: the folder itself");
+});
+
+test("an agent that never gets past starting is shown as waiting in its terminal", async () => {
+  const { hub, adapters } = makeHub();
+  const w = await hub.hire({ platform: "codex", cwd: "/tmp", name: "Elif" });
+  const t0 = Date.now();
+  assert.deepEqual(hub.waiting(t0 + 10 * MIN), [], "idle after starting: nothing to say");
+  adapters[0].events.emit({ type: "status", status: "starting" });
+  assert.deepEqual(hub.waiting(t0 + 1 * MIN), [], "starting takes a moment");
+  assert.equal(hub.waiting(t0 + 4 * MIN)[0]?.employee.id, w.id);
+  assert.match(needs(hub, t0 + 4 * MIN)[0].title, /Elif waits in its terminal/);
+  adapters[0].status("idle");
+  assert.deepEqual(hub.waiting(t0 + 10 * MIN), []);
+});
