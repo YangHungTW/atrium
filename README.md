@@ -15,7 +15,7 @@ panel there with what needs you and the office's settings. There is no other UI.
 | Claude Code | `claude` with the office tools in `--mcp-config` | run for real |
 | Codex | `codex --no-daemon` with the office tools in `-c mcp_servers.office…` | run for real |
 | Pi | `pi -e <extension>` that registers the office tools | written and unit-tested, **not yet run with a real Pi** (no provider was signed in) |
-| Antigravity (`agy`) | after one step of yours | it reads MCP servers only from its global configuration: run `node herdr-app/install.mjs --agy` once (see below) |
+| Antigravity (`agy`) | `agy --settings …`, run for real as a worker; needs one step of yours first | it reads MCP servers only from its global configuration: run `node herdr-app/install.mjs --agy` once (see below) |
 
 ## Requirements
 
@@ -443,7 +443,7 @@ Not collected in terminals: what each agent spent. The code that adds it up is s
 
 ## Limits so far
 
-- Antigravity has started in a terminal with the office tools and called them as itself, but has not yet run a whole plan; Pi has not been run for real.
+- Pi has not been run for real (no provider is signed in). Antigravity has run as a worker through a whole plan, not yet as a manager.
 - Claude Code asks once per new folder whether to trust it; answer it in the terminal.
 - When an agent ends a turn without `report_done`, the summary is the last lines of its
   screen, terminal decorations included.
