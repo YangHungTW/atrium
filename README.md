@@ -34,9 +34,10 @@ npm test
 
 The installer copies the mod to `~/.config/herdr-app/mods/openplan` and writes the layout
 `openplan-office`: your installed `office` layout
-([Office for Herdr](https://github.com/DustyPolk/herdr-office)) with the panel to the right
-(`--hub`, `--base`, `--width` change the hub address, the layout it starts from and the
-panel's width). Run it again after updating Openplan.
+([Office for Herdr](https://github.com/DustyPolk/herdr-office)) with the panel under the list
+of spaces, so the office keeps its full width (`--hub` and `--base` change the hub address and
+the layout it starts from; a layout without a list of spaces gets the panel to the right of
+the office, `--width` wide). Run it again after updating Openplan.
 
 Environment variables: `OPENPLAN_PORT` (default 4800), `OPENPLAN_DATA` (default `./data`),
 `OPENPLAN_PROJECTS` (the folder your projects live in; default: the first that exists of
