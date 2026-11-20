@@ -15,7 +15,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, theme, notify, checking } from "herdr";
 
 const EVERY = 3000;
-const KIND = { plan: "PLAN", land: "LAND", question: "ASKS", waiting: "WAITS" };
+const KIND = { plan: "PLAN", land: "LAND", question: "ASKS", waiting: "WAITS", stuck: "STUCK", pr: "PR" };
 const PLATFORMS = ["claude", "codex", "agy", "pi"];
 const ROLES = ["manager", "worker", "checker"];
 
@@ -26,6 +26,13 @@ export default class Openplan extends View {
     this.office = null; // { manager, offices, managerPlatforms } once the hub has answered
     this.only = null; // the office the list is narrowed to, by name
     this.officeInputs = {}; // per office id: the box its projects are typed in
+    this.routines = null; // what the hub does every day, once asked for
+    this.newRoutine = InputState.new({ value: "", placeholder: "every day: 03:00 what the manager is to do; Enter to add" });
+    this.newRoutine.on("submit", (_e, cx) => {
+      const m = /^(\d{1,2}:\d{2})\s+(.+)$/s.exec(this.newRoutine.value().trim());
+      if (!m) { this.settingsError = "a routine is a time and what to do, like: 03:00 run the tests in every project and plan fixes for what fails"; cx.notify(); return; }
+      this.saveRoutine({ at: m[1], text: m[2], office: this.only ?? "" }, cx, () => this.newRoutine.set_value(""));
+    });
     this.newOffice = InputState.new({ value: "", placeholder: "new office: its name, Enter to make it" });
     this.newOffice.on("submit", (_e, cx) => { const name = this.newOffice.value().trim(); if (name) this.saveOffice({ name }, cx, () => this.newOffice.set_value("")); });
     this.known = null; // ids seen so far; null before the first answer from the hub
@@ -108,6 +115,23 @@ export default class Openplan extends View {
       } else if (shown !== box.shown) { box.input.set_value(shown); box.shown = shown; }
       box.paths = o.projects;
     }
+  }
+
+  /** Make or change a routine, or (remove: true) drop it; with no body, ask what there is. */
+  saveRoutine(body, cx, then) {
+    cx.spawn(async (cx) => {
+      try {
+        const r = body
+          ? await fetch(`${this.hub}/api/routines${body.remove ? "/remove" : ""}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+          : await fetch(`${this.hub}/api/routines`);
+        const j = await r.json();
+        if (j.error) this.settingsError = j.error;
+        else { this.settingsError = null; this.routines = j.routines; then?.(); }
+      } catch (e) {
+        this.settingsError = `the hub did not answer: ${e?.message ?? e}`;
+      }
+      cx.notify();
+    });
   }
 
   /** Make or change an office, or (remove: true) close it. */
@@ -302,6 +326,13 @@ export default class Openplan extends View {
         div().px(4).pt(4).text_size(11).text_color(t.dim).child("Offices: each has its own manager and its own projects"),
         ...offices.filter((o) => o.id === "main" || this.officeInputs[o.id]).map(officeRow),
         Input.new(this.newOffice).h(26).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(11.5).text_color(t.foreground),
+        div().px(4).pt(4).text_size(11).text_color(t.dim).child(`Every day: an instruction a manager is given at a time${many && this.only ? ` (new ones go to ${this.only})` : ""}`),
+        ...(this.routines ?? []).map((r) => h_flex().gap(6).p(8).items_center().rounded(8).bg(t.raised).border_1().border_color(t.border).opacity(r.enabled ? 1 : 0.6)
+          .child(chip(`op-routine-${r.id}-on`, r.enabled ? "on" : "off", r.enabled, (_e, cx) => this.saveRoutine({ id: r.id, enabled: !r.enabled }, cx)))
+          .child(div().flex_none().text_size(11.5).font_medium().child(r.at))
+          .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(`${many ? `${r.office}: ` : ""}${r.text}`))
+          .child(chip(`op-routine-${r.id}-drop`, "drop", false, (_e, cx) => this.saveRoutine({ id: r.id, remove: true }, cx)))),
+        Input.new(this.newRoutine).h(26).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(11.5).text_color(t.foreground),
         ...(this.settingsError ? [div().px(4).text_size(11.5).text_color(t.blocked ?? t.accent).child(this.settingsError)] : []),
       ];
     };
@@ -313,7 +344,7 @@ export default class Openplan extends View {
           .child(this.error ?? (n ? `${n} waiting for you` : "nothing waits for you")))
         .child(chip("op-settings", this.showSettings ? "needs" : "settings", this.showSettings, (_e, cx) => {
           this.showSettings = !this.showSettings;
-          if (this.showSettings) this.loadSettings(cx);
+          if (this.showSettings) { this.loadSettings(cx); this.saveRoutine(null, cx); }
           cx.notify();
         })))
       .child(v_flex().id("openplan-list").flex_1().min_h(0).overflow_y_scroll().px(8).pb(8).gap(6)

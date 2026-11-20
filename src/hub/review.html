@@ -367,6 +367,15 @@ function render() {
     if (!confirm((open ? "You have " + open + " comment(s) that were not sent back. " : "") + "Merge branch " + p.branch + " into your checkout now?")) return;
     act(() => api("/api/land", { planId }), "Landed: the plan's work is in your checkout.");
   });
+  const pr = p.pr;
+  const openPr = h("button", { disabled: busy }, "Open pull request");
+  openPr.addEventListener("click", () => {
+    if (!confirm("Push branch " + p.branch + " to origin and open a pull request? This leaves your computer. The office then follows it through checks and review.")) return;
+    act(() => api("/api/pr", { planId }), "Pushed and opened as a pull request. The office follows it from here.");
+  });
+  const mergePr = h("button", { class: "primary", disabled: busy }, "Merge pull request");
+  mergePr.addEventListener("click", () => { if (confirm("Merge " + pr.url + " on GitHub now?")) act(() => api("/api/pr/merge", { planId }), "Merged on GitHub. Pull to get it into your checkout."); });
+  const SAID = { verify_failed: "The office's command failed", check_failed: "The check said FAIL", item_failed: "An item failed", gate_failed: "The gate failed", conflict: "Conflict with other work", sent_back: "You sent it back", pr_failed: "The pull request showed a problem" };
   const seg = (items, value, pick) => h("span", { class: "seg" }, items.map(([v, label]) => h("button", { class: v === value ? "on" : "", onclick: () => pick(v) }, label)));
   const shown = view === "items" ? review.items : [];
   const flagged = (view === "items" ? review.items.flatMap((i) => i.rounds.flatMap((r) => r.files.map((f) => [i.id, f]))) : review.whole.flatMap((w) => w.files.map((f) => ["all", f]))).filter(([, f]) => f.flags.length);
@@ -383,7 +392,9 @@ function render() {
       seg([["items", "By item"], ["whole", "Everything that lands"]], view, (v) => { view = v; render(); window.scrollTo(0, 0); }),
       h("span", { class: "wide" }, seg([[false, "Unified"], [true, "Side by side"]], prefs.split, (v) => { prefs.split = v; save("openplan-review-prefs", prefs); render(); })),
       themeButton(),
-      !landed ? land : null),
+      review.canPr && !landed ? openPr : null,
+      pr?.state === "open" && p.status === "done" && pr.mergeable === true && pr.checks !== "failing" && pr.checks !== "pending" && pr.review !== "changes_requested" ? mergePr : null,
+      !landed && pr?.state !== "open" ? land : null),
     h("div", { class: "layout" },
       h("nav", { class: "side card" },
         view === "items"
@@ -400,7 +411,20 @@ function render() {
         t.unproven ? h("div", { class: "note warn" }, t.unproven + " finished work item" + (t.unproven > 1 ? "s rest" : " rests") + " on the worker's word only: no command of the office passed on " + (t.unproven > 1 ? "them" : "it") + " and no check covers " + (t.unproven > 1 ? "them" : "it") + ". Read " + (t.unproven > 1 ? "those" : "that one") + " yourself.") : null,
         flagged.length ? h("div", { class: "note warn" }, h("div", {}, "Read these first: they are what proves the work, what it runs on, or where a mistake costs most."),
           h("ul", { class: "plain" }, flagged.map(([id, f]) => h("li", {}, h("a", { class: "mono", href: "#" + anchor(id + "-" + f.path) }, f.path), " ", h("span", { class: "muted" }, f.flags.join(", ")))))) : null,
+        pr ? h("section", { class: "card" },
+          h("div", { class: "row" }, h("h2", {}, "Pull request"), pill(pr.state, pr.state === "merged" ? "ok" : pr.state === "closed" ? "bad" : "info"),
+            h("a", { href: pr.url, target: "_blank", rel: "noreferrer" }, pr.url)),
+          pr.state === "open" ? h("div", { class: "row" },
+            pill("checks: " + pr.checks, pr.checks === "passing" ? "ok" : pr.checks === "failing" ? "bad" : ""),
+            pill("review: " + pr.review.replace("_", " "), pr.review === "approved" ? "ok" : pr.review === "changes_requested" ? "bad" : ""),
+            pill(pr.mergeable === true ? "merges cleanly" : pr.mergeable === false ? "conflicts with its base" : "merge state unknown", pr.mergeable === true ? "ok" : pr.mergeable === false ? "bad" : ""),
+            pr.fixes ? h("span", { class: "muted" }, "sent back " + pr.fixes + " time" + (pr.fixes > 1 ? "s" : "") + " for it") : null) : null,
+          pr.stuck ? h("div", { class: "note bad" }, pr.stuck) : null,
+          pr.state === "open" ? h("div", { class: "muted" }, "The office looks at it every minute: failing checks, requested changes and conflicts go back to a worker, and the fixed result is pushed again. You are asked to merge when it is green.") : null) : null,
         gateCard(p),
+        p.history?.length ? h("section", { class: "card" },
+          h("div", { class: "row" }, h("h2", {}, "Found on the way"), h("span", { class: "muted" }, p.history.length + " finding" + (p.history.length > 1 ? "s" : "") + " before it got here; later plans of this office are given them as lessons")),
+          h("ul", { class: "plain" }, p.history.map((e) => h("li", {}, h("strong", {}, (SAID[e.what] || e.what) + (e.item ? " (" + e.item + ")" : "")), e.text ? [": ", h("span", { class: "muted" }, e.text.split("\n")[0].slice(0, 240))] : null)))) : null,
         shown.map(itemCard),
         view === "whole" ? (review.whole.length
           ? review.whole.map((w) => h("section", { class: "card" }, h("div", { class: "row" }, h("h2", {}, landed ? "What was landed" : "What Land would merge"), h("span", { class: "mono muted" }, w.repo)), w.files.length ? filesOf(w.files, null, false) : h("div", { class: "muted" }, "No difference with your checkout.")))
@@ -410,11 +434,27 @@ function render() {
   window.scrollTo(0, y);
 }
 
-function renderList(plans) {
+function recordCard(record) {
+  const rows = (record || []).filter((r) => r.plans);
+  if (!rows.length) return null;
+  const pct = (a, b) => (b ? Math.round((100 * a) / b) + "%" : "–");
+  return h("section", { class: "card" },
+    h("div", { class: "row" }, h("h2", {}, "How the plans went"), h("span", { class: "muted" }, "what trusting the office more would rest on")),
+    rows.map((r) => h("div", { class: "row" },
+      h("strong", { style: "min-width:70px" }, r.office === "all" ? "All" : r.office),
+      h("span", {}, r.landed + " of " + r.plans + " landed"),
+      pill(pct(r.clean, r.landed) + " right the first time", r.landed && r.clean === r.landed ? "ok" : ""),
+      pill(pct(r.sentBack, r.landed) + " you had to send back", r.sentBack ? "warn" : "ok"),
+      r.stuck ? pill(r.stuck + " stuck", "bad") : null,
+      h("span", { class: "muted" }, "the office itself caught " + (r.findings.verify_failed + r.findings.check_failed + r.findings.gate_failed + r.findings.pr_failed) + " problem(s)"))));
+}
+
+function renderList(plans, record) {
   document.title = "Openplan review";
   app.replaceChildren(h("div", { class: "layout", style: "grid-template-columns:minmax(0,1fr);max-width:820px" },
     h("main", {},
       h("div", { class: "row" }, h("h1", { style: "flex:1" }, "Plans"), themeButton()),
+      recordCard(record),
       plans.length ? plans.map((p) => h("a", { class: "card row", href: "/review/" + encodeURIComponent(p.id), style: "color:inherit;text-decoration:none" },
         h("h2", { style: "flex:1 1 200px;min-width:0" }, p.title),
         p.office ? pill(p.office, "info") : null,
@@ -425,7 +465,7 @@ function renderList(plans) {
 
 async function start() {
   try {
-    if (!planId) return renderList((await api("/api/review")).plans);
+    if (!planId) { const all = await api("/api/review"); return renderList(all.plans, all.record); }
     review = await api("/api/review/" + encodeURIComponent(planId));
     stale = false;
     render();

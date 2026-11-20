@@ -123,7 +123,7 @@ export interface ReviewItem {
 }
 
 export interface Review {
-  plan: Pick<Plan, "id" | "title" | "status" | "branch" | "gate" | "gateRun" | "landed" | "updatedAt">;
+  plan: Pick<Plan, "id" | "title" | "status" | "branch" | "gate" | "gateRun" | "landed" | "updatedAt" | "pr" | "history">;
   manager?: string;
   /** The plan's office, by name. */
   office?: string;
@@ -187,11 +187,11 @@ export function reviewOf(plan: Plan, employees: Employee[] = [], office?: string
 
   const all = whole.length ? whole.flatMap((w) => w.files) : items.flatMap((i) => i.rounds.flatMap((r) => r.files));
   return {
-    plan: { id: plan.id, title: plan.title, status: plan.status, branch: plan.branch, gate: plan.gate, gateRun: plan.gateRun, landed: plan.landed, updatedAt: plan.updatedAt },
+    plan: { id: plan.id, title: plan.title, status: plan.status, branch: plan.branch, gate: plan.gate, gateRun: plan.gateRun, landed: plan.landed, updatedAt: plan.updatedAt, pr: plan.pr, history: plan.history },
     manager: employees.find((e) => e.id === plan.proposedBy)?.name,
     office,
     items, whole,
-    canLand: plan.status === "done" && Boolean(plan.branch) && repos.length > 0 && !landed,
+    canLand: plan.status === "done" && Boolean(plan.branch) && repos.length > 0 && !landed && plan.pr?.state !== "open",
     totals: {
       files: all.length,
       add: all.reduce((s, f) => s + f.add, 0),

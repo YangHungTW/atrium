@@ -284,12 +284,66 @@ export interface Office {
   maxConcurrent?: number;
 }
 
+export interface PullRequest {
+  /** The repository (its checkout on this computer) it was opened from. */
+  repo: string;
+  url: string;
+  number: number;
+  state: "open" | "merged" | "closed";
+  checks: "none" | "pending" | "passing" | "failing";
+  review: "none" | "approved" | "changes_requested";
+  /** Whether it merges into its base as things are; null while GitHub has not worked it out. */
+  mergeable: boolean | null;
+  checkedAt: number;
+  /** How many times the office sent work back because of what the pull request showed. */
+  fixes: number;
+  /** What was last acted on, so that the same finding is not sent back twice. */
+  handled?: string;
+  /** Why the office stopped following up by itself, for the user. */
+  stuck?: string;
+}
+
+export interface PlanEvent {
+  at: number;
+  what: "verify_failed" | "check_failed" | "item_failed" | "gate_failed" | "conflict" | "sent_back" | "pr_failed";
+  item?: string;
+  /** The finding itself, cut short: a command's last output, a checker's verdict, the user's review. */
+  text?: string;
+}
+
+/** Something the user wants done every day: an instruction given to an office's manager at a time of day. */
+export interface Routine {
+  id: string;
+  /** What the manager is told, as if the user had typed it. */
+  text: string;
+  /** Local time of day, "HH:MM". */
+  at: string;
+  /** The office whose manager gets it; absent: the main office. */
+  officeId?: string;
+  enabled: boolean;
+  /** The local date ("YYYY-MM-DD") it last ran on: once a day. */
+  lastRun?: string;
+}
+
 export interface Plan {
   id: string;
   title: string;
   proposedBy: string;
   /** The office of the manager who proposed it; absent: the main office. */
   officeId?: string;
+  /**
+   * What went wrong on the way, in order: the office's own findings (a command that failed,
+   * a check that said FAIL, a gate that failed, a conflict) and the user's (an item sent back
+   * with a review). The record of how much a plan needed before it was right; later plans in
+   * the same projects are given the lessons.
+   */
+  history?: PlanEvent[];
+  /**
+   * The pull request the plan's branch was pushed as, when the user chose that instead of
+   * landing it here. The office follows it: failing checks, requested changes and conflicts
+   * go back to a worker, and the user is asked to merge once it is green.
+   */
+  pr?: PullRequest;
   items: PlanItem[];
   status: "proposed" | "running" | "gating" | "done" | "blocked" | "rejected" | "cancelled";
   /**

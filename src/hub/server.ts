@@ -123,13 +123,15 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" });
       return void res.end(readFileSync(REVIEW_PAGE));
     }
-    if (req.method === "GET" && url.pathname === "/api/review") return json(res, 200, { plans: listReviews(hub.snapshot().plans, hub.offices.length > 1 ? (p) => hub.officeName(p) : undefined) });
+    if (req.method === "GET" && url.pathname === "/api/review") return json(res, 200, { record: hub.record(), plans: listReviews(hub.snapshot().plans, hub.offices.length > 1 ? (p) => hub.officeName(p) : undefined) });
     if (req.method === "GET" && url.pathname.startsWith("/api/review/")) {
       const s = hub.snapshot(), plan = s.plans.find((p) => p.id === url.pathname.slice(12));
-      return plan ? json(res, 200, reviewOf(plan, s.employees, hub.offices.length > 1 ? hub.officeName(plan) : undefined)) : json(res, 404, { error: "no such plan" });
+      return plan ? json(res, 200, { ...reviewOf(plan, s.employees, hub.offices.length > 1 ? hub.officeName(plan) : undefined), canPr: !hub.cannotPr(plan) }) : json(res, 404, { error: "no such plan" });
     }
     if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub), office: officeView() });
     if (req.method === "GET" && url.pathname === "/api/settings") return json(res, 200, settingsView());
+    if (req.method === "GET" && url.pathname === "/api/record") return json(res, 200, { record: hub.record() });
+    if (req.method === "GET" && url.pathname === "/api/routines") return json(res, 200, { routines: hub.routines });
     if (req.method === "GET" && url.pathname === "/api/state") return json(res, 200, hub.snapshot());
     if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });
     if (req.method !== "POST") return json(res, 404, { error: "not found" });
@@ -145,6 +147,9 @@ const server = createServer(async (req, res) => {
       if (body?.platforms) void hub.refreshAccounts(Object.keys(body.platforms).filter((p): p is Platform => ALL_PLATFORMS.includes(p as Platform)));
       return json(res, 200, settingsView());
     }
+    // Routines: an instruction a manager is given every day at a time.
+    if (name === "routines" && id === "remove") { hub.removeRoutine(String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
+    if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled }); return json(res, 200, { routines: hub.routines }); }
     // Offices: make or change one (no id: a new one), or close one.
     if (name === "offices" && id === "remove") { hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
     if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent }); return json(res, 200, officeView()); }
@@ -160,7 +165,10 @@ const server = createServer(async (req, res) => {
     if (name === "plan") return json(res, 200, hub.resolvePlan(body.planId, Boolean(body.approved), body.note, typeof body.gate === "string" ? body.gate : undefined));
     if (name === "gate") return json(res, 200, hub.rerunGate(body.planId, typeof body.gate === "string" ? body.gate : undefined));
     if (name === "cancel_plan") return json(res, 200, hub.cancelPlan(body.planId));
+    // Send an item back even from a stuck plan: reviseItem takes both.
     if (name === "revise") return json(res, 200, hub.reviseItem(String(body.planId ?? ""), String(body.itemId ?? ""), String(body.note ?? "")));
+    if (name === "pr" && id === "merge") return json(res, 200, hub.mergePr(String(body.planId ?? "")));
+    if (name === "pr") return json(res, 200, hub.openPr(String(body.planId ?? "")));
     if (name === "land") return json(res, 200, body.planId ? hub.landPlan(body.planId) : hub.landDesk(body.employeeId));
     return json(res, 404, { error: "unknown command" });
   } catch (e: any) {

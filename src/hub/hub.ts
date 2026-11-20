@@ -1,17 +1,18 @@
 // The office hub: owns employees, tasks, queues, permissions and questions.
 // The UI and the office MCP bridge only talk to this class; it alone talks to adapters.
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join, resolve, sep } from "node:path";
 import type {
-  Account, AgentAdapter, AgentEvent, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Said, Settings, Spend, Task, Office,
+  Account, AgentAdapter, AgentEvent, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine,
 } from "../core/types.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
-import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged } from "./git.ts";
+import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged, type GitResult } from "./git.ts";
 import { runCommand, type CommandResult } from "./gate.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, resolveProject, type Project } from "./projects.ts";
@@ -59,6 +60,8 @@ export interface HubOptions {
   worktreeRoot?: string;
   /** How long a plan's gate command may run before it is killed and counts as failed (default 10 minutes). */
   gateTimeoutMs?: number;
+  /** Runs GitHub's `gh` in a repository; replaced in tests. */
+  gh?: (args: string[], cwd: string) => GitResult;
   /**
    * The folder the user's projects live in. The manager is started there (read-only), may
    * list the projects and hire workers in them; a project can then be given by name
@@ -100,6 +103,9 @@ const VERDICT = /^\W*(pass|fail)(ed|ure|s)?\b/i;
 const MAX_VERIFY_REWORKS = 1;
 /** The office that holds every project no other office was given; it always exists. */
 export const MAIN_OFFICE = "main";
+/** How often an open pull request is looked at, and how often the office sends work back for one before the user hears. */
+const PR_EVERY_MS = 60_000;
+const MAX_PR_FIXES = 3;
 /** How long an agent that was told to stop gets to end its turn before the hub ends it itself. */
 const STOP_GRACE_MS = 60_000;
 /** How long work waits in the queue of someone whose terminal is gone before it fails. */
@@ -136,6 +142,7 @@ export class Hub {
   #checking = new Map<Platform, Promise<void>>();
   #settings: Settings;
   #offices = new Map<string, Office>();
+  #routines: Routine[] = [];
   /** When each employee's running turn started, pushed forward by the time it spent waiting for the user. */
   #turnStart = new Map<string, number>();
   /** Since when an employee has been waiting in its terminal for the user. */
@@ -155,6 +162,7 @@ export class Hub {
     this.#said = opts.store.listSaid();
     for (const q of opts.store.listQuestions()) this.#questions.set(q.id, q);
     this.#settings = loadSettings(opts.store.get("settings"));
+    this.#routines = opts.store.get<Routine[]>("routines") ?? [];
     for (const o of opts.store.get<Office[]>("offices") ?? []) if (o?.id && o.id !== MAIN_OFFICE) this.#offices.set(o.id, o);
     this.#offices.set(MAIN_OFFICE, { id: MAIN_OFFICE, name: opts.store.get<Office[]>("offices")?.find((o) => o?.id === MAIN_OFFICE)?.name ?? "Main", projects: [] });
     this.#dismissed = new Set(opts.store.get<string[]>("dismissed") ?? []);
@@ -298,6 +306,269 @@ export class Hub {
   managerOf(officeId: string | undefined): Employee | undefined {
     const id = this.#officeId({ officeId });
     return [...this.#employees.values()].find((e) => e.role === "manager" && this.#officeId(e) === id);
+  }
+
+  // ---- what the office learns from its own plans ---------------------------
+  // Every finding on the way to a finished plan is kept with the plan. From that: how often
+  // plans were right without anyone stepping in (what trusting the office more would rest
+  // on), and the lessons a manager is given before it plans again in the same office.
+
+  #remember(plan: Plan | undefined, what: PlanEvent["what"], item?: string, text?: string): void {
+    if (!plan) return;
+    const last = plan.history?.at(-1);
+    // The same finding is not written twice (a failed command, then the item failing for it).
+    if (last && last.item === item && Date.now() - last.at < 2000 && (last.what === what || (last.what === "verify_failed" && what === "item_failed"))) return;
+    (plan.history ??= []).push({ at: Date.now(), what, item, text: text?.trim().slice(0, 600) || undefined });
+  }
+
+  /**
+   * How the office's finished plans went, for all and per office. `clean`: landed without the
+   * office or the user having found anything on the way; `sentBack`: landed only after the
+   * user sent something back, which is what the office's own proof missed.
+   */
+  record(): { office: string; plans: number; landed: number; clean: number; sentBack: number; stuck: number; findings: Record<PlanEvent["what"], number> }[] {
+    const rows = new Map<string, ReturnType<Hub["record"]>[number]>();
+    const row = (office: string) => rows.get(office) ?? rows.set(office, { office, plans: 0, landed: 0, clean: 0, sentBack: 0, stuck: 0, findings: { verify_failed: 0, check_failed: 0, item_failed: 0, gate_failed: 0, conflict: 0, sent_back: 0, pr_failed: 0 } }).get(office)!;
+    for (const p of this.#plans.values()) {
+      if (p.status === "proposed") continue;
+      for (const r of [row("all"), ...(this.#offices.size > 1 ? [row(this.officeName(p))] : [])]) {
+        r.plans++;
+        if (p.status === "blocked") r.stuck++;
+        if (p.landed?.at) { r.landed++; if (!p.history?.length) r.clean++; if (p.history?.some((h) => h.what === "sent_back")) r.sentBack++; }
+        for (const h of p.history ?? []) r.findings[h.what]++;
+      }
+    }
+    return [...rows.values()];
+  }
+
+  /** The latest findings in a manager's office, as lines for its prompt: what to plan for this time. */
+  #lessonsFor(manager: Employee): string[] {
+    const SAYS: Record<PlanEvent["what"], string> = { sent_back: "the user sent it back", check_failed: "the check said FAIL", gate_failed: "the gate failed", verify_failed: "the office's command failed", item_failed: "the item failed", conflict: "it conflicted with other work", pr_failed: "the pull request's checks or review found it" };
+    const found = [...this.#plans.values()].filter((p) => this.#officeId(p) === this.#officeId(manager))
+      .flatMap((p) => (p.history ?? []).filter((h) => h.what !== "conflict" && h.text).map((h) => ({ ...h, plan: p.title })))
+      // What the user had to say weighs most: it is what every proof missed.
+      .sort((a, b) => Number(b.what === "sent_back") - Number(a.what === "sent_back") || b.at - a.at).slice(0, 8);
+    if (!found.length) return [];
+    return [`Lessons from earlier plans of this office (what went wrong and had to be redone). Plan so that it does not happen again: put it into the acceptance criteria and the verify commands, and tell the worker in the item's body.\n${found.map((h) => `- "${h.plan}"${h.item ? `, item ${h.item}` : ""}: ${SAYS[h.what]}: ${h.text!.replace(/\s+/g, " ").slice(0, 300)}`).join("\n")}`];
+  }
+
+  /**
+   * A landed plan is written into the project's ledger when the project keeps one in the
+   * harness format (.claude/ledger.jsonl): one line, like the ones the harness writes itself.
+   * A project without that file is left alone.
+   */
+  #writeLedger(plan: Plan): void {
+    for (const root of plan.repos ?? []) {
+      const file = join(root, ".claude", "ledger.jsonl");
+      try {
+        if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
+        const work = plan.items.filter((i) => i.kind === "work");
+        const at = plan.landed!.commits[root];
+        const files = at ? tryGit(root, ["diff", "--name-only", `${at}^1`, at]) : tryGit(root, ["diff", "--name-only", `HEAD...${plan.branch}`]);
+        const line = {
+          ts: new Date().toISOString().replace(/\.\d+Z$/, "Z"), feature: safeRef(plan.title).slice(0, 60), phase: "summary", agent: "openplan",
+          outcome: "merged", files: files.ok ? files.out.split("\n").filter(Boolean).length : 0, tokens: 0, tools: {},
+          pr: plan.pr?.url ?? null, commit: plan.landed!.commits[root]?.slice(0, 7) ?? null,
+          source: "openplan", workers: [...new Set(plan.items.map((i) => i.to))].length,
+          criteria_pass: work.filter((i) => i.status === "done").reduce((n, i) => n + (i.accept?.length ?? 0), 0), criteria_fail: 0,
+          findings: (plan.history ?? []).length, sent_back: (plan.history ?? []).filter((h) => h.what === "sent_back").length,
+        };
+        const was = readFileSync(file, "utf8");
+        writeFileSync(file, `${was}${was && !was.endsWith("\n") ? "\n" : ""}${JSON.stringify(line)}\n`);
+      } catch (err: any) {
+        this.#events.emit({ type: "agent", employeeId: plan.proposedBy, event: { type: "log", message: `could not write the ledger in ${root}: ${err.message}` } });
+      }
+    }
+  }
+
+  // ---- pull requests ----------------------------------------------------
+  // Landing merges a plan here. The other way out is a pull request: the office pushes the
+  // plan's branch, opens the request with the proof it holds, and then stays with it: failing
+  // checks, requested changes and conflicts go back to a worker, the result is proved again
+  // and pushed, and the user is asked to merge when it is green. Pushing and opening are the
+  // user's step each time (they leave this computer); merging is too.
+
+  #gh(args: string[], cwd: string): GitResult {
+    if (this.#opts.gh) return this.#opts.gh(args, cwd);
+    try {
+      return { ok: true, out: execFileSync("gh", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 }).trim(), err: "" };
+    } catch (e: any) {
+      return { ok: false, out: String(e.stdout ?? "").trim(), err: String(e.stderr ?? e.message).trim() };
+    }
+  }
+
+  /** Why this plan cannot become a pull request, if it cannot. */
+  cannotPr(plan: Plan): string | undefined {
+    if (plan.pr) return `it already is one: ${plan.pr.url}`;
+    if (plan.landed?.at) return "it is already landed";
+    if (plan.status !== "done") return `the plan is ${plan.status}; only a finished plan is opened as a pull request`;
+    if (!plan.branch || plan.repos?.length !== 1) return "a pull request is for a plan in one repository; land this one here";
+    if (!tryGit(plan.repos[0], ["remote", "get-url", "origin"]).ok) return "the repository has no remote called origin";
+    return undefined;
+  }
+
+  /** The user sends a finished plan out as a pull request instead of landing it here. */
+  openPr(planId: string): PullRequest {
+    const plan = this.#plans.get(planId);
+    if (!plan) throw new Error(`unknown plan ${planId}`);
+    const no = this.cannotPr(plan);
+    if (no) throw new Error(`no pull request: ${no}`);
+    const root = plan.repos![0], branch = plan.branch!;
+    const base = tryGit(root, ["symbolic-ref", "-q", "--short", "HEAD"]).out;
+    if (!base) throw new Error("no pull request: the project's checkout is on no branch to merge into");
+    git(root, ["push", "-q", "-u", "origin", branch]);
+    const made = this.#gh(["pr", "create", "--head", branch, "--base", base, "--title", plan.title, "--body", this.#prBody(plan)], root);
+    const url = /https?:\/\/\S+\/pull\/(\d+)/.exec(made.out);
+    if (!made.ok || !url) throw new Error(`the branch is pushed, but the pull request could not be opened: ${(made.err || made.out).slice(0, 400)}`);
+    plan.pr = { repo: root, url: url[0], number: Number(url[1]), state: "open", checks: "pending", review: "none", mergeable: null, checkedAt: 0, fixes: 0 };
+    this.#savePlan(plan);
+    return plan.pr;
+  }
+
+  /** The proof the office holds, for whoever reads the pull request. */
+  #prBody(plan: Plan): string {
+    const ran = (r: PlanItem["verifyRun"]) => (!r ? "not run" : r.timedOut ? "killed after the time limit" : `exit ${r.exitCode}`);
+    return [
+      `Made by an Openplan office: ${plan.items.filter((i) => i.kind === "work").length} work item(s), each proved before it was integrated.`,
+      ...plan.items.map((i) => [
+        ``, `### ${i.id}: ${i.title} (${i.to})`,
+        ...(i.accept ?? []).map((a) => `- [x] ${a}`),
+        ...(i.verify ? [`- Run by the office on the result: \`${i.verify}\` → ${ran(i.verifyRun)}`] : []),
+        ...(i.kind === "check" ? [`- Verdict: ${(i.summary ?? "").split("\n")[0].slice(0, 300)}`] : []),
+      ].join("\n")),
+      ...(plan.gateRun ? [``, `Gate on the whole result: \`${plan.gateRun.command}\` → ${plan.gateRun.status}`] : []),
+      ...(plan.history?.length ? [``, `Found and fixed on the way: ${plan.history.length} (${[...new Set(plan.history.map((h) => h.what.replace("_", " ")))].join(", ")}).`] : []),
+    ].join("\n");
+  }
+
+  /** New work on a plan whose pull request is open goes to that pull request. */
+  #pushPr(plan: Plan): void {
+    if (plan.pr?.state !== "open" || !plan.branch) return;
+    const r = tryGit(plan.pr.repo, ["push", "-q", "origin", plan.branch]);
+    if (!r.ok) plan.pr.stuck = `the fixed result could not be pushed: ${(r.err || r.out).slice(0, 300)}`;
+    else Object.assign(plan.pr, { checks: "pending", checkedAt: 0 });
+  }
+
+  /** Look at every open pull request (each at most once a minute) and act on what it shows. */
+  followPrs(now = Date.now()): void {
+    for (const plan of this.#plans.values()) {
+      const pr = plan.pr;
+      if (!pr || pr.state !== "open" || now - pr.checkedAt < PR_EVERY_MS) continue;
+      pr.checkedAt = now;
+      const r = this.#gh(["pr", "view", String(pr.number), "--json", "state,mergeable,reviewDecision,statusCheckRollup"], pr.repo);
+      if (!r.ok) continue; // offline, rate limited: next time
+      let v: any;
+      try { v = JSON.parse(r.out); } catch { continue; }
+      const checks: any[] = Array.isArray(v.statusCheckRollup) ? v.statusCheckRollup : [];
+      const bad = checks.filter((c) => /^(FAILURE|TIMED_OUT|CANCELLED|ACTION_REQUIRED|STARTUP_FAILURE|ERROR)$/.test(String(c.conclusion ?? c.state ?? "")));
+      const waiting = checks.some((c) => (c.status !== undefined && c.status !== "COMPLETED") || /^(PENDING|EXPECTED)$/.test(String(c.state ?? "")));
+      Object.assign(pr, {
+        state: v.state === "MERGED" ? "merged" : v.state === "CLOSED" ? "closed" : "open",
+        checks: bad.length ? "failing" : waiting ? "pending" : checks.length ? "passing" : "none",
+        review: v.reviewDecision === "APPROVED" ? "approved" : v.reviewDecision === "CHANGES_REQUESTED" ? "changes_requested" : "none",
+        mergeable: v.mergeable === "MERGEABLE" ? true : v.mergeable === "CONFLICTING" ? false : null,
+      });
+      if (pr.state === "merged") {
+        // In the repository on GitHub now; the checkout here gets it with the user's next pull.
+        plan.landed = { at: now, commits: {} };
+        this.#writeLedger(plan);
+      } else if (pr.state === "open" && plan.status === "done") {
+        this.#fixPr(plan, pr, bad);
+      }
+      this.#savePlan(plan);
+    }
+  }
+
+  /** Send what a pull request shows (failing checks, requested changes, a conflict) back to a worker, once per finding. */
+  #fixPr(plan: Plan, pr: PullRequest, bad: any[]): void {
+    const findings: string[] = [];
+    if (bad.length) findings.push(`Checks that failed on GitHub:\n${bad.map((c) => `- ${c.name ?? c.context ?? "check"}${c.detailsUrl ?? c.targetUrl ? `: ${c.detailsUrl ?? c.targetUrl}` : ""}`).join("\n")}\nRead why with: gh pr checks ${pr.number}, then gh run view <run id> --log-failed`);
+    if (pr.review === "changes_requested") {
+      const reviews = this.#gh(["pr", "view", String(pr.number), "--json", "reviews", "--jq", `[.reviews[] | select(.state == "CHANGES_REQUESTED")] | last | .body`], pr.repo);
+      const lines = this.#gh(["api", `repos/{owner}/{repo}/pulls/${pr.number}/comments`, "--jq", `.[] | "- \\(.path):\\(.line // .original_line): \\(.body)"`], pr.repo);
+      findings.push(`A reviewer requested changes:\n${reviews.ok && reviews.out ? reviews.out.slice(0, 1500) : "(no summary given)"}${lines.ok && lines.out ? `\nComments on lines:\n${lines.out.slice(0, 2500)}` : ""}`);
+    }
+    if (pr.mergeable === false) {
+      const base = tryGit(pr.repo, ["symbolic-ref", "-q", "--short", "HEAD"]).out || "the base branch";
+      tryGit(pr.repo, ["fetch", "-q", "origin", base]);
+      findings.push(`The pull request no longer merges into ${base}. Merge origin/${base} into your work (git merge origin/${base}), resolve the conflicts keeping both sides' intent, and make sure the tests still pass.`);
+    }
+    if (!findings.length) { pr.handled = undefined; pr.stuck = undefined; return; }
+    const sign = findings.join("\n\n");
+    if (pr.handled === sign) return; // already sent back for exactly this; the fix is on its way or did not help
+    const item = plan.items.findLast((i) => i.kind === "work" && i.status === "done");
+    if (!item) { pr.stuck = "there is no finished work item to send the findings back to"; return; }
+    if (pr.fixes >= MAX_PR_FIXES) { pr.stuck = `the office sent work back ${pr.fixes} times for this pull request and it is still not green`; return; }
+    pr.handled = sign;
+    pr.fixes++;
+    this.reviseItem(plan.id, item.id, sign, "pr");
+  }
+
+  /** The user merges a pull request that is ready. */
+  mergePr(planId: string): void {
+    const plan = this.#plans.get(planId), pr = plan?.pr;
+    if (!plan || !pr || pr.state !== "open") throw new Error("this plan has no open pull request");
+    const r = this.#gh(["pr", "merge", String(pr.number), "--merge"], pr.repo);
+    if (!r.ok) throw new Error(`GitHub did not merge it: ${(r.err || r.out).slice(0, 400)}`);
+    pr.checkedAt = 0;
+    this.followPrs();
+  }
+
+  // ---- routines ---------------------------------------------------------
+  // What the user wants done every day without saying so each time (look for failing tests,
+  // stale branches, dependency updates): an instruction that an office's manager is given at
+  // a time of day. It goes the way of any instruction: the manager plans, the user approves.
+
+  get routines(): (Routine & { office: string })[] {
+    return this.#routines.map((r) => ({ ...r, office: this.officeName(r) }));
+  }
+
+  saveRoutine(input: { id?: string; text?: string; at?: string; office?: string; enabled?: boolean }): Routine {
+    const was = input.id ? this.#routines.find((r) => r.id === input.id) : undefined;
+    if (input.id && !was) throw new Error(`no routine ${input.id}`);
+    const next: Routine = was ? { ...was } : { id: randomUUID().slice(0, 8), text: "", at: "", enabled: true };
+    if (input.text !== undefined || !was) {
+      next.text = String(input.text ?? "").trim().slice(0, 2000);
+      if (!next.text) throw new Error("a routine needs what the manager is to be told");
+    }
+    if (input.at !== undefined || !was) {
+      const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(input.at ?? "").trim());
+      if (!m) throw new Error("a routine needs a time of day, like 03:00");
+      next.at = `${m[1].padStart(2, "0")}:${m[2]}`;
+      next.lastRun = undefined;
+    }
+    if (input.office !== undefined) {
+      const o = input.office.trim() ? this.#officeBy(input.office) : this.#offices.get(MAIN_OFFICE);
+      if (!o) throw new Error(`no office ${input.office}`);
+      next.officeId = o.id === MAIN_OFFICE ? undefined : o.id;
+    }
+    if (input.enabled !== undefined) next.enabled = Boolean(input.enabled);
+    this.#routines = was ? this.#routines.map((r) => (r.id === next.id ? next : r)) : [...this.#routines, next];
+    this.#opts.store.set("routines", this.#routines);
+    return next;
+  }
+
+  removeRoutine(id: string): void {
+    if (!this.#routines.some((r) => r.id === id)) throw new Error(`no routine ${id}`);
+    this.#routines = this.#routines.filter((r) => r.id !== id);
+    this.#opts.store.set("routines", this.#routines);
+  }
+
+  /** Give every routine whose time has come today to its office's manager, once. One without a manager waits for one. */
+  runRoutines(now = new Date()): Routine[] {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`, time = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const ran: Routine[] = [];
+    for (const r of this.#routines) {
+      if (!r.enabled || r.lastRun === today || time < r.at) continue;
+      const m = this.managerOf(r.officeId);
+      if (!m || m.status === "offline" || m.status === "error") continue;
+      this.assign({ assigneeId: m.id, title: `Routine: ${r.text.split("\n")[0].slice(0, 70)}`, createdBy: "hub", body: `# Routine (every day at ${r.at}; the user set it up and is not at the keyboard now)\n${r.text}\n\nIf it turns out that nothing needs doing, say so in one line and stop. Work that changes anything goes through submit_plan as usual: the user approves it when they are back.` });
+      r.lastRun = today;
+      ran.push(r);
+    }
+    if (ran.length) this.#opts.store.set("routines", this.#routines);
+    return ran;
   }
 
   /** Who has been waiting in its terminal for the user for longer than the settings allow, and since when. */
@@ -675,6 +946,7 @@ export class Hub {
     if (!plan?.branch || !plan.repos?.length) throw new Error("this plan has no branch to land");
     if (plan.status !== "done") throw new Error(`the plan is ${plan.status}; only a finished plan can be landed`);
     if (plan.landed?.at) throw new Error("this plan is already landed");
+    if (plan.pr?.state === "open") throw new Error(`this plan is out as a pull request (${plan.pr.url}): merge it there`);
     plan.landed ??= { at: 0, commits: {} };
     try {
       for (const root of plan.repos) {
@@ -683,6 +955,7 @@ export class Hub {
         tryGit(root, ["branch", "-d", plan.branch]);
       }
       plan.landed.at = Date.now();
+      this.#writeLedger(plan);
     } finally {
       this.#savePlan(plan);
       this.#refreshUnlanded();
@@ -863,6 +1136,8 @@ export class Hub {
     const allDone = plan.items.every((i) => i.status === "done");
     if (allDone && plan.gate) return this.#startGate(plan);
     plan.status = allDone ? "done" : "blocked";
+    if (!allDone) for (const i of plan.items) if (i.status === "failed") this.#remember(plan, i.kind === "check" ? "check_failed" : "item_failed", i.id, i.summary);
+    if (allDone) this.#pushPr(plan);
     this.#savePlan(plan);
     this.#reportPlan(plan);
   }
@@ -886,7 +1161,9 @@ export class Hub {
         if (ctl.signal.aborted || plan.gateRun !== run || plan.status !== "gating") return; // cancelled, superseded or shutting down
         const passed = run.results.length > 0 && run.results.every((r) => r.exitCode === 0);
         Object.assign(run, { status: passed ? "passed" : "failed", endedAt: Date.now() });
+        if (!passed) this.#remember(plan, "gate_failed", undefined, `\`${run.command}\` failed on the whole result\n${tail(run.results.at(-1)?.output ?? "", 400)}`);
         plan.status = passed ? "done" : "blocked";
+        if (passed) this.#pushPr(plan);
         this.#savePlan(plan);
         this.#reportPlan(plan);
       });
@@ -1044,7 +1321,7 @@ export class Hub {
    * with the review as its instruction, on top of what is integrated. Every check that rests
    * on it runs again, and so does the gate: an old PASS says nothing about new work.
    */
-  reviseItem(planId: string, itemId: string, note: string): void {
+  reviseItem(planId: string, itemId: string, note: string, by: "user" | "pr" = "user"): void {
     const plan = this.#plans.get(planId);
     if (!plan) throw new Error(`unknown plan ${planId}`);
     if (plan.landed?.at) throw new Error("this plan is already landed: ask the manager for a follow-up instead");
@@ -1054,7 +1331,10 @@ export class Hub {
     if (item.kind !== "work") throw new Error("only work items can be sent back; a check runs again with the work it checks");
     if (item.status !== "done" && item.status !== "failed") throw new Error(`item ${item.id} is ${item.status}; only a done or failed item can be sent back`);
     if (!note.trim()) throw new Error("say what must change");
-    item.body += `\n\nThe user reviewed the result of this item and sent it back.${item.status === "done" ? " Your earlier work is integrated and is in your working directory: change it there." : ""} Do what the review says, nothing else, then report_done.\nThe user's review:\n${note.trim()}`;
+    const here = item.status === "done" ? " Your earlier work is integrated and is in your working directory: change it there." : "";
+    item.body += by === "user"
+      ? `\n\nThe user reviewed the result of this item and sent it back.${here} Do what the review says, nothing else, then report_done.\nThe user's review:\n${note.trim()}`
+      : `\n\nThe plan's result was opened as a pull request, and what came back there has to be dealt with.${here} Fix what is listed, nothing else, then report_done; the office pushes the result itself (do not push).\n${note.trim()}`;
     const fresh = { status: "planned" as const, taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, verifyRun: undefined };
     Object.assign(item, fresh);
     const byId = new Map(plan.items.map((i) => [i.id, i]));
@@ -1066,6 +1346,7 @@ export class Hub {
         Object.assign(i, fresh);
       } else if (i.status === "blocked") i.status = "planned";
     }
+    this.#remember(plan, by === "user" ? "sent_back" : "pr_failed", item.id, note.trim());
     // The gate's last result was about the work as it was.
     plan.gateRun = undefined;
     plan.status = "running";
@@ -1420,6 +1701,7 @@ export class Hub {
         `You are ${e.name}, the manager of the Openplan office, running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
         `Team:\n${colleagues}`,
         ...(this.#offices.size > 1 ? [`You manage the office "${this.officeName(e)}", one of ${this.#offices.size} offices; each has its own manager, workers and projects. Yours are the projects list_projects shows: you hire, assign and plan only there, and your team above is only your office's. Work that belongs to another office is not yours to start: tell the user with ask_user.`] : []),
+        ...this.#lessonsFor(e),
         ...(this.#opts.projectsRoot ? [`You are not tied to one project. The user's projects are the folders under ${this.#opts.projectsRoot}; you may read them, and git commands about a project need git -C <its path>.`] : []),
         `Office tools (MCP server "office"): list_colleagues, ${this.#opts.projectsRoot ? "list_projects, hire_worker(platform, project, name, reason), " : ""}assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items, gate), retry_item(plan_id, item_id, note), cancel_plan(plan_id), answer_question(question_id, text), ask_user(question).`,
         `How to work:`,
@@ -1576,6 +1858,7 @@ export class Hub {
       if (unverified && item) {
         // The worker said done; the command says no. Once it goes back by itself, then the manager hears.
         const said = `the office ran \`${item.verify}\` on the result and it ${unverified.timedOut ? "was killed after the time limit" : `exited ${unverified.exitCode}`}`;
+        this.#remember(this.#plans.get(task.planId!), "verify_failed", item.id, `${said}\n${tail(unverified.output, 400)}`);
         if ((item.verifyReworks ?? 0) < MAX_VERIFY_REWORKS) {
           item.verifyReworks = (item.verifyReworks ?? 0) + 1;
           Object.assign(item, { status: "planned", taskId: undefined });
@@ -1587,6 +1870,7 @@ export class Hub {
       } else {
         let out: { failed?: string; rework?: boolean };
         try { out = this.#integrate(e, task, failed); } catch (err: any) { out = { failed: `could not integrate the work: ${err.message}` }; }
+        if (out.rework && item) this.#remember(this.#plans.get(task.planId!), "conflict", item.id, `conflicted with integrated work in ${item.conflicts!.join(", ")}`);
         if (out.rework && item) {
           // Detach the item from this task so that closing the task does not finish the item.
           Object.assign(item, { status: "planned", taskId: undefined });
@@ -1618,6 +1902,8 @@ export class Hub {
    * gets stuck and the manager hears); work queued for someone whose terminal is gone fails too.
    */
   sweep(now = Date.now()): void {
+    this.runRoutines(new Date(now));
+    try { this.followPrs(now); } catch (err: any) { console.error(`pull requests: ${err?.message ?? err}`); }
     const timeout = this.#settings.taskTimeoutMin * 60_000;
     for (const e of [...this.#employees.values()]) {
       const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;

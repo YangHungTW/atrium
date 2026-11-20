@@ -8,7 +8,7 @@ import type { Plan } from "../core/types.ts";
 export interface Need {
   /** `plan:<id>`, `land:<id>`, `question:<id>` or `waiting:<employee id>:<since>`. */
   id: string;
-  kind: "plan" | "land" | "question" | "waiting";
+  kind: "plan" | "land" | "question" | "waiting" | "stuck" | "pr";
   /** One line for a list. */
   title: string;
   /** All of it, for the user to decide on. */
@@ -27,7 +27,21 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
   const out: Need[] = [];
   for (const p of s.plans) {
     if (p.status === "proposed") out.push({ id: `plan:${p.id}`, kind: "plan", title: `Approve plan: ${p.title}`, text: planCard(p, (to) => to), options: ["approve", "reject"], office: hub.officeName(p) });
-    else if (p.status === "done" && p.branch && p.repos?.length && !p.landed?.at) out.push({ id: `land:${p.id}`, kind: "land", title: `Land plan: ${p.title}`, text: landCard(p), options: ["land"], review: `/review/${p.id}`, office: hub.officeName(p) });
+    else if (p.pr?.state === "open") {
+      // Out as a pull request: the user hears when it is ready to merge, or when the office cannot get it there.
+      const ready = p.status === "done" && p.pr.mergeable === true && p.pr.review !== "changes_requested" && (p.pr.checks === "passing" || p.pr.checks === "none") && !p.pr.stuck;
+      if (ready) out.push({ id: `pr:${p.id}:ready`, kind: "pr", title: `Merge pull request: ${p.title}`, text: prCard(p, true), options: ["merge"], review: `/review/${p.id}`, office: hub.officeName(p) });
+      else if (p.pr.stuck) out.push({ id: `pr:${p.id}:stuck:${p.pr.fixes}`, kind: "pr", title: `Pull request needs you: ${p.title}`, text: prCard(p, false), options: [], review: `/review/${p.id}`, office: hub.officeName(p) });
+    } else if (p.status === "done" && p.branch && p.repos?.length && !p.landed?.at) {
+      const pr = !hub.cannotPr(p);
+      out.push({ id: `land:${p.id}`, kind: "land", title: `Land plan: ${p.title}`, text: landCard(p, pr), options: pr ? ["land", "open pr"] : ["land"], review: `/review/${p.id}`, office: hub.officeName(p) });
+    }
+  }
+  // A plan that stopped short: the manager was told, but whether it goes on is the user's to see too.
+  for (const p of s.plans) {
+    if (p.status !== "blocked") continue;
+    const gate = p.gateRun?.status === "failed";
+    out.push({ id: `stuck:${p.id}:${p.updatedAt}`, kind: "stuck", title: `Stuck: ${p.title}`, text: stuckCard(p), options: gate ? ["rerun gate", "cancel plan"] : ["cancel plan"], review: `/review/${p.id}`, office: hub.officeName(p) });
   }
   for (const q of s.questions) {
     if (q.forManager) continue; // the manager answers it
@@ -55,8 +69,19 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
     const a = readPlanAnswer(text);
     hub.resolvePlan(ref, a.approved, a.note, a.gate);
   } else if (need.kind === "land") {
-    if (!LAND.includes(text.trim().toLowerCase())) throw new Error(`answer "land" to merge it, or dismiss it`);
-    hub.landPlan(ref);
+    const t = text.trim().toLowerCase();
+    if (t === "open pr" || t === "pr") hub.openPr(ref);
+    else if (LAND.includes(t)) hub.landPlan(ref);
+    else throw new Error(`answer "land" to merge it here, "open pr" to send it out as a pull request, or dismiss it`);
+  } else if (need.kind === "pr") {
+    if (text.trim().toLowerCase() !== "merge") throw new Error(`answer "merge" to merge the pull request, or deal with it on GitHub`);
+    hub.mergePr(ref.split(":")[0]);
+  } else if (need.kind === "stuck") {
+    const planId = ref.slice(0, ref.lastIndexOf(":")), t = text.trim().toLowerCase();
+    if (t === "rerun gate") hub.rerunGate(planId);
+    else if (/^gate\s*[:：]/.test(t)) hub.rerunGate(planId, text.trim().replace(/^gate\s*[:：]\s*/i, ""));
+    else if (t === "cancel plan" || t === "cancel") hub.cancelPlan(planId);
+    else throw new Error(`answer "rerun gate" (or "gate: <command>" to run another), "cancel plan", or send an item back from the review page`);
   } else if (need.kind === "waiting") {
     throw new Error("answer it in the agent's own terminal: the office does not type into a question there");
   } else {
@@ -106,11 +131,40 @@ export function planCard(plan: Plan, names: (to: string) => string): string {
   ].join("\n"));
 }
 
-export function landCard(plan: Plan): string {
+export function stuckCard(plan: Plan): string {
+  const failed = plan.items.filter((i) => i.status === "failed");
+  const gate = plan.gateRun?.status === "failed" ? plan.gateRun : undefined;
+  return clip([
+    `Openplan: plan "${plan.title}" is stuck and nothing of it can be landed.`,
+    ...failed.map((i) => `• ${i.id} (${i.to}) failed: ${(i.summary ?? "no reason given").split("\n")[0].slice(0, 240)}`),
+    ...(gate ? [`• The gate \`${gate.command}\` failed: ${(gate.results.at(-1)?.output ?? "").trim().split("\n").slice(-3).join(" / ").slice(0, 300) || "no output"}`] : []),
+    ``,
+    `The manager has been told and may already be on it. Review shows what was done and why it failed; from there an item can be sent back with your comments.`,
+    gate ? `Answer "rerun gate" (or "gate: <command>" to run another one), or "cancel plan".` : `Answer "cancel plan" to stop it, or dismiss this and leave it to the manager.`,
+  ].join("\n"));
+}
+
+export function prCard(plan: Plan, ready: boolean): string {
+  const pr = plan.pr!;
+  return clip(ready ? [
+    `Openplan: the pull request for "${plan.title}" is ready.`,
+    pr.url,
+    `Checks: ${pr.checks === "none" ? "none are set up" : "passing"}. Review: ${pr.review === "approved" ? "approved" : "nobody objected"}. It merges cleanly.${pr.fixes ? ` The office fixed it ${pr.fixes} time(s) on the way.` : ""}`,
+    `Answer "merge" to merge it on GitHub, or merge it there yourself.`,
+  ].join("\n") : [
+    `Openplan: the pull request for "${plan.title}" is not getting there by itself.`,
+    pr.url,
+    pr.stuck!,
+    `Checks: ${pr.checks}. Review: ${pr.review.replace("_", " ")}. ${pr.mergeable === false ? "It conflicts with its base." : ""}`,
+    `Look at it on GitHub, or send an item back from the review page with what to do.`,
+  ].join("\n"));
+}
+
+export function landCard(plan: Plan, pr = false): string {
   return clip([
     `Openplan: plan "${plan.title}" is done${plan.gateRun?.status === "passed" ? " and passed its gate" : ""}.`,
     `Its work is on branch ${plan.branch} in ${plan.repos?.join(", ")}, not yet in your checkout.`,
     `Review shows what each item changed beside the proof for it; from there an item can be sent back with your comments.`,
-    `Answer "land" to merge it into the checkout now, or dismiss this to leave it on the branch.`,
+    `Answer "land" to merge it into the checkout now${pr ? `, "open pr" to push the branch and open a pull request instead (the office then follows it through checks and review)` : ""}, or dismiss this to leave it on the branch.`,
   ].join("\n"));
 }

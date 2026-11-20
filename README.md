@@ -408,6 +408,53 @@ hub listens on this computer only: to read the page from another device, put a p
 in front of it and name the tunnel's host in `OPENPLAN_HOSTS` (comma-separated). The hub
 refuses requests that name any other host or come from another site's page.
 
+## Following through
+
+What keeps a plan from ending quietly short of done.
+
+**A stuck plan reaches you.** When an item fails or the gate fails, the manager is told, and
+the panel shows a `STUCK` row with what failed and a link to the review page. Answer
+`rerun gate` (or `gate: <command>`), `cancel plan`, send an item back from the review page,
+or dismiss the row and leave it to the manager.
+
+**The office keeps what went wrong.** Every finding on the way is kept with the plan: a
+command of the office that failed, a check that said FAIL, a failed gate, a conflict, an item
+you sent back, a problem a pull request showed. The review page lists them ("Found on the
+way"). From them:
+
+- `/review` and `GET /api/record` show how the plans went, for all and per office: how many
+  landed, how many were right the first time, how many you had to send back. This is the
+  record that trusting the office more (landing without you) would have to rest on; landing
+  stays yours until you decide otherwise.
+- A manager is given the latest findings of its office as lessons whenever it is instructed,
+  what you sent back first, and is told to plan against them.
+- A landed plan is written as one line into the project's `.claude/ledger.jsonl` when the
+  project keeps one (the harness format; `agent: "openplan"`, `source: "openplan"`, with
+  `findings` and `sent_back`). A project without that file is left alone.
+
+**Routines.** An instruction a manager is given every day at a time of day, as if you had
+typed it: "03:00 run the tests in every project and plan fixes for what fails". Set them in
+the panel's settings (`HH:MM what to do`, Enter) or with `POST /api/routines
+{text, at, office?}`; `GET /api/routines` lists them. A routine runs once a day at or after
+its time while the hub is running and the office has a manager. What it leads to goes
+through a plan like anything else, so nothing changes without your approval.
+
+**Pull requests.** A finished plan in one repository with an `origin` can go out as a pull
+request instead of being landed here: answer `open pr` on the `LAND` row, or press "Open
+pull request" on the review page. That pushes the plan's branch and opens the request with
+`gh`, with the office's proof as its description. It needs `gh` signed in. From then on the
+office looks at the request every minute:
+
+- failing checks, a review that requests changes (with its line comments), or a conflict with
+  the base go back to the worker of the last work item; the result is verified, checked and
+  gated again as usual, and the office pushes it;
+- when checks pass, nobody objects and it merges cleanly, a `PR` row asks you to `merge`
+  (or merge it on GitHub yourself; the office notices);
+- after three rounds that did not get it green, the office stops and the `PR` row says why.
+
+Opening and merging are your steps each time; the office never pushes to a branch other than
+the plan's own.
+
 ## Settings
 
 The panel's "settings" view changes these while the office runs; the hub goes by them from
@@ -448,6 +495,10 @@ Not collected in terminals: what each agent spent. The code that adds it up is s
 - When an agent ends a turn without `report_done`, the summary is the last lines of its
   screen, terminal decorations included.
 - A lowered limit or a platform switched off holds queued work back without telling anyone.
+- Pull requests have been run against a stand-in for GitHub in the tests, not yet against a
+  real repository. They are for plans in one repository, on GitHub, through `gh`.
+- A routine that was due while the hub was not running runs when the hub is next up that day,
+  and not at all if that day has passed.
 
 ## License
 
