@@ -10,7 +10,7 @@ import { emitter } from "../src/adapters/jsonrpc.ts";
 import { answerNeed, needs, planCard } from "../src/hub/needs.ts";
 import { defaultSettings, loadSettings, mergeSettings } from "../src/hub/settings.ts";
 import { takeLock } from "../src/hub/lock.ts";
-import { vendorArgs } from "../src/adapters/launch.ts";
+import { agyHasOffice, launchEnv, vendorArgs } from "../src/adapters/launch.ts";
 import { piAccount } from "../src/hub/accounts.ts";
 import { git } from "../src/hub/git.ts";
 import type { AgentAdapter, AgentEvent, Plan, Platform, StartOptions } from "../src/core/types.ts";
@@ -377,4 +377,30 @@ test("an agent that never gets past starting is shown as waiting in its terminal
   assert.match(needs(hub, t0 + 4 * MIN)[0].title, /Elif waits in its terminal/);
   adapters[0].status("idle");
   assert.deepEqual(hub.waiting(t0 + 10 * MIN), []);
+});
+
+test("agy: who it is travels in its environment; its settings hold for the run; the manager can neither write nor run", () => {
+  const dir = tmp("openplan-agy-");
+  const opts = (role: "worker" | "manager"): StartOptions => ({ cwd: dir, model: "gemini-x", readOnly: role === "manager", office: { script: "/x/office-mcp.ts", hubUrl: "http://127.0.0.1:4800", agentId: "abc", role } });
+  assert.deepEqual(launchEnv("agy", opts("worker")), { OPENPLAN_HUB_URL: "http://127.0.0.1:4800", OPENPLAN_AGENT_ID: "abc", OPENPLAN_ROLE: "worker" });
+  assert.deepEqual(launchEnv("claude", opts("worker")), {}, "the others are told in their arguments");
+  const worker = vendorArgs("agy", join(dir, "w"), opts("worker"));
+  assert.deepEqual([worker[0], ...worker.slice(2)], ["--settings", "--mode", "auto", "--model", "gemini-x"]);
+  assert.deepEqual(JSON.parse(worker[1]), { permissions: { allow: ["mcp(office/*)"] }, trustedWorkspaces: [dir] });
+  const manager = vendorArgs("agy", join(dir, "m"), opts("manager"));
+  assert.deepEqual(JSON.parse(manager[1]).permissions, { allow: ["mcp(office/*)"], deny: ["write_file(*)", "command(*)"] });
+  assert.equal(manager.includes("--mode"), false, "plan mode would hold back the office tools as well");
+});
+
+test("agy can be hired only once its global configuration starts this office's bridge", () => {
+  const file = join(tmp("openplan-agy-"), "mcp_config.json");
+  assert.equal(agyHasOffice("/x/office-mcp.ts", file), false, "no file");
+  writeFileSync(file, "");
+  assert.equal(agyHasOffice("/x/office-mcp.ts", file), false, "an empty file");
+  writeFileSync(file, JSON.stringify({ mcpServers: { office: { command: "node", args: ["/other/office-mcp.ts"] } } }));
+  assert.equal(agyHasOffice("/x/office-mcp.ts", file), false, "another office's bridge");
+  writeFileSync(file, JSON.stringify({ mcpServers: { office: { command: "node", args: ["/x/office-mcp.ts"], disabled: true } } }));
+  assert.equal(agyHasOffice("/x/office-mcp.ts", file), false, "switched off");
+  writeFileSync(file, JSON.stringify({ mcpServers: { office: { command: "node", args: ["/x/office-mcp.ts"], disabled: false } } }));
+  assert.equal(agyHasOffice("/x/office-mcp.ts", file), true);
 });

@@ -15,7 +15,7 @@ panel there with what needs you and the office's settings. There is no other UI.
 | Claude Code | `claude` with the office tools in `--mcp-config` | run for real |
 | Codex | `codex --no-daemon` with the office tools in `-c mcp_servers.office…` | run for real |
 | Pi | `pi -e <extension>` that registers the office tools | written and unit-tested, **not yet run with a real Pi** (no provider was signed in) |
-| Antigravity (`agy`) | not possible yet | it reads MCP servers only from its global configuration, so in a terminal it gets no office tools |
+| Antigravity (`agy`) | after one step of yours | it reads MCP servers only from its global configuration: run `node herdr-app/install.mjs --agy` once (see below) |
 
 ## Requirements
 
@@ -335,6 +335,28 @@ the office up for ever. What the hub does about it, in its own code rather than 
 What still rests on an agent's word: a check item's PASS (a review cannot be reduced to an
 exit code), and a work item without a verify command.
 
+## Antigravity
+
+Antigravity reads MCP servers from one place only, its global configuration
+(`~/.gemini/config/mcp_config.json`), so the office tools cannot be handed to one agy at start
+like to the others. Instead they are registered there once:
+
+```sh
+node herdr-app/install.mjs --agy     # undo: agy mcp remove office
+```
+
+That is your configuration, so Openplan does not write it by itself; until you have, agy is
+shown as not available, with this command. The hub looks each time, so nothing needs a restart.
+
+- Every agy on the computer then starts the server "office". It learns who it is from the
+  environment of the agy that started it, which the hub sets on each office agent's command
+  line. Started by an agy of your own, it offers no tools.
+- Everything else holds for that run only and is never saved (`--settings`): the office tools
+  need no question, and the folder the hub chose is trusted.
+- A worker runs in agy's auto mode. The manager is refused every file write and every
+  command instead of being put in plan mode, because agy's plan mode asks for approval before
+  the office tools as well.
+
 ## Offices
 
 One hub can hold several offices. An office is a manager and the projects it runs: you hand
@@ -421,7 +443,7 @@ Not collected in terminals: what each agent spent. The code that adds it up is s
 
 ## Limits so far
 
-- Antigravity cannot be hired; Pi has not been run for real.
+- Antigravity has started in a terminal with the office tools and called them as itself, but has not yet run a whole plan; Pi has not been run for real.
 - Claude Code asks once per new folder whether to trust it; answer it in the terminal.
 - When an agent ends a turn without `report_done`, the summary is the last lines of its
   screen, terminal decorations included.

@@ -1,6 +1,7 @@
 // How a vendor's own interactive CLI is started in a terminal: its name there, and the
 // arguments that give it the office tools and, for the manager, read-only mode.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import type { Platform, StartOptions } from "../core/types.ts";
@@ -70,8 +71,39 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     if (opts.model) args.push("--model", opts.model);
     return args;
   }
-  // Antigravity takes MCP servers only from its own configuration.
-  const args = opts.readOnly ? ["--mode", "plan"] : [];
+  // Antigravity takes MCP servers only from its global configuration: the office bridge is
+  // registered there once (herdr-app/install.mjs --agy) and learns who it is from the
+  // environment (launchEnv). The rest holds for this run only and is never saved: the office
+  // tools need no question, the folder the hub chose is trusted, and the manager, whose plan
+  // mode would hold back the office tools too, is instead refused every write and command.
+  const settings = {
+    permissions: { allow: ["mcp(office/*)"], ...(opts.readOnly ? { deny: ["write_file(*)", "command(*)"] } : {}) },
+    trustedWorkspaces: [...new Set([opts.cwd, repositoryOf(opts.cwd)])],
+  };
+  const args = ["--settings", JSON.stringify(settings)];
+  if (!opts.readOnly) args.push("--mode", "auto");
   if (opts.model) args.push("--model", opts.model);
   return args;
+}
+
+/**
+ * What must be in the vendor CLI's own environment, for a CLI that cannot be told about the
+ * office in its arguments. A terminal does not inherit the hub's environment, so these are
+ * set on its command line.
+ */
+export function launchEnv(platform: Platform, opts: StartOptions): Record<string, string> {
+  return platform === "agy" ? { OPENPLAN_HUB_URL: opts.office.hubUrl, OPENPLAN_AGENT_ID: opts.office.agentId, OPENPLAN_ROLE: opts.office.role } : {};
+}
+
+/** Where Antigravity keeps the MCP servers of every agy on this computer. */
+export const AGY_MCP_CONFIG = join(homedir(), ".gemini", "config", "mcp_config.json");
+
+/** Whether Antigravity's global configuration starts this office bridge under the name "office". */
+export function agyHasOffice(script: string, file = AGY_MCP_CONFIG): boolean {
+  try {
+    const office = JSON.parse(readFileSync(file, "utf8"))?.mcpServers?.office;
+    return Boolean(office) && office.disabled !== true && Array.isArray(office.args) && office.args.includes(script);
+  } catch {
+    return false;
+  }
 }

@@ -10,7 +10,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentAdapter, AgentEvent, AgentStatus, Platform, StartOptions } from "../core/types.ts";
-import { terminalName, vendorArgs } from "./launch.ts";
+import { terminalName, vendorArgs, launchEnv } from "./launch.ts";
 import { emitter } from "./jsonrpc.ts";
 
 export interface HcOptions {
@@ -110,7 +110,8 @@ export class HcAdapter implements AgentAdapter {
         // then keeps the terminal: if it is lost, a shell takes its place, never a second agent.
         "--keep", "--label", `herdr.space=${spaceId(opts.space ?? "office")}`, "--label", `herdr.tab=${this.#name}`,
         "--label", `openplan.agent=${opts.office.agentId}`,
-        "--", BIN[this.platform], ...vendorArgs(this.platform, join(this.#opts.dir, this.#name), opts),
+        "--", ...Object.entries(launchEnv(this.platform, opts)).flatMap(([k, v], i) => [...(i ? [] : ["env"]), `${k}=${v}`]),
+        BIN[this.platform], ...vendorArgs(this.platform, join(this.#opts.dir, this.#name), opts),
       ]);
       void this.#nameInApp(spaceId(opts.space ?? "office"), opts.space, opts.name);
     }

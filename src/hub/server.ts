@@ -18,6 +18,7 @@ import { PLATFORM_LABEL } from "./persona.ts";
 import { ALL_PLATFORMS } from "./settings.ts";
 import { takeLock } from "./lock.ts";
 import { HcAdapter } from "../adapters/hc.ts";
+import { agyHasOffice } from "../adapters/launch.ts";
 import { answerNeed, needs } from "./needs.ts";
 import { listReviews, reviewOf } from "./review.ts";
 import type { Platform } from "../core/types.ts";
@@ -33,9 +34,15 @@ const ACCOUNTS_EVERY_MS = 5 * 60_000;
 const SWEEP_EVERY_MS = 30_000;
 // Where the user's projects live: the manager starts here and projects can be named instead of typed as paths.
 const PROJECTS = process.env.OPENPLAN_PROJECTS ? resolve(process.env.OPENPLAN_PROJECTS.replace(/^~(?=\/|$)/, homedir())) : defaultProjectsRoot();
-// Platforms the terminal cannot give the office tools to.
+const OFFICE_SCRIPT = join(here, "office-mcp.ts");
+// Platforms that cannot be given the office tools as things are. Antigravity reads MCP servers
+// only from its global configuration: it can be hired once the office bridge is registered
+// there, which is the user's to do (it is their configuration). Looked up every time, so the
+// office need not be restarted afterwards.
 const UNSUPPORTED: Partial<Record<Platform, string>> = {
-  agy: "Antigravity in a terminal gets no office tools yet (it reads MCP servers only from its global configuration).",
+  get agy() {
+    return agyHasOffice(OFFICE_SCRIPT) ? undefined : "Antigravity takes the office tools only from its own global configuration, and they are not in it yet. Add them once with: node herdr-app/install.mjs --agy";
+  },
 };
 
 const hubUrl = `http://127.0.0.1:${PORT}`;
@@ -55,7 +62,7 @@ try {
 const hub = new Hub({
   store: new Store(join(DATA_DIR, "openplan.sqlite")),
   hubUrl,
-  officeScript: join(here, "office-mcp.ts"),
+  officeScript: OFFICE_SCRIPT,
   // OPENPLAN_HC_SESSION names an hc session of its own, apart from the user's core.
   createAdapter: (platform: Platform) => new HcAdapter(platform, { session: process.env.OPENPLAN_HC_SESSION || undefined, dir: join(DATA_DIR, "hc") }),
   worktreeRoot: process.env.OPENPLAN_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),

@@ -5,7 +5,16 @@
 // ~/.config/herdr-app (or $HERDR_APP_HOME).
 //
 //   node herdr-app/install.mjs [--hub http://127.0.0.1:4800] [--base office] [--width 340]
+//
+// With --agy it does one other thing instead, and only that: it registers the office tools in
+// Antigravity's global MCP configuration (~/.gemini/config/mcp_config.json, through
+// `agy mcp add`), which is the only place agy reads MCP servers from. Every agy on this
+// computer then starts that server; for one that is not an office agent it offers no tools.
+// Undo it with: agy mcp remove office
+//
+//   node herdr-app/install.mjs --agy
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +24,18 @@ const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); r
 const home = process.env.HERDR_APP_HOME || join(homedir(), ".config/herdr-app");
 const here = dirname(fileURLToPath(import.meta.url));
 const hub = arg("hub", "http://127.0.0.1:4800"), base = arg("base", "office"), width = Number(arg("width", "340"));
+
+if (process.argv.includes("--agy")) {
+  const script = join(here, "../src/hub/office-mcp.ts");
+  try {
+    execFileSync("agy", ["mcp", "add", "office", process.execPath, script], { stdio: ["ignore", "pipe", "pipe"] });
+  } catch (e) {
+    console.error(`Could not register the office tools with Antigravity: ${String(e.stderr ?? e.message).trim()}`);
+    process.exit(1);
+  }
+  console.log(`Antigravity now starts the office tools (${script}) as the MCP server "office".\nOpenplan can hire on Antigravity from now on; nothing needs a restart.\nUndo: agy mcp remove office`);
+  process.exit(0);
+}
 
 if (!existsSync(home)) { console.error(`No Herdr app configuration at ${home}: open the Herdr app once first.`); process.exit(1); }
 const from = join(home, "layouts", `${base}.json`);

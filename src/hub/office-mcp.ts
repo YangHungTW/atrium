@@ -1,6 +1,10 @@
 // Office MCP bridge: a stdio MCP server that every agent gets, forwarding the
 // office tools to the hub over HTTP. One process per agent; stateless.
 // Env: OPENPLAN_HUB_URL, OPENPLAN_AGENT_ID, OPENPLAN_ROLE (worker | manager).
+// Antigravity takes MCP servers only from its global configuration, so there this bridge is
+// registered once for every agy on the computer and learns who it is from the environment of
+// the agy that started it. Started by an agy that is not of the office (no agent id), it
+// offers no tools at all.
 import { createInterface } from "node:readline";
 
 const HUB = process.env.OPENPLAN_HUB_URL ?? "http://127.0.0.1:4800";
@@ -118,7 +122,7 @@ const MANAGER_TOOLS = [
   },
 ];
 
-const TOOLS = ROLE === "manager" ? MANAGER_TOOLS : WORKER_TOOLS;
+const TOOLS = !AGENT ? [] : ROLE === "manager" ? MANAGER_TOOLS : WORKER_TOOLS;
 
 const write = (o: unknown) => process.stdout.write(JSON.stringify(o) + "\n");
 
