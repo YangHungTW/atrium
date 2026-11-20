@@ -377,6 +377,7 @@ function render() {
         h("div", { class: "row" }, h("a", { href: "/review" }, "Plans"), h("span", { class: "muted" }, "/"), h("h1", {}, p.title)),
         h("div", { class: "row muted", style: "font-size:13px" },
           pill(landed ? "landed" : p.status, landed ? "ok" : STATUS[p.status] ?? ""),
+          review.office ? pill(review.office, "info") : null,
           h("span", {}, t.files + " file" + (t.files === 1 ? "" : "s")), h("span", { class: "mono" }, h("span", { class: "plus" }, "+" + t.add), " ", h("span", { class: "minus" }, "−" + t.del)),
           p.branch && !landed ? h("span", { class: "mono" }, p.branch) : null)),
       seg([["items", "By item"], ["whole", "Everything that lands"]], view, (v) => { view = v; render(); window.scrollTo(0, 0); }),
@@ -416,6 +417,7 @@ function renderList(plans) {
       h("div", { class: "row" }, h("h1", { style: "flex:1" }, "Plans"), themeButton()),
       plans.length ? plans.map((p) => h("a", { class: "card row", href: "/review/" + encodeURIComponent(p.id), style: "color:inherit;text-decoration:none" },
         h("h2", { style: "flex:1 1 200px;min-width:0" }, p.title),
+        p.office ? pill(p.office, "info") : null,
         h("span", { class: "muted" }, p.items + " item" + (p.items === 1 ? "" : "s") + " · " + new Date(p.updatedAt).toLocaleString()),
         pill(p.landed ? "landed" : p.status, p.landed ? "ok" : STATUS[p.status] ?? "")))
       : h("div", { class: "empty card" }, "No approved plans yet. A plan shows up here once you approve it; when it is done, this is where you read it before landing."))));

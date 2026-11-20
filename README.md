@@ -334,6 +334,30 @@ the office up for ever. What the hub does about it, in its own code rather than 
 What still rests on an agent's word: a check item's PASS (a review cannot be reduced to an
 exit code), and a work item without a verify command.
 
+## Offices
+
+One hub can hold several offices. An office is a manager and the projects it runs: you hand
+each manager its own kind of work, and each plans, hires and assigns only inside its own
+office. A project belongs to one office; the main office has every project that no other
+office was given, so with nothing set up there is one office and everything works as before.
+
+- **Make one** in the panel's settings: type a name, then give it projects (names under the
+  projects folder, separated by commas). Hire its manager from the panel; it gets its own
+  space in the Herdr app (`HQ <name>`), and that tab is where you talk to it.
+- **Each manager's reach is its office.** Its team, `list_projects`, hiring, assigning and
+  plans cover only its own projects and people. A worker's question and a plan's result go to
+  that office's manager. Two managers never work in the same repository.
+- **You still have one list.** What waits for you, and the review pages, are the hub's: with
+  more than one office every row says whose it is, and the list can be narrowed to one.
+- **Nothing is taken twice.** How much runs at once and the vendor accounts are counted for
+  everyone together. An office can be given a share of its own ("its workers at once"), so
+  that one office's plan cannot take every seat.
+- A project cannot be moved while people of the other office work in it, and an office is
+  closed only when nobody works there and no plan of it is under way.
+
+Over HTTP: `POST /api/offices` (`{name, projects, maxConcurrent}`, with `id` to change one),
+`POST /api/offices/remove`, and `office` on `/api/hire` (for a manager) and `/api/instruct`.
+
 ## Review before landing
 
 A finished plan asks to be landed. Before answering, press **review** on that row in the panel

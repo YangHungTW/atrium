@@ -133,6 +133,8 @@ export interface Employee {
   cwd: string;
   model?: string;
   status: AgentStatus;
+  /** The office this employee belongs to; absent: the main office. */
+  officeId?: string;
   currentTaskId?: string;
   /** Set while the employee is attending a meeting (they gather at HQ). */
   meetingId?: string;
@@ -267,10 +269,27 @@ export interface GateRun {
  * is finished or stuck. With a `gate`, "finished" is decided by the hub: when every item is
  * done it runs the command on the result itself, and only exit code 0 makes the plan done.
  */
+/**
+ * An office: one manager and the projects it runs. The hub holds several, so that each
+ * manager plans for its own projects with its own workers while the user still has one list
+ * of what waits for them and one limit on how much runs at once. A project belongs to one
+ * office; the main office has every project that no other office was given.
+ */
+export interface Office {
+  id: string;
+  name: string;
+  /** Absolute paths of its projects. Empty for the main office: it has the rest. */
+  projects: string[];
+  /** How many of its workers may be on a turn at once; absent: only the hub's own limits. */
+  maxConcurrent?: number;
+}
+
 export interface Plan {
   id: string;
   title: string;
   proposedBy: string;
+  /** The office of the manager who proposed it; absent: the main office. */
+  officeId?: string;
   items: PlanItem[];
   status: "proposed" | "running" | "gating" | "done" | "blocked" | "rejected" | "cancelled";
   /**

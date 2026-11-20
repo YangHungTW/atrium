@@ -29,6 +29,7 @@ export class Store {
     // Databases created before roles existed.
     const cols = this.#db.prepare("PRAGMA table_info(employees)").all() as { name: string }[];
     if (!cols.some((c) => c.name === "role")) this.#db.exec("ALTER TABLE employees ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'");
+    if (!cols.some((c) => c.name === "officeId")) this.#db.exec("ALTER TABLE employees ADD COLUMN officeId TEXT");
     const tcols = this.#db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
     if (!tcols.some((c) => c.name === "planId")) this.#db.exec("ALTER TABLE tasks ADD COLUMN planId TEXT; ALTER TABLE tasks ADD COLUMN itemId TEXT");
   }
@@ -40,10 +41,10 @@ export class Store {
   saveEmployee(e: Employee): void {
     this.#db
       .prepare(
-        `INSERT OR REPLACE INTO employees (id, name, platform, role, gender, seed, cwd, model, createdAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO employees (id, name, platform, role, gender, seed, cwd, model, createdAt, officeId)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(e.id, e.name, e.platform, e.role, e.gender, e.seed, e.cwd, e.model ?? null, e.createdAt);
+      .run(e.id, e.name, e.platform, e.role, e.gender, e.seed, e.cwd, e.model ?? null, e.createdAt, e.officeId ?? null);
   }
 
   deleteEmployee(id: string): void {

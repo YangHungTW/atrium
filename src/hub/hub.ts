@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type {
-  Account, AgentAdapter, AgentEvent, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Said, Settings, Spend, Task,
+  Account, AgentAdapter, AgentEvent, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Said, Settings, Spend, Task, Office,
 } from "../core/types.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
@@ -36,8 +36,9 @@ export type HubEvent =
   | { type: "spend"; spend: Spend }
   | { type: "said"; said: Said }
   | { type: "account"; account: Account }
+  | { type: "offices"; offices: (Office & { manager: string | null; workers: number })[] }
   | { type: "settings"; settings: Settings }
-  | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: Plan[]; spend: Spend[]; accounts: Account[]; said: Said[] };
+  | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: Plan[]; offices: (Office & { manager: string | null; workers: number })[]; spend: Spend[]; accounts: Account[]; said: Said[] };
 
 export interface HubOptions {
   store: Store;
@@ -97,6 +98,8 @@ const GATE_ID = "gate";
 const VERDICT = /^\W*(pass|fail)(ed|ure|s)?\b/i;
 /** How often the hub sends an item back by itself because its verify command failed. */
 const MAX_VERIFY_REWORKS = 1;
+/** The office that holds every project no other office was given; it always exists. */
+export const MAIN_OFFICE = "main";
 /** How long an agent that was told to stop gets to end its turn before the hub ends it itself. */
 const STOP_GRACE_MS = 60_000;
 /** How long work waits in the queue of someone whose terminal is gone before it fails. */
@@ -132,6 +135,7 @@ export class Hub {
   #accounts = new Map<Platform, Account>();
   #checking = new Map<Platform, Promise<void>>();
   #settings: Settings;
+  #offices = new Map<string, Office>();
   /** When each employee's running turn started, pushed forward by the time it spent waiting for the user. */
   #turnStart = new Map<string, number>();
   /** Since when an employee has been waiting in its terminal for the user. */
@@ -151,6 +155,8 @@ export class Hub {
     this.#said = opts.store.listSaid();
     for (const q of opts.store.listQuestions()) this.#questions.set(q.id, q);
     this.#settings = loadSettings(opts.store.get("settings"));
+    for (const o of opts.store.get<Office[]>("offices") ?? []) if (o?.id && o.id !== MAIN_OFFICE) this.#offices.set(o.id, o);
+    this.#offices.set(MAIN_OFFICE, { id: MAIN_OFFICE, name: opts.store.get<Office[]>("offices")?.find((o) => o?.id === MAIN_OFFICE)?.name ?? "Main", projects: [] });
     this.#dismissed = new Set(opts.store.get<string[]>("dismissed") ?? []);
   }
 
@@ -187,6 +193,113 @@ export class Hub {
     return this.#dismissed;
   }
 
+  // ---- offices ----------------------------------------------------------
+  // One hub, several offices: each has its manager and its projects, and a manager sees,
+  // hires and assigns only inside its own. What runs at once and what waits for the user
+  // stay the hub's, so that offices neither starve each other nor scatter the user's attention.
+
+  /** The offices, the main one first, with who manages each and how many work there. */
+  get offices(): (Office & { manager: string | null; workers: number })[] {
+    const all = [...this.#employees.values()];
+    return [...this.#offices.values()].sort((a, b) => Number(b.id === MAIN_OFFICE) - Number(a.id === MAIN_OFFICE) || a.name.localeCompare(b.name)).map((o) => ({
+      ...o,
+      manager: all.find((e) => e.role === "manager" && this.#officeId(e) === o.id)?.name ?? null,
+      workers: all.filter((e) => e.role === "worker" && this.#officeId(e) === o.id).length,
+    }));
+  }
+
+  /** The name of an employee's or a plan's office. */
+  officeName(of: { officeId?: string } | undefined): string {
+    return this.#offices.get(of?.officeId ?? MAIN_OFFICE)?.name ?? this.#offices.get(MAIN_OFFICE)!.name;
+  }
+
+  /**
+   * Make an office (no `id`) or change one: its name, its projects (names under the projects
+   * root, or paths), how many of its workers may work at once (0 or null: no limit of its
+   * own). Throws, changing nothing, when a project is another office's or people of another
+   * office work in it.
+   */
+  saveOffice(input: { id?: string; name?: string; projects?: string[]; maxConcurrent?: number | null }): Office {
+    const was = input.id ? this.#offices.get(input.id) : undefined;
+    if (input.id && !was) throw new Error(`no office ${input.id}`);
+    const next: Office = was ? structuredClone(was) : { id: randomUUID().slice(0, 8), name: "", projects: [] };
+    if (input.name !== undefined || !was) {
+      const name = String(input.name ?? "").trim().slice(0, 40);
+      if (!name) throw new Error("an office needs a name");
+      const twin = [...this.#offices.values()].find((o) => o.id !== next.id && o.name.toLowerCase() === name.toLowerCase());
+      if (twin) throw new Error(`there is already an office called ${twin.name}`);
+      next.name = name;
+    }
+    if (input.projects !== undefined) {
+      if (!Array.isArray(input.projects)) throw new Error("projects must be a list of names or paths");
+      if (next.id === MAIN_OFFICE) {
+        if (input.projects.length) throw new Error(`${next.name} has every project that no other office was given: give projects to the other offices instead`);
+      } else {
+        const paths = [...new Set(input.projects.map((x) => String(x).trim()).filter(Boolean).map((x) => this.#projectPath(x)))];
+        for (const path of paths) {
+          if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`not a folder: ${path}`);
+          const other = [...this.#offices.values()].find((o) => o.id !== next.id && o.projects.some((q) => q === path || path.startsWith(q + sep) || q.startsWith(path + sep)));
+          if (other) throw new Error(`${path} belongs to the office ${other.name}`);
+          const there = [...this.#employees.values()].find((e) => e.role === "worker" && this.#officeId(e) !== next.id && (e.cwd === path || e.cwd.startsWith(path + sep)));
+          if (there) throw new Error(`${there.name} of the office ${this.officeName(there)} works in ${path}: fire them first, or leave the project where it is`);
+        }
+        const gone = next.projects.filter((q) => !paths.includes(q));
+        const left = [...this.#employees.values()].find((e) => e.role === "worker" && this.#officeId(e) === next.id && gone.some((q) => e.cwd === q || e.cwd.startsWith(q + sep)));
+        if (left) throw new Error(`${left.name} still works in ${left.cwd}: fire them before taking the project from ${next.name}`);
+        next.projects = paths;
+      }
+    }
+    if (input.maxConcurrent !== undefined) {
+      const n = Number(input.maxConcurrent ?? 0);
+      if (!Number.isInteger(n) || n < 0 || n > 32) throw new Error("workers at once must be a whole number from 0 (no limit) to 32");
+      next.maxConcurrent = n || undefined;
+    }
+    this.#offices.set(next.id, next);
+    this.#storeOffices();
+    this.#pumpAll();
+    return next;
+  }
+
+  /** Close an office that nobody works in and that has no plan under way. */
+  removeOffice(id: string): void {
+    const o = this.#offices.get(id);
+    if (!o) throw new Error(`no office ${id}`);
+    if (id === MAIN_OFFICE) throw new Error(`${o.name} cannot be closed: it holds every project no other office has`);
+    const who = [...this.#employees.values()].find((e) => this.#officeId(e) === id);
+    if (who) throw new Error(`${who.name} still works in ${o.name}: fire everyone there first`);
+    const plan = [...this.#plans.values()].find((p) => (p.officeId ?? MAIN_OFFICE) === id && (p.status === "proposed" || p.status === "running" || p.status === "gating"));
+    if (plan) throw new Error(`the plan "${plan.title}" of ${o.name} is still under way`);
+    this.#offices.delete(id);
+    this.#storeOffices();
+  }
+
+  #storeOffices(): void {
+    this.#opts.store.set("offices", [...this.#offices.values()]);
+    this.#events.emit({ type: "offices", offices: this.offices });
+  }
+
+  #officeId(of: { officeId?: string }): string {
+    return of.officeId && this.#offices.has(of.officeId) ? of.officeId : MAIN_OFFICE;
+  }
+
+  /** The office a folder belongs to: the one that was given it (or a folder around it), else the main one. */
+  #officeOfDir(dir: string): string {
+    let best: Office | undefined, len = -1;
+    for (const o of this.#offices.values()) for (const q of o.projects) if ((dir === q || dir.startsWith(q + sep)) && q.length > len) { best = o; len = q.length; }
+    return best?.id ?? MAIN_OFFICE;
+  }
+
+  /** An office by its id or its name. */
+  #officeBy(ref: string | undefined): Office | undefined {
+    const r = ref?.trim().toLowerCase();
+    return r ? this.#offices.get(ref!.trim()) ?? [...this.#offices.values()].find((o) => o.name.toLowerCase() === r) : undefined;
+  }
+
+  managerOf(officeId: string | undefined): Employee | undefined {
+    const id = this.#officeId({ officeId });
+    return [...this.#employees.values()].find((e) => e.role === "manager" && this.#officeId(e) === id);
+  }
+
   /** Who has been waiting in its terminal for the user for longer than the settings allow, and since when. */
   waiting(now = Date.now()): { employee: Employee; since: number }[] {
     const after = this.#settings.waitingAlertMin * 60_000;
@@ -209,6 +322,7 @@ export class Hub {
       questions: [...this.#questions.values()],
       meetings: [...this.#meetings.values()],
       plans: [...this.#plans.values()],
+      offices: this.offices,
       spend: [...this.#spend.values()],
       accounts: ALL_PLATFORMS.flatMap((p) => this.#accounts.get(p) ?? []),
       said: [...this.#said],
@@ -298,7 +412,7 @@ export class Hub {
     const resumed = new Set<string>();
     for (const e of this.#opts.store.listEmployees()) {
       const running = this.#opts.turnsSurviveRestart ? [...this.#tasks.values()].find((t) => t.assigneeId === e.id && t.status === "running") : undefined;
-      await this.#spawn({ ...e, status: "starting", currentTaskId: running?.id });
+      await this.#spawn({ ...e, officeId: e.officeId ?? undefined, status: "starting", currentTaskId: running?.id });
       if (running) { this.#adapters.get(e.id)?.resumeTurn?.(); resumed.add(running.id); this.#turnStart.set(e.id, Date.now()); }
     }
     for (const t of this.#tasks.values()) {
@@ -331,7 +445,7 @@ export class Hub {
    * `cwd` is a path or, with a projects root, a project's name. A manager needs none: it
    * sits at the projects root so that it can look into every project.
    */
-  async hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role }): Promise<Employee> {
+  async hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role; office?: string }): Promise<Employee> {
     if (!PLATFORM_LABEL[input.platform]) throw new Error(`unknown platform: ${input.platform}`);
     const no = this.#opts.unsupported?.[input.platform] ?? this.#notAllowed(input.platform, input.role ?? "worker");
     if (no) throw new Error(no);
@@ -342,13 +456,17 @@ export class Hub {
   }
 
   /** Hiring itself. Everything it checks is checked without waiting, so two hires at once cannot both pass. */
-  async #hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role }): Promise<Employee> {
+  async #hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role; office?: string }): Promise<Employee> {
     const role = input.role ?? "worker";
     const root = this.#opts.projectsRoot, given = input.cwd?.trim();
     if (!given && !(role === "manager" && root)) throw new Error(role === "manager" ? "a manager needs a folder to start in (no projects root is set)" : "which project? give its name or path");
     const cwd = given ? this.#projectPath(given) : root!;
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`project path is not a directory: ${cwd}`);
-    if (role === "manager" && this.manager) throw new Error(`there is already a manager: ${this.manager.name}`);
+    // A manager is hired into the office named (the main one otherwise); a worker belongs to the office of its project.
+    const office = role === "manager" ? (input.office?.trim() ? this.#officeBy(input.office) : this.#offices.get(MAIN_OFFICE)) : this.#offices.get(this.#officeOfDir(cwd));
+    if (!office) throw new Error(`no office ${input.office}`);
+    const boss = role === "manager" ? this.managerOf(office.id) : undefined;
+    if (boss) throw new Error(`there is already a manager${this.#offices.size > 1 ? ` in ${office.name}` : ""}: ${boss.name}`);
     // People are addressed by name (assign_task, send_message), so a name is given out once.
     const twin = input.name?.trim() ? this.#byName(input.name) : undefined;
     if (twin) throw new Error(`there is already someone called ${twin.name} in the office: choose another name, or leave it out to get one.`);
@@ -356,7 +474,7 @@ export class Hub {
     const taken = new Set([...this.#employees.values()].map((e) => e.name));
     const p = persona(id, taken);
     const employee: Employee = {
-      id, platform: input.platform, role, cwd, model: input.model || this.#settings.platforms[input.platform].model,
+      id, platform: input.platform, role, cwd, officeId: office.id === MAIN_OFFICE ? undefined : office.id, model: input.model || this.#settings.platforms[input.platform].model,
       name: input.name?.trim() || p.name, gender: p.gender, seed: p.seed,
       status: "starting", createdAt: Date.now(),
     };
@@ -422,8 +540,9 @@ export class Hub {
         model: employee.model,
         readOnly: employee.role === "manager",
         name: employee.name,
-        label: employee.role === "manager" ? `HQ · ${employee.name}` : `${employee.name} · ${employee.cwd.split(sep).pop()}`,
-        space: employee.role === "manager" ? "HQ" : employee.cwd.split(sep).pop(),
+        label: employee.role === "manager" ? `${this.#hq(employee)} · ${employee.name}` : `${employee.name} · ${employee.cwd.split(sep).pop()}`,
+        // Each office's manager has its own space; workers sit in their project's.
+        space: employee.role === "manager" ? this.#hq(employee) : employee.cwd.split(sep).pop(),
         office: { script: this.#opts.officeScript, hubUrl: this.#opts.hubUrl, agentId: employee.id, role: employee.role },
       });
     } catch (e: any) {
@@ -580,14 +699,24 @@ export class Hub {
 
   // ---- commands ---------------------------------------------------------
 
+  /** The main office's manager, or the only manager there is. */
   get manager(): Employee | undefined {
-    return [...this.#employees.values()].find((e) => e.role === "manager");
+    const all = [...this.#employees.values()].filter((e) => e.role === "manager");
+    return this.managerOf(MAIN_OFFICE) ?? (all.length === 1 ? all[0] : undefined);
   }
 
-  /** An instruction from the user to the manager, who splits and delegates it. */
-  instruct(text: string): Task {
-    const m = this.manager;
-    if (!m) throw new Error("no manager hired");
+  #hq(manager: Employee): string {
+    return this.#officeId(manager) === MAIN_OFFICE ? "HQ" : `HQ ${this.officeName(manager)}`;
+  }
+
+  /** An instruction from the user to an office's manager, who splits and delegates it. With one manager the office need not be named. */
+  instruct(text: string, office?: string): Task {
+    const all = [...this.#employees.values()].filter((e) => e.role === "manager");
+    const o = office?.trim() ? this.#officeBy(office) : undefined;
+    if (office?.trim() && !o) throw new Error(`no office ${office}`);
+    if (!o && all.length > 1) throw new Error(`which office? ${this.offices.filter((x) => x.manager).map((x) => x.name).join(", ")}`);
+    const m = o ? this.managerOf(o.id) : all[0];
+    if (!m) throw new Error(o ? `${o.name} has no manager yet` : "no manager hired");
     return this.assign({ assigneeId: m.id, title: text.trim().split("\n")[0].slice(0, 80), body: `# Instruction from the user\n${text.trim()}` });
   }
 
@@ -721,7 +850,7 @@ export class Hub {
         const deps = item.dependsOn.map((d) => byId.get(d)!);
         if (deps.some((d) => FAILED.has(d.status))) { item.status = "blocked"; changed = true; continue; }
         if (!deps.every((d) => d.status === "done")) continue;
-        const to = this.#byName(item.to);
+        const to = this.#byName(item.to, plan);
         if (!to || to.role !== "worker") { item.status = "failed"; item.summary = `no worker named ${item.to}`; changed = true; continue; }
         plan.dirs ??= [];
         if (!plan.dirs.includes(to.cwd)) plan.dirs.push(to.cwd);
@@ -836,10 +965,10 @@ export class Hub {
 
   /** One message to the manager for the whole plan. */
   #reportPlan(plan: Plan): void {
-    const m = this.#employees.get(plan.proposedBy) ?? this.manager;
+    const m = this.#employees.get(plan.proposedBy) ?? this.managerOf(plan.officeId);
     if (!m) return;
     const lines = plan.items.map((i) => {
-      const w = this.#byName(i.to);
+      const w = this.#byName(i.to, plan);
       const who = w ? `${w.name}, ${PLATFORM_LABEL[w.platform]}` : i.to;
       const why = i.status === "blocked" ? ` (needs ${i.dependsOn.filter((d) => FAILED.has(plan.items.find((x) => x.id === d)!.status)).join(", ")})` : "";
       return `- ${i.id} ${i.kind === "check" ? "[check] " : ""}"${i.title}" (${who}): ${i.status}${why}${i.summary ? ` — ${i.summary}` : ""}`;
@@ -969,18 +1098,21 @@ export class Hub {
 
   // ---- office tools (called by agents through the MCP bridge) -----------
 
+  /** The people of one's own office. */
   listColleagues(selfId: string) {
+    const self = this.#mustEmployee(selfId);
     return [...this.#employees.values()]
-      .filter((e) => e.id !== selfId)
+      .filter((e) => e.id !== selfId && this.#officeId(e) === this.#officeId(self))
       .map((e) => ({ name: e.name, platform: PLATFORM_LABEL[e.platform], role: e.role, status: e.status, project: e.cwd }));
   }
 
   /** Manager only: the projects it may send work to, most recently active first. */
   listProjectsFor(fromId: string): unknown {
-    if (this.#mustEmployee(fromId).role !== "manager") return "Only the manager can list projects.";
+    const from = this.#mustEmployee(fromId);
+    if (from.role !== "manager") return "Only the manager can list projects.";
     const root = this.#opts.projectsRoot;
     if (!root) return "No projects folder is configured; ask_user for the project's path.";
-    return { root, projects: this.listProjects().map((p) => ({ name: p.name, path: p.path, git: p.git, last_active: new Date(p.activeAt).toISOString().slice(0, 10), workers: p.workers })) };
+    return { root, projects: this.listProjects().filter((p) => this.#officeOfDir(p.path) === this.#officeId(from)).map((p) => ({ name: p.name, path: p.path, git: p.git, last_active: new Date(p.activeAt).toISOString().slice(0, 10), workers: p.workers })) };
   }
 
   /**
@@ -1005,6 +1137,8 @@ export class Hub {
     }
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return `Cannot hire: ${cwd} is not a folder. Call list_projects to see the names.`;
     if (!realpathSync(cwd).startsWith(realpathSync(root) + sep)) return `Cannot hire in ${cwd}: you hire only in projects inside ${root}. If the work really belongs there, ask_user to hire the worker.`;
+    const owner = this.#officeOfDir(cwd);
+    if (owner !== this.#officeId(from)) return `Cannot hire in ${cwd}: that project belongs to the office ${this.#offices.get(owner)!.name}, which has its own manager. Call list_projects to see yours; if the work really belongs there, tell the user with ask_user.`;
     // The manager is also kept off an account whose usage window is used up: the work would only fail there.
     const why = await this.#cannotStart(pf, true);
     if (why) {
@@ -1012,7 +1146,7 @@ export class Hub {
       return `Cannot hire on ${PLATFORM_LABEL[pf]}: ${why} ${others.length ? `Hire on another platform instead: ${others.map((p) => `${p} (${PLATFORM_LABEL[p]})`).join(" or ")}.` : "No other platform can take work now either: tell the user with ask_user."}`;
     }
     const workers = [...this.#employees.values()].filter((e) => e.role === "worker");
-    const free = workers.find((e) => e.platform === pf && e.cwd === cwd && e.status !== "error" && e.status !== "offline" && !this.#hasWork(e.id));
+    const free = workers.find((e) => e.platform === pf && e.cwd === cwd && this.#officeId(e) === owner && e.status !== "error" && e.status !== "offline" && !this.#hasWork(e.id));
     if (free) return `${free.name} (${PLATFORM_LABEL[pf]}) already works in ${cwd} and has nothing to do: assign to them. If you need a second worker there in parallel, assign to ${free.name} first, then hire.`;
     const max = this.#opts.maxWorkers ?? 8;
     if (workers.length >= max) return `The office is full: ${workers.length} workers, and you may hire by yourself only up to ${max}. Give the work to someone already on the team (list_colleagues), or ask_user to hire more or to fire someone.`;
@@ -1036,7 +1170,7 @@ export class Hub {
   assignTask(fromId: string, toName: string, title: string, body: string): string {
     const from = this.#mustEmployee(fromId);
     if (from.role !== "manager") return "Only the manager can assign tasks; use send_message.";
-    const to = this.#byName(toName);
+    const to = this.#byName(toName, from);
     if (!to) return `No colleague named ${toName}.`;
     if (to.role !== "worker") return `${to.name} is not a worker.`;
     const task = this.assign({ assigneeId: to.id, title, body, createdBy: from.id });
@@ -1047,9 +1181,9 @@ export class Hub {
   conveneMeeting(fromId: string, topic: string, brief: string): string {
     const from = this.#mustEmployee(fromId);
     if (from.role !== "manager") return "Only the manager can convene a meeting.";
-    if ([...this.#meetings.values()].some((mt) => mt.status !== "done")) return "A meeting is already in progress; wait for its results.";
+    if ([...this.#meetings.values()].some((mt) => mt.status !== "done" && mt.convenedBy === fromId)) return "A meeting is already in progress; wait for its results.";
     const attendees = [...this.#employees.values()]
-      .filter((e) => e.role === "worker" && e.status !== "offline" && e.status !== "error")
+      .filter((e) => e.role === "worker" && this.#officeId(e) === this.#officeId(from) && e.status !== "offline" && e.status !== "error")
       .slice(0, this.#opts.maxAttendees ?? 4);
     if (!attendees.length) return "No workers available to attend.";
     const meeting: Meeting = { id: randomUUID(), topic, brief, convenedBy: fromId, attendees: attendees.map((e) => e.id), proposals: [], status: "collecting", createdAt: Date.now() };
@@ -1101,27 +1235,27 @@ export class Hub {
     for (const i of clean) if (!i.accept!.length) i.accept = undefined;
     const unknownDeps = clean.flatMap((i) => i.dependsOn.filter((d) => !ids.has(d)).map((d) => `${i.id} depends on unknown ${d}`));
     if (unknownDeps.length) return unknownDeps.join("; ") + ".";
-    const unknown = [...new Set(clean.map((i) => i.to).filter((n) => !this.#byName(n)))];
+    const unknown = [...new Set(clean.map((i) => i.to).filter((n) => !this.#byName(n, from)))];
     if (unknown.length) return `Unknown workers: ${unknown.join(", ")}. Use names from list_colleagues.`;
-    const notWorker = [...new Set(clean.map((i) => i.to).filter((n) => this.#byName(n)?.role !== "worker"))];
+    const notWorker = [...new Set(clean.map((i) => i.to).filter((n) => this.#byName(n, from)?.role !== "worker"))];
     if (notWorker.length) return `${notWorker.join(", ")}: not a worker.`;
     if (hasCycle(clean)) return "The dependencies form a cycle.";
     const byId = new Map(clean.map((i) => [i.id, i]));
     for (const c of clean.filter((i) => i.kind === "check")) {
-      const who = this.#byName(c.to)!;
+      const who = this.#byName(c.to, from)!;
       if (!this.#settings.platforms[who.platform].checker) return `${c.id} is a check given to ${who.name}, but ${PLATFORM_LABEL[who.platform]} is not to be used for checks (the office's settings). Give it to a worker on another platform.`;
       if (!this.#settings.independentChecks) continue;
       // A check is worth something only from someone who did not write what it checks.
       const seen = new Set<string>();
       const visit = (i: PlanItem): void => { for (const d of i.dependsOn.map((x) => byId.get(x)!)) if (!seen.has(d.id)) { seen.add(d.id); visit(d); } };
       visit(c);
-      const wrote = clean.filter((i) => seen.has(i.id) && i.kind === "work" && this.#byName(i.to)?.id === who.id).map((i) => i.id);
+      const wrote = clean.filter((i) => seen.has(i.id) && i.kind === "work" && this.#byName(i.to, from)?.id === who.id).map((i) => i.id);
       if (!wrote.length) continue;
-      const authors = new Set(clean.filter((i) => seen.has(i.id) && i.kind === "work").map((i) => this.#byName(i.to)!.id));
+      const authors = new Set(clean.filter((i) => seen.has(i.id) && i.kind === "work").map((i) => this.#byName(i.to, from)!.id));
       const others = [...this.#employees.values()].filter((e) => e.role === "worker" && !authors.has(e.id) && this.#settings.platforms[e.platform].checker).map((e) => `${e.name} (${PLATFORM_LABEL[e.platform]})`);
       return `${c.id} is a check given to ${who.name}, who also wrote ${wrote.join(", ")}: a check is done by someone who did not write the work. ${others.length ? `Give it to ${others.join(" or ")}.` : `Nobody else on the team can take it: hire_worker one more in that project (on another platform when you can: it sees other mistakes), then submit the plan again.`}`;
     }
-    const plan: Plan = { id: randomUUID(), title: title || "Plan", proposedBy: fromId, items: clean, gate: gate?.trim() || undefined, status: "proposed", createdAt: Date.now(), updatedAt: Date.now() };
+    const plan: Plan = { id: randomUUID(), title: title || "Plan", proposedBy: fromId, officeId: from.officeId, items: clean, gate: gate?.trim() || undefined, status: "proposed", createdAt: Date.now(), updatedAt: Date.now() };
     this.#plans.set(plan.id, plan);
     this.#savePlan(plan);
     const bareWork = clean.filter((i) => i.kind === "work" && !i.verify).length;
@@ -1172,7 +1306,7 @@ export class Hub {
 
   sendMessage(fromId: string, toName: string, text: string): string {
     const from = this.#mustEmployee(fromId);
-    const to = this.#byName(toName);
+    const to = this.#byName(toName, from);
     if (!to) return `No colleague named ${toName}.`;
     const taskId = from.currentTaskId ?? "none";
     const used = (this.#relayCount.get(taskId) ?? 0) + 1;
@@ -1204,7 +1338,7 @@ export class Hub {
   /** A worker's question goes to the manager agent if there is one, otherwise to the user. */
   askManager(employeeId: string, question: string): string {
     const from = this.#mustEmployee(employeeId);
-    const m = this.manager;
+    const m = this.managerOf(from.officeId);
     if (!m || from.role === "manager" || m.status === "error" || m.status === "offline") {
       this.#ask(employeeId, question);
       return "The user has been asked; you will receive the answer as a new message. Finish your reply and stop.";
@@ -1225,14 +1359,16 @@ export class Hub {
     return q;
   }
 
-  #byName(name: string): Employee | undefined {
-    return [...this.#employees.values()].find((e) => e.name.toLowerCase() === name.trim().toLowerCase());
+  /** Someone by name; with `within`, only in that one's office: agents address their own office. */
+  #byName(name: string, within?: { officeId?: string }): Employee | undefined {
+    const e = [...this.#employees.values()].find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
+    return e && within && this.#officeId(e) !== this.#officeId(within) ? undefined : e;
   }
 
   /** Tell the manager that a task it delegated has finished. */
   #reportToManager(task: Task): void {
-    const m = this.manager;
     const worker = this.#employees.get(task.assigneeId);
+    const m = worker && this.managerOf(worker.officeId);
     if (!m || task.createdBy !== m.id || !worker || task.planId) return; // plan items report as one message when the plan ends
     this.assign({
       assigneeId: m.id, title: `Report from ${worker.name}: ${task.title}`, createdBy: "hub",
@@ -1252,6 +1388,9 @@ export class Hub {
       const p = this.#settings.platforms[e.platform];
       const busy = [...this.#employees.values()].filter((x) => x.role === "worker" && x.currentTaskId);
       if (!p.enabled || busy.length >= this.#settings.maxConcurrent || busy.filter((x) => x.platform === e.platform).length >= p.maxConcurrent) return;
+      // An office's own share, so that one office's plan cannot take every seat.
+      const share = this.#offices.get(this.#officeId(e))?.maxConcurrent;
+      if (share && busy.filter((x) => this.#officeId(x) === this.#officeId(e)).length >= share) return;
     }
     try {
       this.#prepare(e, next);
@@ -1280,6 +1419,7 @@ export class Hub {
       return [
         `You are ${e.name}, the manager of the Openplan office, running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
         `Team:\n${colleagues}`,
+        ...(this.#offices.size > 1 ? [`You manage the office "${this.officeName(e)}", one of ${this.#offices.size} offices; each has its own manager, workers and projects. Yours are the projects list_projects shows: you hire, assign and plan only there, and your team above is only your office's. Work that belongs to another office is not yours to start: tell the user with ask_user.`] : []),
         ...(this.#opts.projectsRoot ? [`You are not tied to one project. The user's projects are the folders under ${this.#opts.projectsRoot}; you may read them, and git commands about a project need git -C <its path>.`] : []),
         `Office tools (MCP server "office"): list_colleagues, ${this.#opts.projectsRoot ? "list_projects, hire_worker(platform, project, name, reason), " : ""}assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items, gate), retry_item(plan_id, item_id, note), cancel_plan(plan_id), answer_question(question_id, text), ask_user(question).`,
         `How to work:`,

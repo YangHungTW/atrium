@@ -93,11 +93,12 @@ function settingsView() {
   };
 }
 
-/** What the panel needs to know besides the needs: is there a manager, and who could be hired as one. */
+/** What the panel needs to know besides the needs: the offices, who manages each, and who could be hired as a manager. */
 function officeView() {
   const s = hub.settings.platforms;
   return {
     manager: hub.manager?.name ?? null,
+    offices: hub.offices,
     managerPlatforms: ALL_PLATFORMS.filter((id) => !UNSUPPORTED[id] && s[id].enabled && s[id].manager).map((id) => ({ id, label: PLATFORM_LABEL[id] })),
   };
 }
@@ -115,10 +116,10 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" });
       return void res.end(readFileSync(REVIEW_PAGE));
     }
-    if (req.method === "GET" && url.pathname === "/api/review") return json(res, 200, { plans: listReviews(hub.snapshot().plans) });
+    if (req.method === "GET" && url.pathname === "/api/review") return json(res, 200, { plans: listReviews(hub.snapshot().plans, hub.offices.length > 1 ? (p) => hub.officeName(p) : undefined) });
     if (req.method === "GET" && url.pathname.startsWith("/api/review/")) {
       const s = hub.snapshot(), plan = s.plans.find((p) => p.id === url.pathname.slice(12));
-      return plan ? json(res, 200, reviewOf(plan, s.employees)) : json(res, 404, { error: "no such plan" });
+      return plan ? json(res, 200, reviewOf(plan, s.employees, hub.offices.length > 1 ? hub.officeName(plan) : undefined)) : json(res, 404, { error: "no such plan" });
     }
     if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub), office: officeView() });
     if (req.method === "GET" && url.pathname === "/api/settings") return json(res, 200, settingsView());
@@ -137,10 +138,13 @@ const server = createServer(async (req, res) => {
       if (body?.platforms) void hub.refreshAccounts(Object.keys(body.platforms).filter((p): p is Platform => ALL_PLATFORMS.includes(p as Platform)));
       return json(res, 200, settingsView());
     }
+    // Offices: make or change one (no id: a new one), or close one.
+    if (name === "offices" && id === "remove") { hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
+    if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent }); return json(res, 200, officeView()); }
     if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
     if (name === "office") return json(res, 200, { result: await officeTool(id, body) });
-    if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role }));
-    if (name === "instruct") return json(res, 200, hub.instruct(body.text));
+    if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role, office: typeof body.office === "string" ? body.office : undefined }));
+    if (name === "instruct") return json(res, 200, hub.instruct(body.text, typeof body.office === "string" ? body.office : undefined));
     if (name === "fire") return json(res, 200, await hub.fire(body.id));
     if (name === "assign") return json(res, 200, hub.assign({ assigneeId: body.assigneeId, title: body.title, body: body.body }));
     if (name === "say") return json(res, 200, await hub.say(body.employeeId, body.text));

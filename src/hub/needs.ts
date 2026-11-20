@@ -15,6 +15,8 @@ export interface Need {
   text: string;
   /** Answers offered as buttons; any other text is an answer too (a reason, a gate, a reply). */
   options: string[];
+  /** The office it comes from, by name. */
+  office: string;
   /** Where on the hub the result can be read before answering (a finished plan's review page). */
   review?: string;
 }
@@ -24,13 +26,13 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
   const s = hub.snapshot();
   const out: Need[] = [];
   for (const p of s.plans) {
-    if (p.status === "proposed") out.push({ id: `plan:${p.id}`, kind: "plan", title: `Approve plan: ${p.title}`, text: planCard(p, (to) => to), options: ["approve", "reject"] });
-    else if (p.status === "done" && p.branch && p.repos?.length && !p.landed?.at) out.push({ id: `land:${p.id}`, kind: "land", title: `Land plan: ${p.title}`, text: landCard(p), options: ["land"], review: `/review/${p.id}` });
+    if (p.status === "proposed") out.push({ id: `plan:${p.id}`, kind: "plan", title: `Approve plan: ${p.title}`, text: planCard(p, (to) => to), options: ["approve", "reject"], office: hub.officeName(p) });
+    else if (p.status === "done" && p.branch && p.repos?.length && !p.landed?.at) out.push({ id: `land:${p.id}`, kind: "land", title: `Land plan: ${p.title}`, text: landCard(p), options: ["land"], review: `/review/${p.id}`, office: hub.officeName(p) });
   }
   for (const q of s.questions) {
     if (q.forManager) continue; // the manager answers it
-    const who = s.employees.find((e) => e.id === q.employeeId)?.name ?? "an agent";
-    out.push({ id: `question:${q.id}`, kind: "question", title: `${who} asks`, text: q.text, options: [] });
+    const asker = s.employees.find((e) => e.id === q.employeeId);
+    out.push({ id: `question:${q.id}`, kind: "question", title: `${asker?.name ?? "an agent"} asks`, text: q.text, options: [], office: hub.officeName(asker) });
   }
   // The hub cannot answer a question on an agent's screen; it can only say that someone is stuck there.
   for (const w of hub.waiting(now)) {
@@ -38,7 +40,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
     out.push({
       id: `waiting:${w.employee.id}:${w.since}`, kind: "waiting", title: `${w.employee.name} waits in its terminal`,
       text: `${w.employee.name} has been waiting for an answer in its terminal for ${Math.max(1, Math.round((now - w.since) / 60_000))} min${task ? `, on "${task.title}"` : ""}. It is a question only you can answer there (a permission, a choice): open its tab and answer it. Nothing else of its work moves until then.`,
-      options: [],
+      options: [], office: hub.officeName(w.employee),
     });
   }
   return out.filter((n) => !dismissed.has(n.id));

@@ -3,7 +3,9 @@
 // button or in your own words (a reason, "gate: <command>", a reply). An agent stuck at a
 // question in its own terminal is listed too. The gear opens the office's settings: which
 // CLI may be manager, worker or checker, on which model, and how much may run at once. They
-// hold from the hub's next decision; nothing needs a restart.
+// hold from the hub's next decision; nothing needs a restart. Offices are made there too: each
+// has its own manager and projects, and with more than one, every row says whose it is and
+// the list can be narrowed to one office.
 //
 // It asks the Openplan hub on this computer (props.hub, default http://127.0.0.1:4800) every
 // few seconds and posts your answers back. "review" on a finished plan opens the hub's review
@@ -21,7 +23,11 @@ export default class Openplan extends View {
   init(_props, cx) {
     this.hub = String(props()?.hub ?? "http://127.0.0.1:4800").replace(/\/+$/, "");
     this.needs = [];
-    this.office = null; // { manager, managerPlatforms } once the hub has answered
+    this.office = null; // { manager, offices, managerPlatforms } once the hub has answered
+    this.only = null; // the office the list is narrowed to, by name
+    this.officeInputs = {}; // per office id: the box its projects are typed in
+    this.newOffice = InputState.new({ value: "", placeholder: "new office: its name, Enter to make it" });
+    this.newOffice.on("submit", (_e, cx) => { const name = this.newOffice.value().trim(); if (name) this.saveOffice({ name }, cx, () => this.newOffice.set_value("")); });
     this.known = null; // ids seen so far; null before the first answer from the hub
     this.open = null;
     this.error = null;
@@ -64,6 +70,7 @@ export default class Openplan extends View {
       }
       this.needs = needs;
       this.office = office;
+      this.takeOffices();
       this.error = error;
       if (this.open && !needs.some((n) => n.id === this.open)) this.close();
       if (JSON.stringify([needs, error, office]) !== before) cx.notify();
@@ -74,6 +81,43 @@ export default class Openplan extends View {
     cx.spawn(async (cx) => {
       try {
         this.take(await (await fetch(`${this.hub}/api/settings`)).json());
+      } catch (e) {
+        this.settingsError = `the hub did not answer: ${e?.message ?? e}`;
+      }
+      cx.notify();
+    });
+  }
+
+  /** A box per office for its projects; it follows the hub unless it is being typed in. */
+  takeOffices() {
+    const offices = this.office?.offices ?? [];
+    if (this.only && !offices.some((o) => o.name === this.only)) this.only = null;
+    for (const o of offices) {
+      if (o.id === "main") continue;
+      const shown = o.projects.map((q) => q.split("/").pop()).join(", ");
+      let box = this.officeInputs[o.id];
+      if (!box) {
+        box = this.officeInputs[o.id] = { input: InputState.new({ value: shown, placeholder: "its projects: names, separated by commas; Enter to save" }), shown, paths: o.projects };
+        const id = o.id;
+        box.input.on("submit", (_e, cx) => {
+          const b = this.officeInputs[id];
+          // A name that was already there keeps its path; a new one is looked up by the hub.
+          const projects = b.input.value().split(",").map((x) => x.trim()).filter(Boolean).map((x) => b.paths.find((q) => q.split("/").pop() === x) ?? x);
+          this.saveOffice({ id, projects }, cx);
+        });
+      } else if (shown !== box.shown) { box.input.set_value(shown); box.shown = shown; }
+      box.paths = o.projects;
+    }
+  }
+
+  /** Make or change an office, or (remove: true) close it. */
+  saveOffice(body, cx, then) {
+    cx.spawn(async (cx) => {
+      try {
+        const r = await fetch(`${this.hub}/api/offices${body.remove ? "/remove" : ""}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        const j = await r.json();
+        if (j.error) this.settingsError = j.error;
+        else { this.settingsError = null; this.office = j; this.takeOffices(); then?.(); }
       } catch (e) {
         this.settingsError = `the hub did not answer: ${e?.message ?? e}`;
       }
@@ -120,14 +164,14 @@ export default class Openplan extends View {
   }
 
   /** Hire the manager; from then on the user talks to it in its own tab, in the space HQ. */
-  hire(platform, cx) {
+  hire(platform, office, cx) {
     if (this.busy) return;
     this.busy = "hire";
     this.failed = null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const r = await fetch(`${this.hub}/api/hire`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ platform, role: "manager" }) });
+        const r = await fetch(`${this.hub}/api/hire`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ platform, role: "manager", office }) });
         const j = await r.json();
         if (j.error) this.failed = { id: "hire", message: j.error };
       } catch (e) {
@@ -160,6 +204,9 @@ export default class Openplan extends View {
 
   render() {
     const t = theme();
+    const offices = this.office?.offices ?? [];
+    const many = offices.length > 1;
+    const shown = many && this.only ? this.needs.filter((x) => x.office === this.only) : this.needs;
     const n = this.needs.length;
     const button = (id, text, primary, action) => h_flex().id(id).h(26).px(10).flex_none().items_center().rounded(6)
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
@@ -184,14 +231,18 @@ export default class Openplan extends View {
       .child(h_flex().id(`op-row-${need.id}`).gap(8).px(10).h(30).items_center().cursor_pointer()
         .hover((s) => s.opacity(0.85)).on_click((_e, cx) => this.toggle(need.id, cx))
         .child(div().flex_none().px(5).rounded(4).bg(t.accent).text_color(t.accent_foreground).text_size(9.5).font_semibold().child(KIND[need.kind] ?? "?"))
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(need.title.replace(/^(Approve|Land) plan: /, ""))))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(need.title.replace(/^(Approve|Land) plan: /, "")))
+        .when(many && !this.only, (el) => el.child(div().flex_none().max_w(90).truncate().text_size(10.5).text_color(t.dim).child(need.office ?? ""))))
       .when(this.open === need.id, (el) => el.child(detail(need)));
 
-    // With no manager there is nobody to talk to: offer to hire one, on a platform the settings allow.
-    const hireManager = () => !this.office || this.office.manager ? [] : [v_flex().gap(6).p(10).rounded(8).bg(t.raised).border_1().border_color(t.border)
-      .child(div().text_size(12).text_color(t.muted).child(this.office.managerPlatforms.length ? "No manager yet. Hire one; you then talk to it in its tab, in the space HQ." : "No manager yet, and the settings allow no platform as manager."))
-      .child(h_flex().gap(6).flex_wrap().children(this.office.managerPlatforms.map((p, i) => button(`op-hire-${p.id}`, this.busy === "hire" ? "…" : p.label, i === 0, (_e, cx) => this.hire(p.id, cx)))))
-      .when(this.failed?.id === "hire", (el) => el.child(div().text_size(11.5).text_color(t.blocked ?? t.accent).child(this.failed.message)))];
+    // An office without a manager has nobody to talk to: offer to hire one, on a platform the settings allow.
+    const where = (o) => (o.id === "main" ? "HQ" : `HQ ${o.name}`);
+    const hireManager = () => offices.filter((o) => !o.manager && (!this.only || o.name === this.only)).map((o) => v_flex().gap(6).p(10).rounded(8).bg(t.raised).border_1().border_color(t.border)
+      .child(div().text_size(12).text_color(t.muted).child(this.office.managerPlatforms.length
+        ? `${many ? `${o.name} has no manager yet` : "No manager yet"}. Hire one; you then talk to it in its tab, in the space ${where(o)}.`
+        : `${many ? `${o.name} has no manager yet` : "No manager yet"}, and the settings allow no platform as manager.`))
+      .child(h_flex().gap(6).flex_wrap().children(this.office.managerPlatforms.map((p, i) => button(`op-hire-${o.id}-${p.id}`, this.busy === "hire" ? "…" : p.label, i === 0, (_e, cx) => this.hire(p.id, o.id, cx)))))
+      .when(this.failed?.id === "hire", (el) => el.child(div().text_size(11.5).text_color(t.blocked ?? t.accent).child(this.failed.message))));
 
     // ---- settings -----------------------------------------------------------
     const chip = (id, text, on, action) => h_flex().id(id).h(20).px(7).flex_none().items_center().rounded(10)
@@ -218,13 +269,29 @@ export default class Openplan extends View {
           .child(stepper(`op-set-${p.id}-max`, "at once", s.maxConcurrent, 1, 1, 32, (v) => ({ platforms: { [p.id]: { maxConcurrent: v } } }))))
         .child(Input.new(this.models[p.id]).h(24).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(11.5).text_color(t.foreground));
     };
+    const officeRow = (o) => {
+      const main = o.id === "main", at = o.maxConcurrent ?? 0;
+      return v_flex().gap(5).p(8).rounded(8).bg(t.raised).border_1().border_color(t.border)
+        .child(h_flex().gap(8).items_center()
+          .child(div().flex_none().text_size(12.5).font_medium().child(o.name))
+          .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(`${o.manager ? `manager ${o.manager}` : "no manager"} · ${o.workers} worker${o.workers === 1 ? "" : "s"}`))
+          .when(!main, (el) => el.child(chip(`op-office-${o.id}-close`, "close", false, (_e, cx) => this.saveOffice({ id: o.id, remove: true }, cx)))))
+        .child(main
+          ? div().text_size(11).text_color(t.muted).child("every project no other office was given")
+          : Input.new(this.officeInputs[o.id].input).h(24).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(11.5).text_color(t.foreground))
+        .child(h_flex().gap(4).items_center()
+          .child(div().text_size(11).text_color(t.muted).child("its workers at once (0: no limit of its own)"))
+          .child(chip(`op-office-${o.id}-less`, "−", false, (_e, cx) => { if (at > 0) this.saveOffice({ id: o.id, maxConcurrent: at - 1 }, cx); }))
+          .child(div().min_w(18).text_size(11.5).text_color(t.foreground).child(String(at)))
+          .child(chip(`op-office-${o.id}-more`, "+", false, (_e, cx) => { if (at < 32) this.saveOffice({ id: o.id, maxConcurrent: at + 1 }, cx); })));
+    };
     const settings = () => {
       if (!this.settings) return [div().px(4).text_size(11.5).text_color(t.dim).child(this.settingsError ?? "asking the hub…")];
       const s = this.settings.settings;
       return [
         ...this.settings.platforms.map(platformRow),
         v_flex().gap(6).p(8).rounded(8).bg(t.raised).border_1().border_color(t.border)
-          .child(div().text_size(12.5).font_medium().child("The office"))
+          .child(div().text_size(12.5).font_medium().child("Everyone together"))
           .child(h_flex().gap(10).flex_wrap().items_center()
             .child(stepper("op-set-max", "workers at once", s.maxConcurrent, 1, 1, 32, (v) => ({ maxConcurrent: v })))
             .child(stepper("op-set-timeout", "task limit, min (0: none)", s.taskTimeoutMin, 15, 0, 1440, (v) => ({ taskTimeoutMin: v })))
@@ -232,6 +299,9 @@ export default class Openplan extends View {
           .child(h_flex().gap(6).items_center()
             .child(chip("op-set-independent", s.independentChecks ? "on" : "off", s.independentChecks, (_e, cx) => this.change({ independentChecks: !s.independentChecks }, cx)))
             .child(div().flex_1().text_size(11).text_color(t.muted).child("a check is never given to someone who wrote the work"))),
+        div().px(4).pt(4).text_size(11).text_color(t.dim).child("Offices: each has its own manager and its own projects"),
+        ...offices.filter((o) => o.id === "main" || this.officeInputs[o.id]).map(officeRow),
+        Input.new(this.newOffice).h(26).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(11.5).text_color(t.foreground),
         ...(this.settingsError ? [div().px(4).text_size(11.5).text_color(t.blocked ?? t.accent).child(this.settingsError)] : []),
       ];
     };
@@ -247,6 +317,13 @@ export default class Openplan extends View {
           cx.notify();
         })))
       .child(v_flex().id("openplan-list").flex_1().min_h(0).overflow_y_scroll().px(8).pb(8).gap(6)
-        .children(this.showSettings ? settings() : [...hireManager(), ...this.needs.map(row)]));
+        .children(this.showSettings ? settings() : [
+          // With several offices: all of them, or one.
+          ...(many ? [h_flex().gap(5).flex_wrap().children([
+            chip("op-only-all", `all ${n}`, !this.only, (_e, cx) => { this.only = null; cx.notify(); }),
+            ...offices.map((o) => chip(`op-only-${o.id}`, `${o.name} ${this.needs.filter((x) => x.office === o.name).length}`, this.only === o.name, (_e, cx) => { this.only = this.only === o.name ? null : o.name; cx.notify(); })),
+          ])] : []),
+          ...hireManager(), ...shown.map(row),
+        ]));
   }
 }

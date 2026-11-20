@@ -125,6 +125,8 @@ export interface ReviewItem {
 export interface Review {
   plan: Pick<Plan, "id" | "title" | "status" | "branch" | "gate" | "gateRun" | "landed" | "updatedAt">;
   manager?: string;
+  /** The plan's office, by name. */
+  office?: string;
   items: ReviewItem[];
   /** Per repository, everything Land would merge (or did merge). `clean` false: it conflicts with the checkout as it is now. */
   whole: { repo: string; clean: boolean; files: DiffFile[] }[];
@@ -132,12 +134,12 @@ export interface Review {
   totals: { files: number; add: number; del: number; flagged: number; unproven: number };
 }
 
-export function listReviews(plans: Plan[]): { id: string; title: string; status: Plan["status"]; landed: boolean; items: number; updatedAt: number }[] {
+export function listReviews(plans: Plan[], officeName?: (p: Plan) => string): { id: string; title: string; status: Plan["status"]; landed: boolean; items: number; updatedAt: number; office?: string }[] {
   return plans.filter((p) => p.status !== "proposed").sort((a, b) => b.updatedAt - a.updatedAt)
-    .map((p) => ({ id: p.id, title: p.title, status: p.status, landed: Boolean(p.landed?.at), items: p.items.length, updatedAt: p.updatedAt }));
+    .map((p) => ({ id: p.id, title: p.title, status: p.status, landed: Boolean(p.landed?.at), items: p.items.length, updatedAt: p.updatedAt, office: officeName?.(p) }));
 }
 
-export function reviewOf(plan: Plan, employees: Employee[] = []): Review {
+export function reviewOf(plan: Plan, employees: Employee[] = [], office?: string): Review {
   const repos = plan.repos ?? [];
   const stopped = plan.status === "done" || plan.status === "blocked";
   const landed = Boolean(plan.landed?.at);
@@ -187,6 +189,7 @@ export function reviewOf(plan: Plan, employees: Employee[] = []): Review {
   return {
     plan: { id: plan.id, title: plan.title, status: plan.status, branch: plan.branch, gate: plan.gate, gateRun: plan.gateRun, landed: plan.landed, updatedAt: plan.updatedAt },
     manager: employees.find((e) => e.id === plan.proposedBy)?.name,
+    office,
     items, whole,
     canLand: plan.status === "done" && Boolean(plan.branch) && repos.length > 0 && !landed,
     totals: {
