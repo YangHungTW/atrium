@@ -112,7 +112,12 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 #toast { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: min(92vw, 560px); z-index: 20; }
 #toast > div { background: var(--text); color: var(--bg); border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 #toast > div.bad { background: var(--bad); color: #fff; }
+.termhost { height: 64vh; min-height: 260px; background: #11151a; padding: 6px 4px 6px 8px; }
+.termhost .xterm { height: 100%; }
+.termnote { display: flex; gap: 10px; align-items: center; padding: 6px 12px; background: #1b2027; color: #c9d1da; font-size: 12px; }
+.termnote button { margin-left: auto; }
 </style>
+<link rel="stylesheet" href="/vendor/xterm/xterm.css">
 </head>
 <body>
 <div id="top"></div>
@@ -120,6 +125,8 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 <div id="app"><div class="page"><div class="muted">Loading…</div></div></div>
 <div id="toast"></div>
 <script src="/office-scene.js"></script>
+<script src="/vendor/xterm/xterm.js"></script>
+<script src="/vendor/xterm/addon-fit.js"></script>
 <script>
 "use strict";
 // The office in a browser: tell a manager what to do, answer what waits on you, see who is
@@ -215,6 +222,7 @@ function paint() {
   const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.settings, D.platforms, D.routines], failed, open, theme(), picked, inside, D && D.record, D && D.login]);
   if (now === painted) return;
   painted = now;
+  const inTerm = Boolean(live && live.host.contains(document.activeElement));
   const active = document.activeElement, key = active?.dataset?.k, sel = key && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
   const scroll = [...document.querySelectorAll("pre[data-s]")].map((p) => [p.dataset.s, p.scrollTop]);
   const [top, page] = render();
@@ -226,6 +234,7 @@ function paint() {
     const el = document.querySelector(`[data-k="${CSS.escape(key)}"]`);
     if (el) { el.focus({ preventScroll: true }); if (sel) try { el.setSelectionRange(sel[0], sel[1]); } catch {} }
   }
+  if (inTerm && live) live.term.focus();
   const n = D ? D.needs.length : 0;
   const at = picked && D ? D.state.employees.find((e) => e.id === picked) : null;
   document.title = (n ? "(" + n + ") " : "") + (at ? at.name + "'s terminal · " : "") + "Openplan office";
@@ -244,6 +253,7 @@ function render() {
   // An office that was closed, or someone who left, while the user was there.
   if (inside && !D.office.offices.some((o) => o.id === inside)) inside = null;
   if (picked && !D.state.employees.some((e) => e.id === picked)) picked = null;
+  if (live && live.id !== picked) closeLive();
   return [top, h("div", {},
     failed ? h("div", { class: "page", style: "padding-bottom:0" }, h("div", { class: "note bad" }, "The hub stopped answering (" + failed + "). What is shown may be old.")) : null,
     picked ? h("div", { class: "page", style: "grid-template-columns:minmax(0,1fr);padding-bottom:0" }, desk()) : null,
@@ -363,7 +373,72 @@ async function watchScreen() {
     if (id === picked && screen.id !== id) screen = { id, text: "", none: "its terminal could not be read: " + (e.message || e), at: Date.now() };
   }
 }
-setInterval(() => { if (picked && !document.hidden) watchScreen(); }, 2500);
+// The text is the fallback where the terminal itself cannot be drawn; with it, read once for the terminal's name.
+setInterval(() => { if (picked && !document.hidden && !canLive) watchScreen(); }, 2500);
+
+// ---- the terminal itself ---------------------------------------------------------------
+// The agent's own terminal, live: what it prints is drawn as a terminal draws it, and what is
+// typed here goes to it key by key, as in the Herdr app. It is the same terminal, so it takes
+// the size of whoever looked at it last. It lives outside the repaints: the page is rebuilt
+// around it.
+const canLive = Boolean(window.Terminal && window.FitAddon && window.EventSource);
+let live = null; // { id, host, term, fit, es, stream, state: "connecting"|"on"|"ended" }
+const b64 = (bytes) => { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
+function closeLive() {
+  if (!live) return;
+  live.es?.close(); live.watch?.disconnect();
+  try { live.term.dispose(); } catch {}
+  live = null;
+}
+function liveFor(id) {
+  if (live && live.id === id) return live;
+  closeLive();
+  const host = h("div", { class: "termhost" });
+  const term = new Terminal({ fontSize: 13, fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', cursorBlink: true, scrollback: 5000, macOptionIsMeta: true, theme: { background: "#11151a", foreground: "#e3e7ec" } });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  const me = (live = { id, host, term, fit, es: null, stream: null, state: "connecting", opened: false });
+  // Keys: gathered for a moment, so that a paste is one message and not hundreds.
+  let pending = [], timer = null;
+  const flush = () => { timer = null; const bytes = pending; pending = []; if (me.stream && bytes.length) api("/api/term/in", { stream: me.stream, data: b64(bytes) }).catch(() => {}); };
+  const keys = (bytes) => { pending.push(...bytes); timer ??= setTimeout(flush, 8); };
+  term.onData((d) => keys(new TextEncoder().encode(d)));
+  term.onBinary((d) => keys(Uint8Array.from(d, (c) => c.charCodeAt(0))));
+  term.onResize(({ cols, rows }) => { if (me.stream) api("/api/term/size", { stream: me.stream, cols, rows }).catch(() => {}); });
+  me.connect = () => {
+    me.es?.close();
+    me.state = "connecting"; me.stream = null;
+    const es = (me.es = new EventSource("/api/term/" + encodeURIComponent(id) + "?cols=" + term.cols + "&rows=" + term.rows));
+    es.addEventListener("stream", (e) => { me.stream = e.data; me.state = "on"; term.reset(); note(); });
+    es.onmessage = (e) => term.write(Uint8Array.from(atob(e.data), (c) => c.charCodeAt(0)));
+    const over = () => { es.close(); if (me.es === es) { me.state = "ended"; me.stream = null; note(); } };
+    es.addEventListener("end", over);
+    es.onerror = over; // no retrying by itself: each try would put another viewer on the terminal
+    note();
+  };
+  // Opened once it is on the page: a terminal measures itself.
+  me.mount = () => {
+    if (!host.isConnected) return;
+    if (!me.opened) {
+      me.opened = true;
+      term.open(host);
+      try { fit.fit(); } catch {}
+      me.watch = new ResizeObserver(() => { clearTimeout(me.fitting); me.fitting = setTimeout(() => { try { fit.fit(); } catch {} }, 80); });
+      me.watch.observe(host);
+      me.connect();
+      term.focus();
+    }
+  };
+  return me;
+}
+/** The line under the terminal: how to use it, or that it ended. */
+function note() {
+  const el = document.getElementById("termnote");
+  if (!el || !live) return;
+  el.replaceChildren(...(live.state === "ended"
+    ? [h("span", {}, "The terminal is no longer shown here (it ended, was let go, or the connection dropped)."), h("button", { class: "small", onclick: () => { live.connect(); live.term.focus(); } }, "Show it again")]
+    : [h("span", {}, live.state === "connecting" ? "Connecting to the terminal…" : "Click in the terminal and type: keys go straight to it, as in Herdr. It is the same terminal, and takes this window's size.")]));
+}
 
 function desk() {
   const e = D.state.employees.find((x) => x.id === picked);
@@ -371,10 +446,12 @@ function desk() {
   const [text, tone] = STATUS[e.status] || [e.status, ""], task = D.state.tasks.find((t) => t.id === e.currentTaskId);
   const project = e.role === "manager" ? "" : (e.cwd || "").split("/").filter(Boolean).pop();
   const last = D.state.tasks.filter((t) => t.assigneeId === e.id && t.summary && t.status !== "running").sort((a, b) => b.updatedAt - a.updatedAt)[0];
-  const key = "say-" + e.id, send = () => { const t = typed(key); if (!t) return toast("Write what to tell " + e.name + " first.", true); act(() => api("/api/say", { employeeId: e.id, text: t }).then(() => clear(key)), "Typed into " + e.name + "'s terminal.").then(watchScreen); };
   const color = rooms.get(officeOf(e).id)?.scene?.colorOf(e.id);
-  const term = h("pre", { id: "term", class: "term" + (exact ? " exact" : "") }, screen.id === e.id ? (screen.none || screen.text || "(nothing on its screen)") : "Reading its terminal…");
-  setTimeout(() => { const el = document.getElementById("term"); if (el && pinned) el.scrollTop = el.scrollHeight; });
+  // The terminal itself where the browser can draw one; else its text, to read.
+  const me = canLive ? liveFor(e.id) : null;
+  if (me) setTimeout(() => { me.mount(); note(); });
+  const term = me ? [me.host, h("div", { class: "termnote", id: "termnote" })]
+    : h("pre", { id: "term", class: "term" }, screen.id === e.id ? (screen.none || screen.text || "(nothing on its screen)") : "Reading its terminal…");
   return h("section", { class: "card", id: "desk" },
     h("div", { class: "row" },
       h("button", { class: "small", onclick: () => go(inside, null) }, "← Back"),
@@ -391,12 +468,8 @@ function desk() {
         h("span", { class: "who" }, e.name + "'s terminal"),
         h("span", { class: "where" }, [e.role === "manager" ? "manager" : project, many() ? officeOf(e).name : null, label(e.platform)].filter(Boolean).join(" · ")),
         screen.id === e.id && screen.terminal ? h("code", { title: "Its name in Herdr: hc attach " + screen.terminal }, screen.terminal) : null,
-        h("span", { class: "state" }, text),
-        h("button", { class: "small" + (exact ? " on" : ""), title: "Keep the terminal's own line breaks and scroll sideways", onclick: () => { exact = !exact; painted = ""; paint(); } }, "Exact columns")),
-      term),
-    h("div", { class: "row" },
-      field(key, h("input", { class: "wide", placeholder: "Type to " + e.name + " (goes into its terminal, then Enter)", onkeydown: (ev) => { if (ev.key === "Enter") send(); } })),
-      h("button", { class: "primary", onclick: send }, "Send")));
+        h("span", { class: "state" }, text)),
+      term));
 }
 
 const many = () => D.office.offices.length > 1;

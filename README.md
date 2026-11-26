@@ -437,8 +437,10 @@ page has everything but the picture. It leaves out what the Herdr scene knows an
 does not: sub-agents as interns, the pizza, weather and seasons.
 
 It reads the hub every three seconds; what you are typing stays. The review pages are one
-tap away (`Review`). The agents' terminals are not in it: they are in the Herdr app on the
-computer the hub runs on, or `ssh` there and `hc attach <name>`.
+tap away (`Review`). Tap someone and their terminal is there too, live: the page is put on
+it as `hc attach` puts a terminal on it, so what is typed goes to the agent key by key and it
+takes the page's size. It is drawn with xterm.js (`src/hub/vendor/xterm`, MIT), and needs
+`python3` on the hub's computer for the pseudo-terminal (`src/hub/pty.py`).
 
 The hub listens on this computer only, and asks this computer nothing: whoever reaches it
 here can instruct, land and merge. From another device there are two ways.

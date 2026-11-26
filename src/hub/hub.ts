@@ -1011,6 +1011,12 @@ export class Hub {
   }
 
   /** The user speaks to one employee directly; what it says from then on is for the user to read. */
+  /** How to put a terminal on an employee's own; undefined: it has none. */
+  attachOf(employeeId: string): { argv: string[]; env: Record<string, string> } | undefined {
+    this.#mustEmployee(employeeId);
+    return this.#adapters.get(employeeId)?.attach?.();
+  }
+
   /** What an employee's terminal shows now, as text, for a screen that is not the terminal itself. */
   async screenOf(employeeId: string): Promise<{ text: string; at: number; terminal?: string } | { none: string }> {
     this.#mustEmployee(employeeId);

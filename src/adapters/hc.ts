@@ -166,6 +166,10 @@ export class HcAdapter implements AgentAdapter {
     await this.#cli(["interrupt", "--json", this.#name]).catch(() => {});
   }
 
+  attach(): { argv: string[]; env: Record<string, string> } {
+    return { argv: [this.#opts.bin ?? join(homedir(), ".local/bin/hc"), "attach", this.#name], env: this.#opts.session ? { HC_SESSION: this.#opts.session } : {} };
+  }
+
   /** The terminal as text: its screen and `history` lines above it, without the empty lines at its end. */
   async screen(history = 200): Promise<string> {
     const text = await this.#cli(["read", "--lines", String(history), this.#name], 15_000);

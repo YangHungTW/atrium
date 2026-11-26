@@ -1,0 +1,2 @@
+xterm.js 5.5.0 (@xterm/xterm) and its fit addon 0.10.0 (@xterm/addon-fit), as published on npm, unchanged.
+MIT, see LICENSE. The terminal in the web office (office.html) is drawn with it.

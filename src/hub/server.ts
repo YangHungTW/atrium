@@ -23,6 +23,7 @@ import { agyHasOffice } from "../adapters/launch.ts";
 import { answerNeed, needs } from "./needs.ts";
 import { listReviews, reviewOf } from "./review.ts";
 import { Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback } from "./login.ts";
+import { Terminals } from "./term.ts";
 import type { Platform } from "../core/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -66,7 +67,10 @@ function loginView(local: boolean) {
   const addresses = local ? [`${hostname().replace(/\.local$/, "")}.local`, ...Object.values(networkInterfaces()).flat().filter((n) => n && !n.internal && n.family === "IPv4").map((n) => n!.address)].map((h) => `http://${h}:${PORT}/`) : [];
   return { remote: !local, hasPassword: login.hasPassword, open: login.open, addresses };
 }
-const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
+const VENDOR = join(here, "vendor");
+const VENDOR_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
+const terminals = new Terminals();
+const PAGE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 
 // The office as a picture is drawn from the sprites of the Office mod installed in the Herdr
 // app on this computer (github.com/DustyPolk/herdr-office): the hub hands them to its own
@@ -192,6 +196,29 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
       return void res.end(readFileSync(SCENE_SCRIPT));
     }
+    if (req.method === "GET" && url.pathname.startsWith("/vendor/")) {
+      // The terminal emulator the page draws with (vendor/xterm): a file of that folder by its plain name.
+      const name = /^\/vendor\/xterm\/([a-z-]+\.(js|css))$/.exec(url.pathname);
+      const file = name && join(VENDOR, "xterm", name[1]);
+      if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "not found" });
+      res.writeHead(200, { "content-type": VENDOR_TYPES[name![2]], "cache-control": "max-age=86400" });
+      return void res.end(readFileSync(file));
+    }
+    if (req.method === "GET" && url.pathname.startsWith("/api/term/")) {
+      // An agent's terminal, live: what it prints as events, each a chunk in base64. The
+      // first event names the stream, for the keys and sizes that are posted back.
+      const how = hub.attachOf(decodeURIComponent(url.pathname.slice(10)));
+      if (!how) return json(res, 404, { error: "this agent has no terminal to show" });
+      const env = { ...process.env, ...how.env };
+      delete env.HC_TERMINAL_ID;
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" });
+      const id = terminals.open(how.argv, env, url.searchParams.get("cols"), url.searchParams.get("rows"),
+        (chunk) => res.write(`data: ${chunk.toString("base64")}\n\n`),
+        () => { res.write("event: end\ndata: \n\n"); res.end(); });
+      res.write(`event: stream\ndata: ${id}\n\n`);
+      req.on("close", () => terminals.close(id));
+      return;
+    }
     if (req.method === "GET" && url.pathname.startsWith("/api/screen/")) return json(res, 200, await hub.screenOf(decodeURIComponent(url.pathname.slice(12))));
     if (req.method === "GET" && url.pathname === "/api/scene") return json(res, 200, { sprites: await officeSprites() });
     if (req.method === "GET" && url.pathname.startsWith("/office-assets/")) {
@@ -223,6 +250,8 @@ const server = createServer(async (req, res) => {
     const [, api, name, id] = url.pathname.split("/");
     if (api !== "api") return json(res, 404, { error: "not found" });
 
+    if (name === "term" && id === "in") { terminals.write(String(body.stream ?? ""), Buffer.from(String(body.data ?? ""), "base64")); return json(res, 200, { ok: true }); }
+    if (name === "term" && id === "size") { terminals.resize(String(body.stream ?? ""), body.cols, body.rows); return json(res, 200, { ok: true }); }
     if (name === "needs" && id === "answer") { await answerNeed(hub, String(body.id ?? ""), String(body.text ?? "")); return json(res, 200, { ok: true }); }
     if (name === "needs" && id === "dismiss") { hub.dismiss(String(body.id ?? "")); return json(res, 200, { ok: true }); }
     if (name === "settings") {
@@ -305,6 +334,7 @@ server.listen(PORT, listening, async () => {
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, async () => {
+    terminals.closeAll();
     await hub.shutdown();
     server.close();
     unlock();
