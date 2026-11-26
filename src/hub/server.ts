@@ -140,6 +140,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
       return void res.end(readFileSync(SCENE_SCRIPT));
     }
+    if (req.method === "GET" && url.pathname.startsWith("/api/screen/")) return json(res, 200, await hub.screenOf(decodeURIComponent(url.pathname.slice(12))));
     if (req.method === "GET" && url.pathname === "/api/scene") return json(res, 200, { sprites: await officeSprites() });
     if (req.method === "GET" && url.pathname.startsWith("/office-assets/")) {
       // One file of the mod's assets folder, by its plain name: nothing else on the disk.

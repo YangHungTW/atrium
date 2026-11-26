@@ -12,7 +12,11 @@
 (function () {
   const WALK_SPEED = 0.16, CAT_SPEED = 0.12; // px per ms
   const NAP_AFTER = 10 * 60 * 1000, DONE_FOR = 90 * 1000;
-  const COUCH_SEATS = 2, MIN_DESKS = 3, FRONT_ROW = 6, H = 250, P = 4, S = 2;
+  const COUCH_SEATS = 2, MIN_DESKS = 2, FRONT_ROW = 6, H = 272, FLOOR = 52, P = 4, S = 2;
+  // A project's patch of floor, by turn.
+  const RUGS = ["#4f9a7a", "#7a6bc4", "#c98a3c", "#c0607a", "#4a8fc4", "#8a9a3c"];
+  // What someone at the reception is there for.
+  const NEED = { plan: ["approve?", "#3d6fe0"], land: ["ready to land", "#2f9a50"], question: ["?", "#3d6fe0"], waiting: ["needs you!", "#e05252"], stuck: ["stuck", "#e05252"], pr: ["pull request", "#2f9a50"] };
   const CHAT = ["…", "☕", "lgtm", "standup?", "🍩", "ship it", "nice", "brb", "tabs > spaces", "🎉", "coffee?", "hmm"];
   const CODE = ["#7fd1b9", "#f2b866", "#9aa8ff", "#e88fb0"];
   const CONFETTI = ["#e05252", "#e0b43d", "#58b368", "#3d8be0", "#9b6bdc", "#e05c8c"];
@@ -104,8 +108,13 @@
 
     destroy() { this.timers.forEach(clearInterval); this.resize.disconnect(); }
 
-    /** Who is in: [{ id, name, status: working|blocked|done|idle, title, sub, platform }]. */
-    update(list) { this.list = list; this.draw(); }
+    /**
+     * Who is in: [{ id, name, status: working|blocked|done|idle, title, sub, platform, group, need }].
+     * `group`: the project they sit with (none: the manager). `need`: { kind, id, count } when
+     * they have something for the user, which takes them to the reception.
+     * `extra.board`: the whiteboard's lines, [[colour, text]]; `extra.empty`: the sign when nobody is in.
+     */
+    update(list, extra = {}) { this.list = list; this.board = extra.board; this.empty = extra.empty; if (this.sign && extra.empty) this.sign.textContent = extra.empty; this.draw(); }
 
     // ---- sprites -------------------------------------------------------------
     w(name, s = S) { return (this.SIZE[name] ?? this.SIZE[name.slice(0, -2)] ?? [0, 0])[0] * s; }
@@ -136,12 +145,14 @@
     surface(i) { return (this.SIZE[this.deskOf(i)][1] - DESK.lip) * S; }
 
     // ---- where everything stands ------------------------------------------------
-    geometry(W, deskCount) {
-      const floorY = H - 30, wallBottom = floorY - 14 * P, slot = SLOT * P;
+    geometry(W, deskCount, guests = 0) {
+      const floorY = H - FLOOR, wallBottom = floorY - 14 * P, slot = SLOT * P;
       const front = Math.min(deskCount, FRONT_ROW), back = Math.max(0, deskCount - FRONT_ROW);
       const desksW = Math.max(front, back ? back + 0.5 : 0) * slot;
       const row = [
-        ["door", this.w("door"), 6], ["umbrellas", this.w("umbrellas"), 6, 3], ["plantL", this.w("fig"), 4],
+        ["door", this.w("door"), 6], ["umbrellas", this.w("umbrellas"), 6, 3],
+        // The reception, by the door: whoever has something for the user waits there.
+        ["reception", (50 + Math.max(0, guests - 1) * 38) * S, 8], ["plantL", this.w("fig"), 4],
         ["desks", desksW, 10], ["counter", this.w("counter"), 30], ["cooler", this.w("cooler"), 30],
         ["couch", this.w("couch-lavender"), 6], ["lamp", this.w("floorlamp"), 6, 2], ["tree", this.w("cattree"), 8, 1],
         ["plantR", this.w("monstera"), 0],
@@ -161,34 +172,39 @@
     draw() {
       const cw = this.host.clientWidth;
       if (!cw) return;
-      const list = this.list, now = Date.now(), date = new Date(now), hour = date.getHours();
+      const now = Date.now(), date = new Date(now), hour = date.getHours();
+      // Desks in order: the manager's, then project by project, so that a project sits together.
+      const groups = [...new Set(this.list.map((a) => a.group || ""))].sort((a, b) => Number(Boolean(a)) - Number(Boolean(b)));
+      const list = [...this.list].sort((a, b) => groups.indexOf(a.group || "") - groups.indexOf(b.group || ""));
       const live = new Set(list.map((a) => a.id));
-      // Desks are handed out once, lowest free first, so nobody swaps seats; so is who each one is.
-      for (const k of Object.keys(this.desk)) if (!live.has(k)) { delete this.desk[k]; delete this.who[k]; delete this.at[k]; delete this.idleSince[k]; this.people[k]?.el.remove(); delete this.people[k]; }
-      const taken = new Set(Object.values(this.desk)), cast = new Set(Object.values(this.who));
-      for (const a of list) {
-        if (!(a.id in this.desk)) { let i = 0; while (taken.has(i)) i++; this.desk[a.id] = i; taken.add(i); }
+      for (const k of Object.keys(this.who)) if (!live.has(k)) { delete this.desk[k]; delete this.who[k]; delete this.at[k]; delete this.idleSince[k]; this.people[k]?.el.remove(); delete this.people[k]; }
+      const cast = new Set(Object.values(this.who));
+      list.forEach((a, i) => {
+        this.desk[a.id] = i;
         if (!this.who[a.id]) {
-          let i = hashOf(a.id) % this.CAST.length;
-          for (let n = 0; n < this.CAST.length && cast.has(this.CAST[i]); n++) i = (i + 1) % this.CAST.length;
-          this.who[a.id] = this.CAST[i]; cast.add(this.CAST[i]);
+          let n = hashOf(a.id) % this.CAST.length;
+          for (let t = 0; t < this.CAST.length && cast.has(this.CAST[n]); t++) n = (n + 1) % this.CAST.length;
+          this.who[a.id] = this.CAST[n]; cast.add(this.CAST[n]);
         }
-        if (a.status !== "idle") delete this.idleSince[a.id]; else this.idleSince[a.id] ??= now;
-      }
-      const deskCount = Math.max(MIN_DESKS, list.length, ...Object.values(this.desk).map((i) => i + 1));
+        if (a.status !== "idle" || a.need) delete this.idleSince[a.id]; else this.idleSince[a.id] ??= now;
+      });
+      const deskCount = Math.max(MIN_DESKS, list.length);
+      const guests = list.filter((a) => a.need);
 
-      // The room is drawn as wide as it needs and shown as wide as there is: smaller on a
-      // narrow screen, and scrolling sideways once smaller would be unreadable.
-      const W = Math.max(cw, this.geometry(0, deskCount).need), scale = Math.max(0.55, Math.min(1, cw / W));
-      const g = (this.g = this.geometry(W, deskCount));
-      Object.assign(this.root.style, { width: W + "px", transform: `scale(${scale})`, marginRight: -(W * (1 - scale)) + "px", marginBottom: -(H * (1 - scale)) + "px" });
+      // The room is exactly as wide as what is in it, and shown as wide as the page: nothing
+      // around it to fill, nothing to pan. Only on a screen too narrow for it does it scroll.
+      const W = this.geometry(0, deskCount, guests.length).need, scale = Math.max(0.5, Math.min(1.5, cw / W));
+      const g = (this.g = this.geometry(W, deskCount, guests.length));
+      Object.assign(this.root.style, { width: W + "px", transform: `scale(${scale})`, marginLeft: Math.max(0, (cw - W * scale) / 2) + "px", marginRight: -(W * (1 - scale)) + "px", marginBottom: -(H * (1 - scale)) + "px" });
       this.frame.style.height = Math.round(H * scale) + 2 + "px";
 
-      // Where everyone goes: long idlers take the couch while there is room, the rest gather at the cooler.
-      const idle = list.filter((a) => a.status === "idle").sort((a, b) => this.idleSince[a.id] - this.idleSince[b.id]);
+      // Where everyone goes. Whoever has something for the user waits at the reception; long
+      // idlers take the couch while there is room; the rest of the idle gather at the cooler.
+      const place = {};
+      guests.forEach((a, n) => { place[a.id] = { spot: "reception", x: g.at.reception + (16 + n * 38) * S, y: g.floorY + 3 * S, face: 1 }; });
+      const idle = list.filter((a) => a.status === "idle" && !a.need).sort((a, b) => this.idleSince[a.id] - this.idleSince[b.id]);
       const nappers = idle.filter((a) => now - this.idleSince[a.id] > NAP_AFTER).slice(0, COUCH_SEATS);
       const chatters = idle.filter((a) => !nappers.includes(a));
-      const place = {};
       nappers.forEach((a, n) => { place[a.id] = { spot: "couch", x: g.couchX + (17 + n * 26) * S, y: g.floorY - 8 * S, face: 1 }; });
       const hub = { left: g.coolerX - 13 * S, right: g.coolerX + this.w("cooler") + 13 * S };
       chatters.forEach((a, n) => {
@@ -200,7 +216,7 @@
       if (this.cat.goal === "sleep" && !this.away.includes(this.cat.desk)) this.wanderCat();
 
       const dark = lightsDown(hour);
-      this.room(W, g, deskCount, hour, dark);
+      this.room(W, g, deskCount, hour, dark, list, guests.length);
       this.info(g, date, list);
       const sitting = new Set();
       for (const a of list) {
@@ -214,7 +230,7 @@
       for (const i of Object.keys(this.deskEls)) if (i >= deskCount) { this.deskEls[i].remove(); delete this.deskEls[i]; delete this.deskSig[i]; }
       this.kitty(g);
       this.thought(g);
-      if (!this.sign) { this.sign = text(box(0, 0, 300, null, "z-index:65;padding:4px 0;border-radius:8px;background:#5b4a5e99;color:#fffaf0;font-size:11px;text-align:center"), "Nobody's in yet. Hire a manager and they'll show up."); this.root.append(this.sign); }
+      if (!this.sign) { this.sign = text(box(0, 0, 300, null, "z-index:65;padding:4px 0;border-radius:8px;background:#5b4a5e99;color:#fffaf0;font-size:11px;text-align:center"), this.empty || "Nobody's in yet."); this.root.append(this.sign); }
       Object.assign(this.sign.style, { display: list.length ? "none" : "block", left: W / 2 - 150 + "px", top: g.wallBottom - 34 + "px" });
       this.started = true;
     }
@@ -242,8 +258,8 @@
     }
 
     // ---- the room -----------------------------------------------------------------
-    room(W, g, deskCount, hour, dark) {
-      const key = [W, deskCount, hour].join();
+    room(W, g, deskCount, hour, dark, list = [], guests = 0) {
+      const key = [W, deskCount, hour, guests > 0, list.map((a) => a.group || "").join("/")].join();
       if (key === this.roomKey) return;
       this.roomKey = key;
       this.root.querySelectorAll("[data-room]").forEach((e) => e.remove());
@@ -279,6 +295,23 @@
         if (!busy.some(([a, b]) => gap + 30 > a && gap - 30 < b) && gap + 30 < g.end) put(this.still(hang, gap - this.w(hang) / 2, this.h(hang)));
         k++;
         x = x + 220 > g.end - 60 ? Math.max(x + 136, g.end + 12) : x + 220;
+      }
+      // Each project's patch of floor under its desks, with its name; the manager's has none.
+      const names = [...new Set(list.map((a) => a.group || ""))].filter(Boolean);
+      list.forEach((a, i) => {
+        if (!a.group) return;
+        const pos = g.deskPos(i), color = RUGS[names.indexOf(a.group) % RUGS.length], first = i === 0 || list[i - 1].group !== a.group || g.deskPos(i - 1).back !== pos.back;
+        const last = i === list.length - 1 || list[i + 1].group !== a.group || g.deskPos(i + 1).back !== pos.back;
+        const top = pos.back ? pos.y - 6 * S : pos.y - 9 * S, bottom = pos.back ? pos.y + 6 * S : H - 5;
+        put(box(pos.x + (first ? 3 : 0), top, g.slot - (first ? 3 : 0) - (last ? 3 : 0), bottom - top, `background:${color}55;border:2px solid ${color};${first ? "" : "border-left:0;"}${last ? "" : "border-right:0;"}border-radius:${first ? 8 : 0}px ${last ? 8 : 0}px ${last ? 8 : 0}px ${first ? 8 : 0}px`), 2);
+        if (first && !pos.back) put(text(box(pos.x + 10, H - 24, null, 16, `padding:0 7px;border-radius:8px;background:${color};color:#fff;font-weight:700;display:flex;align-items:center;white-space:nowrap`), a.group), 23);
+      });
+      // The reception: a rug by the door and a sign, lit when someone waits there.
+      if (g.at.reception != null) {
+        const rw = this.w("rug");
+        put(this.still("rug", g.at.reception + 4 * S, g.floorY + 12 * S), 2);
+        put(text(box(g.at.reception, rail + 6, null, 16, `padding:0 7px;border-radius:5px;display:flex;align-items:center;font-weight:700;white-space:nowrap;${guests ? "background:#f6c445;color:#5b3d00;border:2px solid #fff3c4" : "background:#5b4a5e99;color:#fffaf0;border:2px solid #0000"}`), guests ? "RECEPTION · waiting for you" : "RECEPTION"));
+        void rw;
       }
       // The door, with its sign.
       const dw = this.w("door"), dh = this.h("door");
@@ -345,7 +378,7 @@
         text(box(3 * S, 9 * S, 17 * S, 11 * S, "display:flex;align-items:center;justify-content:center;font-size:8px;font-weight:700;color:#5b4a5e"), `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`)));
       const count = (st) => list.filter((a) => a.status === st).length;
       const napping = list.filter((a) => this.at[a.id]?.spot === "couch").length;
-      const rows = [["#4a90e0", `WORKING  ${count("working")}`], ["#4faa68", `DONE     ${count("done")}`], ["#e86a6a", `NEEDS YOU ${count("blocked")}`], ["#9a93a8", `ON BREAK ${count("idle") - napping}`], ...(napping ? [["#8b78d6", `NAPPING  ${napping}`]] : [])];
+      const rows = this.board ?? [["#4a90e0", `WORKING  ${count("working")}`], ["#4faa68", `DONE     ${count("done")}`], ["#e86a6a", `NEEDS YOU ${count("blocked")}`], ["#9a93a8", `ON BREAK ${count("idle") - napping}`], ...(napping ? [["#8b78d6", `NAPPING  ${napping}`]] : [])];
       const board = box(g.zoneX, 14, 150, null, "position:absolute;padding:8px 6px 6px;background:#fffdf8;border:3px solid #c9d3e6;border-radius:8px;font-weight:700;white-space:pre;font-family:ui-monospace,Menlo,monospace",
         rows.map(([color, t]) => { const r = text(document.createElement("div"), t); r.style.cssText = `position:static;color:${color}`; return r; }));
       put(board);
@@ -419,21 +452,22 @@
       const face = walking ? Math.sign(at.x - at.fromX) || 1 : placeFace;
       at.face = face;
       const side = face < 0 ? "-l" : "", st = a.status, seated = at.spot === "desk" && !walking;
-      const doing = walking ? `walk${side}` : chatting ? `drink${side}` : napping ? "nap" : st === "done" ? "cheer" : st === "blocked" ? "help" : "type";
+      const waiting = at.spot === "reception";
+      const doing = walking ? `walk${side}` : waiting ? (a.need?.kind === "waiting" || a.need?.kind === "stuck" ? "help" : "stand") : chatting ? `drink${side}` : napping ? "nap" : st === "done" ? "cheer" : st === "blocked" ? "help" : "type";
       const lift = doing === "type" ? CHAIR.rise * S : 0;
       at.lift = lift;
       let p = this.people[a.id];
       if (!p) {
         const el = box(null, null, BOX_W * S, BOX_H * S, "");
         el.className = "walker";
-        el.addEventListener("click", () => this.pick(a.id));
+        el.addEventListener("click", () => this.pick(a.id, true));
         p = this.people[a.id] = { el, pose: "", bubble: "" };
         this.root.append(el);
       }
       p.el.title = `${a.name}: ${a.title || a.status}`;
       p.el.style.zIndex = seated ? (g.deskPos(this.desk[a.id]).back ? 11 : 21) : 40 + Math.round(at.y / 10);
       this.move(p.el, at, BOX_W * S, BOX_H * S);
-      const bubble = walking ? "" : chatting ? "chat" : napping ? "nap" : st === "blocked" ? "blocked" : st === "done" ? "done" : "";
+      const bubble = walking ? "" : waiting ? `need:${a.need?.kind}:${a.need?.count}` : chatting ? "chat" : napping ? "nap" : st === "blocked" ? "blocked" : st === "done" ? "done" : "";
       const pose = [who, doing, bubble].join();
       if (pose === p.pose) return;
       p.pose = pose;
@@ -441,7 +475,12 @@
       const top = (BOX_H - HEAD) * S - 20 - lift, tip = (color, t) => { const b = text(box((BOX_W * S) / 2 - 4, top, null, null, `color:${color}`), t); b.className = "bubble"; return b; };
       p.say = null;
       let b = null;
-      if (bubble === "chat") { b = tip("#5b4a5e", ""); p.say = { el: b, lines: CHAT, from: hashOf(a.id) % CHAT.length }; }
+      if (waiting && bubble) {
+        const [label, color] = NEED[a.need.kind] ?? ["needs you", "#e05252"];
+        b = tip(color, label + (a.need.count > 1 ? ` +${a.need.count - 1}` : ""));
+        Object.assign(b.style, { left: "50%", transform: "translateX(-50%)", borderColor: color, borderWidth: "2px" });
+        if (a.need.kind === "waiting" || a.need.kind === "stuck") b.classList.add("blink");
+      } else if (bubble === "chat") { b = tip("#5b4a5e", ""); p.say = { el: b, lines: CHAT, from: hashOf(a.id) % CHAT.length }; }
       else if (bubble === "nap") { b = tip("#8b78d6", "zZz"); p.say = { el: b, lines: ["z", "zZ", "zZz", "zZ"], from: 0 }; }
       else if (bubble === "blocked") { b = tip("#e05252", "!"); b.classList.add("blink"); }
       else if (bubble === "done") { b = tip("#2f9a50", "✓"); b.style.top = top - 4 * S + "px"; }
@@ -454,11 +493,15 @@
       for (const p of Object.values(this.people)) if (p.say) p.say.el.textContent = p.say.lines[(p.say.from + this.tick) % p.say.lines.length];
     }
 
-    pick(id) {
-      this.picked = this.picked === id ? null : id;
+    /** Someone was tapped. Tapping a person again keeps them picked: the page closes what it opened. */
+    pick(id, person) {
+      this.picked = !person && this.picked === id ? null : id;
       this.draw();
-      this.onPick?.(this.picked);
+      this.onPick?.(this.picked, this.list.find((a) => a.id === id)?.need && this.at[id]?.spot === "reception" ? this.list.find((a) => a.id === id).need : null);
     }
+
+    /** The page says who is picked (or nobody), for the nameplate and the thought. */
+    select(id) { if (this.picked !== id) { this.picked = id; this.draw(); } }
 
     /** What the picked one is working on, in a thought cloud over their head. */
     thought(g) {

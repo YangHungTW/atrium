@@ -93,7 +93,14 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 .scroll { overflow-x: auto; }
 .num { display: inline-flex; align-items: center; gap: 6px; }
 .num b { min-width: 22px; text-align: center; }
-#scene { max-width: 1300px; margin: 0 auto; padding: 14px 14px 0; }
+#scene { max-width: 1300px; margin: 0 auto; padding: 14px 14px 0; display: flex; flex-direction: column; gap: 14px; }
+#scene:empty { display: none; }
+.office-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+.office-head h2 { font-size: 16px; }
+.term { background: #11151a; color: #e3e7ec; border-radius: 8px; padding: 12px 14px; font: 13px/1.45 var(--mono); max-height: 62vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.term.exact { white-space: pre; overflow-wrap: normal; }
+.flash { animation: flash 1.2s ease-out; }
+@keyframes flash { from { box-shadow: 0 0 0 4px var(--accent); } to { box-shadow: 0 0 0 4px #0000; } }
 .person-picked { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
 #toast { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: min(92vw, 560px); z-index: 20; }
 #toast > div { background: var(--text); color: var(--bg); border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
@@ -102,7 +109,7 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 </head>
 <body>
 <div id="top"></div>
-<div id="scene" hidden></div>
+<div id="scene"></div>
 <div id="app"><div class="page"><div class="muted">Loading…</div></div></div>
 <div id="toast"></div>
 <script src="/office-scene.js"></script>
@@ -172,6 +179,12 @@ const clear = (key) => drafts.delete(key);
 
 // ---- data --------------------------------------------------------------------
 let D = null, failed = null, open = { settings: false }, root = null;
+// Where the user is: in one office (or looking at all of them), and at whose desk.
+let inside = null, picked = null;
+function readPlace() { const [, o, e] = location.hash.split("/"); inside = o ? decodeURIComponent(o) : null; picked = e ? decodeURIComponent(e) : null; }
+function go(office, person) { const next = "#/" + (office ? encodeURIComponent(office) : "") + (person ? "/" + encodeURIComponent(person) : ""); if (location.hash !== next) location.hash = next; else { readPlace(); painted = ""; paint(); } }
+window.addEventListener("hashchange", () => { readPlace(); painted = ""; paint(); watchScreen(); window.scrollTo({ top: 0 }); });
+readPlace();
 /** A project as the user names it: its folder under the projects' folder. */
 const short = (path) => (root && path.startsWith(root + "/") ? path.slice(root.length + 1) : path);
 try { open.settings = localStorage.getItem("openplan-settings-open") === "1"; } catch {}
@@ -179,8 +192,8 @@ try { open.settings = localStorage.getItem("openplan-settings-open") === "1"; } 
 async function load() {
   try {
     if (root === null) root = (await api("/api/projects")).root || "";
-    const [needs, state, settings, routines] = await Promise.all([api("/api/needs"), api("/api/state"), api("/api/settings"), api("/api/routines")]);
-    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, platforms: settings.platforms, routines: routines.routines };
+    const [needs, state, settings, routines, record] = await Promise.all([api("/api/needs"), api("/api/state"), api("/api/settings"), api("/api/routines"), api("/api/record")]);
+    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, platforms: settings.platforms, routines: routines.routines, record: record.record };
     failed = null;
   } catch (e) {
     failed = e.message || String(e);
@@ -191,7 +204,7 @@ async function load() {
 
 let painted = "";
 function paint() {
-  const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.settings, D.platforms, D.routines], failed, open, theme(), picked]);
+  const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.settings, D.platforms, D.routines], failed, open, theme(), picked, inside, D && D.record]);
   if (now === painted) return;
   painted = now;
   const active = document.activeElement, key = active?.dataset?.k, sel = key && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
@@ -218,45 +231,164 @@ function render() {
     h("div", { class: "grow" }),
     h("button", { onclick: () => { const next = THEMES[(THEMES.indexOf(t) + 1) % 3]; try { localStorage.setItem("openplan-theme", next); } catch {} applyTheme(next); paint(); } }, "Theme: " + t));
   if (!D) return [top, h("div", { class: "page" }, h("div", { class: "card note bad" }, "The hub does not answer: " + (failed || "…")))];
+  // An office that was closed, or someone who left, while the user was there.
+  if (inside && !D.office.offices.some((o) => o.id === inside)) inside = null;
+  if (picked && !D.state.employees.some((e) => e.id === picked)) picked = null;
   return [top, h("div", {},
     failed ? h("div", { class: "page", style: "padding-bottom:0" }, h("div", { class: "note bad" }, "The hub stopped answering (" + failed + "). What is shown may be old.")) : null,
+    picked ? h("div", { class: "page", style: "grid-template-columns:minmax(0,1fr);padding-bottom:0" }, desk()) : null,
     h("div", { class: "page" },
       h("div", { class: "col" }, tell(), waiting()),
-      h("div", { class: "col" }, work(), people(), settings())))];
+      h("div", { class: "col" }, work(), people(), inside ? null : settings())))];
 }
 
-// ---- the office as a picture ---------------------------------------------------
-// The picture stays where it is while the rest of the page is repainted, so that whoever is
-// walking keeps walking. It is told who is in and how they are doing.
-let scene = null, picked = null;
+// ---- the offices as pictures --------------------------------------------------
+// One room per office: its manager, each project on its own patch of floor, and by the door
+// the reception, where whoever has something for the user waits. A room is exactly as wide as
+// what is in it and fills the page. Looking at all offices, each has its room; inside one,
+// its room is alone and everything below is that office's. The rooms stay where they are
+// while the rest of the page is repainted, so that whoever is walking keeps walking.
+let sprites = null;
+const rooms = new Map(); // office id -> { wrap, head, scene }
 async function startScene() {
   try {
-    const { sprites } = await api("/api/scene");
-    if (!sprites || !window.OfficeScene) return; // the Office mod is not installed on the hub's computer
-    const host = document.getElementById("scene");
-    host.hidden = false;
-    scene = new OfficeScene(host, sprites, "/office-assets/", (id) => { picked = id; painted = ""; paint(); if (id) document.querySelector(".person-picked")?.scrollIntoView({ block: "nearest", behavior: "smooth" }); });
+    sprites = (await api("/api/scene")).sprites; // null: the Office mod is not installed on the hub's computer
     drawScene();
   } catch {}
 }
+
+/** Who has something for the user, and what: employee id -> { kind, id, count }, the most urgent kind first. */
+const URGENT = ["waiting", "stuck", "question", "plan", "pr", "land"];
+function callers() {
+  const out = new Map();
+  for (const n of D.needs) {
+    const [kind, ref] = [n.kind, n.id.split(":")[1]];
+    const plan = D.state.plans.find((p) => p.id === ref), office = D.office.offices.find((o) => o.name === n.office);
+    const who = kind === "waiting" ? ref
+      : kind === "question" ? D.state.questions.find((q) => q.id === ref)?.employeeId
+      : plan && D.state.employees.some((e) => e.id === plan.proposedBy) ? plan.proposedBy
+      : D.state.employees.find((e) => e.role === "manager" && officeOf(e).id === office?.id)?.id;
+    if (!who) continue;
+    const was = out.get(who);
+    if (!was) out.set(who, { kind, id: n.id, count: 1 });
+    else { was.count++; if (URGENT.indexOf(kind) < URGENT.indexOf(was.kind)) Object.assign(was, { kind, id: n.id }); }
+  }
+  return out;
+}
+
 function drawScene() {
-  if (!scene || !D) return;
-  const now = Date.now(), waits = new Set(D.needs.filter((n) => n.kind === "waiting").map((n) => n.id.split(":")[1]));
-  scene.update(D.state.employees.filter((e) => e.status !== "offline").map((e) => {
-    const task = D.state.tasks.find((t) => t.id === e.currentTaskId);
-    // Just finished something: a minute and a half of cheering.
-    const last = D.state.tasks.filter((t) => t.assigneeId === e.id && t.status === "done").reduce((m, t) => Math.max(m, t.updatedAt), 0);
-    const status = e.status === "working" ? "working" : e.status === "waiting" || e.status === "error" || waits.has(e.id) ? "blocked" : e.status === "idle" && now - last < 90000 ? "done" : e.status === "starting" ? "working" : "idle";
-    return { id: e.id, name: e.name, platform: e.platform, status, sub: e.role === "manager" ? "manager" : (e.cwd || "").split("/").filter(Boolean).pop(), title: task?.title || (STATUS[e.status] || [e.status])[0] };
-  }));
+  if (!D) return;
+  const host = document.getElementById("scene"), offices = D.office.offices, now = Date.now(), call = callers();
+  host.hidden = false;
+  for (const [id, r] of rooms) if (!offices.some((o) => o.id === id)) { r.scene?.destroy(); r.wrap.remove(); rooms.delete(id); }
+  offices.forEach((o, i) => {
+    let r = rooms.get(o.id);
+    if (!r) {
+      const wrap = h("section", {}), head = h("div", { class: "office-head" }), pic = h("div", {});
+      wrap.append(head, pic);
+      r = { wrap, head, pic, scene: null };
+      rooms.set(o.id, r);
+    }
+    // The pictures come a moment after the first paint.
+    if (!r.scene && sprites && window.OfficeScene) r.scene = new OfficeScene(r.pic, sprites, "/office-assets/", (id, need) => pickedInRoom(o.id, id, need));
+    if (host.children[i] !== r.wrap) host.insertBefore(r.wrap, host.children[i] ?? null);
+    r.wrap.hidden = Boolean(inside) && inside !== o.id;
+    const staff = D.state.employees.filter((e) => officeOf(e).id === o.id && e.status !== "offline");
+    const waits = D.needs.filter((n) => n.office === o.name).length, working = staff.filter((e) => e.status === "working").length;
+    const plans = D.state.plans.filter((p) => officeOf(p).id === o.id && p.status === "running").length;
+    // The head: which office this is, how it is doing, and the way in or out.
+    r.head.replaceChildren(...[
+      inside ? h("button", { class: "small", onclick: () => go(null) }, "← All offices") : null,
+      many() || inside ? h("h2", {}, o.name) : null,
+      many() || inside ? h("span", { class: "muted small" }, o.manager ? o.manager + " manages" : "no manager yet") : null,
+      waits ? pill(waits + " waiting for you", "warn") : null,
+      working ? pill(working + " working", "info") : null,
+      h("span", { class: "grow" }),
+      many() && !inside ? h("button", { class: "small primary", onclick: () => go(o.id) }, "Enter") : null,
+    ].filter(Boolean));
+    r.head.hidden = !many() && !waits && !working;
+    if (!r.scene || r.wrap.hidden) return;
+    const rec = (D.record || []).find((x) => x.office === (many() ? o.name : "all"));
+    r.scene.select(picked);
+    r.scene.update(staff.map((e) => {
+      const task = D.state.tasks.find((t) => t.id === e.currentTaskId);
+      // Just finished something: a minute and a half of cheering.
+      const last = D.state.tasks.filter((t) => t.assigneeId === e.id && t.status === "done").reduce((m, t) => Math.max(m, t.updatedAt), 0);
+      const status = e.status === "working" || e.status === "starting" ? "working" : e.status === "waiting" || e.status === "error" ? "blocked" : e.status === "idle" && now - last < 90000 ? "done" : "idle";
+      const project = e.role === "manager" ? "" : (e.cwd || "").split("/").filter(Boolean).pop() || "";
+      return { id: e.id, name: e.name, platform: e.platform, status, group: project, sub: e.role === "manager" ? "manager" : "", need: call.get(e.id), title: task?.title || (STATUS[e.status] || [e.status])[0] };
+    }), {
+      empty: o.manager ? "Nobody's in." : "Nobody's in yet. Hire a manager below.",
+      board: [["#d08a00", `NEEDS YOU  ${waits}`], ["#4a90e0", `WORKING    ${working}`], ["#4faa68", `PLANS      ${plans}`], ...(rec?.landed ? [["#8b78d6", `RIGHT 1ST  ${Math.round((100 * rec.clean) / rec.landed)}%`]] : [])],
+    });
+  });
+}
+
+/** Someone in a room was tapped: at the reception, to what they are waiting with; at a desk, to their desk. */
+function pickedInRoom(office, id, need) {
+  if (need) {
+    go(many() ? office : null, null);
+    setTimeout(() => { const card = document.querySelector(`[data-need="${CSS.escape(need.id)}"]`); if (card) { card.scrollIntoView({ block: "center", behavior: "smooth" }); card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash"); } }, 60);
+  } else if (id) go(inside, id);
+}
+
+// ---- at someone's desk ---------------------------------------------------------------
+// What they are doing, what they last reported, and what their terminal shows, as text wide
+// enough to read, with a line to type to them.
+let screen = { id: null, text: "", none: null, at: 0 }, exact = false, pinned = true;
+async function watchScreen() {
+  if (!picked) { screen = { id: null, text: "", none: null, at: 0 }; return; }
+  const id = picked;
+  try {
+    const r = await api("/api/screen/" + encodeURIComponent(id));
+    if (id !== picked) return;
+    const fresh = screen.id !== id;
+    screen = { id, text: r.text || "", none: r.none || null, at: r.at || Date.now() };
+    const el = document.getElementById("term");
+    if (el) { if (!fresh) pinned = el.scrollTop + el.clientHeight >= el.scrollHeight - 30; el.textContent = screen.none || screen.text || "(nothing on its screen)"; if (fresh || pinned) el.scrollTop = el.scrollHeight; }
+  } catch (e) {
+    if (id === picked && screen.id !== id) screen = { id, text: "", none: "its terminal could not be read: " + (e.message || e), at: Date.now() };
+  }
+}
+setInterval(() => { if (picked && !document.hidden) watchScreen(); }, 2500);
+
+function desk() {
+  const e = D.state.employees.find((x) => x.id === picked);
+  if (!e) return null;
+  const [text, tone] = STATUS[e.status] || [e.status, ""], task = D.state.tasks.find((t) => t.id === e.currentTaskId);
+  const project = e.role === "manager" ? "" : (e.cwd || "").split("/").filter(Boolean).pop();
+  const last = D.state.tasks.filter((t) => t.assigneeId === e.id && t.summary && t.status !== "running").sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  const key = "say-" + e.id, send = () => { const t = typed(key); if (!t) return toast("Write what to tell " + e.name + " first.", true); act(() => api("/api/say", { employeeId: e.id, text: t }).then(() => clear(key)), "Typed into " + e.name + "'s terminal.").then(watchScreen); };
+  const term = h("pre", { id: "term", class: "term" + (exact ? " exact" : "") }, screen.id === e.id ? (screen.none || screen.text || "(nothing on its screen)") : "Reading its terminal…");
+  setTimeout(() => { const el = document.getElementById("term"); if (el && pinned) el.scrollTop = el.scrollHeight; });
+  return h("section", { class: "card", id: "desk" },
+    h("div", { class: "row" },
+      h("button", { class: "small", onclick: () => go(inside, null) }, "← Back"),
+      h("h2", {}, e.name), h("span", { class: "muted small" }, [e.role === "manager" ? "manager" : project || "worker", label(e.platform), many() ? officeOf(e).name : null].filter(Boolean).join(" · ")), pill(text, tone),
+      h("span", { class: "grow" }),
+      e.status === "working" ? h("button", { class: "small", onclick: () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") }, "Stop") : null,
+      h("button", { class: "small danger", onclick: () => { if (confirm("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone.").then(() => go(inside, null)); } }, "Let go")),
+    task ? h("div", {}, h("h3", {}, "Doing now"), h("div", {}, task.title)) : null,
+    last ? h("details", { open: shownTasks.get("desk-" + last.id) ?? true, ontoggle: (ev) => shownTasks.set("desk-" + last.id, ev.target.open) },
+      h("summary", { class: "muted small" }, "Last report · " + last.title + " · " + ago(last.updatedAt)), h("pre", { style: "margin-top:6px" }, said(last))) : null,
+    h("div", { class: "row" }, h("h3", { class: "grow" }, "Its terminal"), h("span", { class: "muted small" }, "read every few seconds"),
+      h("button", { class: "small" + (exact ? " on" : ""), title: "Keep the terminal's own line breaks and scroll sideways", onclick: () => { exact = !exact; painted = ""; paint(); } }, "Exact columns")),
+    term,
+    h("div", { class: "row" },
+      field(key, h("input", { class: "wide", placeholder: "Type to " + e.name + " (goes into its terminal, then Enter)", onkeydown: (ev) => { if (ev.key === "Enter") send(); } })),
+      h("button", { class: "primary", onclick: send }, "Send")));
 }
 
 const many = () => D.office.offices.length > 1;
 const officeOf = (x) => D.office.offices.find((o) => o.id === (x.officeId || "main")) || D.office.offices[0];
+/** Whether something belongs to where the user is: everything when looking at all offices. */
+const here = (x) => !inside || officeOf(x).id === inside;
+// An answer taken off the agent's screen is marked as such in the hub; here it is just the answer.
+const said = (t) => (t.summary || "").replace(/^\(no report; last words\)\s*/, "");
 
 // ---- tell a manager -------------------------------------------------------------
 function tell() {
-  const offices = D.office.offices, managed = offices.filter((o) => o.manager), bare = offices.filter((o) => !o.manager);
+  const offices = D.office.offices.filter((o) => !inside || o.id === inside), managed = offices.filter((o) => o.manager), bare = offices.filter((o) => !o.manager);
   const kids = [];
   if (managed.length) {
     let to = drafts.get("tell-office");
@@ -265,7 +397,7 @@ function tell() {
     const send = () => {
       const text = typed("tell");
       if (!text) return toast("Write what the manager is to do first.", true);
-      act(() => api("/api/instruct", { text, office: managed.length > 1 ? to : undefined }).then(() => clear("tell")), who.manager + " has it.");
+      act(() => api("/api/instruct", { text, office: many() ? to : undefined }).then(() => clear("tell")), who.manager + " has it.");
     };
     kids.push(
       h("div", { class: "row" }, h("h2", { class: "grow" }, "Tell " + who.manager + " what to do"),
@@ -295,8 +427,9 @@ const HINT = {
 };
 
 function waiting() {
-  if (!D.needs.length) return h("section", { class: "card" }, h("h2", {}, "Waiting on you"), h("div", { class: "muted" }, "Nothing. When a plan needs your approval, a result is ready to land, or someone has a question, it shows here."));
-  return [h("div", { class: "row" }, h("h2", { class: "grow" }, "Waiting on you"), pill(String(D.needs.length), "info")), D.needs.map(need)];
+  const list = D.needs.filter((n) => !inside || n.office === D.office.offices.find((o) => o.id === inside)?.name);
+  if (!list.length) return h("section", { class: "card" }, h("h2", {}, "Waiting on you"), h("div", { class: "muted" }, "Nothing. When a plan needs your approval, a result is ready to land, or someone has a question, it shows here."));
+  return [h("div", { class: "row" }, h("h2", { class: "grow" }, "Waiting on you"), pill(String(list.length), "info")), list.map(need)];
 }
 
 function need(n) {
@@ -305,8 +438,8 @@ function need(n) {
   // Landing, merging, opening a pull request and cancelling change things outside the office: ask once more.
   const sure = { land: "Merge this plan into your checkout now?", merge: "Merge the pull request on GitHub now?", "open pr": "Push the branch and open a pull request? This leaves this computer.", "cancel plan": "Cancel this plan? Its work stays on its branch, nothing of it lands." };
   const press = (o) => { if (!sure[o] || confirm(sure[o])) answer(o, o === "approve" ? "Approved. The work starts." : undefined); };
-  return h("section", { class: "card need " + n.kind },
-    h("div", { class: "row" }, pill(label, tone), many() ? pill(n.office) : null, h("strong", { class: "grow" }, n.title.replace(/^(Approve plan|Land plan|Stuck|Merge pull request|Pull request needs you): /, ""))),
+  return h("section", { class: "card need " + n.kind, "data-need": n.id },
+    h("div", { class: "row" }, pill(label, tone), many() && !inside ? pill(n.office) : null, h("strong", { class: "grow" }, n.title.replace(/^(Approve plan|Land plan|Stuck|Merge pull request|Pull request needs you): /, ""))),
     h("pre", { "data-s": n.id }, n.text),
     h("div", { class: "row" },
       n.options.map((o, i) => h("button", { class: i === 0 ? "primary" : o.startsWith("cancel") ? "danger" : "", onclick: () => press(o) }, o[0].toUpperCase() + o.slice(1))),
@@ -326,15 +459,14 @@ const TONE = { done: "ok", running: "info", failed: "bad", blocked: "bad", cance
 const ago = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
 
 function work() {
-  const plans = D.state.plans.filter((p) => p.status === "running" || p.status === "blocked" || (p.status === "done" && !p.landed?.at)).sort((a, b) => b.updatedAt - a.updatedAt);
+  const plans = D.state.plans.filter(here).filter((p) => p.status === "running" || p.status === "blocked" || (p.status === "done" && !p.landed?.at)).sort((a, b) => b.updatedAt - a.updatedAt);
   const managers = new Set(D.state.employees.filter((e) => e.role === "manager").map((e) => e.id));
+  const mine = new Set(D.state.employees.filter(here).map((e) => e.id));
   // What the user asked a manager, and what the manager said back.
-  const asked = D.state.tasks.filter((t) => t.createdBy === "user" && managers.has(t.assigneeId)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 5);
+  const asked = D.state.tasks.filter((t) => t.createdBy === "user" && managers.has(t.assigneeId) && mine.has(t.assigneeId)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 5);
   const name = (id) => D.state.employees.find((e) => e.id === id)?.name || "someone";
   // What the workers reported: what the manager reads, here for the user to read too.
-  const reports = D.state.tasks.filter((t) => !managers.has(t.assigneeId) && (t.status === "done" || t.status === "failed") && t.summary).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6);
-  // An answer taken off the agent's screen is marked as such in the hub; here it is just the answer.
-  const said = (t) => (t.summary || "").replace(/^\(no report; last words\)\s*/, "");
+  const reports = D.state.tasks.filter((t) => !managers.has(t.assigneeId) && mine.has(t.assigneeId) && (t.status === "done" || t.status === "failed") && t.summary).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6);
   const entry = (t, who, openIt) => h("details", { class: "line small", style: "display:block", open: shownTasks.get(t.id) ?? openIt, ontoggle: (e) => shownTasks.set(t.id, e.target.open) },
     h("summary", {}, h("span", { class: "dot " + (TONE[t.status] || ""), style: "margin-right:8px" }), t.title, h("span", { class: "muted" }, "  · " + who + " · " + (t.status === "running" ? "working on it" : t.status) + " · " + ago(t.status === "running" ? t.createdAt : t.updatedAt))),
     h("pre", { style: "margin:6px 0 4px 17px" }, said(t) || (t.status === "running" || t.status === "queued" ? "No answer yet." : "It ended without a report.")));
@@ -342,7 +474,7 @@ function work() {
     h("h2", {}, "Work"),
     !plans.length && !asked.length && !reports.length ? h("div", { class: "muted" }, "Nothing yet.") : null,
     plans.map((p) => h("div", {},
-      h("div", { class: "row" }, pill(p.status === "done" ? "ready to land" : p.status, p.status === "done" ? "ok" : TONE[p.status]), many() ? pill(officeOf(p).name) : null,
+      h("div", { class: "row" }, pill(p.status === "done" ? "ready to land" : p.status, p.status === "done" ? "ok" : TONE[p.status]), many() && !inside ? pill(officeOf(p).name) : null,
         h("a", { style: "flex:1 1 200px;font-weight:600", href: "/review/" + p.id }, p.title), p.pr ? pill("PR " + p.pr.state + (p.pr.state === "open" ? ", checks " + p.pr.checks : ""), p.pr.checks === "failing" ? "bad" : "info") : null),
       p.items.map((i) => h("div", { class: "line small" }, h("span", { class: "dot " + (TONE[i.status] || "") }),
         h("span", { class: "grow" }, i.title), h("span", { class: "muted" }, i.to + " · " + i.status))))),
@@ -358,12 +490,12 @@ const STATUS = { idle: ["free", ""], working: ["working", "info"], waiting: ["wa
 const label = (id) => D.platforms.find((p) => p.id === id)?.label || id;
 
 function people() {
-  const all = D.state.employees;
+  const all = D.state.employees.filter(here);
   const row = (e) => {
     const [text, tone] = STATUS[e.status] || [e.status, ""], task = D.state.tasks.find((t) => t.id === e.currentTaskId);
     const project = e.role === "manager" ? "" : (e.cwd || "").split("/").filter(Boolean).pop();
     return h("div", { class: "line" + (picked === e.id ? " person-picked" : "") },
-      h("div", { class: "grow" },
+      h("div", { class: "grow", style: "cursor:pointer", title: "What " + e.name + " is doing, and its terminal", onclick: () => go(inside, e.id) },
         h("div", { class: "row" }, h("strong", {}, e.name), h("span", { class: "muted small" }, (e.role === "manager" ? "manager" : project || "worker") + " · " + label(e.platform)), pill(text, tone)),
         task ? h("div", { class: "muted small" }, task.title) : null),
       e.status === "working" ? h("button", { class: "small", onclick: () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") }, "Stop") : null,
@@ -373,10 +505,10 @@ function people() {
     h("div", { class: "row" }, h("h2", { class: "grow" }, "People"), h("span", { class: "muted small" }, all.length ? all.filter((e) => e.status === "working").length + " of " + all.length + " working" : "")),
     !all.length ? h("div", { class: "muted" }, "Nobody is hired. Workers are hired by a manager when a plan needs them.") : null,
     D.office.offices.map((o) => {
-      const here = all.filter((e) => officeOf(e).id === o.id).sort((a, b) => Number(b.role === "manager") - Number(a.role === "manager") || a.createdAt - b.createdAt);
-      return here.length ? h("div", {}, many() ? h("h3", { style: "margin-top:6px" }, o.name) : null, here.map(row)) : null;
+      const staff = all.filter((e) => officeOf(e).id === o.id).sort((a, b) => Number(b.role === "manager") - Number(a.role === "manager") || a.createdAt - b.createdAt);
+      return staff.length ? h("div", {}, many() && !inside ? h("h3", { style: "margin-top:6px" }, o.name) : null, staff.map(row)) : null;
     }),
-    all.length ? h("div", { class: "muted small" }, "Their terminals are on the Mac, in the Herdr app. From another device: ssh in and hc attach <name>.") : null);
+    all.length ? h("div", { class: "muted small" }, "Tap someone for what they are doing and what their terminal shows.") : null);
 }
 
 // ---- setting the office up -------------------------------------------------------------------
@@ -458,7 +590,7 @@ function addRoutine() {
   act(() => api("/api/routines", { at, text, office: many() ? (drafts.get("routine-office") || D.office.offices[0].name) : undefined }).then(() => { clear("routine-at"); clear("routine-text"); }), "Every day at " + at + ".");
 }
 
-load().then(startScene);
+load().then(startScene).then(watchScreen);
 // Often while it is looked at, rarely while it is not.
 setInterval(() => { if (!busy && !document.hidden) load(); }, 3000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });

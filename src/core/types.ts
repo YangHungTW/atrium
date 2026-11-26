@@ -95,6 +95,8 @@ export interface AgentAdapter {
   detach?(): void;
   /** After a hub restart: the agent was given a turn before, which may still be running; report its end. */
   resumeTurn?(): void;
+  /** What the agent's terminal shows now, with some of what scrolled off above it, as text; absent: it has no terminal. */
+  screen?(history?: number): Promise<string>;
   on(listener: (event: AgentEvent) => void): () => void;
 }
 

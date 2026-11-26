@@ -166,6 +166,12 @@ export class HcAdapter implements AgentAdapter {
     await this.#cli(["interrupt", "--json", this.#name]).catch(() => {});
   }
 
+  /** The terminal as text: its screen and `history` lines above it, without the empty lines at its end. */
+  async screen(history = 200): Promise<string> {
+    const text = await this.#cli(["read", "--lines", String(history), this.#name], 15_000);
+    return String(typeof text === "string" ? text : text?.text ?? "").split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+  }
+
   resumeTurn(): void {
     this.#turn = { at: Date.now(), busy: this.#status !== undefined && this.#status !== "idle" };
   }
