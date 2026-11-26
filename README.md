@@ -408,6 +408,30 @@ hub listens on this computer only: to read the page from another device, put a p
 in front of it and name the tunnel's host in `OPENPLAN_HOSTS` (comma-separated). The hub
 refuses requests that name any other host or come from another site's page.
 
+## The office in a browser
+
+The hub's own address (`http://127.0.0.1:4800/`) is the office as a web page, for a tablet, a
+phone or another computer: what the Herdr app's panel does, without the Herdr app.
+
+- Tell a manager what to do (per office when there are several), or hire one.
+- Everything that waits on you, in full, with its answers as buttons and a field for any
+  other answer: approve a plan or send it back, land or open a pull request, answer a
+  question, type into a waiting terminal, rerun a gate or cancel a stuck plan.
+- The plans under way with their items, what you asked and what the manager said back, and
+  who is working on what, with "Stop" and "Let go".
+- The settings: limits, which platform may manage, work and check and on which model,
+  offices and their projects, and the daily routines.
+
+It reads the hub every three seconds; what you are typing stays. The review pages are one
+tap away (`Review`). The agents' terminals are not in it: they are in the Herdr app on the
+computer the hub runs on, or `ssh` there and `hc attach <name>`.
+
+The hub listens on this computer only and has no login, so whoever reaches it can instruct,
+land and merge. From another device, bring it over a private connection, never an open port:
+an SSH forward (`ssh -N -L 4800:127.0.0.1:4800 you@the-mac`, then open
+`http://127.0.0.1:4800/` on that device), or a private network such as Tailscale with the
+name it gives in `OPENPLAN_HOSTS`.
+
 ## Following through
 
 What keeps a plan from ending quietly short of done.

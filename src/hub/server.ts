@@ -51,6 +51,8 @@ const hubUrl = `http://127.0.0.1:${PORT}`;
 // review page from another device, put a private tunnel in front and name its host here.
 const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, ...(process.env.OPENPLAN_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)]);
 const REVIEW_PAGE = join(here, "review.html");
+const OFFICE_PAGE = join(here, "office.html");
+const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 let unlock: () => void;
 try {
   unlock = takeLock(join(DATA_DIR, "hub.lock"), hubUrl);
@@ -116,11 +118,14 @@ const server = createServer(async (req, res) => {
     if (!HOSTS.has(String(req.headers.host ?? "").toLowerCase())) return json(res, 403, { error: "this hub does not answer to that host (OPENPLAN_HOSTS)" });
     const origin = req.headers.origin;
     if (origin !== undefined && !HOSTS.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
-    // Someone typed the hub's address into a browser: the review pages are what there is to see.
-    if (req.method === "GET" && url.pathname === "/") { res.writeHead(302, { location: "/review" }); return void res.end(); }
+    // The office in a browser: what the Herdr app's panel does, for a tablet, a phone or another computer.
+    if (req.method === "GET" && url.pathname === "/") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+      return void res.end(readFileSync(OFFICE_PAGE));
+    }
     // The review page: what a plan produced and the proof for it, to read before landing.
     if (req.method === "GET" && (url.pathname === "/review" || url.pathname.startsWith("/review/"))) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
       return void res.end(readFileSync(REVIEW_PAGE));
     }
     if (req.method === "GET" && url.pathname === "/api/review") return json(res, 200, { record: hub.record(), plans: listReviews(hub.snapshot().plans, hub.offices.length > 1 ? (p) => hub.officeName(p) : undefined) });
