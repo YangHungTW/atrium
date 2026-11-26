@@ -1,5 +1,6 @@
 // HTTP front door of the hub: what the Herdr app's Openplan mod and the office MCP bridge talk
-// to. Binds to 127.0.0.1 only; there is no authentication.
+// to. Listens on this computer only and asks it nothing. Opened to the network (login.ts, a
+// setting), it asks everyone who is not this computer for the password first.
 //
 // Every agent runs as its vendor's own interactive CLI in a terminal of herdr-core (`hc`), the
 // runtime under the Herdr app: it shows up in the app's window, and what needs the user is
@@ -8,7 +9,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { homedir } from "node:os";
+import { homedir, hostname, networkInterfaces } from "node:os";
 import { Hub } from "./hub.ts";
 import { Store } from "./store.ts";
 import { defaultProjectsRoot } from "./projects.ts";
@@ -21,6 +22,7 @@ import { HcAdapter } from "../adapters/hc.ts";
 import { agyHasOffice } from "../adapters/launch.ts";
 import { answerNeed, needs } from "./needs.ts";
 import { listReviews, reviewOf } from "./review.ts";
+import { Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback } from "./login.ts";
 import type { Platform } from "../core/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -53,6 +55,17 @@ const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, ...(process.env
 const REVIEW_PAGE = join(here, "review.html");
 const OFFICE_PAGE = join(here, "office.html");
 const SCENE_SCRIPT = join(here, "office-scene.js");
+const LOGIN_PAGE = join(here, "login.html");
+const login = new Login(join(DATA_DIR, "login.json"));
+/** Where the hub listens: every address once other computers are let in, else this computer alone. */
+const listenOn = () => (login.open ? "::" : "127.0.0.1");
+let listening = listenOn();
+
+/** What a screen shows about being reached from elsewhere; the addresses only to this computer. */
+function loginView(local: boolean) {
+  const addresses = local ? [`${hostname().replace(/\.local$/, "")}.local`, ...Object.values(networkInterfaces()).flat().filter((n) => n && !n.internal && n.family === "IPv4").map((n) => n!.address)].map((h) => `http://${h}:${PORT}/`) : [];
+  return { remote: !local, hasPassword: login.hasPassword, open: login.open, addresses };
+}
 const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 
 // The office as a picture is drawn from the sprites of the Office mod installed in the Herdr
@@ -128,9 +141,48 @@ function officeView() {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", hubUrl);
   try {
-    if (!HOSTS.has(String(req.headers.host ?? "").toLowerCase())) return json(res, 403, { error: "this hub does not answer to that host (OPENPLAN_HOSTS)" });
-    const origin = req.headers.origin;
-    if (origin !== undefined && !HOSTS.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
+    const local = isLoopback(req.socket.remoteAddress), host = String(req.headers.host ?? "").toLowerCase(), origin = req.headers.origin;
+    const session = cookieOf(req.headers.cookie, SESSION_COOKIE);
+    if (local) {
+      if (!HOSTS.has(host)) return json(res, 403, { error: "this hub does not answer to that host (OPENPLAN_HOSTS)" });
+      if (origin !== undefined && !HOSTS.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
+    } else {
+      // Another computer. It is let in only while the network is opened, a page of another
+      // site may not speak for it, and everything but signing in needs a session.
+      if (!login.open) return json(res, 403, { error: "this office is not open to other computers" });
+      if (origin !== undefined && origin.replace(/^https?:\/\//i, "").toLowerCase() !== host) return json(res, 403, { error: "requests from other sites' pages are refused" });
+      if (req.method === "GET" && url.pathname === "/login") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+        return void res.end(readFileSync(LOGIN_PAGE));
+      }
+      if (req.method === "POST" && url.pathname === "/api/login") {
+        const from = req.socket.remoteAddress ?? "", wait = login.mustWait(from);
+        if (wait) return json(res, 429, { error: `too many wrong passwords: wait ${Math.ceil(wait / 60)} min` });
+        const token = login.signIn(String((await readJson(req)).password ?? ""), from);
+        if (!token) return json(res, 401, { error: "wrong password" });
+        res.setHeader("set-cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}`);
+        return json(res, 200, { ok: true });
+      }
+      if (!login.signedIn(session)) {
+        if (req.method === "GET" && !url.pathname.startsWith("/api/")) { res.writeHead(302, { location: "/login", "cache-control": "no-store" }); return void res.end(); }
+        return json(res, 401, { error: "sign in first" });
+      }
+      // What the agents on this computer use to talk to the office, and what decides who is let in.
+      if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set") return json(res, 403, { error: "only on the computer the office runs on" });
+    }
+    if (req.method === "GET" && url.pathname === "/api/login") return json(res, 200, loginView(local));
+    if (req.method === "POST" && url.pathname === "/api/login/out") {
+      login.signOut(session);
+      res.setHeader("set-cookie", `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && url.pathname === "/api/login/set") {
+      const body = await readJson(req);
+      if (typeof body.password === "string" && body.password) login.setPassword(body.password);
+      if (typeof body.open === "boolean") login.setOpen(body.open);
+      json(res, 200, loginView(true));
+      return void relisten();
+    }
     // The office in a browser: what the Herdr app's panel does, for a tablet, a phone or another computer.
     if (req.method === "GET" && url.pathname === "/") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
@@ -235,8 +287,16 @@ server.on("error", (e: any) => {
   process.exit(1);
 });
 
-server.listen(PORT, "127.0.0.1", async () => {
-  console.log(`Openplan hub listening on ${hubUrl} (data: ${DATA_DIR}, projects: ${PROJECTS})`);
+/** Letting other computers in, or no longer: listen where that now calls for, without stopping the office. */
+function relisten(): void {
+  if (listenOn() === listening) return;
+  listening = listenOn();
+  server.close(() => server.listen(PORT, listening, () => console.log(`Openplan hub now listening on ${listening === "::" ? "every address (other computers sign in)" : "this computer only"}`)));
+  server.closeAllConnections();
+}
+
+server.listen(PORT, listening, async () => {
+  console.log(`Openplan hub listening on ${hubUrl}${login.open ? " and to other computers, which sign in" : ""} (data: ${DATA_DIR}, projects: ${PROJECTS})`);
   void hub.refreshAccounts();
   setInterval(() => void hub.refreshAccounts(), ACCOUNTS_EVERY_MS).unref();
   await hub.restore();

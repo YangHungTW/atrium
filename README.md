@@ -440,11 +440,20 @@ It reads the hub every three seconds; what you are typing stays. The review page
 tap away (`Review`). The agents' terminals are not in it: they are in the Herdr app on the
 computer the hub runs on, or `ssh` there and `hc attach <name>`.
 
-The hub listens on this computer only and has no login, so whoever reaches it can instruct,
-land and merge. From another device, bring it over a private connection, never an open port:
-an SSH forward (`ssh -N -L 4800:127.0.0.1:4800 you@the-mac`, then open
-`http://127.0.0.1:4800/` on that device), or a private network such as Tailscale with the
-name it gives in `OPENPLAN_HOSTS`.
+The hub listens on this computer only, and asks this computer nothing: whoever reaches it
+here can instruct, land and merge. From another device there are two ways.
+
+- **A private connection**: an SSH forward (`ssh -N -L 4800:127.0.0.1:4800 you@the-mac`, then
+  open `http://127.0.0.1:4800/` on that device), or a private network such as Tailscale with
+  the name it gives in `OPENPLAN_HOSTS`. Encrypted, and nothing to set up in the hub.
+- **The network it is on, with a password**: in the page's Settings, under *Other computers*,
+  choose a password (10 characters or more) and turn the switch on. The hub then listens on
+  every address; another computer opens `http://<the-mac>.local:4800/` and signs in. A session
+  lasts 30 days; five wrong passwords from one address make it wait five minutes; a new
+  password, or turning the switch off, signs everyone out. The password and the switch can be
+  changed on the hub's own computer only, and the agents' office tools answer to it alone.
+  The connection is plain HTTP: the password crosses the network unencrypted, so this is for
+  a network you trust, not for the internet. Kept in `data/login.json` (a salted hash).
 
 ## Following through
 

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Openplan · sign in</title>
+<style>
+:root { --bg: #f4f5f7; --card: #fff; --fg: #1a1d21; --muted: #5d6673; --line: #dfe3e8; --accent: #2f6fe4; --bad: #c0392b; }
+@media (prefers-color-scheme: dark) { :root { --bg: #15181c; --card: #1e2227; --fg: #e8ebef; --muted: #9aa4b1; --line: #343a42; --accent: #5b93f5; --bad: #ef7b6c; } }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { width: 100%; max-width: 360px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 22px; }
+h1 { margin: 0 0 4px; font-size: 20px; }
+p { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+input, button { width: 100%; font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); }
+input { background: var(--bg); color: var(--fg); margin-bottom: 10px; }
+button { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; cursor: pointer; }
+button:disabled { opacity: .6; }
+#err { color: var(--bad); font-size: 14px; min-height: 21px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Openplan</h1>
+  <p>This office runs on another computer. Its password, please.</p>
+  <input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus>
+  <button id="go">Sign in</button>
+  <div id="err" role="alert"></div>
+</main>
+<script>
+"use strict";
+const pw = document.getElementById("pw"), go = document.getElementById("go"), err = document.getElementById("err");
+async function signIn() {
+  if (!pw.value) return;
+  go.disabled = true; err.textContent = "";
+  try {
+    const r = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: pw.value }) });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) { location.replace("/"); return; }
+    err.textContent = d.error || "That did not work.";
+    pw.select();
+  } catch { err.textContent = "The office does not answer."; }
+  go.disabled = false;
+}
+go.addEventListener("click", signIn);
+pw.addEventListener("keydown", (e) => { if (e.key === "Enter") signIn(); });
+</script>
+</body>
+</html>

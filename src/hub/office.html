@@ -142,6 +142,7 @@ const pill = (text, kind) => h("span", { class: "pill " + (kind || "") }, text);
 
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); } // from another computer, not signed in
   const j = await r.json().catch(() => ({ error: "the hub answered with something that is not JSON" }));
   if (!r.ok || j?.error) throw new Error(j?.error || "the hub refused (" + r.status + ")");
   return j;
@@ -199,8 +200,8 @@ try { open.settings = localStorage.getItem("openplan-settings-open") === "1"; } 
 async function load() {
   try {
     if (root === null) root = (await api("/api/projects")).root || "";
-    const [needs, state, settings, routines, record] = await Promise.all([api("/api/needs"), api("/api/state"), api("/api/settings"), api("/api/routines"), api("/api/record")]);
-    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, platforms: settings.platforms, routines: routines.routines, record: record.record };
+    const [needs, state, settings, routines, record, login] = await Promise.all([api("/api/needs"), api("/api/state"), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login")]);
+    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, platforms: settings.platforms, routines: routines.routines, record: record.record, login };
     failed = null;
   } catch (e) {
     failed = e.message || String(e);
@@ -211,7 +212,7 @@ async function load() {
 
 let painted = "";
 function paint() {
-  const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.settings, D.platforms, D.routines], failed, open, theme(), picked, inside, D && D.record]);
+  const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.settings, D.platforms, D.routines], failed, open, theme(), picked, inside, D && D.record, D && D.login]);
   if (now === painted) return;
   painted = now;
   const active = document.activeElement, key = active?.dataset?.k, sel = key && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
@@ -237,6 +238,7 @@ function render() {
     h("h1", {}, "Openplan"),
     h("div", { class: "seg" }, h("span", { class: "on" }, "Office"), h("a", { href: "/review" }, "Review")),
     h("div", { class: "grow" }),
+    D && D.login.remote ? h("button", { onclick: () => api("/api/login/out", {}).then(() => location.replace("/login")) }, "Sign out") : null,
     h("button", { onclick: () => { const next = THEMES[(THEMES.indexOf(t) + 1) % 3]; try { localStorage.setItem("openplan-theme", next); } catch {} applyTheme(next); paint(); } }, "Theme: " + t));
   if (!D) return [top, h("div", { class: "page" }, h("div", { class: "card note bad" }, "The hub does not answer: " + (failed || "…")))];
   // An office that was closed, or someone who left, while the user was there.
@@ -592,9 +594,30 @@ function settings() {
       field("routine-at", h("input", { type: "time", "aria-label": "time of day" })),
       many() ? field("routine-office", h("select", { "aria-label": "office" }, D.office.offices.map((o) => h("option", { value: o.name }, o.name)))) : null,
       field("routine-text", h("input", { class: "wide", placeholder: "what the manager is to do", onkeydown: (e) => { if (e.key === "Enter") addRoutine(); } })),
-      h("button", { class: "small", onclick: addRoutine }, "Add")));
+      h("button", { class: "small", onclick: addRoutine }, "Add")),
+    otherComputers());
   box.addEventListener("toggle", () => { open.settings = box.open; try { localStorage.setItem("openplan-settings-open", box.open ? "1" : "0"); } catch {} });
   return box;
+}
+
+// ---- other computers -------------------------------------------------------------------------
+// Whether the office answers to the network, and the password it asks for there. Decided on
+// the computer the office runs on only: who is signed in from elsewhere cannot change it.
+function otherComputers() {
+  const l = D.login;
+  if (l.remote) return [h("h3", {}, "Other computers"), h("div", { class: "muted small" }, "You are signed in from another computer. Who is let in, and the password, are set on the computer the office runs on.")];
+  const set = (body, done) => act(() => api("/api/login/set", body).then(() => clear("login-pw")), done);
+  const save = () => { const pw = drafts.get("login-pw") || ""; if (pw.length < 10) return toast("At least 10 characters.", true); set({ password: pw }, l.hasPassword ? "Password changed. Everyone signed in elsewhere is signed out." : "Password set."); };
+  return [
+    h("h3", {}, "Other computers"),
+    h("div", { class: "line" },
+      h("span", { class: "grow" }, l.open ? "Computers on this network can open the office, with the password" : "Only this computer can open the office"),
+      toggle(l.open, (v) => { if (v && !l.hasPassword) return toast("Set a password first.", true); if (!v || confirm("Let other computers on this network open the office, with the password? Whoever signs in can have agents run commands on this computer.")) set({ open: v }, v ? "Open to the network." : "Closed. Everyone elsewhere is signed out."); }, l.open ? "on" : "off")),
+    h("div", { class: "row" },
+      field("login-pw", h("input", { class: "wide", type: "password", autocomplete: "new-password", placeholder: l.hasPassword ? "a new password (at least 10 characters)" : "choose a password (at least 10 characters)", onkeydown: (e) => { if (e.key === "Enter") save(); } })),
+      h("button", { class: "small", onclick: save }, l.hasPassword ? "Change" : "Set")),
+    l.open ? h("div", { class: "muted small" }, "From another computer open ", l.addresses.map((a, i) => [i ? " or " : "", h("code", {}, a)]), ". The connection is not encrypted: use it on a network you trust.") : null,
+  ];
 }
 
 function addOffice() {
