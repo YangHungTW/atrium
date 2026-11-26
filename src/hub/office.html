@@ -318,6 +318,9 @@ function need(n) {
       h("button", { onclick: () => (typed(key) ? answer(typed(key)) : toast("Write the answer first.", true)) }, "Send")) : null);
 }
 
+/** Which answers the user opened or closed: kept over repaints. */
+const shownTasks = new Map();
+
 // ---- what is being done ---------------------------------------------------------------
 const TONE = { done: "ok", running: "info", failed: "bad", blocked: "bad", cancelled: "", planned: "", proposed: "warn", queued: "" };
 const ago = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
@@ -328,18 +331,26 @@ function work() {
   // What the user asked a manager, and what the manager said back.
   const asked = D.state.tasks.filter((t) => t.createdBy === "user" && managers.has(t.assigneeId)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 5);
   const name = (id) => D.state.employees.find((e) => e.id === id)?.name || "someone";
+  // What the workers reported: what the manager reads, here for the user to read too.
+  const reports = D.state.tasks.filter((t) => !managers.has(t.assigneeId) && (t.status === "done" || t.status === "failed") && t.summary).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6);
+  // An answer taken off the agent's screen is marked as such in the hub; here it is just the answer.
+  const said = (t) => (t.summary || "").replace(/^\(no report; last words\)\s*/, "");
+  const entry = (t, who, openIt) => h("details", { class: "line small", style: "display:block", open: shownTasks.get(t.id) ?? openIt, ontoggle: (e) => shownTasks.set(t.id, e.target.open) },
+    h("summary", {}, h("span", { class: "dot " + (TONE[t.status] || ""), style: "margin-right:8px" }), t.title, h("span", { class: "muted" }, "  · " + who + " · " + (t.status === "running" ? "working on it" : t.status) + " · " + ago(t.status === "running" ? t.createdAt : t.updatedAt))),
+    h("pre", { style: "margin:6px 0 4px 17px" }, said(t) || (t.status === "running" || t.status === "queued" ? "No answer yet." : "It ended without a report.")));
   return h("section", { class: "card" },
     h("h2", {}, "Work"),
-    !plans.length && !asked.length ? h("div", { class: "muted" }, "Nothing yet.") : null,
+    !plans.length && !asked.length && !reports.length ? h("div", { class: "muted" }, "Nothing yet.") : null,
     plans.map((p) => h("div", {},
       h("div", { class: "row" }, pill(p.status === "done" ? "ready to land" : p.status, p.status === "done" ? "ok" : TONE[p.status]), many() ? pill(officeOf(p).name) : null,
         h("a", { style: "flex:1 1 200px;font-weight:600", href: "/review/" + p.id }, p.title), p.pr ? pill("PR " + p.pr.state + (p.pr.state === "open" ? ", checks " + p.pr.checks : ""), p.pr.checks === "failing" ? "bad" : "info") : null),
       p.items.map((i) => h("div", { class: "line small" }, h("span", { class: "dot " + (TONE[i.status] || "") }),
         h("span", { class: "grow" }, i.title), h("span", { class: "muted" }, i.to + " · " + i.status))))),
     asked.length ? h("h3", { style: "margin-top:14px" }, "You asked") : null,
-    asked.map((t) => h("details", { class: "line small", style: "display:block" },
-      h("summary", {}, h("span", { class: "dot " + (TONE[t.status] || ""), style: "margin-right:8px" }), t.title, h("span", { class: "muted" }, "  · " + name(t.assigneeId) + " · " + (t.status === "running" ? "working on it" : t.status) + " · " + ago(t.createdAt))),
-      h("pre", { class: "muted", style: "margin:6px 0 2px 17px" }, t.summary || (t.status === "running" || t.status === "queued" ? "No answer yet." : "It ended without a report.")))));
+    // The newest answer is open: it is what the user came to read.
+    asked.map((t, i) => entry(t, name(t.assigneeId), i === 0 && t.status !== "running")),
+    reports.length ? h("h3", { style: "margin-top:14px" }, "Reports from the workers") : null,
+    reports.map((t) => entry(t, name(t.assigneeId), false)));
 }
 
 // ---- who is here ---------------------------------------------------------------------------

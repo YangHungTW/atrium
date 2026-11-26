@@ -24,6 +24,13 @@ export interface HcOptions {
   pollMs?: number;
   /** How long a prompt waits for an agent that is asking the user something. */
   readyMs?: number;
+  /**
+   * How long an agent may show no sign of work after a prompt before its turn counts as over
+   * (default 5 minutes). Some agents think for a minute before they say they are working.
+   */
+  quietMs?: number;
+  /** After how long without a sign of work a prompt that is not on the agent's screen is sent again, once (default 45 s). */
+  resendMs?: number;
   /** The herdr-app executable, to name the agent's space and tab (default: ~/.local/bin/herdr-app); false: leave the app's own names. */
   app?: string | false;
 }
@@ -36,7 +43,19 @@ export interface HcTerminal {
   /** The program's own word; null if it never said. */
   status?: { state: string; kind?: string | null } | null;
   reported?: boolean;
+  /** Goes up each time the status leaves `working`. */
+  turn?: number;
 }
+
+/** What a terminal shows besides the agent's words: rules, an empty prompt, key hints, the agent's notes on its tool calls. */
+const CHROME = [
+  /^[\s─━═╭╮╰╯│┃▔▁_\-·]*$/,
+  /^\s*[>❯›](\s|$)/,
+  /\? for shortcuts|esc to interrupt|bypass permissions|shift\+tab to cycle/i,
+  /^\s*[●○]\s+(Thought|Explored|Called|Ran|Read|Edited|Searched|Listed|Wrote)\b/,
+];
+/** The piece of a prompt to look for on a screen: the start of its last line (a long line is wrapped). */
+const markOf = (text: string) => (text.split("\n").map((l) => l.trim()).filter(Boolean).at(-1) ?? "").slice(0, 24);
 
 export class HcError extends Error {
   readonly kind: string;
@@ -79,8 +98,11 @@ export class HcAdapter implements AgentAdapter {
   #status?: AgentStatus;
   #timer?: NodeJS.Timeout;
   #polling = false;
-  /** A turn the hub started: when it was sent and whether the agent has been busy since. */
-  #turn?: { at: number; busy: boolean };
+  /**
+   * A turn the hub started: when it was sent, whether the agent has been busy since, the
+   * terminal's turn count when the text went in, and the text, to find on the screen.
+   */
+  #turn?: { at: number; busy: boolean; turn?: number; text?: string; resent?: boolean };
 
   constructor(platform: Platform, opts: HcOptions) {
     this.platform = platform;
@@ -128,7 +150,8 @@ export class HcAdapter implements AgentAdapter {
     const end = Date.now() + (this.#opts.readyMs ?? 10 * 60_000);
     for (;;) {
       try {
-        await this.#cli(["send", "--json", this.#name, text], 90_000);
+        const sent = await this.#cli(["send", "--json", this.#name, text], 90_000);
+        this.#turn = { at: Date.now(), busy: false, turn: typeof sent?.turn === "number" ? sent.turn : undefined, text };
         break;
       } catch (e) {
         if (!(e instanceof HcError && e.kind === "blocked")) throw e;
@@ -137,7 +160,6 @@ export class HcAdapter implements AgentAdapter {
         await new Promise((r) => setTimeout(r, this.#opts.pollMs ?? 1500));
       }
     }
-    this.#turn = { at: Date.now(), busy: false };
   }
 
   async interrupt(): Promise<void> {
@@ -196,11 +218,26 @@ export class HcAdapter implements AgentAdapter {
       // Before its first report an agent is still coming up.
       const status: AgentStatus =
         word === "idle" || word === "done" ? "idle" : word === "blocked" ? "waiting" : word === "working" ? "working" : word === "error" ? "idle" : "starting";
-      if (this.#turn && status !== "idle") this.#turn.busy = true;
-      // A prompt may be read before the agent shows any work: without a sign of work, give it a moment.
-      if (this.#turn && status === "idle" && (this.#turn.busy || Date.now() - this.#turn.at > 20_000)) {
+      const turn = this.#turn;
+      if (turn && status !== "idle") turn.busy = true;
+      // The turn is over when the agent has worked and stopped. An agent may read a prompt for
+      // a long while before it shows any work, so idle alone says nothing; only after a long
+      // quiet is a turn given up on. A prompt that never showed on the screen (typed into an
+      // agent that was just ending something) is sent again, once.
+      const worked = Boolean(turn) && (turn!.busy || (turn!.turn !== undefined && typeof t.turn === "number" && t.turn > turn!.turn));
+      const quiet = turn ? Date.now() - turn.at : 0;
+      if (turn && status === "idle" && !worked && !turn.resent && turn.text && quiet > (this.#opts.resendMs ?? 45_000)) {
+        turn.resent = true;
+        if (!(await this.#shows(turn.text).catch(() => true))) {
+          this.#events.emit({ type: "log", message: `${this.#name} did not take the prompt; sending it again` });
+          const sent = await this.#cli(["send", "--json", this.#name, turn.text], 90_000).catch(() => undefined);
+          if (this.#turn === turn) Object.assign(turn, { at: Date.now(), turn: typeof sent?.turn === "number" ? sent.turn : turn.turn });
+        }
+        return;
+      }
+      if (turn && status === "idle" && (worked || quiet > (this.#opts.quietMs ?? 300_000))) {
         this.#turn = undefined;
-        const last = await this.#lastWords().catch(() => "");
+        const last = await this.#lastWords(turn.text).catch(() => "");
         if (last) this.#events.emit({ type: "text", text: last });
         this.#emitStatus(status);
         this.#events.emit({ type: "done", stopReason: word === "error" ? "failed" : "end_turn" });
@@ -221,10 +258,24 @@ export class HcAdapter implements AgentAdapter {
   }
 
   /** The end of what the agent's terminal shows, for when it ends a turn without a report. */
-  async #lastWords(): Promise<string> {
-    const text = await this.#cli(["read", "--lines", "60", this.#name], 15_000);
-    const lines = String(typeof text === "string" ? text : text?.text ?? "").split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
-    return lines.slice(-20).join("\n");
+  async #lastWords(prompt?: string): Promise<string> {
+    const all = await this.#screen(240);
+    // What came after the prompt is the answer; without the prompt in sight, the end of the screen.
+    const mark = prompt ? markOf(prompt) : "", at = mark ? all.findLastIndex((l) => l.includes(mark)) : -1;
+    const lines = (at >= 0 ? all.slice(at + 1) : all.slice(-30)).filter((l) => !CHROME.some((re) => re.test(l)));
+    return lines.slice(-60).join("\n").trim();
+  }
+
+  /** The terminal's screen with some of its history, as lines that are not empty. */
+  async #screen(history: number): Promise<string[]> {
+    const text = await this.#cli(["read", "--lines", String(history), this.#name], 15_000);
+    return String(typeof text === "string" ? text : text?.text ?? "").split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
+  }
+
+  /** Whether a prompt is on the agent's screen. */
+  async #shows(prompt: string): Promise<boolean> {
+    const mark = markOf(prompt);
+    return !mark || (await this.#screen(120)).some((l) => l.includes(mark));
   }
 
   #emitStatus(status: AgentStatus): void {

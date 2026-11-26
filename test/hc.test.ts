@@ -37,15 +37,22 @@ if (cmd === "run") {
   if (!t) fail("not_found", 3);
   else {
     if (t.status && t.status.state === "blocked" && fs.existsSync(S + ".answered")) t.status.state = "idle";
-    if (t.busy > 0 && --t.busy === 0) t.status.state = "done";
+    // A slow starter reads the prompt for a while before it says it works.
+    if (t.lag > 0 && --t.lag === 0) { t.status.state = "working"; t.busy = 2; }
+    else if (t.busy > 0 && --t.busy === 0) { t.status.state = "done"; t.turn = (t.turn ?? 0) + 1; }
     save(); out(t);
   }
 } else if (cmd === "send") {
   const t = st.terminals[rest[0]];
   if (!t) fail("not_found", 3);
   else if (t.status.state === "blocked" && !fs.existsSync(S + ".answered")) fail("blocked", 9);
-  else { t.status.state = "working"; t.busy = 2; t.last = rest[1]; save(); out({ sent: true }); }
-} else if (cmd === "read") process.stdout.write("• Did the work.\\n\\n› Ask Codex to do anything\\n");
+  else if (t.deaf > 0) { t.deaf--; save(); out({ sent: true, turn: t.turn ?? 0 }); } // typed into an agent that was not listening
+  else if (t.slow) { t.lag = t.slow; t.last = rest[1]; save(); out({ sent: true, turn: t.turn ?? 0 }); }
+  else { t.status.state = "working"; t.busy = 2; t.last = rest[1]; save(); out({ sent: true, turn: t.turn ?? 0 }); }
+} else if (cmd === "read") {
+  const t = st.terminals[rest.at(-1)];
+  process.stdout.write("  # Rules\\n  be brief\\n" + (t && t.last ? "  " + t.last + "\\n" : "") + "\\n● Called 2 MCP tools (office/list_projects)\\n• Did the work.\\n\\n────────\\n› Ask Codex to do anything\\n────────\\n? for shortcuts\\n");
+}
 else if (cmd === "kill") { const t = st.terminals[rest[0]]; if (t) { t.state = "finished"; t.status = null; } save(); out({}); }
 else if (cmd === "rm") { delete st.terminals[rest[0]]; save(); out({}); }
 else out({});
@@ -167,6 +174,38 @@ test("an agent that has not reported yet is starting; one that exits mid-turn go
   assert.deepEqual(events.find((e) => e.type === "done"), { type: "done", stopReason: "failed" });
   await a.stop();
   assert.equal(h.state().terminals["kai-fa6592"], undefined);
+});
+
+test("an agent that reads a prompt for a while before it shows work is not taken to be finished; its answer is what came after the prompt", async () => {
+  const dir = tmp(), h = fakeHc(dir);
+  const a = new HcAdapter("agy", { app: false, bin: h.bin, dir, pollMs: 20 });
+  const events: AgentEvent[] = [];
+  a.on((e) => events.push(e));
+  await a.start(options("/work/demo"));
+  h.set("kai-fa6592", { slow: 25 }); // idle for 25 reads after the prompt, then working
+  await a.prompt("# Instruction from the user\nHow far is Trading?");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(events.some((e) => e.type === "done"), false, "idle, but it has not worked yet");
+  await until(() => events.some((e) => e.type === "done"));
+  assert.equal(events.filter((e) => e.type === "done").length, 1);
+  assert.equal((events.find((e) => e.type === "text") as { text: string }).text, "• Did the work.", "no rules, no prompt, no tool notes, no frame");
+  assert.equal(h.calls().filter((c) => c.args[0] === "send").length, 1, "the prompt was on the screen: not sent twice");
+  a.detach();
+});
+
+test("a prompt the agent did not take is sent again, once", async () => {
+  const dir = tmp(), h = fakeHc(dir);
+  const a = new HcAdapter("agy", { app: false, bin: h.bin, dir, pollMs: 20, resendMs: 150 });
+  const events: AgentEvent[] = [];
+  a.on((e) => events.push(e));
+  await a.start(options("/work/demo"));
+  h.set("kai-fa6592", { deaf: 1 });
+  await a.prompt("Report from Nils: done");
+  await until(() => events.some((e) => e.type === "done"));
+  assert.equal(h.calls().filter((c) => c.args[0] === "send").length, 2);
+  assert.ok(events.some((e) => e.type === "log" && /did not take the prompt/.test(e.message)));
+  assert.equal(h.state().terminals["kai-fa6592"].last, "Report from Nils: done");
+  a.detach();
 });
 
 test("a prompt hc refuses because the agent asks something waits until the user has answered", async () => {

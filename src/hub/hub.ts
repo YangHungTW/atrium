@@ -1853,7 +1853,7 @@ export class Hub {
     const employeeId = e.id;
     if (task && task.status === "running") {
       const last = this.#lastText.get(employeeId);
-      const summary = task.summary ?? (last ? `(no report; last words) ${last.slice(0, 600)}` : undefined);
+      const summary = task.summary ?? (last ? `(no report; last words) ${last.slice(0, 3000)}` : undefined);
       const item = this.#itemOf(task);
       if (unverified && item) {
         // The worker said done; the command says no. Once it goes back by itself, then the manager hears.
