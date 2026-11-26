@@ -5,9 +5,9 @@
 // runtime under the Herdr app: it shows up in the app's window, and what needs the user is
 // shown by the Openplan mod (herdr-app/ in this repository).
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir } from "node:os";
 import { Hub } from "./hub.ts";
 import { Store } from "./store.ts";
@@ -52,7 +52,20 @@ const hubUrl = `http://127.0.0.1:${PORT}`;
 const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, ...(process.env.OPENPLAN_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)]);
 const REVIEW_PAGE = join(here, "review.html");
 const OFFICE_PAGE = join(here, "office.html");
-const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'";
+const SCENE_SCRIPT = join(here, "office-scene.js");
+const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
+
+// The office as a picture is drawn from the sprites of the Office mod installed in the Herdr
+// app on this computer (github.com/DustyPolk/herdr-office): the hub hands them to its own
+// page from where they are installed; none of it is kept in this repository. No mod, no picture.
+const OFFICE_MOD = join(process.env.HERDR_APP_HOME || join(homedir(), ".config/herdr-app"), "mods/office");
+let sprites: Promise<unknown> | undefined;
+/** The mod's list of sprites (sizes, animations, the cast), or null when it is not installed. */
+function officeSprites(): Promise<unknown> {
+  return (sprites ??= import(pathToFileURL(join(OFFICE_MOD, "sprites.js")).href)
+    .then((m) => (m.SIZE && m.ANIM && Array.isArray(m.CAST) ? { SIZE: m.SIZE, ANIM: m.ANIM, CAST: m.CAST, LIVE: m.LIVE ?? [] } : null))
+    .catch(() => null));
+}
 let unlock: () => void;
 try {
   unlock = takeLock(join(DATA_DIR, "hub.lock"), hubUrl);
@@ -122,6 +135,19 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
       return void res.end(readFileSync(OFFICE_PAGE));
+    }
+    if (req.method === "GET" && url.pathname === "/office-scene.js") {
+      res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
+      return void res.end(readFileSync(SCENE_SCRIPT));
+    }
+    if (req.method === "GET" && url.pathname === "/api/scene") return json(res, 200, { sprites: await officeSprites() });
+    if (req.method === "GET" && url.pathname.startsWith("/office-assets/")) {
+      // One file of the mod's assets folder, by its plain name: nothing else on the disk.
+      const name = /^\/office-assets\/([a-z0-9-]+\.(png|webp))$/.exec(url.pathname);
+      const file = name && join(OFFICE_MOD, "assets", name[1]);
+      if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "no such picture" });
+      res.writeHead(200, { "content-type": name![2] === "png" ? "image/png" : "image/webp", "cache-control": "max-age=86400" });
+      return void res.end(readFileSync(file));
     }
     // The review page: what a plan produced and the proof for it, to read before landing.
     if (req.method === "GET" && (url.pathname === "/review" || url.pathname.startsWith("/review/"))) {

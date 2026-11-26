@@ -422,6 +422,20 @@ phone or another computer: what the Herdr app's panel does, without the Herdr ap
 - The settings: limits, which platform may manage, work and check and on which model,
   offices and their projects, and the daily routines.
 
+At the top is the office as a picture, the scene of the Herdr app's Office layout drawn for
+a browser: everyone hired is a coworker with a desk. Working: typing, code on the screen.
+Waiting for you: hand up, red screen. Just finished: cheering in confetti for a minute and a
+half. Free: at the water cooler, and after ten minutes asleep on the couch. Someone newly
+hired walks in at the door. Tap a person for what they are working on; their row under
+"People" is marked. The windows follow the time of day and the lights go down at night. On a
+narrow screen the room shrinks, then scrolls sideways.
+
+The picture is drawn from the sprites of the Office mod installed in the Herdr app on the
+hub's computer (`~/.config/herdr-app/mods/office`, or under `HERDR_APP_HOME`); the hub hands
+them to its page from there and keeps none of them in this repository. Without that mod the
+page has everything but the picture. It leaves out what the Herdr scene knows and the hub
+does not: sub-agents as interns, the pizza, weather and seasons.
+
 It reads the hub every three seconds; what you are typing stays. The review pages are one
 tap away (`Review`). The agents' terminals are not in it: they are in the Herdr app on the
 computer the hub runs on, or `ssh` there and `hc attach <name>`.

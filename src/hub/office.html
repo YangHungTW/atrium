@@ -93,14 +93,19 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 .scroll { overflow-x: auto; }
 .num { display: inline-flex; align-items: center; gap: 6px; }
 .num b { min-width: 22px; text-align: center; }
+#scene { max-width: 1300px; margin: 0 auto; padding: 14px 14px 0; }
+.person-picked { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
 #toast { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: min(92vw, 560px); z-index: 20; }
 #toast > div { background: var(--text); color: var(--bg); border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 #toast > div.bad { background: var(--bad); color: #fff; }
 </style>
 </head>
 <body>
+<div id="top"></div>
+<div id="scene" hidden></div>
 <div id="app"><div class="page"><div class="muted">Loading…</div></div></div>
 <div id="toast"></div>
+<script src="/office-scene.js"></script>
 <script>
 "use strict";
 // The office in a browser: tell a manager what to do, answer what waits on you, see who is
@@ -181,16 +186,20 @@ async function load() {
     failed = e.message || String(e);
   }
   paint();
+  drawScene(); // also when nothing changed: who just finished stops cheering after a while
 }
 
 let painted = "";
 function paint() {
-  const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.settings, D.platforms, D.routines], failed, open, theme()]);
+  const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.settings, D.platforms, D.routines], failed, open, theme(), picked]);
   if (now === painted) return;
   painted = now;
   const active = document.activeElement, key = active?.dataset?.k, sel = key && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
   const scroll = [...document.querySelectorAll("pre[data-s]")].map((p) => [p.dataset.s, p.scrollTop]);
-  document.getElementById("app").replaceChildren(render());
+  const [top, page] = render();
+  document.getElementById("top").replaceChildren(top);
+  document.getElementById("app").replaceChildren(page);
+  drawScene();
   for (const [s, top] of scroll) { const p = document.querySelector(`pre[data-s="${CSS.escape(s)}"]`); if (p) p.scrollTop = top; }
   if (key) {
     const el = document.querySelector(`[data-k="${CSS.escape(key)}"]`);
@@ -208,12 +217,38 @@ function render() {
     h("div", { class: "seg" }, h("span", { class: "on" }, "Office"), h("a", { href: "/review" }, "Review")),
     h("div", { class: "grow" }),
     h("button", { onclick: () => { const next = THEMES[(THEMES.indexOf(t) + 1) % 3]; try { localStorage.setItem("openplan-theme", next); } catch {} applyTheme(next); paint(); } }, "Theme: " + t));
-  if (!D) return h("div", {}, top, h("div", { class: "page" }, h("div", { class: "card note bad" }, "The hub does not answer: " + (failed || "…"))));
-  return h("div", {}, top,
+  if (!D) return [top, h("div", { class: "page" }, h("div", { class: "card note bad" }, "The hub does not answer: " + (failed || "…")))];
+  return [top, h("div", {},
     failed ? h("div", { class: "page", style: "padding-bottom:0" }, h("div", { class: "note bad" }, "The hub stopped answering (" + failed + "). What is shown may be old.")) : null,
     h("div", { class: "page" },
       h("div", { class: "col" }, tell(), waiting()),
-      h("div", { class: "col" }, work(), people(), settings())));
+      h("div", { class: "col" }, work(), people(), settings())))];
+}
+
+// ---- the office as a picture ---------------------------------------------------
+// The picture stays where it is while the rest of the page is repainted, so that whoever is
+// walking keeps walking. It is told who is in and how they are doing.
+let scene = null, picked = null;
+async function startScene() {
+  try {
+    const { sprites } = await api("/api/scene");
+    if (!sprites || !window.OfficeScene) return; // the Office mod is not installed on the hub's computer
+    const host = document.getElementById("scene");
+    host.hidden = false;
+    scene = new OfficeScene(host, sprites, "/office-assets/", (id) => { picked = id; painted = ""; paint(); if (id) document.querySelector(".person-picked")?.scrollIntoView({ block: "nearest", behavior: "smooth" }); });
+    drawScene();
+  } catch {}
+}
+function drawScene() {
+  if (!scene || !D) return;
+  const now = Date.now(), waits = new Set(D.needs.filter((n) => n.kind === "waiting").map((n) => n.id.split(":")[1]));
+  scene.update(D.state.employees.filter((e) => e.status !== "offline").map((e) => {
+    const task = D.state.tasks.find((t) => t.id === e.currentTaskId);
+    // Just finished something: a minute and a half of cheering.
+    const last = D.state.tasks.filter((t) => t.assigneeId === e.id && t.status === "done").reduce((m, t) => Math.max(m, t.updatedAt), 0);
+    const status = e.status === "working" ? "working" : e.status === "waiting" || e.status === "error" || waits.has(e.id) ? "blocked" : e.status === "idle" && now - last < 90000 ? "done" : e.status === "starting" ? "working" : "idle";
+    return { id: e.id, name: e.name, platform: e.platform, status, sub: e.role === "manager" ? "manager" : (e.cwd || "").split("/").filter(Boolean).pop(), title: task?.title || (STATUS[e.status] || [e.status])[0] };
+  }));
 }
 
 const many = () => D.office.offices.length > 1;
@@ -316,7 +351,7 @@ function people() {
   const row = (e) => {
     const [text, tone] = STATUS[e.status] || [e.status, ""], task = D.state.tasks.find((t) => t.id === e.currentTaskId);
     const project = e.role === "manager" ? "" : (e.cwd || "").split("/").filter(Boolean).pop();
-    return h("div", { class: "line" },
+    return h("div", { class: "line" + (picked === e.id ? " person-picked" : "") },
       h("div", { class: "grow" },
         h("div", { class: "row" }, h("strong", {}, e.name), h("span", { class: "muted small" }, (e.role === "manager" ? "manager" : project || "worker") + " · " + label(e.platform)), pill(text, tone)),
         task ? h("div", { class: "muted small" }, task.title) : null),
@@ -412,7 +447,7 @@ function addRoutine() {
   act(() => api("/api/routines", { at, text, office: many() ? (drafts.get("routine-office") || D.office.offices[0].name) : undefined }).then(() => { clear("routine-at"); clear("routine-text"); }), "Every day at " + at + ".");
 }
 
-load();
+load().then(startScene);
 // Often while it is looked at, rarely while it is not.
 setInterval(() => { if (!busy && !document.hidden) load(); }, 3000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
