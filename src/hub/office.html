@@ -257,9 +257,10 @@ function render() {
   return [top, h("div", {},
     failed ? h("div", { class: "page", style: "padding-bottom:0" }, h("div", { class: "note bad" }, "The hub stopped answering (" + failed + "). What is shown may be old.")) : null,
     picked ? h("div", { class: "page", style: "grid-template-columns:minmax(0,1fr);padding-bottom:0" }, desk()) : null,
+    !inside && !picked ? newOffice() : null,
     h("div", { class: "page" },
       h("div", { class: "col" }, tell(), waiting()),
-      h("div", { class: "col" }, work(), people(), inside ? null : settings())))];
+      h("div", { class: "col" }, work(), people(), inside ? thisOffice() : settings())))];
 }
 
 // ---- the offices as pictures --------------------------------------------------
@@ -644,20 +645,7 @@ function settings() {
 
     h("h3", { style: "margin-top:16px" }, "Offices"),
     h("div", { class: "muted small" }, "An office is a manager with a group of projects. A project belongs to one office; whatever no other office has belongs to Main."),
-    D.office.offices.map((o) => {
-      const key = "office-" + o.id, main = o.id === "main";
-      const save = () => act(() => api("/api/offices", { id: o.id, projects: (drafts.get(key) ?? o.projects.map(short).join(", ")).split(",").map((x) => x.trim()).filter(Boolean) }).then(() => clear(key)), "Saved.");
-      return h("div", { class: "line", style: "display:block" },
-        h("div", { class: "row" }, h("strong", { class: "grow" }, o.name), h("span", { class: "muted small" }, (o.manager || "no manager") + " · " + o.workers + " worker" + (o.workers === 1 ? "" : "s")),
-          main ? null : h("button", { class: "small danger", onclick: () => { if (confirm("Close " + o.name + "? Its projects go back to Main.")) act(() => api("/api/offices/remove", { id: o.id }), o.name + " is closed."); } }, "Close")),
-        main ? h("div", { class: "muted small" }, "every project no other office has") : h("div", { class: "row", style: "margin-top:6px" },
-          field(key, h("input", { class: "wide", value: o.projects.map(short).join(", "), placeholder: "its projects, by folder name, separated by commas", onkeydown: (e) => { if (e.key === "Enter") save(); } })),
-          h("button", { class: "small", onclick: save }, "Save")),
-        main ? null : h("div", { class: "row small", style: "margin-top:6px" }, h("span", { class: "grow muted" }, "Its workers at once (0: no limit of its own)"), stepper(o.maxConcurrent || 0, 0, 16, (v) => act(() => api("/api/offices", { id: o.id, maxConcurrent: v })))));
-    }),
-    h("div", { class: "row" },
-      field("new-office", h("input", { class: "wide", placeholder: "a new office: its name", onkeydown: (e) => { if (e.key === "Enter") addOffice(); } })),
-      h("button", { class: "small", onclick: addOffice }, "Add")),
+    D.office.offices.map(officeSetup),
 
     h("h3", { style: "margin-top:16px" }, "Every day"),
     h("div", { class: "muted small" }, "An instruction a manager is given at a time of day, as if you had typed it. What it leads to still needs your approval."),
@@ -695,10 +683,40 @@ function otherComputers() {
   ];
 }
 
+/** One office's own settings: which projects are its, how many of its workers at once, and closing it. */
+function officeSetup(o) {
+  const key = "office-" + o.id, main = o.id === "main";
+  const save = () => act(() => api("/api/offices", { id: o.id, projects: (drafts.get(key) ?? o.projects.map(short).join(", ")).split(",").map((x) => x.trim()).filter(Boolean) }).then(() => clear(key)), "Saved.");
+  return h("div", { class: "line", style: "display:block" },
+    h("div", { class: "row" }, h("strong", { class: "grow" }, o.name), h("span", { class: "muted small" }, (o.manager || "no manager") + " · " + o.workers + " worker" + (o.workers === 1 ? "" : "s")),
+      main ? null : h("button", { class: "small danger", onclick: () => { if (confirm("Close " + o.name + "? Its projects go back to Main.")) act(() => api("/api/offices/remove", { id: o.id }), o.name + " is closed.").then(() => { if (inside === o.id) go(null); }); } }, "Close")),
+    main ? h("div", { class: "muted small" }, "every project no other office has") : h("div", { class: "row", style: "margin-top:6px" },
+      field(key, h("input", { class: "wide", value: o.projects.map(short).join(", "), placeholder: "its projects, by folder name, separated by commas", onkeydown: (e) => { if (e.key === "Enter") save(); } })),
+      h("button", { class: "small", onclick: save }, "Save")),
+    main ? null : h("div", { class: "row small", style: "margin-top:6px" }, h("span", { class: "grow muted" }, "Its workers at once (0: no limit of its own)"), stepper(o.maxConcurrent || 0, 0, 16, (v) => act(() => api("/api/offices", { id: o.id, maxConcurrent: v })))));
+}
+
+/** Inside an office: its own settings, where they are used. */
+function thisOffice() {
+  const o = D.office.offices.find((x) => x.id === inside);
+  return o ? h("section", { class: "card" }, h("h2", {}, "This office"), officeSetup(o)) : null;
+}
+
+/** Under the rooms, looking at all of them: where another office is opened. */
+function newOffice() {
+  return h("div", { class: "page", style: "grid-template-columns:minmax(0,1fr);padding-bottom:0" },
+    h("section", { class: "card" }, h("div", { class: "row" },
+      h("strong", {}, "New office"), h("span", { class: "muted small grow", style: "flex-basis:220px" }, "A manager of its own with a group of projects of its own."),
+      field("new-office", h("input", { style: "flex:1 1 180px", placeholder: "its name, e.g. Trading", onkeydown: (e) => { if (e.key === "Enter") addOffice(); } })),
+      h("button", { class: "primary", onclick: addOffice }, "Open it"))));
+}
+
 function addOffice() {
   const name = typed("new-office");
   if (!name) return toast("Give the office a name.", true);
-  act(() => api("/api/offices", { name }).then(() => clear("new-office")), name + " is open. Give it projects, then a manager.");
+  // Straight into it: its projects and its manager are chosen there.
+  let made;
+  act(() => api("/api/offices", { name }).then((r) => { clear("new-office"); made = r.offices.find((o) => o.name === name); }), name + " is open. Give it projects, then a manager.").then(() => { if (made) go(made.id); });
 }
 function addRoutine() {
   const at = typed("routine-at"), text = typed("routine-text");
