@@ -1012,11 +1012,11 @@ export class Hub {
 
   /** The user speaks to one employee directly; what it says from then on is for the user to read. */
   /** What an employee's terminal shows now, as text, for a screen that is not the terminal itself. */
-  async screenOf(employeeId: string): Promise<{ text: string; at: number } | { none: string }> {
+  async screenOf(employeeId: string): Promise<{ text: string; at: number; terminal?: string } | { none: string }> {
     this.#mustEmployee(employeeId);
     const adapter = this.#adapters.get(employeeId);
     if (!adapter?.screen) return { none: "this agent has no terminal to show" };
-    return { text: await adapter.screen(), at: Date.now() };
+    return { text: await adapter.screen(), at: Date.now(), terminal: adapter.name };
   }
 
   async say(employeeId: string, text: string): Promise<void> {

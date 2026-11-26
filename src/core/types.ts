@@ -97,6 +97,8 @@ export interface AgentAdapter {
   resumeTurn?(): void;
   /** What the agent's terminal shows now, with some of what scrolled off above it, as text; absent: it has no terminal. */
   screen?(history?: number): Promise<string>;
+  /** The terminal's name where it runs (in herdr-core), to find it there. */
+  readonly name?: string;
   on(listener: (event: AgentEvent) => void): () => void;
 }
 

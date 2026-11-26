@@ -40,6 +40,9 @@
 .os img { image-rendering: pixelated; pointer-events: none; }
 .os .walker { transition-property: left, top; transition-timing-function: ease-in-out; cursor: pointer; }
 .os .bubble { height: 16px; padding: 0 5px; display: flex; align-items: center; border-radius: 8px; background: #fffdf7; border: 1px solid #5b4a5e; font-weight: 700; white-space: nowrap; }
+.os .walker.picked { filter: drop-shadow(0 0 2px #ffd75e) drop-shadow(0 0 5px #ffd75e); }
+.os .walker.picked::before { content: "▼"; position: absolute; left: 50%; top: -6px; transform: translateX(-50%); color: #ffd75e; font-size: 16px; text-shadow: 0 1px 0 #5b3d00, 0 0 4px #5b3d00; animation: os-bob 1s ease-in-out infinite alternate; z-index: 3; }
+@keyframes os-bob { to { top: -12px; } }
 .os .plate { height: 16px; padding: 0 5px; gap: 4px; border-radius: 8px; display: flex; align-items: center; background: #5b4a5e99; color: #fffaf0; white-space: nowrap; overflow: hidden; }
 .os .plate * { position: static; }
 .os .blink { animation: os-blink .7s ease-in-out infinite alternate; }
@@ -310,7 +313,7 @@
       if (g.at.reception != null) {
         const rw = this.w("rug");
         put(this.still("rug", g.at.reception + 4 * S, g.floorY + 12 * S), 2);
-        put(text(box(g.at.reception, rail + 6, null, 16, `padding:0 7px;border-radius:5px;display:flex;align-items:center;font-weight:700;white-space:nowrap;${guests ? "background:#f6c445;color:#5b3d00;border:2px solid #fff3c4" : "background:#5b4a5e99;color:#fffaf0;border:2px solid #0000"}`), guests ? "RECEPTION · waiting for you" : "RECEPTION"));
+        put(text(box(g.at.reception, H - 24, null, 16, `padding:0 7px;border-radius:5px;display:flex;align-items:center;font-weight:700;white-space:nowrap;${guests ? "background:#f6c445;color:#5b3d00;border:2px solid #fff3c4" : "background:#5b4a5e99;color:#fffaf0;border:2px solid #0000"}`), guests ? "RECEPTION · waiting for you" : "RECEPTION"));
         void rw;
       }
       // The door, with its sign.
@@ -437,7 +440,7 @@
     plate(a, left, top) {
       const el = box(left, top, null, null, `max-width:${(SLOT - 8) * P}px`);
       el.className = "plate";
-      if (this.picked === a.id) Object.assign(el.style, { background: "#fff6dd", color: "#5b4a5e" });
+      if (this.picked === a.id) Object.assign(el.style, { background: "#ffd75e", color: "#3d2c00", fontWeight: "700" });
       const dot = document.createElement("span");
       dot.style.cssText = `flex:none;width:6px;height:6px;border-radius:50%;background:${STATUS[a.status] ?? STATUS.idle}`;
       const name = text(document.createElement("span"), a.name + (a.sub ? ` · ${a.sub}` : ""));
@@ -465,6 +468,7 @@
         this.root.append(el);
       }
       p.el.title = `${a.name}: ${a.title || a.status}`;
+      p.el.classList.toggle("picked", this.picked === a.id);
       p.el.style.zIndex = seated ? (g.deskPos(this.desk[a.id]).back ? 11 : 21) : 40 + Math.round(at.y / 10);
       this.move(p.el, at, BOX_W * S, BOX_H * S);
       const bubble = walking ? "" : waiting ? `need:${a.need?.kind}:${a.need?.count}` : chatting ? "chat" : napping ? "nap" : st === "blocked" ? "blocked" : st === "done" ? "done" : "";
@@ -498,6 +502,12 @@
       this.picked = !person && this.picked === id ? null : id;
       this.draw();
       this.onPick?.(this.picked, this.list.find((a) => a.id === id)?.need && this.at[id]?.spot === "reception" ? this.list.find((a) => a.id === id).need : null);
+    }
+
+    /** The colour of the floor someone sits on (their project's); none for the manager. */
+    colorOf(id) {
+      const names = [...new Set(this.list.map((a) => a.group || ""))].filter(Boolean), a = this.list.find((x) => x.id === id);
+      return a?.group ? RUGS[names.indexOf(a.group) % RUGS.length] : null;
     }
 
     /** The page says who is picked (or nobody), for the nameplate and the thought. */

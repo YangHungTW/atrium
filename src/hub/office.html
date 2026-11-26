@@ -98,6 +98,13 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 .office-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
 .office-head h2 { font-size: 16px; }
 .term { background: #11151a; color: #e3e7ec; border-radius: 8px; padding: 12px 14px; font: 13px/1.45 var(--mono); max-height: 62vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.termbox { border: 2px solid var(--who, var(--accent)); border-radius: 10px; overflow: hidden; }
+.termbox .term { border-radius: 0; }
+.termbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 12px; background: var(--who, var(--accent)); color: #fff; position: sticky; top: 0; }
+.termbar .who { font-size: 16px; font-weight: 700; }
+.termbar .where { opacity: .92; font-size: 13px; }
+.termbar code { font: 12px var(--mono); background: #0003; padding: 1px 6px; border-radius: 5px; }
+.termbar .state { margin-left: auto; font-size: 12px; font-weight: 600; background: #0003; padding: 2px 8px; border-radius: 10px; }
 .term.exact { white-space: pre; overflow-wrap: normal; }
 .flash { animation: flash 1.2s ease-out; }
 @keyframes flash { from { box-shadow: 0 0 0 4px var(--accent); } to { box-shadow: 0 0 0 4px #0000; } }
@@ -219,7 +226,8 @@ function paint() {
     if (el) { el.focus({ preventScroll: true }); if (sel) try { el.setSelectionRange(sel[0], sel[1]); } catch {} }
   }
   const n = D ? D.needs.length : 0;
-  document.title = (n ? "(" + n + ") " : "") + "Openplan office";
+  const at = picked && D ? D.state.employees.find((e) => e.id === picked) : null;
+  document.title = (n ? "(" + n + ") " : "") + (at ? at.name + "'s terminal · " : "") + "Openplan office";
 }
 
 // ---- the page ------------------------------------------------------------------
@@ -329,13 +337,14 @@ function pickedInRoom(office, id, need) {
   if (need) {
     go(many() ? office : null, null);
     setTimeout(() => { const card = document.querySelector(`[data-need="${CSS.escape(need.id)}"]`); if (card) { card.scrollIntoView({ block: "center", behavior: "smooth" }); card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash"); } }, 60);
-  } else if (id) go(inside, id);
+  } else if (id) go(many() ? office : inside, id); // at their desk, their office is the one shown
 }
 
 // ---- at someone's desk ---------------------------------------------------------------
 // What they are doing, what they last reported, and what their terminal shows, as text wide
 // enough to read, with a line to type to them.
-let screen = { id: null, text: "", none: null, at: 0 }, exact = false, pinned = true;
+let screen = { id: null, text: "", none: null, at: 0, terminal: null }, exact = false, pinned = true;
+const fresh0 = (id) => screen.id !== id;
 async function watchScreen() {
   if (!picked) { screen = { id: null, text: "", none: null, at: 0 }; return; }
   const id = picked;
@@ -343,7 +352,9 @@ async function watchScreen() {
     const r = await api("/api/screen/" + encodeURIComponent(id));
     if (id !== picked) return;
     const fresh = screen.id !== id;
-    screen = { id, text: r.text || "", none: r.none || null, at: r.at || Date.now() };
+    const named = screen.terminal !== r.terminal || fresh0(id);
+    screen = { id, text: r.text || "", none: r.none || null, at: r.at || Date.now(), terminal: r.terminal || null };
+    if (named) { painted = ""; paint(); }
     const el = document.getElementById("term");
     if (el) { if (!fresh) pinned = el.scrollTop + el.clientHeight >= el.scrollHeight - 30; el.textContent = screen.none || screen.text || "(nothing on its screen)"; if (fresh || pinned) el.scrollTop = el.scrollHeight; }
   } catch (e) {
@@ -359,6 +370,7 @@ function desk() {
   const project = e.role === "manager" ? "" : (e.cwd || "").split("/").filter(Boolean).pop();
   const last = D.state.tasks.filter((t) => t.assigneeId === e.id && t.summary && t.status !== "running").sort((a, b) => b.updatedAt - a.updatedAt)[0];
   const key = "say-" + e.id, send = () => { const t = typed(key); if (!t) return toast("Write what to tell " + e.name + " first.", true); act(() => api("/api/say", { employeeId: e.id, text: t }).then(() => clear(key)), "Typed into " + e.name + "'s terminal.").then(watchScreen); };
+  const color = rooms.get(officeOf(e).id)?.scene?.colorOf(e.id);
   const term = h("pre", { id: "term", class: "term" + (exact ? " exact" : "") }, screen.id === e.id ? (screen.none || screen.text || "(nothing on its screen)") : "Reading its terminal…");
   setTimeout(() => { const el = document.getElementById("term"); if (el && pinned) el.scrollTop = el.scrollHeight; });
   return h("section", { class: "card", id: "desk" },
@@ -371,9 +383,15 @@ function desk() {
     task ? h("div", {}, h("h3", {}, "Doing now"), h("div", {}, task.title)) : null,
     last ? h("details", { open: shownTasks.get("desk-" + last.id) ?? true, ontoggle: (ev) => shownTasks.set("desk-" + last.id, ev.target.open) },
       h("summary", { class: "muted small" }, "Last report · " + last.title + " · " + ago(last.updatedAt)), h("pre", { style: "margin-top:6px" }, said(last))) : null,
-    h("div", { class: "row" }, h("h3", { class: "grow" }, "Its terminal"), h("span", { class: "muted small" }, "read every few seconds"),
-      h("button", { class: "small" + (exact ? " on" : ""), title: "Keep the terminal's own line breaks and scroll sideways", onclick: () => { exact = !exact; painted = ""; paint(); } }, "Exact columns")),
-    term,
+    // Whose terminal this is, on the terminal itself: the name, where they sit, and what it is called in Herdr.
+    h("div", { class: "termbox", style: color ? "--who:" + color : "" },
+      h("div", { class: "termbar" },
+        h("span", { class: "who" }, e.name + "'s terminal"),
+        h("span", { class: "where" }, [e.role === "manager" ? "manager" : project, many() ? officeOf(e).name : null, label(e.platform)].filter(Boolean).join(" · ")),
+        screen.id === e.id && screen.terminal ? h("code", { title: "Its name in Herdr: hc attach " + screen.terminal }, screen.terminal) : null,
+        h("span", { class: "state" }, text),
+        h("button", { class: "small" + (exact ? " on" : ""), title: "Keep the terminal's own line breaks and scroll sideways", onclick: () => { exact = !exact; painted = ""; paint(); } }, "Exact columns")),
+      term),
     h("div", { class: "row" },
       field(key, h("input", { class: "wide", placeholder: "Type to " + e.name + " (goes into its terminal, then Enter)", onkeydown: (ev) => { if (ev.key === "Enter") send(); } })),
       h("button", { class: "primary", onclick: send }, "Send")));
@@ -495,7 +513,7 @@ function people() {
     const [text, tone] = STATUS[e.status] || [e.status, ""], task = D.state.tasks.find((t) => t.id === e.currentTaskId);
     const project = e.role === "manager" ? "" : (e.cwd || "").split("/").filter(Boolean).pop();
     return h("div", { class: "line" + (picked === e.id ? " person-picked" : "") },
-      h("div", { class: "grow", style: "cursor:pointer", title: "What " + e.name + " is doing, and its terminal", onclick: () => go(inside, e.id) },
+      h("div", { class: "grow", style: "cursor:pointer", title: "What " + e.name + " is doing, and its terminal", onclick: () => go(many() ? officeOf(e).id : inside, e.id) },
         h("div", { class: "row" }, h("strong", {}, e.name), h("span", { class: "muted small" }, (e.role === "manager" ? "manager" : project || "worker") + " · " + label(e.platform)), pill(text, tone)),
         task ? h("div", { class: "muted small" }, task.title) : null),
       e.status === "working" ? h("button", { class: "small", onclick: () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") }, "Stop") : null,
