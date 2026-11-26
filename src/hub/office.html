@@ -637,7 +637,9 @@ function settings() {
           h("td", {}, stepper(c.maxConcurrent, 1, 16, set("maxConcurrent")))),
         h("tr", {}, h("td", { colspan: 6, style: "border-top:0;padding-top:0" }, h("div", { class: "row" },
           field(mk, h("input", { class: "wide", style: "font-size:16px;padding:5px 8px", value: c.model || "", placeholder: p.id === "pi" ? "model: provider/model" : "model (empty: the CLI's own)", onkeydown: (e) => { if (e.key === "Enter") saveModel(); } })),
-          h("button", { class: "small", onclick: saveModel }, "Save"))))];
+          h("button", { class: "small", onclick: saveModel }, "Save"),
+          // Claude Code alone can be put on the user's own browser.
+          p.id === "claude" ? toggle(c.chrome, (v) => { if (!v || confirm("Let newly hired Claude Code agents read your Chrome, signed in as you are? They read tabs and open pages without asking; clicking and typing on a page they must ask for in their terminal.")) patch({ platforms: { claude: { chrome: v } } }, v ? "On for whoever is hired from now on." : "Off for whoever is hired from now on."); }, "Read my Chrome") : null)))];
       }))),
 
     h("h3", { style: "margin-top:16px" }, "Offices"),

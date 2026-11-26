@@ -25,6 +25,14 @@ function repositoryOf(dir: string): string {
  * The vendor CLI's arguments: the office MCP bridge, and read-only for the manager. `dir` holds
  * the agent's launch files.
  */
+/**
+ * What of Claude Code's Chrome extension an agent may use without asking: finding and reading
+ * tabs, and opening a page to read. It is the user's own browser, signed in as they are, so
+ * whatever acts on a page (clicking, typing, running script, uploading) stays a question in
+ * the agent's terminal every time.
+ */
+export const CHROME_READS = ["tabs_context_mcp", "list_connected_browsers", "select_browser", "tabs_create_mcp", "navigate", "read_page", "get_page_text", "find"].map((t) => `mcp__claude-in-chrome__${t}`);
+
 export function vendorArgs(platform: Platform, dir: string, opts: StartOptions): string[] {
   const env = { OPENPLAN_HUB_URL: opts.office.hubUrl, OPENPLAN_AGENT_ID: opts.office.agentId, OPENPLAN_ROLE: opts.office.role };
   mkdirSync(dir, { recursive: true });
@@ -34,9 +42,11 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     // Only the project's settings plus these: the user's plugins cost ~100k tokens a turn.
     writeFileSync(settings, JSON.stringify({
       // The office tools are the office's own: never a question for the user, also in plan mode.
-      permissions: { allow: ["mcp__office", "mcp__office__*"] },
+      permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : [])] },
     }));
-    const args = ["--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "project", "--settings", settings, "--allowedTools", "mcp__office"];
+    const args = ["--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "project", "--settings", settings, "--allowedTools", ["mcp__office", ...(opts.chrome ? CHROME_READS : [])].join(",")];
+    // The user's plugins stay off; the browser is Claude Code's own and comes with this alone.
+    args.push(opts.chrome ? "--chrome" : "--no-chrome");
     if (opts.readOnly) args.push("--permission-mode", "plan");
     if (opts.model) args.push("--model", opts.model);
     return args;

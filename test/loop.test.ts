@@ -10,7 +10,7 @@ import { emitter } from "../src/adapters/jsonrpc.ts";
 import { answerNeed, needs, planCard } from "../src/hub/needs.ts";
 import { defaultSettings, loadSettings, mergeSettings } from "../src/hub/settings.ts";
 import { takeLock } from "../src/hub/lock.ts";
-import { agyHasOffice, launchEnv, vendorArgs } from "../src/adapters/launch.ts";
+import { agyHasOffice, CHROME_READS, launchEnv, vendorArgs } from "../src/adapters/launch.ts";
 import { piAccount } from "../src/hub/accounts.ts";
 import { git } from "../src/hub/git.ts";
 import type { AgentAdapter, AgentEvent, Plan, Platform, StartOptions } from "../src/core/types.ts";
@@ -377,6 +377,24 @@ test("an agent that never gets past starting is shown as waiting in its terminal
   assert.match(needs(hub, t0 + 4 * MIN)[0].title, /Elif waits in its terminal/);
   adapters[0].status("idle");
   assert.deepEqual(hub.waiting(t0 + 10 * MIN), []);
+});
+
+test("claude: the browser is given only when the setting says so, to read without asking and never to act without asking", () => {
+  const dir = tmp("openplan-chrome-");
+  const opts = (chrome: boolean, role: "worker" | "manager" = "worker"): StartOptions => ({ cwd: dir, chrome, readOnly: role === "manager", office: { script: "/x/office-mcp.ts", hubUrl: "http://127.0.0.1:4800", agentId: "abc", role } });
+  const off = vendorArgs("claude", join(dir, "off"), opts(false));
+  assert.ok(off.includes("--no-chrome") && !off.includes("--chrome"));
+  assert.equal(off[off.indexOf("--allowedTools") + 1], "mcp__office");
+  for (const role of ["worker", "manager"] as const) {
+    const on = vendorArgs("claude", join(dir, role), opts(true, role));
+    assert.ok(on.includes("--chrome") && !on.includes("--no-chrome"));
+    const allowed = on[on.indexOf("--allowedTools") + 1].split(",");
+    assert.deepEqual(allowed, ["mcp__office", ...CHROME_READS]);
+    assert.deepEqual(JSON.parse(readFileSync(on[on.indexOf("--settings") + 1], "utf8")).permissions.allow.slice(2), CHROME_READS);
+    for (const acts of ["computer", "form_input", "javascript_tool", "file_upload", "browser_batch"]) assert.ok(!allowed.includes(`mcp__claude-in-chrome__${acts}`), `${acts} stays a question`);
+  }
+  // The other vendors have no such browser: the setting changes nothing for them.
+  assert.deepEqual(vendorArgs("codex", join(dir, "c1"), opts(true)), vendorArgs("codex", join(dir, "c1"), opts(false)));
 });
 
 test("agy: who it is travels in its environment; its settings hold for the run; the manager can neither write nor run", () => {

@@ -75,6 +75,8 @@ export interface StartOptions {
   office: OfficeMcpConfig;
   /** When true the agent may read but not change anything (manager mode). */
   readOnly?: boolean;
+  /** The agent may read the user's own browser, where the vendor's CLI can (Claude Code). */
+  chrome?: boolean;
   /** The employee's name, for runtimes that show agents by name (Herdr). */
   name?: string;
   /** A short label for where the agent works, for runtimes that show one (Herdr's workspace label). */
@@ -381,6 +383,8 @@ export interface PlatformSettings {
   checker: boolean;
   /** The model a new hire gets when none is named. */
   model?: string;
+  /** New hires may read the user's own browser (Claude Code's Chrome extension; that platform only). */
+  chrome?: boolean;
   /** How many of its workers may be on a turn at once. */
   maxConcurrent: number;
 }

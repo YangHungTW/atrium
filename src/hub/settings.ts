@@ -48,6 +48,7 @@ export function mergeSettings(current: Settings, patch: any): Settings {
         const to = next.platforms[name as Platform];
         for (const [f, x] of Object.entries(p as object)) {
           if (f === "enabled" || f === "manager" || f === "worker" || f === "checker") to[f] = bool(x, `${name}.${f}`);
+          else if (f === "chrome") to.chrome = bool(x, `${name}.${f}`);
           else if (f === "maxConcurrent") to.maxConcurrent = int(x, `${name}.${f}`, 1, 32);
           else if (f === "model") to.model = typeof x === "string" && x.trim() ? x.trim().slice(0, 120) : undefined;
           else throw new Error(`unknown setting: ${name}.${f}`);

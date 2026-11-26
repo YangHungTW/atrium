@@ -810,6 +810,7 @@ export class Hub {
         cwd: employee.worktree ?? employee.cwd,
         model: employee.model,
         readOnly: employee.role === "manager",
+        chrome: Boolean(this.#settings.platforms[employee.platform].chrome),
         name: employee.name,
         label: employee.role === "manager" ? `${this.#hq(employee)} · ${employee.name}` : `${employee.name} · ${employee.cwd.split(sep).pop()}`,
         // Each office's manager has its own space; workers sit in their project's.
