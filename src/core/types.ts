@@ -7,7 +7,8 @@ export type Platform = "claude" | "codex" | "agy" | "pi";
 export type AgentStatus = "starting" | "idle" | "working" | "waiting" | "error" | "offline";
 
 /** Workers change code; the (single) manager runs read-only, plans and delegates. */
-export type Role = "worker" | "manager";
+/** "desk": the front desk, the one the user talks to; it sends each request to the team of its project. */
+export type Role = "worker" | "manager" | "desk";
 
 export type AgentEvent =
   | { type: "status"; status: AgentStatus; detail?: string }
@@ -290,6 +291,12 @@ export interface Office {
   projects: string[];
   /** How many of its workers may be on a turn at once; absent: only the hub's own limits. */
   maxConcurrent?: number;
+  /** Made by the front desk for one project: staffed when work comes, let go when it has been quiet. */
+  team?: boolean;
+  /** What the lead who left last wrote for whoever leads this office next. */
+  handover?: { at: number; by: string; text: string };
+  /** The team is being let go: its lead was asked for the handover (that task) at this time. */
+  leaving?: { at: number; taskId: string; noted?: boolean };
 }
 
 export interface PullRequest {
@@ -400,6 +407,12 @@ export interface Settings {
   waitingAlertMin: number;
   /** A check item may not be given to someone who wrote the work it checks. */
   independentChecks: boolean;
+  /** A plan inside one project that has a gate starts without the user's approval; any other still waits for it. */
+  autoApprove: boolean;
+  /** A project's team with nothing to do for this many minutes hands over and is let go. 0: never. */
+  teamIdleMin: number;
+  /** Say on this computer (a macOS notification) that something waits on the user. */
+  notify: boolean;
 }
 
 export interface Question {

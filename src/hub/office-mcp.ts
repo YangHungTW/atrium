@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 
 const HUB = process.env.OPENPLAN_HUB_URL ?? "http://127.0.0.1:4800";
 const AGENT = process.env.OPENPLAN_AGENT_ID ?? "";
-const ROLE = process.env.OPENPLAN_ROLE === "manager" ? "manager" : "worker";
+const ROLE = process.env.OPENPLAN_ROLE === "manager" ? "manager" : process.env.OPENPLAN_ROLE === "desk" ? "desk" : "worker";
 
 const str = { type: "string" };
 const LIST_COLLEAGUES = { name: "list_colleagues", description: "List the other agents in this office, their platform, role, status and project.", inputSchema: { type: "object", properties: {} } };
@@ -121,13 +121,39 @@ const MANAGER_TOOLS = [
     inputSchema: { type: "object", properties: { text: str }, required: ["text"] },
   },
   {
+    name: "hand_over",
+    description: "Only when the office asks for a handover: everything whoever leads this project next has to know, in Markdown. They start without your memory.",
+    inputSchema: { type: "object", properties: { notes: str }, required: ["notes"] },
+  },
+  {
     name: "ask_user",
     description: "Ask the human owner a question only they can answer. The answer arrives later as a new message.",
     inputSchema: { type: "object", properties: { question: str }, required: ["question"] },
   },
 ];
 
-const TOOLS = !AGENT ? [] : ROLE === "manager" ? MANAGER_TOOLS : WORKER_TOOLS;
+const ANSWER_USER = MANAGER_TOOLS.find((t) => t.name === "answer_user")!, ASK_USER = MANAGER_TOOLS.find((t) => t.name === "ask_user")!;
+const DESK_TOOLS = [
+  {
+    name: "list_projects",
+    description: "Every project of the user: name, path, last activity, and the team that has it (lead, workers, plans under way).",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "create_project",
+    description: "Make a new project: a folder under the projects folder, as a git repository with a first commit. github: true only when the user asked for a GitHub repository (it is made private, under their account).",
+    inputSchema: { type: "object", properties: { name: { type: "string", description: "The folder's name: short, lowercase, letters, digits and dashes." }, github: { type: "boolean" } }, required: ["name"] },
+  },
+  {
+    name: "give_to_team",
+    description: "Give a request to the team of a project. The team is made and its lead hired when there is none. The lead plans, staffs, verifies and reports to the user.",
+    inputSchema: { type: "object", properties: { project: { type: "string", description: "A project name from list_projects or create_project." }, request: { type: "string", description: "The user's words, then everything you found out that the team needs: the text behind a link, the link, what is expected at the end." } }, required: ["project", "request"] },
+  },
+  ANSWER_USER,
+  ASK_USER,
+];
+
+const TOOLS = !AGENT ? [] : ROLE === "desk" ? DESK_TOOLS : ROLE === "manager" ? MANAGER_TOOLS : WORKER_TOOLS;
 
 const write = (o: unknown) => process.stdout.write(JSON.stringify(o) + "\n");
 

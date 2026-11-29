@@ -1,7 +1,7 @@
 // The office hub: owns employees, tasks, queues, permissions and questions.
 // The UI and the office MCP bridge only talk to this class; it alone talks to adapters.
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve, sep } from "node:path";
 import type {
@@ -342,6 +342,19 @@ export class Hub {
   }
 
   /** The latest findings in a manager's office, as lines for its prompt: what to plan for this time. */
+  /** What a lead who starts without memory is given: the note of the lead before, and what the office itself knows of the plans so far. */
+  #handoverFor(manager: Employee): string[] {
+    const o = this.#offices.get(this.#officeId(manager))!;
+    if (!o.team) return [];
+    const plans = [...this.#plans.values()].filter((p) => this.#officeId(p) === o.id).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8)
+      .map((p) => `- "${p.title}" (${new Date(p.updatedAt).toISOString().slice(0, 10)}): ${p.landed?.at ? "landed" : p.status === "done" ? `done, not landed, on branch ${p.branch ?? "?"}` : p.status}`);
+    return [
+      `Requests reach you from the front desk, which the user talks to, together with what it found out; your answers go to the user (answer_user). Your team starts empty: hire the workers the request needs, at least one to do the work and one other to check it, and let them propose in a meeting when the way is not obvious. A team that has been quiet is let go, after you were asked for a handover.`,
+      ...(o.handover ? [`Handover from ${o.handover.by}, who led this project until ${new Date(o.handover.at).toISOString().slice(0, 10)} (their notes; check against the project before relying on a detail):\n${o.handover.text}`] : []),
+      ...(plans.length ? [`Plans of this project so far, from the office's own record:\n${plans.join("\n")}`] : []),
+    ];
+  }
+
   #lessonsFor(manager: Employee): string[] {
     const SAYS: Record<PlanEvent["what"], string> = { sent_back: "the user sent it back", check_failed: "the check said FAIL", gate_failed: "the gate failed", verify_failed: "the office's command failed", item_failed: "the item failed", conflict: "it conflicted with other work", pr_failed: "the pull request's checks or review found it" };
     const found = [...this.#plans.values()].filter((p) => this.#officeId(p) === this.#officeId(manager))
@@ -718,7 +731,7 @@ export class Hub {
    */
   async hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role; office?: string }): Promise<Employee> {
     if (!PLATFORM_LABEL[input.platform]) throw new Error(`unknown platform: ${input.platform}`);
-    const no = this.#opts.unsupported?.[input.platform] ?? this.#notAllowed(input.platform, input.role ?? "worker");
+    const no = this.#opts.unsupported?.[input.platform] ?? this.#notAllowed(input.platform, input.role === "desk" ? "manager" : input.role ?? "worker");
     if (no) throw new Error(no);
     // An agent on a signed-out account only fails to start: say why instead, before anyone is hired.
     const why = await this.#cannotStart(input.platform, false);
@@ -730,11 +743,12 @@ export class Hub {
   async #hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role; office?: string }): Promise<Employee> {
     const role = input.role ?? "worker";
     const root = this.#opts.projectsRoot, given = input.cwd?.trim();
-    if (!given && !(role === "manager" && root)) throw new Error(role === "manager" ? "a manager needs a folder to start in (no projects root is set)" : "which project? give its name or path");
-    const cwd = given ? this.#projectPath(given) : root!;
+    if (!given && !(role !== "worker" && root)) throw new Error(role !== "worker" ? `a ${role === "desk" ? "front desk" : "manager"} needs a folder to start in (no projects root is set)` : "which project? give its name or path");
+    const cwd = given && role !== "desk" ? this.#projectPath(given) : root!;
+    if (role === "desk" && this.desk) throw new Error(`there is already a front desk: ${this.desk.name}`);
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`project path is not a directory: ${cwd}`);
     // A manager is hired into the office named (the main one otherwise); a worker belongs to the office of its project.
-    const office = role === "manager" ? (input.office?.trim() ? this.#officeBy(input.office) : this.#offices.get(MAIN_OFFICE)) : this.#offices.get(this.#officeOfDir(cwd));
+    const office = role === "manager" ? (input.office?.trim() ? this.#officeBy(input.office) : this.#offices.get(MAIN_OFFICE)) : this.#offices.get(role === "desk" ? MAIN_OFFICE : this.#officeOfDir(cwd));
     if (!office) throw new Error(`no office ${input.office}`);
     const boss = role === "manager" ? this.managerOf(office.id) : undefined;
     if (boss) throw new Error(`there is already a manager${this.#offices.size > 1 ? ` in ${office.name}` : ""}: ${boss.name}`);
@@ -753,7 +767,7 @@ export class Hub {
     };
     this.#opts.store.saveEmployee(employee);
     await this.#spawn(employee);
-    if (role === "manager" && this.#opts.briefManager) {
+    if (role !== "worker" && this.#opts.briefManager) {
       this.assign({
         assigneeId: id, title: "Briefing", createdBy: "hub",
         body: `# Briefing\nThis is your briefing; there is no work yet. From now on the user talks to you directly in this terminal, and messages from the office (reports, plan results, questions) arrive here too, each starting with a "# " heading. Reply with one line: ready.`,
@@ -811,12 +825,12 @@ export class Hub {
       await adapter.start({
         cwd: employee.worktree ?? employee.cwd,
         model: employee.model,
-        readOnly: employee.role === "manager",
+        readOnly: employee.role !== "worker",
         chrome: Boolean(this.#settings.platforms[employee.platform].chrome),
         name: employee.name,
-        label: employee.role === "manager" ? `${this.#hq(employee)} · ${employee.name}` : `${employee.name} · ${employee.cwd.split(sep).pop()}`,
+        label: employee.role === "desk" ? `Front desk · ${employee.name}` : employee.role === "manager" ? `${this.#hq(employee)} · ${employee.name}` : `${employee.name} · ${employee.cwd.split(sep).pop()}`,
         // Each office's manager has its own space; workers sit in their project's.
-        space: employee.role === "manager" ? this.#hq(employee) : employee.cwd.split(sep).pop(),
+        space: employee.role === "desk" ? "Front desk" : employee.role === "manager" ? this.#hq(employee) : employee.cwd.split(sep).pop(),
         office: { script: this.#opts.officeScript, hubUrl: this.#opts.hubUrl, agentId: employee.id, role: employee.role },
       });
     } catch (e: any) {
@@ -981,12 +995,20 @@ export class Hub {
     return this.managerOf(MAIN_OFFICE) ?? (all.length === 1 ? all[0] : undefined);
   }
 
+  /** The front desk, when one was hired. */
+  get desk(): Employee | undefined {
+    return [...this.#employees.values()].find((e) => e.role === "desk");
+  }
+
   #hq(manager: Employee): string {
     return this.#officeId(manager) === MAIN_OFFICE ? "HQ" : `HQ ${this.officeName(manager)}`;
   }
 
   /** An instruction from the user to an office's manager, who splits and delegates it. With one manager the office need not be named. */
   instruct(text: string, office?: string): Task {
+    // With a front desk the user names no office: the desk finds the project and its team.
+    const desk = this.desk;
+    if (desk && !office?.trim()) return this.assign({ assigneeId: desk.id, title: text.trim().split("\n")[0].slice(0, 80), body: `# Request from the user\n${text.trim()}` });
     const all = [...this.#employees.values()].filter((e) => e.role === "manager");
     const o = office?.trim() ? this.#officeBy(office) : undefined;
     if (office?.trim() && !o) throw new Error(`no office ${office}`);
@@ -1243,6 +1265,8 @@ export class Hub {
       item.kind === "work" && item.verifyRun?.status === "failed"
         ? `IMPORTANT: your earlier work on this item is still here, but the office ran that command on it and it ${item.verifyRun.timedOut ? "was killed after the time limit" : `exited ${item.verifyRun.exitCode}`}. Fix the cause (not the command), run it until it exits 0, then report_done. Its output (last lines):\n${tail(item.verifyRun.output, 2000)}`
         : "",
+      item.kind === "check" ? "Also check the change against the project's own rules: read what it has of CLAUDE.md, AGENTS.md, CONTRIBUTING.md and its lint or format configuration, run its lint command if it has one, and look at how the surrounding code is written. A change that breaks a stated rule, fails the lint or does not fit the code around it is a FAIL: name the rule and the place." : "",
+      item.kind === "work" ? "Follow the project's own rules (CLAUDE.md, AGENTS.md, CONTRIBUTING.md, its lint and format configuration) and the style of the code around your change; the check reads the change against them." : "",
       item.kind === "check" ? `The verdict decides the item: call report_done with verdict "pass" or "fail" (or start the summary with PASS or FAIL). Without a PASS the check counts as failed and the plan stops.` : "",
       "",
       item.body,
@@ -1565,6 +1589,16 @@ export class Hub {
     this.#plans.set(plan.id, plan);
     this.#savePlan(plan);
     const bareWork = clean.filter((i) => i.kind === "work" && !i.verify).length;
+    if (this.#settings.autoApprove) {
+      // Nothing of a plan reaches the user's checkout before they land it, so one that stays in
+      // one project and is proved by a command at the end need not wait for them to start.
+      const projects = new Set(clean.map((i) => this.#byName(i.to, from)!.cwd)).size;
+      if (plan.gate && projects === 1) {
+        this.resolvePlan(plan.id, true);
+        return `Plan started: it stays in one project and has the gate \`${plan.gate}\`, so it does not wait for the user's approval. The office runs it now; you hear once, when it has finished or is stuck. Tell the user with answer_user what was started, then end your turn.`;
+      }
+      return `Plan submitted to the user with ${clean.length} item(s): it waits for their approval because ${plan.gate ? `it spans ${projects} projects` : "it has no gate command to prove the result"}. You will hear whether it was approved as a new message; end your turn now.`;
+    }
     return `Plan submitted to the user with ${clean.length} item(s)${bareWork ? ` (${bareWork} work item(s) without a verify command rest on their worker's word until the check and the gate)` : ""}${plan.gate ? ` and the gate \`${plan.gate}\`` : " and no gate command"}. You will hear whether it was approved as a new message; end your turn now.`;
   }
 
@@ -1625,10 +1659,146 @@ export class Hub {
     return `Delivered to ${to.name}.`;
   }
 
+  // ---- the front desk and the teams it staffs ------------------------------------------
+  // The user tells the front desk what they want. The desk finds the project (or makes it)
+  // and gives the request to that project's team: an office of its own with a lead, hired
+  // when work comes and let go, after a written handover, when it has been quiet.
+
+  /** Front desk only: every project, and who has it. */
+  deskProjects(fromId: string): unknown {
+    if (this.#mustEmployee(fromId).role !== "desk") return "Only the front desk sees every project.";
+    const root = this.#opts.projectsRoot;
+    if (!root) return "No projects folder is configured; ask_user for the project's path.";
+    return {
+      root,
+      projects: this.listProjects().map((p) => {
+        const o = this.#offices.get(this.#officeOfDir(p.path))!, lead = this.managerOf(o.id);
+        const open = [...this.#plans.values()].filter((x) => this.#officeId(x) === o.id && (x.status === "proposed" || x.status === "running" || x.status === "gating" || x.status === "blocked")).map((x) => `${x.title} (${x.status})`);
+        return {
+          name: p.name, path: p.path, git: p.git, last_active: new Date(p.activeAt).toISOString().slice(0, 10),
+          team: o.id === MAIN_OFFICE && !lead && !p.workers.length ? null : { office: o.name, lead: lead?.name ?? null, workers: p.workers },
+          ...(o.id !== MAIN_OFFICE && open.length ? { plans_under_way: open } : {}),
+        };
+      }),
+    };
+  }
+
+  /** Front desk only: a new project under the projects folder, as a git repository with a first commit (worktrees need one). */
+  createProject(fromId: string, name: string, github = false): string {
+    if (this.#mustEmployee(fromId).role !== "desk") return "Only the front desk makes projects.";
+    const root = this.#opts.projectsRoot;
+    if (!root) return "No projects folder is configured.";
+    const n = name.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(n)) return "A project's name is its folder's name: letters, digits, dot, dash and underscore, at most 64, starting with a letter or digit.";
+    const path = join(root, n);
+    if (statSync(path, { throwIfNoEntry: false })) return `${path} already exists: use it (list_projects) or choose another name.`;
+    mkdirSync(path);
+    writeFileSync(join(path, "README.md"), `# ${n}\n`);
+    const made = [["init", "-q", "-b", "main"], ["add", "README.md"], ["commit", "-q", "-m", "Start the project"]].map((a) => tryGit(path, a)).find((r) => !r.ok);
+    if (made) return `Made the folder ${path}, but git failed there: ${made.err || made.out}. Tell the user.`;
+    if (!github) return `Made ${path}: a git repository on this computer with its first commit, not on GitHub. Give it to its team with give_to_team("${n}", request).`;
+    // Private, under the account gh is signed in to: it leaves this computer only because the user asked.
+    const r = this.#gh(["repo", "create", n, "--private", "--source", ".", "--remote", "origin", "--push"], path);
+    return r.ok
+      ? `Made ${path} and its private GitHub repository${r.out ? ` (${r.out.split("\n")[0]})` : ""}. Give it to its team with give_to_team("${n}", request).`
+      : `Made ${path} as a git repository on this computer, but the GitHub repository failed: ${r.err || r.out}. Tell the user; the work can start without it.`;
+  }
+
+  /** Front desk only: give a request to the team of its project, making and staffing the team when there is none. */
+  async giveToTeam(fromId: string, project: string, request: string): Promise<string> {
+    if (this.#mustEmployee(fromId).role !== "desk") return "Only the front desk gives work to teams.";
+    if (!request.trim()) return "Give the request itself: everything the team needs, in the user's words plus what you found out (the text behind a link, the project).";
+    let path: string;
+    try { path = this.#projectPath(project.trim()); } catch (err: any) { return `No such project: ${err.message} Call list_projects, or create_project for a new one.`; }
+    if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) return `No such project: ${path} is not a folder. Call list_projects, or create_project for a new one.`;
+    let office = this.#offices.get(this.#officeOfDir(path))!;
+    if (office.id === MAIN_OFFICE) {
+      const base = path.split(sep).pop()!.slice(0, 36), names = new Set([...this.#offices.values()].map((o) => o.name.toLowerCase()));
+      let name = base;
+      for (let k = 2; names.has(name.toLowerCase()); k++) name = `${base} ${k}`;
+      try {
+        office = this.saveOffice({ name, projects: [path] });
+        office.team = true;
+        this.#storeOffices();
+      } catch (err: any) {
+        // People of the main office already work there: it is theirs.
+        const m = this.managerOf(MAIN_OFFICE);
+        if (!m) return `Cannot make a team for ${path}: ${err.message}. Tell the user.`;
+        this.instruct(request, MAIN_OFFICE);
+        return `${path} is already worked on in ${office.name}; the request went to its manager ${m.name}, who answers the user. Tell the user with answer_user who has it, then end your turn.`;
+      }
+    }
+    let lead = this.managerOf(office.id), hired = false;
+    if (!lead) {
+      const why: string[] = [];
+      for (const platform of ALL_PLATFORMS) {
+        if (this.#opts.unsupported?.[platform] || this.#notAllowed(platform, "manager")) continue;
+        try { lead = await this.hire({ platform, role: "manager", office: office.id }); hired = true; break; } catch (err: any) { why.push(err.message); }
+      }
+      if (!lead) return `Nobody could be hired to lead ${office.name}: ${why.join("; ") || "no platform may manage (the settings)"}. Tell the user with answer_user.`;
+    }
+    if (office.leaving) { office.leaving = undefined; this.#storeOffices(); }
+    this.instruct(request, office.id);
+    return `Given to the team of ${office.name}: its lead ${lead.name}${hired ? " was hired for it" : ""} plans it, staffs it and answers the user; the user is told when something waits on them. Your part is done: tell the user with answer_user, in a sentence or two, which project it is and who has it, then end your turn.`;
+  }
+
+  /** Manager only: what whoever leads this office next has to know. Asked for before a team is let go. */
+  handOver(fromId: string, text: string): string {
+    const from = this.#mustEmployee(fromId);
+    if (from.role !== "manager") return "Only a team's lead writes its handover.";
+    if (!text.trim()) return "Nothing was handed over: give the notes as text.";
+    const o = this.#offices.get(this.#officeId(from))!;
+    o.handover = { at: Date.now(), by: from.name, text: text.trim().slice(0, 20_000) };
+    if (o.leaving) o.leaving.noted = true;
+    this.#storeOffices();
+    return "Kept for whoever leads this project next. End your turn.";
+  }
+
+  /** Let a project's team go once it has been quiet: first the lead writes the handover, then everyone leaves. */
+  #teamsLeave(now: number): void {
+    const idle = this.#settings.teamIdleMin * 60_000;
+    if (!idle) return;
+    for (const o of this.#offices.values()) {
+      if (!o.team) continue;
+      const people = [...this.#employees.values()].filter((e) => e.role !== "desk" && this.#officeId(e) === o.id);
+      if (!people.length) { if (o.leaving) { o.leaving = undefined; this.#storeOffices(); } continue; }
+      const ids = new Set(people.map((e) => e.id)), lead = this.managerOf(o.id);
+      const tasks = [...this.#tasks.values()].filter((t) => ids.has(t.assigneeId));
+      // Work under way, or a result the user has not decided on: the team that made it stays.
+      const busy = [...this.#plans.values()].some((p) => this.#officeId(p) === o.id && (p.status === "proposed" || p.status === "running" || p.status === "gating" || p.status === "blocked" || (p.status === "done" && Boolean(p.branch) && !p.landed?.at)))
+        || tasks.some((t) => (t.status === "queued" || t.status === "running") && t.id !== o.leaving?.taskId)
+        || [...this.#questions.values()].some((q) => ids.has(q.employeeId));
+      if (o.leaving) {
+        if (busy) { o.leaving = undefined; this.#storeOffices(); continue; }
+        const asked = this.#tasks.get(o.leaving.taskId);
+        if (asked && (asked.status === "queued" || asked.status === "running")) continue;
+        // A lead that ended without handing over: the last it said is better than nothing.
+        if (!o.leaving.noted) {
+          const said = (asked?.summary ?? "").replace(/^\(no report; last words\)\s*/, "").trim();
+          if (said) o.handover = { at: now, by: lead?.name ?? "the team", text: said };
+        }
+        o.leaving = undefined;
+        this.#storeOffices();
+        for (const e of [...people].sort((a, b) => Number(a.role === "manager") - Number(b.role === "manager"))) void this.fire(e.id).catch(() => {});
+        continue;
+      }
+      if (busy || people.some((e) => e.status === "working" || e.status === "starting" || e.status === "waiting")) continue;
+      const last = Math.max(...people.map((e) => e.createdAt), ...tasks.map((t) => t.updatedAt));
+      if (now - last < idle) continue;
+      if (!lead) { for (const e of people) void this.fire(e.id).catch(() => {}); continue; }
+      const t = this.assign({
+        assigneeId: lead.id, title: "Handover", createdBy: "hub",
+        body: `# Handover\nYour team has had nothing to do for ${this.#settings.teamIdleMin} minutes, so it is let go when this turn ends. Whoever leads ${o.name} next starts without your memory and reads only what you write now. Call hand_over(notes) once, in Markdown, facts only and as long as it needs to be:\n- what the user asked for and what was done about it (each plan: landed, waiting, or abandoned, and why)\n- the state the project is in now, and what is unfinished or known to be wrong\n- how to build, test and run it (the exact commands that worked)\n- decisions that were made and their reasons; what the user cares about and how they want things done\n- which workers did what well, on which platform\nThen end your turn. Do not start or assign anything.`,
+      });
+      o.leaving = { at: now, taskId: t.id };
+      this.#storeOffices();
+    }
+  }
+
   /** Manager only: what it has to say to the user about the instruction it is on, as the user reads it on the office page. */
   answerUser(employeeId: string, text: string): string {
     const e = this.#mustEmployee(employeeId);
-    if (e.role !== "manager") return "Only the manager answers the user; report with report_done.";
+    if (e.role === "worker") return "Only the manager answers the user; report with report_done.";
     if (!text.trim()) return "Nothing was said: give the answer as text.";
     const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
     // Kept on the instruction it answers; the turn ending closes it with these words and not the screen's.
@@ -1657,7 +1827,7 @@ export class Hub {
   askManager(employeeId: string, question: string): string {
     const from = this.#mustEmployee(employeeId);
     const m = this.managerOf(from.officeId);
-    if (!m || from.role === "manager" || m.status === "error" || m.status === "offline") {
+    if (!m || from.role !== "worker" || m.status === "error" || m.status === "offline") {
       this.#ask(employeeId, question);
       return "The user has been asked; you will receive the answer as a new message. Finish your reply and stop.";
     }
@@ -1733,23 +1903,45 @@ export class Hub {
 
   #composePrompt(e: Employee, t: Task): string {
     const colleagues = this.listColleagues(e.id).map((c) => `- ${c.name} (${c.platform}, ${c.role}, ${c.status}, project ${c.project})`).join("\n") || "- (nobody else yet)";
-    if (e.role === "manager") {
+    if (e.role === "desk") {
+      const root = this.#opts.projectsRoot;
       return [
-        `You are ${e.name}, the manager of ${this.#offices.size > 1 ? `the office "${this.officeName(e)}"` : "the office"} in Openplan (the program that runs this office; a project may carry the same name), running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
+        `You are ${e.name}, the front desk of Openplan (the program that runs teams of coding agents on the user's projects), running on ${PLATFORM_LABEL[e.platform]} in read-only mode. The user tells you what they want, often spoken and loosely put, and names no team. Your whole job: understand the request, find the project it belongs to, and give it to that project's team. You do not plan, analyse code, design or solve anything yourself, and never through sub-agents of your own.`,
+        `Every project has its own team: a lead who plans, hires workers, lets them discuss, has the result verified and reports to the user. A team is made and staffed when you give it its first request, and let go when it has been quiet.`,
+        `Office tools (MCP server "office"): list_projects, create_project(name, github), give_to_team(project, request), answer_user(text), ask_user(question).`,
+        `How to work:`,
+        `- Read what the request points to before deciding: open a link the user gave (an issue, a page, a document) with the tools you have and take the text you need from it. The team may not be able to open it, so what matters goes into the request you pass on.`,
+        `- Find the project: call list_projects (every project${root ? ` under ${root}` : ""}, when it was last active, who has it) and look into a folder (README, the files, git log) when the name does not settle it. A bug report belongs to the project whose code it is about: match the repository, the product or the names it mentions.`,
+        `- Something new (a new site, tool or service that fits no existing project): create_project(name, github) with a short lowercase name, then give it to its team. github is true only when the user asked for a GitHub repository; it is made private.`,
+        `- give_to_team(project, request): the request is the user's own words, then what you found: the content behind a link, the link itself, which project and why, and what the user expects at the end (for a bug: understand the cause first, fix it, prove it is fixed, keep to the project's rules). One request, one project; a request that concerns several projects is given to each team with its own part.`,
+        `- When no project fits, or two fit equally: ask_user, naming the candidates. Never make the user type a path, and do not ask what you can find out.`,
+        `- A question you can answer from what list_projects shows (who is working on what, which projects exist) you answer yourself.`,
+        `- End every turn with answer_user(text): one or two sentences in the user's language saying what you did with the request (which project, which team has it) or what you need. The user reads that on the office page, not this terminal.`,
+        ``,
+        t.body,
+      ].join("\n");
+    }
+    if (e.role === "manager") {
+      const own = this.#offices.get(this.#officeId(e))!, team = Boolean(own.team);
+      return [
+        `You are ${e.name}, ${team ? `the lead of the team for the project ${own.projects.join(", ")}` : `the manager of ${this.#offices.size > 1 ? `the office "${this.officeName(e)}"` : "the office"}`} in Openplan (the program that runs this office; a project may carry the same name), running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
         `Team:\n${colleagues}`,
-        ...(this.#offices.size > 1 ? [`Your office is one of ${this.#offices.size}; each has its own manager, workers and projects. Yours are the projects list_projects shows under projects: you hire, assign and plan only there, and your team above is only your office's. Before you look into a project, check whose it is: one listed under other_offices is not yours to start, analyse or plan, however readable its folder is. Say so to the user in your first answer, naming the office that has it.`] : []),
+        ...(this.#offices.size > 1 && !team ? [`Your office is one of ${this.#offices.size}; each has its own manager, workers and projects. Yours are the projects list_projects shows under projects: you hire, assign and plan only there, and your team above is only your office's. Before you look into a project, check whose it is: one listed under other_offices is not yours to start, analyse or plan, however readable its folder is. Say so to the user in your first answer, naming the office that has it.`] : []),
+        ...this.#handoverFor(e),
         ...this.#lessonsFor(e),
-        ...(this.#opts.projectsRoot ? [`You are not tied to one project. The user's projects are the folders under ${this.#opts.projectsRoot}; you may read them, and git commands about a project need git -C <its path>.`] : []),
-        `Office tools (MCP server "office"): list_colleagues, ${this.#opts.projectsRoot ? "list_projects, hire_worker(platform, project, name, reason), " : ""}assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items, gate), retry_item(plan_id, item_id, note), cancel_plan(plan_id), answer_question(question_id, text), ask_user(question), answer_user(text).`,
+        ...(team ? [`Your work is in that project only: you hire, assign and plan there (list_projects shows it under projects). A request that turns out to belong to another project is not yours: say so with answer_user and the user takes it to the front desk.`] : []),
+        ...(this.#opts.projectsRoot && !team ? [`You are not tied to one project. The user's projects are the folders under ${this.#opts.projectsRoot}; you may read them, and git commands about a project need git -C <its path>.`] : []),
+        `Office tools (MCP server "office"): list_colleagues, ${this.#opts.projectsRoot ? "list_projects, hire_worker(platform, project, name, reason), " : ""}assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items, gate), retry_item(plan_id, item_id, note), cancel_plan(plan_id), answer_question(question_id, text), ask_user(question), answer_user(text), hand_over(notes) (only when the office asks for a handover).`,
         `How to work:`,
         ...(this.#opts.projectsRoot ? [
-          `- Which project: the user names projects loosely ("the blog", "openplan") or not at all. Work out which folder is meant yourself: call list_projects (names, paths, last activity, who works there) and look into the folders if the name alone does not settle it. Only when several fit equally or none does, ask_user, naming the candidates. Never make the user type a path.`,
+          ...(team ? [] : [`- Which project: the user names projects loosely ("the blog", "openplan") or not at all. Work out which folder is meant yourself: call list_projects (names, paths, last activity, who works there) and look into the folders if the name alone does not settle it. Only when several fit equally or none does, ask_user, naming the candidates. Never make the user type a path.`]),
           `- Nobody in that project yet: call hire_worker(platform, project, name, reason), once per worker you need. Hiring is yours to decide, the user is not asked: the worker is on the team as soon as the call returns their name, so assign to them in the same turn. Platform: the one the user asked for, else one the team already uses, else your own (claude, codex or agy). Hire the fewest workers the job needs (one for a small task), never where a worker with nothing to do already sits in that project, and only in projects under that folder; the office holds a limited number of workers, and when it is full you reuse the team or ask_user. A platform that is signed out or has used up its usage limit is refused, and the refusal names the platforms that can work: hire on one of those.`,
         ] : []),
         `- The work goes through the office, because the office records and shows the user only what passes through its tools. Your own reading is for deciding who gets what: a listing, a README, a git log. Looking into a codebase (what could be refactored, why something fails, how something works) is work like any other: give it to a worker with assign_task, or to several with convene_meeting. Never do it yourself and never through sub-agents or plan files of your own.`,
         `- Your answer to the user: the user reads you on the office page, not in this terminal. Whenever you have something for them (the answer to a question, who got what, why you cannot do something), call answer_user(text) once, at the end of the turn: Markdown, the conclusion first, short paragraphs and lists, no tables wider than three columns. What you only print here they see as a clipped piece of your screen.`,
         `- Instruction from the user: first triage it. SMALL and clear (one worker, a few steps, no design decision): assign_task directly, then summarise who got what. LARGE or unclear (several areas, design choices, more than about three tasks, or you would be guessing): convene_meeting(topic, brief) so the workers propose in parallel; do not assign anything yet.`,
         `- Meeting results: merge the proposals into one plan and submit_plan(title, items, gate) with items [{id, to, title, body, depends_on, accept, verify, check}]. Use depends_on to order work (only a finished item unblocks the next); independent items run in parallel. Every work item needs accept: acceptance criteria someone else can check without asking the author (a command and what it must print or exit with, a behaviour of the code), derived from what the user asked for; the user reads them when approving. Give a work item verify whenever a command can prove it: ONE shell command (a test, a build) that the office runs itself in the worker's directory when the turn ends; the item is done only if it exits 0, and a failure goes back to the worker once before you hear. Look the command up in the project, do not invent it, and include the setup it needs. End with a check item (check: true, depends_on the work items) that verifies the criteria a command cannot, given to a worker who wrote none of that work${this.#settings.independentChecks ? " (the office refuses a check by an author: hire a second worker for it, on another platform when you can)" : " when the team allows it"}. gate is ONE shell command that proves the whole result, normally the project's own test or build command: look it up in the project (package.json, Makefile, README), do not invent it. The office itself runs the gate at the end, in a clean checkout of the integrated result, so add the setup it needs (for example "npm ci && npm test") and leave gate out only if the project has nothing runnable. The user approves the plan, criteria and gate before anything is assigned. If the plan is rejected you get the reason as a new message.`,
+        ...(this.#settings.autoApprove ? [`- A plan that stays in one project and has a gate starts at once, without the user's approval; any other waits for it. So find the project's real test or build command for the gate, and when the project has none yet, make the first work item add one.`] : []),
         `- Once approved, the office runs the plan by itself: it assigns items as their dependencies finish and blocks the rest when something fails. When every item is done it runs the gate, and only exit code 0 makes the plan done; a failing gate makes it stuck. You hear ONCE, when the plan has finished or is stuck, with every item's result. Do not ask workers about progress in the meantime.`,
         `- When you do assign: one worker per task, the body must contain everything the worker needs, prefer idle workers whose project matches.`,
         `- After assigning, end your turn immediately. Reports arrive as new messages only after your turn ends; never wait, sleep or poll for them.`,
@@ -1839,7 +2031,7 @@ export class Hub {
       const text = event.text.trim();
       if (!text) return;
       this.#lastText.set(employeeId, text);
-      this.#note({ employeeId, text, taskId: e.currentTaskId, toUser: e.role === "manager" || this.#forUser.has(employeeId) });
+      this.#note({ employeeId, text, taskId: e.currentTaskId, toUser: e.role !== "worker" || this.#forUser.has(employeeId) });
     } else if (event.type === "done") {
       this.#endTurn(e, event.stopReason === "failed" || event.stopReason === "error");
     }
@@ -1965,6 +2157,7 @@ export class Hub {
       this.#updateTask(t, { status: "failed", summary: e ? `${e.name} is ${e.status}: its terminal is gone or it did not start` : "its worker is no longer in the office" });
       if (e) this.#reportToManager(t);
     }
+    this.#teamsLeave(now);
     this.#pumpAll();
   }
 

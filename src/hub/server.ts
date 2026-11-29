@@ -299,7 +299,10 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
   const { agentId, args } = body;
   switch (tool) {
     case "list_colleagues": return hub.listColleagues(agentId);
-    case "list_projects": return hub.listProjectsFor(agentId);
+    case "list_projects": return hub.snapshot().employees.find((e) => e.id === agentId)?.role === "desk" ? hub.deskProjects(agentId) : hub.listProjectsFor(agentId);
+    case "create_project": return hub.createProject(agentId, String(args.name ?? ""), args.github === true);
+    case "give_to_team": return hub.giveToTeam(agentId, String(args.project ?? ""), String(args.request ?? ""));
+    case "hand_over": return hub.handOver(agentId, String(args.notes ?? ""));
     case "hire_worker": return hub.hireWorker(agentId, String(args.platform ?? ""), String(args.project ?? ""), args.name ? String(args.name) : undefined, args.reason ? String(args.reason) : undefined);
     case "send_message": return hub.sendMessage(agentId, String(args.to ?? ""), String(args.text ?? ""));
     case "report_done": return hub.reportDone(agentId, String(args.summary ?? ""), args.verdict ? String(args.verdict) : undefined);

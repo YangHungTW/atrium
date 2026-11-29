@@ -14,6 +14,9 @@ export function defaultSettings(): Settings {
     taskTimeoutMin: 60,
     waitingAlertMin: 3,
     independentChecks: true,
+    autoApprove: false,
+    teamIdleMin: 20,
+    notify: true,
   };
 }
 
@@ -40,6 +43,9 @@ export function mergeSettings(current: Settings, patch: any): Settings {
     else if (k === "taskTimeoutMin") next.taskTimeoutMin = int(v, k, 0, 24 * 60);
     else if (k === "waitingAlertMin") next.waitingAlertMin = int(v, k, 0, 24 * 60);
     else if (k === "independentChecks") next.independentChecks = bool(v, k);
+    else if (k === "autoApprove") next.autoApprove = bool(v, k);
+    else if (k === "notify") next.notify = bool(v, k);
+    else if (k === "teamIdleMin") next.teamIdleMin = int(v, k, 0, 24 * 60);
     else if (k === "platforms") {
       if (v === null || typeof v !== "object") throw new Error("platforms must be an object");
       for (const [name, p] of Object.entries(v as object)) {
