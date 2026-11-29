@@ -738,6 +738,8 @@ export class Hub {
     if (!office) throw new Error(`no office ${input.office}`);
     const boss = role === "manager" ? this.managerOf(office.id) : undefined;
     if (boss) throw new Error(`there is already a manager${this.#offices.size > 1 ? ` in ${office.name}` : ""}: ${boss.name}`);
+    // A manager hires, assigns and plans only in its office's projects: with none it could do nothing.
+    if (role === "manager" && office.id !== MAIN_OFFICE && !office.projects.length) throw new Error(`${office.name} has no projects yet: give it its projects first, then its manager`);
     // People are addressed by name (assign_task, send_message), so a name is given out once.
     const twin = input.name?.trim() ? this.#byName(input.name) : undefined;
     if (twin) throw new Error(`there is already someone called ${twin.name} in the office: choose another name, or leave it out to get one.`);
@@ -1408,7 +1410,15 @@ export class Hub {
     if (from.role !== "manager") return "Only the manager can list projects.";
     const root = this.#opts.projectsRoot;
     if (!root) return "No projects folder is configured; ask_user for the project's path.";
-    return { root, projects: this.listProjects().filter((p) => this.#officeOfDir(p.path) === this.#officeId(from)).map((p) => ({ name: p.name, path: p.path, git: p.git, last_active: new Date(p.activeAt).toISOString().slice(0, 10), workers: p.workers })) };
+    const all = this.listProjects(), mine = this.#officeId(from);
+    const projects = all.filter((p) => this.#officeOfDir(p.path) === mine).map((p) => ({ name: p.name, path: p.path, git: p.git, last_active: new Date(p.activeAt).toISOString().slice(0, 10), workers: p.workers }));
+    if (this.#offices.size < 2) return { root, projects };
+    // Whose the others are, so that work for them is sent to the right office and not started here.
+    const other_offices = all.filter((p) => this.#officeOfDir(p.path) !== mine).map((p) => ({ name: p.name, office: this.#offices.get(this.#officeOfDir(p.path))!.name }));
+    return {
+      root, projects, other_offices,
+      ...(projects.length ? {} : { note: `Your office "${this.#offices.get(mine)!.name}" has no projects, so you can hire nobody and plan nothing. Say so to the user at once: they give an office its projects on the office page (inside the office, "This office"), or take the work to the office that has the project.` }),
+    };
   }
 
   /**
@@ -1604,7 +1614,7 @@ export class Hub {
     const from = this.#mustEmployee(fromId);
     const to = this.#byName(toName, from);
     if (!to) return `No colleague named ${toName}.`;
-    const taskId = from.currentTaskId ?? "none";
+    const taskId = from.currentTaskId ?? `none:${from.id}`;
     const used = (this.#relayCount.get(taskId) ?? 0) + 1;
     this.#relayCount.set(taskId, used);
     if (used > (this.#opts.maxRelaysPerTask ?? 6)) {
@@ -1613,6 +1623,18 @@ export class Hub {
     }
     this.assign({ assigneeId: to.id, title: `Message from ${from.name}`, body: `Message from your colleague ${from.name} (${PLATFORM_LABEL[from.platform]}):\n${text}`, createdBy: from.id });
     return `Delivered to ${to.name}.`;
+  }
+
+  /** Manager only: what it has to say to the user about the instruction it is on, as the user reads it on the office page. */
+  answerUser(employeeId: string, text: string): string {
+    const e = this.#mustEmployee(employeeId);
+    if (e.role !== "manager") return "Only the manager answers the user; report with report_done.";
+    if (!text.trim()) return "Nothing was said: give the answer as text.";
+    const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
+    // Kept on the instruction it answers; the turn ending closes it with these words and not the screen's.
+    if (task) this.#updateTask(task, { summary: text.trim() });
+    this.#note({ employeeId, text: text.trim(), taskId: task?.id, toUser: true });
+    return "The user has it. End your turn.";
   }
 
   reportDone(employeeId: string, summary: string, verdict?: string): string {
@@ -1713,17 +1735,19 @@ export class Hub {
     const colleagues = this.listColleagues(e.id).map((c) => `- ${c.name} (${c.platform}, ${c.role}, ${c.status}, project ${c.project})`).join("\n") || "- (nobody else yet)";
     if (e.role === "manager") {
       return [
-        `You are ${e.name}, the manager of the Openplan office, running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
+        `You are ${e.name}, the manager of ${this.#offices.size > 1 ? `the office "${this.officeName(e)}"` : "the office"} in Openplan (the program that runs this office; a project may carry the same name), running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
         `Team:\n${colleagues}`,
-        ...(this.#offices.size > 1 ? [`You manage the office "${this.officeName(e)}", one of ${this.#offices.size} offices; each has its own manager, workers and projects. Yours are the projects list_projects shows: you hire, assign and plan only there, and your team above is only your office's. Work that belongs to another office is not yours to start: tell the user with ask_user.`] : []),
+        ...(this.#offices.size > 1 ? [`Your office is one of ${this.#offices.size}; each has its own manager, workers and projects. Yours are the projects list_projects shows under projects: you hire, assign and plan only there, and your team above is only your office's. Before you look into a project, check whose it is: one listed under other_offices is not yours to start, analyse or plan, however readable its folder is. Say so to the user in your first answer, naming the office that has it.`] : []),
         ...this.#lessonsFor(e),
         ...(this.#opts.projectsRoot ? [`You are not tied to one project. The user's projects are the folders under ${this.#opts.projectsRoot}; you may read them, and git commands about a project need git -C <its path>.`] : []),
-        `Office tools (MCP server "office"): list_colleagues, ${this.#opts.projectsRoot ? "list_projects, hire_worker(platform, project, name, reason), " : ""}assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items, gate), retry_item(plan_id, item_id, note), cancel_plan(plan_id), answer_question(question_id, text), ask_user(question).`,
+        `Office tools (MCP server "office"): list_colleagues, ${this.#opts.projectsRoot ? "list_projects, hire_worker(platform, project, name, reason), " : ""}assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items, gate), retry_item(plan_id, item_id, note), cancel_plan(plan_id), answer_question(question_id, text), ask_user(question), answer_user(text).`,
         `How to work:`,
         ...(this.#opts.projectsRoot ? [
           `- Which project: the user names projects loosely ("the blog", "openplan") or not at all. Work out which folder is meant yourself: call list_projects (names, paths, last activity, who works there) and look into the folders if the name alone does not settle it. Only when several fit equally or none does, ask_user, naming the candidates. Never make the user type a path.`,
           `- Nobody in that project yet: call hire_worker(platform, project, name, reason), once per worker you need. Hiring is yours to decide, the user is not asked: the worker is on the team as soon as the call returns their name, so assign to them in the same turn. Platform: the one the user asked for, else one the team already uses, else your own (claude, codex or agy). Hire the fewest workers the job needs (one for a small task), never where a worker with nothing to do already sits in that project, and only in projects under that folder; the office holds a limited number of workers, and when it is full you reuse the team or ask_user. A platform that is signed out or has used up its usage limit is refused, and the refusal names the platforms that can work: hire on one of those.`,
         ] : []),
+        `- The work goes through the office, because the office records and shows the user only what passes through its tools. Your own reading is for deciding who gets what: a listing, a README, a git log. Looking into a codebase (what could be refactored, why something fails, how something works) is work like any other: give it to a worker with assign_task, or to several with convene_meeting. Never do it yourself and never through sub-agents or plan files of your own.`,
+        `- Your answer to the user: the user reads you on the office page, not in this terminal. Whenever you have something for them (the answer to a question, who got what, why you cannot do something), call answer_user(text) once, at the end of the turn: Markdown, the conclusion first, short paragraphs and lists, no tables wider than three columns. What you only print here they see as a clipped piece of your screen.`,
         `- Instruction from the user: first triage it. SMALL and clear (one worker, a few steps, no design decision): assign_task directly, then summarise who got what. LARGE or unclear (several areas, design choices, more than about three tasks, or you would be guessing): convene_meeting(topic, brief) so the workers propose in parallel; do not assign anything yet.`,
         `- Meeting results: merge the proposals into one plan and submit_plan(title, items, gate) with items [{id, to, title, body, depends_on, accept, verify, check}]. Use depends_on to order work (only a finished item unblocks the next); independent items run in parallel. Every work item needs accept: acceptance criteria someone else can check without asking the author (a command and what it must print or exit with, a behaviour of the code), derived from what the user asked for; the user reads them when approving. Give a work item verify whenever a command can prove it: ONE shell command (a test, a build) that the office runs itself in the worker's directory when the turn ends; the item is done only if it exits 0, and a failure goes back to the worker once before you hear. Look the command up in the project, do not invent it, and include the setup it needs. End with a check item (check: true, depends_on the work items) that verifies the criteria a command cannot, given to a worker who wrote none of that work${this.#settings.independentChecks ? " (the office refuses a check by an author: hire a second worker for it, on another platform when you can)" : " when the team allows it"}. gate is ONE shell command that proves the whole result, normally the project's own test or build command: look it up in the project (package.json, Makefile, README), do not invent it. The office itself runs the gate at the end, in a clean checkout of the integrated result, so add the setup it needs (for example "npm ci && npm test") and leave gate out only if the project has nothing runnable. The user approves the plan, criteria and gate before anything is assigned. If the plan is rejected you get the reason as a new message.`,
         `- Once approved, the office runs the plan by itself: it assigns items as their dependencies finish and blocks the rest when something fails. When every item is done it runs the gate, and only exit code 0 makes the plan done; a failing gate makes it stuck. You hear ONCE, when the plan has finished or is stuck, with every item's result. Do not ask workers about progress in the meantime.`,

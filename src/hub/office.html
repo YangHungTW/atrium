@@ -78,6 +78,19 @@ header.top .grow { flex: 1 1 120px; min-width: 0; }
 .need { border-left: 4px solid var(--accent); }
 .need.stuck, .need.waiting { border-left-color: var(--bad); }
 .need.land, .need.pr { border-left-color: var(--ok); }
+.md { line-height: 1.55; }
+.md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+.md h3, .md h4, .md h5 { margin: 14px 0 4px; font-size: 1em; }
+.md h3 { font-size: 1.08em; }
+.md p { margin: 6px 0; }
+.md ul, .md ol { margin: 6px 0; padding-left: 22px; }
+.md li { margin: 2px 0; }
+.md code { font: 0.92em var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; }
+.md pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 13px/1.45 var(--mono); overflow: auto; white-space: pre; margin: 6px 0; }
+.md .tablewrap { overflow-x: auto; margin: 6px 0; }
+.md table { border-collapse: collapse; font-size: 0.95em; }
+.md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+.md th { background: var(--bg); }
 .need pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 46vh; overflow: auto; font-size: 14px; }
 .line { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); min-width: 0; }
 .line:first-of-type { border-top: 0; }
@@ -279,7 +292,7 @@ async function startScene() {
 }
 
 /** Who has something for the user, and what: employee id -> { kind, id, count }, the most urgent kind first. */
-const URGENT = ["waiting", "stuck", "question", "plan", "pr", "land"];
+const URGENT = ["waiting", "stuck", "question", "setup", "plan", "pr", "land"];
 function callers() {
   const out = new Map();
   for (const n of D.needs) {
@@ -462,7 +475,7 @@ function desk() {
       h("button", { class: "small danger", onclick: () => { if (confirm("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone.").then(() => go(inside, null)); } }, "Let go")),
     task ? h("div", {}, h("h3", {}, "Doing now"), h("div", {}, task.title)) : null,
     last ? h("details", { open: shownTasks.get("desk-" + last.id) ?? true, ontoggle: (ev) => shownTasks.set("desk-" + last.id, ev.target.open) },
-      h("summary", { class: "muted small" }, "Last report · " + last.title + " · " + ago(last.updatedAt)), h("pre", { style: "margin-top:6px" }, said(last))) : null,
+      h("summary", { class: "muted small" }, "Last report · " + last.title + " · " + ago(last.updatedAt)), answerOf(last, "")) : null,
     // Whose terminal this is, on the terminal itself: the name, where they sit, and what it is called in Herdr.
     h("div", { class: "termbox", style: color ? "--who:" + color : "" },
       h("div", { class: "termbar" },
@@ -479,6 +492,77 @@ const officeOf = (x) => D.office.offices.find((o) => o.id === (x.officeId || "ma
 const here = (x) => !inside || officeOf(x).id === inside;
 // An answer taken off the agent's screen is marked as such in the hub; here it is just the answer.
 const said = (t) => (t.summary || "").replace(/^\(no report; last words\)\s*/, "");
+
+// ---- an answer as its author wrote it -------------------------------------------------
+// Managers and workers write Markdown. Only what an answer needs is read (headings, lists,
+// tables, code, bold), and every piece becomes a text node: nothing is parsed as HTML.
+function inline(text) {
+  const out = [], re = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
+  let at = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > at) out.push(text.slice(at, m.index));
+    out.push(m[1] !== undefined ? h("code", {}, m[1]) : m[2] !== undefined ? h("strong", {}, m[2]) : h("a", { href: m[4], target: "_blank", rel: "noopener noreferrer" }, m[3]));
+    at = re.lastIndex;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return out;
+}
+function md(text) {
+  const lines = text.replace(/\r/g, "").split("\n"), root = h("div", { class: "md" });
+  const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+  const item = /^(\s*)([-*•]|\d+[.)])\s+(.*)$/;
+  for (let i = 0; i < lines.length;) {
+    const l = lines[i];
+    if (!l.trim()) { i++; continue; }
+    if (/^\s*```/.test(l)) {
+      const code = [];
+      for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
+      i++;
+      root.append(h("pre", {}, code.join("\n")));
+      continue;
+    }
+    const head = /^(#{1,6})\s+(.*)$/.exec(l);
+    if (head) { root.append(h("h" + Math.min(5, head[1].length + 2), {}, inline(head[2]))); i++; continue; }
+    if (l.trim().startsWith("|") && /^\s*\|?[\s:|-]*-[\s:|-]*$/.test(lines[i + 1] || "")) {
+      const table = h("table", {}, h("tr", {}, cells(l).map((c) => h("th", {}, inline(c)))));
+      for (i += 2; i < lines.length && lines[i].trim().startsWith("|"); i++) table.append(h("tr", {}, cells(lines[i]).map((c) => h("td", {}, inline(c)))));
+      root.append(h("div", { class: "tablewrap" }, table));
+      continue;
+    }
+    if (item.test(l)) {
+      // One list per run of items; an item indented under another is a list inside it.
+      const build = (indent) => {
+        const first = item.exec(lines[i]), list = h(/\d/.test(first[2]) ? "ol" : "ul", {});
+        let li;
+        while (i < lines.length) {
+          const m = item.exec(lines[i]);
+          if (m && m[1].length > indent && li) { li.append(build(m[1].length)); continue; }
+          if (m && m[1].length < indent) break;
+          if (m) { li = h("li", {}, inline(m[3])); list.append(li); i++; continue; }
+          // A wrapped line of the item above it.
+          if (lines[i].trim() && /^\s+/.test(lines[i]) && li) { li.append(" ", ...inline(lines[i].trim())); i++; continue; }
+          break;
+        }
+        return list;
+      };
+      root.append(build(item.exec(l)[1].length));
+      continue;
+    }
+    const para = [l.trim()];
+    for (i++; i < lines.length && lines[i].trim() && !/^\s*```|^#{1,6}\s|^\s*\|/.test(lines[i]) && !item.test(lines[i]); i++) para.push(lines[i].trim());
+    const p = h("p", {});
+    para.forEach((x, k) => { if (k) p.append(h("br", {})); p.append(...inline(x)); });
+    root.append(p);
+  }
+  return root;
+}
+/** What someone answered: as they wrote it, or, when they reported nothing, the end of their screen. */
+function answerOf(t, none) {
+  if (!t.summary) return h("div", { class: "muted", style: "margin:6px 0 4px 17px" }, none);
+  if (t.summary.startsWith("(no report; last words)")) return h("div", { style: "margin:6px 0 4px 17px" },
+    h("div", { class: "muted small" }, "It gave no answer through the office; this is the end of its screen."), h("pre", { class: "term", style: "margin-top:6px;max-height:40vh" }, said(t)));
+  return h("div", { style: "margin:6px 0 4px 17px" }, md(t.summary));
+}
 
 // ---- tell a manager -------------------------------------------------------------
 function tell() {
@@ -510,12 +594,12 @@ function tell() {
 }
 
 // ---- what waits on the user ---------------------------------------------------------
-const KIND = { plan: ["Approve", "info"], land: ["Land", "ok"], question: ["Question", "info"], waiting: ["Waiting in its terminal", "bad"], stuck: ["Stuck", "bad"], pr: ["Pull request", "ok"] };
+const KIND = { plan: ["Approve", "info"], land: ["Land", "ok"], question: ["Question", "info"], waiting: ["Waiting in its terminal", "bad"], stuck: ["Stuck", "bad"], pr: ["Pull request", "ok"], setup: ["Set up", "warn"] };
 const HINT = {
   plan: "or say what must change (sends it back), or gate: <command>",
   land: null,
   question: "your answer",
-  waiting: "what to type into its terminal",
+  waiting: null,
   stuck: "or gate: <command> to run another gate",
   pr: null,
 };
@@ -563,7 +647,7 @@ function work() {
   const reports = D.state.tasks.filter((t) => !managers.has(t.assigneeId) && mine.has(t.assigneeId) && (t.status === "done" || t.status === "failed") && t.summary).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6);
   const entry = (t, who, openIt) => h("details", { class: "line small", style: "display:block", open: shownTasks.get(t.id) ?? openIt, ontoggle: (e) => shownTasks.set(t.id, e.target.open) },
     h("summary", {}, h("span", { class: "dot " + (TONE[t.status] || ""), style: "margin-right:8px" }), t.title, h("span", { class: "muted" }, "  · " + who + " · " + (t.status === "running" ? "working on it" : t.status) + " · " + ago(t.status === "running" ? t.createdAt : t.updatedAt))),
-    h("pre", { style: "margin:6px 0 4px 17px" }, said(t) || (t.status === "running" || t.status === "queued" ? "No answer yet." : "It ended without a report.")));
+    answerOf(t, t.status === "running" || t.status === "queued" ? "No answer yet." : "It ended without a report."));
   return h("section", { class: "card" },
     h("h2", {}, "Work"),
     !plans.length && !asked.length && !reports.length ? h("div", { class: "muted" }, "Nothing yet.") : null,

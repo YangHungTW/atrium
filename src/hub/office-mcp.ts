@@ -116,6 +116,11 @@ const MANAGER_TOOLS = [
     inputSchema: { type: "object", properties: { question_id: str, text: str }, required: ["question_id", "text"] },
   },
   {
+    name: "answer_user",
+    description: "What you have to say to the user about their instruction: the answer, who got what, or why you cannot. They read it on the office page, rendered from Markdown. Conclusion first, short; call it once, at the end of your turn.",
+    inputSchema: { type: "object", properties: { text: str }, required: ["text"] },
+  },
+  {
     name: "ask_user",
     description: "Ask the human owner a question only they can answer. The answer arrives later as a new message.",
     inputSchema: { type: "object", properties: { question: str }, required: ["question"] },

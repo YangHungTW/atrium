@@ -8,7 +8,7 @@ import type { Plan } from "../core/types.ts";
 export interface Need {
   /** `plan:<id>`, `land:<id>`, `question:<id>` or `waiting:<employee id>:<since>`. */
   id: string;
-  kind: "plan" | "land" | "question" | "waiting" | "stuck" | "pr";
+  kind: "plan" | "land" | "question" | "waiting" | "stuck" | "pr" | "setup";
   /** One line for a list. */
   title: string;
   /** All of it, for the user to decide on. */
@@ -57,6 +57,15 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
       options: [], office: hub.officeName(w.employee),
     });
   }
+  // A manager whose office has no projects can hire nobody and plan nothing, and would not say so by itself.
+  for (const o of hub.offices) {
+    if (o.id === "main" || o.projects.length || !o.manager) continue;
+    out.push({
+      id: `setup:${o.id}`, kind: "setup", title: `${o.name} has no projects`,
+      text: `${o.manager} manages ${o.name}, but the office has no projects: a manager hires, assigns and plans only in its own office's projects, so nothing you tell ${o.manager} can be worked on. Give ${o.name} its projects (inside the office, "This office"), or close it and use the office that has them.`,
+      options: [], office: o.name,
+    });
+  }
   return out.filter((n) => !dismissed.has(n.id));
 }
 
@@ -82,6 +91,8 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
     else if (/^gate\s*[:：]/.test(t)) hub.rerunGate(planId, text.trim().replace(/^gate\s*[:：]\s*/i, ""));
     else if (t === "cancel plan" || t === "cancel") hub.cancelPlan(planId);
     else throw new Error(`answer "rerun gate" (or "gate: <command>" to run another), "cancel plan", or send an item back from the review page`);
+  } else if (need.kind === "setup") {
+    throw new Error("give the office its projects in its settings: there is nothing to answer here");
   } else if (need.kind === "waiting") {
     throw new Error("answer it in the agent's own terminal: the office does not type into a question there");
   } else {

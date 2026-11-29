@@ -47,7 +47,8 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     const args = ["--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "project", "--settings", settings, "--allowedTools", ["mcp__office", ...(opts.chrome ? CHROME_READS : [])].join(",")];
     // The user's plugins stay off; the browser is Claude Code's own and comes with this alone.
     args.push(opts.chrome ? "--chrome" : "--no-chrome");
-    if (opts.readOnly) args.push("--permission-mode", "plan");
+    // A manager's work goes through the office: no sub-agents of its own, which the office would neither see nor record.
+    if (opts.readOnly) args.push("--permission-mode", "plan", "--disallowedTools", "Agent,Task");
     if (opts.model) args.push("--model", opts.model);
     return args;
   }

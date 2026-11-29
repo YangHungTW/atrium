@@ -211,10 +211,16 @@ const server = createServer(async (req, res) => {
       if (!how) return json(res, 404, { error: "this agent has no terminal to show" });
       const env = { ...process.env, ...how.env };
       delete env.HC_TERMINAL_ID;
+      // Opened before anything is sent: when no more terminals may be open, that is still an answer.
+      let id: string;
+      try {
+        id = terminals.open(how.argv, env, url.searchParams.get("cols"), url.searchParams.get("rows"),
+          (chunk) => res.write(`data: ${chunk.toString("base64")}\n\n`),
+          () => { res.write("event: end\ndata: \n\n"); res.end(); });
+      } catch (err) {
+        return json(res, 429, { error: (err as Error).message });
+      }
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" });
-      const id = terminals.open(how.argv, env, url.searchParams.get("cols"), url.searchParams.get("rows"),
-        (chunk) => res.write(`data: ${chunk.toString("base64")}\n\n`),
-        () => { res.write("event: end\ndata: \n\n"); res.end(); });
       res.write(`event: stream\ndata: ${id}\n\n`);
       req.on("close", () => terminals.close(id));
       return;
@@ -300,6 +306,7 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
     case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""));
     case "assign_task": return hub.assignTask(agentId, String(args.to ?? ""), String(args.title ?? ""), String(args.body ?? ""));
     case "answer_question": return hub.answerQuestion(agentId, String(args.question_id ?? ""), String(args.text ?? ""));
+    case "answer_user": return hub.answerUser(agentId, String(args.text ?? ""));
     case "ask_user": return hub.askManager(agentId, String(args.question ?? ""));
     case "convene_meeting": return hub.conveneMeeting(agentId, String(args.topic ?? ""), String(args.brief ?? ""));
     case "propose": return hub.propose(agentId, String(args.text ?? ""));

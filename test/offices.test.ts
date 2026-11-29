@@ -83,7 +83,38 @@ test("offices: one manager each, in its own space; an instruction names the offi
   assert.throws(() => hub.instruct("x"), /which office\? Main, Tools/);
   assert.equal(hub.instruct("build it", tools.id).assigneeId, b.id);
   assert.equal(hub.instruct("ship it", "Main").assigneeId, a.id);
-  assert.match(adapters[1].prompts[0], /You manage the office "Tools", one of 2 offices/);
+  assert.match(adapters[1].prompts[0], /the manager of the office "Tools" in Openplan[\s\S]*Your office is one of 2/);
+});
+
+test("offices: an office without projects gets no manager; one that lost them is the user's to hear of", async () => {
+  const { hub, adapters } = company();
+  const empty = hub.saveOffice({ name: "Empty" });
+  await assert.rejects(hub.hire({ platform: "claude", role: "manager", office: empty.id }), /Empty has no projects yet: give it its projects first/);
+  hub.saveOffice({ id: empty.id, projects: ["openplan"] });
+  const m = await hub.hire({ platform: "claude", role: "manager", name: "Mo", office: empty.id });
+  assert.equal(needs(hub).some((n) => n.kind === "setup"), false);
+  let list = hub.listProjectsFor(m.id) as any;
+  assert.deepEqual(list.projects.map((p: any) => p.name), ["openplan"]);
+  assert.deepEqual(list.other_offices.find((p: any) => p.name === "shop"), { name: "shop", office: "Main" });
+  assert.equal(list.note, undefined);
+
+  hub.saveOffice({ id: empty.id, projects: [] });
+  list = hub.listProjectsFor(m.id) as any;
+  assert.deepEqual(list.projects, []);
+  assert.match(list.note, /"Empty" has no projects, so you can hire nobody/);
+  assert.equal(list.other_offices.find((p: any) => p.name === "openplan").office, "Main");
+  const n = needs(hub).find((x) => x.kind === "setup")!;
+  assert.match(n.title, /Empty has no projects/);
+  assert.match(n.text, /Mo manages Empty/);
+
+  // The manager is told what goes through the office, and answers the user through it.
+  const t = hub.instruct("what could be tidied?", empty.id);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(adapters[0].prompts[0], /never through sub-agents or plan files of your own/);
+  assert.match(hub.answerUser(m.id, "## Nothing\nIt has no projects."), /The user has it/);
+  adapters[0].finish();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(hub.snapshot().tasks.find((x) => x.id === t.id)!.summary, "## Nothing\nIt has no projects.");
 });
 
 test("offices: a manager sees, hires, assigns and plans only inside its own", async () => {
