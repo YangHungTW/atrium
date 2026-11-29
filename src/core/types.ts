@@ -72,6 +72,8 @@ export interface OfficeMcpConfig {
 
 export interface StartOptions {
   cwd: string;
+  /** MCP servers of the user's own that the agent gets besides the office's, by name, as an MCP configuration file names them. */
+  mcp?: Record<string, unknown>;
   model?: string;
   office: OfficeMcpConfig;
   /** When true the agent may read but not change anything (manager mode). */

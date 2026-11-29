@@ -221,7 +221,7 @@ async function load() {
   try {
     if (root === null) root = (await api("/api/projects")).root || "";
     const [needs, state, settings, routines, record, login] = await Promise.all([api("/api/needs"), api("/api/state"), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login")]);
-    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, platforms: settings.platforms, routines: routines.routines, record: record.record, login };
+    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, record: record.record, login };
     failed = null;
   } catch (e) {
     failed = e.message || String(e);
@@ -326,9 +326,11 @@ function drawScene() {
     // The pictures come a moment after the first paint.
     if (!r.scene && sprites && window.OfficeScene) r.scene = new OfficeScene(r.pic, sprites, "/office-assets/", (id, need) => pickedInRoom(o.id, id, need));
     if (host.children[i] !== r.wrap) host.insertBefore(r.wrap, host.children[i] ?? null);
-    r.wrap.hidden = Boolean(inside) && inside !== o.id;
     const staff = D.state.employees.filter((e) => officeOf(e).id === o.id && e.status !== "offline");
     const waits = D.needs.filter((n) => n.office === o.name).length, working = staff.filter((e) => e.status === "working").length;
+    // A project's team that was let go: its room is shown again when it is staffed.
+    const empty = Boolean(o.team) && !staff.length && !waits && inside !== o.id;
+    r.wrap.hidden = (Boolean(inside) && inside !== o.id) || empty;
     const plans = D.state.plans.filter((p) => officeOf(p).id === o.id && p.status === "running").length;
     // The head: which office this is, how it is doing, and the way in or out.
     r.head.replaceChildren(...[
@@ -349,8 +351,8 @@ function drawScene() {
       // Just finished something: a minute and a half of cheering.
       const last = D.state.tasks.filter((t) => t.assigneeId === e.id && t.status === "done").reduce((m, t) => Math.max(m, t.updatedAt), 0);
       const status = e.status === "working" || e.status === "starting" ? "working" : e.status === "waiting" || e.status === "error" ? "blocked" : e.status === "idle" && now - last < 90000 ? "done" : "idle";
-      const project = e.role === "manager" ? "" : (e.cwd || "").split("/").filter(Boolean).pop() || "";
-      return { id: e.id, name: e.name, platform: e.platform, status, group: project, sub: e.role === "manager" ? "manager" : "", need: call.get(e.id), title: task?.title || (STATUS[e.status] || [e.status])[0] };
+      const project = e.role !== "worker" ? "" : (e.cwd || "").split("/").filter(Boolean).pop() || "";
+      return { id: e.id, name: e.name, platform: e.platform, status, group: project, sub: e.role !== "worker" ? roleName(e) : "", need: call.get(e.id), title: task?.title || (STATUS[e.status] || [e.status])[0] };
     }), {
       empty: o.manager ? "Nobody's in." : "Nobody's in yet. Hire a manager below.",
       board: [["#d08a00", `NEEDS YOU  ${waits}`], ["#4a90e0", `WORKING    ${working}`], ["#4faa68", `PLANS      ${plans}`], ...(rec?.landed ? [["#8b78d6", `RIGHT 1ST  ${Math.round((100 * rec.clean) / rec.landed)}%`]] : [])],
@@ -458,7 +460,7 @@ function desk() {
   const e = D.state.employees.find((x) => x.id === picked);
   if (!e) return null;
   const [text, tone] = STATUS[e.status] || [e.status, ""], task = D.state.tasks.find((t) => t.id === e.currentTaskId);
-  const project = e.role === "manager" ? "" : (e.cwd || "").split("/").filter(Boolean).pop();
+  const project = e.role !== "worker" ? "" : (e.cwd || "").split("/").filter(Boolean).pop();
   const last = D.state.tasks.filter((t) => t.assigneeId === e.id && t.summary && t.status !== "running").sort((a, b) => b.updatedAt - a.updatedAt)[0];
   const color = rooms.get(officeOf(e).id)?.scene?.colorOf(e.id);
   // The terminal itself where the browser can draw one; else its text, to read.
@@ -469,7 +471,7 @@ function desk() {
   return h("section", { class: "card", id: "desk" },
     h("div", { class: "row" },
       h("button", { class: "small", onclick: () => go(inside, null) }, "← Back"),
-      h("h2", {}, e.name), h("span", { class: "muted small" }, [e.role === "manager" ? "manager" : project || "worker", label(e.platform), many() ? officeOf(e).name : null].filter(Boolean).join(" · ")), pill(text, tone),
+      h("h2", {}, e.name), h("span", { class: "muted small" }, [e.role !== "worker" ? roleName(e) : project || "worker", label(e.platform), many() ? officeOf(e).name : null].filter(Boolean).join(" · ")), pill(text, tone),
       h("span", { class: "grow" }),
       e.status === "working" ? h("button", { class: "small", onclick: () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") }, "Stop") : null,
       h("button", { class: "small danger", onclick: () => { if (confirm("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone.").then(() => go(inside, null)); } }, "Let go")),
@@ -480,13 +482,14 @@ function desk() {
     h("div", { class: "termbox", style: color ? "--who:" + color : "" },
       h("div", { class: "termbar" },
         h("span", { class: "who" }, e.name + "'s terminal"),
-        h("span", { class: "where" }, [e.role === "manager" ? "manager" : project, many() ? officeOf(e).name : null, label(e.platform)].filter(Boolean).join(" · ")),
+        h("span", { class: "where" }, [e.role !== "worker" ? roleName(e) : project, many() ? officeOf(e).name : null, label(e.platform)].filter(Boolean).join(" · ")),
         screen.id === e.id && screen.terminal ? h("code", { title: "Its name in Herdr: hc attach " + screen.terminal }, screen.terminal) : null,
         h("span", { class: "state" }, text)),
       term));
 }
 
 const many = () => D.office.offices.length > 1;
+const roleName = (e) => (e.role === "desk" ? "front desk" : officeOf(e).team ? "team lead" : "manager");
 const officeOf = (x) => D.office.offices.find((o) => o.id === (x.officeId || "main")) || D.office.offices[0];
 /** Whether something belongs to where the user is: everything when looking at all offices. */
 const here = (x) => !inside || officeOf(x).id === inside;
@@ -566,8 +569,25 @@ function answerOf(t, none) {
 
 // ---- tell a manager -------------------------------------------------------------
 function tell() {
-  const offices = D.office.offices.filter((o) => !inside || o.id === inside), managed = offices.filter((o) => o.manager), bare = offices.filter((o) => !o.manager);
+  const desk = D.office.desk;
+  // With a front desk, only an office that is neither a project's team nor the main one still wants a manager of its own.
+  const offices = D.office.offices.filter((o) => !inside || o.id === inside), managed = offices.filter((o) => o.manager && (inside || !desk)), bare = offices.filter((o) => !o.manager && !(desk && (o.team || o.id === "main")) && !(o.team && !inside));
   const kids = [];
+  if (!inside && desk) {
+    const send = () => {
+      const text = typed("tell");
+      if (!text) return toast("Say what you want first.", true);
+      act(() => api("/api/instruct", { text }).then(() => clear("tell")), desk.name + " has it.");
+    };
+    kids.push(
+      h("h2", {}, "Tell " + desk.name + " what you want"),
+      field("tell", h("textarea", { rows: 4, style: "font-size:17px", placeholder: "Say it as it comes: a new site, a bug with its link, a change. Dictation works here (the microphone on your keyboard). " + desk.name + " finds the project and gives it to its team.", onkeydown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } } })),
+      h("div", { class: "row" }, h("span", { class: "muted small grow" }, "The team plans, does and verifies it. You hear when it is ready to land, or when someone needs you."), h("button", { class: "primary", onclick: send }, "Send")));
+  } else if (!inside && D.office.managerPlatforms.length && D.office.offices.length) {
+    kids.push(h("div", { class: "note info" },
+      h("div", {}, "No front desk yet. With one you say what you want and name no project: it finds the project (or starts a new one) and gives the request to that project's team. Hire it on:"),
+      h("div", { class: "row", style: "margin-top:8px" }, D.office.managerPlatforms.map((p) => h("button", { onclick: () => act(() => api("/api/hire", { platform: p.id, role: "desk" }), "Hired. It starts in a terminal on the Mac.") }, p.label)))));
+  }
   if (managed.length) {
     let to = drafts.get("tell-office");
     if (!managed.some((o) => o.name === to)) to = managed[0].name;
@@ -590,7 +610,7 @@ function tell() {
         ? D.office.managerPlatforms.map((p) => h("button", { onclick: () => act(() => api("/api/hire", { platform: p.id, role: "manager", office: o.id }), "Hired. It starts in a terminal on the Mac.") }, p.label))
         : h("span", { class: "muted" }, "no platform is allowed to manage (see the settings)"))));
   }
-  return h("section", { class: "card" }, kids);
+  return kids.length ? h("section", { class: "card" }, kids) : null;
 }
 
 // ---- what waits on the user ---------------------------------------------------------
@@ -638,7 +658,7 @@ const ago = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000))
 
 function work() {
   const plans = D.state.plans.filter(here).filter((p) => p.status === "running" || p.status === "blocked" || (p.status === "done" && !p.landed?.at)).sort((a, b) => b.updatedAt - a.updatedAt);
-  const managers = new Set(D.state.employees.filter((e) => e.role === "manager").map((e) => e.id));
+  const managers = new Set(D.state.employees.filter((e) => e.role !== "worker").map((e) => e.id));
   const mine = new Set(D.state.employees.filter(here).map((e) => e.id));
   // What the user asked a manager, and what the manager said back.
   const asked = D.state.tasks.filter((t) => t.createdBy === "user" && managers.has(t.assigneeId) && mine.has(t.assigneeId)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 5);
@@ -671,10 +691,10 @@ function people() {
   const all = D.state.employees.filter(here);
   const row = (e) => {
     const [text, tone] = STATUS[e.status] || [e.status, ""], task = D.state.tasks.find((t) => t.id === e.currentTaskId);
-    const project = e.role === "manager" ? "" : (e.cwd || "").split("/").filter(Boolean).pop();
+    const project = e.role !== "worker" ? "" : (e.cwd || "").split("/").filter(Boolean).pop();
     return h("div", { class: "line" + (picked === e.id ? " person-picked" : "") },
       h("div", { class: "grow", style: "cursor:pointer", title: "What " + e.name + " is doing, and its terminal", onclick: () => go(many() ? officeOf(e).id : inside, e.id) },
-        h("div", { class: "row" }, h("strong", {}, e.name), h("span", { class: "muted small" }, (e.role === "manager" ? "manager" : project || "worker") + " · " + label(e.platform)), pill(text, tone)),
+        h("div", { class: "row" }, h("strong", {}, e.name), h("span", { class: "muted small" }, (e.role !== "worker" ? roleName(e) : project || "worker") + " · " + label(e.platform)), pill(text, tone)),
         task ? h("div", { class: "muted small" }, task.title) : null),
       e.status === "working" ? h("button", { class: "small", onclick: () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") }, "Stop") : null,
       h("button", { class: "small danger", onclick: () => { if (confirm("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone."); } }, "Let go"));
@@ -708,6 +728,10 @@ function settings() {
     h("div", { class: "line" }, h("span", { class: "grow" }, "Minutes before a task counts as overdue"), stepper(s.taskTimeoutMin, 5, 720, (v) => patch({ taskTimeoutMin: v }))),
     h("div", { class: "line" }, h("span", { class: "grow" }, "Minutes an agent may wait in its terminal before you are told"), stepper(s.waitingAlertMin, 1, 120, (v) => patch({ waitingAlertMin: v }))),
     h("div", { class: "line" }, h("span", { class: "grow" }, "A check must be done by someone other than the author"), toggle(s.independentChecks, (v) => patch({ independentChecks: v }))),
+    h("div", { class: "line" }, h("span", { class: "grow" }, "A plan in one project with a gate starts without asking you (landing stays yours)"), toggle(s.autoApprove, (v) => patch({ autoApprove: v }))),
+    h("div", { class: "line" }, h("span", { class: "grow" }, "Minutes a project's team may be quiet before it hands over and is let go (0: never)"), stepper(s.teamIdleMin, 0, 1440, (v) => patch({ teamIdleMin: v }))),
+    h("div", { class: "line" }, h("span", { class: "grow" }, "Notify on this Mac when something waits on you"), toggle(s.notify, (v) => patch({ notify: v }))),
+    h("div", { class: "line small muted" }, h("span", { class: "grow" }, "Your own MCP servers given to Claude Code agents: " + ((D.mcp?.servers || []).join(", ") || "none") + ". They are the mcpServers of " + (D.mcp?.file || "data/mcp.json") + "; a change reaches whoever is hired after it.")),
 
     h("h3", { style: "margin-top:16px" }, "Platforms: who may do what"),
     h("div", { class: "scroll" }, h("table", {},

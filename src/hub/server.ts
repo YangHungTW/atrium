@@ -5,6 +5,7 @@
 // Every agent runs as its vendor's own interactive CLI in a terminal of herdr-core (`hc`), the
 // runtime under the Herdr app: it shows up in the app's window, and what needs the user is
 // shown by the Openplan mod (herdr-app/ in this repository).
+import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -91,11 +92,25 @@ try {
   process.exit(1);
 }
 
+/**
+ * MCP servers the user wants their agents to have (an issue tracker, a design tool): the
+ * "mcpServers" of data/mcp.json, in the format Claude Code reads. Read when an agent starts,
+ * so a change needs no restart of the hub, only a new hire.
+ */
+const MCP_FILE = join(DATA_DIR, "mcp.json");
+function extraMcp(): Record<string, unknown> {
+  try {
+    const all = JSON.parse(readFileSync(MCP_FILE, "utf8"))?.mcpServers;
+    return all && typeof all === "object" ? Object.fromEntries(Object.entries(all).filter(([name]) => name !== "office")) : {};
+  } catch { return {}; }
+}
+
 const hub = new Hub({
   store: new Store(join(DATA_DIR, "openplan.sqlite")),
   hubUrl,
   officeScript: OFFICE_SCRIPT,
   // OPENPLAN_HC_SESSION names an hc session of its own, apart from the user's core.
+  extraMcp,
   createAdapter: (platform: Platform) => new HcAdapter(platform, { session: process.env.OPENPLAN_HC_SESSION || undefined, dir: join(DATA_DIR, "hc") }),
   worktreeRoot: process.env.OPENPLAN_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
   // Seconds a gate or verify command may run before it is killed and counts as failed.
@@ -128,6 +143,8 @@ function settingsView() {
   const accounts = hub.snapshot().accounts;
   return {
     settings: hub.settings,
+    // The user's own MCP servers that agents are started with, and where they are written down.
+    mcp: { file: MCP_FILE, servers: Object.keys(extraMcp()) },
     platforms: ALL_PLATFORMS.map((id) => ({ id, label: PLATFORM_LABEL[id], unsupported: UNSUPPORTED[id], signIn: SIGN_IN[id], account: accounts.find((a) => a.platform === id) })),
   };
 }
@@ -137,6 +154,7 @@ function officeView() {
   const s = hub.settings.platforms;
   return {
     manager: hub.manager?.name ?? null,
+    desk: hub.desk ? { id: hub.desk.id, name: hub.desk.name } : null,
     offices: hub.offices,
     managerPlatforms: ALL_PLATFORMS.filter((id) => !UNSUPPORTED[id] && s[id].enabled && s[id].manager).map((id) => ({ id, label: PLATFORM_LABEL[id] })),
   };
@@ -326,6 +344,38 @@ server.on("error", (e: any) => {
   process.exit(1);
 });
 
+/**
+ * Say on this Mac that something waits on the user, or that someone answered them: once per
+ * thing, and nothing for what already waited when the hub started.
+ */
+function watchNeeds(): void {
+  if (process.platform !== "darwin") return;
+  const told = new Set(needs(hub).map((n) => n.id));
+  for (const t of hub.snapshot().tasks) told.add(`answer:${t.id}`);
+  const say = (title: string, text: string) => {
+    if (!hub.settings.notify) return;
+    const q = (s: string) => `"${s.replace(/[\\"]/g, "\\$&").replace(/\s+/g, " ").slice(0, 180)}"`;
+    execFile("/usr/bin/osascript", ["-e", `display notification ${q(text)} with title "Openplan" subtitle ${q(title)}`], () => {});
+  };
+  let timer: NodeJS.Timeout | undefined;
+  const look = () => {
+    timer = undefined;
+    for (const n of needs(hub)) {
+      if (told.has(n.id)) continue;
+      told.add(n.id);
+      say(n.title, n.text);
+    }
+    const s = hub.snapshot();
+    for (const t of s.tasks) {
+      if (t.createdBy !== "user" || t.status !== "done" || !t.summary || t.summary.startsWith("(no report") || told.has(`answer:${t.id}`)) continue;
+      told.add(`answer:${t.id}`);
+      say(`${s.employees.find((e) => e.id === t.assigneeId)?.name ?? "Someone"} answered`, t.summary.replace(/[#*`|]/g, ""));
+    }
+  };
+  hub.on(() => { timer ??= setTimeout(look, 1500); });
+  setInterval(look, 30_000).unref();
+}
+
 /** Letting other computers in, or no longer: listen where that now calls for, without stopping the office. */
 function relisten(): void {
   if (listenOn() === listening) return;
@@ -339,6 +389,7 @@ server.listen(PORT, listening, async () => {
   void hub.refreshAccounts();
   setInterval(() => void hub.refreshAccounts(), ACCOUNTS_EVERY_MS).unref();
   await hub.restore();
+  watchNeeds();
   setInterval(() => { try { hub.sweep(); } catch (e: any) { console.error(`sweep: ${e?.message ?? e}`); } }, SWEEP_EVERY_MS).unref();
 });
 

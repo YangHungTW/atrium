@@ -38,7 +38,7 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
   mkdirSync(dir, { recursive: true });
   if (platform === "claude") {
     const mcp = join(dir, "mcp.json"), settings = join(dir, "settings.json");
-    writeFileSync(mcp, JSON.stringify({ mcpServers: { office: { command: process.execPath, args: [opts.office.script], env } } }));
+    writeFileSync(mcp, JSON.stringify({ mcpServers: { ...opts.mcp, office: { command: process.execPath, args: [opts.office.script], env } } }));
     // Only the project's settings plus these: the user's plugins cost ~100k tokens a turn.
     writeFileSync(settings, JSON.stringify({
       // The office tools are the office's own: never a question for the user, also in plan mode.

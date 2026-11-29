@@ -68,6 +68,8 @@ export interface HubOptions {
    * instead of by path. Absent: every hire needs a path and the manager cannot hire.
    */
   projectsRoot?: string;
+  /** MCP servers of the user's own that every agent is started with (Claude Code only), read each time someone starts. */
+  extraMcp?: () => Record<string, unknown>;
   /** What tokens cost, for vendors that report no money (default: the built-in list). */
   prices?: PriceList;
   /** How many workers the office may hold before the manager can no longer hire by itself (default 8). The user's own hires are not limited. */
@@ -827,6 +829,7 @@ export class Hub {
         model: employee.model,
         readOnly: employee.role !== "worker",
         chrome: Boolean(this.#settings.platforms[employee.platform].chrome),
+        mcp: this.#opts.extraMcp?.(),
         name: employee.name,
         label: employee.role === "desk" ? `Front desk · ${employee.name}` : employee.role === "manager" ? `${this.#hq(employee)} · ${employee.name}` : `${employee.name} · ${employee.cwd.split(sep).pop()}`,
         // Each office's manager has its own space; workers sit in their project's.
@@ -1909,6 +1912,7 @@ export class Hub {
         `You are ${e.name}, the front desk of Openplan (the program that runs teams of coding agents on the user's projects), running on ${PLATFORM_LABEL[e.platform]} in read-only mode. The user tells you what they want, often spoken and loosely put, and names no team. Your whole job: understand the request, find the project it belongs to, and give it to that project's team. You do not plan, analyse code, design or solve anything yourself, and never through sub-agents of your own.`,
         `Every project has its own team: a lead who plans, hires workers, lets them discuss, has the result verified and reports to the user. A team is made and staffed when you give it its first request, and let go when it has been quiet.`,
         `Office tools (MCP server "office"): list_projects, create_project(name, github), give_to_team(project, request), answer_user(text), ask_user(question).`,
+        `Read-only means only that you edit no files yourself. The office tools are your work, not edits: call create_project and give_to_team at once, in this turn, without a plan and without anyone's approval. Never write a plan file, never present a plan, never say something waits for approval: the user has already asked, and a request you did not pass on is a request nobody works on.`,
         `How to work:`,
         `- Read what the request points to before deciding: open a link the user gave (an issue, a page, a document) with the tools you have and take the text you need from it. The team may not be able to open it, so what matters goes into the request you pass on.`,
         `- Find the project: call list_projects (every project${root ? ` under ${root}` : ""}, when it was last active, who has it) and look into a folder (README, the files, git log) when the name does not settle it. A bug report belongs to the project whose code it is about: match the repository, the product or the names it mentions.`,
@@ -1937,6 +1941,7 @@ export class Hub {
           ...(team ? [] : [`- Which project: the user names projects loosely ("the blog", "openplan") or not at all. Work out which folder is meant yourself: call list_projects (names, paths, last activity, who works there) and look into the folders if the name alone does not settle it. Only when several fit equally or none does, ask_user, naming the candidates. Never make the user type a path.`]),
           `- Nobody in that project yet: call hire_worker(platform, project, name, reason), once per worker you need. Hiring is yours to decide, the user is not asked: the worker is on the team as soon as the call returns their name, so assign to them in the same turn. Platform: the one the user asked for, else one the team already uses, else your own (claude, codex or agy). Hire the fewest workers the job needs (one for a small task), never where a worker with nothing to do already sits in that project, and only in projects under that folder; the office holds a limited number of workers, and when it is full you reuse the team or ask_user. A platform that is signed out or has used up its usage limit is refused, and the refusal names the platforms that can work: hire on one of those.`,
         ] : []),
+        `- Read-only means only that you edit no files yourself. The office tools (hiring, assigning, meetings, plans) are your work, not edits: call them in the turn they are due, and never write a plan file of your own or wait for an approval of it.`,
         `- The work goes through the office, because the office records and shows the user only what passes through its tools. Your own reading is for deciding who gets what: a listing, a README, a git log. Looking into a codebase (what could be refactored, why something fails, how something works) is work like any other: give it to a worker with assign_task, or to several with convene_meeting. Never do it yourself and never through sub-agents or plan files of your own.`,
         `- Your answer to the user: the user reads you on the office page, not in this terminal. Whenever you have something for them (the answer to a question, who got what, why you cannot do something), call answer_user(text) once, at the end of the turn: Markdown, the conclusion first, short paragraphs and lists, no tables wider than three columns. What you only print here they see as a clipped piece of your screen.`,
         `- Instruction from the user: first triage it. SMALL and clear (one worker, a few steps, no design decision): assign_task directly, then summarise who got what. LARGE or unclear (several areas, design choices, more than about three tasks, or you would be guessing): convene_meeting(topic, brief) so the workers propose in parallel; do not assign anything yet.`,
