@@ -322,6 +322,12 @@ export interface Office {
    * question in its terminal.
    */
   allow?: string[];
+  /**
+   * Standing only: MCP servers of the user's that only this post's holder is started with (a
+   * mailbox, a messenger), by the names they have in the hub's MCP file. What a post reads is
+   * not handed to everyone who writes code.
+   */
+  servers?: string[];
   /** The team is being let go: its lead was asked for the handover (that task) at this time. */
   leaving?: { at: number; taskId: string; noted?: boolean };
 }

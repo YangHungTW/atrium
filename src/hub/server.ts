@@ -98,11 +98,20 @@ try {
  * so a change needs no restart of the hub, only a new hire.
  */
 const MCP_FILE = join(DATA_DIR, "mcp.json");
-function extraMcp(): Record<string, unknown> {
+function mcpFile(): { everyone: Record<string, unknown>; posts: Record<string, unknown> } {
+  const part = (x: unknown) => (x && typeof x === "object" ? Object.fromEntries(Object.entries(x).filter(([name]) => name !== "office")) : {});
   try {
-    const all = JSON.parse(readFileSync(MCP_FILE, "utf8"))?.mcpServers;
-    return all && typeof all === "object" ? Object.fromEntries(Object.entries(all).filter(([name]) => name !== "office")) : {};
-  } catch { return {}; }
+    const all = JSON.parse(readFileSync(MCP_FILE, "utf8"));
+    return { everyone: part(all?.mcpServers), posts: part(all?.postServers) };
+  } catch { return { everyone: {}, posts: {} }; }
+}
+/**
+ * What one agent is started with: the servers for everyone, and for a post's holder those of
+ * "postServers" that its post names (a mailbox is for whoever reads the mail, nobody else).
+ */
+function extraMcp(own: string[] = []): Record<string, unknown> {
+  const f = mcpFile();
+  return { ...f.everyone, ...Object.fromEntries(own.filter((n) => n in f.posts).map((n) => [n, f.posts[n]])) };
 }
 
 const hub = new Hub({
@@ -145,7 +154,7 @@ function settingsView() {
   return {
     settings: hub.settings,
     // The user's own MCP servers that agents are started with, and where they are written down.
-    mcp: { file: MCP_FILE, servers: Object.keys(extraMcp()) },
+    mcp: { file: MCP_FILE, servers: Object.keys(mcpFile().everyone), postServers: Object.keys(mcpFile().posts) },
     platforms: ALL_PLATFORMS.map((id) => ({ id, label: PLATFORM_LABEL[id], unsupported: UNSUPPORTED[id], signIn: SIGN_IN[id], account: accounts.find((a) => a.platform === id) })),
   };
 }
@@ -295,7 +304,7 @@ const server = createServer(async (req, res) => {
     if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled }); return json(res, 200, { routines: hub.routines }); }
     // Offices: make or change one (no id: a new one), or close one.
     if (name === "offices" && id === "remove") { hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
-    if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow }); return json(res, 200, officeView()); }
+    if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, servers: body.servers }); return json(res, 200, officeView()); }
     if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
     if (name === "office") return json(res, 200, { result: await officeTool(id, body) });
     if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role, office: typeof body.office === "string" ? body.office : undefined }));

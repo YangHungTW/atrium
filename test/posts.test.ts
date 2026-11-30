@@ -36,6 +36,7 @@ function company(store = new Store(":memory:")) {
   mkdirSync(join(root, "shop"), { recursive: true });
   const adapters: Fake[] = [];
   const hub = new Hub({
+    extraMcp: (own = []) => ({ tracker: {}, ...Object.fromEntries(own.map((n) => [n, {}])) }),
     store, projectsRoot: root, postsRoot: posts, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null",
     createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; },
   });
@@ -138,6 +139,9 @@ test("a post: a goal and no project; its holder is hired when work comes, works 
   assert.throws(() => hub.saveOffice({ id: hub.offices[0].id, allow: ["WebSearch"] }), /only a post/);
   assert.throws(() => hub.saveOffice({ id: mail.id, allow: ["rm -rf; x"] }), /not a tool name/);
   hub.saveOffice({ id: mail.id, allow: ["mcp__gmail__gmail_search", "WebSearch"] });
+  assert.throws(() => hub.saveOffice({ id: hub.offices[0].id, servers: ["gmail"] }), /only a post has MCP servers/);
+  hub.saveOffice({ id: mail.id, servers: ["gmail"] });
+  assert.deepEqual(Object.keys(adapters[0].started!.mcp!), ["tracker"], "the front desk is not given a post's mailbox");
   const { needs } = await import("../src/hub/needs.ts");
 
   const list = hub.deskProjects(desk.id) as any;
@@ -151,6 +155,7 @@ test("a post: a goal and no project; its holder is hired when work comes, works 
   assert.equal(a.started!.readOnly, false);
   assert.equal(a.started!.office.role, "post");
   assert.equal(a.started!.space, "Mail");
+  assert.deepEqual(Object.keys(a.started!.mcp!), ["tracker", "gmail"]);
   assert.deepEqual(a.started!.allow, [`Edit(/${holder.cwd}/**)`, `Write(/${holder.cwd}/**)`, "mcp__gmail__gmail_search", "WebSearch"]);
   assert.match(a.prompts[0], /You hold the post "Mail"[\s\S]*The goal of this post, in the user's words:\nSave me the time I spend reading mail\.[\s\S]*# Request from the user \(through the front desk\)\nWhat needs me today\?/);
   assert.equal(needs(hub).filter((n) => n.kind === "setup").length, 0, "a post without projects is as it should be");

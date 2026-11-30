@@ -72,7 +72,7 @@ export interface HubOptions {
   /** Where the posts (offices that hold a lasting duty and no project) keep their own folders, one each. Absent: no posts. */
   postsRoot?: string;
   /** MCP servers of the user's own that every agent is started with (Claude Code only), read each time someone starts. */
-  extraMcp?: () => Record<string, unknown>;
+  extraMcp?: (own?: string[]) => Record<string, unknown>;
   /** What tokens cost, for vendors that report no money (default: the built-in list). */
   prices?: PriceList;
   /** How many workers the office may hold before the manager can no longer hire by itself (default 8). The user's own hires are not limited. */
@@ -337,7 +337,7 @@ export class Hub {
    * own). Throws, changing nothing, when a project is another office's or people of another
    * office work in it.
    */
-  saveOffice(input: { id?: string; name?: string; projects?: string[]; maxConcurrent?: number | null; goal?: string | null; standing?: boolean; allow?: string[] }): Office {
+  saveOffice(input: { id?: string; name?: string; projects?: string[]; maxConcurrent?: number | null; goal?: string | null; standing?: boolean; allow?: string[]; servers?: string[] }): Office {
     const was = input.id ? this.#offices.get(input.id) : undefined;
     if (input.id && !was) throw new Error(`no office ${input.id}`);
     const next: Office = was ? structuredClone(was) : { id: randomUUID().slice(0, 8), name: "", projects: [] };
@@ -362,6 +362,14 @@ export class Hub {
       const bad = allow.find((x) => x.length > 200 || !/^[A-Za-z_][\w .:*()/~=,@-]*$/.test(x));
       if (bad) throw new Error(`not a tool name: ${bad}`);
       next.allow = allow.length ? allow.slice(0, 80) : undefined;
+    }
+    if (input.servers !== undefined) {
+      if (!next.standing) throw new Error("only a post has MCP servers of its own");
+      if (!Array.isArray(input.servers)) throw new Error("servers must be a list of names");
+      const servers = [...new Set(input.servers.map((x) => String(x).trim()).filter(Boolean))];
+      const bad = servers.find((x) => !/^[A-Za-z0-9][\w.-]{0,63}$/.test(x));
+      if (bad) throw new Error(`not an MCP server's name: ${bad}`);
+      next.servers = servers.length ? servers : undefined;
     }
     if (input.projects !== undefined) {
       if (!Array.isArray(input.projects)) throw new Error("projects must be a list of names or paths");
@@ -1007,7 +1015,7 @@ export class Hub {
         readOnly: employee.role !== "worker" && !post,
         allow: post ? [`Edit(/${own}/**)`, `Write(/${own}/**)`, ...(post.allow ?? [])] : undefined,
         chrome: Boolean(this.#settings.platforms[employee.platform].chrome),
-        mcp: this.#opts.extraMcp?.(),
+        mcp: this.#opts.extraMcp?.(post?.servers),
         name: employee.name,
         label: employee.role === "desk" ? `Front desk · ${employee.name}` : post ? `${post.name} · ${employee.name}` : employee.role === "manager" ? `${this.#hq(employee)} · ${employee.name}` : `${employee.name} · ${employee.cwd.split(sep).pop()}`,
         // Each office's manager has its own space; workers sit in their project's.
