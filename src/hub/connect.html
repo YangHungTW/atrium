@@ -25,7 +25,7 @@ button:hover { border-color: var(--muted); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 button.small { min-height: 30px; padding: 3px 10px; font-size: 13px; }
 button.danger { color: var(--bad); }
-textarea, input { font: inherit; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; max-width: 100%; }
+textarea, input, select { font: inherit; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; max-width: 100%; }
 textarea { width: 100%; resize: vertical; font: 14px/1.5 var(--mono); }
 textarea:focus, input:focus, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 h1 { font-size: 18px; margin: 0; } h2 { font-size: 16px; margin: 0; font-family: var(--mono); }
@@ -106,7 +106,7 @@ function connection(c) {
   const can = D.local, change = (patch, done) => act(c.id, () => api("/api/connections/update", { id: c.id, ...patch }), done);
   const flip = (list, x, on) => (on ? [...new Set([...list, x])] : list.filter((y) => y !== x));
   const el = h("details", { class: "card", open: shown.has(c.id) },
-    h("summary", {}, h("h2", {}, c.name), h("span", { class: "grow muted small own" }, c.label === c.name ? "" : c.label),
+    h("summary", {}, h("h2", {}, c.name), h("span", { class: "grow muted small own" }, [c.label === c.name ? "" : c.label, c.account].filter(Boolean).join(" · ")),
       !c.enabled ? pill("off") : c.error ? pill("does not start", "bad") : pill(tr(c.tools.length + " of " + c.known.length + " tools open"), c.tools.length ? "ok" : "warn"),
       pill(c.everyone ? "every office" : c.offices.length ? tr(c.offices.length + " offices") : "no office yet", c.everyone || c.offices.length ? "" : "warn")),
     c.error ? h("div", { class: "note bad own" }, c.error) : null,
@@ -135,17 +135,27 @@ function connection(c) {
 
 function offer(x) {
   const key = (f) => "f-" + x.source + "-" + f, val = (f) => drafts.get(key(f)) || "";
-  const inputs = [{ key: "name", label: "name it (empty: " + x.label + ")" }, ...x.fields].map((f) => {
+  const free = x.fields.flatMap((f) => (f.choices || []).filter((c) => !c.connected));
+  const full = x.once ? x.connected > 0 : x.fields.some((f) => f.choices) && !free.length;
+  const inputs = [...x.fields, { key: "name" }].map((f) => {
+    if (f.choices) {
+      // One of what was found on this computer: the first that is not connected yet stands chosen.
+      if (!f.choices.some((c) => c.value === val(f.key) && !c.connected)) drafts.set(key(f.key), free[0]?.value || "");
+      const pick = h("select", { "aria-label": f.label }, f.choices.map((c) => h("option", { value: c.value, disabled: c.connected, selected: c.value === val(f.key) }, h("span", { class: "own" }, c.label), c.connected ? " ✓" : "")));
+      pick.addEventListener("change", () => drafts.set(key(f.key), pick.value));
+      return pick;
+    }
     const el = h("input", { class: "grow", type: f.secret ? "password" : "text", autocomplete: "off", value: val(f.key) });
-    el.placeholder = f.key === "name" ? tr("its name here (empty: {0})").replace("{0}", x.label) : tr(f.label);
+    el.placeholder = f.key === "name" ? tr("its name here (optional)") : tr(f.label);
     el.addEventListener("input", () => drafts.set(key(f.key), el.value));
     return el;
   });
   const add = () => act(x.source, () => api("/api/connections", { source: x.source, name: val("name"), fields: Object.fromEntries(x.fields.map((f) => [f.key, val(f.key)])) }).then((r) => { for (const k of [...drafts.keys()]) if (k.startsWith("f-" + x.source + "-")) drafts.delete(k); const made = r.connections.at(-1); if (made) shown.add(made.id); return r; }), "Connected. Choose who may use it.");
   return h("section", { class: "card" },
-    h("div", { class: "row" }, h("h2", {}, x.label), x.connected ? pill("connected", "ok") : null),
+    h("div", { class: "row" }, h("h2", {}, x.label), x.connected ? pill(x.once ? "connected" : tr(x.connected + " connected"), "ok") : null,
+      x.fields.some((f) => f.choices && !f.choices.length) ? pill("none found on this computer", "warn") : null),
     h("div", { class: "muted small" }, x.note),
-    D.local ? h("div", { class: "row" }, inputs, h("button", { class: "primary", disabled: busy === x.source, onclick: add }, busy === x.source ? "Connecting…" : x.connected ? "Connect another" : "Connect")) : null);
+    D.local && !full ? h("div", { class: "row" }, inputs, h("button", { class: "primary", disabled: busy === x.source, onclick: add }, busy === x.source ? "Connecting…" : x.connected ? "Connect another" : "Connect")) : null);
 }
 
 function render() {

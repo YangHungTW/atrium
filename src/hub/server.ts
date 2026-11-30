@@ -25,7 +25,7 @@ import { answerNeed, needs } from "./needs.ts";
 import { listReviews, reviewOf } from "./review.ts";
 import { Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback } from "./login.ts";
 import { Terminals } from "./term.ts";
-import { Connections, type Launch } from "./connect.ts";
+import { Connections, kinds, type Launch } from "./connect.ts";
 import type { Platform } from "../core/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -128,7 +128,7 @@ function extraMcp(own: string[] = []): Record<string, unknown> {
 
 const store = new Store(join(DATA_DIR, "openplan.sqlite"));
 // The user's accounts and services: started here, used by agents through the office.
-const connections = new Connections({ store, file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; } });
+const connections = new Connections({ store, kinds: kinds(DATA_DIR), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; } });
 const officeOf = (agentId: string) => hub.snapshot().employees.find((e) => e.id === agentId)?.officeId ?? "main";
 const connectView = (local: boolean) => ({ local, connections: connections.list, catalog: connections.catalog, offices: hub.offices.map((o) => ({ id: o.id, name: o.name, standing: Boolean(o.standing), team: Boolean(o.team) })) });
 

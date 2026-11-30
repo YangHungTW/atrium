@@ -3,6 +3,9 @@
 // any vendor asks the office to use one, and the hub decides whether that agent's office may,
 // and whether that tool was opened. So a secret never reaches an agent, and what a connection
 // may do is the same whoever asks.
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { JsonRpcProcess } from "../adapters/jsonrpc.ts";
 
 export interface Launch {
@@ -17,8 +20,22 @@ export interface Kind {
   label: string;
   /** One line for the page: what it is, and where the user gets what it asks for. */
   note: string;
-  fields: { key: string; label: string; secret?: boolean }[];
+  fields: Field[];
   launch(fields: Record<string, string>): Launch;
+  /** Whether it can be connected on this computer at all (what it runs with is installed). */
+  available?: () => boolean;
+  /** A tool of its own that says whose account this is; the first mail address in its answer is shown on the page. */
+  identify?: string;
+  /** What a connection of it is called when the user gives no name. */
+  name?: (fields: Record<string, string>) => string;
+}
+
+export interface Field {
+  key: string;
+  label: string;
+  secret?: boolean;
+  /** One of these, found on this computer (the accounts already signed in), instead of something typed. */
+  choices?: () => { value: string; label: string }[];
 }
 
 export interface ToolInfo {
@@ -45,9 +62,22 @@ export interface Connection {
   enabled: boolean;
   /** What it offered when it was last asked. */
   known: ToolInfo[];
+  /** Whose account it is, where the service says. */
+  account?: string;
   error?: string;
   checkedAt?: number;
   createdAt: number;
+}
+
+export interface CatalogEntry {
+  source: string;
+  label: string;
+  note: string;
+  fields: { key: string; label: string; secret?: boolean; choices?: { value: string; label: string; connected: boolean }[] }[];
+  /** How many connections of it there are. */
+  connected: number;
+  /** There is nothing to tell two connections of it apart: one is all there can be. */
+  once: boolean;
 }
 
 /** What a page may see of a connection: everything but what signs it in. */
@@ -69,7 +99,39 @@ export interface ConnectOptions {
   callMs?: number;
 }
 
-/** The services the page knows how to start. */
+/**
+ * The services the page knows how to start. `dataDir` is the hub's own folder: what a service
+ * keeps for itself goes there, and LINE's connector is installed there.
+ */
+export function kinds(dataDir: string, home = homedir()): Kind[] {
+  const yomi = join(dataDir, "tools", "yomi", "node_modules", "@rikaidev", "yomi", "run.mjs");
+  // A Gmail account is a folder of the Gmail connector's with a sign-in in it: ~/.gmail-mcp, ~/.gmail-mcp-work, …
+  const gmail = () => {
+    try { return readdirSync(home).filter((d) => /^\.gmail-mcp(-[a-z0-9-]+)?$/.test(d) && existsSync(join(home, d, "token.json"))).sort().map((d) => ({ value: join(home, d), label: d.replace(/^\.gmail-mcp-?/, "") || "default" })); } catch { return []; }
+  };
+  return [
+    {
+      id: "gmail",
+      label: "Gmail",
+      note: "One connection per Google account. The accounts offered are the ones already signed in on this computer; another is signed in once in a terminal: GMAIL_MCP_CONFIG_DIR=~/.gmail-mcp-<name> npx @dev-hitesh-gupta/gmail-mcp-server auth (with its credentials.json in that folder).",
+      fields: [{ key: "dir", label: "Account", choices: gmail }],
+      launch: (f) => ({ command: "npx", args: ["@dev-hitesh-gupta/gmail-mcp-server"], env: { GMAIL_MCP_CONFIG_DIR: f.dir } }),
+      identify: "gmail_get_profile",
+      name: (f) => `gmail-${gmail().find((c) => c.value === f.dir)?.label ?? "account"}`,
+    },
+    {
+      id: "line",
+      label: "LINE",
+      note: "Your LINE account, through Yomi. LINE lets one computer be signed in at a time; sign in once in a terminal: node data/tools/yomi/node_modules/@rikaidev/yomi/run.mjs login.",
+      fields: [],
+      available: () => existsSync(yomi),
+      launch: () => { const dir = join(dataDir, "connections", "line"); mkdirSync(dir, { recursive: true }); return { command: process.execPath, args: [yomi, "serve"], env: { YOMI_INDEX_DB_PATH: join(dir, "yomi-index.db"), YOMI_NO_UPDATE_CHECK: "1" } }; },
+    },
+    ...KINDS,
+  ];
+}
+
+/** The services that need nothing of this computer but what the user types in. */
 export const KINDS: Kind[] = [
   {
     id: "notion",
@@ -131,11 +193,15 @@ export class Connections {
   }
 
   /** What can be connected: the services the page knows, and what the hub's MCP file holds. */
-  get catalog(): { source: string; label: string; note: string; fields: Kind["fields"]; connected: boolean }[] {
-    const has = (source: string) => this.#all.some((c) => c.source === source);
+  get catalog(): CatalogEntry[] {
+    const of = (source: string) => this.#all.filter((c) => c.source === source);
     return [
-      ...Object.keys(this.#opts.file()).map((name) => ({ source: `file:${name}`, label: name, note: "Set up on this computer, in the hub's MCP file.", fields: [], connected: has(`file:${name}`) })),
-      ...this.#kinds.map((k) => ({ source: `kind:${k.id}`, label: k.label, note: k.note, fields: k.fields, connected: has(`kind:${k.id}`) })),
+      ...this.#kinds.filter((k) => k.available?.() ?? true).map((k) => {
+        const mine = of(`kind:${k.id}`);
+        const fields = k.fields.map((f) => ({ key: f.key, label: f.label, secret: f.secret, choices: f.choices?.().map((c) => ({ ...c, connected: mine.some((m) => m.fields[f.key] === c.value) })) }));
+        return { source: `kind:${k.id}`, label: k.label, note: k.note, fields, connected: mine.length, once: !k.fields.length };
+      }),
+      ...Object.keys(this.#opts.file()).map((name) => ({ source: `file:${name}`, label: name, note: "Set up on this computer, in the hub's MCP file.", fields: [], connected: of(`file:${name}`).length, once: true })),
     ];
   }
 
@@ -162,15 +228,20 @@ export class Connections {
     const source = String(input.source ?? "");
     const entry = this.catalog.find((x) => x.source === source);
     if (!entry) throw new Error("that is not something this hub can connect");
-    const name = slug(String(input.name || entry.label));
-    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)) throw new Error("a connection's name is short: lowercase letters, digits and dashes, at most 40");
-    if (this.#all.some((c) => c.name === name)) throw new Error(`there is already a connection "${name}"`);
+    const kind = this.#kinds.find((k) => `kind:${k.id}` === source);
+    if (entry.once && entry.connected) throw new Error(`${entry.label} is already connected`);
+    const given = Object.fromEntries(entry.fields.map((f) => [f.key, String(input.fields?.[f.key] ?? "").trim()]));
+    const name = slug(String(input.name || (entry.fields.every((f) => given[f.key]) && kind?.name?.(given)) || entry.label));
     const fields: Record<string, string> = {};
     for (const f of entry.fields) {
       const v = String(input.fields?.[f.key] ?? "").trim();
       if (!v) throw new Error(`${entry.label} needs: ${f.label}`);
+      if (f.choices && !f.choices.some((c) => c.value === v)) throw new Error(`${entry.label}: that ${f.label.toLowerCase()} is not one found on this computer`);
+      if (f.choices?.find((c) => c.value === v)?.connected) throw new Error(`${entry.label}: that ${f.label.toLowerCase()} is already connected`);
       fields[f.key] = v;
     }
+    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)) throw new Error("a connection's name is short: lowercase letters, digits and dashes, at most 40");
+    if (this.#all.some((c) => c.name === name)) throw new Error(`there is already a connection "${name}"`);
     const c: Connection = { id: Math.random().toString(16).slice(2, 10), name, source, fields, everyone: input.everyone === true, offices: (input.offices ?? []).map(String), tools: [], enabled: true, known: [], createdAt: Date.now() };
     this.#all.push(c);
     await this.#look(c);
@@ -222,6 +293,13 @@ export class Connections {
       c.known = (listed?.tools ?? []).map((t: any) => ({ name: String(t.name), description: String(t.description ?? "").replace(/\s+/g, " ").slice(0, 400), schema: t.inputSchema ?? { type: "object" }, reads: reads(t) }));
       c.tools = c.tools.filter((t) => c.known.some((k) => k.name === t));
       delete c.error;
+      // Whose account it is, said by the service itself: for the page, so that two of a kind can be told apart.
+      const who = this.#kinds.find((k) => `kind:${k.id}` === c.source)?.identify;
+      if (who && c.known.some((t) => t.name === who)) {
+        const said = await this.#within(run.proc.request("tools/call", { name: who, arguments: {} }), "it did not say whose it is").catch(() => undefined);
+        const address = /[\w.+-]+@[\w-]+(\.[\w-]+)+/.exec(JSON.stringify(said ?? ""))?.[0];
+        if (address) c.account = address;
+      }
     } catch (err: any) {
       c.error = String(err?.message ?? err).slice(0, 400);
       this.#stop(c.id);

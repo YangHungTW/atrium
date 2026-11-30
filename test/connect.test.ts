@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Connections, reads, type Kind } from "../src/hub/connect.ts";
+import { mkdirSync } from "node:fs";
+import { Connections, kinds, reads, type Kind } from "../src/hub/connect.ts";
 import { tmp } from "./repo.ts";
 
 /** A small MCP server: it reads mail, could send it, and says which secret it was started with. */
@@ -52,7 +53,7 @@ test("a connection: started by the hub with what the user filled in, only its re
   process.env.OPENPLAN_SECRET_OF_THE_HUB = "do-not-leak";
   const w = world(), c = w.make();
   try {
-    assert.deepEqual(c.catalog.map((x) => [x.source, x.connected]), [["file:local", false], ["file:broken", false], ["kind:fake", false]]);
+    assert.deepEqual(c.catalog.map((x) => [x.source, x.connected, x.once]), [["kind:fake", 0, false], ["file:local", 0, true], ["file:broken", 0, true]]);
     await assert.rejects(c.add({ source: "kind:fake", fields: {} }), /Fake mail needs: Token/);
     await assert.rejects(c.add({ source: "kind:shell", fields: {} }), /not something this hub can connect/);
 
@@ -110,4 +111,48 @@ test("a connection that does not start is kept, with why, and can be tried again
     assert.equal(local.error, undefined);
     assert.equal(await c.call("main", "local", "mail_search", { query: "a" }), "found: a");
   } finally { c.close(); }
+});
+
+test("a service with accounts: one service, a connection per account found on this computer, each told apart by whose it is", async () => {
+  const kept = new Map<string, unknown>(), script = server();
+  const store = { get: (k: string) => kept.get(k), set: (k: string, v: unknown) => void kept.set(k, structuredClone(v)) };
+  let found = [{ value: "/a/personal", label: "personal" }, { value: "/a/work", label: "work" }];
+  const mail: Kind = {
+    id: "mail", label: "Mail", note: "", fields: [{ key: "dir", label: "Account", choices: () => found }], identify: "whoami",
+    name: (f) => `mail-${found.find((c) => c.value === f.dir)?.label}`,
+    launch: (f) => ({ command: process.execPath, args: [script], env: { FAKE_TOKEN: `${f.dir.split("/").pop()}@example.com` } }),
+  };
+  const chat: Kind = { id: "chat", label: "Chat", note: "", fields: [], launch: () => ({ command: process.execPath, args: [script] }) };
+  const hidden: Kind = { ...chat, id: "hidden", available: () => false };
+  const c = new Connections({ store, file: () => ({}), kinds: [mail, chat, hidden], callMs: 5000 });
+  try {
+    assert.deepEqual(c.catalog.map((x) => x.source), ["kind:mail", "kind:chat"], "what cannot run on this computer is not offered");
+    await assert.rejects(c.add({ source: "kind:mail", fields: { dir: "/etc" } }), /not one found on this computer/);
+    const a = await c.add({ source: "kind:mail", fields: { dir: "/a/personal" } });
+    assert.deepEqual([a.name, a.label, a.account], ["mail-personal", "Mail", "personal@example.com"]);
+    await assert.rejects(c.add({ source: "kind:mail", fields: { dir: "/a/personal" } }), /already connected/);
+    const b = await c.add({ source: "kind:mail", fields: { dir: "/a/work" } });
+    assert.deepEqual([b.name, b.account], ["mail-work", "work@example.com"]);
+    const entry = c.catalog[0];
+    assert.deepEqual([entry.connected, entry.once, entry.fields[0].choices!.map((x) => x.connected)], [2, false, [true, true]]);
+    // A service with nothing to tell two of it apart is connected once.
+    assert.equal((await c.add({ source: "kind:chat" })).name, "chat");
+    await assert.rejects(c.add({ source: "kind:chat", name: "second" }), /Chat is already connected/);
+  } finally { c.close(); }
+});
+
+test("the built-in services: Gmail offers the accounts signed in on this computer, LINE is there once its connector is installed", () => {
+  const home = tmp("openplan-home-"), data = tmp("openplan-data-");
+  for (const d of [".gmail-mcp-work", ".gmail-mcp-personal", ".gmail-mcp-empty"]) mkdirSync(join(home, d));
+  writeFileSync(join(home, ".gmail-mcp-work", "token.json"), "{}");
+  writeFileSync(join(home, ".gmail-mcp-personal", "token.json"), "{}");
+  const all = kinds(data, home), gmail = all.find((k) => k.id === "gmail")!, line = all.find((k) => k.id === "line")!;
+  assert.deepEqual(gmail.fields[0].choices!().map((c) => c.label), ["personal", "work"], "a folder without a sign-in is no account");
+  assert.equal(gmail.name!({ dir: join(home, ".gmail-mcp-work") }), "gmail-work");
+  assert.deepEqual(gmail.launch({ dir: "/x" }).env, { GMAIL_MCP_CONFIG_DIR: "/x" });
+  assert.equal(line.available!(), false);
+  mkdirSync(join(data, "tools/yomi/node_modules/@rikaidev/yomi"), { recursive: true });
+  writeFileSync(join(data, "tools/yomi/node_modules/@rikaidev/yomi/run.mjs"), "");
+  assert.equal(line.available!(), true);
+  assert.match(line.launch({}).env!.YOMI_INDEX_DB_PATH, /connections\/line\/yomi-index\.db$/);
 });
