@@ -137,7 +137,7 @@ function offer(x) {
   const key = (f) => "f-" + x.source + "-" + f, val = (f) => drafts.get(key(f)) || "";
   const inputs = [{ key: "name", label: "name it (empty: " + x.label + ")" }, ...x.fields].map((f) => {
     const el = h("input", { class: "grow", type: f.secret ? "password" : "text", autocomplete: "off", value: val(f.key) });
-    el.placeholder = f.key === "name" ? tr("its name here (empty: {0})").replace("{0}", x.label) : f.label;
+    el.placeholder = f.key === "name" ? tr("its name here (empty: {0})").replace("{0}", x.label) : tr(f.label);
     el.addEventListener("input", () => drafts.set(key(f.key), el.value));
     return el;
   });
