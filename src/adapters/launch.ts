@@ -53,6 +53,10 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     args.push(opts.chrome ? "--chrome" : "--no-chrome");
     // A manager's work goes through the office: no sub-agents of its own, which the office would neither see nor record.
     if (opts.readOnly) args.push("--permission-mode", "plan", "--disallowedTools", "Agent,Task");
+    // Whoever holds a post reads what strangers wrote (mail, messages, pages): what the user did
+    // not allow it is refused, never left to the CLI's own judgement of what is safe. Refused and
+    // not asked: it works while nobody is there, and a question would only hold it up.
+    else if (opts.allow) args.push("--permission-mode", "dontAsk", "--disallowedTools", "Agent,Task");
     if (opts.model) args.push("--model", opts.model);
     return args;
   }

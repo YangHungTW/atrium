@@ -161,7 +161,7 @@ test("a post: a goal and no project; its holder is hired when work comes, works 
   assert.equal(needs(hub).filter((n) => n.kind === "setup").length, 0, "a post without projects is as it should be");
   // What it may use without asking reaches Claude Code's own permissions.
   const args = vendorArgs("claude", tmp("openplan-launch-"), a.started!);
-  assert.ok(!args.includes("plan"));
+  assert.equal(args[args.indexOf("--permission-mode") + 1], "dontAsk", "what it was not allowed is refused, not judged by the CLI");
 
   assert.match(hub.answerUser(holder.id, "Two mails need you."), /The user has it/);
   a.finish();

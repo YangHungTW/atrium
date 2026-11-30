@@ -318,8 +318,8 @@ export interface Office {
   standing?: boolean;
   /**
    * Standing only: what its holder may use without being asked, as Claude Code names
-   * permissions ("WebSearch", "mcp__gmail-personal__gmail_search"). Everything else stays a
-   * question in its terminal.
+   * permissions ("WebSearch", "mcp__gmail-personal__gmail_search"). Everything else is refused: it works
+   * while nobody is there to ask.
    */
   allow?: string[];
   /**
