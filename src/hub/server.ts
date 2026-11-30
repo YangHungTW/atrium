@@ -99,7 +99,10 @@ try {
  */
 const MCP_FILE = join(DATA_DIR, "mcp.json");
 function mcpFile(): { everyone: Record<string, unknown>; posts: Record<string, unknown> } {
-  const part = (x: unknown) => (x && typeof x === "object" ? Object.fromEntries(Object.entries(x).filter(([name]) => name !== "office")) : {});
+  // A server started as a command (npx, uvx) is looked up on the PATH the hub itself has: an
+  // agent's terminal may have a shorter one, on which the command is not found.
+  const withPath = (v: any) => (v && typeof v === "object" && typeof v.command === "string" && process.env.PATH ? { ...v, env: { PATH: process.env.PATH, ...(v.env ?? {}) } } : v);
+  const part = (x: unknown) => (x && typeof x === "object" ? Object.fromEntries(Object.entries(x).filter(([name]) => name !== "office").map(([name, v]) => [name, withPath(v)])) : {});
   try {
     const all = JSON.parse(readFileSync(MCP_FILE, "utf8"));
     return { everyone: part(all?.mcpServers), posts: part(all?.postServers) };
