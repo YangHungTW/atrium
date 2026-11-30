@@ -73,6 +73,8 @@ export interface HubOptions {
   postsRoot?: string;
   /** MCP servers of the user's own that every agent is started with (Claude Code only), read each time someone starts. */
   extraMcp?: (own?: string[]) => Record<string, unknown>;
+  /** What an agent of this office is told about the user's accounts and services it may use through the office. */
+  connections?: (officeId: string) => string[];
   /** What tokens cost, for vendors that report no money (default: the built-in list). */
   prices?: PriceList;
   /** How many workers the office may hold before the manager can no longer hire by itself (default 8). The user's own hires are not limited. */
@@ -2169,7 +2171,8 @@ export class Hub {
     const says = this.settings.language === "zh-TW"
       ? "Language: the user reads Traditional Chinese as written in Taiwan (繁體中文，台灣用語). Write everything the user reads in it: answers, questions, reports, and the titles and acceptance criteria of plans and items. Code, commands, commit messages, file names and identifiers stay as the project has them."
       : "Language: write everything the user reads (answers, questions, reports, plan and item titles) in English.";
-    return `${this.#briefing(e, t)}\n\n${says}`;
+    const reach = this.#opts.connections?.(e.officeId ?? "main") ?? [];
+    return `${this.#briefing(e, t)}\n\n${[...reach, says].join("\n\n")}`;
   }
 
   #briefing(e: Employee, t: Task): string {

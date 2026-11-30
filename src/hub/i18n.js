@@ -208,6 +208,26 @@ const I18N = (() => {
     "No approved plans yet. A plan shows up here once you approve it; when it is done, this is where you read it before landing.": "還沒有核准過的計畫。計畫核准後會出現在這裡；完成時，合併之前就在這裡讀它。",
     "There is no plan at this address (it may be from an earlier run of the hub).": "這個網址沒有計畫（可能是 hub 上一次執行時的）。", "All plans": "所有計畫",
 
+    // ---- the connections ----
+    "Connect": "連接", "Openplan connections": "Openplan 連接", "Connected": "已連接", "Can be connected": "可以連接的", "Nothing is connected yet.": "還沒有連接任何服務。",
+    "Your accounts and services, connected to the office. The office starts each one and keeps what signs it in; agents of every vendor use it through the office, and never see the sign-in. You choose which offices may use a connection, and which of its tools are open.": "你的帳號和服務，連接到辦公室。每個連接由辦公室啟動並保管登入資料；各平台的 agent 都透過辦公室使用，看不到登入資料。哪些辦公室能用、開放哪些工具，由你決定。",
+    "You are signed in from another computer: connections are shown here, and changed only on the computer the office runs on.": "你是從另一台電腦登入的：這裡只能看，連接要在辦公室所在的那台電腦上修改。",
+    "does not start": "無法啟動", "{#0} of {#1} tools open": "{1} 個工具中開放 {0} 個", "every office": "所有辦公室", "{#0} offices": "{0} 間辦公室", "no office yet": "還沒指定辦公室",
+    "Who may use it": "誰可以用", "Every office, every agent": "所有辦公室的所有 agent", "post": "職位",
+    "Every agent of every project can use the open tools below. Keep to one office what holds your own mail or messages.": "每個專案的每個 agent 都能用下面開放的工具。放著你的信件或訊息的連接，請只開給一間辦公室。",
+    "Open tools": "開放的工具",
+    "Only what reads is opened when a service is connected. A tool that changes something (sends, deletes, marks) is opened here, by you.": "連接時只會開放讀取類的工具。會改動東西的工具（寄送、刪除、標記）要由你在這裡打開。",
+    "Open {0} on {1}? It can change things in that account, and whoever may use this connection may then use it without asking you.": "要在 {1} 上開放 {0} 嗎？它能改動那個帳號裡的東西，之後可以用這個連接的人不用問你就能用它。",
+    "changes things": "會改動", "It has not said what it offers yet. Test it.": "它還沒回報提供哪些工具。請按測試。",
+    "Test": "測試", "Tested.": "已測試。", "Working…": "處理中…", "Turn off": "停用", "Turn on": "啟用", "checked {0}": "檢查於 {0}",
+    "Disconnect": "中斷連接", "Disconnect {0}? What signed it in is dropped from the office.": "要中斷 {0} 嗎？辦公室會丟掉它的登入資料。", "Disconnected.": "已中斷連接。",
+    "its name here (empty: {0})": "在這裡的名稱（留空：{0}）", "Connected. Choose who may use it.": "已連接。請選擇誰可以用。", "connected": "已連接",
+    "Connecting…": "連接中…", "Connect another": "再連一個",
+    "Set up on this computer, in the hub's MCP file.": "已在這台電腦上設定好（在 hub 的 MCP 檔裡）。",
+    "Notion's own MCP server. In Notion: Settings, Connections, Develop or manage integrations, New integration; copy its secret, then share the pages it is to see with the integration.": "Notion 官方的 MCP server。在 Notion：設定 › 連接 › 開發或管理整合 › 新增整合；複製它的密鑰，再把要讓它看的頁面分享給這個整合。",
+    "Integration secret (ntn_…)": "整合密鑰（ntn_…）",
+    "A service that is not listed is added to the hub's MCP file on this computer (data/mcp.json, under postServers); it then shows here to connect.": "清單上沒有的服務，要在這台電腦上加進 hub 的 MCP 檔（data/mcp.json 的 postServers）；加了之後會出現在這裡。",
+
     // ---- signing in ----
     "This office runs on another computer. Its password, please.": "這間辦公室在另一台電腦上執行。請輸入它的密碼。", "Password": "密碼", "Sign in": "登入",
     "That did not work.": "沒有成功。", "The office does not answer.": "辦公室沒有回應。", "wrong password": "密碼錯誤",

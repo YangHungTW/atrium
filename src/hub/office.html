@@ -265,7 +265,7 @@ function render() {
   const t = theme();
   const top = h("header", { class: "top" },
     h("h1", {}, "Openplan"),
-    h("div", { class: "seg" }, h("span", { class: "on" }, "Office"), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills")),
+    h("div", { class: "seg" }, h("span", { class: "on" }, "Office"), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("a", { href: "/connect" }, "Connect")),
     h("div", { class: "grow" }),
     D && D.login.remote ? h("button", { onclick: () => api("/api/login/out", {}).then(() => location.replace("/login")) }, "Sign out") : null,
     D ? h("button", { title: "What the screens are written in, and what the agents write to you in", onclick: () => patch({ language: D.settings.language === "zh-TW" ? "en" : "zh-TW" }) }, D.settings.language === "zh-TW" ? "English" : "中文") : null,

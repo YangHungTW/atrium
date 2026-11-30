@@ -126,7 +126,7 @@ function render() {
   document.title = tr("Openplan skills");
   document.getElementById("app").replaceChildren(
     h("header", { class: "top" }, h("h1", {}, "Openplan"),
-      h("div", { class: "seg" }, h("a", { href: "/" }, "Office"), h("a", { href: "/review" }, "Review"), h("span", { class: "on" }, "Skills"))),
+      h("div", { class: "seg" }, h("a", { href: "/" }, "Office"), h("a", { href: "/review" }, "Review"), h("span", { class: "on" }, "Skills"), h("a", { href: "/connect" }, "Connect"))),
     h("main", {},
       h("div", { class: "muted small" }, "How you want a kind of work done, written down once. Every agent is told which exist and reads one before that kind of work. Agents write them when you say \"keep this as a skill\"."),
       said ? h("div", { class: "note" + (said.bad ? " bad" : "") }, said.text) : null,

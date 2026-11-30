@@ -26,7 +26,17 @@ const REMEMBER = {
   inputSchema: { type: "object", properties: { text: str, scope: { type: "string", enum: ["office", "global"], description: "office (default): this office's own memory. global: given to everyone in every office; only when the user said so." }, replace: { type: "boolean", description: "true: text replaces the whole memory (to tidy it when it has grown too long)." } }, required: ["text"] },
 };
 
+// The user's accounts and services. The hub keeps what signs them in and decides what each office may do with them.
+const CONNECTIONS = { name: "connections", description: "List the user's accounts and services (mail, chat, notes) your office may use through the office, with the tools of each that are open and the arguments they take.", inputSchema: { type: "object", properties: {} } };
+const USE_CONNECTION = {
+  name: "use_connection",
+  description: "Use one tool of one of the connections that connections() lists. The office runs it and gives you what came back. A tool that was not opened is refused: say so in your answer.",
+  inputSchema: { type: "object", properties: { connection: { type: "string", description: "The connection's name." }, tool: { type: "string", description: "One of its open tools." }, args: { type: "object", description: "The tool's arguments, as connections() shows them." } }, required: ["connection", "tool"] },
+};
+
 const WORKER_TOOLS = [
+  CONNECTIONS,
+  USE_CONNECTION,
   LIST_COLLEAGUES,
   READ_SKILL,
   {
@@ -52,6 +62,8 @@ const WORKER_TOOLS = [
 ];
 
 const MANAGER_TOOLS = [
+  CONNECTIONS,
+  USE_CONNECTION,
   LIST_COLLEAGUES,
   {
     name: "list_projects",
@@ -150,6 +162,8 @@ const MANAGER_TOOLS = [
 
 const ANSWER_USER = MANAGER_TOOLS.find((t) => t.name === "answer_user")!, ASK_USER = MANAGER_TOOLS.find((t) => t.name === "ask_user")!;
 const DESK_TOOLS = [
+  CONNECTIONS,
+  USE_CONNECTION,
   {
     name: "list_projects",
     description: "Every project of the user: name, path, last activity, and the team that has it (lead, workers, plans under way).",
@@ -194,7 +208,7 @@ const DESK_TOOLS = [
   ASK_USER,
 ];
 // Whoever holds a post does the work alone: it answers, asks, remembers.
-const POST_TOOLS = [ANSWER_USER, ASK_USER, REMEMBER, READ_SKILL, SAVE_SKILL];
+const POST_TOOLS = [ANSWER_USER, ASK_USER, REMEMBER, READ_SKILL, SAVE_SKILL, CONNECTIONS, USE_CONNECTION];
 
 const TOOLS = !AGENT ? [] : ROLE === "desk" ? DESK_TOOLS : ROLE === "post" ? POST_TOOLS : ROLE === "manager" ? MANAGER_TOOLS : WORKER_TOOLS;
 

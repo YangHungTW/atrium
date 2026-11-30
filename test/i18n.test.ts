@@ -68,3 +68,13 @@ test("skills: the page of their own is served with the others and written in bot
   for (const text of ["New skill", "Nothing matches.", "2 of 5 shown", "Find a skill: by name, or by anything in it"]) assert.notEqual(I18N.tr(text), text, text);
   I18N.lang = "en";
 });
+
+test("connections: the page is served with the others, and changed on the office's own computer only", () => {
+  assert.match(file("connect.html"), /<script src="\/i18n\.js"><\/script>/);
+  assert.match(file("server.ts"), /url\.pathname === "\/connect"/);
+  assert.match(file("server.ts"), /req\.method === "POST" && url\.pathname\.startsWith\("\/api\/connections"\)\)\) return json\(res, 403/);
+  for (const page of ["office.html", "review.html", "skills.html"]) assert.match(file(page), /href: "\/connect"/, page);
+  I18N.lang = "zh-TW";
+  for (const text of ["Connect", "3 of 19 tools open", "2 offices", "Open gmail_send on mail? It can change things in that account, and whoever may use this connection may then use it without asking you.", "Disconnect mail? What signed it in is dropped from the office."]) assert.notEqual(I18N.tr(text), text, text);
+  I18N.lang = "en";
+});

@@ -25,6 +25,7 @@ import { answerNeed, needs } from "./needs.ts";
 import { listReviews, reviewOf } from "./review.ts";
 import { Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback } from "./login.ts";
 import { Terminals } from "./term.ts";
+import { Connections, type Launch } from "./connect.ts";
 import type { Platform } from "../core/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -60,6 +61,7 @@ const SCENE_SCRIPT = join(here, "office-scene.js");
 const LOGIN_PAGE = join(here, "login.html");
 const I18N_SCRIPT = join(here, "i18n.js");
 const SKILLS_PAGE = join(here, "skills.html");
+const CONNECT_PAGE = join(here, "connect.html");
 /** The pages' translations, ending with the language now in use. */
 function i18n(res: ServerResponse): void {
   res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
@@ -124,8 +126,15 @@ function extraMcp(own: string[] = []): Record<string, unknown> {
   return { ...f.everyone, ...Object.fromEntries(own.filter((n) => n in f.posts).map((n) => [n, f.posts[n]])) };
 }
 
+const store = new Store(join(DATA_DIR, "openplan.sqlite"));
+// The user's accounts and services: started here, used by agents through the office.
+const connections = new Connections({ store, file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; } });
+const officeOf = (agentId: string) => hub.snapshot().employees.find((e) => e.id === agentId)?.officeId ?? "main";
+const connectView = (local: boolean) => ({ local, connections: connections.list, catalog: connections.catalog, offices: hub.offices.map((o) => ({ id: o.id, name: o.name, standing: Boolean(o.standing), team: Boolean(o.team) })) });
+
 const hub = new Hub({
-  store: new Store(join(DATA_DIR, "openplan.sqlite")),
+  store,
+  connections: (officeId) => connections.briefing(officeId),
   hubUrl,
   officeScript: OFFICE_SCRIPT,
   // OPENPLAN_HC_SESSION names an hc session of its own, apart from the user's core.
@@ -211,7 +220,7 @@ const server = createServer(async (req, res) => {
         return json(res, 401, { error: "sign in first" });
       }
       // What the agents on this computer use to talk to the office, and what decides who is let in.
-      if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set") return json(res, 403, { error: "only on the computer the office runs on" });
+      if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || (req.method === "POST" && url.pathname.startsWith("/api/connections"))) return json(res, 403, { error: "only on the computer the office runs on" });
     }
     if (req.method === "GET" && url.pathname === "/api/login") return json(res, 200, loginView(local));
     if (req.method === "POST" && url.pathname === "/api/login/out") {
@@ -275,6 +284,12 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { "content-type": name![2] === "png" ? "image/png" : "image/webp", "cache-control": "max-age=86400" });
       return void res.end(readFileSync(file));
     }
+    // The user's accounts and services: what is connected, who may use it, and which of its tools are open.
+    if (req.method === "GET" && url.pathname === "/connect") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+      return void res.end(readFileSync(CONNECT_PAGE));
+    }
+    if (req.method === "GET" && url.pathname === "/api/connections") return json(res, 200, connectView(local));
     // The skills, on a page of their own.
     if (req.method === "GET" && url.pathname === "/skills") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
@@ -320,7 +335,15 @@ const server = createServer(async (req, res) => {
     if (name === "routines" && id === "remove") { hub.removeRoutine(String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
     if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled }); return json(res, 200, { routines: hub.routines }); }
     // Offices: make or change one (no id: a new one), or close one.
-    if (name === "offices" && id === "remove") { hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
+    // Changed on this computer only (see above): a connection is a program started here, with the user's own sign-in.
+    if (name === "connections") {
+      if (id === "remove") connections.remove(String(body.id ?? ""));
+      else if (id === "test") await connections.test(String(body.id ?? ""));
+      else if (id === "update") connections.update(String(body.id ?? ""), body);
+      else await connections.add(body);
+      return json(res, 200, connectView(true));
+    }
+    if (name === "offices" && id === "remove") { connections.forget(String(body.id ?? "")); hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
     if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, servers: body.servers }); return json(res, 200, officeView()); }
     if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
     if (name === "office") return json(res, 200, { result: await officeTool(id, body) });
@@ -375,6 +398,8 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
     case "submit_plan": return hub.submitPlan(agentId, String(args.title ?? ""), Array.isArray(args.items) ? args.items : [], args.gate ? String(args.gate) : undefined);
     case "retry_item": return hub.retryItem(agentId, String(args.plan_id ?? ""), String(args.item_id ?? ""), args.note ? String(args.note) : undefined);
     case "cancel_plan": return hub.cancelPlanByManager(agentId, String(args.plan_id ?? ""));
+    case "connections": return connections.describe(officeOf(agentId));
+    case "use_connection": return connections.call(officeOf(agentId), String(args.connection ?? ""), String(args.tool ?? ""), args.args);
     default: return `unknown office tool ${tool}`;
   }
 }
@@ -437,6 +462,7 @@ server.listen(PORT, listening, async () => {
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, async () => {
     terminals.closeAll();
+    connections.close();
     await hub.shutdown();
     server.close();
     unlock();

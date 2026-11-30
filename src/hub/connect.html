@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Openplan connections</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9; --panel: #ffffff; --line: #dfe3e8; --text: #1c2128; --muted: #5d6673; --soft: #eef2f7;
+  --accent: #2f6feb; --bad: #c62f3a; --bad-bg: #fbe9ea; --info-bg: #e8f0fe;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { color-scheme: dark; --bg: #0f1216; --panel: #171b21; --line: #2a3038; --text: #e3e7ec; --muted: #97a1ae; --soft: #1d232b; --accent: #6ea0ff; --bad: #ff7b84; --bad-bg: #3a171b; --info-bg: #16243f; }
+}
+:root[data-theme="dark"] { color-scheme: dark; --bg: #0f1216; --panel: #171b21; --line: #2a3038; --text: #e3e7ec; --muted: #97a1ae; --soft: #1d232b; --accent: #6ea0ff; --bad: #ff7b84; --bad-bg: #3a171b; --info-bg: #16243f; }
+:root[data-theme="light"] { color-scheme: light; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); overflow-wrap: anywhere; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 14px; min-height: 38px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.small { min-height: 30px; padding: 3px 10px; font-size: 13px; }
+button.danger { color: var(--bad); }
+textarea, input { font: inherit; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; max-width: 100%; }
+textarea { width: 100%; resize: vertical; font: 14px/1.5 var(--mono); }
+textarea:focus, input:focus, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+h1 { font-size: 18px; margin: 0; } h2 { font-size: 16px; margin: 0; font-family: var(--mono); }
+header.top { position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 16px; padding-top: max(10px, env(safe-area-inset-top)); display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
+.seg { display: inline-flex; }
+.seg > * { border: 1px solid var(--line); padding: 7px 14px; min-height: 38px; color: var(--text); background: var(--panel); margin-left: -1px; display: inline-flex; align-items: center; }
+.seg > :first-child { border-radius: 8px 0 0 8px; margin-left: 0; } .seg > :last-child { border-radius: 0 8px 8px 0; }
+.seg > .on { background: var(--info-bg); border-color: var(--accent); z-index: 1; font-weight: 600; }
+main { max-width: 860px; margin: 0 auto; padding: 14px 16px max(14px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
+.card > * + * { margin-top: 10px; }
+details.card > summary { cursor: pointer; list-style: none; display: flex; gap: 6px 12px; align-items: baseline; flex-wrap: wrap; }
+details.card > summary::-webkit-details-marker { display: none; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.grow { flex: 1 1 200px; min-width: 0; }
+.muted { color: var(--muted); } .small { font-size: 13px; }
+pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.55 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.note { border-radius: 8px; padding: 8px 12px; background: var(--info-bg); } .note.bad { background: var(--bad-bg); }
+label.pick { display: inline-flex; gap: 6px; align-items: center; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; cursor: pointer; }
+label.pick input { margin: 0; }
+label.pick.write { border-color: var(--warn, #9a6700); }
+.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--soft); color: var(--muted); white-space: nowrap; }
+.pill.ok { background: #e6f4ec; color: #1a7f4b; } .pill.bad { background: var(--bad-bg); color: var(--bad); } .pill.warn { background: #fff4d6; color: #9a6700; }
+h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+.tool { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.tool:first-of-type { border-top: 0; }
+.tool code { font: 13px var(--mono); white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="app"><main><div class="muted">Loading…</div></main></div>
+<script src="/i18n.js"></script>
+<script>
+"use strict";
+// The user's accounts and services, connected to the office: what is connected, which offices
+// may use it, and which of its tools are open. The hub starts each one and keeps what signs
+// it in; an agent of any vendor uses it through the office. Changed on the computer the office
+// runs on only. Everything is put on the page as text.
+const tr = (text) => I18N.tr(text);
+document.documentElement.lang = I18N.lang;
+try { const t = localStorage.getItem("openplan-theme"); if (t && t !== "auto") document.documentElement.setAttribute("data-theme", t); } catch {}
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "value") el.value = v;
+    else if (k === "checked") el.checked = Boolean(v);
+    else el.setAttribute(k, v === true ? "" : k === "placeholder" || k === "title" ? tr(v) : v);
+  }
+  // A service's own words (its name, what it says a tool does) are shown as they are.
+  for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(typeof kid === "string" && tag !== "code" && tag !== "h2" && !el.classList.contains("own") ? tr(kid) : kid);
+  return el;
+}
+const pill = (text, kind) => h("span", { class: "pill " + (kind || "") }, text);
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j?.error) throw new Error(j?.error || "the hub refused (" + r.status + ")");
+  return j;
+}
+
+let D = null, said = null, busy = null;
+const shown = new Set(), drafts = new Map();
+
+async function act(what, fn, done) {
+  if (busy) return;
+  busy = what; render();
+  try { D = await fn(); said = done ? { text: done } : null; }
+  catch (e) { said = { bad: true, text: e.message || String(e) }; }
+  busy = null; render();
+}
+
+function connection(c) {
+  const can = D.local, change = (patch, done) => act(c.id, () => api("/api/connections/update", { id: c.id, ...patch }), done);
+  const flip = (list, x, on) => (on ? [...new Set([...list, x])] : list.filter((y) => y !== x));
+  const el = h("details", { class: "card", open: shown.has(c.id) },
+    h("summary", {}, h("h2", {}, c.name), h("span", { class: "grow muted small own" }, c.label === c.name ? "" : c.label),
+      !c.enabled ? pill("off") : c.error ? pill("does not start", "bad") : pill(tr(c.tools.length + " of " + c.known.length + " tools open"), c.tools.length ? "ok" : "warn"),
+      pill(c.everyone ? "every office" : c.offices.length ? tr(c.offices.length + " offices") : "no office yet", c.everyone || c.offices.length ? "" : "warn")),
+    c.error ? h("div", { class: "note bad own" }, c.error) : null,
+
+    h("h3", {}, "Who may use it"),
+    h("div", { class: "row" },
+      h("label", { class: "pick" }, h("input", { type: "checkbox", checked: c.everyone, disabled: !can, onchange: (e) => change({ everyone: e.target.checked }) }), "Every office, every agent"),
+      c.everyone ? null : D.offices.map((o) => h("label", { class: "pick" }, h("input", { type: "checkbox", checked: c.offices.includes(o.id), disabled: !can, onchange: (e) => change({ offices: flip(c.offices, o.id, e.target.checked) }) }), h("span", { class: "own" }, o.name), o.standing ? h("span", { class: "muted" }, "post") : null))),
+    c.everyone ? h("div", { class: "muted small" }, "Every agent of every project can use the open tools below. Keep to one office what holds your own mail or messages.") : null,
+
+    h("h3", {}, "Open tools"),
+    h("div", { class: "muted small" }, "Only what reads is opened when a service is connected. A tool that changes something (sends, deletes, marks) is opened here, by you."),
+    c.known.length ? h("div", {}, c.known.map((t) => h("label", { class: "tool" },
+      h("input", { type: "checkbox", checked: c.tools.includes(t.name), disabled: !can, onchange: (e) => { if (e.target.checked && !t.reads && !confirm(tr("Open " + t.name + " on " + c.name + "? It can change things in that account, and whoever may use this connection may then use it without asking you."))) { e.target.checked = false; return; } change({ tools: flip(c.tools, t.name, e.target.checked) }); } }),
+      h("code", {}, t.name), t.reads ? null : pill("changes things", "warn"), h("span", { class: "muted own" }, t.description)))) : h("div", { class: "muted" }, "It has not said what it offers yet. Test it."),
+
+    can ? h("div", { class: "row" },
+      h("button", { class: "small", disabled: busy === c.id, onclick: () => act(c.id, () => api("/api/connections/test", { id: c.id }), "Tested.") }, busy === c.id ? "Working…" : "Test"),
+      h("button", { class: "small", onclick: () => change({ enabled: !c.enabled }) }, c.enabled ? "Turn off" : "Turn on"),
+      h("span", { class: "grow" }),
+      c.checkedAt ? h("span", { class: "muted small" }, tr("checked " + new Date(c.checkedAt).toLocaleString())) : null,
+      h("button", { class: "small danger", onclick: () => { if (confirm(tr("Disconnect " + c.name + "? What signed it in is dropped from the office."))) act(c.id, () => api("/api/connections/remove", { id: c.id }), "Disconnected."); } }, "Disconnect")) : null);
+  el.addEventListener("toggle", () => { if (el.open) shown.add(c.id); else shown.delete(c.id); });
+  return el;
+}
+
+function offer(x) {
+  const key = (f) => "f-" + x.source + "-" + f, val = (f) => drafts.get(key(f)) || "";
+  const inputs = [{ key: "name", label: "name it (empty: " + x.label + ")" }, ...x.fields].map((f) => {
+    const el = h("input", { class: "grow", type: f.secret ? "password" : "text", autocomplete: "off", value: val(f.key) });
+    el.placeholder = f.key === "name" ? tr("its name here (empty: {0})").replace("{0}", x.label) : f.label;
+    el.addEventListener("input", () => drafts.set(key(f.key), el.value));
+    return el;
+  });
+  const add = () => act(x.source, () => api("/api/connections", { source: x.source, name: val("name"), fields: Object.fromEntries(x.fields.map((f) => [f.key, val(f.key)])) }).then((r) => { for (const k of [...drafts.keys()]) if (k.startsWith("f-" + x.source + "-")) drafts.delete(k); const made = r.connections.at(-1); if (made) shown.add(made.id); return r; }), "Connected. Choose who may use it.");
+  return h("section", { class: "card" },
+    h("div", { class: "row" }, h("h2", {}, x.label), x.connected ? pill("connected", "ok") : null),
+    h("div", { class: "muted small" }, x.note),
+    D.local ? h("div", { class: "row" }, inputs, h("button", { class: "primary", disabled: busy === x.source, onclick: add }, busy === x.source ? "Connecting…" : x.connected ? "Connect another" : "Connect")) : null);
+}
+
+function render() {
+  document.title = tr("Openplan connections");
+  document.getElementById("app").replaceChildren(
+    h("header", { class: "top" }, h("h1", {}, "Openplan"),
+      h("div", { class: "seg" }, h("a", { href: "/" }, "Office"), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("span", { class: "on" }, "Connect"))),
+    h("main", {},
+      h("div", { class: "muted small" }, "Your accounts and services, connected to the office. The office starts each one and keeps what signs it in; agents of every vendor use it through the office, and never see the sign-in. You choose which offices may use a connection, and which of its tools are open."),
+      said ? h("div", { class: "note" + (said.bad ? " bad" : "") }, said.text) : null,
+      !D ? h("div", { class: "muted" }, "Loading…") : [
+        D.local ? null : h("div", { class: "note" }, "You are signed in from another computer: connections are shown here, and changed only on the computer the office runs on."),
+        h("h3", {}, "Connected"),
+        D.connections.length ? D.connections.map(connection) : h("div", { class: "card muted" }, "Nothing is connected yet."),
+        h("h3", { style: "margin-top:10px" }, "Can be connected"),
+        D.catalog.map(offer),
+        h("div", { class: "muted small" }, "A service that is not listed is added to the hub's MCP file on this computer (data/mcp.json, under postServers); it then shows here to connect."),
+      ]));
+}
+
+api("/api/connections").then((r) => { D = r; render(); }).catch((e) => { said = { bad: true, text: e.message }; render(); });
+</script>
+</body>
+</html>
