@@ -41,6 +41,9 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     writeFileSync(mcp, JSON.stringify({ mcpServers: { ...opts.mcp, office: { command: process.execPath, args: [opts.office.script], env } } }));
     // Only the project's settings plus these: the user's plugins cost ~100k tokens a turn.
     writeFileSync(settings, JSON.stringify({
+      // No suggested next prompt in the input box: the hub's Enter after a paste that did not
+      // land would send the suggestion (a slash command, a dialog) instead of the task.
+      promptSuggestionEnabled: false,
       // The office tools are the office's own: never a question for the user, also in plan mode.
       // Besides them, what the user allowed whoever holds this post (StartOptions.allow).
       permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...(opts.allow ?? [])] },

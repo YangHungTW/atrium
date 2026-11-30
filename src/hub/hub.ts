@@ -952,7 +952,8 @@ export class Hub {
     };
     this.#opts.store.saveEmployee(employee);
     await this.#spawn(employee);
-    if (role !== "worker" && this.#opts.briefManager) {
+    // Whoever holds a post is never talked to in its terminal and is hired for work that is already there: no briefing turn first.
+    if (role !== "worker" && this.#opts.briefManager && !office.standing) {
       this.assign({
         assigneeId: id, title: "Briefing", createdBy: "hub",
         body: `# Briefing\nThis is your briefing; there is no work yet. From now on the user talks to you directly in this terminal, and messages from the office (reports, plan results, questions) arrive here too, each starting with a "# " heading. Reply with one line: ready.`,
