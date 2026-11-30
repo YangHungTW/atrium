@@ -339,6 +339,7 @@ const server = createServer(async (req, res) => {
     if (name === "connections") {
       if (id === "remove") connections.remove(String(body.id ?? ""));
       else if (id === "test") await connections.test(String(body.id ?? ""));
+      else if (id === "signin") connections.signIn(body);
       else if (id === "update") connections.update(String(body.id ?? ""), body);
       else await connections.add(body);
       return json(res, 200, connectView(true));

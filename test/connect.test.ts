@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { Connections, kinds, reads, type Kind } from "../src/hub/connect.ts";
 import { tmp } from "./repo.ts";
 
@@ -155,4 +155,74 @@ test("the built-in services: Gmail offers the accounts signed in on this compute
   writeFileSync(join(data, "tools/yomi/node_modules/@rikaidev/yomi/run.mjs"), "");
   assert.equal(line.available!(), true);
   assert.match(line.launch({}).env!.YOMI_INDEX_DB_PATH, /connections\/line\/yomi-index\.db$/);
+});
+
+const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(ok(), "it did not get there"); };
+
+test("signing in from the page: it goes on by itself, says how it stands, and ends connected with only what reads open", async () => {
+  const kept = new Map<string, unknown>(), script = server();
+  const store = { get: (k: string) => kept.get(k), set: (k: string, v: unknown) => void kept.set(k, structuredClone(v)) };
+  let finish: (f: Record<string, string>) => void = () => {}, fail: (e: Error) => void = () => {};
+  const chat: Kind = {
+    id: "chat", label: "Chat", note: "", fields: [], launch: () => ({ command: process.execPath, args: [script] }),
+    signIn: { fields: [{ key: "phone", label: "Phone", optional: true }], again: () => ({}), start: (input, to) => { to.say(`PIN 1234 for ${input.phone || "the saved number"}`); to.open("https://example.com/sign-in"); return new Promise((ok, no) => { finish = ok; fail = no; }); } },
+  };
+  const plain: Kind = { id: "plain", label: "Plain", note: "", fields: [], launch: () => ({ command: process.execPath, args: [script] }) };
+  const c = new Connections({ store, file: () => ({}), kinds: [chat, plain], callMs: 5000 });
+  const now = () => c.catalog[0].signIn!.now;
+  try {
+    assert.throws(() => c.signIn({ source: "kind:plain" }), /not something signed in to from here/);
+    c.signIn({ source: "kind:chat", fields: { phone: "+886900" } });
+    await until(() => Boolean(now()?.url));
+    assert.deepEqual([now()!.state, now()!.lines, now()!.url], ["running", ["PIN 1234 for +886900"], "https://example.com/sign-in"]);
+    assert.throws(() => c.signIn({ source: "kind:chat" }), /a sign-in to Chat is under way/);
+    fail(new Error("nobody allowed it"));
+    await until(() => now()!.state === "failed");
+    assert.deepEqual([now()!.lines.at(-1), now()!.url, c.list.length], ["nobody allowed it", undefined, 0]);
+
+    c.signIn({ source: "kind:chat" });
+    await until(() => Boolean(now()?.url));
+    finish({});
+    await until(() => now()!.state === "done");
+    assert.deepEqual(c.list.map((x) => [x.name, x.tools, x.offices, x.everyone]), [["chat", ["mail_search", "whoami"], [], false]], "connected, open to no office until the user says");
+
+    // Again, for the connection that exists: it stays one, with who may use it as it was.
+    c.update(c.list[0].id, { offices: ["post1"], tools: ["whoami"] });
+    c.signIn({ id: c.list[0].id });
+    await until(() => Boolean(now()?.url));
+    finish({});
+    await until(() => now()!.state === "done");
+    assert.deepEqual(c.list.map((x) => [x.name, x.tools, x.offices]), [["chat", ["whoami"], ["post1"]]]);
+  } finally { c.close(); }
+});
+
+test("Gmail from the page: the user's own OAuth client, Google's page, the answer taken on this computer, the token left for the connector", async () => {
+  const home = tmp("openplan-home-");
+  mkdirSync(join(home, ".gmail-mcp-work"));
+  writeFileSync(join(home, ".gmail-mcp-work", "credentials.json"), JSON.stringify({ installed: { client_id: "cid", client_secret: "csecret", redirect_uris: ["http://localhost"] } }));
+  const asked: URLSearchParams[] = [];
+  const net = (async (_url: string, init: any) => { asked.push(new URLSearchParams(String(init.body))); return new Response(JSON.stringify({ access_token: "at", refresh_token: "rt", scope: "s", token_type: "Bearer", expires_in: 3600 })); }) as unknown as typeof fetch;
+  const signIn = kinds(tmp("openplan-data-"), home, net).find((k) => k.id === "gmail")!.signIn!;
+  await assert.rejects(signIn.start({ account: "../etc" }, { say() {}, open() {} }), /lowercase letters, digits and dashes/);
+
+  let url = "";
+  const done = signIn.start({ account: "family" }, { say() {}, open: (u) => { url = u; } });
+  await until(() => Boolean(url));
+  const q = new URL(url).searchParams, back = q.get("redirect_uri")!;
+  assert.match(url, /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/);
+  assert.deepEqual([q.get("client_id"), q.get("access_type"), q.get("response_type")], ["cid", "offline", "code"]);
+  assert.match(back, /^http:\/\/127\.0\.0\.1:\d+$/);
+  // Somebody else's page cannot finish it: the answer must carry what the office sent out.
+  assert.match(await (await fetch(`${back}/?code=stolen&state=wrong`)).text(), /not the sign-in the office started/);
+  assert.match(await (await fetch(`${back}/?code=c0de&state=${q.get("state")}`)).text(), /Signed in/);
+  const dir = join(home, ".gmail-mcp-family");
+  assert.deepEqual(await done, { dir });
+  assert.deepEqual([asked.length, asked[0].get("code"), asked[0].get("client_secret"), asked[0].get("redirect_uri")], [1, "c0de", "csecret", back]);
+  const token = JSON.parse(readFileSync(join(dir, "token.json"), "utf8"));
+  assert.deepEqual([token.access_token, token.refresh_token, token.expiry_date > Date.now()], ["at", "rt", true]);
+  assert.equal(statSync(join(dir, "token.json")).mode & 0o777, 0o600);
+  assert.equal(signIn.again({ dir }).account, "family");
+
+  const bare = tmp("openplan-home-");
+  await assert.rejects(kinds(tmp("openplan-data-"), bare, net).find((k) => k.id === "gmail")!.signIn!.start({ account: "x" }, { say() {}, open() {} }), /no Google OAuth client is set up/);
 });

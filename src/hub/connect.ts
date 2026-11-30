@@ -3,7 +3,11 @@
 // any vendor asks the office to use one, and the hub decides whether that agent's office may,
 // and whether that tool was opened. So a secret never reaches an agent, and what a connection
 // may do is the same whoever asks.
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createInterface } from "node:readline";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { JsonRpcProcess } from "../adapters/jsonrpc.ts";
@@ -28,6 +32,28 @@ export interface Kind {
   identify?: string;
   /** What a connection of it is called when the user gives no name. */
   name?: (fields: Record<string, string>) => string;
+  /** Signing in to the service from the page, on the computer the office runs on. */
+  signIn?: SignIn;
+}
+
+export interface SignIn {
+  /** What the page asks for before it starts (which account, a phone number). */
+  fields: { key: string; label: string; optional?: boolean }[];
+  /** What to ask of a connection that exists, to sign it in again. */
+  again(fields: Record<string, string>): Record<string, string>;
+  /**
+   * Sign in. `say` tells the user how it goes (a PIN to type on their phone); `open` gives
+   * them a page to open in their browser. Resolves with what the connection is started with.
+   */
+  start(input: Record<string, string>, to: { say(line: string): void; open(url: string): void }): Promise<Record<string, string>>;
+}
+
+/** How a sign-in stands, for the page. */
+export interface SignInState {
+  state: "running" | "done" | "failed";
+  lines: string[];
+  url?: string;
+  at: number;
 }
 
 export interface Field {
@@ -78,6 +104,8 @@ export interface CatalogEntry {
   connected: number;
   /** There is nothing to tell two connections of it apart: one is all there can be. */
   once: boolean;
+  /** It can be signed in to from the page: what that asks for, and how a sign-in under way stands. */
+  signIn?: { fields: SignIn["fields"]; now?: SignInState };
 }
 
 /** What a page may see of a connection: everything but what signs it in. */
@@ -103,7 +131,7 @@ export interface ConnectOptions {
  * The services the page knows how to start. `dataDir` is the hub's own folder: what a service
  * keeps for itself goes there, and LINE's connector is installed there.
  */
-export function kinds(dataDir: string, home = homedir()): Kind[] {
+export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fetch): Kind[] {
   const yomi = join(dataDir, "tools", "yomi", "node_modules", "@rikaidev", "yomi", "run.mjs");
   // A Gmail account is a folder of the Gmail connector's with a sign-in in it: ~/.gmail-mcp, ~/.gmail-mcp-work, …
   const gmail = () => {
@@ -113,22 +141,106 @@ export function kinds(dataDir: string, home = homedir()): Kind[] {
     {
       id: "gmail",
       label: "Gmail",
-      note: "One connection per Google account. The accounts offered are the ones already signed in on this computer; another is signed in once in a terminal: GMAIL_MCP_CONFIG_DIR=~/.gmail-mcp-<name> npx @dev-hitesh-gupta/gmail-mcp-server auth (with its credentials.json in that folder).",
+      note: "One connection per Google account. Sign in to another account here: Google's page opens in your browser, on this computer.",
       fields: [{ key: "dir", label: "Account", choices: gmail }],
       launch: (f) => ({ command: "npx", args: ["@dev-hitesh-gupta/gmail-mcp-server"], env: { GMAIL_MCP_CONFIG_DIR: f.dir } }),
       identify: "gmail_get_profile",
       name: (f) => `gmail-${gmail().find((c) => c.value === f.dir)?.label ?? "account"}`,
+      signIn: {
+        fields: [{ key: "account", label: "a short name for the account, e.g. family" }],
+        again: (f) => ({ account: f.dir.split("/").pop()!.replace(/^\.gmail-mcp-?/, "") }),
+        start: (input, to) => googleSignIn(home, input.account ?? "", to, net),
+      },
     },
     {
       id: "line",
       label: "LINE",
-      note: "Your LINE account, through Yomi. LINE lets one computer be signed in at a time; sign in once in a terminal: node data/tools/yomi/node_modules/@rikaidev/yomi/run.mjs login.",
+      note: "Your LINE account, through Yomi. LINE lets one computer be signed in at a time: signing in here signs out LINE on any other computer.",
       fields: [],
       available: () => existsSync(yomi),
+      signIn: {
+        fields: [{ key: "phone", label: "phone number, only the first time (+8869…)", optional: true }],
+        again: () => ({}),
+        start: (input, to) => lineSignIn(yomi, input.phone ?? "", to),
+      },
       launch: () => { const dir = join(dataDir, "connections", "line"); mkdirSync(dir, { recursive: true }); return { command: process.execPath, args: [yomi, "serve"], env: { YOMI_INDEX_DB_PATH: join(dir, "yomi-index.db"), YOMI_NO_UPDATE_CHECK: "1" } }; },
     },
     ...KINDS,
   ];
+}
+
+const GMAIL_SCOPES = ["readonly", "send", "compose", "modify", "labels"].map((s) => `https://www.googleapis.com/auth/gmail.${s}`);
+
+/**
+ * Sign a Google account in for the Gmail connector: the user's own OAuth client (the
+ * credentials.json of an account already set up), Google's page in their browser, and the
+ * answer taken on a port of this computer. Leaves the token where the connector reads it.
+ */
+async function googleSignIn(home: string, account: string, to: { say(line: string): void; open(url: string): void }, net: typeof fetch): Promise<Record<string, string>> {
+  const name = account.trim().toLowerCase();
+  if (name && !/^[a-z0-9][a-z0-9-]{0,30}$/.test(name)) throw new Error("the account's name is short: lowercase letters, digits and dashes");
+  const dir = join(home, name ? `.gmail-mcp-${name}` : ".gmail-mcp"), file = join(dir, "credentials.json");
+  if (!existsSync(file)) {
+    // The same OAuth client serves every account of the user's.
+    const from = readdirSync(home).filter((d) => /^\.gmail-mcp(-[a-z0-9-]+)?$/.test(d)).map((d) => join(home, d, "credentials.json")).find((f) => existsSync(f));
+    if (!from) throw new Error("no Google OAuth client is set up on this computer: create one in Google Cloud Console (Desktop app, Gmail API) and put its credentials.json in ~/.gmail-mcp/");
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(from, file);
+  }
+  const raw = JSON.parse(readFileSync(file, "utf8")), client = raw.installed ?? raw.web;
+  if (!client?.client_id || !client?.client_secret) throw new Error("that credentials.json holds no OAuth client");
+  const state = randomBytes(16).toString("hex");
+  return new Promise((resolve, reject) => {
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const page = (text: string) => { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end(`<!doctype html><meta charset="utf-8"><body style="font:16px system-ui;padding:40px">${text}</body>`); };
+      if (url.searchParams.get("state") !== state) return page("This is not the sign-in the office started.");
+      const done = (err?: Error) => { clearTimeout(timer); server.close(); if (err) reject(err); else resolve({ dir }); };
+      const code = url.searchParams.get("code");
+      if (!code) { page("Google did not sign you in. You can close this tab."); return done(new Error(`Google refused: ${url.searchParams.get("error") ?? "no code came back"}`)); }
+      try {
+        const r = await net("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ code, client_id: client.client_id, client_secret: client.client_secret, redirect_uri: redirect, grant_type: "authorization_code" }) });
+        const t: any = await r.json();
+        if (!r.ok || !t.refresh_token) throw new Error(t.error_description ?? t.error ?? "Google gave no lasting sign-in");
+        writeFileSync(join(dir, "token.json"), JSON.stringify({ access_token: t.access_token, refresh_token: t.refresh_token, scope: t.scope, token_type: t.token_type, expiry_date: Date.now() + Number(t.expires_in ?? 0) * 1000 }, null, 2));
+        chmodSync(join(dir, "token.json"), 0o600);
+        page("Signed in. You can close this tab and go back to the office.");
+        done();
+      } catch (err: any) { page("The sign-in could not be completed. You can close this tab."); done(err); }
+    });
+    let redirect = "";
+    const timer = setTimeout(() => { server.close(); reject(new Error("nobody signed in within 5 minutes")); }, 5 * 60_000);
+    server.on("error", (err) => { clearTimeout(timer); reject(err); });
+    server.listen(0, "127.0.0.1", () => {
+      redirect = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      to.say("Sign in on Google's page with the account this connection is for, and allow what it asks.");
+      to.open(`https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: client.client_id, redirect_uri: redirect, response_type: "code", scope: GMAIL_SCOPES.join(" "), access_type: "offline", prompt: "consent", state })}`);
+    });
+  });
+}
+
+/** Sign in to LINE with Yomi's own sign-in, saying on the page what it says in a terminal (the PIN among it). */
+function lineSignIn(yomi: string, phone: string, to: { say(line: string): void }): Promise<Record<string, string>> {
+  const number = phone.trim();
+  if (number && !/^\+\d{8,15}$/.test(number)) throw new Error("the phone number is written with its country code: +8869…");
+  // A Taiwanese number is in Taiwan; another country's number is asked for with its region in a terminal.
+  if (number && !number.startsWith("+886")) throw new Error("only +886 numbers are signed in from here; another country's once in a terminal, with --region");
+  to.say("Keep LINE open on your phone: it asks you to allow this computer, and gives about a minute.");
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [yomi, "login", ...(number ? ["--phone", number, "--region", "TW"] : [])], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, YOMI_NO_UPDATE_CHECK: "1" } });
+    let last = "";
+    const line = (l: string) => {
+      const text = l.replace(/\x1b\[[0-9;]*m/g, "").trim();
+      if (!text || /\bDEBUG\b|SESSION-PERSIST|\be2ee\./.test(text)) return;
+      last = text.replace(/\bmid=\S+\s*/, "");
+      to.say(last);
+    };
+    createInterface({ input: child.stdout! }).on("line", line);
+    createInterface({ input: child.stderr! }).on("line", line);
+    const timer = setTimeout(() => child.kill(), 6 * 60_000);
+    child.on("error", (err) => { clearTimeout(timer); reject(err); });
+    child.on("exit", (code) => { clearTimeout(timer); if (code === 0) resolve({}); else reject(new Error(last || "LINE did not sign in")); });
+  });
 }
 
 /** The services that need nothing of this computer but what the user types in. */
@@ -166,6 +278,7 @@ export class Connections {
   #all: Connection[];
   #running = new Map<string, Running>();
   #kinds: Kind[];
+  #signing = new Map<string, SignInState>();
 
   constructor(opts: ConnectOptions) {
     this.#opts = opts;
@@ -199,7 +312,7 @@ export class Connections {
       ...this.#kinds.filter((k) => k.available?.() ?? true).map((k) => {
         const mine = of(`kind:${k.id}`);
         const fields = k.fields.map((f) => ({ key: f.key, label: f.label, secret: f.secret, choices: f.choices?.().map((c) => ({ ...c, connected: mine.some((m) => m.fields[f.key] === c.value) })) }));
-        return { source: `kind:${k.id}`, label: k.label, note: k.note, fields, connected: mine.length, once: !k.fields.length };
+        return { source: `kind:${k.id}`, label: k.label, note: k.note, fields, connected: mine.length, once: !k.fields.length, signIn: k.signIn && { fields: k.signIn.fields, now: this.#signing.get(`kind:${k.id}`) } };
       }),
       ...Object.keys(this.#opts.file()).map((name) => ({ source: `file:${name}`, label: name, note: "Set up on this computer, in the hub's MCP file.", fields: [], connected: of(`file:${name}`).length, once: true })),
     ];
@@ -248,6 +361,37 @@ export class Connections {
     c.tools = c.known.filter((t) => t.reads).map((t) => t.name);
     this.#save();
     return this.#view(c);
+  }
+
+  /**
+   * Sign in to a service from the page: a new account, or (`id`) a connection that exists
+   * again. Goes on by itself; the catalog says how it stands. Signed in, it is connected (only
+   * what reads open, to no office yet) or, when it was connected, asked afresh what it offers.
+   */
+  signIn(input: { source?: string; id?: string; fields?: Record<string, unknown> }): void {
+    const again = input.id ? this.#find(String(input.id)) : undefined;
+    const source = again?.source ?? String(input.source ?? "");
+    const kind = this.#kinds.find((k) => `kind:${k.id}` === source);
+    if (!kind?.signIn || !(kind.available?.() ?? true)) throw new Error("that is not something signed in to from here");
+    if (this.#signing.get(source)?.state === "running") throw new Error(`a sign-in to ${kind.label} is under way`);
+    const asked = again ? kind.signIn.again(again.fields) : Object.fromEntries(kind.signIn.fields.map((f) => [f.key, String(input.fields?.[f.key] ?? "").trim()]));
+    for (const f of kind.signIn.fields) if (!again && !f.optional && !asked[f.key]) throw new Error(`${kind.label} needs: ${f.label}`);
+    const now: SignInState = { state: "running", lines: [], at: Date.now() };
+    this.#signing.set(source, now);
+    const say = (line: string) => { now.lines = [...now.lines, line.slice(0, 300)].slice(-12); };
+    // Started in its own turn, so that what it refuses at once is told like everything else it says.
+    void Promise.resolve().then(() => kind.signIn!.start(asked, { say, open: (url) => { now.url = url; } })).then(async (fields) => {
+      delete now.url;
+      const was = this.#all.find((c) => c.source === source && Object.entries(fields).every(([k, v]) => c.fields[k] === v));
+      if (was) await this.test(was.id);
+      else await this.add({ source, fields });
+      now.state = "done";
+      say("Signed in.");
+    }).catch((err: any) => {
+      delete now.url;
+      now.state = "failed";
+      say(String(err?.message ?? err));
+    });
   }
 
   /** Who may use it, which tools are open, whether it is on. */

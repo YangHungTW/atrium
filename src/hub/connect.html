@@ -126,6 +126,7 @@ function connection(c) {
     can ? h("div", { class: "row" },
       h("button", { class: "small", disabled: busy === c.id, onclick: () => act(c.id, () => api("/api/connections/test", { id: c.id }), "Tested.") }, busy === c.id ? "Working…" : "Test"),
       h("button", { class: "small", onclick: () => change({ enabled: !c.enabled }) }, c.enabled ? "Turn off" : "Turn on"),
+      D.catalog.find((x) => x.source === c.source)?.signIn ? h("button", { class: "small", title: "When it no longer gets in: its sign-in ran out, or was taken by another computer", onclick: () => act(c.id, () => api("/api/connections/signin", { id: c.id }), null) }, "Sign in again") : null,
       h("span", { class: "grow" }),
       c.checkedAt ? h("span", { class: "muted small" }, tr("checked " + new Date(c.checkedAt).toLocaleString())) : null,
       h("button", { class: "small danger", onclick: () => { if (confirm(tr("Disconnect " + c.name + "? What signed it in is dropped from the office."))) act(c.id, () => api("/api/connections/remove", { id: c.id }), "Disconnected."); } }, "Disconnect")) : null);
@@ -155,7 +156,24 @@ function offer(x) {
     h("div", { class: "row" }, h("h2", {}, x.label), x.connected ? pill(x.once ? "connected" : tr(x.connected + " connected"), "ok") : null,
       x.fields.some((f) => f.choices && !f.choices.length) ? pill("none found on this computer", "warn") : null),
     h("div", { class: "muted small" }, x.note),
+    signing(x),
     D.local && !full ? h("div", { class: "row" }, inputs, h("button", { class: "primary", disabled: busy === x.source, onclick: add }, busy === x.source ? "Connecting…" : x.connected ? "Connect another" : "Connect")) : null);
+}
+
+/** Signing in to a service from here: what it asks for, and how a sign-in under way goes. */
+function signing(x) {
+  const s = x.signIn;
+  if (!s) return null;
+  const now = s.now, key = (f) => "s-" + x.source + "-" + f;
+  const start = () => act(x.source, () => api("/api/connections/signin", { source: x.source, fields: Object.fromEntries(s.fields.map((f) => [f.key, drafts.get(key(f.key)) || ""])) }), null);
+  const fields = s.fields.map((f) => { const el = h("input", { class: "grow", placeholder: f.label, autocomplete: "off", value: drafts.get(key(f.key)) || "" }); el.addEventListener("input", () => drafts.set(key(f.key), el.value)); return el; });
+  return [
+    now ? h("div", { class: "note" + (now.state === "failed" ? " bad" : "") },
+      now.lines.map((l) => h("div", {}, l)),
+      now.url ? h("div", { style: "margin-top:6px" }, h("a", { href: now.url, target: "_blank", rel: "noopener", style: "font-weight:600" }, "Open the sign-in page →")) : null,
+      now.state === "running" ? h("div", { class: "muted small" }, "Waiting for you…") : null) : null,
+    D.local && now?.state !== "running" && !(x.once && x.connected) ? h("div", { class: "row" }, fields, h("button", { onclick: start }, x.connected ? "Sign in to another account" : "Sign in")) : null,
+  ];
 }
 
 function render() {
@@ -176,6 +194,12 @@ function render() {
       ]));
 }
 
+// While a sign-in is under way, how it goes is read again and again; what is typed is kept.
+setInterval(async () => {
+  if (!D || busy || document.hidden || !D.catalog.some((x) => x.signIn?.now?.state === "running")) return;
+  const el = document.activeElement, typing = el && (el.tagName === "INPUT" || el.tagName === "SELECT");
+  try { const next = await api("/api/connections"); if (!typing || JSON.stringify(next.catalog) !== JSON.stringify(D.catalog)) { D = next; render(); } } catch {}
+}, 1500);
 api("/api/connections").then((r) => { D = r; render(); }).catch((e) => { said = { bad: true, text: e.message }; render(); });
 </script>
 </body>
