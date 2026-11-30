@@ -66,8 +66,8 @@ export interface OfficeMcpConfig {
   script: string;
   hubUrl: string;
   agentId: string;
-  /** Decides which office tools the bridge exposes. */
-  role: Role;
+  /** Decides which office tools the bridge exposes. "post": the one who holds a lasting duty and does it alone. */
+  role: Role | "post";
 }
 
 export interface StartOptions {
@@ -78,6 +78,8 @@ export interface StartOptions {
   office: OfficeMcpConfig;
   /** When true the agent may read but not change anything (manager mode). */
   readOnly?: boolean;
+  /** What the agent may use without asking besides the office tools, as its CLI names permissions (Claude Code's rules). */
+  allow?: string[];
   /** The agent may read the user's own browser, where the vendor's CLI can (Claude Code). */
   chrome?: boolean;
   /** The employee's name, for runtimes that show agents by name (Herdr). */
@@ -187,10 +189,16 @@ export interface Task {
   body: string;
   assigneeId: string;
   status: TaskStatus;
-  createdBy: string; // "user" or an employee id
+  createdBy: string; // "user", "routine" (the user's own, given by the clock), "hub" or an employee id
   cwd: string;
   summary?: string;
   meetingId?: string;
+  /** Who it was given to, kept with the task: it is still read after they have left. Absent office: the main one. */
+  assigneeName?: string;
+  assigneeRole?: Role;
+  officeId?: string;
+  /** The answer holds nothing the user has to read now (a routine that found nothing new): shown, not announced. */
+  quiet?: boolean;
   /** Set when the task is one item of a scheduled plan. */
   planId?: string;
   itemId?: string;
@@ -297,6 +305,23 @@ export interface Office {
   team?: boolean;
   /** What the lead who left last wrote for whoever leads this office next. */
   handover?: { at: number; by: string; text: string };
+  /**
+   * What the office is there for, in the user's words: the result it is to bring about, not a
+   * list of chores. The front desk sends work by it; whoever works there is told it first.
+   */
+  goal?: string;
+  /**
+   * A post: a lasting duty that is no project (reading the mail, watching the news). One
+   * agent holds it and does the work itself, in a folder of the post's own; like a team it is
+   * staffed when work comes (a request, a routine) and let go when quiet. It has no projects.
+   */
+  standing?: boolean;
+  /**
+   * Standing only: what its holder may use without being asked, as Claude Code names
+   * permissions ("WebSearch", "mcp__gmail-personal__gmail_search"). Everything else stays a
+   * question in its terminal.
+   */
+  allow?: string[];
   /** The team is being let go: its lead was asked for the handover (that task) at this time. */
   leaving?: { at: number; taskId: string; noted?: boolean };
 }
@@ -328,17 +353,28 @@ export interface PlanEvent {
   text?: string;
 }
 
-/** Something the user wants done every day: an instruction given to an office's manager at a time of day. */
+/**
+ * Something the user wants done again and again: an instruction given to an office's manager
+ * at times of day, or every so many minutes.
+ */
 export interface Routine {
   id: string;
   /** What the manager is told, as if the user had typed it. */
   text: string;
-  /** Local time of day, "HH:MM". */
+  /** Local times of day, "HH:MM", several separated by commas. Empty with `every`. */
   at: string;
+  /** Instead of times of day: every this many minutes, inside `from`–`to` when those are set. */
+  every?: number;
+  from?: string;
+  to?: string;
+  /** The days of the week it runs on, 0 (Sunday) to 6; absent: every day. */
+  days?: number[];
+  /** With `every`: when it last ran. */
+  lastAt?: number;
   /** The office whose manager gets it; absent: the main office. */
   officeId?: string;
   enabled: boolean;
-  /** The local date ("YYYY-MM-DD") it last ran on: once a day. */
+  /** The time of day it last ran for, as "YYYY-MM-DD HH:MM" (older: only the date): each time once. */
   lastRun?: string;
 }
 
@@ -424,4 +460,16 @@ export interface Question {
   /** Routed to the manager agent; the user may still answer it. */
   forManager?: boolean;
   createdAt: number;
+}
+
+/** How the user wants a kind of work done, written down once and given to whoever does it next. */
+export interface Skill {
+  /** Short, lowercase, dashes: how it is asked for. */
+  name: string;
+  /** One line: when to use it. */
+  description: string;
+  /** The steps, in Markdown. */
+  body: string;
+  by: string;
+  at: number;
 }

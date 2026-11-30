@@ -329,7 +329,7 @@ export default class Openplan extends View {
         div().px(4).pt(4).text_size(11).text_color(t.dim).child(`Every day: an instruction a manager is given at a time${many && this.only ? ` (new ones go to ${this.only})` : ""}`),
         ...(this.routines ?? []).map((r) => h_flex().gap(6).p(8).items_center().rounded(8).bg(t.raised).border_1().border_color(t.border).opacity(r.enabled ? 1 : 0.6)
           .child(chip(`op-routine-${r.id}-on`, r.enabled ? "on" : "off", r.enabled, (_e, cx) => this.saveRoutine({ id: r.id, enabled: !r.enabled }, cx)))
-          .child(div().flex_none().text_size(11.5).font_medium().child(r.at))
+          .child(div().flex_none().text_size(11.5).font_medium().child(r.when ?? r.at))
           .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(`${many ? `${r.office}: ` : ""}${r.text}`))
           .child(chip(`op-routine-${r.id}-drop`, "drop", false, (_e, cx) => this.saveRoutine({ id: r.id, remove: true }, cx)))),
         Input.new(this.newRoutine).h(26).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(11.5).text_color(t.foreground),

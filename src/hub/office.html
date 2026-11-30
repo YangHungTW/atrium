@@ -220,8 +220,8 @@ try { open.settings = localStorage.getItem("openplan-settings-open") === "1"; } 
 async function load() {
   try {
     if (root === null) root = (await api("/api/projects")).root || "";
-    const [needs, state, settings, routines, record, login] = await Promise.all([api("/api/needs"), api("/api/state"), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login")]);
-    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, record: record.record, login };
+    const [needs, state, settings, routines, record, login, memory] = await Promise.all([api("/api/needs"), api("/api/state"), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login"), api("/api/memory")]);
+    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, record: record.record, login, memory: memory.memory, skills: memory.skills };
     failed = null;
   } catch (e) {
     failed = e.message || String(e);
@@ -232,7 +232,7 @@ async function load() {
 
 let painted = "";
 function paint() {
-  const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.settings, D.platforms, D.routines], failed, open, theme(), picked, inside, D && D.record, D && D.login]);
+  const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.settings, D.platforms, D.routines, D.memory, D.skills], failed, open, theme(), picked, inside, D && D.record, D && D.login]);
   if (now === painted) return;
   painted = now;
   const inTerm = Boolean(live && live.host.contains(document.activeElement));
@@ -273,7 +273,7 @@ function render() {
     !inside && !picked ? newOffice() : null,
     h("div", { class: "page" },
       h("div", { class: "col" }, tell(), waiting()),
-      h("div", { class: "col" }, work(), people(), inside ? thisOffice() : settings())))];
+      h("div", { class: "col" }, work(), inside ? null : posts(), people(), inside ? thisOffice() : settings())))];
 }
 
 // ---- the offices as pictures --------------------------------------------------
@@ -329,7 +329,7 @@ function drawScene() {
     const staff = D.state.employees.filter((e) => officeOf(e).id === o.id && e.status !== "offline");
     const waits = D.needs.filter((n) => n.office === o.name).length, working = staff.filter((e) => e.status === "working").length;
     // A project's team that was let go: its room is shown again when it is staffed.
-    const empty = Boolean(o.team) && !staff.length && !waits && inside !== o.id;
+    const empty = Boolean(o.team || o.standing) && !staff.length && !waits && inside !== o.id;
     r.wrap.hidden = (Boolean(inside) && inside !== o.id) || empty;
     const plans = D.state.plans.filter((p) => officeOf(p).id === o.id && p.status === "running").length;
     // The head: which office this is, how it is doing, and the way in or out.
@@ -489,7 +489,7 @@ function desk() {
 }
 
 const many = () => D.office.offices.length > 1;
-const roleName = (e) => (e.role === "desk" ? "front desk" : officeOf(e).team ? "team lead" : "manager");
+const roleName = (e) => (e.role === "desk" ? "front desk" : officeOf(e).standing ? "holds the post" : officeOf(e).team ? "team lead" : "manager");
 const officeOf = (x) => D.office.offices.find((o) => o.id === (x.officeId || "main")) || D.office.offices[0];
 /** Whether something belongs to where the user is: everything when looking at all offices. */
 const here = (x) => !inside || officeOf(x).id === inside;
@@ -571,7 +571,7 @@ function answerOf(t, none) {
 function tell() {
   const desk = D.office.desk;
   // With a front desk, only an office that is neither a project's team nor the main one still wants a manager of its own.
-  const offices = D.office.offices.filter((o) => !inside || o.id === inside), managed = offices.filter((o) => o.manager && (inside || !desk)), bare = offices.filter((o) => !o.manager && !(desk && (o.team || o.id === "main")) && !(o.team && !inside));
+  const offices = D.office.offices.filter((o) => !inside || o.id === inside), managed = offices.filter((o) => o.manager && (inside || !desk)), bare = offices.filter((o) => !o.manager && !o.standing && !(desk && (o.team || o.id === "main")) && !(o.team && !inside));
   const kids = [];
   if (!inside && desk) {
     const send = () => {
@@ -661,8 +661,13 @@ function work() {
   const managers = new Set(D.state.employees.filter((e) => e.role !== "worker").map((e) => e.id));
   const mine = new Set(D.state.employees.filter(here).map((e) => e.id));
   // What the user asked a manager, and what the manager said back.
-  const asked = D.state.tasks.filter((t) => t.createdBy === "user" && managers.has(t.assigneeId) && mine.has(t.assigneeId)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 5);
+  // Kept with the task who it was for, so an answer is still here after its team was let go.
+  const lead = (t) => (t.assigneeRole ? t.assigneeRole !== "worker" : managers.has(t.assigneeId));
+  const there = (t) => (t.assigneeRole ? !inside || (D.office.offices.some((o) => o.id === t.officeId) ? t.officeId : "main") === inside : mine.has(t.assigneeId));
+  // A routine that found nothing new is read where it belongs, inside its office, not on the front page.
+  const asked = D.state.tasks.filter((t) => (t.createdBy === "user" || t.createdBy === "routine") && lead(t) && there(t) && (inside || !t.quiet) && t.status !== "cancelled").sort((a, b) => b.createdAt - a.createdAt).slice(0, inside ? 12 : 6);
   const name = (id) => D.state.employees.find((e) => e.id === id)?.name || "someone";
+  const from = (t) => { const o = D.office.offices.find((x) => x.id === t.officeId); return (t.assigneeName || name(t.assigneeId)) + (o && !inside ? " · " + o.name : ""); };
   // What the workers reported: what the manager reads, here for the user to read too.
   const reports = D.state.tasks.filter((t) => !managers.has(t.assigneeId) && mine.has(t.assigneeId) && (t.status === "done" || t.status === "failed") && t.summary).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6);
   const entry = (t, who, openIt) => h("details", { class: "line small", style: "display:block", open: shownTasks.get(t.id) ?? openIt, ontoggle: (e) => shownTasks.set(t.id, e.target.open) },
@@ -676,9 +681,9 @@ function work() {
         h("a", { style: "flex:1 1 200px;font-weight:600", href: "/review/" + p.id }, p.title), p.pr ? pill("PR " + p.pr.state + (p.pr.state === "open" ? ", checks " + p.pr.checks : ""), p.pr.checks === "failing" ? "bad" : "info") : null),
       p.items.map((i) => h("div", { class: "line small" }, h("span", { class: "dot " + (TONE[i.status] || "") }),
         h("span", { class: "grow" }, i.title), h("span", { class: "muted" }, i.to + " · " + i.status))))),
-    asked.length ? h("h3", { style: "margin-top:14px" }, "You asked") : null,
+    asked.length ? h("h3", { style: "margin-top:14px" }, "Answers to you") : null,
     // The newest answer is open: it is what the user came to read.
-    asked.map((t, i) => entry(t, name(t.assigneeId), i === 0 && t.status !== "running")),
+    asked.map((t, i) => entry(t, from(t) + (t.quiet ? " · nothing new" : ""), i === 0 && t.status !== "running" && !t.quiet)),
     reports.length ? h("h3", { style: "margin-top:14px" }, "Reports from the workers") : null,
     reports.map((t) => entry(t, name(t.assigneeId), false)));
 }
@@ -752,19 +757,34 @@ function settings() {
       }))),
 
     h("h3", { style: "margin-top:16px" }, "Offices"),
-    h("div", { class: "muted small" }, "An office is a manager with a group of projects. A project belongs to one office; whatever no other office has belongs to Main."),
+    h("div", { class: "muted small" }, "An office is a manager with a group of projects. A project belongs to one office; whatever no other office has belongs to Main. A post has a goal and no projects."),
     D.office.offices.map(officeSetup),
 
-    h("h3", { style: "margin-top:16px" }, "Every day"),
-    h("div", { class: "muted small" }, "An instruction a manager is given at a time of day, as if you had typed it. What it leads to still needs your approval."),
+    h("h3", { style: "margin-top:16px" }, "What everyone is told"),
+    kept("memory-global", "Shared memory", "Who you are, how you want things done, rules that hold everywhere. Every agent of every office is given this with every task; the front desk adds to it when you say \"remember…\".", D.memory.global || "", 6, (text) => api("/api/memory", { scope: "global", text })),
+
+    h("h3", { style: "margin-top:16px" }, "Skills"),
+    h("div", { class: "muted small" }, "How you want a kind of work done, written down once. Every agent is told which exist and reads one before that kind of work. Agents write them when you say \"keep this as a skill\"."),
+    D.skills.map((k) => h("details", { class: "line small", style: "display:block" },
+      h("summary", {}, h("strong", {}, k.name), h("span", { class: "muted" }, "  · " + k.description + " · by " + k.by)),
+      kept("skill-" + k.name, "Steps", "", k.body, 8, (text) => api("/api/skills", { name: k.name, description: k.description, body: text })),
+      h("div", { class: "row", style: "margin-top:6px" }, h("div", { class: "grow" }), h("button", { class: "small danger", onclick: () => { if (confirm("Drop the skill " + k.name + "?")) act(() => api("/api/skills/remove", { name: k.name }), "Dropped."); } }, "Drop")))),
+    h("div", { class: "row" },
+      field("skill-name", h("input", { style: "flex:0 1 140px", placeholder: "name, e.g. mail-triage" })),
+      field("skill-desc", h("input", { class: "wide", placeholder: "one line: when to use it" })),
+      h("button", { class: "small", onclick: addSkill }, "Add")),
+
+    h("h3", { style: "margin-top:16px" }, "By the clock"),
+    h("div", { class: "muted small" }, "What an office is told again and again, as if you had typed it: at times of day (08:00, 17:30 weekdays) or every so often (every 30m 09:00-18:00). A post or a project's team is staffed for it each time."),
     D.routines.map((r) => h("div", { class: "line" },
       toggle(r.enabled, (v) => act(() => api("/api/routines", { id: r.id, enabled: v })), r.enabled ? "on" : "off"),
-      h("strong", {}, r.at), h("span", { class: "grow small" }, (many() ? r.office + ": " : "") + r.text),
+      h("strong", {}, r.when), h("span", { class: "grow small" }, (many() ? r.office + ": " : "") + r.text),
+      h("button", { class: "small", title: "Give it to its office now", onclick: () => act(() => api("/api/routines/run", { id: r.id }), "Given to " + r.office + ".") }, "Run now"),
       h("button", { class: "small danger", onclick: () => act(() => api("/api/routines/remove", { id: r.id }), "Dropped.") }, "Drop"))),
     h("div", { class: "row" },
-      field("routine-at", h("input", { type: "time", "aria-label": "time of day" })),
+      field("routine-at", h("input", { style: "flex:0 1 190px", placeholder: "08:00, 17:30 weekdays", "aria-label": "when" })),
       many() ? field("routine-office", h("select", { "aria-label": "office" }, D.office.offices.map((o) => h("option", { value: o.name }, o.name)))) : null,
-      field("routine-text", h("input", { class: "wide", placeholder: "what the manager is to do", onkeydown: (e) => { if (e.key === "Enter") addRoutine(); } })),
+      field("routine-text", h("input", { class: "wide", placeholder: "what is to be done each time", onkeydown: (e) => { if (e.key === "Enter") addRoutine(); } })),
       h("button", { class: "small", onclick: addRoutine }, "Add")),
     otherComputers());
   box.addEventListener("toggle", () => { open.settings = box.open; try { localStorage.setItem("openplan-settings-open", box.open ? "1" : "0"); } catch {} });
@@ -798,10 +818,44 @@ function officeSetup(o) {
   return h("div", { class: "line", style: "display:block" },
     h("div", { class: "row" }, h("strong", { class: "grow" }, o.name), h("span", { class: "muted small" }, (o.manager || "no manager") + " · " + o.workers + " worker" + (o.workers === 1 ? "" : "s")),
       main ? null : h("button", { class: "small danger", onclick: () => { if (confirm("Close " + o.name + "? Its projects go back to Main.")) act(() => api("/api/offices/remove", { id: o.id }), o.name + " is closed.").then(() => { if (inside === o.id) go(null); }); } }, "Close")),
-    main ? h("div", { class: "muted small" }, "every project no other office has") : h("div", { class: "row", style: "margin-top:6px" },
+    main ? h("div", { class: "muted small" }, "every project no other office has") : o.standing ? h("div", { class: "muted small" }, "a post: one agent, hired when work comes") : h("div", { class: "row", style: "margin-top:6px" },
       field(key, h("input", { class: "wide", value: o.projects.map(short).join(", "), placeholder: "its projects, by folder name, separated by commas", onkeydown: (e) => { if (e.key === "Enter") save(); } })),
       h("button", { class: "small", onclick: save }, "Save")),
-    main ? null : h("div", { class: "row small", style: "margin-top:6px" }, h("span", { class: "grow muted" }, "Its workers at once (0: no limit of its own)"), stepper(o.maxConcurrent || 0, 0, 16, (v) => act(() => api("/api/offices", { id: o.id, maxConcurrent: v })))));
+    main || o.standing ? null : h("div", { class: "row small", style: "margin-top:6px" }, h("span", { class: "grow muted" }, "Its workers at once (0: no limit of its own)"), stepper(o.maxConcurrent || 0, 0, 16, (v) => act(() => api("/api/offices", { id: o.id, maxConcurrent: v })))),
+    main ? null : kept(key + "-goal", "Goal", o.standing ? "What this post is to bring about for you: the result, not a list of chores. Whoever holds it is told this first." : "What this office is for, in your words. Its lead plans by it.", o.goal || "", 3, (text) => api("/api/offices", { id: o.id, goal: text })),
+    o.standing ? kept(key + "-allow", "May use without asking", "One per line, as Claude Code names tools: WebSearch, WebFetch, mcp__gmail-personal__gmail_search, Bash(curl -s http://127.0.0.1:3000/*). Everything else stays a question in its terminal. Holds for whoever is hired next.", (o.allow || []).join("\n"), 4, (text) => api("/api/offices", { id: o.id, allow: text.split("\n").map((x) => x.trim()).filter(Boolean) })) : null,
+    kept(key + "-memory", "Memory", "What " + o.name + " has learned about its own work. Whoever leads it adds to this; whoever leads it next is given it.", D.memory.offices[o.id] || "", 5, (text) => api("/api/memory", { scope: o.id, text })));
+}
+
+/** A longer text of the office's that the user may rewrite: shown as it is kept, saved as a whole. */
+function kept(key, title, hint, value, rows, save) {
+  // Nothing is repainted while it is typed in: that would break a word being composed (Chinese input).
+  return h("div", { style: "margin-top:10px" },
+    h("div", { class: "row small" }, h("strong", { class: "grow" }, title), h("button", { class: "small", onclick: () => act(() => save(drafts.has(key) ? drafts.get(key) : value).then(() => clear(key)), "Saved.") }, "Save")),
+    hint ? h("div", { class: "muted small" }, hint) : null,
+    field(key, h("textarea", { rows, class: "wide", style: "margin-top:4px;width:100%;box-sizing:border-box", value })));
+}
+
+/** The posts: lasting duties that are no project, each with its goal, who holds it now and what it does by the clock. */
+function posts() {
+  const all = D.office.offices.filter((o) => o.standing);
+  const add = () => {
+    const name = typed("post-name"), goal = typed("post-goal");
+    if (!name || !goal) return toast("A post needs a name and its goal.", true);
+    act(() => api("/api/offices", { name, goal, standing: true }).then(() => { clear("post-name"); clear("post-goal"); }), name + " is a post now. Someone is hired for it when work comes.");
+  };
+  return h("section", { class: "card" },
+    h("h2", {}, "Posts"),
+    h("div", { class: "muted small" }, "A lasting duty that is no project: reading the mail, watching the news. It has a goal and a memory; one agent is hired for it when work comes and let go after."),
+    all.map((o) => h("div", { class: "line", style: "display:block" },
+      h("div", { class: "row" }, h("a", { href: "#/" + encodeURIComponent(o.id), style: "font-weight:600" }, o.name), h("span", { class: "muted small grow" }, o.manager ? o.manager + " is on it" : "nobody now"),
+        D.office.desk ? null : D.office.managerPlatforms.length && !o.manager ? h("button", { class: "small", title: "Hire its holder now", onclick: () => act(() => api("/api/hire", { platform: D.office.managerPlatforms[0].id, role: "manager", office: o.id }), "Hired.") }, "Hire") : null),
+      h("div", { class: "small" }, o.goal || ""),
+      D.routines.filter((r) => r.office === o.name).map((r) => h("div", { class: "muted small" }, (r.enabled ? "" : "(off) ") + r.when + ": " + r.text)))),
+    h("div", { class: "row", style: "margin-top:8px" },
+      field("post-name", h("input", { style: "flex:0 1 140px", placeholder: "name, e.g. Mail" })),
+      field("post-goal", h("input", { class: "wide", placeholder: "its goal: what it is to bring about for you", onkeydown: (e) => { if (e.key === "Enter") add(); } })),
+      h("button", { class: "small", onclick: add }, "Add")));
 }
 
 /** Inside an office: its own settings, where they are used. */
@@ -828,8 +882,13 @@ function addOffice() {
 }
 function addRoutine() {
   const at = typed("routine-at"), text = typed("routine-text");
-  if (!at || !text) return toast("A routine needs a time and what to do.", true);
-  act(() => api("/api/routines", { at, text, office: many() ? (drafts.get("routine-office") || D.office.offices[0].name) : undefined }).then(() => { clear("routine-at"); clear("routine-text"); }), "Every day at " + at + ".");
+  if (!at || !text) return toast("A routine needs when and what to do.", true);
+  act(() => api("/api/routines", { at, text, office: many() ? (drafts.get("routine-office") || D.office.offices[0].name) : undefined }).then(() => { clear("routine-at"); clear("routine-text"); }), "Set: " + at + ".");
+}
+function addSkill() {
+  const name = typed("skill-name"), description = typed("skill-desc");
+  if (!name || !description) return toast("A skill needs a name and one line saying when to use it.", true);
+  act(() => api("/api/skills", { name, description, body: "(write the steps here)" }).then(() => { clear("skill-name"); clear("skill-desc"); }), "Added. Open it and write its steps.");
 }
 
 load().then(startScene).then(watchScreen);

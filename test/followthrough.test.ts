@@ -163,10 +163,10 @@ test("a landed plan is written into the project's ledger when the project keeps 
 test("a routine is given to its office's manager once a day, at its time, and kept across a restart", async () => {
   const store = new Store(":memory:");
   const { hub, mgr } = await office({ store });
-  assert.throws(() => hub.saveRoutine({ text: "x", at: "25:00" }), /a time of day, like 03:00/);
-  assert.throws(() => hub.saveRoutine({ text: " ", at: "03:00" }), /needs what the manager is to be told/);
+  assert.throws(() => hub.saveRoutine({ text: "x", at: "25:00" }), /"25:00" is not a time/);
+  assert.throws(() => hub.saveRoutine({ text: " ", at: "03:00" }), /needs what is to be done/);
   assert.throws(() => hub.saveRoutine({ text: "x", at: "03:00", office: "Nope" }), /no office Nope/);
-  const r = hub.saveRoutine({ text: "Run the tests in every project and plan fixes for what fails.", at: "3:05" });
+  const r = hub.saveRoutine({ text: "Run the tests in every project and plan fixes for what fails.", at: "3:05" }, new Date(2026, 10, 19, 12, 0));
   assert.equal(r.at, "03:05");
   assert.deepEqual(hub.routines.map((x) => [x.at, x.office, x.enabled]), [["03:05", "Main", true]]);
 
@@ -174,7 +174,7 @@ test("a routine is given to its office's manager once a day, at its time, and ke
   const before = mgr.prompts.length;
   assert.equal(hub.runRoutines(new Date(2026, 10, 20, 3, 4)).length, 0, "not yet");
   assert.equal(hub.runRoutines(new Date(2026, 10, 20, 3, 5)).length, 1);
-  assert.match(mgr.prompts.at(-1)!, /# Routine \(every day at 03:05[\s\S]*Run the tests in every project/);
+  assert.match(mgr.prompts.at(-1)!, /# Routine \(03:05;[\s\S]*Run the tests in every project/);
   assert.equal(hub.runRoutines(new Date(2026, 10, 20, 9, 0)).length, 0, "once a day");
   assert.equal(mgr.prompts.length, before + 1);
   assert.equal(hub.runRoutines(new Date(2026, 10, 21, 3, 6)).length, 1, "and again the next day");
@@ -182,7 +182,7 @@ test("a routine is given to its office's manager once a day, at its time, and ke
   hub.saveRoutine({ id: r.id, enabled: false });
   assert.equal(hub.runRoutines(new Date(2026, 10, 22, 4, 0)).length, 0, "switched off");
   const again = new Hub({ store, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => new Fake(p) });
-  assert.deepEqual(again.routines.map((x) => [x.at, x.enabled, x.lastRun]), [["03:05", false, "2026-11-21"]]);
+  assert.deepEqual(again.routines.map((x) => [x.at, x.enabled, x.lastRun]), [["03:05", false, "2026-11-21 03:05"]]);
   again.removeRoutine(r.id);
   assert.deepEqual(again.routines, []);
 });

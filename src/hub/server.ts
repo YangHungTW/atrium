@@ -116,6 +116,7 @@ const hub = new Hub({
   // Seconds a gate or verify command may run before it is killed and counts as failed.
   gateTimeoutMs: Number(process.env.OPENPLAN_GATE_TIMEOUT) > 0 ? Number(process.env.OPENPLAN_GATE_TIMEOUT) * 1000 : undefined,
   projectsRoot: PROJECTS,
+  postsRoot: join(DATA_DIR, "posts"),
   // API prices for the vendors that report tokens but no money; a file of your own overrides the built-in list.
   prices: loadPrices(process.env.OPENPLAN_PRICES ? resolve(process.env.OPENPLAN_PRICES.replace(/^~(?=\/|$)/, homedir())) : undefined),
   // The manager hires by itself; this is how large it may let the office grow.
@@ -267,6 +268,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/settings") return json(res, 200, settingsView());
     if (req.method === "GET" && url.pathname === "/api/record") return json(res, 200, { record: hub.record() });
     if (req.method === "GET" && url.pathname === "/api/routines") return json(res, 200, { routines: hub.routines });
+    if (req.method === "GET" && url.pathname === "/api/memory") return json(res, 200, { memory: hub.memory, skills: hub.skills });
     if (req.method === "GET" && url.pathname === "/api/state") return json(res, 200, hub.snapshot());
     if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });
     if (req.method !== "POST") return json(res, 404, { error: "not found" });
@@ -285,11 +287,15 @@ const server = createServer(async (req, res) => {
       return json(res, 200, settingsView());
     }
     // Routines: an instruction a manager is given every day at a time.
+    if (name === "routines" && id === "run") { hub.runRoutines(new Date(), String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
+    if (name === "memory") { hub.setMemory(String(body.scope ?? ""), String(body.text ?? "")); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
+    if (name === "skills" && id === "remove") { hub.removeSkill(String(body.name ?? "")); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
+    if (name === "skills") { hub.saveSkill({ name: body.name, description: body.description, body: body.body }); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
     if (name === "routines" && id === "remove") { hub.removeRoutine(String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
     if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled }); return json(res, 200, { routines: hub.routines }); }
     // Offices: make or change one (no id: a new one), or close one.
     if (name === "offices" && id === "remove") { hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
-    if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent }); return json(res, 200, officeView()); }
+    if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow }); return json(res, 200, officeView()); }
     if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
     if (name === "office") return json(res, 200, { result: await officeTool(id, body) });
     if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role, office: typeof body.office === "string" ? body.office : undefined }));
@@ -327,7 +333,16 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
     case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""));
     case "assign_task": return hub.assignTask(agentId, String(args.to ?? ""), String(args.title ?? ""), String(args.body ?? ""));
     case "answer_question": return hub.answerQuestion(agentId, String(args.question_id ?? ""), String(args.text ?? ""));
-    case "answer_user": return hub.answerUser(agentId, String(args.text ?? ""));
+    case "answer_user": return hub.answerUser(agentId, String(args.text ?? ""), args.quiet === true);
+    case "remember": return hub.remember(agentId, String(args.text ?? ""), args.scope ? String(args.scope) : undefined, args.replace === true);
+    case "read_skill": return hub.readSkill(String(args.name ?? ""));
+    case "save_skill": return hub.saveSkillBy(agentId, String(args.name ?? ""), String(args.description ?? ""), String(args.body ?? ""));
+    case "create_post": return hub.createPost(agentId, String(args.name ?? ""), String(args.goal ?? ""));
+    case "give_to_post": return hub.giveToPost(agentId, String(args.post ?? ""), String(args.request ?? ""));
+    case "set_goal": return hub.setGoal(agentId, String(args.office ?? ""), String(args.goal ?? ""));
+    case "list_routines": return hub.routinesFor(agentId);
+    case "set_routine": return hub.setRoutine(agentId, String(args.office ?? ""), String(args.when ?? ""), String(args.text ?? ""));
+    case "remove_routine": return hub.dropRoutine(agentId, String(args.id ?? ""));
     case "ask_user": return hub.askManager(agentId, String(args.question ?? ""));
     case "convene_meeting": return hub.conveneMeeting(agentId, String(args.topic ?? ""), String(args.brief ?? ""));
     case "propose": return hub.propose(agentId, String(args.text ?? ""));
@@ -367,9 +382,9 @@ function watchNeeds(): void {
     }
     const s = hub.snapshot();
     for (const t of s.tasks) {
-      if (t.createdBy !== "user" || t.status !== "done" || !t.summary || t.summary.startsWith("(no report") || told.has(`answer:${t.id}`)) continue;
+      if ((t.createdBy !== "user" && t.createdBy !== "routine") || t.quiet || t.status !== "done" || !t.summary || t.summary.startsWith("(no report") || told.has(`answer:${t.id}`)) continue;
       told.add(`answer:${t.id}`);
-      say(`${s.employees.find((e) => e.id === t.assigneeId)?.name ?? "Someone"} answered`, t.summary.replace(/[#*`|]/g, ""));
+      say(`${t.assigneeName ?? s.employees.find((e) => e.id === t.assigneeId)?.name ?? "Someone"}${t.createdBy === "routine" ? ` (${hub.officeName(t)})` : " answered"}`, t.summary.replace(/[#*`|]/g, ""));
     }
   };
   hub.on(() => { timer ??= setTimeout(look, 1500); });

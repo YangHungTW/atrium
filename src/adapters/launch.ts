@@ -42,7 +42,8 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     // Only the project's settings plus these: the user's plugins cost ~100k tokens a turn.
     writeFileSync(settings, JSON.stringify({
       // The office tools are the office's own: never a question for the user, also in plan mode.
-      permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : [])] },
+      // Besides them, what the user allowed whoever holds this post (StartOptions.allow).
+      permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...(opts.allow ?? [])] },
     }));
     const args = ["--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "project", "--settings", settings, "--allowedTools", ["mcp__office", ...(opts.chrome ? CHROME_READS : [])].join(",")];
     // The user's plugins stay off; the browser is Claude Code's own and comes with this alone.

@@ -59,7 +59,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
   }
   // A manager whose office has no projects can hire nobody and plan nothing, and would not say so by itself.
   for (const o of hub.offices) {
-    if (o.id === "main" || o.projects.length || !o.manager) continue;
+    if (o.id === "main" || o.projects.length || !o.manager || o.standing) continue;
     out.push({
       id: `setup:${o.id}`, kind: "setup", title: `${o.name} has no projects`,
       text: `${o.manager} manages ${o.name}, but the office has no projects: a manager hires, assigns and plans only in its own office's projects, so nothing you tell ${o.manager} can be worked on. Give ${o.name} its projects (inside the office, "This office"), or close it and use the office that has them.`,

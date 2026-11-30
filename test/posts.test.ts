@@ -1,0 +1,235 @@
+// What makes an office more than the people who happen to be in it: a goal, a memory, skills,
+// and things it does by the clock. And posts: lasting duties that are no project, held by one
+// agent who is hired when work comes.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { Hub } from "../src/hub/hub.ts";
+import { Store } from "../src/hub/store.ts";
+import { emitter } from "../src/adapters/jsonrpc.ts";
+import { due, parseWhen, whenText } from "../src/hub/routines.ts";
+import { vendorArgs } from "../src/adapters/launch.ts";
+import type { AgentAdapter, AgentEvent, Platform, Routine, StartOptions } from "../src/core/types.ts";
+import { tmp } from "./repo.ts";
+
+class Fake implements AgentAdapter {
+  platform: Platform;
+  events = emitter<AgentEvent>();
+  prompts: string[] = [];
+  started?: StartOptions;
+  stopped = false;
+  constructor(platform: Platform) { this.platform = platform; }
+  on(l: (e: AgentEvent) => void) { return this.events.on(l); }
+  async start(o: StartOptions) { this.started = o; this.events.emit({ type: "status", status: "idle" }); }
+  async prompt(text: string) { this.prompts.push(text); this.events.emit({ type: "status", status: "working" }); }
+  async interrupt() {}
+  answer() {}
+  async stop() { this.stopped = true; this.events.emit({ type: "status", status: "offline" }); }
+  finish() { this.events.emit({ type: "done", stopReason: "end_turn" }); this.events.emit({ type: "status", status: "idle" }); }
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 20));
+
+function company(store = new Store(":memory:")) {
+  const root = tmp("openplan-projects-"), posts = tmp("openplan-posts-");
+  mkdirSync(join(root, "shop"), { recursive: true });
+  const adapters: Fake[] = [];
+  const hub = new Hub({
+    store, projectsRoot: root, postsRoot: posts, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null",
+    createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; },
+  });
+  hub.updateSettings({ taskTimeoutMin: 0 });
+  return { hub, adapters, root, posts, store };
+}
+
+test("when a routine runs: times of day, intervals, days, as the user writes them", () => {
+  assert.deepEqual(parseWhen("8:00"), { at: "08:00", every: undefined, from: undefined, to: undefined, days: undefined });
+  assert.deepEqual(parseWhen("17:30, 08:00 weekdays"), { at: "08:00,17:30", every: undefined, from: undefined, to: undefined, days: [1, 2, 3, 4, 5] });
+  assert.deepEqual(parseWhen("every 30m 09:00 - 18:00 mon-fri"), { at: "", every: 30, from: "09:00", to: "18:00", days: [1, 2, 3, 4, 5] });
+  assert.equal(parseWhen("every 2h sat,sun").every, 120);
+  assert.deepEqual(parseWhen("every 2h sat,sun").days, [0, 6]);
+  assert.deepEqual(parseWhen("9:00 fri-mon").days, [0, 1, 5, 6]);
+  for (const w of ["08:00, 17:30 weekdays", "every 30m 09:00-18:00 weekdays", "every 2h weekends", "09:00 mon,wed"]) assert.equal(whenText(parseWhen(w)), w);
+  assert.throws(() => parseWhen("soon"), /"soon" is not a time/);
+  assert.throws(() => parseWhen("every 1m"), /from 5 minutes/);
+  assert.throws(() => parseWhen("every 30m 08:00"), /not both/);
+  assert.throws(() => parseWhen("weekdays"), /needs a time/);
+
+  const r = (when: string, more: Partial<Routine> = {}): Routine => ({ id: "r", text: "x", enabled: true, ...parseWhen(when), ...more });
+  const at = (h: number, m: number, day = 30) => new Date(2026, 10, day, h, m); // 30 November 2026 is a Monday
+  assert.equal(due(r("08:00, 17:30"), at(7, 59)), undefined);
+  assert.deepEqual(due(r("08:00, 17:30"), at(8, 0)), { lastRun: "2026-11-30 08:00" });
+  assert.equal(due(r("08:00, 17:30", { lastRun: "2026-11-30 08:00" }), at(12, 0)), undefined, "each time once");
+  assert.deepEqual(due(r("08:00, 17:30", { lastRun: "2026-11-30 08:00" }), at(17, 31)), { lastRun: "2026-11-30 17:30" });
+  assert.equal(due(r("08:00", { lastRun: "2026-11-30" }), at(9, 0)), undefined, "a routine kept by an older hub: that day is done");
+  assert.equal(due(r("08:00 weekdays"), at(9, 0, 29)), undefined, "not on a Sunday");
+  assert.equal(due(r("every 30m 09:00-18:00"), at(8, 0)), undefined, "outside its hours");
+  assert.equal(due(r("every 30m 09:00-18:00"), at(9, 0))!.lastAt, at(9, 0).getTime());
+  assert.equal(due(r("every 30m", { lastAt: at(9, 0).getTime() }), at(9, 29)), undefined);
+  assert.ok(due(r("every 30m", { lastAt: at(9, 0).getTime() }), at(9, 30)));
+  assert.ok(due(r("every 30m 22:00-06:00"), at(23, 0)), "hours that pass midnight");
+  assert.equal(due(r("every 30m 22:00-06:00"), at(12, 0)), undefined);
+  assert.equal(due(r("08:00", { enabled: false }), at(9, 0)), undefined);
+});
+
+test("memory: everyone is given what the user wants known, an office's lead what its office learned; it is tidied when full", async () => {
+  const { hub, adapters, store } = company();
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  assert.match(hub.remember(desk.id, "The user writes Traditional Chinese; answer in it."), /everyone in every office/);
+  await hub.giveToTeam(desk.id, "shop", "fix the cart");
+  await tick();
+  const lead = hub.managerOf(hub.offices.find((o) => o.name === "shop")!.id)!;
+  assert.match(adapters[1].prompts[0], /What the user wants everyone here to know[\s\S]*- The user writes Traditional Chinese; answer in it\. \(\d{4}-\d\d-\d\d, Dana\)/);
+  assert.doesNotMatch(adapters[1].prompts[0], /has learned about its own work/);
+
+  assert.match(hub.remember(lead.id, "- The cart tests need REDIS_URL set."), /memory of shop/);
+  assert.match(hub.remember(lead.id, "Deploys are the user's own."), /memory of shop/);
+  const shop = hub.offices.find((o) => o.name === "shop")!.id;
+  assert.match(hub.memory.offices[shop], /^- The cart tests need REDIS_URL set\. \(.*\)\n- Deploys are the user's own\. \(.*\)$/);
+  assert.match(hub.remember(lead.id, "x".repeat(13_000)), /Tidy it: call remember again with replace: true/);
+  assert.match(hub.remember(lead.id, "Only this.", undefined, true), /memory of shop/);
+  assert.equal(hub.memory.offices[shop], "Only this.");
+  assert.match(hub.remember(lead.id, "Everyone: no force-push.", "global"), /everyone in every office/);
+
+  // A worker is told what holds for everyone, not the office's own notes, and keeps no memory.
+  const w = await hub.hire({ platform: "codex", cwd: "shop", name: "Wim" });
+  hub.assign({ assigneeId: w.id, title: "look", createdBy: lead.id });
+  await tick();
+  assert.match(adapters[2].prompts[0], /no force-push/);
+  assert.doesNotMatch(adapters[2].prompts[0], /Only this\./);
+  assert.match(hub.remember(w.id, "x"), /Only a manager/);
+
+  // The user's own edit replaces a layer; it outlives the hub.
+  hub.setMemory("global", "I am Alex.");
+  hub.setMemory("shop", "");
+  assert.throws(() => hub.setMemory("nope", "x"), /no office nope/);
+  const again = new Hub({ store, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => new Fake(p) });
+  assert.deepEqual(again.memory, { global: "I am Alex.", offices: {} });
+});
+
+test("skills: written once, listed in every briefing, read through the office", async () => {
+  const { hub, adapters } = company();
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  assert.match(hub.saveSkillBy(desk.id, "Mail triage", "How to sort the inbox.", "1. Skip newsletters.\n2. Draft replies."), /Kept as the skill "mail-triage"/);
+  assert.match(hub.saveSkillBy(desk.id, "x y z!", "d", "b"), /Not kept: a skill's name is short/);
+  assert.throws(() => hub.saveSkill({ name: "a", description: "", body: "b" }), /one line saying when/);
+  assert.equal(hub.readSkill("mail-triage"), "# mail-triage\nHow to sort the inbox.\n\n1. Skip newsletters.\n2. Draft replies.");
+  assert.match(hub.readSkill("nope"), /No skill "nope"\. There is: mail-triage\./);
+  const w = await hub.hire({ platform: "codex", cwd: "shop", name: "Wim" });
+  assert.match(hub.saveSkillBy(w.id, "a", "b", "c"), /Only a manager/);
+  hub.assign({ assigneeId: w.id, title: "look" });
+  await tick();
+  assert.match(adapters[1].prompts[0], /Skills \(how the user wants[\s\S]*- mail-triage: How to sort the inbox\./);
+  hub.saveSkill({ name: "mail-triage", description: "New.", body: "Other." });
+  assert.deepEqual(hub.skills.map((k) => [k.name, k.description, k.by]), [["mail-triage", "New.", "you"]]);
+  hub.removeSkill("mail-triage");
+  assert.deepEqual(hub.skills, []);
+});
+
+test("a post: a goal and no project; its holder is hired when work comes, works alone in the post's folder, and leaves when it is quiet", async () => {
+  const { hub, adapters, posts } = company();
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  assert.match(hub.createPost(desk.id, "Mail", ""), /No post was made: a post needs its goal/);
+  assert.match(hub.createPost(desk.id, "Mail", "Save me the time I spend reading mail."), /Made the post "Mail"/);
+  const mail = hub.offices.find((o) => o.name === "Mail")!;
+  assert.equal(mail.standing, true);
+  assert.throws(() => hub.saveOffice({ id: mail.id, projects: ["shop"] }), /is a post: it has a goal and no projects/);
+  assert.throws(() => hub.saveOffice({ id: hub.offices[0].id, allow: ["WebSearch"] }), /only a post/);
+  assert.throws(() => hub.saveOffice({ id: mail.id, allow: ["rm -rf; x"] }), /not a tool name/);
+  hub.saveOffice({ id: mail.id, allow: ["mcp__gmail__gmail_search", "WebSearch"] });
+  const { needs } = await import("../src/hub/needs.ts");
+
+  const list = hub.deskProjects(desk.id) as any;
+  assert.deepEqual(list.posts, [{ name: "Mail", goal: "Save me the time I spend reading mail.", holder: null, routines: [] }]);
+  assert.match(await hub.giveToPost(desk.id, "shop", "x"), /No post "shop"/);
+  assert.match(await hub.giveToPost(desk.id, "mail", "What needs me today?"), /Given to the post Mail: \w+ was hired for it and does it/);
+  await tick();
+  const holder = hub.managerOf(mail.id)!, a = adapters[1];
+  assert.equal(holder.cwd, join(posts, mail.id));
+  assert.ok(existsSync(holder.cwd));
+  assert.equal(a.started!.readOnly, false);
+  assert.equal(a.started!.office.role, "post");
+  assert.equal(a.started!.space, "Mail");
+  assert.deepEqual(a.started!.allow, [`Edit(/${holder.cwd}/**)`, `Write(/${holder.cwd}/**)`, "mcp__gmail__gmail_search", "WebSearch"]);
+  assert.match(a.prompts[0], /You hold the post "Mail"[\s\S]*The goal of this post, in the user's words:\nSave me the time I spend reading mail\.[\s\S]*# Request from the user \(through the front desk\)\nWhat needs me today\?/);
+  assert.equal(needs(hub).filter((n) => n.kind === "setup").length, 0, "a post without projects is as it should be");
+  // What it may use without asking reaches Claude Code's own permissions.
+  const args = vendorArgs("claude", tmp("openplan-launch-"), a.started!);
+  assert.ok(!args.includes("plan"));
+
+  assert.match(hub.answerUser(holder.id, "Two mails need you."), /The user has it/);
+  a.finish();
+  await tick();
+  const task = hub.snapshot().tasks.find((t) => t.assigneeId === holder.id)!;
+  assert.deepEqual([task.status, task.summary, task.assigneeName, task.assigneeRole, task.officeId], ["done", "Two mails need you.", holder.name, "manager", mail.id]);
+
+  // Quiet: it leaves at once, with no handover turn; what it said stays, with its name.
+  hub.sweep(Date.now() + 21 * 60_000);
+  await tick();
+  assert.equal(hub.managerOf(mail.id), undefined);
+  assert.equal(a.prompts.length, 1);
+  assert.equal(hub.snapshot().tasks.find((t) => t.id === task.id)!.assigneeName, holder.name);
+
+  // The next holder is told what the post said last.
+  await hub.giveToPost(desk.id, "Mail", "Draft the reply to the first one.");
+  await tick();
+  assert.match(adapters[2].prompts[0], /What this post last told the user[\s\S]*Two mails need you\./);
+});
+
+test("a routine of a post hires its holder each time, and an answer with nothing new is kept quiet", async () => {
+  const { hub, adapters } = company();
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  hub.createPost(desk.id, "Market", "Keep me up with the market without reading feeds.");
+  const start = new Date(2026, 10, 30, 7, 0);
+  assert.match(hub.setRoutine(desk.id, "Market", "at dawn", "x"), /No routine was set: "at" is not a time/);
+  const made = hub.saveRoutine({ at: "every 30m 08:00-22:00", text: "What moved?", office: "Market" }, start);
+  assert.deepEqual((hub.routinesFor(desk.id) as any[]).map((r) => [r.office, r.when, r.text]), [["Market", "every 30m 08:00-22:00", "What moved?"]]);
+  assert.equal(hub.runRoutines(new Date(2026, 10, 30, 7, 40)).length, 0, "outside its hours");
+  hub.runRoutines(new Date(2026, 10, 30, 8, 0));
+  hub.runRoutines(new Date(2026, 10, 30, 8, 0)); // the same moment again: one hire, one task
+  await tick();
+  const market = hub.offices.find((o) => o.name === "Market")!, holder = hub.managerOf(market.id)!;
+  assert.ok(holder, "hired for the routine");
+  const mine = () => hub.snapshot().tasks.filter((t) => t.assigneeId === holder.id);
+  assert.equal(mine().length, 1);
+  assert.equal(mine()[0].createdBy, "routine");
+  assert.match(adapters[1].prompts[0], /# Routine \(every 30m 08:00-22:00;[\s\S]*What moved\?[\s\S]*quiet: true/);
+
+  // Still on it when the next round comes: left out, not queued.
+  hub.runRoutines(new Date(2026, 10, 30, 8, 30));
+  assert.equal(mine().length, 1);
+  hub.answerUser(holder.id, "Nothing new.", true);
+  adapters[1].finish();
+  await tick();
+  assert.equal(mine()[0].quiet, true);
+  assert.equal(hub.runRoutines(new Date(2026, 10, 30, 9, 0)).length, 1);
+  assert.equal(mine().length, 2);
+
+  // Run now, whatever the clock says; and the desk can stop it.
+  adapters[1].finish();
+  await tick();
+  assert.equal(hub.runRoutines(new Date(2026, 10, 30, 9, 1), made.id).length, 1);
+  assert.match(hub.dropRoutine(desk.id, made.id), /Removed/);
+  assert.deepEqual(hub.routines, []);
+});
+
+test("a routine for a project goes to its team, made for it; closing an office takes its memory and routines along", async () => {
+  const { hub, adapters } = company();
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  assert.match(hub.setRoutine(desk.id, "shop", "03:00", "Run the tests and plan fixes for what fails."), /Set for shop: 03:00 \(id \w+\)\. Someone is hired for it each time/);
+  const shop = hub.offices.find((o) => o.name === "shop")!;
+  assert.equal(shop.team, true);
+  assert.match(hub.setGoal(desk.id, "shop", "Sell without losing a cart."), /The goal of shop is kept/);
+  assert.match(hub.setRoutine(desk.id, "nowhere", "03:00", "x"), /No routine was set/);
+  hub.runRoutines(new Date(Date.now() + 24 * 3600_000));
+  await tick();
+  const lead = hub.managerOf(shop.id)!;
+  assert.ok(lead);
+  assert.match(adapters[1].prompts[0], /The goal of this office, in the user's words[\s\S]*Sell without losing a cart\.[\s\S]*# Routine \(03:00;/);
+  hub.remember(lead.id, "Carts live in Redis.");
+  await hub.fire(lead.id);
+  hub.removeOffice(shop.id);
+  assert.deepEqual(hub.memory.offices, {});
+  assert.deepEqual(hub.routines, []);
+});

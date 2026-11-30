@@ -1,6 +1,6 @@
 // Office MCP bridge: a stdio MCP server that every agent gets, forwarding the
 // office tools to the hub over HTTP. One process per agent; stateless.
-// Env: OPENPLAN_HUB_URL, OPENPLAN_AGENT_ID, OPENPLAN_ROLE (worker | manager).
+// Env: OPENPLAN_HUB_URL, OPENPLAN_AGENT_ID, OPENPLAN_ROLE (worker | manager | desk | post).
 // Antigravity takes MCP servers only from its global configuration, so there this bridge is
 // registered once for every agy on the computer and learns who it is from the environment of
 // the agy that started it. Started by an agy that is not of the office (no agent id), it
@@ -9,13 +9,26 @@ import { createInterface } from "node:readline";
 
 const HUB = process.env.OPENPLAN_HUB_URL ?? "http://127.0.0.1:4800";
 const AGENT = process.env.OPENPLAN_AGENT_ID ?? "";
-const ROLE = process.env.OPENPLAN_ROLE === "manager" ? "manager" : process.env.OPENPLAN_ROLE === "desk" ? "desk" : "worker";
+const ROLE = ["manager", "desk", "post"].includes(process.env.OPENPLAN_ROLE ?? "") ? process.env.OPENPLAN_ROLE : "worker";
 
 const str = { type: "string" };
 const LIST_COLLEAGUES = { name: "list_colleagues", description: "List the other agents in this office, their platform, role, status and project.", inputSchema: { type: "object", properties: {} } };
 
+const READ_SKILL = { name: "read_skill", description: "Read one of the office's skills (how the user wants a kind of work done) before doing that kind of work. Your briefing lists them.", inputSchema: { type: "object", properties: { name: str }, required: ["name"] } };
+const SAVE_SKILL = {
+  name: "save_skill",
+  description: "Keep a way of doing a kind of work that the user settled, so that everyone does it the same way next time. Replaces the skill of that name.",
+  inputSchema: { type: "object", properties: { name: { type: "string", description: "Short, lowercase, dashes: mail-triage." }, description: { type: "string", description: "One line: when to use it." }, body: { type: "string", description: "The steps, in Markdown, complete enough for someone who was not there." } }, required: ["name", "description", "body"] },
+};
+const REMEMBER = {
+  name: "remember",
+  description: "Keep a lasting fact for whoever works here next: they start without your memory and are given this. One fact per call, complete in itself.",
+  inputSchema: { type: "object", properties: { text: str, scope: { type: "string", enum: ["office", "global"], description: "office (default): this office's own memory. global: given to everyone in every office; only when the user said so." }, replace: { type: "boolean", description: "true: text replaces the whole memory (to tidy it when it has grown too long)." } }, required: ["text"] },
+};
+
 const WORKER_TOOLS = [
   LIST_COLLEAGUES,
+  READ_SKILL,
   {
     name: "send_message",
     description: "Send a message to a colleague by name. It is delivered as a task in their queue; they may reply with send_message.",
@@ -118,8 +131,11 @@ const MANAGER_TOOLS = [
   {
     name: "answer_user",
     description: "What you have to say to the user about their instruction: the answer, who got what, or why you cannot. They read it on the office page, rendered from Markdown. Conclusion first, short; call it once, at the end of your turn.",
-    inputSchema: { type: "object", properties: { text: str }, required: ["text"] },
+    inputSchema: { type: "object", properties: { text: str, quiet: { type: "boolean", description: "true when there is nothing the user has to read now (a routine that found nothing new): it is kept, not announced." } }, required: ["text"] },
   },
+  REMEMBER,
+  READ_SKILL,
+  SAVE_SKILL,
   {
     name: "hand_over",
     description: "Only when the office asks for a handover: everything whoever leads this project next has to know, in Markdown. They start without your memory.",
@@ -149,11 +165,38 @@ const DESK_TOOLS = [
     description: "Give a request to the team of a project. The team is made and its lead hired when there is none. The lead plans, staffs, verifies and reports to the user.",
     inputSchema: { type: "object", properties: { project: { type: "string", description: "A project name from list_projects or create_project." }, request: { type: "string", description: "The user's words, then everything you found out that the team needs: the text behind a link, the link, what is expected at the end." } }, required: ["project", "request"] },
   },
+  {
+    name: "create_post",
+    description: "Make a post: a lasting duty of the user's that is no software project (reading the mail, watching the news). One agent holds it, hired when work comes.",
+    inputSchema: { type: "object", properties: { name: { type: "string", description: "Short, as the user would call it: Mail, Market watch." }, goal: { type: "string", description: "The result the user wants from it and for whom, in their words; not a list of chores." } }, required: ["name", "goal"] },
+  },
+  {
+    name: "give_to_post",
+    description: "Give a request to a post; its holder is hired when nobody is there, does the work and answers the user.",
+    inputSchema: { type: "object", properties: { post: str, request: { type: "string", description: "The user's words, then what you found out that the holder needs." } }, required: ["post", "request"] },
+  },
+  {
+    name: "set_goal",
+    description: "Write down what an office is there for, in the user's words: a post, or the team of a project (by the project's name).",
+    inputSchema: { type: "object", properties: { office: str, goal: str }, required: ["office", "goal"] },
+  },
+  { name: "list_routines", description: "Everything the office does again and again: which office, when, what.", inputSchema: { type: "object", properties: {} } },
+  {
+    name: "set_routine",
+    description: "Have a post or a project's team do something again and again.",
+    inputSchema: { type: "object", properties: { office: { type: "string", description: "A post's name, or a project's name for its team." }, when: { type: "string", description: "Times of day (\"08:00\", \"08:00, 17:30 weekdays\") or an interval (\"every 30m\", \"every 2h 09:00-18:00 mon-fri\"); local time." }, text: { type: "string", description: "What is to be done each time, complete in itself." } }, required: ["office", "when", "text"] },
+  },
+  { name: "remove_routine", description: "Stop a routine (its id from list_routines).", inputSchema: { type: "object", properties: { id: str }, required: ["id"] } },
+  { ...REMEMBER, description: "Keep something the user wants everyone in every office to know from now on (who they are, a preference, a rule). Only what the user said.", inputSchema: { type: "object", properties: { text: str }, required: ["text"] } },
+  READ_SKILL,
+  SAVE_SKILL,
   ANSWER_USER,
   ASK_USER,
 ];
+// Whoever holds a post does the work alone: it answers, asks, remembers.
+const POST_TOOLS = [ANSWER_USER, ASK_USER, REMEMBER, READ_SKILL, SAVE_SKILL];
 
-const TOOLS = !AGENT ? [] : ROLE === "desk" ? DESK_TOOLS : ROLE === "manager" ? MANAGER_TOOLS : WORKER_TOOLS;
+const TOOLS = !AGENT ? [] : ROLE === "desk" ? DESK_TOOLS : ROLE === "post" ? POST_TOOLS : ROLE === "manager" ? MANAGER_TOOLS : WORKER_TOOLS;
 
 const write = (o: unknown) => process.stdout.write(JSON.stringify(o) + "\n");
 
