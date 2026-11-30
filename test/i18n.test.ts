@@ -59,3 +59,12 @@ test("needs: a card is written in the language asked for, and is answered with t
   assert.match(planCard(plan, (to) => to), /approve plan/);
   assert.match(planCard(plan, (to) => to, true), /要核准計畫「登入頁」嗎？[\s\S]*回答 "approve"/);
 });
+
+test("skills: the page of their own is served with the others and written in both languages", () => {
+  assert.match(file("skills.html"), /<script src="\/i18n\.js"><\/script>/);
+  assert.match(file("server.ts"), /url\.pathname === "\/skills"/);
+  for (const page of ["office.html", "review.html"]) assert.match(file(page), /href: "\/skills"/, page);
+  I18N.lang = "zh-TW";
+  for (const text of ["New skill", "Nothing matches.", "2 of 5 shown", "Find a skill: by name, or by anything in it"]) assert.notEqual(I18N.tr(text), text, text);
+  I18N.lang = "en";
+});

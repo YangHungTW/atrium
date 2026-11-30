@@ -265,7 +265,7 @@ function render() {
   const t = theme();
   const top = h("header", { class: "top" },
     h("h1", {}, "Openplan"),
-    h("div", { class: "seg" }, h("span", { class: "on" }, "Office"), h("a", { href: "/review" }, "Review")),
+    h("div", { class: "seg" }, h("span", { class: "on" }, "Office"), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills")),
     h("div", { class: "grow" }),
     D && D.login.remote ? h("button", { onclick: () => api("/api/login/out", {}).then(() => location.replace("/login")) }, "Sign out") : null,
     D ? h("button", { title: "What the screens are written in, and what the agents write to you in", onclick: () => patch({ language: D.settings.language === "zh-TW" ? "en" : "zh-TW" }) }, D.settings.language === "zh-TW" ? "English" : "中文") : null,
@@ -774,14 +774,7 @@ function settings() {
 
     h("h3", { style: "margin-top:16px" }, "Skills"),
     h("div", { class: "muted small" }, "How you want a kind of work done, written down once. Every agent is told which exist and reads one before that kind of work. Agents write them when you say \"keep this as a skill\"."),
-    D.skills.map((k) => h("details", { class: "line small", style: "display:block" },
-      h("summary", {}, h("strong", {}, k.name), h("span", { class: "muted" }, "  · " + k.description + " · by " + k.by)),
-      kept("skill-" + k.name, "Steps", "", k.body, 8, (text) => api("/api/skills", { name: k.name, description: k.description, body: text })),
-      h("div", { class: "row", style: "margin-top:6px" }, h("div", { class: "grow" }), h("button", { class: "small danger", onclick: () => { if (ask("Drop the skill " + k.name + "?")) act(() => api("/api/skills/remove", { name: k.name }), "Dropped."); } }, "Drop")))),
-    h("div", { class: "row" },
-      field("skill-name", h("input", { style: "flex:0 1 140px", placeholder: "name, e.g. mail-triage" })),
-      field("skill-desc", h("input", { class: "wide", placeholder: "one line: when to use it" })),
-      h("button", { class: "small", onclick: addSkill }, "Add")),
+    h("div", { class: "row" }, h("span", { class: "grow small" }, D.skills.length ? D.skills.map((k) => k.name).join(", ") : tr("none yet")), h("a", { href: "/skills", class: "seg" }, h("span", {}, "Open the list"))),
 
     h("h3", { style: "margin-top:16px" }, "By the clock"),
     h("div", { class: "muted small" }, "What an office is told again and again, as if you had typed it: at times of day (08:00, 17:30 weekdays) or every so often (every 30m 09:00-18:00). A post or a project's team is staffed for it each time."),
@@ -895,12 +888,6 @@ function addRoutine() {
   if (!at || !text) return toast("A routine needs when and what to do.", true);
   act(() => api("/api/routines", { at, text, office: many() ? (drafts.get("routine-office") || D.office.offices[0].name) : undefined }).then(() => { clear("routine-at"); clear("routine-text"); }), "Set: " + at + ".");
 }
-function addSkill() {
-  const name = typed("skill-name"), description = typed("skill-desc");
-  if (!name || !description) return toast("A skill needs a name and one line saying when to use it.", true);
-  act(() => api("/api/skills", { name, description, body: "(write the steps here)" }).then(() => { clear("skill-name"); clear("skill-desc"); }), "Added. Open it and write its steps.");
-}
-
 load().then(startScene).then(watchScreen);
 // Often while it is looked at, rarely while it is not.
 setInterval(() => { if (!busy && !document.hidden) load(); }, 3000);

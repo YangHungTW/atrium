@@ -59,6 +59,7 @@ const OFFICE_PAGE = join(here, "office.html");
 const SCENE_SCRIPT = join(here, "office-scene.js");
 const LOGIN_PAGE = join(here, "login.html");
 const I18N_SCRIPT = join(here, "i18n.js");
+const SKILLS_PAGE = join(here, "skills.html");
 /** The pages' translations, ending with the language now in use. */
 function i18n(res: ServerResponse): void {
   res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
@@ -273,6 +274,11 @@ const server = createServer(async (req, res) => {
       if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "no such picture" });
       res.writeHead(200, { "content-type": name![2] === "png" ? "image/png" : "image/webp", "cache-control": "max-age=86400" });
       return void res.end(readFileSync(file));
+    }
+    // The skills, on a page of their own.
+    if (req.method === "GET" && url.pathname === "/skills") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+      return void res.end(readFileSync(SKILLS_PAGE));
     }
     // The review page: what a plan produced and the proof for it, to read before landing.
     if (req.method === "GET" && (url.pathname === "/review" || url.pathname.startsWith("/review/"))) {
