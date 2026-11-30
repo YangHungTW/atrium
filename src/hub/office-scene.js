@@ -17,6 +17,8 @@
   const RUGS = ["#4f9a7a", "#7a6bc4", "#c98a3c", "#c0607a", "#4a8fc4", "#8a9a3c"];
   // What someone at the reception is there for.
   const NEED = { plan: ["approve?", "#3d6fe0"], land: ["ready to land", "#2f9a50"], question: ["?", "#3d6fe0"], waiting: ["needs you!", "#e05252"], stuck: ["stuck", "#e05252"], pr: ["pull request", "#2f9a50"] };
+  /** In the language the page is in, where the page has one. */
+  const say = (s) => (typeof I18N === "undefined" ? s : I18N.tr(s));
   const CHAT = ["…", "☕", "lgtm", "standup?", "🍩", "ship it", "nice", "brb", "tabs > spaces", "🎉", "coffee?", "hmm"];
   const CODE = ["#7fd1b9", "#f2b866", "#9aa8ff", "#e88fb0"];
   const CONFETTI = ["#e05252", "#e0b43d", "#58b368", "#3d8be0", "#9b6bdc", "#e05c8c"];
@@ -233,7 +235,7 @@
       for (const i of Object.keys(this.deskEls)) if (i >= deskCount) { this.deskEls[i].remove(); delete this.deskEls[i]; delete this.deskSig[i]; }
       this.kitty(g);
       this.thought(g);
-      if (!this.sign) { this.sign = text(box(0, 0, 300, null, "z-index:65;padding:4px 0;border-radius:8px;background:#5b4a5e99;color:#fffaf0;font-size:11px;text-align:center"), this.empty || "Nobody's in yet."); this.root.append(this.sign); }
+      if (!this.sign) { this.sign = text(box(0, 0, 300, null, "z-index:65;padding:4px 0;border-radius:8px;background:#5b4a5e99;color:#fffaf0;font-size:11px;text-align:center"), this.empty || say("Nobody's in yet.")); this.root.append(this.sign); }
       Object.assign(this.sign.style, { display: list.length ? "none" : "block", left: W / 2 - 150 + "px", top: g.wallBottom - 34 + "px" });
       this.started = true;
     }
@@ -313,13 +315,13 @@
       if (g.at.reception != null) {
         const rw = this.w("rug");
         put(this.still("rug", g.at.reception + 4 * S, g.floorY + 12 * S), 2);
-        put(text(box(g.at.reception, H - 24, null, 16, `padding:0 7px;border-radius:5px;display:flex;align-items:center;font-weight:700;white-space:nowrap;${guests ? "background:#f6c445;color:#5b3d00;border:2px solid #fff3c4" : "background:#5b4a5e99;color:#fffaf0;border:2px solid #0000"}`), guests ? "RECEPTION · waiting for you" : "RECEPTION"));
+        put(text(box(g.at.reception, H - 24, null, 16, `padding:0 7px;border-radius:5px;display:flex;align-items:center;font-weight:700;white-space:nowrap;${guests ? "background:#f6c445;color:#5b3d00;border:2px solid #fff3c4" : "background:#5b4a5e99;color:#fffaf0;border:2px solid #0000"}`), say(guests ? "RECEPTION · waiting for you" : "RECEPTION")));
         void rw;
       }
       // The door, with its sign.
       const dw = this.w("door"), dh = this.h("door");
       this.doorEl = box(g.doorX, g.wallBase - dh, dw, dh, "",
-        text(box(dw / 2 - 22, -24, 44, 18, "border-radius:5px;background:#4fb477;border:2px solid #e9fff0;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff"), "EXIT"),
+        text(box(dw / 2 - 22, -24, 44, 18, "border-radius:5px;background:#4fb477;border:2px solid #e9fff0;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff"), say("EXIT")),
         this.still("door", 0, dh));
       put(this.doorEl);
       if (at.umbrellas != null) put(this.still("umbrellas", at.umbrellas, base));
@@ -481,7 +483,7 @@
       let b = null;
       if (waiting && bubble) {
         const [label, color] = NEED[a.need.kind] ?? ["needs you", "#e05252"];
-        b = tip(color, label + (a.need.count > 1 ? ` +${a.need.count - 1}` : ""));
+        b = tip(color, say(label) + (a.need.count > 1 ? ` +${a.need.count - 1}` : ""));
         Object.assign(b.style, { left: "50%", transform: "translateX(-50%)", borderColor: color, borderWidth: "2px" });
         if (a.need.kind === "waiting" || a.need.kind === "stuck") b.classList.add("blink");
       } else if (bubble === "chat") { b = tip("#5b4a5e", ""); p.say = { el: b, lines: CHAT, from: hashOf(a.id) % CHAT.length }; }

@@ -58,6 +58,12 @@ const REVIEW_PAGE = join(here, "review.html");
 const OFFICE_PAGE = join(here, "office.html");
 const SCENE_SCRIPT = join(here, "office-scene.js");
 const LOGIN_PAGE = join(here, "login.html");
+const I18N_SCRIPT = join(here, "i18n.js");
+/** The pages' translations, ending with the language now in use. */
+function i18n(res: ServerResponse): void {
+  res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
+  res.end(`${readFileSync(I18N_SCRIPT, "utf8")}\nI18N.lang = ${JSON.stringify(hub.settings.language)};\n`);
+}
 const login = new Login(join(DATA_DIR, "login.json"));
 /** Where the hub listens: every address once other computers are let in, else this computer alone. */
 const listenOn = () => (login.open ? "::" : "127.0.0.1");
@@ -186,6 +192,7 @@ const server = createServer(async (req, res) => {
       // site may not speak for it, and everything but signing in needs a session.
       if (!login.open) return json(res, 403, { error: "this office is not open to other computers" });
       if (origin !== undefined && origin.replace(/^https?:\/\//i, "").toLowerCase() !== host) return json(res, 403, { error: "requests from other sites' pages are refused" });
+      if (req.method === "GET" && url.pathname === "/i18n.js") return void i18n(res);
       if (req.method === "GET" && url.pathname === "/login") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
         return void res.end(readFileSync(LOGIN_PAGE));
@@ -223,6 +230,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
       return void res.end(readFileSync(OFFICE_PAGE));
     }
+    if (req.method === "GET" && url.pathname === "/i18n.js") return void i18n(res);
     if (req.method === "GET" && url.pathname === "/office-scene.js") {
       res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
       return void res.end(readFileSync(SCENE_SCRIPT));
@@ -396,7 +404,7 @@ function watchNeeds(): void {
     for (const t of s.tasks) {
       if ((t.createdBy !== "user" && t.createdBy !== "routine") || t.quiet || t.status !== "done" || !t.summary || t.summary.startsWith("(no report") || told.has(`answer:${t.id}`)) continue;
       told.add(`answer:${t.id}`);
-      say(`${t.assigneeName ?? s.employees.find((e) => e.id === t.assigneeId)?.name ?? "Someone"}${t.createdBy === "routine" ? ` (${hub.officeName(t)})` : " answered"}`, t.summary.replace(/[#*`|]/g, ""));
+      say(`${t.assigneeName ?? s.employees.find((e) => e.id === t.assigneeId)?.name ?? "Someone"}${t.createdBy === "routine" ? ` (${hub.officeName(t)})` : hub.settings.language === "zh-TW" ? " 回覆了" : " answered"}`, t.summary.replace(/[#*`|]/g, ""));
     }
   };
   hub.on(() => { timer ??= setTimeout(look, 1500); });

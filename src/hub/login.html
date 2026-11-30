@@ -27,8 +27,13 @@ button:disabled { opacity: .6; }
   <button id="go">Sign in</button>
   <div id="err" role="alert"></div>
 </main>
+<script src="/i18n.js"></script>
 <script>
 "use strict";
+// The page is written in English; each text is put in the language in use.
+document.documentElement.lang = I18N.lang;
+for (const el of document.querySelectorAll("main p, #go")) el.textContent = I18N.tr(el.textContent);
+document.getElementById("pw").placeholder = I18N.tr("Password");
 const pw = document.getElementById("pw"), go = document.getElementById("go"), err = document.getElementById("err");
 async function signIn() {
   if (!pw.value) return;
@@ -37,9 +42,9 @@ async function signIn() {
     const r = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: pw.value }) });
     const d = await r.json().catch(() => ({}));
     if (r.ok) { location.replace("/"); return; }
-    err.textContent = d.error || "That did not work.";
+    err.textContent = I18N.tr(d.error || "That did not work.");
     pw.select();
-  } catch { err.textContent = "The office does not answer."; }
+  } catch { err.textContent = I18N.tr("The office does not answer."); }
   go.disabled = false;
 }
 go.addEventListener("click", signIn);

@@ -1,0 +1,253 @@
+"use strict";
+// The pages' second language. The pages are written in English; what they put on the screen
+// is looked up here on its way there. A key is the English text, whole. `{0}` in a key stands
+// for whatever is there (a name, a title), `{#0}` for a number. What has no entry is shown
+// as it is, in English. The hub ends this file with the language in use (`I18N.lang`).
+const I18N = (() => {
+  const ZH = {
+    // ---- common ----
+    "Loading…": "載入中…", "Office": "辦公室", "Review": "審閱", "Sign out": "登出", "Send": "送出", "Save": "儲存", "Add": "新增",
+    "Drop": "移除", "Close": "關閉", "Stop": "停止", "Let go": "解僱", "Hire": "僱用", "Enter": "進入", "Dismiss": "略過", "Set": "設定", "Change": "變更",
+    "Saved.": "已儲存。", "Sent.": "已送出。", "Dropped.": "已移除。", "Hired.": "已僱用。",
+    "Theme: {0}": "主題：{0}", "auto": "自動", "light": "淺色", "dark": "深色",
+    "yes": "是", "no": "否", "on": "開", "off": "關", "none": "無",
+    "just now": "剛剛", "{#0} min ago": "{0} 分鐘前", "{#0} h ago": "{0} 小時前", "{#0} d ago": "{0} 天前",
+    "Openplan office": "Openplan 辦公室", "{0}'s terminal": "{0} 的終端機",
+    "The hub does not answer: {0}": "hub 沒有回應：{0}",
+    "The hub stopped answering ({0}). What is shown may be old.": "hub 停止回應（{0}）。畫面上的可能是舊資料。",
+
+    // ---- statuses ----
+    "free": "有空", "working": "工作中", "waiting in its terminal": "在終端機裡等你", "starting": "啟動中", "offline": "離線", "error": "錯誤",
+    "done": "完成", "running": "進行中", "failed": "失敗", "blocked": "卡住", "cancelled": "已取消", "planned": "已排定", "proposed": "待核准", "queued": "排隊中",
+    "passed": "通過", "gating": "跑關卡中", "landed": "已合併", "ready to land": "可以合併", "working on it": "處理中", "nothing new": "沒有新消息",
+    "front desk": "櫃台", "holds the post": "職位負責人", "team lead": "組長", "manager": "主管", "worker": "工作者", "someone": "某人",
+    "PR {0}, checks {1}": "PR {0}，檢查 {1}", "PR {0}": "PR {0}", "open": "開啟中", "merged": "已合併", "closed": "已關閉",
+    "passing": "通過", "failing": "失敗", "pending": "等待中",
+
+    // ---- rooms ----
+    "← All offices": "← 所有辦公室", "← Back": "← 返回", "{0} manages": "{0} 負責", "no manager yet": "還沒有主管", "no manager": "沒有主管",
+    "{#0} waiting for you": "{0} 件等你處理", "{#0} working": "{0} 人工作中",
+    "Nobody's in.": "沒有人在。", "Nobody's in yet. Hire a manager below.": "還沒有人。在下面僱一位主管。", "Nobody's in yet.": "還沒有人。",
+    "approve?": "要核准？", "needs you!": "需要你！", "needs you": "需要你", "stuck": "卡住", "pull request": "PR",
+    "RECEPTION · waiting for you": "接待處 · 等你處理", "RECEPTION": "接待處", "EXIT": "出口",
+
+    // ---- at a desk ----
+    "(nothing on its screen)": "（畫面上沒有東西）", "Reading its terminal…": "正在讀取終端機…", "its terminal could not be read: {0}": "讀不到它的終端機：{0}",
+    "The terminal is no longer shown here (it ended, was let go, or the connection dropped).": "終端機已不在這裡顯示（已結束、被解僱，或連線中斷）。",
+    "Show it again": "重新顯示", "Connecting to the terminal…": "正在連接終端機…",
+    "Click in the terminal and type: keys go straight to it, as in Herdr. It is the same terminal, and takes this window's size.": "點一下終端機就能打字：按鍵會直接送過去，和在 Herdr 裡一樣。這是同一個終端機，大小會跟著這個視窗。",
+    "{0} was told to stop.": "已請 {0} 停下。", "{0} is gone.": "{0} 已離開。",
+    "Let {0} go? Its terminal ends; committed work stays on its branch.": "要解僱 {0} 嗎？它的終端機會結束；已提交的成果會留在分支上。",
+    "Doing now": "正在做", "Last report · {0} · {1}": "上次回報 · {0} · {1}", "Its name in Herdr: hc attach {0}": "在 Herdr 裡的名稱：hc attach {0}",
+    "It gave no answer through the office; this is the end of its screen.": "它沒有透過辦公室回覆；這是它畫面的最後一段。",
+    "What {0} is doing, and its terminal": "{0} 正在做什麼，以及它的終端機",
+
+    // ---- telling ----
+    "Say what you want first.": "先說你想做什麼。", "{0} has it.": "{0} 收到了。",
+    "Tell {0} what you want": "告訴 {0} 你想做什麼",
+    "Say it as it comes: a new site, a bug with its link, a change. Dictation works here (the microphone on your keyboard). {0} finds the project and gives it to its team.": "想到什麼就說：一個新網站、一個附連結的 bug、一項修改。這裡可以用聽寫（鍵盤上的麥克風）。{0} 會找到對應的專案，交給它的團隊。",
+    "The team plans, does and verifies it. You hear when it is ready to land, or when someone needs you.": "團隊會規劃、執行並驗證。可以合併時，或有人需要你時，你會收到通知。",
+    "No front desk yet. With one you say what you want and name no project: it finds the project (or starts a new one) and gives the request to that project's team. Hire it on:": "還沒有櫃台。有了櫃台，你只要說想做什麼，不用指定專案：它會找到專案（或開一個新的），把需求交給那個專案的團隊。用哪個平台僱用：",
+    "Hired. It starts in a terminal on the Mac.": "已僱用。它會在 Mac 上的終端機裡啟動。",
+    "Write what the manager is to do first.": "先寫下要主管做什麼。",
+    "Tell {0} what to do": "交代 {0} 要做什麼",
+    "What you want done, in your own words. {0} finds the project, plans it, and asks you to approve the plan.": "用你自己的話寫想做的事。{0} 會找到專案、擬定計畫，再請你核准。",
+    "The plan comes back below for your approval before anyone changes anything.": "任何人動手之前，計畫會先出現在下面等你核准。",
+    "{0} has no manager yet. Hire one on:": "{0} 還沒有主管。用哪個平台僱用：", "The office has no manager yet. Hire one on:": "辦公室還沒有主管。用哪個平台僱用：",
+    "no platform is allowed to manage (see the settings)": "沒有任何平台被允許當主管（見設定）",
+
+    // ---- what waits ----
+    "Approve": "核准", "Land": "合併", "Question": "提問", "Waiting in its terminal": "在終端機裡等你", "Stuck": "卡住", "Pull request": "PR", "Set up": "待設定",
+    "Reject": "退回", "Open pr": "開 PR", "Merge": "合併", "Rerun gate": "重跑關卡", "Cancel plan": "取消計畫",
+    "or say what must change (sends it back), or gate: <command>": "或寫下要改什麼（會退回），或 gate: <指令>",
+    "your answer": "你的回答", "or gate: <command> to run another gate": "或 gate: <指令> 改跑另一個關卡",
+    "Waiting on you": "等你處理",
+    "Nothing. When a plan needs your approval, a result is ready to land, or someone has a question, it shows here.": "目前沒有。有計畫等你核准、有成果可以合併，或有人提問時，會出現在這裡。",
+    "Merge this plan into your checkout now?": "現在把這個計畫合併進你的工作目錄？", "Merge the pull request on GitHub now?": "現在在 GitHub 上合併這個 PR？",
+    "Push the branch and open a pull request? This leaves this computer.": "推送分支並開 PR？這會把內容送出這台電腦。",
+    "Cancel this plan? Its work stays on its branch, nothing of it lands.": "取消這個計畫？成果會留在分支上，不會合併任何東西。",
+    "Approved. The work starts.": "已核准，開始動工。", "Review the result": "審閱成果", "Hide this; it is not answered": "隱藏這張卡；不算回答", "Write the answer first.": "先寫下回答。",
+
+    // ---- work ----
+    "Work": "工作", "Nothing yet.": "還沒有。", "Answers to you": "給你的回覆", "Reports from the workers": "工作者的回報",
+    "No answer yet.": "還沒有回覆。", "It ended without a report.": "它結束了，但沒有回報。",
+
+    // ---- people ----
+    "People": "人員", "{#0} of {#1} working": "{1} 人中 {0} 人工作中",
+    "Nobody is hired. Workers are hired by a manager when a plan needs them.": "還沒僱任何人。計畫需要時，主管會自己僱工作者。",
+    "Tap someone for what they are doing and what their terminal shows.": "點一個人，看他正在做什麼、終端機上顯示什麼。",
+
+    // ---- settings ----
+    "Settings": "設定", "Limits": "上限", "Language": "語言",
+    "What the screens are written in, and what the agents write to you in": "介面的語言，也是 agent 寫給你看的語言",
+    "Agents working at once, everyone together": "同時工作的 agent 數量（全部合計）",
+    "Minutes before a task counts as overdue": "任務超過幾分鐘算逾時",
+    "Minutes an agent may wait in its terminal before you are told": "agent 在終端機裡等幾分鐘後通知你",
+    "A check must be done by someone other than the author": "檢查必須由作者以外的人來做",
+    "A plan in one project with a gate starts without asking you (landing stays yours)": "只涉及一個專案且有關卡的計畫，不問你就開始（合併仍由你決定）",
+    "Minutes a project's team may be quiet before it hands over and is let go (0: never)": "專案團隊閒置幾分鐘後交接並解散（0：永不）",
+    "Notify on this Mac when something waits on you": "有事等你處理時，在這台 Mac 上通知",
+    "Your own MCP servers given to Claude Code agents: {0}. They are the mcpServers of {1}; a change reaches whoever is hired after it.": "交給 Claude Code agent 的自訂 MCP server：{0}。來源是 {1} 的 mcpServers；修改後對之後僱用的人生效。",
+    "Platforms: who may do what": "平台：誰可以做什麼", "Use": "啟用", "Manage": "主管", "Check": "檢查", "At once": "同時上限",
+    "signed in": "已登入", "not signed in": "未登入", "not checked": "未檢查",
+    "model: provider/model": "模型：provider/model", "model (empty: the CLI's own)": "模型（留空：用 CLI 自己的預設）",
+    "Read my Chrome": "讀我的 Chrome",
+    "Let newly hired Claude Code agents read your Chrome, signed in as you are? They read tabs and open pages without asking; clicking and typing on a page they must ask for in their terminal.": "讓之後僱用的 Claude Code agent 以你的登入身分讀你的 Chrome？它們讀分頁、開網頁不會先問；在網頁上點擊和打字則必須在終端機裡徵求你同意。",
+    "On for whoever is hired from now on.": "已開啟，對之後僱用的人生效。", "Off for whoever is hired from now on.": "已關閉，對之後僱用的人生效。",
+    "Offices": "辦公室",
+    "An office is a manager with a group of projects. A project belongs to one office; whatever no other office has belongs to Main. A post has a goal and no projects.": "一間辦公室是一位主管加上一組專案。一個專案只屬於一間辦公室；沒有被其他辦公室拿走的都歸 Main。職位有目標，沒有專案。",
+    "What everyone is told": "每個人都會被告知的事", "Shared memory": "共用記憶",
+    "Who you are, how you want things done, rules that hold everywhere. Every agent of every office is given this with every task; the front desk adds to it when you say \"remember…\".": "你是誰、你希望事情怎麼做、到處都適用的規則。每間辦公室的每個 agent 每次接任務都會拿到；你說「記住…」時，櫃台會加進來。",
+    "Skills": "Skill",
+    "How you want a kind of work done, written down once. Every agent is told which exist and reads one before that kind of work. Agents write them when you say \"keep this as a skill\".": "某一類工作你希望怎麼做，寫下來一次就好。每個 agent 都知道有哪些，做那類工作前會先讀。你說「把這個存成 skill」時，agent 會寫下來。",
+    "  · {0} · by {1}": "  · {0} · 作者 {1}", "Steps": "步驟", "Drop the skill {0}?": "移除 skill {0}？",
+    "name, e.g. mail-triage": "名稱，例如 mail-triage", "one line: when to use it": "一句話：什麼時候用",
+    "By the clock": "定時",
+    "What an office is told again and again, as if you had typed it: at times of day (08:00, 17:30 weekdays) or every so often (every 30m 09:00-18:00). A post or a project's team is staffed for it each time.": "定時交代給辦公室的事，就像你自己打字一樣：可以指定時間（08:00, 17:30 weekdays），或每隔一段時間（every 30m 09:00-18:00）。每次都會為職位或專案團隊配好人手。",
+    "Give it to its office now": "現在就交給它的辦公室", "Given to {0}.": "已交給 {0}。", "Run now": "立刻執行",
+    "when": "時間", "office": "辦公室", "what is to be done each time": "每次要做什麼",
+    "Other computers": "其他電腦",
+    "You are signed in from another computer. Who is let in, and the password, are set on the computer the office runs on.": "你是從另一台電腦登入的。誰能進來、密碼是什麼，要在辦公室所在的那台電腦上設定。",
+    "At least 10 characters.": "至少 10 個字元。", "Password changed. Everyone signed in elsewhere is signed out.": "密碼已變更。其他地方登入的人都已被登出。", "Password set.": "密碼已設定。",
+    "Computers on this network can open the office, with the password": "這個網路上的電腦可以用密碼打開辦公室", "Only this computer can open the office": "只有這台電腦能打開辦公室",
+    "Set a password first.": "先設定密碼。",
+    "Let other computers on this network open the office, with the password? Whoever signs in can have agents run commands on this computer.": "讓這個網路上的其他電腦用密碼打開辦公室？登入的人可以讓 agent 在這台電腦上執行指令。",
+    "Open to the network.": "已對網路開放。", "Closed. Everyone elsewhere is signed out.": "已關閉。其他地方的人都已被登出。",
+    "a new password (at least 10 characters)": "新密碼（至少 10 個字元）", "choose a password (at least 10 characters)": "設定一組密碼（至少 10 個字元）",
+    "From another computer open ": "從另一台電腦打開 ", " or ": " 或 ", ". The connection is not encrypted: use it on a network you trust.": "。連線沒有加密：請只在你信任的網路上使用。",
+
+    // ---- one office ----
+    "{0} · {#1} worker": "{0} · {1} 位工作者", "{0} · {#1} workers": "{0} · {1} 位工作者",
+    "Close {0}? Its projects go back to Main.": "關閉 {0}？它的專案會回到 Main。", "{0} is closed.": "{0} 已關閉。",
+    "every project no other office has": "所有沒被其他辦公室拿走的專案", "a post: one agent, hired when work comes": "職位：一個 agent，有工作時才僱用",
+    "its projects, by folder name, separated by commas": "它的專案，寫資料夾名稱，用逗號分隔",
+    "Its workers at once (0: no limit of its own)": "它同時工作的人數（0：不另設上限）",
+    "Goal": "目標",
+    "What this post is to bring about for you: the result, not a list of chores. Whoever holds it is told this first.": "這個職位要為你達成什麼：寫結果，不要寫雜務清單。負責的人最先被告知這一段。",
+    "What this office is for, in your words. Its lead plans by it.": "這間辦公室是為了什麼，用你自己的話寫。它的負責人會依此規劃。",
+    "May use without asking": "不用問就能用的工具",
+    "One per line, as Claude Code names tools: WebSearch, WebFetch, mcp__gmail-personal__gmail_search, Bash(curl -s http://127.0.0.1:3000/*). Everything else is refused, and its answer says what it could not do. Holds for whoever is hired next.": "一行一個，用 Claude Code 的工具名稱：WebSearch、WebFetch、mcp__gmail-personal__gmail_search、Bash(curl -s http://127.0.0.1:3000/*)。其他一律拒絕，它的回覆會說明哪些沒做到。對下一位僱用的人生效。",
+    "Its own MCP servers": "它專用的 MCP server",
+    "Names from postServers in the hub's MCP file, separated by commas (there: {0}). Only this post's holder is started with them.": "填 hub 的 MCP 檔裡 postServers 的名稱，用逗號分隔（現有：{0}）。只有這個職位的負責人啟動時會帶上。",
+    "Names from postServers in the hub's MCP file, separated by commas (none are written there yet). Only this post's holder is started with them.": "填 hub 的 MCP 檔裡 postServers 的名稱，用逗號分隔（那裡還沒有寫任何一個）。只有這個職位的負責人啟動時會帶上。",
+    "Memory": "記憶",
+    "What {0} has learned about its own work. Whoever leads it adds to this; whoever leads it next is given it.": "{0} 對自己的工作學到的事。負責的人會往這裡加；下一位負責的人會拿到。",
+    "This office": "這間辦公室",
+
+    // ---- posts ----
+    "Posts": "職位", "A post needs a name and its goal.": "職位需要名稱和目標。",
+    "{0} is a post now. Someone is hired for it when work comes.": "{0} 已成為職位。有工作時會為它僱人。",
+    "A lasting duty that is no project: reading the mail, watching the news. It has a goal and a memory; one agent is hired for it when work comes and let go after.": "不是專案的長期職責：看信、盯新聞。它有目標和記憶；有工作時僱一個 agent，做完就解僱。",
+    "{0} is on it": "{0} 正在負責", "nobody now": "目前沒有人", "Hire its holder now": "現在就僱負責人",
+    "name, e.g. Mail": "名稱，例如 信箱", "its goal: what it is to bring about for you": "目標：它要為你達成什麼",
+
+    // ---- a new office ----
+    "New office": "新辦公室", "A manager of its own with a group of projects of its own.": "有自己的主管和自己的一組專案。",
+    "its name, e.g. Trading": "名稱，例如 Trading", "Open it": "開設", "Give the office a name.": "幫辦公室取個名字。",
+    "{0} is open. Give it projects, then a manager.": "{0} 已開設。先給它專案，再僱主管。",
+    "A routine needs when and what to do.": "定時工作需要時間和要做的事。", "Set: {0}.": "已設定：{0}。",
+    "A skill needs a name and one line saying when to use it.": "skill 需要名稱，和一句說明什麼時候用。", "Added. Open it and write its steps.": "已新增。打開它，寫下步驟。",
+
+    // ---- the review page ----
+    "Light or dark: follow the system, or choose": "淺色或深色：跟隨系統，或自己選",
+    "What must change here? It is sent back to the worker with this line.": "這裡要改什麼？會連同這一行一起退回給工作者。", "Comment on this line": "對這一行留意見",
+    "Binary file: nothing to show.": "二進位檔：沒有可顯示的內容。", "Renamed, content unchanged.": "已改名，內容不變。", "No text changes (a mode change, or an empty file).": "沒有文字變更（權限變更，或空檔案）。",
+    "This file's difference is longer than the page carries; the rest is cut. Read it in git.": "這個檔案的差異超過頁面能顯示的長度，後面被截斷。請在 git 裡看。",
+    "modified": "已修改", "added": "新增", "deleted": "刪除", "renamed": "改名",
+    "not run yet": "還沒執行", "killed after the time limit": "超過時限被終止", "could not run": "無法執行", "exit {#0}": "結束碼 {0}",
+    "check": "檢查", "proved: command + check": "已證明：指令 + 檢查", "proved: command": "已證明：指令", "proved: independent check": "已證明：獨立檢查", "worker's word only": "只有工作者自己說的",
+    "What must change? Comments you put on lines of this item are sent along.": "要改什麼？你在這個項目各行留的意見會一起送出。",
+    "Send back to {0}": "退回給 {0}",
+    "Say what must change in {0} first: a note, or a comment on a line.": "先說 {0} 要改什麼：寫一段說明，或在某一行留意見。",
+    "Item {0} went back to {1}. Its checks and the gate run again when it is done.": "項目 {0} 已退回給 {1}。完成後，它的檢查和關卡會重跑。",
+    "by {0} · after {1}": "負責：{0} · 在 {1} 之後", "by {0}": "負責：{0}",
+    "Acceptance criteria": "驗收條件", "Run by the office": "由辦公室執行", "Output (last lines)": "輸出（最後幾行）", "No command was approved for this item.": "這個項目沒有核准任何指令。",
+    "Checked by": "檢查者", "What the checker found": "檢查者的發現", "No check item rests on this one.": "沒有檢查項目針對這一項。", "PASS": "通過", "FAIL": "不通過",
+    "Verdict and findings": "結論和發現", "The worker's own report": "工作者自己的回報",
+    "Not integrated: still on the item's own branch": "尚未整合：還在項目自己的分支上", "Round {#0} (after being sent back)": "第 {0} 輪（退回之後）", "Round {#0}": "第 {0} 輪",
+    "This item changed no files (or the plan ran without worktrees, so the office has no record of what it changed).": "這個項目沒有改任何檔案（或計畫沒有用 worktree 執行，所以辦公室沒有它改了什麼的記錄）。",
+    "Nothing integrated yet.": "還沒有整合任何東西。", "Send it back": "退回",
+    "{#0} comment on lines will be sent along": "會一併送出 {0} 則行內意見", "{#0} comments on lines will be sent along": "會一併送出 {0} 則行內意見", "Click a line number to comment on that line.": "點行號可以對那一行留意見。",
+    "This plan has no gate: nothing was run on the whole result. It rests on the items' own proof below.": "這個計畫沒有關卡：沒有對整體結果執行任何檢查，只憑下面各項目自己的證明。",
+    "Gate": "關卡", "run by the office on the whole result": "由辦公室對整體結果執行",
+    "Review: {0}": "審閱：{0}", "Openplan review": "Openplan 審閱",
+    "You have {#0} comment(s) that were not sent back. Merge branch {1} into your checkout now?": "你有 {0} 則意見還沒退回。現在把分支 {1} 合併進你的工作目錄？",
+    "Merge branch {0} into your checkout now?": "現在把分支 {0} 合併進你的工作目錄？",
+    "Landed: the plan's work is in your checkout.": "已合併：計畫的成果已在你的工作目錄裡。",
+    "Open pull request": "開 PR",
+    "Push branch {0} to origin and open a pull request? This leaves your computer. The office then follows it through checks and review.": "把分支 {0} 推到 origin 並開 PR？這會把內容送出你的電腦。之後辦公室會跟著它走完檢查和審查。",
+    "Pushed and opened as a pull request. The office follows it from here.": "已推送並開成 PR。接下來由辦公室跟進。",
+    "Merge pull request": "合併 PR", "Merge {0} on GitHub now?": "現在在 GitHub 上合併 {0}？", "Merged on GitHub. Pull to get it into your checkout.": "已在 GitHub 上合併。pull 之後才會進你的工作目錄。",
+    "The office's command failed": "辦公室的指令失敗", "The check said FAIL": "檢查判定不通過", "An item failed": "有項目失敗", "The gate failed": "關卡失敗", "Conflict with other work": "和其他工作衝突", "You sent it back": "你退回了", "The pull request showed a problem": "PR 出現問題",
+    "Plans": "計畫", "{#0} file": "{0} 個檔案", "{#0} files": "{0} 個檔案", "By item": "依項目", "Everything that lands": "所有會合併的內容", "Unified": "合併顯示", "Side by side": "左右對照",
+    "The plan changed since this page was loaded.": "這一頁載入之後，計畫有變動。", "Show the latest": "顯示最新",
+    "The plan is at its gate: what you see is not final, and nothing can be landed or sent back until it stops.": "計畫正在跑關卡：你看到的還不是最後結果，停下來之前不能合併也不能退回。",
+    "The plan is still running: what you see is not final, and nothing can be landed or sent back until it stops.": "計畫還在進行：你看到的還不是最後結果，停下來之前不能合併也不能退回。",
+    "The plan is stuck: an item or the gate failed. Nothing can be landed. The manager has been told; you can also send an item back below.": "計畫卡住了：有項目或關卡失敗，什麼都不能合併。主管已收到通知；你也可以在下面把項目退回。",
+    "This no longer merges cleanly into your checkout (it moved since the plan started). Land will refuse until that is resolved.": "它已經無法乾淨合併進你的工作目錄（計畫開始後工作目錄有變動）。解決之前無法合併。",
+    "{#0} finished work item rests on the worker's word only: no command of the office passed on it and no check covers it. Read that one yourself.": "有 {0} 個已完成的項目只憑工作者自己的說法：沒有辦公室的指令通過，也沒有檢查涵蓋。請自己讀過。",
+    "{#0} finished work items rest on the worker's word only: no command of the office passed on them and no check covers them. Read those yourself.": "有 {0} 個已完成的項目只憑工作者自己的說法：沒有辦公室的指令通過，也沒有檢查涵蓋。請自己讀過。",
+    "Read these first: they are what proves the work, what it runs on, or where a mistake costs most.": "先讀這些：它們是證明成果的東西、成果賴以執行的東西，或出錯代價最高的地方。",
+    "checks: {0}": "檢查：{0}", "review: {0}": "審查：{0}", "approved": "已核准", "changes requested": "要求修改", "review required": "需要審查",
+    "merges cleanly": "可乾淨合併", "conflicts with its base": "和基底分支衝突", "merge state unknown": "合併狀態不明",
+    "sent back {#0} time for it": "為此退回了 {0} 次", "sent back {#0} times for it": "為此退回了 {0} 次",
+    "The office looks at it every minute: failing checks, requested changes and conflicts go back to a worker, and the fixed result is pushed again. You are asked to merge when it is green.": "辦公室每分鐘看一次：檢查失敗、被要求修改、有衝突，都會退回給工作者，修好後再推送。全部通過時會請你合併。",
+    "Found on the way": "過程中發現的問題",
+    "{#0} finding before it got here; later plans of this office are given them as lessons": "走到這裡之前有 {0} 項發現；這間辦公室之後的計畫會拿到這些當教訓",
+    "{#0} findings before it got here; later plans of this office are given them as lessons": "走到這裡之前有 {0} 項發現；這間辦公室之後的計畫會拿到這些當教訓",
+    "What was landed": "已合併的內容", "What Land would merge": "合併時會併入的內容", "No difference with your checkout.": "和你的工作目錄沒有差異。",
+    "It was landed as a fast-forward, so there is no single merge to show. Use the By item view.": "它是以 fast-forward 合併的，所以沒有單一的合併可以顯示。請用「依項目」檢視。",
+    "This plan has no branch (it ran without worktrees, or nothing was integrated yet).": "這個計畫沒有分支（沒有用 worktree 執行，或還沒整合任何東西）。",
+    "How the plans went": "計畫的成績", "what trusting the office more would rest on": "要不要更信任辦公室，看的就是這個", "All": "全部",
+    "{#0} of {#1} landed": "{1} 個中 {0} 個已合併", "{0} right the first time": "{0} 一次就對", "{0} you had to send back": "{0} 需要你退回", "{#0} stuck": "{0} 個卡住",
+    "the office itself caught {#0} problem(s)": "辦公室自己抓到 {0} 個問題",
+    "{#0} item · {1}": "{0} 個項目 · {1}", "{#0} items · {1}": "{0} 個項目 · {1}",
+    "No approved plans yet. A plan shows up here once you approve it; when it is done, this is where you read it before landing.": "還沒有核准過的計畫。計畫核准後會出現在這裡；完成時，合併之前就在這裡讀它。",
+    "There is no plan at this address (it may be from an earlier run of the hub).": "這個網址沒有計畫（可能是 hub 上一次執行時的）。", "All plans": "所有計畫",
+
+    // ---- signing in ----
+    "This office runs on another computer. Its password, please.": "這間辦公室在另一台電腦上執行。請輸入它的密碼。", "Password": "密碼", "Sign in": "登入",
+    "That did not work.": "沒有成功。", "The office does not answer.": "辦公室沒有回應。", "wrong password": "密碼錯誤",
+  };
+
+  const exact = new Map(), patterns = [];
+  for (const [en, zh] of Object.entries(ZH)) {
+    if (!/\{#?\d\}/.test(en)) { exact.set(en, zh); continue; }
+    const order = [];
+    const source = en.split(/(\{#?\d\})/).map((part) => {
+      const m = /^\{(#?)(\d)\}$/.exec(part);
+      if (!m) return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      order.push(m[2]);
+      return m[1] ? "(\\d+)" : "([\\s\\S]+?)";
+    }).join("");
+    patterns.push({ re: new RegExp("^" + source + "$"), zh, order, weight: en.replace(/\{#?\d\}/g, "").length });
+  }
+  // The most specific first: "{0} of {1} working" before "{0} working".
+  patterns.sort((a, b) => b.weight - a.weight);
+  const seen = new Map();
+
+  const api = {
+    lang: "en",
+    /** `text` in the language in use; itself when there is nothing for it. */
+    tr(text) {
+      if (api.lang !== "zh-TW" || typeof text !== "string" || !text) return text;
+      const hit = exact.get(text);
+      if (hit !== undefined) return hit;
+      if (seen.has(text)) return seen.get(text);
+      let out = text;
+      for (const p of patterns) {
+        const m = p.re.exec(text);
+        if (!m) continue;
+        const got = {};
+        p.order.forEach((n, i) => { got[n] = exact.get(m[i + 1]) ?? m[i + 1]; });
+        out = p.zh.replace(/\{(\d)\}/g, (_, n) => got[n] ?? "");
+        break;
+      }
+      if (seen.size > 3000) seen.clear();
+      seen.set(text, out);
+      return out;
+    },
+  };
+  return api;
+})();
+if (typeof module !== "undefined") module.exports = I18N;

@@ -137,6 +137,7 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 <div id="scene"></div>
 <div id="app"><div class="page"><div class="muted">Loading…</div></div></div>
 <div id="toast"></div>
+<script src="/i18n.js"></script>
 <script src="/office-scene.js"></script>
 <script src="/vendor/xterm/xterm.js"></script>
 <script src="/vendor/xterm/addon-fit.js"></script>
@@ -153,11 +154,16 @@ function h(tag, attrs, ...kids) {
     if (k === "class") el.className = v;
     else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
     else if (k === "value") el.value = v;
-    else el.setAttribute(k, v === true ? "" : v);
+    else el.setAttribute(k, v === true ? "" : SAID.has(k) ? tr(v) : v);
   }
-  for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+  // Text is put in the language in use on its way to the screen, except what someone wrote (an answer, a terminal).
+  const own = raw || tag === "pre" || tag === "code";
+  for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(typeof kid === "string" && !own ? tr(kid) : kid);
   return el;
 }
+const tr = (text) => I18N.tr(text), SAID = new Set(["placeholder", "title", "aria-label"]);
+let raw = 0;
+const ask = (text) => confirm(tr(text));
 const pill = (text, kind) => h("span", { class: "pill " + (kind || "") }, text);
 
 async function api(path, body) {
@@ -221,6 +227,7 @@ async function load() {
   try {
     if (root === null) root = (await api("/api/projects")).root || "";
     const [needs, state, settings, routines, record, login, memory] = await Promise.all([api("/api/needs"), api("/api/state"), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login"), api("/api/memory")]);
+    I18N.lang = settings.settings.language; document.documentElement.lang = I18N.lang;
     D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, record: record.record, login, memory: memory.memory, skills: memory.skills };
     failed = null;
   } catch (e) {
@@ -250,7 +257,7 @@ function paint() {
   if (inTerm && live) live.term.focus();
   const n = D ? D.needs.length : 0;
   const at = picked && D ? D.state.employees.find((e) => e.id === picked) : null;
-  document.title = (n ? "(" + n + ") " : "") + (at ? at.name + "'s terminal · " : "") + "Openplan office";
+  document.title = (n ? "(" + n + ") " : "") + (at ? tr(at.name + "'s terminal") + " · " : "") + tr("Openplan office");
 }
 
 // ---- the page ------------------------------------------------------------------
@@ -261,6 +268,7 @@ function render() {
     h("div", { class: "seg" }, h("span", { class: "on" }, "Office"), h("a", { href: "/review" }, "Review")),
     h("div", { class: "grow" }),
     D && D.login.remote ? h("button", { onclick: () => api("/api/login/out", {}).then(() => location.replace("/login")) }, "Sign out") : null,
+    D ? h("button", { title: "What the screens are written in, and what the agents write to you in", onclick: () => patch({ language: D.settings.language === "zh-TW" ? "en" : "zh-TW" }) }, D.settings.language === "zh-TW" ? "English" : "中文") : null,
     h("button", { onclick: () => { const next = THEMES[(THEMES.indexOf(t) + 1) % 3]; try { localStorage.setItem("openplan-theme", next); } catch {} applyTheme(next); paint(); } }, "Theme: " + t));
   if (!D) return [top, h("div", { class: "page" }, h("div", { class: "card note bad" }, "The hub does not answer: " + (failed || "…")))];
   // An office that was closed, or someone who left, while the user was there.
@@ -352,9 +360,9 @@ function drawScene() {
       const last = D.state.tasks.filter((t) => t.assigneeId === e.id && t.status === "done").reduce((m, t) => Math.max(m, t.updatedAt), 0);
       const status = e.status === "working" || e.status === "starting" ? "working" : e.status === "waiting" || e.status === "error" ? "blocked" : e.status === "idle" && now - last < 90000 ? "done" : "idle";
       const project = e.role !== "worker" ? "" : (e.cwd || "").split("/").filter(Boolean).pop() || "";
-      return { id: e.id, name: e.name, platform: e.platform, status, group: project, sub: e.role !== "worker" ? roleName(e) : "", need: call.get(e.id), title: task?.title || (STATUS[e.status] || [e.status])[0] };
+      return { id: e.id, name: e.name, platform: e.platform, status, group: project, sub: e.role !== "worker" ? roleName(e) : "", need: call.get(e.id), title: task?.title || tr((STATUS[e.status] || [e.status])[0]) };
     }), {
-      empty: o.manager ? "Nobody's in." : "Nobody's in yet. Hire a manager below.",
+      empty: tr(o.manager ? "Nobody's in." : "Nobody's in yet. Hire a manager below."),
       board: [["#d08a00", `NEEDS YOU  ${waits}`], ["#4a90e0", `WORKING    ${working}`], ["#4faa68", `PLANS      ${plans}`], ...(rec?.landed ? [["#8b78d6", `RIGHT 1ST  ${Math.round((100 * rec.clean) / rec.landed)}%`]] : [])],
     });
   });
@@ -384,9 +392,9 @@ async function watchScreen() {
     screen = { id, text: r.text || "", none: r.none || null, at: r.at || Date.now(), terminal: r.terminal || null };
     if (named) { painted = ""; paint(); }
     const el = document.getElementById("term");
-    if (el) { if (!fresh) pinned = el.scrollTop + el.clientHeight >= el.scrollHeight - 30; el.textContent = screen.none || screen.text || "(nothing on its screen)"; if (fresh || pinned) el.scrollTop = el.scrollHeight; }
+    if (el) { if (!fresh) pinned = el.scrollTop + el.clientHeight >= el.scrollHeight - 30; el.textContent = screen.none || screen.text || tr("(nothing on its screen)"); if (fresh || pinned) el.scrollTop = el.scrollHeight; }
   } catch (e) {
-    if (id === picked && screen.id !== id) screen = { id, text: "", none: "its terminal could not be read: " + (e.message || e), at: Date.now() };
+    if (id === picked && screen.id !== id) screen = { id, text: "", none: tr("its terminal could not be read: " + (e.message || e)), at: Date.now() };
   }
 }
 // The text is the fallback where the terminal itself cannot be drawn; with it, read once for the terminal's name.
@@ -467,14 +475,14 @@ function desk() {
   const me = canLive ? liveFor(e.id) : null;
   if (me) setTimeout(() => { me.mount(); note(); });
   const term = me ? [me.host, h("div", { class: "termnote", id: "termnote" })]
-    : h("pre", { id: "term", class: "term" }, screen.id === e.id ? (screen.none || screen.text || "(nothing on its screen)") : "Reading its terminal…");
+    : h("pre", { id: "term", class: "term" }, screen.id === e.id ? (screen.none || screen.text || tr("(nothing on its screen)")) : tr("Reading its terminal…"));
   return h("section", { class: "card", id: "desk" },
     h("div", { class: "row" },
       h("button", { class: "small", onclick: () => go(inside, null) }, "← Back"),
-      h("h2", {}, e.name), h("span", { class: "muted small" }, [e.role !== "worker" ? roleName(e) : project || "worker", label(e.platform), many() ? officeOf(e).name : null].filter(Boolean).join(" · ")), pill(text, tone),
+      h("h2", {}, e.name), h("span", { class: "muted small" }, [e.role !== "worker" ? roleName(e) : project || tr("worker"), label(e.platform), many() ? officeOf(e).name : null].filter(Boolean).join(" · ")), pill(text, tone),
       h("span", { class: "grow" }),
       e.status === "working" ? h("button", { class: "small", onclick: () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") }, "Stop") : null,
-      h("button", { class: "small danger", onclick: () => { if (confirm("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone.").then(() => go(inside, null)); } }, "Let go")),
+      h("button", { class: "small danger", onclick: () => { if (ask("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone.").then(() => go(inside, null)); } }, "Let go")),
     task ? h("div", {}, h("h3", {}, "Doing now"), h("div", {}, task.title)) : null,
     last ? h("details", { open: shownTasks.get("desk-" + last.id) ?? true, ontoggle: (ev) => shownTasks.set("desk-" + last.id, ev.target.open) },
       h("summary", { class: "muted small" }, "Last report · " + last.title + " · " + ago(last.updatedAt)), answerOf(last, "")) : null,
@@ -489,7 +497,7 @@ function desk() {
 }
 
 const many = () => D.office.offices.length > 1;
-const roleName = (e) => (e.role === "desk" ? "front desk" : officeOf(e).standing ? "holds the post" : officeOf(e).team ? "team lead" : "manager");
+const roleName = (e) => tr(e.role === "desk" ? "front desk" : officeOf(e).standing ? "holds the post" : officeOf(e).team ? "team lead" : "manager");
 const officeOf = (x) => D.office.offices.find((o) => o.id === (x.officeId || "main")) || D.office.offices[0];
 /** Whether something belongs to where the user is: everything when looking at all offices. */
 const here = (x) => !inside || officeOf(x).id === inside;
@@ -510,7 +518,8 @@ function inline(text) {
   if (at < text.length) out.push(text.slice(at));
   return out;
 }
-function md(text) {
+function md(text) { raw++; try { return written(text); } finally { raw--; } }
+function written(text) {
   const lines = text.replace(/\r/g, "").split("\n"), root = h("div", { class: "md" });
   const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
   const item = /^(\s*)([-*•]|\d+[.)])\s+(.*)$/;
@@ -635,9 +644,9 @@ function need(n) {
   const answer = (text, said) => act(() => api("/api/needs/answer", { id: n.id, text }).then(() => clear(key)), said || "Sent.");
   // Landing, merging, opening a pull request and cancelling change things outside the office: ask once more.
   const sure = { land: "Merge this plan into your checkout now?", merge: "Merge the pull request on GitHub now?", "open pr": "Push the branch and open a pull request? This leaves this computer.", "cancel plan": "Cancel this plan? Its work stays on its branch, nothing of it lands." };
-  const press = (o) => { if (!sure[o] || confirm(sure[o])) answer(o, o === "approve" ? "Approved. The work starts." : undefined); };
+  const press = (o) => { if (!sure[o] || ask(sure[o])) answer(o, o === "approve" ? "Approved. The work starts." : undefined); };
   return h("section", { class: "card need " + n.kind, "data-need": n.id },
-    h("div", { class: "row" }, pill(label, tone), many() && !inside ? pill(n.office) : null, h("strong", { class: "grow" }, n.title.replace(/^(Approve plan|Land plan|Stuck|Merge pull request|Pull request needs you): /, ""))),
+    h("div", { class: "row" }, pill(label, tone), many() && !inside ? pill(n.office) : null, h("strong", { class: "grow" }, n.title.replace(/^(Approve plan|Land plan|Stuck|Merge pull request|Pull request needs you): |^(核准計畫|合併計畫|卡住|合併 PR|PR 需要你)：/, ""))),
     h("pre", { "data-s": n.id }, n.text),
     h("div", { class: "row" },
       n.options.map((o, i) => h("button", { class: i === 0 ? "primary" : o.startsWith("cancel") ? "danger" : "", onclick: () => press(o) }, o[0].toUpperCase() + o.slice(1))),
@@ -654,7 +663,7 @@ const shownTasks = new Map();
 
 // ---- what is being done ---------------------------------------------------------------
 const TONE = { done: "ok", running: "info", failed: "bad", blocked: "bad", cancelled: "", planned: "", proposed: "warn", queued: "" };
-const ago = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
+const ago = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return tr(m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"); };
 
 function work() {
   const plans = D.state.plans.filter(here).filter((p) => p.status === "running" || p.status === "blocked" || (p.status === "done" && !p.landed?.at)).sort((a, b) => b.updatedAt - a.updatedAt);
@@ -666,12 +675,12 @@ function work() {
   const there = (t) => (t.assigneeRole ? !inside || (D.office.offices.some((o) => o.id === t.officeId) ? t.officeId : "main") === inside : mine.has(t.assigneeId));
   // A routine that found nothing new is read where it belongs, inside its office, not on the front page.
   const asked = D.state.tasks.filter((t) => (t.createdBy === "user" || t.createdBy === "routine") && lead(t) && there(t) && (inside || !t.quiet) && t.status !== "cancelled").sort((a, b) => b.createdAt - a.createdAt).slice(0, inside ? 12 : 6);
-  const name = (id) => D.state.employees.find((e) => e.id === id)?.name || "someone";
+  const name = (id) => D.state.employees.find((e) => e.id === id)?.name || tr("someone");
   const from = (t) => { const o = D.office.offices.find((x) => x.id === t.officeId); return (t.assigneeName || name(t.assigneeId)) + (o && !inside ? " · " + o.name : ""); };
   // What the workers reported: what the manager reads, here for the user to read too.
   const reports = D.state.tasks.filter((t) => !managers.has(t.assigneeId) && mine.has(t.assigneeId) && (t.status === "done" || t.status === "failed") && t.summary).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6);
   const entry = (t, who, openIt) => h("details", { class: "line small", style: "display:block", open: shownTasks.get(t.id) ?? openIt, ontoggle: (e) => shownTasks.set(t.id, e.target.open) },
-    h("summary", {}, h("span", { class: "dot " + (TONE[t.status] || ""), style: "margin-right:8px" }), t.title, h("span", { class: "muted" }, "  · " + who + " · " + (t.status === "running" ? "working on it" : t.status) + " · " + ago(t.status === "running" ? t.createdAt : t.updatedAt))),
+    h("summary", {}, h("span", { class: "dot " + (TONE[t.status] || ""), style: "margin-right:8px" }), t.title, h("span", { class: "muted" }, "  · " + who + " · " + tr(t.status === "running" ? "working on it" : t.status) + " · " + ago(t.status === "running" ? t.createdAt : t.updatedAt))),
     answerOf(t, t.status === "running" || t.status === "queued" ? "No answer yet." : "It ended without a report."));
   return h("section", { class: "card" },
     h("h2", {}, "Work"),
@@ -680,10 +689,10 @@ function work() {
       h("div", { class: "row" }, pill(p.status === "done" ? "ready to land" : p.status, p.status === "done" ? "ok" : TONE[p.status]), many() && !inside ? pill(officeOf(p).name) : null,
         h("a", { style: "flex:1 1 200px;font-weight:600", href: "/review/" + p.id }, p.title), p.pr ? pill("PR " + p.pr.state + (p.pr.state === "open" ? ", checks " + p.pr.checks : ""), p.pr.checks === "failing" ? "bad" : "info") : null),
       p.items.map((i) => h("div", { class: "line small" }, h("span", { class: "dot " + (TONE[i.status] || "") }),
-        h("span", { class: "grow" }, i.title), h("span", { class: "muted" }, i.to + " · " + i.status))))),
+        h("span", { class: "grow" }, i.title), h("span", { class: "muted" }, i.to + " · " + tr(i.status)))))),
     asked.length ? h("h3", { style: "margin-top:14px" }, "Answers to you") : null,
     // The newest answer is open: it is what the user came to read.
-    asked.map((t, i) => entry(t, from(t) + (t.quiet ? " · nothing new" : ""), i === 0 && t.status !== "running" && !t.quiet)),
+    asked.map((t, i) => entry(t, from(t) + (t.quiet ? " · " + tr("nothing new") : ""), i === 0 && t.status !== "running" && !t.quiet)),
     reports.length ? h("h3", { style: "margin-top:14px" }, "Reports from the workers") : null,
     reports.map((t) => entry(t, name(t.assigneeId), false)));
 }
@@ -699,10 +708,10 @@ function people() {
     const project = e.role !== "worker" ? "" : (e.cwd || "").split("/").filter(Boolean).pop();
     return h("div", { class: "line" + (picked === e.id ? " person-picked" : "") },
       h("div", { class: "grow", style: "cursor:pointer", title: "What " + e.name + " is doing, and its terminal", onclick: () => go(many() ? officeOf(e).id : inside, e.id) },
-        h("div", { class: "row" }, h("strong", {}, e.name), h("span", { class: "muted small" }, (e.role !== "worker" ? roleName(e) : project || "worker") + " · " + label(e.platform)), pill(text, tone)),
+        h("div", { class: "row" }, h("strong", {}, e.name), h("span", { class: "muted small" }, (e.role !== "worker" ? roleName(e) : project || tr("worker")) + " · " + label(e.platform)), pill(text, tone)),
         task ? h("div", { class: "muted small" }, task.title) : null),
       e.status === "working" ? h("button", { class: "small", onclick: () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") }, "Stop") : null,
-      h("button", { class: "small danger", onclick: () => { if (confirm("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone."); } }, "Let go"));
+      h("button", { class: "small danger", onclick: () => { if (ask("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone."); } }, "Let go"));
   };
   return h("section", { class: "card" },
     h("div", { class: "row" }, h("h2", { class: "grow" }, "People"), h("span", { class: "muted small" }, all.length ? all.filter((e) => e.status === "working").length + " of " + all.length + " working" : "")),
@@ -753,7 +762,7 @@ function settings() {
           field(mk, h("input", { class: "wide", style: "font-size:16px;padding:5px 8px", value: c.model || "", placeholder: p.id === "pi" ? "model: provider/model" : "model (empty: the CLI's own)", onkeydown: (e) => { if (e.key === "Enter") saveModel(); } })),
           h("button", { class: "small", onclick: saveModel }, "Save"),
           // Claude Code alone can be put on the user's own browser.
-          p.id === "claude" ? toggle(c.chrome, (v) => { if (!v || confirm("Let newly hired Claude Code agents read your Chrome, signed in as you are? They read tabs and open pages without asking; clicking and typing on a page they must ask for in their terminal.")) patch({ platforms: { claude: { chrome: v } } }, v ? "On for whoever is hired from now on." : "Off for whoever is hired from now on."); }, "Read my Chrome") : null)))];
+          p.id === "claude" ? toggle(c.chrome, (v) => { if (!v || ask("Let newly hired Claude Code agents read your Chrome, signed in as you are? They read tabs and open pages without asking; clicking and typing on a page they must ask for in their terminal.")) patch({ platforms: { claude: { chrome: v } } }, v ? "On for whoever is hired from now on." : "Off for whoever is hired from now on."); }, "Read my Chrome") : null)))];
       }))),
 
     h("h3", { style: "margin-top:16px" }, "Offices"),
@@ -768,7 +777,7 @@ function settings() {
     D.skills.map((k) => h("details", { class: "line small", style: "display:block" },
       h("summary", {}, h("strong", {}, k.name), h("span", { class: "muted" }, "  · " + k.description + " · by " + k.by)),
       kept("skill-" + k.name, "Steps", "", k.body, 8, (text) => api("/api/skills", { name: k.name, description: k.description, body: text })),
-      h("div", { class: "row", style: "margin-top:6px" }, h("div", { class: "grow" }), h("button", { class: "small danger", onclick: () => { if (confirm("Drop the skill " + k.name + "?")) act(() => api("/api/skills/remove", { name: k.name }), "Dropped."); } }, "Drop")))),
+      h("div", { class: "row", style: "margin-top:6px" }, h("div", { class: "grow" }), h("button", { class: "small danger", onclick: () => { if (ask("Drop the skill " + k.name + "?")) act(() => api("/api/skills/remove", { name: k.name }), "Dropped."); } }, "Drop")))),
     h("div", { class: "row" },
       field("skill-name", h("input", { style: "flex:0 1 140px", placeholder: "name, e.g. mail-triage" })),
       field("skill-desc", h("input", { class: "wide", placeholder: "one line: when to use it" })),
@@ -803,7 +812,7 @@ function otherComputers() {
     h("h3", {}, "Other computers"),
     h("div", { class: "line" },
       h("span", { class: "grow" }, l.open ? "Computers on this network can open the office, with the password" : "Only this computer can open the office"),
-      toggle(l.open, (v) => { if (v && !l.hasPassword) return toast("Set a password first.", true); if (!v || confirm("Let other computers on this network open the office, with the password? Whoever signs in can have agents run commands on this computer.")) set({ open: v }, v ? "Open to the network." : "Closed. Everyone elsewhere is signed out."); }, l.open ? "on" : "off")),
+      toggle(l.open, (v) => { if (v && !l.hasPassword) return toast("Set a password first.", true); if (!v || ask("Let other computers on this network open the office, with the password? Whoever signs in can have agents run commands on this computer.")) set({ open: v }, v ? "Open to the network." : "Closed. Everyone elsewhere is signed out."); }, l.open ? "on" : "off")),
     h("div", { class: "row" },
       field("login-pw", h("input", { class: "wide", type: "password", autocomplete: "new-password", placeholder: l.hasPassword ? "a new password (at least 10 characters)" : "choose a password (at least 10 characters)", onkeydown: (e) => { if (e.key === "Enter") save(); } })),
       h("button", { class: "small", onclick: save }, l.hasPassword ? "Change" : "Set")),
@@ -816,8 +825,8 @@ function officeSetup(o) {
   const key = "office-" + o.id, main = o.id === "main";
   const save = () => act(() => api("/api/offices", { id: o.id, projects: (drafts.get(key) ?? o.projects.map(short).join(", ")).split(",").map((x) => x.trim()).filter(Boolean) }).then(() => clear(key)), "Saved.");
   return h("div", { class: "line", style: "display:block" },
-    h("div", { class: "row" }, h("strong", { class: "grow" }, o.name), h("span", { class: "muted small" }, (o.manager || "no manager") + " · " + o.workers + " worker" + (o.workers === 1 ? "" : "s")),
-      main ? null : h("button", { class: "small danger", onclick: () => { if (confirm("Close " + o.name + "? Its projects go back to Main.")) act(() => api("/api/offices/remove", { id: o.id }), o.name + " is closed.").then(() => { if (inside === o.id) go(null); }); } }, "Close")),
+    h("div", { class: "row" }, h("strong", { class: "grow" }, o.name), h("span", { class: "muted small" }, tr((o.manager || tr("no manager")) + " · " + o.workers + " worker" + (o.workers === 1 ? "" : "s"))),
+      main ? null : h("button", { class: "small danger", onclick: () => { if (ask("Close " + o.name + "? Its projects go back to Main.")) act(() => api("/api/offices/remove", { id: o.id }), o.name + " is closed.").then(() => { if (inside === o.id) go(null); }); } }, "Close")),
     main ? h("div", { class: "muted small" }, "every project no other office has") : o.standing ? h("div", { class: "muted small" }, "a post: one agent, hired when work comes") : h("div", { class: "row", style: "margin-top:6px" },
       field(key, h("input", { class: "wide", value: o.projects.map(short).join(", "), placeholder: "its projects, by folder name, separated by commas", onkeydown: (e) => { if (e.key === "Enter") save(); } })),
       h("button", { class: "small", onclick: save }, "Save")),

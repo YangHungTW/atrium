@@ -158,6 +158,9 @@ test("a post: a goal and no project; its holder is hired when work comes, works 
   assert.deepEqual(Object.keys(a.started!.mcp!), ["tracker", "gmail"]);
   assert.deepEqual(a.started!.allow, [`Edit(/${holder.cwd}/**)`, `Write(/${holder.cwd}/**)`, "mcp__gmail__gmail_search", "WebSearch"]);
   assert.match(a.prompts[0], /You hold the post "Mail"[\s\S]*The goal of this post, in the user's words:\nSave me the time I spend reading mail\.[\s\S]*# Request from the user \(through the front desk\)\nWhat needs me today\?/);
+  // Every briefing ends with the language the user reads; the setting changes it for whoever is told next.
+  assert.match(a.prompts[0], /\nLanguage: write everything the user reads [^\n]* in English\.$/);
+
   assert.equal(needs(hub).filter((n) => n.kind === "setup").length, 0, "a post without projects is as it should be");
   // What it may use without asking reaches Claude Code's own permissions.
   const args = vendorArgs("claude", tmp("openplan-launch-"), a.started!);
@@ -176,9 +179,11 @@ test("a post: a goal and no project; its holder is hired when work comes, works 
   assert.equal(a.prompts.length, 1);
   assert.equal(hub.snapshot().tasks.find((t) => t.id === task.id)!.assigneeName, holder.name);
 
-  // The next holder is told what the post said last.
+  // The next holder is told what the post said last, and writes in the language the user now reads.
+  hub.updateSettings({ language: "zh-TW" });
   await hub.giveToPost(desk.id, "Mail", "Draft the reply to the first one.");
   await tick();
+  assert.match(adapters[2].prompts[0], /\nLanguage: the user reads Traditional Chinese[^\n]*$/);
   assert.match(adapters[2].prompts[0], /What this post last told the user[\s\S]*Two mails need you\./);
 });
 

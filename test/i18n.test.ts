@@ -1,0 +1,61 @@
+// The pages' second language: what is looked up, what is left alone, and that the hub's own
+// texts (what waits on the user, what an agent is told) follow the same setting.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { defaultSettings, mergeSettings } from "../src/hub/settings.ts";
+import { landCard, planCard } from "../src/hub/needs.ts";
+import type { Plan } from "../src/core/types.ts";
+
+const file = (name: string) => readFileSync(fileURLToPath(new URL(`../src/hub/${name}`, import.meta.url)), "utf8");
+const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
+
+test("i18n: English is left as it is; Chinese is looked up whole, with names and numbers kept", () => {
+  assert.equal(I18N.tr("Send"), "Send");
+  I18N.lang = "zh-TW";
+  assert.equal(I18N.tr("Send"), "送出");
+  assert.equal(I18N.tr("Tell Mika what you want"), "告訴 Mika 你想做什麼");
+  assert.equal(I18N.tr("3 of 5 working"), "5 人中 3 人工作中");
+  assert.equal(I18N.tr("2 working"), "2 人工作中");
+  assert.equal(I18N.tr("Theme: dark"), "主題：深色");
+  assert.equal(I18N.tr("12 min ago"), "12 分鐘前");
+  // A number is asked for where one stands: somebody's own words are not taken for a count.
+  assert.equal(I18N.tr("Keep working"), "Keep working");
+  assert.equal(I18N.tr("修好登入頁"), "修好登入頁");
+  I18N.lang = "en";
+});
+
+test("i18n: what the pages show with a name or a number in it has a Chinese text", () => {
+  I18N.lang = "zh-TW";
+  // Texts the pages build from pieces; each must come out changed.
+  const built = [
+    "Mateo manages", "4 waiting for you", "Mateo was told to stop.", "Let Mateo go? Its terminal ends; committed work stays on its branch.",
+    "Mateo has it.", "Tell Mateo what to do", "Mail has no manager yet. Hire one on:", "PR open, checks passing", "Mateo · 2 workers", "Mateo · 1 worker",
+    "Close Mail? Its projects go back to Main.", "Mail is a post now. Someone is hired for it when work comes.", "Set: 08:00.", "Given to Mail.",
+    "Send back to Ada", "exit 1", "3 files", "1 file", "by Ada · after a, b", "Round 2 (after being sent back)", "2 comments on lines will be sent along",
+    "Merge branch plan/x into your checkout now?", "You have 2 comment(s) that were not sent back. Merge branch plan/x into your checkout now?",
+    "checks: failing", "review: changes requested", "2 of 3 landed", "50% right the first time", "4 items · 2026/11/30",
+  ];
+  for (const text of built) assert.notEqual(I18N.tr(text), text, text);
+  I18N.lang = "en";
+});
+
+test("i18n: every page loads the translations, and asks before acting in the language in use", () => {
+  for (const page of ["office.html", "review.html", "login.html"]) assert.match(file(page), /<script src="\/i18n\.js"><\/script>/, page);
+  for (const page of ["office.html", "review.html"]) assert.equal((file(page).match(/\bconfirm\(/g) ?? []).length, 1, `${page}: only ask() calls confirm`);
+});
+
+test("settings: the language is English or Chinese, nothing else", () => {
+  assert.equal(defaultSettings().language, "en");
+  assert.equal(mergeSettings(defaultSettings(), { language: "zh-TW" }).language, "zh-TW");
+  assert.throws(() => mergeSettings(defaultSettings(), { language: "fr" }), /language/);
+});
+
+test("needs: a card is written in the language asked for, and is answered with the same words", () => {
+  const plan = { id: "p1", title: "登入頁", status: "done", branch: "plan/p1", repos: ["/x/site"], items: [{ id: "a", title: "改表單", to: "Ada", kind: "work", status: "done", dependsOn: [], accept: ["能登入"] }] } as unknown as Plan;
+  assert.match(landCard(plan, true), /Answer "land"/);
+  assert.match(landCard(plan, true, true), /回答 "land".*"open pr"/);
+  assert.match(planCard(plan, (to) => to), /approve plan/);
+  assert.match(planCard(plan, (to) => to, true), /要核准計畫「登入頁」嗎？[\s\S]*回答 "approve"/);
+});

@@ -457,7 +457,11 @@ export interface Settings {
   teamIdleMin: number;
   /** Say on this computer (a macOS notification) that something waits on the user. */
   notify: boolean;
+  /** What the screens are written in, and what the agents write to the user in. */
+  language: Language;
 }
+
+export type Language = "en" | "zh-TW";
 
 export interface Question {
   id: string;

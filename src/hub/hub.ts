@@ -2164,7 +2164,15 @@ export class Hub {
     });
   }
 
+  /** What an agent is given with a task: its briefing, and the language the user reads. */
   #composePrompt(e: Employee, t: Task): string {
+    const says = this.settings.language === "zh-TW"
+      ? "Language: the user reads Traditional Chinese as written in Taiwan (繁體中文，台灣用語). Write everything the user reads in it: answers, questions, reports, and the titles and acceptance criteria of plans and items. Code, commands, commit messages, file names and identifiers stay as the project has them."
+      : "Language: write everything the user reads (answers, questions, reports, plan and item titles) in English.";
+    return `${this.#briefing(e, t)}\n\n${says}`;
+  }
+
+  #briefing(e: Employee, t: Task): string {
     const colleagues = this.listColleagues(e.id).map((c) => `- ${c.name} (${c.platform}, ${c.role}, ${c.status}, project ${c.project})`).join("\n") || "- (nobody else yet)";
     if (e.role === "desk") {
       const root = this.#opts.projectsRoot;

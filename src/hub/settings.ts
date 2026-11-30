@@ -17,6 +17,7 @@ export function defaultSettings(): Settings {
     autoApprove: false,
     teamIdleMin: 20,
     notify: true,
+    language: "en",
   };
 }
 
@@ -45,6 +46,7 @@ export function mergeSettings(current: Settings, patch: any): Settings {
     else if (k === "independentChecks") next.independentChecks = bool(v, k);
     else if (k === "autoApprove") next.autoApprove = bool(v, k);
     else if (k === "notify") next.notify = bool(v, k);
+    else if (k === "language") { if (v !== "en" && v !== "zh-TW") throw new Error("language must be en or zh-TW"); next.language = v; }
     else if (k === "teamIdleMin") next.teamIdleMin = int(v, k, 0, 24 * 60);
     else if (k === "platforms") {
       if (v === null || typeof v !== "object") throw new Error("platforms must be an object");

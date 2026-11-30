@@ -118,6 +118,7 @@ tr.comment td { padding: 6px 8px 8px 60px; background: var(--info-bg); white-spa
 </head>
 <body>
 <div id="app"><div class="empty">Loading…</div></div>
+<script src="/i18n.js"></script>
 <script>
 "use strict";
 // Everything shown comes from the hub as data and is put on the page as text, never as markup.
@@ -140,11 +141,16 @@ function h(tag, attrs, ...children) {
     if (v === false || v == null) continue;
     if (k === "class") el.className = v;
     else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else el.setAttribute(k, v === true ? "" : v);
+    else el.setAttribute(k, v === true ? "" : k === "placeholder" || k === "title" ? tr(v) : v);
   }
-  for (const c of children.flat(Infinity)) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  // Text is put in the language in use on its way to the screen, except what was written by someone or is code.
+  const own = raw || tag === "pre";
+  for (const c of children.flat(Infinity)) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(typeof c === "string" && !own ? tr(c) : String(c)));
   return el;
 }
+const tr = (text) => I18N.tr(text);
+let raw = 0;
+const ask = (text) => confirm(tr(text));
 const pill = (text, kind) => h("span", { class: "pill " + (kind || "") }, text);
 const short = (sha) => String(sha || "").slice(0, 8);
 const anchor = (s) => "x-" + String(s).replace(/[^a-zA-Z0-9_-]+/g, "-");
@@ -192,7 +198,8 @@ function commentRow(key, span, line, focus) {
   return h("tr", { class: "comment" }, h("td", { colspan: span }, box));
 }
 
-function diffTable(file, item, can) {
+function diffTable(file, item, can) { raw++; try { return diffRows(file, item, can); } finally { raw--; } }
+function diffRows(file, item, can) {
   const split = prefs.split && window.innerWidth > 900;
   const table = h("table", { class: "diff" + (split ? " split" : "") });
   // Fixed layout takes its column widths from here, not from the first row (a hunk header spanning all).
@@ -333,7 +340,7 @@ function itemCard(item) {
 function counts() {
   for (const el of document.querySelectorAll("[data-count]")) {
     const n = Object.values(comments).filter((c) => c.item === el.dataset.count).length;
-    el.textContent = n ? n + " comment" + (n > 1 ? "s" : "") + " on lines will be sent along" : "Click a line number to comment on that line.";
+    el.textContent = tr(n ? n + " comment" + (n > 1 ? "s" : "") + " on lines will be sent along" : "Click a line number to comment on that line.");
   }
 }
 
@@ -360,22 +367,22 @@ function render() {
   if (!planId) return;
   if (!review) return;
   const p = review.plan, t = review.totals;
-  document.title = "Review: " + p.title;
+  document.title = tr("Review: " + p.title);
   const landed = Boolean(p.landed?.at);
   const land = h("button", { class: "primary", disabled: busy || !review.canLand }, "Land");
   land.addEventListener("click", () => {
     const open = Object.keys(comments).length;
-    if (!confirm((open ? "You have " + open + " comment(s) that were not sent back. " : "") + "Merge branch " + p.branch + " into your checkout now?")) return;
+    if (!ask((open ? "You have " + open + " comment(s) that were not sent back. " : "") + "Merge branch " + p.branch + " into your checkout now?")) return;
     act(() => api("/api/land", { planId }), "Landed: the plan's work is in your checkout.");
   });
   const pr = p.pr;
   const openPr = h("button", { disabled: busy }, "Open pull request");
   openPr.addEventListener("click", () => {
-    if (!confirm("Push branch " + p.branch + " to origin and open a pull request? This leaves your computer. The office then follows it through checks and review.")) return;
+    if (!ask("Push branch " + p.branch + " to origin and open a pull request? This leaves your computer. The office then follows it through checks and review.")) return;
     act(() => api("/api/pr", { planId }), "Pushed and opened as a pull request. The office follows it from here.");
   });
   const mergePr = h("button", { class: "primary", disabled: busy }, "Merge pull request");
-  mergePr.addEventListener("click", () => { if (confirm("Merge " + pr.url + " on GitHub now?")) act(() => api("/api/pr/merge", { planId }), "Merged on GitHub. Pull to get it into your checkout."); });
+  mergePr.addEventListener("click", () => { if (ask("Merge " + pr.url + " on GitHub now?")) act(() => api("/api/pr/merge", { planId }), "Merged on GitHub. Pull to get it into your checkout."); });
   const SAID = { verify_failed: "The office's command failed", check_failed: "The check said FAIL", item_failed: "An item failed", gate_failed: "The gate failed", conflict: "Conflict with other work", sent_back: "You sent it back", pr_failed: "The pull request showed a problem" };
   const seg = (items, value, pick) => h("span", { class: "seg" }, items.map(([v, label]) => h("button", { class: v === value ? "on" : "", onclick: () => pick(v) }, label)));
   const shown = view === "items" ? review.items : [];
@@ -418,7 +425,7 @@ function render() {
             h("a", { href: pr.url, target: "_blank", rel: "noreferrer" }, pr.url)),
           pr.state === "open" ? h("div", { class: "row" },
             pill("checks: " + pr.checks, pr.checks === "passing" ? "ok" : pr.checks === "failing" ? "bad" : ""),
-            pill("review: " + pr.review.replace("_", " "), pr.review === "approved" ? "ok" : pr.review === "changes_requested" ? "bad" : ""),
+            pill("review: " + pr.review.replace(/_/g, " "), pr.review === "approved" ? "ok" : pr.review === "changes_requested" ? "bad" : ""),
             pill(pr.mergeable === true ? "merges cleanly" : pr.mergeable === false ? "conflicts with its base" : "merge state unknown", pr.mergeable === true ? "ok" : pr.mergeable === false ? "bad" : ""),
             pr.fixes ? h("span", { class: "muted" }, "sent back " + pr.fixes + " time" + (pr.fixes > 1 ? "s" : "") + " for it") : null) : null,
           pr.stuck ? h("div", { class: "note bad" }, pr.stuck) : null,
@@ -452,7 +459,7 @@ function recordCard(record) {
 }
 
 function renderList(plans, record) {
-  document.title = "Openplan review";
+  document.title = tr("Openplan review");
   app.replaceChildren(h("div", { class: "layout", style: "grid-template-columns:minmax(0,1fr);max-width:820px" },
     h("main", {},
       h("div", { class: "row" }, h("h1", { style: "flex:1" }, "Plans"), h("a", { href: "/" }, "Office"), themeButton()),
