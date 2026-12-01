@@ -68,6 +68,8 @@ header.top .grow { flex: 1 1 120px; min-width: 0; }
 .brand img { display: block; border-radius: 7px; }
 .narrow { display: none !important; }
 .burger { width: 40px; padding: 0; display: inline-flex; flex-direction: column; gap: 4px; align-items: center; justify-content: center; }
+/* Only where the browser's own way to reload is missing (see alone). */
+.reload { width: 40px; padding: 0; font-size: 20px; line-height: 1; flex: none; }
 .burger i { display: block; width: 18px; height: 2px; border-radius: 2px; background: var(--text); }
 .menu { position: absolute; right: 8px; top: calc(100% + 6px); min-width: 210px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px #0004; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
 .menu > * { border: 0; background: none; text-align: left; padding: 10px 12px; border-radius: 8px; color: var(--text); min-height: 42px; display: flex; align-items: center; font: inherit; }
@@ -85,6 +87,8 @@ html, body { overscroll-behavior-x: none; }
   header.top .wide { display: none !important; }
   .narrow { display: inline-flex !important; }
   header.top .grow { flex: 1 1 0; }
+  /* The button to reload takes the room of the name: the mark alone says whose page it is. */
+  header.top:has(.reload) .brand span { display: none; }
   .tabs > * { padding: 5px 12px; min-height: 36px; }
   /* Smaller than 16px, iOS zooms the page in on every tap into a box. */
   input, textarea, select { font-size: 16px !important; }
@@ -333,6 +337,28 @@ function grows(el) {
   return el;
 }
 
+// ---- an installed app can be reloaded ------------------------------------------------
+// Kept on the home screen or installed, the page has a window of its own without the browser's
+// bar, and so without its button to reload; a phone's pull from the top does nothing there
+// either (iOS has none for such a page, and the conversation scrolls inside itself). The top
+// line then has a button for it. What was typed and not sent is still there afterwards.
+/** Whether the page is shown without a browser around it: `own` is what iOS says of a page on the home screen, `shown` answers a media query. */
+function alone(own, shown) { return own === true || ["standalone", "fullscreen"].some((m) => shown(`(display-mode: ${m})`)); }
+const apart = () => alone(navigator.standalone, (q) => matchMedia(q).matches);
+/** The drafts as they are kept over a reload: those with something in them, and never a password. */
+function packed(all) { return JSON.stringify([...all].filter(([k, v]) => typeof v === "string" && v !== "" && !/pw$/.test(k))); }
+/** The drafts that were kept; nothing when what is there is not a list of them. */
+function unpacked(text) {
+  try { const list = JSON.parse(text || "[]"); return Array.isArray(list) ? list.filter((x) => Array.isArray(x) && typeof x[0] === "string" && typeof x[1] === "string") : []; } catch { return []; }
+}
+function reload() {
+  try { sessionStorage.setItem("atrium-drafts", packed(drafts)); } catch {}
+  location.reload();
+}
+try { for (const [k, v] of unpacked(sessionStorage.getItem("atrium-drafts"))) drafts.set(k, v); sessionStorage.removeItem("atrium-drafts"); } catch {}
+// Dragged out of the browser into a window of its own, or back.
+for (const m of ["standalone", "fullscreen"]) matchMedia(`(display-mode: ${m})`).addEventListener("change", () => { painted = ""; paint(); });
+
 // ---- data --------------------------------------------------------------------
 let D = null, failed = null, open = { settings: false }, root = null;
 // Where the user is: in one office (or looking at all of them), and at whose desk.
@@ -406,6 +432,7 @@ function render() {
     h("a", { class: "brand", href: "/" }, h("img", { src: "/icon.svg", alt: "", width: 28, height: 28 }), h("span", {}, "Atrium")),
     h("div", { class: "seg wide" }, h("span", { class: "on" }, "Office"), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("a", { href: "/connect" }, "Connect")),
     h("div", { class: "grow" }),
+    apart() ? h("button", { class: "reload", title: "Reload the page", "aria-label": "Reload the page", onclick: reload }, "↻") : null,
     out ? h("button", { class: "wide", onclick: out }, "Sign out") : null,
     tongue ? h("button", { class: "wide", title: "What the screens are written in, and what the agents write to you in", onclick: tongue }, other) : null,
     h("button", { class: "wide", onclick: turn }, "Theme: " + t),
