@@ -483,6 +483,26 @@ export interface Referral {
   createdAt: number;
 }
 
+/**
+ * Something the holder of a post tried and was refused, because the user had not allowed it:
+ * kept so that the user can allow it for the next time. One per office and command.
+ */
+export interface Refusal {
+  id: string;
+  officeId: string;
+  tool: string;
+  /** What was tried: the shell command, or the tool's name. */
+  show: string;
+  /** The rules that would let it through (the office's `allow` takes them as they are). None: no rule short of every shell command would. */
+  rules: string[];
+  /** A loop or the like: refused as a whole even when its programs are allowed. */
+  shaped: boolean;
+  /** Who tried last, how often it was tried, and when last. */
+  by: string;
+  count: number;
+  at: number;
+}
+
 export interface Question {
   id: string;
   employeeId: string;

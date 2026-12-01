@@ -247,3 +247,87 @@ test("a routine for a project goes to its team, made for it; closing an office t
   assert.deepEqual(hub.memory.offices, {});
   assert.deepEqual(hub.routines, []);
 });
+
+test("what a post's holder was refused waits for the user, who allows it for the next holder; nothing is allowed without them", async () => {
+  const { rulesFor, refusedIn } = await import("../src/hub/refused.ts");
+  const { needs, answerNeed } = await import("../src/hub/needs.ts");
+  // Which rules would let a command through, and whether its form is refused whatever is allowed.
+  assert.deepEqual(rulesFor({ tool: "Bash", input: { command: "curl -s https://a.example/x | python3 -c 'print(1)'" } }), { rules: ["Bash(curl *)", "Bash(python3 *)"], shaped: false, show: "curl -s https://a.example/x | python3 -c 'print(1)'" });
+  const loop = rulesFor({ tool: "Bash", input: { command: "cd /tmp && for s in a b; do curl -s \"https://a.example/$s\" | python3 -I -c 'x'; done" } });
+  assert.deepEqual([loop.rules, loop.shaped], [["Bash(curl *)", "Bash(python3 *)"], true]);
+  assert.deepEqual(rulesFor({ tool: "Bash", input: { command: "ls -la && for f in *.md; do [ -f \"$f\" ] && tail -c 600 \"$f\"; done" } }).rules, [], "only reads: there is nothing to allow");
+  assert.deepEqual(rulesFor({ tool: "mcp__gmail__gmail_create_draft", input: {} }).rules, ["mcp__gmail__gmail_create_draft"]);
+  assert.deepEqual(rulesFor({ tool: "Bash", input: { command: "curl -s 'https://a.example/x?a=1;b=2' | python3 -I -c \"import sys\ntry:\n  print(1)\nexcept Exception as e: print(e)\"" } }).rules, ["Bash(curl *)", "Bash(python3 *)"], "a script in quotes is an argument");
+
+  // Claude Code's own record of a session is where a refusal is read from.
+  const home = tmp("openplan-home-"), cwd = "/x/posts/ab12", dir = join(home, ".claude", "projects", "-x-posts-ab12");
+  mkdirSync(dir, { recursive: true });
+  const denied = "Permission to use Bash has been denied because Claude Code is running in don't ask mode. IMPORTANT: …";
+  const line = (at: string, content: unknown[]) => JSON.stringify({ timestamp: at, message: { content } });
+  writeFileSync(join(dir, "s.jsonl"), [
+    line("2026-12-01T03:00:00.000Z", [{ type: "tool_use", id: "t0", name: "Bash", input: { command: "old" } }]),
+    line("2026-12-01T03:00:01.000Z", [{ type: "tool_result", tool_use_id: "t0", is_error: true, content: denied }]),
+    line("2026-12-01T04:00:00.000Z", [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "curl -s https://a.example" } }, { type: "tool_use", id: "t2", name: "Read", input: { file_path: "/nope" } }]),
+    line("2026-12-01T04:00:01.000Z", [{ type: "tool_result", tool_use_id: "t1", is_error: true, content: [{ type: "text", text: denied }] }]),
+    line("2026-12-01T04:00:01.000Z", [{ type: "tool_result", tool_use_id: "t1", is_error: true, content: denied }]),
+    line("2026-12-01T04:00:02.000Z", [{ type: "tool_result", tool_use_id: "t2", is_error: true, content: "File does not exist." }]),
+    "not json",
+  ].join("\n"));
+  assert.deepEqual(refusedIn(cwd, Date.parse("2026-12-01T03:30:00Z"), home), [{ tool: "Bash", input: { command: "curl -s https://a.example" }, at: Date.parse("2026-12-01T04:00:01.000Z") }]);
+  assert.deepEqual(refusedIn("/nowhere", 0, home), []);
+
+  // In the office: kept once per command, shown to the user, and allowed only by them.
+  const root = tmp("openplan-projects-"), posts = tmp("openplan-posts-"), adapters: Fake[] = [], store = new Store(":memory:");
+  let refused: { tool: string; input: Record<string, unknown>; at: number }[] = [];
+  const opts = { store, projectsRoot: root, postsRoot: posts, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p: any) => { const a = new Fake(p); adapters.push(a); return a; }, refusedIn: () => refused };
+  const hub = new Hub(opts);
+  hub.updateSettings({ taskTimeoutMin: 0 });
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  hub.createPost(desk.id, "Market", "Keep me up with the market.");
+  const market = hub.offices.find((o) => o.name === "Market")!;
+  hub.saveOffice({ id: market.id, allow: ["WebFetch"] });
+  await hub.giveToPost(desk.id, "Market", "How is the market?");
+  await tick();
+  const holder = hub.managerOf(market.id)!, a = adapters[1];
+  assert.match(a.prompts[0], /a loop \(for, while\), a branch or a command inside a command is refused whatever is allowed\. Do not work around a refusal/);
+  const quote = "for s in a b; do curl -s \"https://q.example/$s\" | python3 -c 'x'; done";
+  refused = [{ tool: "Bash", input: { command: quote }, at: 1 }, { tool: "Bash", input: { command: "ls && for f in *; do cat \"$f\"; done" }, at: 2 }, { tool: "Bash", input: { command: "curl -s https://q.example/c | python3 -c 'y'" }, at: 3 }];
+  hub.answerUser(holder.id, "Up.");
+  a.finish();
+  await tick();
+  assert.deepEqual(hub.refusals.map((r) => [r.rules, r.shaped, r.count, r.by]), [[["Bash(curl *)", "Bash(python3 *)"], false, 2, holder.name]], "the same programs are one thing to decide; a loop of reads is nothing to decide");
+  const card = needs(hub).find((n) => n.kind === "refused")!;
+  assert.deepEqual([card.title, card.options, card.office], ["Market was refused: curl, python3", ["allow"], "Market"]);
+  assert.match(card.text, /It did not run\.[\s\S]*curl -s https:\/\/q\.example\/c[\s\S]*  Bash\(curl \*\)\n  Bash\(python3 \*\)[\s\S]*can send data out/);
+  assert.deepEqual(hub.offices.find((o) => o.id === market.id)!.allow, ["WebFetch"], "seeing it allows nothing");
+  assert.equal(new Hub({ ...opts, createAdapter: (p: any) => new Fake(p) }).refusals.length, 1, "it is kept across a restart");
+
+  // The user may allow something narrower than what was proposed; a rule that is no tool name is refused.
+  await assert.rejects(answerNeed(hub, card.id, "rm -rf; x"), /not a tool name/);
+  assert.equal(hub.refusals.length, 1);
+  await answerNeed(hub, card.id, "Bash(curl -s https://q.example/*)\nBash(python3 *)");
+  assert.deepEqual(hub.offices.find((o) => o.id === market.id)!.allow, ["WebFetch", "Bash(curl -s https://q.example/*)", "Bash(python3 *)"]);
+  assert.deepEqual([hub.refusals.length, needs(hub).filter((n) => n.kind === "refused").length], [0, 0]);
+
+  // Refused again under other rules, it is asked again; "allow" takes what was proposed, and then it no longer comes up.
+  refused = [{ tool: "Bash", input: { command: "jq . quotes.json" }, at: 4 }, { tool: "mcp__gmail__gmail_send", input: {} , at: 5 }];
+  await hub.giveToPost(desk.id, "Market", "And now?");
+  await tick();
+  const next = adapters.at(-1)!;
+  hub.answerUser(hub.managerOf(market.id)!.id, "Same.");
+  next.finish();
+  await tick();
+  assert.deepEqual(needs(hub).filter((n) => n.kind === "refused").map((n) => n.title), ["Market was refused: jq", "Market was refused: mcp__gmail__gmail_send"]);
+  await answerNeed(hub, needs(hub).find((n) => n.title.endsWith("jq"))!.id, "allow");
+  assert.ok(hub.offices.find((o) => o.id === market.id)!.allow!.includes("Bash(jq *)"));
+  // Put aside, it stays refused and is not shown again, however often it is tried.
+  const send = needs(hub).find((n) => n.kind === "refused")!;
+  hub.dismiss(send.id);
+  await hub.giveToPost(desk.id, "Market", "Once more?");
+  await tick();
+  hub.answerUser(hub.managerOf(market.id)!.id, "Same.");
+  adapters.at(-1)!.finish();
+  await tick();
+  assert.deepEqual([needs(hub).filter((n) => n.kind === "refused").length, hub.refusals.map((r) => [r.tool, r.count])], [0, [["mcp__gmail__gmail_send", 2]]]);
+  assert.ok(!hub.offices.find((o) => o.id === market.id)!.allow!.includes("mcp__gmail__gmail_send"));
+});

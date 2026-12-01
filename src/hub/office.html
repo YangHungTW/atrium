@@ -318,7 +318,7 @@ async function startScene() {
 }
 
 /** Who has something for the user, and what: employee id -> { kind, id, count }, the most urgent kind first. */
-const URGENT = ["waiting", "stuck", "question", "setup", "referral", "plan", "pr", "land"];
+const URGENT = ["waiting", "stuck", "question", "setup", "referral", "plan", "pr", "land", "refused"];
 function callers() {
   const out = new Map();
   for (const n of D.needs) {
@@ -697,7 +697,7 @@ function settleChat() {
 }
 
 // ---- what waits on the user ---------------------------------------------------------
-const KIND = { plan: ["Approve", "info"], land: ["Land", "ok"], question: ["Question", "info"], waiting: ["Waiting in its terminal", "bad"], stuck: ["Stuck", "bad"], pr: ["Pull request", "ok"], setup: ["Set up", "warn"], referral: ["Pass on", "info"] };
+const KIND = { plan: ["Approve", "info"], land: ["Land", "ok"], question: ["Question", "info"], waiting: ["Waiting in its terminal", "bad"], stuck: ["Stuck", "bad"], pr: ["Pull request", "ok"], setup: ["Set up", "warn"], refused: ["Refused", "warn"], referral: ["Pass on", "info"] };
 const HINT = {
   plan: "or say what must change (sends it back), or gate: <command>",
   land: null,
@@ -706,6 +706,7 @@ const HINT = {
   stuck: "or gate: <command> to run another gate",
   pr: null,
   referral: "or say why not (it is not passed on)",
+  refused: "or write the rule to allow instead, for instance Bash(curl -s https://example.com/*)",
 };
 
 function waiting() {
@@ -718,8 +719,8 @@ function need(n) {
   const [label, tone] = KIND[n.kind] || [n.kind, ""], key = "need-" + n.id;
   const answer = (text, said) => act(() => api("/api/needs/answer", { id: n.id, text }).then(() => clear(key)), said || "Sent.");
   // Landing, merging, opening a pull request and cancelling change things outside the office: ask once more.
-  const sure = { land: "Merge this plan into your checkout now?", merge: "Merge the pull request on GitHub now?", "open pr": "Push the branch and open a pull request? This leaves this computer.", "cancel plan": "Cancel this plan? Its work stays on its branch, nothing of it lands." };
-  const press = async (o) => { if (!sure[o] || await ask(sure[o])) answer(o, o === "approve" ? "Approved. The work starts." : undefined); };
+  const sure = { allow: "Allow this from now on? Whoever holds the post can then run it at any time, without asking you.", land: "Merge this plan into your checkout now?", merge: "Merge the pull request on GitHub now?", "open pr": "Push the branch and open a pull request? This leaves this computer.", "cancel plan": "Cancel this plan? Its work stays on its branch, nothing of it lands." };
+  const press = async (o) => { if (!sure[o] || await ask(sure[o])) answer(o, o === "approve" ? "Approved. The work starts." : o === "allow" ? "Allowed, from the next holder on." : undefined); };
   return h("section", { class: "card need " + n.kind, "data-need": n.id },
     h("div", { class: "row" }, pill(label, tone), many() && !inside ? pill(n.office) : null, h("strong", { class: "grow" }, n.title.replace(/^(Approve plan|Land plan|Stuck|Merge pull request|Pull request needs you): |^(核准計畫|合併計畫|卡住|合併 PR|PR 需要你)：/, ""))),
     h("pre", { "data-s": n.id }, n.text),

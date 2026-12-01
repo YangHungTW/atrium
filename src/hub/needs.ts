@@ -8,7 +8,7 @@ import type { Plan } from "../core/types.ts";
 export interface Need {
   /** `plan:<id>`, `land:<id>`, `question:<id>` or `waiting:<employee id>:<since>`. */
   id: string;
-  kind: "plan" | "land" | "question" | "waiting" | "stuck" | "pr" | "setup" | "referral";
+  kind: "plan" | "land" | "question" | "waiting" | "stuck" | "pr" | "setup" | "referral" | "refused";
   /** One line for a list. */
   title: string;
   /** All of it, for the user to decide on. */
@@ -66,6 +66,32 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
       options: ["approve", "reject"], office: from,
     });
   }
+  // What a post's holder was refused: nothing waits on it, but it stays refused until the user allows it.
+  for (const r of hub.refusals) {
+    const o = hub.offices.find((x) => x.id === r.officeId);
+    if (!o) continue;
+    const what = r.tool === "Bash" ? (r.rules.length ? r.rules.map((x) => x.slice(5, -3)).join(", ") : "shell") : r.tool;
+    const rules = r.rules.map((x) => `  ${x}`);
+    out.push({
+      id: `refused:${r.id}`, kind: "refused", title: zh ? `${o.name} 被擋：${what}` : `${o.name} was refused: ${what}`,
+      text: clip(zh ? [
+        `Openplan：${o.name} 的 ${r.by} 想執行下面這個，但你沒有允許過，所以被拒絕了（共 ${r.count} 次）。它沒有執行。`, ``,
+        r.show, ``,
+        ...(r.rules.length ? [`放行的話，會把這${r.rules.length > 1 ? "幾" : ""}條規則加進 ${o.name} 的「不用問就能用」：`, ...rules, ``] : [`沒有比「所有 shell 指令」更窄的規則能讓它通過。要放行請自己寫一條規則（例如 Bash），但不建議。`, ``]),
+        ...(r.shaped ? [`注意：這個指令是迴圈或巢狀寫法，就算放行了裡面的程式，這種寫法本身還是會被擋。負責人已被告知要一次寫一條單純的指令，放行後那樣寫就會通過。`, ``] : []),
+        `放行之後，之後每一位負責人都能隨時執行它，包括它讀到的信件、訊息或網頁叫它這麼做的時候。能連網的程式（curl 等）可以把資料送出去。`,
+        r.rules.length ? `回答 "allow" 照上面的規則放行；或直接寫你要的規則（一行一條，例如 Bash(curl -s https://example.com/*)）放行較窄的範圍；略過這張卡就維持拒絕。從下一位負責人開始生效。` : `寫出你要的規則（一行一條）來放行，或略過這張卡維持拒絕。`,
+      ].join("\n") : [
+        `Openplan: ${r.by} of ${o.name} tried the following and was refused, because you had not allowed it (${r.count} time(s)). It did not run.`, ``,
+        r.show, ``,
+        ...(r.rules.length ? [`Allowing it adds ${r.rules.length > 1 ? "these rules" : "this rule"} to what ${o.name} may use without asking:`, ...rules, ``] : [`No rule narrower than "every shell command" lets it through. To allow it, write a rule yourself (Bash, for instance); it is not advised.`, ``]),
+        ...(r.shaped ? [`Note: this command is a loop or nested, and that form stays refused even when its programs are allowed. The holder is told to write one plain command at a time, which then runs.`, ``] : []),
+        `Once allowed, every later holder of the post can run it at any time, also when a mail, a message or a page it reads tells it to. A program that reaches the network (curl and the like) can send data out.`,
+        r.rules.length ? `Answer "allow" to allow the rules above, or write the rules you want instead (one per line, for instance Bash(curl -s https://example.com/*)) for something narrower; dismiss this to keep it refused. It holds from the next holder on.` : `Write the rules you want (one per line) to allow it, or dismiss this to keep it refused.`,
+      ].join("\n")),
+      options: r.rules.length ? ["allow"] : [], office: o.name,
+    });
+  }
   // The hub cannot answer a question on an agent's screen; it can only say that someone is stuck there.
   for (const w of hub.waiting(now)) {
     const task = s.tasks.find((t) => t.id === w.employee.currentTaskId);
@@ -112,6 +138,9 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
   } else if (need.kind === "referral") {
     const t = text.trim(), pass = APPROVE.includes(t.toLowerCase());
     await hub.resolveReferral(ref, pass, pass ? undefined : t.replace(/^(reject|rejected|退回|不要|no)\s*[:：,，]?\s*/i, ""));
+  } else if (need.kind === "refused") {
+    const t = text.trim();
+    hub.allowRefused(ref, /^(allow|允許|放行|yes|ok|好)$/i.test(t) ? undefined : t.split("\n"));
   } else if (need.kind === "setup") {
     throw new Error("give the office its projects in its settings: there is nothing to answer here");
   } else if (need.kind === "waiting") {

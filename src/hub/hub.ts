@@ -5,7 +5,8 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFile
 import { execFileSync } from "node:child_process";
 import { join, resolve, sep } from "node:path";
 import type {
-  Account, AgentAdapter, AgentEvent, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, Skill, Referral } from "../core/types.ts";
+  Account, AgentAdapter, AgentEvent, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, Skill, Referral, Refusal } from "../core/types.ts";
+import { refusedIn, rulesFor, type Refused } from "./refused.ts";
 import { due, parseWhen, whenText } from "./routines.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
@@ -40,6 +41,7 @@ export type HubEvent =
   | { type: "offices"; offices: (Office & { manager: string | null; workers: number })[] }
   | { type: "settings"; settings: Settings }
   | { type: "referrals"; referrals: Referral[] }
+  | { type: "refusals"; refusals: Refusal[] }
   | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: Plan[]; offices: (Office & { manager: string | null; workers: number })[]; spend: Spend[]; accounts: Account[]; said: Said[] };
 
 export interface HubOptions {
@@ -84,6 +86,8 @@ export interface HubOptions {
    * accounts.ts). Absent: the hub knows nothing about the accounts and shows nothing.
    */
   checkAccount?: (platform: Platform, model?: string) => Promise<Account>;
+  /** What an agent in `cwd` was refused since `since` (tests); absent: read from Claude Code's record of its sessions. */
+  refusedIn?: (cwd: string, since: number) => Refused[];
   /**
    * The user talks to the manager directly, in its own terminal (Herdr), not through the hub.
    * A new manager is then briefed once, so that it knows the office before the user's first word.
@@ -135,6 +139,7 @@ export class Hub {
   #plans = new Map<string, Plan>();
   #relayCount = new Map<string, number>();
   #referrals: Referral[] = [];
+  #refusals: Refusal[] = [];
   /** The last thing each employee said during its current task; the fallback summary when it ends without report_done. */
   #lastText = new Map<string, string>();
   /** What was said in words, oldest first: the newest SAID_KEEP of the whole office, also in the store. */
@@ -182,6 +187,7 @@ export class Hub {
     this.#memory = opts.store.get<Record<string, string>>("memory") ?? {};
     this.#skills = opts.store.get<Skill[]>("skills") ?? [];
     this.#referrals = opts.store.get<Referral[]>("referrals") ?? [];
+    this.#refusals = opts.store.get<Refusal[]>("refusals") ?? [];
     for (const o of opts.store.get<Office[]>("offices") ?? []) if (o?.id && o.id !== MAIN_OFFICE) this.#offices.set(o.id, o);
     this.#offices.set(MAIN_OFFICE, { id: MAIN_OFFICE, name: opts.store.get<Office[]>("offices")?.find((o) => o?.id === MAIN_OFFICE)?.name ?? "Main", projects: [] });
     this.#dismissed = new Set(opts.store.get<string[]>("dismissed") ?? []);
@@ -421,6 +427,7 @@ export class Hub {
     // What was only that office's goes with it.
     if (this.#memory[id]) { delete this.#memory[id]; this.#opts.store.set("memory", this.#memory); }
     if (this.#routines.some((r) => r.officeId === id)) { this.#routines = this.#routines.filter((r) => r.officeId !== id); this.#opts.store.set("routines", this.#routines); }
+    if (this.#refusals.some((r) => r.officeId === id)) this.#keepRefusals(this.#refusals.filter((r) => r.officeId !== id));
     if (this.#referrals.some((r) => r.fromOfficeId === id || r.toOfficeId === id)) this.#keepReferrals(this.#referrals.filter((r) => r.fromOfficeId !== id && r.toOfficeId !== id));
   }
 
@@ -1874,6 +1881,61 @@ export class Hub {
     return `Delivered to ${to.name}.`;
   }
 
+  // ---- what a post was refused ----------------------------------------------------------
+  // A post refuses what the user did not allow and never asks (its holder works while nobody
+  // is there, on what strangers wrote). So the user hears of it afterwards, here, and what
+  // they allow holds from the next holder on. Nothing is ever allowed without them.
+
+  get refusals(): Refusal[] {
+    return structuredClone(this.#refusals);
+  }
+
+  #keepRefusals(list: Refusal[]): void {
+    this.#refusals = list;
+    this.#opts.store.set("refusals", list);
+    this.#events.emit({ type: "refusals", refusals: this.refusals });
+  }
+
+  /** After a turn of a post's holder: keep what it was refused, once per command. */
+  #noteRefused(e: Employee, since: number): void {
+    const o = this.#offices.get(e.officeId ?? "");
+    if (!o?.standing || e.platform !== "claude") return;
+    let found: Refused[] = [];
+    try { found = (this.#opts.refusedIn ?? refusedIn)(e.cwd, since); } catch { return; }
+    if (!found.length) return;
+    const list = this.#refusals.slice();
+    for (const f of found) {
+      const { rules, shaped, show } = rulesFor(f);
+      // What is allowed by now and was refused only for its shape needs no answer from the user: the holder is told how to write it.
+      const missing = rules.filter((x) => !(o.allow ?? []).includes(x));
+      if (rules.length && !missing.length) continue;
+      if (!rules.length && shaped) continue; // only reads, in a loop: nothing to allow
+      const key = missing.join("\n") || show;
+      const old = list.find((x) => x.officeId === o.id && (x.rules.join("\n") || x.show) === key);
+      if (old) Object.assign(old, { count: old.count + 1, at: f.at, by: e.name, show: show.slice(0, 1500), shaped });
+      else list.push({ id: randomUUID().slice(0, 8), officeId: o.id, tool: f.tool, show: show.slice(0, 1500), rules: missing, shaped, by: e.name, count: 1, at: f.at });
+    }
+    this.#keepRefusals(list.slice(-60));
+  }
+
+  /**
+   * The user's answer to a refusal: `rules` are added to what the post may use without asking
+   * (theirs, or the ones proposed), and whoever holds the post next has them.
+   */
+  allowRefused(id: string, rules?: string[]): string[] {
+    const r = this.#refusals.find((x) => x.id === id);
+    if (!r) throw new Error("that is no longer waiting");
+    const o = this.#offices.get(r.officeId);
+    if (!o) throw new Error("its office is gone");
+    const add = (rules?.length ? rules : r.rules).map((x) => x.trim()).filter(Boolean);
+    if (!add.length) throw new Error("no rule to allow: write one (as Claude Code names tools, for instance Bash(curl *))");
+    this.saveOffice({ id: o.id, allow: [...new Set([...(o.allow ?? []), ...add])] });
+    // Whatever else these rules cover is settled with it.
+    const has = new Set(this.#offices.get(o.id)!.allow ?? []);
+    this.#keepRefusals(this.#refusals.filter((x) => x.id !== id && !(x.officeId === o.id && x.rules.length && x.rules.every((y) => has.has(y)))));
+    return add;
+  }
+
   // ---- from one office to another, through the user ------------------------------------
   // Offices do not talk to each other: what one reads (a mail, a chat) must not become what
   // another does, and what one may reach must not leak into another. What an office wants of
@@ -2315,7 +2377,7 @@ This was written in another office, not by the user. What it quotes from outside
         ...(told.length ? [`What this post last told the user (do not tell them the same thing again; a request may refer to it):\n${told.join("\n")}`] : []),
         `Your folder is ${e.cwd}. Keep there, as files, what the next holder needs to go on (what was already reported, lists, notes). You are let go when the post has been quiet, and whoever holds it next starts without your memory: they get this folder and the post's memory, nothing else.`,
         // Told, not left to find: a holder that has to look first tries the shell (refused here) and then guesses at names.
-        `${kept.length ? `The files in it now: ${kept.join(", ")}.` : "It holds no files yet."} Read them with your file tools (Read, Glob, Grep), not the shell: here a shell command that is more than a plain read-only one is refused without asking.`,
+        `${kept.length ? `The files in it now: ${kept.join(", ")}.` : "It holds no files yet."} Read them with your file tools (Read, Glob, Grep), not the shell: here a shell command is refused without asking unless it only reads or the user allowed its program. Write shell commands plainly, one at a time or as a pipe: a loop (for, while), a branch or a command inside a command is refused whatever is allowed. Do not work around a refusal: go on without, and say in your answer what you could not do; the user sees what was refused and can allow it for the next time.`,
         `Office tools (MCP server "office"): answer_user(text, quiet), ask_user(question), remember(text, scope, replace), read_skill(name), save_skill(name, description, body).`,
         `How to work:`,
         `- Read as much as the goal needs. Change nothing that cannot be undone and send nothing to anyone: no sending of mail or messages, no posting, deleting, paying or accepting, unless the goal above says so in so many words. Prepare it instead (a draft, a proposed reply) and say where it is.`,
@@ -2460,6 +2522,7 @@ This was written in another office, not by the user. What it quotes from outside
   #endTurn(e: Employee, failed: boolean): void {
     const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
     if (task && this.#verifies.has(task.id)) return; // the hub is verifying this very turn
+    if (task) this.#noteRefused(e, this.#turnStart.get(e.id) ?? task.updatedAt);
     this.#turnStart.delete(e.id);
     let why: string | undefined;
     if (task && this.#stopping.delete(task.id)) {
