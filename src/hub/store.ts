@@ -1,6 +1,6 @@
 // SQLite persistence for employees and tasks (node:sqlite, no dependencies).
 import { DatabaseSync } from "node:sqlite";
-import type { Employee, Plan, Question, Said, Spend, Task } from "../core/types.ts";
+import type { Employee, Plan, Question, Said, Spend, Task, UploadRecord } from "../core/types.ts";
 
 /** SQLite returns NULL for absent optional columns; keep them absent instead. */
 const strip = <T extends object>(row: T): T => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null)) as T;
@@ -25,6 +25,11 @@ export class Store {
       CREATE TABLE IF NOT EXISTS said (id INTEGER PRIMARY KEY AUTOINCREMENT, employeeId TEXT, json TEXT);
       CREATE TABLE IF NOT EXISTS questions (id TEXT PRIMARY KEY, json TEXT);
       CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, json TEXT);
+      CREATE TABLE IF NOT EXISTS uploads (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, safeName TEXT NOT NULL,
+        mime TEXT NOT NULL, size INTEGER NOT NULL, relPath TEXT NOT NULL,
+        createdAt INTEGER NOT NULL, attachedTaskId TEXT
+      );
     `);
     // Databases created before roles existed.
     const cols = this.#db.prepare("PRAGMA table_info(employees)").all() as { name: string }[];
@@ -33,7 +38,7 @@ export class Store {
     const tcols = this.#db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
     if (!tcols.some((c) => c.name === "planId")) this.#db.exec("ALTER TABLE tasks ADD COLUMN planId TEXT; ALTER TABLE tasks ADD COLUMN itemId TEXT");
     // Who a task was given to outlives them: an answer is still read after its team has left.
-    for (const [c, type] of [["assigneeName", "TEXT"], ["assigneeRole", "TEXT"], ["officeId", "TEXT"], ["quiet", "INTEGER"], ["forTask", "TEXT"], ["report", "TEXT"]]) if (!tcols.some((x) => x.name === c)) this.#db.exec(`ALTER TABLE tasks ADD COLUMN ${c} ${type}`);
+    for (const [c, type] of [["assigneeName", "TEXT"], ["assigneeRole", "TEXT"], ["officeId", "TEXT"], ["quiet", "INTEGER"], ["forTask", "TEXT"], ["report", "TEXT"], ["attachments", "TEXT"]]) if (!tcols.some((x) => x.name === c)) this.#db.exec(`ALTER TABLE tasks ADD COLUMN ${c} ${type}`);
   }
 
   listEmployees(): Omit<Employee, "status">[] {
@@ -54,16 +59,20 @@ export class Store {
   }
 
   listTasks(): Task[] {
-    return (this.#db.prepare("SELECT * FROM tasks ORDER BY createdAt").all() as any[]).map(strip).map((t: any) => ("quiet" in t ? { ...t, quiet: true } : t)).map((t: any) => (t.report ? { ...t, report: JSON.parse(t.report) } : t)) as Task[];
+    return (this.#db.prepare("SELECT * FROM tasks ORDER BY createdAt").all() as any[])
+      .map(strip)
+      .map((t: any) => ("quiet" in t ? { ...t, quiet: true } : t))
+      .map((t: any) => (t.report ? { ...t, report: JSON.parse(t.report) } : t))
+      .map((t: any) => (t.attachments ? { ...t, attachments: JSON.parse(t.attachments) } : t)) as Task[];
   }
 
   saveTask(t: Task): void {
     this.#db
       .prepare(
-        `INSERT OR REPLACE INTO tasks (id, title, body, assigneeId, status, createdBy, cwd, summary, createdAt, updatedAt, planId, itemId, assigneeName, assigneeRole, officeId, quiet, forTask, report)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO tasks (id, title, body, assigneeId, status, createdBy, cwd, summary, createdAt, updatedAt, planId, itemId, assigneeName, assigneeRole, officeId, quiet, forTask, report, attachments)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(t.id, t.title, t.body, t.assigneeId, t.status, t.createdBy, t.cwd, t.summary ?? null, t.createdAt, t.updatedAt, t.planId ?? null, t.itemId ?? null, t.assigneeName ?? null, t.assigneeRole ?? null, t.officeId ?? null, t.quiet ? 1 : null, t.forTask ?? null, t.report ? JSON.stringify(t.report) : null);
+      .run(t.id, t.title, t.body, t.assigneeId, t.status, t.createdBy, t.cwd, t.summary ?? null, t.createdAt, t.updatedAt, t.planId ?? null, t.itemId ?? null, t.assigneeName ?? null, t.assigneeRole ?? null, t.officeId ?? null, t.quiet ? 1 : null, t.forTask ?? null, t.report ? JSON.stringify(t.report) : null, t.attachments?.length ? JSON.stringify(t.attachments) : null);
   }
 
   listPlans(): Plan[] {
@@ -109,6 +118,38 @@ export class Store {
 
   deleteQuestion(id: string): void {
     this.#db.prepare("DELETE FROM questions WHERE id = ?").run(id);
+  }
+
+  /** Uploaded files, oldest first. */
+  listUploads(): UploadRecord[] {
+    return (this.#db.prepare("SELECT * FROM uploads ORDER BY createdAt").all() as any[]).map(strip) as UploadRecord[];
+  }
+
+  getUpload(id: string): UploadRecord | undefined {
+    const row = this.#db.prepare("SELECT * FROM uploads WHERE id = ?").get(id) as any;
+    return row ? strip(row) : undefined;
+  }
+
+  saveUpload(u: UploadRecord): void {
+    this.#db
+      .prepare(
+        `INSERT OR REPLACE INTO uploads (id, name, safeName, mime, size, relPath, createdAt, attachedTaskId)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(u.id, u.name, u.safeName, u.mime, u.size, u.relPath, u.createdAt, u.attachedTaskId ?? null);
+  }
+
+  attachUpload(id: string, taskId: string): void {
+    this.#db.prepare("UPDATE uploads SET attachedTaskId = ? WHERE id = ?").run(taskId, id);
+  }
+
+  deleteUpload(id: string): void {
+    this.#db.prepare("DELETE FROM uploads WHERE id = ?").run(id);
+  }
+
+  totalUploadBytes(): number {
+    const row = this.#db.prepare("SELECT COALESCE(SUM(size), 0) AS total FROM uploads").get() as { total: number };
+    return Number(row?.total ?? 0);
   }
 
   /** Single values kept by name: the settings, what the user put aside. */

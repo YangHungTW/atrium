@@ -183,6 +183,31 @@ export interface Said {
   fromUser?: true;
 }
 
+/** A file uploaded by the user and attached to a request; kept under the hub's uploads folder, outside any project repository. */
+export interface Attachment {
+  /** 16-char lowercase hex identifier assigned by the hub. */
+  id: string;
+  /** Original filename as the user sent it (for display). */
+  name: string;
+  mime: string;
+  size: number;
+  /** Absolute path on this computer so agents on any platform can read it directly. */
+  path: string;
+}
+
+/** Stored metadata for an uploaded file, before and after a task claims it. */
+export interface UploadRecord {
+  id: string;
+  name: string;
+  safeName: string;
+  mime: string;
+  size: number;
+  /** Path relative to the uploads root: `<id>/<safeName>`. */
+  relPath: string;
+  createdAt: number;
+  attachedTaskId?: string;
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -201,6 +226,8 @@ export interface Task {
   quiet?: boolean;
   /** How its answer is shown among the reports: where it comes from, and what the one who answered said about it. */
   report?: Report;
+  /** Files attached to this request (or inherited from the request it follows from). */
+  attachments?: Attachment[];
   /**
    * The user's request (a task they or a routine gave) this one follows from: work a manager
    * handed on while answering it, and the reports that come back. It is how a later answer
