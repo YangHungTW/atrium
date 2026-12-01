@@ -426,22 +426,24 @@ function drawScene() {
     if (host.children[i] !== r.wrap) host.insertBefore(r.wrap, host.children[i] ?? null);
     const staff = D.state.employees.filter((e) => officeOf(e).id === o.id && e.status !== "offline");
     const waits = D.needs.filter((n) => n.office === o.name).length, working = staff.filter((e) => e.status === "working").length;
-    // A project's team that was let go: its room is shown again when it is staffed.
+    // A project's team or a post with nobody there now (they are hired when work comes): the office is
+    // still there, so its line stays, with the way in; only the empty room is not drawn.
     const empty = Boolean(o.team || o.standing) && !staff.length && !waits && inside !== o.id;
-    r.wrap.hidden = (Boolean(inside) && inside !== o.id) || empty;
+    r.wrap.hidden = Boolean(inside) && inside !== o.id;
+    r.pic.hidden = empty;
     const plans = D.state.plans.filter((p) => officeOf(p).id === o.id && p.status === "running").length;
     // The head: which office this is, how it is doing, and the way in or out.
     r.head.replaceChildren(...[
       inside ? h("button", { class: "small", onclick: () => go(null) }, "← All offices") : null,
       many() || inside ? h("h2", {}, o.name) : null,
-      many() || inside ? h("span", { class: "muted small" }, o.manager ? o.manager + " manages" : "no manager yet") : null,
+      many() || inside ? h("span", { class: "muted small" }, empty ? "nobody here now; someone is hired when work comes" : o.manager ? o.manager + " manages" : "no manager yet") : null,
       waits ? pill(waits + " waiting for you", "warn") : null,
       working ? pill(working + " working", "info") : null,
       h("span", { class: "grow" }),
       many() && !inside ? h("button", { class: "small primary", onclick: () => go(o.id) }, "Enter") : null,
     ].filter(Boolean));
     r.head.hidden = !many() && !waits && !working;
-    if (!r.scene || r.wrap.hidden) return;
+    if (!r.scene || r.wrap.hidden || empty) return;
     const rec = (D.record || []).find((x) => x.office === (many() ? o.name : "all"));
     r.scene.select(picked);
     r.scene.update(staff.map((e) => {
