@@ -399,6 +399,8 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
     case "submit_plan": return hub.submitPlan(agentId, String(args.title ?? ""), Array.isArray(args.items) ? args.items : [], args.gate ? String(args.gate) : undefined);
     case "retry_item": return hub.retryItem(agentId, String(args.plan_id ?? ""), String(args.item_id ?? ""), args.note ? String(args.note) : undefined);
     case "cancel_plan": return hub.cancelPlanByManager(agentId, String(args.plan_id ?? ""));
+    case "list_offices": return hub.listOffices(agentId);
+    case "ask_office": return hub.askOffice(agentId, String(args.office ?? ""), String(args.request ?? ""));
     case "connections": return connections.describe(officeOf(agentId));
     case "use_connection": return connections.call(officeOf(agentId), String(args.connection ?? ""), String(args.tool ?? ""), args.args);
     default: return `unknown office tool ${tool}`;

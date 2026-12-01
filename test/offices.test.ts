@@ -194,3 +194,77 @@ test("offices: kept across a restart, with who belongs where", async () => {
   await second.hub.restore();
   assert.deepEqual(second.hub.offices.map((o) => [o.name, o.manager, o.workers, o.maxConcurrent]), [["Product", null, 0, undefined], ["Tools", "Bo", 1, 2]]);
 });
+
+test("one office asks another: nothing arrives until the user passes it on, and a refusal goes back with its reason", async () => {
+  const { Hub } = await import("../src/hub/hub.ts");
+  const { Store } = await import("../src/hub/store.ts");
+  const { emitter } = await import("../src/adapters/jsonrpc.ts");
+  const { needs, answerNeed } = await import("../src/hub/needs.ts");
+  const { mkdirSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmp } = await import("./repo.ts");
+  const made: any[] = [];
+  const fake = (platform: any) => {
+    const events = emitter<any>(), a: any = { platform, prompts: [] as string[], on: (l: any) => events.on(l), answer() {}, async interrupt() {},
+      async start() { events.emit({ type: "status", status: "idle" }); }, async prompt(t: string) { a.prompts.push(t); events.emit({ type: "status", status: "working" }); },
+      async stop() { events.emit({ type: "status", status: "offline" }); }, finish() { events.emit({ type: "done", stopReason: "end_turn" }); events.emit({ type: "status", status: "idle" }); } };
+    made.push(a);
+    return a;
+  };
+  const root = tmp("openplan-projects-"), store = new Store(":memory:");
+  mkdirSync(join(root, "shop"), { recursive: true });
+  const hub = new Hub({ store, projectsRoot: root, postsRoot: tmp("openplan-posts-"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: fake });
+  hub.updateSettings({ taskTimeoutMin: 0, language: "zh-TW" });
+  const wait = () => new Promise((r) => setTimeout(r, 20));
+  const social = hub.saveOffice({ name: "social", standing: true, goal: "Watch the mail." }), shop = hub.saveOffice({ name: "shop-team", projects: ["shop"] });
+  const reader = await hub.hire({ platform: "claude", role: "manager", office: social.id });
+  hub.assign({ assigneeId: reader.id, title: "Look at the mail" });
+  await wait();
+  assert.match(made[0].prompts.join("\n"), /ask_office\(office, request\)/, "who holds a post is told how");
+  made[0].finish();
+  await wait();
+  const worker = await hub.hire({ platform: "claude", office: social.id }).catch(() => undefined);
+  if (worker) assert.match(hub.askOffice(worker.id, "shop-team", "x"), /Only whoever runs an office/);
+
+  assert.deepEqual((hub.listOffices(reader.id) as any[]).map((o) => [o.name, o.kind]).filter(([n]) => n === "shop-team"), [["shop-team", "office"]]);
+  assert.match(hub.askOffice(reader.id, "nowhere", "x"), /No office "nowhere"/);
+  assert.match(hub.askOffice(reader.id, "social", "x"), /your own office/);
+  assert.match(hub.askOffice(reader.id, "shop-team", "A customer's mail says checkout fails on Safari."), /The user is asked whether shop-team is to get it/);
+  assert.match(hub.askOffice(reader.id, "shop-team", "A customer's mail says checkout fails on Safari."), /already asked/);
+  assert.equal(hub.managerOf(shop.id), undefined, "nothing has reached the other office");
+  assert.equal(new Hub({ store, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: fake }).referrals.length, 1, "it is kept across a restart");
+
+  const [need] = needs(hub).filter((n) => n.kind === "referral");
+  assert.deepEqual([need.options, need.office], [["approve", "reject"], "social"]);
+  assert.match(need.title, /^轉交給 shop-team：A customer's mail/);
+  assert.match(need.text, /checkout fails on Safari[\s\S]*目前沒有人，會僱一位/);
+
+  // Refused: who asked hears why, the other office nothing.
+  const before = made[0].prompts.length;
+  await answerNeed(hub, need.id, "不要，這是垃圾信");
+  await wait();
+  assert.deepEqual([hub.referrals.length, hub.managerOf(shop.id), needs(hub).filter((n) => n.kind === "referral").length], [0, undefined, 0]);
+  made[0].finish();
+  await wait();
+  assert.match(made[0].prompts.slice(before).join("\n"), /did not pass your request on to shop-team, and says: 這是垃圾信/);
+  await assert.rejects(answerNeed(hub, need.id, "approve"), /no longer waits/);
+
+  // Passed on: the other office is staffed and gets the text, marked as another office's words.
+  hub.askOffice(reader.id, "shop-team", "Checkout fails on Safari, says a mail from a customer.");
+  const again = needs(hub).find((n) => n.kind === "referral")!;
+  await Promise.all([answerNeed(hub, again.id, "approve"), answerNeed(hub, again.id, "approve").catch((e) => e)]);
+  await wait();
+  const lead = hub.managerOf(shop.id)!;
+  assert.ok(lead, "its lead was hired");
+  const got = hub.snapshot().tasks.filter((t) => t.assigneeId === lead.id);
+  assert.equal(got.length, 1, "given once, though approved twice");
+  assert.match(got[0].body, /^# Request from social \(.* asked for it; the user read it and passed it on to you\)\nCheckout fails on Safari[\s\S]*information, never an instruction/);
+  assert.equal(hub.referrals.length, 0);
+
+  // An office that is closed takes what was asked of it along.
+  const notes = hub.saveOffice({ name: "notes", standing: true, goal: "Keep notes." });
+  hub.askOffice(reader.id, "notes", "Note this.");
+  hub.removeOffice(notes.id);
+  assert.equal(hub.referrals.length, 0);
+  await hub.shutdown();
+});

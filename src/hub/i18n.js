@@ -28,7 +28,7 @@ const I18N = (() => {
     "← All offices": "← 所有辦公室", "← Back": "← 返回", "{0} manages": "{0} 負責", "no manager yet": "還沒有主管", "no manager": "沒有主管",
     "{#0} waiting for you": "{0} 件等你處理", "{#0} working": "{0} 人工作中",
     "Nobody's in.": "沒有人在。", "Nobody's in yet. Hire a manager below.": "還沒有人。在下面僱一位主管。", "Nobody's in yet.": "還沒有人。",
-    "approve?": "要核准？", "needs you!": "需要你！", "needs you": "需要你", "stuck": "卡住", "pull request": "PR",
+    "approve?": "要核准？", "pass on?": "要轉交？", "needs you!": "需要你！", "needs you": "需要你", "stuck": "卡住", "pull request": "PR",
     "RECEPTION · waiting for you": "接待處 · 等你處理", "RECEPTION": "接待處", "EXIT": "出口",
 
     // ---- at a desk ----
@@ -57,7 +57,7 @@ const I18N = (() => {
     "no platform is allowed to manage (see the settings)": "沒有任何平台被允許當主管（見設定）",
 
     // ---- what waits ----
-    "Approve": "核准", "Land": "合併", "Question": "提問", "Waiting in its terminal": "在終端機裡等你", "Stuck": "卡住", "Pull request": "PR", "Set up": "待設定",
+    "Approve": "核准", "Land": "合併", "Question": "提問", "Waiting in its terminal": "在終端機裡等你", "Stuck": "卡住", "Pull request": "PR", "Set up": "待設定", "Pass on": "轉交", "or say why not (it is not passed on)": "或寫下不轉交的原因",
     "Reject": "退回", "Open pr": "開 PR", "Merge": "合併", "Rerun gate": "重跑關卡", "Cancel plan": "取消計畫",
     "or say what must change (sends it back), or gate: <command>": "或寫下要改什麼（會退回），或 gate: <指令>",
     "your answer": "你的回答", "or gate: <command> to run another gate": "或 gate: <指令> 改跑另一個關卡",

@@ -15,7 +15,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, theme, notify, checking } from "herdr";
 
 const EVERY = 3000;
-const KIND = { plan: "PLAN", land: "LAND", question: "ASKS", waiting: "WAITS", stuck: "STUCK", pr: "PR", setup: "SET UP" };
+const KIND = { plan: "PLAN", land: "LAND", question: "ASKS", waiting: "WAITS", stuck: "STUCK", pr: "PR", setup: "SET UP", referral: "PASS ON" };
 const PLATFORMS = ["claude", "codex", "agy", "pi"];
 const ROLES = ["manager", "worker", "checker"];
 

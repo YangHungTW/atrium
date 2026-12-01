@@ -463,6 +463,18 @@ export interface Settings {
 
 export type Language = "en" | "zh-TW";
 
+/** Something one office asks of another. It reaches the other office only when the user passes it on. */
+export interface Referral {
+  id: string;
+  fromOfficeId: string;
+  /** Who asked, by id and by name (they may be gone when the user answers). */
+  fromId: string;
+  fromName: string;
+  toOfficeId: string;
+  text: string;
+  createdAt: number;
+}
+
 export interface Question {
   id: string;
   employeeId: string;

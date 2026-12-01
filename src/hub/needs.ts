@@ -8,7 +8,7 @@ import type { Plan } from "../core/types.ts";
 export interface Need {
   /** `plan:<id>`, `land:<id>`, `question:<id>` or `waiting:<employee id>:<since>`. */
   id: string;
-  kind: "plan" | "land" | "question" | "waiting" | "stuck" | "pr" | "setup";
+  kind: "plan" | "land" | "question" | "waiting" | "stuck" | "pr" | "setup" | "referral";
   /** One line for a list. */
   title: string;
   /** All of it, for the user to decide on. */
@@ -48,6 +48,23 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
     if (q.forManager) continue; // the manager answers it
     const asker = s.employees.find((e) => e.id === q.employeeId);
     out.push({ id: `question:${q.id}`, kind: "question", title: zh ? `${asker?.name ?? "有位 agent"} 提問` : `${asker?.name ?? "an agent"} asks`, text: q.text, options: [], office: hub.officeName(asker) });
+  }
+  // What one office asks of another: it goes nowhere until the user has read it.
+  for (const r of hub.referrals) {
+    const from = hub.officeName({ officeId: r.fromOfficeId }), o = hub.offices.find((x) => x.id === r.toOfficeId), to = o?.name ?? "?";
+    out.push({
+      id: `referral:${r.id}`, kind: "referral", title: zh ? `轉交給 ${to}：${r.text.split("\n")[0].slice(0, 60)}` : `Pass on to ${to}: ${r.text.split("\n")[0].slice(0, 60)}`,
+      text: clip(zh ? [
+        `Openplan：${from} 的 ${r.fromName} 想把這件事交給 ${to}：`, ``, r.text, ``,
+        `核准後，${to}${o?.manager ? `（${o.manager}）` : "（目前沒有人，會僱一位）"}會照這段文字去做，並直接回覆你。這段文字是 agent 寫的，可能引用外部內容（信件、訊息）：請先讀過。`,
+        `回答 "approve" 轉交；其他任何文字都會當成不轉交的理由，告訴 ${r.fromName}。`,
+      ].join("\n") : [
+        `Openplan: ${r.fromName} of ${from} wants ${to} to do this:`, ``, r.text, ``,
+        `Passed on, ${to}${o?.manager ? ` (${o.manager})` : " (nobody there now; someone is hired)"} works by this text and answers you. An agent wrote it and it may quote things from outside (mail, messages): read it first.`,
+        `Answer "approve" to pass it on; anything else is the reason it is not passed on, told to ${r.fromName}.`,
+      ].join("\n")),
+      options: ["approve", "reject"], office: from,
+    });
   }
   // The hub cannot answer a question on an agent's screen; it can only say that someone is stuck there.
   for (const w of hub.waiting(now)) {
@@ -92,6 +109,9 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
     else if (/^gate\s*[:：]/.test(t)) hub.rerunGate(planId, text.trim().replace(/^gate\s*[:：]\s*/i, ""));
     else if (t === "cancel plan" || t === "cancel") hub.cancelPlan(planId);
     else throw new Error(`answer "rerun gate" (or "gate: <command>" to run another), "cancel plan", or send an item back from the review page`);
+  } else if (need.kind === "referral") {
+    const t = text.trim(), pass = APPROVE.includes(t.toLowerCase());
+    await hub.resolveReferral(ref, pass, pass ? undefined : t.replace(/^(reject|rejected|退回|不要|no)\s*[:：,，]?\s*/i, ""));
   } else if (need.kind === "setup") {
     throw new Error("give the office its projects in its settings: there is nothing to answer here");
   } else if (need.kind === "waiting") {

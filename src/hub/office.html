@@ -300,7 +300,7 @@ async function startScene() {
 }
 
 /** Who has something for the user, and what: employee id -> { kind, id, count }, the most urgent kind first. */
-const URGENT = ["waiting", "stuck", "question", "setup", "plan", "pr", "land"];
+const URGENT = ["waiting", "stuck", "question", "setup", "referral", "plan", "pr", "land"];
 function callers() {
   const out = new Map();
   for (const n of D.needs) {
@@ -623,7 +623,7 @@ function tell() {
 }
 
 // ---- what waits on the user ---------------------------------------------------------
-const KIND = { plan: ["Approve", "info"], land: ["Land", "ok"], question: ["Question", "info"], waiting: ["Waiting in its terminal", "bad"], stuck: ["Stuck", "bad"], pr: ["Pull request", "ok"], setup: ["Set up", "warn"] };
+const KIND = { plan: ["Approve", "info"], land: ["Land", "ok"], question: ["Question", "info"], waiting: ["Waiting in its terminal", "bad"], stuck: ["Stuck", "bad"], pr: ["Pull request", "ok"], setup: ["Set up", "warn"], referral: ["Pass on", "info"] };
 const HINT = {
   plan: "or say what must change (sends it back), or gate: <command>",
   land: null,
@@ -631,6 +631,7 @@ const HINT = {
   waiting: null,
   stuck: "or gate: <command> to run another gate",
   pr: null,
+  referral: "or say why not (it is not passed on)",
 };
 
 function waiting() {

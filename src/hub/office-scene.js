@@ -16,7 +16,7 @@
   // A project's patch of floor, by turn.
   const RUGS = ["#4f9a7a", "#7a6bc4", "#c98a3c", "#c0607a", "#4a8fc4", "#8a9a3c"];
   // What someone at the reception is there for.
-  const NEED = { plan: ["approve?", "#3d6fe0"], land: ["ready to land", "#2f9a50"], question: ["?", "#3d6fe0"], waiting: ["needs you!", "#e05252"], stuck: ["stuck", "#e05252"], pr: ["pull request", "#2f9a50"] };
+  const NEED = { plan: ["approve?", "#3d6fe0"], land: ["ready to land", "#2f9a50"], question: ["?", "#3d6fe0"], waiting: ["needs you!", "#e05252"], stuck: ["stuck", "#e05252"], pr: ["pull request", "#2f9a50"], referral: ["pass on?", "#3d6fe0"] };
   /** In the language the page is in, where the page has one. */
   const say = (s) => (typeof I18N === "undefined" ? s : I18N.tr(s));
   const CHAT = ["…", "☕", "lgtm", "standup?", "🍩", "ship it", "nice", "brb", "tabs > spaces", "🎉", "coffee?", "hmm"];

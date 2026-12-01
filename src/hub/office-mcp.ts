@@ -26,6 +26,14 @@ const REMEMBER = {
   inputSchema: { type: "object", properties: { text: str, scope: { type: "string", enum: ["office", "global"], description: "office (default): this office's own memory. global: given to everyone in every office; only when the user said so." }, replace: { type: "boolean", description: "true: text replaces the whole memory (to tidy it when it has grown too long)." } }, required: ["text"] },
 };
 
+// Other offices. Nothing reaches one of them but through the user.
+const LIST_OFFICES = { name: "list_offices", description: "List the other offices (the teams of the user's projects, their posts) and what each is there for.", inputSchema: { type: "object", properties: {} } };
+const ASK_OFFICE = {
+  name: "ask_office",
+  description: "Ask another office to do something that is its to do, not yours. The user reads the request and decides whether it is passed on; the other office then does it and answers the user.",
+  inputSchema: { type: "object", properties: { office: { type: "string", description: "The office's name, as list_offices shows it." }, request: { type: "string", description: "What is wanted and why, complete for someone who knows nothing of your work; where a fact comes from (whose mail, which chat)." } }, required: ["office", "request"] },
+};
+
 // The user's accounts and services. The hub keeps what signs them in and decides what each office may do with them.
 const CONNECTIONS = { name: "connections", description: "List the user's accounts and services (mail, chat, notes) your office may use through the office, with the tools of each that are open and the arguments they take.", inputSchema: { type: "object", properties: {} } };
 const USE_CONNECTION = {
@@ -62,6 +70,8 @@ const WORKER_TOOLS = [
 ];
 
 const MANAGER_TOOLS = [
+  LIST_OFFICES,
+  ASK_OFFICE,
   CONNECTIONS,
   USE_CONNECTION,
   LIST_COLLEAGUES,
@@ -208,7 +218,7 @@ const DESK_TOOLS = [
   ASK_USER,
 ];
 // Whoever holds a post does the work alone: it answers, asks, remembers.
-const POST_TOOLS = [ANSWER_USER, ASK_USER, REMEMBER, READ_SKILL, SAVE_SKILL, CONNECTIONS, USE_CONNECTION];
+const POST_TOOLS = [ANSWER_USER, ASK_USER, REMEMBER, READ_SKILL, SAVE_SKILL, LIST_OFFICES, ASK_OFFICE, CONNECTIONS, USE_CONNECTION];
 
 const TOOLS = !AGENT ? [] : ROLE === "desk" ? DESK_TOOLS : ROLE === "post" ? POST_TOOLS : ROLE === "manager" ? MANAGER_TOOLS : WORKER_TOOLS;
 
