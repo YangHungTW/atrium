@@ -185,6 +185,9 @@ test("instruct goes to the manager, who delegates with assign_task and gets a re
   const task = hub.snapshot().tasks.find((t) => t.title === "Add route")!;
   assert.equal(task.createdBy, m.id);
   assert.equal(task.status, "running");
+  // Work handed on while answering the user belongs to that request, so its outcome can reach the user.
+  assert.equal(instruction.forTask, undefined);
+  assert.equal(task.forTask, instruction.id);
   assert.match(worker.prompts[0], /You are Mika, an engineer/);
   assert.match(worker.prompts[0], /Return 200 from GET \/health/);
 
@@ -193,6 +196,12 @@ test("instruct goes to the manager, who delegates with assign_task and gets a re
   const report = hub.snapshot().tasks.find((t) => t.title.startsWith("Report from Mika"))!;
   assert.equal(report.assigneeId, m.id);
   assert.match(mgr.prompts.at(-1)!, /# Report from Mika \(Claude Code\)\nTask "Add route" ended with status: done\.\nSummary: added the route and a test/);
+  // The report is one more step of the same request, and the manager is told its reply goes to the user.
+  assert.equal(report.forTask, instruction.id);
+  assert.match(mgr.prompts.at(-1)!, /The user is waiting for this: it follows from their request "Add a \/health endpoint"\. Your reply to this message is shown to them as the answer/);
+  // Work given outside any request of the user's belongs to none.
+  assert.match(hub.assignTask(m.id, "mika", "Tidy", "tidy up"), /Assigned/);
+  assert.equal(hub.snapshot().tasks.find((t) => t.title === "Tidy")!.forTask, instruction.id, "still in the report's turn, which follows from the request");
   mgr.finish();
   // Finishing a report does not trigger another report (no loop).
   assert.equal(hub.snapshot().tasks.filter((t) => t.title.startsWith("Report from")).length, 1);

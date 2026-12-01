@@ -199,6 +199,12 @@ export interface Task {
   officeId?: string;
   /** The answer holds nothing the user has to read now (a routine that found nothing new): shown, not announced. */
   quiet?: boolean;
+  /**
+   * The user's request (a task they or a routine gave) this one follows from: work a manager
+   * handed on while answering it, and the reports that come back. It is how a later answer
+   * ("the worker is done, and here is what it found") reaches the conversation it belongs to.
+   */
+  forTask?: string;
   /** Set when the task is one item of a scheduled plan. */
   planId?: string;
   itemId?: string;
@@ -388,6 +394,8 @@ export interface Plan {
   id: string;
   title: string;
   proposedBy: string;
+  /** The user's request the plan follows from, see Task.forTask. */
+  forTask?: string;
   /** The office of the manager who proposed it; absent: the main office. */
   officeId?: string;
   /**

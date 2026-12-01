@@ -33,7 +33,7 @@ export class Store {
     const tcols = this.#db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
     if (!tcols.some((c) => c.name === "planId")) this.#db.exec("ALTER TABLE tasks ADD COLUMN planId TEXT; ALTER TABLE tasks ADD COLUMN itemId TEXT");
     // Who a task was given to outlives them: an answer is still read after its team has left.
-    for (const [c, type] of [["assigneeName", "TEXT"], ["assigneeRole", "TEXT"], ["officeId", "TEXT"], ["quiet", "INTEGER"]]) if (!tcols.some((x) => x.name === c)) this.#db.exec(`ALTER TABLE tasks ADD COLUMN ${c} ${type}`);
+    for (const [c, type] of [["assigneeName", "TEXT"], ["assigneeRole", "TEXT"], ["officeId", "TEXT"], ["quiet", "INTEGER"], ["forTask", "TEXT"]]) if (!tcols.some((x) => x.name === c)) this.#db.exec(`ALTER TABLE tasks ADD COLUMN ${c} ${type}`);
   }
 
   listEmployees(): Omit<Employee, "status">[] {
@@ -60,10 +60,10 @@ export class Store {
   saveTask(t: Task): void {
     this.#db
       .prepare(
-        `INSERT OR REPLACE INTO tasks (id, title, body, assigneeId, status, createdBy, cwd, summary, createdAt, updatedAt, planId, itemId, assigneeName, assigneeRole, officeId, quiet)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO tasks (id, title, body, assigneeId, status, createdBy, cwd, summary, createdAt, updatedAt, planId, itemId, assigneeName, assigneeRole, officeId, quiet, forTask)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(t.id, t.title, t.body, t.assigneeId, t.status, t.createdBy, t.cwd, t.summary ?? null, t.createdAt, t.updatedAt, t.planId ?? null, t.itemId ?? null, t.assigneeName ?? null, t.assigneeRole ?? null, t.officeId ?? null, t.quiet ? 1 : null);
+      .run(t.id, t.title, t.body, t.assigneeId, t.status, t.createdBy, t.cwd, t.summary ?? null, t.createdAt, t.updatedAt, t.planId ?? null, t.itemId ?? null, t.assigneeName ?? null, t.assigneeRole ?? null, t.officeId ?? null, t.quiet ? 1 : null, t.forTask ?? null);
   }
 
   listPlans(): Plan[] {

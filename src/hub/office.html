@@ -643,26 +643,37 @@ function chat() {
     act(() => to.send(text).then(() => clear("tell")), to.name + " has it.");
   };
   const going = (t) => t.status === "running" || t.status === "queued";
+  const working = (t) => { const holder = D.state.employees.find((e) => e.id === t.assigneeId); return h("div", { class: "msg" }, h("div", { class: "who" }, from(t)), h("div", { class: "bubble dots", title: holder ? "What " + holder.name + " is doing, and its terminal" : null, style: holder ? "cursor:pointer" : "", onclick: () => { if (holder) go(many() ? officeOf(holder).id : inside, holder.id); } }, h("span", {}), h("span", {}), h("span", {}))); };
+  const answer = (t, about) => h("div", { class: "msg" + (fresh.has(t.id) ? " fresh" : ""), "data-fresh": fresh.has(t.id) ? t.id : null },
+    h("div", { class: "who" }, from(t), about ? h("span", { class: "muted" }, "  ↳ " + about) : null, fresh.has(t.id) ? h("span", { style: "margin-left:6px" }, pill("new", "info")) : null),
+    h("div", { class: "bubble" }, answerOf(t, "It ended without a report.")),
+    h("div", { class: "when" }, clock(t.updatedAt)));
+  // Each piece has its own time, so that an answer that comes an hour later stands where it came, not under an old request.
+  const late = Date.now() + 1e9;
   const one = (t) => {
-    const who = from(t), mine = OWN.test(t.body), holder = D.state.employees.find((e) => e.id === t.assigneeId);
+    const who = from(t), mine = OWN.test(t.body);
     const asked = t.createdBy === "routine" ? h("div", { class: "passed" }, tr("routine") + " · " + who + " · " + clock(t.createdAt))
       : mine ? h("div", { class: "msg me" }, h("div", { class: "bubble" }, h("pre", {}, t.body.replace(OWN, ""))), h("div", { class: "when" }, clock(t.createdAt)))
       // Not the user's own words: the desk passed it on, or another office asked and the user let it through.
       : h("div", { class: "passed" }, "→ " + who + "：" + t.title);
-    const reply = going(t)
-      ? h("div", { class: "msg" }, h("div", { class: "who" }, who), h("div", { class: "bubble dots", title: holder ? "What " + holder.name + " is doing, and its terminal" : null, style: holder ? "cursor:pointer" : "", onclick: () => { if (holder) go(many() ? officeOf(holder).id : inside, holder.id); } }, h("span", {}), h("span", {}), h("span", {})))
+    const reply = going(t) ? working(t)
       : t.quiet && t.createdBy === "routine" ? h("div", { class: "passed" }, who + " · " + tr("nothing new") + " · " + clock(t.updatedAt))
-      : h("div", { class: "msg" + (fresh.has(t.id) ? " fresh" : ""), "data-fresh": fresh.has(t.id) ? t.id : null },
-          h("div", { class: "who" }, who, fresh.has(t.id) ? h("span", { style: "margin-left:6px" }, pill("new", "info")) : null),
-          h("div", { class: "bubble" }, answerOf(t, "It ended without a report.")),
-          h("div", { class: "when" }, clock(t.updatedAt)));
-    return [asked, reply];
+      : answer(t);
+    const out = [{ at: t.createdAt, el: asked }, { at: going(t) ? late : t.updatedAt, el: reply }];
+    // What followed from it: the work that was handed on, and what the manager said once it came back.
+    for (const f of followers(t)) {
+      if (f.assigneeRole === "worker") {
+        out.push({ at: f.createdAt, el: h("div", { class: "passed" }, "→ " + from(f) + "：" + f.title) });
+        if (going(f)) out.push({ at: late + 1, el: working(f) });
+      } else if (f.createdBy === "hub") out.push({ at: going(f) ? late + 2 : f.updatedAt, el: going(f) ? working(f) : answer(f, t.title) });
+    }
+    return out;
   };
   return h("section", { class: "card", id: "chat" },
     h("div", { class: "row" }, h("h2", { class: "grow" }, to ? to.name : "Answers to you"), to?.pick, fresh.size ? pill(String(fresh.size), "info") : null,
       fresh.size ? h("button", { class: "small", onclick: () => markRead([...fresh]) }, "Mark all read") : null),
     h("div", { class: "thread", id: "thread", onscroll: (e) => { const el = e.target; chatAt.bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40; chatAt.top = el.scrollTop; } },
-      list.length ? list.map(one) : h("div", { class: "passed" }, "Nothing said yet.")),
+      list.length ? list.flatMap(one).sort((a, b) => a.at - b.at).map((x) => x.el) : h("div", { class: "passed" }, "Nothing said yet.")),
     to ? h("div", { class: "composer" },
       field("tell", h("textarea", { rows: 2, placeholder: to.hint, onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } } })),
       h("button", { class: "primary", onclick: send }, "Send")) : null,
@@ -739,6 +750,10 @@ function askedOf(by) {
   const there = (t) => (t.assigneeRole ? !inside || (D.office.offices.some((o) => o.id === t.officeId) ? t.officeId : "main") === inside : mine.has(t.assigneeId));
   return D.state.tasks.filter((t) => t.createdBy === by && lead(t) && there(t) && t.status !== "cancelled").sort((a, b) => b.createdAt - a.createdAt);
 }
+/** What followed from a request of the user's, the oldest first. */
+const followers = (t) => D.state.tasks.filter((x) => x.forTask === t.id && x.status !== "cancelled").sort((a, b) => a.createdAt - b.createdAt);
+/** A request's answers: its holder's own, and each one a manager gave later, when handed-on work came back. */
+const answersTo = (t) => [t, ...followers(t).filter((f) => f.createdBy === "hub" && f.assigneeRole !== "worker")];
 const from = (t) => { const o = D.office.offices.find((x) => x.id === t.officeId); return (t.assigneeName || D.state.employees.find((e) => e.id === t.assigneeId)?.name || tr("someone")) + (o && !inside ? " · " + o.name : ""); };
 const entry = (t, who, openIt, fresh) => h("details", { class: "line small", style: "display:block", open: shownTasks.get(t.id) ?? openIt, ontoggle: (e) => shownTasks.set(t.id, e.target.open) },
   h("summary", { onclick: () => { if (fresh) markRead([t.id]); } }, h("span", { class: "dot " + (TONE[t.status] || ""), style: "margin-right:8px" }), fresh ? h("strong", {}, t.title) : t.title, fresh ? h("span", { style: "margin-left:8px" }, pill("new", "info")) : null,
@@ -756,10 +771,10 @@ function unread() {
   if (!readIds) {
     let kept = null;
     try { kept = JSON.parse(localStorage.getItem("openplan-read") || "null"); } catch {}
-    readIds = new Set(Array.isArray(kept) ? kept : D.state.tasks.filter((t) => t.createdBy === "user" && ended(t)).map((t) => t.id));
+    readIds = new Set(Array.isArray(kept) ? kept : D.state.tasks.filter((t) => (t.createdBy === "user" || t.forTask) && ended(t)).map((t) => t.id));
     if (!Array.isArray(kept)) markRead([]);
   }
-  return askedOf("user").filter((t) => ended(t) && !readIds.has(t.id));
+  return askedOf("user").flatMap(answersTo).filter((t) => ended(t) && !readIds.has(t.id));
 }
 function markRead(ids) {
   for (const id of ids) readIds.add(id);

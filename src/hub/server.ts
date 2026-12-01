@@ -436,7 +436,9 @@ function watchNeeds(): void {
     }
     const s = hub.snapshot();
     for (const t of s.tasks) {
-      if ((t.createdBy !== "user" && t.createdBy !== "routine") || t.quiet || t.status !== "done" || !t.summary || t.summary.startsWith("(no report") || told.has(`answer:${t.id}`)) continue;
+      // An answer is what a request's own holder said, or what a manager said later, once the work it handed on came back.
+      const later = t.createdBy === "hub" && t.forTask && t.assigneeRole !== "worker";
+      if ((t.createdBy !== "user" && t.createdBy !== "routine" && !later) || t.quiet || t.status !== "done" || !t.summary || t.summary.startsWith("(no report") || told.has(`answer:${t.id}`)) continue;
       told.add(`answer:${t.id}`);
       say(`${t.assigneeName ?? s.employees.find((e) => e.id === t.assigneeId)?.name ?? "Someone"}${t.createdBy === "routine" ? ` (${hub.officeName(t)})` : hub.settings.language === "zh-TW" ? " 回覆了" : " answered"}`, t.summary.replace(/[#*`|]/g, ""));
     }

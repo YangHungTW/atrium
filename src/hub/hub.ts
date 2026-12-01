@@ -1214,14 +1214,19 @@ export class Hub {
     return this.assign({ assigneeId: m.id, title: text.trim().split("\n")[0].slice(0, 80), body: `${through ? "# Request from the user (through the front desk)" : "# Instruction from the user"}\n${text.trim()}` });
   }
 
-  assign(input: { assigneeId: string; title: string; body?: string; createdBy?: string; meetingId?: string; planId?: string; itemId?: string }): Task {
+  /**
+   * `forTask`: the user's request this follows from. Left out, work one employee gives another
+   * belongs to whatever request the giver is answering at that moment; null says it belongs to none.
+   */
+  assign(input: { assigneeId: string; title: string; body?: string; createdBy?: string; meetingId?: string; planId?: string; itemId?: string; forTask?: string | null }): Task {
     const employee = this.#mustEmployee(input.assigneeId);
     const now = Date.now();
+    const forTask = input.forTask === undefined ? this.#requestOf(input.createdBy) : input.forTask ?? undefined;
     const task: Task = {
       id: randomUUID(), title: input.title.trim(), body: (input.body ?? input.title).trim(),
       assigneeId: employee.id, status: "queued", createdBy: input.createdBy ?? "user",
       cwd: employee.cwd, meetingId: input.meetingId, planId: input.planId, itemId: input.itemId, createdAt: now, updatedAt: now,
-      assigneeName: employee.name, assigneeRole: employee.role, officeId: employee.officeId,
+      assigneeName: employee.name, assigneeRole: employee.role, officeId: employee.officeId, forTask,
     };
     this.#tasks.set(task.id, task);
     this.#opts.store.saveTask(task);
@@ -1230,6 +1235,18 @@ export class Hub {
     this.#events.emit({ type: "task", task });
     this.#pump(employee.id);
     return task;
+  }
+
+  /** The user's request an employee is answering right now, if any: its own task when the user gave it, else the one that task follows from. */
+  #requestOf(employeeId?: string): string | undefined {
+    const now = employeeId ? this.#tasks.get(this.#employees.get(employeeId)?.currentTaskId ?? "") : undefined;
+    return now && (now.forTask ?? (now.createdBy === "user" || now.createdBy === "routine" ? now.id : undefined));
+  }
+
+  /** Added to what a manager is told when the user is still waiting on it. */
+  #owed(forTask?: string): string {
+    const asked = forTask ? this.#tasks.get(forTask) : undefined;
+    return asked ? `\n\nThe user is waiting for this: it follows from their request "${asked.title}". Your reply to this message is shown to them as the answer, so write it for them, complete in itself (they have not read the report above), conclusion first. If more work is needed first, assign it and say in one line what they are still waiting for.` : "";
   }
 
   /** The user speaks to one employee directly; what it says from then on is for the user to read. */
@@ -1323,7 +1340,7 @@ export class Hub {
     this.#opts.store.savePlan(plan);
     this.#events.emit({ type: "plan_removed", id: planId });
     const m = this.#employees.get(plan.proposedBy);
-    if (m) this.assign({ assigneeId: m.id, title: `Plan "${plan.title}" rejected`, createdBy: "hub", body: `# Plan rejected by the user\nPlan: ${plan.title}\n${note ? `Reason: ${note}` : "No reason given."}\n\nRevise it (convene_meeting again if you need new proposals) or ask_user if the direction is unclear.` });
+    if (m) this.assign({ assigneeId: m.id, title: `Plan "${plan.title}" rejected`, createdBy: "hub", forTask: plan.forTask ?? null, body: `# Plan rejected by the user\nPlan: ${plan.title}\n${note ? `Reason: ${note}` : "No reason given."}\n\nRevise it (convene_meeting again if you need new proposals) or ask_user if the direction is unclear.` });
   }
 
   /** Stop a running or stuck plan: planned and blocked items are cancelled, running ones finish. */
@@ -1338,7 +1355,7 @@ export class Hub {
     plan.status = "cancelled";
     this.#savePlan(plan);
     const m = this.#employees.get(plan.proposedBy);
-    if (by === "user" && m) this.assign({ assigneeId: m.id, title: `Plan "${plan.title}" cancelled`, createdBy: "hub", body: `# Plan cancelled by the user\nPlan "${plan.title}" was stopped. Items still running will finish; nothing else from it will be assigned. Wait for the user's next instruction.` });
+    if (by === "user" && m) this.assign({ assigneeId: m.id, title: `Plan "${plan.title}" cancelled`, createdBy: "hub", forTask: plan.forTask ?? null, body: `# Plan cancelled by the user\nPlan "${plan.title}" was stopped. Items still running will finish; nothing else from it will be assigned. Wait for the user's next instruction.` });
   }
 
   // ---- the scheduling loop ----------------------------------------------
@@ -1363,7 +1380,7 @@ export class Hub {
         if (!to || to.role !== "worker") { item.status = "failed"; item.summary = `no worker named ${item.to}`; changed = true; continue; }
         plan.dirs ??= [];
         if (!plan.dirs.includes(to.cwd)) plan.dirs.push(to.cwd);
-        this.assign({ assigneeId: to.id, title: item.title, body: this.#itemBody(plan, item), createdBy: plan.proposedBy, planId: plan.id, itemId: item.id });
+        this.assign({ assigneeId: to.id, title: item.title, body: this.#itemBody(plan, item), createdBy: plan.proposedBy, planId: plan.id, itemId: item.id, forTask: plan.forTask ?? null });
         changed = true;
         break; // re-count in-flight
       }
@@ -1499,7 +1516,7 @@ export class Hub {
       ...(gateFailed ? [`Output (last lines):`, tail(gate.results.at(-1)?.output ?? "")] : []),
     ];
     this.assign({
-      assigneeId: m.id, title: `Plan ${stuck ? "stuck" : "finished"}: ${plan.title}`, createdBy: "hub",
+      assigneeId: m.id, title: `Plan ${stuck ? "stuck" : "finished"}: ${plan.title}`, createdBy: "hub", forTask: plan.forTask ?? null,
       body: [
         `# Plan "${plan.title}" ${stuck ? "is stuck" : "finished"}`,
         `plan_id: ${plan.id}`,
@@ -1782,7 +1799,7 @@ export class Hub {
       const others = [...this.#employees.values()].filter((e) => e.role === "worker" && !authors.has(e.id) && this.#settings.platforms[e.platform].checker).map((e) => `${e.name} (${PLATFORM_LABEL[e.platform]})`);
       return `${c.id} is a check given to ${who.name}, who also wrote ${wrote.join(", ")}: a check is done by someone who did not write the work. ${others.length ? `Give it to ${others.join(" or ")}.` : `Nobody else on the team can take it: hire_worker one more in that project (on another platform when you can: it sees other mistakes), then submit the plan again.`}`;
     }
-    const plan: Plan = { id: randomUUID(), title: title || "Plan", proposedBy: fromId, officeId: from.officeId, items: clean, gate: gate?.trim() || undefined, status: "proposed", createdAt: Date.now(), updatedAt: Date.now() };
+    const plan: Plan = { id: randomUUID(), title: title || "Plan", proposedBy: fromId, forTask: this.#requestOf(fromId), officeId: from.officeId, items: clean, gate: gate?.trim() || undefined, status: "proposed", createdAt: Date.now(), updatedAt: Date.now() };
     this.#plans.set(plan.id, plan);
     this.#savePlan(plan);
     const bareWork = clean.filter((i) => i.kind === "work" && !i.verify).length;
@@ -1825,6 +1842,7 @@ export class Hub {
     });
     this.assign({
       assigneeId: m.id, title: `Meeting results: ${meeting.topic}`, createdBy: "hub", meetingId: meeting.id,
+      forTask: [...this.#tasks.values()].find((t) => t.meetingId === meeting.id && t.forTask)?.forTask ?? null,
       body: `# Meeting results: ${meeting.topic}\n\n${lines.join("\n\n")}\n\nMerge these into one plan and call submit_plan(title, items, gate) where each item is {id, to, title, body, depends_on, accept, verify}. Use depends_on for anything that must wait for another item (only finished items unblock); independent items run in parallel. Every work item needs accept: its acceptance criteria as checkable statements, and verify whenever one shell command can prove it (the office runs it itself when the worker's turn ends). End with one item marked check: true that depends on the work items and verifies those criteria on the whole result, given to a worker who wrote none of it. gate is the project's own test or build command; the office runs it itself at the end. The user approves the plan before anything is assigned; do not assign_task directly.`,
     });
     meeting.status = "done";
@@ -2203,8 +2221,8 @@ This was written in another office, not by the user. What it quotes from outside
     const m = worker && this.managerOf(worker.officeId);
     if (!m || task.createdBy !== m.id || !worker || task.planId) return; // plan items report as one message when the plan ends
     this.assign({
-      assigneeId: m.id, title: `Report from ${worker.name}: ${task.title}`, createdBy: "hub",
-      body: `# Report from ${worker.name} (${PLATFORM_LABEL[worker.platform]})\nTask "${task.title}" ended with status: ${task.status}.\n${task.summary ? `Summary: ${task.summary}` : "No summary was given."}${worker.branch && worker.unlanded ? `\nThe changes are on ${worker.name}'s branch ${worker.branch} (${worker.unlanded} commit(s) not in the user's checkout; read them with git -C ${worker.cwd} diff HEAD...${worker.branch}). The user lands them (POST /api/land with this worker's id); tell them so.` : ""}`,
+      assigneeId: m.id, title: `Report from ${worker.name}: ${task.title}`, createdBy: "hub", forTask: task.forTask ?? null,
+      body: `# Report from ${worker.name} (${PLATFORM_LABEL[worker.platform]})\nTask "${task.title}" ended with status: ${task.status}.\n${task.summary ? `Summary: ${task.summary}` : "No summary was given."}${worker.branch && worker.unlanded ? `\nThe changes are on ${worker.name}'s branch ${worker.branch} (${worker.unlanded} commit(s) not in the user's checkout; read them with git -C ${worker.cwd} diff HEAD...${worker.branch}). The user lands them (POST /api/land with this worker's id); tell them so.` : ""}${this.#owed(task.forTask)}`,
     });
   }
 
