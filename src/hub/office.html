@@ -50,7 +50,9 @@ button.danger { color: var(--bad); }
 /* 16px in fields: a smaller size makes iOS zoom the page when one is focused. */
 textarea, input, select { font: inherit; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; max-width: 100%; }
 textarea { width: 100%; resize: vertical; }
-input.wide { flex: 1 1 200px; min-width: 0; }
+input.wide, textarea.wide { flex: 1 1 200px; min-width: 0; }
+/* A box that is as high as what is written in it: its height is set by the page, not dragged. */
+textarea[data-grow] { resize: none; overflow-y: hidden; }
 textarea:focus, input:focus, select:focus, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 h1 { font-size: 18px; margin: 0; }
 h2 { font-size: 15px; margin: 0; }
@@ -301,6 +303,36 @@ function field(key, el) {
 const typed = (key) => (drafts.get(key) || "").trim();
 const clear = (key) => drafts.delete(key);
 
+// ---- a box to write in is as high as what is written in it ------------------------
+// A box of a fixed height shows its first lines only, and a one-line field cuts a long line
+// off at its edge. These grow with their text, up to a limit, and scroll from there.
+/** How high the text of a box is shown, and whether it scrolls: all of it, up to eight lines or two fifths of the screen (but two lines at least). */
+function tall(text, line, screen) {
+  const most = Math.max(2 * line, Math.min(8 * line, Math.floor(screen * 0.4 / line) * line));
+  return text > most ? [most, true] : [text, false];
+}
+const widths = new WeakMap();
+function grow(el) {
+  if (!el.offsetParent) return; // not on the screen now: it is measured when it comes
+  const s = getComputedStyle(el), pad = parseFloat(s.paddingTop) + parseFloat(s.paddingBottom), edge = parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth);
+  // On a phone the conversation gives up the room the box takes: it stays at its end when it was there.
+  const thread = document.getElementById("thread"), end = thread && chatAt.bottom;
+  el.style.height = "auto"; // as high as its rows, so that it also gets lower again
+  const [text, scrolls] = tall(el.scrollHeight - pad, parseFloat(s.lineHeight) || 24, window.visualViewport ? window.visualViewport.height : innerHeight);
+  el.style.height = text + pad + edge + "px";
+  el.style.overflowY = scrolls ? "auto" : "hidden";
+  widths.set(el, el.clientWidth);
+  if (end) thread.scrollTop = thread.scrollHeight;
+}
+const growAll = () => { for (const el of document.querySelectorAll("textarea[data-grow]")) grow(el); };
+// A box that got wider or narrower breaks its lines elsewhere. Measured in the next frame: changing a size while sizes are being reported is an error to the browser.
+const widened = new ResizeObserver((seen) => requestAnimationFrame(() => { for (const s of seen) if (s.target.isConnected && s.target.clientWidth !== widths.get(s.target)) grow(s.target); }));
+function grows(el) {
+  el.dataset.grow = "";
+  el.addEventListener("input", () => grow(el));
+  return el;
+}
+
 // ---- data --------------------------------------------------------------------
 let D = null, failed = null, open = { settings: false }, root = null;
 // Where the user is: in one office (or looking at all of them), and at whose desk.
@@ -346,6 +378,9 @@ function paint() {
   document.body.classList.toggle("officeview", !talks && !reads);
   document.documentElement.style.setProperty("--top", document.getElementById("top").offsetHeight + "px");
   drawScene();
+  // What was typed is put back by the page, without an input event: each box is measured once it is on the screen.
+  widened.disconnect();
+  for (const el of document.querySelectorAll("textarea[data-grow]")) { grow(el); widened.observe(el); }
   settleChat();
   for (const [s, top] of scroll) { const p = document.querySelector(`pre[data-s="${CSS.escape(s)}"]`); if (p) p.scrollTop = top; }
   if (key) {
@@ -722,7 +757,7 @@ let chatAt = { bottom: true, top: 0, last: "" };
 let view = "chat", menu = false;
 try { view = localStorage.getItem("atrium-view") || "chat"; } catch {}
 // With the keyboard up, a phone's screen is only what is left above it: the conversation is made that high, so the box to write in stays in sight.
-const fit = () => { const v = window.visualViewport; document.documentElement.style.setProperty("--vvh", (v ? v.height : innerHeight) + "px"); if (document.body.classList.contains("chatview")) scrollTo(0, 0); };
+const fit = () => { const v = window.visualViewport; document.documentElement.style.setProperty("--vvh", (v ? v.height : innerHeight) + "px"); if (document.body.classList.contains("chatview")) scrollTo(0, 0); growAll(); };
 if (window.visualViewport) window.visualViewport.addEventListener("resize", fit);
 addEventListener("resize", fit);
 fit();
@@ -798,7 +833,7 @@ function chat() {
     h("div", { class: "thread", id: "thread", onscroll: (e) => { const el = e.target; chatAt.bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40; chatAt.top = el.scrollTop; } },
       list.length ? list.flatMap(one).sort((a, b) => a.at - b.at).map((x) => x.el) : h("div", { class: "passed" }, "Nothing said yet.")),
     to ? h("div", { class: "composer" },
-      field("tell", h("textarea", { rows: narrow() ? 1 : 2, placeholder: narrow() ? "Say what you want done" : to.hint, onkeydown: (e) => { if (e.key === "Enter" && !touch && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } } })),
+      field("tell", grows(h("textarea", { rows: narrow() ? 1 : 2, placeholder: narrow() ? "Say what you want done" : to.hint, onkeydown: (e) => { if (e.key === "Enter" && !touch && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } } }))),
       h("button", { class: "primary", onclick: send }, "Send")) : null,
     to ? h("div", { class: "muted small" }, "Enter sends; Shift+Enter starts a new line.") : null,
     notes);
@@ -854,7 +889,8 @@ function need(n) {
       h("div", { class: "grow" }),
       h("button", { class: "small", title: "Hide this; it is not answered", onclick: () => act(() => api("/api/needs/dismiss", { id: n.id })) }, "Dismiss")),
     HINT[n.kind] ? h("div", { class: "row" },
-      field(key, h("input", { class: "wide", placeholder: HINT[n.kind], onkeydown: (e) => { if (e.key === "Enter" && typed(key)) answer(typed(key)); } })),
+      // A box of one line that grows; Enter sends as it did when this was a one-line field, and never starts a new line.
+      field(key, grows(h("textarea", { class: "wide", rows: 1, placeholder: HINT[n.kind], onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); if (typed(key)) answer(typed(key)); } } }))),
       h("button", { onclick: () => (typed(key) ? answer(typed(key)) : toast("Write the answer first.", true)) }, "Send")) : null);
 }
 
