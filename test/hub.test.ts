@@ -802,7 +802,9 @@ test("the gate: the hub runs the approved command itself; a failure reopens the 
 });
 
 test("the gate: a command that runs too long fails; the user can correct and re-run it, or cancel while it runs", async () => {
-  const { hub, adapters } = makeHub({ gateTimeoutMs: 150 });
+  // The limit is for "sleep 20" to run into. It is also the time "echo" below has to start and
+  // end in: on a busy computer starting a command alone can take longer than a fraction of a second.
+  const { hub, adapters } = makeHub({ gateTimeoutMs: 3000 });
   const dir = tmp();
   const m = await hub.hire({ platform: "codex", cwd: dir, role: "manager", name: "Nadia" });
   const a = await hub.hire({ platform: "claude", cwd: dir, name: "Mika" });
