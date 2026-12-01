@@ -237,18 +237,27 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 // doing what, and set the office up. Everything is read from and posted to the hub's API;
 // all content is inserted as text.
 
+// What an element does when something happens to it is noted beside it and looked up when it
+// happens: an element that stays on the page over a repaint is handed what the new one would do.
+const does = new WeakMap();
+function hear(e) { return does.get(this)?.[e.type]?.(e); }
+function listen(el, on) {
+  for (const type of Object.keys(on || {})) el.addEventListener(type, hear);
+  does.set(el, on || {});
+}
 function h(tag, attrs, ...kids) {
-  const el = document.createElement(tag);
+  const el = document.createElement(tag), on = {};
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === null || v === undefined || v === false) continue;
     if (k === "class") el.className = v;
-    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k.startsWith("on")) on[k.slice(2)] = v;
     else if (k === "value") el.value = v;
     else el.setAttribute(k, v === true ? "" : SAID.has(k) ? tr(v) : v);
   }
   // Text is put in the language in use on its way to the screen, except what someone wrote (an answer, a terminal).
   const own = raw || tag === "pre" || tag === "code";
   for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(typeof kid === "string" && !own ? tr(kid) : kid);
+  if (Object.keys(on).length) listen(el, on);
   return el;
 }
 const tr = (text) => I18N.tr(text), SAID = new Set(["placeholder", "title", "aria-label"]);
@@ -299,7 +308,50 @@ function field(key, el) {
   return el;
 }
 const typed = (key) => (drafts.get(key) || "").trim();
-const clear = (key) => drafts.delete(key);
+/** Sent or saved: the draft is gone, and so is what stands in the field (see paint). */
+const cleared = new Set();
+const clear = (key) => { drafts.delete(key); cleared.add(key); };
+
+// ---- the field that is being written in stays where it is ------------------------------
+// A repaint draws the page anew and puts it in the place of the old one. A field that is taken
+// off the page loses the focus, the cursor, where it was scrolled to, and the word that is being
+// composed in it (Chinese input), and only the first three can be put back afterwards. So the
+// field in use is not taken off: it and the elements it is inside of stay, are made to look and
+// act like the new ones, and everything beside them is the new drawing.
+/** The elements from the one just inside `root` down to `el`; null when `el` is not inside it. */
+function lineTo(root, el) {
+  const line = [];
+  for (let n = el; n !== root; n = n.parentNode) { if (!n) return null; line.unshift(n); }
+  return line;
+}
+/** Make an element that stays look and act like the new one. A field keeps its own style: its height is set by the page. */
+function alike(old, now, isField) {
+  for (const name of old.getAttributeNames()) if (!now.hasAttribute(name) && !(isField && name === "style")) old.removeAttribute(name);
+  for (const name of now.getAttributeNames()) if (!(isField && name === "style") && old.getAttribute(name) !== now.getAttribute(name)) old.setAttribute(name, now.getAttribute(name));
+  listen(old, does.get(now));
+}
+/**
+ * Put the new drawing `page` into `host`. With `field` (on the page now) and `twin` (the same
+ * field in the new drawing) the field is left where it is. Says whether it was: it is not when
+ * the new drawing has it in another kind of place, and then the whole drawing is exchanged.
+ */
+function settle(host, page, field, twin) {
+  const old = field && twin ? lineTo(host, field) : null, inner = old && lineTo(page, twin), now = inner && [page, ...inner];
+  if (!now || old.length !== now.length || old.some((o, i) => o.tagName !== now[i].tagName)) { host.replaceChildren(page); return false; }
+  for (const c of [...host.childNodes]) if (c !== old[0]) c.remove();
+  old.forEach((o, i) => {
+    const last = i === old.length - 1;
+    alike(o, now[i], last);
+    if (last) return;
+    const kids = [...now[i].childNodes], at = kids.indexOf(now[i + 1]);
+    for (const c of [...o.childNodes]) if (c !== old[i + 1]) c.remove();
+    old[i + 1].before(...kids.slice(0, at));
+    old[i + 1].after(...kids.slice(at + 1));
+  });
+  // A list to choose from shows what can be chosen now, and keeps what was chosen.
+  if (field.tagName === "SELECT" && field.innerHTML !== twin.innerHTML) { const v = field.value; field.replaceChildren(...twin.childNodes); field.value = v; }
+  return true;
+}
 
 // ---- data --------------------------------------------------------------------
 let D = null, failed = null, open = { settings: false }, root = null;
@@ -337,7 +389,10 @@ function paint() {
   const scroll = [...document.querySelectorAll("pre[data-s]")].map((p) => [p.dataset.s, p.scrollTop]);
   const [top, page] = render();
   document.getElementById("top").replaceChildren(top);
-  document.getElementById("app").replaceChildren(page);
+  // The field in use stays, unless what was in it has just been sent: then it is a new, empty one.
+  const twin = key && !cleared.has(key) ? [...page.querySelectorAll("[data-k]")].find((x) => x.dataset.k === key && x.tagName === active.tagName) : null;
+  const stays = settle(document.getElementById("app"), page, twin ? active : null, twin);
+  cleared.clear();
   // On a phone the conversation takes the screen when it is the one looked at (the styles apply only there).
   const talks = view === "chat" && !picked && Boolean(document.getElementById("chat"));
   const reads = view === "reports" && !picked && Boolean(document.getElementById("reports"));
@@ -348,7 +403,7 @@ function paint() {
   drawScene();
   settleChat();
   for (const [s, top] of scroll) { const p = document.querySelector(`pre[data-s="${CSS.escape(s)}"]`); if (p) p.scrollTop = top; }
-  if (key) {
+  if (key && !stays) {
     const el = document.querySelector(`[data-k="${CSS.escape(key)}"]`);
     if (el) { el.focus({ preventScroll: true }); if (sel) try { el.setSelectionRange(sel[0], sel[1]); } catch {} }
   }
