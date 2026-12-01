@@ -65,7 +65,7 @@ test("front desk: a request names no team; the desk gives it to the project's te
   const lead = hub.managerOf(office.id)!;
   assert.equal(lead.officeId, office.id);
   await tick();
-  assert.match(adapters[1].prompts[0], /the lead of the team for the project \S+shop in Openplan[\s\S]*Requests reach you from the front desk[\s\S]*# Instruction from the user\nthe shop's cart loses items; cause first/);
+  assert.match(adapters[1].prompts[0], /the lead of the team for the project \S+shop in Openplan[\s\S]*Requests reach you from the front desk[\s\S]*# Request from the user \(through the front desk\)\nthe shop's cart loses items; cause first/);
   assert.equal((hub.deskProjects(desk.id) as any).projects.find((p: any) => p.name === "shop").team.lead, lead.name);
 
   // The desk stays the one the user talks to; a team is reached by naming it.

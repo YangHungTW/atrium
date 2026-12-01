@@ -120,6 +120,23 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 .termbar .state { margin-left: auto; font-size: 12px; font-weight: 600; background: #0003; padding: 2px 8px; border-radius: 10px; }
 .term.exact { white-space: pre; overflow-wrap: normal; }
 .flash { animation: flash 1.2s ease-out; }
+.thread { display: flex; flex-direction: column; gap: 8px; max-height: min(62vh, 640px); min-height: 120px; overflow-y: auto; padding: 4px 2px; overscroll-behavior: contain; }
+.msg { display: flex; flex-direction: column; align-items: flex-start; max-width: 88%; }
+.msg.me { align-self: flex-end; align-items: flex-end; }
+.msg .bubble { background: var(--soft); border-radius: 16px 16px 16px 4px; padding: 8px 12px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.msg .bubble > div { margin: 0 !important; }
+.msg.me .bubble { background: var(--accent); color: #fff; border-radius: 16px 16px 4px 16px; }
+.msg.fresh .bubble { box-shadow: 0 0 0 2px var(--accent); }
+.msg .who, .msg .when { font-size: 12px; color: var(--muted); margin: 0 6px 2px; }
+.msg .when { margin: 2px 6px 0; }
+.passed { align-self: center; font-size: 12px; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 2px 10px; max-width: 92%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
+.dots { display: inline-flex; gap: 4px; padding: 12px 14px !important; }
+.dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: dot 1.2s infinite ease-in-out; }
+.dots span:nth-child(2) { animation-delay: .2s; } .dots span:nth-child(3) { animation-delay: .4s; }
+@keyframes dot { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .dots span { animation: none; } }
+.composer { display: flex; gap: 8px; align-items: flex-end; }
+.composer textarea { flex: 1 1 auto; min-width: 0; border-radius: 16px; resize: none; }
 @keyframes flash { from { box-shadow: 0 0 0 4px var(--accent); } to { box-shadow: 0 0 0 4px #0000; } }
 .person-picked { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
 #toast { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: min(92vw, 560px); z-index: 20; }
@@ -249,6 +266,7 @@ function paint() {
   document.getElementById("top").replaceChildren(top);
   document.getElementById("app").replaceChildren(page);
   drawScene();
+  settleChat();
   for (const [s, top] of scroll) { const p = document.querySelector(`pre[data-s="${CSS.escape(s)}"]`); if (p) p.scrollTop = top; }
   if (key) {
     const el = document.querySelector(`[data-k="${CSS.escape(key)}"]`);
@@ -280,7 +298,7 @@ function render() {
     picked ? h("div", { class: "page", style: "grid-template-columns:minmax(0,1fr);padding-bottom:0" }, desk()) : null,
     !inside && !picked ? newOffice() : null,
     h("div", { class: "page" },
-      h("div", { class: "col" }, tell(), answers(), waiting()),
+      h("div", { class: "col" }, chat(), waiting()),
       h("div", { class: "col" }, work(), inside ? null : posts(), people(), inside ? thisOffice() : settings())))];
 }
 
@@ -576,50 +594,95 @@ function answerOf(t, none) {
   return h("div", { style: "margin:6px 0 4px 17px" }, md(t.summary));
 }
 
-// ---- tell a manager -------------------------------------------------------------
-function tell() {
+// ---- talking with the office -----------------------------------------------------
+// One conversation, as in a messaging app: what the user said on the right, what came back on
+// the left, the oldest at the top, and the box to write in at the bottom. Looking at all
+// offices it is the conversation with the front desk and whoever it gave things to; inside an
+// office it is that office's, with what its routines reported in between.
+const OWN = /^# (Instruction|Request) from the user\n/;
+const clock = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, "0"), day = d.toDateString() === new Date().toDateString(); return (day ? "" : (d.getMonth() + 1) + "/" + d.getDate() + " ") + p(d.getHours()) + ":" + p(d.getMinutes()); };
+let chatAt = { bottom: true, top: 0, last: "" };
+
+function chat() {
   const desk = D.office.desk;
   // With a front desk, only an office that is neither a project's team nor the main one still wants a manager of its own.
   const offices = D.office.offices.filter((o) => !inside || o.id === inside), managed = offices.filter((o) => o.manager && (inside || !desk)), bare = offices.filter((o) => !o.manager && !o.standing && !(desk && (o.team || o.id === "main")) && !(o.team && !inside));
-  const kids = [];
+  const notes = [];
+  let to = null; // who the box writes to: { name, hint, send(text), pick }
   if (!inside && desk) {
-    const send = () => {
-      const text = typed("tell");
-      if (!text) return toast("Say what you want first.", true);
-      act(() => api("/api/instruct", { text }).then(() => clear("tell")), desk.name + " has it.");
-    };
-    kids.push(
-      h("h2", {}, "Tell " + desk.name + " what you want"),
-      field("tell", h("textarea", { rows: 4, style: "font-size:17px", placeholder: "Say it as it comes: a new site, a bug with its link, a change. Dictation works here (the microphone on your keyboard). " + desk.name + " finds the project and gives it to its team.", onkeydown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } } })),
-      h("div", { class: "row" }, h("span", { class: "muted small grow" }, "The team plans, does and verifies it. You hear when it is ready to land, or when someone needs you."), h("button", { class: "primary", onclick: send }, "Send")));
+    to = { name: desk.name, hint: "Say it as it comes: a new site, a bug with its link, a change. Dictation works here (the microphone on your keyboard). " + desk.name + " finds the project and gives it to its team.", send: (text) => api("/api/instruct", { text }) };
   } else if (!inside && D.office.managerPlatforms.length && D.office.offices.length) {
-    kids.push(h("div", { class: "note info" },
+    notes.push(h("div", { class: "note info" },
       h("div", {}, "No front desk yet. With one you say what you want and name no project: it finds the project (or starts a new one) and gives the request to that project's team. Hire it on:"),
       h("div", { class: "row", style: "margin-top:8px" }, D.office.managerPlatforms.map((p) => h("button", { onclick: () => act(() => api("/api/hire", { platform: p.id, role: "desk" }), "Hired. It starts in a terminal on the Mac.") }, p.label)))));
   }
   if (managed.length) {
-    let to = drafts.get("tell-office");
-    if (!managed.some((o) => o.name === to)) to = managed[0].name;
-    const who = managed.find((o) => o.name === to);
-    const send = () => {
-      const text = typed("tell");
-      if (!text) return toast("Write what the manager is to do first.", true);
-      act(() => api("/api/instruct", { text, office: many() ? to : undefined }).then(() => clear("tell")), who.manager + " has it.");
-    };
-    kids.push(
-      h("div", { class: "row" }, h("h2", { class: "grow" }, "Tell " + who.manager + " what to do"),
-        managed.length > 1 ? h("div", { class: "row" }, managed.map((o) => h("button", { class: "small" + (o.name === to ? " on" : ""), onclick: () => { drafts.set("tell-office", o.name); painted = ""; paint(); } }, o.name))) : null),
-      field("tell", h("textarea", { rows: 3, placeholder: "What you want done, in your own words. " + who.manager + " finds the project, plans it, and asks you to approve the plan.", onkeydown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } } })),
-      h("div", { class: "row" }, h("span", { class: "muted small grow" }, "The plan comes back below for your approval before anyone changes anything."), h("button", { class: "primary", onclick: send }, "Send")));
+    let office = drafts.get("tell-office");
+    if (!managed.some((o) => o.name === office)) office = managed[0].name;
+    const who = managed.find((o) => o.name === office);
+    to = { name: who.manager, hint: "What you want done, in your own words. " + who.manager + " finds the project, plans it, and asks you to approve the plan.", send: (text) => api("/api/instruct", { text, office: many() ? office : undefined }),
+      pick: managed.length > 1 ? h("div", { class: "row" }, managed.map((o) => h("button", { class: "small" + (o.name === office ? " on" : ""), onclick: () => { drafts.set("tell-office", o.name); painted = ""; paint(); } }, o.name))) : null };
   }
   for (const o of bare) {
-    kids.push(h("div", { class: "note info" },
+    notes.push(h("div", { class: "note info" },
       h("div", {}, (many() ? o.name + " has" : "The office has") + " no manager yet. Hire one on:"),
       h("div", { class: "row", style: "margin-top:8px" }, D.office.managerPlatforms.length
         ? D.office.managerPlatforms.map((p) => h("button", { onclick: () => act(() => api("/api/hire", { platform: p.id, role: "manager", office: o.id }), "Hired. It starts in a terminal on the Mac.") }, p.label))
         : h("span", { class: "muted" }, "no platform is allowed to manage (see the settings)"))));
   }
-  return kids.length ? h("section", { class: "card" }, kids) : null;
+
+  const fresh = new Set(unread().map((t) => t.id));
+  // Inside an office its routines speak too; on the front page only what the user started.
+  const list = [...askedOf("user"), ...(inside ? askedOf("routine") : [])].sort((x, y) => y.createdAt - x.createdAt).slice(0, 40).reverse();
+  if (!to && !list.length) return notes.length ? h("section", { class: "card" }, notes) : null;
+
+  const send = () => {
+    const text = typed("tell");
+    if (!text) return toast("Say what you want first.", true);
+    chatAt.bottom = true;
+    act(() => to.send(text).then(() => clear("tell")), to.name + " has it.");
+  };
+  const going = (t) => t.status === "running" || t.status === "queued";
+  const one = (t) => {
+    const who = from(t), mine = OWN.test(t.body), holder = D.state.employees.find((e) => e.id === t.assigneeId);
+    const asked = t.createdBy === "routine" ? h("div", { class: "passed" }, tr("routine") + " · " + who + " · " + clock(t.createdAt))
+      : mine ? h("div", { class: "msg me" }, h("div", { class: "bubble" }, h("pre", {}, t.body.replace(OWN, ""))), h("div", { class: "when" }, clock(t.createdAt)))
+      // Not the user's own words: the desk passed it on, or another office asked and the user let it through.
+      : h("div", { class: "passed" }, "→ " + who + "：" + t.title);
+    const reply = going(t)
+      ? h("div", { class: "msg" }, h("div", { class: "who" }, who), h("div", { class: "bubble dots", title: holder ? "What " + holder.name + " is doing, and its terminal" : null, style: holder ? "cursor:pointer" : "", onclick: () => { if (holder) go(many() ? officeOf(holder).id : inside, holder.id); } }, h("span", {}), h("span", {}), h("span", {})))
+      : t.quiet && t.createdBy === "routine" ? h("div", { class: "passed" }, who + " · " + tr("nothing new") + " · " + clock(t.updatedAt))
+      : h("div", { class: "msg" + (fresh.has(t.id) ? " fresh" : ""), "data-fresh": fresh.has(t.id) ? t.id : null },
+          h("div", { class: "who" }, who, fresh.has(t.id) ? h("span", { style: "margin-left:6px" }, pill("new", "info")) : null),
+          h("div", { class: "bubble" }, answerOf(t, "It ended without a report.")),
+          h("div", { class: "when" }, clock(t.updatedAt)));
+    return [asked, reply];
+  };
+  return h("section", { class: "card", id: "chat" },
+    h("div", { class: "row" }, h("h2", { class: "grow" }, to ? to.name : "Answers to you"), to?.pick, fresh.size ? pill(String(fresh.size), "info") : null,
+      fresh.size ? h("button", { class: "small", onclick: () => markRead([...fresh]) }, "Mark all read") : null),
+    h("div", { class: "thread", id: "thread", onscroll: (e) => { const el = e.target; chatAt.bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40; chatAt.top = el.scrollTop; } },
+      list.length ? list.map(one) : h("div", { class: "passed" }, "Nothing said yet.")),
+    to ? h("div", { class: "composer" },
+      field("tell", h("textarea", { rows: 2, placeholder: to.hint, onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } } })),
+      h("button", { class: "primary", onclick: send }, "Send")) : null,
+    to ? h("div", { class: "muted small" }, "Enter sends; Shift+Enter starts a new line.") : null,
+    notes);
+}
+
+/** After the page is drawn: the conversation stays where the user had it, or at its end when something new came. */
+function settleChat() {
+  const el = document.getElementById("thread");
+  if (!el) return;
+  const last = el.lastElementChild?.textContent || "";
+  el.scrollTop = chatAt.bottom || !chatAt.last ? el.scrollHeight : chatAt.top;
+  chatAt.last = last || "-";
+  // An answer counts as read once it has been in view for a moment with the page in front.
+  const io = new IntersectionObserver((seen) => {
+    const ids = seen.filter((s) => s.isIntersecting).map((s) => s.target.dataset.fresh);
+    if (ids.length) setTimeout(() => { if (!document.hidden && ids.some((id) => document.querySelector('[data-fresh="' + id + '"]'))) markRead(ids); }, 4000);
+  }, { root: el, threshold: 0.5 });
+  for (const m of el.querySelectorAll("[data-fresh]")) io.observe(m);
 }
 
 // ---- what waits on the user ---------------------------------------------------------
@@ -704,22 +767,13 @@ function markRead(ids) {
   // What has been read is not part of what the hub sent: the page is drawn again for it.
   if (ids.length) setTimeout(() => { painted = null; paint(); }, 0);
 }
-function answers() {
-  const fresh = new Set(unread().map((t) => t.id)), list = askedOf("user").slice(0, Math.max(inside ? 12 : 8, fresh.size));
-  if (!list.length) return null;
-  return h("section", { class: "card", id: "answers" },
-    h("div", { class: "row" }, h("h2", { class: "grow" }, "Answers to you"), fresh.size ? pill(String(fresh.size), "info") : null,
-      fresh.size ? h("button", { class: "small", onclick: () => markRead([...fresh]) }, "Mark all read") : null),
-    // What has not been read is open, and so is the newest: it is what the user came for.
-    list.map((t, i) => entry(t, from(t), fresh.has(t.id) || (i === 0 && t.status !== "running" && t.status !== "queued"), fresh.has(t.id))));
-}
-
 function work() {
   const plans = D.state.plans.filter(here).filter((p) => p.status === "running" || p.status === "blocked" || (p.status === "done" && !p.landed?.at)).sort((a, b) => b.updatedAt - a.updatedAt);
   const managers = new Set(D.state.employees.filter((e) => e.role !== "worker").map((e) => e.id));
   const mine = new Set(D.state.employees.filter(here).map((e) => e.id));
   // What was done by the clock. A routine that found nothing new is read where it belongs, inside its office, not on the front page.
-  const asked = askedOf("routine").filter((t) => inside || !t.quiet).slice(0, inside ? 12 : 6);
+  // Inside an office they are part of its conversation.
+  const asked = inside ? [] : askedOf("routine").filter((t) => !t.quiet).slice(0, 6);
   const name = (id) => D.state.employees.find((e) => e.id === id)?.name || tr("someone");
   // What the workers reported: what the manager reads, here for the user to read too.
   const reports = D.state.tasks.filter((t) => !managers.has(t.assigneeId) && mine.has(t.assigneeId) && (t.status === "done" || t.status === "failed") && t.summary).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6);

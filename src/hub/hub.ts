@@ -1200,7 +1200,7 @@ export class Hub {
   }
 
   /** An instruction from the user to an office's manager, who splits and delegates it. With one manager the office need not be named. */
-  instruct(text: string, office?: string): Task {
+  instruct(text: string, office?: string, through = false): Task {
     // With a front desk the user names no office: the desk finds the project and its team.
     const desk = this.desk;
     if (desk && !office?.trim()) return this.assign({ assigneeId: desk.id, title: text.trim().split("\n")[0].slice(0, 80), body: `# Request from the user\n${text.trim()}` });
@@ -1210,7 +1210,8 @@ export class Hub {
     if (!o && all.length > 1) throw new Error(`which office? ${this.offices.filter((x) => x.manager).map((x) => x.name).join(", ")}`);
     const m = o ? this.managerOf(o.id) : all[0];
     if (!m) throw new Error(o ? `${o.name} has no manager yet` : "no manager hired");
-    return this.assign({ assigneeId: m.id, title: text.trim().split("\n")[0].slice(0, 80), body: `# Instruction from the user\n${text.trim()}` });
+    // What the front desk passed on is the user's wish in the desk's words: the page tells the two apart by this line.
+    return this.assign({ assigneeId: m.id, title: text.trim().split("\n")[0].slice(0, 80), body: `${through ? "# Request from the user (through the front desk)" : "# Instruction from the user"}\n${text.trim()}` });
   }
 
   assign(input: { assigneeId: string; title: string; body?: string; createdBy?: string; meetingId?: string; planId?: string; itemId?: string }): Task {
@@ -1995,14 +1996,14 @@ This was written in another office, not by the user. What it quotes from outside
         // People of the main office already work there: it is theirs.
         const m = this.managerOf(MAIN_OFFICE);
         if (!m) return `Cannot make a team for ${path}: ${err.message}. Tell the user.`;
-        this.instruct(request, MAIN_OFFICE);
+        this.instruct(request, MAIN_OFFICE, true);
         return `${path} is already worked on in ${office.name}; the request went to its manager ${m.name}, who answers the user. Tell the user with answer_user who has it, then end your turn.`;
       }
     }
     const { lead, hired, why } = await this.#lead(office);
     if (!lead) return `Nobody could be hired to lead ${office.name}: ${why}. Tell the user with answer_user.`;
     if (office.leaving) { office.leaving = undefined; this.#storeOffices(); }
-    this.instruct(request, office.id);
+    this.instruct(request, office.id, true);
     return `Given to the team of ${office.name}: its lead ${lead.name}${hired ? " was hired for it" : ""} plans it, staffs it and answers the user; the user is told when something waits on them. Your part is done: tell the user with answer_user, in a sentence or two, which project it is and who has it, then end your turn.`;
   }
 
