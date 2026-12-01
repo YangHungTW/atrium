@@ -277,6 +277,7 @@ export class Uploads {
     const tmpPath = join(this.#tmpDir, `${id}.part`);
     let convertedTmp: string | undefined;
     let finalDir: string | undefined;
+    let finalAbs: string | undefined;
     let size = 0;
     const headParts: Buffer[] = [];
     let headLen = 0;
@@ -336,7 +337,7 @@ export class Uploads {
       this.#ensureQuota(finalSize);
 
       const relPath = join(id, safeName);
-      const finalAbs = this.#safeAbsolute(relPath);
+      finalAbs = this.#safeAbsolute(relPath);
       if (!finalAbs || dirname(finalAbs) !== join(this.dir, id)) {
         throw new UploadError(400, "unsafe upload path");
       }
@@ -345,7 +346,10 @@ export class Uploads {
       mkdirSync(finalDir, { recursive: true, mode: 0o700 });
       chmodSync(finalDir, 0o700);
       renameSync(sourceTmp, finalAbs);
-      chmodSync(finalAbs, 0o600);
+      // Lock the stored attachment and its per-upload directory read-only (0400/0500) so
+      // file/edit tools on any platform cannot modify attachments or create files alongside them.
+      chmodSync(finalAbs, 0o400);
+      chmodSync(finalDir, 0o500);
 
       const record: UploadRecord = {
         id,
@@ -361,7 +365,11 @@ export class Uploads {
     } catch (err) {
       rmSync(tmpPath, { force: true });
       if (convertedTmp) rmSync(convertedTmp, { force: true });
-      if (finalDir) rmSync(finalDir, { recursive: true, force: true });
+      if (finalDir) {
+        try { chmodSync(finalDir, 0o700); } catch {}
+        if (finalAbs) try { chmodSync(finalAbs, 0o600); } catch {}
+        rmSync(finalDir, { recursive: true, force: true });
+      }
       throw err;
     }
   }
@@ -507,8 +515,12 @@ export class Uploads {
   #removeRecord(u: UploadRecord): void {
     const abs = this.#safeAbsolute(u.relPath);
     if (abs) {
-      rmSync(abs, { force: true });
       const parent = dirname(abs);
+      if (parent.startsWith(this.#rootPrefix) && parent !== this.dir) {
+        try { chmodSync(parent, 0o700); } catch {}
+      }
+      try { chmodSync(abs, 0o600); } catch {}
+      rmSync(abs, { force: true });
       if (parent.startsWith(this.#rootPrefix) && parent !== this.dir) {
         rmSync(parent, { recursive: true, force: true });
       }

@@ -507,10 +507,14 @@ the plan's own.
 `<ATRIUM_DATA>/uploads/<id>/<safeName>` (outside every project repository and git worktree, so
 they are never committed into a project) and carried automatically from the front desk through
 leads, meetings, plans, referrals and workers. Every agent is granted read-only access to the
-uploads folder. Defaults: 25 MB per file, 10 files per message, 2 GB total quota; unattached
-uploads are removed after 24 hours, and attached files are removed 30 days after their task
-and plan finish (files belonging to active tasks or plans are never removed). Override with
-`ATRIUM_UPLOAD_MAX_MB`, `ATRIUM_UPLOAD_MAX_FILES`, `ATRIUM_UPLOAD_QUOTA_MB` and
+uploads folder (Antigravity gets `read_file(<uploads>)` with `write_file(<uploads>)` denied),
+and stored files and their `<id>` folders are locked read-only (`0400`/`0500`) until the hub
+deletes or cleans them up—so file and edit tools on any platform cannot overwrite attachments or
+create files beside them (an agent allowed to run arbitrary shell commands still shares your OS
+user account and could `chmod` them). Defaults: 25 MB per file, 10 files per message, 2 GB total
+quota; unattached uploads are removed after 24 hours, and attached files are removed 30 days
+after their task and plan finish (files belonging to active tasks or plans are never removed).
+Override with `ATRIUM_UPLOAD_MAX_MB`, `ATRIUM_UPLOAD_MAX_FILES`, `ATRIUM_UPLOAD_QUOTA_MB` and
 `ATRIUM_UPLOAD_RETENTION_DAYS` (`0` keeps attached files indefinitely).
 
 ## Settings

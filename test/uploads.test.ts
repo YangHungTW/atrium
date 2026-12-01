@@ -58,7 +58,7 @@ function listLeftovers(dir: string): string[] {
   return found;
 }
 
-test("uploads: stores valid files under data/uploads/<16-hex>/<safeName> with 0700/0600 permissions", async () => {
+test("uploads: stores valid files under data/uploads/<16-hex>/<safeName> locked read-only (0500/0400) while DELETE and cleanup still remove them", async () => {
   const { dir, uploads, store } = makeUploads();
   const png = await uploads.saveStream(chunksOf(PNG), "截圖 (1).png");
   assert.match(png.id, UPLOAD_ID_RE);
@@ -71,8 +71,19 @@ test("uploads: stores valid files under data/uploads/<16-hex>/<safeName> with 07
   assert.ok(resolved);
   assert.equal(resolved.path, join(dir, png.id, "截圖_1.png"));
   assert.deepEqual(readFileSync(resolved.path), PNG);
-  assert.equal(statSync(resolved.path).mode & 0o777, 0o600);
-  assert.equal(statSync(dirname(resolved.path)).mode & 0o777, 0o700);
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(statSync(resolved.path).mode & 0o777, 0o400);
+  assert.equal(statSync(dirname(resolved.path)).mode & 0o777, 0o500);
+
+  // Actual write-protection effect (when not running as root): overwriting the stored file
+  // or creating a new file in its <id> directory both fail with permission error.
+  if (typeof process.getuid !== "function" || process.getuid() !== 0) {
+    assert.throws(() => writeFileSync(resolved.path, "tamper"), (err: any) => err?.code === "EACCES" || err?.code === "EPERM");
+    assert.deepEqual(readFileSync(resolved.path), PNG);
+    const sibling = join(dirname(resolved.path), "extra.txt");
+    assert.throws(() => writeFileSync(sibling, "new"), (err: any) => err?.code === "EACCES" || err?.code === "EPERM");
+    assert.equal(existsSync(sibling), false);
+  }
 
   // Two uploads with the same name never collide.
   const png2 = await uploads.saveStream(chunksOf(PNG), "截圖 (1).png");

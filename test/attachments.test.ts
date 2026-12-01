@@ -313,15 +313,16 @@ test("vendorArgs grants read-only access to uploads dir for Claude (worker/plan/
     const args = vendorArgs("agy", dir, { cwd, office, readDirs: [uploadsDir] });
     assert.ok(!args.includes("--add-dir"), "agy must not pass --add-dir");
     const settings = JSON.parse(args[args.indexOf("--settings") + 1]);
-    assert.ok(settings.trustedWorkspaces.includes(uploadsDir));
-    assert.ok(settings.permissions.deny.includes(`write_file(${uploadsDir}/**)`));
-    assert.ok(settings.permissions.deny.includes(`edit_file(${uploadsDir}/**)`));
+    assert.ok(!settings.trustedWorkspaces.includes(uploadsDir), "uploads must not be added to trustedWorkspaces");
+    assert.ok(settings.permissions.allow.includes(`read_file(${uploadsDir})`));
+    assert.deepEqual(settings.permissions.deny, [`write_file(${uploadsDir})`]);
   }
   {
     const dir = tmp("atrium-launch-agy-m-");
     const args = vendorArgs("agy", dir, { cwd, office: { ...office, role: "manager" }, readOnly: true, readDirs: [uploadsDir] });
     const settings = JSON.parse(args[args.indexOf("--settings") + 1]);
-    assert.ok(settings.trustedWorkspaces.includes(uploadsDir));
+    assert.ok(!settings.trustedWorkspaces.includes(uploadsDir), "uploads must not be added to trustedWorkspaces");
+    assert.ok(settings.permissions.allow.includes(`read_file(${uploadsDir})`));
     assert.deepEqual(settings.permissions.deny, ["write_file(*)", "command(*)"]);
   }
 

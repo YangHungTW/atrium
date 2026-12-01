@@ -1,6 +1,6 @@
 // How a vendor's own interactive CLI is started in a terminal: its name there, and the
 // arguments that give it the office tools and, for the manager, read-only mode.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -35,7 +35,8 @@ export const CHROME_READS = ["tabs_context_mcp", "list_connected_browsers", "sel
 
 export function vendorArgs(platform: Platform, dir: string, opts: StartOptions): string[] {
   const env = { ATRIUM_HUB_URL: opts.office.hubUrl, ATRIUM_AGENT_ID: opts.office.agentId, ATRIUM_ROLE: opts.office.role };
-  const readDirs = [...new Set((opts.readDirs ?? []).filter(Boolean).map((d) => resolve(d)))];
+  const canonical = (d: string) => { try { return realpathSync(d); } catch { return resolve(d); } };
+  const readDirs = [...new Set((opts.readDirs ?? []).filter(Boolean).map(canonical))];
   mkdirSync(dir, { recursive: true });
   if (platform === "claude") {
     const mcp = join(dir, "mcp.json"), settings = join(dir, "settings.json");
@@ -102,13 +103,16 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
   // environment (launchEnv). The rest holds for this run only and is never saved: the office
   // tools need no question, the folder the hub chose is trusted, and the manager, whose plan
   // mode would hold back the office tools too, is instead refused every write and command.
-  // Extra readDirs (uploads) are added to trustedWorkspaces for reading while keeping writes denied.
+  // Extra readDirs (uploads) use Antigravity's exact directory-path rules (no globs):
+  // read_file(<dir>) grants recursive read access (and sandbox read-only allowlist) without
+  // making the folder a trusted workspace, while write_file(<dir>) denies both write_file and edit_file.
+  const allow = ["mcp(office/*)", ...readDirs.map((d) => `read_file(${d})`)];
   const deny = opts.readOnly
     ? ["write_file(*)", "command(*)"]
-    : readDirs.flatMap((d) => [`write_file(${d}/**)`, `edit_file(${d}/**)`]);
+    : readDirs.map((d) => `write_file(${d})`);
   const settings = {
-    permissions: { allow: ["mcp(office/*)"], ...(deny.length ? { deny } : {}) },
-    trustedWorkspaces: [...new Set([opts.cwd, repositoryOf(opts.cwd), ...readDirs])],
+    permissions: { allow, ...(deny.length ? { deny } : {}) },
+    trustedWorkspaces: [...new Set([opts.cwd, repositoryOf(opts.cwd)])],
   };
   const args = ["--settings", JSON.stringify(settings)];
   if (!opts.readOnly) args.push("--mode", "auto");
