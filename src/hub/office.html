@@ -71,6 +71,8 @@ header.top .grow { flex: 1 1 120px; min-width: 0; }
 .menu > * { border: 0; background: none; text-align: left; padding: 10px 12px; border-radius: 8px; color: var(--text); min-height: 42px; display: flex; align-items: center; font: inherit; }
 .menu > .on { background: var(--info-bg); font-weight: 600; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; padding: 0; min-height: 0; }
+.keybar { display: flex; gap: 6px; flex-wrap: wrap; flex-basis: 100%; }
+.keybar button { min-width: 44px; min-height: 36px; font-family: var(--mono); }
 .shade { position: fixed; inset: 0; z-index: -1; }
 .tabs b { margin-left: 6px; font-size: 11px; background: var(--accent); color: #fff; border-radius: 999px; padding: 0 6px; line-height: 17px; }
 html, body { overscroll-behavior-x: none; }
@@ -87,6 +89,8 @@ html, body { overscroll-behavior-x: none; }
   body.chatview { overflow: hidden; }
   body.chatview #scene, body.chatview #app > div > :not(.page), body.chatview .page:not(:has(#chat)), body.chatview .page > .col:not(:has(#chat)), body.chatview .col > :not(#chat) { display: none !important; }
   body.officeview #chat { display: none; }
+  /* Someone's terminal is looked at: it comes first, not under the picture of the office. */
+  body:has(.termhost) #scene { display: none; }
   body.chatview .page { display: block; padding: 0; max-width: none; }
   body.chatview #chat { margin: 0; border: 0; border-radius: 0; height: calc(var(--vvh, 100dvh) - var(--top, 53px)); display: flex; flex-direction: column; padding: 8px 12px max(8px, env(safe-area-inset-bottom)); }
   body.chatview #chat > .row:first-child h2 { font-size: 15px; }
@@ -189,7 +193,8 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 .termhost { height: 64vh; min-height: 260px; background: #11151a; padding: 6px 4px 6px 8px; }
 .termhost .xterm { height: 100%; }
 .termnote { display: flex; gap: 10px; align-items: center; padding: 6px 12px; background: #1b2027; color: #c9d1da; font-size: 12px; }
-.termnote button { margin-left: auto; }
+.termnote { flex-wrap: wrap; }
+.termnote > button { margin-left: auto; }
 </style>
 <link rel="stylesheet" href="/vendor/xterm/xterm.css">
 </head>
@@ -511,6 +516,7 @@ function liveFor(id) {
   let pending = [], timer = null;
   const flush = () => { timer = null; const bytes = pending; pending = []; if (me.stream && bytes.length) api("/api/term/in", { stream: me.stream, data: b64(bytes) }).catch(() => {}); };
   const keys = (bytes) => { pending.push(...bytes); timer ??= setTimeout(flush, 8); };
+  me.keys = keys;
   term.onData((d) => keys(new TextEncoder().encode(d)));
   term.onBinary((d) => keys(Uint8Array.from(d, (c) => c.charCodeAt(0))));
   term.onResize(({ cols, rows }) => { if (me.stream) api("/api/term/size", { stream: me.stream, cols, rows }).catch(() => {}); });
@@ -540,13 +546,16 @@ function liveFor(id) {
   };
   return me;
 }
+// The keys a phone's keyboard does not have: an agent's own questions (trust this folder? allow this?) are answered with them.
+const KEYS = [["↑", [27, 91, 65]], ["↓", [27, 91, 66]], ["←", [27, 91, 68]], ["→", [27, 91, 67]], ["⏎", [13]], ["Esc", [27]], ["Tab", [9]], ["Ctrl+C", [3]]];
 /** The line under the terminal: how to use it, or that it ended. */
 function note() {
   const el = document.getElementById("termnote");
   if (!el || !live) return;
   el.replaceChildren(...(live.state === "ended"
     ? [h("span", {}, "The terminal is no longer shown here (it ended, was let go, or the connection dropped)."), h("button", { class: "small", onclick: () => { live.connect(); live.term.focus(); } }, "Show it again")]
-    : [h("span", {}, live.state === "connecting" ? "Connecting to the terminal…" : "Click in the terminal and type: keys go straight to it, as in Herdr. It is the same terminal, and takes this window's size.")]));
+    : [live.state === "on" ? h("div", { class: "keybar" }, KEYS.map(([label, bytes]) => h("button", { class: "small", onclick: () => { live.keys(bytes); if (!touch) live.term.focus(); } }, label))) : null,
+       h("span", {}, live.state === "connecting" ? "Connecting to the terminal…" : "Click in the terminal and type: keys go straight to it, as in Herdr. It is the same terminal, and takes this window's size.")].filter(Boolean)));
 }
 
 function desk() {
