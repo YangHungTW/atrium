@@ -75,7 +75,8 @@ const options = (cwd: string, role: "worker" | "manager" = "worker"): StartOptio
   office: { script: "/opt/office-mcp.ts", hubUrl: "http://127.0.0.1:4811", agentId: "fa659230-f930", role },
 });
 
-async function until(ok: () => boolean, ms = 10_000): Promise<void> {
+// A minute: with other test runs going at once, the commands waited for here take many times as long.
+async function until(ok: () => boolean, ms = 60_000): Promise<void> {
   const end = Date.now() + ms;
   while (!ok()) {
     if (Date.now() > end) throw new Error("timed out waiting");

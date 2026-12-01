@@ -248,7 +248,10 @@ test("a routine for a project goes to its team, made for it; closing an office t
   assert.equal(shop.team, true);
   assert.match(hub.setGoal(desk.id, "shop", "Sell without losing a cart."), /The goal of shop is kept/);
   assert.match(hub.setRoutine(desk.id, "nowhere", "03:00", "x"), /No routine was set/);
-  hub.runRoutines(new Date(Date.now() + 24 * 3600_000));
+  // Tomorrow at noon, whatever the clock says now: before 03:00 the routine would not be due at this hour tomorrow either.
+  const noon = new Date(Date.now() + 24 * 3600_000);
+  noon.setHours(12, 0, 0, 0);
+  hub.runRoutines(noon);
   await tick();
   const lead = hub.managerOf(shop.id)!;
   assert.ok(lead);
