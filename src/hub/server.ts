@@ -194,6 +194,8 @@ const server = createServer(async (req, res) => {
   try {
     const local = isLoopback(req.socket.remoteAddress), host = String(req.headers.host ?? "").toLowerCase(), origin = req.headers.origin;
     const session = cookieOf(req.headers.cookie, SESSION_COOKIE);
+    // Reached through a tunnel that speaks HTTPS to the browser: the session then travels over HTTPS only.
+    const secure = req.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
     if (local) {
       if (!HOSTS.has(host)) return json(res, 403, { error: "this hub does not answer to that host (OPENPLAN_HOSTS)" });
       if (origin !== undefined && !HOSTS.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
@@ -212,7 +214,7 @@ const server = createServer(async (req, res) => {
         if (wait) return json(res, 429, { error: `too many wrong passwords: wait ${Math.ceil(wait / 60)} min` });
         const token = login.signIn(String((await readJson(req)).password ?? ""), from);
         if (!token) return json(res, 401, { error: "wrong password" });
-        res.setHeader("set-cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}`);
+        res.setHeader("set-cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}${secure}`);
         return json(res, 200, { ok: true });
       }
       if (!login.signedIn(session)) {
@@ -225,7 +227,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/login") return json(res, 200, loginView(local));
     if (req.method === "POST" && url.pathname === "/api/login/out") {
       login.signOut(session);
-      res.setHeader("set-cookie", `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+      res.setHeader("set-cookie", `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`);
       return json(res, 200, { ok: true });
     }
     if (req.method === "POST" && url.pathname === "/api/login/set") {
