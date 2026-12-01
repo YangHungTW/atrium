@@ -80,6 +80,8 @@ export interface StartOptions {
   readOnly?: boolean;
   /** What the agent may use without asking besides the office tools, as its CLI names permissions (Claude Code's rules). */
   allow?: string[];
+  /** Extra directories the agent may read (never write), such as uploaded user attachments. */
+  readDirs?: string[];
   /** The agent may read the user's own browser, where the vendor's CLI can (Claude Code). */
   chrome?: boolean;
   /** The employee's name, for runtimes that show agents by name (Herdr). */
@@ -194,6 +196,15 @@ export interface Attachment {
   /** Absolute path on this computer so agents on any platform can read it directly. */
   path: string;
 }
+
+/** Browser-facing attachment metadata (never includes the local filesystem path). */
+export type PublicAttachment = Omit<Attachment, "path">;
+
+/** Browser-facing task shape returned in snapshots and HTTP responses. */
+export type PublicTask = Omit<Task, "attachments"> & { attachments?: PublicAttachment[] };
+
+/** Browser-facing plan shape returned in snapshots. */
+export type PublicPlan = Omit<Plan, "attachments"> & { attachments?: PublicAttachment[] };
 
 /** Stored metadata for an uploaded file, before and after a task claims it. */
 export interface UploadRecord {
@@ -451,6 +462,8 @@ export interface Plan {
   proposedBy: string;
   /** The user's request the plan follows from, see Task.forTask. */
   forTask?: string;
+  /** User attachments carried from the originating request into every scheduled item. */
+  attachments?: Attachment[];
   /** The office of the manager who proposed it; absent: the main office. */
   officeId?: string;
   /**
@@ -535,6 +548,8 @@ export interface Referral {
   fromName: string;
   toOfficeId: string;
   text: string;
+  /** User attachments carried from the asking office's task into the receiving office's task. */
+  attachments?: Attachment[];
   createdAt: number;
 }
 

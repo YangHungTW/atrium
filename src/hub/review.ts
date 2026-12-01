@@ -2,7 +2,7 @@
 // the office holds (acceptance criteria, the command it ran itself and how that ended, the
 // verdict of whoever checked it) next to exactly what the item changed, and the whole
 // difference that Land would merge. Read off the plan and git; nothing is kept here.
-import type { Employee, Plan, PlanItem } from "../core/types.ts";
+import type { Employee, Plan, PlanItem, PublicPlan } from "../core/types.ts";
 import { branchExists, tryGit } from "./git.ts";
 
 export interface DiffLine { t: " " | "+" | "-"; o?: number; n?: number; s: string }
@@ -134,12 +134,12 @@ export interface Review {
   totals: { files: number; add: number; del: number; flagged: number; unproven: number };
 }
 
-export function listReviews(plans: Plan[], officeName?: (p: Plan) => string): { id: string; title: string; status: Plan["status"]; landed: boolean; items: number; updatedAt: number; office?: string }[] {
+export function listReviews(plans: (Plan | PublicPlan)[], officeName?: (p: Plan | PublicPlan) => string): { id: string; title: string; status: Plan["status"]; landed: boolean; items: number; updatedAt: number; office?: string }[] {
   return plans.filter((p) => p.status !== "proposed").sort((a, b) => b.updatedAt - a.updatedAt)
     .map((p) => ({ id: p.id, title: p.title, status: p.status, landed: Boolean(p.landed?.at), items: p.items.length, updatedAt: p.updatedAt, office: officeName?.(p) }));
 }
 
-export function reviewOf(plan: Plan, employees: Employee[] = [], office?: string): Review {
+export function reviewOf(plan: Plan | PublicPlan, employees: Employee[] = [], office?: string): Review {
   const repos = plan.repos ?? [];
   const stopped = plan.status === "done" || plan.status === "blocked";
   const landed = Boolean(plan.landed?.at);

@@ -2,7 +2,7 @@
 // arguments that give it the office tools and, for the manager, read-only mode.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import type { Platform, StartOptions } from "../core/types.ts";
 
@@ -35,9 +35,13 @@ export const CHROME_READS = ["tabs_context_mcp", "list_connected_browsers", "sel
 
 export function vendorArgs(platform: Platform, dir: string, opts: StartOptions): string[] {
   const env = { ATRIUM_HUB_URL: opts.office.hubUrl, ATRIUM_AGENT_ID: opts.office.agentId, ATRIUM_ROLE: opts.office.role };
+  const readDirs = [...new Set((opts.readDirs ?? []).filter(Boolean).map((d) => resolve(d)))];
   mkdirSync(dir, { recursive: true });
   if (platform === "claude") {
     const mcp = join(dir, "mcp.json"), settings = join(dir, "settings.json");
+    // Absolute path rules in Claude Code use a double leading slash: Read(//path/**).
+    // Granted read-only across every role (worker, read-only desk/manager, and dontAsk post); never Edit/Write.
+    const readRules = readDirs.map((d) => `Read(/${d}/**)`);
     writeFileSync(mcp, JSON.stringify({ mcpServers: { ...opts.mcp, office: { command: process.execPath, args: [opts.office.script], env } } }));
     // Only the project's settings plus these: the user's plugins cost ~100k tokens a turn.
     writeFileSync(settings, JSON.stringify({
@@ -45,10 +49,10 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
       // land would send the suggestion (a slash command, a dialog) instead of the task.
       promptSuggestionEnabled: false,
       // The office tools are the office's own: never a question for the user, also in plan mode.
-      // Besides them, what the user allowed whoever holds this post (StartOptions.allow).
-      permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...(opts.allow ?? [])] },
+      // Besides them, read-only attachment folders and what the user allowed whoever holds this post (StartOptions.allow).
+      permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...readRules, ...(opts.allow ?? [])] },
     }));
-    const args = ["--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "project", "--settings", settings, "--allowedTools", ["mcp__office", ...(opts.chrome ? CHROME_READS : [])].join(",")];
+    const args = ["--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "project", "--settings", settings, "--allowedTools", ["mcp__office", ...(opts.chrome ? CHROME_READS : []), ...readRules].join(",")];
     // The user's plugins stay off; the browser is Claude Code's own and comes with this alone.
     args.push(opts.chrome ? "--chrome" : "--no-chrome");
     // A manager's work goes through the office: no sub-agents of its own, which the office would neither see nor record.
@@ -62,6 +66,8 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
   }
   if (platform === "codex") {
     const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(",")}}`;
+    // Codex's read-only and workspace-write sandboxes already allow reading local files;
+    // do NOT pass --add-dir for readDirs because --add-dir grants writable access.
     const args = [
       // A shared Codex daemon would run its commands outside herdr-core's terminal.
       "--no-daemon",
@@ -82,7 +88,8 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     // Pi reads MCP servers from files in the project or the home folder; an extension loaded for
     // this run adds the office's without writing into either. "direct": the tools are declared
     // to the model like its own. Pi asks no permission questions and has no read-only mode, so
-    // the manager is simply given no tool that writes.
+    // the manager is simply given no tool that writes. Pi's read tool reads any local path directly,
+    // so readDirs needs no extra flag.
     const ext = join(dir, "office.ts");
     writeFileSync(ext, `export default function (pi) {\n  pi.registerMcpServer("office", ${JSON.stringify({ command: process.execPath, args: [opts.office.script], env, exposure: "direct", description: "The Atrium office: colleagues, tasks, reports." })});\n}\n`);
     const args = ["-e", ext];
@@ -95,9 +102,13 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
   // environment (launchEnv). The rest holds for this run only and is never saved: the office
   // tools need no question, the folder the hub chose is trusted, and the manager, whose plan
   // mode would hold back the office tools too, is instead refused every write and command.
+  // Extra readDirs (uploads) are added to trustedWorkspaces for reading while keeping writes denied.
+  const deny = opts.readOnly
+    ? ["write_file(*)", "command(*)"]
+    : readDirs.flatMap((d) => [`write_file(${d}/**)`, `edit_file(${d}/**)`]);
   const settings = {
-    permissions: { allow: ["mcp(office/*)"], ...(opts.readOnly ? { deny: ["write_file(*)", "command(*)"] } : {}) },
-    trustedWorkspaces: [...new Set([opts.cwd, repositoryOf(opts.cwd)])],
+    permissions: { allow: ["mcp(office/*)"], ...(deny.length ? { deny } : {}) },
+    trustedWorkspaces: [...new Set([opts.cwd, repositoryOf(opts.cwd), ...readDirs])],
   };
   const args = ["--settings", JSON.stringify(settings)];
   if (!opts.readOnly) args.push("--mode", "auto");

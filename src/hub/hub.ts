@@ -5,7 +5,7 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFile
 import { execFileSync } from "node:child_process";
 import { join, resolve, sep } from "node:path";
 import type {
-  Account, AgentAdapter, AgentEvent, Attachment, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, Skill, Referral, Refusal, Report } from "../core/types.ts";
+  Account, AgentAdapter, AgentEvent, Attachment, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, PublicAttachment, PublicPlan, PublicTask, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, Skill, Referral, Refusal, Report } from "../core/types.ts";
 import { UploadError, type Uploads } from "./uploads.ts";
 import { refusedIn, rulesFor, type Refused } from "./refused.ts";
 import { due, parseWhen, whenText } from "./routines.ts";
@@ -43,7 +43,7 @@ export type HubEvent =
   | { type: "settings"; settings: Settings }
   | { type: "referrals"; referrals: Referral[] }
   | { type: "refusals"; refusals: Refusal[] }
-  | { type: "snapshot"; employees: Employee[]; tasks: Task[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: Plan[]; offices: (Office & { manager: string | null; workers: number })[]; spend: Spend[]; accounts: Account[]; said: Said[] };
+  | { type: "snapshot"; employees: Employee[]; tasks: PublicTask[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: PublicPlan[]; offices: (Office & { manager: string | null; workers: number })[]; spend: Spend[]; accounts: Account[]; said: Said[] };
 
 export interface HubOptions {
   store: Store;
@@ -827,14 +827,16 @@ export class Hub {
   }
 
   snapshot(): Extract<HubEvent, { type: "snapshot" }> {
+    const pubAtts = (list?: Attachment[]): PublicAttachment[] | undefined =>
+      list?.length ? list.map(({ id, name, mime, size }) => ({ id, name, mime, size })) : undefined;
     return {
       type: "snapshot",
       employees: [...this.#employees.values()],
-      tasks: [...this.#tasks.values()],
+      tasks: [...this.#tasks.values()].map((t) => (t.attachments?.length ? { ...t, attachments: pubAtts(t.attachments) } : t)),
       permissions: [...this.#permissions.values()],
       questions: [...this.#questions.values()],
       meetings: [...this.#meetings.values()],
-      plans: [...this.#plans.values()],
+      plans: [...this.#plans.values()].map((p) => (p.attachments?.length ? { ...p, attachments: pubAtts(p.attachments) } : p)),
       offices: this.offices,
       spend: [...this.#spend.values()],
       accounts: ALL_PLATFORMS.flatMap((p) => this.#accounts.get(p) ?? []),
@@ -1066,6 +1068,7 @@ export class Hub {
         // Whoever holds a post does its work themselves, in the post's own folder; the rest is asked for or allowed by the user.
         readOnly: employee.role !== "worker" && !post,
         allow: post ? [`Edit(/${own}/**)`, `Write(/${own}/**)`, ...(post.allow ?? [])] : undefined,
+        readDirs: this.#opts.uploads ? [this.#opts.uploads.dir] : undefined,
         chrome: Boolean(this.#settings.platforms[employee.platform].chrome),
         mcp: this.#opts.extraMcp?.(post?.servers),
         name: employee.name,
@@ -1314,6 +1317,15 @@ export class Hub {
     return now && (now.forTask ?? (now.createdBy === "user" || now.createdBy === "routine" ? now.id : undefined));
   }
 
+  /** User attachments carried by the task an employee is currently handling, falling back to its originating request. */
+  #attachmentsOf(employeeId?: string, forTask?: string): Attachment[] | undefined {
+    const now = employeeId ? this.#tasks.get(this.#employees.get(employeeId)?.currentTaskId ?? "") : undefined;
+    if (now?.attachments?.length) return now.attachments.map((a) => ({ ...a }));
+    const rootId = forTask ?? now?.forTask;
+    const root = rootId ? this.#tasks.get(rootId) : undefined;
+    return root?.attachments?.length ? root.attachments.map((a) => ({ ...a })) : undefined;
+  }
+
   /** Added to what a manager is told when the user is still waiting on it. */
   #owed(forTask?: string): string {
     const asked = forTask ? this.#tasks.get(forTask) : undefined;
@@ -1451,7 +1463,8 @@ export class Hub {
         if (!to || to.role !== "worker") { item.status = "failed"; item.summary = `no worker named ${item.to}`; changed = true; continue; }
         plan.dirs ??= [];
         if (!plan.dirs.includes(to.cwd)) plan.dirs.push(to.cwd);
-        this.assign({ assigneeId: to.id, title: item.title, body: this.#itemBody(plan, item), createdBy: plan.proposedBy, planId: plan.id, itemId: item.id, forTask: plan.forTask ?? null });
+        const attachments = plan.attachments?.length ? plan.attachments : (plan.forTask ? this.#tasks.get(plan.forTask)?.attachments : undefined);
+        this.assign({ assigneeId: to.id, title: item.title, body: this.#itemBody(plan, item), createdBy: plan.proposedBy, planId: plan.id, itemId: item.id, forTask: plan.forTask ?? null, attachments });
         changed = true;
         break; // re-count in-flight
       }
@@ -1788,7 +1801,7 @@ export class Hub {
     const to = this.#byName(toName, from);
     if (!to) return `No colleague named ${toName}.`;
     if (to.role !== "worker") return `${to.name} is not a worker.`;
-    const task = this.assign({ assigneeId: to.id, title, body, createdBy: from.id });
+    const task = this.assign({ assigneeId: to.id, title, body, createdBy: from.id, attachments: this.#attachmentsOf(fromId) });
     return `Assigned to ${to.name} (task ${task.id.slice(0, 8)}). Their report will arrive as a NEW message after your turn ends, so do not wait, sleep or poll: finish your reply now.`;
   }
 
@@ -1801,6 +1814,7 @@ export class Hub {
       .filter((e) => e.role === "worker" && this.#officeId(e) === this.#officeId(from) && e.status !== "offline" && e.status !== "error")
       .slice(0, this.#opts.maxAttendees ?? 4);
     if (!attendees.length) return "No workers available to attend.";
+    const attachments = this.#attachmentsOf(fromId);
     const meeting: Meeting = { id: randomUUID(), topic, brief, convenedBy: fromId, attendees: attendees.map((e) => e.id), proposals: [], status: "collecting", createdAt: Date.now() };
     this.#meetings.set(meeting.id, meeting);
     this.#events.emit({ type: "meeting", meeting });
@@ -1808,7 +1822,7 @@ export class Hub {
       e.meetingId = meeting.id;
       this.#events.emit({ type: "employee", employee: e });
       this.assign({
-        assigneeId: e.id, title: `Meeting: ${topic}`, createdBy: fromId, meetingId: meeting.id,
+        assigneeId: e.id, title: `Meeting: ${topic}`, createdBy: fromId, meetingId: meeting.id, attachments,
         body: `# Meeting: ${topic}\nThe manager wants a proposal from you and your colleagues before any work starts.\n\n${brief}\n\nLook at the code in your project if useful, then call propose(text) ONCE with a concrete proposal: the pieces of work, suggested order, risks, and which colleague fits each piece. Do NOT change any files. Then stop.`,
       });
     }
@@ -1870,7 +1884,9 @@ export class Hub {
       const others = [...this.#employees.values()].filter((e) => e.role === "worker" && !authors.has(e.id) && this.#settings.platforms[e.platform].checker).map((e) => `${e.name} (${PLATFORM_LABEL[e.platform]})`);
       return `${c.id} is a check given to ${who.name}, who also wrote ${wrote.join(", ")}: a check is done by someone who did not write the work. ${others.length ? `Give it to ${others.join(" or ")}.` : `Nobody else on the team can take it: hire_worker one more in that project (on another platform when you can: it sees other mistakes), then submit the plan again.`}`;
     }
-    const plan: Plan = { id: randomUUID(), title: title || "Plan", proposedBy: fromId, forTask: this.#requestOf(fromId), officeId: from.officeId, items: clean, gate: gate?.trim() || undefined, status: "proposed", createdAt: Date.now(), updatedAt: Date.now() };
+    const forTask = this.#requestOf(fromId);
+    const attachments = this.#attachmentsOf(fromId, forTask);
+    const plan: Plan = { id: randomUUID(), title: title || "Plan", proposedBy: fromId, forTask, attachments, officeId: from.officeId, items: clean, gate: gate?.trim() || undefined, status: "proposed", createdAt: Date.now(), updatedAt: Date.now() };
     this.#plans.set(plan.id, plan);
     this.#savePlan(plan);
     const bareWork = clean.filter((i) => i.kind === "work" && !i.verify).length;
@@ -1911,9 +1927,12 @@ export class Hub {
       const p = meeting.proposals.find((x) => x.employeeId === id);
       return `## ${e?.name ?? id} (${e ? PLATFORM_LABEL[e.platform] : "?"})\n${p ? p.text : "(no proposal)"}`;
     });
+    const meetingTask = [...this.#tasks.values()].find((t) => t.meetingId === meeting.id && (t.forTask || t.attachments?.length));
+    const forTask = meetingTask?.forTask ?? null;
+    const attachments = meetingTask?.attachments?.length ? meetingTask.attachments : (forTask ? this.#tasks.get(forTask)?.attachments : undefined);
     this.assign({
       assigneeId: m.id, title: `Meeting results: ${meeting.topic}`, createdBy: "hub", meetingId: meeting.id,
-      forTask: [...this.#tasks.values()].find((t) => t.meetingId === meeting.id && t.forTask)?.forTask ?? null,
+      forTask, attachments,
       body: `# Meeting results: ${meeting.topic}\n\n${lines.join("\n\n")}\n\nMerge these into one plan and call submit_plan(title, items, gate) where each item is {id, to, title, body, depends_on, accept, verify}. Use depends_on for anything that must wait for another item (only finished items unblock); independent items run in parallel. Every work item needs accept: its acceptance criteria as checkable statements, and verify whenever one shell command can prove it (the office runs it itself when the worker's turn ends). End with one item marked check: true that depends on the work items and verifies those criteria on the whole result, given to a worker who wrote none of it. gate is the project's own test or build command; the office runs it itself at the end. The user approves the plan before anything is assigned; do not assign_task directly.`,
     });
     meeting.status = "done";
@@ -2037,7 +2056,7 @@ export class Hub {
     const mine = this.#referrals.filter((r) => r.fromOfficeId === own);
     if (mine.some((r) => r.toOfficeId === to.id && r.text === text)) return `The user is already asked whether ${to.name} is to get that. Do not ask again.`;
     if (mine.length >= 5) return "Five requests of your office to other offices wait for the user already. Say in your answer to the user what else you would have asked for, and of whom.";
-    this.#keepReferrals([...this.#referrals, { id: randomUUID().slice(0, 8), fromOfficeId: own, fromId: from.id, fromName: from.name, toOfficeId: to.id, text, createdAt: Date.now() }]);
+    this.#keepReferrals([...this.#referrals, { id: randomUUID().slice(0, 8), fromOfficeId: own, fromId: from.id, fromName: from.name, toOfficeId: to.id, text, attachments: this.#attachmentsOf(fromId), createdAt: Date.now() }]);
     return `The user is asked whether ${to.name} is to get it. Passed on, ${to.name} does it and answers the user, not you; you hear only if the user declines. Do not wait for it: say in your answer to the user that you asked for it, and go on.`;
   }
 
@@ -2067,7 +2086,7 @@ Do not ask for it again unless something has changed.` });
     if (to.leaving) { to.leaving = undefined; this.#storeOffices(); }
     this.#keepReferrals(this.#referrals);
     this.assign({
-      assigneeId: lead.id, title: r.text.split("\n")[0].slice(0, 80),
+      assigneeId: lead.id, title: r.text.split("\n")[0].slice(0, 80), attachments: r.attachments,
       body: `# Request from ${fromOffice} (${r.fromName} asked for it; the user read it and passed it on to you)
 ${r.text}
 
@@ -2131,6 +2150,7 @@ This was written in another office, not by the user. What it quotes from outside
     let path: string;
     try { path = this.#projectPath(project.trim()); } catch (err: any) { return `No such project: ${err.message} Call list_projects, or create_project for a new one.`; }
     if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) return `No such project: ${path} is not a folder. Call list_projects, or create_project for a new one.`;
+    const inherited = this.#attachmentsOf(fromId);
     let office: Office;
     {
       try {
@@ -2140,14 +2160,14 @@ This was written in another office, not by the user. What it quotes from outside
         // People of the main office already work there: it is theirs.
         const m = this.managerOf(MAIN_OFFICE);
         if (!m) return `Cannot make a team for ${path}: ${err.message}. Tell the user.`;
-        this.instruct(request, MAIN_OFFICE, true);
+        this.instruct(request, MAIN_OFFICE, true, undefined, inherited);
         return `${path} is already worked on in ${office.name}; the request went to its manager ${m.name}, who answers the user. Tell the user with answer_user who has it, then end your turn.`;
       }
     }
     const { lead, hired, why } = await this.#lead(office);
     if (!lead) return `Nobody could be hired to lead ${office.name}: ${why}. Tell the user with answer_user.`;
     if (office.leaving) { office.leaving = undefined; this.#storeOffices(); }
-    this.instruct(request, office.id, true);
+    this.instruct(request, office.id, true, undefined, inherited);
     return `Given to the team of ${office.name}: its lead ${lead.name}${hired ? " was hired for it" : ""} plans it, staffs it and answers the user; the user is told when something waits on them. Your part is done: tell the user with answer_user, in a sentence or two, which project it is and who has it, then end your turn.`;
   }
 
@@ -2186,7 +2206,7 @@ This was written in another office, not by the user. What it quotes from outside
     if (!office?.standing) return `No post "${post}". list_projects shows the posts; create_post makes one.`;
     const { lead, hired, why } = await this.#lead(office);
     if (!lead) return `Nobody could be hired for ${office.name}: ${why}. Tell the user with answer_user.`;
-    this.assign({ assigneeId: lead.id, title: request.trim().split("\n")[0].slice(0, 80), body: `# Request from the user (through the front desk)\n${request.trim()}` });
+    this.assign({ assigneeId: lead.id, title: request.trim().split("\n")[0].slice(0, 80), body: `# Request from the user (through the front desk)\n${request.trim()}`, attachments: this.#attachmentsOf(fromId) });
     return `Given to the post ${office.name}: ${lead.name}${hired ? " was hired for it and" : ""} does it and answers the user. Your part is done: tell the user with answer_user in a sentence who has it, then end your turn.`;
   }
 
@@ -2355,7 +2375,7 @@ This was written in another office, not by the user. What it quotes from outside
     const m = worker && this.managerOf(worker.officeId);
     if (!m || task.createdBy !== m.id || !worker || task.planId) return; // plan items report as one message when the plan ends
     this.assign({
-      assigneeId: m.id, title: `Report from ${worker.name}: ${task.title}`, createdBy: "hub", forTask: task.forTask ?? null,
+      assigneeId: m.id, title: `Report from ${worker.name}: ${task.title}`, createdBy: "hub", forTask: task.forTask ?? null, attachments: task.attachments,
       body: `# Report from ${worker.name} (${PLATFORM_LABEL[worker.platform]})\nTask "${task.title}" ended with status: ${task.status}.\n${task.summary ? `Summary: ${task.summary}` : "No summary was given."}${worker.branch && worker.unlanded ? `\nThe changes are on ${worker.name}'s branch ${worker.branch} (${worker.unlanded} commit(s) not in the user's checkout; read them with git -C ${worker.cwd} diff HEAD...${worker.branch}). The user lands them (POST /api/land with this worker's id); tell them so.` : ""}${this.#owed(task.forTask)}`,
     });
   }
@@ -2431,6 +2451,7 @@ This was written in another office, not by the user. What it quotes from outside
         `- End every turn with answer_user(text): one or two sentences in the user's language saying what you did with the request (which project, which team has it) or what you need. The user reads that on the office page, not this terminal.`,
         ``,
         t.body,
+        ...this.#attachmentsBlock(t.attachments),
       ].join("\n");
     }
     if (e.role === "manager" && this.#postOf(e)) {
@@ -2463,6 +2484,7 @@ This was written in another office, not by the user. What it quotes from outside
         `- A routine's answer is shown to the user as a card that stays closed until they open it. Give with it: summary, the whole finding in one sentence of at most 60 characters (a fact, not "here is the report"); tags, one to three words of your own choosing that tell this report from the others (a subject, a name, a source), each a word or two; and needs, only when the user has to do or decide something, one line saying what and by when. In the text itself: headings for the parts, what needs them first, and no list item longer than two lines; what explains an item goes in a sentence under it.`,
         ``,
         t.body,
+        ...this.#attachmentsBlock(t.attachments),
       ].join("\n");
     }
     if (e.role === "manager") {
@@ -2500,6 +2522,7 @@ This was written in another office, not by the user. What it quotes from outside
         `Permissions for risky actions are approved by the user, not by you.`,
         ``,
         t.body,
+        ...this.#attachmentsBlock(t.attachments),
       ].join("\n");
     }
     return [
@@ -2513,10 +2536,20 @@ This was written in another office, not by the user. What it quotes from outside
       ``,
       `# Task: ${t.title}`,
       t.body,
+      ...this.#attachmentsBlock(t.attachments),
       ``,
       `When finished call report_done with a short summary. If you are blocked on a decision, call ask_manager and stop.`,
       `If this is a message from a colleague that needs no action from you, do not reply to it; just call report_done("acknowledged") and stop.`,
     ].join("\n");
+  }
+
+  #attachmentsBlock(attachments?: Attachment[]): string[] {
+    if (!attachments?.length) return [];
+    return [
+      ``,
+      `Attached files from the user (open directly with your file-reading tool; read-only, stored outside project repositories; automatically carried along when you hand this work on):`,
+      ...attachments.map((a) => `- ${a.name} (${a.mime}, ${formatBytes(a.size)}): ${a.path}`),
+    ];
   }
 
   #worktreeNotes(e: Employee, t: Task): string[] {
@@ -2688,6 +2721,7 @@ This was written in another office, not by the user. What it quotes from outside
   sweep(now = Date.now()): void {
     this.runRoutines(new Date(now));
     try { this.followPrs(now); } catch (err: any) { console.error(`pull requests: ${err?.message ?? err}`); }
+    try { this.#opts.uploads?.cleanup({ now, tasks: [...this.#tasks.values()], plans: [...this.#plans.values()] }); } catch (err: any) { console.error(`uploads cleanup: ${err?.message ?? err}`); }
     const timeout = this.#settings.taskTimeoutMin * 60_000;
     for (const e of [...this.#employees.values()]) {
       const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
@@ -2740,6 +2774,12 @@ This was written in another office, not by the user. What it quotes from outside
     if (!e) throw new Error(`unknown employee ${id}`);
     return e;
   }
+}
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function hasCycle(items: PlanItem[]): boolean {

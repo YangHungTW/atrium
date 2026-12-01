@@ -503,6 +503,16 @@ office looks at the request every minute:
 Opening and merging are your steps each time; the office never pushes to a branch other than
 the plan's own.
 
+**Attachments.** Files attached to a request on the office page are stored under
+`<ATRIUM_DATA>/uploads/<id>/<safeName>` (outside every project repository and git worktree, so
+they are never committed into a project) and carried automatically from the front desk through
+leads, meetings, plans, referrals and workers. Every agent is granted read-only access to the
+uploads folder. Defaults: 25 MB per file, 10 files per message, 2 GB total quota; unattached
+uploads are removed after 24 hours, and attached files are removed 30 days after their task
+and plan finish (files belonging to active tasks or plans are never removed). Override with
+`ATRIUM_UPLOAD_MAX_MB`, `ATRIUM_UPLOAD_MAX_FILES`, `ATRIUM_UPLOAD_QUOTA_MB` and
+`ATRIUM_UPLOAD_RETENTION_DAYS` (`0` keeps attached files indefinitely).
+
 ## Settings
 
 The panel's "settings" view changes these while the office runs; the hub goes by them from
