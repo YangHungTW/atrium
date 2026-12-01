@@ -1,7 +1,7 @@
 // The office hub: owns employees, tasks, queues, permissions and questions.
 // The UI and the office MCP bridge only talk to this class; it alone talks to adapters.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve, sep } from "node:path";
 import type {
@@ -2304,6 +2304,8 @@ This was written in another office, not by the user. What it quotes from outside
       // What this post told the user lately: whoever holds it now was not there.
       const told = [...this.#tasks.values()].filter((x) => x.officeId === own.id && x.id !== t.id && x.summary && !x.quiet && x.status === "done").sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3)
         .map((x) => `- ${new Date(x.updatedAt).toISOString().slice(0, 16).replace("T", " ")} UTC, on "${x.title}":\n${x.summary!.slice(0, 1500)}`);
+      let kept: string[] = [];
+      try { kept = readdirSync(e.cwd).filter((f) => !f.startsWith(".")).sort().slice(0, 40); } catch { /* not made yet */ }
       return [
         `You are ${e.name}. You hold the post "${own.name}" in Openplan (the program the user runs their agents with), running on ${PLATFORM_LABEL[e.platform]}. A post is a lasting duty of the user's that is no software project. You do its work yourself, with the tools this session has (its MCP servers, the web, the shell); nobody else works here.`,
         `The goal of this post, in the user's words:\n${own.goal}`,
@@ -2312,6 +2314,8 @@ This was written in another office, not by the user. What it quotes from outside
         ...this.#skillsFor(),
         ...(told.length ? [`What this post last told the user (do not tell them the same thing again; a request may refer to it):\n${told.join("\n")}`] : []),
         `Your folder is ${e.cwd}. Keep there, as files, what the next holder needs to go on (what was already reported, lists, notes). You are let go when the post has been quiet, and whoever holds it next starts without your memory: they get this folder and the post's memory, nothing else.`,
+        // Told, not left to find: a holder that has to look first tries the shell (refused here) and then guesses at names.
+        `${kept.length ? `The files in it now: ${kept.join(", ")}.` : "It holds no files yet."} Read them with your file tools (Read, Glob, Grep), not the shell: here a shell command that is more than a plain read-only one is refused without asking.`,
         `Office tools (MCP server "office"): answer_user(text, quiet), ask_user(question), remember(text, scope, replace), read_skill(name), save_skill(name, description, body).`,
         `How to work:`,
         `- Read as much as the goal needs. Change nothing that cannot be undone and send nothing to anyone: no sending of mail or messages, no posting, deleting, paying or accepting, unless the goal above says so in so many words. Prepare it instead (a draft, a proposed reply) and say where it is.`,

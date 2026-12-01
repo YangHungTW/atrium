@@ -3,7 +3,7 @@
 // agent who is hired when work comes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
@@ -158,6 +158,8 @@ test("a post: a goal and no project; its holder is hired when work comes, works 
   assert.deepEqual(Object.keys(a.started!.mcp!), ["tracker", "gmail"]);
   assert.deepEqual(a.started!.allow, [`Edit(/${holder.cwd}/**)`, `Write(/${holder.cwd}/**)`, "mcp__gmail__gmail_search", "WebSearch"]);
   assert.match(a.prompts[0], /You hold the post "Mail"[\s\S]*The goal of this post, in the user's words:\nSave me the time I spend reading mail\.[\s\S]*# Request from the user \(through the front desk\)\nWhat needs me today\?/);
+  assert.match(a.prompts[0], /It holds no files yet\. Read them with your file tools \(Read, Glob, Grep\), not the shell/);
+  writeFileSync(join(holder.cwd, "seen.md"), "- two mails\n");
   // Every briefing ends with the language the user reads; the setting changes it for whoever is told next.
   assert.match(a.prompts[0], /\nLanguage: write everything the user reads [^\n]* in English\.$/);
 
@@ -185,6 +187,8 @@ test("a post: a goal and no project; its holder is hired when work comes, works 
   await tick();
   assert.match(adapters[2].prompts[0], /\nLanguage: the user reads Traditional Chinese[^\n]*$/);
   assert.match(adapters[2].prompts[0], /What this post last told the user[\s\S]*Two mails need you\./);
+  // And which files the one before left, so that it reads them instead of searching for them.
+  assert.match(adapters[2].prompts[0], /The files in it now: seen\.md\./);
 });
 
 test("a routine of a post hires its holder each time, and an answer with nothing new is kept quiet", async () => {
