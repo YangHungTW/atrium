@@ -121,3 +121,29 @@ test("the refusal is read in the user's language, and stays on the page long eno
   assert.equal(lasts("x".repeat(5000)), 30000);
   assert.match(page, /toastTimer = setTimeout\(\(\) => box\.replaceChildren\(\), bad \? lasts\(text\) : 2800\)/);
 });
+
+test("the toast is as wide as the screen lets it be, and keeps off the box to write in", () => {
+  const page = file("office.html");
+  const rule = (selector: string) => page.match(new RegExp(`^${selector.replace(/[.#>]/g, "\\$&")} \\{([^}]*)\\}`, "m"))?.[1] ?? "";
+  // Hung at the middle by its left edge, a place has half the screen to be wide in: 195px of a 390px phone.
+  const place = rule("#toast");
+  assert.doesNotMatch(place, /left:\s*50%|translateX/);
+  assert.match(place, /left: 0; right: 0;/);
+  assert.match(place, /display: flex; justify-content: center; padding: 0 4vw;/, "4% of the screen is left on either side");
+  assert.match(place, /pointer-events: none/, "what is beside the note can still be pressed");
+  const note = rule("#toast > div");
+  assert.match(note, /max-width: 560px/);
+  assert.match(note, /pointer-events: auto; cursor: pointer/, "the note can be clicked away, and looks it");
+  // High, under the header: on a phone always, elsewhere when low would cover the box to write in.
+  assert.match(rule("#toast.high"), /bottom: auto; top: calc\(var\(--top, 56px\) \+ 8px\)/);
+  assert.match(page, /@media \(max-width: 700px\) \{ #toast \{ bottom: auto; top: calc\(var\(--top, 56px\) \+ 8px\); \} \}/);
+
+  const covers = new Function(`${page.match(/^function covers\([^\n]*$/m)?.[0] ?? ""}; return covers;`)() as (a: object, b: object) => boolean;
+  const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
+  assert.equal(covers(box(98, 604, 293, 826), box(12, 794, 378, 838)), true, "as it was found: the note lay on the box to write in");
+  assert.equal(covers(box(16, 64, 374, 180), box(12, 794, 378, 838)), false);
+  assert.equal(covers(box(0, 0, 10, 10), box(10, 0, 20, 10)), false, "side by side is not on it");
+  assert.match(page, /box\.classList\.toggle\("high", \[\.\.\.document\.querySelectorAll\("\.composer, \.tray"\)\]\.some\(/);
+  assert.match(page, /settleChat\(\);\n  dodge\(\);/, "after every repaint, as the page may have changed under the note");
+  assert.match(page, /new ResizeObserver\(dodge\)\.observe\(document\.getElementById\("app"\)\)/, "and when the page changes its size without one: a box that grows");
+});
