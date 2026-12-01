@@ -121,7 +121,7 @@ const I18N = (() => {
 
     // ---- one office ----
     "{0} · {#1} worker": "{0} · {1} 位工作者", "{0} · {#1} workers": "{0} · {1} 位工作者",
-    "Close {0}? Its projects go back to Main.": "關閉 {0}？它的專案會回到 Main。", "{0} is closed.": "{0} 已關閉。",
+    "Close {0}? Its projects go back to Main.": "關閉 {0}？它的專案會回到 Main。", "Close the post {0}? Its goal, what it may use and what it has learned are deleted, and nobody does this work any more.": "關閉崗位 {0}？它的目標、可用的工具和學到的東西都會刪除，之後這件事就沒有人做了。", "Its routines are deleted with it and will no longer run: {0}.": "它的排程會一起刪除，不會再執行：{0}。", "This cannot be undone.": "這個動作無法復原。", "runs {0}": "排程 {0}", "{0} is closed.": "{0} 已關閉。",
     "every project no other office has": "所有沒被其他辦公室拿走的專案", "a post: one agent, hired when work comes": "職位：一個 agent，有工作時才僱用",
     "its projects, by folder name, separated by commas": "它的專案，寫資料夾名稱，用逗號分隔",
     "Its workers at once (0: no limit of its own)": "它同時工作的人數（0：不另設上限）",

@@ -442,6 +442,8 @@ function drawScene() {
       many() || inside ? h("span", { class: "muted small" }, empty ? "nobody here now; someone is hired when work comes" : o.manager ? o.manager + " manages" : "no manager yet") : null,
       waits ? pill(waits + " waiting for you", "warn") : null,
       working ? pill(working + " working", "info") : null,
+      // What the clock starts here, whether or not anyone is in now: an office that looks empty may still have work coming.
+      ...duties(o).map((d) => h("span", { class: "pill info", title: d.text }, tr("runs {0}").replace("{0}", d.when))),
       h("span", { class: "grow" }),
       many() && !inside ? h("button", { class: "small primary", onclick: () => go(o.id) }, "Enter") : null,
     ].filter(Boolean));
@@ -842,6 +844,17 @@ function askedOf(by) {
   const there = (t) => (t.assigneeRole ? !inside || (D.office.offices.some((o) => o.id === t.officeId) ? t.officeId : "main") === inside : mine.has(t.assigneeId));
   return D.state.tasks.filter((t) => t.createdBy === by && lead(t) && there(t) && t.status !== "cancelled").sort((a, b) => b.createdAt - a.createdAt);
 }
+/** The routines of an office that are on: what will run there by the clock. */
+const duties = (o) => (D.routines || []).filter((x) => x.enabled && (x.officeId || "main") === o.id);
+/** What is asked before an office is closed: everything that goes with it, said in so many words. */
+function closing(o) {
+  const runs = duties(o).map((d) => d.when).join("; ");
+  return [
+    tr(o.standing ? "Close the post {0}? Its goal, what it may use and what it has learned are deleted, and nobody does this work any more." : "Close {0}? Its projects go back to Main.").replace("{0}", o.name),
+    runs ? tr("Its routines are deleted with it and will no longer run: {0}.").replace("{0}", runs) : "",
+    tr("This cannot be undone."),
+  ].filter(Boolean).join(" ");
+}
 /** What followed from a request of the user's, the oldest first. */
 const followers = (t) => D.state.tasks.filter((x) => x.forTask === t.id && x.status !== "cancelled").sort((a, b) => a.createdAt - b.createdAt);
 /** A request's answers: its holder's own, and each one a manager gave later, when handed-on work came back. */
@@ -1020,7 +1033,7 @@ function officeSetup(o) {
   const save = () => act(() => api("/api/offices", { id: o.id, projects: (drafts.get(key) ?? o.projects.map(short).join(", ")).split(",").map((x) => x.trim()).filter(Boolean) }).then(() => clear(key)), "Saved.");
   return h("div", { class: "line", style: "display:block" },
     h("div", { class: "row" }, h("strong", { class: "grow" }, o.name), h("span", { class: "muted small" }, tr((o.manager || tr("no manager")) + " · " + o.workers + " worker" + (o.workers === 1 ? "" : "s"))),
-      main ? null : h("button", { class: "small danger", onclick: async () => { if (await ask("Close " + o.name + "? Its projects go back to Main.")) act(() => api("/api/offices/remove", { id: o.id }), o.name + " is closed.").then(() => { if (inside === o.id) go(null); }); } }, "Close")),
+      main ? null : h("button", { class: "small danger", onclick: async () => { if (await ask(closing(o))) act(() => api("/api/offices/remove", { id: o.id }), o.name + " is closed.").then(() => { if (inside === o.id) go(null); }); } }, "Close")),
     main ? h("div", { class: "muted small" }, "every project no other office has") : o.standing ? h("div", { class: "muted small" }, "a post: one agent, hired when work comes") : h("div", { class: "row", style: "margin-top:6px" },
       field(key, h("input", { class: "wide", value: o.projects.map(short).join(", "), placeholder: "its projects, by folder name, separated by commas", onkeydown: (e) => { if (e.key === "Enter") save(); } })),
       h("button", { class: "small", onclick: save }, "Save")),
