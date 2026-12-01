@@ -69,7 +69,7 @@ const I18N = (() => {
     "Approved. The work starts.": "已核准，開始動工。", "Review the result": "審閱成果", "Hide this; it is not answered": "隱藏這張卡；不算回答", "Write the answer first.": "先寫下回答。",
 
     // ---- work ----
-    "Work": "工作", "Nothing yet.": "還沒有。", "Answers to you": "給你的回覆", "Reports from the workers": "工作者的回報",
+    "Work": "工作", "Nothing yet.": "還沒有。", "Answers to you": "給你的回覆", "From the routines": "排程的回報", "Mark all read": "全部標為已讀", "new": "新", "Reports from the workers": "工作者的回報",
     "No answer yet.": "還沒有回覆。", "It ended without a report.": "它結束了，但沒有回報。",
 
     // ---- people ----

@@ -255,7 +255,7 @@ function paint() {
     if (el) { el.focus({ preventScroll: true }); if (sel) try { el.setSelectionRange(sel[0], sel[1]); } catch {} }
   }
   if (inTerm && live) live.term.focus();
-  const n = D ? D.needs.length : 0;
+  const n = D ? D.needs.length + unread().length : 0;
   const at = picked && D ? D.state.employees.find((e) => e.id === picked) : null;
   document.title = (n ? "(" + n + ") " : "") + (at ? tr(at.name + "'s terminal") + " · " : "") + tr("Openplan office");
 }
@@ -280,7 +280,7 @@ function render() {
     picked ? h("div", { class: "page", style: "grid-template-columns:minmax(0,1fr);padding-bottom:0" }, desk()) : null,
     !inside && !picked ? newOffice() : null,
     h("div", { class: "page" },
-      h("div", { class: "col" }, tell(), waiting()),
+      h("div", { class: "col" }, tell(), answers(), waiting()),
       h("div", { class: "col" }, work(), inside ? null : posts(), people(), inside ? thisOffice() : settings())))];
 }
 
@@ -666,23 +666,63 @@ const shownTasks = new Map();
 const TONE = { done: "ok", running: "info", failed: "bad", blocked: "bad", cancelled: "", planned: "", proposed: "warn", queued: "" };
 const ago = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return tr(m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"); };
 
+/**
+ * What was asked of whoever leads an office (by the user, or by a routine), newest first.
+ * Kept with the task who it was for, so an answer is still here after its team was let go.
+ */
+function askedOf(by) {
+  const managers = new Set(D.state.employees.filter((e) => e.role !== "worker").map((e) => e.id)), mine = new Set(D.state.employees.filter(here).map((e) => e.id));
+  const lead = (t) => (t.assigneeRole ? t.assigneeRole !== "worker" : managers.has(t.assigneeId));
+  const there = (t) => (t.assigneeRole ? !inside || (D.office.offices.some((o) => o.id === t.officeId) ? t.officeId : "main") === inside : mine.has(t.assigneeId));
+  return D.state.tasks.filter((t) => t.createdBy === by && lead(t) && there(t) && t.status !== "cancelled").sort((a, b) => b.createdAt - a.createdAt);
+}
+const from = (t) => { const o = D.office.offices.find((x) => x.id === t.officeId); return (t.assigneeName || D.state.employees.find((e) => e.id === t.assigneeId)?.name || tr("someone")) + (o && !inside ? " · " + o.name : ""); };
+const entry = (t, who, openIt, fresh) => h("details", { class: "line small", style: "display:block", open: shownTasks.get(t.id) ?? openIt, ontoggle: (e) => shownTasks.set(t.id, e.target.open) },
+  h("summary", { onclick: () => { if (fresh) markRead([t.id]); } }, h("span", { class: "dot " + (TONE[t.status] || ""), style: "margin-right:8px" }), fresh ? h("strong", {}, t.title) : t.title, fresh ? h("span", { style: "margin-left:8px" }, pill("new", "info")) : null,
+    h("span", { class: "muted" }, "  · " + who + " · " + tr(t.status === "running" ? "working on it" : t.status) + " · " + ago(t.status === "running" ? t.createdAt : t.updatedAt))),
+  answerOf(t, t.status === "running" || t.status === "queued" ? "No answer yet." : "It ended without a report."));
+
+// ---- what was answered -----------------------------------------------------------------
+// Right under where the user asks: what they asked, newest first, and what came back. An
+// answer they have not opened yet is marked and open; which ones they have read is this
+// browser's own note (the first time, everything already there counts as read).
+let readIds = null;
+const ended = (t) => t.status === "done" || t.status === "failed";
+function unread() {
+  if (!D) return [];
+  if (!readIds) {
+    let kept = null;
+    try { kept = JSON.parse(localStorage.getItem("openplan-read") || "null"); } catch {}
+    readIds = new Set(Array.isArray(kept) ? kept : D.state.tasks.filter((t) => t.createdBy === "user" && ended(t)).map((t) => t.id));
+    if (!Array.isArray(kept)) markRead([]);
+  }
+  return askedOf("user").filter((t) => ended(t) && !readIds.has(t.id));
+}
+function markRead(ids) {
+  for (const id of ids) readIds.add(id);
+  try { localStorage.setItem("openplan-read", JSON.stringify([...readIds].slice(-600))); } catch {}
+  // What has been read is not part of what the hub sent: the page is drawn again for it.
+  if (ids.length) setTimeout(() => { painted = null; paint(); }, 0);
+}
+function answers() {
+  const fresh = new Set(unread().map((t) => t.id)), list = askedOf("user").slice(0, Math.max(inside ? 12 : 8, fresh.size));
+  if (!list.length) return null;
+  return h("section", { class: "card", id: "answers" },
+    h("div", { class: "row" }, h("h2", { class: "grow" }, "Answers to you"), fresh.size ? pill(String(fresh.size), "info") : null,
+      fresh.size ? h("button", { class: "small", onclick: () => markRead([...fresh]) }, "Mark all read") : null),
+    // What has not been read is open, and so is the newest: it is what the user came for.
+    list.map((t, i) => entry(t, from(t), fresh.has(t.id) || (i === 0 && t.status !== "running" && t.status !== "queued"), fresh.has(t.id))));
+}
+
 function work() {
   const plans = D.state.plans.filter(here).filter((p) => p.status === "running" || p.status === "blocked" || (p.status === "done" && !p.landed?.at)).sort((a, b) => b.updatedAt - a.updatedAt);
   const managers = new Set(D.state.employees.filter((e) => e.role !== "worker").map((e) => e.id));
   const mine = new Set(D.state.employees.filter(here).map((e) => e.id));
-  // What the user asked a manager, and what the manager said back.
-  // Kept with the task who it was for, so an answer is still here after its team was let go.
-  const lead = (t) => (t.assigneeRole ? t.assigneeRole !== "worker" : managers.has(t.assigneeId));
-  const there = (t) => (t.assigneeRole ? !inside || (D.office.offices.some((o) => o.id === t.officeId) ? t.officeId : "main") === inside : mine.has(t.assigneeId));
-  // A routine that found nothing new is read where it belongs, inside its office, not on the front page.
-  const asked = D.state.tasks.filter((t) => (t.createdBy === "user" || t.createdBy === "routine") && lead(t) && there(t) && (inside || !t.quiet) && t.status !== "cancelled").sort((a, b) => b.createdAt - a.createdAt).slice(0, inside ? 12 : 6);
+  // What was done by the clock. A routine that found nothing new is read where it belongs, inside its office, not on the front page.
+  const asked = askedOf("routine").filter((t) => inside || !t.quiet).slice(0, inside ? 12 : 6);
   const name = (id) => D.state.employees.find((e) => e.id === id)?.name || tr("someone");
-  const from = (t) => { const o = D.office.offices.find((x) => x.id === t.officeId); return (t.assigneeName || name(t.assigneeId)) + (o && !inside ? " · " + o.name : ""); };
   // What the workers reported: what the manager reads, here for the user to read too.
   const reports = D.state.tasks.filter((t) => !managers.has(t.assigneeId) && mine.has(t.assigneeId) && (t.status === "done" || t.status === "failed") && t.summary).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6);
-  const entry = (t, who, openIt) => h("details", { class: "line small", style: "display:block", open: shownTasks.get(t.id) ?? openIt, ontoggle: (e) => shownTasks.set(t.id, e.target.open) },
-    h("summary", {}, h("span", { class: "dot " + (TONE[t.status] || ""), style: "margin-right:8px" }), t.title, h("span", { class: "muted" }, "  · " + who + " · " + tr(t.status === "running" ? "working on it" : t.status) + " · " + ago(t.status === "running" ? t.createdAt : t.updatedAt))),
-    answerOf(t, t.status === "running" || t.status === "queued" ? "No answer yet." : "It ended without a report."));
   return h("section", { class: "card" },
     h("h2", {}, "Work"),
     !plans.length && !asked.length && !reports.length ? h("div", { class: "muted" }, "Nothing yet.") : null,
@@ -691,9 +731,8 @@ function work() {
         h("a", { style: "flex:1 1 200px;font-weight:600", href: "/review/" + p.id }, p.title), p.pr ? pill("PR " + p.pr.state + (p.pr.state === "open" ? ", checks " + p.pr.checks : ""), p.pr.checks === "failing" ? "bad" : "info") : null),
       p.items.map((i) => h("div", { class: "line small" }, h("span", { class: "dot " + (TONE[i.status] || "") }),
         h("span", { class: "grow" }, i.title), h("span", { class: "muted" }, i.to + " · " + tr(i.status)))))),
-    asked.length ? h("h3", { style: "margin-top:14px" }, "Answers to you") : null,
-    // The newest answer is open: it is what the user came to read.
-    asked.map((t, i) => entry(t, from(t) + (t.quiet ? " · " + tr("nothing new") : ""), i === 0 && t.status !== "running" && !t.quiet)),
+    asked.length ? h("h3", { style: "margin-top:14px" }, "From the routines") : null,
+    asked.map((t, i) => entry(t, from(t) + (t.quiet ? " · " + tr("nothing new") : ""), i === 0 && t.status !== "running" && !t.quiet && !askedOf("user").length)),
     reports.length ? h("h3", { style: "margin-top:14px" }, "Reports from the workers") : null,
     reports.map((t) => entry(t, name(t.assigneeId), false)));
 }
