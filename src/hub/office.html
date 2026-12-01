@@ -50,7 +50,9 @@ button.danger { color: var(--bad); }
 /* 16px in fields: a smaller size makes iOS zoom the page when one is focused. */
 textarea, input, select { font: inherit; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; max-width: 100%; }
 textarea { width: 100%; resize: vertical; }
-input.wide { flex: 1 1 200px; min-width: 0; }
+input.wide, textarea.wide { flex: 1 1 200px; min-width: 0; }
+/* A box that is as high as what is written in it: its height is set by the page, not dragged. */
+textarea[data-grow] { resize: none; overflow-y: hidden; }
 textarea:focus, input:focus, select:focus, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 h1 { font-size: 18px; margin: 0; }
 h2 { font-size: 15px; margin: 0; }
@@ -66,6 +68,8 @@ header.top .grow { flex: 1 1 120px; min-width: 0; }
 .brand img { display: block; border-radius: 7px; }
 .narrow { display: none !important; }
 .burger { width: 40px; padding: 0; display: inline-flex; flex-direction: column; gap: 4px; align-items: center; justify-content: center; }
+/* Only where the browser's own way to reload is missing (see alone). */
+.reload { width: 40px; padding: 0; font-size: 20px; line-height: 1; flex: none; }
 .burger i { display: block; width: 18px; height: 2px; border-radius: 2px; background: var(--text); }
 .menu { position: absolute; right: 8px; top: calc(100% + 6px); min-width: 210px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px #0004; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
 .menu > * { border: 0; background: none; text-align: left; padding: 10px 12px; border-radius: 8px; color: var(--text); min-height: 42px; display: flex; align-items: center; font: inherit; }
@@ -83,6 +87,8 @@ html, body { overscroll-behavior-x: none; }
   header.top .wide { display: none !important; }
   .narrow { display: inline-flex !important; }
   header.top .grow { flex: 1 1 0; }
+  /* The button to reload takes the room of the name: the mark alone says whose page it is. */
+  header.top:has(.reload) .brand span { display: none; }
   .tabs > * { padding: 5px 12px; min-height: 36px; }
   /* Smaller than 16px, iOS zooms the page in on every tap into a box. */
   input, textarea, select { font-size: 16px !important; }
@@ -94,12 +100,15 @@ html, body { overscroll-behavior-x: none; }
   /* Someone's terminal is looked at: it comes first, not under the picture of the office. */
   body:has(.termhost) #scene { display: none; }
   body.chatview .page { display: block; padding: 0; max-width: none; }
-  body.chatview #chat { margin: 0; border: 0; border-radius: 0; height: calc(var(--vvh, 100dvh) - var(--top, 53px)); display: flex; flex-direction: column; padding: 8px 12px max(8px, env(safe-area-inset-bottom)); }
+  body.chatview #chat { margin: 0; border: 0; border-radius: 0; height: calc(var(--vvh, 100dvh) - var(--top, 53px)); display: flex; flex-direction: column; padding: 6px 12px max(6px, env(safe-area-inset-bottom)); }
+  /* With the keyboard up the box stands on the keyboard: what the phone keeps free at its lower edge is under the keys then. */
+  body.chatview.keys #chat { padding-bottom: 6px; }
+  body.chatview #chat > .thread + * { margin-top: 6px; }
   body.chatview #chat > .row:first-child h2 { font-size: 15px; }
   body.chatview .thread { flex: 1 1 0; max-height: none; min-height: 0; }
   body.chatview .composer { flex: none; }
   .composer button { white-space: nowrap; }
-  body.chatview #chat > .muted.small { display: none; }
+  #chat .keyhint { display: none; }
   #thread .msg { max-width: 94%; }
 }
 .seg { display: inline-flex; }
@@ -189,7 +198,7 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 .termbar .state { margin-left: auto; font-size: 12px; font-weight: 600; background: #0003; padding: 2px 8px; border-radius: 10px; }
 .term.exact { white-space: pre; overflow-wrap: normal; }
 .flash { animation: flash 1.2s ease-out; }
-.thread { display: flex; flex-direction: column; gap: 8px; max-height: min(62vh, 640px); min-height: 120px; overflow-y: auto; padding: 4px 2px; overscroll-behavior: contain; }
+.thread { display: flex; flex-direction: column; gap: 8px; max-height: min(62vh + 30px, 670px); min-height: 120px; overflow-y: auto; padding: 4px 2px; overscroll-behavior: contain; }
 .msg { display: flex; flex-direction: column; align-items: flex-start; max-width: 88%; }
 .msg.me { align-self: flex-end; align-items: flex-end; }
 .msg .bubble { background: var(--soft); border-radius: 16px 16px 16px 4px; padding: 8px 12px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
@@ -205,7 +214,10 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 @keyframes dot { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .dots span { animation: none; } }
 .composer { display: flex; gap: 8px; align-items: flex-end; }
-.composer textarea { flex: 1 1 auto; min-width: 0; border-radius: 16px; resize: none; }
+.composer textarea { flex: 1 1 auto; min-width: 0; border-radius: 16px; resize: none; padding: 9px 12px; }
+/* A button that is a drawn mark and no word: as large as a finger needs, and at the foot of a box that has grown. */
+button.icon { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; align-self: flex-end; }
+button.icon svg { display: block; }
 @keyframes flash { from { box-shadow: 0 0 0 4px var(--accent); } to { box-shadow: 0 0 0 4px #0000; } }
 .person-picked { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
 #toast { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: min(92vw, 560px); z-index: 20; }
@@ -272,23 +284,43 @@ dialog.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowr
 // doing what, and set the office up. Everything is read from and posted to the hub's API;
 // all content is inserted as text.
 
+// What an element does when something happens to it is noted beside it and looked up when it
+// happens: an element that stays on the page over a repaint is handed what the new one would do.
+const does = new WeakMap();
+function hear(e) { return does.get(this)?.[e.type]?.(e); }
+function listen(el, on) {
+  for (const type of Object.keys(on || {})) el.addEventListener(type, hear);
+  does.set(el, on || {});
+}
 function h(tag, attrs, ...kids) {
-  const el = document.createElement(tag);
+  const el = document.createElement(tag), on = {};
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === null || v === undefined || v === false) continue;
     if (k === "class") el.className = v;
-    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k.startsWith("on")) on[k.slice(2)] = v;
     else if (k === "value") el.value = v;
     else el.setAttribute(k, v === true ? "" : SAID.has(k) ? tr(v) : v);
   }
   // Text is put in the language in use on its way to the screen, except what someone wrote (an answer, a terminal).
   const own = raw || tag === "pre" || tag === "code";
   for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(typeof kid === "string" && !own ? tr(kid) : kid);
+  if (Object.keys(on).length) listen(el, on);
   return el;
 }
 const tr = (text) => I18N.tr(text), SAID = new Set(["placeholder", "title", "aria-label"]);
 let raw = 0;
 const ask = (text) => I18N.ask(text);
+/** A drawn mark for a button, in lines of the colour of its text; what it means is said by the button (title, aria-label). */
+function mark(d) {
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), path = document.createElementNS(NS, "path");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: 22, height: 22, fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  path.setAttribute("d", d);
+  svg.append(path);
+  return svg;
+}
+/** Send: an arrow upwards, to where what was said goes in the conversation. */
+const SEND = "M12 19V5M5.5 11.5 12 5l6.5 6.5";
+const sendButton = (onclick, primary) => h("button", { class: primary ? "primary icon" : "icon", title: "Send", "aria-label": "Send", onclick }, mark(SEND));
 const pill = (text, kind) => h("span", { class: "pill " + (kind || "") }, text);
 
 async function api(path, body) {
@@ -334,7 +366,102 @@ function field(key, el) {
   return el;
 }
 const typed = (key) => (drafts.get(key) || "").trim();
-const clear = (key) => drafts.delete(key);
+/** Sent or saved: the draft is gone, and so is what stands in the field (see paint). */
+const cleared = new Set();
+const clear = (key) => { drafts.delete(key); cleared.add(key); };
+
+// ---- the field that is being written in stays where it is ------------------------------
+// A repaint draws the page anew and puts it in the place of the old one. A field that is taken
+// off the page loses the focus, the cursor, where it was scrolled to, and the word that is being
+// composed in it (Chinese input), and only the first three can be put back afterwards. So the
+// field in use is not taken off: it and the elements it is inside of stay, are made to look and
+// act like the new ones, and everything beside them is the new drawing.
+/** The elements from the one just inside `root` down to `el`; null when `el` is not inside it. */
+function lineTo(root, el) {
+  const line = [];
+  for (let n = el; n !== root; n = n.parentNode) { if (!n) return null; line.unshift(n); }
+  return line;
+}
+/** Make an element that stays look and act like the new one. A field keeps its own style: its height is set by the page. */
+function alike(old, now, isField) {
+  for (const name of old.getAttributeNames()) if (!now.hasAttribute(name) && !(isField && name === "style")) old.removeAttribute(name);
+  for (const name of now.getAttributeNames()) if (!(isField && name === "style") && old.getAttribute(name) !== now.getAttribute(name)) old.setAttribute(name, now.getAttribute(name));
+  listen(old, does.get(now));
+}
+/**
+ * Put the new drawing `page` into `host`. With `field` (on the page now) and `twin` (the same
+ * field in the new drawing) the field is left where it is. Says whether it was: it is not when
+ * the new drawing has it in another kind of place, and then the whole drawing is exchanged.
+ */
+function settle(host, page, field, twin) {
+  const old = field && twin ? lineTo(host, field) : null, inner = old && lineTo(page, twin), now = inner && [page, ...inner];
+  if (!now || old.length !== now.length || old.some((o, i) => o.tagName !== now[i].tagName)) { host.replaceChildren(page); return false; }
+  for (const c of [...host.childNodes]) if (c !== old[0]) c.remove();
+  old.forEach((o, i) => {
+    const last = i === old.length - 1;
+    alike(o, now[i], last);
+    if (last) return;
+    const kids = [...now[i].childNodes], at = kids.indexOf(now[i + 1]);
+    for (const c of [...o.childNodes]) if (c !== old[i + 1]) c.remove();
+    old[i + 1].before(...kids.slice(0, at));
+    old[i + 1].after(...kids.slice(at + 1));
+  });
+  // A list to choose from shows what can be chosen now, and keeps what was chosen.
+  if (field.tagName === "SELECT" && field.innerHTML !== twin.innerHTML) { const v = field.value; field.replaceChildren(...twin.childNodes); field.value = v; }
+  return true;
+}
+
+// ---- a box to write in is as high as what is written in it ------------------------
+// A box of a fixed height shows its first lines only, and a one-line field cuts a long line
+// off at its edge. These grow with their text, up to a limit, and scroll from there.
+/** How high the text of a box is shown, and whether it scrolls: all of it, up to eight lines or two fifths of the screen (but two lines at least). */
+function tall(text, line, screen) {
+  const most = Math.max(2 * line, Math.min(8 * line, Math.floor(screen * 0.4 / line) * line));
+  return text > most ? [most, true] : [text, false];
+}
+const widths = new WeakMap();
+function grow(el) {
+  if (!el.offsetParent) return; // not on the screen now: it is measured when it comes
+  const s = getComputedStyle(el), pad = parseFloat(s.paddingTop) + parseFloat(s.paddingBottom), edge = parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth);
+  // On a phone the conversation gives up the room the box takes: it stays at its end when it was there.
+  const thread = document.getElementById("thread"), end = thread && chatAt.bottom;
+  el.style.height = "auto"; // as high as its rows, so that it also gets lower again
+  const [text, scrolls] = tall(el.scrollHeight - pad, parseFloat(s.lineHeight) || 24, window.visualViewport ? window.visualViewport.height : innerHeight);
+  el.style.height = text + pad + edge + "px";
+  el.style.overflowY = scrolls ? "auto" : "hidden";
+  widths.set(el, el.clientWidth);
+  if (end) thread.scrollTop = thread.scrollHeight;
+}
+const growAll = () => { for (const el of document.querySelectorAll("textarea[data-grow]")) grow(el); };
+// A box that got wider or narrower breaks its lines elsewhere. Measured in the next frame: changing a size while sizes are being reported is an error to the browser.
+const widened = new ResizeObserver((seen) => requestAnimationFrame(() => { for (const s of seen) if (s.target.isConnected && s.target.clientWidth !== widths.get(s.target)) grow(s.target); }));
+function grows(el) {
+  el.dataset.grow = "";
+  el.addEventListener("input", () => grow(el));
+  return el;
+}
+
+// ---- an installed app can be reloaded ------------------------------------------------
+// Kept on the home screen or installed, the page has a window of its own without the browser's
+// bar, and so without its button to reload; a phone's pull from the top does nothing there
+// either (iOS has none for such a page, and the conversation scrolls inside itself). The top
+// line then has a button for it. What was typed and not sent is still there afterwards.
+/** Whether the page is shown without a browser around it: `own` is what iOS says of a page on the home screen, `shown` answers a media query. */
+function alone(own, shown) { return own === true || ["standalone", "fullscreen"].some((m) => shown(`(display-mode: ${m})`)); }
+const apart = () => alone(navigator.standalone, (q) => matchMedia(q).matches);
+/** The drafts as they are kept over a reload: those with something in them, and never a password. */
+function packed(all) { return JSON.stringify([...all].filter(([k, v]) => typeof v === "string" && v !== "" && !/pw$/.test(k))); }
+/** The drafts that were kept; nothing when what is there is not a list of them. */
+function unpacked(text) {
+  try { const list = JSON.parse(text || "[]"); return Array.isArray(list) ? list.filter((x) => Array.isArray(x) && typeof x[0] === "string" && typeof x[1] === "string") : []; } catch { return []; }
+}
+function reload() {
+  try { sessionStorage.setItem("atrium-drafts", packed(drafts)); } catch {}
+  location.reload();
+}
+try { for (const [k, v] of unpacked(sessionStorage.getItem("atrium-drafts"))) drafts.set(k, v); sessionStorage.removeItem("atrium-drafts"); } catch {}
+// Dragged out of the browser into a window of its own, or back.
+for (const m of ["standalone", "fullscreen"]) matchMedia(`(display-mode: ${m})`).addEventListener("change", () => { painted = ""; paint(); });
 
 // ---- data --------------------------------------------------------------------
 let D = null, failed = null, open = { settings: false }, root = null;
@@ -372,7 +499,10 @@ function paint() {
   const scroll = [...document.querySelectorAll("pre[data-s]")].map((p) => [p.dataset.s, p.scrollTop]);
   const [top, page] = render();
   document.getElementById("top").replaceChildren(top);
-  document.getElementById("app").replaceChildren(page);
+  // The field in use stays, unless what was in it has just been sent: then it is a new, empty one.
+  const twin = key && !cleared.has(key) ? [...page.querySelectorAll("[data-k]")].find((x) => x.dataset.k === key && x.tagName === active.tagName) : null;
+  const stays = settle(document.getElementById("app"), page, twin ? active : null, twin);
+  cleared.clear();
   // On a phone the conversation takes the screen when it is the one looked at (the styles apply only there).
   const talks = view === "chat" && !picked && Boolean(document.getElementById("chat"));
   const reads = view === "reports" && !picked && Boolean(document.getElementById("reports"));
@@ -381,9 +511,12 @@ function paint() {
   document.body.classList.toggle("officeview", !talks && !reads);
   document.documentElement.style.setProperty("--top", document.getElementById("top").offsetHeight + "px");
   drawScene();
+  // What was typed is put back by the page, without an input event: each box is measured once it is on the screen.
+  widened.disconnect();
+  for (const el of document.querySelectorAll("textarea[data-grow]")) { grow(el); widened.observe(el); }
   settleChat();
   for (const [s, top] of scroll) { const p = document.querySelector(`pre[data-s="${CSS.escape(s)}"]`); if (p) p.scrollTop = top; }
-  if (key) {
+  if (key && !stays) {
     const el = document.querySelector(`[data-k="${CSS.escape(key)}"]`);
     if (el) { el.focus({ preventScroll: true }); if (sel) try { el.setSelectionRange(sel[0], sel[1]); } catch {} }
   }
@@ -406,6 +539,7 @@ function render() {
     h("a", { class: "brand", href: "/" }, h("img", { src: "/icon.svg", alt: "", width: 28, height: 28 }), h("span", {}, "Atrium")),
     h("div", { class: "seg wide" }, h("span", { class: "on" }, "Office"), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("a", { href: "/connect" }, "Connect")),
     h("div", { class: "grow" }),
+    apart() ? h("button", { class: "reload", title: "Reload the page", "aria-label": "Reload the page", onclick: reload }, "↻") : null,
     out ? h("button", { class: "wide", onclick: out }, "Sign out") : null,
     tongue ? h("button", { class: "wide", title: "What the screens are written in, and what the agents write to you in", onclick: tongue }, other) : null,
     h("button", { class: "wide", onclick: turn }, "Theme: " + t),
@@ -757,10 +891,19 @@ let chatAt = { bottom: true, top: 0, last: "" };
 let view = "chat", menu = false;
 try { view = localStorage.getItem("atrium-view") || "chat"; } catch {}
 // With the keyboard up, a phone's screen is only what is left above it: the conversation is made that high, so the box to write in stays in sight.
-const fit = () => { const v = window.visualViewport; document.documentElement.style.setProperty("--vvh", (v ? v.height : innerHeight) + "px"); if (document.body.classList.contains("chatview")) scrollTo(0, 0); };
+const fit = () => { const v = window.visualViewport; document.documentElement.style.setProperty("--vvh", (v ? v.height : innerHeight) + "px"); if (document.body.classList.contains("chatview")) scrollTo(0, 0); growAll(); };
 if (window.visualViewport) window.visualViewport.addEventListener("resize", fit);
 addEventListener("resize", fit);
 fit();
+// A phone keeps room free at its lower edge (the bar to go home). While the keyboard is up that
+// room is under the keys, and the box to write in need not stand off from it.
+/** Whether a keyboard on the screen has taken room: what is seen is a good deal lower than the page is laid out for. */
+function keysUp(seen, whole) { return whole - seen > 120; }
+// Enlarged with two fingers, less is seen as well: counted back to the size of the page.
+const keys = () => { const v = window.visualViewport; document.body.classList.toggle("keys", Boolean(v) && keysUp(v.height * (v.scale || 1), innerHeight)); };
+if (window.visualViewport) window.visualViewport.addEventListener("resize", keys);
+addEventListener("resize", keys);
+keys();
 /** A finger, not a keyboard: Enter starts a new line there, and the button sends. */
 const touch = matchMedia("(pointer: coarse)").matches, narrow = () => matchMedia("(max-width: 700px)").matches;
 
@@ -1006,14 +1149,13 @@ function chat() {
     return out;
   };
   return h("section", { class: "card", id: "chat" },
-    h("div", { class: "row" }, h("h2", { class: "grow" }, to ? to.name : "Answers to you"), to?.pick, fresh.size ? pill(String(fresh.size), "info") : null,
+    h("div", { class: "row" }, h("h2", { class: "grow" }, to ? to.name : "Answers to you"), to ? h("span", { class: "muted small keyhint" }, "Enter sends; Shift+Enter starts a new line.") : null, to?.pick, fresh.size ? pill(String(fresh.size), "info") : null,
       fresh.size ? h("button", { class: "small", onclick: () => markRead([...fresh]) }, "Mark all read") : null),
     h("div", { class: "thread", id: "thread", onscroll: (e) => { const el = e.target; chatAt.bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40; chatAt.top = el.scrollTop; } },
       list.length ? list.flatMap(one).sort((a, b) => a.at - b.at).map((x) => x.el) : h("div", { class: "passed" }, "Nothing said yet.")),
     to ? h("div", { class: "composer" },
-      field("tell", h("textarea", { rows: narrow() ? 1 : 2, placeholder: narrow() ? "Say what you want done" : to.hint, onkeydown: (e) => { if (e.key === "Enter" && !touch && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } } })),
-      h("button", { class: "primary", onclick: send }, "Send")) : null,
-    to ? h("div", { class: "muted small" }, "Enter sends; Shift+Enter starts a new line.") : null,
+      field("tell", grows(h("textarea", { rows: narrow() ? 1 : 2, placeholder: narrow() ? "Say what you want done" : to.hint, onkeydown: (e) => { if (e.key === "Enter" && !touch && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } } }))),
+      sendButton(send, true)) : null,
     notes);
 }
 
@@ -1067,8 +1209,9 @@ function need(n) {
       h("div", { class: "grow" }),
       h("button", { class: "small", title: "Hide this; it is not answered", onclick: () => act(() => api("/api/needs/dismiss", { id: n.id })) }, "Dismiss")),
     HINT[n.kind] ? h("div", { class: "row" },
-      field(key, h("input", { class: "wide", placeholder: HINT[n.kind], onkeydown: (e) => { if (e.key === "Enter" && typed(key)) answer(typed(key)); } })),
-      h("button", { onclick: () => (typed(key) ? answer(typed(key)) : toast("Write the answer first.", true)) }, "Send")) : null);
+      // A box of one line that grows; Enter sends as it did when this was a one-line field, and never starts a new line.
+      field(key, grows(h("textarea", { class: "wide", rows: 1, placeholder: HINT[n.kind], onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); if (typed(key)) answer(typed(key)); } } }))),
+      sendButton(() => (typed(key) ? answer(typed(key)) : toast("Write the answer first.", true)))) : null);
 }
 
 /** Which answers the user opened or closed: kept over repaints. */
