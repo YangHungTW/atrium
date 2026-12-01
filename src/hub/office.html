@@ -296,12 +296,16 @@ async function api(path, body) {
   return j;
 }
 
+/** How long a refusal stays on the screen: seven seconds, and longer for one that takes longer to read, up to half a minute. */
+function lasts(text) { return Math.min(30000, Math.max(7000, String(text ?? "").length * 120)); }
+
 let toastTimer;
 function toast(text, bad) {
   const box = document.getElementById("toast");
-  box.replaceChildren(h("div", { class: bad ? "bad" : "" }, text));
+  // A refusal stays long enough to be read (a long one longer), and goes at once when it is clicked.
+  box.replaceChildren(h("div", { class: bad ? "bad" : "", onclick: () => { clearTimeout(toastTimer); box.replaceChildren(); } }, text));
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => box.replaceChildren(), bad ? 7000 : 2800);
+  toastTimer = setTimeout(() => box.replaceChildren(), bad ? lasts(text) : 2800);
 }
 
 /** Do something on the hub, say how it went, and read the office again. */
