@@ -65,6 +65,7 @@ h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-tra
 // it in; an agent of any vendor uses it through the office. Changed on the computer the office
 // runs on only. Everything is put on the page as text.
 const tr = (text) => I18N.tr(text);
+const ask = (text) => I18N.ask(text);
 document.documentElement.lang = I18N.lang;
 try { const t = localStorage.getItem("openplan-theme"); if (t && t !== "auto") document.documentElement.setAttribute("data-theme", t); } catch {}
 
@@ -120,7 +121,7 @@ function connection(c) {
     h("h3", {}, "Open tools"),
     h("div", { class: "muted small" }, "Only what reads is opened when a service is connected. A tool that changes something (sends, deletes, marks) is opened here, by you."),
     c.known.length ? h("div", {}, c.known.map((t) => h("label", { class: "tool" },
-      h("input", { type: "checkbox", checked: c.tools.includes(t.name), disabled: !can, onchange: (e) => { if (e.target.checked && !t.reads && !confirm(tr("Open " + t.name + " on " + c.name + "? It can change things in that account, and whoever may use this connection may then use it without asking you."))) { e.target.checked = false; return; } change({ tools: flip(c.tools, t.name, e.target.checked) }); } }),
+      h("input", { type: "checkbox", checked: c.tools.includes(t.name), disabled: !can, onchange: async (e) => { if (e.target.checked && !t.reads && !await ask("Open " + t.name + " on " + c.name + "? It can change things in that account, and whoever may use this connection may then use it without asking you.")) { e.target.checked = false; return; } change({ tools: flip(c.tools, t.name, e.target.checked) }); } }),
       h("code", {}, t.name), t.reads ? null : pill("changes things", "warn"), h("span", { class: "muted own" }, t.description)))) : h("div", { class: "muted" }, "It has not said what it offers yet. Test it."),
 
     can ? h("div", { class: "row" },
@@ -129,7 +130,7 @@ function connection(c) {
       D.catalog.find((x) => x.source === c.source)?.signIn ? h("button", { class: "small", title: "When it no longer gets in: its sign-in ran out, or was taken by another computer", onclick: () => act(c.id, () => api("/api/connections/signin", { id: c.id }), null) }, "Sign in again") : null,
       h("span", { class: "grow" }),
       c.checkedAt ? h("span", { class: "muted small" }, tr("checked " + new Date(c.checkedAt).toLocaleString())) : null,
-      h("button", { class: "small danger", onclick: () => { if (confirm(tr("Disconnect " + c.name + "? What signed it in is dropped from the office."))) act(c.id, () => api("/api/connections/remove", { id: c.id }), "Disconnected."); } }, "Disconnect")) : null);
+      h("button", { class: "small danger", onclick: async () => { if (await ask("Disconnect " + c.name + "? What signed it in is dropped from the office.")) act(c.id, () => api("/api/connections/remove", { id: c.id }), "Disconnected."); } }, "Disconnect")) : null);
   el.addEventListener("toggle", () => { if (el.open) shown.add(c.id); else shown.delete(c.id); });
   return el;
 }

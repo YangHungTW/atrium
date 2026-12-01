@@ -150,7 +150,7 @@ function h(tag, attrs, ...children) {
 }
 const tr = (text) => I18N.tr(text);
 let raw = 0;
-const ask = (text) => confirm(tr(text));
+const ask = (text) => I18N.ask(text);
 const pill = (text, kind) => h("span", { class: "pill " + (kind || "") }, text);
 const short = (sha) => String(sha || "").slice(0, 8);
 const anchor = (s) => "x-" + String(s).replace(/[^a-zA-Z0-9_-]+/g, "-");
@@ -370,19 +370,19 @@ function render() {
   document.title = tr("Review: " + p.title);
   const landed = Boolean(p.landed?.at);
   const land = h("button", { class: "primary", disabled: busy || !review.canLand }, "Land");
-  land.addEventListener("click", () => {
+  land.addEventListener("click", async () => {
     const open = Object.keys(comments).length;
-    if (!ask((open ? "You have " + open + " comment(s) that were not sent back. " : "") + "Merge branch " + p.branch + " into your checkout now?")) return;
+    if (!await ask((open ? "You have " + open + " comment(s) that were not sent back. " : "") + "Merge branch " + p.branch + " into your checkout now?")) return;
     act(() => api("/api/land", { planId }), "Landed: the plan's work is in your checkout.");
   });
   const pr = p.pr;
   const openPr = h("button", { disabled: busy }, "Open pull request");
-  openPr.addEventListener("click", () => {
-    if (!ask("Push branch " + p.branch + " to origin and open a pull request? This leaves your computer. The office then follows it through checks and review.")) return;
+  openPr.addEventListener("click", async () => {
+    if (!await ask("Push branch " + p.branch + " to origin and open a pull request? This leaves your computer. The office then follows it through checks and review.")) return;
     act(() => api("/api/pr", { planId }), "Pushed and opened as a pull request. The office follows it from here.");
   });
   const mergePr = h("button", { class: "primary", disabled: busy }, "Merge pull request");
-  mergePr.addEventListener("click", () => { if (ask("Merge " + pr.url + " on GitHub now?")) act(() => api("/api/pr/merge", { planId }), "Merged on GitHub. Pull to get it into your checkout."); });
+  mergePr.addEventListener("click", async () => { if (await ask("Merge " + pr.url + " on GitHub now?")) act(() => api("/api/pr/merge", { planId }), "Merged on GitHub. Pull to get it into your checkout."); });
   const SAID = { verify_failed: "The office's command failed", check_failed: "The check said FAIL", item_failed: "An item failed", gate_failed: "The gate failed", conflict: "Conflict with other work", sent_back: "You sent it back", pr_failed: "The pull request showed a problem" };
   const seg = (items, value, pick) => h("span", { class: "seg" }, items.map(([v, label]) => h("button", { class: v === value ? "on" : "", onclick: () => pick(v) }, label)));
   const shown = view === "items" ? review.items : [];

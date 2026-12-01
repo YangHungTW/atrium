@@ -28,7 +28,7 @@ const I18N = (() => {
     "← All offices": "← 所有辦公室", "← Back": "← 返回", "{0} manages": "{0} 負責", "no manager yet": "還沒有主管", "no manager": "沒有主管",
     "{#0} waiting for you": "{0} 件等你處理", "{#0} working": "{0} 人工作中",
     "Nobody's in.": "沒有人在。", "Nobody's in yet. Hire a manager below.": "還沒有人。在下面僱一位主管。", "Nobody's in yet.": "還沒有人。",
-    "approve?": "要核准？", "pass on?": "要轉交？", "needs you!": "需要你！", "needs you": "需要你", "stuck": "卡住", "pull request": "PR",
+    "approve?": "要核准？", "Cancel": "取消", "OK": "確定", "pass on?": "要轉交？", "needs you!": "需要你！", "needs you": "需要你", "stuck": "卡住", "pull request": "PR",
     "RECEPTION · waiting for you": "接待處 · 等你處理", "RECEPTION": "接待處", "EXIT": "出口",
 
     // ---- at a desk ----
@@ -279,6 +279,27 @@ const I18N = (() => {
       return out;
     },
   };
+  /**
+   * Ask the user to confirm, in the page itself and in its language: resolves true on OK,
+   * false on Cancel, Esc or a click beside it.
+   */
+  api.ask = (text) => new Promise((done) => {
+    const el = (tag, style, kids) => { const n = document.createElement(tag); n.style.cssText = style; for (const k of kids || []) n.append(k); return n; };
+    const no = el("button", "font:inherit;padding:7px 16px;border-radius:8px;border:1px solid var(--line,#ccd);background:transparent;color:inherit;cursor:pointer", [api.tr("Cancel")]);
+    const yes = el("button", "font:inherit;font-weight:600;padding:7px 16px;border-radius:8px;border:1px solid var(--accent,#2f6feb);background:var(--accent,#2f6feb);color:#fff;cursor:pointer", [api.tr("OK")]);
+    const box = el("dialog", "box-sizing:border-box;width:min(420px,calc(100vw - 32px));padding:20px;border:1px solid var(--line,#ccd);border-radius:12px;background:var(--panel,#fff);color:var(--text,#1c2128);font:inherit;box-shadow:0 12px 40px rgba(0,0,0,.28)", [
+      el("div", "white-space:pre-wrap;line-height:1.55;overflow-wrap:anywhere", [api.tr(text)]),
+      el("div", "display:flex;gap:8px;justify-content:flex-end;margin-top:18px", [no, yes]),
+    ]);
+    const end = (ok) => { box.close(); box.remove(); done(ok); };
+    no.onclick = () => end(false);
+    yes.onclick = () => end(true);
+    box.addEventListener("cancel", (e) => { e.preventDefault(); end(false); });
+    box.addEventListener("click", (e) => { if (e.target === box) end(false); });
+    document.body.append(box);
+    box.showModal();
+    yes.focus();
+  });
   return api;
 })();
 if (typeof module !== "undefined") module.exports = I18N;

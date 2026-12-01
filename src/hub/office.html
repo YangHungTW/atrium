@@ -163,7 +163,7 @@ function h(tag, attrs, ...kids) {
 }
 const tr = (text) => I18N.tr(text), SAID = new Set(["placeholder", "title", "aria-label"]);
 let raw = 0;
-const ask = (text) => confirm(tr(text));
+const ask = (text) => I18N.ask(text);
 const pill = (text, kind) => h("span", { class: "pill " + (kind || "") }, text);
 
 async function api(path, body) {
@@ -482,7 +482,7 @@ function desk() {
       h("h2", {}, e.name), h("span", { class: "muted small" }, [e.role !== "worker" ? roleName(e) : project || tr("worker"), label(e.platform), many() ? officeOf(e).name : null].filter(Boolean).join(" · ")), pill(text, tone),
       h("span", { class: "grow" }),
       e.status === "working" ? h("button", { class: "small", onclick: () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") }, "Stop") : null,
-      h("button", { class: "small danger", onclick: () => { if (ask("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone.").then(() => go(inside, null)); } }, "Let go")),
+      h("button", { class: "small danger", onclick: async () => { if (await ask("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone.").then(() => go(inside, null)); } }, "Let go")),
     task ? h("div", {}, h("h3", {}, "Doing now"), h("div", {}, task.title)) : null,
     last ? h("details", { open: shownTasks.get("desk-" + last.id) ?? true, ontoggle: (ev) => shownTasks.set("desk-" + last.id, ev.target.open) },
       h("summary", { class: "muted small" }, "Last report · " + last.title + " · " + ago(last.updatedAt)), answerOf(last, "")) : null,
@@ -645,7 +645,7 @@ function need(n) {
   const answer = (text, said) => act(() => api("/api/needs/answer", { id: n.id, text }).then(() => clear(key)), said || "Sent.");
   // Landing, merging, opening a pull request and cancelling change things outside the office: ask once more.
   const sure = { land: "Merge this plan into your checkout now?", merge: "Merge the pull request on GitHub now?", "open pr": "Push the branch and open a pull request? This leaves this computer.", "cancel plan": "Cancel this plan? Its work stays on its branch, nothing of it lands." };
-  const press = (o) => { if (!sure[o] || ask(sure[o])) answer(o, o === "approve" ? "Approved. The work starts." : undefined); };
+  const press = async (o) => { if (!sure[o] || await ask(sure[o])) answer(o, o === "approve" ? "Approved. The work starts." : undefined); };
   return h("section", { class: "card need " + n.kind, "data-need": n.id },
     h("div", { class: "row" }, pill(label, tone), many() && !inside ? pill(n.office) : null, h("strong", { class: "grow" }, n.title.replace(/^(Approve plan|Land plan|Stuck|Merge pull request|Pull request needs you): |^(核准計畫|合併計畫|卡住|合併 PR|PR 需要你)：/, ""))),
     h("pre", { "data-s": n.id }, n.text),
@@ -712,7 +712,7 @@ function people() {
         h("div", { class: "row" }, h("strong", {}, e.name), h("span", { class: "muted small" }, (e.role !== "worker" ? roleName(e) : project || tr("worker")) + " · " + label(e.platform)), pill(text, tone)),
         task ? h("div", { class: "muted small" }, task.title) : null),
       e.status === "working" ? h("button", { class: "small", onclick: () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") }, "Stop") : null,
-      h("button", { class: "small danger", onclick: () => { if (ask("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone."); } }, "Let go"));
+      h("button", { class: "small danger", onclick: async () => { if (await ask("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone."); } }, "Let go"));
   };
   return h("section", { class: "card" },
     h("div", { class: "row" }, h("h2", { class: "grow" }, "People"), h("span", { class: "muted small" }, all.length ? all.filter((e) => e.status === "working").length + " of " + all.length + " working" : "")),
@@ -763,7 +763,7 @@ function settings() {
           field(mk, h("input", { class: "wide", style: "font-size:16px;padding:5px 8px", value: c.model || "", placeholder: p.id === "pi" ? "model: provider/model" : "model (empty: the CLI's own)", onkeydown: (e) => { if (e.key === "Enter") saveModel(); } })),
           h("button", { class: "small", onclick: saveModel }, "Save"),
           // Claude Code alone can be put on the user's own browser.
-          p.id === "claude" ? toggle(c.chrome, (v) => { if (!v || ask("Let newly hired Claude Code agents read your Chrome, signed in as you are? They read tabs and open pages without asking; clicking and typing on a page they must ask for in their terminal.")) patch({ platforms: { claude: { chrome: v } } }, v ? "On for whoever is hired from now on." : "Off for whoever is hired from now on."); }, "Read my Chrome") : null)))];
+          p.id === "claude" ? toggle(c.chrome, async (v) => { if (!v || await ask("Let newly hired Claude Code agents read your Chrome, signed in as you are? They read tabs and open pages without asking; clicking and typing on a page they must ask for in their terminal.")) patch({ platforms: { claude: { chrome: v } } }, v ? "On for whoever is hired from now on." : "Off for whoever is hired from now on."); }, "Read my Chrome") : null)))];
       }))),
 
     h("h3", { style: "margin-top:16px" }, "Offices"),
@@ -806,7 +806,7 @@ function otherComputers() {
     h("h3", {}, "Other computers"),
     h("div", { class: "line" },
       h("span", { class: "grow" }, l.open ? "Computers on this network can open the office, with the password" : "Only this computer can open the office"),
-      toggle(l.open, (v) => { if (v && !l.hasPassword) return toast("Set a password first.", true); if (!v || ask("Let other computers on this network open the office, with the password? Whoever signs in can have agents run commands on this computer.")) set({ open: v }, v ? "Open to the network." : "Closed. Everyone elsewhere is signed out."); }, l.open ? "on" : "off")),
+      toggle(l.open, async (v) => { if (v && !l.hasPassword) return toast("Set a password first.", true); if (!v || await ask("Let other computers on this network open the office, with the password? Whoever signs in can have agents run commands on this computer.")) set({ open: v }, v ? "Open to the network." : "Closed. Everyone elsewhere is signed out."); }, l.open ? "on" : "off")),
     h("div", { class: "row" },
       field("login-pw", h("input", { class: "wide", type: "password", autocomplete: "new-password", placeholder: l.hasPassword ? "a new password (at least 10 characters)" : "choose a password (at least 10 characters)", onkeydown: (e) => { if (e.key === "Enter") save(); } })),
       h("button", { class: "small", onclick: save }, l.hasPassword ? "Change" : "Set")),
@@ -820,7 +820,7 @@ function officeSetup(o) {
   const save = () => act(() => api("/api/offices", { id: o.id, projects: (drafts.get(key) ?? o.projects.map(short).join(", ")).split(",").map((x) => x.trim()).filter(Boolean) }).then(() => clear(key)), "Saved.");
   return h("div", { class: "line", style: "display:block" },
     h("div", { class: "row" }, h("strong", { class: "grow" }, o.name), h("span", { class: "muted small" }, tr((o.manager || tr("no manager")) + " · " + o.workers + " worker" + (o.workers === 1 ? "" : "s"))),
-      main ? null : h("button", { class: "small danger", onclick: () => { if (ask("Close " + o.name + "? Its projects go back to Main.")) act(() => api("/api/offices/remove", { id: o.id }), o.name + " is closed.").then(() => { if (inside === o.id) go(null); }); } }, "Close")),
+      main ? null : h("button", { class: "small danger", onclick: async () => { if (await ask("Close " + o.name + "? Its projects go back to Main.")) act(() => api("/api/offices/remove", { id: o.id }), o.name + " is closed.").then(() => { if (inside === o.id) go(null); }); } }, "Close")),
     main ? h("div", { class: "muted small" }, "every project no other office has") : o.standing ? h("div", { class: "muted small" }, "a post: one agent, hired when work comes") : h("div", { class: "row", style: "margin-top:6px" },
       field(key, h("input", { class: "wide", value: o.projects.map(short).join(", "), placeholder: "its projects, by folder name, separated by commas", onkeydown: (e) => { if (e.key === "Enter") save(); } })),
       h("button", { class: "small", onclick: save }, "Save")),

@@ -55,6 +55,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.55
 // once. Every agent is told which exist and reads one before that kind of work. Here they are
 // read, found, rewritten, added and dropped. Everything is put on the page as text.
 const tr = (text) => I18N.tr(text);
+const ask = (text) => I18N.ask(text);
 document.documentElement.lang = I18N.lang;
 try { const t = localStorage.getItem("openplan-theme"); if (t && t !== "auto") document.documentElement.setAttribute("data-theme", t); } catch {}
 
@@ -102,7 +103,7 @@ function card(k) {
          h("div", { class: "row" }, h("button", { class: "primary", onclick: save }, "Save"), h("button", { onclick: () => { editing = null; render(); } }, "Cancel"))]
       : [h("pre", {}, k.body),
          h("div", { class: "row" }, h("button", { class: "small", onclick: () => { editing = k.name; render(); } }, "Edit"), h("span", { class: "grow" }),
-           h("button", { class: "small danger", onclick: () => { if (confirm(tr("Drop the skill " + k.name + "?"))) act(() => api("/api/skills/remove", { name: k.name }), "Dropped."); } }, "Drop"))]);
+           h("button", { class: "small danger", onclick: async () => { if (await ask("Drop the skill " + k.name + "?")) act(() => api("/api/skills/remove", { name: k.name }), "Dropped."); } }, "Drop"))]);
   el.addEventListener("toggle", () => { if (el.open) shown.add(k.name); else shown.delete(k.name); });
   // The description is the user's or an agent's own words: not looked up.
   el.querySelector("summary .grow span").textContent = k.description;

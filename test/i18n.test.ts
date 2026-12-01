@@ -43,7 +43,13 @@ test("i18n: what the pages show with a name or a number in it has a Chinese text
 
 test("i18n: every page loads the translations, and asks before acting in the language in use", () => {
   for (const page of ["office.html", "review.html", "login.html"]) assert.match(file(page), /<script src="\/i18n\.js"><\/script>/, page);
-  for (const page of ["office.html", "review.html"]) assert.equal((file(page).match(/\bconfirm\(/g) ?? []).length, 1, `${page}: only ask() calls confirm`);
+  // Asked in the page itself (a popup of its own, in its language), never with the browser's dialogs.
+  for (const page of ["office.html", "review.html", "connect.html", "skills.html"]) {
+    assert.doesNotMatch(file(page), /\b(confirm|alert|prompt)\(/, `${page}: no browser dialogs`);
+    assert.match(file(page), /const ask = \(text\) => I18N\.ask\(text\);/, page);
+    assert.doesNotMatch(file(page).replace("const ask = (text) => I18N.ask(text);", ""), /(?<!await )\bask\(/, `${page}: the answer is waited for`);
+  }
+  assert.match(file("i18n.js"), /api\.ask = /);
 });
 
 test("settings: the language is English or Chinese, nothing else", () => {
