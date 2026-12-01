@@ -99,7 +99,7 @@
       this.root = box(null, null, null, H, "");
       this.root.className = "os";
       this.frame = document.createElement("div");
-      this.frame.style.cssText = "overflow-x:auto;overflow-y:hidden;border-radius:12px;border:1px solid var(--line, #dfe3e8)";
+      this.frame.style.cssText = "overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;border-radius:12px;border:1px solid var(--line, #dfe3e8)";
       this.frame.append(this.root);
       host.replaceChildren(this.frame);
       this.resize = new ResizeObserver(() => this.draw());

@@ -166,9 +166,8 @@ them, and after approval they built a small CLI with 18 passing tests, coordinat
 ### The plan loop
 
 Once you approve a plan, the hub runs it; the manager is not in the loop. The scheduling
-rules (persisted
-status is the authority, dependencies gate dispatch, a failure blocks its dependents, the
-coordinator hears once):
+rules (persisted status is the authority, dependencies gate dispatch, a failure blocks its
+dependents, the coordinator hears once):
 
 - Every item has an `id`, a worker, and `depends_on` (other item ids). An item is assigned as
   soon as all its dependencies are `done`; independent items run in parallel, at most 4 of

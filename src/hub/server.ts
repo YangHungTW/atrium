@@ -59,6 +59,21 @@ const REVIEW_PAGE = join(here, "review.html");
 const OFFICE_PAGE = join(here, "office.html");
 const SCENE_SCRIPT = join(here, "office-scene.js");
 const LOGIN_PAGE = join(here, "login.html");
+// What lets a phone keep the office on its home screen as an app: the mark, in the sizes the
+// systems ask for, and the manifest. They say nothing about the office, so they need no session.
+const APP_FILES: Record<string, string> = { "/icon.svg": "image/svg+xml", "/icon-180.png": "image/png", "/icon-192.png": "image/png", "/icon-512.png": "image/png" };
+const MANIFEST = JSON.stringify({
+  name: "Openplan", short_name: "Openplan", description: "Your office of coding agents", start_url: "/", scope: "/", display: "standalone",
+  background_color: "#070b16", theme_color: "#070b16",
+  icons: [{ src: "/icon-192.png", sizes: "192x192", type: "image/png" }, { src: "/icon-512.png", sizes: "512x512", type: "image/png" }, { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }, { src: "/icon.svg", sizes: "any", type: "image/svg+xml" }],
+});
+function appFile(path: string, res: ServerResponse): boolean {
+  if (path === "/manifest.webmanifest") { res.writeHead(200, { "content-type": "application/manifest+json", "cache-control": "max-age=3600" }); res.end(MANIFEST); return true; }
+  if (!APP_FILES[path]) return false;
+  res.writeHead(200, { "content-type": APP_FILES[path], "cache-control": "max-age=86400" });
+  res.end(readFileSync(join(here, path.slice(1))));
+  return true;
+}
 const I18N_SCRIPT = join(here, "i18n.js");
 const SKILLS_PAGE = join(here, "skills.html");
 const CONNECT_PAGE = join(here, "connect.html");
@@ -80,7 +95,7 @@ function loginView(local: boolean) {
 const VENDOR = join(here, "vendor");
 const VENDOR_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
 const terminals = new Terminals();
-const PAGE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
+const PAGE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self'; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 
 // The office as a picture is drawn from the sprites of the Office mod installed in the Herdr
 // app on this computer (github.com/DustyPolk/herdr-office): the hub hands them to its own
@@ -205,6 +220,7 @@ const server = createServer(async (req, res) => {
       if (!login.open) return json(res, 403, { error: "this office is not open to other computers" });
       if (origin !== undefined && origin.replace(/^https?:\/\//i, "").toLowerCase() !== host) return json(res, 403, { error: "requests from other sites' pages are refused" });
       if (req.method === "GET" && url.pathname === "/i18n.js") return void i18n(res);
+      if (req.method === "GET" && appFile(url.pathname, res)) return;
       if (req.method === "GET" && url.pathname === "/login") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
         return void res.end(readFileSync(LOGIN_PAGE));
@@ -243,6 +259,7 @@ const server = createServer(async (req, res) => {
       return void res.end(readFileSync(OFFICE_PAGE));
     }
     if (req.method === "GET" && url.pathname === "/i18n.js") return void i18n(res);
+    if (req.method === "GET" && appFile(url.pathname, res)) return;
     if (req.method === "GET" && url.pathname === "/office-scene.js") {
       res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
       return void res.end(readFileSync(SCENE_SCRIPT));
