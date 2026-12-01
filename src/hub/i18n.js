@@ -236,6 +236,19 @@ const I18N = (() => {
     "Integration secret (ntn_…)": "整合密鑰（ntn_…）",
     "A service that is not listed is added to the hub's MCP file on this computer (data/mcp.json, under postServers); it then shows here to connect.": "清單上沒有的服務，要在這台電腦上加進 hub 的 MCP 檔（data/mcp.json 的 postServers）；加了之後會出現在這裡。",
 
+    // ---- files sent along with a message ----
+    "Attach files": "附加檔案", "Try again": "重試", "Remove": "移除", "Download": "下載", "Show the picture": "看大圖",
+    "Drop the files here to send them along": "把檔案放到這裡就會附上", "Wait until the files are up.": "檔案還在上傳，請稍候。",
+    "Try the file that was not sent up again, or remove it.": "有檔案上傳失敗，請重試或移除。",
+    "At most {#0} files go with one message.": "一則訊息最多附 {0} 個檔案。", "This kind of file cannot be sent along: {0}": "不支援這種檔案類型：{0}",
+    "Too large, {0} at most: {1}": "檔案太大（上限 {0}）：{1}", "This file is empty: {0}": "這個檔案是空的：{0}", "Not sent up: {0} ({1})": "上傳失敗：{0}（{1}）",
+    "Attachment expired": "附件已過期", "This file is no longer kept.": "這個附件已過期，無法取回。",
+    // What the hub says when it does not take a file.
+    "the connection was lost": "連線中斷", "the hub refused ({0})": "hub 拒絕了（{0}）", "file is empty": "檔案是空的", "file type \"{0}\" is not allowed": "不允許 {0} 類型的檔案",
+    "file exceeds the {0} limit": "檔案超過 {0} 的上限", "file content does not match .{0}": "檔案內容和副檔名 .{0} 不符", "uploads storage limit ({0}) is full": "上傳空間（{0}）已滿",
+    "at most {#0} attachments per message": "每則訊息最多 {0} 個附件", "say what you want or attach a file": "請輸入內容或附上檔案",
+    "missing X-Filename header": "缺少檔名", "attachment not found": "找不到這個附件",
+
     // ---- signing in ----
     "This office runs on another computer. Its password, please.": "這間辦公室在另一台電腦上執行。請輸入它的密碼。", "Password": "密碼", "Sign in": "登入",
     "That did not work.": "沒有成功。", "The office does not answer.": "辦公室沒有回應。", "wrong password": "密碼錯誤",

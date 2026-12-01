@@ -211,6 +211,41 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 #toast { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: min(92vw, 560px); z-index: 20; }
 #toast > div { background: var(--text); color: var(--bg); border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 #toast > div.bad { background: var(--bad); color: #fff; }
+/* Files to go with what is said: a button beside the box, and above it one line of what was chosen, which scrolls sideways and takes no room from the box. */
+button.attach { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; align-self: flex-end; color: var(--muted); }
+button.attach svg { display: block; }
+.tray { display: flex; gap: 8px; flex: none; overflow-x: auto; overscroll-behavior-x: contain; padding: 6px 2px 2px; }
+.tray[hidden] { display: none; }
+/* The line stands between the conversation and the box; shown or not, the box keeps its small distance. */
+.tray + .composer { margin-top: 6px; }
+.chip { position: relative; flex: none; display: flex; align-items: center; gap: 8px; height: 56px; max-width: 220px; padding: 6px 30px 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; }
+.chip.pic { width: 56px; padding: 0; }
+.chip.pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.chip.bad { border-color: var(--bad); background: var(--bad-bg); }
+.kind { flex: none; font: 600 11px/1 var(--mono); padding: 4px 5px; border-radius: 5px; background: var(--soft); color: var(--muted); }
+.what { min-width: 0; display: flex; flex-direction: column; font-size: 13px; line-height: 1.3; text-align: left; }
+.what > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.what small { color: var(--muted); font-size: 11px; }
+.chip .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--line); }
+.chip .bar i { display: block; height: 100%; background: var(--accent); transition: width .15s linear; }
+.chip button { position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; min-height: 0; padding: 0; border-radius: 50%; font-size: 15px; line-height: 1; background: var(--panel); }
+.chip button.again { top: auto; bottom: 2px; }
+/* A finger gets more of the button than is drawn. */
+.chip button::after { content: ""; position: absolute; inset: -5px; }
+#chat.dropping { outline: 2px dashed var(--accent); outline-offset: -4px; position: relative; }
+#chat.dropping::after { content: attr(data-drop); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--panel) 86%, transparent); border-radius: inherit; font-weight: 600; pointer-events: none; z-index: 2; }
+/* What was sent along, in the conversation. */
+.files { display: flex; flex-wrap: wrap; gap: 6px; }
+.bubble > pre + .files { padding-top: 6px; }
+.files button { min-height: 0; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; overflow: hidden; }
+.files .pic img { display: block; width: 120px; height: 90px; object-fit: cover; background: #0002; }
+.files .doc { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 8px; max-width: 240px; background: #fff3; }
+.files .what small { color: inherit; opacity: .8; }
+.files .gone { font-size: 13px; padding: 6px 10px; border-radius: 8px; border: 1px dashed currentColor; opacity: .75; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+dialog.look { box-sizing: border-box; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 12px 40px rgba(0,0,0,.28); }
+dialog.look::backdrop { background: #000a; }
+dialog.look img { display: block; max-width: 100%; max-height: calc(100dvh - 120px); margin: 0 auto 10px; border-radius: 6px; }
+dialog.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 80px; }
 .termhost { height: 64vh; min-height: 260px; background: #11151a; padding: 6px 4px 6px 8px; }
 .termhost .xterm { height: 100%; }
 .termnote { display: flex; gap: 10px; align-items: center; padding: 6px 12px; background: #1b2027; color: #c9d1da; font-size: 12px; }
@@ -399,7 +434,7 @@ function render() {
     picked ? h("div", { class: "page", style: "grid-template-columns:minmax(0,1fr);padding-bottom:0" }, desk()) : null,
     !inside && !picked ? newOffice() : null,
     h("div", { class: "page" },
-      h("div", { class: "col" }, chat(), waiting()),
+      h("div", { class: "col" }, withFiles(chat()), waiting()),
       h("div", { class: "col" }, reports(), work(), inside ? null : posts(), people(), inside ? thisOffice() : settings())))];
 }
 
@@ -729,6 +764,181 @@ fit();
 /** A finger, not a keyboard: Enter starts a new line there, and the button sends. */
 const touch = matchMedia("(pointer: coarse)").matches, narrow = () => matchMedia("(max-width: 700px)").matches;
 
+// ---- files sent along with what is said ----------------------------------------------
+// A file is put up to the hub as soon as it is chosen (with the button, pasted into the box,
+// or dropped on the conversation), and what is sent with the message is only what the hub
+// called it. What was chosen and how far each has got is kept here, not on the page: a repaint
+// draws the line of them again as it is, and the line's own changes repaint nothing else.
+// The hub decides what it takes; these say the same beforehand, without a wasted upload.
+const FILE_TYPES = ["png", "jpg", "jpeg", "gif", "webp", "heic", "pdf", "txt", "md", "csv", "tsv", "json", "yaml", "yml", "xml", "log", "diff", "patch", "docx", "xlsx", "pptx"];
+const FILE_BYTES = 25 * 1024 * 1024, FILE_COUNT = 10;
+/** The kinds a browser shows as a picture; anything else is a paper with its name. */
+const PICTURES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/** How large, as a person reads it. */
+function sizeText(n) { return n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
+/** The kind of a file by the end of its name, in small letters; nothing when it has none. */
+function kindOf(name) { const m = /\.([A-Za-z0-9]+)$/.exec(name); return m ? m[1].toLowerCase() : ""; }
+/** Why a file is not taken, in words for the user; null when it is. `already` is how many are chosen. */
+function unfit(name, size, already) {
+  if (already >= FILE_COUNT) return "At most " + FILE_COUNT + " files go with one message.";
+  if (!FILE_TYPES.includes(kindOf(name))) return "This kind of file cannot be sent along: " + name;
+  if (size > FILE_BYTES) return "Too large, " + sizeText(FILE_BYTES) + " at most: " + name;
+  if (!size) return "This file is empty: " + name;
+  return null;
+}
+/** A paperclip, drawn in lines of the colour of the button's text. */
+function clip() {
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), path = document.createElementNS(NS, "path");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: 22, height: 22, fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  path.setAttribute("d", "M20.5 11.5 12 20a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8");
+  svg.append(path);
+  return svg;
+}
+/** A name or a size on the page as it is: never looked up in the other language, never read as markup. */
+const plain = (text) => document.createTextNode(text);
+
+/** What is chosen to go with the next message: { key, file, name, size, url (a picture's), state: "up" | "done" | "failed", sent: 0..1, id, why }. */
+const files = [];
+let fileNo = 0;
+const uploading = () => files.some((f) => f.state === "up");
+function attach(list) {
+  for (const file of list) {
+    const why = unfit(file.name, file.size, files.length);
+    if (why) { toast(why, true); continue; }
+    const f = { key: "f" + ++fileNo, file, name: file.name, size: file.size, url: PICTURES.includes(file.type) ? URL.createObjectURL(file) : null, state: "up", sent: 0 };
+    files.push(f);
+    upload(f);
+  }
+  showFiles();
+}
+function upload(f) {
+  Object.assign(f, { state: "up", sent: 0, why: undefined });
+  const x = (f.xhr = new XMLHttpRequest());
+  // Still chosen, and this try: one that was taken off or tried again says nothing more.
+  const mine = () => files.includes(f) && f.xhr === x;
+  const failed = (why) => {
+    if (!mine()) return;
+    Object.assign(f, { state: "failed", why });
+    toast("Not sent up: " + f.name + " (" + tr(why) + ")", true);
+    showFiles();
+  };
+  x.open("POST", "/api/uploads");
+  x.setRequestHeader("X-Filename", encodeURIComponent(f.name));
+  x.setRequestHeader("Content-Type", "application/octet-stream");
+  x.upload.onprogress = (e) => { if (mine() && e.lengthComputable) { f.sent = e.loaded / e.total; const bar = document.querySelector(`[data-file="${f.key}"] .bar i`); if (bar) bar.style.width = Math.round(f.sent * 100) + "%"; } };
+  x.onload = () => {
+    if (x.status === 401) return void location.replace("/login");
+    let j = null;
+    try { j = JSON.parse(x.responseText); } catch {}
+    if (x.status !== 200 || !j?.id) return failed(j?.error || "the hub refused (" + x.status + ")");
+    if (!mine()) return void fetch("/api/uploads/" + j.id, { method: "DELETE" }).catch(() => {}); // taken off while it went up
+    Object.assign(f, { state: "done", id: j.id, size: j.size ?? f.size });
+    showFiles();
+  };
+  x.onerror = () => failed("the connection was lost");
+  x.send(f.file);
+}
+function unattach(f) {
+  const at = files.indexOf(f);
+  if (at < 0) return;
+  files.splice(at, 1);
+  if (f.state === "up") f.xhr.abort();
+  if (f.id) fetch("/api/uploads/" + f.id, { method: "DELETE" }).catch(() => {}); // not sent with anything: the hub need not keep it
+  if (f.url) URL.revokeObjectURL(f.url);
+  showFiles();
+}
+/** Sent: the hub has them with the message now. */
+function filesSent() { for (const f of files) if (f.url) URL.revokeObjectURL(f.url); files.length = 0; showFiles(); }
+function fileChip(f) {
+  const el = h("div", { class: "chip" + (f.url ? " pic" : "") + (f.state === "failed" ? " bad" : ""), "data-file": f.key },
+    f.url ? h("img", { src: f.url, alt: "" }) : [h("span", { class: "kind" }, plain(kindOf(f.name).toUpperCase())), h("span", { class: "what" }, h("span", {}, plain(f.name)), h("small", {}, plain(sizeText(f.size))))],
+    f.state === "up" ? h("span", { class: "bar" }, h("i", { style: "width:" + Math.round(f.sent * 100) + "%" })) : null,
+    f.state === "failed" ? h("button", { class: "again", title: "Try again", "aria-label": "Try again", onclick: () => { upload(f); showFiles(); } }, plain("↻")) : null,
+    h("button", { title: "Remove", "aria-label": "Remove", onclick: () => unattach(f) }, plain("×")));
+  el.title = f.name + " · " + sizeText(f.size) + (f.why ? " · " + tr(f.why) : "");
+  return el;
+}
+/** Draw the line of chosen files again where it stands, and nothing else of the page. */
+function showFiles() {
+  const tray = document.getElementById("tray"), go = document.querySelector("#chat .composer button.primary"), thread = document.getElementById("thread");
+  if (tray) { tray.replaceChildren(...files.map(fileChip)); tray.hidden = !files.length; }
+  if (go) go.disabled = uploading();
+  if (thread && chatAt.bottom) thread.scrollTop = thread.scrollHeight; // on a phone the conversation gives up the room
+}
+// One field to choose files with, outside what is repainted: a phone may take its time in the photos, and the answer must still find it.
+const picker = Object.assign(document.createElement("input"), { type: "file", multiple: true, hidden: true, accept: "image/*," + FILE_TYPES.map((t) => "." + t).join(",") });
+picker.addEventListener("change", () => { attach([...picker.files]); picker.value = ""; });
+document.body.append(picker);
+/** The conversation, with the ways to send files along: the button, pasting into the box, dropping on it. */
+function withFiles(section) {
+  const row = section?.querySelector(".composer");
+  if (!row) return section;
+  const box = row.querySelector("textarea"), go = row.querySelector("button.primary");
+  row.before(h("div", { class: "tray", id: "tray", hidden: !files.length }, files.map(fileChip)));
+  row.prepend(h("button", { class: "attach", title: "Attach files", "aria-label": "Attach files", onclick: () => picker.click() }, clip()));
+  if (go) go.disabled = uploading();
+  // A screenshot on the clipboard is a file; text that is there as well is pasted as ever.
+  box.addEventListener("paste", (e) => {
+    const got = [...(e.clipboardData?.files || [])];
+    if (!got.length) return;
+    if (!e.clipboardData.getData("text/plain")) e.preventDefault();
+    attach(got);
+  });
+  const carries = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+  section.dataset.drop = tr("Drop the files here to send them along");
+  for (const type of ["dragenter", "dragover"]) section.addEventListener(type, (e) => { if (carries(e)) { e.preventDefault(); e.currentTarget.classList.add("dropping"); } });
+  section.addEventListener("dragleave", (e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.classList.remove("dropping"); });
+  section.addEventListener("drop", (e) => { if (!carries(e)) return; e.preventDefault(); e.currentTarget.classList.remove("dropping"); attach([...e.dataTransfer.files]); });
+  return section;
+}
+
+// What was sent along is shown with the message. Each is drawn once and put back on a repaint:
+// drawn anew, every picture would be fetched again each time the office changes.
+const sentFiles = new Map();
+async function fetchFile(a) {
+  const r = await fetch("/api/uploads/" + a.id);
+  if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); }
+  if (!r.ok) throw new Error("This file is no longer kept.");
+  return r.blob();
+}
+function saveFile(a) {
+  return fetchFile(a).then((blob) => {
+    const url = URL.createObjectURL(blob), link = Object.assign(document.createElement("a"), { href: url, download: a.name });
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }).catch((e) => { toast(e.message, true); const el = sentFiles.get(a.id); if (el?.isConnected) { const gone = expired(a); sentFiles.set(a.id, gone); el.replaceWith(gone); } });
+}
+const expired = (a) => { const el = h("span", { class: "gone" }, "Attachment expired"); el.title = a.name; return el; };
+/** A picture that was sent, large, in the page itself. */
+function enlarge(a) {
+  const box = h("dialog", { class: "look" },
+    h("img", { src: "/api/uploads/" + a.id, alt: "" }),
+    h("div", { class: "row" }, h("span", { class: "name" }, plain(a.name + " · " + sizeText(a.size))), h("button", { onclick: () => saveFile(a) }, "Download"), h("button", { class: "primary", onclick: () => end() }, "Close")));
+  const end = () => { box.close(); box.remove(); };
+  box.addEventListener("cancel", (e) => { e.preventDefault(); end(); });
+  box.addEventListener("click", (e) => { if (e.target === box) end(); });
+  document.body.append(box);
+  box.showModal();
+}
+function sentFile(a) {
+  if (sentFiles.has(a.id)) return sentFiles.get(a.id);
+  if (sentFiles.size > 300) sentFiles.clear();
+  let el;
+  if (PICTURES.includes(a.mime)) {
+    const img = h("img", { src: "/api/uploads/" + a.id, loading: "lazy", alt: "" });
+    el = h("button", { class: "pic", "aria-label": "Show the picture", onclick: () => enlarge(a) }, img);
+    // Cleared away by the hub after its time: said so, not shown as a broken picture.
+    img.addEventListener("error", () => { const gone = expired(a); sentFiles.set(a.id, gone); el.replaceWith(gone); });
+  } else {
+    el = h("button", { class: "doc", onclick: () => saveFile(a) }, h("span", { class: "kind" }, plain(kindOf(a.name).toUpperCase())), h("span", { class: "what" }, h("span", {}, plain(a.name)), h("small", {}, plain(sizeText(a.size)))));
+  }
+  el.title = a.name + " · " + sizeText(a.size);
+  sentFiles.set(a.id, el);
+  return el;
+}
+/** The files of a message, under its words; nothing when it has none. */
+const filesOf = (t) => (t.attachments?.length ? h("div", { class: "files" }, t.attachments.map(sentFile)) : null);
+
 function chat() {
   const desk = D.office.desk;
   // With a front desk, only an office that is neither a project's team nor the main one still wants a manager of its own.
@@ -736,7 +946,7 @@ function chat() {
   const notes = [];
   let to = null; // who the box writes to: { name, hint, send(text), pick }
   if (!inside && desk) {
-    to = { name: desk.name, hint: "Say it as it comes: a new site, a bug with its link, a change. Dictation works here (the microphone on your keyboard). " + desk.name + " finds the project and gives it to its team.", send: (text) => api("/api/instruct", { text }) };
+    to = { name: desk.name, hint: "Say it as it comes: a new site, a bug with its link, a change. Dictation works here (the microphone on your keyboard). " + desk.name + " finds the project and gives it to its team.", send: (text, attachmentIds) => api("/api/instruct", { text, attachmentIds }) };
   } else if (!inside && D.office.managerPlatforms.length && D.office.offices.length) {
     notes.push(h("div", { class: "note info" },
       h("div", {}, "No front desk yet. With one you say what you want and name no project: it finds the project (or starts a new one) and gives the request to that project's team. Hire it on:"),
@@ -746,7 +956,7 @@ function chat() {
     let office = drafts.get("tell-office");
     if (!managed.some((o) => o.name === office)) office = managed[0].name;
     const who = managed.find((o) => o.name === office);
-    to = { name: who.manager, hint: "What you want done, in your own words. " + who.manager + " finds the project, plans it, and asks you to approve the plan.", send: (text) => api("/api/instruct", { text, office: many() ? office : undefined }),
+    to = { name: who.manager, hint: "What you want done, in your own words. " + who.manager + " finds the project, plans it, and asks you to approve the plan.", send: (text, attachmentIds) => api("/api/instruct", { text, attachmentIds, office: many() ? office : undefined }),
       pick: managed.length > 1 ? h("div", { class: "row" }, managed.map((o) => h("button", { class: "small" + (o.name === office ? " on" : ""), onclick: () => { drafts.set("tell-office", o.name); painted = ""; paint(); } }, o.name))) : null };
   }
   for (const o of bare) {
@@ -764,9 +974,12 @@ function chat() {
 
   const send = () => {
     const text = typed("tell");
-    if (!text) return toast("Say what you want first.", true);
+    if (uploading()) return toast("Wait until the files are up.", true);
+    if (files.some((f) => f.state === "failed")) return toast("Try the file that was not sent up again, or remove it.", true);
+    // Files alone are a message too.
+    if (!text && !files.length) return toast("Say what you want first.", true);
     chatAt.bottom = true;
-    act(() => to.send(text).then(() => clear("tell")), to.name + " has it.");
+    act(() => to.send(text, files.length ? files.map((f) => f.id) : undefined).then(() => { clear("tell"); filesSent(); }), to.name + " has it.");
   };
   const going = (t) => t.status === "running" || t.status === "queued";
   const working = (t) => { const holder = D.state.employees.find((e) => e.id === t.assigneeId); return h("div", { class: "msg" }, h("div", { class: "who" }, from(t)), h("div", { class: "bubble dots", title: holder ? "What " + holder.name + " is doing, and its terminal" : null, style: holder ? "cursor:pointer" : "", onclick: () => { if (holder) go(many() ? officeOf(holder).id : inside, holder.id); } }, h("span", {}), h("span", {}), h("span", {}))); };
@@ -778,7 +991,7 @@ function chat() {
   const late = Date.now() + 1e9;
   const one = (t) => {
     const who = from(t), mine = OWN.test(t.body);
-    const asked = mine ? h("div", { class: "msg me" }, h("div", { class: "bubble" }, h("pre", {}, t.body.replace(OWN, ""))), h("div", { class: "when" }, clock(t.createdAt)))
+    const asked = mine ? h("div", { class: "msg me" }, h("div", { class: "bubble" }, t.body.replace(OWN, "") ? h("pre", {}, t.body.replace(OWN, "")) : null, filesOf(t)), h("div", { class: "when" }, clock(t.createdAt)))
       // Not the user's own words: the desk passed it on, or another office asked and the user let it through.
       : h("div", { class: "passed" }, "→ " + who + "：" + t.title);
     const reply = going(t) ? working(t) : answer(t);
