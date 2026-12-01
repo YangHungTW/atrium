@@ -299,6 +299,7 @@ test("what a post's holder was refused waits for the user, who allows it for the
   const card = needs(hub).find((n) => n.kind === "refused")!;
   assert.deepEqual([card.title, card.options, card.office], ["Market was refused: curl, python3", ["allow"], "Market"]);
   assert.match(card.text, /It did not run\.[\s\S]*curl -s https:\/\/q\.example\/c[\s\S]*  Bash\(curl \*\)\n  Bash\(python3 \*\)[\s\S]*can send data out/);
+  assert.match(card.text, /Careful: python3 runs whatever code it is handed, so allowing it allows every command/);
   assert.deepEqual(hub.offices.find((o) => o.id === market.id)!.allow, ["WebFetch"], "seeing it allows nothing");
   assert.equal(new Hub({ ...opts, createAdapter: (p: any) => new Fake(p) }).refusals.length, 1, "it is kept across a restart");
 

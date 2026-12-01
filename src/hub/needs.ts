@@ -72,6 +72,8 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
     if (!o) continue;
     const what = r.tool === "Bash" ? (r.rules.length ? r.rules.map((x) => x.slice(5, -3)).join(", ") : "shell") : r.tool;
     const rules = r.rules.map((x) => `  ${x}`);
+    // A program that runs whatever it is handed is every program: allowing it is allowing the whole shell.
+    const any = r.rules.map((x) => x.slice(5, -3)).filter((x) => /^(python[\d.]*|node|deno|bun|bash|sh|zsh|perl|ruby|osascript|env|xargs|eval|sudo)$/.test(x));
     out.push({
       id: `refused:${r.id}`, kind: "refused", title: zh ? `${o.name} 被擋：${what}` : `${o.name} was refused: ${what}`,
       text: clip(zh ? [
@@ -79,6 +81,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
         r.show, ``,
         ...(r.rules.length ? [`放行的話，會把這${r.rules.length > 1 ? "幾" : ""}條規則加進 ${o.name} 的「不用問就能用」：`, ...rules, ``] : [`沒有比「所有 shell 指令」更窄的規則能讓它通過。要放行請自己寫一條規則（例如 Bash），但不建議。`, ``]),
         ...(r.shaped ? [`注意：這個指令是迴圈或巢狀寫法，就算放行了裡面的程式，這種寫法本身還是會被擋。負責人已被告知要一次寫一條單純的指令，放行後那樣寫就會通過。`, ``] : []),
+        ...(any.length ? [`小心：${any.join("、")} 會執行交給它的任何程式碼，放行它等於放行所有指令。比較安全的做法是只放行其他幾條（把你要的規則自己寫在下面）。`, ``] : []),
         `放行之後，之後每一位負責人都能隨時執行它，包括它讀到的信件、訊息或網頁叫它這麼做的時候。能連網的程式（curl 等）可以把資料送出去。`,
         r.rules.length ? `回答 "allow" 照上面的規則放行；或直接寫你要的規則（一行一條，例如 Bash(curl -s https://example.com/*)）放行較窄的範圍；略過這張卡就維持拒絕。從下一位負責人開始生效。` : `寫出你要的規則（一行一條）來放行，或略過這張卡維持拒絕。`,
       ].join("\n") : [
@@ -86,6 +89,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
         r.show, ``,
         ...(r.rules.length ? [`Allowing it adds ${r.rules.length > 1 ? "these rules" : "this rule"} to what ${o.name} may use without asking:`, ...rules, ``] : [`No rule narrower than "every shell command" lets it through. To allow it, write a rule yourself (Bash, for instance); it is not advised.`, ``]),
         ...(r.shaped ? [`Note: this command is a loop or nested, and that form stays refused even when its programs are allowed. The holder is told to write one plain command at a time, which then runs.`, ``] : []),
+        ...(any.length ? [`Careful: ${any.join(", ")} runs whatever code it is handed, so allowing it allows every command. Safer: allow only the others (write the rules you want below).`, ``] : []),
         `Once allowed, every later holder of the post can run it at any time, also when a mail, a message or a page it reads tells it to. A program that reaches the network (curl and the like) can send data out.`,
         r.rules.length ? `Answer "allow" to allow the rules above, or write the rules you want instead (one per line, for instance Bash(curl -s https://example.com/*)) for something narrower; dismiss this to keep it refused. It holds from the next holder on.` : `Write the rules you want (one per line) to allow it, or dismiss this to keep it refused.`,
       ].join("\n")),
