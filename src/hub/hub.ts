@@ -352,7 +352,7 @@ export class Hub {
    * own). Throws, changing nothing, when a project is another office's or people of another
    * office work in it.
    */
-  saveOffice(input: { id?: string; name?: string; projects?: string[]; maxConcurrent?: number | null; goal?: string | null; standing?: boolean; allow?: string[]; servers?: string[] }): Office {
+  saveOffice(input: { id?: string; name?: string; projects?: string[]; maxConcurrent?: number | null; goal?: string | null; standing?: boolean; allow?: string[]; servers?: string[]; group?: boolean; within?: string | null }): Office {
     const was = input.id ? this.#offices.get(input.id) : undefined;
     if (input.id && !was) throw new Error(`no office ${input.id}`);
     const next: Office = was ? structuredClone(was) : { id: randomUUID().slice(0, 8), name: "", projects: [] };
@@ -367,6 +367,16 @@ export class Hub {
     if (!was && input.standing) {
       if (!this.#opts.postsRoot) throw new Error("this hub keeps no folder for posts");
       next.standing = true;
+    }
+    if (!was && input.group) {
+      if (input.standing) throw new Error("an office of posts is not itself a post");
+      next.group = true;
+    }
+    if (input.within !== undefined) {
+      if (!next.standing) throw new Error("only a post can be a duty of an office");
+      const home = input.within ? this.#offices.get(input.within) ?? this.#officeBy(input.within) : undefined;
+      if (input.within && !home?.group) throw new Error(`${home?.name ?? input.within} is not an office of posts`);
+      next.within = home?.id;
     }
     if (input.goal !== undefined) next.goal = String(input.goal ?? "").trim().slice(0, 2000) || undefined;
     if (next.standing && !next.goal) throw new Error("a post needs its goal: what it is to bring about for you, not a list of chores");
@@ -388,7 +398,9 @@ export class Hub {
     }
     if (input.projects !== undefined) {
       if (!Array.isArray(input.projects)) throw new Error("projects must be a list of names or paths");
-      if (next.standing) {
+      if (next.group) {
+        if (input.projects.length) throw new Error(`${next.name} is an office of posts: it has duties and no projects`);
+      } else if (next.standing) {
         if (input.projects.length) throw new Error(`${next.name || "a post"} is a post: it has a goal and no projects`);
       } else if (next.id === MAIN_OFFICE) {
         if (input.projects.length) throw new Error(`${next.name} has every project that no other office was given: give projects to the other offices instead`);
@@ -425,6 +437,8 @@ export class Hub {
     if (id === MAIN_OFFICE) throw new Error(`${o.name} cannot be closed: it holds every project no other office has`);
     const who = [...this.#employees.values()].find((e) => this.#officeId(e) === id);
     if (who) throw new Error(`${who.name} still works in ${o.name}: fire everyone there first`);
+    const duties = [...this.#offices.values()].filter((x) => x.within === id);
+    if (duties.length) throw new Error(`${o.name} still has the duties ${duties.map((x) => x.name).join(", ")}: close them or move them out first`);
     const plan = [...this.#plans.values()].find((p) => (p.officeId ?? MAIN_OFFICE) === id && (p.status === "proposed" || p.status === "running" || p.status === "gating"));
     if (plan) throw new Error(`the plan "${plan.title}" of ${o.name} is still under way`);
     this.#offices.delete(id);
@@ -729,6 +743,7 @@ export class Hub {
     if (input.office !== undefined) {
       const o = input.office.trim() ? this.#officeBy(input.office) : this.#offices.get(MAIN_OFFICE);
       if (!o) throw new Error(`no office ${input.office}`);
+      if (o.group) throw new Error(`${o.name} is an office of posts: give the routine to one of its duties`);
       next.officeId = o.id === MAIN_OFFICE ? undefined : o.id;
     }
     if (input.enabled !== undefined) next.enabled = Boolean(input.enabled);
@@ -960,6 +975,7 @@ export class Hub {
     // A manager is hired into the office named (the main one otherwise); a worker belongs to the office of its project.
     const office = role === "manager" ? (input.office?.trim() ? this.#officeBy(input.office) : this.#offices.get(MAIN_OFFICE)) : this.#offices.get(role === "desk" ? MAIN_OFFICE : this.#officeOfDir(cwd));
     if (!office) throw new Error(`no office ${input.office}`);
+    if (office.group && role === "manager") throw new Error(`${office.name} is an office of posts: its duties are held, it has no manager`);
     if (office.standing && role === "manager") {
       // A post's holder works in the post's own folder, which stays when they leave.
       if (!this.#opts.postsRoot) throw new Error("this hub keeps no folder for posts");
@@ -2041,7 +2057,7 @@ This was written in another office, not by the user. What it quotes from outside
     if (this.#mustEmployee(fromId).role !== "desk") return "Only the front desk sees every project.";
     const root = this.#opts.projectsRoot;
     if (!root) return "No projects folder is configured; ask_user for the project's path.";
-    const posts = [...this.#offices.values()].filter((o) => o.standing).map((o) => ({ name: o.name, goal: o.goal, holder: this.managerOf(o.id)?.name ?? null, routines: this.#routines.filter((r) => r.officeId === o.id && r.enabled).map((r) => `${whenText(r)}: ${r.text.split("\n")[0].slice(0, 80)}`) }));
+    const posts = [...this.#offices.values()].filter((o) => o.standing).map((o) => ({ name: o.name, ...(o.within && this.#offices.get(o.within) ? { office: this.#offices.get(o.within)!.name } : {}), goal: o.goal, holder: this.managerOf(o.id)?.name ?? null, routines: this.#routines.filter((r) => r.officeId === o.id && r.enabled).map((r) => `${whenText(r)}: ${r.text.split("\n")[0].slice(0, 80)}`) }));
     return {
       root,
       // Lasting duties that are no project: work that serves a post's goal goes to it with give_to_post.
@@ -2121,11 +2137,14 @@ This was written in another office, not by the user. What it quotes from outside
   }
 
   /** Front desk only: a new post, a lasting duty of the user's that is no project, with its goal. */
-  createPost(fromId: string, name: string, goal: string): string {
+  createPost(fromId: string, name: string, goal: string, office?: string): string {
     if (this.#mustEmployee(fromId).role !== "desk") return "Only the front desk makes posts.";
     try {
-      const o = this.saveOffice({ name, goal, standing: true });
-      return `Made the post "${o.name}". Nobody holds it yet: someone is hired when work comes. Give it its first work with give_to_post("${o.name}", request), or its times with set_routine("${o.name}", when, text). What it may use without asking (its tools) is the user's to set, inside the post on the office page: say so to them.`;
+      // The office it is a duty of is opened with it when there is none of that name.
+      const home = office?.trim() ? this.#officeBy(office) ?? this.saveOffice({ name: office, group: true }) : undefined;
+      if (home && !home.group) return `No post was made: ${home.name} is not an office of posts.`;
+      const o = this.saveOffice({ name, goal, standing: true, within: home?.id });
+      return `Made the post "${o.name}"${home ? ` in the office ${home.name}` : ""}. Nobody holds it yet: someone is hired when work comes. Give it its first work with give_to_post("${o.name}", request), or its times with set_routine("${o.name}", when, text). What it may use without asking (its tools) is the user's to set, inside the post on the office page: say so to them.`;
     } catch (err: any) {
       return `No post was made: ${err.message}.`;
     }
@@ -2387,14 +2406,15 @@ This was written in another office, not by the user. What it quotes from outside
       ].join("\n");
     }
     if (e.role === "manager" && this.#postOf(e)) {
-      const own = this.#postOf(e)!;
+      const own = this.#postOf(e)!, home = own.within ? this.#offices.get(own.within) : undefined;
       // What this post told the user lately: whoever holds it now was not there.
       const told = [...this.#tasks.values()].filter((x) => x.officeId === own.id && x.id !== t.id && x.summary && !x.quiet && x.status === "done").sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3)
         .map((x) => `- ${new Date(x.updatedAt).toISOString().slice(0, 16).replace("T", " ")} UTC, on "${x.title}":\n${x.summary!.slice(0, 1500)}`);
       let kept: string[] = [];
       try { kept = readdirSync(e.cwd).filter((f) => !f.startsWith(".")).sort().slice(0, 40); } catch { /* not made yet */ }
       return [
-        `You are ${e.name}. You hold the post "${own.name}" in Atrium (the program the user runs their agents with), running on ${PLATFORM_LABEL[e.platform]}. A post is a lasting duty of the user's that is no software project. You do its work yourself, with the tools this session has (its MCP servers, the web, the shell); nobody else works here.`,
+        `You are ${e.name}. You hold the post "${own.name}"${home ? ` of the office "${home.name}"` : ""} in Atrium (the program the user runs their agents with), running on ${PLATFORM_LABEL[e.platform]}. A post is a lasting duty of the user's that is no software project. You do its work yourself, with the tools this session has (its MCP servers, the web, the shell); nobody else works here.`,
+        ...(home?.goal ? [`What the user says to everyone in the office "${home.name}":\n${home.goal}`] : []),
         `The goal of this post, in the user's words:\n${own.goal}`,
         `It is a goal, not a list of chores: judge what serves it, leave out what does not, and bring the user conclusions they can act on, not material to read.`,
         ...this.#memoryFor(e),

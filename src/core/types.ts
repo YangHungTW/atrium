@@ -336,6 +336,17 @@ export interface Office {
    * not handed to everyone who writes code.
    */
   servers?: string[];
+  /**
+   * An office of posts ("Assistant"): a room for duties that belong together. It has no manager
+   * and no projects; the posts whose `within` is its id are its desks. Its goal, when it has
+   * one, is told to whoever holds any of them.
+   */
+  group?: boolean;
+  /**
+   * Standing only: the office of posts this one is a duty of. It is shown there, as one of its
+   * desks; its goal, what it may use, its folder, its memory and its routines stay its own.
+   */
+  within?: string;
   /** The team is being let go: its lead was asked for the handover (that task) at this time. */
   leaving?: { at: number; taskId: string; noted?: boolean };
 }

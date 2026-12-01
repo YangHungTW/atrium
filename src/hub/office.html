@@ -390,6 +390,8 @@ function render() {
   if (!D) return [top, h("div", { class: "page" }, h("div", { class: "card note bad" }, "The hub does not answer: " + (failed || "…")))];
   // An office that was closed, or someone who left, while the user was there.
   if (inside && !D.office.offices.some((o) => o.id === inside)) inside = null;
+  // A duty has no room of its own: it is looked at in its office.
+  if (inside) inside = roomOf(D.office.offices.find((o) => o.id === inside)).id;
   if (picked && !D.state.employees.some((e) => e.id === picked)) picked = null;
   if (live && live.id !== picked) closeLive();
   return [top, h("div", {},
@@ -437,7 +439,7 @@ function callers() {
 
 function drawScene() {
   if (!D) return;
-  const host = document.getElementById("scene"), offices = D.office.offices, now = Date.now(), call = callers();
+  const host = document.getElementById("scene"), offices = tops(), now = Date.now(), call = callers();
   host.hidden = false;
   for (const [id, r] of rooms) if (!offices.some((o) => o.id === id)) { r.scene?.destroy(); r.wrap.remove(); rooms.delete(id); }
   offices.forEach((o, i) => {
@@ -451,23 +453,24 @@ function drawScene() {
     // The pictures come a moment after the first paint.
     if (!r.scene && sprites && window.OfficeScene) r.scene = new OfficeScene(r.pic, sprites, "/office-assets/", (id, need) => pickedInRoom(o.id, id, need));
     if (host.children[i] !== r.wrap) host.insertBefore(r.wrap, host.children[i] ?? null);
-    const staff = D.state.employees.filter((e) => officeOf(e).id === o.id && e.status !== "offline");
-    const waits = D.needs.filter((n) => n.office === o.name).length, working = staff.filter((e) => e.status === "working").length;
+    const kids = dutiesOf(o), names = new Set([o.name, ...kids.map((k) => k.name)]);
+    const staff = D.state.employees.filter((e) => roomOf(officeOf(e)).id === o.id && e.status !== "offline");
+    const waits = D.needs.filter((n) => names.has(n.office)).length, working = staff.filter((e) => e.status === "working").length;
     // A project's team or a post with nobody there now (they are hired when work comes): the office is
     // still there, so its line stays, with the way in; only the empty room is not drawn.
-    const empty = Boolean(o.team || o.standing) && !staff.length && !waits && inside !== o.id;
+    const empty = Boolean(o.team || o.standing || o.group) && !staff.length && !waits && inside !== o.id;
     r.wrap.hidden = Boolean(inside) && inside !== o.id;
     r.pic.hidden = empty;
-    const plans = D.state.plans.filter((p) => officeOf(p).id === o.id && p.status === "running").length;
+    const plans = D.state.plans.filter((p) => roomOf(officeOf(p)).id === o.id && p.status === "running").length;
     // The head: which office this is, how it is doing, and the way in or out.
     r.head.replaceChildren(...[
       inside ? h("button", { class: "small", onclick: () => go(null) }, "← All offices") : null,
       many() || inside ? h("h2", {}, o.name) : null,
-      many() || inside ? h("span", { class: "muted small" }, empty ? "nobody here now; someone is hired when work comes" : o.manager ? o.manager + " manages" : "no manager yet") : null,
+      many() || inside ? h("span", { class: "muted small" }, o.group ? (kids.length ? kids.map((k) => k.name + (k.manager ? " (" + k.manager + ")" : "")).join(" · ") : tr("no duties yet")) : empty ? "nobody here now; someone is hired when work comes" : o.manager ? o.manager + " manages" : "no manager yet") : null,
       waits ? pill(waits + " waiting for you", "warn") : null,
       working ? pill(working + " working", "info") : null,
       // What the clock starts here, whether or not anyone is in now: an office that looks empty may still have work coming.
-      ...duties(o).map((d) => h("span", { class: "pill info", title: d.text }, tr("runs {0}").replace("{0}", d.when))),
+      ...duties(o).map((d) => h("span", { class: "pill info", title: d.text }, d.name ? d.name + " " + d.when : tr("runs {0}").replace("{0}", d.when))),
       h("span", { class: "grow" }),
       many() && !inside ? h("button", { class: "small primary", onclick: () => go(o.id) }, "Enter") : null,
     ].filter(Boolean));
@@ -480,10 +483,11 @@ function drawScene() {
       // Just finished something: a minute and a half of cheering.
       const last = D.state.tasks.filter((t) => t.assigneeId === e.id && t.status === "done").reduce((m, t) => Math.max(m, t.updatedAt), 0);
       const status = e.status === "working" || e.status === "starting" ? "working" : e.status === "waiting" || e.status === "error" ? "blocked" : e.status === "idle" && now - last < 90000 ? "done" : "idle";
-      const project = e.role !== "worker" ? "" : (e.cwd || "").split("/").filter(Boolean).pop() || "";
+      // Whoever holds a duty sits at that duty's place, as a worker does at its project's.
+      const project = e.role !== "worker" ? (o.group ? officeOf(e).name : "") : (e.cwd || "").split("/").filter(Boolean).pop() || "";
       return { id: e.id, name: e.name, platform: e.platform, status, group: project, sub: e.role !== "worker" ? roleName(e) : "", need: call.get(e.id), title: task?.title || tr((STATUS[e.status] || [e.status])[0]) };
     }), {
-      empty: tr(o.manager ? "Nobody's in." : "Nobody's in yet. Hire a manager below."),
+      empty: tr(o.manager || o.group ? "Nobody's in." : "Nobody's in yet. Hire a manager below."),
       board: [["#d08a00", `NEEDS YOU  ${waits}`], ["#4a90e0", `WORKING    ${working}`], ["#4faa68", `PLANS      ${plans}`], ...(rec?.landed ? [["#8b78d6", `RIGHT 1ST  ${Math.round((100 * rec.clean) / rec.landed)}%`]] : [])],
     });
   });
@@ -621,11 +625,16 @@ function desk() {
       term));
 }
 
-const many = () => D.office.offices.length > 1;
+/** The office something is shown in: a duty's is the office of posts it belongs to. */
+const roomOf = (o) => (o.within && D.office.offices.find((x) => x.id === o.within)) || o;
+/** The posts that are duties of an office, and the offices that have a room of their own. */
+const dutiesOf = (o) => D.office.offices.filter((x) => x.within === o.id);
+const tops = () => D.office.offices.filter((o) => roomOf(o) === o);
+const many = () => tops().length > 1;
 const roleName = (e) => tr(e.role === "desk" ? "front desk" : officeOf(e).standing ? "holds the post" : officeOf(e).team ? "team lead" : "manager");
 const officeOf = (x) => D.office.offices.find((o) => o.id === (x.officeId || "main")) || D.office.offices[0];
 /** Whether something belongs to where the user is: everything when looking at all offices. */
-const here = (x) => !inside || officeOf(x).id === inside;
+const here = (x) => !inside || roomOf(officeOf(x)).id === inside;
 // An answer taken off the agent's screen is marked as such in the hub; here it is just the answer.
 const said = (t) => (t.summary || "").replace(/^\(no report; last words\)\s*/, "");
 
@@ -723,7 +732,7 @@ const touch = matchMedia("(pointer: coarse)").matches, narrow = () => matchMedia
 function chat() {
   const desk = D.office.desk;
   // With a front desk, only an office that is neither a project's team nor the main one still wants a manager of its own.
-  const offices = D.office.offices.filter((o) => !inside || o.id === inside), managed = offices.filter((o) => o.manager && (inside || !desk)), bare = offices.filter((o) => !o.manager && !o.standing && !(desk && (o.team || o.id === "main")) && !(o.team && !inside));
+  const offices = D.office.offices.filter((o) => !inside || roomOf(o).id === inside), managed = offices.filter((o) => o.manager && (inside || !desk)), bare = offices.filter((o) => !o.manager && !o.standing && !o.group && !(desk && (o.team || o.id === "main")) && !(o.team && !inside));
   const notes = [];
   let to = null; // who the box writes to: { name, hint, send(text), pick }
   if (!inside && desk) {
@@ -862,11 +871,11 @@ const ago = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000))
 function askedOf(by) {
   const managers = new Set(D.state.employees.filter((e) => e.role !== "worker").map((e) => e.id)), mine = new Set(D.state.employees.filter(here).map((e) => e.id));
   const lead = (t) => (t.assigneeRole ? t.assigneeRole !== "worker" : managers.has(t.assigneeId));
-  const there = (t) => (t.assigneeRole ? !inside || (D.office.offices.some((o) => o.id === t.officeId) ? t.officeId : "main") === inside : mine.has(t.assigneeId));
+  const there = (t) => (t.assigneeRole ? !inside || roomOf(officeOf(t)).id === inside : mine.has(t.assigneeId));
   return D.state.tasks.filter((t) => t.createdBy === by && lead(t) && there(t) && t.status !== "cancelled").sort((a, b) => b.createdAt - a.createdAt);
 }
 /** The routines of an office that are on: what will run there by the clock. */
-const duties = (o) => (D.routines || []).filter((x) => x.enabled && (x.officeId || "main") === o.id);
+const duties = (o) => (D.routines || []).filter((x) => x.enabled && roomOf(officeOf(x)).id === roomOf(o).id && (o.within ? x.officeId === o.id : true));
 /** What is asked before an office is closed: everything that goes with it, said in so many words. */
 function closing(o) {
   const runs = duties(o).map((d) => d.when).join("; ");
@@ -1065,12 +1074,7 @@ function settings() {
 
     h("h3", { style: "margin-top:16px" }, "By the clock"),
     h("div", { class: "muted small" }, "What an office is told again and again, as if you had typed it: at times of day (08:00, 17:30 weekdays) or every so often (every 30m 09:00-18:00). A post or a project's team is staffed for it each time."),
-    D.routines.map((r) => h("div", { class: "line" },
-      toggle(r.enabled, (v) => act(() => api("/api/routines", { id: r.id, enabled: v })), r.enabled ? "on" : "off"),
-      h("input", { style: "flex:0 1 90px", value: r.name || "", placeholder: tr("name"), "aria-label": "name", "data-k": "routine-name-" + r.id, onchange: (e) => act(() => api("/api/routines", { id: r.id, name: e.target.value }), "Named.") }),
-      h("strong", {}, r.when), h("span", { class: "grow small" }, (many() ? r.office + ": " : "") + r.text),
-      h("button", { class: "small", title: "Give it to its office now", onclick: () => act(() => api("/api/routines/run", { id: r.id }), "Given to " + r.office + ".") }, "Run now"),
-      h("button", { class: "small danger", onclick: () => act(() => api("/api/routines/remove", { id: r.id }), "Dropped.") }, "Drop"))),
+    D.routines.map((r) => routineRow(r, many())),
     h("div", { class: "row" },
       field("routine-name", h("input", { style: "flex:0 1 90px", placeholder: tr("name"), "aria-label": "name" })),
       field("routine-at", h("input", { style: "flex:0 1 190px", placeholder: "08:00, 17:30 weekdays", "aria-label": "when" })),
@@ -1109,14 +1113,17 @@ function officeSetup(o) {
   return h("div", { class: "line", style: "display:block" },
     h("div", { class: "row" }, h("strong", { class: "grow" }, o.name), h("span", { class: "muted small" }, tr((o.manager || tr("no manager")) + " · " + o.workers + " worker" + (o.workers === 1 ? "" : "s"))),
       main ? null : h("button", { class: "small danger", onclick: async () => { if (await ask(closing(o))) act(() => api("/api/offices/remove", { id: o.id }), o.name + " is closed.").then(() => { if (inside === o.id) go(null); }); } }, "Close")),
-    main ? h("div", { class: "muted small" }, "every project no other office has") : o.standing ? h("div", { class: "muted small" }, "a post: one agent, hired when work comes") : h("div", { class: "row", style: "margin-top:6px" },
+    main ? h("div", { class: "muted small" }, "every project no other office has") : o.group ? h("div", { class: "muted small" }, "an office of duties: each is held by its own agent") : o.standing ? h("div", { class: "row small" }, h("span", { class: "muted grow" }, "a post: one agent, hired when work comes"),
+      // Where it is shown: by itself, or as a duty of an office.
+      D.office.offices.some((x) => x.group) ? h("select", { "aria-label": "office", onchange: (e) => act(() => api("/api/offices", { id: o.id, within: e.target.value || null }), "Moved.") },
+        h("option", { value: "", selected: !o.within }, tr("by itself")), D.office.offices.filter((x) => x.group).map((x) => h("option", { value: x.id, selected: o.within === x.id }, x.name))) : null) : h("div", { class: "row", style: "margin-top:6px" },
       field(key, h("input", { class: "wide", value: o.projects.map(short).join(", "), placeholder: "its projects, by folder name, separated by commas", onkeydown: (e) => { if (e.key === "Enter") save(); } })),
       h("button", { class: "small", onclick: save }, "Save")),
-    main || o.standing ? null : h("div", { class: "row small", style: "margin-top:6px" }, h("span", { class: "grow muted" }, "Its workers at once (0: no limit of its own)"), stepper(o.maxConcurrent || 0, 0, 16, (v) => act(() => api("/api/offices", { id: o.id, maxConcurrent: v })))),
-    main ? null : kept(key + "-goal", "Goal", o.standing ? "What this post is to bring about for you: the result, not a list of chores. Whoever holds it is told this first." : "What this office is for, in your words. Its lead plans by it.", o.goal || "", 3, (text) => api("/api/offices", { id: o.id, goal: text })),
+    main || o.standing || o.group ? null : h("div", { class: "row small", style: "margin-top:6px" }, h("span", { class: "grow muted" }, "Its workers at once (0: no limit of its own)"), stepper(o.maxConcurrent || 0, 0, 16, (v) => act(() => api("/api/offices", { id: o.id, maxConcurrent: v })))),
+    main ? null : kept(key + "-goal", o.group ? "For everyone here" : "Goal", o.group ? "What every duty of this office is told before its own goal: who you are to them, how you want to be written to." : o.standing ? "What this post is to bring about for you: the result, not a list of chores. Whoever holds it is told this first." : "What this office is for, in your words. Its lead plans by it.", o.goal || "", 3, (text) => api("/api/offices", { id: o.id, goal: text })),
     o.standing ? kept(key + "-allow", "May use without asking", "One per line, as Claude Code names tools: WebSearch, WebFetch, mcp__gmail-personal__gmail_search, Bash(curl -s http://127.0.0.1:3000/*). Everything else is refused, and its answer says what it could not do. Holds for whoever is hired next.", (o.allow || []).join("\n"), 4, (text) => api("/api/offices", { id: o.id, allow: text.split("\n").map((x) => x.trim()).filter(Boolean) })) : null,
     o.standing ? kept(key + "-servers", "Its own MCP servers", "Names from postServers in the hub's MCP file, separated by commas" + (D.mcp.postServers.length ? " (there: " + D.mcp.postServers.join(", ") + ")" : " (none are written there yet)") + ". Only this post's holder is started with them.", (o.servers || []).join(", "), 1, (text) => api("/api/offices", { id: o.id, servers: text.split(",").map((x) => x.trim()).filter(Boolean) })) : null,
-    kept(key + "-memory", "Memory", "What " + o.name + " has learned about its own work. Whoever leads it adds to this; whoever leads it next is given it.", D.memory.offices[o.id] || "", 5, (text) => api("/api/memory", { scope: o.id, text })));
+    o.group ? null : kept(key + "-memory", "Memory", "What " + o.name + " has learned about its own work. Whoever leads it adds to this; whoever leads it next is given it.", D.memory.offices[o.id] || "", 5, (text) => api("/api/memory", { scope: o.id, text })));
 }
 
 /** A longer text of the office's that the user may rewrite: shown as it is kept, saved as a whole. */
@@ -1140,7 +1147,7 @@ function posts() {
     h("h2", {}, "Posts"),
     h("div", { class: "muted small" }, "A lasting duty that is no project: reading the mail, watching the news. It has a goal and a memory; one agent is hired for it when work comes and let go after."),
     all.map((o) => h("div", { class: "line", style: "display:block" },
-      h("div", { class: "row" }, h("a", { href: "#/" + encodeURIComponent(o.id), style: "font-weight:600" }, o.name), h("span", { class: "muted small grow" }, o.manager ? o.manager + " is on it" : "nobody now"),
+      h("div", { class: "row" }, h("a", { href: "#/" + encodeURIComponent(roomOf(o).id), style: "font-weight:600" }, (o.within ? roomOf(o).name + " · " : "") + o.name), h("span", { class: "muted small grow" }, o.manager ? o.manager + " is on it" : "nobody now"),
         D.office.desk ? null : D.office.managerPlatforms.length && !o.manager ? h("button", { class: "small", title: "Hire its holder now", onclick: () => act(() => api("/api/hire", { platform: D.office.managerPlatforms[0].id, role: "manager", office: o.id }), "Hired.") }, "Hire") : null),
       h("div", { class: "small" }, o.goal || ""),
       D.routines.filter((r) => r.office === o.name).map((r) => h("div", { class: "muted small" }, (r.enabled ? "" : "(off) ") + r.when + ": " + r.text)))),
@@ -1153,7 +1160,47 @@ function posts() {
 /** Inside an office: its own settings, where they are used. */
 function thisOffice() {
   const o = D.office.offices.find((x) => x.id === inside);
-  return o ? h("section", { class: "card" }, h("h2", {}, "This office"), officeSetup(o)) : null;
+  if (!o) return null;
+  const kids = dutiesOf(o), posts = o.group ? kids : [o], ids = new Set(posts.map((p) => p.id));
+  const addDuty = () => {
+    const name = typed("duty-name"), goal = typed("duty-goal");
+    if (!name || !goal) return toast("A duty needs a name and its goal.", true);
+    act(() => api("/api/offices", { name, goal, standing: true, within: o.id }).then(() => { clear("duty-name"); clear("duty-goal"); }), name + " is a duty here now. Someone is hired for it when work comes.");
+  };
+  const addHere = () => {
+    const at = typed("here-at"), text = typed("here-text"), to = o.group ? (kids.find((k) => k.name === drafts.get("here-duty")) || kids[0]) : o;
+    if (!at || !text) return toast("A routine needs when and what to do.", true);
+    act(() => api("/api/routines", { at, text, name: typed("here-name") || undefined, office: to.name }).then(() => { clear("here-at"); clear("here-text"); clear("here-name"); }), "Set: " + at + ".");
+  };
+  const mine = D.routines.filter((r) => ids.has(r.officeId || "main"));
+  return h("section", { class: "card" }, h("h2", {}, "This office"), officeSetup(o),
+    o.group ? h("h3", { style: "margin-top:16px" }, "Its duties") : null,
+    o.group ? h("div", { class: "muted small" }, "Each duty is held by its own agent, hired when work comes, with its own goal, its own tools and its own notes.") : null,
+    o.group ? kids.map((k) => h("details", { class: "line", style: "display:block", open: shownTasks.get("duty-" + k.id) ?? false, ontoggle: (e) => shownTasks.set("duty-" + k.id, e.target.open) },
+      h("summary", {}, h("strong", {}, k.name), h("span", { class: "muted small" }, "  · " + tr(k.manager ? k.manager + " is on it" : "nobody now") + (k.goal ? " · " + k.goal.slice(0, 60) : ""))),
+      officeSetup(k))) : null,
+    o.group ? h("div", { class: "row", style: "margin-top:8px" },
+      field("duty-name", h("input", { style: "flex:0 1 140px", placeholder: "name, e.g. Mail" })),
+      field("duty-goal", h("input", { class: "wide", placeholder: "its goal: what it is to bring about for you", onkeydown: (e) => { if (e.key === "Enter") addDuty(); } })),
+      h("button", { class: "small", onclick: addDuty }, "Add a duty")) : null,
+    // What is done here by the clock, and the way to add to it.
+    o.group && !kids.length ? null : h("h3", { style: "margin-top:16px" }, "By the clock"),
+    o.group && !kids.length ? null : mine.map((r) => routineRow(r, o.group)),
+    o.group && !kids.length ? null : h("div", { class: "row" },
+      field("here-name", h("input", { style: "flex:0 1 90px", placeholder: tr("name"), "aria-label": "name" })),
+      field("here-at", h("input", { style: "flex:0 1 190px", placeholder: "08:00, 17:30 weekdays", "aria-label": "when" })),
+      o.group ? field("here-duty", h("select", { "aria-label": "duty" }, kids.map((k) => h("option", { value: k.name }, k.name)))) : null,
+      field("here-text", h("input", { class: "wide", placeholder: "what is to be done each time", onkeydown: (e) => { if (e.key === "Enter") addHere(); } })),
+      h("button", { class: "small", onclick: addHere }, "Add")));
+}
+/** One routine: on or off, its name, when, what, and the ways to run or drop it. */
+function routineRow(r, where) {
+  return h("div", { class: "line" },
+    toggle(r.enabled, (v) => act(() => api("/api/routines", { id: r.id, enabled: v })), r.enabled ? "on" : "off"),
+    h("input", { style: "flex:0 1 90px", value: r.name || "", placeholder: tr("name"), "aria-label": "name", "data-k": "routine-name-" + r.id, onchange: (e) => act(() => api("/api/routines", { id: r.id, name: e.target.value }), "Named.") }),
+    h("strong", {}, r.when), h("span", { class: "grow small" }, (where ? r.office + ": " : "") + r.text),
+    h("button", { class: "small", title: "Give it to its office now", onclick: () => act(() => api("/api/routines/run", { id: r.id }), "Given to " + r.office + ".") }, "Run now"),
+    h("button", { class: "small danger", onclick: () => act(() => api("/api/routines/remove", { id: r.id }), "Dropped.") }, "Drop"));
 }
 
 /** Under the rooms, looking at all of them: where another office is opened. */
@@ -1161,16 +1208,17 @@ function newOffice() {
   return h("div", { class: "page", style: "grid-template-columns:minmax(0,1fr);padding-bottom:0" },
     h("section", { class: "card" }, h("div", { class: "row" },
       h("strong", {}, "New office"), h("span", { class: "muted small grow", style: "flex-basis:220px" }, "A manager of its own with a group of projects of its own."),
-      field("new-office", h("input", { style: "flex:1 1 180px", placeholder: "its name, e.g. Trading", onkeydown: (e) => { if (e.key === "Enter") addOffice(); } })),
-      h("button", { class: "primary", onclick: addOffice }, "Open it"))));
+      field("new-office", h("input", { style: "flex:1 1 180px", placeholder: "its name, e.g. Trading", onkeydown: (e) => { if (e.key === "Enter") addOffice(false); } })),
+      h("button", { class: "primary", onclick: () => addOffice(false) }, "Open it"),
+      h("button", { title: "An office without projects: a room for lasting duties that belong together (mail, messages, the market), each held by its own agent", onclick: () => addOffice(true) }, "Open it for duties"))));
 }
 
-function addOffice() {
+function addOffice(group) {
   const name = typed("new-office");
   if (!name) return toast("Give the office a name.", true);
   // Straight into it: its projects and its manager are chosen there.
   let made;
-  act(() => api("/api/offices", { name }).then((r) => { clear("new-office"); made = r.offices.find((o) => o.name === name); }), name + " is open. Give it projects, then a manager.").then(() => { if (made) go(made.id); });
+  act(() => api("/api/offices", { name, group }).then((r) => { clear("new-office"); made = r.offices.find((o) => o.name === name); }), name + (group ? " is open. Give it its duties." : " is open. Give it projects, then a manager.")).then(() => { if (made) go(made.id); });
 }
 function addRoutine() {
   const at = typed("routine-at"), text = typed("routine-text");

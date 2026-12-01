@@ -107,7 +107,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
   }
   // A manager whose office has no projects can hire nobody and plan nothing, and would not say so by itself.
   for (const o of hub.offices) {
-    if (o.id === "main" || o.projects.length || !o.manager || o.standing) continue;
+    if (o.id === "main" || o.projects.length || !o.manager || o.standing || o.group) continue;
     out.push({
       id: `setup:${o.id}`, kind: "setup", title: zh ? `${o.name} 沒有專案` : `${o.name} has no projects`,
       text: zh ? `${o.manager} 負責 ${o.name}，但這間辦公室沒有專案：主管只能在自己辦公室的專案裡僱人、派工和規劃，所以你交代 ${o.manager} 的事都沒辦法做。把專案指給 ${o.name}（進辦公室，在「這間辦公室」裡設定），或是關掉它，改用有那些專案的辦公室。` : `${o.manager} manages ${o.name}, but the office has no projects: a manager hires, assigns and plans only in its own office's projects, so nothing you tell ${o.manager} can be worked on. Give ${o.name} its projects (inside the office, "This office"), or close it and use the office that has them.`,

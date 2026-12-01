@@ -192,7 +192,7 @@ const DESK_TOOLS = [
   {
     name: "create_post",
     description: "Make a post: a lasting duty of the user's that is no software project (reading the mail, watching the news). One agent holds it, hired when work comes.",
-    inputSchema: { type: "object", properties: { name: { type: "string", description: "Short, as the user would call it: Mail, Market watch." }, goal: { type: "string", description: "The result the user wants from it and for whom, in their words; not a list of chores." } }, required: ["name", "goal"] },
+    inputSchema: { type: "object", properties: { name: { type: "string", description: "Short, as the user would call it: Mail, Market watch." }, goal: { type: "string", description: "The result the user wants from it and for whom, in their words; not a list of chores." }, office: { type: "string", description: "The office of posts it is a duty of (list_projects shows each post's office), when the user keeps such duties together; it is opened when there is none of that name." } }, required: ["name", "goal"] },
   },
   {
     name: "give_to_post",

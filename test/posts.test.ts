@@ -344,3 +344,43 @@ test("what a post's holder was refused waits for the user, who allows it for the
   assert.deepEqual([needs(hub).filter((n) => n.kind === "refused").length, hub.refusals.map((r) => [r.tool, r.count])], [0, [["mcp__gmail__gmail_send", 2]]]);
   assert.ok(!hub.offices.find((o) => o.id === market.id)!.allow!.includes("mcp__gmail__gmail_send"));
 });
+
+test("posts that belong together are duties of one office: each keeps its own goal, tools and routines", async () => {
+  const { hub, adapters } = company();
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  const { needs } = await import("../src/hub/needs.ts");
+  assert.match(hub.createPost(desk.id, "Mail", "Save me reading mail.", "Assistant"), /Made the post "Mail" in the office Assistant\./);
+  assert.match(hub.createPost(desk.id, "Market", "Keep me up with the market.", "assistant"), /in the office Assistant/);
+  assert.match(hub.createPost(desk.id, "News", "x", "Mail"), /No post was made: Mail is not an office of posts/);
+  const home = hub.offices.find((o) => o.name === "Assistant")!, mail = hub.offices.find((o) => o.name === "Mail")!, market = hub.offices.find((o) => o.name === "Market")!;
+  assert.deepEqual([home.group, home.standing, mail.within, market.within], [true, undefined, home.id, home.id]);
+  hub.saveOffice({ id: home.id, goal: "Write to me briefly." });
+  hub.saveOffice({ id: mail.id, allow: ["mcp__gmail__gmail_search"] });
+  hub.saveOffice({ id: market.id, allow: ["WebSearch"] });
+
+  // The office itself holds nothing: no manager, no projects, no routine.
+  await assert.rejects(hub.hire({ platform: "claude", role: "manager", office: home.id }), /is an office of posts: its duties are held/);
+  assert.throws(() => hub.saveRoutine({ at: "08:00", text: "x", office: "Assistant" }), /give the routine to one of its duties/);
+  assert.throws(() => hub.saveOffice({ id: home.id, within: home.id }), /only a post can be a duty/);
+  assert.throws(() => hub.removeOffice(home.id), /still has the duties Mail, Market/);
+  assert.equal(needs(hub).filter((n) => n.kind === "setup").length, 0);
+  assert.deepEqual((hub.deskProjects(desk.id) as any).posts.map((p: any) => [p.name, p.office]), [["Mail", "Assistant"], ["Market", "Assistant"]]);
+
+  // Two duties at the same moment: each gets its own holder, with its own tools, told what the office says to all.
+  hub.saveRoutine({ at: "08:00", text: "Read the mail.", office: "Mail" }, new Date(2026, 10, 30, 7, 0));
+  hub.saveRoutine({ at: "08:00", text: "What moved?", office: "Market" }, new Date(2026, 10, 30, 7, 0));
+  hub.runRoutines(new Date(2026, 10, 30, 8, 0));
+  await tick();
+  const a = hub.managerOf(mail.id)!, b = hub.managerOf(market.id)!;
+  assert.ok(a && b && a.id !== b.id);
+  assert.notEqual(a.cwd, b.cwd);
+  const [pa, pb] = [adapters[1], adapters[2]];
+  assert.ok(pa.started!.allow!.includes("mcp__gmail__gmail_search") && !pa.started!.allow!.includes("WebSearch"));
+  assert.ok(pb.started!.allow!.includes("WebSearch") && !pb.started!.allow!.includes("mcp__gmail__gmail_search"));
+  assert.match(pa.prompts[0], /You hold the post "Mail" of the office "Assistant"[\s\S]*What the user says to everyone in the office "Assistant":\nWrite to me briefly\.[\s\S]*The goal of this post, in the user's words:\nSave me reading mail\./);
+
+  // A duty can be moved out, and the office closed once it has none.
+  hub.saveOffice({ id: market.id, within: null });
+  assert.equal(hub.offices.find((o) => o.id === market.id)!.within, undefined);
+  assert.throws(() => hub.removeOffice(home.id), /still has the duties Mail/);
+});

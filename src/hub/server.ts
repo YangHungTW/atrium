@@ -369,7 +369,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, connectView(true));
     }
     if (name === "offices" && id === "remove") { connections.forget(String(body.id ?? "")); hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
-    if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, servers: body.servers }); return json(res, 200, officeView()); }
+    if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null }); return json(res, 200, officeView()); }
     if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
     if (name === "office") return json(res, 200, { result: await officeTool(id, body) });
     if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role, office: typeof body.office === "string" ? body.office : undefined }));
@@ -411,7 +411,7 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
     case "remember": return hub.remember(agentId, String(args.text ?? ""), args.scope ? String(args.scope) : undefined, args.replace === true);
     case "read_skill": return hub.readSkill(String(args.name ?? ""));
     case "save_skill": return hub.saveSkillBy(agentId, String(args.name ?? ""), String(args.description ?? ""), String(args.body ?? ""));
-    case "create_post": return hub.createPost(agentId, String(args.name ?? ""), String(args.goal ?? ""));
+    case "create_post": return hub.createPost(agentId, String(args.name ?? ""), String(args.goal ?? ""), typeof args.office === "string" ? args.office : undefined);
     case "give_to_post": return hub.giveToPost(agentId, String(args.post ?? ""), String(args.request ?? ""));
     case "set_goal": return hub.setGoal(agentId, String(args.office ?? ""), String(args.goal ?? ""));
     case "list_routines": return hub.routinesFor(agentId);
