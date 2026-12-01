@@ -141,7 +141,7 @@ test("uploads: rejects disallowed extensions and mismatched magic bytes with no 
   for (const bad of ["index.html", "icon.svg", "run.sh", "app.exe", "bundle.zip", "archive.tar.gz", "script.js", "noext"]) {
     await assert.rejects(
       uploads.saveStream(chunksOf(Buffer.from("hello")), bad),
-      (err: any) => err instanceof UploadError && err.status === 400,
+      (err: any) => err instanceof UploadError && err.status === 415,
       bad,
     );
   }
@@ -157,7 +157,7 @@ test("uploads: rejects disallowed extensions and mismatched magic bytes with no 
   ] as const) {
     await assert.rejects(
       uploads.saveStream(chunksOf(content), name),
-      (err: any) => err instanceof UploadError && err.status === 400,
+      (err: any) => err instanceof UploadError && err.status === 415,
       name,
     );
   }

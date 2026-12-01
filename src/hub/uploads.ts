@@ -259,7 +259,7 @@ export class Uploads {
     const safeName0 = sanitizeFilename(rawFilename);
     const ext0 = extensionOf(safeName0);
     if (!ALLOWED_EXTENSIONS.has(ext0)) {
-      throw new UploadError(400, `file type "${ext0 || "(none)"}" is not allowed`);
+      throw new UploadError(415, `file type "${ext0 || "(none)"}" is not allowed`);
     }
     const displayName0 = String(rawFilename ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").split(/[/\\]+/).filter(Boolean).pop()?.trim().slice(0, 200) || safeName0;
 
@@ -305,7 +305,7 @@ export class Uploads {
       if (size === 0) throw new UploadError(400, "file is empty");
       const head = Buffer.concat(headParts, headLen);
       if (!matchesMagicBytes(ext0, head)) {
-        throw new UploadError(400, `file content does not match .${ext0}`);
+        throw new UploadError(415, `file content does not match .${ext0}`);
       }
 
       let safeName = safeName0;

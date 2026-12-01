@@ -5,7 +5,8 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFile
 import { execFileSync } from "node:child_process";
 import { join, resolve, sep } from "node:path";
 import type {
-  Account, AgentAdapter, AgentEvent, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, Skill, Referral, Refusal, Report } from "../core/types.ts";
+  Account, AgentAdapter, AgentEvent, Attachment, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, Skill, Referral, Refusal, Report } from "../core/types.ts";
+import { UploadError, type Uploads } from "./uploads.ts";
 import { refusedIn, rulesFor, type Refused } from "./refused.ts";
 import { due, parseWhen, whenText } from "./routines.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
@@ -97,6 +98,8 @@ export interface HubOptions {
   turnsSurviveRestart?: boolean;
   /** Platforms the runtime cannot give the office tools to: nobody is hired on them. */
   unsupported?: Partial<Record<Platform, string>>;
+  /** Uploaded files attached by the user, stored under DATA_DIR/uploads. */
+  uploads?: Uploads;
 }
 
 /** A worker's own worktree: `path` is the worktree root, `root` the project's repository. */
@@ -1243,33 +1246,58 @@ export class Hub {
   }
 
   /** An instruction from the user to an office's manager, who splits and delegates it. With one manager the office need not be named. */
-  instruct(text: string, office?: string, through = false): Task {
-    // With a front desk the user names no office: the desk finds the project and its team.
+  instruct(text: string, office?: string, through = false, attachmentIds?: string[], inherited?: Attachment[]): Task {
+    const clean = String(text ?? "").trim();
+    const ids = attachmentIds?.length ? attachmentIds : undefined;
+    // Resolve who receives the instruction before claiming uploads so a failed call leaves them unattached.
     const desk = this.desk;
-    if (desk && !office?.trim()) return this.assign({ assigneeId: desk.id, title: text.trim().split("\n")[0].slice(0, 80), body: `# Request from the user\n${text.trim()}` });
-    const all = [...this.#employees.values()].filter((e) => e.role === "manager");
-    const o = office?.trim() ? this.#officeBy(office) : undefined;
-    if (office?.trim() && !o) throw new Error(`no office ${office}`);
-    if (!o && all.length > 1) throw new Error(`which office? ${this.offices.filter((x) => x.manager).map((x) => x.name).join(", ")}`);
-    const m = o ? this.managerOf(o.id) : all[0];
-    if (!m) throw new Error(o ? `${o.name} has no manager yet` : "no manager hired");
-    // What the front desk passed on is the user's wish in the desk's words: the page tells the two apart by this line.
-    return this.assign({ assigneeId: m.id, title: text.trim().split("\n")[0].slice(0, 80), body: `${through ? "# Request from the user (through the front desk)" : "# Instruction from the user"}\n${text.trim()}` });
+    let assigneeId: string;
+    let header: string;
+    if (desk && !office?.trim()) {
+      assigneeId = desk.id;
+      header = "# Request from the user";
+    } else {
+      const all = [...this.#employees.values()].filter((e) => e.role === "manager");
+      const o = office?.trim() ? this.#officeBy(office) : undefined;
+      if (office?.trim() && !o) throw new Error(`no office ${office}`);
+      if (!o && all.length > 1) throw new Error(`which office? ${this.offices.filter((x) => x.manager).map((x) => x.name).join(", ")}`);
+      const m = o ? this.managerOf(o.id) : all[0];
+      if (!m) throw new Error(o ? `${o.name} has no manager yet` : "no manager hired");
+      assigneeId = m.id;
+      // What the front desk passed on is the user's wish in the desk's words: the page tells the two apart by this line.
+      header = through ? "# Request from the user (through the front desk)" : "# Instruction from the user";
+    }
+    const taskId = randomUUID();
+    let attachments: Attachment[] | undefined;
+    if (ids) {
+      if (!this.#opts.uploads) throw new UploadError(400, "this hub does not accept file attachments");
+      attachments = this.#opts.uploads.claim(ids, taskId);
+    } else if (inherited?.length) {
+      attachments = inherited.map((a) => ({ ...a }));
+    }
+    if (!clean && !attachments?.length) throw new UploadError(400, "say what you want or attach a file");
+    const title = clean ? clean.split("\n")[0].slice(0, 80) : attachments![0].name.slice(0, 80);
+    // Keep the trailing newline when only files were attached so the user-message marker still matches cleanly.
+    const body = `${header}\n${clean}`;
+    return this.assign({ id: taskId, assigneeId, title, body, attachments });
   }
 
   /**
    * `forTask`: the user's request this follows from. Left out, work one employee gives another
    * belongs to whatever request the giver is answering at that moment; null says it belongs to none.
    */
-  assign(input: { assigneeId: string; title: string; body?: string; createdBy?: string; meetingId?: string; planId?: string; itemId?: string; forTask?: string | null; report?: Report }): Task {
+  assign(input: { id?: string; assigneeId: string; title: string; body?: string; createdBy?: string; meetingId?: string; planId?: string; itemId?: string; forTask?: string | null; report?: Report; attachments?: Attachment[] }): Task {
     const employee = this.#mustEmployee(input.assigneeId);
     const now = Date.now();
     const forTask = input.forTask === undefined ? this.#requestOf(input.createdBy) : input.forTask ?? undefined;
+    const rawBody = input.body ?? input.title;
+    const body = /^# (Instruction|Request) from the user\n$/.test(rawBody) ? rawBody : rawBody.trim();
     const task: Task = {
-      id: randomUUID(), title: input.title.trim(), body: (input.body ?? input.title).trim(),
+      id: input.id ?? randomUUID(), title: input.title.trim(), body,
       assigneeId: employee.id, status: "queued", createdBy: input.createdBy ?? "user",
       cwd: employee.cwd, meetingId: input.meetingId, planId: input.planId, itemId: input.itemId, createdAt: now, updatedAt: now,
       assigneeName: employee.name, assigneeRole: employee.role, officeId: employee.officeId, forTask, report: input.report,
+      attachments: input.attachments?.length ? input.attachments.map((a) => ({ ...a })) : undefined,
     };
     this.#tasks.set(task.id, task);
     this.#opts.store.saveTask(task);

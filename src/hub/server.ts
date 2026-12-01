@@ -6,8 +6,8 @@
 // runtime under the Herdr app: it shows up in the app's window, and what needs the user is
 // shown by the Atrium mod (herdr-app/ in this repository).
 import { execFile } from "node:child_process";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createReadStream, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir, hostname, networkInterfaces } from "node:os";
@@ -26,12 +26,12 @@ import { listReviews, reviewOf } from "./review.ts";
 import { Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback } from "./login.ts";
 import { Terminals } from "./term.ts";
 import { Connections, kinds, type Launch } from "./connect.ts";
-import type { Platform } from "../core/types.ts";
+import { INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
+import type { Platform, Task } from "../core/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.ATRIUM_PORT ?? 4800);
 const DATA_DIR = resolve(process.env.ATRIUM_DATA ?? join(here, "../../data"));
-mkdirSync(DATA_DIR, { recursive: true });
 // Whether to ask the vendors' CLIs if they are signed in and what their limits are, and how often.
 const ACCOUNTS = process.env.ATRIUM_ACCOUNTS !== "0";
 const ACCOUNTS_EVERY_MS = 5 * 60_000;
@@ -50,11 +50,6 @@ const UNSUPPORTED: Partial<Record<Platform, string>> = {
   },
 };
 
-const hubUrl = `http://127.0.0.1:${PORT}`;
-// The names this hub answers to. A page in a browser can be made to call any address, so a
-// request that names another host, or comes from another site's page, is refused. To read the
-// review page from another device, put a private tunnel in front and name its host here.
-const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, ...(process.env.ATRIUM_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)]);
 const REVIEW_PAGE = join(here, "review.html");
 const OFFICE_PAGE = join(here, "office.html");
 const SCENE_SCRIPT = join(here, "office-scene.js");
@@ -80,25 +75,11 @@ function appFile(path: string, res: ServerResponse): boolean {
 const I18N_SCRIPT = join(here, "i18n.js");
 const SKILLS_PAGE = join(here, "skills.html");
 const CONNECT_PAGE = join(here, "connect.html");
-/** The pages' translations, ending with the language now in use. */
-function i18n(res: ServerResponse): void {
-  res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
-  res.end(`${readFileSync(I18N_SCRIPT, "utf8")}\nI18N.lang = ${JSON.stringify(hub.settings.language)};\n`);
-}
-const login = new Login(join(DATA_DIR, "login.json"));
-/** Where the hub listens: every address once other computers are let in, else this computer alone. */
-const listenOn = () => (login.open ? "::" : "127.0.0.1");
-let listening = listenOn();
-
-/** What a screen shows about being reached from elsewhere; the addresses only to this computer. */
-function loginView(local: boolean) {
-  const addresses = local ? [`${hostname().replace(/\.local$/, "")}.local`, ...Object.values(networkInterfaces()).flat().filter((n) => n && !n.internal && n.family === "IPv4").map((n) => n!.address)].map((h) => `http://${h}:${PORT}/`) : [];
-  return { remote: !local, hasPassword: login.hasPassword, open: login.open, addresses };
-}
 const VENDOR = join(here, "vendor");
 const VENDOR_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
-const terminals = new Terminals();
-const PAGE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self'; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
+export const PAGE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' blob:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
+export const MAX_JSON_BYTES = 1024 * 1024;
+const UPLOAD_IDLE_MS = 60_000;
 
 // The office as a picture is drawn from the sprites of the Office mod installed in the Herdr
 // app on this computer (github.com/DustyPolk/herdr-office): the hub hands them to its own
@@ -111,72 +92,19 @@ function officeSprites(): Promise<unknown> {
     .then((m) => (m.SIZE && m.ANIM && Array.isArray(m.CAST) ? { SIZE: m.SIZE, ANIM: m.ANIM, CAST: m.CAST, LIVE: m.LIVE ?? [] } : null))
     .catch(() => null));
 }
-let unlock: () => void;
-try {
-  unlock = takeLock(join(DATA_DIR, "hub.lock"), hubUrl);
-} catch (e: any) {
-  console.error(e.message);
-  process.exit(1);
-}
 
-/**
- * MCP servers the user wants their agents to have (an issue tracker, a design tool): the
- * "mcpServers" of data/mcp.json, in the format Claude Code reads. Read when an agent starts,
- * so a change needs no restart of the hub, only a new hire.
- */
-const MCP_FILE = join(DATA_DIR, "mcp.json");
-function mcpFile(): { everyone: Record<string, unknown>; posts: Record<string, unknown> } {
-  // A server started as a command (npx, uvx) is looked up on the PATH the hub itself has: an
-  // agent's terminal may have a shorter one, on which the command is not found.
-  const withPath = (v: any) => (v && typeof v === "object" && typeof v.command === "string" && process.env.PATH ? { ...v, env: { PATH: process.env.PATH, ...(v.env ?? {}) } } : v);
-  const part = (x: unknown) => (x && typeof x === "object" ? Object.fromEntries(Object.entries(x).filter(([name]) => name !== "office").map(([name, v]) => [name, withPath(v)])) : {});
-  try {
-    const all = JSON.parse(readFileSync(MCP_FILE, "utf8"));
-    return { everyone: part(all?.mcpServers), posts: part(all?.postServers) };
-  } catch { return { everyone: {}, posts: {} }; }
-}
-/**
- * What one agent is started with: the servers for everyone, and for a post's holder those of
- * "postServers" that its post names (a mailbox is for whoever reads the mail, nobody else).
- */
-function extraMcp(own: string[] = []): Record<string, unknown> {
-  const f = mcpFile();
-  return { ...f.everyone, ...Object.fromEntries(own.filter((n) => n in f.posts).map((n) => [n, f.posts[n]])) };
-}
-
-const store = new Store(join(DATA_DIR, "atrium.sqlite"));
-// The user's accounts and services: started here, used by agents through the office.
-const connections = new Connections({ store, kinds: kinds(DATA_DIR), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; } });
-const officeOf = (agentId: string) => hub.snapshot().employees.find((e) => e.id === agentId)?.officeId ?? "main";
-const connectView = (local: boolean) => ({ local, connections: connections.list, catalog: connections.catalog, offices: hub.offices.map((o) => ({ id: o.id, name: o.name, standing: Boolean(o.standing), team: Boolean(o.team) })) });
-
-const hub = new Hub({
-  store,
-  connections: (officeId) => connections.briefing(officeId),
-  hubUrl,
-  officeScript: OFFICE_SCRIPT,
-  // ATRIUM_HC_SESSION names an hc session of its own, apart from the user's core.
-  extraMcp,
-  createAdapter: (platform: Platform) => new HcAdapter(platform, { session: process.env.ATRIUM_HC_SESSION || undefined, dir: join(DATA_DIR, "hc") }),
-  worktreeRoot: process.env.ATRIUM_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
-  // Seconds a gate or verify command may run before it is killed and counts as failed.
-  gateTimeoutMs: Number(process.env.ATRIUM_GATE_TIMEOUT) > 0 ? Number(process.env.ATRIUM_GATE_TIMEOUT) * 1000 : undefined,
-  projectsRoot: PROJECTS,
-  postsRoot: join(DATA_DIR, "posts"),
-  // API prices for the vendors that report tokens but no money; a file of your own overrides the built-in list.
-  prices: loadPrices(process.env.ATRIUM_PRICES ? resolve(process.env.ATRIUM_PRICES.replace(/^~(?=\/|$)/, homedir())) : undefined),
-  // The manager hires by itself; this is how large it may let the office grow.
-  maxWorkers: Number(process.env.ATRIUM_MAX_WORKERS) > 0 ? Number(process.env.ATRIUM_MAX_WORKERS) : undefined,
-  checkAccount: ACCOUNTS ? checkAccount : undefined,
-  // Agents live in terminals that are the user's to watch and answer, and that outlive the hub.
-  briefManager: true,
-  turnsSurviveRestart: true,
-  unsupported: UNSUPPORTED,
-});
-
-async function readJson(req: IncomingMessage): Promise<any> {
-  let body = "";
-  for await (const chunk of req) body += chunk;
+export async function readJson(req: IncomingMessage, maxBytes = MAX_JSON_BYTES): Promise<any> {
+  const len = Number(req.headers["content-length"]);
+  if (Number.isFinite(len) && len > maxBytes) throw new UploadError(413, "request body exceeds 1 MB");
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) throw new UploadError(413, "request body exceeds 1 MB");
+    chunks.push(buf);
+  }
+  const body = Buffer.concat(chunks, total).toString("utf8");
   return body ? JSON.parse(body) : {};
 }
 
@@ -185,316 +113,522 @@ function json(res: ServerResponse, status: number, data: unknown): void {
   res.end(JSON.stringify(data ?? { ok: true }));
 }
 
-/** The settings with what a screen needs to show them: each platform's name, account and whether it can be used at all. */
-function settingsView() {
-  const accounts = hub.snapshot().accounts;
-  return {
-    settings: hub.settings,
-    // The user's own MCP servers that agents are started with, and where they are written down.
-    mcp: { file: MCP_FILE, servers: Object.keys(mcpFile().everyone), postServers: Object.keys(mcpFile().posts) },
-    platforms: ALL_PLATFORMS.map((id) => ({ id, label: PLATFORM_LABEL[id], unsupported: UNSUPPORTED[id], signIn: SIGN_IN[id], account: accounts.find((a) => a.platform === id) })),
-  };
+function publicTask(t: Task) {
+  return t.attachments?.length ? { ...t, attachments: t.attachments.map(({ id, name, mime, size }) => ({ id, name, mime, size })) } : t;
 }
 
-/** What the panel needs to know besides the needs: the offices, who manages each, and who could be hired as a manager. */
-function officeView() {
-  const s = hub.settings.platforms;
-  return {
-    manager: hub.manager?.name ?? null,
-    desk: hub.desk ? { id: hub.desk.id, name: hub.desk.name } : null,
-    offices: hub.offices,
-    managerPlatforms: ALL_PLATFORMS.filter((id) => !UNSUPPORTED[id] && s[id].enabled && s[id].manager).map((id) => ({ id, label: PLATFORM_LABEL[id] })),
-  };
+/** Stream chunks of `req` while enforcing an inactivity timeout so stalled uploads return 408 and clean up. */
+async function* withIdleTimeout(req: IncomingMessage, idleMs: number): AsyncGenerator<Buffer> {
+  const it = req[Symbol.asyncIterator]();
+  while (true) {
+    let timer: NodeJS.Timeout | undefined;
+    const step = it.next();
+    step.catch(() => {});
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        req.pause();
+        reject(new UploadError(408, "upload timed out"));
+      }, idleMs);
+    });
+    try {
+      const next = await Promise.race([step, timeout]);
+      clearTimeout(timer);
+      if (next.done) return;
+      yield Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value);
+    } catch (err) {
+      clearTimeout(timer);
+      throw err;
+    }
+  }
 }
 
-const server = createServer(async (req, res) => {
-  const url = new URL(req.url ?? "/", hubUrl);
-  try {
-    const local = isLoopback(req.socket.remoteAddress), host = String(req.headers.host ?? "").toLowerCase(), origin = req.headers.origin;
-    const session = cookieOf(req.headers.cookie, SESSION_COOKIE);
-    // Reached through a tunnel that speaks HTTPS to the browser: the session then travels over HTTPS only.
-    const secure = req.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
-    if (local) {
-      if (!HOSTS.has(host)) return json(res, 403, { error: "this hub does not answer to that host (ATRIUM_HOSTS)" });
-      if (origin !== undefined && !HOSTS.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
-    } else {
-      // Another computer. It is let in only while the network is opened, a page of another
-      // site may not speak for it, and everything but signing in needs a session.
-      if (!login.open) return json(res, 403, { error: "this office is not open to other computers" });
-      if (origin !== undefined && origin.replace(/^https?:\/\//i, "").toLowerCase() !== host) return json(res, 403, { error: "requests from other sites' pages are refused" });
-      if (req.method === "GET" && url.pathname === "/i18n.js") return void i18n(res);
-      if (req.method === "GET" && appFile(url.pathname, res)) return;
-      if (req.method === "GET" && url.pathname === "/login") {
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-        return void res.end(readFileSync(LOGIN_PAGE));
+function contentDisposition(inline: boolean, safeName: string): string {
+  const ascii = safeName.replace(/[^\x20-\x7e]/g, "_").replace(/["\\;]/g, "_") || "file";
+  return `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(safeName)}`;
+}
+
+export interface HubHttpDeps {
+  hub: Hub;
+  login: Login;
+  uploads: Uploads;
+  hosts: Set<string>;
+  hubUrl: string;
+  port?: number;
+  terminals?: Terminals;
+  connections?: Connections;
+  mcpFile?: () => { everyone: Record<string, unknown>; posts: Record<string, unknown> };
+  mcpPath?: string;
+  relisten?: () => void;
+  isLocal?: (addr: string | undefined) => boolean;
+  uploadIdleMs?: number;
+}
+
+export function createHubHttpServer(deps: HubHttpDeps): Server {
+  const { hub, login, uploads, hosts, hubUrl } = deps;
+  const port = deps.port ?? PORT;
+  const terminals = deps.terminals ?? new Terminals();
+  const mcpPath = deps.mcpPath ?? join(DATA_DIR, "mcp.json");
+  const readMcp = deps.mcpFile ?? (() => ({ everyone: {}, posts: {} }));
+  const checkLocal = deps.isLocal ?? isLoopback;
+  const uploadIdleMs = deps.uploadIdleMs ?? UPLOAD_IDLE_MS;
+
+  /** The pages' translations, ending with the language now in use. */
+  function i18n(res: ServerResponse): void {
+    res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
+    res.end(`${readFileSync(I18N_SCRIPT, "utf8")}\nI18N.lang = ${JSON.stringify(hub.settings.language)};\n`);
+  }
+
+  /** What a screen shows about being reached from elsewhere; the addresses only to this computer. */
+  function loginView(local: boolean) {
+    const addresses = local ? [`${hostname().replace(/\.local$/, "")}.local`, ...Object.values(networkInterfaces()).flat().filter((n) => n && !n.internal && n.family === "IPv4").map((n) => n!.address)].map((h) => `http://${h}:${port}/`) : [];
+    return { remote: !local, hasPassword: login.hasPassword, open: login.open, addresses };
+  }
+
+  const officeOf = (agentId: string) => hub.snapshot().employees.find((e) => e.id === agentId)?.officeId ?? "main";
+  const connectView = (local: boolean) => ({ local, connections: deps.connections?.list ?? [], catalog: deps.connections?.catalog ?? [], offices: hub.offices.map((o) => ({ id: o.id, name: o.name, standing: Boolean(o.standing), team: Boolean(o.team) })) });
+
+  /** The settings with what a screen needs to show them: each platform's name, account and whether it can be used at all. */
+  function settingsView() {
+    const accounts = hub.snapshot().accounts;
+    const f = readMcp();
+    return {
+      settings: hub.settings,
+      // The user's own MCP servers that agents are started with, and where they are written down.
+      mcp: { file: mcpPath, servers: Object.keys(f.everyone), postServers: Object.keys(f.posts) },
+      platforms: ALL_PLATFORMS.map((id) => ({ id, label: PLATFORM_LABEL[id], unsupported: UNSUPPORTED[id], signIn: SIGN_IN[id], account: accounts.find((a) => a.platform === id) })),
+    };
+  }
+
+  /** What the panel needs to know besides the needs: the offices, who manages each, and who could be hired as a manager. */
+  function officeView() {
+    const s = hub.settings.platforms;
+    return {
+      manager: hub.manager?.name ?? null,
+      desk: hub.desk ? { id: hub.desk.id, name: hub.desk.name } : null,
+      offices: hub.offices,
+      managerPlatforms: ALL_PLATFORMS.filter((id) => !UNSUPPORTED[id] && s[id].enabled && s[id].manager).map((id) => ({ id, label: PLATFORM_LABEL[id] })),
+    };
+  }
+
+  function officeTool(tool: string, body: { agentId: string; args: any }): unknown {
+    const { agentId, args } = body;
+    switch (tool) {
+      case "list_colleagues": return hub.listColleagues(agentId);
+      case "list_projects": return hub.snapshot().employees.find((e) => e.id === agentId)?.role === "desk" ? hub.deskProjects(agentId) : hub.listProjectsFor(agentId);
+      case "create_project": return hub.createProject(agentId, String(args.name ?? ""), args.github === true);
+      case "give_to_team": return hub.giveToTeam(agentId, String(args.project ?? ""), String(args.request ?? ""));
+      case "hand_over": return hub.handOver(agentId, String(args.notes ?? ""));
+      case "hire_worker": return hub.hireWorker(agentId, String(args.platform ?? ""), String(args.project ?? ""), args.name ? String(args.name) : undefined, args.reason ? String(args.reason) : undefined);
+      case "send_message": return hub.sendMessage(agentId, String(args.to ?? ""), String(args.text ?? ""));
+      case "report_done": return hub.reportDone(agentId, String(args.summary ?? ""), args.verdict ? String(args.verdict) : undefined);
+      case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""));
+      case "assign_task": return hub.assignTask(agentId, String(args.to ?? ""), String(args.title ?? ""), String(args.body ?? ""));
+      case "answer_question": return hub.answerQuestion(agentId, String(args.question_id ?? ""), String(args.text ?? ""));
+      case "answer_user": return hub.answerUser(agentId, String(args.text ?? ""), args.quiet === true, { summary: args.summary, tags: args.tags, needs: args.needs });
+      case "remember": return hub.remember(agentId, String(args.text ?? ""), args.scope ? String(args.scope) : undefined, args.replace === true);
+      case "read_skill": return hub.readSkill(String(args.name ?? ""));
+      case "save_skill": return hub.saveSkillBy(agentId, String(args.name ?? ""), String(args.description ?? ""), String(args.body ?? ""));
+      case "create_post": return hub.createPost(agentId, String(args.name ?? ""), String(args.goal ?? ""), typeof args.office === "string" ? args.office : undefined);
+      case "give_to_post": return hub.giveToPost(agentId, String(args.post ?? ""), String(args.request ?? ""));
+      case "set_goal": return hub.setGoal(agentId, String(args.office ?? ""), String(args.goal ?? ""));
+      case "list_routines": return hub.routinesFor(agentId);
+      case "set_routine": return hub.setRoutine(agentId, String(args.office ?? ""), String(args.when ?? ""), String(args.text ?? ""), typeof args.name === "string" ? args.name : undefined);
+      case "remove_routine": return hub.dropRoutine(agentId, String(args.id ?? ""));
+      case "ask_user": return hub.askManager(agentId, String(args.question ?? ""));
+      case "convene_meeting": return hub.conveneMeeting(agentId, String(args.topic ?? ""), String(args.brief ?? ""));
+      case "propose": return hub.propose(agentId, String(args.text ?? ""));
+      case "submit_plan": return hub.submitPlan(agentId, String(args.title ?? ""), Array.isArray(args.items) ? args.items : [], args.gate ? String(args.gate) : undefined);
+      case "retry_item": return hub.retryItem(agentId, String(args.plan_id ?? ""), String(args.item_id ?? ""), args.note ? String(args.note) : undefined);
+      case "cancel_plan": return hub.cancelPlanByManager(agentId, String(args.plan_id ?? ""));
+      case "list_offices": return hub.listOffices(agentId);
+      case "ask_office": return hub.askOffice(agentId, String(args.office ?? ""), String(args.request ?? ""));
+      case "connections": return deps.connections?.describe(officeOf(agentId)) ?? [];
+      case "use_connection": return deps.connections ? deps.connections.call(officeOf(agentId), String(args.connection ?? ""), String(args.tool ?? ""), args.args) : "no connections configured";
+      default: return `unknown office tool ${tool}`;
+    }
+  }
+
+  return createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", hubUrl);
+    try {
+      const local = checkLocal(req.socket.remoteAddress), host = String(req.headers.host ?? "").toLowerCase(), origin = req.headers.origin;
+      const session = cookieOf(req.headers.cookie, SESSION_COOKIE);
+      // Reached through a tunnel that speaks HTTPS to the browser: the session then travels over HTTPS only.
+      const secure = req.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
+      if (local) {
+        if (!hosts.has(host)) return json(res, 403, { error: "this hub does not answer to that host (ATRIUM_HOSTS)" });
+        if (origin !== undefined && !hosts.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
+      } else {
+        // Another computer. It is let in only while the network is opened, a page of another
+        // site may not speak for it, and everything but signing in needs a session.
+        if (!login.open) return json(res, 403, { error: "this office is not open to other computers" });
+        if (origin !== undefined && origin.replace(/^https?:\/\//i, "").toLowerCase() !== host) return json(res, 403, { error: "requests from other sites' pages are refused" });
+        if (req.method === "GET" && url.pathname === "/i18n.js") return void i18n(res);
+        if (req.method === "GET" && appFile(url.pathname, res)) return;
+        if (req.method === "GET" && url.pathname === "/login") {
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+          return void res.end(readFileSync(LOGIN_PAGE));
+        }
+        if (req.method === "POST" && url.pathname === "/api/login") {
+          const from = req.socket.remoteAddress ?? "", wait = login.mustWait(from);
+          if (wait) return json(res, 429, { error: `too many wrong passwords: wait ${Math.ceil(wait / 60)} min` });
+          const token = login.signIn(String((await readJson(req)).password ?? ""), from);
+          if (!token) return json(res, 401, { error: "wrong password" });
+          res.setHeader("set-cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}${secure}`);
+          return json(res, 200, { ok: true });
+        }
+        if (!login.signedIn(session)) {
+          if (req.method === "GET" && !url.pathname.startsWith("/api/")) { res.writeHead(302, { location: "/login", "cache-control": "no-store" }); return void res.end(); }
+          return json(res, 401, { error: "sign in first" });
+        }
+        // What the agents on this computer use to talk to the office, and what decides who is let in.
+        if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || (req.method === "POST" && url.pathname.startsWith("/api/connections"))) return json(res, 403, { error: "only on the computer the office runs on" });
       }
-      if (req.method === "POST" && url.pathname === "/api/login") {
-        const from = req.socket.remoteAddress ?? "", wait = login.mustWait(from);
-        if (wait) return json(res, 429, { error: `too many wrong passwords: wait ${Math.ceil(wait / 60)} min` });
-        const token = login.signIn(String((await readJson(req)).password ?? ""), from);
-        if (!token) return json(res, 401, { error: "wrong password" });
-        res.setHeader("set-cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}${secure}`);
+      if (req.method === "GET" && url.pathname === "/api/login") return json(res, 200, loginView(local));
+      if (req.method === "POST" && url.pathname === "/api/login/out") {
+        login.signOut(session);
+        res.setHeader("set-cookie", `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`);
         return json(res, 200, { ok: true });
       }
-      if (!login.signedIn(session)) {
-        if (req.method === "GET" && !url.pathname.startsWith("/api/")) { res.writeHead(302, { location: "/login", "cache-control": "no-store" }); return void res.end(); }
-        return json(res, 401, { error: "sign in first" });
+      if (req.method === "POST" && url.pathname === "/api/login/set") {
+        const body = await readJson(req);
+        if (typeof body.password === "string" && body.password) login.setPassword(body.password);
+        if (typeof body.open === "boolean") login.setOpen(body.open);
+        json(res, 200, loginView(true));
+        return void deps.relisten?.();
       }
-      // What the agents on this computer use to talk to the office, and what decides who is let in.
-      if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || (req.method === "POST" && url.pathname.startsWith("/api/connections"))) return json(res, 403, { error: "only on the computer the office runs on" });
-    }
-    if (req.method === "GET" && url.pathname === "/api/login") return json(res, 200, loginView(local));
-    if (req.method === "POST" && url.pathname === "/api/login/out") {
-      login.signOut(session);
-      res.setHeader("set-cookie", `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`);
-      return json(res, 200, { ok: true });
-    }
-    if (req.method === "POST" && url.pathname === "/api/login/set") {
+      // Uploaded attachments: raw-byte streaming upload, safe retrieval, and unattached deletion.
+      // Placed after authentication and before readJson so binary bodies stream without buffering JSON.
+      if (req.method === "POST" && url.pathname === "/api/uploads") {
+        const rawHeader = req.headers["x-filename"];
+        if (typeof rawHeader !== "string" || !rawHeader.trim()) return json(res, 400, { error: "missing X-Filename header" });
+        let filename: string;
+        try { filename = decodeURIComponent(rawHeader); } catch { return json(res, 400, { error: "invalid X-Filename encoding" }); }
+        const contentLength = req.headers["content-length"] !== undefined ? Number(req.headers["content-length"]) : undefined;
+        const rec = await uploads.saveStream(withIdleTimeout(req, uploadIdleMs), filename, { contentLength });
+        return json(res, 200, { id: rec.id, name: rec.name, mime: rec.mime, size: rec.size });
+      }
+      if (req.method === "GET" && url.pathname.startsWith("/api/uploads/")) {
+        const uploadId = url.pathname.slice("/api/uploads/".length);
+        if (!uploadId || uploadId.includes("/")) return json(res, 404, { error: "attachment not found" });
+        const hit = uploads.resolve(uploadId);
+        if (!hit) return json(res, 404, { error: "attachment not found" });
+        res.writeHead(200, {
+          "content-type": hit.record.mime,
+          "content-length": String(hit.record.size),
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-disposition": contentDisposition(INLINE_IMAGE_MIMES.has(hit.record.mime), hit.record.safeName),
+          "cache-control": "private, no-store",
+        });
+        const stream = createReadStream(hit.path);
+        stream.on("error", () => {
+          if (!res.headersSent) json(res, 404, { error: "attachment not found" });
+          else res.destroy();
+        });
+        stream.pipe(res);
+        return;
+      }
+      if (req.method === "DELETE" && url.pathname.startsWith("/api/uploads/")) {
+        const uploadId = url.pathname.slice("/api/uploads/".length);
+        if (!uploadId || uploadId.includes("/")) return json(res, 404, { error: "attachment not found" });
+        const removed = uploads.removeUnattached(uploadId);
+        return removed ? json(res, 200, { ok: true }) : json(res, 404, { error: "attachment not found" });
+      }
+      // The office in a browser: what the Herdr app's panel does, for a tablet, a phone or another computer.
+      if (req.method === "GET" && url.pathname === "/") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+        return void res.end(readFileSync(OFFICE_PAGE));
+      }
+      if (req.method === "GET" && url.pathname === "/i18n.js") return void i18n(res);
+      if (req.method === "GET" && appFile(url.pathname, res)) return;
+      if (req.method === "GET" && url.pathname === "/office-scene.js") {
+        res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
+        return void res.end(readFileSync(SCENE_SCRIPT));
+      }
+      if (req.method === "GET" && url.pathname.startsWith("/vendor/")) {
+        // The terminal emulator the page draws with (vendor/xterm): a file of that folder by its plain name.
+        const name = /^\/vendor\/xterm\/([a-z-]+\.(js|css))$/.exec(url.pathname);
+        const file = name && join(VENDOR, "xterm", name[1]);
+        if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "not found" });
+        res.writeHead(200, { "content-type": VENDOR_TYPES[name![2]], "cache-control": "max-age=86400" });
+        return void res.end(readFileSync(file));
+      }
+      if (req.method === "GET" && url.pathname.startsWith("/api/term/")) {
+        // An agent's terminal, live: what it prints as events, each a chunk in base64. The
+        // first event names the stream, for the keys and sizes that are posted back.
+        const how = hub.attachOf(decodeURIComponent(url.pathname.slice(10)));
+        if (!how) return json(res, 404, { error: "this agent has no terminal to show" });
+        const env = { ...process.env, ...how.env };
+        delete env.HC_TERMINAL_ID;
+        // Opened before anything is sent: when no more terminals may be open, that is still an answer.
+        let id: string;
+        try {
+          id = terminals.open(how.argv, env, url.searchParams.get("cols"), url.searchParams.get("rows"),
+            (chunk) => res.write(`data: ${chunk.toString("base64")}\n\n`),
+            () => { res.write("event: end\ndata: \n\n"); res.end(); });
+        } catch (err) {
+          return json(res, 429, { error: (err as Error).message });
+        }
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" });
+        res.write(`event: stream\ndata: ${id}\n\n`);
+        req.on("close", () => terminals.close(id));
+        return;
+      }
+      if (req.method === "GET" && url.pathname.startsWith("/api/screen/")) return json(res, 200, await hub.screenOf(decodeURIComponent(url.pathname.slice(12))));
+      if (req.method === "GET" && url.pathname === "/api/scene") return json(res, 200, { sprites: await officeSprites() });
+      if (req.method === "GET" && url.pathname.startsWith("/office-assets/")) {
+        // One file of the mod's assets folder, by its plain name: nothing else on the disk.
+        const name = /^\/office-assets\/([a-z0-9-]+\.(png|webp))$/.exec(url.pathname);
+        const file = name && join(OFFICE_MOD, "assets", name[1]);
+        if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "no such picture" });
+        res.writeHead(200, { "content-type": name![2] === "png" ? "image/png" : "image/webp", "cache-control": "max-age=86400" });
+        return void res.end(readFileSync(file));
+      }
+      // The user's accounts and services: what is connected, who may use it, and which of its tools are open.
+      if (req.method === "GET" && url.pathname === "/connect") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+        return void res.end(readFileSync(CONNECT_PAGE));
+      }
+      if (req.method === "GET" && url.pathname === "/api/connections") return json(res, 200, connectView(local));
+      // The skills, on a page of their own.
+      if (req.method === "GET" && url.pathname === "/skills") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+        return void res.end(readFileSync(SKILLS_PAGE));
+      }
+      // The review page: what a plan produced and the proof for it, to read before landing.
+      if (req.method === "GET" && (url.pathname === "/review" || url.pathname.startsWith("/review/"))) {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+        return void res.end(readFileSync(REVIEW_PAGE));
+      }
+      if (req.method === "GET" && url.pathname === "/api/review") return json(res, 200, { record: hub.record(), plans: listReviews(hub.snapshot().plans, hub.offices.length > 1 ? (p) => hub.officeName(p) : undefined) });
+      if (req.method === "GET" && url.pathname.startsWith("/api/review/")) {
+        const s = hub.snapshot(), plan = s.plans.find((p) => p.id === url.pathname.slice(12));
+        return plan ? json(res, 200, { ...reviewOf(plan, s.employees, hub.offices.length > 1 ? hub.officeName(plan) : undefined), canPr: !hub.cannotPr(plan) }) : json(res, 404, { error: "no such plan" });
+      }
+      if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub), office: officeView() });
+      if (req.method === "GET" && url.pathname === "/api/settings") return json(res, 200, settingsView());
+      if (req.method === "GET" && url.pathname === "/api/record") return json(res, 200, { record: hub.record() });
+      if (req.method === "GET" && url.pathname === "/api/routines") return json(res, 200, { routines: hub.routines });
+      if (req.method === "GET" && url.pathname === "/api/read") return json(res, 200, { read: hub.read });
+      if (req.method === "GET" && url.pathname === "/api/memory") return json(res, 200, { memory: hub.memory, skills: hub.skills });
+      if (req.method === "GET" && url.pathname === "/api/state") return json(res, 200, hub.snapshot());
+      if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });
+      if (req.method !== "POST") return json(res, 404, { error: "not found" });
       const body = await readJson(req);
-      if (typeof body.password === "string" && body.password) login.setPassword(body.password);
-      if (typeof body.open === "boolean") login.setOpen(body.open);
-      json(res, 200, loginView(true));
-      return void relisten();
-    }
-    // The office in a browser: what the Herdr app's panel does, for a tablet, a phone or another computer.
-    if (req.method === "GET" && url.pathname === "/") {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-      return void res.end(readFileSync(OFFICE_PAGE));
-    }
-    if (req.method === "GET" && url.pathname === "/i18n.js") return void i18n(res);
-    if (req.method === "GET" && appFile(url.pathname, res)) return;
-    if (req.method === "GET" && url.pathname === "/office-scene.js") {
-      res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
-      return void res.end(readFileSync(SCENE_SCRIPT));
-    }
-    if (req.method === "GET" && url.pathname.startsWith("/vendor/")) {
-      // The terminal emulator the page draws with (vendor/xterm): a file of that folder by its plain name.
-      const name = /^\/vendor\/xterm\/([a-z-]+\.(js|css))$/.exec(url.pathname);
-      const file = name && join(VENDOR, "xterm", name[1]);
-      if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "not found" });
-      res.writeHead(200, { "content-type": VENDOR_TYPES[name![2]], "cache-control": "max-age=86400" });
-      return void res.end(readFileSync(file));
-    }
-    if (req.method === "GET" && url.pathname.startsWith("/api/term/")) {
-      // An agent's terminal, live: what it prints as events, each a chunk in base64. The
-      // first event names the stream, for the keys and sizes that are posted back.
-      const how = hub.attachOf(decodeURIComponent(url.pathname.slice(10)));
-      if (!how) return json(res, 404, { error: "this agent has no terminal to show" });
-      const env = { ...process.env, ...how.env };
-      delete env.HC_TERMINAL_ID;
-      // Opened before anything is sent: when no more terminals may be open, that is still an answer.
-      let id: string;
-      try {
-        id = terminals.open(how.argv, env, url.searchParams.get("cols"), url.searchParams.get("rows"),
-          (chunk) => res.write(`data: ${chunk.toString("base64")}\n\n`),
-          () => { res.write("event: end\ndata: \n\n"); res.end(); });
-      } catch (err) {
-        return json(res, 429, { error: (err as Error).message });
+      const [, api, name, id] = url.pathname.split("/");
+      if (api !== "api") return json(res, 404, { error: "not found" });
+
+      if (name === "term" && id === "in") { terminals.write(String(body.stream ?? ""), Buffer.from(String(body.data ?? ""), "base64")); return json(res, 200, { ok: true }); }
+      if (name === "term" && id === "size") { terminals.resize(String(body.stream ?? ""), body.cols, body.rows); return json(res, 200, { ok: true }); }
+      if (name === "needs" && id === "answer") { await answerNeed(hub, String(body.id ?? ""), String(body.text ?? "")); return json(res, 200, { ok: true }); }
+      if (name === "needs" && id === "dismiss") { hub.dismiss(String(body.id ?? "")); return json(res, 200, { ok: true }); }
+      if (name === "settings") {
+        hub.updateSettings(body);
+        // Pi's "signed in" depends on its model's provider: ask again when that may have changed.
+        if (body?.platforms) void hub.refreshAccounts(Object.keys(body.platforms).filter((p): p is Platform => ALL_PLATFORMS.includes(p as Platform)));
+        return json(res, 200, settingsView());
       }
-      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" });
-      res.write(`event: stream\ndata: ${id}\n\n`);
-      req.on("close", () => terminals.close(id));
-      return;
+      // Routines: an instruction a manager is given every day at a time.
+      if (name === "read") return json(res, 200, { read: hub.markRead(body.ids) });
+      if (name === "routines" && id === "run") { hub.runRoutines(new Date(), String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
+      if (name === "memory") { hub.setMemory(String(body.scope ?? ""), String(body.text ?? "")); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
+      if (name === "skills" && id === "remove") { hub.removeSkill(String(body.name ?? "")); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
+      if (name === "skills") { hub.saveSkill({ name: body.name, description: body.description, body: body.body }); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
+      if (name === "routines" && id === "remove") { hub.removeRoutine(String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
+      if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, name: typeof body.name === "string" ? body.name : undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled }); return json(res, 200, { routines: hub.routines }); }
+      // Offices: make or change one (no id: a new one), or close one.
+      // Changed on this computer only (see above): a connection is a program started here, with the user's own sign-in.
+      if (name === "connections") {
+        if (!deps.connections) return json(res, 400, { error: "no connections configured" });
+        if (id === "remove") deps.connections.remove(String(body.id ?? ""));
+        else if (id === "test") await deps.connections.test(String(body.id ?? ""));
+        else if (id === "signin") deps.connections.signIn(body);
+        else if (id === "update") deps.connections.update(String(body.id ?? ""), body);
+        else await deps.connections.add(body);
+        return json(res, 200, connectView(true));
+      }
+      if (name === "offices" && id === "remove") { deps.connections?.forget(String(body.id ?? "")); hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
+      if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null }); return json(res, 200, officeView()); }
+      if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
+      if (name === "office") return json(res, 200, { result: await officeTool(id, body) });
+      if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role, office: typeof body.office === "string" ? body.office : undefined }));
+      if (name === "instruct") {
+        if (body.attachmentIds !== undefined && (!Array.isArray(body.attachmentIds) || !body.attachmentIds.every((x: unknown) => typeof x === "string"))) {
+          return json(res, 400, { error: "attachmentIds must be an array of upload ids" });
+        }
+        const task = hub.instruct(typeof body.text === "string" ? body.text : "", typeof body.office === "string" ? body.office : undefined, false, body.attachmentIds);
+        return json(res, 200, publicTask(task));
+      }
+      if (name === "fire") return json(res, 200, await hub.fire(body.id));
+      if (name === "assign") return json(res, 200, hub.assign({ assigneeId: body.assigneeId, title: body.title, body: body.body }));
+      if (name === "say") return json(res, 200, await hub.say(body.employeeId, body.text));
+      if (name === "interrupt") return json(res, 200, await hub.interrupt(body.employeeId));
+      if (name === "reply") return json(res, 200, await hub.reply(body.questionId, body.text));
+      if (name === "plan") return json(res, 200, hub.resolvePlan(body.planId, Boolean(body.approved), body.note, typeof body.gate === "string" ? body.gate : undefined));
+      if (name === "gate") return json(res, 200, hub.rerunGate(body.planId, typeof body.gate === "string" ? body.gate : undefined));
+      if (name === "cancel_plan") return json(res, 200, hub.cancelPlan(body.planId));
+      // Send an item back even from a stuck plan: reviseItem takes both.
+      if (name === "revise") return json(res, 200, hub.reviseItem(String(body.planId ?? ""), String(body.itemId ?? ""), String(body.note ?? "")));
+      if (name === "pr" && id === "merge") return json(res, 200, hub.mergePr(String(body.planId ?? "")));
+      if (name === "pr") return json(res, 200, hub.openPr(String(body.planId ?? "")));
+      if (name === "land") return json(res, 200, body.planId ? hub.landPlan(body.planId) : hub.landDesk(body.employeeId));
+      return json(res, 404, { error: "unknown command" });
+    } catch (e: any) {
+      if (!res.headersSent) {
+        const status = e instanceof UploadError ? e.status : 400;
+        if (status === 408 || status === 413) res.setHeader("connection", "close");
+        json(res, status, { error: e.message });
+      }
     }
-    if (req.method === "GET" && url.pathname.startsWith("/api/screen/")) return json(res, 200, await hub.screenOf(decodeURIComponent(url.pathname.slice(12))));
-    if (req.method === "GET" && url.pathname === "/api/scene") return json(res, 200, { sprites: await officeSprites() });
-    if (req.method === "GET" && url.pathname.startsWith("/office-assets/")) {
-      // One file of the mod's assets folder, by its plain name: nothing else on the disk.
-      const name = /^\/office-assets\/([a-z0-9-]+\.(png|webp))$/.exec(url.pathname);
-      const file = name && join(OFFICE_MOD, "assets", name[1]);
-      if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "no such picture" });
-      res.writeHead(200, { "content-type": name![2] === "png" ? "image/png" : "image/webp", "cache-control": "max-age=86400" });
-      return void res.end(readFileSync(file));
-    }
-    // The user's accounts and services: what is connected, who may use it, and which of its tools are open.
-    if (req.method === "GET" && url.pathname === "/connect") {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-      return void res.end(readFileSync(CONNECT_PAGE));
-    }
-    if (req.method === "GET" && url.pathname === "/api/connections") return json(res, 200, connectView(local));
-    // The skills, on a page of their own.
-    if (req.method === "GET" && url.pathname === "/skills") {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-      return void res.end(readFileSync(SKILLS_PAGE));
-    }
-    // The review page: what a plan produced and the proof for it, to read before landing.
-    if (req.method === "GET" && (url.pathname === "/review" || url.pathname.startsWith("/review/"))) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-      return void res.end(readFileSync(REVIEW_PAGE));
-    }
-    if (req.method === "GET" && url.pathname === "/api/review") return json(res, 200, { record: hub.record(), plans: listReviews(hub.snapshot().plans, hub.offices.length > 1 ? (p) => hub.officeName(p) : undefined) });
-    if (req.method === "GET" && url.pathname.startsWith("/api/review/")) {
-      const s = hub.snapshot(), plan = s.plans.find((p) => p.id === url.pathname.slice(12));
-      return plan ? json(res, 200, { ...reviewOf(plan, s.employees, hub.offices.length > 1 ? hub.officeName(plan) : undefined), canPr: !hub.cannotPr(plan) }) : json(res, 404, { error: "no such plan" });
-    }
-    if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub), office: officeView() });
-    if (req.method === "GET" && url.pathname === "/api/settings") return json(res, 200, settingsView());
-    if (req.method === "GET" && url.pathname === "/api/record") return json(res, 200, { record: hub.record() });
-    if (req.method === "GET" && url.pathname === "/api/routines") return json(res, 200, { routines: hub.routines });
-    if (req.method === "GET" && url.pathname === "/api/read") return json(res, 200, { read: hub.read });
-    if (req.method === "GET" && url.pathname === "/api/memory") return json(res, 200, { memory: hub.memory, skills: hub.skills });
-    if (req.method === "GET" && url.pathname === "/api/state") return json(res, 200, hub.snapshot());
-    if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });
-    if (req.method !== "POST") return json(res, 404, { error: "not found" });
-    const body = await readJson(req);
-    const [, api, name, id] = url.pathname.split("/");
-    if (api !== "api") return json(res, 404, { error: "not found" });
-
-    if (name === "term" && id === "in") { terminals.write(String(body.stream ?? ""), Buffer.from(String(body.data ?? ""), "base64")); return json(res, 200, { ok: true }); }
-    if (name === "term" && id === "size") { terminals.resize(String(body.stream ?? ""), body.cols, body.rows); return json(res, 200, { ok: true }); }
-    if (name === "needs" && id === "answer") { await answerNeed(hub, String(body.id ?? ""), String(body.text ?? "")); return json(res, 200, { ok: true }); }
-    if (name === "needs" && id === "dismiss") { hub.dismiss(String(body.id ?? "")); return json(res, 200, { ok: true }); }
-    if (name === "settings") {
-      hub.updateSettings(body);
-      // Pi's "signed in" depends on its model's provider: ask again when that may have changed.
-      if (body?.platforms) void hub.refreshAccounts(Object.keys(body.platforms).filter((p): p is Platform => ALL_PLATFORMS.includes(p as Platform)));
-      return json(res, 200, settingsView());
-    }
-    // Routines: an instruction a manager is given every day at a time.
-    if (name === "read") return json(res, 200, { read: hub.markRead(body.ids) });
-    if (name === "routines" && id === "run") { hub.runRoutines(new Date(), String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
-    if (name === "memory") { hub.setMemory(String(body.scope ?? ""), String(body.text ?? "")); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
-    if (name === "skills" && id === "remove") { hub.removeSkill(String(body.name ?? "")); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
-    if (name === "skills") { hub.saveSkill({ name: body.name, description: body.description, body: body.body }); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
-    if (name === "routines" && id === "remove") { hub.removeRoutine(String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
-    if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, name: typeof body.name === "string" ? body.name : undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled }); return json(res, 200, { routines: hub.routines }); }
-    // Offices: make or change one (no id: a new one), or close one.
-    // Changed on this computer only (see above): a connection is a program started here, with the user's own sign-in.
-    if (name === "connections") {
-      if (id === "remove") connections.remove(String(body.id ?? ""));
-      else if (id === "test") await connections.test(String(body.id ?? ""));
-      else if (id === "signin") connections.signIn(body);
-      else if (id === "update") connections.update(String(body.id ?? ""), body);
-      else await connections.add(body);
-      return json(res, 200, connectView(true));
-    }
-    if (name === "offices" && id === "remove") { connections.forget(String(body.id ?? "")); hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
-    if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null }); return json(res, 200, officeView()); }
-    if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
-    if (name === "office") return json(res, 200, { result: await officeTool(id, body) });
-    if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role, office: typeof body.office === "string" ? body.office : undefined }));
-    if (name === "instruct") return json(res, 200, hub.instruct(body.text, typeof body.office === "string" ? body.office : undefined));
-    if (name === "fire") return json(res, 200, await hub.fire(body.id));
-    if (name === "assign") return json(res, 200, hub.assign({ assigneeId: body.assigneeId, title: body.title, body: body.body }));
-    if (name === "say") return json(res, 200, await hub.say(body.employeeId, body.text));
-    if (name === "interrupt") return json(res, 200, await hub.interrupt(body.employeeId));
-    if (name === "reply") return json(res, 200, await hub.reply(body.questionId, body.text));
-    if (name === "plan") return json(res, 200, hub.resolvePlan(body.planId, Boolean(body.approved), body.note, typeof body.gate === "string" ? body.gate : undefined));
-    if (name === "gate") return json(res, 200, hub.rerunGate(body.planId, typeof body.gate === "string" ? body.gate : undefined));
-    if (name === "cancel_plan") return json(res, 200, hub.cancelPlan(body.planId));
-    // Send an item back even from a stuck plan: reviseItem takes both.
-    if (name === "revise") return json(res, 200, hub.reviseItem(String(body.planId ?? ""), String(body.itemId ?? ""), String(body.note ?? "")));
-    if (name === "pr" && id === "merge") return json(res, 200, hub.mergePr(String(body.planId ?? "")));
-    if (name === "pr") return json(res, 200, hub.openPr(String(body.planId ?? "")));
-    if (name === "land") return json(res, 200, body.planId ? hub.landPlan(body.planId) : hub.landDesk(body.employeeId));
-    return json(res, 404, { error: "unknown command" });
-  } catch (e: any) {
-    json(res, 400, { error: e.message });
-  }
-});
-
-function officeTool(tool: string, body: { agentId: string; args: any }): unknown {
-  const { agentId, args } = body;
-  switch (tool) {
-    case "list_colleagues": return hub.listColleagues(agentId);
-    case "list_projects": return hub.snapshot().employees.find((e) => e.id === agentId)?.role === "desk" ? hub.deskProjects(agentId) : hub.listProjectsFor(agentId);
-    case "create_project": return hub.createProject(agentId, String(args.name ?? ""), args.github === true);
-    case "give_to_team": return hub.giveToTeam(agentId, String(args.project ?? ""), String(args.request ?? ""));
-    case "hand_over": return hub.handOver(agentId, String(args.notes ?? ""));
-    case "hire_worker": return hub.hireWorker(agentId, String(args.platform ?? ""), String(args.project ?? ""), args.name ? String(args.name) : undefined, args.reason ? String(args.reason) : undefined);
-    case "send_message": return hub.sendMessage(agentId, String(args.to ?? ""), String(args.text ?? ""));
-    case "report_done": return hub.reportDone(agentId, String(args.summary ?? ""), args.verdict ? String(args.verdict) : undefined);
-    case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""));
-    case "assign_task": return hub.assignTask(agentId, String(args.to ?? ""), String(args.title ?? ""), String(args.body ?? ""));
-    case "answer_question": return hub.answerQuestion(agentId, String(args.question_id ?? ""), String(args.text ?? ""));
-    case "answer_user": return hub.answerUser(agentId, String(args.text ?? ""), args.quiet === true, { summary: args.summary, tags: args.tags, needs: args.needs });
-    case "remember": return hub.remember(agentId, String(args.text ?? ""), args.scope ? String(args.scope) : undefined, args.replace === true);
-    case "read_skill": return hub.readSkill(String(args.name ?? ""));
-    case "save_skill": return hub.saveSkillBy(agentId, String(args.name ?? ""), String(args.description ?? ""), String(args.body ?? ""));
-    case "create_post": return hub.createPost(agentId, String(args.name ?? ""), String(args.goal ?? ""), typeof args.office === "string" ? args.office : undefined);
-    case "give_to_post": return hub.giveToPost(agentId, String(args.post ?? ""), String(args.request ?? ""));
-    case "set_goal": return hub.setGoal(agentId, String(args.office ?? ""), String(args.goal ?? ""));
-    case "list_routines": return hub.routinesFor(agentId);
-    case "set_routine": return hub.setRoutine(agentId, String(args.office ?? ""), String(args.when ?? ""), String(args.text ?? ""), typeof args.name === "string" ? args.name : undefined);
-    case "remove_routine": return hub.dropRoutine(agentId, String(args.id ?? ""));
-    case "ask_user": return hub.askManager(agentId, String(args.question ?? ""));
-    case "convene_meeting": return hub.conveneMeeting(agentId, String(args.topic ?? ""), String(args.brief ?? ""));
-    case "propose": return hub.propose(agentId, String(args.text ?? ""));
-    case "submit_plan": return hub.submitPlan(agentId, String(args.title ?? ""), Array.isArray(args.items) ? args.items : [], args.gate ? String(args.gate) : undefined);
-    case "retry_item": return hub.retryItem(agentId, String(args.plan_id ?? ""), String(args.item_id ?? ""), args.note ? String(args.note) : undefined);
-    case "cancel_plan": return hub.cancelPlanByManager(agentId, String(args.plan_id ?? ""));
-    case "list_offices": return hub.listOffices(agentId);
-    case "ask_office": return hub.askOffice(agentId, String(args.office ?? ""), String(args.request ?? ""));
-    case "connections": return connections.describe(officeOf(agentId));
-    case "use_connection": return connections.call(officeOf(agentId), String(args.connection ?? ""), String(args.tool ?? ""), args.args);
-    default: return `unknown office tool ${tool}`;
-  }
-}
-
-server.on("error", (e: any) => {
-  console.error(e?.code === "EADDRINUSE" ? `Port ${PORT} is taken (another hub, or another program): stop it, or set ATRIUM_PORT.` : `The hub could not listen: ${e?.message ?? e}`);
-  unlock();
-  process.exit(1);
-});
-
-/**
- * Say on this Mac that something waits on the user, or that someone answered them: once per
- * thing, and nothing for what already waited when the hub started.
- */
-function watchNeeds(): void {
-  if (process.platform !== "darwin") return;
-  const told = new Set(needs(hub).map((n) => n.id));
-  for (const t of hub.snapshot().tasks) told.add(`answer:${t.id}`);
-  const say = (title: string, text: string) => {
-    if (!hub.settings.notify) return;
-    const q = (s: string) => `"${s.replace(/[\\"]/g, "\\$&").replace(/\s+/g, " ").slice(0, 180)}"`;
-    execFile("/usr/bin/osascript", ["-e", `display notification ${q(text)} with title "Atrium" subtitle ${q(title)}`], () => {});
-  };
-  let timer: NodeJS.Timeout | undefined;
-  const look = () => {
-    timer = undefined;
-    for (const n of needs(hub)) {
-      if (told.has(n.id)) continue;
-      told.add(n.id);
-      say(n.title, n.text);
-    }
-    const s = hub.snapshot();
-    for (const t of s.tasks) {
-      // An answer is what a request's own holder said, or what a manager said later, once the work it handed on came back.
-      const later = t.createdBy === "hub" && t.forTask && t.assigneeRole !== "worker";
-      if ((t.createdBy !== "user" && t.createdBy !== "routine" && !later) || t.quiet || t.status !== "done" || !t.summary || t.summary.startsWith("(no report") || told.has(`answer:${t.id}`)) continue;
-      told.add(`answer:${t.id}`);
-      say(`${t.assigneeName ?? s.employees.find((e) => e.id === t.assigneeId)?.name ?? "Someone"}${t.createdBy === "routine" ? ` (${hub.officeName(t)})` : hub.settings.language === "zh-TW" ? " 回覆了" : " answered"}`, (t.report?.needs ?? t.report?.summary ?? t.summary).replace(/[#*`|]/g, ""));
-    }
-  };
-  hub.on(() => { timer ??= setTimeout(look, 1500); });
-  setInterval(look, 30_000).unref();
-}
-
-/** Letting other computers in, or no longer: listen where that now calls for, without stopping the office. */
-function relisten(): void {
-  if (listenOn() === listening) return;
-  listening = listenOn();
-  server.close(() => server.listen(PORT, listening, () => console.log(`Atrium hub now listening on ${listening === "::" ? "every address (other computers sign in)" : "this computer only"}`)));
-  server.closeAllConnections();
-}
-
-server.listen(PORT, listening, async () => {
-  console.log(`Atrium hub listening on ${hubUrl}${login.open ? " and to other computers, which sign in" : ""} (data: ${DATA_DIR}, projects: ${PROJECTS})`);
-  void hub.refreshAccounts();
-  setInterval(() => void hub.refreshAccounts(), ACCOUNTS_EVERY_MS).unref();
-  await hub.restore();
-  watchNeeds();
-  setInterval(() => { try { hub.sweep(); } catch (e: any) { console.error(`sweep: ${e?.message ?? e}`); } }, SWEEP_EVERY_MS).unref();
-});
-
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, async () => {
-    terminals.closeAll();
-    connections.close();
-    await hub.shutdown();
-    server.close();
-    unlock();
-    process.exit(0);
   });
 }
+
+function startMain(): void {
+  mkdirSync(DATA_DIR, { recursive: true });
+  const hubUrl = `http://127.0.0.1:${PORT}`;
+  // The names this hub answers to. A page in a browser can be made to call any address, so a
+  // request that names another host, or comes from another site's page, is refused. To read the
+  // review page from another device, put a private tunnel in front and name its host here.
+  const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, ...(process.env.ATRIUM_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)]);
+  const login = new Login(join(DATA_DIR, "login.json"));
+  /** Where the hub listens: every address once other computers are let in, else this computer alone. */
+  const listenOn = () => (login.open ? "::" : "127.0.0.1");
+  let listening = listenOn();
+  const terminals = new Terminals();
+
+  let unlock: () => void;
+  try {
+    unlock = takeLock(join(DATA_DIR, "hub.lock"), hubUrl);
+  } catch (e: any) {
+    console.error(e.message);
+    process.exit(1);
+  }
+
+  /**
+   * MCP servers the user wants their agents to have (an issue tracker, a design tool): the
+   * "mcpServers" of data/mcp.json, in the format Claude Code reads. Read when an agent starts,
+   * so a change needs no restart of the hub, only a new hire.
+   */
+  const MCP_FILE = join(DATA_DIR, "mcp.json");
+  function mcpFile(): { everyone: Record<string, unknown>; posts: Record<string, unknown> } {
+    // A server started as a command (npx, uvx) is looked up on the PATH the hub itself has: an
+    // agent's terminal may have a shorter one, on which the command is not found.
+    const withPath = (v: any) => (v && typeof v === "object" && typeof v.command === "string" && process.env.PATH ? { ...v, env: { PATH: process.env.PATH, ...(v.env ?? {}) } } : v);
+    const part = (x: unknown) => (x && typeof x === "object" ? Object.fromEntries(Object.entries(x).filter(([name]) => name !== "office").map(([name, v]) => [name, withPath(v)])) : {});
+    try {
+      const all = JSON.parse(readFileSync(MCP_FILE, "utf8"));
+      return { everyone: part(all?.mcpServers), posts: part(all?.postServers) };
+    } catch { return { everyone: {}, posts: {} }; }
+  }
+  /**
+   * What one agent is started with: the servers for everyone, and for a post's holder those of
+   * "postServers" that its post names (a mailbox is for whoever reads the mail, nobody else).
+   */
+  function extraMcp(own: string[] = []): Record<string, unknown> {
+    const f = mcpFile();
+    return { ...f.everyone, ...Object.fromEntries(own.filter((n) => n in f.posts).map((n) => [n, f.posts[n]])) };
+  }
+
+  const store = new Store(join(DATA_DIR, "atrium.sqlite"));
+  const uploads = new Uploads({ dir: join(DATA_DIR, "uploads"), store, limits: uploadLimitsFromEnv() });
+  // The user's accounts and services: started here, used by agents through the office.
+  const connections = new Connections({ store, kinds: kinds(DATA_DIR), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; } });
+
+  const hub = new Hub({
+    store,
+    uploads,
+    connections: (officeId) => connections.briefing(officeId),
+    hubUrl,
+    officeScript: OFFICE_SCRIPT,
+    // ATRIUM_HC_SESSION names an hc session of its own, apart from the user's core.
+    extraMcp,
+    createAdapter: (platform: Platform) => new HcAdapter(platform, { session: process.env.ATRIUM_HC_SESSION || undefined, dir: join(DATA_DIR, "hc") }),
+    worktreeRoot: process.env.ATRIUM_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
+    // Seconds a gate or verify command may run before it is killed and counts as failed.
+    gateTimeoutMs: Number(process.env.ATRIUM_GATE_TIMEOUT) > 0 ? Number(process.env.ATRIUM_GATE_TIMEOUT) * 1000 : undefined,
+    projectsRoot: PROJECTS,
+    postsRoot: join(DATA_DIR, "posts"),
+    // API prices for the vendors that report tokens but no money; a file of your own overrides the built-in list.
+    prices: loadPrices(process.env.ATRIUM_PRICES ? resolve(process.env.ATRIUM_PRICES.replace(/^~(?=\/|$)/, homedir())) : undefined),
+    // The manager hires by itself; this is how large it may let the office grow.
+    maxWorkers: Number(process.env.ATRIUM_MAX_WORKERS) > 0 ? Number(process.env.ATRIUM_MAX_WORKERS) : undefined,
+    checkAccount: ACCOUNTS ? checkAccount : undefined,
+    // Agents live in terminals that are the user's to watch and answer, and that outlive the hub.
+    briefManager: true,
+    turnsSurviveRestart: true,
+    unsupported: UNSUPPORTED,
+  });
+
+  /** Letting other computers in, or no longer: listen where that now calls for, without stopping the office. */
+  function relisten(): void {
+    if (listenOn() === listening) return;
+    listening = listenOn();
+    server.close(() => server.listen(PORT, listening, () => console.log(`Atrium hub now listening on ${listening === "::" ? "every address (other computers sign in)" : "this computer only"}`)));
+    server.closeAllConnections();
+  }
+
+  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, mcpFile, mcpPath: MCP_FILE, relisten });
+
+  server.on("error", (e: any) => {
+    console.error(e?.code === "EADDRINUSE" ? `Port ${PORT} is taken (another hub, or another program): stop it, or set ATRIUM_PORT.` : `The hub could not listen: ${e?.message ?? e}`);
+    unlock();
+    process.exit(1);
+  });
+
+  /**
+   * Say on this Mac that something waits on the user, or that someone answered them: once per
+   * thing, and nothing for what already waited when the hub started.
+   */
+  function watchNeeds(): void {
+    if (process.platform !== "darwin") return;
+    const told = new Set(needs(hub).map((n) => n.id));
+    for (const t of hub.snapshot().tasks) told.add(`answer:${t.id}`);
+    const say = (title: string, text: string) => {
+      if (!hub.settings.notify) return;
+      const q = (s: string) => `"${s.replace(/[\\"]/g, "\\$&").replace(/\s+/g, " ").slice(0, 180)}"`;
+      execFile("/usr/bin/osascript", ["-e", `display notification ${q(text)} with title "Atrium" subtitle ${q(title)}`], () => {});
+    };
+    let timer: NodeJS.Timeout | undefined;
+    const look = () => {
+      timer = undefined;
+      for (const n of needs(hub)) {
+        if (told.has(n.id)) continue;
+        told.add(n.id);
+        say(n.title, n.text);
+      }
+      const s = hub.snapshot();
+      for (const t of s.tasks) {
+        // An answer is what a request's own holder said, or what a manager said later, once the work it handed on came back.
+        const later = t.createdBy === "hub" && t.forTask && t.assigneeRole !== "worker";
+        if ((t.createdBy !== "user" && t.createdBy !== "routine" && !later) || t.quiet || t.status !== "done" || !t.summary || t.summary.startsWith("(no report") || told.has(`answer:${t.id}`)) continue;
+        told.add(`answer:${t.id}`);
+        say(`${t.assigneeName ?? s.employees.find((e) => e.id === t.assigneeId)?.name ?? "Someone"}${t.createdBy === "routine" ? ` (${hub.officeName(t)})` : hub.settings.language === "zh-TW" ? " 回覆了" : " answered"}`, (t.report?.needs ?? t.report?.summary ?? t.summary).replace(/[#*`|]/g, ""));
+      }
+    };
+    hub.on(() => { timer ??= setTimeout(look, 1500); });
+    setInterval(look, 30_000).unref();
+  }
+
+  server.listen(PORT, listening, async () => {
+    console.log(`Atrium hub listening on ${hubUrl}${login.open ? " and to other computers, which sign in" : ""} (data: ${DATA_DIR}, projects: ${PROJECTS})`);
+    void hub.refreshAccounts();
+    setInterval(() => void hub.refreshAccounts(), ACCOUNTS_EVERY_MS).unref();
+    await hub.restore();
+    watchNeeds();
+    setInterval(() => { try { hub.sweep(); } catch (e: any) { console.error(`sweep: ${e?.message ?? e}`); } }, SWEEP_EVERY_MS).unref();
+  });
+
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, async () => {
+      terminals.closeAll();
+      connections.close();
+      await hub.shutdown();
+      server.close();
+      unlock();
+      process.exit(0);
+    });
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) startMain();
