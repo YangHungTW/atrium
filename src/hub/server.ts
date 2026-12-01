@@ -62,13 +62,16 @@ const LOGIN_PAGE = join(here, "login.html");
 // What lets a phone keep the office on its home screen as an app: the mark, in the sizes the
 // systems ask for, and the manifest. They say nothing about the office, so they need no session.
 const APP_FILES: Record<string, string> = { "/icon.svg": "image/svg+xml", "/icon-180.png": "image/png", "/icon-192.png": "image/png", "/icon-512.png": "image/png" };
+/** Where iOS looks for the home-screen picture by itself, whatever the page says. */
+const APP_ALIASES: Record<string, string> = { "/apple-touch-icon.png": "/icon-180.png", "/apple-touch-icon-precomposed.png": "/icon-180.png" };
 const MANIFEST = JSON.stringify({
   name: "Atrium", short_name: "Atrium", description: "Your office of coding agents", start_url: "/", scope: "/", display: "standalone",
   background_color: "#070b16", theme_color: "#070b16",
   icons: [{ src: "/icon-192.png", sizes: "192x192", type: "image/png" }, { src: "/icon-512.png", sizes: "512x512", type: "image/png" }, { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }, { src: "/icon.svg", sizes: "any", type: "image/svg+xml" }],
 });
 function appFile(path: string, res: ServerResponse): boolean {
-  if (path === "/manifest.webmanifest") { res.writeHead(200, { "content-type": "application/manifest+json", "cache-control": "max-age=3600" }); res.end(MANIFEST); return true; }
+  if (path === "/manifest.webmanifest") { res.writeHead(200, { "content-type": "application/manifest+json", "cache-control": "no-cache" }); res.end(MANIFEST); return true; }
+  path = APP_ALIASES[path] ?? path;
   if (!APP_FILES[path]) return false;
   res.writeHead(200, { "content-type": APP_FILES[path], "cache-control": "max-age=86400" });
   res.end(readFileSync(join(here, path.slice(1))));
