@@ -813,9 +813,10 @@ function settleChat() {
   chatAt.last = last || "-";
   // An answer counts as read once it has been in view for a moment with the page in front.
   const io = new IntersectionObserver((seen) => {
-    const ids = seen.filter((s) => s.isIntersecting).map((s) => s.target.dataset.fresh);
-    if (ids.length) setTimeout(() => { if (!document.hidden && ids.some((id) => document.querySelector('[data-fresh="' + id + '"]'))) markRead(ids); }, 4000);
-  }, { root: el, threshold: 0.5 });
+    // In view: half of it, or, for an answer longer than the screen (most are, on a phone), half the screen filled with it.
+    const ids = seen.filter((s) => s.isIntersecting && (s.intersectionRatio >= 0.5 || s.intersectionRect.height >= (s.rootBounds?.height || 0) * 0.5)).map((s) => s.target.dataset.fresh);
+    if (ids.length) setTimeout(() => { if (!document.hidden && ids.some((id) => document.querySelector('[data-fresh="' + id + '"]'))) markRead(ids); }, 2500);
+  }, { root: el, threshold: [0, 0.1, 0.25, 0.5, 0.75] });
   for (const m of el.querySelectorAll("[data-fresh]")) io.observe(m);
 }
 
