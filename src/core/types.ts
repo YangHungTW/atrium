@@ -199,6 +199,8 @@ export interface Task {
   officeId?: string;
   /** The answer holds nothing the user has to read now (a routine that found nothing new): shown, not announced. */
   quiet?: boolean;
+  /** How its answer is shown among the reports: where it comes from, and what the one who answered said about it. */
+  report?: Report;
   /**
    * The user's request (a task they or a routine gave) this one follows from: work a manager
    * handed on while answering it, and the reports that come back. It is how a later answer
@@ -369,8 +371,23 @@ export interface PlanEvent {
  * Something the user wants done again and again: an instruction given to an office's manager
  * at times of day, or every so many minutes.
  */
+/** What goes on the card of a report, beside the answer itself. Everything in it is optional. */
+export interface Report {
+  /** The routine it was made for, and that routine's name then. */
+  routineId?: string;
+  from?: string;
+  /** The answer in one sentence: all that is shown until the card is opened. */
+  summary?: string;
+  /** A few words of the answerer's own choosing, to tell reports apart at a glance. */
+  tags?: string[];
+  /** What the user has to do or decide, in one line; absent when it is only to be read. */
+  needs?: string;
+}
+
 export interface Routine {
   id: string;
+  /** A word or two to know it by ("信箱", "盤前"): the tag on its reports. */
+  name?: string;
   /** What the manager is told, as if the user had typed it. */
   text: string;
   /** Local times of day, "HH:MM", several separated by commas. Empty with `every`. */

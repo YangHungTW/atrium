@@ -153,7 +153,7 @@ const MANAGER_TOOLS = [
   {
     name: "answer_user",
     description: "What you have to say to the user about their instruction: the answer, who got what, or why you cannot. They read it on the office page, rendered from Markdown. Conclusion first, short; call it once, at the end of your turn.",
-    inputSchema: { type: "object", properties: { text: str, quiet: { type: "boolean", description: "true when there is nothing the user has to read now (a routine that found nothing new): it is kept, not announced." } }, required: ["text"] },
+    inputSchema: { type: "object", properties: { text: str, quiet: { type: "boolean", description: "true when there is nothing the user has to read now (a routine that found nothing new): it is kept, not announced." }, summary: { type: "string", description: "The whole answer in one sentence, at most 60 characters. For a routine's answer this is all the user sees until they open it." }, tags: { type: "array", items: { type: "string" }, description: "One to three short tags of your own choosing that tell this answer from others (a subject, a name, a source)." }, needs: { type: "string", description: "Only when the user has to do or decide something: what, in one line. It is marked for them." } }, required: ["text"] },
   },
   REMEMBER,
   READ_SKILL,
@@ -208,7 +208,7 @@ const DESK_TOOLS = [
   {
     name: "set_routine",
     description: "Have a post or a project's team do something again and again.",
-    inputSchema: { type: "object", properties: { office: { type: "string", description: "A post's name, or a project's name for its team." }, when: { type: "string", description: "Times of day (\"08:00\", \"08:00, 17:30 weekdays\") or an interval (\"every 30m\", \"every 2h 09:00-18:00 mon-fri\"); local time." }, text: { type: "string", description: "What is to be done each time, complete in itself." } }, required: ["office", "when", "text"] },
+    inputSchema: { type: "object", properties: { name: { type: "string", description: "A word or two to know it by (\"信箱\", \"盤前\"): the tag on its reports." }, office: { type: "string", description: "A post's name, or a project's name for its team." }, when: { type: "string", description: "Times of day (\"08:00\", \"08:00, 17:30 weekdays\") or an interval (\"every 30m\", \"every 2h 09:00-18:00 mon-fri\"); local time." }, text: { type: "string", description: "What is to be done each time, complete in itself." } }, required: ["office", "when", "text"] },
   },
   { name: "remove_routine", description: "Stop a routine (its id from list_routines).", inputSchema: { type: "object", properties: { id: str }, required: ["id"] } },
   { ...REMEMBER, description: "Keep something the user wants everyone in every office to know from now on (who they are, a preference, a rule). Only what the user said.", inputSchema: { type: "object", properties: { text: str }, required: ["text"] } },

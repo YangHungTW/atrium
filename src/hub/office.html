@@ -88,7 +88,9 @@ html, body { overscroll-behavior-x: none; }
   input, textarea, select { font-size: 16px !important; }
   body.chatview { overflow: hidden; }
   body.chatview #scene, body.chatview #app > div > :not(.page), body.chatview .page:not(:has(#chat)), body.chatview .page > .col:not(:has(#chat)), body.chatview .col > :not(#chat) { display: none !important; }
-  body.officeview #chat { display: none; }
+  body.officeview #chat, body.officeview #reports { display: none; }
+  body.reportview #scene, body.reportview #app > div > :not(.page), body.reportview .page:not(:has(#reports)), body.reportview .page > .col:not(:has(#reports)), body.reportview .col > :not(#reports) { display: none !important; }
+  body.reportview .page { display: block; padding: 8px; max-width: none; }
   /* Someone's terminal is looked at: it comes first, not under the picture of the office. */
   body:has(.termhost) #scene { display: none; }
   body.chatview .page { display: block; padding: 0; max-width: none; }
@@ -126,6 +128,25 @@ html, body { overscroll-behavior-x: none; }
 .need { border-left: 4px solid var(--accent); }
 .need.stuck, .need.waiting { border-left-color: var(--bad); }
 .need.land, .need.pr { border-left-color: var(--ok); }
+/* What the routines found: one card each, closed until it is opened. */
+.rep { border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 10px; margin: 8px 0; background: var(--bg); }
+.rep.fresh { border-left-color: var(--accent); }
+.rep.todo { border-left-color: var(--warn); }
+.rep > summary { list-style: none; cursor: pointer; padding: 10px 12px; }
+.rep > summary::-webkit-details-marker { display: none; }
+.rep .tags { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.rep .tags .when { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.rep .sum { margin-top: 6px; line-height: 1.5; overflow-wrap: anywhere; }
+.rep.fresh .sum { font-weight: 600; }
+.rep .needs { margin-top: 6px; padding: 5px 9px; border-radius: 7px; background: var(--warn-bg); color: var(--warn); font-size: 13px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.rep:not(.todo) .needs { background: var(--soft); color: var(--muted); font-weight: 400; }
+.rep .more { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.rep[open] .more { display: none; }
+.rep .body { padding: 2px 14px 12px; border-top: 1px solid var(--line); font-size: 14.5px; max-width: 70ch; }
+.rep .body .md { line-height: 1.7; }
+.rep .body .md h3, .rep .body .md h4, .rep .body .md h5 { margin: 18px 0 6px; padding-bottom: 3px; border-bottom: 1px solid var(--line); }
+.rep .body .md li { margin: 6px 0; }
+.rep .body .md p { margin: 8px 0; }
 .md { line-height: 1.55; }
 .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
 .md h3, .md h4, .md h5 { margin: 14px 0 4px; font-size: 1em; }
@@ -319,8 +340,10 @@ function paint() {
   document.getElementById("app").replaceChildren(page);
   // On a phone the conversation takes the screen when it is the one looked at (the styles apply only there).
   const talks = view === "chat" && !picked && Boolean(document.getElementById("chat"));
+  const reads = view === "reports" && !picked && Boolean(document.getElementById("reports"));
   document.body.classList.toggle("chatview", talks);
-  document.body.classList.toggle("officeview", !talks);
+  document.body.classList.toggle("reportview", reads);
+  document.body.classList.toggle("officeview", !talks && !reads);
   document.documentElement.style.setProperty("--top", document.getElementById("top").offsetHeight + "px");
   drawScene();
   settleChat();
@@ -354,7 +377,8 @@ function render() {
     // On a phone: the two screens of the office, and everything else behind one button.
     D ? h("div", { class: "seg tabs narrow" },
       h("button", { class: view === "chat" && !picked ? "on" : "", onclick: () => see("chat") }, "Talk", count(unread().length)),
-      h("button", { class: view !== "chat" || picked ? "on" : "", onclick: () => see("office") }, "Office", count(D.needs.length))) : null,
+      found().length ? h("button", { class: view === "reports" && !picked ? "on" : "", onclick: () => see("reports") }, "Reports", count(unreadReports().length)) : null,
+      h("button", { class: (view !== "chat" && view !== "reports") || picked ? "on" : "", onclick: () => see("office") }, "Office", count(D.needs.length))) : null,
     h("button", { class: "burger narrow", "aria-label": "Menu", onclick: () => { menu = !menu; repaint(); } }, h("i", {}), h("i", {}), h("i", {})),
     menu ? h("div", { class: "menu narrow", style: "flex-direction:column" },
       h("span", { class: "on" }, "Office"), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("a", { href: "/connect" }, "Connect"),
@@ -374,7 +398,7 @@ function render() {
     !inside && !picked ? newOffice() : null,
     h("div", { class: "page" },
       h("div", { class: "col" }, chat(), waiting()),
-      h("div", { class: "col" }, work(), inside ? null : posts(), people(), inside ? thisOffice() : settings())))];
+      h("div", { class: "col" }, reports(), work(), inside ? null : posts(), people(), inside ? thisOffice() : settings())))];
 }
 
 // ---- the offices as pictures --------------------------------------------------
@@ -725,8 +749,8 @@ function chat() {
   }
 
   const fresh = new Set(unread().map((t) => t.id));
-  // Inside an office its routines speak too; on the front page only what the user started.
-  const list = [...askedOf("user"), ...(inside ? askedOf("routine") : [])].sort((x, y) => y.createdAt - x.createdAt).slice(0, 40).reverse();
+  // Only what the user started: what the routines found has its own place, the reports.
+  const list = askedOf("user").slice(0, 40).reverse();
   if (!to && !list.length) return notes.length ? h("section", { class: "card" }, notes) : null;
 
   const send = () => {
@@ -745,13 +769,10 @@ function chat() {
   const late = Date.now() + 1e9;
   const one = (t) => {
     const who = from(t), mine = OWN.test(t.body);
-    const asked = t.createdBy === "routine" ? h("div", { class: "passed" }, tr("routine") + " · " + who + " · " + clock(t.createdAt))
-      : mine ? h("div", { class: "msg me" }, h("div", { class: "bubble" }, h("pre", {}, t.body.replace(OWN, ""))), h("div", { class: "when" }, clock(t.createdAt)))
+    const asked = mine ? h("div", { class: "msg me" }, h("div", { class: "bubble" }, h("pre", {}, t.body.replace(OWN, ""))), h("div", { class: "when" }, clock(t.createdAt)))
       // Not the user's own words: the desk passed it on, or another office asked and the user let it through.
       : h("div", { class: "passed" }, "→ " + who + "：" + t.title);
-    const reply = going(t) ? working(t)
-      : t.quiet && t.createdBy === "routine" ? h("div", { class: "passed" }, who + " · " + tr("nothing new") + " · " + clock(t.updatedAt))
-      : answer(t);
+    const reply = going(t) ? working(t) : answer(t);
     const out = [{ at: t.createdAt, el: asked }, { at: going(t) ? late : t.updatedAt, el: reply }];
     // What followed from it: the work that was handed on, and what the manager said once it came back.
     for (const f of followers(t)) {
@@ -887,26 +908,74 @@ function markRead(ids) {
   // What has been read is not part of what the hub sent: the page is drawn again for it.
   if (ids.length) setTimeout(() => { painted = null; paint(); }, 0);
 }
+// ---- the reports ------------------------------------------------------------------------
+// What the routines found, apart from the conversation: one card each, newest first, closed
+// until it is opened. On a card: which routine, the tags its writer chose, the finding in one
+// sentence, and, marked, what the user has to do. Runs that found nothing are one line a day.
+let reportsShown = 10;
+/** Every run of a routine in the office looked at, newest first. */
+const found = () => askedOf("routine");
+/** The name on a report: its routine's (as it is called now, or was then), else its office's. */
+const routineOf = (t) => D.routines.find((r) => r.id === t.report?.routineId)?.name || t.report?.from || D.office.offices.find((o) => o.id === t.officeId)?.name || tr("routine");
+/** One sentence for a report whose writer gave none: its first line of words. */
+const gist = (t) => t.report?.summary || ((t.summary || "").split("\n").map((l) => l.replace(/^[#>\s*-]+|[*`_]/g, "").trim()).find(Boolean) || "").slice(0, 110);
+function unreadReports() {
+  if (!D) return [];
+  unread();
+  // The first time this browser sees the reports, what is already there counts as read.
+  let seen = null;
+  try { seen = localStorage.getItem("atrium-reports"); } catch {}
+  if (!seen) { try { localStorage.setItem("atrium-reports", "1"); } catch {} for (const t of D.state.tasks) if (t.createdBy === "routine" && ended(t)) readIds.add(t.id); markRead([]); }
+  return found().filter((t) => ended(t) && !t.quiet && !readIds.has(t.id));
+}
+function reports() {
+  const all = found();
+  if (!all.length) return null;
+  const fresh = new Set(unreadReports().map((t) => t.id)), told = all.filter((t) => !t.quiet && ended(t)), going = all.filter((t) => t.status === "running" || t.status === "queued");
+  // Today's runs that found nothing, by routine: how often, and when last.
+  const today = new Date().toDateString(), still = new Map();
+  for (const t of all) if (t.quiet && ended(t) && new Date(t.updatedAt).toDateString() === today) { const k = routineOf(t), s = still.get(k) || { n: 0, last: 0 }; s.n++; s.last = Math.max(s.last, t.updatedAt); still.set(k, s); }
+  // Read is not done: what the user has to do stays marked until they say it is dealt with.
+  const owed = (t) => Boolean(t.report?.needs) && !readIds.has("did:" + t.id);
+  const todo = told.filter(owed).length;
+  const card = (t) => {
+    const isNew = fresh.has(t.id), needs = t.report?.needs;
+    return h("details", { class: "rep" + (isNew ? " fresh" : "") + (owed(t) ? " todo" : ""), open: shownTasks.get("rep-" + t.id) ?? false,
+      ontoggle: (e) => { shownTasks.set("rep-" + t.id, e.target.open); if (e.target.open && isNew) markRead([t.id]); } },
+      h("summary", {},
+        h("div", { class: "tags" }, pill(routineOf(t), "info"), (t.report?.tags || []).map((x) => pill(x)), isNew ? pill("new", "ok") : null, t.status === "failed" ? pill("failed", "bad") : null,
+          h("span", { class: "when" }, (t.assigneeName ? t.assigneeName + " · " : "") + clock(t.updatedAt))),
+        h("div", { class: "sum" }, gist(t) || tr("It ended without a report.")),
+        needs ? h("div", { class: "needs row" }, h("span", { class: "grow" }, tr(owed(t) ? "For you to do" : "Dealt with") + "：" + needs),
+          owed(t) ? h("button", { class: "small", onclick: (e) => { e.preventDefault(); markRead(["did:" + t.id]); } }, "Dealt with") : null) : null,
+        h("div", { class: "more" }, "Open to read all of it")),
+      h("div", { class: "body" }, answerOf(t, "It ended without a report.")));
+  };
+  return h("section", { class: "card", id: "reports" },
+    h("div", { class: "row" }, h("h2", { class: "grow" }, "Reports"),
+      todo ? pill(todo + " for you to do", "warn") : null, fresh.size ? pill(fresh.size + " new", "info") : null,
+      fresh.size ? h("button", { class: "small", onclick: () => markRead([...fresh]) }, "Mark all read") : null),
+    going.map((t) => h("div", { class: "line small" }, pill(routineOf(t), "info"), h("span", { class: "grow muted" }, (t.assigneeName ? t.assigneeName + " · " : "") + tr("working on it")))),
+    told.length ? told.slice(0, reportsShown).map(card) : h("div", { class: "muted" }, "Nothing to read yet."),
+    told.length > reportsShown ? h("button", { class: "small", onclick: () => { reportsShown += 10; painted = null; paint(); } }, "Show older") : null,
+    still.size ? h("div", { class: "muted small", style: "margin-top:8px" }, [...still].map(([k, s]) => h("div", {}, k + ": nothing new " + s.n + " times today, last at " + clock(s.last)))) : null);
+}
+
 function work() {
   const plans = D.state.plans.filter(here).filter((p) => p.status === "running" || p.status === "blocked" || (p.status === "done" && !p.landed?.at)).sort((a, b) => b.updatedAt - a.updatedAt);
   const managers = new Set(D.state.employees.filter((e) => e.role !== "worker").map((e) => e.id));
   const mine = new Set(D.state.employees.filter(here).map((e) => e.id));
-  // What was done by the clock. A routine that found nothing new is read where it belongs, inside its office, not on the front page.
-  // Inside an office they are part of its conversation.
-  const asked = inside ? [] : askedOf("routine").filter((t) => !t.quiet).slice(0, 6);
   const name = (id) => D.state.employees.find((e) => e.id === id)?.name || tr("someone");
   // What the workers reported: what the manager reads, here for the user to read too.
   const reports = D.state.tasks.filter((t) => !managers.has(t.assigneeId) && mine.has(t.assigneeId) && (t.status === "done" || t.status === "failed") && t.summary).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6);
   return h("section", { class: "card" },
     h("h2", {}, "Work"),
-    !plans.length && !asked.length && !reports.length ? h("div", { class: "muted" }, "Nothing yet.") : null,
+    !plans.length && !reports.length ? h("div", { class: "muted" }, "Nothing yet.") : null,
     plans.map((p) => h("div", {},
       h("div", { class: "row" }, pill(p.status === "done" ? "ready to land" : p.status, p.status === "done" ? "ok" : TONE[p.status]), many() && !inside ? pill(officeOf(p).name) : null,
         h("a", { style: "flex:1 1 200px;font-weight:600", href: "/review/" + p.id }, p.title), p.pr ? pill("PR " + p.pr.state + (p.pr.state === "open" ? ", checks " + p.pr.checks : ""), p.pr.checks === "failing" ? "bad" : "info") : null),
       p.items.map((i) => h("div", { class: "line small" }, h("span", { class: "dot " + (TONE[i.status] || "") }),
         h("span", { class: "grow" }, i.title), h("span", { class: "muted" }, i.to + " · " + tr(i.status)))))),
-    asked.length ? h("h3", { style: "margin-top:14px" }, "From the routines") : null,
-    asked.map((t, i) => entry(t, from(t) + (t.quiet ? " · " + tr("nothing new") : ""), i === 0 && t.status !== "running" && !t.quiet && !askedOf("user").length)),
     reports.length ? h("h3", { style: "margin-top:14px" }, "Reports from the workers") : null,
     reports.map((t) => entry(t, name(t.assigneeId), false)));
 }
@@ -994,10 +1063,12 @@ function settings() {
     h("div", { class: "muted small" }, "What an office is told again and again, as if you had typed it: at times of day (08:00, 17:30 weekdays) or every so often (every 30m 09:00-18:00). A post or a project's team is staffed for it each time."),
     D.routines.map((r) => h("div", { class: "line" },
       toggle(r.enabled, (v) => act(() => api("/api/routines", { id: r.id, enabled: v })), r.enabled ? "on" : "off"),
+      h("input", { style: "flex:0 1 90px", value: r.name || "", placeholder: tr("name"), "aria-label": "name", "data-k": "routine-name-" + r.id, onchange: (e) => act(() => api("/api/routines", { id: r.id, name: e.target.value }), "Named.") }),
       h("strong", {}, r.when), h("span", { class: "grow small" }, (many() ? r.office + ": " : "") + r.text),
       h("button", { class: "small", title: "Give it to its office now", onclick: () => act(() => api("/api/routines/run", { id: r.id }), "Given to " + r.office + ".") }, "Run now"),
       h("button", { class: "small danger", onclick: () => act(() => api("/api/routines/remove", { id: r.id }), "Dropped.") }, "Drop"))),
     h("div", { class: "row" },
+      field("routine-name", h("input", { style: "flex:0 1 90px", placeholder: tr("name"), "aria-label": "name" })),
       field("routine-at", h("input", { style: "flex:0 1 190px", placeholder: "08:00, 17:30 weekdays", "aria-label": "when" })),
       many() ? field("routine-office", h("select", { "aria-label": "office" }, D.office.offices.map((o) => h("option", { value: o.name }, o.name)))) : null,
       field("routine-text", h("input", { class: "wide", placeholder: "what is to be done each time", onkeydown: (e) => { if (e.key === "Enter") addRoutine(); } })),
@@ -1100,7 +1171,7 @@ function addOffice() {
 function addRoutine() {
   const at = typed("routine-at"), text = typed("routine-text");
   if (!at || !text) return toast("A routine needs when and what to do.", true);
-  act(() => api("/api/routines", { at, text, office: many() ? (drafts.get("routine-office") || D.office.offices[0].name) : undefined }).then(() => { clear("routine-at"); clear("routine-text"); }), "Set: " + at + ".");
+  act(() => api("/api/routines", { at, text, name: typed("routine-name") || undefined, office: many() ? (drafts.get("routine-office") || D.office.offices[0].name) : undefined }).then(() => { clear("routine-at"); clear("routine-text"); clear("routine-name"); }), "Set: " + at + ".");
 }
 load().then(startScene).then(watchScreen);
 // Often while it is looked at, rarely while it is not.

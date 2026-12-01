@@ -355,7 +355,7 @@ const server = createServer(async (req, res) => {
     if (name === "skills" && id === "remove") { hub.removeSkill(String(body.name ?? "")); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
     if (name === "skills") { hub.saveSkill({ name: body.name, description: body.description, body: body.body }); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
     if (name === "routines" && id === "remove") { hub.removeRoutine(String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
-    if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled }); return json(res, 200, { routines: hub.routines }); }
+    if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, name: typeof body.name === "string" ? body.name : undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled }); return json(res, 200, { routines: hub.routines }); }
     // Offices: make or change one (no id: a new one), or close one.
     // Changed on this computer only (see above): a connection is a program started here, with the user's own sign-in.
     if (name === "connections") {
@@ -405,7 +405,7 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
     case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""));
     case "assign_task": return hub.assignTask(agentId, String(args.to ?? ""), String(args.title ?? ""), String(args.body ?? ""));
     case "answer_question": return hub.answerQuestion(agentId, String(args.question_id ?? ""), String(args.text ?? ""));
-    case "answer_user": return hub.answerUser(agentId, String(args.text ?? ""), args.quiet === true);
+    case "answer_user": return hub.answerUser(agentId, String(args.text ?? ""), args.quiet === true, { summary: args.summary, tags: args.tags, needs: args.needs });
     case "remember": return hub.remember(agentId, String(args.text ?? ""), args.scope ? String(args.scope) : undefined, args.replace === true);
     case "read_skill": return hub.readSkill(String(args.name ?? ""));
     case "save_skill": return hub.saveSkillBy(agentId, String(args.name ?? ""), String(args.description ?? ""), String(args.body ?? ""));
@@ -413,7 +413,7 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
     case "give_to_post": return hub.giveToPost(agentId, String(args.post ?? ""), String(args.request ?? ""));
     case "set_goal": return hub.setGoal(agentId, String(args.office ?? ""), String(args.goal ?? ""));
     case "list_routines": return hub.routinesFor(agentId);
-    case "set_routine": return hub.setRoutine(agentId, String(args.office ?? ""), String(args.when ?? ""), String(args.text ?? ""));
+    case "set_routine": return hub.setRoutine(agentId, String(args.office ?? ""), String(args.when ?? ""), String(args.text ?? ""), typeof args.name === "string" ? args.name : undefined);
     case "remove_routine": return hub.dropRoutine(agentId, String(args.id ?? ""));
     case "ask_user": return hub.askManager(agentId, String(args.question ?? ""));
     case "convene_meeting": return hub.conveneMeeting(agentId, String(args.topic ?? ""), String(args.brief ?? ""));
@@ -462,7 +462,7 @@ function watchNeeds(): void {
       const later = t.createdBy === "hub" && t.forTask && t.assigneeRole !== "worker";
       if ((t.createdBy !== "user" && t.createdBy !== "routine" && !later) || t.quiet || t.status !== "done" || !t.summary || t.summary.startsWith("(no report") || told.has(`answer:${t.id}`)) continue;
       told.add(`answer:${t.id}`);
-      say(`${t.assigneeName ?? s.employees.find((e) => e.id === t.assigneeId)?.name ?? "Someone"}${t.createdBy === "routine" ? ` (${hub.officeName(t)})` : hub.settings.language === "zh-TW" ? " 回覆了" : " answered"}`, t.summary.replace(/[#*`|]/g, ""));
+      say(`${t.assigneeName ?? s.employees.find((e) => e.id === t.assigneeId)?.name ?? "Someone"}${t.createdBy === "routine" ? ` (${hub.officeName(t)})` : hub.settings.language === "zh-TW" ? " 回覆了" : " answered"}`, (t.report?.needs ?? t.report?.summary ?? t.summary).replace(/[#*`|]/g, ""));
     }
   };
   hub.on(() => { timer ??= setTimeout(look, 1500); });
