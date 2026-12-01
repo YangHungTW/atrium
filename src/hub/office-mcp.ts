@@ -1,15 +1,15 @@
 // Office MCP bridge: a stdio MCP server that every agent gets, forwarding the
 // office tools to the hub over HTTP. One process per agent; stateless.
-// Env: OPENPLAN_HUB_URL, OPENPLAN_AGENT_ID, OPENPLAN_ROLE (worker | manager | desk | post).
+// Env: ATRIUM_HUB_URL, ATRIUM_AGENT_ID, ATRIUM_ROLE (worker | manager | desk | post).
 // Antigravity takes MCP servers only from its global configuration, so there this bridge is
 // registered once for every agy on the computer and learns who it is from the environment of
 // the agy that started it. Started by an agy that is not of the office (no agent id), it
 // offers no tools at all.
 import { createInterface } from "node:readline";
 
-const HUB = process.env.OPENPLAN_HUB_URL ?? "http://127.0.0.1:4800";
-const AGENT = process.env.OPENPLAN_AGENT_ID ?? "";
-const ROLE = ["manager", "desk", "post"].includes(process.env.OPENPLAN_ROLE ?? "") ? process.env.OPENPLAN_ROLE : "worker";
+const HUB = process.env.ATRIUM_HUB_URL ?? "http://127.0.0.1:4800";
+const AGENT = process.env.ATRIUM_AGENT_ID ?? "";
+const ROLE = ["manager", "desk", "post"].includes(process.env.ATRIUM_ROLE ?? "") ? process.env.ATRIUM_ROLE : "worker";
 
 const str = { type: "string" };
 const LIST_COLLEAGUES = { name: "list_colleagues", description: "List the other agents in this office, their platform, role, status and project.", inputSchema: { type: "object", properties: {} } };

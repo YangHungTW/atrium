@@ -76,7 +76,7 @@ async function askCodex(): Promise<Omit<Account, "platform" | "checkedAt">> {
   const timer = setTimeout(() => failed?.(new Error(`codex app-server did not answer in ${TIMEOUT_MS / 1000}s`)), TIMEOUT_MS);
   try {
     const ask = (method: string, params: unknown) => Promise.race([rpc.request(method, params), gone]);
-    await ask("initialize", { clientInfo: { name: "openplan", version: "0.0.1" } });
+    await ask("initialize", { clientInfo: { name: "atrium", version: "0.0.1" } });
     rpc.notify("initialized");
     const read = await ask("account/read", { refreshToken: false });
     // Signed out, this is refused; so is it for an API key, which has no such windows.

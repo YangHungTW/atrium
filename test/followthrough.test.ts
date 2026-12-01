@@ -51,7 +51,7 @@ async function office(opts: { gate?: string; verify?: string; store?: Store } = 
     if (args[0] === "pr" && args[1] === "merge") { github.view = { ...github.view, state: "MERGED" }; return ok(""); }
     return { ok: false, out: "", err: "unexpected gh call" };
   };
-  const hub = new Hub({ store: opts.store ?? new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", worktreeRoot: tmp("openplan-wt-"), gh, createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  const hub = new Hub({ store: opts.store ?? new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", worktreeRoot: tmp("atrium-wt-"), gh, createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
   hub.updateSettings({ independentChecks: false });
   const m = await hub.hire({ platform: "claude", cwd: root, role: "manager", name: "Nadia" });
   const w = await hub.hire({ platform: "claude", cwd: root, name: "Mika" });
@@ -155,7 +155,7 @@ test("a landed plan is written into the project's ledger when the project keeps 
   const { ts, commit, ...rest } = lines[1];
   assert.match(ts, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
   assert.match(commit, /^[0-9a-f]{7}$/);
-  assert.deepEqual(rest, { feature: "add-notes-again", phase: "summary", agent: "openplan", outcome: "merged", files: 1, tokens: 0, tools: {}, pr: null, source: "openplan", workers: 1, criteria_pass: 1, criteria_fail: 0, findings: 1, sent_back: 1 });
+  assert.deepEqual(rest, { feature: "add-notes-again", phase: "summary", agent: "atrium", outcome: "merged", files: 1, tokens: 0, tools: {}, pr: null, source: "atrium", workers: 1, criteria_pass: 1, criteria_fail: 0, findings: 1, sent_back: 1 });
 });
 
 // ---- routines -----------------------------------------------------------------
@@ -191,7 +191,7 @@ test("a routine is given to its office's manager once a day, at its time, and ke
 
 /** A bare repository as the project's origin. */
 function withOrigin(root: string): string {
-  const bare = tmp("openplan-origin-");
+  const bare = tmp("atrium-origin-");
   git(bare, ["init", "-q", "--bare"]);
   git(root, ["remote", "add", "origin", bare]);
   git(root, ["push", "-q", "-u", "origin", "main"]);

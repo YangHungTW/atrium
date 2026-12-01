@@ -33,7 +33,7 @@ function makeHub(store = new Store(":memory:")) {
 }
 /** Project folders that exist: the hub hires only into real directories. */
 function folders() {
-  const root = tmp("openplan-spend-"), proj = join(root, "proj"), other = join(root, "other");
+  const root = tmp("atrium-spend-"), proj = join(root, "proj"), other = join(root, "other");
   mkdirSync(proj); mkdirSync(other);
   return { root, proj, other };
 }

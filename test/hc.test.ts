@@ -84,10 +84,10 @@ async function until(ok: () => boolean, ms = 10_000): Promise<void> {
 }
 
 test("a space id is made of the project's name", () => {
-  assert.equal(spaceId("demo"), "openplan-demo");
-  assert.equal(spaceId("My App 2"), "openplan-my-app-2");
-  assert.equal(spaceId("HQ"), "openplan-hq");
-  assert.equal(spaceId("專案"), "openplan-office");
+  assert.equal(spaceId("demo"), "atrium-demo");
+  assert.equal(spaceId("My App 2"), "atrium-my-app-2");
+  assert.equal(spaceId("HQ"), "atrium-hq");
+  assert.equal(spaceId("專案"), "atrium-office");
 });
 
 test("a codex worker starts as a kept herdr-core terminal in its project's space, with the office tools, and runs a turn to its end", async () => {
@@ -105,7 +105,7 @@ test("a codex worker starts as a kept herdr-core terminal in its project's space
   for (const f of ["--bg", "--no-parent", "--keep"]) assert.ok(flags.includes(f), f);
   assert.equal(flags[flags.indexOf("--name") + 1], "kai-fa6592");
   assert.equal(flags[flags.indexOf("--cwd") + 1], "/work/demo");
-  assert.ok(flags.includes("herdr.space=openplan-demo"));
+  assert.ok(flags.includes("herdr.space=atrium-demo"));
   assert.ok(flags.includes("herdr.tab=kai-fa6592"));
   const argv = run.args.slice(run.args.indexOf("--") + 1);
   assert.deepEqual(argv.slice(0, 2), ["codex", "--no-daemon"]);
@@ -129,7 +129,7 @@ test("a claude manager starts in the HQ space, in plan mode, without the Herdr T
   await a.start(options("/work", "manager"));
   const run = h.calls().find((c) => c.args[0] === "run")!;
   assert.equal(run.session, null);
-  assert.ok(run.args.includes("herdr.space=openplan-hq"));
+  assert.ok(run.args.includes("herdr.space=atrium-hq"));
   const argv = run.args.slice(run.args.indexOf("--") + 1);
   assert.equal(argv[0], "claude");
   assert.deepEqual(argv.slice(-4), ["--permission-mode", "plan", "--disallowedTools", "Agent,Task"]);
@@ -248,7 +248,7 @@ console.log(JSON.stringify({ ok: true }));
   assert.deepEqual(calls(), [
     ["do", "tab.rename", "--id", "kai-fa6592", "--name", "Kai"],
     ["do", "tab.rename", "--id", "kai-fa6592", "--name", "Kai"],
-    ["do", "space.rename", "--id", "openplan-demo", "--name", "demo"],
+    ["do", "space.rename", "--id", "atrium-demo", "--name", "demo"],
   ]);
   a.detach();
 });

@@ -1,5 +1,5 @@
 // Finding the user's projects under one root folder, so that neither the user nor the
-// manager has to type a path: "the openplan project" is enough to hire someone there.
+// manager has to type a path: "the atrium project" is enough to hire someone there.
 import { readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Puts Openplan into the Herdr app: the `openplan` mod, and a layout `openplan-office` that is
+// Puts Atrium into the Herdr app: the `atrium` mod, and a layout `atrium-office` that is
 // your installed office layout (github.com/DustyPolk/herdr-office) with the mod beside the
 // office. Run it again after changing either. It writes only these two things, under
 // ~/.config/herdr-app (or $HERDR_APP_HOME).
@@ -18,7 +18,7 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withOpenplan } from "./layout.mjs";
+import { withAtrium } from "./layout.mjs";
 
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
 const home = process.env.HERDR_APP_HOME || join(homedir(), ".config/herdr-app");
@@ -33,7 +33,7 @@ if (process.argv.includes("--agy")) {
     console.error(`Could not register the office tools with Antigravity: ${String(e.stderr ?? e.message).trim()}`);
     process.exit(1);
   }
-  console.log(`Antigravity now starts the office tools (${script}) as the MCP server "office".\nOpenplan can hire on Antigravity from now on; nothing needs a restart.\nUndo: agy mcp remove office`);
+  console.log(`Antigravity now starts the office tools (${script}) as the MCP server "office".\nAtrium can hire on Antigravity from now on; nothing needs a restart.\nUndo: agy mcp remove office`);
   process.exit(0);
 }
 
@@ -41,8 +41,8 @@ if (!existsSync(home)) { console.error(`No Herdr app configuration at ${home}: o
 const from = join(home, "layouts", `${base}.json`);
 if (!existsSync(from)) { console.error(`No layout "${base}" at ${from}: install it first (herdr.dev/layouts/DustyPolk/herdr-office).`); process.exit(1); }
 
-cpSync(join(here, "mods/openplan"), join(home, "mods/openplan"), { recursive: true });
+cpSync(join(here, "mods/atrium"), join(home, "mods/atrium"), { recursive: true });
 
-const to = join(home, "layouts", "openplan-office.json");
-writeFileSync(to, JSON.stringify(withOpenplan(JSON.parse(readFileSync(from, "utf8")), { hub, width }), null, 2) + "\n");
-console.log(`Openplan mod: ${join(home, "mods/openplan")}\nLayout: ${to} (hub ${hub})\nShow it: herdr-app do layout.switch --name openplan-office`);
+const to = join(home, "layouts", "atrium-office.json");
+writeFileSync(to, JSON.stringify(withAtrium(JSON.parse(readFileSync(from, "utf8")), { hub, width }), null, 2) + "\n");
+console.log(`Atrium mod: ${join(home, "mods/atrium")}\nLayout: ${to} (hub ${hub})\nShow it: herdr-app do layout.switch --name atrium-office`);

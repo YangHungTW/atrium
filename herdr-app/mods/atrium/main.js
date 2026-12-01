@@ -1,4 +1,4 @@
-// Openplan in the Herdr app: what the office needs from you. A plan to approve, a finished
+// Atrium in the Herdr app: what the office needs from you. A plan to approve, a finished
 // plan to land, a worker's question: each is a row; open it to read it and answer with a
 // button or in your own words (a reason, "gate: <command>", a reply). An agent stuck at a
 // question in its own terminal is listed too. The gear opens the office's settings: which
@@ -7,7 +7,7 @@
 // has its own manager and projects, and with more than one, every row says whose it is and
 // the list can be narrowed to one office.
 //
-// It asks the Openplan hub on this computer (props.hub, default http://127.0.0.1:4800) every
+// It asks the Atrium hub on this computer (props.hub, default http://127.0.0.1:4800) every
 // few seconds and posts your answers back. "review" on a finished plan opens the hub's review
 // page for it in your browser. Nothing else: no programs, no other hosts.
 import { View, div } from "gpui-kit";
@@ -19,7 +19,7 @@ const KIND = { plan: "PLAN", land: "LAND", question: "ASKS", waiting: "WAITS", s
 const PLATFORMS = ["claude", "codex", "agy", "pi"];
 const ROLES = ["manager", "worker", "checker"];
 
-export default class Openplan extends View {
+export default class Atrium extends View {
   init(_props, cx) {
     this.hub = String(props()?.hub ?? "http://127.0.0.1:4800").replace(/\/+$/, "");
     this.needs = [];
@@ -67,12 +67,12 @@ export default class Openplan extends View {
         office = j.office ?? null;
       } catch {
         needs = [];
-        error = `No Openplan hub at ${this.hub}`;
+        error = `No Atrium hub at ${this.hub}`;
       }
       const before = JSON.stringify([this.needs, this.error, this.office]);
       if (!error) {
         // Tell the user once about each new thing, but not about what already waited at start.
-        if (this.known) for (const n of needs) if (!this.known.has(n.id)) notify({ title: "Openplan needs you", body: n.title, level: "warning" });
+        if (this.known) for (const n of needs) if (!this.known.has(n.id)) notify({ title: "Atrium needs you", body: n.title, level: "warning" });
         this.known = new Set(needs.map((n) => n.id));
       }
       this.needs = needs;
@@ -337,9 +337,9 @@ export default class Openplan extends View {
       ];
     };
 
-    return v_flex().id("openplan").size_full().bg(t.surface).text_color(t.foreground)
+    return v_flex().id("atrium").size_full().bg(t.surface).text_color(t.foreground)
       .child(h_flex().flex_none().h(30).px(12).gap(8).items_center()
-        .child(div().text_size(12).font_semibold().child("Openplan"))
+        .child(div().text_size(12).font_semibold().child("Atrium"))
         .child(div().flex_1().truncate().text_size(11.5).text_color(n ? t.accent : t.dim)
           .child(this.error ?? (n ? `${n} waiting for you` : "nothing waits for you")))
         .child(chip("op-settings", this.showSettings ? "needs" : "settings", this.showSettings, (_e, cx) => {
@@ -347,7 +347,7 @@ export default class Openplan extends View {
           if (this.showSettings) { this.loadSettings(cx); this.saveRoutine(null, cx); }
           cx.notify();
         })))
-      .child(v_flex().id("openplan-list").flex_1().min_h(0).overflow_y_scroll().px(8).pb(8).gap(6)
+      .child(v_flex().id("atrium-list").flex_1().min_h(0).overflow_y_scroll().px(8).pb(8).gap(6)
         .children(this.showSettings ? settings() : [
           // With several offices: all of them, or one.
           ...(many ? [h_flex().gap(5).flex_wrap().children([

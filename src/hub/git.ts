@@ -61,7 +61,7 @@ export function scratchWorktree(root: string, path: string, ref: string): string
 /**
  * Commit everything in a worktree (also concludes a merge in progress). Returns the new
  * commit, or undefined when there was nothing to commit. Hooks and signing are skipped:
- * these are an agent's intermediate commits on an openplan/* branch, and nobody is there
+ * these are an agent's intermediate commits on an atrium/* branch, and nobody is there
  * to answer a hook or a passphrase prompt.
  */
 export function commitAll(dir: string, message: string): string | undefined {
@@ -74,7 +74,7 @@ export function commitAll(dir: string, message: string): string | undefined {
 
 /** The user's own identity when configured; a neutral one otherwise so commits never fail. */
 export function identity(dir: string): string[] {
-  return tryGit(dir, ["config", "user.email"]).out ? [] : ["-c", "user.name=Openplan", "-c", "user.email=openplan@localhost"];
+  return tryGit(dir, ["config", "user.email"]).out ? [] : ["-c", "user.name=Atrium", "-c", "user.email=atrium@localhost"];
 }
 
 export const unmerged = (dir: string): string[] => git(dir, ["diff", "--name-only", "--diff-filter=U"]).split("\n").filter(Boolean);

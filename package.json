@@ -1,5 +1,5 @@
 {
-  "name": "openplan",
+  "name": "atrium",
   "version": "0.0.1",
   "private": true,
   "description": "An outer loop for Claude Code, Codex and Pi agents in Herdr: plans, proves the work itself, and comes to you only for what is yours.",

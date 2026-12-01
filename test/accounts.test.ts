@@ -67,7 +67,7 @@ test("agy models: listed is signed in, the sign-in message is signed out, anythi
 
 // ---- checkAccount against stand-in CLIs ----------------------------------------------------
 
-/** An executable script standing in for a vendor's CLI; OPENPLAN_<NAME>_BIN points the hub at it. */
+/** An executable script standing in for a vendor's CLI; ATRIUM_<NAME>_BIN points the hub at it. */
 function fakeCli(dir: string, name: string, body: string): string {
   const path = join(dir, name);
   writeFileSync(path, `#!${process.execPath}\n${body}\n`);
@@ -88,16 +88,16 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 });`);
 
 async function withBins<T>(bins: Partial<Record<"CLAUDE" | "CODEX" | "AGY", string>>, fn: () => Promise<T>): Promise<T> {
-  const keys = Object.keys(bins).map((k) => `OPENPLAN_${k}_BIN`);
+  const keys = Object.keys(bins).map((k) => `ATRIUM_${k}_BIN`);
   const before = keys.map((k) => process.env[k]);
-  Object.entries(bins).forEach(([k, v]) => (process.env[`OPENPLAN_${k}_BIN`] = v));
+  Object.entries(bins).forEach(([k, v]) => (process.env[`ATRIUM_${k}_BIN`] = v));
   try { return await fn(); } finally {
     keys.forEach((k, i) => (before[i] === undefined ? delete process.env[k] : (process.env[k] = before[i])));
   }
 }
 
 test("checkAccount asks each CLI and reports what it said", async () => {
-  const dir = tmp("openplan-cli-");
+  const dir = tmp("atrium-cli-");
   const asked = join(dir, "asked.txt");
   const bins = {
     CLAUDE: fakeCli(dir, "claude", `if (process.argv.slice(2).join(" ") !== "auth status") process.exit(64); console.log(${JSON.stringify(CLAUDE_IN)});`),
@@ -115,7 +115,7 @@ test("checkAccount asks each CLI and reports what it said", async () => {
 });
 
 test("checkAccount: signed-out CLIs are 'out', and a signed-out Codex is not asked for limits", async () => {
-  const dir = tmp("openplan-cli-");
+  const dir = tmp("atrium-cli-");
   const asked = join(dir, "asked.txt");
   const bins = {
     CLAUDE: fakeCli(dir, "claude", `console.log(${JSON.stringify(CLAUDE_OUT)}); process.exit(1);`),
@@ -128,7 +128,7 @@ test("checkAccount: signed-out CLIs are 'out', and a signed-out Codex is not ask
 });
 
 test("checkAccount: an account whose limits cannot be read is still signed in", async () => {
-  const dir = tmp("openplan-cli-");
+  const dir = tmp("atrium-cli-");
   // no answer for account/rateLimits/read: the stand-in refuses it, as Codex does for an API key
   const CODEX = fakeCodex(dir, "codex", { initialize: {}, "account/read": { account: { type: "apiKey" }, requiresOpenaiAuth: true } }, join(dir, "asked.txt"));
   const a = await withBins({ CODEX }, () => checkAccount("codex"));
@@ -136,7 +136,7 @@ test("checkAccount: an account whose limits cannot be read is still signed in", 
 });
 
 test("checkAccount: a CLI that is not installed is 'missing'; one that breaks is 'unknown' with what it said", async () => {
-  const dir = tmp("openplan-cli-");
+  const dir = tmp("atrium-cli-");
   const nowhere = join(dir, "not-installed");
   const missing = await withBins({ CLAUDE: nowhere, CODEX: nowhere, AGY: nowhere }, () => Promise.all((["claude", "codex", "agy"] as Platform[]).map(checkAccount)));
   assert.deepEqual(missing.map((a) => a.state), ["missing", "missing", "missing"]);
@@ -176,7 +176,7 @@ function makeHub(checkAccount?: (p: Platform) => Promise<Account>, opts: { proje
   const accountEvents = () => events.flatMap((e) => (e.type === "account" ? [e.account] : []));
   return { hub, adapters, events, accountEvents };
 }
-const project = () => { const dir = join(tmp("openplan-acct-"), "proj"); mkdirSync(dir); return dir; };
+const project = () => { const dir = join(tmp("atrium-acct-"), "proj"); mkdirSync(dir); return dir; };
 const signedIn = (platform: Platform, more: Partial<Account> = {}): Account => ({ platform, state: "in", limits: [], checkedAt: 1000, ...more });
 const FIVE_H: Limit = { windowMins: 300, state: "ok", resetsAt: 9_000_000_000_000 };
 
@@ -305,7 +305,7 @@ test("a hire before the first check waits for it; a check that failed holds nobo
 
 /** A projects root with one project in it, and a hub whose Codex account has used up `limit`. */
 function quotaOffice(limit: Limit, others: Partial<Record<Platform, Partial<Account>>> = {}) {
-  const root = tmp("openplan-acct-root-");
+  const root = tmp("atrium-acct-root-");
   mkdirSync(join(root, "shop"));
   const office = makeHub(async (p) => signedIn(p, p === "codex" ? { limits: [limit] } : others[p] ?? {}), { projectsRoot: root });
   return { ...office, root };
@@ -350,7 +350,7 @@ test("a window that has started over, or is only nearly used up, holds nobody ba
 });
 
 test("asking the account first does not let two hires at once slip past the office's size", async () => {
-  const root = tmp("openplan-acct-root-");
+  const root = tmp("atrium-acct-root-");
   mkdirSync(join(root, "shop")); mkdirSync(join(root, "blog"));
   const { hub } = makeHub(async (p) => { await new Promise((r) => setTimeout(r, 5)); return signedIn(p); }, { projectsRoot: root, maxWorkers: 1 });
   const boss = await hub.hire({ platform: "claude", role: "manager" });

@@ -468,7 +468,7 @@ export class Connections {
       onRequest: (_m, _p, _reply, fail) => fail("not supported"),
       onExit: () => { if (this.#running.get(c.id)?.proc === proc) this.#running.delete(c.id); },
     });
-    const ready = this.#within(proc.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "openplan", version: "0" } }), "it did not start", 60_000)
+    const ready = this.#within(proc.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "atrium", version: "0" } }), "it did not start", 60_000)
       .then(() => proc.notify("notifications/initialized"));
     run = { proc, ready };
     this.#running.set(c.id, run);

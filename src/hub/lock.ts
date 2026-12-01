@@ -16,7 +16,7 @@ export function takeLock(file: string, url: string, pid = process.pid, over = fa
   let held: Lock | undefined;
   try { held = JSON.parse(readFileSync(file, "utf8")); } catch {}
   if (held && held.pid !== pid && Number.isInteger(held.pid) && alive(held.pid))
-    throw new Error(`another Openplan hub (pid ${held.pid}, ${held.url}) already runs on this data folder; stop it first, or give this one its own OPENPLAN_DATA`);
+    throw new Error(`another Atrium hub (pid ${held.pid}, ${held.url}) already runs on this data folder; stop it first, or give this one its own ATRIUM_DATA`);
   try {
     writeFileSync(file, JSON.stringify({ pid, url, at: Date.now() } satisfies Lock), { flag: held || over ? "w" : "wx" });
   } catch (e: any) {

@@ -7,12 +7,12 @@
 <meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Openplan">
+<meta name="apple-mobile-web-app-title" content="Atrium">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon-180.png">
-<title>Openplan office</title>
+<title>Atrium office</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -255,7 +255,7 @@ async function act(fn, done) {
 
 // ---- theme -----------------------------------------------------------------
 const THEMES = ["auto", "light", "dark"];
-function theme() { try { return localStorage.getItem("openplan-theme") || "auto"; } catch { return "auto"; } }
+function theme() { try { return localStorage.getItem("atrium-theme") || "auto"; } catch { return "auto"; } }
 function applyTheme(t) { if (t === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t); }
 applyTheme(theme());
 
@@ -282,7 +282,7 @@ window.addEventListener("hashchange", () => { readPlace(); painted = ""; paint()
 readPlace();
 /** A project as the user names it: its folder under the projects' folder. */
 const short = (path) => (root && path.startsWith(root + "/") ? path.slice(root.length + 1) : path);
-try { open.settings = localStorage.getItem("openplan-settings-open") === "1"; } catch {}
+try { open.settings = localStorage.getItem("atrium-settings-open") === "1"; } catch {}
 
 async function load() {
   try {
@@ -324,7 +324,7 @@ function paint() {
   if (inTerm && live) live.term.focus();
   const n = D ? D.needs.length + unread().length : 0;
   const at = picked && D ? D.state.employees.find((e) => e.id === picked) : null;
-  document.title = (n ? "(" + n + ") " : "") + (at ? tr(at.name + "'s terminal") + " · " : "") + tr("Openplan office");
+  document.title = (n ? "(" + n + ") " : "") + (at ? tr(at.name + "'s terminal") + " · " : "") + tr("Atrium office");
 }
 
 // ---- the page ------------------------------------------------------------------
@@ -333,11 +333,11 @@ function render() {
   const repaint = () => { painted = null; paint(); };
   const out = D && D.login.remote ? () => api("/api/login/out", {}).then(() => location.replace("/login")) : null;
   const tongue = D ? () => patch({ language: D.settings.language === "zh-TW" ? "en" : "zh-TW" }) : null, other = D && D.settings.language === "zh-TW" ? "English" : "中文";
-  const turn = () => { const next = THEMES[(THEMES.indexOf(t) + 1) % 3]; try { localStorage.setItem("openplan-theme", next); } catch {} applyTheme(next); repaint(); };
-  const see = (v) => { view = v; try { localStorage.setItem("openplan-view", v); } catch {} if (v === "chat") chatAt.bottom = true; if (picked) go(inside, null); repaint(); };
+  const turn = () => { const next = THEMES[(THEMES.indexOf(t) + 1) % 3]; try { localStorage.setItem("atrium-theme", next); } catch {} applyTheme(next); repaint(); };
+  const see = (v) => { view = v; try { localStorage.setItem("atrium-view", v); } catch {} if (v === "chat") chatAt.bottom = true; if (picked) go(inside, null); repaint(); };
   const count = (n) => (n ? h("b", {}, String(n)) : null);
   const top = h("header", { class: "top" },
-    h("a", { class: "brand", href: "/" }, h("img", { src: "/icon.svg", alt: "", width: 28, height: 28 }), h("span", {}, "Openplan")),
+    h("a", { class: "brand", href: "/" }, h("img", { src: "/icon.svg", alt: "", width: 28, height: 28 }), h("span", {}, "Atrium")),
     h("div", { class: "seg wide" }, h("span", { class: "on" }, "Office"), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("a", { href: "/connect" }, "Connect")),
     h("div", { class: "grow" }),
     out ? h("button", { class: "wide", onclick: out }, "Sign out") : null,
@@ -671,7 +671,7 @@ const clock = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2,
 let chatAt = { bottom: true, top: 0, last: "" };
 // A phone shows one of two screens, the conversation or the rest of the office; and its menu.
 let view = "chat", menu = false;
-try { view = localStorage.getItem("openplan-view") || "chat"; } catch {}
+try { view = localStorage.getItem("atrium-view") || "chat"; } catch {}
 // With the keyboard up, a phone's screen is only what is left above it: the conversation is made that high, so the box to write in stays in sight.
 const fit = () => { const v = window.visualViewport; document.documentElement.style.setProperty("--vvh", (v ? v.height : innerHeight) + "px"); if (document.body.classList.contains("chatview")) scrollTo(0, 0); };
 if (window.visualViewport) window.visualViewport.addEventListener("resize", fit);
@@ -848,7 +848,7 @@ function unread() {
   if (!D) return [];
   if (!readIds) {
     let kept = null;
-    try { kept = JSON.parse(localStorage.getItem("openplan-read") || "null"); } catch {}
+    try { kept = JSON.parse(localStorage.getItem("atrium-read") || "null"); } catch {}
     readIds = new Set(Array.isArray(kept) ? kept : D.state.tasks.filter((t) => (t.createdBy === "user" || t.forTask) && ended(t)).map((t) => t.id));
     if (!Array.isArray(kept)) markRead([]);
   }
@@ -856,7 +856,7 @@ function unread() {
 }
 function markRead(ids) {
   for (const id of ids) readIds.add(id);
-  try { localStorage.setItem("openplan-read", JSON.stringify([...readIds].slice(-600))); } catch {}
+  try { localStorage.setItem("atrium-read", JSON.stringify([...readIds].slice(-600))); } catch {}
   // What has been read is not part of what the hub sent: the page is drawn again for it.
   if (ids.length) setTimeout(() => { painted = null; paint(); }, 0);
 }
@@ -976,7 +976,7 @@ function settings() {
       field("routine-text", h("input", { class: "wide", placeholder: "what is to be done each time", onkeydown: (e) => { if (e.key === "Enter") addRoutine(); } })),
       h("button", { class: "small", onclick: addRoutine }, "Add")),
     otherComputers());
-  box.addEventListener("toggle", () => { open.settings = box.open; try { localStorage.setItem("openplan-settings-open", box.open ? "1" : "0"); } catch {} });
+  box.addEventListener("toggle", () => { open.settings = box.open; try { localStorage.setItem("atrium-settings-open", box.open ? "1" : "0"); } catch {} });
   return box;
 }
 

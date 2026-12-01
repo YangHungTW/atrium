@@ -34,7 +34,7 @@ function repositoryOf(dir: string): string {
 export const CHROME_READS = ["tabs_context_mcp", "list_connected_browsers", "select_browser", "tabs_create_mcp", "navigate", "read_page", "get_page_text", "find"].map((t) => `mcp__claude-in-chrome__${t}`);
 
 export function vendorArgs(platform: Platform, dir: string, opts: StartOptions): string[] {
-  const env = { OPENPLAN_HUB_URL: opts.office.hubUrl, OPENPLAN_AGENT_ID: opts.office.agentId, OPENPLAN_ROLE: opts.office.role };
+  const env = { ATRIUM_HUB_URL: opts.office.hubUrl, ATRIUM_AGENT_ID: opts.office.agentId, ATRIUM_ROLE: opts.office.role };
   mkdirSync(dir, { recursive: true });
   if (platform === "claude") {
     const mcp = join(dir, "mcp.json"), settings = join(dir, "settings.json");
@@ -84,7 +84,7 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     // to the model like its own. Pi asks no permission questions and has no read-only mode, so
     // the manager is simply given no tool that writes.
     const ext = join(dir, "office.ts");
-    writeFileSync(ext, `export default function (pi) {\n  pi.registerMcpServer("office", ${JSON.stringify({ command: process.execPath, args: [opts.office.script], env, exposure: "direct", description: "The Openplan office: colleagues, tasks, reports." })});\n}\n`);
+    writeFileSync(ext, `export default function (pi) {\n  pi.registerMcpServer("office", ${JSON.stringify({ command: process.execPath, args: [opts.office.script], env, exposure: "direct", description: "The Atrium office: colleagues, tasks, reports." })});\n}\n`);
     const args = ["-e", ext];
     if (opts.readOnly) args.push("--tools", "read,grep,find,ls,mcp__office__*");
     if (opts.model) args.push("--model", opts.model);
@@ -111,7 +111,7 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
  * set on its command line.
  */
 export function launchEnv(platform: Platform, opts: StartOptions): Record<string, string> {
-  return platform === "agy" ? { OPENPLAN_HUB_URL: opts.office.hubUrl, OPENPLAN_AGENT_ID: opts.office.agentId, OPENPLAN_ROLE: opts.office.role } : {};
+  return platform === "agy" ? { ATRIUM_HUB_URL: opts.office.hubUrl, ATRIUM_AGENT_ID: opts.office.agentId, ATRIUM_ROLE: opts.office.role } : {};
 }
 
 /** Where Antigravity keeps the MCP servers of every agy on this computer. */

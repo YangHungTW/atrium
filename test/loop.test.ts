@@ -50,7 +50,7 @@ const MIN = 60_000;
 // ---- the hub proves a work item itself --------------------------------------
 
 test("verify: the hub runs the item's command when the turn ends; only exit 0 makes it done", async () => {
-  const dir = tmp("openplan-verify-");
+  const dir = tmp("atrium-verify-");
   const { hub, adapters } = makeHub();
   const m = await hub.hire({ platform: "codex", cwd: dir, role: "manager", name: "Nadia" });
   const w = await hub.hire({ platform: "claude", cwd: dir, name: "Mika" });
@@ -81,7 +81,7 @@ test("verify: the hub runs the item's command when the turn ends; only exit 0 ma
 });
 
 test("verify: a second failure fails the item with the command's output, and the manager hears", async () => {
-  const dir = tmp("openplan-verify-");
+  const dir = tmp("atrium-verify-");
   const { hub, adapters } = makeHub();
   const m = await hub.hire({ platform: "codex", cwd: dir, role: "manager", name: "Nadia" });
   const w = await hub.hire({ platform: "claude", cwd: dir, name: "Mika" });
@@ -104,7 +104,7 @@ test("verify: a second failure fails the item with the command's output, and the
 
 test("verify in a worktree: what the command leaves behind is not integrated", async () => {
   const root = makeRepo();
-  const { hub, adapters } = makeHub({ worktreeRoot: tmp("openplan-wt-") });
+  const { hub, adapters } = makeHub({ worktreeRoot: tmp("atrium-wt-") });
   const m = await hub.hire({ platform: "codex", cwd: root, role: "manager", name: "Nadia" });
   const w = await hub.hire({ platform: "claude", cwd: root, name: "Mika" });
   hub.submitPlan(m.id, "Notes", [{ id: "t1", to: "Mika", title: "Write notes", body: "notes", accept: ["NOTES.md exists"], verify: "test -f NOTES.md && echo junk > build.log" }]);
@@ -248,7 +248,7 @@ test("limits: no more workers on a turn than the settings allow, per platform an
 });
 
 test("settings: a platform switched off or kept out of a role hires nobody; a default model goes to new hires", async () => {
-  const root = tmp("openplan-set-");
+  const root = tmp("atrium-set-");
   mkdirSync(join(root, "shop"));
   const { hub } = makeHub({ projectsRoot: root });
   hub.updateSettings({ platforms: { agy: { enabled: false }, codex: { manager: false }, pi: { worker: false, model: "anthropic/claude-haiku-5-5" } } });
@@ -309,12 +309,12 @@ test("an open question and what the user put aside are still there after a resta
 // ---- one hub per data folder ------------------------------------------------
 
 test("lock: a second hub on the same data folder is refused; a dead hub's lock is taken over", () => {
-  const file = join(tmp("openplan-lock-"), "hub.lock");
+  const file = join(tmp("atrium-lock-"), "hub.lock");
   const release = takeLock(file, "http://127.0.0.1:4800", process.pid);
   assert.equal(JSON.parse(readFileSync(file, "utf8")).pid, process.pid);
   // Another live process (our parent) holding it: refused, naming it.
   writeFileSync(file, JSON.stringify({ pid: process.ppid, url: "http://127.0.0.1:4811", at: 1 }));
-  assert.throws(() => takeLock(file, "http://127.0.0.1:4800", process.pid), new RegExp(`another Openplan hub \\(pid ${process.ppid}, http://127\\.0\\.0\\.1:4811\\) already runs`));
+  assert.throws(() => takeLock(file, "http://127.0.0.1:4800", process.pid), new RegExp(`another Atrium hub \\(pid ${process.ppid}, http://127\\.0\\.0\\.1:4811\\) already runs`));
   release();
   assert.ok(existsSync(file), "a lock that is someone else's is not removed");
   // A pid nobody has: the hub that wrote it is gone.
@@ -332,13 +332,13 @@ test("lock: a second hub on the same data folder is refused; a dead hub's lock i
 // ---- Pi as a fourth platform ------------------------------------------------
 
 test("pi: the office tools come from an extension written for the run; the manager gets no tool that writes", () => {
-  const dir = tmp("openplan-pi-");
+  const dir = tmp("atrium-pi-");
   const opts = (role: "worker" | "manager"): StartOptions => ({ cwd: "/tmp", model: "anthropic/claude-haiku-5-5", readOnly: role === "manager", office: { script: "/x/office-mcp.ts", hubUrl: "http://127.0.0.1:4800", agentId: "abc", role } });
   const worker = vendorArgs("pi", join(dir, "w"), opts("worker"));
   assert.deepEqual(worker, ["-e", join(dir, "w", "office.ts"), "--model", "anthropic/claude-haiku-5-5"]);
   const ext = readFileSync(join(dir, "w", "office.ts"), "utf8");
   assert.match(ext, /^export default function \(pi\) \{\n  pi\.registerMcpServer\("office", \{"command":/);
-  assert.match(ext, /"OPENPLAN_AGENT_ID":"abc","OPENPLAN_ROLE":"worker"/);
+  assert.match(ext, /"ATRIUM_AGENT_ID":"abc","ATRIUM_ROLE":"worker"/);
   assert.match(ext, /"exposure":"direct"/);
   assert.deepEqual(vendorArgs("pi", join(dir, "m"), opts("manager")).slice(2, 4), ["--tools", "read,grep,find,ls,mcp__office__*"]);
 });
@@ -358,11 +358,11 @@ test("a plan card without commands says what the result rests on", () => {
 });
 
 test("codex in a worktree: the project it belongs to is trusted too, so it starts without a question", () => {
-  const root = makeRepo(), wt = join(tmp("openplan-wt-"), "desk");
+  const root = makeRepo(), wt = join(tmp("atrium-wt-"), "desk");
   git(root, ["worktree", "add", "-q", "-b", "desk", wt]);
-  const args = vendorArgs("codex", tmp("openplan-codex-"), { cwd: wt, readOnly: false, office: { script: "/x/office-mcp.ts", hubUrl: "http://127.0.0.1:4800", agentId: "abc", role: "worker" } });
+  const args = vendorArgs("codex", tmp("atrium-codex-"), { cwd: wt, readOnly: false, office: { script: "/x/office-mcp.ts", hubUrl: "http://127.0.0.1:4800", agentId: "abc", role: "worker" } });
   assert.deepEqual(args.filter((a) => a.includes("trust_level")), [`projects.${JSON.stringify(wt)}.trust_level="trusted"`, `projects.${JSON.stringify(root)}.trust_level="trusted"`]);
-  const plain = vendorArgs("codex", tmp("openplan-codex-"), { cwd: "/tmp", readOnly: false, office: { script: "/x", hubUrl: "http://x", agentId: "a", role: "worker" } });
+  const plain = vendorArgs("codex", tmp("atrium-codex-"), { cwd: "/tmp", readOnly: false, office: { script: "/x", hubUrl: "http://x", agentId: "a", role: "worker" } });
   assert.equal(plain.filter((a) => a.includes("trust_level")).length, 1, "outside git: the folder itself");
 });
 
@@ -380,7 +380,7 @@ test("an agent that never gets past starting is shown as waiting in its terminal
 });
 
 test("claude: the browser is given only when the setting says so, to read without asking and never to act without asking", () => {
-  const dir = tmp("openplan-chrome-");
+  const dir = tmp("atrium-chrome-");
   const opts = (chrome: boolean, role: "worker" | "manager" = "worker"): StartOptions => ({ cwd: dir, chrome, readOnly: role === "manager", office: { script: "/x/office-mcp.ts", hubUrl: "http://127.0.0.1:4800", agentId: "abc", role } });
   const off = vendorArgs("claude", join(dir, "off"), opts(false));
   assert.ok(off.includes("--no-chrome") && !off.includes("--chrome"));
@@ -398,9 +398,9 @@ test("claude: the browser is given only when the setting says so, to read withou
 });
 
 test("agy: who it is travels in its environment; its settings hold for the run; the manager can neither write nor run", () => {
-  const dir = tmp("openplan-agy-");
+  const dir = tmp("atrium-agy-");
   const opts = (role: "worker" | "manager"): StartOptions => ({ cwd: dir, model: "gemini-x", readOnly: role === "manager", office: { script: "/x/office-mcp.ts", hubUrl: "http://127.0.0.1:4800", agentId: "abc", role } });
-  assert.deepEqual(launchEnv("agy", opts("worker")), { OPENPLAN_HUB_URL: "http://127.0.0.1:4800", OPENPLAN_AGENT_ID: "abc", OPENPLAN_ROLE: "worker" });
+  assert.deepEqual(launchEnv("agy", opts("worker")), { ATRIUM_HUB_URL: "http://127.0.0.1:4800", ATRIUM_AGENT_ID: "abc", ATRIUM_ROLE: "worker" });
   assert.deepEqual(launchEnv("claude", opts("worker")), {}, "the others are told in their arguments");
   const worker = vendorArgs("agy", join(dir, "w"), opts("worker"));
   assert.deepEqual([worker[0], ...worker.slice(2)], ["--settings", "--mode", "auto", "--model", "gemini-x"]);
@@ -411,7 +411,7 @@ test("agy: who it is travels in its environment; its settings hold for the run; 
 });
 
 test("agy can be hired only once its global configuration starts this office's bridge", () => {
-  const file = join(tmp("openplan-agy-"), "mcp_config.json");
+  const file = join(tmp("atrium-agy-"), "mcp_config.json");
   assert.equal(agyHasOffice("/x/office-mcp.ts", file), false, "no file");
   writeFileSync(file, "");
   assert.equal(agyHasOffice("/x/office-mcp.ts", file), false, "an empty file");

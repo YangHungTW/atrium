@@ -1,10 +1,10 @@
-// HTTP front door of the hub: what the Herdr app's Openplan mod and the office MCP bridge talk
+// HTTP front door of the hub: what the Herdr app's Atrium mod and the office MCP bridge talk
 // to. Listens on this computer only and asks it nothing. Opened to the network (login.ts, a
 // setting), it asks everyone who is not this computer for the password first.
 //
 // Every agent runs as its vendor's own interactive CLI in a terminal of herdr-core (`hc`), the
 // runtime under the Herdr app: it shows up in the app's window, and what needs the user is
-// shown by the Openplan mod (herdr-app/ in this repository).
+// shown by the Atrium mod (herdr-app/ in this repository).
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
@@ -29,16 +29,16 @@ import { Connections, kinds, type Launch } from "./connect.ts";
 import type { Platform } from "../core/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.OPENPLAN_PORT ?? 4800);
-const DATA_DIR = resolve(process.env.OPENPLAN_DATA ?? join(here, "../../data"));
+const PORT = Number(process.env.ATRIUM_PORT ?? 4800);
+const DATA_DIR = resolve(process.env.ATRIUM_DATA ?? join(here, "../../data"));
 mkdirSync(DATA_DIR, { recursive: true });
 // Whether to ask the vendors' CLIs if they are signed in and what their limits are, and how often.
-const ACCOUNTS = process.env.OPENPLAN_ACCOUNTS !== "0";
+const ACCOUNTS = process.env.ATRIUM_ACCOUNTS !== "0";
 const ACCOUNTS_EVERY_MS = 5 * 60_000;
 // How often the hub goes round the office looking for work that is stuck.
 const SWEEP_EVERY_MS = 30_000;
 // Where the user's projects live: the manager starts here and projects can be named instead of typed as paths.
-const PROJECTS = process.env.OPENPLAN_PROJECTS ? resolve(process.env.OPENPLAN_PROJECTS.replace(/^~(?=\/|$)/, homedir())) : defaultProjectsRoot();
+const PROJECTS = process.env.ATRIUM_PROJECTS ? resolve(process.env.ATRIUM_PROJECTS.replace(/^~(?=\/|$)/, homedir())) : defaultProjectsRoot();
 const OFFICE_SCRIPT = join(here, "office-mcp.ts");
 // Platforms that cannot be given the office tools as things are. Antigravity reads MCP servers
 // only from its global configuration: it can be hired once the office bridge is registered
@@ -54,7 +54,7 @@ const hubUrl = `http://127.0.0.1:${PORT}`;
 // The names this hub answers to. A page in a browser can be made to call any address, so a
 // request that names another host, or comes from another site's page, is refused. To read the
 // review page from another device, put a private tunnel in front and name its host here.
-const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, ...(process.env.OPENPLAN_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)]);
+const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, ...(process.env.ATRIUM_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)]);
 const REVIEW_PAGE = join(here, "review.html");
 const OFFICE_PAGE = join(here, "office.html");
 const SCENE_SCRIPT = join(here, "office-scene.js");
@@ -63,7 +63,7 @@ const LOGIN_PAGE = join(here, "login.html");
 // systems ask for, and the manifest. They say nothing about the office, so they need no session.
 const APP_FILES: Record<string, string> = { "/icon.svg": "image/svg+xml", "/icon-180.png": "image/png", "/icon-192.png": "image/png", "/icon-512.png": "image/png" };
 const MANIFEST = JSON.stringify({
-  name: "Openplan", short_name: "Openplan", description: "Your office of coding agents", start_url: "/", scope: "/", display: "standalone",
+  name: "Atrium", short_name: "Atrium", description: "Your office of coding agents", start_url: "/", scope: "/", display: "standalone",
   background_color: "#070b16", theme_color: "#070b16",
   icons: [{ src: "/icon-192.png", sizes: "192x192", type: "image/png" }, { src: "/icon-512.png", sizes: "512x512", type: "image/png" }, { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }, { src: "/icon.svg", sizes: "any", type: "image/svg+xml" }],
 });
@@ -141,7 +141,7 @@ function extraMcp(own: string[] = []): Record<string, unknown> {
   return { ...f.everyone, ...Object.fromEntries(own.filter((n) => n in f.posts).map((n) => [n, f.posts[n]])) };
 }
 
-const store = new Store(join(DATA_DIR, "openplan.sqlite"));
+const store = new Store(join(DATA_DIR, "atrium.sqlite"));
 // The user's accounts and services: started here, used by agents through the office.
 const connections = new Connections({ store, kinds: kinds(DATA_DIR), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; } });
 const officeOf = (agentId: string) => hub.snapshot().employees.find((e) => e.id === agentId)?.officeId ?? "main";
@@ -152,18 +152,18 @@ const hub = new Hub({
   connections: (officeId) => connections.briefing(officeId),
   hubUrl,
   officeScript: OFFICE_SCRIPT,
-  // OPENPLAN_HC_SESSION names an hc session of its own, apart from the user's core.
+  // ATRIUM_HC_SESSION names an hc session of its own, apart from the user's core.
   extraMcp,
-  createAdapter: (platform: Platform) => new HcAdapter(platform, { session: process.env.OPENPLAN_HC_SESSION || undefined, dir: join(DATA_DIR, "hc") }),
-  worktreeRoot: process.env.OPENPLAN_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
+  createAdapter: (platform: Platform) => new HcAdapter(platform, { session: process.env.ATRIUM_HC_SESSION || undefined, dir: join(DATA_DIR, "hc") }),
+  worktreeRoot: process.env.ATRIUM_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
   // Seconds a gate or verify command may run before it is killed and counts as failed.
-  gateTimeoutMs: Number(process.env.OPENPLAN_GATE_TIMEOUT) > 0 ? Number(process.env.OPENPLAN_GATE_TIMEOUT) * 1000 : undefined,
+  gateTimeoutMs: Number(process.env.ATRIUM_GATE_TIMEOUT) > 0 ? Number(process.env.ATRIUM_GATE_TIMEOUT) * 1000 : undefined,
   projectsRoot: PROJECTS,
   postsRoot: join(DATA_DIR, "posts"),
   // API prices for the vendors that report tokens but no money; a file of your own overrides the built-in list.
-  prices: loadPrices(process.env.OPENPLAN_PRICES ? resolve(process.env.OPENPLAN_PRICES.replace(/^~(?=\/|$)/, homedir())) : undefined),
+  prices: loadPrices(process.env.ATRIUM_PRICES ? resolve(process.env.ATRIUM_PRICES.replace(/^~(?=\/|$)/, homedir())) : undefined),
   // The manager hires by itself; this is how large it may let the office grow.
-  maxWorkers: Number(process.env.OPENPLAN_MAX_WORKERS) > 0 ? Number(process.env.OPENPLAN_MAX_WORKERS) : undefined,
+  maxWorkers: Number(process.env.ATRIUM_MAX_WORKERS) > 0 ? Number(process.env.ATRIUM_MAX_WORKERS) : undefined,
   checkAccount: ACCOUNTS ? checkAccount : undefined,
   // Agents live in terminals that are the user's to watch and answer, and that outlive the hub.
   briefManager: true,
@@ -212,7 +212,7 @@ const server = createServer(async (req, res) => {
     // Reached through a tunnel that speaks HTTPS to the browser: the session then travels over HTTPS only.
     const secure = req.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
     if (local) {
-      if (!HOSTS.has(host)) return json(res, 403, { error: "this hub does not answer to that host (OPENPLAN_HOSTS)" });
+      if (!HOSTS.has(host)) return json(res, 403, { error: "this hub does not answer to that host (ATRIUM_HOSTS)" });
       if (origin !== undefined && !HOSTS.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
     } else {
       // Another computer. It is let in only while the network is opened, a page of another
@@ -427,7 +427,7 @@ function officeTool(tool: string, body: { agentId: string; args: any }): unknown
 }
 
 server.on("error", (e: any) => {
-  console.error(e?.code === "EADDRINUSE" ? `Port ${PORT} is taken (another hub, or another program): stop it, or set OPENPLAN_PORT.` : `The hub could not listen: ${e?.message ?? e}`);
+  console.error(e?.code === "EADDRINUSE" ? `Port ${PORT} is taken (another hub, or another program): stop it, or set ATRIUM_PORT.` : `The hub could not listen: ${e?.message ?? e}`);
   unlock();
   process.exit(1);
 });
@@ -443,7 +443,7 @@ function watchNeeds(): void {
   const say = (title: string, text: string) => {
     if (!hub.settings.notify) return;
     const q = (s: string) => `"${s.replace(/[\\"]/g, "\\$&").replace(/\s+/g, " ").slice(0, 180)}"`;
-    execFile("/usr/bin/osascript", ["-e", `display notification ${q(text)} with title "Openplan" subtitle ${q(title)}`], () => {});
+    execFile("/usr/bin/osascript", ["-e", `display notification ${q(text)} with title "Atrium" subtitle ${q(title)}`], () => {});
   };
   let timer: NodeJS.Timeout | undefined;
   const look = () => {
@@ -470,12 +470,12 @@ function watchNeeds(): void {
 function relisten(): void {
   if (listenOn() === listening) return;
   listening = listenOn();
-  server.close(() => server.listen(PORT, listening, () => console.log(`Openplan hub now listening on ${listening === "::" ? "every address (other computers sign in)" : "this computer only"}`)));
+  server.close(() => server.listen(PORT, listening, () => console.log(`Atrium hub now listening on ${listening === "::" ? "every address (other computers sign in)" : "this computer only"}`)));
   server.closeAllConnections();
 }
 
 server.listen(PORT, listening, async () => {
-  console.log(`Openplan hub listening on ${hubUrl}${login.open ? " and to other computers, which sign in" : ""} (data: ${DATA_DIR}, projects: ${PROJECTS})`);
+  console.log(`Atrium hub listening on ${hubUrl}${login.open ? " and to other computers, which sign in" : ""} (data: ${DATA_DIR}, projects: ${PROJECTS})`);
   void hub.refreshAccounts();
   setInterval(() => void hub.refreshAccounts(), ACCOUNTS_EVERY_MS).unref();
   await hub.restore();

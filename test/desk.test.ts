@@ -30,7 +30,7 @@ class Fake implements AgentAdapter {
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
 function company() {
-  const root = tmp("openplan-projects-");
+  const root = tmp("atrium-projects-");
   for (const p of ["shop", "blog"]) mkdirSync(join(root, p), { recursive: true });
   const adapters: Fake[] = [], gh: string[][] = [];
   const hub = new Hub({
@@ -52,7 +52,7 @@ test("front desk: a request names no team; the desk gives it to the project's te
   const t = hub.instruct("the shop's cart loses items");
   assert.equal(t.assigneeId, desk.id);
   await tick();
-  assert.match(adapters[0].prompts[0], /You are Dana, the front desk of Openplan[\s\S]*# Request from the user\nthe shop's cart loses items/);
+  assert.match(adapters[0].prompts[0], /You are Dana, the front desk of Atrium[\s\S]*# Request from the user\nthe shop's cart loses items/);
 
   const list = hub.deskProjects(desk.id) as any;
   assert.deepEqual(list.projects.map((p: any) => [p.name, p.team]).sort(), [["blog", null], ["shop", null]]);
@@ -65,7 +65,7 @@ test("front desk: a request names no team; the desk gives it to the project's te
   const lead = hub.managerOf(office.id)!;
   assert.equal(lead.officeId, office.id);
   await tick();
-  assert.match(adapters[1].prompts[0], /the lead of the team for the project \S+shop in Openplan[\s\S]*Requests reach you from the front desk[\s\S]*# Request from the user \(through the front desk\)\nthe shop's cart loses items; cause first/);
+  assert.match(adapters[1].prompts[0], /the lead of the team for the project \S+shop in Atrium[\s\S]*Requests reach you from the front desk[\s\S]*# Request from the user \(through the front desk\)\nthe shop's cart loses items; cause first/);
   assert.equal((hub.deskProjects(desk.id) as any).projects.find((p: any) => p.name === "shop").team.lead, lead.name);
 
   // The desk stays the one the user talks to; a team is reached by naming it.

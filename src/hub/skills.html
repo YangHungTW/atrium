@@ -7,12 +7,12 @@
 <meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Openplan">
+<meta name="apple-mobile-web-app-title" content="Atrium">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon-180.png">
-<title>Openplan skills</title>
+<title>Atrium skills</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -70,7 +70,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.55
 const tr = (text) => I18N.tr(text);
 const ask = (text) => I18N.ask(text);
 document.documentElement.lang = I18N.lang;
-try { const t = localStorage.getItem("openplan-theme"); if (t && t !== "auto") document.documentElement.setAttribute("data-theme", t); } catch {}
+try { const t = localStorage.getItem("atrium-theme"); if (t && t !== "auto") document.documentElement.setAttribute("data-theme", t); } catch {}
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -137,9 +137,9 @@ function render() {
   const list = (skills || []).filter((k) => !q || (k.name + "\n" + k.description + "\n" + k.body).toLowerCase().includes(q));
   const search = h("input", { class: "grow", type: "search", value: find, placeholder: "Find a skill: by name, or by anything in it" });
   search.addEventListener("input", () => { find = search.value; const at = search.selectionStart; render(); const s = document.querySelector("input[type=search]"); s.focus(); try { s.setSelectionRange(at, at); } catch {} });
-  document.title = tr("Openplan skills");
+  document.title = tr("Atrium skills");
   document.getElementById("app").replaceChildren(
-    h("header", { class: "top" }, h("a", { class: "brand", href: "/" }, h("img", { src: "/icon.svg", alt: "", width: 28, height: 28 }), h("span", {}, "Openplan")),
+    h("header", { class: "top" }, h("a", { class: "brand", href: "/" }, h("img", { src: "/icon.svg", alt: "", width: 28, height: 28 }), h("span", {}, "Atrium")),
       h("div", { class: "seg" }, h("a", { href: "/" }, "Office"), h("a", { href: "/review" }, "Review"), h("span", { class: "on" }, "Skills"), h("a", { href: "/connect" }, "Connect"))),
     h("main", {},
       h("div", { class: "muted small" }, "How you want a kind of work done, written down once. Every agent is told which exist and reads one before that kind of work. Agents write them when you say \"keep this as a skill\"."),

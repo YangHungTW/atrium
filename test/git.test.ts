@@ -33,17 +33,17 @@ test("commitAll commits tracked and untracked changes and reports when there was
 
 test("ensureWorktree is idempotent and reuses an existing branch", () => {
   const root = makeRepo(), path = join(tmp(), "wt");
-  ensureWorktree(root, path, "openplan/desk-a");
-  ensureWorktree(root, path, "openplan/desk-a");
+  ensureWorktree(root, path, "atrium/desk-a");
+  ensureWorktree(root, path, "atrium/desk-a");
   assert.ok(existsSync(join(path, "README.md")));
-  assert.equal(git(path, ["rev-parse", "--abbrev-ref", "HEAD"]), "openplan/desk-a");
+  assert.equal(git(path, ["rev-parse", "--abbrev-ref", "HEAD"]), "atrium/desk-a");
   writeFileSync(join(path, "a.txt"), "a\n");
   commitAll(path, "a");
-  assert.equal(ahead(root, "HEAD", "openplan/desk-a"), 1);
+  assert.equal(ahead(root, "HEAD", "atrium/desk-a"), 1);
   removeWorktree(root, path);
   assert.ok(!existsSync(path));
-  assert.ok(branchExists(root, "openplan/desk-a"), "the branch outlives the worktree");
-  ensureWorktree(root, path, "openplan/desk-a");
+  assert.ok(branchExists(root, "atrium/desk-a"), "the branch outlives the worktree");
+  ensureWorktree(root, path, "atrium/desk-a");
   assert.ok(existsSync(join(path, "a.txt")));
 });
 

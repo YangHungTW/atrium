@@ -7,12 +7,12 @@
 <meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Openplan">
+<meta name="apple-mobile-web-app-title" content="Atrium">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon-180.png">
-<title>Openplan connections</title>
+<title>Atrium connections</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -80,7 +80,7 @@ h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-tra
 const tr = (text) => I18N.tr(text);
 const ask = (text) => I18N.ask(text);
 document.documentElement.lang = I18N.lang;
-try { const t = localStorage.getItem("openplan-theme"); if (t && t !== "auto") document.documentElement.setAttribute("data-theme", t); } catch {}
+try { const t = localStorage.getItem("atrium-theme"); if (t && t !== "auto") document.documentElement.setAttribute("data-theme", t); } catch {}
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -191,9 +191,9 @@ function signing(x) {
 }
 
 function render() {
-  document.title = tr("Openplan connections");
+  document.title = tr("Atrium connections");
   document.getElementById("app").replaceChildren(
-    h("header", { class: "top" }, h("a", { class: "brand", href: "/" }, h("img", { src: "/icon.svg", alt: "", width: 28, height: 28 }), h("span", {}, "Openplan")),
+    h("header", { class: "top" }, h("a", { class: "brand", href: "/" }, h("img", { src: "/icon.svg", alt: "", width: 28, height: 28 }), h("span", {}, "Atrium")),
       h("div", { class: "seg" }, h("a", { href: "/" }, "Office"), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("span", { class: "on" }, "Connect"))),
     h("main", {},
       h("div", { class: "muted small" }, "Your accounts and services, connected to the office. The office starts each one and keeps what signs it in; agents of every vendor use it through the office, and never see the sign-in. You choose which offices may use a connection, and which of its tools are open."),

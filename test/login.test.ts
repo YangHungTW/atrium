@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Login, cookieOf, isLoopback } from "../src/hub/login.ts";
 
-const file = () => join(mkdtempSync(join(tmpdir(), "openplan-login-")), "login.json");
+const file = () => join(mkdtempSync(join(tmpdir(), "atrium-login-")), "login.json");
 
 test("nobody is let in before there is a password and the network is opened", () => {
   const l = new Login(file());
@@ -69,6 +69,6 @@ test("an address that keeps guessing must wait, and then even the right password
 test("loopback and cookies", () => {
   assert.ok(isLoopback("127.0.0.1") && isLoopback("::1") && isLoopback("::ffff:127.0.0.1"));
   assert.ok(!isLoopback("10.0.1.3") && !isLoopback(undefined) && !isLoopback("::ffff:10.0.1.3"));
-  assert.equal(cookieOf("a=1; openplan_session=abc; b=2", "openplan_session"), "abc");
-  assert.equal(cookieOf(undefined, "openplan_session"), undefined);
+  assert.equal(cookieOf("a=1; atrium_session=abc; b=2", "atrium_session"), "abc");
+  assert.equal(cookieOf(undefined, "atrium_session"), undefined);
 });

@@ -96,7 +96,7 @@ export function isLoopback(address: string | undefined): boolean {
   return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
 }
 
-export const SESSION_COOKIE = "openplan_session";
+export const SESSION_COOKIE = "atrium_session";
 export const SESSION_SECONDS = SESSION_MS / 1000;
 
 export function cookieOf(header: string | undefined, name: string): string | undefined {

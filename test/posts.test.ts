@@ -32,7 +32,7 @@ class Fake implements AgentAdapter {
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
 function company(store = new Store(":memory:")) {
-  const root = tmp("openplan-projects-"), posts = tmp("openplan-posts-");
+  const root = tmp("atrium-projects-"), posts = tmp("atrium-posts-");
   mkdirSync(join(root, "shop"), { recursive: true });
   const adapters: Fake[] = [];
   const hub = new Hub({
@@ -165,7 +165,7 @@ test("a post: a goal and no project; its holder is hired when work comes, works 
 
   assert.equal(needs(hub).filter((n) => n.kind === "setup").length, 0, "a post without projects is as it should be");
   // What it may use without asking reaches Claude Code's own permissions.
-  const args = vendorArgs("claude", tmp("openplan-launch-"), a.started!);
+  const args = vendorArgs("claude", tmp("atrium-launch-"), a.started!);
   assert.equal(args[args.indexOf("--permission-mode") + 1], "dontAsk", "what it was not allowed is refused, not judged by the CLI");
 
   assert.match(hub.answerUser(holder.id, "Two mails need you."), /The user has it/);
@@ -260,7 +260,7 @@ test("what a post's holder was refused waits for the user, who allows it for the
   assert.deepEqual(rulesFor({ tool: "Bash", input: { command: "curl -s 'https://a.example/x?a=1;b=2' | python3 -I -c \"import sys\ntry:\n  print(1)\nexcept Exception as e: print(e)\"" } }).rules, ["Bash(curl *)", "Bash(python3 *)"], "a script in quotes is an argument");
 
   // Claude Code's own record of a session is where a refusal is read from.
-  const home = tmp("openplan-home-"), cwd = "/x/posts/ab12", dir = join(home, ".claude", "projects", "-x-posts-ab12");
+  const home = tmp("atrium-home-"), cwd = "/x/posts/ab12", dir = join(home, ".claude", "projects", "-x-posts-ab12");
   mkdirSync(dir, { recursive: true });
   const denied = "Permission to use Bash has been denied because Claude Code is running in don't ask mode. IMPORTANT: …";
   const line = (at: string, content: unknown[]) => JSON.stringify({ timestamp: at, message: { content } });
@@ -277,7 +277,7 @@ test("what a post's holder was refused waits for the user, who allows it for the
   assert.deepEqual(refusedIn("/nowhere", 0, home), []);
 
   // In the office: kept once per command, shown to the user, and allowed only by them.
-  const root = tmp("openplan-projects-"), posts = tmp("openplan-posts-"), adapters: Fake[] = [], store = new Store(":memory:");
+  const root = tmp("atrium-projects-"), posts = tmp("atrium-posts-"), adapters: Fake[] = [], store = new Store(":memory:");
   let refused: { tool: string; input: Record<string, unknown>; at: number }[] = [];
   const opts = { store, projectsRoot: root, postsRoot: posts, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p: any) => { const a = new Fake(p); adapters.push(a); return a; }, refusedIn: () => refused };
   const hub = new Hub(opts);

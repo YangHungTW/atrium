@@ -83,7 +83,7 @@ export function hcCli(opts: { bin?: string; session?: string }) {
 
 /** A Herdr app space id for a project name: the app makes a space of an id it does not know. */
 export function spaceId(name: string): string {
-  return `openplan-${name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "office"}`;
+  return `atrium-${name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "office"}`;
 }
 
 const BIN: Record<Platform, string> = { claude: "claude", codex: "codex", agy: "agy", pi: "pi" };
@@ -131,7 +131,7 @@ export class HcAdapter implements AgentAdapter {
         // With these the Herdr app shows it: one space per project, one tab per agent. The app
         // then keeps the terminal: if it is lost, a shell takes its place, never a second agent.
         "--keep", "--label", `herdr.space=${spaceId(opts.space ?? "office")}`, "--label", `herdr.tab=${this.#name}`,
-        "--label", `openplan.agent=${opts.office.agentId}`,
+        "--label", `atrium.agent=${opts.office.agentId}`,
         "--", ...Object.entries(launchEnv(this.platform, opts)).flatMap(([k, v], i) => [...(i ? [] : ["env"]), `${k}=${v}`]),
         BIN[this.platform], ...vendorArgs(this.platform, join(this.#opts.dir, this.#name), opts),
       ]);

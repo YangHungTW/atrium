@@ -1,11 +1,11 @@
 /**
- * The layout with Openplan in it. It goes under the list of spaces when the layout has one:
+ * The layout with Atrium in it. It goes under the list of spaces when the layout has one:
  * that column is always in view and mostly empty, and the office keeps its full width (beside
  * it, the office's desks were cut off as soon as there were more than two). A layout without
  * such a list gets it to the right of the office instead, `width` wide.
  */
-export function withOpenplan(layout, { hub, width }) {
-  const block = (extra) => ({ id: "openplan", type: "block", content: { mod: "openplan", props: { hub } }, ...extra });
+export function withAtrium(layout, { hub, width }) {
+  const block = (extra) => ({ id: "atrium", type: "block", content: { mod: "atrium", props: { hub } }, ...extra });
   const has = (node, mod) => node?.content?.mod === mod || (Array.isArray(node?.children) && node.children.some((c) => has(c, mod)));
   if (!has(layout, "office")) throw new Error(`the layout has no block showing the "office" mod`);
   let done = false;

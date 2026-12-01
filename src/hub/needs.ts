@@ -1,6 +1,6 @@
 // What waits on the user, as a plain list any screen can show and answer: a plan to approve,
 // a finished plan to land, a worker's question, an agent stuck at a question in its terminal.
-// The Herdr app's Openplan mod reads it from the hub and posts the answers back. Nothing is
+// The Herdr app's Atrium mod reads it from the hub and posts the answers back. Nothing is
 // kept here: the list is read off the hub.
 import type { Hub } from "./hub.ts";
 import type { Plan } from "../core/types.ts";
@@ -55,11 +55,11 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
     out.push({
       id: `referral:${r.id}`, kind: "referral", title: zh ? `轉交給 ${to}：${r.text.split("\n")[0].slice(0, 60)}` : `Pass on to ${to}: ${r.text.split("\n")[0].slice(0, 60)}`,
       text: clip(zh ? [
-        `Openplan：${from} 的 ${r.fromName} 想把這件事交給 ${to}：`, ``, r.text, ``,
+        `Atrium：${from} 的 ${r.fromName} 想把這件事交給 ${to}：`, ``, r.text, ``,
         `核准後，${to}${o?.manager ? `（${o.manager}）` : "（目前沒有人，會僱一位）"}會照這段文字去做，並直接回覆你。這段文字是 agent 寫的，可能引用外部內容（信件、訊息）：請先讀過。`,
         `回答 "approve" 轉交；其他任何文字都會當成不轉交的理由，告訴 ${r.fromName}。`,
       ].join("\n") : [
-        `Openplan: ${r.fromName} of ${from} wants ${to} to do this:`, ``, r.text, ``,
+        `Atrium: ${r.fromName} of ${from} wants ${to} to do this:`, ``, r.text, ``,
         `Passed on, ${to}${o?.manager ? ` (${o.manager})` : " (nobody there now; someone is hired)"} works by this text and answers you. An agent wrote it and it may quote things from outside (mail, messages): read it first.`,
         `Answer "approve" to pass it on; anything else is the reason it is not passed on, told to ${r.fromName}.`,
       ].join("\n")),
@@ -77,7 +77,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
     out.push({
       id: `refused:${r.id}`, kind: "refused", title: zh ? `${o.name} 被擋：${what}` : `${o.name} was refused: ${what}`,
       text: clip(zh ? [
-        `Openplan：${o.name} 的 ${r.by} 想執行下面這個，但你沒有允許過，所以被拒絕了（共 ${r.count} 次）。它沒有執行。`, ``,
+        `Atrium：${o.name} 的 ${r.by} 想執行下面這個，但你沒有允許過，所以被拒絕了（共 ${r.count} 次）。它沒有執行。`, ``,
         r.show, ``,
         ...(r.rules.length ? [`放行的話，會把這${r.rules.length > 1 ? "幾" : ""}條規則加進 ${o.name} 的「不用問就能用」：`, ...rules, ``] : [`沒有比「所有 shell 指令」更窄的規則能讓它通過。要放行請自己寫一條規則（例如 Bash），但不建議。`, ``]),
         ...(r.shaped ? [`注意：這個指令是迴圈或巢狀寫法，就算放行了裡面的程式，這種寫法本身還是會被擋。負責人已被告知要一次寫一條單純的指令，放行後那樣寫就會通過。`, ``] : []),
@@ -85,7 +85,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
         `放行之後，之後每一位負責人都能隨時執行它，包括它讀到的信件、訊息或網頁叫它這麼做的時候。能連網的程式（curl 等）可以把資料送出去。`,
         r.rules.length ? `回答 "allow" 照上面的規則放行；或直接寫你要的規則（一行一條，例如 Bash(curl -s https://example.com/*)）放行較窄的範圍；略過這張卡就維持拒絕。從下一位負責人開始生效。` : `寫出你要的規則（一行一條）來放行，或略過這張卡維持拒絕。`,
       ].join("\n") : [
-        `Openplan: ${r.by} of ${o.name} tried the following and was refused, because you had not allowed it (${r.count} time(s)). It did not run.`, ``,
+        `Atrium: ${r.by} of ${o.name} tried the following and was refused, because you had not allowed it (${r.count} time(s)). It did not run.`, ``,
         r.show, ``,
         ...(r.rules.length ? [`Allowing it adds ${r.rules.length > 1 ? "these rules" : "this rule"} to what ${o.name} may use without asking:`, ...rules, ``] : [`No rule narrower than "every shell command" lets it through. To allow it, write a rule yourself (Bash, for instance); it is not advised.`, ``]),
         ...(r.shaped ? [`Note: this command is a loop or nested, and that form stays refused even when its programs are allowed. The holder is told to write one plain command at a time, which then runs.`, ``] : []),
@@ -185,7 +185,7 @@ export function planCard(plan: Plan, names: (to: string) => string, zh = false):
     return `• ${i.id}${i.kind === "check" ? (zh ? " [檢查]" : " [check]") : ""} → ${names(i.to)}: ${i.title}${deps}${accept ? `\n${accept}` : ""}`;
   });
   if (zh) return clip([
-    `Openplan：要核准計畫「${plan.title}」嗎？`,
+    `Atrium：要核准計畫「${plan.title}」嗎？`,
     ``,
     ...items,
     ``,
@@ -195,7 +195,7 @@ export function planCard(plan: Plan, names: (to: string) => string, zh = false):
     `回答 "approve" 核准；或 "gate: <指令>" 改用另一個關卡並核准（"gate: none" 表示不要關卡）；其他任何文字都會當成退回的理由。`,
   ].join("\n"));
   return clip([
-    `Openplan: approve plan "${plan.title}"?`,
+    `Atrium: approve plan "${plan.title}"?`,
     ``,
     ...items,
     ``,
@@ -210,7 +210,7 @@ export function stuckCard(plan: Plan, zh = false): string {
   const failed = plan.items.filter((i) => i.status === "failed");
   const gate = plan.gateRun?.status === "failed" ? plan.gateRun : undefined;
   if (zh) return clip([
-    `Openplan：計畫「${plan.title}」卡住了，目前什麼都不能合併。`,
+    `Atrium：計畫「${plan.title}」卡住了，目前什麼都不能合併。`,
     ...failed.map((i) => `• ${i.id}（${i.to}）失敗：${(i.summary ?? "沒有說明原因").split("\n")[0].slice(0, 240)}`),
     ...(gate ? [`• 關卡 \`${gate.command}\` 失敗：${(gate.results.at(-1)?.output ?? "").trim().split("\n").slice(-3).join(" / ").slice(0, 300) || "沒有輸出"}`] : []),
     ``,
@@ -218,7 +218,7 @@ export function stuckCard(plan: Plan, zh = false): string {
     gate ? `回答 "rerun gate" 重跑關卡（或 "gate: <指令>" 改跑另一個），或 "cancel plan" 取消計畫。` : `回答 "cancel plan" 取消，或是略過這張卡，交給主管處理。`,
   ].join("\n"));
   return clip([
-    `Openplan: plan "${plan.title}" is stuck and nothing of it can be landed.`,
+    `Atrium: plan "${plan.title}" is stuck and nothing of it can be landed.`,
     ...failed.map((i) => `• ${i.id} (${i.to}) failed: ${(i.summary ?? "no reason given").split("\n")[0].slice(0, 240)}`),
     ...(gate ? [`• The gate \`${gate.command}\` failed: ${(gate.results.at(-1)?.output ?? "").trim().split("\n").slice(-3).join(" / ").slice(0, 300) || "no output"}`] : []),
     ``,
@@ -230,24 +230,24 @@ export function stuckCard(plan: Plan, zh = false): string {
 export function prCard(plan: Plan, ready: boolean, zh = false): string {
   const pr = plan.pr!;
   if (zh) return clip(ready ? [
-    `Openplan：「${plan.title}」的 PR 準備好了。`,
+    `Atrium：「${plan.title}」的 PR 準備好了。`,
     pr.url,
     `檢查：${pr.checks === "none" ? "沒有設定" : "通過"}。審查：${pr.review === "approved" ? "已核准" : "沒有人反對"}。可以乾淨合併。${pr.fixes ? `過程中辦公室修了 ${pr.fixes} 次。` : ""}`,
     `回答 "merge" 在 GitHub 上合併，或自己到那邊合併。`,
   ].join("\n") : [
-    `Openplan：「${plan.title}」的 PR 沒辦法自己走完。`,
+    `Atrium：「${plan.title}」的 PR 沒辦法自己走完。`,
     pr.url,
     pr.stuck!,
     `檢查：${pr.checks}。審查：${pr.review.replace("_", " ")}。${pr.mergeable === false ? "它和基底分支有衝突。" : ""}`,
     `到 GitHub 上看，或從審閱頁把項目退回並說明要怎麼做。`,
   ].join("\n"));
   return clip(ready ? [
-    `Openplan: the pull request for "${plan.title}" is ready.`,
+    `Atrium: the pull request for "${plan.title}" is ready.`,
     pr.url,
     `Checks: ${pr.checks === "none" ? "none are set up" : "passing"}. Review: ${pr.review === "approved" ? "approved" : "nobody objected"}. It merges cleanly.${pr.fixes ? ` The office fixed it ${pr.fixes} time(s) on the way.` : ""}`,
     `Answer "merge" to merge it on GitHub, or merge it there yourself.`,
   ].join("\n") : [
-    `Openplan: the pull request for "${plan.title}" is not getting there by itself.`,
+    `Atrium: the pull request for "${plan.title}" is not getting there by itself.`,
     pr.url,
     pr.stuck!,
     `Checks: ${pr.checks}. Review: ${pr.review.replace("_", " ")}. ${pr.mergeable === false ? "It conflicts with its base." : ""}`,
@@ -257,13 +257,13 @@ export function prCard(plan: Plan, ready: boolean, zh = false): string {
 
 export function landCard(plan: Plan, pr = false, zh = false): string {
   if (zh) return clip([
-    `Openplan：計畫「${plan.title}」完成了${plan.gateRun?.status === "passed" ? "，也通過了關卡" : ""}。`,
+    `Atrium：計畫「${plan.title}」完成了${plan.gateRun?.status === "passed" ? "，也通過了關卡" : ""}。`,
     `成果在 ${plan.repos?.join("、")} 的分支 ${plan.branch} 上，還沒進你的工作目錄。`,
     `審閱頁會把每個項目改了什麼和它的證明並排顯示；也可以從那裡附上意見把項目退回。`,
     `回答 "land" 立刻合併進工作目錄${pr ? `；回答 "open pr" 改成推送分支並開 PR（之後辦公室會跟著它走完檢查和審查）` : ""}；或略過這張卡，讓它留在分支上。`,
   ].join("\n"));
   return clip([
-    `Openplan: plan "${plan.title}" is done${plan.gateRun?.status === "passed" ? " and passed its gate" : ""}.`,
+    `Atrium: plan "${plan.title}" is done${plan.gateRun?.status === "passed" ? " and passed its gate" : ""}.`,
     `Its work is on branch ${plan.branch} in ${plan.repos?.join(", ")}, not yet in your checkout.`,
     `Review shows what each item changed beside the proof for it; from there an item can be sent back with your comments.`,
     `Answer "land" to merge it into the checkout now${pr ? `, "open pr" to push the branch and open a pull request instead (the office then follows it through checks and review)` : ""}, or dismiss this to leave it on the branch.`,

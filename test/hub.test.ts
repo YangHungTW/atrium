@@ -265,7 +265,7 @@ test("store adds the role column to databases created before roles existed", asy
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const path = join(mkdtempSync(join(tmpdir(), "openplan-")), "old.sqlite");
+  const path = join(mkdtempSync(join(tmpdir(), "atrium-")), "old.sqlite");
   const old = new DatabaseSync(path);
   old.exec(`CREATE TABLE employees (id TEXT PRIMARY KEY, name TEXT, platform TEXT, gender TEXT, seed INTEGER, cwd TEXT, model TEXT, createdAt INTEGER);
             INSERT INTO employees VALUES ('e1', 'Kai', 'codex', 'm', 3, '/p', NULL, 1)`);
@@ -458,7 +458,7 @@ test("plans and their progress survive a restart; an interrupted item is re-assi
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const path = join(mkdtempSync(join(tmpdir(), "openplan-")), "loop.sqlite");
+  const path = join(mkdtempSync(join(tmpdir(), "atrium-")), "loop.sqlite");
   const adapters: FakeAdapter[] = [];
   const mk = () => new Hub({ store: new Store(path), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new FakeAdapter(p); adapters.push(a); return a; } });
   const hub1 = mk();
@@ -487,7 +487,7 @@ test("plans and their progress survive a restart; an interrupted item is re-assi
 /** A hub with worktrees on, a repository, a manager and two workers hired in it. */
 async function makeOffice() {
   const root = makeRepo();
-  const worktreeRoot = tmp("openplan-wt-");
+  const worktreeRoot = tmp("atrium-wt-");
   const made = makeHub({ worktreeRoot });
   const m = await made.hub.hire({ platform: "codex", cwd: root, role: "manager", name: "Nadia" });
   const a = await made.hub.hire({ platform: "claude", cwd: root, name: "Mika" });
@@ -504,9 +504,9 @@ test("a worker in a git project gets its own worktree; the manager and non-git p
   assert.equal(mika.started?.cwd, a.worktree);
   assert.equal(a.cwd, root, "the employee still belongs to the project");
   assert.ok(existsSync(join(a.worktree!, "README.md")));
-  assert.match(a.branch!, /^openplan\/desk-mika-/);
+  assert.match(a.branch!, /^atrium\/desk-mika-/);
 
-  const plain = await hub.hire({ platform: "codex", cwd: tmp("openplan-plain-"), name: "Kai" });
+  const plain = await hub.hire({ platform: "codex", cwd: tmp("atrium-plain-"), name: "Kai" });
   assert.equal(plain.worktree, undefined);
   assert.equal(adapters[3].started?.cwd, plain.cwd);
   hub.assign({ assigneeId: plain.id, title: "No git here" });
@@ -524,7 +524,7 @@ test("work outside a plan is committed on the worker's branch and lands when the
   mika.finish();
   assert.equal(hub.snapshot().tasks.find((x) => x.id === t.id)?.status, "done");
   assert.equal(a.unlanded, 1);
-  assert.match(git(root, ["log", "-1", "--format=%B", a.branch!]), /Add a changelog\n\nOpenplan task by Mika \(Claude Code\)/);
+  assert.match(git(root, ["log", "-1", "--format=%B", a.branch!]), /Add a changelog\n\nAtrium task by Mika \(Claude Code\)/);
   assert.ok(!existsSync(join(root, "CHANGELOG.md")), "nothing reaches the project until it is landed");
 
   assert.throws(() => hub.landDesk("nope"), /unknown employee/);
@@ -548,7 +548,7 @@ test("plan items are integrated into the plan branch; dependents start from it; 
   ]);
   const plan = hub.snapshot().plans[0];
   hub.resolvePlan(plan.id, true);
-  assert.equal(plan.branch, `openplan/plan-${plan.id.slice(0, 8)}`);
+  assert.equal(plan.branch, `atrium/plan-${plan.id.slice(0, 8)}`);
   assert.deepEqual(plan.repos, [root]);
   const before = headOf(root);
 
@@ -570,10 +570,10 @@ test("plan items are integrated into the plan branch; dependents start from it; 
   hub.reportDone(a.id, "PASS");
   mika.finish();
   assert.equal(plan.status, "done");
-  assert.match(mgr.prompts[0], new RegExp(`The integrated result is on branch ${plan.branch} in ${root}[\\s\\S]*lands it from the Openplan panel`));
+  assert.match(mgr.prompts[0], new RegExp(`The integrated result is on branch ${plan.branch} in ${root}[\\s\\S]*lands it from the Atrium panel`));
   assert.equal(headOf(root), before, "the user's checkout has not moved");
   assert.ok(!existsSync(join(root, "lib.js")));
-  assert.deepEqual(git(root, ["branch", "--list", "openplan/item-*"]), "", "item branches are gone once integrated");
+  assert.deepEqual(git(root, ["branch", "--list", "atrium/item-*"]), "", "item branches are gone once integrated");
 
   hub.landPlan(plan.id);
   assert.ok(existsSync(join(root, "lib.js")) && existsSync(join(root, "cli.js")));
@@ -884,7 +884,7 @@ test("worktrees: the gate tests the plan branch in a throwaway checkout, never t
   assert.ok(!existsSync(join(worktreeRoot, `gate-${plan.id.slice(0, 8)}-1`)), "the gate's checkout is removed");
   assert.doesNotMatch(git(root, ["worktree", "list"]), /gate-/);
   assert.throws(() => hub.landPlan(plan.id), /only a finished plan can be landed/);
-  assert.match(mgr.prompts[0], /# Gate failed[\s\S]*on the integrated result \(branch openplan\/plan-/);
+  assert.match(mgr.prompts[0], /# Gate failed[\s\S]*on the integrated result \(branch atrium\/plan-/);
   mgr.finish();
 
   // Reopened, the worker starts from the integrated result; the fix is integrated and gated again.
@@ -903,7 +903,7 @@ test("worktrees: the gate tests the plan branch in a throwaway checkout, never t
 
 /** A projects root holding two repositories, `blog` and `shop`. */
 function makeProjectsRoot(): string {
-  const root = tmp("openplan-root-");
+  const root = tmp("atrium-root-");
   for (const name of ["blog", "shop"]) mkdirSync(join(root, name, ".git"), { recursive: true });
   return root;
 }

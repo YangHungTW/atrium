@@ -12,7 +12,7 @@ const I18N = (() => {
     "Theme: {0}": "主題：{0}", "auto": "自動", "light": "淺色", "dark": "深色",
     "yes": "是", "no": "否", "on": "開", "off": "關", "none": "無",
     "just now": "剛剛", "{#0} min ago": "{0} 分鐘前", "{#0} h ago": "{0} 小時前", "{#0} d ago": "{0} 天前",
-    "Openplan office": "Openplan 辦公室", "{0}'s terminal": "{0} 的終端機",
+    "Atrium office": "Atrium 辦公室", "{0}'s terminal": "{0} 的終端機",
     "The hub does not answer: {0}": "hub 沒有回應：{0}",
     "The hub stopped answering ({0}). What is shown may be old.": "hub 停止回應（{0}）。畫面上的可能是舊資料。",
 
@@ -98,7 +98,7 @@ const I18N = (() => {
     "An office is a manager with a group of projects. A project belongs to one office; whatever no other office has belongs to Main. A post has a goal and no projects.": "一間辦公室是一位主管加上一組專案。一個專案只屬於一間辦公室；沒有被其他辦公室拿走的都歸 Main。職位有目標，沒有專案。",
     "What everyone is told": "每個人都會被告知的事", "Shared memory": "共用記憶",
     "Who you are, how you want things done, rules that hold everywhere. Every agent of every office is given this with every task; the front desk adds to it when you say \"remember…\".": "你是誰、你希望事情怎麼做、到處都適用的規則。每間辦公室的每個 agent 每次接任務都會拿到；你說「記住…」時，櫃台會加進來。",
-    "Skills": "Skill", "Openplan skills": "Openplan Skill", "Open the list": "打開清單", "none yet": "還沒有", "New skill": "新增 skill", "written by {0}": "作者：{0}", "you": "你", "Edit": "編輯", "Cancel": "取消", "Added.": "已新增。",
+    "Skills": "Skill", "Atrium skills": "Atrium Skill", "Open the list": "打開清單", "none yet": "還沒有", "New skill": "新增 skill", "written by {0}": "作者：{0}", "you": "你", "Edit": "編輯", "Cancel": "取消", "Added.": "已新增。",
     "Find a skill: by name, or by anything in it": "找 skill：用名稱，或內容裡的任何字", "{#0} of {#1} shown": "顯示 {1} 個中的 {0} 個", "Nothing matches.": "沒有符合的。",
     "The steps, as you would explain them to someone new: what to look at, in which order, what to leave alone, what the result looks like.": "步驟，像對新人說明那樣寫：要看什麼、順序是什麼、哪些不要碰、結果長什麼樣。",
     "No skills yet. Add one here, or tell an agent \"keep this as a skill\" after it did something the way you want it done.": "還沒有 skill。在這裡新增，或是在 agent 照你想要的方式做完一件事之後，跟它說「把這個存成 skill」。",
@@ -173,7 +173,7 @@ const I18N = (() => {
     "{#0} comment on lines will be sent along": "會一併送出 {0} 則行內意見", "{#0} comments on lines will be sent along": "會一併送出 {0} 則行內意見", "Click a line number to comment on that line.": "點行號可以對那一行留意見。",
     "This plan has no gate: nothing was run on the whole result. It rests on the items' own proof below.": "這個計畫沒有關卡：沒有對整體結果執行任何檢查，只憑下面各項目自己的證明。",
     "Gate": "關卡", "run by the office on the whole result": "由辦公室對整體結果執行",
-    "Review: {0}": "審閱：{0}", "Openplan review": "Openplan 審閱",
+    "Review: {0}": "審閱：{0}", "Atrium review": "Atrium 審閱",
     "You have {#0} comment(s) that were not sent back. Merge branch {1} into your checkout now?": "你有 {0} 則意見還沒退回。現在把分支 {1} 合併進你的工作目錄？",
     "Merge branch {0} into your checkout now?": "現在把分支 {0} 合併進你的工作目錄？",
     "Landed: the plan's work is in your checkout.": "已合併：計畫的成果已在你的工作目錄裡。",
@@ -209,7 +209,7 @@ const I18N = (() => {
     "There is no plan at this address (it may be from an earlier run of the hub).": "這個網址沒有計畫（可能是 hub 上一次執行時的）。", "All plans": "所有計畫",
 
     // ---- the connections ----
-    "Connect": "連接", "Openplan connections": "Openplan 連接", "Connected": "已連接", "Can be connected": "可以連接的", "Nothing is connected yet.": "還沒有連接任何服務。",
+    "Connect": "連接", "Atrium connections": "Atrium 連接", "Connected": "已連接", "Can be connected": "可以連接的", "Nothing is connected yet.": "還沒有連接任何服務。",
     "Your accounts and services, connected to the office. The office starts each one and keeps what signs it in; agents of every vendor use it through the office, and never see the sign-in. You choose which offices may use a connection, and which of its tools are open.": "你的帳號和服務，連接到辦公室。每個連接由辦公室啟動並保管登入資料；各平台的 agent 都透過辦公室使用，看不到登入資料。哪些辦公室能用、開放哪些工具，由你決定。",
     "You are signed in from another computer: connections are shown here, and changed only on the computer the office runs on.": "你是從另一台電腦登入的：這裡只能看，連接要在辦公室所在的那台電腦上修改。",
     "does not start": "無法啟動", "{#0} of {#1} tools open": "{1} 個工具中開放 {0} 個", "every office": "所有辦公室", "{#0} offices": "{0} 間辦公室", "no office yet": "還沒指定辦公室",

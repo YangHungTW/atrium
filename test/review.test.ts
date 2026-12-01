@@ -39,7 +39,7 @@ async function until(ok: () => boolean, ms = 10_000): Promise<void> {
 async function finishedPlan() {
   const root = makeRepo();
   const adapters: Fake[] = [];
-  const hub = new Hub({ store: new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", worktreeRoot: tmp("openplan-wt-"), createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  const hub = new Hub({ store: new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", worktreeRoot: tmp("atrium-wt-"), createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
   const m = await hub.hire({ platform: "claude", cwd: root, role: "manager", name: "Nadia" });
   const a = await hub.hire({ platform: "claude", cwd: root, name: "Mika" });
   const b = await hub.hire({ platform: "codex", cwd: root, name: "Jun" });
@@ -161,7 +161,7 @@ test("send back: the item is redone on the integrated result, and its check and 
 test("review: work that was never integrated is shown from the item's own branch", async () => {
   const root = makeRepo();
   const adapters: Fake[] = [];
-  const hub = new Hub({ store: new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", worktreeRoot: tmp("openplan-wt-"), createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  const hub = new Hub({ store: new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", worktreeRoot: tmp("atrium-wt-"), createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
   hub.updateSettings({ independentChecks: false });
   const m = await hub.hire({ platform: "claude", cwd: root, role: "manager", name: "Nadia" });
   const a = await hub.hire({ platform: "claude", cwd: root, name: "Mika" });

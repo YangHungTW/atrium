@@ -8,11 +8,11 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
 /**
- * Find a vendor CLI. `OPENPLAN_<NAME>_BIN` wins, then PATH, then the usual
+ * Find a vendor CLI. `ATRIUM_<NAME>_BIN` wins, then PATH, then the usual
  * install locations (the hub may run with a trimmed environment).
  */
 export function resolveCommand(name: string): string {
-  const override = process.env[`OPENPLAN_${name.toUpperCase()}_BIN`];
+  const override = process.env[`ATRIUM_${name.toUpperCase()}_BIN`];
   if (override) return override;
   const dirs = [
     ...(process.env.PATH ?? "").split(delimiter),

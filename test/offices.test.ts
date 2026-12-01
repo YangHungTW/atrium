@@ -28,8 +28,8 @@ class Fake implements AgentAdapter {
 }
 
 /** A projects folder with four projects, and a hub on it. */
-function company(store = new Store(":memory:"), root = tmp("openplan-projects-")) {
-  for (const p of ["shop", "blog", "harness", "openplan"]) mkdirSync(join(root, p), { recursive: true });
+function company(store = new Store(":memory:"), root = tmp("atrium-projects-")) {
+  for (const p of ["shop", "blog", "harness", "atrium"]) mkdirSync(join(root, p), { recursive: true });
   const adapters: Fake[] = [];
   const hub = new Hub({ store, projectsRoot: root, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
   hub.updateSettings({ independentChecks: false });
@@ -39,8 +39,8 @@ function company(store = new Store(":memory:"), root = tmp("openplan-projects-")
 test("offices: made, changed and closed; a project belongs to one office", async () => {
   const { hub, root } = company();
   assert.deepEqual(hub.offices.map((o) => [o.id, o.name, o.manager, o.workers]), [["main", "Main", null, 0]]);
-  const tools = hub.saveOffice({ name: " Tools ", projects: ["harness", join(root, "openplan")], maxConcurrent: 2 });
-  assert.deepEqual([tools.name, tools.projects, tools.maxConcurrent], ["Tools", [join(root, "harness"), join(root, "openplan")], 2]);
+  const tools = hub.saveOffice({ name: " Tools ", projects: ["harness", join(root, "atrium")], maxConcurrent: 2 });
+  assert.deepEqual([tools.name, tools.projects, tools.maxConcurrent], ["Tools", [join(root, "harness"), join(root, "atrium")], 2]);
   assert.deepEqual(hub.offices.map((o) => o.name), ["Main", "Tools"], "the main office first");
 
   assert.throws(() => hub.saveOffice({ name: "tools" }), /already an office called Tools/);
@@ -57,10 +57,10 @@ test("offices: made, changed and closed; a project belongs to one office", async
   // People of another office already work in a project: it cannot be taken from under them.
   const w = await hub.hire({ platform: "claude", cwd: "shop", name: "Mika" });
   assert.equal(w.officeId, undefined, "shop is nobody else's: the main office");
-  assert.throws(() => hub.saveOffice({ id: tools.id, projects: ["harness", "openplan", "shop"] }), /Mika of the office Product works in .*shop: fire them first/);
+  assert.throws(() => hub.saveOffice({ id: tools.id, projects: ["harness", "atrium", "shop"] }), /Mika of the office Product works in .*shop: fire them first/);
   const t = await hub.hire({ platform: "claude", cwd: "harness", name: "Jun" });
   assert.equal(t.officeId, tools.id, "a worker belongs to the office of its project");
-  assert.throws(() => hub.saveOffice({ id: tools.id, projects: ["openplan"] }), /Jun still works in .*harness/);
+  assert.throws(() => hub.saveOffice({ id: tools.id, projects: ["atrium"] }), /Jun still works in .*harness/);
   assert.throws(() => hub.removeOffice(tools.id), /Jun still works in Tools/);
   assert.throws(() => hub.removeOffice("main"), /cannot be closed/);
   await hub.fire(t.id);
@@ -70,7 +70,7 @@ test("offices: made, changed and closed; a project belongs to one office", async
 
 test("offices: one manager each, in its own space; an instruction names the office once there are two", async () => {
   const { hub, adapters } = company();
-  const tools = hub.saveOffice({ name: "Tools", projects: ["harness", "openplan"] });
+  const tools = hub.saveOffice({ name: "Tools", projects: ["harness", "atrium"] });
   const a = await hub.hire({ platform: "claude", role: "manager", name: "Aria" });
   assert.equal(hub.instruct("first").assigneeId, a.id, "one manager: no office needs naming");
   await assert.rejects(hub.hire({ platform: "claude", role: "manager" }), /already a manager in Main: Aria/);
@@ -83,18 +83,18 @@ test("offices: one manager each, in its own space; an instruction names the offi
   assert.throws(() => hub.instruct("x"), /which office\? Main, Tools/);
   assert.equal(hub.instruct("build it", tools.id).assigneeId, b.id);
   assert.equal(hub.instruct("ship it", "Main").assigneeId, a.id);
-  assert.match(adapters[1].prompts[0], /the manager of the office "Tools" in Openplan[\s\S]*Your office is one of 2/);
+  assert.match(adapters[1].prompts[0], /the manager of the office "Tools" in Atrium[\s\S]*Your office is one of 2/);
 });
 
 test("offices: an office without projects gets no manager; one that lost them is the user's to hear of", async () => {
   const { hub, adapters } = company();
   const empty = hub.saveOffice({ name: "Empty" });
   await assert.rejects(hub.hire({ platform: "claude", role: "manager", office: empty.id }), /Empty has no projects yet: give it its projects first/);
-  hub.saveOffice({ id: empty.id, projects: ["openplan"] });
+  hub.saveOffice({ id: empty.id, projects: ["atrium"] });
   const m = await hub.hire({ platform: "claude", role: "manager", name: "Mo", office: empty.id });
   assert.equal(needs(hub).some((n) => n.kind === "setup"), false);
   let list = hub.listProjectsFor(m.id) as any;
-  assert.deepEqual(list.projects.map((p: any) => p.name), ["openplan"]);
+  assert.deepEqual(list.projects.map((p: any) => p.name), ["atrium"]);
   assert.deepEqual(list.other_offices.find((p: any) => p.name === "shop"), { name: "shop", office: "Main" });
   assert.equal(list.note, undefined);
 
@@ -102,7 +102,7 @@ test("offices: an office without projects gets no manager; one that lost them is
   list = hub.listProjectsFor(m.id) as any;
   assert.deepEqual(list.projects, []);
   assert.match(list.note, /"Empty" has no projects, so you can hire nobody/);
-  assert.equal(list.other_offices.find((p: any) => p.name === "openplan").office, "Main");
+  assert.equal(list.other_offices.find((p: any) => p.name === "atrium").office, "Main");
   const n = needs(hub).find((x) => x.kind === "setup")!;
   assert.match(n.title, /Empty has no projects/);
   assert.match(n.text, /Mo manages Empty/);
@@ -119,12 +119,12 @@ test("offices: an office without projects gets no manager; one that lost them is
 
 test("offices: a manager sees, hires, assigns and plans only inside its own", async () => {
   const { hub, adapters, root } = company();
-  const tools = hub.saveOffice({ name: "Tools", projects: ["harness", "openplan"] });
+  const tools = hub.saveOffice({ name: "Tools", projects: ["harness", "atrium"] });
   const a = await hub.hire({ platform: "claude", role: "manager", name: "Aria" });
   const b = await hub.hire({ platform: "codex", role: "manager", name: "Bo", office: tools.id });
   const names = (id: string) => (hub.listProjectsFor(id) as any).projects.map((p: any) => p.name).sort();
   assert.deepEqual(names(a.id), ["blog", "shop"]);
-  assert.deepEqual(names(b.id), ["harness", "openplan"]);
+  assert.deepEqual(names(b.id), ["atrium", "harness"]);
 
   assert.match(await hub.hireWorker(a.id, "claude", "harness", "Mika"), /that project belongs to the office Tools, which has its own manager/);
   assert.match(await hub.hireWorker(a.id, "claude", "shop", "Mika"), /Hired Mika/);
@@ -164,9 +164,9 @@ test("offices: a manager sees, hires, assigns and plans only inside its own", as
 
 test("offices: an office's own share of what runs at once; the hub's limit still holds for all", async () => {
   const { hub, adapters } = company();
-  const tools = hub.saveOffice({ name: "Tools", projects: ["harness", "openplan"], maxConcurrent: 1 });
+  const tools = hub.saveOffice({ name: "Tools", projects: ["harness", "atrium"], maxConcurrent: 1 });
   const w1 = await hub.hire({ platform: "claude", cwd: "harness", name: "One" });
-  const w2 = await hub.hire({ platform: "codex", cwd: "openplan", name: "Two" });
+  const w2 = await hub.hire({ platform: "codex", cwd: "atrium", name: "Two" });
   const w3 = await hub.hire({ platform: "claude", cwd: "shop", name: "Three" });
   for (const w of [w1, w2, w3]) hub.assign({ assigneeId: w.id, title: "t" });
   assert.deepEqual(adapters.map((a) => a.prompts.length), [1, 0, 1], "Tools runs one at a time; Main is not held back by it");
@@ -211,9 +211,9 @@ test("one office asks another: nothing arrives until the user passes it on, and 
     made.push(a);
     return a;
   };
-  const root = tmp("openplan-projects-"), store = new Store(":memory:");
+  const root = tmp("atrium-projects-"), store = new Store(":memory:");
   mkdirSync(join(root, "shop"), { recursive: true });
-  const hub = new Hub({ store, projectsRoot: root, postsRoot: tmp("openplan-posts-"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: fake });
+  const hub = new Hub({ store, projectsRoot: root, postsRoot: tmp("atrium-posts-"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: fake });
   hub.updateSettings({ taskTimeoutMin: 0, language: "zh-TW" });
   const wait = () => new Promise((r) => setTimeout(r, 20));
   const social = hub.saveOffice({ name: "social", standing: true, goal: "Watch the mail." }), shop = hub.saveOffice({ name: "shop-team", projects: ["shop"] });

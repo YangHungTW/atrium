@@ -535,10 +535,10 @@ export class Hub {
         const at = plan.landed!.commits[root];
         const files = at ? tryGit(root, ["diff", "--name-only", `${at}^1`, at]) : tryGit(root, ["diff", "--name-only", `HEAD...${plan.branch}`]);
         const line = {
-          ts: new Date().toISOString().replace(/\.\d+Z$/, "Z"), feature: safeRef(plan.title).slice(0, 60), phase: "summary", agent: "openplan",
+          ts: new Date().toISOString().replace(/\.\d+Z$/, "Z"), feature: safeRef(plan.title).slice(0, 60), phase: "summary", agent: "atrium",
           outcome: "merged", files: files.ok ? files.out.split("\n").filter(Boolean).length : 0, tokens: 0, tools: {},
           pr: plan.pr?.url ?? null, commit: plan.landed!.commits[root]?.slice(0, 7) ?? null,
-          source: "openplan", workers: [...new Set(plan.items.map((i) => i.to))].length,
+          source: "atrium", workers: [...new Set(plan.items.map((i) => i.to))].length,
           criteria_pass: work.filter((i) => i.status === "done").reduce((n, i) => n + (i.accept?.length ?? 0), 0), criteria_fail: 0,
           findings: (plan.history ?? []).length, sent_back: (plan.history ?? []).filter((h) => h.what === "sent_back").length,
         };
@@ -598,7 +598,7 @@ export class Hub {
   #prBody(plan: Plan): string {
     const ran = (r: PlanItem["verifyRun"]) => (!r ? "not run" : r.timedOut ? "killed after the time limit" : `exit ${r.exitCode}`);
     return [
-      `Made by an Openplan office: ${plan.items.filter((i) => i.kind === "work").length} work item(s), each proved before it was integrated.`,
+      `Made by an Atrium office: ${plan.items.filter((i) => i.kind === "work").length} work item(s), each proved before it was integrated.`,
       ...plan.items.map((i) => [
         ``, `### ${i.id}: ${i.title} (${i.to})`,
         ...(i.accept ?? []).map((a) => `- [x] ${a}`),
@@ -1055,8 +1055,8 @@ export class Hub {
     const tag = `${safeRef(e.name)}-${e.id.slice(0, 8)}`;
     const path = join(this.#opts.worktreeRoot, tag);
     try {
-      ensureWorktree(repo.root, path, `openplan/desk-${tag}`);
-      e.branch = `openplan/desk-${tag}`;
+      ensureWorktree(repo.root, path, `atrium/desk-${tag}`);
+      e.branch = `atrium/desk-${tag}`;
       e.worktree = join(path, repo.prefix);
       e.unlanded = ahead(repo.root, "HEAD", e.branch);
       this.#desks.set(e.id, { ...repo, path });
@@ -1067,8 +1067,8 @@ export class Hub {
 
   /** Commit what was left uncommitted; on a detached HEAD give it a branch so it stays reachable. */
   #keepLeftovers(e: Employee, desk: Desk): void {
-    const sha = commitAll(desk.path, "Leftover changes (Openplan)");
-    if (sha && !tryGit(desk.path, ["symbolic-ref", "-q", "HEAD"]).ok) git(desk.root, ["branch", `openplan/leftover-${safeRef(e.name)}-${sha.slice(0, 8)}`, sha]);
+    const sha = commitAll(desk.path, "Leftover changes (Atrium)");
+    if (sha && !tryGit(desk.path, ["symbolic-ref", "-q", "HEAD"]).ok) git(desk.root, ["branch", `atrium/leftover-${safeRef(e.name)}-${sha.slice(0, 8)}`, sha]);
   }
 
   /** Put the worker's worktree on the right branch before a task starts. */
@@ -1084,13 +1084,13 @@ export class Hub {
       else git(path, ["checkout", "-q", e.branch!]);
       return;
     }
-    plan.branch ??= `openplan/plan-${plan.id.slice(0, 8)}`;
+    plan.branch ??= `atrium/plan-${plan.id.slice(0, 8)}`;
     plan.repos ??= [];
     if (!plan.repos.includes(root)) {
       if (!branchExists(root, plan.branch)) git(root, ["branch", plan.branch, "HEAD"]);
       plan.repos.push(root);
     }
-    item.branch = `openplan/item-${plan.id.slice(0, 8)}-${plan.items.indexOf(item) + 1}-${safeRef(item.id)}`;
+    item.branch = `atrium/item-${plan.id.slice(0, 8)}-${plan.items.indexOf(item) + 1}-${safeRef(item.id)}`;
     if (!branchExists(root, item.branch)) {
       git(path, ["checkout", "-q", "-B", item.branch, plan.branch]);
       item.conflicts = undefined;
@@ -1115,18 +1115,18 @@ export class Hub {
     const who = `${e.name} (${PLATFORM_LABEL[e.platform]})`;
     const item = this.#itemOf(task), plan = task.planId ? this.#plans.get(task.planId) : undefined;
     if (!item || !plan?.branch || !item.branch) {
-      commitAll(desk.path, `${task.title}\n\nOpenplan task by ${who}`);
+      commitAll(desk.path, `${task.title}\n\nAtrium task by ${who}`);
       e.unlanded = ahead(desk.root, "HEAD", e.branch!);
       return {};
     }
     const left = (item.conflicts ?? []).filter((f) => {
       try { return /^(<<<<<<<|>>>>>>>)( |$)/m.test(readFileSync(join(desk.path, f), "utf8")); } catch { return false; }
     });
-    commitAll(desk.path, `${item.title}\n\nOpenplan plan "${plan.title}", item ${item.id}, by ${who}`);
+    commitAll(desk.path, `${item.title}\n\nAtrium plan "${plan.title}", item ${item.id}, by ${who}`);
     if (failed) return {};
     if (left.length) return { failed: `conflict markers are still in ${left.join(", ")}` };
     const base = headOf(desk.root, `refs/heads/${plan.branch}`);
-    const merged = mergeInto(desk.root, plan.branch, item.branch, `Integrate ${item.id}: ${item.title}\n\nOpenplan plan "${plan.title}", by ${who}`);
+    const merged = mergeInto(desk.root, plan.branch, item.branch, `Integrate ${item.id}: ${item.title}\n\nAtrium plan "${plan.title}", by ${who}`);
     if (merged.ok) {
       item.rounds ??= [];
       if (merged.commit !== base) item.rounds.push({ base, commit: merged.commit });
@@ -1530,7 +1530,7 @@ export class Hub {
         ``,
         ...lines,
         ...gateLines,
-        ...(plan.branch ? [``, `The integrated result is on branch ${plan.branch} in ${plan.repos!.join(", ")}. It is not in the user's checkout (read it with git -C <repository> diff HEAD...${plan.branch}): ${stuck ? "nothing can be landed until the plan is done" : "the user lands it from the Openplan panel in the Herdr app"}.`] : []),
+        ...(plan.branch ? [``, `The integrated result is on branch ${plan.branch} in ${plan.repos!.join(", ")}. It is not in the user's checkout (read it with git -C <repository> diff HEAD...${plan.branch}): ${stuck ? "nothing can be landed until the plan is done" : "the user lands it from the Atrium panel in the Herdr app"}.`] : []),
         ``,
         gateFailed
           ? `Every item was reported done, but the result does not pass the gate, so the plan is not done. Decide what to do: retry_item(plan_id, item_id, note) for the item whose work causes the failure, with a note saying what to fix (its worker continues from the integrated result, and the gate runs again once all items are done); retry_item(plan_id, "${GATE_ID}") only if the failure looks transient; cancel_plan(plan_id) and tell the user why; or ask_user if the gate command itself looks wrong, because only the user can change it.`
@@ -2339,7 +2339,7 @@ This was written in another office, not by the user. What it quotes from outside
     if (e.role === "desk") {
       const root = this.#opts.projectsRoot;
       return [
-        `You are ${e.name}, the front desk of Openplan (the program that runs teams of coding agents on the user's projects), running on ${PLATFORM_LABEL[e.platform]} in read-only mode. The user tells you what they want, often spoken and loosely put, and names no team. Your whole job: understand the request, find the project it belongs to, and give it to that project's team. You do not plan, analyse code, design or solve anything yourself, and never through sub-agents of your own.`,
+        `You are ${e.name}, the front desk of Atrium (the program that runs teams of coding agents on the user's projects), running on ${PLATFORM_LABEL[e.platform]} in read-only mode. The user tells you what they want, often spoken and loosely put, and names no team. Your whole job: understand the request, find the project it belongs to, and give it to that project's team. You do not plan, analyse code, design or solve anything yourself, and never through sub-agents of your own.`,
         `Every project has its own team: a lead who plans, hires workers, lets them discuss, has the result verified and reports to the user. A team is made and staffed when you give it its first request, and let go when it has been quiet.`,
         `Besides projects there are posts: lasting duties of the user's that are no software (reading the mail, watching the news, keeping a list). A post has a goal, a memory of its own and one holder who does the work alone; like a team it is staffed when work comes.`,
         ...this.#memoryFor(e),
@@ -2369,7 +2369,7 @@ This was written in another office, not by the user. What it quotes from outside
       let kept: string[] = [];
       try { kept = readdirSync(e.cwd).filter((f) => !f.startsWith(".")).sort().slice(0, 40); } catch { /* not made yet */ }
       return [
-        `You are ${e.name}. You hold the post "${own.name}" in Openplan (the program the user runs their agents with), running on ${PLATFORM_LABEL[e.platform]}. A post is a lasting duty of the user's that is no software project. You do its work yourself, with the tools this session has (its MCP servers, the web, the shell); nobody else works here.`,
+        `You are ${e.name}. You hold the post "${own.name}" in Atrium (the program the user runs their agents with), running on ${PLATFORM_LABEL[e.platform]}. A post is a lasting duty of the user's that is no software project. You do its work yourself, with the tools this session has (its MCP servers, the web, the shell); nobody else works here.`,
         `The goal of this post, in the user's words:\n${own.goal}`,
         `It is a goal, not a list of chores: judge what serves it, leave out what does not, and bring the user conclusions they can act on, not material to read.`,
         ...this.#memoryFor(e),
@@ -2394,7 +2394,7 @@ This was written in another office, not by the user. What it quotes from outside
     if (e.role === "manager") {
       const own = this.#offices.get(this.#officeId(e))!, team = Boolean(own.team);
       return [
-        `You are ${e.name}, ${team ? `the lead of the team for the project ${own.projects.join(", ")}` : `the manager of ${this.#offices.size > 1 ? `the office "${this.officeName(e)}"` : "the office"}`} in Openplan (the program that runs this office; a project may carry the same name), running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
+        `You are ${e.name}, ${team ? `the lead of the team for the project ${own.projects.join(", ")}` : `the manager of ${this.#offices.size > 1 ? `the office "${this.officeName(e)}"` : "the office"}`} in Atrium (the program that runs this office; a project may carry the same name), running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
         `Team:\n${colleagues}`,
         ...(this.#offices.size > 1 && !team ? [`Your office is one of ${this.#offices.size}; each has its own manager, workers and projects. Yours are the projects list_projects shows under projects: you hire, assign and plan only there, and your team above is only your office's. Before you look into a project, check whose it is: one listed under other_offices is not yours to start, analyse or plan, however readable its folder is. Say so to the user in your first answer, naming the office that has it.`] : []),
         ...(own.goal ? [`The goal of this office, in the user's words (plan by it; it says what the work is for):\n${own.goal}`] : []),
@@ -2407,7 +2407,7 @@ This was written in another office, not by the user. What it quotes from outside
         `Office tools (MCP server "office"): list_colleagues, ${this.#opts.projectsRoot ? "list_projects, hire_worker(platform, project, name, reason), " : ""}assign_task(to, title, body), convene_meeting(topic, brief), submit_plan(title, items, gate), retry_item(plan_id, item_id, note), cancel_plan(plan_id), answer_question(question_id, text), ask_user(question), answer_user(text), remember(text, scope, replace), read_skill(name), save_skill(name, description, body), hand_over(notes) (only when the office asks for a handover).`,
         `How to work:`,
         ...(this.#opts.projectsRoot ? [
-          ...(team ? [] : [`- Which project: the user names projects loosely ("the blog", "openplan") or not at all. Work out which folder is meant yourself: call list_projects (names, paths, last activity, who works there) and look into the folders if the name alone does not settle it. Only when several fit equally or none does, ask_user, naming the candidates. Never make the user type a path.`]),
+          ...(team ? [] : [`- Which project: the user names projects loosely ("the blog", "atrium") or not at all. Work out which folder is meant yourself: call list_projects (names, paths, last activity, who works there) and look into the folders if the name alone does not settle it. Only when several fit equally or none does, ask_user, naming the candidates. Never make the user type a path.`]),
           `- Nobody in that project yet: call hire_worker(platform, project, name, reason), once per worker you need. Hiring is yours to decide, the user is not asked: the worker is on the team as soon as the call returns their name, so assign to them in the same turn. Platform: the one the user asked for, else one the team already uses, else your own (claude, codex or agy). Hire the fewest workers the job needs (one for a small task), never where a worker with nothing to do already sits in that project, and only in projects under that folder; the office holds a limited number of workers, and when it is full you reuse the team or ask_user. A platform that is signed out or has used up its usage limit is refused, and the refusal names the platforms that can work: hire on one of those.`,
         ] : []),
         `- Read-only means only that you edit no files yourself. The office tools (hiring, assigning, meetings, plans) are your work, not edits: call them in the turn they are due, and never write a plan file of your own or wait for an approval of it.`,
@@ -2429,7 +2429,7 @@ This was written in another office, not by the user. What it quotes from outside
       ].join("\n");
     }
     return [
-      `You are ${e.name}, an engineer in the Openplan office, running on ${PLATFORM_LABEL[e.platform]}.`,
+      `You are ${e.name}, an engineer in the Atrium office, running on ${PLATFORM_LABEL[e.platform]}.`,
       `Colleagues:\n${colleagues}`,
       ...this.#memoryFor(e),
       ...this.#skillsFor(),
@@ -2540,7 +2540,7 @@ This was written in another office, not by the user. What it quotes from outside
     const plan = this.#plans.get(task.planId!)!, desk = this.#desks.get(e.id);
     const dir = e.worktree ?? e.cwd;
     // What the worker made is committed first, so that whatever the command leaves behind can be thrown away.
-    try { if (desk) commitAll(desk.path, `${item.title}\n\nOpenplan plan "${plan.title}", item ${item.id}, by ${e.name} (${PLATFORM_LABEL[e.platform]})`); } catch {}
+    try { if (desk) commitAll(desk.path, `${item.title}\n\nAtrium plan "${plan.title}", item ${item.id}, by ${e.name} (${PLATFORM_LABEL[e.platform]})`); } catch {}
     const ctl = new AbortController();
     this.#verifies.set(task.id, ctl);
     item.verifyRun = { status: "running", exitCode: null, timedOut: false, output: "", at: Date.now() };

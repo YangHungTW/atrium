@@ -1,13 +1,13 @@
-# Openplan
+# Atrium
 
-An outer loop for AI coding agents from different vendors. Openplan does not write code: a
+An outer loop for AI coding agents from different vendors. Atrium does not write code: a
 manager agent plans, worker agents in their own git worktrees do the work, and the hub in
 between schedules the plan, **proves the work itself**, follows it until it can be landed,
 and comes to you only for what is yours to decide.
 
 Every agent runs as its vendor's own interactive CLI in a terminal of
 [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`), the runtime under the
-[Herdr app](https://herdr.dev). You watch and answer the agents in the app; Openplan adds a
+[Herdr app](https://herdr.dev). You watch and answer the agents in the app; Atrium adds a
 panel there with what needs you and the office's settings. There is no other UI.
 
 | Platform | Started as | State |
@@ -26,28 +26,28 @@ panel there with what needs you and the office's settings. There is no other UI.
 ## Run
 
 ```sh
-node herdr-app/install.mjs            # once: the Openplan panel and the layout "openplan-office"
-herdr-app do layout.switch --name openplan-office
+node herdr-app/install.mjs            # once: the Atrium panel and the layout "atrium-office"
+herdr-app do layout.switch --name atrium-office
 npm start                             # the hub, http://127.0.0.1:4800
 npm test
 ```
 
-The installer copies the mod to `~/.config/herdr-app/mods/openplan` and writes the layout
-`openplan-office`: your installed `office` layout
+The installer copies the mod to `~/.config/herdr-app/mods/atrium` and writes the layout
+`atrium-office`: your installed `office` layout
 ([Office for Herdr](https://github.com/DustyPolk/herdr-office)) with the panel under the list
 of spaces, so the office keeps its full width (`--hub` and `--base` change the hub address and
 the layout it starts from; a layout without a list of spaces gets the panel to the right of
-the office, `--width` wide). Run it again after updating Openplan.
+the office, `--width` wide). Run it again after updating Atrium.
 
-Environment variables: `OPENPLAN_PORT` (default 4800), `OPENPLAN_DATA` (default `./data`),
-`OPENPLAN_PROJECTS` (the folder your projects live in; default: the first that exists of
+Environment variables: `ATRIUM_PORT` (default 4800), `ATRIUM_DATA` (default `./data`),
+`ATRIUM_PROJECTS` (the folder your projects live in; default: the first that exists of
 `~/Projects`, `~/projects`, `~/code`, `~/src`, `~/dev`, `~/Developer`, `~/workspace`, else your
-home folder; see [Finding the project](#finding-the-project)), `OPENPLAN_MAX_WORKERS` (how
+home folder; see [Finding the project](#finding-the-project)), `ATRIUM_MAX_WORKERS` (how
 many workers the office may hold before the manager stops hiring by itself; default 8),
-`OPENPLAN_WORKTREES=0` to let everyone work in the project directory itself (see
-[Worktrees and landing](#worktrees-and-landing)), `OPENPLAN_GATE_TIMEOUT` (seconds, default 600)
-for a gate or verify command, `OPENPLAN_ACCOUNTS=0` to stop the hub asking the CLIs whether
-they are signed in, `OPENPLAN_HC_SESSION` for an hc session apart from your own core.
+`ATRIUM_WORKTREES=0` to let everyone work in the project directory itself (see
+[Worktrees and landing](#worktrees-and-landing)), `ATRIUM_GATE_TIMEOUT` (seconds, default 600)
+for a gate or verify command, `ATRIUM_ACCOUNTS=0` to stop the hub asking the CLIs whether
+they are signed in, `ATRIUM_HC_SESSION` for an hc session apart from your own core.
 
 The hub binds to localhost only and has no authentication. One hub runs per data folder: a
 second one started on the same folder is refused and names the first.
@@ -55,7 +55,7 @@ second one started on the same folder is refused and names the first.
 ## How it works
 
 ```
-Herdr app ── Openplan panel ──HTTP──▶  hub (src/hub)  ──hc──▶  one terminal per agent
+Herdr app ── Atrium panel ──HTTP──▶  hub (src/hub)  ──hc──▶  one terminal per agent
                                          ▲                         │
                                          └──HTTP── office MCP bridge ◀──┘  (tools every agent gets)
 ```
@@ -72,7 +72,7 @@ Herdr app ── Openplan panel ──HTTP──▶  hub (src/hub)  ──hc─�
   `send_message`, `report_done`, `ask_manager` and `propose`; the manager gets
   `list_colleagues`, `list_projects`, `hire_worker`, `assign_task`, `convene_meeting`,
   `submit_plan`, `retry_item`, `cancel_plan`, `answer_question` and `ask_user`.
-- **Panel** (`herdr-app/mods/openplan`). Lists what needs you (a plan to approve, a finished
+- **Panel** (`herdr-app/mods/atrium`). Lists what needs you (a plan to approve, a finished
   plan to land, a worker's question, an agent stuck at a question in its terminal): open a row
   to read it, answer with a button or in your own words (`gate: <command>`, a reason for
   sending a plan back, a reply). "settings" switches to the [settings](#settings). It reads
@@ -103,7 +103,7 @@ to you.
 You do not pick a project for the manager, and you do not type paths. Say "add a `--shout`
 flag to the greeting CLI" and the manager works out which folder that is:
 
-- `list_projects` gives it the projects under `OPENPLAN_PROJECTS`: every folder holding a
+- `list_projects` gives it the projects under `ATRIUM_PROJECTS`: every folder holding a
   `.git` up to two levels down (so `clients/acme/site` is found, a project's submodules are
   not), plus top-level folders without a repository, each with its last activity and the
   workers already there. Hidden folders, `node_modules` and the like, and symlinks are
@@ -118,22 +118,22 @@ flag to the greeting CLI" and the manager works out which folder that is:
   land it (in a folder that is not a git checkout there is no worktree: it edits the files
   in place).
 - What keeps the manager's hiring in bounds is the hub, not the manager's judgement:
-  it hires only in folders inside `OPENPLAN_PROJECTS` (not the folder itself, and not a
+  it hires only in folders inside `ATRIUM_PROJECTS` (not the folder itself, and not a
   path elsewhere on the disk: for those it has to ask you); it cannot hire on a
   platform that is signed out or out of quota (see [Accounts and limits](#accounts-and-limits));
-  it cannot grow the office past `OPENPLAN_MAX_WORKERS` workers (default 8, counting the ones you hired; your own
+  it cannot grow the office past `ATRIUM_MAX_WORKERS` workers (default 8, counting the ones you hired; your own
   hires through the form are not limited); and it is refused a hire where a worker of that
   platform already sits in that folder with nothing queued or running. A name is given
   out once (people are addressed by it), so a hire under a name someone already has is
   refused, for the manager and in the form alike. Fire workers you no longer need: nothing
   fires them automatically, and each one is a running agent process.
-- The hire form takes the same names: type `openplan` (it completes from the list) or a
+- The hire form takes the same names: type `atrium` (it completes from the list) or a
   path. A name that matches nothing, or more than one project, is refused with the
   candidates rather than guessed.
 
 The manager's read-only mode is the vendor's, not a sandbox of ours: it can read whatever
 your account can read under the folder it starts in, and what it reads goes to that vendor
-as model input, like any file an agent opens. Point `OPENPLAN_PROJECTS` at a narrower
+as model input, like any file an agent opens. Point `ATRIUM_PROJECTS` at a narrower
 folder if your projects folder holds things you would not show an agent.
 
 Checked with real agents on 2026-11-12 (a Codex manager over a folder of three projects): an
@@ -199,7 +199,7 @@ Two agents editing one directory overwrite each other and run tests against half
 work, so a worker hired in a git project does not work in your checkout. It gets its own
 linked worktree under `<data>/worktrees/` and the hub does all the git:
 
-- **Plan items.** A plan gets a branch `openplan/plan-<id>` (created from your current HEAD
+- **Plan items.** A plan gets a branch `atrium/plan-<id>` (created from your current HEAD
   when its first item starts). Each item starts on its own branch cut from the plan branch, so
   it already contains every item finished before it. When the worker's turn ends the hub
   commits what it left and merges the item into the plan branch (with `git merge-tree`, so no
@@ -213,7 +213,7 @@ linked worktree under `<data>/worktrees/` and the hub does all the git:
   dependents block and the manager hears as usual). A failed item keeps its work on its item
   branch and a retry continues from there.
 - **Other tasks** (direct assignments, messages) are committed on the worker's own branch
-  `openplan/desk-<name>-<id>`, which restarts from your HEAD whenever it holds nothing unlanded.
+  `atrium/desk-<name>-<id>`, which restarts from your HEAD whenever it holds nothing unlanded.
 - **Landing is yours.** Nothing reaches your checkout by itself. A finished plan is listed
   in the panel with a **land** button (`POST /api/land` with `planId`, or with `employeeId` for
   a worker's own branch). Land runs a normal `git merge` of that branch into whatever you have
@@ -223,9 +223,9 @@ linked worktree under `<data>/worktrees/` and the hub does all the git:
 
 Things to know:
 
-- The hub's commits on `openplan/*` branches are made with `--no-verify` and without GPG
+- The hub's commits on `atrium/*` branches are made with `--no-verify` and without GPG
   signing (nobody is there to answer a hook or a passphrase prompt), under your git identity
-  (or `Openplan <openplan@localhost>` when none is configured). The Land merge itself is an
+  (or `Atrium <atrium@localhost>` when none is configured). The Land merge itself is an
   ordinary merge in your repository: your hooks and signing settings apply.
 - A fresh worktree has only tracked files. `node_modules`, `.env` and build output are not
   there; a worker that needs them has to install or build first.
@@ -279,7 +279,7 @@ How the gate runs:
   output, so the command has to include its own setup (`npm ci && npm test`). Without
   worktrees it runs in the project directory itself.
 - `CI=1` is set, stdin is closed, and the command is killed with everything it started after
-  `OPENPLAN_GATE_TIMEOUT` seconds (default 600). The last 8000 characters of output are kept.
+  `ATRIUM_GATE_TIMEOUT` seconds (default 600). The last 8000 characters of output are kept.
 - While it runs the plan is `gating`. A failure (non-zero exit, time limit, could not start)
   leaves the plan `blocked`, and a blocked plan cannot be landed. The manager gets the command, the exit code
   and the end of the output, and can `retry_item(plan_id, item_id, note)` on the item that
@@ -344,7 +344,7 @@ like to the others. Instead they are registered there once:
 node herdr-app/install.mjs --agy     # undo: agy mcp remove office
 ```
 
-That is your configuration, so Openplan does not write it by itself; until you have, agy is
+That is your configuration, so Atrium does not write it by itself; until you have, agy is
 shown as not available, with this command. The hub looks each time, so nothing needs a restart.
 
 - Every agy on the computer then starts the server "office". It learns who it is from the
@@ -404,7 +404,7 @@ and git.
 
 Unified or side by side; light or dark follows the system, or choose with the Theme button; it fits a phone. The
 hub listens on this computer only: to read the page from another device, put a private tunnel
-in front of it and name the tunnel's host in `OPENPLAN_HOSTS` (comma-separated). The hub
+in front of it and name the tunnel's host in `ATRIUM_HOSTS` (comma-separated). The hub
 refuses requests that name any other host or come from another site's page.
 
 ## The office in a browser
@@ -446,7 +446,7 @@ here can instruct, land and merge. From another device there are two ways.
 
 - **A private connection**: an SSH forward (`ssh -N -L 4800:127.0.0.1:4800 you@the-mac`, then
   open `http://127.0.0.1:4800/` on that device), or a private network such as Tailscale with
-  the name it gives in `OPENPLAN_HOSTS`. Encrypted, and nothing to set up in the hub.
+  the name it gives in `ATRIUM_HOSTS`. Encrypted, and nothing to set up in the hub.
 - **The network it is on, with a password**: in the page's Settings, under *Other computers*,
   choose a password (10 characters or more) and turn the switch on. The hub then listens on
   every address; another computer opens `http://<the-mac>.local:4800/` and signs in. A session
@@ -477,7 +477,7 @@ way"). From them:
 - A manager is given the latest findings of its office as lessons whenever it is instructed,
   what you sent back first, and is told to plan against them.
 - A landed plan is written as one line into the project's `.claude/ledger.jsonl` when the
-  project keeps one (the harness format; `agent: "openplan"`, `source: "openplan"`, with
+  project keeps one (the harness format; `agent: "atrium"`, `source: "atrium"`, with
   `findings` and `sent_back`). A project without that file is left alone.
 
 **Routines.** An instruction a manager is given every day at a time of day, as if you had

@@ -9,7 +9,7 @@ import { tmp } from "./repo.ts";
 
 /** A small MCP server: it reads mail, could send it, and says which secret it was started with. */
 function server(): string {
-  const file = join(tmp("openplan-mcp-"), "server.mjs");
+  const file = join(tmp("atrium-mcp-"), "server.mjs");
   writeFileSync(file, `
 import { createInterface } from "node:readline";
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
@@ -25,7 +25,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (m.method === "tools/call") {
     const { name, arguments: a } = m.params;
     if (name === "mail_search") return out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "found: " + a.query }] } });
-    if (name === "whoami") return out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "token=" + (process.env.FAKE_TOKEN ?? "") + " home=" + (process.env.OPENPLAN_SECRET_OF_THE_HUB ?? "none") }] } });
+    if (name === "whoami") return out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "token=" + (process.env.FAKE_TOKEN ?? "") + " home=" + (process.env.ATRIUM_SECRET_OF_THE_HUB ?? "none") }] } });
     return out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "sent" }] } });
   }
 });
@@ -50,7 +50,7 @@ test("reads: a tool is opened by itself only when it clearly reads", () => {
 });
 
 test("a connection: started by the hub with what the user filled in, only its reading tools open, and only to the offices named", async () => {
-  process.env.OPENPLAN_SECRET_OF_THE_HUB = "do-not-leak";
+  process.env.ATRIUM_SECRET_OF_THE_HUB = "do-not-leak";
   const w = world(), c = w.make();
   try {
     assert.deepEqual(c.catalog.map((x) => [x.source, x.connected, x.once]), [["kind:fake", 0, false], ["file:local", 0, true], ["file:broken", 0, true]]);
@@ -96,7 +96,7 @@ test("a connection: started by the hub with what the user filled in, only its re
       again.remove(mail.id);
       assert.deepEqual(again.list, []);
     } finally { again.close(); }
-  } finally { c.close(); delete process.env.OPENPLAN_SECRET_OF_THE_HUB; }
+  } finally { c.close(); delete process.env.ATRIUM_SECRET_OF_THE_HUB; }
 });
 
 test("a connection that does not start is kept, with why, and can be tried again", async () => {
@@ -142,7 +142,7 @@ test("a service with accounts: one service, a connection per account found on th
 });
 
 test("the built-in services: Gmail offers the accounts signed in on this computer, LINE is there once its connector is installed", () => {
-  const home = tmp("openplan-home-"), data = tmp("openplan-data-");
+  const home = tmp("atrium-home-"), data = tmp("atrium-data-");
   for (const d of [".gmail-mcp-work", ".gmail-mcp-personal", ".gmail-mcp-empty"]) mkdirSync(join(home, d));
   writeFileSync(join(home, ".gmail-mcp-work", "token.json"), "{}");
   writeFileSync(join(home, ".gmail-mcp-personal", "token.json"), "{}");
@@ -197,12 +197,12 @@ test("signing in from the page: it goes on by itself, says how it stands, and en
 });
 
 test("Gmail from the page: the user's own OAuth client, Google's page, the answer taken on this computer, the token left for the connector", async () => {
-  const home = tmp("openplan-home-");
+  const home = tmp("atrium-home-");
   mkdirSync(join(home, ".gmail-mcp-work"));
   writeFileSync(join(home, ".gmail-mcp-work", "credentials.json"), JSON.stringify({ installed: { client_id: "cid", client_secret: "csecret", redirect_uris: ["http://localhost"] } }));
   const asked: URLSearchParams[] = [];
   const net = (async (_url: string, init: any) => { asked.push(new URLSearchParams(String(init.body))); return new Response(JSON.stringify({ access_token: "at", refresh_token: "rt", scope: "s", token_type: "Bearer", expires_in: 3600 })); }) as unknown as typeof fetch;
-  const signIn = kinds(tmp("openplan-data-"), home, net).find((k) => k.id === "gmail")!.signIn!;
+  const signIn = kinds(tmp("atrium-data-"), home, net).find((k) => k.id === "gmail")!.signIn!;
   await assert.rejects(signIn.start({ account: "../etc" }, { say() {}, open() {} }), /lowercase letters, digits and dashes/);
 
   let url = "";
@@ -223,6 +223,6 @@ test("Gmail from the page: the user's own OAuth client, Google's page, the answe
   assert.equal(statSync(join(dir, "token.json")).mode & 0o777, 0o600);
   assert.equal(signIn.again({ dir }).account, "family");
 
-  const bare = tmp("openplan-home-");
-  await assert.rejects(kinds(tmp("openplan-data-"), bare, net).find((k) => k.id === "gmail")!.signIn!.start({ account: "x" }, { say() {}, open() {} }), /no Google OAuth client is set up/);
+  const bare = tmp("atrium-home-");
+  await assert.rejects(kinds(tmp("atrium-data-"), bare, net).find((k) => k.id === "gmail")!.signIn!.start({ account: "x" }, { say() {}, open() {} }), /no Google OAuth client is set up/);
 });
