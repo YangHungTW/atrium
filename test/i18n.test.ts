@@ -84,3 +84,13 @@ test("connections: the page is served with the others, and changed on the office
   for (const text of ["Connect", "3 of 19 tools open", "2 offices", "Open gmail_send on mail? It can change things in that account, and whoever may use this connection may then use it without asking you.", "Disconnect mail? What signed it in is dropped from the office."]) assert.notEqual(I18N.tr(text), text, text);
   I18N.lang = "en";
 });
+
+test("the script of every page parses", () => {
+  // The pages are served from disk as they are: one stray brace and a page stays on "Loading…".
+  for (const page of ["office", "review", "skills", "connect", "login"]) {
+    const html = readFileSync(new URL(`../src/hub/${page}.html`, import.meta.url), "utf8");
+    const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    assert.ok(scripts.length, `${page} has a script`);
+    for (const s of scripts) assert.doesNotThrow(() => new Function(s), `${page}.html`);
+  }
+});

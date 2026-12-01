@@ -316,9 +316,9 @@ try { open.settings = localStorage.getItem("atrium-settings-open") === "1"; } ca
 async function load() {
   try {
     if (root === null) root = (await api("/api/projects")).root || "";
-    const [needs, state, settings, routines, record, login, memory] = await Promise.all([api("/api/needs"), api("/api/state"), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login"), api("/api/memory")]);
+    const [needs, state, settings, routines, record, login, memory, read] = await Promise.all([api("/api/needs"), api("/api/state"), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login"), api("/api/memory"), api("/api/read")]);
     I18N.lang = settings.settings.language; document.documentElement.lang = I18N.lang;
-    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, record: record.record, login, memory: memory.memory, skills: memory.skills };
+    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, read: read.read, record: record.record, login, memory: memory.memory, skills: memory.skills };
     failed = null;
   } catch (e) {
     failed = e.message || String(e);
@@ -329,7 +329,7 @@ async function load() {
 
 let painted = "";
 function paint() {
-  const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.settings, D.platforms, D.routines, D.memory, D.skills], failed, open, theme(), picked, inside, D && D.record, D && D.login]);
+  const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.settings, D.platforms, D.routines, D.memory, D.skills, D.read], failed, open, theme(), picked, inside, D && D.record, D && D.login]);
   if (now === painted) return;
   painted = now;
   const inTerm = Boolean(live && live.host.contains(document.activeElement));
@@ -890,23 +890,31 @@ const entry = (t, who, openIt, fresh) => h("details", { class: "line small", sty
 // Right under where the user asks: what they asked, newest first, and what came back. An
 // answer they have not opened yet is marked and open; which ones they have read is this
 // browser's own note (the first time, everything already there counts as read).
+// What has been read is the hub's note, so a phone and a computer agree. What this browser
+// noted for itself before that is handed over once.
 let readIds = null;
 const ended = (t) => t.status === "done" || t.status === "failed";
+function known() {
+  if (!readIds) {
+    readIds = new Set(D.read);
+    let kept = null;
+    try { kept = JSON.parse(localStorage.getItem("atrium-read") || "null"); localStorage.removeItem("atrium-read"); } catch {}
+    const own = (Array.isArray(kept) ? kept : []).filter((id) => !readIds.has(id));
+    if (own.length) markRead(own);
+  } else for (const id of D.read) readIds.add(id);
+  return readIds;
+}
 function unread() {
   if (!D) return [];
-  if (!readIds) {
-    let kept = null;
-    try { kept = JSON.parse(localStorage.getItem("atrium-read") || "null"); } catch {}
-    readIds = new Set(Array.isArray(kept) ? kept : D.state.tasks.filter((t) => (t.createdBy === "user" || t.forTask) && ended(t)).map((t) => t.id));
-    if (!Array.isArray(kept)) markRead([]);
-  }
+  known();
   return askedOf("user").flatMap(answersTo).filter((t) => ended(t) && !readIds.has(t.id));
 }
 function markRead(ids) {
   for (const id of ids) readIds.add(id);
-  try { localStorage.setItem("atrium-read", JSON.stringify([...readIds].slice(-600))); } catch {}
+  if (!ids.length) return;
+  api("/api/read", { ids }).catch(() => {});
   // What has been read is not part of what the hub sent: the page is drawn again for it.
-  if (ids.length) setTimeout(() => { painted = null; paint(); }, 0);
+  setTimeout(() => { painted = null; paint(); }, 0);
 }
 // ---- the reports ------------------------------------------------------------------------
 // What the routines found, apart from the conversation: one card each, newest first, closed
@@ -921,11 +929,7 @@ const routineOf = (t) => D.routines.find((r) => r.id === t.report?.routineId)?.n
 const gist = (t) => t.report?.summary || ((t.summary || "").split("\n").map((l) => l.replace(/^[#>\s*-]+|[*`_]/g, "").trim()).find(Boolean) || "").slice(0, 110);
 function unreadReports() {
   if (!D) return [];
-  unread();
-  // The first time this browser sees the reports, what is already there counts as read.
-  let seen = null;
-  try { seen = localStorage.getItem("atrium-reports"); } catch {}
-  if (!seen) { try { localStorage.setItem("atrium-reports", "1"); } catch {} for (const t of D.state.tasks) if (t.createdBy === "routine" && ended(t)) readIds.add(t.id); markRead([]); }
+  known();
   return found().filter((t) => ended(t) && !t.quiet && !readIds.has(t.id));
 }
 function reports() {

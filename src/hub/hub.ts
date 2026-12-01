@@ -159,6 +159,8 @@ export class Hub {
   #settings: Settings;
   #offices = new Map<string, Office>();
   #routines: Routine[] = [];
+  /** What the user has read or dealt with (task ids; "did:" + id for what was to be done): the same on every screen they use. */
+  #read: string[] = [];
   /** What the office remembers, as text: "global" for everyone, an office's id for that office. */
   #memory: Record<string, string> = {};
   #skills: Skill[] = [];
@@ -184,6 +186,9 @@ export class Hub {
     for (const q of opts.store.listQuestions()) this.#questions.set(q.id, q);
     this.#settings = loadSettings(opts.store.get("settings"));
     this.#routines = opts.store.get<Routine[]>("routines") ?? [];
+    // The first time, everything that has already ended counts as read: only what comes from now on is new.
+    this.#read = opts.store.get<string[]>("read") ?? opts.store.listTasks().filter((t) => t.status === "done" || t.status === "failed").map((t) => t.id).slice(-3000);
+    if (!opts.store.get<string[]>("read")) opts.store.set("read", this.#read);
     this.#memory = opts.store.get<Record<string, string>>("memory") ?? {};
     this.#skills = opts.store.get<Skill[]>("skills") ?? [];
     this.#referrals = opts.store.get<Referral[]>("referrals") ?? [];
@@ -687,6 +692,20 @@ export class Hub {
   // What the user wants done every day without saying so each time (look for failing tests,
   // stale branches, dependency updates): an instruction that an office's manager is given at
   // a time of day. It goes the way of any instruction: the manager plans, the user approves.
+
+  get read(): string[] {
+    return this.#read;
+  }
+
+  /** The user has read these, on whichever screen. */
+  markRead(ids: unknown): string[] {
+    const have = new Set(this.#read), more = (Array.isArray(ids) ? ids : []).filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 80 && !have.has(x)).slice(0, 1000);
+    if (more.length) {
+      this.#read = [...this.#read, ...new Set(more)].slice(-3000);
+      this.#opts.store.set("read", this.#read);
+    }
+    return this.#read;
+  }
 
   get routines(): (Routine & { office: string; when: string })[] {
     return this.#routines.map((r) => ({ ...r, office: this.officeName(r), when: whenText(r) }));

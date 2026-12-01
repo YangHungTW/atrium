@@ -185,6 +185,12 @@ test("a routine is given to its office's manager once a day, at its time, and ke
   assert.deepEqual(again.routines.map((x) => [x.at, x.enabled, x.lastRun]), [["03:05", false, "2026-11-21 03:05"]]);
   again.removeRoutine(r.id);
   assert.deepEqual(again.routines, []);
+
+  // What the user has read is the hub's note: nothing was there when it first started, later marks are kept once, across a restart.
+  assert.deepEqual(hub.read, []);
+  assert.deepEqual(hub.markRead(["a", "did:a", "a", 7, ""]), ["a", "did:a"]);
+  assert.deepEqual(hub.markRead("a"), ["a", "did:a"]);
+  assert.deepEqual(new Hub({ store, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => new Fake(p) }).read, ["a", "did:a"]);
 });
 
 // ---- a pull request, followed until it is green --------------------------------
