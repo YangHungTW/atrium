@@ -57,10 +57,12 @@ details.card > summary::-webkit-details-marker { display: none; }
 .muted { color: var(--muted); } .small { font-size: 13px; }
 pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.55 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
 .note { border-radius: 8px; padding: 8px 12px; background: var(--info-bg); } .note.bad { background: var(--bad-bg); }
+.loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12vh 16px; color: var(--muted); font-size: 13px; }
+.loading img { display: block; }
 </style>
 </head>
 <body>
-<div id="app"><main><div class="muted">Loading…</div></main></div>
+<div id="app"><main><div class="loading"><img src="/icon-loading.svg" width="84" height="84" alt=""><div>Loading…</div></div></main></div>
 <script src="/i18n.js"></script>
 <script>
 "use strict";
@@ -147,7 +149,7 @@ function render() {
       h("div", { class: "row" }, search, skills ? h("span", { class: "muted small" }, tr(list.length + " of " + skills.length + " shown")) : null,
         adding ? null : h("button", { class: "primary", onclick: () => { adding = true; render(); } }, "New skill")),
       adding ? newCard() : null,
-      skills === null ? h("div", { class: "muted" }, "Loading…")
+      skills === null ? h("div", { class: "loading" }, h("img", { src: "/icon-loading.svg", width: 84, height: 84, alt: "" }), h("div", {}, "Loading…"))
         : !skills.length ? h("div", { class: "card muted" }, "No skills yet. Add one here, or tell an agent \"keep this as a skill\" after it did something the way you want it done.")
         : !list.length ? h("div", { class: "card muted" }, "Nothing matches.")
         : list.map(card)));

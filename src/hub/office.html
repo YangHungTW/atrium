@@ -195,13 +195,16 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 .termnote { display: flex; gap: 10px; align-items: center; padding: 6px 12px; background: #1b2027; color: #c9d1da; font-size: 12px; }
 .termnote { flex-wrap: wrap; }
 .termnote > button { margin-left: auto; }
+.loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12vh 16px; color: var(--muted); font-size: 13px; }
+.loading img { display: block; }
+.page > .loading { grid-column: 1 / -1; }
 </style>
 <link rel="stylesheet" href="/vendor/xterm/xterm.css">
 </head>
 <body>
 <div id="top"></div>
 <div id="scene"></div>
-<div id="app"><div class="page"><div class="muted">Loading…</div></div></div>
+<div id="app"><div class="page"><div class="loading"><img src="/icon-loading.svg" width="84" height="84" alt=""><div>Loading…</div></div></div></div>
 <div id="toast"></div>
 <script src="/i18n.js"></script>
 <script src="/office-scene.js"></script>

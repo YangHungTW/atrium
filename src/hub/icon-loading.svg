@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- The mark, drawn again and again while a page loads: from the core a line goes out to each of
+       the three, its node lights up, and its arc of the ring follows. No background: it sits on the page. -->
+  <defs>
+    <linearGradient id="ring" gradientUnits="userSpaceOnUse" x1="116" y1="116" x2="396" y2="396">
+      <stop offset="0" stop-color="#3fd6f5"/>
+      <stop offset=".55" stop-color="#5b8cff"/>
+      <stop offset="1" stop-color="#a66bff"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .line, .arc { fill: none; stroke: url(#ring); stroke-linecap: round; animation: 2.4s ease-in-out infinite backwards; }
+    .line { stroke-width: 14; stroke-dasharray: 112; animation-name: line; }
+    .arc { stroke-width: 30; stroke-dasharray: 186; animation-name: arc; }
+    .node { fill: none; stroke: url(#ring); stroke-width: 16; transform-box: fill-box; transform-origin: center; animation: node 2.4s ease-in-out infinite backwards; }
+    .core { fill: url(#ring); transform-box: fill-box; transform-origin: center; animation: core 2.4s ease-in-out infinite; }
+    .n1 { animation-delay: 0s; } .n2 { animation-delay: .35s; } .n3 { animation-delay: .7s; }
+    .line.n1 { animation-delay: 0s; } .node.n1 { animation-delay: .22s; } .arc.n1 { animation-delay: .32s; }
+    .line.n2 { animation-delay: .35s; } .node.n2 { animation-delay: .57s; } .arc.n2 { animation-delay: .67s; }
+    .line.n3 { animation-delay: .7s; } .node.n3 { animation-delay: .92s; } .arc.n3 { animation-delay: 1.02s; }
+    @keyframes line { 0% { stroke-dashoffset: 112; opacity: .9; } 14% { stroke-dashoffset: 0; } 62% { stroke-dashoffset: 0; opacity: .6; } 78%, 100% { stroke-dashoffset: 0; opacity: 0; } }
+    @keyframes arc { 0% { stroke-dashoffset: 186; opacity: 1; } 20% { stroke-dashoffset: 0; } 55% { stroke-dashoffset: 0; opacity: 1; } 72%, 100% { stroke-dashoffset: 0; opacity: 0; } }
+    @keyframes node { 0% { opacity: .18; transform: scale(.7); } 8% { opacity: 1; transform: scale(1.22); } 16% { transform: scale(1); } 60% { opacity: 1; transform: scale(1); } 76%, 100% { opacity: .18; transform: scale(.7); } }
+    @keyframes core { 0%, 100% { transform: scale(.86); } 12%, 28%, 44% { transform: scale(1); } 20%, 36% { transform: scale(.9); } 70% { transform: scale(1); } }
+    @media (prefers-reduced-motion: reduce) { .line, .arc, .node, .core { animation: none; } }
+  </style>
+  <path class="line n1" d="M256 256 L353 200"/>
+  <path class="line n2" d="M256 256 L256 368"/>
+  <path class="line n3" d="M256 256 L159 200"/>
+  <path class="arc n1" d="M394.6 236.5 A140 140 0 0 1 308.4 385.8"/>
+  <path class="arc n2" d="M203.6 385.8 A140 140 0 0 1 117.4 236.5"/>
+  <path class="arc n3" d="M169.8 145.7 A140 140 0 0 1 342.2 145.7"/>
+  <circle class="node n1" cx="377.2" cy="186" r="24"/>
+  <circle class="node n2" cx="256" cy="396" r="24"/>
+  <circle class="node n3" cx="134.8" cy="186" r="24"/>
+  <circle class="core" cx="256" cy="256" r="40"/>
+</svg>

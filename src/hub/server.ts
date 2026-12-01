@@ -61,7 +61,7 @@ const SCENE_SCRIPT = join(here, "office-scene.js");
 const LOGIN_PAGE = join(here, "login.html");
 // What lets a phone keep the office on its home screen as an app: the mark, in the sizes the
 // systems ask for, and the manifest. They say nothing about the office, so they need no session.
-const APP_FILES: Record<string, string> = { "/icon.svg": "image/svg+xml", "/icon-180.png": "image/png", "/icon-192.png": "image/png", "/icon-512.png": "image/png" };
+const APP_FILES: Record<string, string> = { "/icon.svg": "image/svg+xml", "/icon-loading.svg": "image/svg+xml", "/icon-180.png": "image/png", "/icon-192.png": "image/png", "/icon-512.png": "image/png" };
 /** Where iOS looks for the home-screen picture by itself, whatever the page says. */
 const APP_ALIASES: Record<string, string> = { "/apple-touch-icon.png": "/icon-180.png", "/apple-touch-icon-precomposed.png": "/icon-180.png" };
 const MANIFEST = JSON.stringify({

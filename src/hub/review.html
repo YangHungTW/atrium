@@ -125,10 +125,12 @@ td.none { background: var(--bg); }
 tr.comment td { padding: 6px 8px 8px 60px; background: var(--info-bg); white-space: normal; }
 .kw { color: var(--kw); } .str { color: var(--str); } .com { color: var(--com); font-style: italic; } .num { color: var(--num); }
 .empty { padding: 40px 16px; text-align: center; color: var(--muted); }
+.loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12vh 16px; color: var(--muted); font-size: 13px; }
+.loading img { display: block; }
 </style>
 </head>
 <body>
-<div id="app"><div class="empty">Loading…</div></div>
+<div id="app"><div class="loading"><img src="/icon-loading.svg" width="84" height="84" alt=""><div>Loading…</div></div></div>
 <script src="/i18n.js"></script>
 <script>
 "use strict";

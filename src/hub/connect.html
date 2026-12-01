@@ -66,10 +66,12 @@ h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-tra
 .tool { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
 .tool:first-of-type { border-top: 0; }
 .tool code { font: 13px var(--mono); white-space: nowrap; }
+.loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12vh 16px; color: var(--muted); font-size: 13px; }
+.loading img { display: block; }
 </style>
 </head>
 <body>
-<div id="app"><main><div class="muted">Loading…</div></main></div>
+<div id="app"><main><div class="loading"><img src="/icon-loading.svg" width="84" height="84" alt=""><div>Loading…</div></div></main></div>
 <script src="/i18n.js"></script>
 <script>
 "use strict";
@@ -198,7 +200,7 @@ function render() {
     h("main", {},
       h("div", { class: "muted small" }, "Your accounts and services, connected to the office. The office starts each one and keeps what signs it in; agents of every vendor use it through the office, and never see the sign-in. You choose which offices may use a connection, and which of its tools are open."),
       said ? h("div", { class: "note" + (said.bad ? " bad" : "") }, said.text) : null,
-      !D ? h("div", { class: "muted" }, "Loading…") : [
+      !D ? h("div", { class: "loading" }, h("img", { src: "/icon-loading.svg", width: 84, height: 84, alt: "" }), h("div", {}, "Loading…")) : [
         D.local ? null : h("div", { class: "note" }, "You are signed in from another computer: connections are shown here, and changed only on the computer the office runs on."),
         h("h3", {}, "Connected"),
         D.connections.length ? D.connections.map(connection) : h("div", { class: "card muted" }, "Nothing is connected yet."),
