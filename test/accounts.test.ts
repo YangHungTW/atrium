@@ -315,7 +315,7 @@ test("the manager is kept off an account whose window is used up and told where 
   const until = Date.now() + 3_600_000;
   const { hub } = quotaOffice({ windowMins: 300, usedPercent: 100, state: "reached", resetsAt: until });
   await hub.refreshAccounts();
-  const boss = await hub.hire({ platform: "claude", role: "manager" });
+  const boss = await hub.hire({ platform: "claude", role: "manager", name: "Boss" });
   const said = await hub.hireWorker(boss.id, "codex", "shop", "Otto");
   assert.match(said, /^Cannot hire on Codex: Codex's account has used up the five-hour limit, which starts over \S+.*\. Hire on another platform instead: claude \(Claude Code\) or agy \(Antigravity\)\.$/);
   assert.equal(hub.snapshot().employees.length, 1);

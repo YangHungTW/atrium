@@ -254,7 +254,7 @@ test("settings: a platform switched off or kept out of a role hires nobody; a de
   hub.updateSettings({ platforms: { agy: { enabled: false }, codex: { manager: false }, pi: { worker: false, model: "anthropic/claude-haiku-5-5" } } });
   await assert.rejects(hub.hire({ platform: "agy", cwd: "shop" }), /Antigravity is switched off in the office's settings/);
   await assert.rejects(hub.hire({ platform: "codex", role: "manager" }), /Codex is not to be used as a manager/);
-  const boss = await hub.hire({ platform: "pi", role: "manager" });
+  const boss = await hub.hire({ platform: "pi", role: "manager", name: "Boss" });
   assert.equal(boss.model, "anthropic/claude-haiku-5-5");
   assert.match(await hub.hireWorker(boss.id, "pi", "shop"), /^Cannot hire on Pi: Pi is not to be used as a worker.*Hire on claude or codex instead\.$/);
   assert.match(await hub.hireWorker(boss.id, "codex", "shop", "Jun"), /^Hired Jun \(Codex\)/);
