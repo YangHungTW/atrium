@@ -220,8 +220,13 @@ button.icon { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 
 button.icon svg { display: block; }
 @keyframes flash { from { box-shadow: 0 0 0 4px var(--accent); } to { box-shadow: 0 0 0 4px #0000; } }
 .person-picked { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
-#toast { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: min(92vw, 560px); z-index: 20; }
-#toast > div { background: var(--text); color: var(--bg); border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+/* The toast's place spans the screen and centres the note in it, so the note is as wide as its text up to 92% of the
+   screen (a place hung at the middle by its left edge would have only the right half to be wide in). It stands low;
+   high, under the header, where low would lie on the box to write in: always on a phone, where that box is the lower edge. */
+#toast { position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom)); z-index: 20; display: flex; justify-content: center; padding: 0 4vw; pointer-events: none; }
+#toast.high { bottom: auto; top: calc(var(--top, 56px) + 8px); }
+@media (max-width: 700px) { #toast { bottom: auto; top: calc(var(--top, 56px) + 8px); } }
+#toast > div { max-width: 560px; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; pointer-events: auto; cursor: pointer; background: var(--text); color: var(--bg); border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 #toast > div.bad { background: var(--bad); color: #fff; }
 /* Files to go with what is said: a button beside the box, and above it one line of what was chosen, which scrolls sideways and takes no room from the box. */
 button.attach { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; align-self: flex-end; color: var(--muted); }
@@ -331,12 +336,33 @@ async function api(path, body) {
   return j;
 }
 
+/** How long a refusal stays on the screen: seven seconds, and longer for one that takes longer to read, up to half a minute. */
+function lasts(text) { return Math.min(30000, Math.max(7000, String(text ?? "").length * 120)); }
+
+/** Whether two boxes on the screen share any of it. */
+function covers(a, b) { return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; }
+
+/** The toast stands low unless it would lie on the box to write in, its button or the files beside it: then it stands high. */
+function dodge() {
+  const box = document.getElementById("toast"), note = box.firstElementChild;
+  box.classList.remove("high");
+  if (!note) return;
+  const low = note.getBoundingClientRect();
+  box.classList.toggle("high", [...document.querySelectorAll(".composer, .tray")].some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && covers(low, r); }));
+}
+addEventListener("scroll", dodge, { passive: true });
+addEventListener("resize", dodge);
+// The page under the toast changes without being painted anew: a box grows with what is written in it, files are put beside it.
+new ResizeObserver(dodge).observe(document.getElementById("app"));
+
 let toastTimer;
 function toast(text, bad) {
   const box = document.getElementById("toast");
-  box.replaceChildren(h("div", { class: bad ? "bad" : "" }, text));
+  // A refusal stays long enough to be read (a long one longer), and goes at once when it is clicked.
+  box.replaceChildren(h("div", { class: bad ? "bad" : "", onclick: () => { clearTimeout(toastTimer); box.replaceChildren(); } }, text));
+  dodge();
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => box.replaceChildren(), bad ? 7000 : 2800);
+  toastTimer = setTimeout(() => box.replaceChildren(), bad ? lasts(text) : 2800);
 }
 
 /** Do something on the hub, say how it went, and read the office again. */
@@ -515,6 +541,7 @@ function paint() {
   widened.disconnect();
   for (const el of document.querySelectorAll("textarea[data-grow]")) { grow(el); widened.observe(el); }
   settleChat();
+  dodge();
   for (const [s, top] of scroll) { const p = document.querySelector(`pre[data-s="${CSS.escape(s)}"]`); if (p) p.scrollTop = top; }
   if (key && !stays) {
     const el = document.querySelector(`[data-k="${CSS.escape(key)}"]`);

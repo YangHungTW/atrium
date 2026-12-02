@@ -177,6 +177,8 @@ const I18N = (() => {
     "You have {#0} comment(s) that were not sent back. Merge branch {1} into your checkout now?": "你有 {0} 則意見還沒退回。現在把分支 {1} 合併進你的工作目錄？",
     "Merge branch {0} into your checkout now?": "現在把分支 {0} 合併進你的工作目錄？",
     "Landed: the plan's work is in your checkout.": "已合併：計畫的成果已在你的工作目錄裡。",
+    "could not land {0}: it conflicts with what your checkout has now, in {1}. Nothing was changed. The branch has to take in the checkout first: ask the manager to bring it up to date, then land again.": "無法合併 {0}：它和你工作目錄目前的內容有衝突，衝突的檔案是 {1}。什麼都沒有改動。這個分支要先併入工作目錄目前的內容：請主管把它更新到最新，再合併一次。",
+    "could not land {0} in {1}: {2}": "無法把 {0} 合併進 {1}：{2}",
     "Open pull request": "開 PR",
     "Push branch {0} to origin and open a pull request? This leaves your computer. The office then follows it through checks and review.": "把分支 {0} 推到 origin 並開 PR？這會把內容送出你的電腦。之後辦公室會跟著它走完檢查和審查。",
     "Pushed and opened as a pull request. The office follows it from here.": "已推送並開成 PR。接下來由辦公室跟進。",

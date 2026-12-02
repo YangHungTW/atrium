@@ -80,6 +80,18 @@ export function identity(dir: string): string[] {
 export const unmerged = (dir: string): string[] => git(dir, ["diff", "--name-only", "--diff-filter=U"]).split("\n").filter(Boolean);
 
 /**
+ * The files in which merging `source` into `target` would conflict; none when it merges.
+ * Asked of git merge-tree, so nothing is touched: no worktree, no index, no branch.
+ */
+export function clashes(root: string, target: string, source: string): string[] {
+  const r = tryGit(root, ["merge-tree", "--write-tree", "--name-only", "--no-messages", target, source]);
+  if (r.ok) return [];
+  const [tree, ...files] = r.out.split("\n").filter(Boolean);
+  if (!/^[0-9a-f]{40,64}$/.test(tree ?? "")) throw new Error(`git merge-tree failed in ${root}: ${r.err || r.out}`);
+  return files;
+}
+
+/**
  * Merge `source` into the branch `target` without checking either out (git merge-tree), so
  * no worktree is disturbed. On conflict nothing changes and the conflicted files are returned.
  */

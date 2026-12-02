@@ -14,7 +14,7 @@ import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
-import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged, type GitResult } from "./git.ts";
+import { ahead, branchExists, clashes, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged, type GitResult } from "./git.ts";
 import { runCommand, type CommandResult } from "./gate.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, resolveProject, type Project } from "./projects.ts";
@@ -1183,11 +1183,24 @@ export class Hub {
     return { rework: true };
   }
 
+  /**
+   * Merge `branch` into the checkout of `root`. A branch that conflicts with the checkout is
+   * refused before anything is touched, and the refusal names the files; whatever else stops
+   * the merge leaves the checkout as it was and says all git said.
+   */
   #land(root: string, branch: string, message: string): string {
+    const files = clashes(root, "HEAD", branch);
+    if (files.length) {
+      console.error(`land: ${branch} conflicts with the checkout of ${root} in ${files.join(", ")}`);
+      throw new Error(`could not land ${branch}: it conflicts with what your checkout has now, in ${files.join(", ")}. Nothing was changed. The branch has to take in the checkout first: ask the manager to bring it up to date, then land again.`);
+    }
     const r = tryGit(root, [...identity(root), "merge", "--no-edit", "-m", message, branch]);
     if (!r.ok) {
-      tryGit(root, ["merge", "--abort"]);
-      throw new Error(`could not land ${branch} in ${root}: ${(r.err || r.out).slice(0, 500)}`);
+      // git says why on either stream (a conflict on stdout, with rerere's notes on stderr): keep both.
+      const said = [r.err, r.out].filter(Boolean).join("\n");
+      if (tryGit(root, ["rev-parse", "--verify", "-q", "MERGE_HEAD"]).ok) tryGit(root, ["merge", "--abort"]);
+      console.error(`land: git merge ${branch} failed in ${root}: ${said}`);
+      throw new Error(`could not land ${branch} in ${root}: ${said.slice(0, 500)}`);
     }
     return headOf(root);
   }
