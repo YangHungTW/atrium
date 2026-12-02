@@ -172,6 +172,14 @@ html, body { overscroll-behavior-x: none; }
 .need pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 46vh; overflow: auto; font-size: 14px; }
 .line { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); min-width: 0; }
 .line:first-of-type { border-top: 0; }
+/* What is done by the clock: the switch, the name, the times and the buttons in a row that may break between them,
+   and under it what is to be done, as wide as the row. In one row that does not break, the name's box (which by
+   itself gets no narrower than twenty letters) left the words no room at all: one letter to a line. */
+.routine { padding: 6px 0; border-top: 1px solid var(--line); min-width: 0; }
+.routine .name { flex: 0 1 90px; width: 90px; min-width: 0; }
+.routine .when, .routine .acts, .routine button { white-space: nowrap; }
+.routine .acts { display: flex; gap: 8px; margin-left: auto; flex: none; }
+.routine .what { margin-top: 4px; overflow-wrap: anywhere; }
 .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
 .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); } .dot.info { background: var(--accent); }
 details > summary { cursor: pointer; }
@@ -1460,8 +1468,8 @@ function settings() {
     h("div", { class: "muted small" }, "What an office is told again and again, as if you had typed it: at times of day (08:00, 17:30 weekdays) or every so often (every 30m 09:00-18:00). A post or a project's team is staffed for it each time."),
     D.routines.map((r) => routineRow(r, many())),
     h("div", { class: "row" },
-      field("routine-name", h("input", { style: "flex:0 1 90px", placeholder: tr("name"), "aria-label": "name" })),
-      field("routine-at", h("input", { style: "flex:0 1 190px", placeholder: "08:00, 17:30 weekdays", "aria-label": "when" })),
+      field("routine-name", h("input", { style: "flex:0 1 90px;min-width:0", placeholder: tr("name"), "aria-label": "name" })),
+      field("routine-at", h("input", { style: "flex:0 1 190px;min-width:0", placeholder: "08:00, 17:30 weekdays", "aria-label": "when" })),
       many() ? field("routine-office", h("select", { "aria-label": "office" }, D.office.offices.map((o) => h("option", { value: o.name }, o.name)))) : null,
       field("routine-text", h("input", { class: "wide", placeholder: "what is to be done each time", onkeydown: (e) => { if (e.key === "Enter") addRoutine(); } })),
       h("button", { class: "small", onclick: addRoutine }, "Add")),
@@ -1571,20 +1579,23 @@ function thisOffice() {
     o.group && !kids.length ? null : h("h3", { style: "margin-top:16px" }, "By the clock"),
     o.group && !kids.length ? null : mine.map((r) => routineRow(r, o.group)),
     o.group && !kids.length ? null : h("div", { class: "row" },
-      field("here-name", h("input", { style: "flex:0 1 90px", placeholder: tr("name"), "aria-label": "name" })),
-      field("here-at", h("input", { style: "flex:0 1 190px", placeholder: "08:00, 17:30 weekdays", "aria-label": "when" })),
+      field("here-name", h("input", { style: "flex:0 1 90px;min-width:0", placeholder: tr("name"), "aria-label": "name" })),
+      field("here-at", h("input", { style: "flex:0 1 190px;min-width:0", placeholder: "08:00, 17:30 weekdays", "aria-label": "when" })),
       o.group ? field("here-duty", h("select", { "aria-label": "duty" }, kids.map((k) => h("option", { value: k.name }, k.name)))) : null,
       field("here-text", h("input", { class: "wide", placeholder: "what is to be done each time", onkeydown: (e) => { if (e.key === "Enter") addHere(); } })),
       h("button", { class: "small", onclick: addHere }, "Add")));
 }
 /** One routine: on or off, its name, when, what, and the ways to run or drop it. */
 function routineRow(r, where) {
-  return h("div", { class: "line" },
-    toggle(r.enabled, (v) => act(() => api("/api/routines", { id: r.id, enabled: v })), r.enabled ? "on" : "off"),
-    h("input", { style: "flex:0 1 90px", value: r.name || "", placeholder: tr("name"), "aria-label": "name", "data-k": "routine-name-" + r.id, onchange: (e) => act(() => api("/api/routines", { id: r.id, name: e.target.value }), "Named.") }),
-    h("strong", {}, r.when), h("span", { class: "grow small" }, (where ? r.office + ": " : "") + r.text),
-    h("button", { class: "small", title: "Give it to its office now", onclick: () => act(() => api("/api/routines/run", { id: r.id }), "Given to " + r.office + ".") }, "Run now"),
-    h("button", { class: "small danger", onclick: () => act(() => api("/api/routines/remove", { id: r.id }), "Dropped.") }, "Drop"));
+  return h("div", { class: "routine" },
+    h("div", { class: "row" },
+      toggle(r.enabled, (v) => act(() => api("/api/routines", { id: r.id, enabled: v })), r.enabled ? "on" : "off"),
+      h("input", { class: "name", value: r.name || "", placeholder: tr("name"), "aria-label": "name", "data-k": "routine-name-" + r.id, onchange: (e) => act(() => api("/api/routines", { id: r.id, name: e.target.value }), "Named.") }),
+      h("strong", { class: "when" }, r.when),
+      h("span", { class: "acts" },
+        h("button", { class: "small", title: "Give it to its office now", onclick: () => act(() => api("/api/routines/run", { id: r.id }), "Given to " + r.office + ".") }, "Run now"),
+        h("button", { class: "small danger", onclick: () => act(() => api("/api/routines/remove", { id: r.id }), "Dropped.") }, "Drop"))),
+    h("div", { class: "what small" }, (where ? r.office + ": " : "") + r.text));
 }
 
 /** Under the rooms, looking at all of them: where another office is opened. */
