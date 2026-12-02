@@ -47,7 +47,10 @@ many workers the office may hold before the manager stops hiring by itself; defa
 `ATRIUM_WORKTREES=0` to let everyone work in the project directory itself (see
 [Worktrees and landing](#worktrees-and-landing)), `ATRIUM_GATE_TIMEOUT` (seconds, default 600)
 for a gate or verify command, `ATRIUM_ACCOUNTS=0` to stop the hub asking the CLIs whether
-they are signed in, `ATRIUM_HC_SESSION` for an hc session apart from your own core.
+they are signed in, `ATRIUM_HC_SESSION` for an hc session apart from your own core, `ATRIUM_PROXIES` (addresses,
+separated by commas) for where a tunnel or reverse proxy reaches the hub from: what comes from
+them is never taken for a device on your own network, which, signed in and opening the hub by
+this computer's own address, may choose who uses a connection.
 
 The hub binds to localhost only and has no authentication. One hub runs per data folder: a
 second one started on the same folder is refused and names the first.

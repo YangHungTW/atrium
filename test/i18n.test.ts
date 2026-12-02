@@ -75,10 +75,12 @@ test("skills: the page of their own is served with the others and written in bot
   I18N.lang = "en";
 });
 
-test("connections: the page is served with the others, and changed on the office's own computer only", () => {
+test("connections: the page is served with the others, and changed on the office's own computer, or who uses one from its own network", () => {
   assert.match(file("connect.html"), /<script src="\/i18n\.js"><\/script>/);
   assert.match(file("server.ts"), /url\.pathname === "\/connect"/);
-  assert.match(file("server.ts"), /req\.method === "POST" && url\.pathname\.startsWith\("\/api\/connections"\)\)\) return json\(res, 403/);
+  // Every change to a connection is refused to another computer, but one: who uses it, and that only as canUpdateConnections allows.
+  assert.match(file("server.ts"), /\(req\.method === "POST" && url\.pathname\.startsWith\("\/api\/connections"\) && !\(url\.pathname === "\/api\/connections\/update" && canUpdateConnections\(req, local\)\)\)\) return json\(res, 403/);
+  assert.match(file("server.ts"), /const canUpdateConnections = \(req: IncomingMessage, local: boolean\) => noUpdate\(req, local\) === undefined;/);
   for (const page of ["office.html", "review.html", "skills.html"]) assert.match(file(page), /href: "\/connect"/, page);
   I18N.lang = "zh-TW";
   for (const text of ["Connect", "3 of 19 tools open", "2 offices", "Open gmail_send on mail? It can change things in that account, and whoever may use this connection may then use it without asking you.", "Disconnect mail? What signed it in is dropped from the office."]) assert.notEqual(I18N.tr(text), text, text);

@@ -1,0 +1,332 @@
+// Who may use a connection can be chosen from a device on this computer's own network, signed
+// in and opening the hub by this computer's own address. A tunnel reaches the hub from the same
+// network, so nothing that came through one may; and connecting, disconnecting, signing in and
+// what decides who is let in stay with this computer alone.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import type { Server } from "node:http";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { Hub } from "../src/hub/hub.ts";
+import { Store } from "../src/hub/store.ts";
+import { FORWARD_HEADERS, Login, noUpdateFromNetwork, onOwnNetwork, ownHosts, plainAddress, proxiesOf, type OwnAddress } from "../src/hub/login.ts";
+import { Uploads } from "../src/hub/uploads.ts";
+import { Connections, type Kind } from "../src/hub/connect.ts";
+import { createHubHttpServer } from "../src/hub/server.ts";
+import { tmp } from "./repo.ts";
+
+const hubFile = (name: string) => readFileSync(fileURLToPath(new URL(`../src/hub/${name}`, import.meta.url)), "utf8");
+const I18N = new Function(`${hubFile("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
+
+const PORT = 4800;
+/** This computer as the tests have it: one address on a home network, one on another, and itself. */
+const OWN: OwnAddress[] = [
+  { address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", internal: true },
+  { address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false },
+  { address: "192.168.64.1", netmask: "255.255.255.0", family: "IPv4", internal: false },
+  { address: "fe80::1", netmask: "ffff:ffff:ffff:ffff::", family: "IPv6", internal: false },
+];
+const PHONE = "::ffff:10.0.1.47", TUNNEL = "::ffff:10.0.1.2", LAN_HOST = `10.0.1.3:${PORT}`;
+
+function fakeMcp(): string {
+  const file = join(tmp("atrium-lan-mcp-"), "server.mjs");
+  writeFileSync(file, `
+import { createInterface } from "node:readline";
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.id === undefined) return;
+  if (m.method === "initialize") return out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "0" } } });
+  if (m.method === "tools/list") return out({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "list_conversations", description: "List chats.", inputSchema: { type: "object", properties: {} } }] } });
+  if (m.method === "tools/call") return out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "ok" }] } });
+});
+`);
+  return file;
+}
+
+interface Ask { method?: string; path: string; from: string; host?: string; cookie?: string; headers?: Record<string, string>; body?: unknown }
+/** One request as the hub would get it from `from`, without a network: where it comes from and what it names are the test's to say. */
+function ask(server: Server, q: Ask): Promise<{ status: number; headers: Record<string, string>; json: any }> {
+  return new Promise((done) => {
+    const body = q.body === undefined ? [] : [Buffer.from(JSON.stringify(q.body))];
+    const headers: Record<string, string> = { host: q.host ?? LAN_HOST, ...(q.body === undefined ? {} : { "content-type": "application/json" }), ...(q.cookie ? { cookie: `atrium_session=${q.cookie}` } : {}), ...(q.headers ?? {}) };
+    const req = Object.assign(Readable.from(body), { method: q.method ?? (q.body === undefined ? "GET" : "POST"), url: q.path, headers, socket: { remoteAddress: q.from } });
+    const sent: Record<string, string> = {};
+    const res = {
+      headersSent: false, statusCode: 200,
+      setHeader(name: string, value: string) { sent[name.toLowerCase()] = String(value); },
+      writeHead(status: number, more: Record<string, string> = {}) { this.statusCode = status; this.headersSent = true; for (const [k, v] of Object.entries(more)) sent[k.toLowerCase()] = String(v); return this; },
+      end(data?: string | Buffer) { let json: any; try { json = JSON.parse(String(data ?? "")); } catch { json = undefined; } done({ status: this.statusCode, headers: sent, json }); },
+    };
+    server.emit("request", req, res);
+  });
+}
+
+async function office(proxies = new Set<string>()) {
+  const dir = tmp("atrium-lan-"), script = fakeMcp();
+  const store = new Store(join(dir, "atrium.sqlite")), uploads = new Uploads({ dir: join(dir, "uploads"), store });
+  const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
+  const trading = hub.saveOffice({ name: "Trading" });
+  const kinds: Kind[] = [{ id: "line", label: "LINE", note: "", fields: [], launch: () => ({ command: process.execPath, args: [script] }) }];
+  const connections = new Connections({ store, file: () => ({}), kinds, callMs: 5000 });
+  const line = await connections.add({ source: "kind:line", name: "line", offices: [] });
+  const login = new Login(join(dir, "login.json"));
+  login.setPassword("secret-pass-123");
+  login.setOpen(true);
+  const session = login.signIn("secret-pass-123", "10.0.1.47")!;
+  // Whether a request is from this computer is told by its address as ever: only the list of this computer's addresses is the test's.
+  const server = createHubHttpServer({ hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "office.example"]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN, proxies });
+  const grants = () => connections.list.find((c) => c.id === line.id)!.offices;
+  const close = () => { connections.close(); store.close(); };
+  return { server, connections, login, line, trading, session, grants, close };
+}
+
+test("an address is on this computer's own network when it shares a subnet with one of its addresses", () => {
+  assert.equal(plainAddress("::ffff:10.0.1.47"), "10.0.1.47");
+  assert.equal(plainAddress(" 10.0.1.47 "), "10.0.1.47");
+  assert.equal(plainAddress("::1"), "::1");
+  assert.equal(onOwnNetwork("10.0.1.47", OWN), true);
+  assert.equal(onOwnNetwork("::ffff:10.0.1.47", OWN), true);
+  assert.equal(onOwnNetwork("192.168.64.9", OWN), true);
+  assert.equal(onOwnNetwork("10.0.2.47", OWN), false, "the next subnet is not this one");
+  assert.equal(onOwnNetwork("203.0.113.5", OWN), false);
+  // What is this computer itself is not a network of it: a tunnel that runs here comes in over loopback.
+  assert.equal(onOwnNetwork("127.0.0.1", OWN), false);
+  assert.equal(onOwnNetwork("fe80::2", OWN), false, "IPv4 only");
+  assert.equal(onOwnNetwork(undefined, OWN), false);
+  assert.equal(onOwnNetwork("10.0.1.999", OWN), false);
+  // The subnet is counted from the mask the system gives, whatever its size.
+  assert.equal(onOwnNetwork("172.16.9.9", [{ address: "172.16.1.1", netmask: "255.255.0.0", family: "IPv4", internal: false }]), true);
+  assert.equal(onOwnNetwork("172.17.9.9", [{ address: "172.16.1.1", netmask: "255.255.0.0", family: "IPv4", internal: false }]), false);
+  assert.equal(onOwnNetwork("172.16.1.2", [{ address: "172.16.1.1", netmask: "255.255.255.255", family: 4, internal: false }]), false);
+  assert.equal(onOwnNetwork("8.8.8.8", [{ address: "172.16.1.1", netmask: "0.0.0.0", family: "IPv4", internal: false }]), false, "a mask of nothing lets nobody in");
+  assert.deepEqual(ownHosts(OWN, 4800), ["10.0.1.3:4800", "192.168.64.1:4800"]);
+  assert.deepEqual([...proxiesOf(" 10.0.1.2, ::ffff:10.0.1.9 ,")], ["10.0.1.2", "10.0.1.9"]);
+  assert.deepEqual([...proxiesOf(undefined)], []);
+});
+
+test("from another computer who uses a connection is changed only signed in, straight to this computer's address, from its own network", () => {
+  const ok = { signedIn: true, address: PHONE, host: LAN_HOST, headers: {}, port: PORT, own: OWN, proxies: new Set<string>() };
+  assert.equal(noUpdateFromNetwork(ok), undefined);
+  assert.equal(noUpdateFromNetwork({ ...ok, host: "192.168.64.1:4800", address: "192.168.64.7" }), undefined);
+  assert.equal(noUpdateFromNetwork({ ...ok, signedIn: false }), "signin");
+  for (const name of FORWARD_HEADERS) assert.equal(noUpdateFromNetwork({ ...ok, headers: { [name]: "x" } }), "proxy", name);
+  assert.deepEqual(FORWARD_HEADERS, ["x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "forwarded", "cf-connecting-ip", "cf-ray"]);
+  assert.equal(noUpdateFromNetwork({ ...ok, headers: { "x-forwarded-for": "" } }), "proxy", "an empty one is one as well");
+  for (const host of ["office.example", "office.example:4800", "mac-mini.local:4800", "10.0.1.3", "10.0.1.3:4801", "10.0.1.47:4800", "127.0.0.1:4800", "localhost:4800", "", undefined]) assert.equal(noUpdateFromNetwork({ ...ok, host }), "proxy", String(host));
+  assert.equal(noUpdateFromNetwork({ ...ok, address: TUNNEL, proxies: new Set(["10.0.1.2"]) }), "proxy");
+  assert.equal(noUpdateFromNetwork({ ...ok, address: "203.0.113.5" }), "network");
+  assert.equal(noUpdateFromNetwork({ ...ok, address: "10.0.2.47" }), "network");
+  assert.equal(noUpdateFromNetwork({ ...ok, address: undefined }), "network");
+  assert.equal(noUpdateFromNetwork({ ...ok, own: [] }), "proxy", "a computer with no address on a network is reached by none");
+});
+
+test("a signed-in device on the network ticks an office for a connection, and it is kept", async () => {
+  const w = await office();
+  try {
+    const seen = await ask(w.server, { path: "/api/connections", from: PHONE, cookie: w.session });
+    assert.equal(seen.status, 200);
+    assert.equal(seen.json.local, false);
+    assert.equal(seen.json.canUpdate, true);
+    assert.equal(seen.json.noUpdate, null);
+    assert.deepEqual(seen.json.lanUrls, ["http://10.0.1.3:4800/connect", "http://192.168.64.1:4800/connect"]);
+
+    const r = await ask(w.server, { path: "/api/connections/update", from: PHONE, cookie: w.session, body: { id: w.line.id, offices: [w.trading.id] } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.local, false, "the answer still says it is not this computer: its other buttons stay away");
+    assert.equal(r.json.canUpdate, true);
+    assert.deepEqual(w.grants(), [w.trading.id], "written");
+    // Read again, as a page loaded again reads it.
+    const again = await ask(w.server, { path: "/api/connections", from: PHONE, cookie: w.session });
+    assert.deepEqual(again.json.connections[0].offices, [w.trading.id]);
+    // Which tools are open and whether it is on are of the same kind.
+    const off = await ask(w.server, { path: "/api/connections/update", from: PHONE, cookie: w.session, body: { id: w.line.id, enabled: false, tools: [] } });
+    assert.equal(off.status, 200);
+    assert.equal(off.json.connections[0].enabled, false);
+    // A page of this very address may speak for it; a page of another site may not.
+    assert.equal((await ask(w.server, { path: "/api/connections/update", from: PHONE, cookie: w.session, headers: { origin: `http://${LAN_HOST}` }, body: { id: w.line.id, enabled: true } })).status, 200);
+    assert.equal((await ask(w.server, { path: "/api/connections/update", from: PHONE, cookie: w.session, headers: { origin: "http://evil.example" }, body: { id: w.line.id, offices: [] } })).status, 403);
+    assert.deepEqual(w.grants(), [w.trading.id]);
+  } finally { w.close(); }
+});
+
+test("not signed in, the same request is sent to sign in and changes nothing", async () => {
+  const w = await office();
+  try {
+    const body = { id: w.line.id, offices: [w.trading.id] };
+    const none = await ask(w.server, { path: "/api/connections/update", from: PHONE, body });
+    assert.equal(none.status, 401);
+    assert.equal((await ask(w.server, { path: "/api/connections/update", from: PHONE, cookie: "not-a-session", body })).status, 401);
+    assert.equal((await ask(w.server, { path: "/api/connections", from: PHONE })).status, 401);
+    const page = await ask(w.server, { path: "/connect", from: PHONE });
+    assert.equal(page.status, 302);
+    assert.equal(page.headers.location, "/login");
+    // Signed out, the session of before is none.
+    w.login.signOut(w.session);
+    assert.equal((await ask(w.server, { path: "/api/connections/update", from: PHONE, cookie: w.session, body })).status, 401);
+    assert.deepEqual(w.grants(), []);
+  } finally { w.close(); }
+});
+
+test("what came through a tunnel or a proxy may not, by any of the headers one adds", async () => {
+  const w = await office();
+  try {
+    for (const name of FORWARD_HEADERS) {
+      const headers = { [name]: name === "x-forwarded-proto" ? "https" : "198.51.100.7" };
+      const r = await ask(w.server, { path: "/api/connections/update", from: PHONE, cookie: w.session, headers, body: { id: w.line.id, offices: [w.trading.id] } });
+      assert.equal(r.status, 403, name);
+      assert.deepEqual(r.json, { error: "only on the computer the office runs on" }, name);
+      const seen = await ask(w.server, { path: "/api/connections", from: PHONE, cookie: w.session, headers });
+      assert.equal(seen.status, 200, name);
+      assert.equal(seen.json.canUpdate, false, name);
+      assert.equal(seen.json.noUpdate, "proxy", name);
+      // Where it can be done instead is told to whoever is signed in.
+      assert.deepEqual(seen.json.lanUrls, ["http://10.0.1.3:4800/connect", "http://192.168.64.1:4800/connect"], name);
+    }
+    assert.deepEqual(w.grants(), []);
+  } finally { w.close(); }
+});
+
+test("opened by a name and not by this computer's address, it may not", async () => {
+  const w = await office();
+  try {
+    for (const host of ["office.example", "office.example:4800", "mac-mini.local:4800", "10.0.1.3:4801", "10.0.1.47:4800"]) {
+      const r = await ask(w.server, { path: "/api/connections/update", from: PHONE, host, cookie: w.session, body: { id: w.line.id, offices: [w.trading.id] } });
+      assert.equal(r.status, 403, host);
+      const seen = await ask(w.server, { path: "/api/connections", from: PHONE, host, cookie: w.session });
+      assert.equal(seen.json.canUpdate, false, host);
+      assert.equal(seen.json.noUpdate, "proxy", host);
+    }
+    assert.deepEqual(w.grants(), []);
+  } finally { w.close(); }
+});
+
+test("an address named in ATRIUM_PROXIES is the tunnel's, whatever it sends", async () => {
+  const w = await office(proxiesOf("10.0.1.2"));
+  try {
+    const r = await ask(w.server, { path: "/api/connections/update", from: TUNNEL, cookie: w.session, body: { id: w.line.id, offices: [w.trading.id] } });
+    assert.equal(r.status, 403);
+    const seen = await ask(w.server, { path: "/api/connections", from: TUNNEL, cookie: w.session });
+    assert.equal(seen.json.canUpdate, false);
+    assert.equal(seen.json.noUpdate, "proxy");
+    assert.deepEqual(w.grants(), []);
+    // Another device of the same network is not it.
+    assert.equal((await ask(w.server, { path: "/api/connections/update", from: PHONE, cookie: w.session, body: { id: w.line.id, offices: [w.trading.id] } })).status, 200);
+  } finally { w.close(); }
+  assert.match(hubFile("server.ts"), /proxies: proxiesOf\(process\.env\.ATRIUM_PROXIES\)/);
+});
+
+test("from outside this computer's networks it may not", async () => {
+  const w = await office();
+  try {
+    for (const from of ["203.0.113.5", "::ffff:10.0.2.47", "2001:db8::7"]) {
+      const r = await ask(w.server, { path: "/api/connections/update", from, cookie: w.session, body: { id: w.line.id, offices: [w.trading.id] } });
+      assert.equal(r.status, 403, from);
+      const seen = await ask(w.server, { path: "/api/connections", from, cookie: w.session });
+      assert.equal(seen.json.canUpdate, false, from);
+      assert.equal(seen.json.noUpdate, "network", from);
+    }
+    assert.deepEqual(w.grants(), []);
+  } finally { w.close(); }
+});
+
+test("connecting, disconnecting, signing in and who is let in stay with this computer alone", async () => {
+  const w = await office();
+  try {
+    const refused = { error: "only on the computer the office runs on" };
+    const tries: [string, unknown][] = [
+      ["/api/connections", { source: "kind:line", name: "another" }],
+      ["/api/connections/remove", { id: w.line.id }],
+      ["/api/connections/signin", { id: w.line.id }],
+      ["/api/connections/test", { id: w.line.id }],
+      // Nothing but the one address is the one that is open.
+      ["/api/connections/update/", { id: w.line.id, offices: [w.trading.id] }],
+      ["/api/connections/update/x", { id: w.line.id, offices: [w.trading.id] }],
+      ["/api/login/set", { open: false }],
+      ["/api/login/set", { password: "another-pass-123" }],
+      ["/api/office/list_colleagues", { agentId: "x", args: {} }],
+      ["/api/office/use_connection", { agentId: "x", args: { connection: "line", tool: "list_conversations" } }],
+    ];
+    for (const [path, body] of tries) {
+      const r = await ask(w.server, { path, from: PHONE, cookie: w.session, body });
+      assert.equal(r.status, 403, path);
+      assert.deepEqual(r.json, refused, path);
+    }
+    assert.equal(w.connections.list.length, 1);
+    assert.deepEqual(w.grants(), []);
+    assert.equal(w.login.open, true);
+    assert.ok(w.login.signedIn(w.session), "the password was not changed: the session stands");
+  } finally { w.close(); }
+});
+
+test("this computer itself does as before, signed in to nothing", async () => {
+  const w = await office();
+  try {
+    const host = `127.0.0.1:${PORT}`;
+    for (const from of ["127.0.0.1", "::1", "::ffff:127.0.0.1"]) {
+      const seen = await ask(w.server, { path: "/api/connections", from, host });
+      assert.equal(seen.status, 200, from);
+      assert.equal(seen.json.local, true, from);
+      assert.equal(seen.json.canUpdate, true, from);
+      assert.equal(seen.json.noUpdate, null, from);
+      assert.equal(seen.json.localUrl, `http://127.0.0.1:${PORT}/connect`);
+    }
+    const r = await ask(w.server, { path: "/api/connections/update", from: "127.0.0.1", host, body: { id: w.line.id, offices: [w.trading.id] } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.local, true);
+    assert.deepEqual(w.grants(), [w.trading.id]);
+    // The headers of a tunnel change nothing for what comes in over loopback: that was so before.
+    assert.equal((await ask(w.server, { path: "/api/connections/update", from: "127.0.0.1", host, headers: { "x-forwarded-proto": "https" }, body: { id: w.line.id, offices: [] } })).status, 200);
+    assert.equal((await ask(w.server, { path: "/api/connections/test", from: "127.0.0.1", host, body: { id: w.line.id } })).status, 200);
+    assert.equal((await ask(w.server, { path: "/api/login/set", from: "127.0.0.1", host, body: {} })).status, 200);
+    // A host that is not one of its names is refused as ever, also this computer's address on the network.
+    assert.equal((await ask(w.server, { path: "/api/connections", from: "127.0.0.1", host: LAN_HOST })).status, 403);
+    // Disconnecting and connecting are this computer's as before.
+    assert.equal((await ask(w.server, { path: "/api/connections/remove", from: "127.0.0.1", host, body: { id: w.line.id } })).status, 200);
+    assert.equal(w.connections.list.length, 0);
+    const made = await ask(w.server, { path: "/api/connections", from: "127.0.0.1", host, body: { source: "kind:line", name: "again" } });
+    assert.equal(made.status, 200, JSON.stringify(made.json));
+    assert.equal(w.connections.list.length, 1);
+  } finally { w.close(); }
+});
+
+test("the page says beside the boxes why they cannot be ticked and where they can, in both languages", () => {
+  const html = hubFile("connect.html");
+  // Beside the boxes of who may use it, whenever it cannot be changed: not only after a tap.
+  assert.match(html, /h\("h3", \{\}, "Who may use it"\),\n[^\n]*\n\s*!can \? h\("div", \{ class: "note warn small whynot" \}, whyNot\(\)\) : null,/);
+  assert.match(html, /const can = D\.canUpdate \?\? D\.local, canManage = D\.local;/);
+  // It wraps: an address is long for a phone.
+  assert.match(html, /\.note \{[^}]*overflow-wrap: anywhere/);
+  // What stays with this computer is said where the page begins, to whoever is not on it.
+  assert.match(html, /D\.local \? null : h\("div", \{ class: "note small" \}, \(D\.canUpdate \? "From here you can choose who may use a connection and which of its tools are open\. " : ""\) \+ "Connecting, disconnecting, testing and signing in to an account are done only on the computer the office runs on \(" \+ \(D\.computer \|\| ""\) \+ "\)\."\)/);
+  // Its buttons for those are this computer's alone.
+  assert.match(html, /canManage \? h\("button", \{ class: "small danger"/);
+  assert.match(html, /D\.local && !full \? h\("div", \{ class: "row" \}, inputs/);
+
+  const whyNot = new Function("D", "tr", `${html.match(/^function whyNot\(\) \{[\s\S]*?^\}/m)?.[0] ?? ""}; return whyNot();`) as (D: unknown, tr: (s: string) => string) => string;
+  const lan = ["http://10.0.1.3:4800/connect"], computer = "mac-mini";
+  const texts = [
+    whyNot({ noUpdate: "proxy", lanUrls: lan, computer }, (s) => s),
+    whyNot({ noUpdate: "proxy", lanUrls: [], computer }, (s) => s),
+    whyNot({ noUpdate: "network", lanUrls: lan, computer }, (s) => s),
+    whyNot({ noUpdate: "network", lanUrls: [], computer }, (s) => s),
+    "From here you can choose who may use a connection and which of its tools are open. Connecting, disconnecting, testing and signing in to an account are done only on the computer the office runs on (mac-mini).",
+    "Connecting, disconnecting, testing and signing in to an account are done only on the computer the office runs on (mac-mini).",
+  ];
+  assert.equal(texts[0], "This address cannot change who may use a connection. On your home network open http://10.0.1.3:4800/connect instead, or do it on the computer the office runs on (mac-mini).");
+  assert.match(texts[2], /^This device is not on the office's own network.*open http:\/\/10\.0\.1\.3:4800\/connect, or do it on the computer the office runs on \(mac-mini\)\.$/);
+  I18N.lang = "zh-TW";
+  for (const text of texts) {
+    const out = I18N.tr(text);
+    assert.notEqual(out, text, text);
+    assert.match(out, /[一-鿿]/, text);
+    assert.match(out, /mac-mini/, text);
+    assert.match(out, /本機操作/, text);
+  }
+  assert.match(I18N.tr(texts[0]), /區網網址 http:\/\/10\.0\.1\.3:4800\/connect/);
+  assert.match(I18N.tr(texts[2]), /http:\/\/10\.0\.1\.3:4800\/connect/);
+  I18N.lang = "en";
+  for (const text of texts) assert.equal(I18N.tr(text), text);
+});
