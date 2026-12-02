@@ -127,7 +127,9 @@ test("without a field in use, or when the new drawing has it in another kind of 
 test("the page repaints through this, and a field that was just sent is a new one", () => {
   assert.match(page, /const twin = key && !cleared\.has\(key\) \?/);
   assert.match(page, /const stays = settle\(document\.getElementById\("app"\), page, twin \? active : null, twin, thread && next \? \[\[thread, next\], /);
-  assert.match(page, /const clear = \(key\) => \{ drafts\.delete\(key\); cleared\.add\(key\); \};/);
+  assert.match(page, /const clear = \(key\) => \{\n  drafts\.delete\(key\); cleared\.add\(key\);/);
+  // And what was sent is gone from its box at once: it does not wait for the page to be drawn, so it cannot be sent twice.
+  assert.match(page, /if \(el\.dataset\.k === key && el\.value\) \{ el\.value = ""; if \(el\.dataset\.grow !== undefined\) grow\(el\); \}/);
   // The focus and the cursor are only put back when the field could not stay.
   assert.match(page, /if \(key && !stays\) \{/);
 });
@@ -272,7 +274,8 @@ test("the page mends the conversation that is there, and marks what was read wit
   assert.match(page, /h\("div", \{ class: "thread", id: "thread", onscroll: scrolled \}\),/);
   // Reading: the marks and the counts, then the page counts as drawn for it.
   assert.match(page, /if \(calm\) \{ unmark\(ids\); paintedRead = readStamp\(\); \}/);
-  assert.doesNotMatch(fn("unmark"), /scrollTop|paint\(\)|replaceChildren\(page\)/);
+  assert.doesNotMatch(fn("unmark"), /scrollTop|paint\(\)|replaceChildren\(page\)|mend/);
+  assert.match(fn("unmark"), /place = chatPlace\(el, true\);[\s\S]*settleChat\(place\);/, "the count and its button go from above the conversation with the last one: what is looked at is put back");
   assert.doesNotMatch(fn("settleChat"), /scrollTop = (?!el\.scrollHeight)/, "where it is scrolled to is only moved by what moved, or to the end");
   // One watcher for the conversation that is on the page.
   assert.equal(page.match(/new IntersectionObserver\(/g)?.length, 1);

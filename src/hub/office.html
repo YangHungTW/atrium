@@ -261,8 +261,12 @@ button.attach svg { display: block; }
 .jump button svg { display: block; flex: none; }
 .jump button.to-unread { background: var(--accent); border-color: var(--accent); color: #fff; }
 /* Where what is not read begins. */
-.unreadline { align-self: stretch; display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--accent); flex: none; }
-.unreadline::before, .unreadline::after { content: ""; flex: 1 1 0; border-top: 1px solid var(--accent); opacity: .5; }
+/* It takes no room: a rule in the gap that is between two pieces anyway, and its words at the right, beside the name of
+   who answered. So when it comes, goes up to an earlier answer, or goes, nothing in the conversation moves by it. Its
+   margin takes back the gap a piece of no height would add (the conversation's gap, 8px). */
+.unreadline { flex: none; align-self: stretch; height: 0; margin-top: -8px; position: relative; pointer-events: none; }
+.unreadline::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; border-top: 1px solid var(--accent); opacity: .5; }
+.unreadline > span { position: absolute; right: 0; top: 9px; padding-left: 8px; background: var(--panel); font-size: 12px; line-height: 16px; font-weight: 600; color: var(--accent); white-space: nowrap; }
 /* A long answer that was read shows its beginning, and the way to all of it. */
 .msg .bubble.folded { max-height: 220px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .msg > button.fold { margin: 4px 6px 0; }
@@ -403,7 +407,7 @@ async function act(fn, done) {
   busy = true;
   try { await fn(); if (done) toast(done); return true; }
   catch (e) { toast(e.message || String(e), true); return false; }
-  finally { busy = false; painted = ""; await load(); } // repaint even when nothing changed: a sent field is emptied
+  finally { busy = false; painted = ""; await load(true); } // repaint even when nothing changed: a sent field is emptied; and at once: the user is waiting for it
 }
 
 // ---- theme -----------------------------------------------------------------
@@ -425,7 +429,11 @@ function field(key, el) {
 const typed = (key) => (drafts.get(key) || "").trim();
 /** Sent or saved: the draft is gone, and so is what stands in the field (see paint). */
 const cleared = new Set();
-const clear = (key) => { drafts.delete(key); cleared.add(key); };
+const clear = (key) => {
+  drafts.delete(key); cleared.add(key);
+  // Gone from the box at once, not when the page is next drawn: what still stands there could be sent a second time.
+  for (const el of document.querySelectorAll("textarea[data-k], input[data-k]")) if (el.dataset.k === key && el.value) { el.value = ""; if (el.dataset.grow !== undefined) grow(el); }
+};
 
 // ---- the field that is being written in stays where it is ------------------------------
 // A repaint draws the page anew and puts it in the place of the old one. A field that is taken
@@ -625,7 +633,7 @@ async function stateNow() {
   return j;
 }
 
-async function load() {
+async function load(now) {
   try {
     if (root === null) root = (await api("/api/projects")).root || "";
     const [needs, state, settings, routines, record, login, memory, read] = await Promise.all([api("/api/needs"), stateNow(), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login"), api("/api/memory"), api("/api/read")]);
@@ -635,13 +643,19 @@ async function load() {
   } catch (e) {
     failed = e.message || String(e);
   }
-  unhurried();
+  unhurried(now);
 }
 // While the conversation is being moved with a finger the page is not drawn under it: it waits until the
-// finger rests, but not long, so that an answer is never more than a second late.
-let moved = 0, waited = 0;
-function unhurried() {
-  if (Date.now() - moved < 150 && waited < 8) { waited++; return void setTimeout(unhurried, 125); }
+// finger rests, but not long, so that an answer is never more than a second late. Not after the user did
+// something that the drawing is the answer to (`now`). And only a hand moves it in this sense: the page
+// itself scrolls the conversation too (to its end when a file is put beside the box or taken away), and
+// that must hold nothing up.
+let moved = 0, waited = 0, handled = 0;
+for (const type of ["wheel", "touchstart", "touchmove", "pointerdown", "keydown"]) document.addEventListener(type, (e) => { if (e.target.closest?.("#thread")) handled = Date.now(); }, { passive: true });
+/** Whether a scroll at `at` is the user's: a hand was on the conversation within the last moments (a flick goes on by itself for a while). */
+function byHand(at, hand) { return at - hand < 3000; }
+function unhurried(now) {
+  if (!now && Date.now() - moved < 150 && waited < 8) { waited++; return void setTimeout(unhurried, 125); }
   waited = 0;
   paint();
   drawScene(); // also when nothing changed: who just finished stops cheering after a while
@@ -1477,7 +1491,7 @@ function chatItems() {
   chatFirst = list[0]?.id ?? null;
   const items = pieces(list, kin(), fresh);
   unreadLine = lineAt(items, unreadLine);
-  if (unreadLine) items.splice(items.findIndex((i) => i.key === unreadLine), 0, { key: "unread", v: I18N.lang, fresh: null, make: () => h("div", { class: "unreadline" }, "Not read from here") });
+  if (unreadLine) items.splice(items.findIndex((i) => i.key === unreadLine), 0, { key: "unread", v: I18N.lang, fresh: null, make: () => h("div", { class: "unreadline" }, h("span", {}, "Not read from here")) });
   if (asked.length > chatShown) items.unshift({ key: "more", v: I18N.lang, fresh: null, make: () => h("div", { class: "passed" }, h("button", { class: "small", onclick: earlier }, "Load earlier")) });
   if (!asked.length) items.push({ key: "none", v: I18N.lang, fresh: null, make: () => h("div", { class: "passed" }, "Nothing said yet.") });
   return items;
@@ -1557,8 +1571,9 @@ function showJumps() {
   if (!box.firstChild) {
     const num = () => h("b", {});
     box.append(h("div", {},
-      h("button", { class: "to-unread", hidden: true, onclick: toUnread }, mark(UP), num()),
-      h("button", { class: "to-end", hidden: true, onclick: toEnd }, mark(DOWN), num())));
+      // Pressed with a finger or a mouse they do not take the focus: who is writing goes on writing, and a phone's keyboard stays up. Reached with Tab they are buttons like any other.
+      h("button", { class: "to-unread", hidden: true, onclick: toUnread, onmousedown: (e) => e.preventDefault() }, mark(UP), num()),
+      h("button", { class: "to-end", hidden: true, onclick: toEnd, onmousedown: (e) => e.preventDefault() }, mark(DOWN), num())));
   }
   const [up, down] = box.firstChild.children, n = unread().length, marks = el.querySelectorAll("[data-fresh]"), view = el.getBoundingClientRect();
   const show = jumps(n, marks.length, marks.length ? marks[0].getBoundingClientRect() : null, view, chatAt.bottom || !view.height);
@@ -1606,7 +1621,7 @@ function earlier() {
 /** The conversation was moved: whether it is at its end now (then it follows what comes), and at its top (then what was before is drawn). */
 function scrolled(e) {
   const el = e.target;
-  moved = Date.now();
+  if (byHand(Date.now(), handled)) moved = Date.now();
   const was = chatAt.bottom;
   chatAt.bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   if (el.scrollTop < 80 && !chatAt.bottom) earlier();
@@ -1620,14 +1635,19 @@ function scrolled(e) {
  */
 function chatPlace(el, anyway) {
   if (!el || (chatAt.bottom && !anyway)) return null;
-  const top = el.getBoundingClientRect().top;
-  for (const c of el.children) {
-    if (!/^.:/.test(c.dataset.key || "")) continue; // not the way further up: that one stays at the top whatever comes under it
-    const r = c.getBoundingClientRect();
-    if (r.bottom > top + 1) return { key: c.dataset.key, y: r.top };
-  }
-  return null;
+  return heldBy([...el.children].map((c) => { const r = c.getBoundingClientRect(); return { key: c.dataset.key || "", top: r.top, bottom: r.bottom }; }), el.getBoundingClientRect().top);
 }
+/**
+ * The piece the place is held by, of `list` ({ key, top, bottom } on the screen, top to bottom): the first one in sight
+ * under the conversation's upper edge `top`, as { key, y }. Only a piece of a request or an answer holds the place: the
+ * way further up stays at the top whatever comes under it, and the line where what is not read begins takes no room and wanders.
+ */
+function heldBy(list, top) {
+  const piece = list.find((c) => /^.:/.test(c.key) && c.bottom > top + 1);
+  return piece ? { key: piece.key, y: piece.top } : null;
+}
+/** How far the conversation must be scrolled on for the piece that held the place (it was at `y`, it is at `now`) to stand where it stood; nothing for less than a pixel. */
+function drift(y, now) { const by = now - y; return Math.abs(by) >= 1 ? by : 0; }
 // An answer counts as read once it has been in view for a moment with the page in front. One watcher for the conversation that is on the page.
 let seen = null, seenIn = null;
 /** How often the user was taken to another part of the conversation by a button: an answer that was in view before such a leap is not read by it. */
@@ -1656,8 +1676,8 @@ function settleChat(place) {
   if (!el) return;
   const piece = place && !chatAt.bottom ? [...el.children].find((c) => c.dataset.key === place.key) : null;
   if (!piece) { if (chatAt.bottom && el.scrollHeight - el.clientHeight - el.scrollTop > 1) el.scrollTop = el.scrollHeight; return; }
-  const by = piece.getBoundingClientRect().top - place.y;
-  if (Math.abs(by) >= 1) el.scrollTop += by;
+  const by = drift(place.y, piece.getBoundingClientRect().top);
+  if (by) el.scrollTop += by;
 }
 
 // ---- what waits on the user ---------------------------------------------------------
@@ -1779,13 +1799,15 @@ function markRead(ids) {
   // Anything else that was read (a report, an answer in a list) is drawn elsewhere on the page: the page is drawn again for it.
   else setTimeout(() => { painted = null; paint(); }, 0);
 }
-/** These answers were read: their marks go, and the counts with them (on the conversation, in the header, in the tab's name). Nothing is scrolled. */
+/** These answers were read: their marks go, and the counts with them (on the conversation, in the header, in the tab's name). The conversation is not drawn again, and what is looked at stays where it is. */
 function unmark(ids) {
-  const el = document.getElementById("thread"), gone = new Set(ids);
+  const el = document.getElementById("thread"), gone = new Set(ids), place = chatPlace(el, true);
   for (const node of el ? [...el.children] : []) if (gone.has(node.dataset.fresh)) { seen?.unobserve(node); flag(node, null); }
   document.getElementById("unread")?.replaceChildren(...unreadBar(unread().length));
   document.getElementById("top").replaceChildren(head(), ...notices());
   entitle();
+  // With the last of them the count and its button go from above the conversation, which then stands a little higher: what is looked at is put back (nothing is written when nothing moved).
+  settleChat(place);
   showJumps();
 }
 // ---- the reports ------------------------------------------------------------------------

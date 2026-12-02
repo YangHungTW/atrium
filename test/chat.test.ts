@@ -19,7 +19,7 @@ type T = { id: string; createdAt: number; updatedAt: number; status: string; cre
 type Piece = { key: string; v: string; at: number; fresh: string | null; ended?: boolean; make(): unknown };
 const made: string[] = [];
 const rules = new Function("I18N", "from", "clock", "h", "workingPiece", "answerPiece", "askedPiece",
-  `${line("const OWN = ")}\n${line("const going = ")}\n${line("const CHAT_STEP = ")}\n${["drawn", "kinOf", "answersIn", "isRead", "unreadOf", "firstFresh", "pieces", "newsSince", "lineAt", "keeps", "shownFor", "jumps", "foldsAtFirst"].map(fn).join("\n")}; return { CHAT_STEP, drawn, kinOf, answersIn, isRead, unreadOf, firstFresh, pieces, newsSince, lineAt, keeps, shownFor, jumps, foldsAtFirst };`)(
+  `${line("const OWN = ")}\n${line("const going = ")}\n${line("const CHAT_STEP = ")}\n${["drawn", "kinOf", "answersIn", "isRead", "unreadOf", "firstFresh", "pieces", "newsSince", "lineAt", "keeps", "shownFor", "jumps", "foldsAtFirst", "heldBy", "drift", "byHand"].map(fn).join("\n")}; return { CHAT_STEP, drawn, kinOf, answersIn, isRead, unreadOf, firstFresh, pieces, newsSince, lineAt, keeps, shownFor, jumps, foldsAtFirst, heldBy, drift, byHand };`)(
   { lang: "en" }, (t: T) => t.assigneeName ?? "someone", (ms: number) => "at" + ms, () => "passed", (t: T) => { made.push("working:" + t.id); return "w"; }, (t: T) => { made.push("answer:" + t.id); return "a"; }, (t: T) => { made.push("asked:" + t.id); return "q"; },
 ) as {
   CHAT_STEP: number; drawn(asked: T[], shown: number): T[]; kinOf(tasks: T[]): Map<string, T[]>; answersIn(t: T, kin: Map<string, T[]>): T[];
@@ -28,6 +28,7 @@ const rules = new Function("I18N", "from", "clock", "h", "workingPiece", "answer
   newsSince(items: Piece[], at: number): number; lineAt(items: Piece[], was: string | null): string | null; keeps(asked: T[], shown: number, first: string | null): number;
   shownFor(asked: T[], kin: Map<string, T[]>, id: string): number; foldsAtFirst(height: number, view: number, read: boolean, last: boolean): boolean;
   jumps(unread: number, drawn: number, first: Box | null, view: Box, atEnd: boolean): { up: boolean; down: boolean };
+  heldBy(list: { key: string; top: number; bottom: number }[], top: number): { key: string; y: number } | null; drift(y: number, now: number): number; byHand(at: number, hand: number): boolean;
 };
 type Box = { top: number; bottom: number };
 const ask = (n: number, over: Partial<T> = {}): T => ({ id: "t" + n, createdAt: n * 1000, updatedAt: n * 1000 + 500, status: "done", createdBy: "user", assigneeRole: "desk", assigneeName: "Desk", title: "ask " + n, body: "# Request from the user\nplease " + n, summary: "answer " + n, ...over });
@@ -211,6 +212,56 @@ test("the two ways are buttons of their own place, kept up without drawing anyth
   assert.equal(I18N.tr("To the end: 3 new"), "回到最新：有 3 則新回覆");
   assert.equal(I18N.tr("Show all of it"), "展開");
   assert.equal(I18N.tr("Show less"), "收合");
+});
+
+// ---- where the conversation is looked at stays where it is ------------------------------------
+test("the place is held by the first request or answer in sight, never by the way further up or the line of what is not read", () => {
+  const top = 100, at = (key: string, y: number, h: number) => ({ key, top: y, bottom: y + h });
+  // As it was found: at the top of what is drawn, a request, the line, then its answer that is not read.
+  const found = [at("more", 60, 30), at("q:t55", 108, 58), at("unread", 166, 0), at("a:t55", 174, 1100), at("q:t56", 1282, 58)];
+  assert.deepEqual(rules.heldBy(found, top), { key: "q:t55", y: 108 });
+  assert.deepEqual(rules.heldBy([at("more", 101, 30), at("unread", 139, 0), at("a:t3", 139, 400)], top), { key: "a:t3", y: 139 }, "neither of the two holds it, though both are in sight above");
+  assert.deepEqual(rules.heldBy([at("q:t1", -500, 58), at("a:t1", -434, 534), at("a:t2", 108, 300)], top), { key: "a:t2", y: 108 }, "one that ends at the upper edge is out of sight");
+  assert.deepEqual(rules.heldBy([at("q:t1", -500, 58), at("a:t1", -434, 540)], top), { key: "a:t1", y: -434 }, "the one that reaches down into sight, by its top above");
+  assert.equal(rules.heldBy([at("more", 110, 30), at("none", 150, 20)], top), null);
+  assert.equal(rules.heldBy([], top), null);
+  // What it takes to put it back: as far as it went, and nothing for less than a pixel (writing the place stops a finger that is moving it).
+  assert.equal(rules.drift(108, 108), 0);
+  assert.equal(rules.drift(108, 108.4), 0);
+  assert.equal(rules.drift(108, 82), -26);
+  assert.equal(rules.drift(108, 1408), 1300);
+  assert.match(fn("settleChat"), /const by = drift\(place\.y, piece\.getBoundingClientRect\(\)\.top\);\n  if \(by\) el\.scrollTop \+= by;/);
+  assert.match(fn("chatPlace"), /return heldBy\(/);
+});
+
+test("the line where what is not read begins takes no room: when it comes, goes up or goes, nothing moves by it", () => {
+  const rule = (selector: string) => page.match(new RegExp(`^${selector.replace(/[.#>:+*]/g, "\\$&")} \\{([^}]*)\\}`, "m"))?.[1] ?? assert.fail(selector);
+  const line = rule(".unreadline"), gap = /gap: (\d+)px/.exec(rule(".thread"))?.[1];
+  assert.match(line, /height: 0;/);
+  assert.equal(gap, "8");
+  assert.match(line, new RegExp(`margin-top: -${gap}px;`), "it takes back the gap a piece of no height would add");
+  assert.match(line, /flex: none;/);
+  assert.match(line, /position: relative;/);
+  // The rule and the words are drawn over the gap and beside the author's name, out of the flow.
+  assert.match(rule(".unreadline::before"), /position: absolute;/);
+  assert.match(rule(".unreadline > span"), /position: absolute; right: 0;/);
+  assert.match(page, /h\("div", \{ class: "unreadline" \}, h\("span", \{\}, "Not read from here"\)\)/);
+});
+
+test("the page is drawn at once after the user did something; only a hand on the conversation holds a drawing up", () => {
+  // What the user sent is answered by the drawing: it does not wait.
+  assert.match(page, /finally \{ busy = false; painted = ""; await load\(true\); \}/);
+  assert.match(page, /function unhurried\(now\) \{\n  if \(!now && Date\.now\(\) - moved < 150 && waited < 8\)/);
+  // The page scrolls the conversation by itself too (to its end, when the files beside the box are sent): that is no hand.
+  assert.match(fn("scrolled"), /if \(byHand\(Date\.now\(\), handled\)\) moved = Date\.now\(\);/);
+  assert.equal(rules.byHand(10_000, 9_990), true);
+  assert.equal(rules.byHand(10_000, 7_500), true, "a flick goes on by itself for a while");
+  assert.equal(rules.byHand(10_000, 6_000), false);
+  assert.equal(rules.byHand(10_000, 0), false, "never touched: every scroll is the page's own");
+  assert.match(page, /for \(const type of \["wheel", "touchstart", "touchmove", "pointerdown", "keydown"\]\) document\.addEventListener\(type, \(e\) => \{ if \(e\.target\.closest\?\.\("#thread"\)\) handled = Date\.now\(\); \}, \{ passive: true \}\);/);
+  // The two ways do not take the focus from the box when pressed; with Tab they are buttons like any other.
+  assert.equal(page.match(/onclick: to(Unread|End), onmousedown: \(e\) => e\.preventDefault\(\) \}/g)?.length, 2);
+  assert.doesNotMatch(fn("showJumps"), /tabindex/);
 });
 
 class Fake implements AgentAdapter {
