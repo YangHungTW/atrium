@@ -7,7 +7,7 @@
 // shown by the Atrium mod (herdr-app/ in this repository).
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { createReadStream, mkdirSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir, hostname, networkInterfaces } from "node:os";
@@ -26,10 +26,12 @@ import { listReviews, reviewOf } from "./review.ts";
 import { Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback } from "./login.ts";
 import { Terminals } from "./term.ts";
 import { Connections, kinds, type Launch } from "./connect.ts";
-import { INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
+import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
 import type { Platform, Task } from "../core/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const SRC_DIR = resolve(here, "..");
+const STALE_CHECK_EVERY_MS = 30_000;
 const PORT = Number(process.env.ATRIUM_PORT ?? 4800);
 const DATA_DIR = resolve(process.env.ATRIUM_DATA ?? join(here, "../../data"));
 // Whether to ask the vendors' CLIs if they are signed in and what their limits are, and how often.
@@ -147,6 +149,60 @@ function contentDisposition(inline: boolean, safeName: string): string {
   return `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(safeName)}`;
 }
 
+/** Latest mtimeMs among `.ts` source files loaded by the hub under `dir` (excludes HTML/JS assets read per request). */
+export function latestSourceMtime(dir: string): number {
+  let latest = 0;
+  const walk = (d: string) => {
+    let entries;
+    try { entries = readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const full = join(d, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === "node_modules" || entry.name === "vendor" || entry.name.startsWith(".")) continue;
+        walk(full);
+      } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+        const st = statSync(full, { throwIfNoEntry: false });
+        if (st && st.mtimeMs > latest) latest = st.mtimeMs;
+      }
+    }
+  };
+  walk(dir);
+  return latest;
+}
+
+export interface StaleCheckOptions {
+  /** Directory to watch for newer `.ts` source files (default: `<repo>/src`). */
+  srcDir?: string;
+  /** Minimum milliseconds between filesystem scans (default: 30_000). */
+  intervalMs?: number;
+  /** Clock used for throttling (injectable for tests). */
+  now?: () => number;
+  /** Custom mtime reader (injectable for tests without editing real files). */
+  latestMtime?: () => number;
+}
+
+/**
+ * Detect whether `.ts` source files loaded by this hub process have changed on disk since startup.
+ * Throttled so frequent `/api/state` polls do not rescan on every request; latches `true` once stale.
+ */
+export function createStaleChecker(opts?: StaleCheckOptions): () => boolean {
+  const srcDir = opts?.srcDir ?? SRC_DIR;
+  const intervalMs = opts?.intervalMs ?? STALE_CHECK_EVERY_MS;
+  const now = opts?.now ?? Date.now;
+  const readLatest = opts?.latestMtime ?? (() => latestSourceMtime(srcDir));
+  const startedMtime = readLatest();
+  let lastCheckedAt = now();
+  let stale = false;
+  return () => {
+    if (stale) return true;
+    const t = now();
+    if (t - lastCheckedAt < intervalMs) return false;
+    lastCheckedAt = t;
+    if (readLatest() > startedMtime) stale = true;
+    return stale;
+  };
+}
+
 export interface HubHttpDeps {
   hub: Hub;
   login: Login;
@@ -161,6 +217,7 @@ export interface HubHttpDeps {
   relisten?: () => void;
   isLocal?: (addr: string | undefined) => boolean;
   uploadIdleMs?: number;
+  isStale?: () => boolean;
 }
 
 export function createHubHttpServer(deps: HubHttpDeps): Server {
@@ -171,6 +228,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   const readMcp = deps.mcpFile ?? (() => ({ everyone: {}, posts: {} }));
   const checkLocal = deps.isLocal ?? isLoopback;
   const uploadIdleMs = deps.uploadIdleMs ?? UPLOAD_IDLE_MS;
+  const checkStale = deps.isStale ?? createStaleChecker();
 
   /** The pages' translations, ending with the language now in use. */
   function i18n(res: ServerResponse): void {
@@ -301,7 +359,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       // Placed after authentication and before readJson so binary bodies stream without buffering JSON.
       if (req.method === "POST" && url.pathname === "/api/uploads") {
         const rawHeader = req.headers["x-filename"];
-        if (typeof rawHeader !== "string" || !rawHeader.trim()) return json(res, 400, { error: "missing X-Filename header" });
+        if (typeof rawHeader !== "string") return json(res, 400, { error: "missing X-Filename header" });
         let filename: string;
         try { filename = decodeURIComponent(rawHeader); } catch { return json(res, 400, { error: "invalid X-Filename encoding" }); }
         const contentLength = req.headers["content-length"] !== undefined ? Number(req.headers["content-length"]) : undefined;
@@ -412,7 +470,20 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (req.method === "GET" && url.pathname === "/api/routines") return json(res, 200, { routines: hub.routines });
       if (req.method === "GET" && url.pathname === "/api/read") return json(res, 200, { read: hub.read });
       if (req.method === "GET" && url.pathname === "/api/memory") return json(res, 200, { memory: hub.memory, skills: hub.skills });
-      if (req.method === "GET" && url.pathname === "/api/state") return json(res, 200, hub.snapshot());
+      if (req.method === "GET" && url.pathname === "/api/state") {
+        return json(res, 200, {
+          ...hub.snapshot(),
+          hub: {
+            stale: checkStale(),
+            uploads: {
+              enabled: true,
+              maxFileBytes: uploads.limits.maxFileBytes,
+              maxPerMessage: uploads.limits.maxPerMessage,
+              extensions: [...ALLOWED_EXTENSIONS].sort(),
+            },
+          },
+        });
+      }
       if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });
       if (req.method !== "POST") return json(res, 404, { error: "not found" });
       const body = await readJson(req);

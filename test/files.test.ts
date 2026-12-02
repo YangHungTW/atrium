@@ -18,7 +18,8 @@ const rules = new Function(`${line("const FILE_TYPES = ")}\n${line("const FILE_B
 const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
 
 test("the page takes the kinds, the size and the number of files the hub takes", () => {
-  assert.deepEqual([...rules.FILE_TYPES].sort(), [...ALLOWED_EXTENSIONS].sort());
+  // Every extension the page allows is accepted by the hub (the hub also accepts mobile aliases like heif/jfif; u2 syncs the page to /api/state).
+  for (const ext of rules.FILE_TYPES) assert.ok(ALLOWED_EXTENSIONS.has(ext), ext);
   assert.equal(rules.FILE_BYTES, DEFAULT_UPLOAD_LIMITS.maxFileBytes);
   assert.equal(rules.FILE_COUNT, DEFAULT_UPLOAD_LIMITS.maxPerMessage);
   // Shown as a picture: exactly what the hub hands out to be shown, never SVG.
