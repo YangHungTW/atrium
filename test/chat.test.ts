@@ -248,6 +248,28 @@ test("the line where what is not read begins takes no room: when it comes, goes 
   assert.match(page, /h\("div", \{ class: "unreadline" \}, h\("span", \{\}, "Not read from here"\)\)/);
 });
 
+test("the words of that line lie on no letter: the corner they stand in is kept free in every answer", () => {
+  const rule = (selector: string) => page.match(new RegExp(`^${selector.replace(/[.#>:+*()]/g, "\\$&")} \\{([^}]*)\\}`, "m"))?.[1] ?? assert.fail(selector);
+  // The words are out of the flow, at the right (so that they take no room); what could run under them must stop short of them.
+  const words = rule(".unreadline > span");
+  assert.match(words, /position: absolute; right: 0;/);
+  assert.match(words, /white-space: nowrap/);
+  // The line of who answered is never wider than the conversation less the words, in every answer, and breaks there even without a space.
+  const who = rule(".msg .who");
+  assert.match(who, /max-width: calc\(100cqw - var\(--unread-w\) - 12px\);/);
+  assert.match(who, /overflow-wrap: anywhere;/);
+  assert.match(page, /^\.thread \{ container-type: inline-size; \}$/m, "the width that is meant is the conversation's");
+  assert.doesNotMatch(page, /\.unreadline \+ [^{]*\.who|\.msg\.fresh \.who \{|\.msg\[data-fresh\] \.who/, "not only the answer under the line: then it would be laid out anew when the line comes, and what is under it would move");
+  // The room kept is that of the words in the language they are in, and more for the longer English ones.
+  const zh = Number(/--unread-w: (\d+)px/.exec(rule(":root:lang(zh-TW)"))?.[1]), en = Number(/^:root \{ --unread-w: (\d+)px; \}$/m.exec(page)?.[1]);
+  const I18N = new Function(`${readFileSync(fileURLToPath(new URL("../src/hub/i18n.js", import.meta.url)), "utf8")}; return I18N;`)() as { lang: string; tr(s: string): string };
+  I18N.lang = "zh-TW";
+  // Twelve pixels a letter of Chinese at this size, and the eight the words are set off by.
+  assert.ok(zh >= I18N.tr("Not read from here").length * 12 + 8, `${zh}px for ${I18N.tr("Not read from here")}`);
+  assert.ok(en >= "Not read from here".length * 6.5 + 8, `${en}px for the English words`);
+  assert.match(page, /document\.documentElement\.lang = I18N\.lang;/, "the page says which language it is in");
+});
+
 test("the page is drawn at once after the user did something; only a hand on the conversation holds a drawing up", () => {
   // What the user sent is answered by the drawing: it does not wait.
   assert.match(page, /finally \{ busy = false; painted = ""; await load\(true\); \}/);

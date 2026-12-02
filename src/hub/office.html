@@ -266,7 +266,16 @@ button.attach svg { display: block; }
    margin takes back the gap a piece of no height would add (the conversation's gap, 8px). */
 .unreadline { flex: none; align-self: stretch; height: 0; margin-top: -8px; position: relative; pointer-events: none; }
 .unreadline::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; border-top: 1px solid var(--accent); opacity: .5; }
-.unreadline > span { position: absolute; right: 0; top: 9px; padding-left: 8px; background: var(--panel); font-size: 12px; line-height: 16px; font-weight: 600; color: var(--accent); white-space: nowrap; }
+.unreadline > span { position: absolute; right: 0; top: 9px; padding-left: 8px; background: var(--panel); font-size: 12px; line-height: 14px; font-weight: 600; color: var(--accent); white-space: nowrap; }
+/* Its words stand in the upper right corner of the answer under it, on the level of the first line of who answered.
+   That corner is kept free in every answer, marked by the line or not: the line of who answered (the name, and what
+   it was asked, which can be long) is never wider than the conversation less the words (--unread-w, by the language
+   they are in), and breaks there, also in the middle of a word without a space. So the words lie on no letter, and as
+   every answer is laid out like this, nothing is laid out anew when the line comes to one or leaves it. */
+.thread { container-type: inline-size; }
+:root { --unread-w: 132px; }
+:root:lang(zh-TW) { --unread-w: 80px; }
+.msg .who { max-width: calc(100cqw - var(--unread-w) - 12px); overflow-wrap: anywhere; }
 /* A long answer that was read shows its beginning, and the way to all of it. */
 .msg .bubble.folded { max-height: 220px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .msg > button.fold { margin: 4px 6px 0; }
