@@ -37,6 +37,8 @@ const DATA_DIR = resolve(process.env.ATRIUM_DATA ?? join(here, "../../data"));
 // Whether to ask the vendors' CLIs if they are signed in and what their limits are, and how often.
 const ACCOUNTS = process.env.ATRIUM_ACCOUNTS !== "0";
 const ACCOUNTS_EVERY_MS = 5 * 60_000;
+// Whether a routine is left out while its platform has used up its usage, until the time the platform gave. ATRIUM_SKIP_SPENT=0: it is given all the same.
+const SKIP_SPENT = process.env.ATRIUM_SKIP_SPENT !== "0";
 // How often the hub goes round the office looking for work that is stuck.
 const SWEEP_EVERY_MS = 30_000;
 // Where the user's projects live: the manager starts here and projects can be named instead of typed as paths.
@@ -628,6 +630,7 @@ function startMain(): void {
     // The manager hires by itself; this is how large it may let the office grow.
     maxWorkers: Number(process.env.ATRIUM_MAX_WORKERS) > 0 ? Number(process.env.ATRIUM_MAX_WORKERS) : undefined,
     checkAccount: ACCOUNTS ? checkAccount : undefined,
+    skipSpent: SKIP_SPENT,
     // Agents live in terminals that are the user's to watch and answer, and that outlive the hub.
     briefManager: true,
     turnsSurviveRestart: true,

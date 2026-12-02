@@ -184,7 +184,7 @@ function card(tasks: object[], lang = "en"): Node {
   const D = { routines: [{ id: "r1", name: "LINE" }], office: { offices: [{ id: "p1", name: "LINE" }] }, readBefore: 0 };
   const consts = ["const routineOf = ", "const gist = ", "const ended = "].map((c) => page.split("\n").find((l) => l.startsWith(c)) ?? "").join("\n");
   const made = new Function("D", "h", "tr", "pill", "clock", "found", "unreadReports", "readIds", "shownTasks", "markRead", "answerOf", "paint",
-    `let reportsShown = 10, painted = null;\n${consts}\n${fn("whyUndone")}\n${fn("undoneRuns")}\n${fn("reports")}; return reports();`)(
+    `let reportsShown = 10, painted = null;\nconst label = (id) => id;\n${consts}\n${fn("ending")}\n${fn("spentText")}\n${fn("skippedNote")}\n${fn("whyUndone")}\n${fn("undoneRuns")}\n${fn("reports")}; return reports();`)(
     D, h, tr, (t: string, kind: string) => h("span", { class: "pill " + (kind || "") }, t), () => "19:00", () => tasks, () => [], new Set(), new Map(), () => {}, () => h("div", null, "…"), () => {}) as Node;
   I18N.lang = "en";
   return made;

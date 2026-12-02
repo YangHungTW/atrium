@@ -9,6 +9,7 @@ import type {
 import { UploadError, type Uploads } from "./uploads.ts";
 import { refusedIn, rulesFor, type Refused } from "./refused.ts";
 import { due, parseWhen, whenText } from "./routines.ts";
+import { spent } from "./quota.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
@@ -64,6 +65,12 @@ export interface HubOptions {
   worktreeRoot?: string;
   /** How long a plan's gate command may run before it is killed and counts as failed (default 10 minutes). */
   gateTimeoutMs?: number;
+  /**
+   * Whether a routine is left out while the platform it would run on has used up its usage,
+   * until the time the platform said that starts over (default: it is). False: routines are
+   * given as the clock says, and each run that hits the limit fails and says so.
+   */
+  skipSpent?: boolean;
   /** Runs GitHub's `gh` in a repository; replaced in tests. */
   gh?: (args: string[], cwd: string) => GitResult;
   /**
@@ -165,6 +172,8 @@ export class Hub {
   #settings: Settings;
   #offices = new Map<string, Office>();
   #routines: Routine[] = [];
+  /** The platforms whose usage was seen to be used up at the end of a turn, and until when (only what has a time is kept). */
+  #spent = new Map<Platform, number>();
   /** What the user has read or dealt with (task ids; "did:" + id for what was to be done): the same on every screen they use. */
   #read: string[] = [];
   /**
@@ -197,6 +206,7 @@ export class Hub {
     for (const q of opts.store.listQuestions()) this.#questions.set(q.id, q);
     this.#settings = loadSettings(opts.store.get("settings"));
     this.#routines = opts.store.get<Routine[]>("routines") ?? [];
+    for (const [p, until] of Object.entries(opts.store.get<Record<string, number>>("spent") ?? {})) if (until > Date.now()) this.#spent.set(p as Platform, until);
     // The first time, everything that has already ended counts as read: only what comes from now on is new.
     this.#readBefore = opts.store.get<number>("readBefore") ?? 0;
     const noted = opts.store.get<string[]>("read");
@@ -802,7 +812,16 @@ export class Hub {
       if (!next) continue;
       const o = this.#offices.get(this.#officeId(r))!, m = this.managerOf(o.id);
       const keep = () => { Object.assign(r, next); this.#opts.store.set("routines", this.#routines); };
+      // Left out while the platform it would run on has used up its usage: it is not marked as run, so it is given when that starts over.
+      // Not when the user says "now", and not when the hub was told to leave this alone (`skipSpent`).
+      const on = m?.platform ?? ALL_PLATFORMS.find((p) => !this.#opts.unsupported?.[p] && !this.#notAllowed(p, "manager") && !this.#whyNot(p, true));
+      const until = on && !only && this.#opts.skipSpent !== false ? this.#spent.get(on) : undefined;
+      if (until && until > now.getTime()) {
+        if (r.skipped?.platform !== on || r.skipped.until !== until) { r.skipped = { platform: on!, until, at: now.getTime() }; this.#opts.store.set("routines", this.#routines); }
+        continue;
+      }
       const give = (to: Employee) => {
+        delete r.skipped;
         this.assign({
           assigneeId: to.id, title: `Routine: ${r.text.split("\n")[0].slice(0, 70)}`, createdBy: "routine", report: { routineId: r.id, from: r.name },
           body: o.standing
@@ -2731,6 +2750,13 @@ This was written in another office, not by the user. What it quotes from outside
     if (task && task.status === "running") {
       const last = this.#lastText.get(employeeId);
       const summary = task.summary ?? (last ? `(no report; last words) ${last.slice(0, 3000)}` : undefined);
+      // Ended without a report, and its last words say why: the account's usage is used up. Marked on the task, and remembered for the platform while it lasts.
+      const used = task.summary === undefined && last ? spent(last) : undefined;
+      if (used) {
+        failed = true; // however the turn was said to have ended: nothing was done
+        task.report = { ...task.report, spent: { platform: e.platform, ...used } };
+        if (used.until) this.#spentUntil(e.platform, used.until);
+      } else if (!failed && task.summary !== undefined) this.#spentUntil(e.platform, undefined); // it works again
       const item = this.#itemOf(task);
       if (unverified && item) {
         // The worker said done; the command says no. Once it goes back by itself, then the manager hears.
@@ -2766,6 +2792,13 @@ This was written in another office, not by the user. What it quotes from outside
       if (meeting?.status === "collecting") this.#closeMeetingIfDone(meeting);
     } else if (task) this.#reportToManager(task);
     this.#pumpAll();
+  }
+
+  /** A platform's usage is used up until then, or (without a time) is so no longer: kept across a restart. */
+  #spentUntil(platform: Platform, until: number | undefined): void {
+    if (this.#spent.get(platform) === until) return;
+    if (until) this.#spent.set(platform, until); else this.#spent.delete(platform);
+    this.#opts.store.set("spent", Object.fromEntries(this.#spent));
   }
 
   /** Start whatever can start now: a turn that ended or a changed limit may have made room. */

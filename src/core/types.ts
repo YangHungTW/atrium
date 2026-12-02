@@ -439,6 +439,11 @@ export interface Report {
   undone?: string;
   /** The hub's own note of that: the connection that is not open to the office, or none when nothing is open to it at all. */
   refused?: { connection?: string };
+  /**
+   * It ended without a report because the account's usage was used up: on which platform, and
+   * when that starts over, if the platform's last words said so in a way the hub could read.
+   */
+  spent?: { platform: Platform; until?: number };
 }
 
 export interface Routine {
@@ -462,6 +467,11 @@ export interface Routine {
   enabled: boolean;
   /** The time of day it last ran for, as "YYYY-MM-DD HH:MM" (older: only the date): each time once. */
   lastRun?: string;
+  /**
+   * It was left out since `at`, because the platform it would run on has used up its usage
+   * until `until`. Gone when it is next given.
+   */
+  skipped?: { platform: Platform; until: number; at: number };
 }
 
 export interface Plan {

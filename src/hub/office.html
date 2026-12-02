@@ -161,6 +161,7 @@ html, body { overscroll-behavior-x: none; }
 .undone .head > span { min-width: 0; }
 .undone .do { margin-top: 4px; font-weight: 600; }
 .undone .do a { white-space: nowrap; }
+.skipped { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: 13px; line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
 .rep .more { margin-top: 6px; color: var(--muted); font-size: 12px; }
 .rep[open] .more { display: none; }
 .rep .body { padding: 2px 14px 12px; border-top: 1px solid var(--line); font-size: 14.5px; max-width: 70ch; }
@@ -1834,7 +1835,20 @@ const found = () => askedOf("routine");
 /** The name on a report: its routine's (as it is called now, or was then), else its office's. */
 const routineOf = (t) => D.routines.find((r) => r.id === t.report?.routineId)?.name || t.report?.from || D.office.offices.find((o) => o.id === t.officeId)?.name || tr("routine");
 /** One sentence for a report whose writer gave none: its first line of words. */
-const gist = (t) => t.report?.summary || ((t.summary || "").split("\n").map((l) => l.replace(/^[#>\s*-]+|[*`_]/g, "").trim()).find(Boolean) || "").slice(0, 110);
+const gist = (t) => t.report?.spent ? spentText(t.report.spent) : t.report?.summary || (/^\(no report/.test(t.summary || "") ? ending(t.summary) : ((t.summary || "").split("\n").map((l) => l.replace(/^[#>\s*-]+|[*`_]/g, "").trim()).find(Boolean) || "").slice(0, 110));
+/**
+ * The end of what a turn that gave no report last had on its screen: its last lines with
+ * words in them, which is where it says why it stopped. The first lines are the end of what
+ * it was asked, and say nothing.
+ */
+function ending(summary) {
+  const lines = summary.replace(/^\(no report[^)]*\)\s*/, "").split("\n").map((l) => l.replace(/^[^\p{L}\p{N}"'(\[/]+/u, "").trim()).filter((l) => /[\p{L}\p{N}]/u.test(l));
+  return lines.slice(-2).join(" / ").slice(-200);
+}
+/** That an account's usage is used up, and when it starts over if that is known. */
+function spentText(s) {
+  return label(s.platform) + (s.until ? ": usage limit used up, starts over at " + clock(s.until) : ": usage limit used up");
+}
 /**
  * A run that did not do its work: why, and what the user has to do about it. The hub's own
  * note of a connection that was shut to the office comes first; else the answerer's words.
@@ -1888,7 +1902,7 @@ function reports() {
     return h("details", { class: "rep" + (isNew ? " fresh" : "") + (owed(t) ? " todo" : ""), open: shownTasks.get("rep-" + t.id) ?? false,
       ontoggle: (e) => { shownTasks.set("rep-" + t.id, e.target.open); if (e.target.open && isNew) markRead([t.id]); } },
       h("summary", {},
-        h("div", { class: "tags" }, pill(routineOf(t), "info"), (t.report?.tags || []).map((x) => pill(x)), isNew ? pill("new", "ok") : null, t.status === "failed" ? pill("failed", "bad") : null, t.report?.undone ? pill("not done", "bad") : null,
+        h("div", { class: "tags" }, pill(routineOf(t), "info"), (t.report?.tags || []).map((x) => pill(x)), isNew ? pill("new", "ok") : null, t.status === "failed" ? pill("failed", "bad") : null, t.report?.undone ? pill("not done", "bad") : null, t.report?.spent ? pill("usage limit", "bad") : null,
           h("span", { class: "when" }, (t.assigneeName ? t.assigneeName + " · " : "") + clock(t.updatedAt))),
         h("div", { class: "sum" }, gist(t) || tr("It ended without a report.")),
         needs ? h("div", { class: "needs row" }, h("span", { class: "grow" }, tr(owed(t) ? "For you to do" : "Dealt with") + "：" + needs),
@@ -1901,6 +1915,7 @@ function reports() {
       todo ? pill(todo + " for you to do", "warn") : null, fresh.size ? pill(fresh.size + " new", "info") : null,
       fresh.size ? h("button", { class: "small", onclick: () => markRead([...fresh]) }, "Mark all read") : null),
     going.map((t) => h("div", { class: "line small" }, pill(routineOf(t), "info"), h("span", { class: "grow muted" }, (t.assigneeName ? t.assigneeName + " · " : "") + tr("working on it")))),
+    D.routines.filter((r) => all.some((t) => t.report?.routineId === r.id)).map(skippedNote),
     undone,
     told.length ? told.slice(0, reportsShown).map(card) : h("div", { class: "muted" }, "Nothing to read yet."),
     told.length > reportsShown ? h("button", { class: "small", onclick: () => { reportsShown += 10; painted = null; paint(); } }, "Show older") : null,
@@ -2127,6 +2142,11 @@ function thisOffice() {
       h("button", { class: "small", onclick: addHere }, "Add")));
 }
 /** One routine: on or off, its name, when, what, and the ways to run or drop it. */
+/** A routine that is left out while its platform's usage is used up: that it is, and when it runs again. Nothing once that time has come. */
+function skippedNote(r) {
+  if (!r.skipped || r.skipped.until <= Date.now()) return null;
+  return h("div", { class: "skipped" }, pill(r.name || r.office, "info"), " ", h("span", {}, "skipped: " + label(r.skipped.platform) + "'s usage limit is used up. It runs again after " + clock(r.skipped.until) + "."));
+}
 function routineRow(r, where) {
   return h("div", { class: "routine" },
     h("div", { class: "row" },
@@ -2136,7 +2156,8 @@ function routineRow(r, where) {
       h("span", { class: "acts" },
         h("button", { class: "small", title: "Give it to its office now", onclick: () => act(() => api("/api/routines/run", { id: r.id }), "Given to " + r.office + ".") }, "Run now"),
         h("button", { class: "small danger", onclick: () => act(() => api("/api/routines/remove", { id: r.id }), "Dropped.") }, "Drop"))),
-    h("div", { class: "what small" }, (where ? r.office + ": " : "") + r.text));
+    h("div", { class: "what small" }, (where ? r.office + ": " : "") + r.text),
+    r.skipped ? skippedNote(r) : null);
 }
 
 /** Under the rooms, looking at all of them: where another office is opened. */
