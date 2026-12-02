@@ -147,18 +147,19 @@ test("attachments propagate automatically across desk -> team/post -> assignTask
     const postAdapter = env.adapters.get(postHolder.id)!;
     assert.ok(postAdapter.prompts.at(-1)!.includes(absPath), "post holder must receive attachment path");
 
-    // 2. Team lead hires two workers and calls assign_task
-    const hireA = await env.hub.hireWorker(lead.id, "claude", "shop", "Mika", "build");
-    assert.match(hireA, /Mika/);
-    const hireB = await env.hub.hireWorker(lead.id, "agy", "shop", "Ren", "check");
-    assert.match(hireB, /Ren/);
-    const mika = env.hub.snapshot().employees.find((e) => e.name === "Mika")!;
-    const ren = env.hub.snapshot().employees.find((e) => e.name === "Ren")!;
+    // 2. Team lead hires two workers and calls assign_task. Their names are none the office gives out by itself:
+    // the desk, the lead and the post's holder were named at random, and a name is given out only once.
+    const hireA = await env.hub.hireWorker(lead.id, "claude", "shop", "Mio", "build");
+    assert.match(hireA, /Mio/);
+    const hireB = await env.hub.hireWorker(lead.id, "agy", "shop", "Taro", "check");
+    assert.match(hireB, /Taro/);
+    const mika = env.hub.snapshot().employees.find((e) => e.name === "Mio")!;
+    const ren = env.hub.snapshot().employees.find((e) => e.name === "Taro")!;
     const mikaAdapter = env.adapters.get(mika.id)!;
     const renAdapter = env.adapters.get(ren.id)!;
 
-    const assignMsg = env.hub.assignTask(lead.id, "Mika", "直接派工", "只看這裡的文字沒有路徑");
-    assert.match(assignMsg, /Assigned to Mika/);
+    const assignMsg = env.hub.assignTask(lead.id, "Mio", "直接派工", "只看這裡的文字沒有路徑");
+    assert.match(assignMsg, /Assigned to Mio/);
     assert.ok(mikaAdapter.prompts.at(-1)!.includes(absPath), "direct assign_task worker must receive attachment path");
     env.hub.reportDone(mika.id, "done direct");
     mikaAdapter.finish();
@@ -166,21 +167,21 @@ test("attachments propagate automatically across desk -> team/post -> assignTask
     // 3. Team lead convenes a meeting -> attendees get attachments -> propose -> merge -> submit_plan -> work & check items all get attachments
     const meetMsg = env.hub.conveneMeeting(lead.id, "版面調整", "請提出實作計畫（未提及附件）");
     assert.match(meetMsg, /Meeting convened/);
-    assert.ok(mikaAdapter.prompts.at(-1)!.includes(absPath), "meeting attendee Mika must receive attachment path");
-    assert.ok(renAdapter.prompts.at(-1)!.includes(absPath), "meeting attendee Ren must receive attachment path");
+    assert.ok(mikaAdapter.prompts.at(-1)!.includes(absPath), "meeting attendee Mio must receive attachment path");
+    assert.ok(renAdapter.prompts.at(-1)!.includes(absPath), "meeting attendee Taro must receive attachment path");
 
     // End lead's original turn so "Meeting results" starts cleanly when proposals come in
     leadAdapter.finish();
-    env.hub.propose(mika.id, "Mika proposal");
+    env.hub.propose(mika.id, "Mio proposal");
     mikaAdapter.finish();
-    env.hub.propose(ren.id, "Ren proposal");
+    env.hub.propose(ren.id, "Taro proposal");
     renAdapter.finish();
 
     // Lead now holds the "Meeting results" task and calls submit_plan
     assert.ok(leadAdapter.prompts.at(-1)!.includes(absPath), "lead's Meeting results briefing must keep attachment path");
     const planMsg = env.hub.submitPlan(lead.id, "調整版面計畫", [
-      { id: "w1", to: "Mika", title: "實作按鈕", body: "改 CSS", accept: ["按鈕正確"] },
-      { id: "c1", to: "Ren", title: "驗收按鈕", body: "檢查結果", depends_on: ["w1"], check: true },
+      { id: "w1", to: "Mio", title: "實作按鈕", body: "改 CSS", accept: ["按鈕正確"] },
+      { id: "c1", to: "Taro", title: "驗收按鈕", body: "檢查結果", depends_on: ["w1"], check: true },
     ]);
     assert.match(planMsg, /Plan submitted/);
     const plan = env.hub.snapshot().plans.at(-1)!;
