@@ -110,7 +110,7 @@ html, body { overscroll-behavior-x: none; }
   body.chatview #chat { margin: 0; border: 0; border-radius: 0; height: calc(var(--vvh, 100dvh) - var(--top, 53px)); display: flex; flex-direction: column; padding: 6px 12px max(6px, env(safe-area-inset-bottom)); }
   /* With the keyboard up the box stands on the keyboard: what the phone keeps free at its lower edge is under the keys then. */
   body.chatview.keys #chat { padding-bottom: 6px; }
-  body.chatview #chat > .thread + * { margin-top: 6px; }
+  body.chatview #chat > .jump + * { margin-top: 6px; }
   body.chatview #chat > .row:first-child h2 { font-size: 15px; }
   body.chatview .thread { flex: 1 1 0; max-height: none; min-height: 0; }
   body.chatview .composer { flex: none; }
@@ -252,6 +252,20 @@ button.attach svg { display: block; }
 .tray[hidden] { display: none; }
 /* The line stands between the conversation and the box; shown or not, the box keeps its small distance. */
 .tray + .composer { margin-top: 6px; }
+/* The ways to the first answer not read and to the end of the conversation: over its lower right corner, in a place of
+   no height right under it. So they stand above the files and the box to write in wherever those are, and go up with them. */
+#chat > .jump { position: relative; height: 0; margin: 0; pointer-events: none; }
+.jump > div { position: absolute; right: 8px; bottom: 8px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.jump button { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; height: 44px; min-height: 44px; padding: 0 10px; border-radius: 22px; font-weight: 600; box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+.jump button[hidden] { display: none; }
+.jump button svg { display: block; flex: none; }
+.jump button.to-unread { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* Where what is not read begins. */
+.unreadline { align-self: stretch; display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--accent); flex: none; }
+.unreadline::before, .unreadline::after { content: ""; flex: 1 1 0; border-top: 1px solid var(--accent); opacity: .5; }
+/* A long answer that was read shows its beginning, and the way to all of it. */
+.msg .bubble.folded { max-height: 220px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.msg > button.fold { margin: 4px 6px 0; }
 .chip { position: relative; flex: none; display: flex; align-items: center; gap: 8px; height: 56px; max-width: 220px; padding: 6px 30px 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; }
 .chip.pic { width: 56px; padding: 0; }
 .chip.pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -365,7 +379,7 @@ function dodge() {
   box.classList.remove("high");
   if (!note) return;
   const low = note.getBoundingClientRect();
-  box.classList.toggle("high", [...document.querySelectorAll(".composer, .tray")].some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && covers(low, r); }));
+  box.classList.toggle("high", [...document.querySelectorAll(".composer, .tray, .jump button")].some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && covers(low, r); }));
 }
 addEventListener("scroll", dodge, { passive: true });
 addEventListener("resize", dodge);
@@ -649,8 +663,9 @@ function paint() {
   document.getElementById("top").replaceChildren(top, ...notices());
   // The field in use stays, unless what was in it has just been sent: then it is a new, empty one.
   const twin = key && !cleared.has(key) ? [...page.querySelectorAll("[data-k]")].find((x) => x.dataset.k === key && x.tagName === active.tagName) : null;
-  const next = page.querySelector("#thread");
-  const stays = settle(document.getElementById("app"), page, twin ? active : null, twin, thread && next ? [[thread, next]] : []);
+  const next = page.querySelector("#thread"), jump = document.getElementById("jump"), nextJump = page.querySelector("#jump");
+  // With it stay the ways to what is not read and to the end, which are kept up apart from the drawing (see showJumps).
+  const stays = settle(document.getElementById("app"), page, twin ? active : null, twin, thread && next ? [[thread, next], ...(jump && nextJump ? [[jump, nextJump]] : [])] : []);
   mendChat();
   cleared.clear();
   // On a phone the conversation takes the screen when it is the one looked at (the styles apply only there).
@@ -1329,6 +1344,8 @@ function chat() {
       h("h2", { class: "grow whose" }, h("span", { class: "where" }, plain(to ? to.where : inside ? D.office.offices.find((o) => o.id === inside)?.name || "" : "")), to ? h("span", {}, plain(" · " + to.name)) : h("span", {}, inside ? plain(" · ") : null, "Answers to you")), to ? h("span", { class: "muted small keyhint" }, "Enter sends; Shift+Enter starts a new line.") : null, to?.pick, h("span", { id: "unread", style: "display:contents" }, unreadBar(fresh))),
     // Its pieces are not drawn here: they are mended into the conversation that is on the page (see mendChat).
     h("div", { class: "thread", id: "thread", onscroll: scrolled }),
+    // Filled and kept up by showJumps: what is in it changes with every move of the conversation, and nothing else is drawn for that.
+    h("div", { class: "jump", id: "jump" }),
     to ? h("div", { class: "composer" },
       field("tell", grows(h("textarea", { rows: narrow() ? 1 : 2, placeholder: narrow() ? "Say what you want done" : to.hint, onkeydown: (e) => { if (e.key === "Enter" && !touch && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } } }))),
       sendButton(send, true)) : null,
@@ -1393,7 +1410,7 @@ function pieces(list, kin, fresh) {
   const late = Date.now() + 1e9, tongue = I18N.lang + "|", out = [];
   const version = (...parts) => tongue + parts.join("|");
   const work = (t, at) => out.push({ key: "a:" + t.id, v: version("going", from(t), t.assigneeId), at, fresh: null, make: () => workingPiece(t) });
-  const answer = (t, about) => out.push({ key: "a:" + t.id, v: version(t.status, t.updatedAt, clock(t.updatedAt), from(t), about || "", (t.summary || "").length), at: t.updatedAt, fresh: fresh.has(t.id) ? t.id : null, make: () => answerPiece(t, about) });
+  const answer = (t, about) => out.push({ key: "a:" + t.id, v: version(t.status, t.updatedAt, clock(t.updatedAt), from(t), about || "", (t.summary || "").length), at: t.updatedAt, fresh: fresh.has(t.id) ? t.id : null, ended: true, make: () => answerPiece(t, about) });
   const passed = (t, key, at) => out.push({ key, v: version(from(t), t.title, clock(at), OWN.test(t.body) ? t.body.length + ":" + (t.attachments || []).map((a) => a.id).join(",") : ""), at, fresh: null, make: key[0] === "q" ? () => askedPiece(t) : () => h("div", { class: "passed" }, "→ " + from(t) + "：" + t.title) });
   for (const t of list) {
     passed(t, "q:" + t.id, t.createdAt);
@@ -1421,22 +1438,161 @@ function flag(el, id) {
   } else { el.removeAttribute("data-fresh"); el.setAttribute("class", "msg"); }
   return true;
 }
-/** Everything the conversation is made of now, top to bottom: the way further up when there is more, the pieces, or that nothing was said. */
+/** The answers among the pieces that have ended and came after `at`: what is new to someone who was at the end of the conversation then. */
+function newsSince(items, at) { return items.filter((i) => i.ended && i.at > at).length; }
+/**
+ * Above which piece the line "not read from here" stands: above the first answer not read, and, once it stands, it stays
+ * (`was`, a piece's key) while that piece is drawn, so that it does not wander down as the user reads. It goes up
+ * when an earlier answer not read comes to be drawn above it; there is none when everything is read.
+ */
+function lineAt(items, was) {
+  const first = items.findIndex((i) => i.fresh), kept = was ? items.findIndex((i) => i.key === was) : -1;
+  if (first < 0) return null;
+  return kept >= 0 && kept < first ? was : items[first].key;
+}
+/** How many requests are drawn so that the one that was the oldest drawn (`first`, its id) still is, now that `asked` (newest first) may have more: `shown`, or as many more as came. */
+function keeps(asked, shown, first) { const at = first ? asked.findIndex((t) => t.id === first) : -1; return Math.max(shown, at + 1); }
+/** How many requests must be drawn for the answer `id` to be among them (`asked` newest first); 0 when it answers none of them. */
+function shownFor(asked, kin, id) { return asked.findIndex((t) => answersIn(t, kin).some((a) => a.id === id)) + 1; }
+/**
+ * Which of the two ways are offered. Up to the first answer not read: when there are such and the first of them is not
+ * in sight (it is not drawn yet, or `first`, its top and bottom on the screen, is outside `view`, the conversation's).
+ * Down to the end: when the conversation is not at its end.
+ */
+function jumps(unread, drawn, first, view, atEnd) {
+  const seen = unread > 0 && drawn >= unread && Boolean(first) && first.bottom > view.top && first.top < view.bottom;
+  return { up: unread > 0 && !seen, down: !atEnd };
+}
+/** Whether an answer is shown folded the first time it is drawn: one that was read, is not the last, and is higher than the conversation is. */
+function foldsAtFirst(height, view, read, last) { return read && !last && view > 0 && height > view; }
+
+/** Everything the conversation is made of now, top to bottom: the way further up when there is more, the pieces with the line where what is not read begins, or that nothing was said. */
+let unreadLine = null, chatFirst = null;
 function chatItems() {
-  if (chatOf !== inside) { chatOf = inside; chatShown = CHAT_STEP; chatAt.bottom = true; } // another office's conversation: from its end
+  if (chatOf !== inside) { chatOf = inside; chatShown = CHAT_STEP; chatAt.bottom = true; unreadLine = null; chatFirst = null; } // another office's conversation: from its end
   const asked = askedOf("user"), fresh = new Set(unread().map((t) => t.id));
-  const items = pieces(drawn(asked, chatShown), kin(), fresh);
+  // A new request must not push the oldest one drawn off the page: the user may be looking at it.
+  chatShown = keeps(asked, chatShown, chatFirst);
+  const list = drawn(asked, chatShown);
+  chatFirst = list[0]?.id ?? null;
+  const items = pieces(list, kin(), fresh);
+  unreadLine = lineAt(items, unreadLine);
+  if (unreadLine) items.splice(items.findIndex((i) => i.key === unreadLine), 0, { key: "unread", v: I18N.lang, fresh: null, make: () => h("div", { class: "unreadline" }, "Not read from here") });
   if (asked.length > chatShown) items.unshift({ key: "more", v: I18N.lang, fresh: null, make: () => h("div", { class: "passed" }, h("button", { class: "small", onclick: earlier }, "Load earlier")) });
   if (!asked.length) items.push({ key: "none", v: I18N.lang, fresh: null, make: () => h("div", { class: "passed" }, "Nothing said yet.") });
   return items;
 }
 /** The pieces that were drawn, by key: put back as they are when the conversation's own element had to be a new one. */
 let chatPieces = new Map();
+/** The time of the last answer there was when the conversation was last at its end, and how many have come since. */
+let chatSeenTo = 0, chatNews = 0;
 function mendChat() {
   const el = document.getElementById("thread");
   if (!el) return;
-  const watch = seeing(el);
-  chatPieces = mend(el, chatItems(), chatPieces, (node, item) => { if (item.key[1] !== ":" || item.key[0] !== "a") return; flag(node, item.fresh); if (item.fresh) watch.observe(node); else watch.unobserve(node); }, (node) => watch.unobserve(node));
+  const watch = seeing(el), items = chatItems();
+  chatPieces = mend(el, items, chatPieces, (node, item) => { if (item.key[1] !== ":" || item.key[0] !== "a") return; flag(node, item.fresh); if (item.fresh) watch.observe(node); else watch.unobserve(node); }, (node) => watch.unobserve(node));
+  if (chatAt.bottom || !chatSeenTo) chatSeenTo = Math.max(0, ...items.filter((i) => i.ended).map((i) => i.at));
+  chatNews = newsSince(items, chatSeenTo);
+  foldLong(el, items);
+  showJumps();
+}
+
+// ---- long answers that were read are folded -----------------------------------------------
+// Most of a long conversation's height is a few long answers. One that was read when it is first drawn here
+// shows its beginning; the user opens it, and closes it again. Whether a piece is folded is decided once
+// and kept by its key: an answer is not folded under the eyes of who has just read it, and what was opened
+// stays open when the page is drawn again.
+const folds = new Map(); // a piece's key -> { folded, tall }
+function foldLong(el, items) {
+  const view = el.clientHeight;
+  if (!view) return; // not on the screen now: decided when it is
+  const answers = items.filter((i) => i.ended), last = answers[answers.length - 1]?.key, todo = [];
+  if (folds.size > 2000) folds.clear();
+  // Measured first, changed afterwards: the page is laid out once for all of them.
+  for (const item of answers) {
+    const node = chatPieces.get(item.key), bubble = node?.querySelector(".bubble");
+    if (!bubble) continue;
+    if (!folds.has(item.key)) { const tall = bubble.scrollHeight > view; folds.set(item.key, { tall, folded: foldsAtFirst(bubble.scrollHeight, view, !item.fresh, item.key === last) }); }
+    todo.push([node, bubble, item.key]);
+  }
+  for (const [node, bubble, key] of todo) fold(node, bubble, key);
+}
+/** Make a piece look as it is noted: folded with the way to open it, open with the way to fold it again (only where it was folded before), or as it is. */
+function fold(node, bubble, key) {
+  const state = folds.get(key), button = node.querySelector("button.fold"), shows = state.tall && (state.folded || state.opened);
+  bubble.classList.toggle("folded", Boolean(state.folded));
+  if (!shows) return void button?.remove();
+  const text = tr(state.folded ? "Show all of it" : "Show less");
+  if (button) { if (button.textContent !== text) button.textContent = text; return; }
+  bubble.after(h("button", { class: "small fold", onclick: () => refold(key) }, plain(text)));
+}
+/**
+ * The user opens a folded answer or folds it again. Opened, its top stays where it is on the screen and the rest comes
+ * under it. Folded again, the button that was pressed stays under the finger, at the end of the folded answer: what
+ * came after it stays where it was looked at.
+ */
+function refold(key) {
+  const el = document.getElementById("thread"), node = chatPieces.get(key), state = folds.get(key);
+  if (!el || !node || !state) return;
+  const held = state.folded ? node : node.querySelector("button.fold") || node, y = held.getBoundingClientRect().top;
+  // The browser keeps what it takes to be looked at in place by itself, and may take a line inside the answer for it, which is gone once it is folded. Here the place is kept by hand.
+  el.style.overflowAnchor = "none";
+  state.folded = !state.folded; state.opened = true;
+  fold(node, node.querySelector(".bubble"), key);
+  const by = held.getBoundingClientRect().top - y;
+  if (Math.abs(by) >= 1) el.scrollTop += by;
+  requestAnimationFrame(() => requestAnimationFrame(() => { el.style.overflowAnchor = ""; }));
+  showJumps();
+}
+
+// ---- to the first answer not read, and to the end ---------------------------------------
+/** Up, and down, drawn in lines as the mark to send is. */
+const UP = SEND, DOWN = "M12 5v14M5.5 12.5 12 19l6.5-6.5";
+/** How many more requests one press may draw on its way up to the first answer not read: a page of thousands at once would stand still. */
+const CHAT_REACH = 150;
+/** Show or hide the two ways and their numbers, as the conversation stands now. Only they are touched. */
+function showJumps() {
+  const box = document.getElementById("jump"), el = document.getElementById("thread");
+  if (!box || !el) return;
+  if (!box.firstChild) {
+    const num = () => h("b", {});
+    box.append(h("div", {},
+      h("button", { class: "to-unread", hidden: true, onclick: toUnread }, mark(UP), num()),
+      h("button", { class: "to-end", hidden: true, onclick: toEnd }, mark(DOWN), num())));
+  }
+  const [up, down] = box.firstChild.children, n = unread().length, marks = el.querySelectorAll("[data-fresh]"), view = el.getBoundingClientRect();
+  const show = jumps(n, marks.length, marks.length ? marks[0].getBoundingClientRect() : null, view, chatAt.bottom || !view.height);
+  const set = (button, shown, count, label) => {
+    if (button.hidden === shown) button.hidden = !shown;
+    const text = count ? String(count) : "";
+    if (button.lastChild.textContent !== text) button.lastChild.textContent = text;
+    if (button.title !== label) { button.title = label; button.setAttribute("aria-label", label); }
+  };
+  set(up, show.up, n, tr(n + " not read: to the first of them"));
+  set(down, show.down, chatNews, chatNews ? tr("To the end: " + chatNews + " new") : tr("To the end"));
+  dodge();
+}
+/** To the first answer that is not read, with the line above it at the upper edge. What lies between is not read by passing it. */
+function toUnread() {
+  const el = document.getElementById("thread"), all = D ? unread() : [];
+  if (!el || !all.length) return;
+  const first = all.reduce((a, b) => (b.updatedAt < a.updatedAt ? b : a)), need = shownFor(askedOf("user"), kin(), first.id);
+  if (need > chatShown) chatShown = Math.min(need, chatShown + CHAT_REACH);
+  chatAt.bottom = false; leaps++;
+  mendChat();
+  const node = el.querySelector("[data-fresh]");
+  if (!node) return;
+  const line = node.previousElementSibling?.dataset.key === "unread" ? node.previousElementSibling : node;
+  el.scrollTop += line.getBoundingClientRect().top - el.getBoundingClientRect().top - 6;
+  showJumps();
+}
+/** To the end of the conversation, which then follows what comes. */
+function toEnd() {
+  const el = document.getElementById("thread");
+  if (!el) return;
+  chatAt.bottom = true; leaps++;
+  el.scrollTop = el.scrollHeight;
+  mendChat();
 }
 /** The user is at the top of what is drawn, or asked for it: the requests before these are drawn above them, and what is looked at stays where it is. */
 function earlier() {
@@ -1451,8 +1607,11 @@ function earlier() {
 function scrolled(e) {
   const el = e.target;
   moved = Date.now();
+  const was = chatAt.bottom;
   chatAt.bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   if (el.scrollTop < 80 && !chatAt.bottom) earlier();
+  // Back at the end: what came meanwhile has been reached.
+  if (chatAt.bottom && !was && chatNews) mendChat(); else showJumps();
 }
 /**
  * Where the conversation is looked at: nothing when it is at its end (and not asked for `anyway`), else the first
@@ -1471,6 +1630,8 @@ function chatPlace(el, anyway) {
 }
 // An answer counts as read once it has been in view for a moment with the page in front. One watcher for the conversation that is on the page.
 let seen = null, seenIn = null;
+/** How often the user was taken to another part of the conversation by a button: an answer that was in view before such a leap is not read by it. */
+let leaps = 0;
 function seeing(el) {
   if (seen && seenIn === el) return seen;
   seen?.disconnect();
@@ -1478,7 +1639,9 @@ function seeing(el) {
   seen = new IntersectionObserver((list) => {
     // In view: half of it, or, for an answer longer than the screen (most are, on a phone), half the screen filled with it.
     const ids = list.filter((x) => x.isIntersecting && (x.intersectionRatio >= 0.5 || x.intersectionRect.height >= (x.rootBounds?.height || 0) * 0.5)).map((x) => x.target.dataset.fresh).filter(Boolean);
-    if (ids.length) setTimeout(() => { if (document.hidden) return; const still = ids.filter((id) => document.querySelector('[data-fresh="' + CSS.escape(id) + '"]')); if (still.length) markRead(still); }, 2500);
+    // Unless the user was taken elsewhere in the conversation meanwhile (to the first not read, to the end): what was left behind by that was not read.
+    const leap = leaps;
+    if (ids.length) setTimeout(() => { if (document.hidden || leap !== leaps) return; const still = ids.filter((id) => document.querySelector('[data-fresh="' + CSS.escape(id) + '"]')); if (still.length) markRead(still); }, 2500);
   }, { root: el, threshold: [0, 0.1, 0.25, 0.5, 0.75] });
   return seen;
 }
@@ -1623,6 +1786,7 @@ function unmark(ids) {
   document.getElementById("unread")?.replaceChildren(...unreadBar(unread().length));
   document.getElementById("top").replaceChildren(head(), ...notices());
   entitle();
+  showJumps();
 }
 // ---- the reports ------------------------------------------------------------------------
 // What the routines found, apart from the conversation: one card each, newest first, closed
