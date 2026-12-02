@@ -468,7 +468,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (req.method === "GET" && url.pathname === "/api/settings") return json(res, 200, settingsView());
       if (req.method === "GET" && url.pathname === "/api/record") return json(res, 200, { record: hub.record() });
       if (req.method === "GET" && url.pathname === "/api/routines") return json(res, 200, { routines: hub.routines });
-      if (req.method === "GET" && url.pathname === "/api/read") return json(res, 200, { read: hub.read });
+      if (req.method === "GET" && url.pathname === "/api/read") return json(res, 200, { read: hub.read, before: hub.readBefore });
       if (req.method === "GET" && url.pathname === "/api/memory") return json(res, 200, { memory: hub.memory, skills: hub.skills });
       if (req.method === "GET" && url.pathname === "/api/state") {
         return json(res, 200, {
@@ -501,7 +501,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         return json(res, 200, settingsView());
       }
       // Routines: an instruction a manager is given every day at a time.
-      if (name === "read") return json(res, 200, { read: hub.markRead(body.ids) });
+      if (name === "read") return json(res, 200, { read: hub.markRead(body.ids), before: hub.readBefore });
       if (name === "routines" && id === "run") { hub.runRoutines(new Date(), String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
       if (name === "memory") { hub.setMemory(String(body.scope ?? ""), String(body.text ?? "")); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
       if (name === "skills" && id === "remove") { hub.removeSkill(String(body.name ?? "")); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }

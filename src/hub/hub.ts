@@ -130,6 +130,9 @@ const OFFLINE_GRACE_MS = 60_000;
 const PLATFORMS: Record<string, Platform> = { claude: "claude", "claude code": "claude", codex: "codex", agy: "agy", antigravity: "agy", pi: "pi" };
 const tail = (text: string, max = 3000): string => (text.length > max ? `…${text.slice(-max)}` : text) || "(no output)";
 
+/** How many notes of what the user has read are kept (see Hub.readBefore for what is older). */
+export const READ_KEPT = 3000;
+
 export class Hub {
   #opts: HubOptions;
   #events = emitter<HubEvent>();
@@ -164,6 +167,11 @@ export class Hub {
   #routines: Routine[] = [];
   /** What the user has read or dealt with (task ids; "did:" + id for what was to be done): the same on every screen they use. */
   #read: string[] = [];
+  /**
+   * Note is kept of so many, not of all: when the oldest notes are dropped, everything that had ended by the
+   * time of what they were about is held to be read. Without it, dropped notes would turn old answers new again.
+   */
+  #readBefore = 0;
   /** What the office remembers, as text: "global" for everyone, an office's id for that office. */
   #memory: Record<string, string> = {};
   #skills: Skill[] = [];
@@ -190,8 +198,15 @@ export class Hub {
     this.#settings = loadSettings(opts.store.get("settings"));
     this.#routines = opts.store.get<Routine[]>("routines") ?? [];
     // The first time, everything that has already ended counts as read: only what comes from now on is new.
-    this.#read = opts.store.get<string[]>("read") ?? opts.store.listTasks().filter((t) => t.status === "done" || t.status === "failed").map((t) => t.id).slice(-3000);
-    if (!opts.store.get<string[]>("read")) opts.store.set("read", this.#read);
+    this.#readBefore = opts.store.get<number>("readBefore") ?? 0;
+    const noted = opts.store.get<string[]>("read");
+    if (noted) this.#read = noted;
+    else {
+      const ended = opts.store.listTasks().filter((t) => t.status === "done" || t.status === "failed").map((t) => t.id);
+      this.#read = ended.slice(-READ_KEPT);
+      opts.store.set("read", this.#read);
+      this.#dropRead(ended.slice(0, -READ_KEPT));
+    }
     this.#memory = opts.store.get<Record<string, string>>("memory") ?? {};
     this.#skills = opts.store.get<Skill[]>("skills") ?? [];
     this.#referrals = opts.store.get<Referral[]>("referrals") ?? [];
@@ -714,14 +729,27 @@ export class Hub {
     return this.#read;
   }
 
+  /** Everything that had ended by this time is read, whether or not a note of it is still kept. */
+  get readBefore(): number {
+    return this.#readBefore;
+  }
+
   /** The user has read these, on whichever screen. */
   markRead(ids: unknown): string[] {
     const have = new Set(this.#read), more = (Array.isArray(ids) ? ids : []).filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 80 && !have.has(x)).slice(0, 1000);
     if (more.length) {
-      this.#read = [...this.#read, ...new Set(more)].slice(-3000);
+      const all = [...this.#read, ...new Set(more)];
+      this.#read = all.slice(-READ_KEPT);
       this.#opts.store.set("read", this.#read);
+      this.#dropRead(all.slice(0, -READ_KEPT));
     }
     return this.#read;
+  }
+
+  /** Notes that are no longer kept: what they were about stays read, and so does everything that ended before it. */
+  #dropRead(ids: string[]): void {
+    const latest = Math.max(this.#readBefore, ...ids.map((id) => this.#tasks.get(id.replace(/^did:/, ""))?.updatedAt ?? 0));
+    if (latest > this.#readBefore) { this.#readBefore = latest; this.#opts.store.set("readBefore", latest); }
   }
 
   get routines(): (Routine & { office: string; when: string })[] {
