@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HcAdapter, spaceId } from "../src/adapters/hc.ts";
 import type { AgentEvent, StartOptions } from "../src/core/types.ts";
@@ -62,10 +62,18 @@ else out({});
     bin,
     calls: (): { args: string[]; session: string | null; caller: string | null }[] => readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)),
     state: () => JSON.parse(readFileSync(state, "utf8")),
+    // Under the lock the stand-in itself takes, and put in place whole: a `get` of the adapter's
+    // poll that had read the file before this change would otherwise write its old copy over it.
     set: (name: string, patch: Record<string, unknown> | null) => {
-      const s = JSON.parse(readFileSync(state, "utf8"));
-      if (patch) Object.assign(s.terminals[name], patch); else delete s.terminals[name];
-      writeFileSync(state, JSON.stringify(s));
+      for (const end = Date.now() + 30_000; ; ) {
+        try { mkdirSync(state + ".lock"); break; } catch { if (Date.now() > end) throw new Error("the stand-in hc never let go of its state"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); }
+      }
+      try {
+        const s = JSON.parse(readFileSync(state, "utf8"));
+        if (patch) Object.assign(s.terminals[name], patch); else delete s.terminals[name];
+        writeFileSync(state + ".set", JSON.stringify(s));
+        renameSync(state + ".set", state);
+      } finally { rmdirSync(state + ".lock"); }
     },
   };
 }
