@@ -64,6 +64,8 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; 
 header.top { position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 16px; padding-top: max(10px, env(safe-area-inset-top)); display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
 header.top .grow { flex: 1 1 120px; min-width: 0; }
 #top { position: sticky; top: 0; z-index: 6; }
+/* Said under the header, as part of it: what stands below (the conversation on a phone, the toast when it is high) is measured from the header's lower edge, so nothing is covered. */
+.stale { background: var(--info-bg); border-bottom: 1px solid var(--line); padding: 5px 16px; font-size: 12.5px; line-height: 1.4; text-align: center; }
 .brand { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-weight: 700; font-size: 17px; letter-spacing: .2px; }
 .brand img { display: block; border-radius: 7px; }
 .narrow { display: none !important; }
@@ -525,14 +527,14 @@ async function load() {
 
 let painted = "";
 function paint() {
-  const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.settings, D.platforms, D.routines, D.memory, D.skills, D.read], failed, open, theme(), picked, inside, D && D.record, D && D.login]);
+  const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.state.hub, D.settings, D.platforms, D.routines, D.memory, D.skills, D.read], failed, open, theme(), picked, inside, D && D.record, D && D.login]);
   if (now === painted) return;
   painted = now;
   const inTerm = Boolean(live && live.host.contains(document.activeElement));
   const active = document.activeElement, key = active?.dataset?.k, sel = key && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
   const scroll = [...document.querySelectorAll("pre[data-s]")].map((p) => [p.dataset.s, p.scrollTop]);
   const [top, page] = render();
-  document.getElementById("top").replaceChildren(top);
+  document.getElementById("top").replaceChildren(top, ...notices());
   // The field in use stays, unless what was in it has just been sent: then it is a new, empty one.
   const twin = key && !cleared.has(key) ? [...page.querySelectorAll("[data-k]")].find((x) => x.dataset.k === key && x.tagName === active.tagName) : null;
   const stays = settle(document.getElementById("app"), page, twin ? active : null, twin);
@@ -562,6 +564,11 @@ function paint() {
 }
 
 // ---- the page ------------------------------------------------------------------
+/** What the user is told under the header for as long as it holds: that the hub runs an older program than the one on the disk. */
+function notices() {
+  return D?.state?.hub?.stale ? [h("div", { class: "stale", role: "status" }, "The hub's program has been updated. It takes effect once the hub is started again.")] : [];
+}
+
 function render() {
   const t = theme();
   const repaint = () => { painted = null; paint(); };
@@ -947,23 +954,48 @@ const touch = matchMedia("(pointer: coarse)").matches, narrow = () => matchMedia
 // or dropped on the conversation), and what is sent with the message is only what the hub
 // called it. What was chosen and how far each has got is kept here, not on the page: a repaint
 // draws the line of them again as it is, and the line's own changes repaint nothing else.
-// The hub decides what it takes; these say the same beforehand, without a wasted upload.
-const FILE_TYPES = ["png", "jpg", "jpeg", "gif", "webp", "heic", "pdf", "txt", "md", "csv", "tsv", "json", "yaml", "yml", "xml", "log", "diff", "patch", "docx", "xlsx", "pptx"];
+// The hub decides what it takes and says so with the office (its kinds, its sizes); the page says the
+// same beforehand, without a wasted upload. These are what a hub takes that was told nothing else.
+const FILE_TYPES = ["png", "jpg", "jpeg", "jfif", "gif", "webp", "heic", "heif", "pdf", "txt", "md", "csv", "tsv", "json", "yaml", "yml", "xml", "log", "diff", "patch", "docx", "xlsx", "pptx"];
 const FILE_BYTES = 25 * 1024 * 1024, FILE_COUNT = 10;
 /** The kinds a browser shows as a picture; anything else is a paper with its name. */
 const PICTURES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/** A picture is known by what the phone calls it as well: one from the photos or the clipboard often has no kind in its name, or no name. */
+const PICTURE_KINDS = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif" };
+/** The kinds in a name that a browser shows as a picture, for a file the phone called nothing. */
+const SHOWN_KINDS = ["png", "jpg", "jpeg", "jfif", "gif", "webp"];
+/** What the hub takes, from what it said of itself (`hub` of the office's state): `able` is false for a hub that said nothing, one from before files could be sent. */
+function fileRules(hub) {
+  const u = hub?.uploads;
+  return { able: Boolean(u?.enabled), types: Array.isArray(u?.extensions) && u.extensions.length ? u.extensions.map((t) => String(t).toLowerCase()) : FILE_TYPES, bytes: u?.maxFileBytes > 0 ? u.maxFileBytes : FILE_BYTES, count: u?.maxPerMessage > 0 ? u.maxPerMessage : FILE_COUNT };
+}
+const taken = () => fileRules(D?.state?.hub);
 /** How large, as a person reads it. */
 function sizeText(n) { return n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
-/** The kind of a file by the end of its name, in small letters; nothing when it has none. */
-function kindOf(name) { const m = /\.([A-Za-z0-9]+)$/.exec(name); return m ? m[1].toLowerCase() : ""; }
-/** Why a file is not taken, in words for the user; null when it is. `already` is how many are chosen. */
-function unfit(name, size, already) {
-  if (already >= FILE_COUNT) return "At most " + FILE_COUNT + " files go with one message.";
-  if (!FILE_TYPES.includes(kindOf(name))) return "This kind of file cannot be sent along: " + name;
-  if (size > FILE_BYTES) return "Too large, " + sizeText(FILE_BYTES) + " at most: " + name;
+/** The kind of a file by the end of its name, in small letters; nothing when it has none. As the hub reads it. */
+function kindOf(name) { const text = String(name ?? "").trim(), dot = text.lastIndexOf("."); return dot > 0 ? text.slice(dot + 1).toLowerCase() : ""; }
+/** What a file is called on the page and to the hub: its own name, and for a picture without a kind in its name (or without a name) the kind the phone says it is. */
+function nameOf(file) {
+  const name = String(file.name ?? "").trim(), kind = PICTURE_KINDS[String(file.type ?? "").toLowerCase()];
+  return kindOf(name) || !kind ? name : (name || "image") + "." + kind;
+}
+/** Whether the browser can show it: by what the phone calls it, or by its name when the phone calls it nothing. */
+function shown(file) { const type = String(file.type ?? "").toLowerCase(); return type ? PICTURES.includes(type) : SHOWN_KINDS.includes(kindOf(file.name)); }
+/** Why a file is not taken, in words for the user; null when it is. `already` is how many are chosen, `rules` what the hub takes. */
+function unfit(file, already, rules) {
+  const name = nameOf(file), size = file.size;
+  if (already >= rules.count) return "At most " + rules.count + " files go with one message.";
+  if (!rules.types.includes(kindOf(name))) return "This kind of file cannot be sent along: " + (name || file.type || "?") + ". These can: " + rules.types.join(", ");
+  if (size > rules.bytes) return "Too large, " + sizeText(rules.bytes) + " at most: " + name;
   if (!size) return "This file is empty: " + name;
   return null;
 }
+/** What the hub says when it does not take a file. Anything else is not an answer about the file: the hub is not the one this page is for. */
+const REFUSALS = /^(file |uploads storage limit |at most \d+ attachments|upload timed out|request body exceeds )/;
+const NOT_THIS_HUB = "The hub is not the version this page is for. Start the hub again.";
+const NO_FILES_YET = "The hub has to be started again before files can be sent along.";
+/** What to say of an upload that failed: the hub's own reason when it gave one, else that the hub is another version. */
+function refusal(status, error) { return typeof error === "string" && REFUSALS.test(error) ? error : status >= 500 && status !== 507 ? "the hub refused (" + status + ")" : NOT_THIS_HUB; }
 /** A paperclip, drawn in lines of the colour of the button's text. */
 function clip() {
   const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), path = document.createElementNS(NS, "path");
@@ -980,10 +1012,13 @@ const files = [];
 let fileNo = 0;
 const uploading = () => files.some((f) => f.state === "up");
 function attach(list) {
+  const rules = taken();
+  // A hub from before files could be sent would read the file as a message and answer nonsense: nothing is sent up to it.
+  if (!rules.able) return void (list.length && toast(NO_FILES_YET, true));
   for (const file of list) {
-    const why = unfit(file.name, file.size, files.length);
+    const why = unfit(file, files.length, rules);
     if (why) { toast(why, true); continue; }
-    const f = { key: "f" + ++fileNo, file, name: file.name, size: file.size, url: PICTURES.includes(file.type) ? URL.createObjectURL(file) : null, state: "up", sent: 0 };
+    const f = { key: "f" + ++fileNo, file, name: nameOf(file), size: file.size, url: shown(file) ? URL.createObjectURL(file) : null, state: "up", sent: 0 };
     files.push(f);
     upload(f);
   }
@@ -1008,7 +1043,7 @@ function upload(f) {
     if (x.status === 401) return void location.replace("/login");
     let j = null;
     try { j = JSON.parse(x.responseText); } catch {}
-    if (x.status !== 200 || !j?.id) return failed(j?.error || "the hub refused (" + x.status + ")");
+    if (x.status !== 200 || !j?.id) return failed(refusal(x.status, j?.error));
     if (!mine()) return void fetch("/api/uploads/" + j.id, { method: "DELETE" }).catch(() => {}); // taken off while it went up
     Object.assign(f, { state: "done", id: j.id, size: j.size ?? f.size });
     showFiles();
@@ -1029,7 +1064,8 @@ function unattach(f) {
 function filesSent() { for (const f of files) if (f.url) URL.revokeObjectURL(f.url); files.length = 0; showFiles(); }
 function fileChip(f) {
   const el = h("div", { class: "chip" + (f.url ? " pic" : "") + (f.state === "failed" ? " bad" : ""), "data-file": f.key },
-    f.url ? h("img", { src: f.url, alt: "" }) : [h("span", { class: "kind" }, plain(kindOf(f.name).toUpperCase())), h("span", { class: "what" }, h("span", {}, plain(f.name)), h("small", {}, plain(sizeText(f.size))))],
+    // A picture the browser cannot draw after all (a photo under another kind's name) is shown as a paper, not as a broken picture.
+    f.url ? h("img", { src: f.url, alt: "", onerror: () => { URL.revokeObjectURL(f.url); f.url = null; showFiles(); } }) : [h("span", { class: "kind" }, plain(kindOf(f.name).toUpperCase())), h("span", { class: "what" }, h("span", {}, plain(f.name)), h("small", {}, plain(sizeText(f.size))))],
     f.state === "up" ? h("span", { class: "bar" }, h("i", { style: "width:" + Math.round(f.sent * 100) + "%" })) : null,
     f.state === "failed" ? h("button", { class: "again", title: "Try again", "aria-label": "Try again", onclick: () => { upload(f); showFiles(); } }, plain("↻")) : null,
     h("button", { title: "Remove", "aria-label": "Remove", onclick: () => unattach(f) }, plain("×")));
@@ -1044,7 +1080,11 @@ function showFiles() {
   if (thread && chatAt.bottom) thread.scrollTop = thread.scrollHeight; // on a phone the conversation gives up the room
 }
 // One field to choose files with, outside what is repainted: a phone may take its time in the photos, and the answer must still find it.
-const picker = Object.assign(document.createElement("input"), { type: "file", multiple: true, hidden: true, accept: "image/*," + FILE_TYPES.map((t) => "." + t).join(",") });
+// `image/*` first: a phone then offers its photos and its camera, not only its files.
+const accepts = (types) => "image/*," + types.map((t) => "." + t).join(",");
+const picker = Object.assign(document.createElement("input"), { type: "file", multiple: true, hidden: true, accept: accepts(FILE_TYPES) });
+/** The button: the hub's kinds as they are now, and nothing to choose from when it takes no files. */
+function pick() { const rules = taken(); if (!rules.able) return toast(NO_FILES_YET, true); picker.accept = accepts(rules.types); picker.click(); }
 picker.addEventListener("change", () => { attach([...picker.files]); picker.value = ""; });
 document.body.append(picker);
 /** The conversation, with the ways to send files along: the button, pasting into the box, dropping on it. */
@@ -1053,7 +1093,7 @@ function withFiles(section) {
   if (!row) return section;
   const box = row.querySelector("textarea"), go = row.querySelector("button.primary");
   row.before(h("div", { class: "tray", id: "tray", hidden: !files.length }, files.map(fileChip)));
-  row.prepend(h("button", { class: "attach", title: "Attach files", "aria-label": "Attach files", onclick: () => picker.click() }, clip()));
+  row.prepend(h("button", { class: "attach", title: "Attach files", "aria-label": "Attach files", onclick: pick }, clip()));
   if (go) go.disabled = uploading();
   // A screenshot on the clipboard is a file; text that is there as well is pasted as ever.
   box.addEventListener("paste", (e) => {

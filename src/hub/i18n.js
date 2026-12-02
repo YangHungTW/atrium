@@ -238,6 +238,14 @@ const I18N = (() => {
     "Integration secret (ntn_…)": "整合密鑰（ntn_…）",
     "A service that is not listed is added to the hub's MCP file on this computer (data/mcp.json, under postServers); it then shows here to connect.": "清單上沒有的服務，要在這台電腦上加進 hub 的 MCP 檔（data/mcp.json 的 postServers）；加了之後會出現在這裡。",
 
+    // ---- a hub that is older than the page, and what a phone calls its pictures ----
+    "The hub's program has been updated. It takes effect once the hub is started again.": "hub 的程式已更新，重新啟動後才會生效。",
+    "The hub has to be started again before files can be sent along.": "hub 需要重新啟動才能附檔。",
+    "The hub is not the version this page is for. Start the hub again.": "hub 的版本和這個頁面不符，請重新啟動 hub。",
+    "This kind of file cannot be sent along: {0}. These can: {1}": "不支援這種檔案類型：{0}。可以附的格式：{1}",
+    "file type \"{0}\" is not allowed (supported: {1})": "不允許 {0} 類型的檔案（可以附的格式：{1}）",
+    "file has no extension and its content is not a recognized image (supported: {0})": "檔名沒有副檔名，內容也不是認得的圖片（可以附的格式：{0}）",
+    "upload timed out": "上傳逾時", "request body exceeds {0}": "內容超過 {0}",
     // ---- files sent along with a message ----
     "Attach files": "附加檔案", "Try again": "重試", "Remove": "移除", "Download": "下載", "Show the picture": "看大圖",
     "Drop the files here to send them along": "把檔案放到這裡就會附上", "Wait until the files are up.": "檔案還在上傳，請稍候。",
