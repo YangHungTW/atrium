@@ -22,6 +22,8 @@ const I18N = (() => {
     "passed": "通過", "gating": "跑關卡中", "landed": "已合併", "ready to land": "可以合併", "working on it": "處理中", "nothing new": "沒有新消息",
     "usage limit": "額度用完", "{0}: usage limit used up, starts over at {1}": "{0} 額度用完，{1} 重置", "{0}: usage limit used up": "{0} 額度用完（不知道何時重置）",
     "skipped: {0}'s usage limit is used up. It runs again after {1}.": "因 {0} 額度用完跳過，{1} 後恢復執行。",
+    "Its last run was refused, {0}": "最近一次執行被拒（{0}）", "Moved here from {0}. These connections are open there and not to {1}: {2}.": "從「{0}」搬來。那裡有開、「{1}」沒開的連線：{2}。",
+    "If it needs them, open them to {0} on the Connect page.": "需要的話，到「連接」頁把它們勾給「{0}」。",
     "not done": "沒做成", "not done {#0} times today, last at {1}": "今天沒做成 {0} 次，最近一次 {1}", "not done at its last run, {0}": "最近一次沒做成（{0}）",
     "The connection {0} is not open to {1}.": "{0} 連線沒有開給「{1}」。", "No connection is open to {0}.": "沒有任何連線開給「{0}」。",
     "Open it to {0} on the Connect page.": "到「連接」頁把它勾給「{0}」。", "Open the one it needs to {0} on the Connect page.": "到「連接」頁把它需要的連線勾給「{0}」。", "Open the Connect page": "開啟「連接」頁",

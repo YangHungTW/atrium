@@ -160,7 +160,8 @@ html, body { overscroll-behavior-x: none; }
 .undone .head { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; color: var(--bad); font-weight: 600; }
 .undone .head > span { min-width: 0; }
 .undone .do { margin-top: 4px; font-weight: 600; }
-.undone .do a { white-space: nowrap; }
+.undone .do a, .skipped .do a { white-space: nowrap; }
+.skipped .do { margin-top: 4px; }
 .skipped { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: 13px; line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
 .rep .more { margin-top: 6px; color: var(--muted); font-size: 12px; }
 .rep[open] .more { display: none; }
@@ -2147,6 +2148,25 @@ function skippedNote(r) {
   if (!r.skipped || r.skipped.until <= Date.now()) return null;
   return h("div", { class: "skipped" }, pill(r.name || r.office, "info"), " ", h("span", {}, "skipped: " + label(r.skipped.platform) + "'s usage limit is used up. It runs again after " + clock(r.skipped.until) + "."));
 }
+/**
+ * What a routine's row says about the connections its office may not use: that its last run
+ * was refused one that is still shut, and, after it was moved, which ones stayed with the
+ * office it came from. Nothing is opened from here: the Connect page is where that is said.
+ */
+function reachNotes(r) {
+  const connect = () => h("a", { href: "/connect" }, "Open the Connect page"), notes = [];
+  if (r.shut) {
+    const said = whyUndone({ report: { refused: r.shut } }, r.office);
+    notes.push(h("div", { class: "undone" }, h("div", { class: "head" }, h("span", {}, "Its last run was refused, " + clock(r.shut.at))), h("div", {}, said.why), h("div", { class: "do" }, tr(said.todo), " ", connect())));
+  }
+  if (r.lacks) {
+    notes.push(h("div", { class: "skipped" },
+      h("div", {}, "Moved here from " + r.lacks.from + ". These connections are open there and not to " + r.office + ": " + r.lacks.connections.join(", ") + "."),
+      h("div", { class: "do" }, "If it needs them, open them to " + r.office + " on the Connect page.", " ", connect(), " ",
+        h("button", { class: "small", onclick: () => act(() => api("/api/routines", { id: r.id, reminded: true })) }, "Dismiss"))));
+  }
+  return notes;
+}
 function routineRow(r, where) {
   return h("div", { class: "routine" },
     h("div", { class: "row" },
@@ -2157,7 +2177,8 @@ function routineRow(r, where) {
         h("button", { class: "small", title: "Give it to its office now", onclick: () => act(() => api("/api/routines/run", { id: r.id }), "Given to " + r.office + ".") }, "Run now"),
         h("button", { class: "small danger", onclick: () => act(() => api("/api/routines/remove", { id: r.id }), "Dropped.") }, "Drop"))),
     h("div", { class: "what small" }, (where ? r.office + ": " : "") + r.text),
-    r.skipped ? skippedNote(r) : null);
+    r.skipped ? skippedNote(r) : null,
+    r.shut || r.lacks ? reachNotes(r) : null);
 }
 
 /** Under the rooms, looking at all of them: where another office is opened. */

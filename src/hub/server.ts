@@ -512,7 +512,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (name === "skills" && id === "remove") { hub.removeSkill(String(body.name ?? "")); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
       if (name === "skills") { hub.saveSkill({ name: body.name, description: body.description, body: body.body }); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
       if (name === "routines" && id === "remove") { hub.removeRoutine(String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
-      if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, name: typeof body.name === "string" ? body.name : undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled }); return json(res, 200, { routines: hub.routines }); }
+      if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, name: typeof body.name === "string" ? body.name : undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled, reminded: body.reminded === true }); return json(res, 200, { routines: hub.routines }); }
       // Offices: make or change one (no id: a new one), or close one.
       // Changed on this computer only (see above): a connection is a program started here, with the user's own sign-in.
       if (name === "connections") {
@@ -615,6 +615,7 @@ function startMain(): void {
     store,
     uploads,
     connections: (officeId) => connections.briefing(officeId),
+    reach: (officeId) => connections.for(officeId).map((c) => c.name),
     hubUrl,
     officeScript: OFFICE_SCRIPT,
     // ATRIUM_HC_SESSION names an hc session of its own, apart from the user's core.

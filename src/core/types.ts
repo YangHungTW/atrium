@@ -472,6 +472,8 @@ export interface Routine {
    * until `until`. Gone when it is next given.
    */
   skipped?: { platform: Platform; until: number; at: number };
+  /** The office it was moved here from, kept until the user has read which of that office's connections this one lacks. */
+  movedFrom?: string;
 }
 
 export interface Plan {

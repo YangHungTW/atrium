@@ -85,6 +85,8 @@ export interface HubOptions {
   extraMcp?: (own?: string[]) => Record<string, unknown>;
   /** What an agent of this office is told about the user's accounts and services it may use through the office. */
   connections?: (officeId: string) => string[];
+  /** The names of the connections an office may use now. It is how the hub can say which ones a routine's new post lacks; it opens none. */
+  reach?: (officeId: string) => string[];
   /** What tokens cost, for vendors that report no money (default: the built-in list). */
   prices?: PriceList;
   /** How many workers the office may hold before the manager can no longer hire by itself (default 8). The user's own hires are not limited. */
@@ -762,12 +764,38 @@ export class Hub {
     if (latest > this.#readBefore) { this.#readBefore = latest; this.#opts.store.set("readBefore", latest); }
   }
 
-  get routines(): (Routine & { office: string; when: string })[] {
-    return this.#routines.map((r) => ({ ...r, office: this.officeName(r), when: whenText(r) }));
+  get routines(): (Routine & { office: string; when: string; lacks?: { from: string; connections: string[] }; shut?: { connection?: string; at: number } })[] {
+    return this.#routines.map((r) => {
+      const lacks = this.#lacks(r), shut = this.#shut(r);
+      return { ...r, office: this.officeName(r), when: whenText(r), ...(lacks ? { lacks } : {}), ...(shut ? { shut } : {}) };
+    });
+  }
+
+  /**
+   * A routine that was moved to another office: the connections the office it came from may
+   * use and this one may not, as things are now. Nothing is opened for it (who may reach the
+   * user's accounts is theirs to say); it is said until they open what it needs or say they know.
+   */
+  #lacks(r: Routine): { from: string; connections: string[] } | undefined {
+    const from = r.movedFrom ? this.#offices.get(r.movedFrom) : undefined, reach = this.#opts.reach;
+    if (!from || !reach) return undefined;
+    const here = new Set(reach(this.#officeId(r))), connections = reach(from.id).filter((c) => !here.has(c));
+    return connections.length ? { from: from.name, connections } : undefined;
+  }
+
+  /** A routine whose last run was refused a connection that is still not open to its office: which one (none: nothing is open to it at all), and when. */
+  #shut(r: Routine): { connection?: string; at: number } | undefined {
+    let last: Task | undefined;
+    for (const t of this.#tasks.values()) if (t.report?.routineId === r.id && (t.status === "done" || t.status === "failed") && (!last || t.updatedAt > last.updatedAt)) last = t;
+    const refused = last?.report?.refused;
+    if (!last || !refused) return undefined;
+    const open = this.#opts.reach?.(this.#officeId(r));
+    if (open && (refused.connection ? open.includes(refused.connection) : open.length)) return undefined; // opened since
+    return { ...refused, at: last.updatedAt };
   }
 
   /** Make or change a routine. `at` is when, as the user writes it: "08:00", "08:00, 17:30 weekdays", "every 30m 09:00-18:00". */
-  saveRoutine(input: { id?: string; text?: string; at?: string; office?: string; enabled?: boolean; name?: string }, now = new Date()): Routine {
+  saveRoutine(input: { id?: string; text?: string; at?: string; office?: string; enabled?: boolean; name?: string; reminded?: boolean }, now = new Date()): Routine {
     const was = input.id ? this.#routines.find((r) => r.id === input.id) : undefined;
     if (input.id && !was) throw new Error(`no routine ${input.id}`);
     const next: Routine = was ? { ...was } : { id: randomUUID().slice(0, 8), text: "", at: "", enabled: true };
@@ -785,8 +813,12 @@ export class Hub {
       const o = input.office.trim() ? this.#officeBy(input.office) : this.#offices.get(MAIN_OFFICE);
       if (!o) throw new Error(`no office ${input.office}`);
       if (o.group) throw new Error(`${o.name} is an office of posts: give the routine to one of its duties`);
+      // Moved: where it came from is kept, to say which connections did not come along. Moved back: nothing to say.
+      const came = was ? was.officeId ?? MAIN_OFFICE : o.id;
+      if (came !== o.id) next.movedFrom = next.movedFrom === o.id ? undefined : next.movedFrom ?? came;
       next.officeId = o.id === MAIN_OFFICE ? undefined : o.id;
     }
+    if (input.reminded) next.movedFrom = undefined; // the user has read it
     if (input.enabled !== undefined) next.enabled = Boolean(input.enabled);
     if (input.name !== undefined) next.name = String(input.name).replace(/\s+/g, " ").trim().slice(0, 20) || undefined;
     this.#routines = was ? this.#routines.map((r) => (r.id === next.id ? next : r)) : [...this.#routines, next];
@@ -2244,6 +2276,18 @@ This was written in another office, not by the user. What it quotes from outside
     return office;
   }
 
+  /**
+   * For the desk, after it made a post or set a routine: the connections that are open to other
+   * offices and not to this one, by name. A duty taken out of another post does not take that
+   * post's connections along, and nothing opens them: the user does, and has to be told.
+   */
+  #closedTo(o: Office): string {
+    const reach = this.#opts.reach;
+    if (!reach || !o.standing) return "";
+    const here = new Set(reach(o.id)), there = [...new Set([...this.#offices.values()].filter((x) => x.id !== o.id).flatMap((x) => reach(x.id)))].filter((c) => !here.has(c));
+    return there.length ? ` No connection was opened to it: ${there.join(", ")} ${there.length > 1 ? "are" : "is"} open to other offices and not to ${o.name}. If its work needs one of them (the work its old post did with it), tell the user to open it to ${o.name} on the Connect page; you cannot, and it is not done by itself.` : "";
+  }
+
   /** Front desk only: a new post, a lasting duty of the user's that is no project, with its goal. */
   createPost(fromId: string, name: string, goal: string, office?: string): string {
     if (this.#mustEmployee(fromId).role !== "desk") return "Only the front desk makes posts.";
@@ -2252,7 +2296,7 @@ This was written in another office, not by the user. What it quotes from outside
       const home = office?.trim() ? this.#officeBy(office) ?? this.saveOffice({ name: office, group: true }) : undefined;
       if (home && !home.group) return `No post was made: ${home.name} is not an office of posts.`;
       const o = this.saveOffice({ name, goal, standing: true, within: home?.id });
-      return `Made the post "${o.name}"${home ? ` in the office ${home.name}` : ""}. Nobody holds it yet: someone is hired when work comes. Give it its first work with give_to_post("${o.name}", request), or its times with set_routine("${o.name}", when, text). What it may use without asking (its tools) is the user's to set, inside the post on the office page: say so to them.`;
+      return `Made the post "${o.name}"${home ? ` in the office ${home.name}` : ""}. Nobody holds it yet: someone is hired when work comes. Give it its first work with give_to_post("${o.name}", request), or its times with set_routine("${o.name}", when, text). What it may use without asking (its tools) is the user's to set, inside the post on the office page: say so to them.${this.#closedTo(o)}`;
     } catch (err: any) {
       return `No post was made: ${err.message}.`;
     }
@@ -2296,7 +2340,7 @@ This was written in another office, not by the user. What it quotes from outside
     if (this.#mustEmployee(fromId).role !== "desk") return "Only the front desk sets routines.";
     try {
       const o = this.#officeFor(office), r = this.saveRoutine({ at: when, text, office: o.id, name });
-      return `Set for ${o.name}: ${whenText(r)} (id ${r.id}). ${o.team || o.standing ? "Someone is hired for it each time when nobody is there." : "Its manager gets it."}`;
+      return `Set for ${o.name}: ${whenText(r)} (id ${r.id}). ${o.team || o.standing ? "Someone is hired for it each time when nobody is there." : "Its manager gets it."}${this.#closedTo(o)}`;
     } catch (err: any) {
       return `No routine was set: ${err.message}.`;
     }
@@ -2304,7 +2348,7 @@ This was written in another office, not by the user. What it quotes from outside
 
   routinesFor(fromId: string): unknown {
     if (this.#mustEmployee(fromId).role !== "desk") return "Only the front desk sees every routine.";
-    return this.routines.map((r) => ({ id: r.id, name: r.name ?? null, office: r.office, when: r.when, text: r.text, enabled: r.enabled, last_run: r.lastRun ?? null }));
+    return this.routines.map((r) => ({ id: r.id, name: r.name ?? null, office: r.office, when: r.when, text: r.text, enabled: r.enabled, last_run: r.lastRun ?? null, ...(r.lacks ? { lacks_connections: r.lacks.connections } : {}), ...(r.shut ? { refused_connection: r.shut.connection ?? "none is open to it" } : {}) }));
   }
 
   dropRoutine(fromId: string, id: string): string {
