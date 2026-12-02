@@ -56,6 +56,11 @@ textarea[data-grow] { resize: none; overflow-y: hidden; }
 textarea:focus, input:focus, select:focus, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 h1 { font-size: 18px; margin: 0; }
 h2 { font-size: 15px; margin: 0; }
+/* Whose conversation: one line. A long name of an office is cut short; who answers there is always read in full. The way back out of an office beside it is large enough for a finger. */
+h2.whose { display: flex; white-space: nowrap; }
+h2.whose > span { flex: none; white-space: pre; }
+h2.whose > .where { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+button.back { flex: none; min-width: 44px; min-height: 44px; padding: 0; font-size: 18px; line-height: 1; }
 h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
 pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .muted { color: var(--muted); }
@@ -553,9 +558,39 @@ for (const m of ["standalone", "fullscreen"]) matchMedia(`(display-mode: ${m})`)
 let D = null, failed = null, open = { settings: false }, root = null;
 // Where the user is: in one office (or looking at all of them), and at whose desk.
 let inside = null, picked = null;
-function readPlace() { const [, o, e] = location.hash.split("/"); inside = o ? decodeURIComponent(o) : null; picked = e ? decodeURIComponent(e) : null; }
-function go(office, person) { const next = "#/" + (office ? encodeURIComponent(office) : "") + (person ? "/" + encodeURIComponent(person) : ""); if (location.hash !== next) location.hash = next; else { readPlace(); painted = ""; paint(); } }
-window.addEventListener("hashchange", () => { readPlace(); painted = ""; paint(); watchScreen(); window.scrollTo({ top: 0 }); });
+// A phone shows one of its screens at a time: the conversation, what the routines found, or the rest of the office; and its menu.
+let view = "chat", menu = false;
+try { view = localStorage.getItem("atrium-view") || "chat"; } catch {}
+if (!["chat", "reports", "office"].includes(view)) view = "chat";
+// Where one is, is in the address after the #: the office, who is looked at there, and on a phone which of
+// its screens. So the browser's way back (and a phone's gesture for it) goes back one screen at a time, and a
+// page that is loaded again is where it was. Written as #/<office>/<person>?<screen>; the first two alone
+// are the addresses of before, and still lead where they led.
+const VIEWS = ["chat", "reports", "office"];
+/** What an address says of where one is: { office, person, view }, each null when it is not said. */
+function placeOf(hash) {
+  const [path, screen] = String(hash || "").replace(/^#/, "").split("?"), [, o, e] = path.split("/");
+  const read = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
+  return { office: o ? read(o) : null, person: e ? read(e) : null, view: VIEWS.includes(screen) ? screen : null };
+}
+/** The address of a place. */
+function hashOf(office, person, screen) {
+  return "#/" + (office ? encodeURIComponent(office) : "") + (person ? "/" + encodeURIComponent(person) : "") + (VIEWS.includes(screen) ? "?" + screen : "");
+}
+function readPlace() {
+  const p = placeOf(location.hash);
+  inside = p.office; picked = p.person;
+  if (p.view) view = p.view;
+  // An address that does not say the screen (an old one, a link in the page) is completed where it stands: loaded again, the page is on this screen.
+  else try { history.replaceState(null, "", hashOf(inside, picked, view)); } catch {}
+}
+function go(office, person, screen) { const next = hashOf(office, person, screen || view); if (location.hash !== next) location.hash = next; else { readPlace(); painted = ""; paint(); } }
+window.addEventListener("hashchange", () => {
+  const was = [inside, picked];
+  readPlace(); painted = ""; paint(); watchScreen();
+  // Another office or another desk is read from its top; another screen of the same place is as it was left.
+  if (was[0] !== inside || was[1] !== picked) window.scrollTo({ top: 0 });
+});
 readPlace();
 /** A project as the user names it: its folder under the projects' folder. */
 const short = (path) => (root && path.startsWith(root + "/") ? path.slice(root.length + 1) : path);
@@ -643,7 +678,8 @@ function paint() {
 function entitle() {
   const n = D ? D.needs.length + unread().length : 0;
   const at = picked && D ? D.state.employees.find((e) => e.id === picked) : null;
-  document.title = (n ? "(" + n + ") " : "") + (at ? tr(at.name + "'s terminal") + " · " : "") + tr("Atrium office");
+  const room = inside && D ? D.office.offices.find((o) => o.id === inside) : null;
+  document.title = (n ? "(" + n + ") " : "") + (at ? tr(at.name + "'s terminal") + " · " : "") + (room ? room.name + " · " : "") + tr("Atrium office");
 }
 
 // ---- the page ------------------------------------------------------------------
@@ -659,7 +695,8 @@ function head() {
   const out = D && D.login.remote ? () => api("/api/login/out", {}).then(() => location.replace("/login")) : null;
   const tongue = D ? () => patch({ language: D.settings.language === "zh-TW" ? "en" : "zh-TW" }) : null, other = D && D.settings.language === "zh-TW" ? "English" : "中文";
   const turn = () => { const next = THEMES[(THEMES.indexOf(t) + 1) % 3]; try { localStorage.setItem("atrium-theme", next); } catch {} applyTheme(next); repaint(); };
-  const see = (v) => { view = v; try { localStorage.setItem("atrium-view", v); } catch {} if (v === "chat") chatAt.bottom = true; if (picked) go(inside, null); repaint(); };
+  // The screen chosen is a place to come back to: it goes into the address. What was chosen last is where a page opened anew begins.
+  const see = (v) => { try { localStorage.setItem("atrium-view", v); } catch {} if (v === "chat") chatAt.bottom = true; go(inside, null, v); };
   const count = (n) => (n ? h("b", {}, String(n)) : null);
   const top = h("header", { class: "top" },
     h("a", { class: "brand", href: "/" }, h("img", { src: "/icon.svg", alt: "", width: 28, height: 28 }), h("span", {}, "Atrium")),
@@ -1018,9 +1055,6 @@ function answerOf(t, none) {
 const OWN = /^# (Instruction|Request) from the user\n/;
 const clock = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, "0"), day = d.toDateString() === new Date().toDateString(); return (day ? "" : (d.getMonth() + 1) + "/" + d.getDate() + " ") + p(d.getHours()) + ":" + p(d.getMinutes()); };
 let chatAt = { bottom: true };
-// A phone shows one of two screens, the conversation or the rest of the office; and its menu.
-let view = "chat", menu = false;
-try { view = localStorage.getItem("atrium-view") || "chat"; } catch {}
 // With the keyboard up, a phone's screen is only what is left above it: the conversation is made that high, so the box to write in stays in sight.
 const fit = () => { const v = window.visualViewport; document.documentElement.style.setProperty("--vvh", (v ? v.height : innerHeight) + "px"); if (document.body.classList.contains("chatview")) scrollTo(0, 0); growAll(); };
 if (window.visualViewport) window.visualViewport.addEventListener("resize", fit);
@@ -1253,7 +1287,7 @@ function chat() {
   const notes = [];
   let to = null; // who the box writes to: { name, hint, send(text), pick }
   if (!inside && desk) {
-    to = { name: desk.name, hint: "Say it as it comes: a new site, a bug with its link, a change. Dictation works here (the microphone on your keyboard). " + desk.name + " finds the project and gives it to its team.", send: (text, attachmentIds) => api("/api/instruct", { text, attachmentIds }) };
+    to = { name: desk.name, where: tr("Front desk"), hint: "Say it as it comes: a new site, a bug with its link, a change. Dictation works here (the microphone on your keyboard). " + desk.name + " finds the project and gives it to its team.", send: (text, attachmentIds) => api("/api/instruct", { text, attachmentIds }) };
   } else if (!inside && D.office.managerPlatforms.length && D.office.offices.length) {
     notes.push(h("div", { class: "note info" },
       h("div", {}, "No front desk yet. With one you say what you want and name no project: it finds the project (or starts a new one) and gives the request to that project's team. Hire it on:"),
@@ -1263,7 +1297,7 @@ function chat() {
     let office = drafts.get("tell-office");
     if (!managed.some((o) => o.name === office)) office = managed[0].name;
     const who = managed.find((o) => o.name === office);
-    to = { name: who.manager, hint: "What you want done, in your own words. " + who.manager + " finds the project, plans it, and asks you to approve the plan.", send: (text, attachmentIds) => api("/api/instruct", { text, attachmentIds, office: many() ? office : undefined }),
+    to = { name: who.manager, where: (who.within ? roomOf(who).name + " · " : "") + who.name, hint: "What you want done, in your own words. " + who.manager + " finds the project, plans it, and asks you to approve the plan.", send: (text, attachmentIds) => api("/api/instruct", { text, attachmentIds, office: many() ? office : undefined }),
       pick: managed.length > 1 ? h("div", { class: "row" }, managed.map((o) => h("button", { class: "small" + (o.name === office ? " on" : ""), onclick: () => { drafts.set("tell-office", o.name); painted = ""; paint(); } }, o.name))) : null };
   }
   for (const o of bare) {
@@ -1288,7 +1322,11 @@ function chat() {
     act(() => to.send(text, files.length ? files.map((f) => f.id) : undefined).then(() => { clear("tell"); filesSent(); }), to.name + " has it.");
   };
   return h("section", { class: "card", id: "chat" },
-    h("div", { class: "row" }, h("h2", { class: "grow" }, to ? to.name : "Answers to you"), to ? h("span", { class: "muted small keyhint" }, "Enter sends; Shift+Enter starts a new line.") : null, to?.pick, h("span", { id: "unread", style: "display:contents" }, unreadBar(fresh))),
+    h("div", { class: "row" },
+      // Inside an office the way out is here too: on a phone the office's own head, with its way out, is not on this screen.
+      inside ? h("button", { class: "back", title: "All offices", "aria-label": "All offices", onclick: () => go(null, null) }, plain("←")) : null,
+      // Whose conversation this is: the office (or the duty in it) and who answers there. Names are put on the page as they are.
+      h("h2", { class: "grow whose" }, h("span", { class: "where" }, plain(to ? to.where : inside ? D.office.offices.find((o) => o.id === inside)?.name || "" : "")), to ? h("span", {}, plain(" · " + to.name)) : h("span", {}, inside ? plain(" · ") : null, "Answers to you")), to ? h("span", { class: "muted small keyhint" }, "Enter sends; Shift+Enter starts a new line.") : null, to?.pick, h("span", { id: "unread", style: "display:contents" }, unreadBar(fresh))),
     // Its pieces are not drawn here: they are mended into the conversation that is on the page (see mendChat).
     h("div", { class: "thread", id: "thread", onscroll: scrolled }),
     to ? h("div", { class: "composer" },

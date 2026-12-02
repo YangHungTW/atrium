@@ -238,6 +238,8 @@ const I18N = (() => {
     "Integration secret (ntn_…)": "整合密鑰（ntn_…）",
     "A service that is not listed is added to the hub's MCP file on this computer (data/mcp.json, under postServers); it then shows here to connect.": "清單上沒有的服務，要在這台電腦上加進 hub 的 MCP 檔（data/mcp.json 的 postServers）；加了之後會出現在這裡。",
 
+    // ---- whose conversation it is, and the way back out of an office ----
+    "Front desk": "櫃台", "All offices": "所有辦公室",
     // ---- a long conversation ----
     "Load earlier": "載入更早的",
     // ---- a hub that is older than the page, and what a phone calls its pictures ----
