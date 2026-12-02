@@ -249,9 +249,15 @@ test("reading an answer changes its mark and nothing else of it", () => {
   assert.equal(flag(a1, null), true);
   assert.equal(a1.getAttribute("class"), "msg");
   assert.equal(a1.hasAttribute("data-fresh"), false);
-  assert.equal(a1.childNodes[0].shape, "div(span)");
+  assert.equal(a1.childNodes[0].shape, "div(span span(span))", "the word new keeps its place in the line (the styles hide it): the line is not laid out anew");
   assert.equal(a1.childNodes[1], bubble);
   assert.equal(flag(a1, null), false, "said again, nothing is touched");
+  // Not read again (it was read on another screen by mistake, say): the word that is there is the one shown.
+  const word = a1.childNodes[0].childNodes[1];
+  assert.equal(flag(a1, "1"), true);
+  assert.equal(a1.childNodes[0].shape, "div(span span(span))");
+  assert.equal(a1.childNodes[0].childNodes[1], word);
+  assert.equal(flag(a1, null), true);
   // Drawn again from what the hub says now: no piece is made, and only what differs is marked.
   draw(["2"]);
   assert.deepEqual(marks, []);

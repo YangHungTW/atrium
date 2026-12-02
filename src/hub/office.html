@@ -226,11 +226,20 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 .msg .bubble { background: var(--soft); border-radius: 16px 16px 16px 4px; padding: 8px 12px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .msg .bubble > div { margin: 0 !important; }
 .msg.me .bubble { background: var(--accent); color: #fff; border-radius: 16px 16px 4px 16px; }
+/* An answer not read: a frame drawn around it, which takes no room, and the word "new" beside who answered. Read, it is
+   laid out as it was: the frame fades, and the word keeps its place and is not seen (see flag). So reading moves nothing. */
+.msg .bubble { transition: box-shadow .25s; }
 .msg.fresh .bubble { box-shadow: 0 0 0 2px var(--accent); }
+.msg [data-new] { visibility: hidden; opacity: 0; transition: opacity .25s, visibility .25s; }
+.msg.fresh [data-new] { visibility: visible; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .msg .bubble, .msg [data-new] { transition: none; } }
 .msg .who, .msg .when { font-size: 12px; color: var(--muted); margin: 0 6px 2px; }
 .msg .when { margin: 2px 6px 0; }
 /* The word "new" takes no more of the line than the name beside it: an answer is as high read as not read, so reading one moves nothing. */
 .msg .who .pill { margin: -1px 0; }
+/* The line above the conversation is as high without the count of what is not read and its button as with them (a
+   small button's height): when the last answer is read and they go, the conversation under it stays where it is. */
+#chat > .row:first-child { min-height: 30px; }
 .passed { align-self: center; font-size: 12px; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 2px 10px; max-width: 92%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
 .dots { display: inline-flex; gap: 4px; padding: 12px 14px !important; }
 .dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: dot 1.2s infinite ease-in-out; }
@@ -1455,16 +1464,22 @@ function pieces(list, kin, fresh) {
   }
   return out.map((x, i) => [x, i]).sort((a, b) => a[0].at - b[0].at || a[1] - b[1]).map((x) => x[0]);
 }
-/** Mark an answer as not read (`id` is its task's), or take the mark off: the frame around it, the word "new" beside its author, and the id it is watched under until it has been seen. */
+/**
+ * Mark an answer as not read (`id` is its task's), or take the mark off: the frame around it, the word "new" beside its
+ * author, and the id it is watched under until it has been seen. The word of an answer that was read stays in its line,
+ * not seen (the styles hide what is not in a piece marked): taken out, the line would be laid out anew, and the piece
+ * with it where the line is its widest part or breaks.
+ */
 function flag(el, id) {
   if ((el.getAttribute("data-fresh") || null) === (id || null)) return false;
-  const who = el.childNodes[0];
-  for (const c of [...who.childNodes]) if (c.getAttribute?.("data-new")) c.remove();
   if (id) {
+    const who = el.childNodes[0];
     el.setAttribute("data-fresh", id); el.setAttribute("class", "msg fresh");
-    const word = h("span", { style: "margin-left:6px" }, pill("new", "info"));
-    word.setAttribute("data-new", "1");
-    who.childNodes.length ? who.childNodes[who.childNodes.length - 1].after(word) : who.replaceChildren(word);
+    if (![...who.childNodes].some((c) => c.getAttribute?.("data-new"))) {
+      const word = h("span", { style: "margin-left:6px" }, pill("new", "info"));
+      word.setAttribute("data-new", "1");
+      who.childNodes.length ? who.childNodes[who.childNodes.length - 1].after(word) : who.replaceChildren(word);
+    }
   } else { el.removeAttribute("data-fresh"); el.setAttribute("class", "msg"); }
   return true;
 }
@@ -1822,7 +1837,7 @@ function unmark(ids) {
   document.getElementById("unread")?.replaceChildren(...unreadBar(unread().length));
   document.getElementById("top").replaceChildren(head(), ...notices());
   entitle();
-  // With the last of them the count and its button go from above the conversation, which then stands a little higher: what is looked at is put back (nothing is written when nothing moved).
+  // With the last of them the count and its button go from above the conversation. Where they stood on a line of their own (a narrow window, many offices to pick from) the conversation then stands higher: what is looked at is put back (nothing is written when nothing moved).
   settleChat(place);
   showJumps();
 }
