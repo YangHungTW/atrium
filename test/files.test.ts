@@ -157,7 +157,7 @@ test("a hub that runs an older program than the one on the disk is said so under
   I18N.lang = "en";
   // It is part of the header's place: everything below is measured from there, and the header is drawn anew by itself, apart from the box in use.
   assert.match(page, /document\.getElementById\("top"\)\.replaceChildren\(top, \.\.\.notices\(\)\);/);
-  assert.match(page, /D\.state\.tasks, D\.state\.hub, D\.settings/, "what the hub says of itself is part of what the page is painted from");
+  assert.match(page, /JSON\.stringify\(\[D && \[D\.needs, D\.office, stateNo, D\.settings,/, "what the hub says of itself comes with the office's state, and the page is painted when that is another");
   assert.match(page, /setProperty\("--top", document\.getElementById\("top"\)\.offsetHeight \+ "px"\)/);
 });
 

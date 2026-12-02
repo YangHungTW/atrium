@@ -217,6 +217,8 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 .msg.fresh .bubble { box-shadow: 0 0 0 2px var(--accent); }
 .msg .who, .msg .when { font-size: 12px; color: var(--muted); margin: 0 6px 2px; }
 .msg .when { margin: 2px 6px 0; }
+/* The word "new" takes no more of the line than the name beside it: an answer is as high read as not read, so reading one moves nothing. */
+.msg .who .pill { margin: -1px 0; }
 .passed { align-self: center; font-size: 12px; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 2px 10px; max-width: 92%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
 .dots { display: inline-flex; gap: 4px; padding: 12px 14px !important; }
 .dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: dot 1.2s infinite ease-in-out; }
@@ -427,24 +429,72 @@ function alike(old, now, isField) {
 /**
  * Put the new drawing `page` into `host`. With `field` (on the page now) and `twin` (the same
  * field in the new drawing) the field is left where it is. Says whether it was: it is not when
- * the new drawing has it in another kind of place, and then the whole drawing is exchanged.
+ * the new drawing has it in another kind of place. `more` are further pairs of an element on the
+ * page and its twin that stay as well, with what is in them (the conversation, which is then
+ * mended piece by piece: taken off the page it would forget how far it was scrolled). When
+ * nothing stays the whole drawing is exchanged.
  */
-function settle(host, page, field, twin) {
-  const old = field && twin ? lineTo(host, field) : null, inner = old && lineTo(page, twin), now = inner && [page, ...inner];
-  if (!now || old.length !== now.length || old.some((o, i) => o.tagName !== now[i].tagName)) { host.replaceChildren(page); return false; }
-  for (const c of [...host.childNodes]) if (c !== old[0]) c.remove();
-  old.forEach((o, i) => {
-    const last = i === old.length - 1;
-    alike(o, now[i], last);
-    if (last) return;
-    const kids = [...now[i].childNodes], at = kids.indexOf(now[i + 1]);
-    for (const c of [...o.childNodes]) if (c !== old[i + 1]) c.remove();
-    old[i + 1].before(...kids.slice(0, at));
-    old[i + 1].after(...kids.slice(at + 1));
-  });
+function settle(host, page, field, twin, more) {
+  const lines = [];
+  const stay = (old, now, isField) => {
+    const a = old && now ? lineTo(host, old) : null, inner = a && lineTo(page, now), b = inner && [page, ...inner];
+    if (!b || a.length !== b.length || a.some((o, i) => o.tagName !== b[i].tagName) || (lines.length && lines[0].old[0] !== a[0])) return false;
+    lines.push({ old: a, now: b, isField });
+    return true;
+  };
+  const stays = stay(field, twin, true);
+  for (const [old, now] of more || []) stay(old, now, false);
+  if (!lines.length) { host.replaceChildren(page); return false; }
+  for (const c of [...host.childNodes]) if (c !== lines[0].old[0]) c.remove();
+  knit(lines, 0);
   // A list to choose from shows what can be chosen now, and keeps what was chosen.
-  if (field.tagName === "SELECT" && field.innerHTML !== twin.innerHTML) { const v = field.value; field.replaceChildren(...twin.childNodes); field.value = v; }
-  return true;
+  if (stays && field.tagName === "SELECT" && field.innerHTML !== twin.innerHTML) { const v = field.value; field.replaceChildren(...twin.childNodes); field.value = v; }
+  return stays;
+}
+/** The elements that stay, `depth` steps down their lines, are made like the new ones; beside those that stay one step further down stands the new drawing, in its order. */
+function knit(lines, depth) {
+  const o = lines[0].old[depth], n = lines[0].now[depth], end = lines.find((l) => l.old.length - 1 === depth);
+  alike(o, n, Boolean(end?.isField));
+  if (end) return; // what is in it is its own: a field's text, the conversation's pieces
+  const twins = new Map(lines.map((l) => [l.now[depth + 1], l.old[depth + 1]])), kept = new Set(twins.values());
+  for (const c of [...o.childNodes]) if (!kept.has(c)) c.remove();
+  [...n.childNodes].forEach((kid, at) => {
+    const mine = twins.get(kid) || kid, here = o.childNodes[at];
+    if (here === mine) return;
+    if (here) here.before(mine); else if (at) o.childNodes[at - 1].after(mine); else o.replaceChildren(mine);
+  });
+  for (const child of kept) knit(lines.filter((l) => l.old[depth + 1] === child), depth + 1);
+}
+
+/**
+ * Make the pieces in `el` those of `items` ({ key, v, make }), in their order. A piece that is there under the
+ * same key and in the same version `v` stays the element it is; one in `kept` (pieces drawn before, by key) is
+ * put back; only what is new or has changed is made. `mark(node, item)` is told of every piece, `gone(node)` of
+ * each one taken off. Returns the pieces by key, to be kept for the next time.
+ */
+function mend(el, items, kept, mark, gone) {
+  const want = new Set(items.map((i) => i.key)), have = new Map();
+  for (const c of [...el.childNodes]) {
+    const key = c.getAttribute?.("data-key");
+    if (key && want.has(key) && !have.has(key)) have.set(key, c); else { c.remove(); if (key) gone?.(c); }
+  }
+  const now = new Map();
+  for (const item of items) {
+    if (now.has(item.key)) continue; // said twice: drawn once
+    let node = have.get(item.key) || kept?.get(item.key);
+    if (!node || node.getAttribute("data-v") !== item.v) {
+      const made = item.make();
+      made.setAttribute("data-key", item.key); made.setAttribute("data-v", item.v);
+      if (node?.parentNode === el) { node.before(made); node.remove(); }
+      if (node) gone?.(node);
+      node = made;
+    }
+    const here = el.childNodes[now.size];
+    if (here !== node) { if (here) here.before(node); else if (now.size) el.childNodes[now.size - 1].after(node); else el.replaceChildren(node); }
+    now.set(item.key, node);
+    mark?.(node, item);
+  }
+  return now;
 }
 
 // ---- a box to write in is as high as what is written in it ------------------------
@@ -511,33 +561,62 @@ readPlace();
 const short = (path) => (root && path.startsWith(root + "/") ? path.slice(root.length + 1) : path);
 try { open.settings = localStorage.getItem("atrium-settings-open") === "1"; } catch {}
 
+// The office's state is large, and from one asking to the next mostly the same: it is read as text, and
+// only made into things (and the page looked over for what to draw) when the text is another.
+let stateText = null, stateWas = null, stateNo = 0;
+async function stateNow() {
+  const r = await fetch("/api/state");
+  if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); } // from another computer, not signed in
+  const text = await r.text();
+  if (r.ok && text === stateText) return stateWas;
+  let j = null;
+  try { j = JSON.parse(text); } catch {}
+  if (!r.ok || !j || j.error) throw new Error(j?.error || (j ? "the hub refused (" + r.status + ")" : "the hub answered with something that is not JSON"));
+  stateText = text; stateWas = j; stateNo++;
+  return j;
+}
+
 async function load() {
   try {
     if (root === null) root = (await api("/api/projects")).root || "";
-    const [needs, state, settings, routines, record, login, memory, read] = await Promise.all([api("/api/needs"), api("/api/state"), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login"), api("/api/memory"), api("/api/read")]);
+    const [needs, state, settings, routines, record, login, memory, read] = await Promise.all([api("/api/needs"), stateNow(), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login"), api("/api/memory"), api("/api/read")]);
     I18N.lang = settings.settings.language; document.documentElement.lang = I18N.lang;
-    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, read: read.read, record: record.record, login, memory: memory.memory, skills: memory.skills };
+    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, read: read.read, readBefore: read.before || 0, record: record.record, login, memory: memory.memory, skills: memory.skills };
     failed = null;
   } catch (e) {
     failed = e.message || String(e);
   }
+  unhurried();
+}
+// While the conversation is being moved with a finger the page is not drawn under it: it waits until the
+// finger rests, but not long, so that an answer is never more than a second late.
+let moved = 0, waited = 0;
+function unhurried() {
+  if (Date.now() - moved < 150 && waited < 8) { waited++; return void setTimeout(unhurried, 125); }
+  waited = 0;
   paint();
   drawScene(); // also when nothing changed: who just finished stops cheering after a while
 }
 
-let painted = "";
+// What the page was drawn from. What has been read is apart from it: reading an answer changes only that answer's mark (see markRead).
+let painted = "", paintedRead = "";
+const readStamp = () => (D ? known().size + ":" + D.readBefore : "");
 function paint() {
-  const now = JSON.stringify([D && [D.needs, D.office, D.state.employees, D.state.plans, D.state.tasks, D.state.hub, D.settings, D.platforms, D.routines, D.memory, D.skills, D.read], failed, open, theme(), picked, inside, D && D.record, D && D.login]);
-  if (now === painted) return;
-  painted = now;
+  const now = JSON.stringify([D && [D.needs, D.office, stateNo, D.settings, D.platforms, D.routines, D.memory, D.skills], failed, open, theme(), picked, inside, D && D.record, D && D.login]), nowRead = readStamp();
+  if (now === painted && nowRead === paintedRead) return;
+  painted = now; paintedRead = nowRead;
   const inTerm = Boolean(live && live.host.contains(document.activeElement));
   const active = document.activeElement, key = active?.dataset?.k, sel = key && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
   const scroll = [...document.querySelectorAll("pre[data-s]")].map((p) => [p.dataset.s, p.scrollTop]);
+  // The conversation stays the element it is: what it is scrolled to, and a finger moving it, are the element's.
+  const thread = document.getElementById("thread"), place = chatPlace(thread);
   const [top, page] = render();
   document.getElementById("top").replaceChildren(top, ...notices());
   // The field in use stays, unless what was in it has just been sent: then it is a new, empty one.
   const twin = key && !cleared.has(key) ? [...page.querySelectorAll("[data-k]")].find((x) => x.dataset.k === key && x.tagName === active.tagName) : null;
-  const stays = settle(document.getElementById("app"), page, twin ? active : null, twin);
+  const next = page.querySelector("#thread");
+  const stays = settle(document.getElementById("app"), page, twin ? active : null, twin, thread && next ? [[thread, next]] : []);
+  mendChat();
   cleared.clear();
   // On a phone the conversation takes the screen when it is the one looked at (the styles apply only there).
   const talks = view === "chat" && !picked && Boolean(document.getElementById("chat"));
@@ -550,7 +629,7 @@ function paint() {
   // What was typed is put back by the page, without an input event: each box is measured once it is on the screen.
   widened.disconnect();
   for (const el of document.querySelectorAll("textarea[data-grow]")) { grow(el); widened.observe(el); }
-  settleChat();
+  settleChat(place);
   dodge();
   for (const [s, top] of scroll) { const p = document.querySelector(`pre[data-s="${CSS.escape(s)}"]`); if (p) p.scrollTop = top; }
   if (key && !stays) {
@@ -558,6 +637,10 @@ function paint() {
     if (el) { el.focus({ preventScroll: true }); if (sel) try { el.setSelectionRange(sel[0], sel[1]); } catch {} }
   }
   if (inTerm && live) live.term.focus();
+  entitle();
+}
+/** The tab's name: how much waits on the user and is not read, and whose terminal is looked at. */
+function entitle() {
   const n = D ? D.needs.length + unread().length : 0;
   const at = picked && D ? D.state.employees.find((e) => e.id === picked) : null;
   document.title = (n ? "(" + n + ") " : "") + (at ? tr(at.name + "'s terminal") + " · " : "") + tr("Atrium office");
@@ -569,7 +652,8 @@ function notices() {
   return D?.state?.hub?.stale ? [h("div", { class: "stale", role: "status" }, "The hub's program has been updated. It takes effect once the hub is started again.")] : [];
 }
 
-function render() {
+/** The header: where one is, and on a phone the screens to choose from with how much is new on each. */
+function head() {
   const t = theme();
   const repaint = () => { painted = null; paint(); };
   const out = D && D.login.remote ? () => api("/api/login/out", {}).then(() => location.replace("/login")) : null;
@@ -598,6 +682,11 @@ function render() {
       h("button", { onclick: turn }, "Theme: " + t),
       out ? h("button", { onclick: out }, "Sign out") : null) : null,
     menu ? h("div", { class: "shade narrow", style: "display:block !important", onclick: () => { menu = false; repaint(); } }) : null);
+  return top;
+}
+
+function render() {
+  const top = head();
   if (!D) return [top, h("div", { class: "page" }, h("div", { class: "card note bad" }, "The hub does not answer: " + (failed || "…")))];
   // An office that was closed, or someone who left, while the user was there.
   if (inside && !D.office.offices.some((o) => o.id === inside)) inside = null;
@@ -928,7 +1017,7 @@ function answerOf(t, none) {
 // office it is that office's, with what its routines reported in between.
 const OWN = /^# (Instruction|Request) from the user\n/;
 const clock = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, "0"), day = d.toDateString() === new Date().toDateString(); return (day ? "" : (d.getMonth() + 1) + "/" + d.getDate() + " ") + p(d.getHours()) + ":" + p(d.getMinutes()); };
-let chatAt = { bottom: true, top: 0, last: "" };
+let chatAt = { bottom: true };
 // A phone shows one of two screens, the conversation or the rest of the office; and its menu.
 let view = "chat", menu = false;
 try { view = localStorage.getItem("atrium-view") || "chat"; } catch {}
@@ -1185,10 +1274,9 @@ function chat() {
         : h("span", { class: "muted" }, "no platform is allowed to manage (see the settings)"))));
   }
 
-  const fresh = new Set(unread().map((t) => t.id));
+  const fresh = unread().length;
   // Only what the user started: what the routines found has its own place, the reports.
-  const list = askedOf("user").slice(0, 40).reverse();
-  if (!to && !list.length) return notes.length ? h("section", { class: "card" }, notes) : null;
+  if (!to && !askedOf("user").length) return notes.length ? h("section", { class: "card" }, notes) : null;
 
   const send = () => {
     const text = typed("tell");
@@ -1199,55 +1287,176 @@ function chat() {
     chatAt.bottom = true;
     act(() => to.send(text, files.length ? files.map((f) => f.id) : undefined).then(() => { clear("tell"); filesSent(); }), to.name + " has it.");
   };
-  const going = (t) => t.status === "running" || t.status === "queued";
-  const working = (t) => { const holder = D.state.employees.find((e) => e.id === t.assigneeId); return h("div", { class: "msg" }, h("div", { class: "who" }, from(t)), h("div", { class: "bubble dots", title: holder ? "What " + holder.name + " is doing, and its terminal" : null, style: holder ? "cursor:pointer" : "", onclick: () => { if (holder) go(many() ? officeOf(holder).id : inside, holder.id); } }, h("span", {}), h("span", {}), h("span", {}))); };
-  const answer = (t, about) => h("div", { class: "msg" + (fresh.has(t.id) ? " fresh" : ""), "data-fresh": fresh.has(t.id) ? t.id : null },
-    h("div", { class: "who" }, from(t), about ? h("span", { class: "muted" }, "  ↳ " + about) : null, fresh.has(t.id) ? h("span", { style: "margin-left:6px" }, pill("new", "info")) : null),
-    h("div", { class: "bubble" }, answerOf(t, "It ended without a report.")),
-    h("div", { class: "when" }, clock(t.updatedAt)));
-  // Each piece has its own time, so that an answer that comes an hour later stands where it came, not under an old request.
-  const late = Date.now() + 1e9;
-  const one = (t) => {
-    const who = from(t), mine = OWN.test(t.body);
-    const asked = mine ? h("div", { class: "msg me" }, h("div", { class: "bubble" }, t.body.replace(OWN, "") ? h("pre", {}, t.body.replace(OWN, "")) : null, filesOf(t)), h("div", { class: "when" }, clock(t.createdAt)))
-      // Not the user's own words: the desk passed it on, or another office asked and the user let it through.
-      : h("div", { class: "passed" }, "→ " + who + "：" + t.title);
-    const reply = going(t) ? working(t) : answer(t);
-    const out = [{ at: t.createdAt, el: asked }, { at: going(t) ? late : t.updatedAt, el: reply }];
-    // What followed from it: the work that was handed on, and what the manager said once it came back.
-    for (const f of followers(t)) {
-      if (f.assigneeRole === "worker") {
-        out.push({ at: f.createdAt, el: h("div", { class: "passed" }, "→ " + from(f) + "：" + f.title) });
-        if (going(f)) out.push({ at: late + 1, el: working(f) });
-      } else if (f.createdBy === "hub") out.push({ at: going(f) ? late + 2 : f.updatedAt, el: going(f) ? working(f) : answer(f, t.title) });
-    }
-    return out;
-  };
   return h("section", { class: "card", id: "chat" },
-    h("div", { class: "row" }, h("h2", { class: "grow" }, to ? to.name : "Answers to you"), to ? h("span", { class: "muted small keyhint" }, "Enter sends; Shift+Enter starts a new line.") : null, to?.pick, fresh.size ? pill(String(fresh.size), "info") : null,
-      fresh.size ? h("button", { class: "small", onclick: () => markRead([...fresh]) }, "Mark all read") : null),
-    h("div", { class: "thread", id: "thread", onscroll: (e) => { const el = e.target; chatAt.bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40; chatAt.top = el.scrollTop; } },
-      list.length ? list.flatMap(one).sort((a, b) => a.at - b.at).map((x) => x.el) : h("div", { class: "passed" }, "Nothing said yet.")),
+    h("div", { class: "row" }, h("h2", { class: "grow" }, to ? to.name : "Answers to you"), to ? h("span", { class: "muted small keyhint" }, "Enter sends; Shift+Enter starts a new line.") : null, to?.pick, h("span", { id: "unread", style: "display:contents" }, unreadBar(fresh))),
+    // Its pieces are not drawn here: they are mended into the conversation that is on the page (see mendChat).
+    h("div", { class: "thread", id: "thread", onscroll: scrolled }),
     to ? h("div", { class: "composer" },
       field("tell", grows(h("textarea", { rows: narrow() ? 1 : 2, placeholder: narrow() ? "Say what you want done" : to.hint, onkeydown: (e) => { if (e.key === "Enter" && !touch && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } } }))),
       sendButton(send, true)) : null,
     notes);
 }
+/** How many answers are not read, and the way to say that all are. */
+const unreadBar = (n) => (n ? [pill(String(n), "info"), h("button", { class: "small", onclick: () => markRead(unread().map((t) => t.id)) }, "Mark all read")] : []);
 
-/** After the page is drawn: the conversation stays where the user had it, or at its end when something new came. */
-function settleChat() {
+// ---- the pieces of the conversation ----------------------------------------------------
+// A long conversation is many pieces, and most of them never change again. Each is drawn once
+// and stays the element it is: a piece is made anew only when what it says has changed, and the
+// conversation itself is never taken off the page, so it stays where it was scrolled to and a
+// finger that is moving it goes on moving it. Only the newest requests are drawn at first;
+// the ones before them come when the user goes up to them.
+/** How many requests are drawn at first, and how many more each time the user goes further up. */
+const CHAT_STEP = 15;
+let chatShown = CHAT_STEP, chatOf = null;
+/** Which requests are drawn, the oldest first: the newest `shown` of `asked` (newest first). */
+function drawn(asked, shown) { return asked.slice(0, Math.max(0, shown)).reverse(); }
+/** What followed from each request, by the request's id, the oldest first. */
+function kinOf(tasks) {
+  const kin = new Map();
+  for (const x of tasks) if (x.forTask && x.status !== "cancelled") { if (!kin.has(x.forTask)) kin.set(x.forTask, []); kin.get(x.forTask).push(x); }
+  for (const list of kin.values()) list.sort((a, b) => a.createdAt - b.createdAt);
+  return kin;
+}
+/** A request's answers: its holder's own, and each one a manager gave later, when handed-on work came back. */
+function answersIn(t, kin) { return [t, ...(kin.get(t.id) || []).filter((f) => f.createdBy === "hub" && f.assigneeRole !== "worker")]; }
+/** Whether an answer counts as read: the user has seen it, or it is from before the time up to which the hub holds everything for read (it keeps note of so many, not of all). */
+function isRead(t, read, before) { return read.has(t.id) || (t.updatedAt || 0) <= (before || 0); }
+/** The answers to these requests that have ended and are not read. */
+function unreadOf(asked, kin, read, before) { return asked.flatMap((t) => answersIn(t, kin)).filter((t) => (t.status === "done" || t.status === "failed") && !isRead(t, read, before)); }
+/** The first piece, from the top, that is an answer not read; null when all are read. */
+function firstFresh(items) { return items.find((i) => i.fresh)?.key ?? null; }
+
+const going = (t) => t.status === "running" || t.status === "queued";
+/** Someone at work on it: three dots, and the way to their terminal. */
+function workingPiece(t) {
+  const holder = D.state.employees.find((e) => e.id === t.assigneeId);
+  return h("div", { class: "msg" }, h("div", { class: "who" }, from(t)), h("div", { class: "bubble dots", title: holder ? "What " + holder.name + " is doing, and its terminal" : null, style: holder ? "cursor:pointer" : "", onclick: () => { if (holder) go(many() ? officeOf(holder).id : inside, holder.id); } }, h("span", {}), h("span", {}), h("span", {})));
+}
+/** An answer, as its author wrote it. Whether it is read is not part of it: that is marked on it afterwards (see flag). */
+function answerPiece(t, about) {
+  return h("div", { class: "msg" },
+    h("div", { class: "who" }, from(t), about ? h("span", { class: "muted" }, "  ↳ " + about) : null),
+    h("div", { class: "bubble" }, answerOf(t, "It ended without a report.")),
+    h("div", { class: "when" }, clock(t.updatedAt)));
+}
+/** What the user asked, or what was passed on in their name. */
+function askedPiece(t) {
+  return OWN.test(t.body) ? h("div", { class: "msg me" }, h("div", { class: "bubble" }, t.body.replace(OWN, "") ? h("pre", {}, t.body.replace(OWN, "")) : null, filesOf(t)), h("div", { class: "when" }, clock(t.createdAt)))
+    // Not the user's own words: the desk passed it on, or another office asked and the user let it through.
+    : h("div", { class: "passed" }, "→ " + from(t) + "：" + t.title);
+}
+/**
+ * The pieces of the conversation for the requests drawn, in the order they stand in: { key, v, at, fresh, make }.
+ * `v` is all a piece is drawn from, so that one whose `v` is the same need not be drawn again; `fresh` is the id
+ * of an answer that is not read. Each piece has its own time, so that an answer that comes an hour later stands
+ * where it came, not under an old request.
+ */
+function pieces(list, kin, fresh) {
+  const late = Date.now() + 1e9, tongue = I18N.lang + "|", out = [];
+  const version = (...parts) => tongue + parts.join("|");
+  const work = (t, at) => out.push({ key: "a:" + t.id, v: version("going", from(t), t.assigneeId), at, fresh: null, make: () => workingPiece(t) });
+  const answer = (t, about) => out.push({ key: "a:" + t.id, v: version(t.status, t.updatedAt, clock(t.updatedAt), from(t), about || "", (t.summary || "").length), at: t.updatedAt, fresh: fresh.has(t.id) ? t.id : null, make: () => answerPiece(t, about) });
+  const passed = (t, key, at) => out.push({ key, v: version(from(t), t.title, clock(at), OWN.test(t.body) ? t.body.length + ":" + (t.attachments || []).map((a) => a.id).join(",") : ""), at, fresh: null, make: key[0] === "q" ? () => askedPiece(t) : () => h("div", { class: "passed" }, "→ " + from(t) + "：" + t.title) });
+  for (const t of list) {
+    passed(t, "q:" + t.id, t.createdAt);
+    if (going(t)) work(t, late); else answer(t);
+    // What followed from it: the work that was handed on, and what the manager said once it came back.
+    for (const f of kin.get(t.id) || []) {
+      if (f.assigneeRole === "worker") {
+        passed(f, "p:" + f.id, f.createdAt);
+        if (going(f)) out.push({ key: "w:" + f.id, v: version("going", from(f), f.assigneeId), at: late + 1, fresh: null, make: () => workingPiece(f) });
+      } else if (f.createdBy === "hub") { if (going(f)) work(f, late + 2); else answer(f, t.title); }
+    }
+  }
+  return out.map((x, i) => [x, i]).sort((a, b) => a[0].at - b[0].at || a[1] - b[1]).map((x) => x[0]);
+}
+/** Mark an answer as not read (`id` is its task's), or take the mark off: the frame around it, the word "new" beside its author, and the id it is watched under until it has been seen. */
+function flag(el, id) {
+  if ((el.getAttribute("data-fresh") || null) === (id || null)) return false;
+  const who = el.childNodes[0];
+  for (const c of [...who.childNodes]) if (c.getAttribute?.("data-new")) c.remove();
+  if (id) {
+    el.setAttribute("data-fresh", id); el.setAttribute("class", "msg fresh");
+    const word = h("span", { style: "margin-left:6px" }, pill("new", "info"));
+    word.setAttribute("data-new", "1");
+    who.childNodes.length ? who.childNodes[who.childNodes.length - 1].after(word) : who.replaceChildren(word);
+  } else { el.removeAttribute("data-fresh"); el.setAttribute("class", "msg"); }
+  return true;
+}
+/** Everything the conversation is made of now, top to bottom: the way further up when there is more, the pieces, or that nothing was said. */
+function chatItems() {
+  if (chatOf !== inside) { chatOf = inside; chatShown = CHAT_STEP; chatAt.bottom = true; } // another office's conversation: from its end
+  const asked = askedOf("user"), fresh = new Set(unread().map((t) => t.id));
+  const items = pieces(drawn(asked, chatShown), kin(), fresh);
+  if (asked.length > chatShown) items.unshift({ key: "more", v: I18N.lang, fresh: null, make: () => h("div", { class: "passed" }, h("button", { class: "small", onclick: earlier }, "Load earlier")) });
+  if (!asked.length) items.push({ key: "none", v: I18N.lang, fresh: null, make: () => h("div", { class: "passed" }, "Nothing said yet.") });
+  return items;
+}
+/** The pieces that were drawn, by key: put back as they are when the conversation's own element had to be a new one. */
+let chatPieces = new Map();
+function mendChat() {
   const el = document.getElementById("thread");
   if (!el) return;
-  const last = el.lastElementChild?.textContent || "";
-  el.scrollTop = chatAt.bottom || !chatAt.last ? el.scrollHeight : chatAt.top;
-  chatAt.last = last || "-";
-  // An answer counts as read once it has been in view for a moment with the page in front.
-  const io = new IntersectionObserver((seen) => {
+  const watch = seeing(el);
+  chatPieces = mend(el, chatItems(), chatPieces, (node, item) => { if (item.key[1] !== ":" || item.key[0] !== "a") return; flag(node, item.fresh); if (item.fresh) watch.observe(node); else watch.unobserve(node); }, (node) => watch.unobserve(node));
+}
+/** The user is at the top of what is drawn, or asked for it: the requests before these are drawn above them, and what is looked at stays where it is. */
+function earlier() {
+  const el = document.getElementById("thread");
+  if (!el || !D || askedOf("user").length <= chatShown) return;
+  const place = chatPlace(el, true);
+  chatShown += CHAT_STEP;
+  mendChat();
+  settleChat(place);
+}
+/** The conversation was moved: whether it is at its end now (then it follows what comes), and at its top (then what was before is drawn). */
+function scrolled(e) {
+  const el = e.target;
+  moved = Date.now();
+  chatAt.bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  if (el.scrollTop < 80 && !chatAt.bottom) earlier();
+}
+/**
+ * Where the conversation is looked at: nothing when it is at its end (and not asked for `anyway`), else the first
+ * piece in sight and where on the screen it stands. On the screen, not in the conversation: what is above the
+ * conversation may get higher too (the count of what is not read comes with a button), and the eye is on the screen.
+ */
+function chatPlace(el, anyway) {
+  if (!el || (chatAt.bottom && !anyway)) return null;
+  const top = el.getBoundingClientRect().top;
+  for (const c of el.children) {
+    if (!/^.:/.test(c.dataset.key || "")) continue; // not the way further up: that one stays at the top whatever comes under it
+    const r = c.getBoundingClientRect();
+    if (r.bottom > top + 1) return { key: c.dataset.key, y: r.top };
+  }
+  return null;
+}
+// An answer counts as read once it has been in view for a moment with the page in front. One watcher for the conversation that is on the page.
+let seen = null, seenIn = null;
+function seeing(el) {
+  if (seen && seenIn === el) return seen;
+  seen?.disconnect();
+  seenIn = el;
+  seen = new IntersectionObserver((list) => {
     // In view: half of it, or, for an answer longer than the screen (most are, on a phone), half the screen filled with it.
-    const ids = seen.filter((s) => s.isIntersecting && (s.intersectionRatio >= 0.5 || s.intersectionRect.height >= (s.rootBounds?.height || 0) * 0.5)).map((s) => s.target.dataset.fresh);
-    if (ids.length) setTimeout(() => { if (!document.hidden && ids.some((id) => document.querySelector('[data-fresh="' + id + '"]'))) markRead(ids); }, 2500);
+    const ids = list.filter((x) => x.isIntersecting && (x.intersectionRatio >= 0.5 || x.intersectionRect.height >= (x.rootBounds?.height || 0) * 0.5)).map((x) => x.target.dataset.fresh).filter(Boolean);
+    if (ids.length) setTimeout(() => { if (document.hidden) return; const still = ids.filter((id) => document.querySelector('[data-fresh="' + CSS.escape(id) + '"]')); if (still.length) markRead(still); }, 2500);
   }, { root: el, threshold: [0, 0.1, 0.25, 0.5, 0.75] });
-  for (const m of el.querySelectorAll("[data-fresh]")) io.observe(m);
+  return seen;
+}
+
+/**
+ * After the conversation was mended: at its end it stays at its end; elsewhere the piece that was looked at
+ * (`place`, see chatPlace) stands where it stood. Nothing is written when nothing moved: writing where a
+ * conversation is scrolled to stops a finger that is moving it.
+ */
+function settleChat(place) {
+  const el = document.getElementById("thread");
+  if (!el) return;
+  const piece = place && !chatAt.bottom ? [...el.children].find((c) => c.dataset.key === place.key) : null;
+  if (!piece) { if (chatAt.bottom && el.scrollHeight - el.clientHeight - el.scrollTop > 1) el.scrollTop = el.scrollHeight; return; }
+  const by = piece.getBoundingClientRect().top - place.y;
+  if (Math.abs(by) >= 1) el.scrollTop += by;
 }
 
 // ---- what waits on the user ---------------------------------------------------------
@@ -1300,7 +1509,8 @@ const ago = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000))
  * What was asked of whoever leads an office (by the user, or by a routine), newest first.
  * Kept with the task who it was for, so an answer is still here after its team was let go.
  */
-function askedOf(by) {
+function askedOf(by) { return once("asked:" + by + ":" + inside, () => askedNow(by)); }
+function askedNow(by) {
   const managers = new Set(D.state.employees.filter((e) => e.role !== "worker").map((e) => e.id)), mine = new Set(D.state.employees.filter(here).map((e) => e.id));
   const lead = (t) => (t.assigneeRole ? t.assigneeRole !== "worker" : managers.has(t.assigneeId));
   const there = (t) => (t.assigneeRole ? !inside || roomOf(officeOf(t)).id === inside : mine.has(t.assigneeId));
@@ -1318,9 +1528,17 @@ function closing(o) {
   ].filter(Boolean).join(" ");
 }
 /** What followed from a request of the user's, the oldest first. */
-const followers = (t) => D.state.tasks.filter((x) => x.forTask === t.id && x.status !== "cancelled").sort((a, b) => a.createdAt - b.createdAt);
+const kin = () => once("kin", () => kinOf(D.state.tasks));
+const followers = (t) => kin().get(t.id) || [];
 /** A request's answers: its holder's own, and each one a manager gave later, when handed-on work came back. */
-const answersTo = (t) => [t, ...followers(t).filter((f) => f.createdBy === "hub" && f.assigneeRole !== "worker")];
+const answersTo = (t) => answersIn(t, kin());
+// What is worked out from what the hub sent is worked out once for each time it is sent: a page is drawn from it many times over.
+let onceFor = null, onces = new Map();
+function once(key, make) {
+  if (onceFor !== D) { onceFor = D; onces = new Map(); }
+  if (!onces.has(key)) onces.set(key, make());
+  return onces.get(key);
+}
 const from = (t) => { const o = D.office.offices.find((x) => x.id === t.officeId); return (t.assigneeName || D.state.employees.find((e) => e.id === t.assigneeId)?.name || tr("someone")) + (o && !inside ? " · " + o.name : ""); };
 const entry = (t, who, openIt, fresh) => h("details", { class: "line small", style: "display:block", open: shownTasks.get(t.id) ?? openIt, ontoggle: (e) => shownTasks.set(t.id, e.target.open) },
   h("summary", { onclick: () => { if (fresh) markRead([t.id]); } }, h("span", { class: "dot " + (TONE[t.status] || ""), style: "margin-right:8px" }), fresh ? h("strong", {}, t.title) : t.title, fresh ? h("span", { style: "margin-left:8px" }, pill("new", "info")) : null,
@@ -1348,14 +1566,25 @@ function known() {
 function unread() {
   if (!D) return [];
   known();
-  return askedOf("user").flatMap(answersTo).filter((t) => ended(t) && !readIds.has(t.id));
+  return once("unread:" + inside + ":" + readStamp(), () => unreadOf(askedOf("user"), kin(), readIds, D.readBefore));
 }
 function markRead(ids) {
-  for (const id of ids) readIds.add(id);
   if (!ids.length) return;
+  // Answers of the conversation, with the page drawn as things are: only their marks change. Reading must not draw the conversation again under the one who reads it.
+  const mine = new Set(unread().map((t) => t.id)), calm = Boolean(painted) && paintedRead === readStamp() && ids.every((id) => mine.has(id));
+  for (const id of ids) readIds.add(id);
   api("/api/read", { ids }).catch(() => {});
-  // What has been read is not part of what the hub sent: the page is drawn again for it.
-  setTimeout(() => { painted = null; paint(); }, 0);
+  if (calm) { unmark(ids); paintedRead = readStamp(); }
+  // Anything else that was read (a report, an answer in a list) is drawn elsewhere on the page: the page is drawn again for it.
+  else setTimeout(() => { painted = null; paint(); }, 0);
+}
+/** These answers were read: their marks go, and the counts with them (on the conversation, in the header, in the tab's name). Nothing is scrolled. */
+function unmark(ids) {
+  const el = document.getElementById("thread"), gone = new Set(ids);
+  for (const node of el ? [...el.children] : []) if (gone.has(node.dataset.fresh)) { seen?.unobserve(node); flag(node, null); }
+  document.getElementById("unread")?.replaceChildren(...unreadBar(unread().length));
+  document.getElementById("top").replaceChildren(head(), ...notices());
+  entitle();
 }
 // ---- the reports ------------------------------------------------------------------------
 // What the routines found, apart from the conversation: one card each, newest first, closed
@@ -1371,7 +1600,7 @@ const gist = (t) => t.report?.summary || ((t.summary || "").split("\n").map((l) 
 function unreadReports() {
   if (!D) return [];
   known();
-  return found().filter((t) => ended(t) && !t.quiet && !readIds.has(t.id));
+  return found().filter((t) => ended(t) && !t.quiet && !isRead(t, readIds, D.readBefore));
 }
 function reports() {
   const all = found();
