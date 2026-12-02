@@ -431,6 +431,14 @@ export interface Report {
   tags?: string[];
   /** What the user has to do or decide, in one line; absent when it is only to be read. */
   needs?: string;
+  /**
+   * Why the run did not do what it was for, in one line: said by the one who answered, or
+   * noted by the hub itself when a connection was refused. Such a run looked at nothing,
+   * which is not "nothing new", however quietly it ended.
+   */
+  undone?: string;
+  /** The hub's own note of that: the connection that is not open to the office, or none when nothing is open to it at all. */
+  refused?: { connection?: string };
 }
 
 export interface Routine {

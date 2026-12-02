@@ -504,6 +504,18 @@ export class Connections {
     return this.#all.filter((c) => c.enabled && c.tools.length && (c.everyone || c.offices.includes(officeId)));
   }
 
+  /**
+   * Whether what an office asked for is shut to it: the name of the connection that exists and
+   * is not open to it, or "" when nothing is open to it at all (asked for by `connection` or,
+   * without one, for the list). Undefined when that is not so: a name nobody has, beside
+   * connections that are open, is a slip of the asker's.
+   */
+  shut(officeId: string, connection?: string): string | undefined {
+    const c = connection === undefined ? undefined : this.#all.find((x) => x.name === slug(connection));
+    if (c) return c.enabled && (c.everyone || c.offices.includes(officeId)) ? undefined : c.name;
+    return this.for(officeId).length ? undefined : "";
+  }
+
   /** For a briefing: that there are connections, and how they are used. Nothing when the office has none. */
   briefing(officeId: string): string[] {
     const mine = this.for(officeId);

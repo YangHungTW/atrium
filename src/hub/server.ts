@@ -268,6 +268,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     };
   }
 
+  const noteShut = (agentId: string, connection?: string) => { const shut = deps.connections?.shut(officeOf(agentId), connection); if (shut !== undefined) hub.refused(agentId, shut); };
+
   function officeTool(tool: string, body: { agentId: string; args: any }): unknown {
     const { agentId, args } = body;
     switch (tool) {
@@ -282,7 +284,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""));
       case "assign_task": return hub.assignTask(agentId, String(args.to ?? ""), String(args.title ?? ""), String(args.body ?? ""));
       case "answer_question": return hub.answerQuestion(agentId, String(args.question_id ?? ""), String(args.text ?? ""));
-      case "answer_user": return hub.answerUser(agentId, String(args.text ?? ""), args.quiet === true, { summary: args.summary, tags: args.tags, needs: args.needs });
+      case "answer_user": return hub.answerUser(agentId, String(args.text ?? ""), args.quiet === true, { summary: args.summary, tags: args.tags, needs: args.needs, undone: args.undone });
       case "remember": return hub.remember(agentId, String(args.text ?? ""), args.scope ? String(args.scope) : undefined, args.replace === true);
       case "read_skill": return hub.readSkill(String(args.name ?? ""));
       case "save_skill": return hub.saveSkillBy(agentId, String(args.name ?? ""), String(args.description ?? ""), String(args.body ?? ""));
@@ -300,8 +302,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       case "cancel_plan": return hub.cancelPlanByManager(agentId, String(args.plan_id ?? ""));
       case "list_offices": return hub.listOffices(agentId);
       case "ask_office": return hub.askOffice(agentId, String(args.office ?? ""), String(args.request ?? ""));
-      case "connections": return deps.connections?.describe(officeOf(agentId)) ?? [];
-      case "use_connection": return deps.connections ? deps.connections.call(officeOf(agentId), String(args.connection ?? ""), String(args.tool ?? ""), args.args) : "no connections configured";
+      // What is shut to the office is noted by the hub itself, on the run it happened in: the answer may not say it.
+      case "connections": noteShut(agentId); return deps.connections?.describe(officeOf(agentId)) ?? [];
+      case "use_connection": noteShut(agentId, String(args.connection ?? "")); return deps.connections ? deps.connections.call(officeOf(agentId), String(args.connection ?? ""), String(args.tool ?? ""), args.args) : "no connections configured";
       default: return `unknown office tool ${tool}`;
     }
   }
