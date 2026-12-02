@@ -1,15 +1,15 @@
 // HTTP endpoints, security headers, auth rules, and /api/instruct attachment binding for uploads.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { Login } from "../src/hub/login.ts";
-import { Uploads, type UploadLimits } from "../src/hub/uploads.ts";
-import { createHubHttpServer, PAGE_CSP } from "../src/hub/server.ts";
+import { ALLOWED_EXTENSIONS, Uploads, type UploadLimits } from "../src/hub/uploads.ts";
+import { createHubHttpServer, createStaleChecker, latestSourceMtime, PAGE_CSP } from "../src/hub/server.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
@@ -41,7 +41,7 @@ const PNG_BYTES = Buffer.from([
 ]);
 const PDF_BYTES = Buffer.from("%PDF-1.4\n1 0 obj <<>> endobj\ntrailer <<>>\n%%EOF\n", "utf8");
 
-async function setup(opts: { limits?: Partial<UploadLimits>; isLocal?: () => boolean; uploadIdleMs?: number } = {}) {
+async function setup(opts: { limits?: Partial<UploadLimits>; isLocal?: () => boolean; uploadIdleMs?: number; isStale?: () => boolean } = {}) {
   const dataDir = tmp("atrium-http-data-");
   const projectsRoot = tmp("atrium-http-proj-");
   const postsRoot = tmp("atrium-http-posts-");
@@ -69,6 +69,7 @@ async function setup(opts: { limits?: Partial<UploadLimits>; isLocal?: () => boo
     hubUrl: "http://127.0.0.1:0",
     isLocal: opts.isLocal ?? (() => true),
     uploadIdleMs: opts.uploadIdleMs,
+    isStale: opts.isStale,
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const port = (server.address() as AddressInfo).port;
@@ -415,4 +416,174 @@ test("remote auth, CSRF Origin, GET / CSP img-src blob:, and 1 MB JSON body cap"
   } finally {
     await env.close();
   }
+});
+
+test("POST /api/uploads accepts empty/extensionless/mismatched mobile images and rejects AVIF/disguised non-images with clear messages", async () => {
+  const env = await setup();
+  const exifJpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x10]), Buffer.from("Exif\0\0mobile-jpg")]);
+  const avifBuf = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypavif"), Buffer.from([0, 0, 0, 0]), Buffer.from("mif1miaf")]);
+  try {
+    // Empty X-Filename with PNG bytes -> 200 image.png
+    const emptyPng = await fetch(`${env.base}/api/uploads`, {
+      method: "POST",
+      headers: { "x-filename": "" },
+      body: PNG_BYTES,
+    });
+    assert.equal(emptyPng.status, 200);
+    const emptyMeta = await emptyPng.json() as any;
+    assert.equal(emptyMeta.name, "image.png");
+    assert.equal(emptyMeta.mime, "image/png");
+    const fetched = await fetch(`${env.base}/api/uploads/${emptyMeta.id}`);
+    assert.equal(fetched.status, 200);
+    assert.equal(fetched.headers.get("content-type"), "image/png");
+    assert.match(fetched.headers.get("content-disposition") ?? "", /^inline;/);
+
+    // Extensionless X-Filename with Exif JPEG bytes -> 200 IMG_42.jpg
+    const noExt = await fetch(`${env.base}/api/uploads`, {
+      method: "POST",
+      headers: { "x-filename": "IMG_42" },
+      body: exifJpeg,
+    });
+    assert.equal(noExt.status, 200);
+    const noExtMeta = await noExt.json() as any;
+    assert.equal(noExtMeta.name, "IMG_42.jpg");
+    assert.equal(noExtMeta.mime, "image/jpeg");
+
+    // .HEIC filename with JPEG bytes -> 200 normalized to .jpg
+    const heicJpg = await fetch(`${env.base}/api/uploads`, {
+      method: "POST",
+      headers: { "x-filename": "photo.HEIC" },
+      body: exifJpeg,
+    });
+    assert.equal(heicJpg.status, 200);
+    const heicJpgMeta = await heicJpg.json() as any;
+    assert.equal(heicJpgMeta.name, "photo.jpg");
+    assert.equal(heicJpgMeta.mime, "image/jpeg");
+
+    // .jfif -> 200 image/jpeg
+    const jfif = await fetch(`${env.base}/api/uploads`, {
+      method: "POST",
+      headers: { "x-filename": "pic.JFIF" },
+      body: exifJpeg,
+    });
+    assert.equal(jfif.status, 200);
+    assert.equal((await jfif.json() as any).mime, "image/jpeg");
+
+    // Empty X-Filename with non-image bytes -> 415 without "(none)" and listing supported types
+    const emptyText = await fetch(`${env.base}/api/uploads`, {
+      method: "POST",
+      headers: { "x-filename": "" },
+      body: "plain text, not an image",
+    });
+    assert.equal(emptyText.status, 415);
+    const emptyTextErr = (await emptyText.json() as any).error as string;
+    assert.equal(emptyTextErr.includes("(none)"), false, emptyTextErr);
+    assert.ok(emptyTextErr.includes("png"), emptyTextErr);
+
+    // .avif with real ftyp avif + mif1 bytes -> 415 without "(none)" and listing supported types
+    const avifRes = await fetch(`${env.base}/api/uploads`, {
+      method: "POST",
+      headers: { "x-filename": "pic.avif" },
+      body: avifBuf,
+    });
+    assert.equal(avifRes.status, 415);
+    const avifErr = (await avifRes.json() as any).error as string;
+    assert.equal(avifErr.includes("(none)"), false, avifErr);
+    assert.ok(avifErr.includes("is not allowed"), avifErr);
+    assert.ok(avifErr.includes("heif"), avifErr);
+  } finally {
+    await env.close();
+  }
+});
+
+test("GET /api/state exposes hub upload capability, limits, extensions, and stale flag", async () => {
+  let staleFlag = false;
+  const env = await setup({
+    limits: { maxFileBytes: 12 * 1024 * 1024, maxPerMessage: 6 },
+    isStale: () => staleFlag,
+  });
+  try {
+    const res1 = await fetch(`${env.base}/api/state`);
+    assert.equal(res1.status, 200);
+    const state1 = await res1.json() as any;
+    assert.equal(state1.hub.stale, false);
+    assert.equal(state1.hub.uploads.enabled, true);
+    assert.equal(state1.hub.uploads.maxFileBytes, 12 * 1024 * 1024);
+    assert.equal(state1.hub.uploads.maxPerMessage, 6);
+    assert.deepEqual(state1.hub.uploads.extensions, [...ALLOWED_EXTENSIONS].sort());
+    assert.ok(state1.hub.uploads.extensions.includes("heif"));
+    assert.ok(state1.hub.uploads.extensions.includes("jfif"));
+    assert.equal(state1.hub.uploads.extensions.includes("avif"), false);
+    assert.equal(state1.hub.uploads.extensions.includes("svg"), false);
+
+    staleFlag = true;
+    const res2 = await fetch(`${env.base}/api/state`);
+    assert.equal(res2.status, 200);
+    const state2 = await res2.json() as any;
+    assert.equal(state2.hub.stale, true);
+  } finally {
+    await env.close();
+  }
+});
+
+test("createStaleChecker throttles checks, detects newer .ts files (ignoring HTML/JS assets), and latches true", () => {
+  // 1. Pure clock + mtime injection: verifies throttling and latching.
+  let now = 1000;
+  let mtime = 500;
+  let scans = 0;
+  const check = createStaleChecker({
+    intervalMs: 30_000,
+    now: () => now,
+    latestMtime: () => { scans++; return mtime; },
+  });
+  assert.equal(scans, 1, "scans once at startup");
+
+  // Within interval: no filesystem rescan, returns false even if mtime increased.
+  mtime = 600;
+  now += 29_999;
+  assert.equal(check(), false);
+  assert.equal(scans, 1);
+
+  // Once interval elapses: rescans, sees newer mtime -> true.
+  now += 1;
+  assert.equal(check(), true);
+  assert.equal(scans, 2);
+
+  // Once stale, latches true without rescanning even if time advances or mtime drops.
+  mtime = 400;
+  now += 60_000;
+  assert.equal(check(), true);
+  assert.equal(scans, 2);
+
+  // 2. Real temp directory scan: .html/.js edits do not mark hub stale; .ts edits do.
+  const fakeSrc = tmp("atrium-stale-src-");
+  mkdirSync(join(fakeSrc, "hub"), { recursive: true });
+  const tsFile = join(fakeSrc, "hub", "server.ts");
+  const htmlFile = join(fakeSrc, "hub", "office.html");
+  const jsFile = join(fakeSrc, "hub", "i18n.js");
+  writeFileSync(tsFile, "export const v = 1;\n");
+  writeFileSync(htmlFile, "<html>v1</html>\n");
+  writeFileSync(jsFile, "const x = 1;\n");
+  const baseSec = Math.floor(Date.now() / 1000) - 60;
+  utimesSync(tsFile, baseSec, baseSec);
+  utimesSync(htmlFile, baseSec, baseSec);
+  utimesSync(jsFile, baseSec, baseSec);
+
+  let t = 0;
+  const checkDir = createStaleChecker({ srcDir: fakeSrc, intervalMs: 1000, now: () => t });
+  assert.equal(latestSourceMtime(fakeSrc), baseSec * 1000);
+  assert.equal(checkDir(), false);
+
+  // Touching HTML and JS assets (read per request) must not trigger stale.
+  utimesSync(htmlFile, baseSec + 30, baseSec + 30);
+  utimesSync(jsFile, baseSec + 30, baseSec + 30);
+  t += 1000;
+  assert.equal(checkDir(), false);
+
+  // Touching a loaded .ts file triggers stale once throttle interval passes.
+  utimesSync(tsFile, baseSec + 45, baseSec + 45);
+  t += 500;
+  assert.equal(checkDir(), false, "still throttled");
+  t += 500;
+  assert.equal(checkDir(), true, "detects newer .ts source file");
 });

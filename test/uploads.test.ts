@@ -10,9 +10,11 @@ import { fileURLToPath } from "node:url";
 import { Store } from "../src/hub/store.ts";
 import {
   DEFAULT_UPLOAD_LIMITS,
+  SUPPORTED_TYPES_SUMMARY,
   UPLOAD_ID_RE,
   UploadError,
   Uploads,
+  detectRasterImage,
   isValidUploadId,
   matchesMagicBytes,
   sanitizeFilename,
@@ -442,4 +444,210 @@ test("uploads: default limits and environment variable overrides", () => {
   assert.equal(envLimits.maxPerMessage, 5);
   assert.equal(envLimits.maxTotalBytes, 512 * 1024 * 1024);
   assert.equal(envLimits.retentionMs, 0);
+});
+
+function ftypBox(major: string, compat: string[]): Buffer {
+  const size = 16 + compat.length * 4;
+  const buf = Buffer.alloc(size);
+  buf.writeUInt32BE(size, 0);
+  buf.write("ftyp", 4, "ascii");
+  buf.write(major, 8, "ascii");
+  buf.writeUInt32BE(0, 12);
+  compat.forEach((b, i) => buf.write(b, 16 + i * 4, "ascii"));
+  return buf;
+}
+
+const JPG_EXIF = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x10]), Buffer.from("Exif\0\0fake-exif-jpeg")]);
+const JPG_JFIF = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), Buffer.from("JFIF\0\x01\x01fake-jfif-jpeg")]);
+const GIF87 = Buffer.from("GIF87a\x01\x00\x01\x00");
+const HEIF_COMPAT = Buffer.concat([ftypBox("isom", ["mif1", "miaf", "heic"]), Buffer.from("fake-heif-body")]);
+const HEIF_MIF1 = Buffer.concat([ftypBox("mif1", ["miaf", "heic"]), Buffer.from("fake-mif1-body")]);
+const AVIF_MAJOR = Buffer.concat([ftypBox("avif", ["mif1", "miaf"]), Buffer.from("fake-avif-body")]);
+const AVIF_IN_COMPAT = Buffer.concat([ftypBox("mif1", ["avif", "miaf"]), Buffer.from("fake-avif-compat")]);
+
+test("uploads: real header detection covers PNG, JPEG (JFIF/Exif), GIF87a/89a, WebP, HEIC/HEIF major+compat, and rejects AVIF/SVG/HTML/text", () => {
+  assert.equal(detectRasterImage(PNG), "png");
+  assert.equal(detectRasterImage(JPG_JFIF), "jpg");
+  assert.equal(detectRasterImage(JPG_EXIF), "jpg");
+  assert.equal(detectRasterImage(GIF87), "gif");
+  assert.equal(detectRasterImage(GIF), "gif");
+  assert.equal(detectRasterImage(WEBP), "webp");
+  assert.equal(detectRasterImage(HEIC), "heic");
+  assert.equal(detectRasterImage(HEIF_COMPAT), "heic");
+  assert.equal(detectRasterImage(HEIF_MIF1), "heic");
+  assert.equal(detectRasterImage(ftypBox("heix", ["mif1"])), "heic");
+  assert.equal(detectRasterImage(ftypBox("msf1", [])), "heic");
+
+  // AVIF must NOT be misclassified as HEIC even when compatible brands include mif1.
+  assert.equal(detectRasterImage(AVIF_MAJOR), undefined);
+  assert.equal(detectRasterImage(AVIF_IN_COMPAT), undefined);
+  assert.equal(detectRasterImage(ftypBox("avis", ["msf1", "avif"])), undefined);
+
+  // Non-image formats and MP4 video are rejected.
+  assert.equal(detectRasterImage(ftypBox("mp42", ["isom", "mp42"])), undefined);
+  assert.equal(detectRasterImage(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>")), undefined);
+  assert.equal(detectRasterImage(Buffer.from("<!doctype html><html></html>")), undefined);
+  assert.equal(detectRasterImage(Buffer.from("hello plain text")), undefined);
+});
+
+test("uploads: accepts uppercase, .heif, .jfif, extensionless, empty-filename, and mismatched image headers with content-based normalization", async () => {
+  const { uploads } = makeUploads({ sipsBin: null });
+
+  // Uppercase extensions
+  const upperPng = await uploads.saveStream(chunksOf(PNG), "SCREENSHOT.PNG");
+  assert.equal(upperPng.safeName, "SCREENSHOT.png");
+  assert.equal(upperPng.mime, "image/png");
+
+  // .jfif -> image/jpeg
+  const jfif = await uploads.saveStream(chunksOf(JPG_JFIF), "camera.JFIF");
+  assert.equal(jfif.safeName, "camera.jfif");
+  assert.equal(jfif.mime, "image/jpeg");
+
+  // .heif with compatible-brand HEIC header (without sips) -> image/heif
+  const heifRaw = await uploads.saveStream(chunksOf(HEIF_COMPAT), "IMG_1001.HEIF");
+  assert.equal(heifRaw.safeName, "IMG_1001.heif");
+  assert.equal(heifRaw.mime, "image/heif");
+
+  // Extensionless filename with PNG and Exif JPEG bytes -> inferred extension + MIME
+  const noExtPng = await uploads.saveStream(chunksOf(PNG), "IMG_2026");
+  assert.equal(noExtPng.safeName, "IMG_2026.png");
+  assert.equal(noExtPng.name, "IMG_2026.png");
+  assert.equal(noExtPng.mime, "image/png");
+  assert.equal(statSync(uploads.resolve(noExtPng.id)!.path).mode & 0o777, 0o400);
+  assert.equal(statSync(dirname(uploads.resolve(noExtPng.id)!.path)).mode & 0o777, 0o500);
+
+  const noExtJpg = await uploads.saveStream(chunksOf(JPG_EXIF), "手機照片");
+  assert.equal(noExtJpg.safeName, "手機照片.jpg");
+  assert.equal(noExtJpg.name, "手機照片.jpg");
+  assert.equal(noExtJpg.mime, "image/jpeg");
+
+  // Empty / whitespace filename with PNG and JPEG bytes -> image.png / image.jpg
+  const emptyPng = await uploads.saveStream(chunksOf(PNG), "");
+  assert.equal(emptyPng.safeName, "image.png");
+  assert.equal(emptyPng.name, "image.png");
+  assert.equal(emptyPng.mime, "image/png");
+
+  const blankJpg = await uploads.saveStream(chunksOf(JPG_JFIF), "   ");
+  assert.equal(blankJpg.safeName, "image.jpg");
+  assert.equal(blankJpg.name, "image.jpg");
+  assert.equal(blankJpg.mime, "image/jpeg");
+
+  // .HEIC filename whose actual bytes are JPEG -> normalized to .jpg + image/jpeg (converter not needed)
+  let sipsCalled = false;
+  const withMockSips = makeUploads({
+    convertHeic: (_src, dst) => {
+      sipsCalled = true;
+      writeFileSync(dst, JPG);
+      return true;
+    },
+  });
+  const heicWithJpg = await withMockSips.uploads.saveStream(chunksOf(JPG_EXIF), "IMG_9001.HEIC");
+  assert.equal(sipsCalled, false, "JPEG bytes named .HEIC should not invoke HEIC converter");
+  assert.equal(heicWithJpg.safeName, "IMG_9001.jpg");
+  assert.equal(heicWithJpg.name, "IMG_9001.jpg");
+  assert.equal(heicWithJpg.mime, "image/jpeg");
+  assert.ok(withMockSips.uploads.resolve(heicWithJpg.id)!.path.endsWith(".jpg"));
+
+  // .PNG filename whose actual bytes are JPEG -> normalized to .jpg + image/jpeg
+  const pngWithJpg = await uploads.saveStream(chunksOf(JPG_JFIF), "misnamed.PNG");
+  assert.equal(pngWithJpg.safeName, "misnamed.jpg");
+  assert.equal(pngWithJpg.name, "misnamed.jpg");
+  assert.equal(pngWithJpg.mime, "image/jpeg");
+
+  // .heif converts to .jpg via converter (and real /usr/bin/sips on macOS)
+  const heifConverted = await withMockSips.uploads.saveStream(chunksOf(HEIF_COMPAT), "IMG_1002.HEIF");
+  assert.equal(sipsCalled, true);
+  assert.equal(heifConverted.safeName, "IMG_1002.jpg");
+  assert.equal(heifConverted.name, "IMG_1002.jpg");
+  assert.equal(heifConverted.mime, "image/jpeg");
+
+  // Extensionless HEIC also converts to .jpg when converter is present
+  const noExtHeic = await withMockSips.uploads.saveStream(chunksOf(HEIF_MIF1), "");
+  assert.equal(noExtHeic.safeName, "image.jpg");
+  assert.equal(noExtHeic.name, "image.jpg");
+  assert.equal(noExtHeic.mime, "image/jpeg");
+
+  if (process.platform === "darwin" && existsSync("/usr/bin/sips")) {
+    const scratch = tmp("atrium-sips-heif-");
+    const png1x1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+    writeFileSync(join(scratch, "in.png"), png1x1);
+    execFileSync("/usr/bin/sips", ["-s", "format", "heic", join(scratch, "in.png"), "--out", join(scratch, "in.heif")], { stdio: "ignore" });
+    const realHeif = readFileSync(join(scratch, "in.heif"));
+    const real = makeUploads({ sipsBin: "/usr/bin/sips" });
+    const rec = await real.uploads.saveStream(chunksOf(realHeif), "mobile-shot.HEIF");
+    assert.equal(rec.mime, "image/jpeg");
+    assert.equal(rec.safeName, "mobile-shot.jpg");
+    assert.equal(rec.name, "mobile-shot.jpg");
+    assert.equal(matchesMagicBytes("jpg", readFileSync(real.uploads.resolve(rec.id)!.path)), true);
+  }
+});
+
+test("uploads: rejects disguised text/HTML/SVG and .svg/.html/.exe/.avif with clear messages (no '(none)') and zero leftovers", async () => {
+  const { dir, uploads } = makeUploads();
+
+  // Explicit disallowed extensions (even if payload looks like PNG or AVIF)
+  for (const [name, payload] of [
+    ["icon.svg", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>")],
+    ["page.html", Buffer.from("<html><body>hi</body></html>")],
+    ["tool.exe", Buffer.from("MZfake-exe")],
+    ["pic.avif", AVIF_MAJOR],
+    ["fake-png.svg", PNG],
+    ["fake-png.avif", PNG],
+  ] as const) {
+    await assert.rejects(
+      uploads.saveStream(chunksOf(payload), name),
+      (err: any) => {
+        assert.ok(err instanceof UploadError && err.status === 415, name);
+        assert.equal(err.message.includes("(none)"), false, err.message);
+        assert.ok(err.message.includes("is not allowed"), err.message);
+        assert.ok(err.message.includes(SUPPORTED_TYPES_SUMMARY), err.message);
+        return true;
+      },
+      name,
+    );
+  }
+
+  // Plain text, HTML, SVG, AVIF disguised under image extensions (including all three disguised as .png)
+  for (const [name, payload] of [
+    ["disguised-text.png", Buffer.from("just plain text")],
+    ["disguised-html.png", Buffer.from("<html><body>not a png</body></html>")],
+    ["disguised-svg.png", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")],
+    ["disguised.jpg", Buffer.from("<html><body>not a jpg</body></html>")],
+    ["disguised.webp", Buffer.from("<svg><script>alert(1)</script></svg>")],
+    ["disguised.heic", AVIF_MAJOR],
+    ["disguised.heif", AVIF_IN_COMPAT],
+  ] as const) {
+    await assert.rejects(
+      uploads.saveStream(chunksOf(payload), name),
+      (err: any) => {
+        assert.ok(err instanceof UploadError && err.status === 415, name);
+        assert.equal(err.message.includes("(none)"), false, err.message);
+        assert.match(err.message, /^file content does not match \./);
+        return true;
+      },
+      name,
+    );
+  }
+
+  // Extensionless and empty filenames with non-image payloads
+  for (const [name, payload] of [
+    ["Makefile", Buffer.from("all:\n\techo hi\n")],
+    ["", Buffer.from("<html>not an image</html>")],
+    ["   ", Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>")],
+    ["photo", AVIF_MAJOR],
+  ] as const) {
+    await assert.rejects(
+      uploads.saveStream(chunksOf(payload), name),
+      (err: any) => {
+        assert.ok(err instanceof UploadError && err.status === 415, name || "<empty>");
+        assert.equal(err.message.includes("(none)"), false, err.message);
+        assert.ok(err.message.includes("has no extension"), err.message);
+        assert.ok(err.message.includes(SUPPORTED_TYPES_SUMMARY), err.message);
+        return true;
+      },
+      name || "<empty>",
+    );
+  }
+
+  assert.deepEqual(listLeftovers(dir), []);
 });
