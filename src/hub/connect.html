@@ -17,13 +17,13 @@
 :root {
   color-scheme: light dark;
   --bg: #f6f7f9; --panel: #ffffff; --line: #dfe3e8; --text: #1c2128; --muted: #5d6673; --soft: #eef2f7;
-  --accent: #2f6feb; --bad: #c62f3a; --bad-bg: #fbe9ea; --info-bg: #e8f0fe;
+  --accent: #2f6feb; --bad: #c62f3a; --bad-bg: #fbe9ea; --info-bg: #e8f0fe; --warn: #9a6700; --warn-bg: #fff4d6;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { color-scheme: dark; --bg: #0f1216; --panel: #171b21; --line: #2a3038; --text: #e3e7ec; --muted: #97a1ae; --soft: #1d232b; --accent: #6ea0ff; --bad: #ff7b84; --bad-bg: #3a171b; --info-bg: #16243f; }
+  :root:not([data-theme="light"]) { color-scheme: dark; --bg: #0f1216; --panel: #171b21; --line: #2a3038; --text: #e3e7ec; --muted: #97a1ae; --soft: #1d232b; --accent: #6ea0ff; --bad: #ff7b84; --bad-bg: #3a171b; --info-bg: #16243f; --warn: #e3b341; --warn-bg: #362a0f; }
 }
-:root[data-theme="dark"] { color-scheme: dark; --bg: #0f1216; --panel: #171b21; --line: #2a3038; --text: #e3e7ec; --muted: #97a1ae; --soft: #1d232b; --accent: #6ea0ff; --bad: #ff7b84; --bad-bg: #3a171b; --info-bg: #16243f; }
+:root[data-theme="dark"] { color-scheme: dark; --bg: #0f1216; --panel: #171b21; --line: #2a3038; --text: #e3e7ec; --muted: #97a1ae; --soft: #1d232b; --accent: #6ea0ff; --bad: #ff7b84; --bad-bg: #3a171b; --info-bg: #16243f; --warn: #e3b341; --warn-bg: #362a0f; }
 :root[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -35,6 +35,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.small { min-height: 30px; padding: 3px 10px; font-size: 13px; }
 button.danger { color: var(--bad); }
 textarea, input, select { font: inherit; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; max-width: 100%; }
+input[type="checkbox"] { width: 18px; height: 18px; padding: 0; margin: 0; flex: none; accent-color: var(--accent); }
 textarea { width: 100%; resize: vertical; font: 14px/1.5 var(--mono); }
 textarea:focus, input:focus, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 h1 { font-size: 18px; margin: 0; } h2 { font-size: 16px; margin: 0; font-family: var(--mono); }
@@ -56,16 +57,21 @@ details.card > summary::-webkit-details-marker { display: none; }
 .grow { flex: 1 1 200px; min-width: 0; }
 .muted { color: var(--muted); } .small { font-size: 13px; }
 pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.55 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
-.note { border-radius: 8px; padding: 8px 12px; background: var(--info-bg); } .note.bad { background: var(--bad-bg); }
-label.pick { display: inline-flex; gap: 6px; align-items: center; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; cursor: pointer; }
-label.pick input { margin: 0; }
-label.pick.write { border-color: var(--warn, #9a6700); }
+.note { border-radius: 8px; padding: 8px 12px; background: var(--info-bg); overflow-wrap: anywhere; } .note.bad { background: var(--bad-bg); color: var(--bad); } .note.warn { background: var(--warn-bg); color: var(--warn); }
+label.pick { display: inline-flex; gap: 8px; align-items: center; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 14px; cursor: pointer; }
+@media (max-width: 700px) { label.pick { min-height: 40px; padding: 8px 12px; } }
+label.pick.off { opacity: 0.55; cursor: not-allowed; background: var(--soft); border-style: dashed; }
+label.pick.warn { border-color: var(--warn); background: var(--warn-bg); }
+label.pick.write { border-color: var(--warn); }
+.off input[type="checkbox"] { pointer-events: none; }
 .pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--soft); color: var(--muted); white-space: nowrap; }
-.pill.ok { background: #e6f4ec; color: #1a7f4b; } .pill.bad { background: var(--bad-bg); color: var(--bad); } .pill.warn { background: #fff4d6; color: #9a6700; }
+.pill.ok { background: #e6f4ec; color: #1a7f4b; } .pill.bad { background: var(--bad-bg); color: var(--bad); } .pill.warn { background: var(--warn-bg); color: var(--warn); }
 h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
-.tool { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.tool { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-height: 38px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; cursor: pointer; }
+.tool.off { opacity: 0.55; cursor: not-allowed; }
 .tool:first-of-type { border-top: 0; }
 .tool code { font: 13px var(--mono); white-space: nowrap; }
+.tool .desc { flex: 1 1 200px; min-width: 0; }
 .loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12vh 16px; color: var(--muted); font-size: 13px; }
 .loading img { display: block; }
 </style>
@@ -107,45 +113,139 @@ async function api(path, body) {
   return j;
 }
 
-let D = null, said = null, busy = null;
-const shown = new Set(), drafts = new Map();
+let D = null, lastServerD = null, said = null, busy = null;
+const shown = new Set(), drafts = new Map(), cardNotes = new Map(), pendingUpdates = new Map(), updateChain = new Map();
+const totalPending = () => [...pendingUpdates.values()].reduce((a, b) => a + b, 0);
+const localAddress = () => D?.localUrl || "http://127.0.0.1:4800/connect";
+/**
+ * Why who uses a connection cannot be changed from here, and what to do instead: said beside
+ * the boxes themselves, always, with the address to open on the office's own network.
+ */
+function whyNot() {
+  const lan = (D?.lanUrls || []).join(tr(" or ")), on = D?.computer || "";
+  if (D?.noUpdate === "network") return lan
+    ? "This device is not on the office's own network, so who may use a connection cannot be changed from it. On that network open " + lan + ", or do it on the computer the office runs on (" + on + ")."
+    : "This device is not on the office's own network, so who may use a connection cannot be changed from it. Do it on the computer the office runs on (" + on + ").";
+  return lan
+    ? "This address cannot change who may use a connection. On your home network open " + lan + " instead, or do it on the computer the office runs on (" + on + ")."
+    : "This address cannot change who may use a connection. Do it on the computer the office runs on (" + on + ").";
+}
 
 async function act(what, fn, done) {
   if (busy) return;
   busy = what; render();
-  try { D = await fn(); said = done ? { text: done } : null; }
-  catch (e) { said = { bad: true, text: e.message || String(e) }; }
+  try {
+    D = await fn();
+    lastServerD = structuredClone(D);
+    cardNotes.delete(what);
+    said = done ? { text: done } : null;
+  } catch (e) {
+    const note = { bad: true, text: e.message || String(e) };
+    if (D?.connections.some((x) => x.id === what)) cardNotes.set(what, note);
+    else said = note;
+  }
   busy = null; render();
 }
 
+/**
+ * Apply a connection's checkbox change right away and send updates one after another, so a
+ * second tap while the first is in flight computes from the new state and never bounces back.
+ */
+const focusCardNote = (id, what = ".card-note") => {
+  const el = document.querySelector(`details.card[data-cid="${id}"] ${what}`);
+  if (el) el.scrollIntoView({ block: "nearest" });
+};
+
+function queueUpdate(id, buildPatch) {
+  const cur = D?.connections.find((x) => x.id === id);
+  if (!cur) return;
+  const patch = buildPatch(cur);
+  Object.assign(cur, patch);
+  cardNotes.delete(id);
+  pendingUpdates.set(id, (pendingUpdates.get(id) || 0) + 1);
+  render();
+  const prev = updateChain.get(id) || Promise.resolve();
+  const next = prev.then(async () => {
+    try {
+      const fresh = await api("/api/connections/update", { id, ...patch });
+      lastServerD = structuredClone(fresh);
+      const left = (pendingUpdates.get(id) || 1) - 1;
+      if (left > 0) pendingUpdates.set(id, left);
+      else { pendingUpdates.delete(id); cardNotes.delete(id); }
+      if (totalPending() === 0) { D = fresh; render(); }
+    } catch (e) {
+      const left = (pendingUpdates.get(id) || 1) - 1;
+      if (left > 0) pendingUpdates.set(id, left); else pendingUpdates.delete(id);
+      cardNotes.set(id, { bad: true, text: e.message || String(e) });
+      if (totalPending() === 0 && lastServerD) D = structuredClone(lastServerD);
+      render();
+      focusCardNote(id);
+    }
+  });
+  updateChain.set(id, next);
+}
+
 function connection(c) {
-  const can = D.local, change = (patch, done) => act(c.id, () => api("/api/connections/update", { id: c.id, ...patch }), done);
+  const can = D.canUpdate ?? D.local, canManage = D.local;
   const flip = (list, x, on) => (on ? [...new Set([...list, x])] : list.filter((y) => y !== x));
-  const el = h("details", { class: "card", open: shown.has(c.id) },
+  const byId = new Map(D.offices.map((o) => [o.id, o]));
+  const groups = D.offices.filter((o) => o.group), groupIds = new Set(groups.map((o) => o.id));
+  const assignable = D.offices.filter((o) => !o.group);
+  const staleGroups = groups.filter((g) => c.offices.includes(g.id));
+  const activeCount = c.offices.filter((id) => !groupIds.has(id)).length;
+  const note = cardNotes.get(c.id);
+  const explainReadOnly = (e) => {
+    e.preventDefault();
+    focusCardNote(c.id, ".whynot");
+  };
+  const labelOf = (o) => {
+    const parent = o.within ? byId.get(o.within) : null;
+    return parent ? parent.name + " · " + o.name : o.name;
+  };
+  const scopePill = c.everyone
+    ? pill("every office")
+    : activeCount
+      ? pill(tr(activeCount + " offices"))
+      : staleGroups.length
+        ? pill("no active office", "warn")
+        : pill("no office yet", "warn");
+  const el = h("details", { class: "card", "data-cid": c.id, open: shown.has(c.id) },
     h("summary", {}, h("h2", {}, c.name), h("span", { class: "grow muted small own" }, [c.label === c.name ? "" : c.label, c.account].filter(Boolean).join(" · ")),
+      pendingUpdates.get(c.id) ? pill("Saving…") : null,
       !c.enabled ? pill("off") : c.error ? pill("does not start", "bad") : pill(tr(c.tools.length + " of " + c.known.length + " tools open"), c.tools.length ? "ok" : "warn"),
-      pill(c.everyone ? "every office" : c.offices.length ? tr(c.offices.length + " offices") : "no office yet", c.everyone || c.offices.length ? "" : "warn")),
+      scopePill),
     c.error ? h("div", { class: "note bad own" }, c.error) : null,
+    note ? h("div", { class: "note card-note" + (note.bad ? " bad" : "") }, note.text) : null,
 
     h("h3", {}, "Who may use it"),
+    // Why the boxes cannot be ticked from here, and where they can: beside them, without a tap.
+    !can ? h("div", { class: "note warn small whynot" }, whyNot()) : null,
     h("div", { class: "row" },
-      h("label", { class: "pick" }, h("input", { type: "checkbox", checked: c.everyone, disabled: !can, onchange: (e) => change({ everyone: e.target.checked }) }), "Every office, every agent"),
-      c.everyone ? null : D.offices.map((o) => h("label", { class: "pick" }, h("input", { type: "checkbox", checked: c.offices.includes(o.id), disabled: !can, onchange: (e) => change({ offices: flip(c.offices, o.id, e.target.checked) }) }), h("span", { class: "own" }, o.name), o.standing ? h("span", { class: "muted" }, "post") : null))),
+      h("label", { class: "pick" + (can ? "" : " off"), onclick: can ? null : explainReadOnly },
+        h("input", { type: "checkbox", checked: c.everyone, disabled: !can, onchange: (e) => queueUpdate(c.id, () => ({ everyone: e.target.checked })) }), "Every office, every agent"),
+      c.everyone ? null : assignable.map((o) => h("label", { class: "pick" + (can ? "" : " off"), onclick: can ? null : explainReadOnly },
+        h("input", { type: "checkbox", checked: c.offices.includes(o.id), disabled: !can, onchange: (e) => queueUpdate(c.id, (cur) => ({ offices: flip(cur.offices, o.id, e.target.checked) })) }),
+        h("span", { class: "own" }, labelOf(o)), o.standing ? h("span", { class: "muted" }, "post") : null)),
+      c.everyone ? null : staleGroups.map((g) => h("label", { class: "pick warn" + (can ? "" : " off"), onclick: can ? null : explainReadOnly },
+        h("input", { type: "checkbox", checked: true, disabled: !can, onchange: (e) => queueUpdate(c.id, (cur) => ({ offices: flip(cur.offices, g.id, e.target.checked) })) }),
+        h("span", { class: "own" }, g.name), pill("no effect", "warn")))),
+    !c.everyone && staleGroups.length ? h("div", { class: "note warn small" }, staleGroups.map((g) => g.name).join("、") + " is an office of posts, so selecting it does not grant access to its posts. Select the individual posts instead (you can uncheck it here).") : null,
+    !c.everyone && !staleGroups.length && groups.length ? h("div", { class: "muted small" }, groups.map((g) => g.name).join("、") + " is an office of posts and cannot be selected directly. Select each post under it instead.") : null,
     c.everyone ? h("div", { class: "muted small" }, "Every agent of every project can use the open tools below. Keep to one office what holds your own mail or messages.") : null,
 
     h("h3", {}, "Open tools"),
     h("div", { class: "muted small" }, "Only what reads is opened when a service is connected. A tool that changes something (sends, deletes, marks) is opened here, by you."),
-    c.known.length ? h("div", {}, c.known.map((t) => h("label", { class: "tool" },
-      h("input", { type: "checkbox", checked: c.tools.includes(t.name), disabled: !can, onchange: async (e) => { if (e.target.checked && !t.reads && !await ask("Open " + t.name + " on " + c.name + "? It can change things in that account, and whoever may use this connection may then use it without asking you.")) { e.target.checked = false; return; } change({ tools: flip(c.tools, t.name, e.target.checked) }); } }),
-      h("code", {}, t.name), t.reads ? null : pill("changes things", "warn"), h("span", { class: "muted own" }, t.description)))) : h("div", { class: "muted" }, "It has not said what it offers yet. Test it."),
+    c.known.length ? h("div", {}, c.known.map((t) => h("label", { class: "tool" + (can ? "" : " off"), onclick: can ? null : explainReadOnly },
+      h("input", { type: "checkbox", checked: c.tools.includes(t.name), disabled: !can, onchange: async (e) => { if (e.target.checked && !t.reads && !await ask("Open " + t.name + " on " + c.name + "? It can change things in that account, and whoever may use this connection may then use it without asking you.")) { e.target.checked = false; return; } queueUpdate(c.id, (cur) => ({ tools: flip(cur.tools, t.name, e.target.checked) })); } }),
+      h("code", {}, t.name), t.reads ? null : pill("changes things", "warn"), h("span", { class: "muted own desc" }, t.description)))) : h("div", { class: "muted" }, "It has not said what it offers yet. Test it."),
 
-    can ? h("div", { class: "row" },
-      h("button", { class: "small", disabled: busy === c.id, onclick: () => act(c.id, () => api("/api/connections/test", { id: c.id }), "Tested.") }, busy === c.id ? "Working…" : "Test"),
-      h("button", { class: "small", onclick: () => change({ enabled: !c.enabled }) }, c.enabled ? "Turn off" : "Turn on"),
-      D.catalog.find((x) => x.source === c.source)?.signIn ? h("button", { class: "small", title: "When it no longer gets in: its sign-in ran out, or was taken by another computer", onclick: () => act(c.id, () => api("/api/connections/signin", { id: c.id }), null) }, "Sign in again") : null,
+    can || canManage ? h("div", { class: "row" },
+      canManage ? h("button", { class: "small", disabled: busy === c.id, onclick: () => act(c.id, () => api("/api/connections/test", { id: c.id }), "Tested.") }, busy === c.id ? "Working…" : "Test") : null,
+      can ? h("button", { class: "small", onclick: () => queueUpdate(c.id, (cur) => ({ enabled: !cur.enabled })) }, c.enabled ? "Turn off" : "Turn on") : null,
+      canManage && D.catalog.find((x) => x.source === c.source)?.signIn ? h("button", { class: "small", title: "When it no longer gets in: its sign-in ran out, or was taken by another computer", onclick: () => act(c.id, () => api("/api/connections/signin", { id: c.id }), null) }, "Sign in again") : null,
       h("span", { class: "grow" }),
       c.checkedAt ? h("span", { class: "muted small" }, tr("checked " + new Date(c.checkedAt).toLocaleString())) : null,
-      h("button", { class: "small danger", onclick: async () => { if (await ask("Disconnect " + c.name + "? What signed it in is dropped from the office.")) act(c.id, () => api("/api/connections/remove", { id: c.id }), "Disconnected."); } }, "Disconnect")) : null);
+      canManage ? h("button", { class: "small danger", onclick: async () => { if (await ask("Disconnect " + c.name + "? What signed it in is dropped from the office.")) act(c.id, () => api("/api/connections/remove", { id: c.id }), "Disconnected."); } }, "Disconnect") : null) : null);
   el.addEventListener("toggle", () => { if (el.open) shown.add(c.id); else shown.delete(c.id); });
   return el;
 }
@@ -201,7 +301,7 @@ function render() {
       h("div", { class: "muted small" }, "Your accounts and services, connected to the office. The office starts each one and keeps what signs it in; agents of every vendor use it through the office, and never see the sign-in. You choose which offices may use a connection, and which of its tools are open."),
       said ? h("div", { class: "note" + (said.bad ? " bad" : "") }, said.text) : null,
       !D ? h("div", { class: "loading" }, h("img", { src: "/icon-loading.svg", width: 84, height: 84, alt: "" }), h("div", {}, "Loading…")) : [
-        D.local ? null : h("div", { class: "note" }, "You are signed in from another computer: connections are shown here, and changed only on the computer the office runs on."),
+        D.local ? null : h("div", { class: "note small" }, (D.canUpdate ? "From here you can choose who may use a connection and which of its tools are open. " : "") + "Connecting, disconnecting, testing and signing in to an account are done only on the computer the office runs on (" + (D.computer || "") + ")."),
         h("h3", {}, "Connected"),
         D.connections.length ? D.connections.map(connection) : h("div", { class: "card muted" }, "Nothing is connected yet."),
         h("h3", { style: "margin-top:10px" }, "Can be connected"),
@@ -212,11 +312,11 @@ function render() {
 
 // While a sign-in is under way, how it goes is read again and again; what is typed is kept.
 setInterval(async () => {
-  if (!D || busy || document.hidden || !D.catalog.some((x) => x.signIn?.now?.state === "running")) return;
+  if (!D || busy || totalPending() > 0 || document.hidden || !D.catalog.some((x) => x.signIn?.now?.state === "running")) return;
   const el = document.activeElement, typing = el && (el.tagName === "INPUT" || el.tagName === "SELECT");
-  try { const next = await api("/api/connections"); if (!typing || JSON.stringify(next.catalog) !== JSON.stringify(D.catalog)) { D = next; render(); } } catch {}
+  try { const next = await api("/api/connections"); lastServerD = structuredClone(next); if (!typing || JSON.stringify(next.catalog) !== JSON.stringify(D.catalog)) { D = next; render(); } } catch {}
 }, 1500);
-api("/api/connections").then((r) => { D = r; render(); }).catch((e) => { said = { bad: true, text: e.message }; render(); });
+api("/api/connections").then((r) => { D = r; lastServerD = structuredClone(r); render(); }).catch((e) => { said = { bad: true, text: e.message }; render(); });
 </script>
 </body>
 </html>

@@ -23,7 +23,7 @@ import { HcAdapter } from "../adapters/hc.ts";
 import { agyHasOffice } from "../adapters/launch.ts";
 import { answerNeed, needs } from "./needs.ts";
 import { listReviews, reviewOf } from "./review.ts";
-import { Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback } from "./login.ts";
+import { Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
 import { Terminals } from "./term.ts";
 import { Connections, kinds, type Launch } from "./connect.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
@@ -218,6 +218,10 @@ export interface HubHttpDeps {
   mcpPath?: string;
   relisten?: () => void;
   isLocal?: (addr: string | undefined) => boolean;
+  /** The addresses this computer has on its networks (default: what the system reports). */
+  interfaces?: () => OwnAddress[];
+  /** Where a tunnel or proxy reaches the hub from (ATRIUM_PROXIES): never taken for a device on the network. */
+  proxies?: ReadonlySet<string>;
   uploadIdleMs?: number;
   isStale?: () => boolean;
 }
@@ -229,6 +233,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   const mcpPath = deps.mcpPath ?? join(DATA_DIR, "mcp.json");
   const readMcp = deps.mcpFile ?? (() => ({ everyone: {}, posts: {} }));
   const checkLocal = deps.isLocal ?? isLoopback;
+  const ownAddresses = deps.interfaces ?? (() => Object.values(networkInterfaces()).flat().filter((n) => n !== undefined));
+  const proxies = deps.proxies ?? new Set<string>();
   const uploadIdleMs = deps.uploadIdleMs ?? UPLOAD_IDLE_MS;
   const checkStale = deps.isStale ?? createStaleChecker();
 
@@ -245,7 +251,27 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   }
 
   const officeOf = (agentId: string) => hub.snapshot().employees.find((e) => e.id === agentId)?.officeId ?? "main";
-  const connectView = (local: boolean) => ({ local, connections: deps.connections?.list ?? [], catalog: deps.connections?.catalog ?? [], offices: hub.offices.map((o) => ({ id: o.id, name: o.name, standing: Boolean(o.standing), team: Boolean(o.team) })) });
+  /**
+   * Why this request may not change who uses a connection, which of its tools are open and
+   * whether it is on; undefined: it may. This computer may; another one only signed in, from
+   * this computer's own network and straight to one of its addresses (noUpdateFromNetwork).
+   * Connecting, disconnecting, testing and signing in stay with this computer alone.
+   */
+  const noUpdate = (req: IncomingMessage, local: boolean): NoUpdate | undefined => (local ? undefined
+    : noUpdateFromNetwork({ signedIn: login.signedIn(cookieOf(req.headers.cookie, SESSION_COOKIE)), address: req.socket.remoteAddress, host: req.headers.host, headers: req.headers, port, own: ownAddresses(), proxies }));
+  const canUpdateConnections = (req: IncomingMessage, local: boolean) => noUpdate(req, local) === undefined;
+  const connectView = (req: IncomingMessage, local: boolean) => ({
+    local,
+    canUpdate: canUpdateConnections(req, local),
+    // Why not, for the page to say what to do instead; and where on this computer's own networks the page can be changed from.
+    noUpdate: noUpdate(req, local) ?? null,
+    lanUrls: ownHosts(ownAddresses(), port).map((h) => `http://${h}/connect`),
+    computer: hostname().replace(/\.local$/, ""),
+    localUrl: `http://127.0.0.1:${port}/connect`,
+    connections: deps.connections?.list ?? [],
+    catalog: deps.connections?.catalog ?? [],
+    offices: hub.offices.map((o) => ({ id: o.id, name: o.name, standing: Boolean(o.standing), team: Boolean(o.team), group: Boolean(o.group), within: o.within ?? null })),
+  });
 
   /** The settings with what a screen needs to show them: each platform's name, account and whether it can be used at all. */
   function settingsView() {
@@ -344,8 +370,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           if (req.method === "GET" && !url.pathname.startsWith("/api/")) { res.writeHead(302, { location: "/login", "cache-control": "no-store" }); return void res.end(); }
           return json(res, 401, { error: "sign in first" });
         }
-        // What the agents on this computer use to talk to the office, and what decides who is let in.
-        if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || (req.method === "POST" && url.pathname.startsWith("/api/connections"))) return json(res, 403, { error: "only on the computer the office runs on" });
+        // What the agents on this computer use to talk to the office, what decides who is let in, and the user's connections:
+        // of those, only who uses one may be set from elsewhere, and only from this computer's own network.
+        if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !(url.pathname === "/api/connections/update" && canUpdateConnections(req, local)))) return json(res, 403, { error: "only on the computer the office runs on" });
       }
       if (req.method === "GET" && url.pathname === "/api/login") return json(res, 200, loginView(local));
       if (req.method === "POST" && url.pathname === "/api/login/out") {
@@ -453,7 +480,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
         return void res.end(readFileSync(CONNECT_PAGE));
       }
-      if (req.method === "GET" && url.pathname === "/api/connections") return json(res, 200, connectView(local));
+      if (req.method === "GET" && url.pathname === "/api/connections") return json(res, 200, connectView(req, local));
       // The skills, on a page of their own.
       if (req.method === "GET" && url.pathname === "/skills") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
@@ -514,7 +541,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (name === "routines" && id === "remove") { hub.removeRoutine(String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
       if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, name: typeof body.name === "string" ? body.name : undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled, reminded: body.reminded === true }); return json(res, 200, { routines: hub.routines }); }
       // Offices: make or change one (no id: a new one), or close one.
-      // Changed on this computer only (see above): a connection is a program started here, with the user's own sign-in.
+      // Made, tested, signed in and dropped on this computer only (see above): a connection is a program started here, with the user's
+      // own sign-in. Who uses it and which tools are open can also be set from this computer's own network (canUpdateConnections).
       if (name === "connections") {
         if (!deps.connections) return json(res, 400, { error: "no connections configured" });
         if (id === "remove") deps.connections.remove(String(body.id ?? ""));
@@ -522,7 +550,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         else if (id === "signin") deps.connections.signIn(body);
         else if (id === "update") deps.connections.update(String(body.id ?? ""), body);
         else await deps.connections.add(body);
-        return json(res, 200, connectView(true));
+        return json(res, 200, connectView(req, local));
       }
       if (name === "offices" && id === "remove") { deps.connections?.forget(String(body.id ?? "")); hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
       if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null }); return json(res, 200, officeView()); }
@@ -646,7 +674,8 @@ function startMain(): void {
     server.closeAllConnections();
   }
 
-  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, mcpFile, mcpPath: MCP_FILE, relisten });
+  // ATRIUM_PROXIES: the addresses a tunnel or reverse proxy reaches the hub from. What comes from them is never a device of this network.
+  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, mcpFile, mcpPath: MCP_FILE, relisten, proxies: proxiesOf(process.env.ATRIUM_PROXIES) });
 
   server.on("error", (e: any) => {
     console.error(e?.code === "EADDRINUSE" ? `Port ${PORT} is taken (another hub, or another program): stop it, or set ATRIUM_PORT.` : `The hub could not listen: ${e?.message ?? e}`);
