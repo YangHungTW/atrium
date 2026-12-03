@@ -325,7 +325,7 @@ const I18N = (() => {
     "Connection sign-in in progress will be interrupted: {0}": "進行中的連線登入會中斷：{0}",
     "{#0} open terminal view will disconnect briefly (agent terminals keep running; this page will reconnect).": "有 {0} 個開著的終端機畫面會暫時斷線（agent 終端機不受影響，這個頁面會自動重連）。",
     "{#0} open terminal views will disconnect briefly (agent terminals keep running; this page will reconnect).": "有 {0} 個開著的終端機畫面會暫時斷線（agent 終端機不受影響，這個頁面會自動重連）。",
-    "Downtime is about 5–15 seconds. Agents keep running, queued work and sign-in stay, and open terminal views will reconnect after recovery.": "停機約 5–15 秒。Agent 會繼續執行、排隊工作與登入狀態保留，重開期間工具呼叫會短暫失敗，已開的終端機畫面恢復後會自動重連。",
+    "Downtime is about 5–15 seconds. Agents keep running, queued work and sign-in stay, and open terminal views will reconnect after recovery.": "停機約 5–15 秒。Agent 會繼續執行、排隊工作與登入狀態保留，已開的終端機畫面恢復後會自動重連。",
     "Work that a restart would interrupt is running:": "以下工作會被重開中斷或遺失：",
     "Force restart the hub anyway?": "確定要強制重開 hub 嗎？",
     "Restarting the hub… This page will come back automatically.": "正在重開 hub… 完成後會自動恢復。",
