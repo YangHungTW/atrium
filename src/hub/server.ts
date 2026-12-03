@@ -6,6 +6,7 @@
 // runtime under the Herdr app: it shows up in the app's window, and what needs the user is
 // shown by the Atrium mod (herdr-app/ in this repository).
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createReadStream, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -23,7 +24,7 @@ import { HcAdapter } from "../adapters/hc.ts";
 import { agyHasOffice } from "../adapters/launch.ts";
 import { answerNeed, needs } from "./needs.ts";
 import { listReviews, reviewOf } from "./review.ts";
-import { Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
+import { FORWARD_HEADERS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
 import { Terminals } from "./term.ts";
 import { Connections, kinds, type Launch } from "./connect.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
@@ -116,6 +117,24 @@ function json(res: ServerResponse, status: number, data: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(data ?? { ok: true }));
 }
+
+/**
+ * The launchd job this hub runs as, if it does: ATRIUM_LAUNCHD_LABEL, else what launchd itself
+ * puts in XPC_SERVICE_NAME (its Label). A shell gives "0" there, an app it started "application.…":
+ * neither is a job that starts the hub again when it ends.
+ */
+export function launchdLabel(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const own = env.ATRIUM_LAUNCHD_LABEL?.trim();
+  if (own) return own;
+  const xpc = env.XPC_SERVICE_NAME?.trim();
+  return xpc && xpc !== "0" && !xpc.startsWith("application.") ? xpc : undefined;
+}
+
+/** This run of the hub: a page that sees another bootId knows the hub was started again. */
+export interface Boot { bootId: string; pid: number; startedAt: number }
+
+/** Why the hub may not be restarted from a page: who asks, or how the hub runs. */
+export type NoRestart = NoUpdate | "not-launchd";
 
 function publicTask(t: Task) {
   return t.attachments?.length ? { ...t, attachments: t.attachments.map(({ id, name, mime, size }) => ({ id, name, mime, size })) } : t;
@@ -224,6 +243,14 @@ export interface HubHttpDeps {
   proxies?: ReadonlySet<string>;
   uploadIdleMs?: number;
   isStale?: () => boolean;
+  /** This run of the hub (default: made now). */
+  boot?: Boot;
+  /**
+   * Restarting from a page: the launchd job that starts the hub again once it ends (none: it may
+   * not be restarted from a page), and how the hub ends (close what it holds, then exit). The
+   * hub never runs the restart script or unloads its own job: an unloaded job would take that with it.
+   */
+  restart?: { label?: string; stop: () => Promise<void> | void };
 }
 
 export function createHubHttpServer(deps: HubHttpDeps): Server {
@@ -237,6 +264,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   const proxies = deps.proxies ?? new Set<string>();
   const uploadIdleMs = deps.uploadIdleMs ?? UPLOAD_IDLE_MS;
   const checkStale = deps.isStale ?? createStaleChecker();
+  const boot: Boot = deps.boot ?? { bootId: randomUUID(), pid: process.pid, startedAt: Date.now() };
+  let restarting = false;
 
   /** The pages' translations, ending with the language now in use. */
   function i18n(res: ServerResponse): void {
@@ -260,6 +289,36 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   const noUpdate = (req: IncomingMessage, local: boolean): NoUpdate | undefined => (local ? undefined
     : noUpdateFromNetwork({ signedIn: login.signedIn(cookieOf(req.headers.cookie, SESSION_COOKIE)), address: req.socket.remoteAddress, host: req.headers.host, headers: req.headers, port, own: ownAddresses(), proxies }));
   const canUpdateConnections = (req: IncomingMessage, local: boolean) => noUpdate(req, local) === undefined;
+  /**
+   * Why this request may not restart the hub; undefined: it may. The rule of who may change a
+   * connection's users (noUpdate), and more: on this computer too, nothing that came through a
+   * tunnel or proxy (its headers, or a host other than this computer's own name).
+   */
+  const noRestart = (req: IncomingMessage, local: boolean): NoRestart | undefined => {
+    if (local) {
+      const host = String(req.headers.host ?? "").trim().toLowerCase();
+      if (FORWARD_HEADERS.some((name) => req.headers[name] !== undefined)) return "proxy";
+      if (![`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`].includes(host)) return "proxy";
+    } else {
+      const no = noUpdate(req, false);
+      if (no) return no;
+    }
+    return deps.restart?.label ? undefined : "not-launchd";
+  };
+  /** What a restart would cut short now; `blocking`: what it would stop that is not taken up again as it was (asked to go on with `force`). */
+  const restartImpact = () => {
+    const now = hub.inFlight();
+    const blocking = [
+      ...now.gates.map((g) => `gate: ${g.title}`),
+      ...now.verifies.map((v) => `verify: ${v.title} (${v.employee})`),
+      ...now.meetings.map((m) => `${m.status === "merging" ? "merging a meeting's proposals" : "meeting"}: ${m.topic}`),
+    ];
+    return { ...now, signingIn: deps.connections?.signingIn ?? [], terminals: terminals.count, blocking };
+  };
+  const restartView = (req: IncomingMessage, local: boolean) => {
+    const why = restarting ? "restarting" : noRestart(req, local);
+    return { can: !why, why: why ?? null, label: deps.restart?.label ?? null, ...boot, impact: restartImpact() };
+  };
   const connectView = (req: IncomingMessage, local: boolean) => ({
     local,
     canUpdate: canUpdateConnections(req, local),
@@ -510,6 +569,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           ...hub.snapshot(),
           hub: {
             stale: checkStale(),
+            ...boot,
             uploads: {
               enabled: true,
               maxFileBytes: uploads.limits.maxFileBytes,
@@ -518,6 +578,26 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
             },
           },
         });
+      }
+      // Restarting the hub from a page: it ends, and launchd starts it again (KeepAlive).
+      if (req.method === "GET" && url.pathname === "/api/hub/restart") return json(res, 200, restartView(req, local));
+      if (req.method === "POST" && url.pathname === "/api/hub/restart") {
+        const body = await readJson(req);
+        const why = noRestart(req, local);
+        if (why === "signin") return json(res, 401, { error: "sign in first", why });
+        if (why === "proxy" || why === "network") return json(res, 403, { error: "the hub is restarted only on this computer or from its own network, signed in", why });
+        if (why) return json(res, 409, { error: "this hub was not started by launchd, so nothing would start it again: restart it in a terminal", why });
+        if (restarting) return json(res, 409, { error: "the hub is restarting already", why: "restarting" });
+        const impact = restartImpact();
+        if (impact.blocking.length && body.force !== true) return json(res, 409, { error: "work is under way that a restart would stop", why: "busy", blocking: impact.blocking, impact });
+        restarting = true;
+        console.log(`restart asked from ${local ? "this computer" : req.socket.remoteAddress}${impact.blocking.length ? `, stopping: ${impact.blocking.join("; ")}` : ""}`);
+        // Said first, and only then ended: the page waits for another bootId.
+        res.writeHead(202, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, ...boot, impact }), () => {
+          Promise.resolve().then(() => deps.restart!.stop()).catch((err) => { restarting = false; console.error(`restart: ${err?.message ?? err}`); });
+        });
+        return;
       }
       if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });
       if (req.method !== "POST") return json(res, 404, { error: "not found" });
@@ -689,7 +769,16 @@ function startMain(): void {
   }
 
   // ATRIUM_PROXIES: the addresses a tunnel or reverse proxy reaches the hub from. What comes from them is never a device of this network.
-  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, mcpFile, mcpPath: MCP_FILE, relisten, proxies: proxiesOf(process.env.ATRIUM_PROXIES) });
+  /** End the hub: what it holds is closed and let go (agents stay in their terminals), and launchd, when it runs the hub, starts it again. */
+  async function stop(): Promise<void> {
+    terminals.closeAll();
+    connections.close();
+    await hub.shutdown();
+    server.close();
+    unlock();
+    process.exit(0);
+  }
+  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, mcpFile, mcpPath: MCP_FILE, relisten, proxies: proxiesOf(process.env.ATRIUM_PROXIES), restart: { label: launchdLabel(), stop } });
 
   server.on("error", (e: any) => {
     console.error(e?.code === "EADDRINUSE" ? `Port ${PORT} is taken (another hub, or another program): stop it, or set ATRIUM_PORT.` : `The hub could not listen: ${e?.message ?? e}`);
@@ -741,14 +830,7 @@ function startMain(): void {
   });
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.on(signal, async () => {
-      terminals.closeAll();
-      connections.close();
-      await hub.shutdown();
-      server.close();
-      unlock();
-      process.exit(0);
-    });
+    process.on(signal, () => void stop());
   }
 }
 

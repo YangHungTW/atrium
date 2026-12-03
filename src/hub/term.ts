@@ -56,5 +56,8 @@ export class Terminals {
     setTimeout(() => child.kill(), 1000).unref();
   }
 
+  /** How many terminals are open in browsers now. */
+  get count(): number { return this.#open.size; }
+
   closeAll(): void { for (const id of [...this.#open.keys()]) this.close(id); }
 }

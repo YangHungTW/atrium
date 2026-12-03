@@ -303,6 +303,11 @@ export class Connections {
     return { ...rest, label: this.#label(c.source), filled: Object.keys(fields) };
   }
 
+  /** The sign-ins under way (their kind's label): a restart of the hub cuts them short. */
+  get signingIn(): string[] {
+    return [...this.#signing].filter(([, s]) => s.state === "running").map(([source]) => this.#label(source));
+  }
+
   get list(): ConnectionView[] {
     return this.#all.map((c) => this.#view(c));
   }

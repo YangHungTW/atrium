@@ -1034,6 +1034,30 @@ export class Hub {
     }
   }
 
+  /**
+   * What a restart of the hub would cut short, for the user to read before restarting it. Agents
+   * outlive the hub (herdr-core), so running turns are followed again; gates and verify commands
+   * are stopped and run again from the start; a meeting being held is waited on again. Landing
+   * and merging run to their end inside one request, so none is ever under way between requests.
+   */
+  inFlight(): {
+    running: { taskId: string; title: string; employee: string; resumes: boolean }[];
+    queued: { taskId: string; title: string; employee: string }[];
+    gates: { planId: string; title: string }[];
+    verifies: { taskId: string; title: string; employee: string }[];
+    meetings: { meetingId: string; topic: string; status: Meeting["status"] }[];
+  } {
+    const who = (t: Task) => t.assigneeName ?? this.#employees.get(t.assigneeId)?.name ?? t.assigneeId;
+    const tasks = [...this.#tasks.values()];
+    return {
+      running: tasks.filter((t) => t.status === "running").map((t) => ({ taskId: t.id, title: t.title, employee: who(t), resumes: Boolean(this.#opts.turnsSurviveRestart) && this.#employees.has(t.assigneeId) })),
+      queued: tasks.filter((t) => t.status === "queued").map((t) => ({ taskId: t.id, title: t.title, employee: who(t) })),
+      gates: [...this.#gates.keys()].map((id) => ({ planId: id, title: this.#plans.get(id)?.title ?? id })),
+      verifies: [...this.#verifies.keys()].map((id) => this.#tasks.get(id)).filter((t): t is Task => Boolean(t)).map((t) => ({ taskId: t.id, title: t.title, employee: who(t) })),
+      meetings: [...this.#meetings.values()].filter((m) => m.status !== "done").map((m) => ({ meetingId: m.id, topic: m.topic, status: m.status })),
+    };
+  }
+
   /** Stop every agent process without forgetting the employees (they restart on the next run). */
   async shutdown(): Promise<void> {
     for (const ctl of this.#gates.values()) ctl.abort(); // the plan stays "gating"; the gate starts over on the next run
