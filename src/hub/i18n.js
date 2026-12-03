@@ -103,7 +103,7 @@ const I18N = (() => {
     "Tap someone for what they are doing and what their terminal shows.": "點一個人，看他正在做什麼、終端機上顯示什麼。",
 
     // ---- settings ----
-    "Settings": "設定", "Limits": "上限", "Language": "語言",
+    "Settings": "設定", "Back": "返回", "Limits": "上限", "Language": "語言",
     "What the screens are written in, and what the agents write to you in": "介面的語言，也是 agent 寫給你看的語言",
     "Agents working at once, everyone together": "同時工作的 agent 數量（全部合計）",
     "Minutes before a task counts as overdue": "任務超過幾分鐘算逾時",

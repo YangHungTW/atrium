@@ -15,7 +15,7 @@ const { VIEWS, placeOf, hashOf } = new Function(`${line("const VIEWS = ")}\n${fn
 };
 
 test("an address says the office, who is looked at there, and the screen; and is read back as it was written", () => {
-  assert.deepEqual(VIEWS, ["chat", "reports", "office"]);
+  assert.deepEqual(VIEWS, ["chat", "reports", "office", "settings"]);
   assert.equal(hashOf(null, null, "chat"), "#/?chat");
   assert.equal(hashOf("d4136643", null, "office"), "#/d4136643?office");
   assert.equal(hashOf("d4136643", "e7ae6006-9b9e", "reports"), "#/d4136643/e7ae6006-9b9e?reports");

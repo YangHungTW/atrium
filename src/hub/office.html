@@ -82,12 +82,16 @@ header.top .grow { flex: 1 1 120px; min-width: 0; }
 .reload { width: 40px; padding: 0; font-size: 20px; line-height: 1; flex: none; }
 .burger i { display: block; width: 18px; height: 2px; border-radius: 2px; background: var(--text); }
 .menu { position: absolute; right: 8px; top: calc(100% + 6px); min-width: 210px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px #0004; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
-.menu > * { border: 0; background: none; text-align: left; padding: 10px 12px; border-radius: 8px; color: var(--text); min-height: 42px; display: flex; align-items: center; font: inherit; }
+.menu > * { border: 0; background: none; text-align: left; padding: 10px 12px; border-radius: 8px; color: var(--text); min-height: 44px; display: flex; align-items: center; font: inherit; }
 .menu > .on { background: var(--info-bg); font-weight: 600; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; padding: 0; min-height: 0; }
 .keybar { display: flex; gap: 6px; flex-wrap: wrap; flex-basis: 100%; }
 .keybar button { min-width: 44px; min-height: 36px; font-family: var(--mono); }
 .shade { position: fixed; inset: 0; z-index: -1; }
+/* The settings are a screen of their own, on a phone and on a computer: the pictures of the offices are not under them. */
+body.settingsview #scene { display: none !important; }
+.page.alone { grid-template-columns: minmax(0, 1fr); max-width: 960px; }
+#settings > .row:first-child h2 { margin: 0; font-size: 18px; }
 .tabs b { margin-left: 6px; font-size: 11px; background: var(--accent); color: #fff; border-radius: 999px; padding: 0 6px; line-height: 17px; }
 html, body { overscroll-behavior-x: none; }
 .scroll, .md .tablewrap, pre, .term { overscroll-behavior-x: contain; }
@@ -686,18 +690,21 @@ try { for (const [k, v] of unpacked(sessionStorage.getItem("atrium-drafts"))) dr
 for (const m of ["standalone", "fullscreen"]) matchMedia(`(display-mode: ${m})`).addEventListener("change", () => { painted = ""; paint(); });
 
 // ---- data --------------------------------------------------------------------
-let D = null, failed = null, open = { settings: false }, root = null;
+let D = null, failed = null, root = null;
 // Where the user is: in one office (or looking at all of them), and at whose desk.
 let inside = null, picked = null;
 // A phone shows one of its screens at a time: the conversation, what the routines found, or the rest of the office; and its menu.
+// The settings are a screen too, on a phone and on a computer, chosen in the menu; never the one a page opened anew begins on.
 let view = "chat", menu = false;
 try { view = localStorage.getItem("atrium-view") || "chat"; } catch {}
 if (!["chat", "reports", "office"].includes(view)) view = "chat";
+// Where the settings were opened from: the way back out of them leads there.
+let away = { person: null, view };
 // Where one is, is in the address after the #: the office, who is looked at there, and on a phone which of
 // its screens. So the browser's way back (and a phone's gesture for it) goes back one screen at a time, and a
 // page that is loaded again is where it was. Written as #/<office>/<person>?<screen>; the first two alone
 // are the addresses of before, and still lead where they led.
-const VIEWS = ["chat", "reports", "office"];
+const VIEWS = ["chat", "reports", "office", "settings"];
 /** What an address says of where one is: { office, person, view }, each null when it is not said. */
 function placeOf(hash) {
   const [path, screen] = String(hash || "").replace(/^#/, "").split("?"), [, o, e] = path.split("/");
@@ -714,7 +721,11 @@ function readPlace() {
   if (p.view) view = p.view;
   // An address that does not say the screen (an old one, a link in the page) is completed where it stands: loaded again, the page is on this screen.
   else try { history.replaceState(null, "", hashOf(inside, picked, view)); } catch {}
+  if (view !== "settings") away = { person: picked, view };
 }
+/** Into the settings, and back out of them to where they were opened from. */
+function toSettings() { menu = false; go(inside, null, "settings"); }
+function fromSettings() { menu = false; go(inside, away.person, away.view); }
 function go(office, person, screen) { const next = hashOf(office, person, screen || view); if (location.hash !== next) location.hash = next; else { readPlace(); painted = ""; paint(); } }
 window.addEventListener("hashchange", () => {
   const was = [inside, picked];
@@ -726,7 +737,6 @@ window.addEventListener("hashchange", () => {
 readPlace();
 /** A project as the user names it: its folder under the projects' folder. */
 const short = (path) => (root && path.startsWith(root + "/") ? path.slice(root.length + 1) : path);
-try { open.settings = localStorage.getItem("atrium-settings-open") === "1"; } catch {}
 
 // The office's state is large, and from one asking to the next mostly the same: it is read as text, and
 // only made into things (and the page looked over for what to draw) when the text is another.
@@ -775,7 +785,7 @@ function unhurried(now) {
 let painted = "", paintedRead = "";
 const readStamp = () => (D ? known().size + ":" + D.readBefore : "");
 function paint() {
-  const now = JSON.stringify([D && [D.needs, D.office, stateNo, D.settings, D.platforms, D.routines, D.memory, D.skills, D.restart && [D.restart.can, D.restart.why, D.restart.lanUrls, D.restart.computer]], failed, restartState && restartState.phase, open, theme(), picked, inside, D && D.record, D && D.login]), nowRead = readStamp();
+  const now = JSON.stringify([D && [D.needs, D.office, stateNo, D.settings, D.platforms, D.routines, D.memory, D.skills, D.restart && [D.restart.can, D.restart.why, D.restart.lanUrls, D.restart.computer]], failed, restartState && restartState.phase, view, theme(), picked, inside, D && D.record, D && D.login]), nowRead = readStamp();
   if (now === painted && nowRead === paintedRead) return;
   painted = now; paintedRead = nowRead;
   const inTerm = Boolean(live && live.host.contains(document.activeElement));
@@ -806,7 +816,8 @@ function paint() {
   const reads = view === "reports" && !picked && Boolean(document.getElementById("reports"));
   document.body.classList.toggle("chatview", talks);
   document.body.classList.toggle("reportview", reads);
-  document.body.classList.toggle("officeview", !talks && !reads);
+  document.body.classList.toggle("officeview", !talks && !reads && view !== "settings");
+  document.body.classList.toggle("settingsview", view === "settings" && Boolean(document.getElementById("settings")));
   // On a phone someone's terminal takes the screen (the styles apply only there).
   document.body.classList.toggle("termview", Boolean(picked && document.getElementById("desk")));
   document.documentElement.style.setProperty("--top", document.getElementById("top").offsetHeight + "px");
@@ -857,9 +868,13 @@ function head() {
   // The screen chosen is a place to come back to: it goes into the address. What was chosen last is where a page opened anew begins.
   const see = (v) => { try { localStorage.setItem("atrium-view", v); } catch {} if (v === "chat") chatAt.bottom = true; go(inside, null, v); };
   const count = (n) => (n ? h("b", {}, String(n)) : null);
+  // The office and its settings are two tabs of the same page: the one shown is marked, the other leads to it.
+  const tune = view === "settings", link = (to) => (e) => { e.preventDefault(); to(); };
+  const office = () => tune ? h("a", { href: hashOf(inside, away.person, away.view), onclick: link(fromSettings) }, "Office") : h("span", { class: "on" }, "Office");
+  const setup = () => tune ? h("span", { class: "on", "aria-current": "page" }, "Settings") : h("a", { href: hashOf(inside, null, "settings"), onclick: link(toSettings) }, "Settings");
   const top = h("header", { class: "top" },
     h("a", { class: "brand", href: "/" }, h("img", { src: "/icon.svg", alt: "", width: 28, height: 28 }), h("span", {}, "Atrium")),
-    h("div", { class: "seg wide" }, h("span", { class: "on" }, "Office"), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("a", { href: "/connect" }, "Connect")),
+    h("div", { class: "seg wide" }, office(), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("a", { href: "/connect" }, "Connect"), D ? setup() : null),
     h("div", { class: "grow" }),
     apart() ? h("button", { class: "reload", title: "Reload the page", "aria-label": "Reload the page", onclick: reload }, "↻") : null,
     out ? h("button", { class: "wide", onclick: out }, "Sign out") : null,
@@ -869,10 +884,10 @@ function head() {
     D ? h("div", { class: "seg tabs narrow" },
       h("button", { class: view === "chat" && !picked ? "on" : "", onclick: () => see("chat") }, "Talk", count(unread().length)),
       found().length ? h("button", { class: view === "reports" && !picked ? "on" : "", onclick: () => see("reports") }, "Reports", count(unreadReports().length)) : null,
-      h("button", { class: (view !== "chat" && view !== "reports") || picked ? "on" : "", onclick: () => see("office") }, "Office", count(D.needs.length))) : null,
+      h("button", { class: view === "office" || picked ? "on" : "", onclick: () => see("office") }, "Office", count(D.needs.length))) : null,
     h("button", { class: "burger narrow", "aria-label": "Menu", onclick: () => { menu = !menu; repaint(); } }, h("i", {}), h("i", {}), h("i", {})),
     menu ? h("div", { class: "menu narrow", style: "flex-direction:column" },
-      h("span", { class: "on" }, "Office"), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("a", { href: "/connect" }, "Connect"),
+      office(), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("a", { href: "/connect" }, "Connect"), D ? setup() : null,
       h("hr", {}),
       tongue ? h("button", { onclick: () => { menu = false; tongue(); } }, other) : null,
       h("button", { onclick: turn }, "Theme: " + t),
@@ -890,13 +905,15 @@ function render() {
   if (inside) inside = roomOf(D.office.offices.find((o) => o.id === inside)).id;
   if (picked && !D.state.employees.some((e) => e.id === picked)) picked = null;
   if (live && live.id !== picked) closeLive();
+  const stopped = failed && !restartState ? h("div", { class: "page", style: "padding-bottom:0" }, h("div", { class: "note bad" }, "The hub stopped answering (" + failed + "). What is shown may be old.")) : null;
+  if (view === "settings") return [top, h("div", {}, stopped, h("div", { class: "page alone" }, settings()))];
   return [top, h("div", {},
-    failed && !restartState ? h("div", { class: "page", style: "padding-bottom:0" }, h("div", { class: "note bad" }, "The hub stopped answering (" + failed + "). What is shown may be old.")) : null,
+    stopped,
     picked ? h("div", { class: "page", style: "grid-template-columns:minmax(0,1fr);padding-bottom:0" }, desk()) : null,
     !inside && !picked ? newOffice() : null,
     h("div", { class: "page" },
       h("div", { class: "col" }, withFiles(chat()), waiting()),
-      h("div", { class: "col" }, reports(), work(), inside ? null : posts(), people(), inside ? thisOffice() : settings())))];
+      h("div", { class: "col" }, reports(), work(), inside ? null : posts(), people(), inside ? thisOffice() : null)))];
 }
 
 // ---- the offices as pictures --------------------------------------------------
@@ -2490,8 +2507,10 @@ const toggle = (on, set, text) => h("button", { class: "small" + (on ? " on" : "
 function settings() {
   const s = D.settings;
   const account = (a) => !a ? "" : a.state === "in" ? (a.plan || "signed in") : a.state === "out" ? "not signed in" : (a.detail || "not checked");
-  const box = h("details", { class: "card", open: open.settings },
-    h("summary", {}, "Settings"),
+  const box = h("section", { class: "card", id: "settings" },
+    h("div", { class: "row" },
+      h("button", { class: "back", title: "Back", "aria-label": "Back", onclick: fromSettings }, plain("←")),
+      h("h2", { class: "grow" }, "Settings")),
     h("h3", {}, "Limits"),
     h("div", { class: "line" }, h("span", { class: "grow" }, "Agents working at once, everyone together"), stepper(s.maxConcurrent, 1, 32, (v) => patch({ maxConcurrent: v }))),
     h("div", { class: "line" }, h("span", { class: "grow" }, "Minutes before a task counts as overdue"), stepper(s.taskTimeoutMin, 5, 720, (v) => patch({ taskTimeoutMin: v }))),
@@ -2542,7 +2561,6 @@ function settings() {
       h("button", { class: "small", onclick: addRoutine }, "Add")),
     otherComputers(),
     hubRestart());
-  box.addEventListener("toggle", () => { open.settings = box.open; try { localStorage.setItem("atrium-settings-open", box.open ? "1" : "0"); } catch {} });
   return box;
 }
 
@@ -2618,19 +2636,9 @@ function buildForceDialog(blocking) {
 }
 
 function goToRestart() {
-  open.settings = true;
-  try { localStorage.setItem("atrium-settings-open", "1"); } catch {}
-  if (inside || picked || view !== "office") {
-    try { localStorage.setItem("atrium-view", "office"); } catch {}
-    go(null, null, "office");
-  } else {
-    painted = "";
-    paint();
-  }
-  requestAnimationFrame(() => {
-    const el = document.getElementById("hub-restart");
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
-  });
+  if (view !== "settings") toSettings();
+  // The settings come with the next paint, which the change of address brings a moment later.
+  setTimeout(() => document.getElementById("hub-restart")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
 }
 
 function hubRestart() {
@@ -2641,8 +2649,9 @@ function hubRestart() {
     h("h3", { style: "margin-top:16px" }, "Hub"),
     h("div", { class: "line" },
       h("span", { class: "grow" }, "Restart the hub so program updates take effect. Agents keep running in their terminals."),
-      h("button", { class: "danger", id: "restart-hub-btn", disabled: !can || waiting, onclick: startRestart }, waiting ? "Restarting…" : "Restart hub")),
-    !can ? h("div", { class: "note warn small restart-why" }, whyNoRestart(r)) : null);
+      h("button", { class: "danger", id: "restart-hub-btn", disabled: !can || waiting, "aria-describedby": can ? null : "restart-why", onclick: startRestart }, waiting ? "Restarting…" : "Restart hub")),
+    // Why it cannot be pressed, and what to do instead, stands right under it: on a phone as well.
+    !can ? h("div", { class: "note warn small restart-why", id: "restart-why" }, whyNoRestart(r)) : null);
 }
 
 async function postRestart(force) {
