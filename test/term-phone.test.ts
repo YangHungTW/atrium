@@ -217,3 +217,27 @@ test("options are sent alone before an optional second write with the draft and 
   assert.deepEqual(terminalChoiceWrites("2", ""), [{ bytes: [0x32], delay: 0 }]);
   assert.deepEqual(terminalChoiceWrites("n", " \t"), [{ bytes: [0x6e], delay: 0 }]);
 });
+
+test("the mounted terminal stays in place when the page is drawn again", () => {
+  assert.match(page, /me\.stage = h\("div", \{ class: "termstage" \}, pan,/);
+  assert.match(page, /me\.stage\.isConnected \? h\("div", \{ class: "termstage" \}\) : me\.stage/);
+  assert.match(page, /\[terminal\.stage, page\.querySelector\("\.termstage"\)\]/);
+  assert.match(page, /const stays = settle\([^\n]+, keptTerminal\);/);
+});
+
+test("the retained choice hint is refreshed only when its language changes", () => {
+  const I18N = { lang: "zh-TW" };
+  let translations = 0;
+  const tr = (text: string) => { translations++; return I18N.lang === "zh-TW" ? "中文提示" : text; };
+  const update = new Function("I18N", "tr", definition("updateTermChoiceHint") + "\nreturn updateTermChoiceHint;")(I18N, tr);
+  const hint = { textContent: "", dataset: {} }, buttons = [{}];
+  const panel = { dataset: {}, buttons, querySelector(selector: string) { assert.equal(selector, ".muted"); return hint; } };
+  update(panel);
+  assert.equal(hint.textContent, "中文提示");
+  update(panel);
+  assert.equal(translations, 1);
+  I18N.lang = "en";
+  update(panel);
+  assert.equal(hint.textContent, "Text in the input box is sent after your choice.");
+  assert.equal(panel.buttons, buttons);
+});

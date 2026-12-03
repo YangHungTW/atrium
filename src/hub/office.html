@@ -368,7 +368,9 @@ dialog.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowr
   body.termview .termpan { display: block; height: 100%; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; }
   body.termview .termhost { height: 100%; min-height: 0; padding: 2px 0 2px 4px; }
   body.termview .termpan.wide .termhost { min-width: calc(80ch + 20px); font: var(--term-font)/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
-  body.termview .termjump { display: block; position: absolute; right: 0; bottom: 0; }
+  body.termview .termjump { display: block; position: absolute; right: 8px; bottom: 8px; width: max-content; }
+  body.termview .termjump > div { position: static; }
+  body.termview .termjump button { white-space: nowrap; }
   body.termview #term { flex: 1 1 0; max-height: none; min-height: 0; }
   /* Scrolled to its top or its end, the terminal does not hand the finger's move on to the page. */
   body.termview .termhost, body.termview .termhost .xterm-viewport, body.termview #term { overscroll-behavior: contain; }
@@ -774,15 +776,22 @@ function paint() {
   const scroll = [...document.querySelectorAll("pre[data-s]")].map((p) => [p.dataset.s, p.scrollTop]);
   // The conversation stays the element it is: what it is scrolled to, and a finger moving it, are the element's.
   const thread = document.getElementById("thread"), place = chatPlace(thread);
-  const choices = live?.choices, [top, page] = render();
+  const terminal = live, [top, page] = render();
   document.getElementById("top").replaceChildren(top, ...notices());
   // The field in use stays, unless what was in it has just been sent: then it is a new, empty one.
   const twin = key && !cleared.has(key) ? [...page.querySelectorAll("[data-k]")].find((x) => x.dataset.k === key && x.tagName === active.tagName) : null;
   const next = page.querySelector("#thread"), jump = document.getElementById("jump"), nextJump = page.querySelector("#jump");
   // With it stay the ways to what is not read and to the end, which are kept up apart from the drawing (see showJumps).
-  const keptChoices = choices && choices === live?.choices ? [[choices, page.querySelector(".termchoices")]] : [];
-  const stays = settle(document.getElementById("app"), page, twin ? active : null, twin, thread && next ? [[thread, next], ...(jump && nextJump ? [[jump, nextJump]] : [])] : [], keptChoices);
-  if (live) live.choices = document.querySelector(".termchoices");
+  const keptTerminal = terminal && terminal === live ? [
+    [terminal.stage, page.querySelector(".termstage")],
+    [terminal.choices, page.querySelector(".termchoices")],
+  ] : [];
+  const stays = settle(document.getElementById("app"), page, twin ? active : null, twin, thread && next ? [[thread, next], ...(jump && nextJump ? [[jump, nextJump]] : [])] : [], keptTerminal);
+  if (live) {
+    live.choices = document.querySelector(".termchoices");
+    updateTermChoiceHint(live.choices);
+    live.jump.textContent = tr("Back to latest");
+  }
   mendChat();
   cleared.clear();
   // On a phone the conversation takes the screen when it is the one looked at (the styles apply only there).
@@ -1032,7 +1041,15 @@ function liveFor(id) {
   term.onData((d) => me.send(new TextEncoder().encode(d)));
   term.onBinary((d) => me.send(Uint8Array.from(d, (c) => c.charCodeAt(0))));
   const dimensions = () => ({ cols: termColumns(term.cols, phoneTerm() && termPrefs.wide), rows: term.rows });
-  const jump = () => { if (me.jump) me.jump.hidden = term.buffer.active.viewportY >= term.buffer.active.baseY; };
+  const jump = () => {
+    const atEnd = term.buffer.active.viewportY >= term.buffer.active.baseY;
+    me.jump.hidden = atEnd;
+    // xterm scrolls in whole rows. Its scroll area can end a few pixels beyond the last row.
+    if (atEnd && phoneTerm() && me.viewport) {
+      const end = me.viewport.scrollHeight - me.viewport.clientHeight;
+      if (me.viewport.scrollTop < end) me.viewport.scrollTop = end;
+    }
+  };
   // Run before xterm's touch handler so the browser can pan sideways. xterm handles the vertical gesture itself.
   let swipe;
   pan.addEventListener("touchstart", (e) => {
@@ -1067,10 +1084,8 @@ function liveFor(id) {
     else fit.fit();
   };
   me.latest = () => { term.scrollToBottom(); jump(); };
-  me.stage = () => {
-    me.jump = h("button", { hidden: term.buffer.active.viewportY >= term.buffer.active.baseY, onmousedown: (e) => e.preventDefault(), onclick: me.latest }, "Back to latest");
-    return h("div", { class: "termstage" }, pan, h("div", { class: "jump termjump" }, h("div", {}, me.jump)));
-  };
+  me.jump = h("button", { hidden: true, onmousedown: (e) => e.preventDefault(), onclick: me.latest }, "Back to latest");
+  me.stage = h("div", { class: "termstage" }, pan, h("div", { class: "jump termjump" }, h("div", {}, me.jump)));
   me.connect = () => {
     me.es?.close();
     me.state = "connecting"; me.stream = null;
@@ -1095,7 +1110,8 @@ function liveFor(id) {
     if (!me.opened) {
       me.opened = true;
       term.open(host);
-      host.querySelector(".xterm-viewport").addEventListener("scroll", () => requestAnimationFrame(jump), { passive: true });
+      me.viewport = host.querySelector(".xterm-viewport");
+      me.viewport.addEventListener("scroll", () => requestAnimationFrame(jump), { passive: true });
       me.refit();
       me.watch = new ResizeObserver(() => { clearTimeout(me.fitting); me.fitting = setTimeout(me.refit, 80); });
       me.watch.observe(host);
@@ -1217,6 +1233,12 @@ function choicesAtEnd(buffer) {
 function terminalChoiceWrites(key, text) {
   const choice = { bytes: [key.charCodeAt(0)], delay: 0 };
   return text.trim() ? [choice, { bytes: lineBytes(text, false).bytes, delay: 300 }] : [choice];
+}
+function updateTermChoiceHint(panel) {
+  const hint = panel.querySelector(".muted");
+  if (hint.dataset.lang === I18N.lang) return;
+  hint.dataset.lang = I18N.lang;
+  hint.textContent = tr("Text in the input box is sent after your choice.");
 }
 function updateTermChoices(me) {
   const panel = me.choices, snapshot = me.currentChoices();
@@ -1422,7 +1444,8 @@ function desk() {
   // The terminal itself where the browser can draw one; else its text, to read.
   const me = canLive ? liveFor(e.id) : null;
   if (me) setTimeout(() => { me.mount(); note(); });
-  const term = me ? [me.stage(), h("div", { class: "termnote", id: "termnote" }, me.opened ? noted() : null)]
+  // Give settle a twin on repaint without disconnecting the mounted terminal.
+  const term = me ? [me.stage.isConnected ? h("div", { class: "termstage" }) : me.stage, h("div", { class: "termnote", id: "termnote" }, me.opened ? noted() : null)]
     : h("pre", { id: "term", class: "term" }, screen.id === e.id ? (screen.none || screen.text || tr("(nothing on its screen)")) : tr("Reading its terminal…"));
   const stop = ["working", "waiting"].includes(e.status) ? () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") : null;
   const fire = async (close) => {
@@ -1451,7 +1474,7 @@ function desk() {
       term),
     me ? h("div", { class: "termchoices", hidden: me.choices?.hidden ?? true },
       h("div", { class: "choices" }),
-      h("div", { class: "muted" }, "Text in the input box is sent after your choice.")) : null,
+      h("div", { class: "muted" })) : null,
     me ? termFoot(me) : null);
 }
 
