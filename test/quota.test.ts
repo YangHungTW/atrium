@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
-import { spent } from "../src/hub/quota.ts";
+import { modelMatches, spent } from "../src/hub/quota.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
@@ -42,6 +42,17 @@ test("spent: the vendors' words for a usage limit, and when it starts over", () 
   assert.deepEqual(spent("You've hit your 5-hour limit · resets 25pm", now), {});
   assert.deepEqual(spent("You've hit your 5-hour limit · resets Foo 5, 9am", now), {});
   assert.deepEqual(spent("You've hit your weekly limit · resets Dec 5, 2028 9am", now), {}, "further off than any limit lasts");
+  // Model-specific limits carry the model name; generic/window limits do not.
+  assert.deepEqual(spent("You've hit your Fable limit · resets Dec 7 at 7am (Asia/Taipei)", now), { model: "Fable", until: taipei(2026, 12, 7, 7, 0) });
+  assert.deepEqual(spent("You've hit your Opus 5.5 limit · resets 3pm (Asia/Taipei)", now), { model: "Opus 5.5", until: taipei(2026, 12, 2, 15, 0) });
+  assert.deepEqual(spent("You've hit your Fable limit. Try again later.", now), { model: "Fable" });
+  assert.deepEqual(spent("You've hit your 7-day limit · resets Dec 7 at 7am (Asia/Taipei)", now), { until: taipei(2026, 12, 7, 7, 0) });
+  assert.equal(modelMatches("claude-fable-5-2", "Fable"), true);
+  assert.equal(modelMatches("fable", "Fable"), true);
+  assert.equal(modelMatches("claude-opus-5-5", "Fable"), false);
+  assert.equal(modelMatches(undefined, "Fable"), false);
+  assert.equal(modelMatches("claude-opus-5-5", "Opus 5.5"), true);
+  assert.equal(modelMatches("claude-opus-4-5", "Opus 5.5"), false);
   // Not a usage limit.
   assert.equal(spent("The tests failed: the rate limit of the API resets at 3pm", now), undefined);
   assert.equal(spent("You've hit your fast limit · resets in 5m", now), undefined);
@@ -151,6 +162,110 @@ test("a usage limit without a time that can be read is marked and holds nothing 
   assert.equal(q.mine().skipped, undefined);
 });
 
+test("a per-model limit (e.g. Fable) skips only routines on that model; other Claude models keep running and do not clear Fable", async () => {
+  const w = company(), { said, until } = later();
+  const fableOffice = w.hub.saveOffice({ name: "分析", standing: true, goal: "做深度分析" });
+  const opusOffice = w.hub.saveOffice({ name: "LINE", standing: true, goal: "看 LINE" });
+  const defaultOffice = w.hub.saveOffice({ name: "信箱", standing: true, goal: "看信箱" });
+  const fableHolder = await w.hub.hire({ platform: "claude", role: "manager", office: fableOffice.id, model: "claude-fable-5-2" });
+  const opusHolder = await w.hub.hire({ platform: "claude", role: "manager", office: opusOffice.id, model: "claude-opus-5-5" });
+  const defaultHolder = await w.hub.hire({ platform: "claude", role: "manager", office: defaultOffice.id });
+
+  const startAt = Date.now() - 3600_000;
+  const rFable = w.hub.saveRoutine({ at: "every 30m", text: "跑分析", office: "分析", name: "分析" }, new Date(startAt));
+  const rOpus = w.hub.saveRoutine({ at: "every 30m", text: "看 LINE", office: "LINE", name: "LINE" }, new Date(startAt));
+  const rDefault = w.hub.saveRoutine({ at: "every 30m", text: "看信箱", office: "信箱", name: "信箱" }, new Date(startAt));
+  const runsOf = (hub: Hub, id: string) => hub.snapshot().tasks.filter((t) => t.createdBy === "routine" && t.report?.routineId === id);
+
+  // Trigger all three; Fable hits its model limit, Opus & default succeed.
+  w.hub.runRoutines(new Date(Date.now()));
+  await tick();
+  assert.equal(runsOf(w.hub, rFable.id).length, 1);
+  assert.equal(runsOf(w.hub, rOpus.id).length, 1);
+  assert.equal(runsOf(w.hub, rDefault.id).length, 1);
+
+  w.adapters[0].stopSaying(`You've hit your Fable limit · resets ${said}`);
+  w.hub.answerUser(opusHolder.id, "沒有新訊息。", true);
+  w.adapters[1].stopSaying("done");
+  w.hub.answerUser(defaultHolder.id, "沒有新信。", true);
+  w.adapters[2].stopSaying("done");
+  await tick();
+
+  assert.deepEqual(runsOf(w.hub, rFable.id)[0].report, { routineId: rFable.id, from: "分析", spent: { platform: "claude", model: "Fable", until } });
+  assert.equal(fableHolder.model, "claude-fable-5-2");
+
+  // Next tick before reset: Fable routine is skipped with model="Fable", while Opus and default Claude routines run normally.
+  const mid = until - 30 * 60_000;
+  w.hub.runRoutines(new Date(mid));
+  await tick();
+  assert.equal(runsOf(w.hub, rFable.id).length, 1, "Fable routine skipped");
+  assert.deepEqual(w.hub.routines.find((r) => r.id === rFable.id)!.skipped, { platform: "claude", model: "Fable", until, at: mid });
+  assert.equal(runsOf(w.hub, rOpus.id).length, 2, "Opus routine still runs");
+  assert.equal(runsOf(w.hub, rDefault.id).length, 2, "default Claude routine still runs");
+  assert.equal(w.hub.routines.find((r) => r.id === rOpus.id)!.skipped, undefined);
+
+  // Opus succeeding does not clear Fable's limit.
+  w.hub.answerUser(opusHolder.id, "沒有新訊息。", true);
+  w.adapters[1].stopSaying("done");
+  w.hub.answerUser(defaultHolder.id, "沒有新信。", true);
+  w.adapters[2].stopSaying("done");
+  await tick();
+  w.hub.runRoutines(new Date(until - 20 * 60_000));
+  await tick();
+  assert.equal(runsOf(w.hub, rFable.id).length, 1, "Fable stays skipped after Opus succeeded");
+
+  // Persists across restart (with platform-level model setting matching Fable).
+  const again = company({ store: w.store });
+  again.hub.updateSettings({ platforms: { claude: { model: "claude-fable-5-2" } } });
+  again.hub.runRoutines(new Date(until - 10 * 60_000));
+  await tick();
+  assert.equal(runsOf(again.hub, rFable.id).length, 1, "Fable still skipped after restart");
+
+  // Once reset time passes, Fable resumes and skipped clears.
+  w.hub.runRoutines(new Date(until + 60_000));
+  await tick();
+  assert.equal(runsOf(w.hub, rFable.id).length, 2, "Fable resumes after reset");
+  assert.equal(w.hub.routines.find((r) => r.id === rFable.id)!.skipped, undefined);
+});
+
+test("a platform-wide limit without a model name (e.g. 5-hour limit) skips every model on that platform and resumes after reset", async () => {
+  const w = company(), { said, until } = later();
+  const fableOffice = w.hub.saveOffice({ name: "分析", standing: true, goal: "做深度分析" });
+  const opusOffice = w.hub.saveOffice({ name: "LINE", standing: true, goal: "看 LINE" });
+  await w.hub.hire({ platform: "claude", role: "manager", office: fableOffice.id, model: "claude-fable-5-2" });
+  const opusHolder = await w.hub.hire({ platform: "claude", role: "manager", office: opusOffice.id, model: "claude-opus-5-5" });
+
+  const startAt = Date.now() - 3600_000;
+  const rFable = w.hub.saveRoutine({ at: "every 30m", text: "跑分析", office: "分析", name: "分析" }, new Date(startAt));
+  const rOpus = w.hub.saveRoutine({ at: "every 30m", text: "看 LINE", office: "LINE", name: "LINE" }, new Date(startAt));
+  const runsOf = (id: string) => w.hub.snapshot().tasks.filter((t) => t.createdBy === "routine" && t.report?.routineId === id);
+
+  w.hub.runRoutines(new Date(Date.now()));
+  await tick();
+  // Opus finishes first, then Fable hits a platform-wide 5-hour limit (no model name).
+  w.hub.answerUser(opusHolder.id, "done", true);
+  w.adapters[1].stopSaying("done");
+  w.adapters[0].stopSaying(`You've hit your 5-hour limit · resets ${said}`);
+  await tick();
+
+  // Both Fable and Opus are skipped before reset.
+  const mid = until - 20 * 60_000;
+  w.hub.runRoutines(new Date(mid));
+  await tick();
+  assert.equal(runsOf(rFable.id).length, 1);
+  assert.equal(runsOf(rOpus.id).length, 1);
+  assert.deepEqual(w.hub.routines.find((r) => r.id === rFable.id)!.skipped, { platform: "claude", until, at: mid });
+  assert.deepEqual(w.hub.routines.find((r) => r.id === rOpus.id)!.skipped, { platform: "claude", until, at: mid });
+
+  // Both resume after reset time.
+  w.hub.runRoutines(new Date(until + 60_000));
+  await tick();
+  assert.equal(runsOf(rFable.id).length, 2);
+  assert.equal(runsOf(rOpus.id).length, 2);
+  assert.equal(w.hub.routines.find((r) => r.id === rFable.id)!.skipped, undefined);
+  assert.equal(w.hub.routines.find((r) => r.id === rOpus.id)!.skipped, undefined);
+});
+
 // ---- the page: what it is made of, run with a stand-in for `h`.
 const file = (name: string) => readFileSync(fileURLToPath(new URL(`../src/hub/${name}`, import.meta.url)), "utf8");
 const page = file("office.html");
@@ -179,6 +294,9 @@ test("the page: a card of a turn that gave no report shows how it ended, not the
   const marked = p.gist({ status: "failed", summary: `(no report; last words) ${CLAUDE}`, report: { spent: { platform: "claude", until: 1 } } });
   assert.equal(marked, "Claude Code: usage limit used up, starts over at 12:20");
   assert.equal(zh(marked), "Claude Code 額度用完，12:20 重置");
+  const markedModel = p.gist({ status: "failed", summary: `(no report; last words) ${CLAUDE}`, report: { spent: { platform: "claude", model: "Fable", until: 1 } } });
+  assert.equal(markedModel, "Claude Code (Fable): usage limit used up, starts over at 12:20");
+  assert.equal(zh(markedModel), "Claude Code (Fable) 額度用完，12:20 重置");
   const untimed = p.gist({ status: "failed", summary: "(no report; last words) x", report: { spent: { platform: "codex" } } });
   assert.equal(untimed, "codex: usage limit used up");
   assert.match(zh(untimed), /codex 額度用完/);
@@ -195,6 +313,9 @@ test("the page: a routine left out for a usage limit says so and when it runs ag
   const r = { id: "r1", name: "LINE", office: "LINE", skipped: { platform: "claude", until: ahead, at: 1 } };
   assert.equal(text(made("en").skippedNote(r)!), "LINE skipped: Claude Code's usage limit is used up. It runs again after 12:20.");
   assert.equal(text(made("zh-TW").skippedNote(r)!), "LINE 因 Claude Code 額度用完跳過，12:20 後恢復執行。");
+  const rModel = { id: "r1", name: "分析", office: "分析", skipped: { platform: "claude", model: "Fable", until: ahead, at: 1 } };
+  assert.equal(text(made("en").skippedNote(rModel)!), "分析 skipped: Claude Code (Fable)'s usage limit is used up. It runs again after 12:20.");
+  assert.equal(text(made("zh-TW").skippedNote(rModel)!), "分析 因 Claude Code (Fable) 額度用完跳過，12:20 後恢復執行。");
   assert.equal(made("en").skippedNote({ ...r, skipped: { ...r.skipped, until: Date.now() - 1 } }), null);
   assert.equal(made("en").skippedNote({ id: "r2", name: "Mail" }), null);
   assert.match(page, /D\.routines\.filter\(\(r\) => all\.some\(\(t\) => t\.report\?\.routineId === r\.id\)\)\.map\(skippedNote\)/, "among the reports of its office");

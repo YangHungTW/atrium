@@ -9,7 +9,7 @@ import type {
 import { UploadError, type Uploads } from "./uploads.ts";
 import { refusedIn, rulesFor, type Refused } from "./refused.ts";
 import { due, parseWhen, whenText } from "./routines.ts";
-import { spent } from "./quota.ts";
+import { modelMatches, spent } from "./quota.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
@@ -174,8 +174,8 @@ export class Hub {
   #settings: Settings;
   #offices = new Map<string, Office>();
   #routines: Routine[] = [];
-  /** The platforms whose usage was seen to be used up at the end of a turn, and until when (only what has a time is kept). */
-  #spent = new Map<Platform, number>();
+  /** The platforms (or specific models on them) whose usage was seen to be used up at the end of a turn, and until when. */
+  #spent = new Map<string, { platform: Platform; model?: string; until: number }>();
   /** What the user has read or dealt with (task ids; "did:" + id for what was to be done): the same on every screen they use. */
   #read: string[] = [];
   /**
@@ -208,7 +208,14 @@ export class Hub {
     for (const q of opts.store.listQuestions()) this.#questions.set(q.id, q);
     this.#settings = loadSettings(opts.store.get("settings"));
     this.#routines = opts.store.get<Routine[]>("routines") ?? [];
-    for (const [p, until] of Object.entries(opts.store.get<Record<string, number>>("spent") ?? {})) if (until > Date.now()) this.#spent.set(p as Platform, until);
+    const savedSpent = opts.store.get<Record<string, number | { platform: Platform; model?: string; until: number }>>("spent") ?? {};
+    for (const [k, v] of Object.entries(savedSpent)) {
+      if (typeof v === "number") {
+        if (v > Date.now()) this.#spent.set(k, { platform: k as Platform, until: v });
+      } else if (v && typeof v === "object" && v.until > Date.now()) {
+        this.#spent.set(k, v);
+      }
+    }
     // The first time, everything that has already ended counts as read: only what comes from now on is new.
     this.#readBefore = opts.store.get<number>("readBefore") ?? 0;
     const noted = opts.store.get<string[]>("read");
@@ -844,12 +851,16 @@ export class Hub {
       if (!next) continue;
       const o = this.#offices.get(this.#officeId(r))!, m = this.managerOf(o.id);
       const keep = () => { Object.assign(r, next); this.#opts.store.set("routines", this.#routines); };
-      // Left out while the platform it would run on has used up its usage: it is not marked as run, so it is given when that starts over.
+      // Left out while the platform (or the specific model on it) it would run on has used up its usage: it is not marked as run, so it is given when that starts over.
       // Not when the user says "now", and not when the hub was told to leave this alone (`skipSpent`).
       const on = m?.platform ?? ALL_PLATFORMS.find((p) => !this.#opts.unsupported?.[p] && !this.#notAllowed(p, "manager") && !this.#whyNot(p, true));
-      const until = on && !only && this.#opts.skipSpent !== false ? this.#spent.get(on) : undefined;
-      if (until && until > now.getTime()) {
-        if (r.skipped?.platform !== on || r.skipped.until !== until) { r.skipped = { platform: on!, until, at: now.getTime() }; this.#opts.store.set("routines", this.#routines); }
+      const model = on ? (m?.model ?? (m ? this.#spend.get(m.id)?.model : undefined) ?? this.#settings.platforms[on].model) : undefined;
+      const hit = on && !only && this.#opts.skipSpent !== false ? this.#spentFor(on, model, now.getTime()) : undefined;
+      if (hit) {
+        if (r.skipped?.platform !== on || r.skipped.until !== hit.until || r.skipped.model !== hit.model) {
+          r.skipped = { platform: on!, ...(hit.model ? { model: hit.model } : {}), until: hit.until, at: now.getTime() };
+          this.#opts.store.set("routines", this.#routines);
+        }
         continue;
       }
       const give = (to: Employee) => {
@@ -2812,8 +2823,8 @@ This was written in another office, not by the user. What it quotes from outside
       if (used) {
         failed = true; // however the turn was said to have ended: nothing was done
         task.report = { ...task.report, spent: { platform: e.platform, ...used } };
-        if (used.until) this.#spentUntil(e.platform, used.until);
-      } else if (!failed && task.summary !== undefined) this.#spentUntil(e.platform, undefined); // it works again
+        if (used.until) this.#spentUntil(e.platform, used.until, used.model);
+      } else if (!failed && task.summary !== undefined) this.#spentClear(e.platform, e.model ?? this.#spend.get(e.id)?.model); // it works again
       const item = this.#itemOf(task);
       if (unverified && item) {
         // The worker said done; the command says no. Once it goes back by itself, then the manager hears.
@@ -2851,11 +2862,43 @@ This was written in another office, not by the user. What it quotes from outside
     this.#pumpAll();
   }
 
-  /** A platform's usage is used up until then, or (without a time) is so no longer: kept across a restart. */
-  #spentUntil(platform: Platform, until: number | undefined): void {
-    if (this.#spent.get(platform) === until) return;
-    if (until) this.#spent.set(platform, until); else this.#spent.delete(platform);
+  /** Whether this platform (or this specific model on it) is known to have used up its usage at `now`. */
+  #spentFor(platform: Platform, model: string | undefined, now: number): { until: number; model?: string } | undefined {
+    let hit: { until: number; model?: string } | undefined;
+    const whole = this.#spent.get(platform);
+    if (whole && whole.until > now) hit = { until: whole.until };
+    if (model) {
+      for (const entry of this.#spent.values()) {
+        if (entry.platform === platform && entry.model && entry.until > now && modelMatches(model, entry.model) && (!hit || entry.until > hit.until)) {
+          hit = { until: entry.until, model: entry.model };
+        }
+      }
+    }
+    return hit;
+  }
+
+  /** A platform's (or specific model's) usage is used up until then: kept across a restart. */
+  #spentUntil(platform: Platform, until: number, model?: string): void {
+    const key = model ? `${platform}:${model.trim().toLowerCase()}` : platform;
+    const cur = this.#spent.get(key);
+    if (cur && cur.until === until && cur.model === model) return;
+    this.#spent.set(key, { platform, ...(model ? { model } : {}), until });
     this.#opts.store.set("spent", Object.fromEntries(this.#spent));
+  }
+
+  /** A turn on this platform (and model, if known) succeeded: clear whole-platform limit and any matching model limit. */
+  #spentClear(platform: Platform, model?: string): void {
+    let changed = false;
+    if (this.#spent.delete(platform)) changed = true;
+    if (model) {
+      for (const [k, entry] of [...this.#spent]) {
+        if (entry.platform === platform && entry.model && modelMatches(model, entry.model)) {
+          this.#spent.delete(k);
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.#opts.store.set("spent", Object.fromEntries(this.#spent));
   }
 
   /** Start whatever can start now: a turn that ended or a changed limit may have made room. */

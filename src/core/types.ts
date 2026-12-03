@@ -440,10 +440,10 @@ export interface Report {
   /** The hub's own note of that: the connection that is not open to the office, or none when nothing is open to it at all. */
   refused?: { connection?: string };
   /**
-   * It ended without a report because the account's usage was used up: on which platform, and
-   * when that starts over, if the platform's last words said so in a way the hub could read.
+   * It ended without a report because the account's (or a specific model's) usage was used up:
+   * on which platform, which model if named, and when that starts over if readable.
    */
-  spent?: { platform: Platform; until?: number };
+  spent?: { platform: Platform; model?: string; until?: number };
 }
 
 export interface Routine {
@@ -468,10 +468,10 @@ export interface Routine {
   /** The time of day it last ran for, as "YYYY-MM-DD HH:MM" (older: only the date): each time once. */
   lastRun?: string;
   /**
-   * It was left out since `at`, because the platform it would run on has used up its usage
-   * until `until`. Gone when it is next given.
+   * It was left out since `at`, because the platform (or specific `model` on it) it would run
+   * on has used up its usage until `until`. Gone when it is next given.
    */
-  skipped?: { platform: Platform; until: number; at: number };
+  skipped?: { platform: Platform; model?: string; until: number; at: number };
   /** The office it was moved here from, kept until the user has read which of that office's connections this one lacks. */
   movedFrom?: string;
 }

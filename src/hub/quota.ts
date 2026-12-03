@@ -7,16 +7,47 @@
 //                "… or try again at Dec 5th, 2026 9:00 AM."
 // The hub reads only this much of it: that it happened, and until when.
 
-/** That an account's usage is used up, and when it starts over: absent when the words did not say, or not so that it can be read. */
+/** That an account's (or a specific model's) usage is used up, and when it starts over: absent when the words did not say, or not so that it can be read. */
 export interface Spent {
   until?: number;
+  /** Model named in the limit message (e.g. "Fable", "Opus"), when the limit is per-model rather than platform-wide. */
+  model?: string;
 }
 
-const SAID = /you(?:'|’)ve hit your (?!fast\b)[\w' -]{0,40}limit|usage limit reached/i;
+const HIT = /you(?:'|’)ve hit your (?!fast\b)([\w.' -]{0,40}?)\blimit/i;
+const REACHED = /usage limit reached/i;
+const GENERIC_LIMIT = /^(?:usage|session|weekly|daily|monthly|hourly|rate|account|plan|message|messages|token|tokens|spend|credit|credits|quota|extra|free|pro|max|plus|team|enterprise|chat|prompt|prompts|request|requests|api|current|total|overall|your|\d+[\s-]*(?:min|minute|minutes|hr|hrs|hour|hours|day|days|week|weeks|month|months))$/i;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 // "resets 12:20pm (Asia/Taipei)", "resets at 3pm", "resets Dec 5, 9am", "try again at Dec 5th, 2026 9:00 AM"
 const WHEN = /(?:resets(?: at)?|try again at)\s+(?:([A-Za-z]{3})[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?(?:, (\d{4}))?(?:,| at)? )?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b\.?(?:\s*\(([A-Za-z_+-]+(?:\/[A-Za-z_+-]+)*)\))?/i;
 const DAY = 24 * 3600_000;
+
+/** Extract a specific model name from the qualifier before "limit" (e.g. "Fable", "Opus 5.5"); undefined for generic/window limits. */
+function modelOf(qualifier: string): string | undefined {
+  const words = qualifier.trim().split(/\s+/).filter(Boolean);
+  while (words.length && GENERIC_LIMIT.test(words[0])) words.shift();
+  while (words.length && GENERIC_LIMIT.test(words[words.length - 1])) words.pop();
+  return words.length ? words.join(" ") : undefined;
+}
+
+const modelTokens = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t && t !== "claude");
+
+/**
+ * Whether a configured/observed model name (e.g. "claude-fable-5-2", "fable", "Opus 5.5")
+ * matches a model-specific limit name (e.g. "Fable", "Opus 5.5").
+ */
+export function modelMatches(configured: string | undefined, limited: string): boolean {
+  if (!configured) return false;
+  const a = modelTokens(configured), b = modelTokens(limited);
+  if (!a.length || !b.length) return false;
+  const contains = (hay: string[], needle: string[]) => {
+    for (let i = 0; i <= hay.length - needle.length; i++) {
+      if (needle.every((tok, j) => hay[i + j] === tok)) return true;
+    }
+    return false;
+  };
+  return contains(a, b) || contains(b, a);
+}
 
 /** The moment a clock in `zone` shows this date and time (the hub's own zone when it is none that is known). */
 function moment(year: number, month: number, day: number, hour: number, minute: number, zone?: string): number {
@@ -44,24 +75,27 @@ function dateIn(at: number, zone?: string): { year: number; month: number; day: 
  * that cannot be read, or one further off than any limit lasts, is no time at all.
  */
 export function spent(text: string, now = Date.now()): Spent | undefined {
-  if (!SAID.test(text)) return undefined;
+  const hit = HIT.exec(text);
+  if (!hit && !REACHED.test(text)) return undefined;
+  const model = hit ? modelOf(hit[1]) : undefined;
+  const base: Spent = model ? { model } : {};
   const m = WHEN.exec(text);
-  if (!m) return {};
+  if (!m) return base;
   const [, mon, dayOf, yearOf, h, min, half, named] = m;
   let zone: string | undefined = named;
   if (zone) try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); } catch { zone = undefined; }
   const hour = (Number(h) % 12) + (half.toLowerCase() === "p" ? 12 : 0), minute = Number(min ?? 0);
-  if (Number(h) < 1 || Number(h) > 12 || minute > 59) return {};
+  if (Number(h) < 1 || Number(h) > 12 || minute > 59) return base;
   const today = dateIn(now, zone);
   let until: number;
   if (mon) {
     const month = MONTHS.indexOf(mon.toLowerCase());
-    if (month < 0) return {};
+    if (month < 0) return base;
     until = moment(yearOf ? Number(yearOf) : today.year, month, Number(dayOf), hour, minute, zone);
     if (!yearOf && until <= now) until = moment(today.year + 1, month, Number(dayOf), hour, minute, zone);
   } else {
     until = moment(today.year, today.month, today.day, hour, minute, zone);
     if (until <= now) until = moment(today.year, today.month, today.day + 1, hour, minute, zone);
   }
-  return Number.isFinite(until) && until > now && until - now <= 32 * DAY ? { until } : {};
+  return Number.isFinite(until) && until > now && until - now <= 32 * DAY ? { ...base, until } : base;
 }

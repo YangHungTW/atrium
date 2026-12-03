@@ -2328,9 +2328,10 @@ function ending(summary) {
   const lines = summary.replace(/^\(no report[^)]*\)\s*/, "").split("\n").map((l) => l.replace(/^[^\p{L}\p{N}"'(\[/]+/u, "").trim()).filter((l) => /[\p{L}\p{N}]/u.test(l));
   return lines.slice(-2).join(" / ").slice(-200);
 }
-/** That an account's usage is used up, and when it starts over if that is known. */
+/** That an account's (or a specific model's) usage is used up, and when it starts over if that is known. */
 function spentText(s) {
-  return label(s.platform) + (s.until ? ": usage limit used up, starts over at " + clock(s.until) : ": usage limit used up");
+  const who = s.model ? label(s.platform) + " (" + s.model + ")" : label(s.platform);
+  return who + (s.until ? ": usage limit used up, starts over at " + clock(s.until) : ": usage limit used up");
 }
 /**
  * A run that did not do its work: why, and what the user has to do about it. The hub's own
@@ -2630,7 +2631,8 @@ function thisOffice() {
 /** A routine that is left out while its platform's usage is used up: that it is, and when it runs again. Nothing once that time has come. */
 function skippedNote(r) {
   if (!r.skipped || r.skipped.until <= Date.now()) return null;
-  return h("div", { class: "skipped" }, pill(r.name || r.office, "info"), " ", h("span", {}, "skipped: " + label(r.skipped.platform) + "'s usage limit is used up. It runs again after " + clock(r.skipped.until) + "."));
+  const who = r.skipped.model ? label(r.skipped.platform) + " (" + r.skipped.model + ")" : label(r.skipped.platform);
+  return h("div", { class: "skipped" }, pill(r.name || r.office, "info"), " ", h("span", {}, "skipped: " + who + "'s usage limit is used up. It runs again after " + clock(r.skipped.until) + "."));
 }
 /**
  * What a routine's row says about the connections its office may not use: that its last run
