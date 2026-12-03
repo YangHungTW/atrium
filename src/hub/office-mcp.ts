@@ -10,6 +10,10 @@ import { createInterface } from "node:readline";
 const HUB = process.env.ATRIUM_HUB_URL ?? "http://127.0.0.1:4800";
 const AGENT = process.env.ATRIUM_AGENT_ID ?? "";
 const ROLE = ["manager", "desk", "post"].includes(process.env.ATRIUM_ROLE ?? "") ? process.env.ATRIUM_ROLE : "worker";
+// While the hub is down (a restart takes a few seconds), a call is tried again every second, for
+// at most this long (ATRIUM_HUB_WAIT_MS, default a minute), so that a report is not lost.
+const HUB_WAIT_MS = Number(process.env.ATRIUM_HUB_WAIT_MS) > 0 ? Number(process.env.ATRIUM_HUB_WAIT_MS) : 60_000;
+const HUB_RETRY_MS = 1000;
 
 const str = { type: "string" };
 const LIST_COLLEAGUES = { name: "list_colleagues", description: "List the other agents in this office, their platform, role, status and project.", inputSchema: { type: "object", properties: {} } };
@@ -224,6 +228,27 @@ const TOOLS = !AGENT ? [] : ROLE === "desk" ? DESK_TOOLS : ROLE === "post" ? POS
 
 const write = (o: unknown) => process.stdout.write(JSON.stringify(o) + "\n");
 
+/**
+ * The hub could not be reached at all: nothing was sent, so sending again does nothing twice.
+ * Not a connection that broke after the request went out (the hub may have done it already),
+ * and not an answer of the hub's, whatever its status.
+ */
+const UNREACHED = new Set(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "EADDRNOTAVAIL", "UND_ERR_CONNECT_TIMEOUT"]);
+const unreached = (e: any) => UNREACHED.has(e?.cause?.code ?? e?.code);
+
+/** POST to the hub, tried again while it cannot be reached, until HUB_WAIT_MS has gone by. */
+async function toHub(path: string, body: unknown): Promise<Response> {
+  const end = Date.now() + HUB_WAIT_MS;
+  for (;;) {
+    try {
+      return await fetch(`${HUB}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    } catch (e: any) {
+      if (!unreached(e) || Date.now() + HUB_RETRY_MS > end) throw e;
+      await new Promise((r) => setTimeout(r, HUB_RETRY_MS));
+    }
+  }
+}
+
 createInterface({ input: process.stdin }).on("line", async (line) => {
   let msg: any;
   try {
@@ -245,15 +270,11 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     case "tools/call": {
       let text: string;
       try {
-        const res = await fetch(`${HUB}/api/office/${encodeURIComponent(msg.params.name)}`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ agentId: AGENT, args: msg.params.arguments ?? {} }),
-        });
+        const res = await toHub(`/api/office/${encodeURIComponent(msg.params.name)}`, { agentId: AGENT, args: msg.params.arguments ?? {} });
         const body: any = await res.json();
         text = typeof body.result === "string" ? body.result : JSON.stringify(body.result ?? body);
       } catch (e: any) {
-        text = `office tool failed: ${e.message}`;
+        text = unreached(e) ? `office tool failed: the hub could not be reached for ${Math.round(HUB_WAIT_MS / 1000)} s (${e.cause?.code ?? e.code}); try again in a while` : `office tool failed: ${e.message}`;
       }
       reply({ content: [{ type: "text", text }] });
       break;
