@@ -444,6 +444,10 @@ export interface Report {
    * on which platform, which model if named, and when that starts over if readable.
    */
   spent?: { platform: Platform; model?: string; until?: number };
+  /** The user ran it by hand ("Run now"), not the clock: its answer is shown even when it is quiet. */
+  manual?: boolean;
+  /** Run by hand and answered quietly (nothing new): shown, said to be done, asking nothing of the user. */
+  quietly?: boolean;
 }
 
 export interface Routine {

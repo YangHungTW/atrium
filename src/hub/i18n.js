@@ -24,7 +24,7 @@ const I18N = (() => {
     "skipped: {0}'s usage limit is used up. It runs again after {1}.": "因 {0} 額度用完跳過，{1} 後恢復執行。",
     "Its last run was refused, {0}": "最近一次執行被拒（{0}）", "Moved here from {0}. These connections are open there and not to {1}: {2}.": "從「{0}」搬來。那裡有開、「{1}」沒開的連線：{2}。",
     "If it needs them, open them to {0} on the Connect page.": "需要的話，到「連接」頁把它們勾給「{0}」。",
-    "not done": "沒做成", "not done {#0} times today, last at {1}": "今天沒做成 {0} 次，最近一次 {1}", "not done at its last run, {0}": "最近一次沒做成（{0}）", "{0}: tool error": "{0}：工具發生錯誤",
+    "not done": "沒做成", "run by hand": "手動執行", "This run by hand is done": "這次手動執行已完成", "not done {#0} times today, last at {1}": "今天沒做成 {0} 次，最近一次 {1}", "not done at its last run, {0}": "最近一次沒做成（{0}）", "{0}: tool error": "{0}：工具發生錯誤",
     "The connection {0} is open to {1}, but has no tools open.": "{0} 連線已經開給「{1}」，但一個工具都沒有開。",
     "Open the reading tools for {0} on the Connect page.": "到「連接」頁打開 {0} 要用的讀取工具",
     "The connection {0} is not open to {1}.": "{0} 連線沒有開給「{1}」。", "No connection is open to {0}.": "沒有任何連線開給「{0}」。",
