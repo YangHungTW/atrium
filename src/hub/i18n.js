@@ -50,6 +50,7 @@ const I18N = (() => {
     "Clipboard unavailable. Press and hold the text to select it.": "無法使用剪貼簿。請長按文字以選取。",
     "No other terminals yet. The list updates when another agent starts.": "目前沒有其他終端機。其他代理啟動後會出現在這裡。",
     "Again to send": "再按一次送出", "Type straight into the terminal": "直接打進終端機", "Keys go straight to the terminal.": "按鍵會直接送進終端機。",
+    "Yes": "是", "No": "否", "Text in the input box is sent after your choice.": "輸入框有文字時，會在選擇之後一併送出",
     "Write here, then send it to the terminal": "在這裡打字，再送進終端機", "Finish the word you are composing first.": "請先把正在組的字選完。",
     "{0} was told to stop.": "已請 {0} 停下。", "{0} is gone.": "{0} 已離開。",
     "Let {0} go? Its terminal ends; committed work stays on its branch.": "要解僱 {0} 嗎？它的終端機會結束；已提交的成果會留在分支上。",

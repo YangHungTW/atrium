@@ -70,7 +70,7 @@ test("the way back and every key are as large as a finger needs, and the keys ar
 });
 
 test("the mobile header replaces the desktop actions and report", () => {
-  assert.equal(set("body.termview #desk > :not(.phonehead, .termbox, .termfoot)"), "display: none;");
+  assert.equal(set("body.termview #desk > :not(.phonehead, .termbox, .termchoices, .termfoot)"), "display: none;");
   assert.match(page, /^\.termfoot, \.phonehead, \.termjump \{ display: none; \}$/m);
   assert.match(page, /if \(await ask\("Stop this agent\?"\)\) \{ close\(\); stop\(\); \}/);
 });
@@ -165,4 +165,55 @@ test("wide mode never uses a narrow fit and the font stays within the menu limit
   assert.equal(termFont(9), 10);
   assert.equal(termFont(13), 13);
   assert.equal(termFont(17), 16);
+});
+
+const { parseTerminalChoices, terminalChoiceWrites } = new Function([
+  ...["parseTerminalChoices", "ctrlKey", "lineBytes", "terminalChoiceWrites"].map(definition),
+  "return { parseTerminalChoices, terminalChoiceWrites };",
+].join("\n"))();
+
+test("the visible numbered menu preserves wording and ignores the selection cursor", () => {
+  assert.deepEqual(parseTerminalChoices(["Choose an action:", " ❯ 1. Keep it", "   2. 原樣保留", "3.Skip this one", "", "  "]), [
+    { key: "1", label: "1. Keep it" }, { key: "2", label: "2. 原樣保留" }, { key: "3", label: "3.Skip this one" },
+  ]);
+  const nine = Array.from({ length: 9 }, (_, i) => `${i + 1}. Choice`);
+  assert.equal(parseTerminalChoices(nine).length, 9);
+  assert.deepEqual(parseTerminalChoices([...nine, "10. Choice"]), []);
+});
+
+test("isolated numbers, incomplete menus and menus followed by output cannot be chosen", () => {
+  for (const lines of [
+    ["1. First", "2. Second", "Done."],
+    ["We first check the following.", "1. Check the log", "Then we continue."],
+    ["1. Only"],
+    ["2. Second", "3. Third"],
+    ["1. First", "3. Third"],
+    ["1. First", "", "2. Second"],
+    ["0. Zero", "1. First", "2. Second"],
+    ["1.25", "2.75"],
+    ["", "   "],
+  ]) assert.deepEqual(parseTerminalChoices(lines), [], lines.join(" / "));
+});
+
+test("only an explicit final yes/no suffix is offered as a choice", () => {
+  const yesNo = [{ key: "y", label: "Yes" }, { key: "n", label: "No" }];
+  for (const prompt of ["Continue? (y/n)", "Continue? [Y/n]", "Continue? (Y | N)", "Continue? [y, N]", "Continue? (y or n)", "Continue? [N/Y]", "Continue? (y n)"]) {
+    assert.deepEqual(parseTerminalChoices(["Previous output", prompt, ""]), yesNo, prompt);
+  }
+  for (const lines of [
+    ["Are you sure?"], ["The (y/n) marker goes here."], ["Continue? (y/n]", "  "],
+    ["Continue? [yes/no]"], ["Continue? (yn)"], ["Continue? (y/y)"],
+    ["Continue? [Y/N]", "Starting now"],
+  ]) assert.deepEqual(parseTerminalChoices(lines), [], lines.join(" / "));
+});
+
+test("options are sent alone before an optional second write with the draft and Enter", () => {
+  assert.deepEqual(terminalChoiceWrites("2", "你好"), [
+    { bytes: [0x32], delay: 0 }, { bytes: [0xe4, 0xbd, 0xa0, 0xe5, 0xa5, 0xbd, 13], delay: 300 },
+  ]);
+  assert.deepEqual(terminalChoiceWrites("n", " ok "), [
+    { bytes: [0x6e], delay: 0 }, { bytes: [32, 111, 107, 32, 13], delay: 300 },
+  ]);
+  assert.deepEqual(terminalChoiceWrites("2", ""), [{ bytes: [0x32], delay: 0 }]);
+  assert.deepEqual(terminalChoiceWrites("n", " \t"), [{ bytes: [0x6e], delay: 0 }]);
 });

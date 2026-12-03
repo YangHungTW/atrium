@@ -330,6 +330,7 @@ dialog.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowr
 .termnote > button { margin-left: auto; }
 /* What is under the terminal on a phone (see below); nowhere else. */
 .termfoot, .phonehead, .termjump { display: none; }
+.termchoices { display: none; }
 .termstage, .termpan { display: contents; }
 .term-dialog { color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(440px, calc(100vw - 24px)); max-height: calc(var(--vvh, 100dvh) - 24px); padding: 12px; }
 .term-dialog::backdrop { background: #000a; }
@@ -356,7 +357,7 @@ dialog.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowr
   body.termview.keys #desk { padding-bottom: 0; }
   body.termview #desk > * { margin-top: 0; }
   /* What is done now and the last report take no room here. */
-  body.termview #desk > :not(.phonehead, .termbox, .termfoot) { display: none; }
+  body.termview #desk > :not(.phonehead, .termbox, .termchoices, .termfoot) { display: none; }
   body.termview .phonehead { display: flex; flex: none; height: 44px; padding: 0 4px; }
   body.termview .phonehead button { flex: none; min-width: 44px; min-height: 44px; padding: 0 8px; border: 0; background: none; }
   body.termview .phonehead .termwho { flex: 1 1 0; text-align: left; }
@@ -375,6 +376,12 @@ dialog.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowr
   /* The line under the terminal says only that it is being reached or has ended: the keys are at the foot here. */
   body.termview .termnote { flex: none; flex-wrap: nowrap; min-height: 52px; padding: 4px 6px; }
   body.termview .termnote:has(.keybar) { display: none; }
+  body.termview #desk:has(.termchoices:not([hidden])) .termbox { min-height: 52px; }
+  body.termview .termchoices:not([hidden]) { display: flex; flex-direction: column; min-height: 0; max-height: calc(var(--vvh, 100dvh) * .4); background: var(--panel); border-top: 1px solid var(--line); }
+  body.termview .termchoices .choices { display: grid; gap: 4px; padding: 4px 8px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  body.termview .termchoices button { width: 100%; min-height: 48px; font-size: 16px; text-align: left; }
+  body.termview .termchoices button span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; }
+  body.termview .termchoices .muted { flex: none; padding: 0 8px 4px; font-size: 13px; }
   body.termview .termfoot { display: flex; flex-direction: column; flex: none; background: var(--panel); border-top: 1px solid var(--line); }
   /* The keys are one line that is moved sideways, each as large as a finger needs. */
   body.termview .phonekeys { display: flex; gap: 6px; flex: none; min-width: 0; padding: 4px 6px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
@@ -549,12 +556,12 @@ function alike(old, now, isField) {
 /**
  * Put the new drawing `page` into `host`. With `field` (on the page now) and `twin` (the same
  * field in the new drawing) the field is left where it is. Says whether it was: it is not when
- * the new drawing has it in another kind of place. `more` are further pairs of an element on the
- * page and its twin that stay as well, with what is in them (the conversation, which is then
- * mended piece by piece: taken off the page it would forget how far it was scrolled). When
+ * the new drawing has it in another kind of place. The remaining arguments are lists of further
+ * pairs of elements and their twins that stay as well, with what is in them (such as the
+ * conversation, which is then mended piece by piece: taken off the page it would forget how far it was scrolled). When
  * nothing stays the whole drawing is exchanged.
  */
-function settle(host, page, field, twin, more) {
+function settle(host, page, field, twin, ...groups) {
   const lines = [];
   const stay = (old, now, isField) => {
     const a = old && now ? lineTo(host, old) : null, inner = a && lineTo(page, now), b = inner && [page, ...inner];
@@ -563,7 +570,7 @@ function settle(host, page, field, twin, more) {
     return true;
   };
   const stays = stay(field, twin, true);
-  for (const [old, now] of more || []) stay(old, now, false);
+  for (const [old, now] of groups.flat()) stay(old, now, false);
   if (!lines.length) { host.replaceChildren(page); return false; }
   for (const c of [...host.childNodes]) if (c !== lines[0].old[0]) c.remove();
   knit(lines, 0);
@@ -767,13 +774,15 @@ function paint() {
   const scroll = [...document.querySelectorAll("pre[data-s]")].map((p) => [p.dataset.s, p.scrollTop]);
   // The conversation stays the element it is: what it is scrolled to, and a finger moving it, are the element's.
   const thread = document.getElementById("thread"), place = chatPlace(thread);
-  const [top, page] = render();
+  const choices = live?.choices, [top, page] = render();
   document.getElementById("top").replaceChildren(top, ...notices());
   // The field in use stays, unless what was in it has just been sent: then it is a new, empty one.
   const twin = key && !cleared.has(key) ? [...page.querySelectorAll("[data-k]")].find((x) => x.dataset.k === key && x.tagName === active.tagName) : null;
   const next = page.querySelector("#thread"), jump = document.getElementById("jump"), nextJump = page.querySelector("#jump");
   // With it stay the ways to what is not read and to the end, which are kept up apart from the drawing (see showJumps).
-  const stays = settle(document.getElementById("app"), page, twin ? active : null, twin, thread && next ? [[thread, next], ...(jump && nextJump ? [[jump, nextJump]] : [])] : []);
+  const keptChoices = choices && choices === live?.choices ? [[choices, page.querySelector(".termchoices")]] : [];
+  const stays = settle(document.getElementById("app"), page, twin ? active : null, twin, thread && next ? [[thread, next], ...(jump && nextJump ? [[jump, nextJump]] : [])] : [], keptChoices);
+  if (live) live.choices = document.querySelector(".termchoices");
   mendChat();
   cleared.clear();
   // On a phone the conversation takes the screen when it is the one looked at (the styles apply only there).
@@ -999,6 +1008,7 @@ const b64 = (bytes) => { let s = ""; for (const b of bytes) s += String.fromChar
 function closeLive() {
   if (!live) return;
   live.es?.close(); live.watch?.disconnect(); clearTimeout(live.stopTimer); clearTimeout(live.fitting);
+  clearTimeout(live.choiceTimer);
   try { live.term.dispose(); } catch {}
   live = null;
 }
@@ -1013,7 +1023,8 @@ function liveFor(id) {
   const me = (live = { id, host, term, es: null, stream: null, state: "connecting", opened: false, ctrl: false, stopAt: 0, direct: false, composing: false, keysAt: 0 });
   // Keys: gathered for a moment, so that a paste is one message and not hundreds.
   let pending = [], timer = null;
-  const flush = () => { timer = null; const bytes = pending; pending = []; if (me.stream && bytes.length) api("/api/term/in", { stream: me.stream, data: b64(bytes) }).catch(() => {}); };
+  me.write = (stream, bytes) => api("/api/term/in", { stream, data: b64(bytes) });
+  const flush = () => { timer = null; const bytes = pending; pending = []; if (me.stream && bytes.length) me.write(me.stream, bytes).catch(() => {}); };
   const keys = (bytes) => { pending.push(...bytes); timer ??= setTimeout(flush, 8); };
   me.keys = keys;
   // What is typed or pressed after the Ctrl key of the line of keys (a phone has none) goes with it.
@@ -1035,8 +1046,13 @@ function liveFor(id) {
   }, true);
   term.onScroll(jump);
   term.onWriteParsed(jump);
+  let unparsed = 0;
+  me.currentChoices = () => !phoneTerm() || !me.stream ? { found: [], stamp: "" } : unparsed ? null : choicesAtEnd(term.buffer.active);
+  const checkChoices = () => {
+    if (phoneTerm()) me.choiceTimer ??= setTimeout(() => { me.choiceTimer = null; updateTermChoices(me); }, 50);
+  };
   term.onResize(() => {
-    jump();
+    jump(); checkChoices();
     if (me.stream) api("/api/term/size", { stream: me.stream, ...dimensions() }).catch(() => {});
   });
   me.refit = () => {
@@ -1058,10 +1074,17 @@ function liveFor(id) {
   me.connect = () => {
     me.es?.close();
     me.state = "connecting"; me.stream = null;
+    updateTermChoices(me);
     const es = (me.es = new EventSource("/api/term/" + encodeURIComponent(id) + "?" + new URLSearchParams(dimensions())));
     es.addEventListener("stream", (e) => { me.stream = e.data; me.state = "on"; term.reset(); note(); });
-    es.onmessage = (e) => term.write(Uint8Array.from(atob(e.data), (c) => c.charCodeAt(0)));
-    const over = () => { es.close(); if (me.es === es) { me.state = "ended"; me.stream = null; note(); } };
+    es.onmessage = (e) => {
+      unparsed++;
+      term.write(Uint8Array.from(atob(e.data), (c) => c.charCodeAt(0)), () => {
+        unparsed--;
+        if (!unparsed) checkChoices();
+      });
+    };
+    const over = () => { es.close(); if (me.es === es) { me.state = "ended"; me.stream = null; updateTermChoices(me); note(); } };
     es.addEventListener("end", over);
     es.onerror = over; // no retrying by itself: each try would put another viewer on the terminal
     note();
@@ -1156,6 +1179,77 @@ function phoneKeys(me) {
 function keysBack() { const bar = live && document.querySelector(".phonekeys"); if (bar && bar.scrollLeft !== live.keysAt) bar.scrollLeft = live.keysAt; }
 /** Keys: a prompt and its cursor. */
 const DIRECT = "M5 7l5 5-5 5M13 17h6";
+function clearTermDraft(key) {
+  drafts.delete(key);
+  const box = document.querySelector("#termfoot textarea");
+  if (box?.dataset.k === key) { box.value = ""; grow(box); }
+}
+
+/** Only an explicit yes/no suffix or a complete, consecutive numbered block at the end. */
+function parseTerminalChoices(lines) {
+  let end = lines.length;
+  while (end && !lines[end - 1].trim()) end--;
+  if (!end) return [];
+  const bracketed = /(?:\(([^()]*)\)|\[([^\[\]]*)\])$/.exec(lines[end - 1].trim());
+  const yesNo = /^([yn])\s*(?:[/|,]|\bor\b|\s)\s*([yn])$/.exec((bracketed?.[1] ?? bracketed?.[2] ?? "").trim().toLowerCase());
+  if (yesNo && yesNo[1] !== yesNo[2]) return [{ key: "y", label: "Yes" }, { key: "n", label: "No" }];
+  const numbered = [];
+  for (let i = end - 1; i >= 0; i--) {
+    const match = /^\s*(?:[❯›>»▶▸→]\s*)?((\d+)\.(?:[ \t]+|(?=[^\s\d]))\S.*)$/.exec(lines[i].trimEnd());
+    if (!match) break;
+    numbered.unshift({ key: match[2], label: match[1] });
+  }
+  return numbered.length >= 2 && numbered.length <= 9 && numbered.every(({ key }, i) => key === String(i + 1)) ? numbered : [];
+}
+function choicesAtEnd(buffer) {
+  let end = buffer.length;
+  while (end > buffer.baseY && !buffer.getLine(end - 1)?.translateToString(true).trim()) end--;
+  if (end === buffer.baseY) return { found: [], stamp: "" };
+  let first = Math.max(0, end - 30);
+  while (first < end && buffer.getLine(first)?.isWrapped) first++;
+  const lines = terminalBufferText(buffer, first, end), found = parseTerminalChoices(lines);
+  // The preceding line identifies questions whose option labels happen to be identical.
+  const stamp = found.length ? JSON.stringify(lines.slice(-(found[0].key === "y" ? 2 : found.length + 1))) : "";
+  return { found, stamp };
+}
+
+/** Schedule the choice first, then a separate line of text only when there is a draft. */
+function terminalChoiceWrites(key, text) {
+  const choice = { bytes: [key.charCodeAt(0)], delay: 0 };
+  return text.trim() ? [choice, { bytes: lineBytes(text, false).bytes, delay: 300 }] : [choice];
+}
+function updateTermChoices(me) {
+  const panel = me.choices, snapshot = me.currentChoices();
+  if (!panel || !snapshot) return;
+  const { found, stamp } = snapshot;
+  if (me.choiceSent !== stamp) me.choiceSent = null;
+  panel.hidden = !found.length || me.choiceSent === stamp;
+  if (me.choiceShown === stamp) return;
+  me.choiceShown = stamp;
+  panel.querySelector(".choices").replaceChildren(...found.map(({ key, label }) =>
+    h("button", { class: "primary", onmousedown: (e) => e.preventDefault(), onclick: () => chooseTerminal(me, stamp, key) },
+      h("span", {}, /^[1-9]$/.test(key) ? plain(label) : label))));
+}
+async function chooseTerminal(me, stamp, key) {
+  if (live !== me || me.choices.hidden) return;
+  if (me.currentChoices()?.stamp !== stamp) {
+    me.choices.hidden = true;
+    return;
+  }
+  if (me.composing) return toast("Finish the word you are composing first.", true);
+  const stream = me.stream, draftKey = "termin-" + me.id, draft = me.direct ? "" : drafts.get(draftKey) || "";
+  const writes = terminalChoiceWrites(key, draft), sameStream = () => live === me && me.stream === stream;
+  me.choiceSent = stamp;
+  me.choices.hidden = true;
+  try {
+    for (const { bytes, delay } of writes) {
+      if (delay) await new Promise((done) => setTimeout(done, delay));
+      if (!sameStream()) return;
+      await me.write(stream, bytes);
+    }
+    if (writes.length > 1 && sameStream() && drafts.get(draftKey) === draft) clearTermDraft(draftKey);
+  } catch (e) { if (sameStream()) toast(e.message, true); }
+}
 /**
  * The foot of a terminal on a phone: the line of keys, and under it the box to write in with the way to send. What is
  * written goes to the terminal when it is sent, all of it and Enter after it: a word being composed (Chinese) is
@@ -1166,11 +1260,10 @@ function termFoot(me) {
   const key = "termin-" + me.id, box = () => document.querySelector("#termfoot textarea");
   const send = () => {
     if (me.composing) return toast("Finish the word you are composing first.", true);
-    const out = lineBytes(drafts.get(key) || "", me.ctrl), el = box();
+    const out = lineBytes(drafts.get(key) || "", me.ctrl);
     me.keys(out.bytes); holdCtrl(out.ctrl);
     // The box stays the one it is (the phone's keyboard stays up with it), and is empty.
-    drafts.delete(key);
-    if (el) { el.value = ""; grow(el); }
+    clearTermDraft(key);
   };
   const direct = (e) => {
     me.direct = !me.direct;
@@ -1241,6 +1334,17 @@ function terminalText(lines) {
   while (joined.length && !joined[joined.length - 1]) joined.pop();
   return joined;
 }
+function terminalBufferText(buffer, first = 0, end = buffer.length) {
+  const parts = [];
+  for (let i = first; i < end; i++) {
+    const row = buffer.getLine(i), next = buffer.getLine(i + 1);
+    if (!row) continue;
+    // A double-width character can leave an unused cell before it wraps.
+    const gap = next?.isWrapped && next.getCell(0)?.getWidth() === 2 && !row.getCell(row.length - 1)?.getChars();
+    parts.push({ text: row.translateToString(!next?.isWrapped, 0, row.length - Number(Boolean(gap))), wrapped: row.isWrapped });
+  }
+  return terminalText(parts);
+}
 function termDialog(title, body) {
   const box = h("dialog", { class: "term-dialog", "aria-label": title },
     h("div", { class: "row" }, h("h2", { class: "grow" }, title), h("button", { onclick: () => box.close() }, "Close")),
@@ -1251,17 +1355,7 @@ function termDialog(title, body) {
 }
 function showTerminalText(me) {
   let lines = (screen.id === picked ? screen.text : "").split("\n");
-  if (me?.opened && me.state !== "connecting") {
-    const buffer = me.term.buffer.active, parts = [];
-    for (let i = 0; i < buffer.length; i++) {
-      const row = buffer.getLine(i), next = buffer.getLine(i + 1);
-      if (!row) continue;
-      // A double-width character can leave an unused cell before it wraps.
-      const gap = next?.isWrapped && next.getCell(0)?.getWidth() === 2 && !row.getCell(row.length - 1)?.getChars();
-      parts.push({ text: row.translateToString(!next?.isWrapped, 0, row.length - Number(Boolean(gap))), wrapped: row.isWrapped });
-    }
-    lines = terminalText(parts);
-  }
+  if (me?.opened && me.state !== "connecting") lines = terminalBufferText(me.term.buffer.active);
   const hint = h("p", { class: "muted", role: "status", hidden: Boolean(navigator.clipboard?.writeText) }, "Clipboard unavailable. Press and hold the text to select it.");
   const copy = async (text) => {
     try {
@@ -1355,6 +1449,9 @@ function desk() {
         screen.id === e.id && screen.terminal ? h("code", { title: "Its name in Herdr: hc attach " + screen.terminal }, screen.terminal) : null,
         h("span", { class: "state" }, text)),
       term),
+    me ? h("div", { class: "termchoices", hidden: me.choices?.hidden ?? true },
+      h("div", { class: "choices" }),
+      h("div", { class: "muted" }, "Text in the input box is sent after your choice.")) : null,
     me ? termFoot(me) : null);
 }
 
