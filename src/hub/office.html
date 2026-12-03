@@ -2340,7 +2340,12 @@ function spentText(s) {
  * note of a connection that was shut to the office comes first; else the answerer's words.
  */
 function whyUndone(t, post) {
-  const r = t.report || {}, shut = r.refused;
+  const r = t.report || {}, shut = r.refused, not = r.notGiven;
+  // Run by hand and not given to anyone: said from what the hub noted, so that it reads in the page's language.
+  if (not && not.kind === "no-manager") return { why: not.office + " has no manager to give the routine to.", todo: "Hire a manager for " + not.office + ", then run it again.", connect: false };
+  if (not && not.kind === "away") return { why: (not.status === "error" ? not.who + " is in error" : not.who + " is offline") + ", so the routine was not given to it.", todo: "Wait until " + not.who + " is back, or let it go so that someone else is hired; then run it again.", connect: false };
+  if (not && not.kind === "nobody") return { why: "Nobody could be hired for " + not.office + ".", todo: "See in the settings that a platform may manage and is signed in; then run it again.", connect: false };
+  if (not && not.kind === "staffing") return { why: not.office + " is being staffed already.", todo: "Run it again in a moment.", connect: false };
   if (shut && shut.connection && shut.noTools) return { why: "The connection " + shut.connection + " is open to " + post + ", but has no tools open.", todo: "Open the reading tools for " + shut.connection + " on the Connect page.", connect: true };
   if (shut && shut.connection) return { why: "The connection " + shut.connection + " is not open to " + post + ".", todo: "Open it to " + post + " on the Connect page.", connect: true };
   if (shut) return { why: "No connection is open to " + post + ".", todo: "Open the one it needs to " + post + " on the Connect page.", connect: true };
@@ -2386,18 +2391,21 @@ function reports() {
   });
   const card = (t) => {
     const isNew = fresh.has(t.id), needs = t.report?.needs;
-    const why = t.report?.undone ? whyUndone(t, D.office.offices.find((o) => o.id === t.officeId)?.name || routineOf(t)).why : "";
+    const said = t.report?.undone ? whyUndone(t, D.office.offices.find((o) => o.id === t.officeId)?.name || routineOf(t)) : null, why = said?.why || "";
+    // Not given to anyone: a short heading, the reason under it once, and what to do about it.
+    const not = t.report?.notGiven;
     return h("details", { class: "rep" + (isNew ? " fresh" : "") + (owed(t) ? " todo" : ""), open: shownTasks.get("rep-" + t.id) ?? false,
       ontoggle: (e) => { shownTasks.set("rep-" + t.id, e.target.open); if (e.target.open && isNew) markRead([t.id]); } },
       h("summary", {},
         h("div", { class: "tags" }, pill(routineOf(t), "info"), t.report?.manual ? pill("run by hand") : null, (t.report?.tags || []).map((x) => pill(x)), isNew ? pill("new", "ok") : null, t.status === "failed" ? pill("failed", "bad") : null, t.report?.undone ? pill("not done", "bad") : null, t.report?.spent ? pill("usage limit", "bad") : null,
           h("span", { class: "when" }, (t.assigneeName ? t.assigneeName + " · " : "") + clock(t.updatedAt))),
-        h("div", { class: "sum" }, handDone(t) ? [tr("This run by hand is done"), gist(t) ? "：" + gist(t) : ""] : gist(t) || tr("It ended without a report.")),
+        h("div", { class: "sum" }, not ? tr("The run by hand was not given to anyone") : handDone(t) ? [tr("This run by hand is done"), gist(t) ? [": ", gist(t)] : ""] : gist(t) || tr("It ended without a report.")),
         why ? h("div", { class: "why" }, why) : null,
+        not && said.todo ? h("div", { class: "needs row" }, h("span", { class: "grow" }, [tr("For you to do"), ": ", tr(said.todo)])) : null,
         needs ? h("div", { class: "needs row" }, h("span", { class: "grow" }, tr(owed(t) ? "For you to do" : "Dealt with") + "：" + needs),
           owed(t) ? h("button", { class: "small", onclick: (e) => { e.preventDefault(); markRead(["did:" + t.id]); } }, "Dealt with") : null) : null,
         h("div", { class: "more" }, "Open to read all of it")),
-      h("div", { class: "body" }, answerOf(t, "It ended without a report.")));
+      h("div", { class: "body" }, not ? h("div", { class: "muted", style: "margin:6px 0 4px 17px" }, not.detail || tr("Nothing ran: it was not given to anyone.")) : answerOf(t, "It ended without a report.")));
   };
   return h("section", { class: "card", id: "reports" },
     h("div", { class: "row" }, h("h2", { class: "grow" }, "Reports"),

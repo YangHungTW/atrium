@@ -448,6 +448,12 @@ export interface Report {
   manual?: boolean;
   /** Run by hand and answered quietly (nothing new): shown, said to be done, asking nothing of the user. */
   quietly?: boolean;
+  /**
+   * Run by hand and not even given to anyone, and why, for the page to say in its own language:
+   * the office has no manager; its manager or holder is offline or in error (`who`, `status`);
+   * nobody could be hired for it (`detail`: what hiring said); or it is being staffed already.
+   */
+  notGiven?: { kind: "no-manager" | "away" | "nobody" | "staffing"; office: string; who?: string; status?: "offline" | "error"; detail?: string };
 }
 
 export interface Routine {

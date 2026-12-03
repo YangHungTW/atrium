@@ -876,7 +876,7 @@ export class Hub {
       if (m) {
         if (m.status === "offline" || m.status === "error") {
           // Run by hand: the user is waiting for it, so that it could not be given is a report, not silence.
-          if (only) { this.#notGiven(r, o, `${m.name} is ${m.status}: the routine could not be given to it.`, m); ran.push(r); }
+          if (only) { this.#notGiven(r, o, { kind: "away", who: m.name, status: m.status }, m); ran.push(r); }
           continue;
         }
         // An interval that comes round while the last run is still going is left out, not queued behind it.
@@ -889,15 +889,15 @@ export class Hub {
           if (lead) give(lead);
           else {
             console.error(`routine "${r.text.split("\n")[0].slice(0, 60)}": nobody could be hired for ${o.name}: ${why}`);
-            if (only) this.#notGiven(r, o, `Nobody could be hired for ${o.name}: ${why}`);
+            if (only) this.#notGiven(r, o, { kind: "nobody", detail: why });
           }
         }).catch((err) => {
           console.error(`routine: ${err?.message ?? err}`);
-          if (only) this.#notGiven(r, o, String(err?.message ?? err));
+          if (only) this.#notGiven(r, o, { kind: "nobody", detail: String(err?.message ?? err) });
         }).finally(() => this.#staffing.delete(o.id));
       } else if (only) {
         // An office that is neither a team nor a post waits for its manager by the clock; run by hand, the user is told why nothing ran.
-        this.#notGiven(r, o, o.team || o.standing ? `${o.name} is being staffed already: run it again in a moment.` : `${o.name} has no manager to give it to: hire one first.`);
+        this.#notGiven(r, o, { kind: o.team || o.standing ? "staffing" : "no-manager" });
         ran.push(r);
       }
     }
@@ -908,12 +908,20 @@ export class Hub {
    * A routine run by hand that could not even be given: kept as a failed run among its reports,
    * with why, so that the user who pressed "Run now" sees what became of it.
    */
-  #notGiven(r: Routine, o: Office, why: string, to?: Employee): void {
-    const now = Date.now(), undone = why.replace(/\s+/g, " ").trim().slice(0, 200);
+  #notGiven(r: Routine, o: Office, why: Omit<NonNullable<Report["notGiven"]>, "office">, to?: Employee): void {
+    const now = Date.now(), detail = why.detail?.replace(/\s+/g, " ").trim().slice(0, 200) || undefined;
+    const notGiven = { ...why, office: o.name, ...(detail ? { detail } : {}) };
+    // In words for whoever reads the run as text (an agent listing routines); the page says it from `notGiven`, in its own language.
+    const undone = {
+      "no-manager": `${o.name} has no manager to give it to: hire one first.`,
+      away: `${why.who} is ${why.status}: the routine could not be given to it.`,
+      nobody: `Nobody could be hired for ${o.name}${detail ? `: ${detail}` : "."}`,
+      staffing: `${o.name} is being staffed already: run it again in a moment.`,
+    }[why.kind];
     const task: Task = {
       id: randomUUID(), title: `Routine: ${r.text.split("\n")[0].slice(0, 70)}`, body: r.text, assigneeId: to?.id ?? "", status: "failed", createdBy: "routine",
       cwd: to?.cwd ?? "", createdAt: now, updatedAt: now, assigneeName: to?.name, assigneeRole: to?.role ?? "manager", officeId: o.id === MAIN_OFFICE ? undefined : o.id,
-      summary: undone, report: { routineId: r.id, from: r.name, manual: true, undone },
+      summary: detail, report: { routineId: r.id, from: r.name, manual: true, undone, notGiven },
     };
     this.#tasks.set(task.id, task);
     this.#opts.store.saveTask(task);

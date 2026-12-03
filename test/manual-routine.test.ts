@@ -151,7 +151,8 @@ test("run by hand when it cannot even be given: a failed run among the reports, 
     assert.equal(t.assigneeRole, "manager", "listed with the office's reports");
     assert.equal(t.report!.manual, true);
     assert.match(t.report!.undone!, /Assistant has no manager/);
-    assert.equal(t.summary, t.report!.undone);
+    assert.deepEqual(t.report!.notGiven, { kind: "no-manager", office: "Assistant" }, "why, for the page to say in its language");
+    assert.equal(t.summary, undefined, "no second copy of the reason");
     // Its manager there but offline: the same, naming them.
     const boss = await w.hub.hire({ platform: "claude", role: "manager", office: room.id });
     w.adapters.at(-1)!.events.emit({ type: "status", status: "offline" });
@@ -161,6 +162,7 @@ test("run by hand when it cannot even be given: a failed run among the reports, 
     assert.equal(last.status, "failed");
     assert.equal(last.assigneeId, boss.id);
     assert.match(last.report!.undone!, /is offline/);
+    assert.deepEqual(last.report!.notGiven, { kind: "away", office: "Assistant", who: boss.name, status: "offline" });
   } finally { await w.close(); }
 });
 
@@ -193,7 +195,8 @@ test("the page: a quiet run by hand has its card, marked and said to be done; a 
   const en = reports([byHand, byClock]);
   assert.equal(cards(en).length, 1, "only the run by hand");
   assert.match(text(cards(en)[0]), /run by hand/);
-  assert.match(text(cards(en)[0]), /This run by hand is done：沒有新的事/);
+  assert.match(text(cards(en)[0]), /This run by hand is done: 沒有新的事/, "an English colon in English");
+  assert.doesNotMatch(text(cards(en)[0]), /done：/);
   assert.match(text(en), /LINE: nothing new 1 times today/, "the clock's quiet run is counted as before");
   const zh = text(cards(reports([byHand], "zh-TW"))[0]);
   assert.match(zh, /手動執行/);
@@ -201,7 +204,7 @@ test("the page: a quiet run by hand has its card, marked and said to be done; a 
 });
 
 test("the page: a run by hand that failed or was not done shows why, and is not called done", () => {
-  const notGiven = run("c", { status: "failed", summary: "Assistant has no manager to give it to: hire one first.", report: { routineId: "r1", manual: true, undone: "Assistant has no manager to give it to: hire one first." } });
+  const notGiven = run("c", { status: "failed", summary: undefined, report: { routineId: "r1", manual: true, undone: "Assistant has no manager to give it to: hire one first.", notGiven: { kind: "no-manager", office: "Assistant" } } });
   const shut = run("d", { report: { routineId: "r1", manual: true, undone: 'The connection "line" is not open to LINE.', refused: { connection: "line" } } });
   for (const t of [notGiven, shut]) {
     const c = cards(reports([t]))[0];
@@ -210,6 +213,39 @@ test("the page: a run by hand that failed or was not done shows why, and is not 
     assert.match(text(c), /not done/);
     assert.doesNotMatch(text(c), /This run by hand is done/);
   }
-  assert.match(text(cards(reports([notGiven]))[0]), /failed[\s\S]*has no manager to give it to/);
+  assert.match(text(cards(reports([notGiven]))[0]), /failed[\s\S]*Assistant has no manager to give the routine to\./);
   assert.match(text(cards(reports([shut]))[0]), /The connection line is not open to LINE\./);
+});
+
+test("the page: a run by hand not given to anyone says why once, in Chinese on a Chinese page, with what to do", () => {
+  const not = (id: string, notGiven: object) => run(id, { status: "failed", summary: undefined, report: { routineId: "r1", manual: true, undone: "(the hub's English words)", notGiven } });
+  const cases: [object, string, string][] = [
+    [{ kind: "no-manager", office: "助理" }, "「助理」沒有主管，排程交不出去。", "先替「助理」雇一位主管，再手動執行一次。"],
+    [{ kind: "away", office: "LINE", who: "Jun", status: "offline" }, "Jun 目前離線，排程沒有交給它。", "等 Jun 恢復，或讓它離開、改雇別人，再手動執行一次。"],
+    [{ kind: "away", office: "LINE", who: "Jun", status: "error" }, "Jun 出錯了，排程沒有交給它。", "等 Jun 恢復，或讓它離開、改雇別人，再手動執行一次。"],
+    [{ kind: "nobody", office: "LINE", detail: "Claude Code: not signed in" }, "沒辦法替「LINE」雇到人。", "到設定確認有平台可以當主管、而且已經登入，再手動執行一次。"],
+    [{ kind: "staffing", office: "LINE" }, "「LINE」正在補人。", "稍等一下再手動執行一次。"],
+  ];
+  for (const [notGiven, why, todo] of cases) {
+    const page = reports([not("x", notGiven)], "zh-TW"), card = cards(page)[0];
+    const summary = all(card).find((n) => n.tag === "summary")!;
+    const head = text(all(summary).find((n) => n.attrs.class === "sum")!);
+    assert.equal(head, "手動執行沒有交出去", "a short heading, not the reason again");
+    assert.equal(text(all(summary).find((n) => n.attrs.class === "why")!), why);
+    assert.equal(text(summary).split(why).length - 1, 1, `the reason once on the card: ${why}`);
+    assert.equal(text(all(summary).find((n) => String(n.attrs.class).startsWith("needs"))!), "要你處理：" + todo);
+    assert.doesNotMatch(text(summary), /has no manager|is offline|is in error|Nobody could|being staffed|hub's English|For you to do|not given|run by hand/, "no English left");
+    // The notice of runs not done above the cards says the same, in Chinese.
+    const notice = all(page).find((n) => n.attrs.class === "undone")!;
+    assert.match(text(notice), new RegExp(why.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.match(text(notice), new RegExp("要你處理：" + todo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  }
+  // What hiring said, kept in its own words, is in the card's body; the others say nothing ran.
+  const nobody = cards(reports([not("n", { kind: "nobody", office: "LINE", detail: "Claude Code: not signed in" })], "zh-TW"))[0];
+  assert.equal(text(all(nobody).find((n) => n.attrs.class === "body")!), "Claude Code: not signed in");
+  assert.equal(text(all(cards(reports([not("m", { kind: "no-manager", office: "助理" })], "zh-TW"))[0]).find((n) => n.attrs.class === "body")!), "沒有交給任何人，所以什麼都沒跑。");
+  // In English: English words, half-width colons.
+  const en = text(cards(reports([not("e", { kind: "no-manager", office: "Assistant" })]))[0]);
+  assert.match(en, /The run by hand was not given to anyone[\s\S]*Assistant has no manager to give the routine to\.For you to do: Hire a manager for Assistant, then run it again\./);
+  assert.doesNotMatch(en, /：/);
 });
