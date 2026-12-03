@@ -71,6 +71,9 @@ header.top .grow { flex: 1 1 120px; min-width: 0; }
 #top { position: sticky; top: 0; z-index: 6; }
 /* Said under the header, as part of it: what stands below (the conversation on a phone, the toast when it is high) is measured from the header's lower edge, so nothing is covered. */
 .stale { background: var(--info-bg); border-bottom: 1px solid var(--line); padding: 5px 16px; font-size: 12.5px; line-height: 1.4; text-align: center; }
+.stale.bad { background: var(--bad-bg); color: var(--bad); }
+.stale button { margin-left: 8px; }
+.stale a { font-weight: 600; white-space: nowrap; }
 .brand { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-weight: 700; font-size: 17px; letter-spacing: .2px; }
 .brand img { display: block; border-radius: 7px; }
 .narrow { display: none !important; }
@@ -139,8 +142,11 @@ html, body { overscroll-behavior-x: none; }
 .pill.bad { background: var(--bad-bg); color: var(--bad); }
 .pill.warn { background: var(--warn-bg); color: var(--warn); }
 .pill.info { background: var(--info-bg); color: var(--accent); }
-.note { border-radius: 8px; padding: 8px 12px; }
-.note.bad { background: var(--bad-bg); } .note.ok { background: var(--ok-bg); } .note.info { background: var(--info-bg); }
+.note { border-radius: 8px; padding: 8px 12px; overflow-wrap: anywhere; }
+.note.bad { background: var(--bad-bg); } .note.ok { background: var(--ok-bg); } .note.info { background: var(--info-bg); } .note.warn { background: var(--warn-bg); color: var(--warn); }
+.restart-box { display: flex; flex-direction: column; gap: 10px; white-space: normal; }
+.restart-box ul { margin: 4px 0 0; padding-left: 18px; }
+.restart-box li { margin: 2px 0; overflow-wrap: anywhere; }
 .need { border-left: 4px solid var(--accent); }
 .need.stuck, .need.waiting { border-left-color: var(--bad); }
 .need.land, .need.pr { border-left-color: var(--ok); }
@@ -740,9 +746,9 @@ async function stateNow() {
 async function load(now) {
   try {
     if (root === null) root = (await api("/api/projects")).root || "";
-    const [needs, state, settings, routines, record, login, memory, read] = await Promise.all([api("/api/needs"), stateNow(), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login"), api("/api/memory"), api("/api/read")]);
+    const [needs, state, settings, routines, record, login, memory, read, restart] = await Promise.all([api("/api/needs"), stateNow(), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login"), api("/api/memory"), api("/api/read"), api("/api/hub/restart").catch(() => null)]);
     I18N.lang = settings.settings.language; document.documentElement.lang = I18N.lang;
-    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, read: read.read, readBefore: read.before || 0, record: record.record, login, memory: memory.memory, skills: memory.skills };
+    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, read: read.read, readBefore: read.before || 0, record: record.record, login, memory: memory.memory, skills: memory.skills, restart };
     failed = null;
   } catch (e) {
     failed = e.message || String(e);
@@ -769,7 +775,7 @@ function unhurried(now) {
 let painted = "", paintedRead = "";
 const readStamp = () => (D ? known().size + ":" + D.readBefore : "");
 function paint() {
-  const now = JSON.stringify([D && [D.needs, D.office, stateNo, D.settings, D.platforms, D.routines, D.memory, D.skills], failed, open, theme(), picked, inside, D && D.record, D && D.login]), nowRead = readStamp();
+  const now = JSON.stringify([D && [D.needs, D.office, stateNo, D.settings, D.platforms, D.routines, D.memory, D.skills, D.restart && [D.restart.can, D.restart.why, D.restart.lanUrls, D.restart.computer]], failed, restartState && restartState.phase, open, theme(), picked, inside, D && D.record, D && D.login]), nowRead = readStamp();
   if (now === painted && nowRead === paintedRead) return;
   painted = now; paintedRead = nowRead;
   const inTerm = Boolean(live && live.host.contains(document.activeElement));
@@ -830,7 +836,15 @@ function entitle() {
 // ---- the page ------------------------------------------------------------------
 /** What the user is told under the header for as long as it holds: that the hub runs an older program than the one on the disk. */
 function notices() {
-  return D?.state?.hub?.stale ? [h("div", { class: "stale", role: "status" }, "The hub's program has been updated. It takes effect once the hub is started again.")] : [];
+  if (typeof restartState !== "undefined" && restartState) {
+    if (restartState.phase === "timeout") {
+      return [h("div", { class: "stale bad", role: "alert" }, "The hub did not come back within 60 seconds.", h("button", { class: "small", onclick: () => retryRestartWatch() }, "Retry"))];
+    }
+    return [h("div", { class: "stale", role: "status" }, "Restarting the hub… This page will come back automatically.")];
+  }
+  return D?.state?.hub?.stale
+    ? [h("div", { class: "stale", role: "status" }, "The hub's program has been updated. It takes effect once the hub is started again.", D.restart?.can ? [" ", h("a", { href: "#hub-restart", onclick: (e) => { e.preventDefault(); goToRestart(); } }, "Go to settings to restart")] : null)]
+    : [];
 }
 
 /** The header: where one is, and on a phone the screens to choose from with how much is new on each. */
@@ -877,7 +891,7 @@ function render() {
   if (picked && !D.state.employees.some((e) => e.id === picked)) picked = null;
   if (live && live.id !== picked) closeLive();
   return [top, h("div", {},
-    failed ? h("div", { class: "page", style: "padding-bottom:0" }, h("div", { class: "note bad" }, "The hub stopped answering (" + failed + "). What is shown may be old.")) : null,
+    failed && !restartState ? h("div", { class: "page", style: "padding-bottom:0" }, h("div", { class: "note bad" }, "The hub stopped answering (" + failed + "). What is shown may be old.")) : null,
     picked ? h("div", { class: "page", style: "grid-template-columns:minmax(0,1fr);padding-bottom:0" }, desk()) : null,
     !inside && !picked ? newOffice() : null,
     h("div", { class: "page" },
@@ -2516,9 +2530,207 @@ function settings() {
       many() ? field("routine-office", h("select", { "aria-label": "office" }, D.office.offices.map((o) => h("option", { value: o.name }, o.name)))) : null,
       field("routine-text", h("input", { class: "wide", placeholder: "what is to be done each time", onkeydown: (e) => { if (e.key === "Enter") addRoutine(); } })),
       h("button", { class: "small", onclick: addRoutine }, "Add")),
-    otherComputers());
+    otherComputers(),
+    hubRestart());
   box.addEventListener("toggle", () => { open.settings = box.open; try { localStorage.setItem("atrium-settings-open", box.open ? "1" : "0"); } catch {} });
   return box;
+}
+
+// ---- hub restart -----------------------------------------------------------------------------
+// Triggered from the bottom of Settings only; the hub stops cleanly and launchd starts it again.
+// While it is away, this page polls /api/state every second until a new bootId appears.
+const RESTART_POLL_MS = 1000;
+const RESTART_TIMEOUT_MS = 60_000;
+let restartState = null;
+
+function whyNoRestart(r) {
+  if (!r) return "This hub does not support restarting from the page yet. Restart it from a terminal on the computer the office runs on.";
+  const lan = (r.lanUrls || []).join(tr(" or ")), on = r.computer || "";
+  if (r.why === "proxy") return lan
+    ? "The hub cannot be restarted from a public address or proxy. On your home network open " + lan + " instead, or do it on the computer the office runs on (" + on + ")."
+    : "The hub cannot be restarted from a public address or proxy. Do it on the computer the office runs on (" + on + ").";
+  if (r.why === "network") return lan
+    ? "This device is not on the office's own network, so the hub cannot be restarted from it. On that network open " + lan + ", or do it on the computer the office runs on (" + on + ")."
+    : "This device is not on the office's own network, so the hub cannot be restarted from it. Do it on the computer the office runs on (" + on + ").";
+  if (r.why === "not-launchd") return "This hub was not started by launchd, so nothing would start it again. Restart it manually in a terminal on the computer the office runs on.";
+  if (r.why === "restarting") return "The hub is already restarting. Wait a moment for it to come back.";
+  if (r.why === "signin") return "Sign in first to restart the hub.";
+  return "The hub cannot be restarted from here.";
+}
+
+function restartConfirmData(impact) {
+  const imp = impact || {};
+  const running = Array.isArray(imp.running) ? imp.running : [];
+  const queued = Array.isArray(imp.queued) ? imp.queued : [];
+  const meetings = Array.isArray(imp.meetings) ? imp.meetings : [];
+  const gates = Array.isArray(imp.gates) ? imp.gates : [];
+  const verifies = Array.isArray(imp.verifies) ? imp.verifies : [];
+  const signingIn = Array.isArray(imp.signingIn) ? imp.signingIn : [];
+  const terminals = Number(imp.terminals || 0);
+  return { running, queued, meetings, gates, verifies, signingIn, terminals };
+}
+
+function buildRestartDialog(impact) {
+  const d = restartConfirmData(impact);
+  const plain = (s) => document.createTextNode(String(s));
+  const list = (items, format, cap = 8) => h("ul", {},
+    items.slice(0, cap).map((x) => h("li", {}, plain(format(x)))),
+    items.length > cap ? h("li", { class: "muted" }, "… and " + (items.length - cap) + " more") : null);
+  return h("div", { class: "restart-box" },
+    h("strong", {}, "Restart the hub now?"),
+    d.meetings.length ? h("div", { class: "note bad small" },
+      h("strong", {}, "Warning: meeting in progress — it will NOT survive a restart"),
+      list(d.meetings, (m) => m.topic),
+      h("div", { style: "margin-top:4px" }, "Meetings are kept in memory only. Restarting now will discard proposals and the meeting will not come back.")) : null,
+    d.gates.length ? h("div", { class: "note warn small" },
+      h("div", {}, "Running gate(s) will be interrupted and run again from the start:"),
+      list(d.gates, (g) => g.title)) : null,
+    d.verifies.length ? h("div", { class: "note warn small" },
+      h("div", {}, "Running verify command(s) will be interrupted and run again after the restart:"),
+      list(d.verifies, (v) => v.employee + " · " + v.title)) : null,
+    d.signingIn.length ? h("div", { class: "note warn small" }, "Connection sign-in in progress will be interrupted: " + d.signingIn.join(", ")) : null,
+    d.running.length
+      ? h("div", { class: "small" }, h("div", {}, "Running (" + d.running.length + ") — turns will be picked up again after the restart:"), list(d.running, (t) => t.employee + " · " + t.title + (t.resumes === false ? " (" + tr("will not resume") + ")" : "")))
+      : h("div", { class: "muted small" }, "No tasks are running right now."),
+    d.queued.length
+      ? h("div", { class: "small" }, h("div", {}, "Queued (" + d.queued.length + ") — will stay queued and run after the restart:"), list(d.queued, (t) => t.employee + " · " + t.title))
+      : h("div", { class: "muted small" }, "No tasks are queued."),
+    d.terminals > 0 ? h("div", { class: "muted small" }, d.terminals === 1 ? "1 open terminal view will disconnect briefly (agent terminals keep running; this page will reconnect)." : d.terminals + " open terminal views will disconnect briefly (agent terminals keep running; this page will reconnect).") : null,
+    h("div", { class: "muted small" }, "Downtime is about 5–15 seconds. Agents keep running, queued work and sign-in stay, and open terminal views will reconnect after recovery."));
+}
+
+function buildForceDialog(blocking) {
+  return h("div", { class: "restart-box" },
+    h("div", { class: "note bad small" },
+      h("strong", {}, "Work that a restart would interrupt is running:"),
+      h("ul", {}, (blocking || []).map((b) => h("li", {}, String(b))))),
+    h("div", {}, "Force restart the hub anyway?"));
+}
+
+function goToRestart() {
+  open.settings = true;
+  try { localStorage.setItem("atrium-settings-open", "1"); } catch {}
+  if (inside || picked || view !== "office") {
+    try { localStorage.setItem("atrium-view", "office"); } catch {}
+    go(null, null, "office");
+  } else {
+    painted = "";
+    paint();
+  }
+  requestAnimationFrame(() => {
+    const el = document.getElementById("hub-restart");
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+}
+
+function hubRestart() {
+  const r = D.restart;
+  const can = Boolean(r && r.can);
+  const waiting = restartState?.phase === "waiting";
+  return h("div", { id: "hub-restart" },
+    h("h3", { style: "margin-top:16px" }, "Hub"),
+    h("div", { class: "line" },
+      h("span", { class: "grow" }, "Restart the hub so program updates take effect. Agents keep running in their terminals."),
+      h("button", { class: "danger", id: "restart-hub-btn", disabled: !can || waiting, onclick: startRestart }, waiting ? "Restarting…" : "Restart hub")),
+    !can ? h("div", { class: "note warn small restart-why" }, whyNoRestart(r)) : null);
+}
+
+async function postRestart(force) {
+  const r = await fetch("/api/hub/restart", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(force ? { force: true } : {}) });
+  if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); }
+  const j = await r.json().catch(() => ({ error: "the hub answered with something that is not JSON" }));
+  return { status: r.status, ok: r.ok, json: j };
+}
+
+async function startRestart() {
+  if (restartState?.phase === "waiting") return;
+  let info;
+  try {
+    info = await api("/api/hub/restart");
+  } catch (e) {
+    return toast(e.message || String(e), true);
+  }
+  if (D) D.restart = info;
+  if (!info.can) {
+    painted = ""; paint();
+    return toast(whyNoRestart(info), true);
+  }
+  if (!await ask(buildRestartDialog(info.impact))) return;
+  let res;
+  try {
+    res = await postRestart(false);
+    if (res.status === 409 && res.json?.why === "busy") {
+      if (!await ask(buildForceDialog(res.json.blocking))) return;
+      res = await postRestart(true);
+    }
+  } catch (e) {
+    return toast(e.message || String(e), true);
+  }
+  if (res.status !== 202 && !res.ok) {
+    try { const latest = await api("/api/hub/restart"); if (D) D.restart = latest; } catch {}
+    painted = ""; paint();
+    return toast(res.json?.error || ("the hub refused (" + res.status + ")"), true);
+  }
+  const prevBootId = res.json?.bootId || info.bootId || D?.state?.hub?.bootId || "";
+  watchRestart(prevBootId);
+}
+
+function watchRestart(prevBootId, hadPicked = picked) {
+  if (restartState?.timer) clearTimeout(restartState.timer);
+  restartState = { phase: "waiting", prevBootId, hadPicked: hadPicked || null, sawNewBootAt: 0, startedAt: Date.now(), timer: null, polling: false };
+  failed = null;
+  painted = ""; paint();
+  restartState.timer = setTimeout(pollRestart, RESTART_POLL_MS);
+}
+
+function retryRestartWatch() {
+  if (!restartState) return;
+  watchRestart(restartState.prevBootId, restartState.hadPicked);
+  void pollRestart();
+}
+
+async function pollRestart() {
+  const cur = restartState;
+  if (!cur || cur.phase !== "waiting" || cur.polling) return;
+  if (cur.timer) { clearTimeout(cur.timer); cur.timer = null; }
+  cur.polling = true;
+  let recovered = false;
+  try {
+    const ctl = new AbortController();
+    const abortTimer = setTimeout(() => ctl.abort(), 2500);
+    const r = await fetch("/api/state", { signal: ctl.signal });
+    clearTimeout(abortTimer);
+    if (r.status === 401) { location.replace("/login"); return; }
+    if (r.ok) {
+      const s = await r.json().catch(() => null);
+      if (s?.hub?.bootId && s.hub.bootId !== cur.prevBootId) {
+        // Wait briefly for hub.restore() to bring back an open terminal's employee before reconnecting.
+        if (!cur.hadPicked || s.employees?.some((e) => e.id === cur.hadPicked)) recovered = true;
+        else {
+          if (!cur.sawNewBootAt) cur.sawNewBootAt = Date.now();
+          if (Date.now() - cur.sawNewBootAt >= 5000) recovered = true;
+        }
+      }
+    }
+  } catch {}
+  cur.polling = false;
+  if (restartState !== cur) return;
+  if (recovered) {
+    restartState = null;
+    failed = null;
+    stateText = null;
+    painted = "";
+    await load(true);
+    if (live && picked === live.id) live.connect();
+    toast("Hub restarted.");
+    return;
+  }
+  if (Date.now() - cur.startedAt >= RESTART_TIMEOUT_MS) {
+    restartState = { ...cur, phase: "timeout", timer: null };
+    painted = ""; paint();
+    return;
+  }
+  cur.timer = setTimeout(pollRestart, RESTART_POLL_MS);
 }
 
 // ---- other computers -------------------------------------------------------------------------
@@ -2692,8 +2904,12 @@ function addRoutine() {
 }
 load().then(startScene).then(watchScreen);
 // Often while it is looked at, rarely while it is not.
-setInterval(() => { if (!busy && !document.hidden) load(); }, 3000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+setInterval(() => { if (!busy && !restartState && !document.hidden) load(); }, 3000);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  if (restartState?.phase === "waiting") void pollRestart();
+  else if (!restartState) load();
+});
 </script>
 </body>
 </html>
