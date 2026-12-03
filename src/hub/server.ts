@@ -317,7 +317,12 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   };
   const restartView = (req: IncomingMessage, local: boolean) => {
     const why = restarting ? "restarting" : noRestart(req, local);
-    return { can: !why, why: why ?? null, label: deps.restart?.label ?? null, ...boot, impact: restartImpact() };
+    return {
+      can: !why, why: why ?? null, label: deps.restart?.label ?? null,
+      lanUrls: ownHosts(ownAddresses(), port).map((h) => `http://${h}/`),
+      computer: hostname().replace(/\.local$/, ""),
+      ...boot, impact: restartImpact(),
+    };
   };
   const connectView = (req: IncomingMessage, local: boolean) => ({
     local,

@@ -299,6 +299,45 @@ const I18N = (() => {
     "at most {#0} attachments per message": "每則訊息最多 {0} 個附件", "say what you want or attach a file": "請輸入內容或附上檔案",
     "missing X-Filename header": "缺少檔名", "attachment not found": "找不到這個附件",
 
+    // ---- hub restart ----
+    "Hub": "Hub", "Restart hub": "重開 hub", "Restarting…": "正在重開…", "Go to settings to restart": "到設定重開",
+    "Restart the hub so program updates take effect. Agents keep running in their terminals.": "重開 hub 讓更新的程式生效。Agent 會在終端機裡繼續執行。",
+    "The hub cannot be restarted from a public address or proxy. On your home network open {0} instead, or do it on the computer the office runs on ({1}).": "從對外網址或代理伺服器無法重開 hub。請在家用網路改開 {0}，或在跑 Atrium 的電腦（{1}）上按。",
+    "The hub cannot be restarted from a public address or proxy. Do it on the computer the office runs on ({0}).": "從對外網址或代理伺服器無法重開 hub。請在跑 Atrium 的電腦（{0}）上按。",
+    "This device is not on the office's own network, so the hub cannot be restarted from it. On that network open {0}, or do it on the computer the office runs on ({1}).": "這個裝置不在辦公室的區網裡，無法重開 hub。請連上區網改開 {0}，或在跑 Atrium 的電腦（{1}）上按。",
+    "This device is not on the office's own network, so the hub cannot be restarted from it. Do it on the computer the office runs on ({0}).": "這個裝置不在辦公室的區網裡，無法重開 hub。請在跑 Atrium 的電腦（{0}）上按。",
+    "This hub was not started by launchd, so nothing would start it again. Restart it manually in a terminal on the computer the office runs on.": "這個 hub 不是由 launchd 啟動的，退出後不會自動拉起。請在跑 Atrium 的電腦終端機手動重開。",
+    "The hub is already restarting. Wait a moment for it to come back.": "hub 已經在重新啟動中，請稍候恢復。",
+    "Sign in first to restart the hub.": "請先登入再重開 hub。",
+    "This hub does not support restarting from the page yet. Restart it from a terminal on the computer the office runs on.": "這個版本的 hub 還不支援從頁面重開。請在跑 Atrium 的電腦終端機手動重開。",
+    "The hub cannot be restarted from here.": "無法從這裡重開 hub。",
+    "Restart the hub now?": "現在要重開 hub 嗎？",
+    "Running ({#0}) — turns will be picked up again after the restart:": "進行中 {0} 件（回合會接回）：",
+    "will not resume": "不會接回",
+    "No tasks are running right now.": "目前沒有進行中的工作。",
+    "Queued ({#0}) — will stay queued and run after the restart:": "排隊中 {0} 件（重開後照排）：",
+    "No tasks are queued.": "目前沒有排隊中的工作。",
+    "… and {#0} more": "……另外還有 {0} 件",
+    "Warning: meeting in progress — it will NOT survive a restart": "警告：有會議正在進行——重開後會議接不回",
+    "Meetings are kept in memory only. Restarting now will discard proposals and the meeting will not come back.": "會議只存在記憶體裡，現在重開會遺失提案且無法恢復。",
+    "Running gate(s) will be interrupted and run again from the start:": "進行中的關卡（gate）會中斷，重開後從頭重跑：",
+    "Running verify command(s) will be interrupted and run again after the restart:": "進行中的驗證（verify）會中斷，重開後重跑：",
+    "Connection sign-in in progress will be interrupted: {0}": "進行中的連線登入會中斷：{0}",
+    "{#0} open terminal view will disconnect briefly (agent terminals keep running; this page will reconnect).": "有 {0} 個開著的終端機畫面會暫時斷線（agent 終端機不受影響，這個頁面會自動重連）。",
+    "{#0} open terminal views will disconnect briefly (agent terminals keep running; this page will reconnect).": "有 {0} 個開著的終端機畫面會暫時斷線（agent 終端機不受影響，這個頁面會自動重連）。",
+    "Downtime is about 5–15 seconds. Agents keep running, queued work and sign-in stay, and open terminal views will reconnect after recovery.": "停機約 5–15 秒。Agent 會繼續執行、排隊工作與登入狀態保留，重開期間工具呼叫會短暫失敗，已開的終端機畫面恢復後會自動重連。",
+    "Work that a restart would interrupt is running:": "以下工作會被重開中斷或遺失：",
+    "Force restart the hub anyway?": "確定要強制重開 hub 嗎？",
+    "Restarting the hub… This page will come back automatically.": "正在重開 hub… 完成後會自動恢復。",
+    "Hub restarted.": "hub 已重開。",
+    "The hub did not come back within 60 seconds.": "超過 60 秒仍未恢復，hub 沒有回應。",
+    "Retry": "重試",
+    "gate: {0}": "關卡：{0}", "verify: {0}": "驗證：{0}", "meeting: {0}": "會議：{0}", "merging a meeting's proposals: {0}": "正在整理會議提案：{0}",
+    "the hub is restarted only on this computer or from its own network, signed in": "只能在執行 hub 的電腦上，或從同一區網登入後重開 hub",
+    "this hub was not started by launchd, so nothing would start it again: restart it in a terminal": "這個 hub 不是由 launchd 啟動的，請在終端機手動重開",
+    "the hub is restarting already": "hub 已經在重開中",
+    "work is under way that a restart would stop": "有會被重開中斷的工作正在進行",
+
     // ---- signing in ----
     "This office runs on another computer. Its password, please.": "這間辦公室在另一台電腦上執行。請輸入它的密碼。", "Password": "密碼", "Sign in": "登入",
     "That did not work.": "沒有成功。", "The office does not answer.": "辦公室沒有回應。", "wrong password": "密碼錯誤",
@@ -350,8 +389,9 @@ const I18N = (() => {
     const el = (tag, style, kids) => { const n = document.createElement(tag); n.style.cssText = style; for (const k of kids || []) n.append(k); return n; };
     const no = el("button", "font:inherit;padding:7px 16px;border-radius:8px;border:1px solid var(--line,#ccd);background:transparent;color:inherit;cursor:pointer", [api.tr("Cancel")]);
     const yes = el("button", "font:inherit;font-weight:600;padding:7px 16px;border-radius:8px;border:1px solid var(--accent,#2f6feb);background:var(--accent,#2f6feb);color:#fff;cursor:pointer", [api.tr("OK")]);
-    const box = el("dialog", "box-sizing:border-box;width:min(420px,calc(100vw - 32px));padding:20px;border:1px solid var(--line,#ccd);border-radius:12px;background:var(--panel,#fff);color:var(--text,#1c2128);font:inherit;box-shadow:0 12px 40px rgba(0,0,0,.28)", [
-      el("div", "white-space:pre-wrap;line-height:1.55;overflow-wrap:anywhere", [api.tr(text)]),
+    const body = typeof text === "string" ? api.tr(text) : text;
+    const box = el("dialog", "box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow-y:auto;padding:20px;border:1px solid var(--line,#ccd);border-radius:12px;background:var(--panel,#fff);color:var(--text,#1c2128);font:inherit;box-shadow:0 12px 40px rgba(0,0,0,.28)", [
+      el("div", "white-space:pre-wrap;line-height:1.55;overflow-wrap:anywhere", [body]),
       el("div", "display:flex;gap:8px;justify-content:flex-end;margin-top:18px", [no, yes]),
     ]);
     const end = (ok) => { box.close(); box.remove(); done(ok); };
