@@ -866,7 +866,7 @@ export class Hub {
       const give = (to: Employee) => {
         delete r.skipped;
         this.assign({
-          assigneeId: to.id, title: `Routine: ${r.text.split("\n")[0].slice(0, 70)}`, createdBy: "routine", report: { routineId: r.id, from: r.name },
+          assigneeId: to.id, title: `Routine: ${r.text.split("\n")[0].slice(0, 70)}`, createdBy: "routine", report: { routineId: r.id, from: r.name, ...(only ? { manual: true } : {}) },
           body: o.standing
             ? `# Routine (${whenText(r)}; the user set it up and is not at the keyboard now)\n${r.text}\n\nDo it now, by the goal of your post. End with answer_user: with quiet: true and one line when there is nothing new that the user has to read; otherwise with summary, tags and, when they have to act, needs (see how you work). When you could not do it (a tool or a connection was refused, nothing could be read), that is not "nothing new": give undone, why in one line, and needs, what the user has to do.`
             : `# Routine (${whenText(r)}; the user set it up and is not at the keyboard now)\n${r.text}\n\nIf it turns out that nothing needs doing, say so in one line (answer_user with quiet: true) and stop. When you could not do it (a tool or a connection was refused, nothing could be read), that is not "nothing needs doing": give answer_user undone, why in one line. Work that changes anything goes through submit_plan as usual.`,
@@ -874,7 +874,11 @@ export class Hub {
         keep();
       };
       if (m) {
-        if (m.status === "offline" || m.status === "error") continue;
+        if (m.status === "offline" || m.status === "error") {
+          // Run by hand: the user is waiting for it, so that it could not be given is a report, not silence.
+          if (only) { this.#notGiven(r, o, { kind: "away", who: m.name, status: m.status }, m); ran.push(r); }
+          continue;
+        }
         // An interval that comes round while the last run is still going is left out, not queued behind it.
         if (r.every && !only && this.#hasWork(m.id)) { keep(); continue; }
         give(m);
@@ -882,11 +886,46 @@ export class Hub {
       } else if ((o.team || o.standing) && !this.#staffing.has(o.id)) {
         this.#staffing.add(o.id);
         void this.#lead(o).then(({ lead, why }) => {
-          if (lead) give(lead); else console.error(`routine "${r.text.split("\n")[0].slice(0, 60)}": nobody could be hired for ${o.name}: ${why}`);
-        }).catch((err) => console.error(`routine: ${err?.message ?? err}`)).finally(() => this.#staffing.delete(o.id));
+          if (lead) give(lead);
+          else {
+            console.error(`routine "${r.text.split("\n")[0].slice(0, 60)}": nobody could be hired for ${o.name}: ${why}`);
+            if (only) this.#notGiven(r, o, { kind: "nobody", detail: why });
+          }
+        }).catch((err) => {
+          console.error(`routine: ${err?.message ?? err}`);
+          if (only) this.#notGiven(r, o, { kind: "nobody", detail: String(err?.message ?? err) });
+        }).finally(() => this.#staffing.delete(o.id));
+      } else if (only) {
+        // An office that is neither a team nor a post waits for its manager by the clock; run by hand, the user is told why nothing ran.
+        this.#notGiven(r, o, { kind: o.team || o.standing ? "staffing" : "no-manager" });
+        ran.push(r);
       }
     }
     return ran;
+  }
+
+  /**
+   * A routine run by hand that could not even be given: kept as a failed run among its reports,
+   * with why, so that the user who pressed "Run now" sees what became of it.
+   */
+  #notGiven(r: Routine, o: Office, why: Omit<NonNullable<Report["notGiven"]>, "office">, to?: Employee): void {
+    const now = Date.now(), detail = why.detail?.replace(/\s+/g, " ").trim().slice(0, 200) || undefined;
+    const notGiven = { ...why, office: o.name, ...(detail ? { detail } : {}) };
+    // In words for whoever reads the run as text (an agent listing routines); the page says it from `notGiven`, in its own language.
+    const undone = {
+      "no-manager": `${o.name} has no manager to give it to: hire one first.`,
+      away: `${why.who} is ${why.status}: the routine could not be given to it.`,
+      nobody: `Nobody could be hired for ${o.name}${detail ? `: ${detail}` : "."}`,
+      staffing: `${o.name} is being staffed already: run it again in a moment.`,
+    }[why.kind];
+    const task: Task = {
+      id: randomUUID(), title: `Routine: ${r.text.split("\n")[0].slice(0, 70)}`, body: r.text, assigneeId: to?.id ?? "", status: "failed", createdBy: "routine",
+      cwd: to?.cwd ?? "", createdAt: now, updatedAt: now, assigneeName: to?.name, assigneeRole: to?.role ?? "manager", officeId: o.id === MAIN_OFFICE ? undefined : o.id,
+      summary: detail, report: { routineId: r.id, from: r.name, manual: true, undone, notGiven },
+    };
+    this.#tasks.set(task.id, task);
+    this.#opts.store.saveTask(task);
+    this.#events.emit({ type: "task", task });
   }
 
   /** The one who runs an office, hired now when it has nobody: on the first platform that may manage and can start. */
@@ -2491,9 +2530,11 @@ This was written in another office, not by the user. What it quotes from outside
     // A run that did not do its work is told once, however quietly it was answered: after that, while the one before it was not done either, it may stay quiet.
     const before = undone && task?.report?.routineId ? [...this.#tasks.values()].filter((x) => x.id !== task.id && x.report?.routineId === task.report!.routineId && (x.status === "done" || x.status === "failed")).sort((a, b) => b.updatedAt - a.updatedAt)[0] : undefined;
     if (undone && !before?.report?.undone) quiet = false;
-    const report: Report = { ...task?.report, summary: line(card.summary, 200), tags: tags.length ? [...new Set(tags)].slice(0, 4) : undefined, needs: quiet && !undone ? undefined : line(card.needs, 200), ...(undone ? { undone } : {}) };
+    // Run by hand: the user pressed the button and waits for it, so a quiet answer is still shown, marked as such; it still asks nothing of them.
+    const manual = Boolean(task?.report?.manual);
+    const report: Report = { ...task?.report, summary: line(card.summary, 200), tags: tags.length ? [...new Set(tags)].slice(0, 4) : undefined, needs: quiet && !undone ? undefined : line(card.needs, 200), ...(undone ? { undone } : {}), ...(manual && quiet ? { quietly: true } : {}) };
     const said = Boolean(report.routineId || report.from || report.summary || report.tags || report.needs || report.undone);
-    if (task) this.#updateTask(task, { summary: text.trim(), quiet: quiet || undefined, report: said ? report : undefined });
+    if (task) this.#updateTask(task, { summary: text.trim(), quiet: (quiet && !manual) || undefined, report: said ? report : undefined });
     this.#note({ employeeId, text: text.trim(), taskId: task?.id, toUser: true });
     return "The user has it. End your turn.";
   }

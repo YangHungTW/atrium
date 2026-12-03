@@ -287,7 +287,7 @@ function card(tasks: object[], lang = "en"): Node {
   // As the page's `h`: text is put in the language in use on its way to the screen.
   const h = (tag: string, attrs: Record<string, unknown> | null, ...kids: unknown[]): Node => ({ tag, attrs: attrs ?? {}, kids: (kids.flat(Infinity).filter((k) => k != null && k !== false) as (Node | string)[]).map((k) => (typeof k === "string" ? tr(k) : k)) });
   const D = { routines: [{ id: "r1", name: "LINE" }], office: { offices: [{ id: "p1", name: "LINE" }] }, readBefore: 0 };
-  const consts = ["const routineOf = ", "const gist = ", "const ended = "].map((c) => page.split("\n").find((l) => l.startsWith(c)) ?? "").join("\n");
+  const consts = ["const routineOf = ", "const gist = ", "const ended = ", "const handDone = "].map((c) => page.split("\n").find((l) => l.startsWith(c)) ?? "").join("\n");
   const made = new Function("D", "h", "tr", "pill", "clock", "found", "unreadReports", "readIds", "shownTasks", "markRead", "answerOf", "paint",
     `let reportsShown = 10, painted = null;\nconst label = (id) => id;\n${consts}\n${fn("ending")}\n${fn("spentText")}\n${fn("skippedNote")}\n${fn("whyUndone")}\n${fn("undoneRuns")}\n${fn("reports")}; return reports();`)(
     D, h, tr, (t: string, kind: string) => h("span", { class: "pill " + (kind || "") }, t), () => "19:00", () => tasks, () => [], new Set(), new Map(), () => {}, () => h("div", null, "…"), () => {}) as Node;
