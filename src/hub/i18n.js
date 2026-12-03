@@ -43,6 +43,8 @@ const I18N = (() => {
     "The terminal is no longer shown here (it ended, was let go, or the connection dropped).": "終端機已不在這裡顯示（已結束、被解僱，或連線中斷）。",
     "Show it again": "重新顯示", "Connecting to the terminal…": "正在連接終端機…",
     "Click in the terminal and type: keys go straight to it, as in Herdr. It is the same terminal, and takes this window's size.": "點一下終端機就能打字：按鍵會直接送過去，和在 Herdr 裡一樣。這是同一個終端機，大小會跟著這個視窗。",
+    "Again to send": "再按一次送出", "Type straight into the terminal": "直接打進終端機", "Keys go straight to the terminal.": "按鍵會直接送進終端機。",
+    "Write here, then send it to the terminal": "在這裡打字，再送進終端機", "Finish the word you are composing first.": "請先把正在組的字選完。",
     "{0} was told to stop.": "已請 {0} 停下。", "{0} is gone.": "{0} 已離開。",
     "Let {0} go? Its terminal ends; committed work stays on its branch.": "要解僱 {0} 嗎？它的終端機會結束；已提交的成果會留在分支上。",
     "Doing now": "正在做", "Last report · {0} · {1}": "上次回報 · {0} · {1}", "Its name in Herdr: hc attach {0}": "在 Herdr 裡的名稱：hc attach {0}",

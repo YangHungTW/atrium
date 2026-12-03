@@ -328,6 +328,63 @@ dialog.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowr
 .termnote { display: flex; gap: 10px; align-items: center; padding: 6px 12px; background: #1b2027; color: #c9d1da; font-size: 12px; }
 .termnote { flex-wrap: wrap; }
 .termnote > button { margin-left: auto; }
+/* What is under the terminal on a phone (see below); nowhere else. */
+.termfoot, .termacts { display: none; }
+/* A terminal on a phone is a screen of its own, as the conversation is: a narrow screen, or a phone lying on its side
+   (a finger, and not high). Top to bottom: a line with the way back and whose terminal it is, the terminal from edge
+   to edge, a line of the keys a phone's keyboard does not have, and the box to write in. The page under it does
+   not scroll: only the terminal does, through what it has printed. It is as high as what is seen (--vvh), so with the
+   keyboard up its last line and the keys stand on the keyboard. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  body.termview { overflow: hidden; }
+  body.termview #top, body.termview #scene, body.termview #app > div > :not(.page), body.termview .page:not(:has(#desk)) { display: none !important; }
+  body.termview .page { display: block; padding: 0; max-width: none; }
+  body.termview #desk { margin: 0; border: 0; border-radius: 0; height: var(--vvh, 100dvh); display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  body.termview.keys #desk { padding-bottom: 0; }
+  body.termview #desk > * { margin-top: 0; }
+  /* What is done now and the last report take no room here. */
+  body.termview #desk > :not(.deskhead, .termbox, .termfoot, .termacts) { display: none; }
+  body.termview .deskhead { flex: none; flex-wrap: nowrap; height: 44px; padding-right: 8px; }
+  body.termview .deskhead > .leave { flex: none; min-width: 44px; min-height: 44px; border: 0; border-radius: 0; background: none; }
+  body.termview .deskhead > h2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  body.termview .deskhead > .muted { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  body.termview .deskhead > .pill { flex: none; }
+  /* Stopping and letting go are not beside the way back, where a finger meant for it would meet them: they are at the foot. */
+  body.termview .deskhead > .act { display: none; }
+  body.termview .termbox { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; border: 0; border-radius: 0; }
+  body.termview .termbar { display: none; }
+  body.termview .termhost { flex: 1 1 0; height: auto; min-height: 0; padding: 2px 0 2px 4px; }
+  body.termview #term { flex: 1 1 0; max-height: none; min-height: 0; }
+  /* Scrolled to its top or its end, the terminal does not hand the finger's move on to the page. */
+  body.termview .termhost, body.termview .termhost .xterm-viewport, body.termview #term { overscroll-behavior: contain; }
+  /* The line under the terminal says only that it is being reached or has ended: the keys are at the foot here. */
+  body.termview .termnote { flex: none; flex-wrap: nowrap; min-height: 52px; padding: 4px 6px; }
+  body.termview .termnote:has(.keybar) { display: none; }
+  body.termview .termfoot { display: flex; flex-direction: column; flex: none; background: var(--panel); border-top: 1px solid var(--line); }
+  /* The keys are one line that is moved sideways, each as large as a finger needs. */
+  body.termview .phonekeys { display: flex; gap: 6px; flex: none; min-width: 0; padding: 4px 6px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  body.termview .phonekeys button { flex: none; min-width: 44px; min-height: 44px; padding: 3px 10px; font: 13px var(--mono); white-space: nowrap; }
+  /* The key that interrupts is told apart, and says so while it waits to be pressed again. */
+  body.termview .phonekeys button.stop { color: var(--bad); }
+  body.termview .phonekeys button.stop.armed { background: var(--bad); border-color: var(--bad); color: #fff; }
+  /* The box to write in, as in the conversation: on the keyboard when that is up. */
+  body.termview .termfoot .composer { flex: none; padding: 2px 8px 6px; }
+  body.termview .termfoot .hint { display: none; flex: 1 1 auto; align-self: center; font-size: 13px; color: var(--muted); }
+  /* Keys go straight to the terminal: nothing is written here meanwhile. */
+  body.termview .termfoot.direct textarea, body.termview .termfoot.direct .composer > .primary { display: none; }
+  body.termview .termfoot.direct .hint { display: block; }
+  /* Stopping and letting go, under everything; not there while the keyboard is up, which needs the room. */
+  body.termview .termacts { display: flex; flex: none; gap: 8px; justify-content: flex-end; padding: 0 8px 4px; background: var(--panel); }
+  body.termview .termacts > button { min-height: 36px; }
+  body.termview.keys .termacts { display: none; }
+  /* A phone lying on its side has little height: the keys and the box share one line, the keys moved sideways in their part of it. */
+  @media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+    body.termview .termfoot { flex-direction: row; align-items: flex-end; }
+    body.termview .phonekeys { flex: 1 1 0; padding-bottom: 6px; }
+    body.termview .termfoot .composer { flex: 0 0 46%; min-width: 300px; padding-top: 4px; }
+    body.termview .termfoot .composer textarea { min-width: 180px; }
+  }
+}
 .loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12vh 16px; color: var(--muted); font-size: 13px; }
 .loading img { display: block; }
 .page > .loading { grid-column: 1 / -1; }
@@ -713,6 +770,8 @@ function paint() {
   document.body.classList.toggle("chatview", talks);
   document.body.classList.toggle("reportview", reads);
   document.body.classList.toggle("officeview", !talks && !reads);
+  // On a phone someone's terminal takes the screen (the styles apply only there).
+  document.body.classList.toggle("termview", Boolean(picked && document.getElementById("desk")));
   document.documentElement.style.setProperty("--top", document.getElementById("top").offsetHeight + "px");
   drawScene();
   // What was typed is put back by the page, without an input event: each box is measured once it is on the screen.
@@ -726,6 +785,7 @@ function paint() {
     if (el) { el.focus({ preventScroll: true }); if (sel) try { el.setSelectionRange(sel[0], sel[1]); } catch {} }
   }
   if (inTerm && live) live.term.focus();
+  keysBack();
   entitle();
 }
 /** The tab's name: how much waits on the user and is not read, and whose terminal is looked at. */
@@ -926,7 +986,7 @@ let live = null; // { id, host, term, fit, es, stream, state: "connecting"|"on"|
 const b64 = (bytes) => { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
 function closeLive() {
   if (!live) return;
-  live.es?.close(); live.watch?.disconnect();
+  live.es?.close(); live.watch?.disconnect(); clearTimeout(live.stopTimer);
   try { live.term.dispose(); } catch {}
   live = null;
 }
@@ -937,14 +997,16 @@ function liveFor(id) {
   const term = new Terminal({ fontSize: 13, fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', cursorBlink: true, scrollback: 5000, macOptionIsMeta: true, theme: { background: "#11151a", foreground: "#e3e7ec" } });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  const me = (live = { id, host, term, fit, es: null, stream: null, state: "connecting", opened: false });
+  const me = (live = { id, host, term, fit, es: null, stream: null, state: "connecting", opened: false, ctrl: false, stopAt: 0, direct: false, composing: false, keysAt: 0 });
   // Keys: gathered for a moment, so that a paste is one message and not hundreds.
   let pending = [], timer = null;
   const flush = () => { timer = null; const bytes = pending; pending = []; if (me.stream && bytes.length) api("/api/term/in", { stream: me.stream, data: b64(bytes) }).catch(() => {}); };
   const keys = (bytes) => { pending.push(...bytes); timer ??= setTimeout(flush, 8); };
   me.keys = keys;
-  term.onData((d) => keys(new TextEncoder().encode(d)));
-  term.onBinary((d) => keys(Uint8Array.from(d, (c) => c.charCodeAt(0))));
+  // What is typed or pressed after the Ctrl key of the line of keys (a phone has none) goes with it.
+  me.send = (bytes) => { const out = ctrlKey([...bytes], me.ctrl); keys(out.bytes); holdCtrl(out.ctrl); };
+  term.onData((d) => me.send(new TextEncoder().encode(d)));
+  term.onBinary((d) => me.send(Uint8Array.from(d, (c) => c.charCodeAt(0))));
   term.onResize(({ cols, rows }) => { if (me.stream) api("/api/term/size", { stream: me.stream, cols, rows }).catch(() => {}); });
   me.connect = () => {
     me.es?.close();
@@ -967,21 +1029,131 @@ function liveFor(id) {
       me.watch = new ResizeObserver(() => { clearTimeout(me.fitting); me.fitting = setTimeout(() => { try { fit.fit(); } catch {} }, 80); });
       me.watch.observe(host);
       me.connect();
-      term.focus();
+      if (focusAtOpen(touch)) term.focus();
     }
   };
   return me;
 }
+/** Whether a terminal takes the keys as soon as it is opened: with a keyboard, so that one types at once; not under a finger, where that would bring the phone's keyboard up over it before anything was read. */
+function focusAtOpen(touch) { return !touch; }
 // The keys a phone's keyboard does not have: an agent's own questions (trust this folder? allow this?) are answered with them.
 const KEYS = [["↑", [27, 91, 65]], ["↓", [27, 91, 66]], ["←", [27, 91, 68]], ["→", [27, 91, 67]], ["⏎", [13]], ["Esc", [27]], ["Tab", [9]], ["Ctrl+C", [3]]];
+// On a phone the line of keys is longer, in the order they are needed in: an agent's menus (up, down, Enter, Esc, the
+// number of a choice), Shift+Tab for its modes, a Ctrl that holds for the next letter, the pages of what was printed,
+// and last and apart the key that interrupts. Each is [what it shows, its bytes or what it does, its name where the mark is not one].
+const PHONE_KEYS = [["↑", [27, 91, 65]], ["↓", [27, 91, 66]], ["⏎", [13], "Enter"], ["Esc", [27]], ["Tab", [9]], ["⇧Tab", [27, 91, 90], "Shift+Tab"], ["1", [49]], ["2", [50]], ["3", [51]],
+  ["←", [27, 91, 68]], ["→", [27, 91, 67]], ["Ctrl", "ctrl"], ["PgUp", [27, 91, 53, 126]], ["PgDn", [27, 91, 54, 126]], ["Ctrl+C", "stop"]];
+/**
+ * What goes to the terminal for `bytes` when the Ctrl key was pressed before (`ctrl`): a letter at their beginning is
+ * its control code (c: 03, d: 04, o: 0f), and the key is let go by it. Anything else goes as it is and the key stays
+ * held: it waits for a letter. Says { bytes, ctrl }, the key as it is afterwards.
+ */
+function ctrlKey(bytes, ctrl) {
+  const c = bytes[0] | 32;
+  return ctrl && bytes.length && c >= 97 && c <= 122 ? { bytes: [c - 96, ...bytes.slice(1)], ctrl: false } : { bytes, ctrl };
+}
+/**
+ * What the box's text is to the terminal: its letters as UTF-8, a new line in it as a new line (0a), and Enter (0d)
+ * once, after all of it; Enter alone when nothing was written. A single letter written for the Ctrl key is that key
+ * and no line: its control code goes without Enter. Says { bytes, ctrl } as ctrlKey does.
+ */
+function lineBytes(text, ctrl) {
+  const bytes = [...new TextEncoder().encode(text.replace(/\r\n?/g, "\n"))];
+  const out = bytes.length === 1 ? ctrlKey(bytes, ctrl) : { bytes, ctrl };
+  return out.ctrl !== ctrl ? out : { bytes: [...out.bytes, 13], ctrl: out.ctrl };
+}
+/**
+ * The key that interrupts (Ctrl+C) is pressed at `now`; `armed` is when it was pressed the first time (0: it was not).
+ * The first press sends nothing and says to press again; a second within two seconds sends it; later than that it
+ * is a first press again. Says { send, armed }.
+ */
+function stopKey(armed, now) { return armed && now - armed <= 2000 ? { send: true, armed: 0 } : { send: false, armed: now }; }
+/** The Ctrl key of the line of keys is held or let go: it shows which. */
+function holdCtrl(on) {
+  if (!live || live.ctrl === on) return;
+  live.ctrl = on;
+  const key = document.querySelector('.phonekeys [data-key="ctrl"]');
+  if (key) { key.classList.toggle("on", on); key.setAttribute("aria-pressed", String(on)); }
+}
+/** The key that interrupts shows whether it waits to be pressed again. */
+function showStop() {
+  const key = document.querySelector('.phonekeys [data-key="stop"]'), armed = Boolean(live?.stopAt);
+  if (!key) return;
+  key.classList.toggle("armed", armed);
+  key.textContent = armed ? tr("Again to send") : "Ctrl+C";
+  // Its words are longer than its name: it stays in sight, at the end of the line.
+  if (armed) key.parentNode.scrollLeft = key.parentNode.scrollWidth;
+}
+/** The line of keys of a phone, as things are now. A key is pressed without the focus leaving where it is: the phone's keyboard neither goes nor comes by it. */
+function phoneKeys(me) {
+  const press = (what) => {
+    if (what === "ctrl") return holdCtrl(!me.ctrl);
+    if (what !== "stop") return me.send(what);
+    const next = stopKey(me.stopAt, Date.now());
+    me.stopAt = next.armed;
+    clearTimeout(me.stopTimer);
+    if (next.send) me.keys([3]);
+    else me.stopTimer = setTimeout(() => { me.stopAt = 0; showStop(); }, 2000);
+    showStop();
+  };
+  return h("div", { class: "phonekeys", onscroll: (e) => { me.keysAt = e.target.scrollLeft; } }, PHONE_KEYS.map(([label, what, name]) => {
+    const key = h("button", { class: what === "stop" ? "stop" + (me.stopAt ? " armed" : "") : what === "ctrl" && me.ctrl ? "on" : "", onmousedown: (e) => e.preventDefault(), onclick: () => press(what) }, plain(what === "stop" && me.stopAt ? tr("Again to send") : label));
+    if (name) key.setAttribute("aria-label", name);
+    if (typeof what === "string") key.setAttribute("data-key", what);
+    if (what === "ctrl") key.setAttribute("aria-pressed", String(me.ctrl));
+    return key;
+  }));
+}
+/** The line of keys is where it was moved to, after the page was drawn again (an element that is new, or was taken off the page, is at its beginning). */
+function keysBack() { const bar = live && document.querySelector(".phonekeys"); if (bar && bar.scrollLeft !== live.keysAt) bar.scrollLeft = live.keysAt; }
+/** Keys: a prompt and its cursor. */
+const DIRECT = "M5 7l5 5-5 5M13 17h6";
+/**
+ * The foot of a terminal on a phone: the line of keys, and under it the box to write in with the way to send. What is
+ * written goes to the terminal when it is sent, all of it and Enter after it: a word being composed (Chinese) is
+ * finished in the box, where a phone composes reliably, and nothing of it goes before. The button at the left turns
+ * the box off: keys then go straight to the terminal one by one, as an editor in it needs them.
+ */
+function termFoot(me) {
+  const key = "termin-" + me.id, box = () => document.querySelector("#termfoot textarea");
+  const send = () => {
+    if (me.composing) return toast("Finish the word you are composing first.", true);
+    const out = lineBytes(drafts.get(key) || "", me.ctrl), el = box();
+    me.keys(out.bytes); holdCtrl(out.ctrl);
+    // The box stays the one it is (the phone's keyboard stays up with it), and is empty.
+    drafts.delete(key);
+    if (el) { el.value = ""; grow(el); }
+  };
+  const direct = (e) => {
+    me.direct = !me.direct;
+    document.getElementById("termfoot")?.classList.toggle("direct", me.direct);
+    e.currentTarget.classList.toggle("on", me.direct); e.currentTarget.setAttribute("aria-pressed", String(me.direct));
+    if (me.direct) me.term.focus(); else box()?.focus();
+  };
+  const toggle = h("button", { class: "icon" + (me.direct ? " on" : ""), title: "Type straight into the terminal", "aria-label": "Type straight into the terminal", onmousedown: (e) => e.preventDefault(), onclick: direct }, mark(DIRECT));
+  toggle.setAttribute("aria-pressed", String(me.direct));
+  const go = h("button", { class: "primary icon", title: "Send", "aria-label": "Send", onmousedown: (e) => e.preventDefault(), onclick: send }, mark(SEND));
+  return h("div", { class: "termfoot" + (me.direct ? " direct" : ""), id: "termfoot" },
+    phoneKeys(me),
+    h("div", { class: "composer" },
+      toggle,
+      field(key, grows(h("textarea", { rows: 1, placeholder: "Write here, then send it to the terminal", oncompositionstart: () => { me.composing = true; }, oncompositionend: () => { me.composing = false; },
+        onkeydown: (e) => { if (e.key === "Enter" && !touch && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } } }))),
+      h("span", { class: "hint" }, "Keys go straight to the terminal."),
+      go));
+}
 /** The line under the terminal: how to use it, or that it ended. */
 function note() {
   const el = document.getElementById("termnote");
   if (!el || !live) return;
-  el.replaceChildren(...(live.state === "ended"
-    ? [h("span", {}, "The terminal is no longer shown here (it ended, was let go, or the connection dropped)."), h("button", { class: "small", onclick: () => { live.connect(); live.term.focus(); } }, "Show it again")]
+  el.replaceChildren(...noted());
+}
+/** What that line holds now. Also put into it when the page is drawn again: a line that was empty for a moment would move the terminal above it. */
+function noted() {
+  return live.state === "ended"
+    ? [h("span", {}, "The terminal is no longer shown here (it ended, was let go, or the connection dropped)."), h("button", { class: "small", onclick: () => { live.connect(); if (!touch) live.term.focus(); } }, "Show it again")]
     : [live.state === "on" ? h("div", { class: "keybar" }, KEYS.map(([label, bytes]) => h("button", { class: "small", onclick: () => { live.keys(bytes); if (!touch) live.term.focus(); } }, label))) : null,
-       h("span", {}, live.state === "connecting" ? "Connecting to the terminal…" : "Click in the terminal and type: keys go straight to it, as in Herdr. It is the same terminal, and takes this window's size.")].filter(Boolean)));
+       h("span", {}, live.state === "connecting" ? "Connecting to the terminal…" : "Click in the terminal and type: keys go straight to it, as in Herdr. It is the same terminal, and takes this window's size.")].filter(Boolean);
 }
 
 function desk() {
@@ -994,15 +1166,18 @@ function desk() {
   // The terminal itself where the browser can draw one; else its text, to read.
   const me = canLive ? liveFor(e.id) : null;
   if (me) setTimeout(() => { me.mount(); note(); });
-  const term = me ? [me.host, h("div", { class: "termnote", id: "termnote" })]
+  const term = me ? [me.host, h("div", { class: "termnote", id: "termnote" }, me.opened ? noted() : null)]
     : h("pre", { id: "term", class: "term" }, screen.id === e.id ? (screen.none || screen.text || tr("(nothing on its screen)")) : tr("Reading its terminal…"));
+  // Telling it to stop and letting it go: in the line at the top, and on a phone under everything instead (see the styles of the terminal there).
+  const acts = (cls) => [
+    e.status === "working" ? h("button", { class: "small" + cls, onclick: () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") }, "Stop") : null,
+    h("button", { class: "small danger" + cls, onclick: async () => { if (await ask("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone.").then(() => go(inside, null)); } }, "Let go")];
   return h("section", { class: "card", id: "desk" },
-    h("div", { class: "row" },
-      h("button", { class: "small", onclick: () => go(inside, null) }, "← Back"),
+    h("div", { class: "row deskhead" },
+      h("button", { class: "small leave", onclick: () => go(inside, null) }, "← Back"),
       h("h2", {}, e.name), h("span", { class: "muted small" }, [e.role !== "worker" ? roleName(e) : project || tr("worker"), label(e.platform), many() ? officeOf(e).name : null].filter(Boolean).join(" · ")), pill(text, tone),
       h("span", { class: "grow" }),
-      e.status === "working" ? h("button", { class: "small", onclick: () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") }, "Stop") : null,
-      h("button", { class: "small danger", onclick: async () => { if (await ask("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone.").then(() => go(inside, null)); } }, "Let go")),
+      acts(" act")),
     task ? h("div", {}, h("h3", {}, "Doing now"), h("div", {}, task.title)) : null,
     last ? h("details", { open: shownTasks.get("desk-" + last.id) ?? true, ontoggle: (ev) => shownTasks.set("desk-" + last.id, ev.target.open) },
       h("summary", { class: "muted small" }, "Last report · " + last.title + " · " + ago(last.updatedAt)), answerOf(last, "")) : null,
@@ -1013,7 +1188,10 @@ function desk() {
         h("span", { class: "where" }, [e.role !== "worker" ? roleName(e) : project, many() ? officeOf(e).name : null, label(e.platform)].filter(Boolean).join(" · ")),
         screen.id === e.id && screen.terminal ? h("code", { title: "Its name in Herdr: hc attach " + screen.terminal }, screen.terminal) : null,
         h("span", { class: "state" }, text)),
-      term));
+      term),
+    // On a phone: the keys and the box to write in under the terminal, and under them what stops it or lets it go.
+    me ? termFoot(me) : null,
+    h("div", { class: "termacts" }, acts("")));
 }
 
 /** The office something is shown in: a duty's is the office of posts it belongs to. */
@@ -1109,8 +1287,10 @@ function answerOf(t, none) {
 const OWN = /^# (Instruction|Request) from the user\n/;
 const clock = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, "0"), day = d.toDateString() === new Date().toDateString(); return (day ? "" : (d.getMonth() + 1) + "/" + d.getDate() + " ") + p(d.getHours()) + ":" + p(d.getMinutes()); };
 let chatAt = { bottom: true };
-// With the keyboard up, a phone's screen is only what is left above it: the conversation is made that high, so the box to write in stays in sight.
-const fit = () => { const v = window.visualViewport; document.documentElement.style.setProperty("--vvh", (v ? v.height : innerHeight) + "px"); if (document.body.classList.contains("chatview")) scrollTo(0, 0); growAll(); };
+/** Where someone's terminal takes the whole screen: a narrow screen, or a phone lying on its side. The same words as the styles' own condition. */
+const PHONE_TERM = "(max-width: 700px), (pointer: coarse) and (max-height: 500px)", phoneTerm = () => matchMedia(PHONE_TERM).matches;
+// With the keyboard up, a phone's screen is only what is left above it: the conversation (or the terminal that takes the screen) is made that high, so the box to write in stays in sight.
+const fit = () => { const v = window.visualViewport; document.documentElement.style.setProperty("--vvh", (v ? v.height : innerHeight) + "px"); if (document.body.classList.contains("chatview") || (document.body.classList.contains("termview") && phoneTerm())) scrollTo(0, 0); growAll(); };
 if (window.visualViewport) window.visualViewport.addEventListener("resize", fit);
 addEventListener("resize", fit);
 fit();
