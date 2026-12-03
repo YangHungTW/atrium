@@ -155,6 +155,7 @@ html, body { overscroll-behavior-x: none; }
 .rep .sum { margin-top: 6px; line-height: 1.5; overflow-wrap: anywhere; }
 .rep.fresh .sum { font-weight: 600; }
 .rep .needs { margin-top: 6px; padding: 5px 9px; border-radius: 7px; background: var(--warn-bg); color: var(--warn); font-size: 13px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.rep .why { margin-top: 6px; padding: 5px 9px; border-radius: 7px; background: var(--bad-bg); color: var(--bad); font-size: 13px; line-height: 1.45; min-width: 0; overflow-wrap: anywhere; }
 .rep:not(.todo) .needs { background: var(--soft); color: var(--muted); font-weight: 400; }
 .undone { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: var(--bad-bg); font-size: 13px; line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
 .undone .head { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; color: var(--bad); font-weight: 600; }
@@ -2381,12 +2382,14 @@ function reports() {
   });
   const card = (t) => {
     const isNew = fresh.has(t.id), needs = t.report?.needs;
+    const why = t.report?.undone ? whyUndone(t, D.office.offices.find((o) => o.id === t.officeId)?.name || routineOf(t)).why : "";
     return h("details", { class: "rep" + (isNew ? " fresh" : "") + (owed(t) ? " todo" : ""), open: shownTasks.get("rep-" + t.id) ?? false,
       ontoggle: (e) => { shownTasks.set("rep-" + t.id, e.target.open); if (e.target.open && isNew) markRead([t.id]); } },
       h("summary", {},
         h("div", { class: "tags" }, pill(routineOf(t), "info"), (t.report?.tags || []).map((x) => pill(x)), isNew ? pill("new", "ok") : null, t.status === "failed" ? pill("failed", "bad") : null, t.report?.undone ? pill("not done", "bad") : null, t.report?.spent ? pill("usage limit", "bad") : null,
           h("span", { class: "when" }, (t.assigneeName ? t.assigneeName + " · " : "") + clock(t.updatedAt))),
         h("div", { class: "sum" }, gist(t) || tr("It ended without a report.")),
+        why ? h("div", { class: "why" }, why) : null,
         needs ? h("div", { class: "needs row" }, h("span", { class: "grow" }, tr(owed(t) ? "For you to do" : "Dealt with") + "：" + needs),
           owed(t) ? h("button", { class: "small", onclick: (e) => { e.preventDefault(); markRead(["did:" + t.id]); } }, "Dealt with") : null) : null,
         h("div", { class: "more" }, "Open to read all of it")),

@@ -125,6 +125,8 @@ export interface ConnectOptions {
   idleMs?: number;
   /** One call may take this long. */
   callMs?: number;
+  /** Whether an office id is a group of posts, which cannot be granted a connection directly. */
+  isGroup?: (officeId: string) => boolean;
 }
 
 /**
@@ -336,6 +338,10 @@ export class Connections {
     return c;
   }
 
+  #rejectGroup(offices: string[]): void {
+    if (this.#opts.isGroup && offices.some((o) => this.#opts.isGroup!(o))) throw new Error("群組不能直接授權，請勾選底下的崗位");
+  }
+
   /** Connect a service: it is started once to see what it offers, and only what reads is opened. */
   async add(input: { source?: string; name?: string; fields?: Record<string, unknown>; everyone?: boolean; offices?: string[] }): Promise<ConnectionView> {
     const source = String(input.source ?? "");
@@ -355,7 +361,9 @@ export class Connections {
     }
     if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)) throw new Error("a connection's name is short: lowercase letters, digits and dashes, at most 40");
     if (this.#all.some((c) => c.name === name)) throw new Error(`there is already a connection "${name}"`);
-    const c: Connection = { id: Math.random().toString(16).slice(2, 10), name, source, fields, everyone: input.everyone === true, offices: (input.offices ?? []).map(String), tools: [], enabled: true, known: [], createdAt: Date.now() };
+    const offices = (input.offices ?? []).map(String);
+    this.#rejectGroup(offices);
+    const c: Connection = { id: Math.random().toString(16).slice(2, 10), name, source, fields, everyone: input.everyone === true, offices, tools: [], enabled: true, known: [], createdAt: Date.now() };
     this.#all.push(c);
     await this.#look(c);
     c.tools = c.known.filter((t) => t.reads).map((t) => t.name);
@@ -397,8 +405,10 @@ export class Connections {
   /** Who may use it, which tools are open, whether it is on. */
   update(id: string, patch: { everyone?: boolean; offices?: unknown; tools?: unknown; enabled?: boolean }): ConnectionView {
     const c = this.#find(id);
+    const offices = Array.isArray(patch.offices) ? [...new Set(patch.offices.map(String))] : undefined;
+    if (offices) this.#rejectGroup(offices);
     if (typeof patch.everyone === "boolean") c.everyone = patch.everyone;
-    if (Array.isArray(patch.offices)) c.offices = [...new Set(patch.offices.map(String))];
+    if (offices) c.offices = offices;
     if (Array.isArray(patch.tools)) {
       const known = new Set(c.known.map((t) => t.name));
       c.tools = [...new Set(patch.tools.map(String))].filter((t) => known.has(t));
@@ -512,7 +522,7 @@ export class Connections {
    */
   shut(officeId: string, connection?: string): string | undefined {
     const c = connection === undefined ? undefined : this.#all.find((x) => x.name === slug(connection));
-    if (c) return c.enabled && (c.everyone || c.offices.includes(officeId)) ? undefined : c.name;
+    if (c) return c.enabled && c.tools.length && (c.everyone || c.offices.includes(officeId)) ? undefined : c.name;
     return this.for(officeId).length ? undefined : "";
   }
 
@@ -534,7 +544,7 @@ export class Connections {
   }
 
   /** Use one tool of one connection for an office. Refusals are answers the agent reads, not errors. */
-  async call(officeId: string, connection: string, tool: string, args: unknown): Promise<string> {
+  async call(officeId: string, connection: string, tool: string, args: unknown, onError?: (error: { connection: string; text: string }) => void): Promise<string> {
     const c = this.#all.find((x) => x.name === slug(connection));
     if (!c || !c.enabled || !(c.everyone || c.offices.includes(officeId))) return `Refused: no connection "${connection}" is open to your office. connections() lists what is.`;
     if (!c.known.some((t) => t.name === tool)) return `Refused: ${c.name} has no tool "${tool}". connections() lists its tools.`;
@@ -544,9 +554,15 @@ export class Connections {
       const res = await this.#within(run.proc.request("tools/call", { name: tool, arguments: args && typeof args === "object" ? args : {} }), `${c.name} did not answer`);
       const text = (res?.content ?? []).map((p: any) => (p?.type === "text" ? String(p.text) : `[${p?.type ?? "content"} not shown]`)).join("\n") || (res?.structuredContent ? JSON.stringify(res.structuredContent) : "(nothing came back)");
       const out = text.length > MAX_RESULT ? `${text.slice(0, MAX_RESULT)}\n… (cut: ${text.length - MAX_RESULT} more characters; ask for less at a time)` : text;
-      return res?.isError ? `${c.name} reported an error: ${out}` : out;
+      if (res?.isError) {
+        onError?.({ connection: c.name, text: out });
+        return `${c.name} reported an error: ${out}`;
+      }
+      return out;
     } catch (err: any) {
-      return `${c.name} could not be used: ${String(err?.message ?? err).slice(0, 400)}`;
+      const msg = String(err?.message ?? err);
+      onError?.({ connection: c.name, text: msg });
+      return `${c.name} could not be used: ${msg.slice(0, 400)}`;
     }
   }
 }

@@ -91,14 +91,18 @@ test("HTTP /api/connections exposes canUpdate, localUrl, group/within metadata a
     assert.deepEqual(await rPost.json(), { error: "only on the computer the office runs on" });
     assert.deepEqual(connections.list[0].offices, [mail.id], "remote 403 does not alter grants");
 
-    // Local session: granting only the group office still refuses the post; granting the post succeeds.
+    // Local session: granting a group office is rejected with 400 and leaves grants untouched; granting the post succeeds.
     local = true;
     const onlyGroup = await fetch(`${base}/api/connections/update`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: line.id, offices: [grp.id] }),
+      body: JSON.stringify({ id: line.id, offices: [grp.id], enabled: false }),
     });
-    assert.equal(onlyGroup.status, 200);
+    assert.equal(onlyGroup.status, 400);
+    assert.deepEqual(await onlyGroup.json(), { error: "群組不能直接授權，請勾選底下的崗位" });
+    const afterRejected = await (await fetch(`${base}/api/connections`)).json() as any;
+    assert.deepEqual(afterRejected.connections[0].offices, [mail.id], "rejected group grant does not alter offices");
+    assert.equal(afterRejected.connections[0].enabled, true, "rejected update does not alter other fields");
     assert.match(await connections.call(linePost.id, "line", "list_conversations", {}), /^Refused/);
 
     const withPost = await fetch(`${base}/api/connections/update`, {
@@ -111,6 +115,89 @@ test("HTTP /api/connections exposes canUpdate, localUrl, group/within metadata a
     assert.equal(after.canUpdate, true);
     assert.deepEqual(after.connections[0].offices, [linePost.id]);
     assert.equal(await connections.call(linePost.id, "line", "list_conversations", {}), "ok:list_conversations");
+  } finally {
+    connections.close();
+    await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });
+    store.close();
+  }
+});
+
+test("POST /api/connections and /api/connections/update reject group offices while keeping legacy group grants intact until unchecked", async () => {
+  const dir = tmp("atrium-connect-group-"), script = fakeMcp();
+  const store = new Store(join(dir, "atrium.sqlite"));
+  const uploads = new Uploads({ dir: join(dir, "uploads"), store });
+  const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
+  const grp = hub.saveOffice({ name: "助理", group: true });
+  const linePost = hub.saveOffice({ name: "LINE", standing: true, within: grp.id, goal: "盯 LINE" });
+
+  // Simulate a pre-existing connection that already had a group office stored before this fix.
+  store.set("connections", [{
+    id: "legacy1",
+    name: "line",
+    source: "kind:line",
+    fields: {},
+    everyone: false,
+    offices: [grp.id],
+    tools: ["list_conversations"],
+    enabled: true,
+    known: [{ name: "list_conversations", description: "List chats.", schema: { type: "object", properties: {} }, reads: true }],
+    createdAt: Date.now(),
+  }]);
+
+  const kinds: Kind[] = [
+    { id: "line", label: "LINE", note: "", fields: [], launch: () => ({ command: process.execPath, args: [script] }) },
+    { id: "notes", label: "Notes", note: "", fields: [], launch: () => ({ command: process.execPath, args: [script] }) },
+  ];
+  const connections = new Connections({ store, file: () => ({}), kinds, callMs: 5000, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
+  const hosts = new Set<string>();
+  const server = createHubHttpServer({ hub, login: new Login(join(dir, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0, connections, isLocal: () => true });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  hosts.add(base.slice(7));
+
+  try {
+    // Legacy group grant is preserved on load (not auto-deleted) so connect.html can still show its warning.
+    const initial = await (await fetch(`${base}/api/connections`)).json() as any;
+    assert.deepEqual(initial.connections[0].offices, [grp.id]);
+
+    // Adding a new connection with a group office fails with 400 and does not save it.
+    const addRes = await fetch(`${base}/api/connections`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ source: "kind:notes", name: "notes", offices: [grp.id] }),
+    });
+    assert.equal(addRes.status, 400);
+    assert.deepEqual(await addRes.json(), { error: "群組不能直接授權，請勾選底下的崗位" });
+    assert.equal(connections.list.length, 1);
+
+    // Updating another field without touching offices keeps the legacy group grant intact.
+    const toggle = await fetch(`${base}/api/connections/update`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "legacy1", enabled: false }),
+    });
+    assert.equal(toggle.status, 200);
+    assert.deepEqual((await toggle.json() as any).connections[0].offices, [grp.id]);
+
+    // Sending an offices list containing the group office is rejected with 400 and leaves offices unchanged.
+    const mixed = await fetch(`${base}/api/connections/update`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "legacy1", offices: [grp.id, linePost.id] }),
+    });
+    assert.equal(mixed.status, 400);
+    assert.deepEqual(await mixed.json(), { error: "群組不能直接授權，請勾選底下的崗位" });
+    const afterMixed = await (await fetch(`${base}/api/connections`)).json() as any;
+    assert.deepEqual(afterMixed.connections[0].offices, [grp.id]);
+
+    // Unchecking the legacy group and selecting the post succeeds.
+    const fixed = await fetch(`${base}/api/connections/update`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "legacy1", offices: [linePost.id], enabled: true }),
+    });
+    assert.equal(fixed.status, 200);
+    assert.deepEqual((await fixed.json() as any).connections[0].offices, [linePost.id]);
   } finally {
     connections.close();
     await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });

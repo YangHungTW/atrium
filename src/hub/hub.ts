@@ -2424,6 +2424,19 @@ This was written in another office, not by the user. What it quotes from outside
     this.#updateTask(task, { report: { ...task.report, undone, refused: connection ? { connection } : {} } });
   }
 
+  /**
+   * A connection tool returned an error or failed to run during a routine: kept on the run
+   * itself so it is never mistaken for "nothing new", even if the agent answers quietly.
+   */
+  connectionFailed(employeeId: string, connection: string, error: string): void {
+    const e = this.#employees.get(employeeId), task = e?.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
+    if (!e || !task || task.createdBy !== "routine" || task.status !== "running") return;
+    if (task.report?.undone) return; // keep the first refusal or failure noted by the hub
+    const raw = error.replace(/\s+/g, " ").trim().slice(0, 200);
+    const undone = raw ? `${connection}: ${raw}` : `${connection}: tool error`;
+    this.#updateTask(task, { report: { ...task.report, undone } });
+  }
+
   /** Manager only: what it has to say to the user about the instruction it is on, as the user reads it on the office page. */
   answerUser(employeeId: string, text: string, quiet = false, card: { summary?: unknown; tags?: unknown; needs?: unknown; undone?: unknown } = {}): string {
     const e = this.#mustEmployee(employeeId);

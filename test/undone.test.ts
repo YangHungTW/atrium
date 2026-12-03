@@ -34,7 +34,7 @@ class Fake implements AgentAdapter {
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
 /** A chat service that is nobody's: one tool that reads, and what it says. */
-function chatServer(): string {
+function chatServer(mode: "ok" | "isError" | "throw" = "ok", errText = "LINE session expired"): string {
   const file = join(tmp("atrium-mcp-"), "server.mjs");
   writeFileSync(file, `
 import { createInterface } from "node:readline";
@@ -44,20 +44,24 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (m.id === undefined) return;
   if (m.method === "initialize") return out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "0" } } });
   if (m.method === "tools/list") return out({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "get_unread_digest", description: "What was not read.", inputSchema: { type: "object", properties: {} } }] } });
-  if (m.method === "tools/call") return out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "nothing unread" }] } });
+  if (m.method === "tools/call") {
+    if (${JSON.stringify(mode)} === "isError") return out({ jsonrpc: "2.0", id: m.id, result: { isError: true, content: [{ type: "text", text: ${JSON.stringify(errText)} }] } });
+    if (${JSON.stringify(mode)} === "throw") return out({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: ${JSON.stringify(errText)} } });
+    return out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "nothing unread" }] } });
+  }
 });
 `);
   return file;
 }
 
-async function office() {
-  const data = tmp("atrium-undone-"), script = chatServer();
+async function office(mode: "ok" | "isError" | "throw" = "ok", errText?: string) {
+  const data = tmp("atrium-undone-"), script = chatServer(mode, errText);
   const store = new Store(join(data, "atrium.sqlite")), uploads = new Uploads({ dir: join(data, "uploads"), store });
   const adapters: Fake[] = [];
-  const hub = new Hub({ store, uploads, projectsRoot: tmp("atrium-projects-"), postsRoot: tmp("atrium-posts-"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
-  hub.updateSettings({ taskTimeoutMin: 0 });
   const kinds: Kind[] = [{ id: "line", label: "Chat", note: "", fields: [], launch: () => ({ command: process.execPath, args: [script] }) }];
   const connections = new Connections({ store, file: () => ({}), kinds, callMs: 5000 });
+  const hub = new Hub({ store, uploads, reach: (id) => connections.for(id).map((c) => c.name), projectsRoot: tmp("atrium-projects-"), postsRoot: tmp("atrium-posts-"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  hub.updateSettings({ taskTimeoutMin: 0 });
   const hosts = new Set<string>();
   const server = createHubHttpServer({ hub, login: new Login(join(data, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", connections, isLocal: () => true });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
@@ -155,7 +159,11 @@ test("shut: a connection that is there and not open to the office, or nothing op
     assert.equal(w.connections.shut("post2", "line"), undefined);
     assert.equal(w.connections.shut("post2"), undefined);
     assert.equal(w.connections.shut("post2", "mail"), undefined, "a slip of the asker's");
-    w.connections.update(line.id, { everyone: true });
+    // Open to the office, but with no tools checked: shut must agree with for() and name the connection.
+    w.connections.update(line.id, { tools: [] });
+    assert.equal(w.connections.shut("post2", "line"), "line");
+    assert.equal(w.connections.shut("post2"), "");
+    w.connections.update(line.id, { tools: ["get_unread_digest"], everyone: true });
     assert.equal(w.connections.shut("post1", "line"), undefined);
     // Outside a routine's run nothing is noted.
     const desk = await w.hub.hire({ platform: "claude", role: "desk", name: "Dana" });
@@ -163,6 +171,102 @@ test("shut: a connection that is there and not open to the office, or nothing op
     w.hub.refused("nobody", "line");
     assert.deepEqual((await w.state()).tasks.filter((t) => t.report?.undone), []);
   } finally { await w.close(); }
+});
+
+test("connection open to a post with empty tools: use_connection is refused, task gets refused, and routine gets shut", async () => {
+  const w = await office();
+  try {
+    const post = w.hub.saveOffice({ name: "LINE", standing: true, goal: "Watch the chat for me." });
+    const line = await w.connections.add({ source: "kind:line", name: "line", offices: [post.id] });
+    w.connections.update(line.id, { tools: [] });
+    const routine = w.hub.saveRoutine({ at: "every 30m 09:00-22:00", text: "Check LINE", office: "LINE", name: "LINE" }, new Date(2026, 11, 2, 8, 0));
+
+    w.hub.runRoutines(new Date(2026, 11, 2, 9, 0));
+    await tick();
+    const holder = w.hub.managerOf(post.id)!;
+    assert.match(await w.tool("use_connection", holder.id, { connection: "line", tool: "get_unread_digest" }), /Refused: the user has not opened "get_unread_digest"/);
+    await w.tool("answer_user", holder.id, { text: "Nothing new.", quiet: true });
+    w.adapters.at(-1)!.finish();
+    await tick();
+
+    const run0 = (await w.state()).tasks.find((t) => t.createdBy === "routine")!;
+    assert.equal(run0.quiet, undefined, "first refused run is not hidden as quiet");
+    assert.deepEqual(run0.report?.refused, { connection: "line" });
+    assert.match(run0.report?.undone ?? "", /line/);
+    const rView = w.hub.routines.find((r) => r.id === routine.id)!;
+    assert.equal(rView.shut?.connection, "line");
+    assert.ok((rView.shut?.at ?? 0) > 0);
+
+    // Opening a tool clears shut on the routine immediately.
+    w.connections.update(line.id, { tools: ["get_unread_digest"] });
+    assert.equal(w.hub.routines.find((r) => r.id === routine.id)!.shut, undefined);
+  } finally { await w.close(); }
+});
+
+test("use_connection returning isError or throwing marks the routine run undone with first 200 chars even when answered quietly", async () => {
+  const longErr = "LINE session revoked: " + "x".repeat(260);
+  const wErr = await office("isError", longErr);
+  try {
+    const post = wErr.hub.saveOffice({ name: "LINE", standing: true, goal: "Watch the chat for me." });
+    await wErr.connections.add({ source: "kind:line", name: "line", offices: [post.id] });
+    wErr.hub.saveRoutine({ at: "every 30m 09:00-22:00", text: "Check LINE", office: "LINE", name: "LINE" }, new Date(2026, 11, 2, 8, 0));
+
+    const round = async (h: number, m: number) => {
+      wErr.hub.runRoutines(new Date(2026, 11, 2, h, m));
+      await tick();
+      const holder = wErr.hub.managerOf(post.id)!;
+      const out = await wErr.tool("use_connection", holder.id, { connection: "line", tool: "get_unread_digest" });
+      await wErr.tool("answer_user", holder.id, { text: "沒有新訊息。", quiet: true });
+      wErr.adapters.at(-1)!.finish();
+      await tick();
+      return out;
+    };
+
+    const out1 = await round(9, 0);
+    assert.match(out1, /line reported an error: LINE session revoked/);
+    await round(9, 30);
+
+    const runs = (await wErr.state()).tasks.filter((t) => t.createdBy === "routine").sort((a, b) => a.createdAt - b.createdAt);
+    const expectedUndone = `line: ${longErr.slice(0, 200)}`;
+    assert.equal(runs[0].report?.undone, expectedUndone);
+    assert.equal(runs[0].quiet, undefined, "first tool error is surfaced to the user");
+    assert.equal(runs[1].report?.undone, expectedUndone);
+    assert.equal(runs[1].quiet, true, "repeat error stays quiet but keeps undone");
+
+    // On the page, neither run counts as "nothing new", and both the banner and the run's card show the error reason.
+    const rendered = card([
+      { ...runs[0], updatedAt: at(1) },
+      { ...runs[1], updatedAt: at(2) },
+    ], "zh-TW");
+    const notice = all(rendered).find((n) => String(n.attrs.class) === "undone")!;
+    assert.ok(notice);
+    assert.match(text(notice), /今天沒做成 2 次/);
+    assert.match(text(notice), /LINE session revoked/);
+    assert.doesNotMatch(text(rendered), /沒有新消息|nothing new/);
+    const repCards = all(rendered).filter((n) => n.tag === "details");
+    assert.equal(repCards.length, 1);
+    const whyBox = all(repCards[0]).find((n) => String(n.attrs.class) === "why")!;
+    assert.ok(whyBox, "the run card shows the undone reason beside the run");
+    assert.equal(text(whyBox), expectedUndone);
+  } finally { await wErr.close(); }
+
+  // Also when tools/call rejects / throws a JSON-RPC error.
+  const wThrow = await office("throw", "transport closed unexpectedly");
+  try {
+    const post = wThrow.hub.saveOffice({ name: "LINE", standing: true, goal: "Watch the chat for me." });
+    await wThrow.connections.add({ source: "kind:line", name: "line", offices: [post.id] });
+    wThrow.hub.saveRoutine({ at: "every 30m 09:00-22:00", text: "Check LINE", office: "LINE", name: "LINE" }, new Date(2026, 11, 2, 8, 0));
+    wThrow.hub.runRoutines(new Date(2026, 11, 2, 9, 0));
+    await tick();
+    const holder = wThrow.hub.managerOf(post.id)!;
+    assert.match(await wThrow.tool("use_connection", holder.id, { connection: "line", tool: "get_unread_digest" }), /line could not be used: .*transport closed unexpectedly/);
+    await wThrow.tool("answer_user", holder.id, { text: "Nothing new.", quiet: true });
+    wThrow.adapters.at(-1)!.finish();
+    await tick();
+    const run0 = (await wThrow.state()).tasks.find((t) => t.createdBy === "routine")!;
+    assert.match(run0.report?.undone ?? "", /^line: .*transport closed unexpectedly/);
+    assert.equal(run0.quiet, undefined);
+  } finally { await wThrow.close(); }
 });
 
 // ---- the page: there is no browser here, so what it is made of is run with a stand-in for `h`.
@@ -241,6 +345,12 @@ test("the page: it stays until a run does its work; runs that read and found not
 test("the page's rules: the notice breaks its lines and its head wraps, so nothing runs past a narrow screen", () => {
   assert.match(rule(".undone"), /min-width: 0/);
   assert.match(rule(".undone"), /overflow-wrap: anywhere/);
+  assert.match(rule(".rep .why"), /min-width: 0/);
+  assert.match(rule(".rep .why"), /overflow-wrap: anywhere/);
   assert.match(rule(".undone .head"), /display: flex;[^}]*flex-wrap: wrap/);
   assert.match(rule(".undone .head > span"), /min-width: 0/);
+  I18N.lang = "zh-TW";
+  assert.equal(I18N.tr("line: tool error"), "line：工具發生錯誤");
+  I18N.lang = "en";
+  assert.equal(I18N.tr("line: tool error"), "line: tool error");
 });

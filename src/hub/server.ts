@@ -332,7 +332,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       case "ask_office": return hub.askOffice(agentId, String(args.office ?? ""), String(args.request ?? ""));
       // What is shut to the office is noted by the hub itself, on the run it happened in: the answer may not say it.
       case "connections": noteShut(agentId); return deps.connections?.describe(officeOf(agentId)) ?? [];
-      case "use_connection": noteShut(agentId, String(args.connection ?? "")); return deps.connections ? deps.connections.call(officeOf(agentId), String(args.connection ?? ""), String(args.tool ?? ""), args.args) : "no connections configured";
+      case "use_connection": noteShut(agentId, String(args.connection ?? "")); return deps.connections ? deps.connections.call(officeOf(agentId), String(args.connection ?? ""), String(args.tool ?? ""), args.args, ({ connection, text }) => hub.connectionFailed(agentId, connection, text)) : "no connections configured";
       default: return `unknown office tool ${tool}`;
     }
   }
@@ -545,11 +545,16 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       // own sign-in. Who uses it and which tools are open can also be set from this computer's own network (canUpdateConnections).
       if (name === "connections") {
         if (!deps.connections) return json(res, 400, { error: "no connections configured" });
+        const rejectGroup = (offices: unknown) => {
+          if (!Array.isArray(offices)) return;
+          const groups = new Set(hub.offices.filter((o) => o.group).map((o) => o.id));
+          if (offices.some((o) => groups.has(String(o)))) throw new Error("群組不能直接授權，請勾選底下的崗位");
+        };
         if (id === "remove") deps.connections.remove(String(body.id ?? ""));
         else if (id === "test") await deps.connections.test(String(body.id ?? ""));
         else if (id === "signin") deps.connections.signIn(body);
-        else if (id === "update") deps.connections.update(String(body.id ?? ""), body);
-        else await deps.connections.add(body);
+        else if (id === "update") { rejectGroup(body.offices); deps.connections.update(String(body.id ?? ""), body); }
+        else { rejectGroup(body.offices); await deps.connections.add(body); }
         return json(res, 200, connectView(req, local));
       }
       if (name === "offices" && id === "remove") { deps.connections?.forget(String(body.id ?? "")); hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
@@ -637,7 +642,7 @@ function startMain(): void {
   const store = new Store(join(DATA_DIR, "atrium.sqlite"));
   const uploads = new Uploads({ dir: join(DATA_DIR, "uploads"), store, limits: uploadLimitsFromEnv() });
   // The user's accounts and services: started here, used by agents through the office.
-  const connections = new Connections({ store, kinds: kinds(DATA_DIR), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; } });
+  const connections = new Connections({ store, kinds: kinds(DATA_DIR), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
 
   const hub = new Hub({
     store,
