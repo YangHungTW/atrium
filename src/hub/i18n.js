@@ -227,6 +227,7 @@ const I18N = (() => {
     "{#0} item · {1}": "{0} 個項目 · {1}", "{#0} items · {1}": "{0} 個項目 · {1}",
     "No approved plans yet. A plan shows up here once you approve it; when it is done, this is where you read it before landing.": "還沒有核准過的計畫。計畫核准後會出現在這裡；完成時，合併之前就在這裡讀它。",
     "There is no plan at this address (it may be from an earlier run of the hub).": "這個網址沒有計畫（可能是 hub 上一次執行時的）。", "All plans": "所有計畫",
+    "← All plans": "← 所有計畫", "← Office": "← 辦公室", "Contents": "目錄", "{#0} item": "{0} 個項目", "{#0} items": "{0} 個項目",
 
     // ---- the connections ----
     "Connect": "連接", "Atrium connections": "Atrium 連接", "Connected": "已連接", "Can be connected": "可以連接的", "Nothing is connected yet.": "還沒有連接任何服務。",
