@@ -329,7 +329,20 @@ dialog.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowr
 .termnote { flex-wrap: wrap; }
 .termnote > button { margin-left: auto; }
 /* What is under the terminal on a phone (see below); nowhere else. */
-.termfoot, .termacts { display: none; }
+.termfoot, .phonehead, .termjump { display: none; }
+.termstage, .termpan { display: contents; }
+.term-dialog { color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(440px, calc(100vw - 24px)); max-height: calc(var(--vvh, 100dvh) - 24px); padding: 12px; }
+.term-dialog::backdrop { background: #000a; }
+.term-dialog .row { margin-bottom: 8px; }
+.term-dialog button, .term-dialog summary { min-width: 44px; min-height: 44px; }
+.term-dialog summary { cursor: pointer; padding: 10px 0; }
+.term-dialog .person { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; }
+.term-dialog .person + .person { margin-top: 4px; }
+.term-dialog .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
+.term-dialog .dot.info { background: var(--accent); }
+.term-dialog .dot.bad { background: var(--bad); }
+.term-dialog .dot.warn { background: var(--warn); }
+.term-dialog .termtext { margin-top: 8px; font: 13px/1.5 var(--mono); user-select: text; -webkit-user-select: text; white-space: pre-wrap; }
 /* A terminal on a phone is a screen of its own, as the conversation is: a narrow screen, or a phone lying on its side
    (a finger, and not high). Top to bottom: a line with the way back and whose terminal it is, the terminal from edge
    to edge, a line of the keys a phone's keyboard does not have, and the box to write in. The page under it does
@@ -343,20 +356,22 @@ dialog.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowr
   body.termview.keys #desk { padding-bottom: 0; }
   body.termview #desk > * { margin-top: 0; }
   /* What is done now and the last report take no room here. */
-  body.termview #desk > :not(.deskhead, .termbox, .termfoot, .termacts) { display: none; }
-  body.termview .deskhead { flex: none; flex-wrap: nowrap; height: 44px; padding-right: 8px; }
-  body.termview .deskhead > .leave { flex: none; min-width: 44px; min-height: 44px; border: 0; border-radius: 0; background: none; }
-  body.termview .deskhead > h2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  body.termview .deskhead > .muted { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  body.termview .deskhead > .pill { flex: none; }
-  /* Stopping and letting go are not beside the way back, where a finger meant for it would meet them: they are at the foot. */
-  body.termview .deskhead > .act { display: none; }
+  body.termview #desk > :not(.phonehead, .termbox, .termfoot) { display: none; }
+  body.termview .phonehead { display: flex; flex: none; height: 44px; padding: 0 4px; }
+  body.termview .phonehead button { flex: none; min-width: 44px; min-height: 44px; padding: 0 8px; border: 0; background: none; }
+  body.termview .phonehead .termwho { flex: 1 1 0; text-align: left; }
+  body.termview .termwho > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   body.termview .termbox { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; border: 0; border-radius: 0; }
   body.termview .termbar { display: none; }
-  body.termview .termhost { flex: 1 1 0; height: auto; min-height: 0; padding: 2px 0 2px 4px; }
+  body.termview .termstage { display: block; position: relative; flex: 1 1 0; min-height: 0; }
+  body.termview .termpan { display: block; height: 100%; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; }
+  body.termview .termhost { height: 100%; min-height: 0; padding: 2px 0 2px 4px; }
+  body.termview .termpan.wide .termhost { min-width: calc(80ch + 20px); font: var(--term-font)/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  body.termview .termjump { display: block; position: absolute; right: 0; bottom: 0; }
   body.termview #term { flex: 1 1 0; max-height: none; min-height: 0; }
   /* Scrolled to its top or its end, the terminal does not hand the finger's move on to the page. */
   body.termview .termhost, body.termview .termhost .xterm-viewport, body.termview #term { overscroll-behavior: contain; }
+  body.termview .termpan.wide .xterm-viewport { overscroll-behavior-x: auto; }
   /* The line under the terminal says only that it is being reached or has ended: the keys are at the foot here. */
   body.termview .termnote { flex: none; flex-wrap: nowrap; min-height: 52px; padding: 4px 6px; }
   body.termview .termnote:has(.keybar) { display: none; }
@@ -373,10 +388,6 @@ dialog.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowr
   /* Keys go straight to the terminal: nothing is written here meanwhile. */
   body.termview .termfoot.direct textarea, body.termview .termfoot.direct .composer > .primary { display: none; }
   body.termview .termfoot.direct .hint { display: block; }
-  /* Stopping and letting go, under everything; not there while the keyboard is up, which needs the room. */
-  body.termview .termacts { display: flex; flex: none; gap: 8px; justify-content: flex-end; padding: 0 8px 4px; background: var(--panel); }
-  body.termview .termacts > button { min-height: 36px; }
-  body.termview.keys .termacts { display: none; }
   /* A phone lying on its side has little height: the keys and the box share one line, the keys moved sideways in their part of it. */
   @media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
     body.termview .termfoot { flex-direction: row; align-items: flex-end; }
@@ -691,6 +702,7 @@ function readPlace() {
 function go(office, person, screen) { const next = hashOf(office, person, screen || view); if (location.hash !== next) location.hash = next; else { readPlace(); painted = ""; paint(); } }
 window.addEventListener("hashchange", () => {
   const was = [inside, picked];
+  document.querySelector("dialog.term-dialog")?.close();
   readPlace(); painted = ""; paint(); watchScreen();
   // Another office or another desk is read from its top; another screen of the same place is as it was left.
   if (was[0] !== inside || was[1] !== picked) window.scrollTo({ top: 0 });
@@ -982,11 +994,11 @@ setInterval(() => { if (picked && !document.hidden && !canLive) watchScreen(); }
 // the size of whoever looked at it last. It lives outside the repaints: the page is rebuilt
 // around it.
 const canLive = Boolean(window.Terminal && window.FitAddon && window.EventSource);
-let live = null; // { id, host, term, fit, es, stream, state: "connecting"|"on"|"ended" }
+let live = null; // { id, host, term, es, stream, state: "connecting"|"on"|"ended" }
 const b64 = (bytes) => { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
 function closeLive() {
   if (!live) return;
-  live.es?.close(); live.watch?.disconnect(); clearTimeout(live.stopTimer);
+  live.es?.close(); live.watch?.disconnect(); clearTimeout(live.stopTimer); clearTimeout(live.fitting);
   try { live.term.dispose(); } catch {}
   live = null;
 }
@@ -994,10 +1006,11 @@ function liveFor(id) {
   if (live && live.id === id) return live;
   closeLive();
   const host = h("div", { class: "termhost" });
-  const term = new Terminal({ fontSize: 13, fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', cursorBlink: true, scrollback: 5000, macOptionIsMeta: true, theme: { background: "#11151a", foreground: "#e3e7ec" } });
+  const pan = h("div", { class: "termpan" }, host);
+  const term = new Terminal({ fontSize: phoneTerm() ? termPrefs.font : 13, fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', cursorBlink: true, scrollback: 5000, macOptionIsMeta: true, theme: { background: "#11151a", foreground: "#e3e7ec" } });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  const me = (live = { id, host, term, fit, es: null, stream: null, state: "connecting", opened: false, ctrl: false, stopAt: 0, direct: false, composing: false, keysAt: 0 });
+  const me = (live = { id, host, term, es: null, stream: null, state: "connecting", opened: false, ctrl: false, stopAt: 0, direct: false, composing: false, keysAt: 0 });
   // Keys: gathered for a moment, so that a paste is one message and not hundreds.
   let pending = [], timer = null;
   const flush = () => { timer = null; const bytes = pending; pending = []; if (me.stream && bytes.length) api("/api/term/in", { stream: me.stream, data: b64(bytes) }).catch(() => {}); };
@@ -1007,11 +1020,45 @@ function liveFor(id) {
   me.send = (bytes) => { const out = ctrlKey([...bytes], me.ctrl); keys(out.bytes); holdCtrl(out.ctrl); };
   term.onData((d) => me.send(new TextEncoder().encode(d)));
   term.onBinary((d) => me.send(Uint8Array.from(d, (c) => c.charCodeAt(0))));
-  term.onResize(({ cols, rows }) => { if (me.stream) api("/api/term/size", { stream: me.stream, cols, rows }).catch(() => {}); });
+  const dimensions = () => ({ cols: termColumns(term.cols, phoneTerm() && termPrefs.wide), rows: term.rows });
+  const jump = () => { if (me.jump) me.jump.hidden = term.buffer.active.viewportY >= term.buffer.active.baseY; };
+  // Run before xterm's touch handler so the browser can pan sideways. xterm handles the vertical gesture itself.
+  let swipe;
+  pan.addEventListener("touchstart", (e) => {
+    swipe = pan.classList.contains("wide") && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, axis: "" } : null;
+  }, { passive: true });
+  pan.addEventListener("touchmove", (e) => {
+    if (!swipe || e.touches.length !== 1) return;
+    const dx = Math.abs(e.touches[0].clientX - swipe.x), dy = Math.abs(e.touches[0].clientY - swipe.y);
+    if (!swipe.axis && Math.max(dx, dy) >= 4) swipe.axis = dx > dy ? "x" : "y";
+    if (swipe.axis === "x") e.stopPropagation();
+  }, true);
+  term.onScroll(jump);
+  term.onWriteParsed(jump);
+  term.onResize(() => {
+    jump();
+    if (me.stream) api("/api/term/size", { stream: me.stream, ...dimensions() }).catch(() => {});
+  });
+  me.refit = () => {
+    if (!host.isConnected) return;
+    const phone = phoneTerm(), wide = phone && termPrefs.wide, font = phone ? termPrefs.font : 13;
+    pan.classList.toggle("wide", wide);
+    pan.style.setProperty("--term-font", font + "px");
+    if (term.options.fontSize !== font) term.options.fontSize = font;
+    const size = fit.proposeDimensions();
+    if (!size) return;
+    if (wide) term.resize(termColumns(size.cols, true), size.rows);
+    else fit.fit();
+  };
+  me.latest = () => { term.scrollToBottom(); jump(); };
+  me.stage = () => {
+    me.jump = h("button", { hidden: term.buffer.active.viewportY >= term.buffer.active.baseY, onmousedown: (e) => e.preventDefault(), onclick: me.latest }, "Back to latest");
+    return h("div", { class: "termstage" }, pan, h("div", { class: "jump termjump" }, h("div", {}, me.jump)));
+  };
   me.connect = () => {
     me.es?.close();
     me.state = "connecting"; me.stream = null;
-    const es = (me.es = new EventSource("/api/term/" + encodeURIComponent(id) + "?cols=" + term.cols + "&rows=" + term.rows));
+    const es = (me.es = new EventSource("/api/term/" + encodeURIComponent(id) + "?" + new URLSearchParams(dimensions())));
     es.addEventListener("stream", (e) => { me.stream = e.data; me.state = "on"; term.reset(); note(); });
     es.onmessage = (e) => term.write(Uint8Array.from(atob(e.data), (c) => c.charCodeAt(0)));
     const over = () => { es.close(); if (me.es === es) { me.state = "ended"; me.stream = null; note(); } };
@@ -1025,8 +1072,9 @@ function liveFor(id) {
     if (!me.opened) {
       me.opened = true;
       term.open(host);
-      try { fit.fit(); } catch {}
-      me.watch = new ResizeObserver(() => { clearTimeout(me.fitting); me.fitting = setTimeout(() => { try { fit.fit(); } catch {} }, 80); });
+      host.querySelector(".xterm-viewport").addEventListener("scroll", () => requestAnimationFrame(jump), { passive: true });
+      me.refit();
+      me.watch = new ResizeObserver(() => { clearTimeout(me.fitting); me.fitting = setTimeout(me.refit, 80); });
       me.watch.observe(host);
       me.connect();
       if (focusAtOpen(touch)) term.focus();
@@ -1156,6 +1204,120 @@ function noted() {
        h("span", {}, live.state === "connecting" ? "Connecting to the terminal…" : "Click in the terminal and type: keys go straight to it, as in Herdr. It is the same terminal, and takes this window's size.")].filter(Boolean);
 }
 
+/** In wide mode the terminal shared with the Mac is never given the phone's narrow column count. */
+function termColumns(fitted, wide) { return wide ? Math.max(80, fitted) : fitted; }
+function termFont(font) { return Math.max(10, Math.min(16, font)); }
+const termPrefs = { font: 12, wide: false };
+try {
+  const kept = JSON.parse(localStorage.getItem("atrium-terminal") || "{}");
+  if (Number.isInteger(kept.font)) termPrefs.font = termFont(kept.font);
+  termPrefs.wide = kept.wide === true;
+} catch {}
+function saveTermPrefs(me) {
+  try { localStorage.setItem("atrium-terminal", JSON.stringify(termPrefs)); } catch {}
+  me?.refit();
+}
+
+/** Waiting people go first. Offline and failed agents have no terminal to switch to. */
+function terminalPeople(people, waiting = new Set()) {
+  const waits = (e) => e.status === "waiting" || waiting.has(e.id);
+  return people.filter((e) => e.status !== "offline" && e.status !== "error")
+    .sort((a, b) => Number(waits(b)) - Number(waits(a)) || a.name.localeCompare(b.name));
+}
+function waitingPerson(id) { return /^waiting:([^:]+):[0-9]+$/.exec(id)?.[1] ?? null; }
+function openTerminal(e, switching = false) {
+  if (e.id === picked) { live?.latest(); return; }
+  go(many() ? officeOf(e).id : inside, e.id);
+  if (switching) history.replaceState({ terminalSwitch: true }, "");
+}
+
+/** Lines that xterm wraps on screen belong to the same line when read or copied as text. */
+function terminalText(lines) {
+  const joined = [];
+  for (const { text, wrapped } of lines) {
+    if (wrapped && joined.length) joined[joined.length - 1] += text;
+    else joined.push(text);
+  }
+  while (joined.length && !joined[joined.length - 1]) joined.pop();
+  return joined;
+}
+function termDialog(title, body) {
+  const box = h("dialog", { class: "term-dialog", "aria-label": title },
+    h("div", { class: "row" }, h("h2", { class: "grow" }, title), h("button", { onclick: () => box.close() }, "Close")),
+    body(() => box.close()));
+  box.addEventListener("close", () => box.remove(), { once: true });
+  document.body.append(box);
+  box.showModal();
+}
+function showTerminalText(me) {
+  let lines = (screen.id === picked ? screen.text : "").split("\n");
+  if (me?.opened && me.state !== "connecting") {
+    const buffer = me.term.buffer.active, parts = [];
+    for (let i = 0; i < buffer.length; i++) {
+      const row = buffer.getLine(i), next = buffer.getLine(i + 1);
+      if (!row) continue;
+      // A double-width character can leave an unused cell before it wraps.
+      const gap = next?.isWrapped && next.getCell(0)?.getWidth() === 2 && !row.getCell(row.length - 1)?.getChars();
+      parts.push({ text: row.translateToString(!next?.isWrapped, 0, row.length - Number(Boolean(gap))), wrapped: row.isWrapped });
+    }
+    lines = terminalText(parts);
+  }
+  const hint = h("p", { class: "muted", role: "status", hidden: Boolean(navigator.clipboard?.writeText) }, "Clipboard unavailable. Press and hold the text to select it.");
+  const copy = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      hint.textContent = tr("Copied.");
+    } catch {
+      hint.textContent = tr("Clipboard unavailable. Press and hold the text to select it.");
+    }
+    hint.hidden = false;
+  };
+  termDialog("Terminal text", () => [
+    h("div", { class: "row" },
+      h("button", { onclick: () => copy(lines.join("\n")) }, "Copy all"),
+      h("button", { onclick: () => copy(lines.slice(-50).join("\n")) }, "Copy last 50 lines")),
+    hint, h("pre", { class: "termtext" }, lines.join("\n") || tr("(nothing on its screen)"))]);
+}
+function terminalHeader(e, me, last, stop, fire, status) {
+  const people = () => termDialog("Switch terminal", (close) => {
+    const list = terminalPeople(D.state.employees, new Set(D.needs.map((n) => waitingPerson(n.id))));
+    return [
+      list.some((other) => other.id !== e.id) ? null : h("p", { class: "muted" }, "No other terminals yet. The list updates when another agent starts."),
+      list.map((other) => {
+        const [text, tone] = STATUS[other.status] || [other.status, ""];
+        return h("button", { class: "person", "aria-current": other.id === e.id ? "true" : null, onclick: () => { close(); openTerminal(other, true); } },
+          h("span", { class: "dot " + tone, "aria-hidden": "true" }), h("span", { class: "grow" }, plain(other.name)), h("span", { class: "muted" }, text));
+      })];
+  });
+  const more = () => termDialog("Terminal options", (close) => {
+    const size = h("output", {}, termPrefs.font + " px");
+    const smaller = h("button", { disabled: termPrefs.font <= 10, onclick: () => change(-1) }, "Smaller text");
+    const larger = h("button", { disabled: termPrefs.font >= 16, onclick: () => change(1) }, "Larger text");
+    const widthLabel = () => tr(termPrefs.wide ? "80 columns" : "Fit width");
+    const width = h("button", { "aria-pressed": String(termPrefs.wide), onclick: () => {
+      termPrefs.wide = !termPrefs.wide; saveTermPrefs(me);
+      width.textContent = widthLabel(); width.setAttribute("aria-pressed", String(termPrefs.wide));
+    } }, widthLabel());
+    function change(by) {
+      termPrefs.font = termFont(termPrefs.font + by); saveTermPrefs(me);
+      size.textContent = termPrefs.font + " px";
+      smaller.disabled = termPrefs.font <= 10; larger.disabled = termPrefs.font >= 16;
+    }
+    return [
+      h("details", {}, h("summary", {}, "Last report"), last ? [h("strong", {}, plain(last.title)), answerOf(last, "")] : h("p", { class: "muted" }, "No report yet.")),
+      h("div", { class: "row" }, smaller, size, larger),
+      h("div", { class: "row" }, width),
+      h("div", { class: "row" },
+        stop ? h("button", { onclick: async () => { if (await ask("Stop this agent?")) { close(); stop(); } } }, "Stop") : null,
+        h("button", { class: "danger", onclick: () => fire(close) }, "Let go"))];
+  });
+  return h("div", { class: "phonehead" },
+    h("button", { onclick: () => { if (history.state?.terminalSwitch) history.back(); else go(inside, null); }, "aria-label": "← Back" }, "←"),
+    h("button", { class: "termwho", onclick: people, "aria-haspopup": "dialog" }, h("span", {}, plain(e.name)), h("span", { class: "muted small" }, status)),
+    h("button", { onclick: () => showTerminalText(me), "aria-label": "Terminal text", "aria-haspopup": "dialog" }, "文"),
+    h("button", { onclick: more, "aria-label": "Terminal options", "aria-haspopup": "dialog" }, "⋯"));
+}
+
 function desk() {
   const e = D.state.employees.find((x) => x.id === picked);
   if (!e) return null;
@@ -1166,18 +1328,22 @@ function desk() {
   // The terminal itself where the browser can draw one; else its text, to read.
   const me = canLive ? liveFor(e.id) : null;
   if (me) setTimeout(() => { me.mount(); note(); });
-  const term = me ? [me.host, h("div", { class: "termnote", id: "termnote" }, me.opened ? noted() : null)]
+  const term = me ? [me.stage(), h("div", { class: "termnote", id: "termnote" }, me.opened ? noted() : null)]
     : h("pre", { id: "term", class: "term" }, screen.id === e.id ? (screen.none || screen.text || tr("(nothing on its screen)")) : tr("Reading its terminal…"));
-  // Telling it to stop and letting it go: in the line at the top, and on a phone under everything instead (see the styles of the terminal there).
-  const acts = (cls) => [
-    e.status === "working" ? h("button", { class: "small" + cls, onclick: () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") }, "Stop") : null,
-    h("button", { class: "small danger" + cls, onclick: async () => { if (await ask("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) act(() => api("/api/fire", { id: e.id }), e.name + " is gone.").then(() => go(inside, null)); } }, "Let go")];
+  const stop = ["working", "waiting"].includes(e.status) ? () => act(() => api("/api/interrupt", { employeeId: e.id }), e.name + " was told to stop.") : null;
+  const fire = async (close) => {
+    if (!await ask("Let " + e.name + " go? Its terminal ends; committed work stays on its branch.")) return;
+    close?.();
+    act(() => api("/api/fire", { id: e.id }), e.name + " is gone.").then(() => go(inside, null));
+  };
   return h("section", { class: "card", id: "desk" },
     h("div", { class: "row deskhead" },
       h("button", { class: "small leave", onclick: () => go(inside, null) }, "← Back"),
       h("h2", {}, e.name), h("span", { class: "muted small" }, [e.role !== "worker" ? roleName(e) : project || tr("worker"), label(e.platform), many() ? officeOf(e).name : null].filter(Boolean).join(" · ")), pill(text, tone),
       h("span", { class: "grow" }),
-      acts(" act")),
+      e.status === "working" ? h("button", { class: "small", onclick: stop }, "Stop") : null,
+      h("button", { class: "small danger", onclick: () => fire() }, "Let go")),
+    terminalHeader(e, me, last, stop, fire, text),
     task ? h("div", {}, h("h3", {}, "Doing now"), h("div", {}, task.title)) : null,
     last ? h("details", { open: shownTasks.get("desk-" + last.id) ?? true, ontoggle: (ev) => shownTasks.set("desk-" + last.id, ev.target.open) },
       h("summary", { class: "muted small" }, "Last report · " + last.title + " · " + ago(last.updatedAt)), answerOf(last, "")) : null,
@@ -1189,9 +1355,7 @@ function desk() {
         screen.id === e.id && screen.terminal ? h("code", { title: "Its name in Herdr: hc attach " + screen.terminal }, screen.terminal) : null,
         h("span", { class: "state" }, text)),
       term),
-    // On a phone: the keys and the box to write in under the terminal, and under them what stops it or lets it go.
-    me ? termFoot(me) : null,
-    h("div", { class: "termacts" }, acts("")));
+    me ? termFoot(me) : null);
 }
 
 /** The office something is shown in: a duty's is the office of posts it belongs to. */
@@ -1912,6 +2076,7 @@ function waiting() {
 
 function need(n) {
   const [label, tone] = KIND[n.kind] || [n.kind, ""], key = "need-" + n.id;
+  const person = n.kind === "waiting" && D.state.employees.find((e) => e.id === waitingPerson(n.id));
   const answer = (text, said) => act(() => api("/api/needs/answer", { id: n.id, text }).then(() => clear(key)), said || "Sent.");
   // Landing, merging, opening a pull request and cancelling change things outside the office: ask once more.
   const sure = { allow: "Allow this from now on? Whoever holds the post can then run it at any time, without asking you.", land: "Merge this plan into your checkout now?", merge: "Merge the pull request on GitHub now?", "open pr": "Push the branch and open a pull request? This leaves this computer.", "cancel plan": "Cancel this plan? Its work stays on its branch, nothing of it lands." };
@@ -1920,6 +2085,7 @@ function need(n) {
     h("div", { class: "row" }, pill(label, tone), many() && !inside ? pill(n.office) : null, h("strong", { class: "grow" }, n.title.replace(/^(Approve plan|Land plan|Stuck|Merge pull request|Pull request needs you): |^(核准計畫|合併計畫|卡住|合併 PR|PR 需要你)：/, ""))),
     h("pre", { "data-s": n.id }, n.text),
     h("div", { class: "row" },
+      person ? h("button", { class: "primary", onclick: () => openTerminal(person) }, "Open terminal") : null,
       n.options.map((o, i) => h("button", { class: i === 0 ? "primary" : o.startsWith("cancel") ? "danger" : "", onclick: () => press(o) }, o[0].toUpperCase() + o.slice(1))),
       n.review ? h("a", { href: n.review, class: "seg" }, h("span", {}, "Review the result")) : null,
       h("div", { class: "grow" }),

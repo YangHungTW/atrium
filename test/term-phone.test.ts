@@ -48,7 +48,7 @@ test("the page under the terminal does not scroll, and all of it is as high as w
   for (const s of ["body.termview #top", "body.termview #scene", "body.termview .page:not(:has(#desk))"]) assert.ok(gone.includes(s), `${s} is not shown`);
   // The terminal has what is left between the line at the top and the lines at the foot, from edge to edge.
   assert.match(set("body.termview .termbox"), /flex: 1 1 0; min-height: 0;.*border: 0;/);
-  assert.match(set("body.termview .termhost"), /flex: 1 1 0; height: auto; min-height: 0;/);
+  assert.match(set("body.termview .termhost"), /height: 100%; min-height: 0;/);
   // With the keyboard up the page is put back to its top, as the conversation is.
   assert.match(page, /classList\.contains\("termview"\) && phoneTerm\(\)\)\) scrollTo\(0, 0\);/);
 });
@@ -60,8 +60,8 @@ test("only the terminal scrolls: at its top or its end the finger's move is not 
 });
 
 test("the way back and every key are as large as a finger needs, and the keys are one line moved sideways", () => {
-  assert.match(set("body.termview .deskhead"), /height: 44px;/);
-  assert.match(set("body.termview .deskhead > .leave"), /min-width: 44px; min-height: 44px;/);
+  assert.match(set("body.termview .phonehead"), /height: 44px;/);
+  assert.match(set("body.termview .phonehead button"), /min-width: 44px; min-height: 44px;/);
   assert.match(set("body.termview .phonekeys button"), /min-width: 44px; min-height: 44px;/);
   assert.match(set("body.termview .phonekeys"), /display: flex;.*overflow-x: auto;/);
   assert.match(page, /h\("button", \{ class: "small leave", onclick: \(\) => go\(inside, null\) \}, "← Back"\)/);
@@ -69,14 +69,10 @@ test("the way back and every key are as large as a finger needs, and the keys ar
   assert.equal(page.match(/^const KEYS = \[(.*)\];$/m)?.[1].match(/\["[^"]+", \[/g)?.length, 8);
 });
 
-test("stopping and letting go are not beside the way back: on a phone they stand at the foot", () => {
-  assert.equal(set("body.termview .deskhead > .act"), "display: none;");
-  assert.match(set("body.termview .termacts"), /display: flex;/);
-  assert.match(page, /^\.termfoot, \.termacts \{ display: none; \}$/m, "not there on a desk");
-  assert.match(page, /acts\(" act"\)\),/);
-  assert.match(page, /h\("div", \{ class: "termacts" \}, acts\(""\)\)\);/);
-  // What is done now and the last report take no room.
-  assert.equal(set("body.termview #desk > :not(.deskhead, .termbox, .termfoot, .termacts)"), "display: none;");
+test("the mobile header replaces the desktop actions and report", () => {
+  assert.equal(set("body.termview #desk > :not(.phonehead, .termbox, .termfoot)"), "display: none;");
+  assert.match(page, /^\.termfoot, \.phonehead, \.termjump \{ display: none; \}$/m);
+  assert.match(page, /if \(await ask\("Stop this agent\?"\)\) \{ close\(\); stop\(\); \}/);
 });
 
 test("a terminal takes the keys by itself when it is opened with a keyboard, and not under a finger", () => {
@@ -92,9 +88,15 @@ test("drawn again, the line under the terminal is filled at once: it is not empt
   assert.match(set("body.termview .termnote"), /flex: none;.*min-height: 52px;/);
 });
 
+const definition = (name: string) => {
+  const start = page.indexOf("\nfunction " + name + "(") + 1;
+  assert.ok(start, `${name} is defined in the terminal script`);
+  const line = page.slice(start, page.indexOf("\n", start));
+  return line.endsWith("}") ? line : page.slice(start, page.indexOf("\n}", start) + 2);
+};
 const { PHONE_KEYS, ctrlKey, lineBytes, stopKey } = new Function([
   page.match(/^const PHONE_KEYS = \[[\s\S]*?\];/m)?.[0],
-  ...["ctrlKey", "lineBytes", "stopKey"].map((name) => page.match(new RegExp(`^function ${name}\\([^\\n]*?(?:\\}\\s*$|\\n[\\s\\S]*?^\\})`, "m"))?.[0]),
+  ...["ctrlKey", "lineBytes", "stopKey"].map(definition),
   "return { PHONE_KEYS, ctrlKey, lineBytes, stopKey };",
 ].join("\n"))();
 
@@ -123,4 +125,44 @@ test("Ctrl+C sends only on a second press within two seconds", () => {
   assert.deepEqual(stopKey(0, 100), { send: false, armed: 100 });
   assert.deepEqual(stopKey(100, 2100), { send: true, armed: 0 });
   assert.deepEqual(stopKey(100, 2101), { send: false, armed: 2101 });
+});
+
+const { terminalPeople, waitingPerson, terminalText, termColumns, termFont } = new Function([
+  ...["terminalPeople", "waitingPerson", "terminalText", "termColumns", "termFont"].map(definition),
+  "return { terminalPeople, waitingPerson, terminalText, termColumns, termFont };",
+].join("\n"))();
+
+test("phone switching puts available waiting agents first without changing the office list", () => {
+  const people = [
+    { id: "a", name: "A", status: "idle" }, { id: "z", name: "Z", status: "waiting" },
+    { id: "b", name: "B", status: "waiting" }, { id: "c", name: "C", status: "offline" },
+    { id: "d", name: "D", status: "error" },
+  ];
+  assert.deepEqual(terminalPeople(people), [people[2], people[1], people[0]]);
+  assert.equal(people[0].id, "a");
+});
+
+test("only a waiting card id resolves to the agent owning the terminal", () => {
+  assert.equal(waitingPerson("waiting:agent-123:1234567890"), "agent-123");
+  for (const invalid of ["question:agent-123", "waiting::123", "waiting:agent-123:", "waiting:agent-123:123:456"]) {
+    assert.equal(waitingPerson(invalid), null);
+  }
+});
+
+test("terminal text joins wrapped screen rows and retains real line breaks and spaces", () => {
+  assert.deepEqual(terminalText([
+    { text: "one ", wrapped: false }, { text: "line", wrapped: true },
+    { text: "", wrapped: false }, { text: "你好", wrapped: false },
+    { text: "", wrapped: false },
+  ]), ["one line", "", "你好"]);
+  assert.deepEqual(terminalText([{ text: "visible fragment", wrapped: true }]), ["visible fragment"]);
+});
+
+test("wide mode never uses a narrow fit and the font stays within the menu limits", () => {
+  assert.equal(termColumns(47, true), 80);
+  assert.equal(termColumns(105, true), 105);
+  assert.equal(termColumns(47, false), 47);
+  assert.equal(termFont(9), 10);
+  assert.equal(termFont(13), 13);
+  assert.equal(termFont(17), 16);
 });
