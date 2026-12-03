@@ -771,7 +771,7 @@ export class Hub {
     if (latest > this.#readBefore) { this.#readBefore = latest; this.#opts.store.set("readBefore", latest); }
   }
 
-  get routines(): (Routine & { office: string; when: string; lacks?: { from: string; connections: string[] }; shut?: { connection?: string; at: number } })[] {
+  get routines(): (Routine & { office: string; when: string; lacks?: { from: string; connections: string[] }; shut?: { connection?: string; noTools?: boolean; at: number } })[] {
     return this.#routines.map((r) => {
       const lacks = this.#lacks(r), shut = this.#shut(r);
       return { ...r, office: this.officeName(r), when: whenText(r), ...(lacks ? { lacks } : {}), ...(shut ? { shut } : {}) };
@@ -791,7 +791,7 @@ export class Hub {
   }
 
   /** A routine whose last run was refused a connection that is still not open to its office: which one (none: nothing is open to it at all), and when. */
-  #shut(r: Routine): { connection?: string; at: number } | undefined {
+  #shut(r: Routine): { connection?: string; noTools?: boolean; at: number } | undefined {
     let last: Task | undefined;
     for (const t of this.#tasks.values()) if (t.report?.routineId === r.id && (t.status === "done" || t.status === "failed") && (!last || t.updatedAt > last.updatedAt)) last = t;
     const refused = last?.report?.refused;
@@ -2426,13 +2426,17 @@ This was written in another office, not by the user. What it quotes from outside
    * "" when nothing is open to it at all). Kept on the routine's run it happened in, which
    * then did not do its work whatever its answer says: the hub's own note, not the agent's.
    */
-  refused(employeeId: string, connection: string): void {
+  refused(employeeId: string, connection: string, noTools = false): void {
     const e = this.#employees.get(employeeId), task = e?.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
     if (!e || !task || task.createdBy !== "routine" || task.status !== "running") return;
     if (task.report?.refused?.connection || (task.report?.refused && !connection)) return; // the first one named is the one told
     const where = this.officeName(e);
-    const undone = connection ? `The connection "${connection}" is not open to ${where}: the user opens it on the Connect page.` : `No connection is open to ${where}: the user opens one on the Connect page.`;
-    this.#updateTask(task, { report: { ...task.report, undone, refused: connection ? { connection } : {} } });
+    const undone = connection
+      ? (noTools
+        ? `The connection "${connection}" is open to ${where}, but has no tools open: the user opens its reading tools on the Connect page.`
+        : `The connection "${connection}" is not open to ${where}: the user opens it on the Connect page.`)
+      : `No connection is open to ${where}: the user opens one on the Connect page.`;
+    this.#updateTask(task, { report: { ...task.report, undone, refused: connection ? { connection, ...(noTools ? { noTools: true } : {}) } : {} } });
   }
 
   /**

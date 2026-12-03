@@ -437,8 +437,8 @@ export interface Report {
    * which is not "nothing new", however quietly it ended.
    */
   undone?: string;
-  /** The hub's own note of that: the connection that is not open to the office, or none when nothing is open to it at all. */
-  refused?: { connection?: string };
+  /** The hub's own note of that: the connection that is not open to the office (or has no tools opened: `noTools`), or none when nothing is open to it at all. */
+  refused?: { connection?: string; noTools?: boolean };
   /**
    * It ended without a report because the account's (or a specific model's) usage was used up:
    * on which platform, which model if named, and when that starts over if readable.

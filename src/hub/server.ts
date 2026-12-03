@@ -296,7 +296,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     };
   }
 
-  const noteShut = (agentId: string, connection?: string) => { const shut = deps.connections?.shut(officeOf(agentId), connection); if (shut !== undefined) hub.refused(agentId, shut); };
+  const noteShut = (agentId: string, connection?: string) => {
+    const oid = officeOf(agentId), shut = deps.connections?.shut(oid, connection);
+    if (shut !== undefined) hub.refused(agentId, shut, deps.connections?.noTools(oid, connection));
+  };
 
   function officeTool(tool: string, body: { agentId: string; args: any }): unknown {
     const { agentId, args } = body;
@@ -545,15 +548,21 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       // own sign-in. Who uses it and which tools are open can also be set from this computer's own network (canUpdateConnections).
       if (name === "connections") {
         if (!deps.connections) return json(res, 400, { error: "no connections configured" });
-        const rejectGroup = (offices: unknown) => {
+        const rejectGroup = (offices: unknown, existing: readonly string[] = []) => {
           if (!Array.isArray(offices)) return;
+          const kept = new Set(existing);
           const groups = new Set(hub.offices.filter((o) => o.group).map((o) => o.id));
-          if (offices.some((o) => groups.has(String(o)))) throw new Error("群組不能直接授權，請勾選底下的崗位");
+          if (offices.some((o) => { const oid = String(o); return !kept.has(oid) && groups.has(oid); })) throw new Error("群組不能直接授權，請勾選底下的崗位");
         };
         if (id === "remove") deps.connections.remove(String(body.id ?? ""));
         else if (id === "test") await deps.connections.test(String(body.id ?? ""));
         else if (id === "signin") deps.connections.signIn(body);
-        else if (id === "update") { rejectGroup(body.offices); deps.connections.update(String(body.id ?? ""), body); }
+        else if (id === "update") {
+          const ref = String(body.id ?? ""), slug = ref.trim().toLowerCase().replace(/[\s_]+/g, "-");
+          const cur = deps.connections.list.find((c) => c.id === ref || c.name === slug);
+          rejectGroup(body.offices, cur?.offices ?? []);
+          deps.connections.update(ref, body);
+        }
         else { rejectGroup(body.offices); await deps.connections.add(body); }
         return json(res, 200, connectView(req, local));
       }

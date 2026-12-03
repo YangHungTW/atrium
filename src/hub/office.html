@@ -2339,6 +2339,7 @@ function spentText(s) {
  */
 function whyUndone(t, post) {
   const r = t.report || {}, shut = r.refused;
+  if (shut && shut.connection && shut.noTools) return { why: "The connection " + shut.connection + " is open to " + post + ", but has no tools open.", todo: "Open the reading tools for " + shut.connection + " on the Connect page.", connect: true };
   if (shut && shut.connection) return { why: "The connection " + shut.connection + " is not open to " + post + ".", todo: "Open it to " + post + " on the Connect page.", connect: true };
   if (shut) return { why: "No connection is open to " + post + ".", todo: "Open the one it needs to " + post + " on the Connect page.", connect: true };
   return { why: r.undone || "", todo: r.needs || "", connect: false };

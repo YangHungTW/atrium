@@ -338,8 +338,10 @@ export class Connections {
     return c;
   }
 
-  #rejectGroup(offices: string[]): void {
-    if (this.#opts.isGroup && offices.some((o) => this.#opts.isGroup!(o))) throw new Error("群組不能直接授權，請勾選底下的崗位");
+  #rejectGroup(offices: string[], existing: readonly string[] = []): void {
+    if (!this.#opts.isGroup) return;
+    const kept = new Set(existing);
+    if (offices.some((o) => !kept.has(o) && this.#opts.isGroup!(o))) throw new Error("群組不能直接授權，請勾選底下的崗位");
   }
 
   /** Connect a service: it is started once to see what it offers, and only what reads is opened. */
@@ -406,7 +408,7 @@ export class Connections {
   update(id: string, patch: { everyone?: boolean; offices?: unknown; tools?: unknown; enabled?: boolean }): ConnectionView {
     const c = this.#find(id);
     const offices = Array.isArray(patch.offices) ? [...new Set(patch.offices.map(String))] : undefined;
-    if (offices) this.#rejectGroup(offices);
+    if (offices) this.#rejectGroup(offices, c.offices);
     if (typeof patch.everyone === "boolean") c.everyone = patch.everyone;
     if (offices) c.offices = offices;
     if (Array.isArray(patch.tools)) {
@@ -524,6 +526,12 @@ export class Connections {
     const c = connection === undefined ? undefined : this.#all.find((x) => x.name === slug(connection));
     if (c) return c.enabled && c.tools.length && (c.everyone || c.offices.includes(officeId)) ? undefined : c.name;
     return this.for(officeId).length ? undefined : "";
+  }
+
+  /** Whether a named connection is enabled and open to `officeId`, yet has no tools opened. */
+  noTools(officeId: string, connection?: string): boolean {
+    const c = connection === undefined ? undefined : this.#all.find((x) => x.name === slug(connection));
+    return Boolean(c && c.enabled && (c.everyone || c.offices.includes(officeId)) && !c.tools.length);
   }
 
   /** For a briefing: that there are connections, and how they are used. Nothing when the office has none. */

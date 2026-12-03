@@ -128,6 +128,7 @@ test("POST /api/connections and /api/connections/update reject group offices whi
   const uploads = new Uploads({ dir: join(dir, "uploads"), store });
   const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
   const grp = hub.saveOffice({ name: "助理", group: true });
+  const grp2 = hub.saveOffice({ name: "研究", group: true });
   const linePost = hub.saveOffice({ name: "LINE", standing: true, within: grp.id, goal: "盯 LINE" });
 
   // Simulate a pre-existing connection that already had a group office stored before this fix.
@@ -179,18 +180,30 @@ test("POST /api/connections and /api/connections/update reject group offices whi
     assert.equal(toggle.status, 200);
     assert.deepEqual((await toggle.json() as any).connections[0].offices, [grp.id]);
 
-    // Sending an offices list containing the group office is rejected with 400 and leaves offices unchanged.
-    const mixed = await fetch(`${base}/api/connections/update`, {
+    // Keeping an existing legacy group while adding a post succeeds (200) and preserves both.
+    const keepLegacyAddPost = await fetch(`${base}/api/connections/update`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ id: "legacy1", offices: [grp.id, linePost.id] }),
     });
-    assert.equal(mixed.status, 400);
-    assert.deepEqual(await mixed.json(), { error: "群組不能直接授權，請勾選底下的崗位" });
-    const afterMixed = await (await fetch(`${base}/api/connections`)).json() as any;
-    assert.deepEqual(afterMixed.connections[0].offices, [grp.id]);
+    assert.equal(keepLegacyAddPost.status, 200);
+    assert.deepEqual((await keepLegacyAddPost.json() as any).connections[0].offices, [grp.id, linePost.id]);
 
-    // Unchecking the legacy group and selecting the post succeeds.
+    // Adding a NEW group office alongside an existing legacy group is rejected with 400 and leaves offices unchanged.
+    const addNewGroup = await fetch(`${base}/api/connections/update`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "legacy1", offices: [grp.id, grp2.id, linePost.id] }),
+    });
+    assert.equal(addNewGroup.status, 400);
+    assert.deepEqual(await addNewGroup.json(), { error: "群組不能直接授權，請勾選底下的崗位" });
+    assert.deepEqual((await (await fetch(`${base}/api/connections`)).json() as any).connections[0].offices, [grp.id, linePost.id]);
+
+    // Direct Connections.update() enforces the same rule as server.ts.
+    assert.throws(() => connections.update("legacy1", { offices: [grp.id, grp2.id, linePost.id] }), /群組不能直接授權/);
+    assert.deepEqual(connections.update("legacy1", { offices: [grp.id, linePost.id] }).offices, [grp.id, linePost.id]);
+
+    // Unchecking the legacy group leaves only the post; re-adding the removed group is then rejected with 400.
     const fixed = await fetch(`${base}/api/connections/update`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -198,6 +211,15 @@ test("POST /api/connections and /api/connections/update reject group offices whi
     });
     assert.equal(fixed.status, 200);
     assert.deepEqual((await fixed.json() as any).connections[0].offices, [linePost.id]);
+
+    const readd = await fetch(`${base}/api/connections/update`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "legacy1", offices: [grp.id, linePost.id] }),
+    });
+    assert.equal(readd.status, 400);
+    assert.deepEqual(await readd.json(), { error: "群組不能直接授權，請勾選底下的崗位" });
+    assert.deepEqual((await (await fetch(`${base}/api/connections`)).json() as any).connections[0].offices, [linePost.id]);
   } finally {
     connections.close();
     await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });

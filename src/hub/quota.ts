@@ -14,20 +14,19 @@ export interface Spent {
   model?: string;
 }
 
-const HIT = /you(?:'|’)ve hit your (?!fast\b)([\w.' -]{0,40}?)\blimit/i;
+const HIT = /you(?:'|’)ve hit your (?!fast\b)([\w.'’ -]{0,40}?)\blimit/i;
 const REACHED = /usage limit reached/i;
-const GENERIC_LIMIT = /^(?:usage|session|weekly|daily|monthly|hourly|rate|account|plan|message|messages|token|tokens|spend|credit|credits|quota|extra|free|pro|max|plus|team|enterprise|chat|prompt|prompts|request|requests|api|current|total|overall|your|\d+[\s-]*(?:min|minute|minutes|hr|hrs|hour|hours|day|days|week|weeks|month|months))$/i;
+const KNOWN_MODEL = /\b(fable|opus|sonnet|haiku)(?:[\s-]+(\d+(?:[.-]\d+)*))?\b/i;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 // "resets 12:20pm (Asia/Taipei)", "resets at 3pm", "resets Dec 5, 9am", "try again at Dec 5th, 2026 9:00 AM"
 const WHEN = /(?:resets(?: at)?|try again at)\s+(?:([A-Za-z]{3})[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?(?:, (\d{4}))?(?:,| at)? )?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b\.?(?:\s*\(([A-Za-z_+-]+(?:\/[A-Za-z_+-]+)*)\))?/i;
 const DAY = 24 * 3600_000;
 
-/** Extract a specific model name from the qualifier before "limit" (e.g. "Fable", "Opus 5.5"); undefined for generic/window limits. */
+/** Extract a known model family (optionally with version, e.g. "Fable", "Opus 5.5") from the qualifier before "limit"; undefined for anything else. */
 function modelOf(qualifier: string): string | undefined {
-  const words = qualifier.trim().split(/\s+/).filter(Boolean);
-  while (words.length && GENERIC_LIMIT.test(words[0])) words.shift();
-  while (words.length && GENERIC_LIMIT.test(words[words.length - 1])) words.pop();
-  return words.length ? words.join(" ") : undefined;
+  const m = KNOWN_MODEL.exec(qualifier);
+  if (!m) return undefined;
+  return m[2] ? `${m[1]} ${m[2].replace(/-/g, ".")}` : m[1];
 }
 
 const modelTokens = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t && t !== "claude");

@@ -191,10 +191,11 @@ test("connection open to a post with empty tools: use_connection is refused, tas
 
     const run0 = (await w.state()).tasks.find((t) => t.createdBy === "routine")!;
     assert.equal(run0.quiet, undefined, "first refused run is not hidden as quiet");
-    assert.deepEqual(run0.report?.refused, { connection: "line" });
-    assert.match(run0.report?.undone ?? "", /line/);
+    assert.deepEqual(run0.report?.refused, { connection: "line", noTools: true });
+    assert.match(run0.report?.undone ?? "", /"line" is open to LINE, but has no tools open/);
     const rView = w.hub.routines.find((r) => r.id === routine.id)!;
     assert.equal(rView.shut?.connection, "line");
+    assert.equal(rView.shut?.noTools, true);
     assert.ok((rView.shut?.at ?? 0) > 0);
 
     // Opening a tool clears shut on the routine immediately.
@@ -324,6 +325,17 @@ test("the page: runs not done are counted apart from runs that found nothing, wi
   assert.equal(text(said), "LINEnot done 1 times today, last at 19:00The chat service did not answerFor you to do：Sign in to the chat again.");
   assert.equal(all(said).filter((n) => n.tag === "a").length, 0);
   assert.doesNotMatch(text(own), /nothing new/);
+
+  // Connection open to the post, but with zero tools opened: distinct reason and todo in both languages.
+  const noToolsReport = { routineId: "r1", from: "LINE", undone: 'The connection "line" is open to LINE, but has no tools open: the user opens its reading tools on the Connect page.', refused: { connection: "line", noTools: true } };
+  const ntEn = card([run(1, { report: noToolsReport })], "en");
+  const ntEnBox = all(ntEn).find((n) => String(n.attrs.class) === "undone")!;
+  assert.equal(text(ntEnBox), "LINEnot done 1 times today, last at 19:00The connection line is open to LINE, but has no tools open.For you to do：Open the reading tools for line on the Connect page. Open the Connect page");
+  assert.equal(text(all(ntEn).find((n) => String(n.attrs.class) === "why")!), "The connection line is open to LINE, but has no tools open.");
+  const ntZh = card([run(1, { report: noToolsReport })], "zh-TW");
+  const ntZhBox = all(ntZh).find((n) => String(n.attrs.class) === "undone")!;
+  assert.equal(text(ntZhBox), "LINE今天沒做成 1 次，最近一次 19:00line 連線已經開給「LINE」，但一個工具都沒有開。要你處理：到「連接」頁打開 line 要用的讀取工具 開啟「連接」頁");
+  assert.equal(text(all(ntZh).find((n) => String(n.attrs.class) === "why")!), "line 連線已經開給「LINE」，但一個工具都沒有開。");
 });
 
 test("the page: it stays until a run does its work; runs that read and found nothing are shown as before", () => {

@@ -25,6 +25,8 @@ const I18N = (() => {
     "Its last run was refused, {0}": "最近一次執行被拒（{0}）", "Moved here from {0}. These connections are open there and not to {1}: {2}.": "從「{0}」搬來。那裡有開、「{1}」沒開的連線：{2}。",
     "If it needs them, open them to {0} on the Connect page.": "需要的話，到「連接」頁把它們勾給「{0}」。",
     "not done": "沒做成", "not done {#0} times today, last at {1}": "今天沒做成 {0} 次，最近一次 {1}", "not done at its last run, {0}": "最近一次沒做成（{0}）", "{0}: tool error": "{0}：工具發生錯誤",
+    "The connection {0} is open to {1}, but has no tools open.": "{0} 連線已經開給「{1}」，但一個工具都沒有開。",
+    "Open the reading tools for {0} on the Connect page.": "到「連接」頁打開 {0} 要用的讀取工具",
     "The connection {0} is not open to {1}.": "{0} 連線沒有開給「{1}」。", "No connection is open to {0}.": "沒有任何連線開給「{0}」。",
     "Open it to {0} on the Connect page.": "到「連接」頁把它勾給「{0}」。", "Open the one it needs to {0} on the Connect page.": "到「連接」頁把它需要的連線勾給「{0}」。", "Open the Connect page": "開啟「連接」頁",
     "front desk": "櫃台", "holds the post": "職位負責人", "team lead": "組長", "manager": "主管", "worker": "工作者", "someone": "某人",

@@ -42,10 +42,15 @@ test("spent: the vendors' words for a usage limit, and when it starts over", () 
   assert.deepEqual(spent("You've hit your 5-hour limit · resets 25pm", now), {});
   assert.deepEqual(spent("You've hit your 5-hour limit · resets Foo 5, 9am", now), {});
   assert.deepEqual(spent("You've hit your weekly limit · resets Dec 5, 2028 9am", now), {}, "further off than any limit lasts");
-  // Model-specific limits carry the model name; generic/window limits do not.
+  // Model-specific limits carry known model family names (fable/opus/sonnet/haiku, optional version); everything else is platform-wide.
   assert.deepEqual(spent("You've hit your Fable limit · resets Dec 7 at 7am (Asia/Taipei)", now), { model: "Fable", until: taipei(2026, 12, 7, 7, 0) });
   assert.deepEqual(spent("You've hit your Opus 5.5 limit · resets 3pm (Asia/Taipei)", now), { model: "Opus 5.5", until: taipei(2026, 12, 2, 15, 0) });
+  assert.deepEqual(spent("You've hit your sonnet-4.5 limit · resets 3pm (Asia/Taipei)", now), { model: "sonnet 4.5", until: taipei(2026, 12, 2, 15, 0) });
+  assert.deepEqual(spent("You've hit your HAIKU limit · resets 3pm (Asia/Taipei)", now), { model: "HAIKU", until: taipei(2026, 12, 2, 15, 0) });
   assert.deepEqual(spent("You've hit your Fable limit. Try again later.", now), { model: "Fable" });
+  assert.deepEqual(spent("You've hit your Claude limit · resets 3pm (Asia/Taipei)", now), { until: taipei(2026, 12, 2, 15, 0) });
+  assert.deepEqual(spent("You've hit your 5h limit · resets 3pm (Asia/Taipei)", now), { until: taipei(2026, 12, 2, 15, 0) });
+  assert.deepEqual(spent("You've hit your org's monthly limit · resets Dec 7 at 7am (Asia/Taipei)", now), { until: taipei(2026, 12, 7, 7, 0) });
   assert.deepEqual(spent("You've hit your 7-day limit · resets Dec 7 at 7am (Asia/Taipei)", now), { until: taipei(2026, 12, 7, 7, 0) });
   assert.equal(modelMatches("claude-fable-5-2", "Fable"), true);
   assert.equal(modelMatches("fable", "Fable"), true);
@@ -264,6 +269,40 @@ test("a platform-wide limit without a model name (e.g. 5-hour limit) skips every
   assert.equal(runsOf(rOpus.id).length, 2);
   assert.equal(w.hub.routines.find((r) => r.id === rFable.id)!.skipped, undefined);
   assert.equal(w.hub.routines.find((r) => r.id === rOpus.id)!.skipped, undefined);
+});
+
+test("unknown qualifiers (Claude limit, 5h limit, org's monthly limit) skip the whole platform across models", async () => {
+  for (const phrase of [
+    "You've hit your Claude limit",
+    "You've hit your 5h limit",
+    "You've hit your org's monthly limit",
+  ]) {
+    const w = company(), { said, until } = later();
+    const fableOffice = w.hub.saveOffice({ name: "分析", standing: true, goal: "做深度分析" });
+    const opusOffice = w.hub.saveOffice({ name: "LINE", standing: true, goal: "看 LINE" });
+    await w.hub.hire({ platform: "claude", role: "manager", office: fableOffice.id, model: "claude-fable-5-2" });
+    const opusHolder = await w.hub.hire({ platform: "claude", role: "manager", office: opusOffice.id, model: "claude-opus-5-5" });
+    const startAt = Date.now() - 3600_000;
+    const rFable = w.hub.saveRoutine({ at: "every 30m", text: "跑分析", office: "分析", name: "分析" }, new Date(startAt));
+    const rOpus = w.hub.saveRoutine({ at: "every 30m", text: "看 LINE", office: "LINE", name: "LINE" }, new Date(startAt));
+    const runsOf = (id: string) => w.hub.snapshot().tasks.filter((t) => t.createdBy === "routine" && t.report?.routineId === id);
+
+    w.hub.runRoutines(new Date(Date.now()));
+    await tick();
+    w.hub.answerUser(opusHolder.id, "done", true);
+    w.adapters[1].stopSaying("done");
+    w.adapters[0].stopSaying(`${phrase} · resets ${said}`);
+    await tick();
+
+    assert.equal(runsOf(rFable.id)[0].report?.spent?.model, undefined, `${phrase} must not set model`);
+    const mid = until - 20 * 60_000;
+    w.hub.runRoutines(new Date(mid));
+    await tick();
+    assert.equal(runsOf(rFable.id).length, 1, `${phrase}: Fable skipped`);
+    assert.equal(runsOf(rOpus.id).length, 1, `${phrase}: Opus skipped`);
+    assert.deepEqual(w.hub.routines.find((r) => r.id === rFable.id)!.skipped, { platform: "claude", until, at: mid });
+    assert.deepEqual(w.hub.routines.find((r) => r.id === rOpus.id)!.skipped, { platform: "claude", until, at: mid });
+  }
 });
 
 // ---- the page: what it is made of, run with a stand-in for `h`.
