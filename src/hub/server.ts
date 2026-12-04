@@ -136,6 +136,17 @@ export interface Boot { bootId: string; pid: number; startedAt: number }
 /** Why the hub may not be restarted from a page: who asks, or how the hub runs. */
 export type NoRestart = NoUpdate | "not-launchd";
 
+/**
+ * Whether a task's end is an answer the user is told of on this Mac: what a request's own holder
+ * said, or what a manager said later, once the work it handed on came back. A quiet end (a
+ * routine that found nothing new) is kept, never announced.
+ */
+export function announced(t: Task): boolean {
+  const later = t.createdBy === "hub" && t.forTask && t.assigneeRole !== "worker";
+  if (t.createdBy !== "user" && t.createdBy !== "routine" && !later) return false;
+  return !t.quiet && t.status === "done" && Boolean(t.summary) && !t.summary!.startsWith("(no report");
+}
+
 function publicTask(t: Task) {
   return t.attachments?.length ? { ...t, attachments: t.attachments.map(({ id, name, mime, size }) => ({ id, name, mime, size })) } : t;
 }
@@ -399,7 +410,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       case "ask_office": return hub.askOffice(agentId, String(args.office ?? ""), String(args.request ?? ""));
       // What is shut to the office is noted by the hub itself, on the run it happened in: the answer may not say it.
       case "connections": noteShut(agentId); return deps.connections?.describe(officeOf(agentId)) ?? [];
-      case "use_connection": noteShut(agentId, String(args.connection ?? "")); return deps.connections ? deps.connections.call(officeOf(agentId), String(args.connection ?? ""), String(args.tool ?? ""), args.args, ({ connection, text }) => hub.connectionFailed(agentId, connection, text)) : "no connections configured";
+      case "use_connection": noteShut(agentId, String(args.connection ?? "")); return deps.connections ? deps.connections.call(officeOf(agentId), String(args.connection ?? ""), String(args.tool ?? ""), args.args, ({ connection, text }) => hub.connectionFailed(agentId, connection, text), (connection) => hub.connectionUsed(agentId, connection)) : "no connections configured";
       default: return `unknown office tool ${tool}`;
     }
   }
@@ -814,9 +825,7 @@ function startMain(): void {
       }
       const s = hub.snapshot();
       for (const t of s.tasks) {
-        // An answer is what a request's own holder said, or what a manager said later, once the work it handed on came back.
-        const later = t.createdBy === "hub" && t.forTask && t.assigneeRole !== "worker";
-        if ((t.createdBy !== "user" && t.createdBy !== "routine" && !later) || t.quiet || t.status !== "done" || !t.summary || t.summary.startsWith("(no report") || told.has(`answer:${t.id}`)) continue;
+        if (!announced(t) || told.has(`answer:${t.id}`)) continue;
         told.add(`answer:${t.id}`);
         say(`${t.assigneeName ?? s.employees.find((e) => e.id === t.assigneeId)?.name ?? "Someone"}${t.createdBy === "routine" ? ` (${hub.officeName(t)})` : hub.settings.language === "zh-TW" ? " 回覆了" : " answered"}`, (t.report?.needs ?? t.report?.summary ?? t.summary).replace(/[#*`|]/g, ""));
       }

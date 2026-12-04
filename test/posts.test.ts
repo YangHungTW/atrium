@@ -223,11 +223,11 @@ test("a routine of a post hires its holder each time, and an answer with nothing
   // What it found goes on a card: which routine, one sentence, the writer's own tags, and what the user has to do.
   hub.saveRoutine({ id: made.id, name: "  Market   watch  " });
   assert.equal((hub.routinesFor(desk.id) as any[])[0].name, "Market watch");
-  assert.deepEqual(mine()[1].report, { routineId: made.id, from: undefined }, "named after it was given");
+  assert.deepEqual(mine()[1].report, { routineId: made.id, from: undefined, counted: true }, "named after it was given");
   hub.answerUser(holder.id, "## Moves\n- Chips fell 4%.", false, { summary: " Chips fell 4%,\n the rest flat ", tags: ["chips", "chips", "", "TSMC", "a".repeat(40), "x", "y"], needs: "Decide on the stop order by 13:00." });
   adapters[1].finish();
   await tick();
-  assert.deepEqual(mine()[1].report, { routineId: made.id, from: undefined, summary: "Chips fell 4%, the rest flat", tags: ["chips", "TSMC", "a".repeat(16), "x"], needs: "Decide on the stop order by 13:00." });
+  assert.deepEqual(mine()[1].report, { routineId: made.id, from: undefined, counted: true, summary: "Chips fell 4%, the rest flat", tags: ["chips", "TSMC", "a".repeat(16), "x"], needs: "Decide on the stop order by 13:00." });
   assert.match(adapters[1].prompts[0], /shown to the user as a card[\s\S]*summary[\s\S]*tags[\s\S]*needs/);
   // Run now, whatever the clock says. A run that found nothing asks nothing of the user, whatever was said;
   // run by hand, it is still shown (not quiet), marked as such.
@@ -235,7 +235,7 @@ test("a routine of a post hires its holder each time, and an answer with nothing
   await tick();
   assert.equal(mine()[2].report!.from, "Market watch");
   hub.answerUser(holder.id, "Nothing new.", true, { needs: "Look anyway." });
-  assert.deepEqual(mine()[2].report, { routineId: made.id, from: "Market watch", manual: true, quietly: true, summary: undefined, tags: undefined, needs: undefined });
+  assert.deepEqual(mine()[2].report, { routineId: made.id, from: "Market watch", counted: true, manual: true, quietly: true, summary: undefined, tags: undefined, needs: undefined });
   assert.equal(mine()[2].quiet, undefined);
   // And the desk can stop it.
   assert.match(hub.dropRoutine(desk.id, made.id), /Removed/);

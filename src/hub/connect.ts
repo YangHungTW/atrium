@@ -556,8 +556,11 @@ export class Connections {
     }).join("\n\n") + `\n\nUse one with use_connection(connection, tool, args).`;
   }
 
-  /** Use one tool of one connection for an office. Refusals are answers the agent reads, not errors. */
-  async call(officeId: string, connection: string, tool: string, args: unknown, onError?: (error: { connection: string; text: string }) => void): Promise<string> {
+  /**
+   * Use one tool of one connection for an office. Refusals are answers the agent reads, not errors.
+   * `onError`: the tool answered with an error or could not be run; `onUsed`: it answered without one.
+   */
+  async call(officeId: string, connection: string, tool: string, args: unknown, onError?: (error: { connection: string; text: string }) => void, onUsed?: (connection: string) => void): Promise<string> {
     const c = this.#all.find((x) => x.name === slug(connection));
     if (!c || !c.enabled || !(c.everyone || c.offices.includes(officeId))) return `Refused: no connection "${connection}" is open to your office. connections() lists what is.`;
     if (!c.known.some((t) => t.name === tool)) return `Refused: ${c.name} has no tool "${tool}". connections() lists its tools.`;
@@ -571,6 +574,7 @@ export class Connections {
         onError?.({ connection: c.name, text: out });
         return `${c.name} reported an error: ${out}`;
       }
+      onUsed?.(c.name);
       return out;
     } catch (err: any) {
       const msg = String(err?.message ?? err);

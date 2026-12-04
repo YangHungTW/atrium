@@ -453,7 +453,50 @@ export interface Report {
    * the office has no manager; its manager or holder is offline or in error (`who`, `status`);
    * nobody could be hired for it (`detail`: what hiring said); or it is being staffed already.
    */
-  notGiven?: { kind: "no-manager" | "away" | "nobody" | "staffing"; office: string; who?: string; status?: "offline" | "error"; detail?: string };
+  notGiven?: NotGiven;
+  /**
+   * A routine's run made since the hub counts what it read: absent on older runs, whose quiet
+   * end is taken at its word. With it, a quiet run that read no connection is told apart.
+   */
+  counted?: boolean;
+  /** What a routine's run read: each connection's name and how many of its tool calls came back without an error. */
+  read?: Record<string, number>;
+  /** The connection whose tool returned an error or could not be run in this run (the first one). */
+  connError?: string;
+}
+
+/**
+ * Why a routine was not given to anyone: the office has no manager; its manager or holder is
+ * offline or in error (`who`, `status`); nobody could be hired for it (`detail`: what hiring
+ * said); or it is being staffed already.
+ */
+export interface NotGiven { kind: "no-manager" | "away" | "nobody" | "staffing"; office: string; who?: string; status?: "offline" | "error"; detail?: string }
+
+/**
+ * How a routine's last run went, said by the hub from its runs (never stored):
+ * running; quiet (it looked and found nothing new); quiet_unread (it ended quietly but read
+ * none of the connections open to it); reported; refused (a connection was shut to it);
+ * conn_error (a connection's tool failed, or the answer said it could not be done); failed
+ * (ended without its work and without saying why: no report, timed out); not_given (it was
+ * not given to anyone); spent (the usage was used up); none (no run on record).
+ */
+export interface RoutineLast {
+  kind: "running" | "quiet" | "quiet_unread" | "reported" | "refused" | "conn_error" | "failed" | "not_given" | "spent" | "none";
+  /** When that was (the run's end, or its start while it runs); with none, when it last ran by the clock if known. */
+  at?: number;
+  /** Today's runs that ended quietly, and that did not do their work. */
+  todayQuiet: number;
+  todayUndone: number;
+  /** The office's name, with its group's before it when it is a post in one ("助理 · LINE"). */
+  officeLabel: string;
+  taskId?: string;
+  summary?: string;
+  undone?: string;
+  refused?: Report["refused"];
+  connError?: string;
+  notGiven?: NotGiven;
+  spent?: Report["spent"];
+  read?: Record<string, number>;
 }
 
 export interface Routine {
@@ -484,6 +527,11 @@ export interface Routine {
   skipped?: { platform: Platform; model?: string; until: number; at: number };
   /** The office it was moved here from, kept until the user has read which of that office's connections this one lacks. */
   movedFrom?: string;
+  /**
+   * By the clock, it could not be given to anyone (see NotGiven), since `at`: no run and no
+   * card is made of it, nobody is told; gone when it is next given.
+   */
+  lastIssue?: NotGiven & { at: number };
 }
 
 export interface Plan {

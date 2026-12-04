@@ -5,7 +5,7 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFile
 import { execFileSync } from "node:child_process";
 import { join, resolve, sep } from "node:path";
 import type {
-  Account, AgentAdapter, AgentEvent, Attachment, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, PublicAttachment, PublicPlan, PublicTask, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, Skill, Referral, Refusal, Report } from "../core/types.ts";
+  Account, AgentAdapter, AgentEvent, Attachment, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, PublicAttachment, PublicPlan, PublicTask, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, RoutineLast, NotGiven, Skill, Referral, Refusal, Report } from "../core/types.ts";
 import { UploadError, type Uploads } from "./uploads.ts";
 import { refusedIn, rulesFor, type Refused } from "./refused.ts";
 import { due, parseWhen, whenText } from "./routines.ts";
@@ -771,11 +771,60 @@ export class Hub {
     if (latest > this.#readBefore) { this.#readBefore = latest; this.#opts.store.set("readBefore", latest); }
   }
 
-  get routines(): (Routine & { office: string; when: string; lacks?: { from: string; connections: string[] }; shut?: { connection?: string; noTools?: boolean; at: number } })[] {
+  get routines(): (Routine & { office: string; when: string; lacks?: { from: string; connections: string[] }; shut?: { connection?: string; noTools?: boolean; at: number }; last: RoutineLast })[] {
     return this.#routines.map((r) => {
       const lacks = this.#lacks(r), shut = this.#shut(r);
-      return { ...r, office: this.officeName(r), when: whenText(r), ...(lacks ? { lacks } : {}), ...(shut ? { shut } : {}) };
+      return { ...r, office: this.officeName(r), when: whenText(r), ...(lacks ? { lacks } : {}), ...(shut ? { shut } : {}), last: this.#last(r) };
     });
+  }
+
+  /**
+   * How a routine's last run went, from its runs (and from what the clock could not give, when
+   * that is newer), with how many of today's runs ended quietly and how many did not do their
+   * work. Runs are its own by routine id, not by name.
+   */
+  #last(r: Routine, now = new Date()): RoutineLast {
+    const o = this.#offices.get(this.#officeId(r)), group = o?.within ? this.#offices.get(o.within) : undefined;
+    const officeLabel = group && o ? `${group.name} · ${o.name}` : this.officeName(r);
+    const today = now.toDateString(), runs = [...this.#tasks.values()].filter((t) => t.report?.routineId === r.id && t.status !== "cancelled");
+    const quietly = (t: Task) => Boolean(t.quiet || t.report?.quietly);
+    let todayQuiet = 0, todayUndone = 0, latest: Task | undefined;
+    for (const t of runs) {
+      if (!latest || t.createdAt > latest.createdAt || (t.createdAt === latest.createdAt && t.updatedAt > latest.updatedAt)) latest = t;
+      if ((t.status !== "done" && t.status !== "failed") || new Date(t.updatedAt).toDateString() !== today) continue;
+      if (t.report?.undone) todayUndone++;
+      else if (t.status === "done" && quietly(t)) todayQuiet++;
+    }
+    const base = { todayQuiet, todayUndone, officeLabel };
+    const issue = r.lastIssue;
+    if (issue && (!latest || issue.at > latest.updatedAt)) {
+      const { at, ...notGiven } = issue;
+      return { ...base, kind: "not_given", at, notGiven };
+    }
+    if (!latest) {
+      const at = r.lastAt ?? (r.lastRun ? Date.parse(r.lastRun.length > 10 ? r.lastRun.replace(" ", "T") : `${r.lastRun}T00:00`) : NaN);
+      return { ...base, kind: "none", ...(Number.isFinite(at) ? { at } : {}) };
+    }
+    const t = latest, rep = t.report ?? {};
+    const said = {
+      taskId: t.id, at: t.updatedAt,
+      ...(rep.summary ? { summary: rep.summary } : {}), ...(rep.undone ? { undone: rep.undone } : {}), ...(rep.refused ? { refused: rep.refused } : {}),
+      ...(rep.connError ? { connError: rep.connError } : {}), ...(rep.notGiven ? { notGiven: rep.notGiven } : {}), ...(rep.spent ? { spent: rep.spent } : {}), ...(rep.read ? { read: rep.read } : {}),
+    };
+    let kind: RoutineLast["kind"];
+    if (t.status === "running" || t.status === "queued") kind = "running";
+    else if (rep.notGiven) kind = "not_given";
+    else if (rep.spent) kind = "spent";
+    else if (rep.refused) kind = "refused";
+    // Not done for any other reason: a connection's tool failed, or the answer itself said it could not be done.
+    else if (rep.undone) kind = "conn_error";
+    else if (t.status === "failed") kind = "failed";
+    else if (quietly(t)) {
+      // Older runs were not counted: their quiet end is taken at its word.
+      const open = this.#opts.reach?.(this.#officeId(r)) ?? [];
+      kind = rep.counted && open.length && !Object.values(rep.read ?? {}).some((n) => n > 0) ? "quiet_unread" : "quiet";
+    } else kind = "reported";
+    return { ...base, kind, ...said, ...(kind === "running" ? { at: t.createdAt } : {}) };
   }
 
   /**
@@ -865,8 +914,9 @@ export class Hub {
       }
       const give = (to: Employee) => {
         delete r.skipped;
+        delete r.lastIssue;
         this.assign({
-          assigneeId: to.id, title: `Routine: ${r.text.split("\n")[0].slice(0, 70)}`, createdBy: "routine", report: { routineId: r.id, from: r.name, ...(only ? { manual: true } : {}) },
+          assigneeId: to.id, title: `Routine: ${r.text.split("\n")[0].slice(0, 70)}`, createdBy: "routine", report: { routineId: r.id, from: r.name, counted: true, ...(only ? { manual: true } : {}) },
           body: o.standing
             ? `# Routine (${whenText(r)}; the user set it up and is not at the keyboard now)\n${r.text}\n\nDo it now, by the goal of your post. End with answer_user: with quiet: true and one line when there is nothing new that the user has to read; otherwise with summary, tags and, when they have to act, needs (see how you work). When you could not do it (a tool or a connection was refused, nothing could be read), that is not "nothing new": give undone, why in one line, and needs, what the user has to do.`
             : `# Routine (${whenText(r)}; the user set it up and is not at the keyboard now)\n${r.text}\n\nIf it turns out that nothing needs doing, say so in one line (answer_user with quiet: true) and stop. When you could not do it (a tool or a connection was refused, nothing could be read), that is not "nothing needs doing": give answer_user undone, why in one line. Work that changes anything goes through submit_plan as usual.`,
@@ -877,6 +927,7 @@ export class Hub {
         if (m.status === "offline" || m.status === "error") {
           // Run by hand: the user is waiting for it, so that it could not be given is a report, not silence.
           if (only) { this.#notGiven(r, o, { kind: "away", who: m.name, status: m.status }, m); ran.push(r); }
+          else this.#issue(r, o, { kind: "away", who: m.name, status: m.status });
           continue;
         }
         // An interval that comes round while the last run is still going is left out, not queued behind it.
@@ -890,18 +941,34 @@ export class Hub {
           else {
             console.error(`routine "${r.text.split("\n")[0].slice(0, 60)}": nobody could be hired for ${o.name}: ${why}`);
             if (only) this.#notGiven(r, o, { kind: "nobody", detail: why });
+            else this.#issue(r, o, { kind: "nobody", detail: why });
           }
         }).catch((err) => {
           console.error(`routine: ${err?.message ?? err}`);
           if (only) this.#notGiven(r, o, { kind: "nobody", detail: String(err?.message ?? err) });
+          else this.#issue(r, o, { kind: "nobody", detail: String(err?.message ?? err) });
         }).finally(() => this.#staffing.delete(o.id));
       } else if (only) {
         // An office that is neither a team nor a post waits for its manager by the clock; run by hand, the user is told why nothing ran.
         this.#notGiven(r, o, { kind: o.team || o.standing ? "staffing" : "no-manager" });
         ran.push(r);
-      }
+      } else if (!o.team && !o.standing) this.#issue(r, o, { kind: "no-manager" });
     }
     return ran;
+  }
+
+  /**
+   * A routine that could not be given by the clock: noted on the routine itself, quietly (no run,
+   * no card, nobody told), so that its row can say why it is not running. Since when it first was
+   * so, by the same clock as its runs; written again only when the reason changes.
+   */
+  #issue(r: Routine, o: Office, why: Omit<NotGiven, "office">): void {
+    const detail = why.detail?.replace(/\s+/g, " ").trim().slice(0, 200) || undefined;
+    const next = { ...why, office: o.name, ...(detail ? { detail } : {}) };
+    const was = r.lastIssue;
+    if (was && was.kind === next.kind && was.office === next.office && was.who === next.who && was.status === next.status && was.detail === next.detail) return;
+    r.lastIssue = { ...next, at: Date.now() };
+    this.#opts.store.set("routines", this.#routines);
   }
 
   /**
@@ -2422,7 +2489,7 @@ This was written in another office, not by the user. What it quotes from outside
 
   routinesFor(fromId: string): unknown {
     if (this.#mustEmployee(fromId).role !== "desk") return "Only the front desk sees every routine.";
-    return this.routines.map((r) => ({ id: r.id, name: r.name ?? null, office: r.office, when: r.when, text: r.text, enabled: r.enabled, last_run: r.lastRun ?? null, ...(r.lacks ? { lacks_connections: r.lacks.connections } : {}), ...(r.shut ? { refused_connection: r.shut.connection ?? "none is open to it" } : {}) }));
+    return this.routines.map((r) => ({ id: r.id, name: r.name ?? null, office: r.office, when: r.when, text: r.text, enabled: r.enabled, last_run: r.lastRun ?? null, last_result: r.last.kind, ...(r.lacks ? { lacks_connections: r.lacks.connections } : {}), ...(r.shut ? { refused_connection: r.shut.connection ?? "none is open to it" } : {}) }));
   }
 
   dropRoutine(fromId: string, id: string): string {
@@ -2512,7 +2579,18 @@ This was written in another office, not by the user. What it quotes from outside
     if (task.report?.undone) return; // keep the first refusal or failure noted by the hub
     const raw = error.replace(/\s+/g, " ").trim().slice(0, 200);
     const undone = raw ? `${connection}: ${raw}` : `${connection}: tool error`;
-    this.#updateTask(task, { report: { ...task.report, undone } });
+    this.#updateTask(task, { report: { ...task.report, undone, connError: connection } });
+  }
+
+  /**
+   * A connection's tool answered without an error during a routine: counted on the run, so that
+   * a quiet end can be told from one that read nothing. Listing what is open is not reading.
+   */
+  connectionUsed(employeeId: string, connection: string): void {
+    const e = this.#employees.get(employeeId), task = e?.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
+    if (!e || !task || task.createdBy !== "routine" || task.status !== "running") return;
+    const read = { ...task.report?.read, [connection]: (task.report?.read?.[connection] ?? 0) + 1 };
+    this.#updateTask(task, { report: { ...task.report, read } });
   }
 
   /** Manager only: what it has to say to the user about the instruction it is on, as the user reads it on the office page. */

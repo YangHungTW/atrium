@@ -95,7 +95,7 @@ test("a routine's run in which a connection was shut to the post is not done, ho
 
     // It asks for the chat and is refused: the hub notes it on the run, there and then.
     assert.match(await w.tool("use_connection", holder.id, { connection: "line", tool: "get_unread_digest" }), /Refused: no connection "line" is open to your office/);
-    assert.deepEqual((await runs())[0].report, { routineId: routine.id, from: "LINE", undone: 'The connection "line" is not open to LINE: the user opens it on the Connect page.', refused: { connection: "line" } });
+    assert.deepEqual((await runs())[0].report, { routineId: routine.id, from: "LINE", counted: true, undone: 'The connection "line" is not open to LINE: the user opens it on the Connect page.', refused: { connection: "line" } });
     // It answers as if there were nothing new. The first run not done is told all the same.
     assert.match(await w.tool("answer_user", holder.id, { text: "Nothing new.", quiet: true }), /The user has it/);
     await end();
@@ -126,7 +126,7 @@ test("a routine's run in which a connection was shut to the post is not done, ho
     await end();
     all = await runs();
     assert.equal(all[2].quiet, true);
-    assert.deepEqual(all[2].report, { routineId: routine.id, from: "LINE" }, "no reason, nothing for the user to do");
+    assert.deepEqual(all[2].report, { routineId: routine.id, from: "LINE", counted: true, read: { line: 1 } }, "no reason, nothing for the user to do");
 
     // A name nobody has, beside what is open, is a slip and no reason; so is anything outside a routine.
     holder = await round(10, 30);
@@ -137,7 +137,7 @@ test("a routine's run in which a connection was shut to the post is not done, ho
     await end();
     all = await runs();
     assert.equal(all[3].quiet, undefined);
-    assert.deepEqual(all[3].report, { routineId: routine.id, from: "LINE", needs: "Sign in to the chat again.", undone: "The chat service did not answer" });
+    assert.deepEqual(all[3].report, { routineId: routine.id, from: "LINE", counted: true, needs: "Sign in to the chat again.", undone: "The chat service did not answer" });
     // Quiet the next time, and what the user has to do stays with it.
     holder = await round(11, 0);
     await w.tool("answer_user", holder.id, { text: "Still not.", quiet: true, undone: "The chat service did not answer", needs: "Sign in to the chat again." });
