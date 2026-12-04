@@ -175,6 +175,31 @@ html, body { overscroll-behavior-x: none; }
 .skipped .do { margin-top: 4px; }
 .skipped { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: 13px; line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
 .rep .more { margin-top: 6px; color: var(--muted); font-size: 12px; }
+/* What each routine's last run came to, above the reports: a line each that may break, and why under it. */
+.lately { margin: 4px 0 10px; min-width: 0; }
+.lately > summary, .rs > summary { list-style: none; cursor: pointer; min-width: 0; }
+.lately > summary::-webkit-details-marker, .rs > summary::-webkit-details-marker { display: none; }
+.lately > summary h3 { display: inline; margin: 0; font-size: 14px; }
+.rs { border-top: 1px solid var(--line); min-width: 0; }
+.rs > summary { padding: 8px 0; }
+.rs-head { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
+.rs-head > * { min-width: 0; }
+.rs-name { flex: none; max-width: 100%; }
+.rs-status { font-weight: 600; }
+.rs-status.ok, .rs-status.muted { font-weight: 400; }
+.rs-status.warn { color: var(--warn); }
+.rs-status.bad { color: var(--bad); }
+.rs-status a { color: inherit; display: inline-block; padding: 4px 0; }
+.rs-meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.rs-meta.bad { color: var(--bad); }
+.dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); } .dot.info { background: var(--accent); }
+.rs .undone, .rs .skipped, .rlast .undone { margin: 6px 0 0; }
+.rs .do a, .rlast .do a { display: inline-flex; align-items: center; min-height: 44px; }
+.rs-today { padding: 0 0 8px 19px; font-size: 13px; min-width: 0; }
+.rs-run { display: flex; gap: 10px; align-items: baseline; padding: 3px 0; min-width: 0; overflow-wrap: anywhere; }
+.rs-run > span { min-width: 0; }
+.rlast { margin-top: 4px; min-width: 0; }
 .rep[open] .more { display: none; }
 .rep .body { padding: 2px 14px 12px; border-top: 1px solid var(--line); font-size: 14.5px; max-width: 70ch; }
 .rep .body .md { line-height: 1.7; }
@@ -2382,20 +2407,90 @@ function whyUndone(t, post) {
   if (shut) return { why: "No connection is open to " + post + ".", todo: "Open the one it needs to " + post + " on the Connect page.", connect: true };
   return { why: r.undone || "", todo: r.needs || "", connect: false };
 }
+// ---- what each routine's last run came to ---------------------------------------------------
 /**
- * The routines whose last run did not do its work, which is not "nothing new": for each, how
- * often that was so today and the run it was last so in. It stays until a run does its work.
+ * A routine's last run in words, from what the hub says of it (`r.last`): its tone, what it came
+ * to, and, when it did not do its work, why and what the user has to do (`connect`: that is done
+ * on the Connect page). A post is named in full ("助理 · LINE"), so that it is found there.
  */
-function undoneRuns(runs, nameOf, today) {
-  const by = new Map();
-  for (const t of runs) {
-    if (t.status !== "done" && t.status !== "failed") continue;
-    const k = nameOf(t), s = by.get(k) || { name: k, n: 0, last: null };
-    if (t.report?.undone && new Date(t.updatedAt).toDateString() === today) s.n++;
-    if (!s.last || t.updatedAt > s.last.updatedAt) s.last = t;
-    by.set(k, s);
+function lastSaid(r) {
+  const l = r.last || { kind: "none" }, post = l.officeLabel || r.office || "";
+  const read = Object.keys(l.read || {}).filter((c) => l.read[c] > 0);
+  const again = "See the failed report below, or press Run now on the routine to try again.";
+  switch (l.kind) {
+    case "running": return { tone: "info", status: "Running now" };
+    // Older runs did not count what they read: their quiet end is taken at its word.
+    case "quiet": return { tone: "ok", status: read.length ? "Looked at " + read.join(", ") + ", nothing for you" : "Nothing new" };
+    case "quiet_unread": return { tone: "warn", status: "Ended quietly, but read no connection this time" };
+    case "reported": return { tone: "ok", status: "Reported", taskId: l.taskId };
+    case "refused": {
+      const c = l.refused && l.refused.connection;
+      if (c && l.refused.noTools) return { tone: "bad", status: "Could not read " + c, why: "The connection " + c + " is open to " + post + ", but has no tools open.", todo: "Open the reading tools for " + c + " on the Connect page.", connect: true };
+      if (c) return { tone: "bad", status: "Could not read " + c, why: "The connection " + c + " is not open to " + post + ".", todo: "Tick it for " + post + " on the Connect page; that can be done once signed in on this computer or the local network.", connect: true };
+      return { tone: "bad", status: "Could not read any connection", why: "No connection is open to " + post + ".", todo: "Tick the one it needs for " + post + " on the Connect page; that can be done once signed in on this computer or the local network.", connect: true };
+    }
+    case "conn_error": return l.connError
+      ? { tone: "bad", status: "Connection error", why: l.undone || "", todo: "On the Connect page, test " + l.connError + " again on this computer, or sign in to it again.", connect: true }
+      : { tone: "bad", status: "Connection error", why: l.undone || "", todo: again };
+    case "failed": return { tone: "bad", status: "Failed", why: "It ended without doing its work or saying why (no report, or out of time).", todo: again };
+    case "not_given": {
+      const said = whyUndone({ report: { notGiven: { ...l.notGiven, office: post } } }, post);
+      return { tone: "bad", status: "Not given to anyone", why: said.why, todo: said.todo };
+    }
+    case "spent": return { tone: "bad", status: "Usage limit used up", why: l.spent ? spentText(l.spent) : "", todo: "It starts again by itself once the usage resets." };
+    default: return { tone: "muted", status: "No run yet" };
   }
-  return [...by.values()].filter((s) => s.last.report?.undone);
+}
+/** Why a run did not do its work and what to do, written out under its line: nothing has to be opened to read it. */
+function saidWhy(s) {
+  if (!s.why && !s.todo) return null;
+  return h("div", { class: "undone" },
+    s.why ? h("div", {}, s.why) : null,
+    s.todo ? h("div", { class: "do" }, "For you to do: ", s.todo, s.connect ? [" ", h("a", { href: "/connect" }, "Open the Connect page")] : null) : null);
+}
+/** A routine left out while its usage is used up says so itself; its last run's "usage used up" is then not said twice. */
+const skippedNow = (r) => Boolean(r.skipped && r.skipped.until > Date.now());
+/** What a routine's last run came to, in one line that may break: its state, when, how often today, and when it runs next. */
+function lastHead(r, s, lead) {
+  const l = r.last || {};
+  return h("div", { class: "rs-head" },
+    h("span", { class: "dot " + s.tone, "aria-hidden": "true" }),
+    lead,
+    h("span", { class: "rs-status " + s.tone }, s.taskId ? h("a", { href: "#rep-" + s.taskId, onclick: (e) => { e.preventDefault(); e.stopPropagation(); openReport(s.taskId); } }, s.status) : s.status),
+    l.at ? h("span", { class: "rs-meta" }, clock(l.at)) : null,
+    l.kind && l.kind !== "none" ? h("span", { class: "rs-meta" }, (l.todayQuiet || 0) + " quiet today") : null,
+    l.todayUndone ? h("span", { class: "rs-meta bad" }, l.todayUndone + " not done today") : null,
+    r.next ? h("span", { class: "rs-meta" }, "next run " + clock(r.next)) : null);
+}
+/**
+ * One routine among the routines lately: its line, why and what to do when its last run did not
+ * do its work, and, opened, each of today's runs that ended quietly with what it said. Shown
+ * only: a quiet run asks nothing and is never counted as unread.
+ */
+function lately(r, runs) {
+  const s = lastSaid(r), key = "rs-" + r.id, today = new Date().toDateString();
+  const quiet = runs.filter((t) => t.report?.routineId === r.id && ended(t) && (t.quiet || t.report?.quietly) && !t.report?.undone && new Date(t.updatedAt).toDateString() === today).sort((a, b) => a.updatedAt - b.updatedAt);
+  return h("details", { class: "rs " + s.tone, open: shownTasks.get(key) ?? false, ontoggle: (e) => shownTasks.set(key, e.target.open) },
+    h("summary", {}, lastHead(r, s, h("strong", { class: "rs-name" }, r.name || r.office)), skippedNow(r) ? skippedNote(r) : saidWhy(s)),
+    h("div", { class: "rs-today" }, quiet.length
+      ? quiet.map((t) => h("div", { class: "rs-run" }, h("span", { class: "rs-meta" }, clock(t.updatedAt)), h("span", {}, gist(t) || "Nothing new")))
+      : h("div", { class: "muted" }, "No run ended quietly today.")));
+}
+/** The routines that are on where the user is looking, each with its last run: what is quiet is told from what is broken. */
+function routinesLately(runs) {
+  const list = (D.routines || []).filter((r) => r.enabled && here(r));
+  if (!list.length) return null;
+  return h("details", { class: "lately", open: shownTasks.get("lately") ?? true, ontoggle: (e) => shownTasks.set("lately", e.target.open) },
+    h("summary", {}, h("h3", {}, "Routines lately")),
+    list.map((r) => lately(r, runs)));
+}
+/** The card of a report, opened and brought into view: where "Reported" leads. */
+function openReport(id) {
+  shownTasks.set("rep-" + id, true);
+  const card = document.getElementById("rep-" + id);
+  if (!card) return;
+  card.open = true;
+  card.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 function unreadReports() {
   if (!D) return [];
@@ -2403,29 +2498,18 @@ function unreadReports() {
   return found().filter((t) => ended(t) && !t.quiet && !isRead(t, readIds, D.readBefore));
 }
 function reports() {
-  const all = found();
-  if (!all.length) return null;
+  const all = found(), routinesNow = routinesLately(all);
+  if (!all.length && !routinesNow) return null;
   const fresh = new Set(unreadReports().map((t) => t.id)), told = all.filter((t) => !t.quiet && ended(t)), going = all.filter((t) => t.status === "running" || t.status === "queued");
-  // Today's runs that found nothing, by routine: how often, and when last.
-  const today = new Date().toDateString(), still = new Map();
-  for (const t of all) if (t.quiet && !t.report?.undone && ended(t) && new Date(t.updatedAt).toDateString() === today) { const k = routineOf(t), s = still.get(k) || { n: 0, last: 0 }; s.n++; s.last = Math.max(s.last, t.updatedAt); still.set(k, s); }
   // Read is not done: what the user has to do stays marked until they say it is dealt with.
   const owed = (t) => Boolean(t.report?.needs) && !readIds.has("did:" + t.id);
   const todo = told.filter(owed).length;
-  // Runs that did not do their work are no "nothing new": counted apart, with the last reason and what to do, for as long as it lasts.
-  const undone = undoneRuns(all, routineOf, today).map((s) => {
-    const said = whyUndone(s.last, D.office.offices.find((o) => o.id === s.last.officeId)?.name || s.name);
-    return h("div", { class: "undone" },
-      h("div", { class: "head" }, pill(s.name, "info"), h("span", {}, s.n ? "not done " + s.n + " times today, last at " + clock(s.last.updatedAt) : "not done at its last run, " + clock(s.last.updatedAt))),
-      said.why ? h("div", {}, said.why) : null,
-      said.todo ? h("div", { class: "do" }, tr("For you to do") + "：" + tr(said.todo), said.connect ? [" ", h("a", { href: "/connect" }, "Open the Connect page")] : null) : null);
-  });
   const card = (t) => {
     const isNew = fresh.has(t.id), needs = t.report?.needs;
     const said = t.report?.undone ? whyUndone(t, D.office.offices.find((o) => o.id === t.officeId)?.name || routineOf(t)) : null, why = said?.why || "";
     // Not given to anyone: a short heading, the reason under it once, and what to do about it.
     const not = t.report?.notGiven;
-    return h("details", { class: "rep" + (isNew ? " fresh" : "") + (owed(t) ? " todo" : ""), open: shownTasks.get("rep-" + t.id) ?? false,
+    return h("details", { class: "rep" + (isNew ? " fresh" : "") + (owed(t) ? " todo" : ""), id: "rep-" + t.id, open: shownTasks.get("rep-" + t.id) ?? false,
       ontoggle: (e) => { shownTasks.set("rep-" + t.id, e.target.open); if (e.target.open && isNew) markRead([t.id]); } },
       h("summary", {},
         h("div", { class: "tags" }, pill(routineOf(t), "info"), t.report?.manual ? pill("run by hand") : null, (t.report?.tags || []).map((x) => pill(x)), isNew ? pill("new", "ok") : null, t.status === "failed" ? pill("failed", "bad") : null, t.report?.undone ? pill("not done", "bad") : null, t.report?.spent ? pill("usage limit", "bad") : null,
@@ -2442,12 +2526,11 @@ function reports() {
     h("div", { class: "row" }, h("h2", { class: "grow" }, "Reports"),
       todo ? pill(todo + " for you to do", "warn") : null, fresh.size ? pill(fresh.size + " new", "info") : null,
       fresh.size ? h("button", { class: "small", onclick: () => markRead([...fresh]) }, "Mark all read") : null),
+    // What each routine here came to, before the reports: quiet is told from broken, and why it is broken is said once, there.
+    routinesNow,
     going.map((t) => h("div", { class: "line small" }, pill(routineOf(t), "info"), h("span", { class: "grow muted" }, (t.assigneeName ? t.assigneeName + " · " : "") + tr("working on it")))),
-    D.routines.filter((r) => all.some((t) => t.report?.routineId === r.id)).map(skippedNote),
-    undone,
     told.length ? told.slice(0, reportsShown).map(card) : h("div", { class: "muted" }, "Nothing to read yet."),
-    told.length > reportsShown ? h("button", { class: "small", onclick: () => { reportsShown += 10; painted = null; paint(); } }, "Show older") : null,
-    still.size ? h("div", { class: "muted small", style: "margin-top:8px" }, [...still].map(([k, s]) => h("div", {}, k + ": nothing new " + s.n + " times today, last at " + clock(s.last)))) : null);
+    told.length > reportsShown ? h("button", { class: "small", onclick: () => { reportsShown += 10; painted = null; paint(); } }, "Show older") : null);
 }
 
 function work() {
@@ -2895,8 +2978,15 @@ function routineRow(r, where) {
         h("button", { class: "small", title: "Give it to its office now", onclick: () => act(() => api("/api/routines/run", { id: r.id }), "Given to " + r.office + ".") }, "Run now"),
         h("button", { class: "small danger", onclick: () => act(() => api("/api/routines/remove", { id: r.id }), "Dropped.") }, "Drop"))),
     h("div", { class: "what small" }, (where ? r.office + ": " : "") + r.text),
+    r.last ? lastLine(r) : null,
     r.skipped ? skippedNote(r) : null,
-    r.shut || r.lacks ? reachNotes(r) : null);
+    // A refused connection is said by the last run's line when there is one; a hub without it still says it here.
+    (r.shut && !r.last) || r.lacks ? reachNotes(r.last ? { ...r, shut: undefined } : r) : null);
+}
+/** On a routine's row: what its last run came to, and, when it did not do its work, why and what to do. */
+function lastLine(r) {
+  const s = lastSaid(r);
+  return h("div", { class: "rlast small" }, lastHead(r, s, h("span", { class: "muted" }, "Last run")), skippedNow(r) ? null : saidWhy(s));
 }
 
 /** Under the rooms, looking at all of them: where another office is opened. */

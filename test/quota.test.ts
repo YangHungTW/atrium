@@ -357,7 +357,7 @@ test("the page: a routine left out for a usage limit says so and when it runs ag
   assert.equal(text(made("zh-TW").skippedNote(rModel)!), "分析 因 Claude Code (Fable) 額度用完跳過，12:20 後恢復執行。");
   assert.equal(made("en").skippedNote({ ...r, skipped: { ...r.skipped, until: Date.now() - 1 } }), null);
   assert.equal(made("en").skippedNote({ id: "r2", name: "Mail" }), null);
-  assert.match(page, /D\.routines\.filter\(\(r\) => all\.some\(\(t\) => t\.report\?\.routineId === r\.id\)\)\.map\(skippedNote\)/, "among the reports of its office");
+  assert.match(fn("lately"), /skippedNow\(r\) \? skippedNote\(r\) : saidWhy\(s\)/, "among the routines lately, on its line, in place of its last run's usage note");
   assert.match(fn("routineRow"), /r\.skipped \? skippedNote\(r\) : null/, "and on its own row");
   // It breaks its lines on a narrow screen.
   assert.match(rule(".skipped"), /min-width: 0/);

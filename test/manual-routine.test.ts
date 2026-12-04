@@ -181,7 +181,7 @@ function reports(tasks: object[], lang = "en"): Node {
   const D = { routines: [{ id: "r1", name: "LINE" }], office: { offices: [{ id: "p1", name: "LINE" }] }, readBefore: 0 };
   const consts = ["const routineOf = ", "const gist = ", "const ended = ", "const handDone = "].map((c) => page.split("\n").find((l) => l.startsWith(c)) ?? "").join("\n");
   const made = new Function("D", "h", "tr", "pill", "clock", "found", "unreadReports", "readIds", "shownTasks", "markRead", "answerOf", "paint",
-    `let reportsShown = 10, painted = null;\nconst label = (id) => id;\n${consts}\n${fn("ending")}\n${fn("spentText")}\n${fn("skippedNote")}\n${fn("whyUndone")}\n${fn("undoneRuns")}\n${fn("reports")}; return reports();`)(
+    `let reportsShown = 10, painted = null;\nconst label = (id) => id;\n${consts}\n${fn("ending")}\n${fn("spentText")}\n${fn("skippedNote")}\n${fn("whyUndone")}\n${fn("routinesLately")}\nconst here = () => true;\n${fn("reports")}; return reports();`)(
     D, h, tr, (t: string, kind: string) => h("span", { class: "pill " + (kind || "") }, t), () => "19:00", () => tasks, () => [], new Set(), new Map(), () => {}, () => h("div", null, "…"), () => {}) as Node;
   I18N.lang = "en";
   return made;
@@ -197,7 +197,7 @@ test("the page: a quiet run by hand has its card, marked and said to be done; a 
   assert.match(text(cards(en)[0]), /run by hand/);
   assert.match(text(cards(en)[0]), /This run by hand is done: 沒有新的事/, "an English colon in English");
   assert.doesNotMatch(text(cards(en)[0]), /done：/);
-  assert.match(text(en), /LINE: nothing new 1 times today/, "the clock's quiet run is counted as before");
+  assert.doesNotMatch(text(en), /nothing new \d+ times today/, "the clock's quiet run has no line of its own at the bottom: the routines lately say it");
   const zh = text(cards(reports([byHand], "zh-TW"))[0]);
   assert.match(zh, /手動執行/);
   assert.match(zh, /這次手動執行已完成：沒有新的事/);
@@ -235,10 +235,8 @@ test("the page: a run by hand not given to anyone says why once, in Chinese on a
     assert.equal(text(summary).split(why).length - 1, 1, `the reason once on the card: ${why}`);
     assert.equal(text(all(summary).find((n) => String(n.attrs.class).startsWith("needs"))!), "要你處理：" + todo);
     assert.doesNotMatch(text(summary), /has no manager|is offline|is in error|Nobody could|being staffed|hub's English|For you to do|not given|run by hand/, "no English left");
-    // The notice of runs not done above the cards says the same, in Chinese.
-    const notice = all(page).find((n) => n.attrs.class === "undone")!;
-    assert.match(text(notice), new RegExp(why.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    assert.match(text(notice), new RegExp("要你處理：" + todo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    // No second red box above the cards: what a routine came to is said on its own line among the routines lately (routine-status-ui.test.ts).
+    assert.equal(all(page).filter((n) => n.attrs.class === "undone").length, 0);
   }
   // What hiring said, kept in its own words, is in the card's body; the others say nothing ran.
   const nobody = cards(reports([not("n", { kind: "nobody", office: "LINE", detail: "Claude Code: not signed in" })], "zh-TW"))[0];

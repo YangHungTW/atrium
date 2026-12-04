@@ -234,17 +234,20 @@ test("use_connection returning isError or throwing marks the routine run undone 
     assert.equal(runs[1].report?.undone, expectedUndone);
     assert.equal(runs[1].quiet, true, "repeat error stays quiet but keeps undone");
 
-    // On the page, neither run counts as "nothing new", and both the banner and the run's card show the error reason.
+    // On the page, neither run counts as "nothing new": the routine's line says the error and what to do, and the run's card shows the reason.
+    const routine = { id: runs[0].report!.routineId, name: "LINE", enabled: true, last: { kind: "conn_error", at: at(2), todayQuiet: 0, todayUndone: 2, officeLabel: "LINE", undone: expectedUndone, connError: "line", taskId: runs[1].id } };
     const rendered = card([
       { ...runs[0], updatedAt: at(1) },
       { ...runs[1], updatedAt: at(2) },
-    ], "zh-TW");
-    const notice = all(rendered).find((n) => String(n.attrs.class) === "undone")!;
-    assert.ok(notice);
-    assert.match(text(notice), /今天沒做成 2 次/);
-    assert.match(text(notice), /LINE session revoked/);
+    ], "zh-TW", [routine]);
+    const notice = all(rendered).filter((n) => String(n.attrs.class) === "undone");
+    assert.equal(notice.length, 1, "one red box for the one trouble");
+    assert.match(text(rendered), /連線出錯/);
+    assert.match(text(rendered), /今天沒做成 2 次/);
+    assert.match(text(notice[0]), /LINE session revoked/);
+    assert.match(text(notice[0]), /到「連接」頁在本機重新測試或重新登入 line。/);
     assert.doesNotMatch(text(rendered), /沒有新消息|nothing new/);
-    const repCards = all(rendered).filter((n) => n.tag === "details");
+    const repCards = reps(rendered);
     assert.equal(repCards.length, 1);
     const whyBox = all(repCards[0]).find((n) => String(n.attrs.class) === "why")!;
     assert.ok(whyBox, "the run card shows the undone reason beside the run");
@@ -280,78 +283,72 @@ type Node = { tag: string; attrs: Record<string, unknown>; kids: (Node | string)
 const text = (n: Node | string): string => (typeof n === "string" ? n : n.kids.map(text).join(""));
 const all = (n: Node): Node[] => [n, ...n.kids.flatMap((k) => (typeof k === "string" ? [] : all(k)))];
 
-/** The Reports card of a post, from its routine's runs of today, in the language asked for. */
-function card(tasks: object[], lang = "en"): Node {
+/** The Reports card of a post, from its routine's runs of today and its routines (with what the hub says of their last run), in the language asked for. */
+function card(tasks: object[], lang = "en", routines: object[] = [{ id: "r1", name: "LINE" }]): Node {
   I18N.lang = lang;
   const tr = (s: string) => I18N.tr(s);
   // As the page's `h`: text is put in the language in use on its way to the screen.
   const h = (tag: string, attrs: Record<string, unknown> | null, ...kids: unknown[]): Node => ({ tag, attrs: attrs ?? {}, kids: (kids.flat(Infinity).filter((k) => k != null && k !== false) as (Node | string)[]).map((k) => (typeof k === "string" ? tr(k) : k)) });
-  const D = { routines: [{ id: "r1", name: "LINE" }], office: { offices: [{ id: "p1", name: "LINE" }] }, readBefore: 0 };
-  const consts = ["const routineOf = ", "const gist = ", "const ended = ", "const handDone = "].map((c) => page.split("\n").find((l) => l.startsWith(c)) ?? "").join("\n");
+  const D = { routines, office: { offices: [{ id: "p1", name: "LINE" }] }, readBefore: 0 };
+  const consts = ["const routineOf = ", "const gist = ", "const ended = ", "const handDone = ", "const skippedNow = "].map((c) => page.split("\n").find((l) => l.startsWith(c)) ?? "").join("\n");
+  const fns = ["ending", "spentText", "skippedNote", "whyUndone", "lastSaid", "saidWhy", "lastHead", "lately", "routinesLately", "openReport", "reports"].map(fn).join("\n");
   const made = new Function("D", "h", "tr", "pill", "clock", "found", "unreadReports", "readIds", "shownTasks", "markRead", "answerOf", "paint",
-    `let reportsShown = 10, painted = null;\nconst label = (id) => id;\n${consts}\n${fn("ending")}\n${fn("spentText")}\n${fn("skippedNote")}\n${fn("whyUndone")}\n${fn("undoneRuns")}\n${fn("reports")}; return reports();`)(
+    `let reportsShown = 10, painted = null;\nconst label = (id) => id;\nconst here = () => true;\n${consts}\n${fns}; return reports();`)(
     D, h, tr, (t: string, kind: string) => h("span", { class: "pill " + (kind || "") }, t), () => "19:00", () => tasks, () => [], new Set(), new Map(), () => {}, () => h("div", null, "…"), () => {}) as Node;
   I18N.lang = "en";
   return made;
 }
+/** The report cards in it (the routines lately are details too). */
+const reps = (n: Node) => all(n).filter((x) => x.tag === "details" && String(x.attrs.class).startsWith("rep"));
 const at = (hour: number, min = 0) => { const d = new Date(); d.setHours(hour, min, 0, 0); return d.getTime(); };
 const run = (hour: number, more: object) => ({ id: "t" + hour, status: "done", createdBy: "routine", officeId: "p1", updatedAt: at(hour), summary: "x", ...more });
 const shut = { routineId: "r1", from: "LINE", undone: 'The connection "line" is not open to LINE: the user opens it on the Connect page.', refused: { connection: "line" } };
+const routine = (last: object) => ({ id: "r1", name: "LINE", enabled: true, office: "LINE", last: { todayQuiet: 0, todayUndone: 0, officeLabel: "助理 · LINE", at: at(3), ...last } });
 
-test("the page: runs not done are counted apart from runs that found nothing, with the last reason and what to do", () => {
+test("the page: a routine not done says it once, on its line among the routines lately, with the post's full name and what to do", () => {
   const tasks = [run(0, { quiet: true, report: { routineId: "r1", from: "LINE" } }), run(1, { report: shut }), run(2, { quiet: true, report: shut }), run(3, { quiet: true, report: shut })];
-  const made = card(tasks);
+  const r = routine({ kind: "refused", refused: { connection: "line" }, todayQuiet: 1, todayUndone: 3, taskId: "t3" });
+  const made = card(tasks, "en", [r]);
   const notice = all(made).filter((n) => String(n.attrs.class) === "undone");
-  assert.equal(notice.length, 1);
-  assert.equal(text(notice[0]), "LINEnot done 3 times today, last at 19:00The connection line is not open to LINE.For you to do：Open it to LINE on the Connect page. Open the Connect page");
+  assert.equal(notice.length, 1, "no second red box above the reports");
+  assert.equal(text(notice[0]), "The connection line is not open to 助理 · LINE.For you to do: Tick it for 助理 · LINE on the Connect page; that can be done once signed in on this computer or the local network. Open the Connect page");
   assert.equal(all(notice[0]).find((n) => n.tag === "a")!.attrs.href, "/connect");
-  assert.match(text(made), /LINE: nothing new 1 times today, last at 19:00/, "the one run that did read is all that found nothing");
-  assert.doesNotMatch(text(made), /nothing new [234] times/);
+  assert.match(text(made), /Could not read line/);
+  assert.match(text(made), /3 not done today/);
+  assert.doesNotMatch(text(made), /nothing new \d+ times/, "the gray line at the bottom is gone");
   // The run that was told has its card, marked.
-  const cards = all(made).filter((n) => n.tag === "details");
+  const cards = reps(made);
   assert.equal(cards.length, 1);
   assert.match(text(cards[0]), /not done/);
 
   // In Chinese, whole.
-  const zh = text(all(card(tasks, "zh-TW")).find((n) => String(n.attrs.class) === "undone")!);
-  assert.equal(zh, "LINE今天沒做成 3 次，最近一次 19:00line 連線沒有開給「LINE」。要你處理：到「連接」頁把它勾給「LINE」。 開啟「連接」頁");
-  I18N.lang = "zh-TW";
-  for (const said of ["not done", "not done 12 times today, last at 12/1 09:30", "not done at its last run, 12/1 22:00", "No connection is open to LINE.", "Open the one it needs to LINE on the Connect page."]) assert.match(I18N.tr(said), /[一-鿿]/, said);
-  I18N.lang = "en";
+  const zh = text(all(card(tasks, "zh-TW", [r])).find((n) => String(n.attrs.class) === "undone")!);
+  assert.equal(zh, "line 連線沒有開給「助理 · LINE」。要你處理：到「連接」頁把它勾給「助理 · LINE」，在本機或區網登入後才能勾。 開啟「連接」頁");
 
-  // The holder's own reason, and what it asked of the user.
-  const own = card([run(1, { quiet: true, report: { routineId: "r1", undone: "The chat service did not answer", needs: "Sign in to the chat again." } })]);
-  const said = all(own).find((n) => String(n.attrs.class) === "undone")!;
-  assert.equal(text(said), "LINEnot done 1 times today, last at 19:00The chat service did not answerFor you to do：Sign in to the chat again.");
-  assert.equal(all(said).filter((n) => n.tag === "a").length, 0);
-  assert.doesNotMatch(text(own), /nothing new/);
-
-  // Connection open to the post, but with zero tools opened: distinct reason and todo in both languages.
+  // Connection open to the post, but with zero tools opened: its own reason and what to do, in both languages.
+  const nt = routine({ kind: "refused", refused: { connection: "line", noTools: true }, todayUndone: 1 });
   const noToolsReport = { routineId: "r1", from: "LINE", undone: 'The connection "line" is open to LINE, but has no tools open: the user opens its reading tools on the Connect page.', refused: { connection: "line", noTools: true } };
-  const ntEn = card([run(1, { report: noToolsReport })], "en");
-  const ntEnBox = all(ntEn).find((n) => String(n.attrs.class) === "undone")!;
-  assert.equal(text(ntEnBox), "LINEnot done 1 times today, last at 19:00The connection line is open to LINE, but has no tools open.For you to do：Open the reading tools for line on the Connect page. Open the Connect page");
-  assert.equal(text(all(ntEn).find((n) => String(n.attrs.class) === "why")!), "The connection line is open to LINE, but has no tools open.");
-  const ntZh = card([run(1, { report: noToolsReport })], "zh-TW");
-  const ntZhBox = all(ntZh).find((n) => String(n.attrs.class) === "undone")!;
-  assert.equal(text(ntZhBox), "LINE今天沒做成 1 次，最近一次 19:00line 連線已經開給「LINE」，但一個工具都沒有開。要你處理：到「連接」頁打開 line 要用的讀取工具 開啟「連接」頁");
+  const ntEn = card([run(1, { report: noToolsReport })], "en", [nt]);
+  assert.equal(text(all(ntEn).find((n) => String(n.attrs.class) === "undone")!), "The connection line is open to 助理 · LINE, but has no tools open.For you to do: Open the reading tools for line on the Connect page. Open the Connect page");
+  assert.equal(text(all(ntEn).find((n) => String(n.attrs.class) === "why")!), "The connection line is open to LINE, but has no tools open.", "the card says it as it was then");
+  const ntZh = card([run(1, { report: noToolsReport })], "zh-TW", [nt]);
+  assert.equal(text(all(ntZh).find((n) => String(n.attrs.class) === "undone")!), "line 連線已經開給「助理 · LINE」，但一個工具都沒有開。要你處理：到「連接」頁打開 line 要用的讀取工具。 開啟「連接」頁");
   assert.equal(text(all(ntZh).find((n) => String(n.attrs.class) === "why")!), "line 連線已經開給「LINE」，但一個工具都沒有開。");
 });
 
-test("the page: it stays until a run does its work; runs that read and found nothing are shown as before", () => {
-  // Done again: the notice is gone, and the count of nothing new is of the runs that read.
-  const mended = card([run(1, { quiet: true, report: shut }), run(2, { quiet: true, report: { routineId: "r1" } })]);
+test("the page: once a run does its work the red box is gone, and runs that read and found nothing are said on the routine's line", () => {
+  const mended = card([run(1, { quiet: true, report: shut }), run(2, { quiet: true, report: { routineId: "r1", read: { line: 1 }, summary: "沒有新的事" } })], "en", [routine({ kind: "quiet", read: { line: 1 }, todayQuiet: 1, todayUndone: 1 })]);
   assert.equal(all(mended).filter((n) => String(n.attrs.class) === "undone").length, 0);
-  assert.match(text(mended), /LINE: nothing new 1 times today, last at 19:00/);
-  // Nothing ever undone: what is made is what was made before there was such a thing.
+  assert.match(text(mended), /Looked at line, nothing for you/);
+  assert.match(text(mended), /1 quiet today/);
+  // Nothing to read: the routines lately, then that there is nothing to read; no gray line at the bottom.
   const quiet = [run(1, { quiet: true, report: { routineId: "r1" } }), run(2, { quiet: true, report: { routineId: "r1" } })];
-  const plain = card(quiet);
+  const plain = card(quiet, "en", [routine({ kind: "quiet", todayQuiet: 2 })]);
   assert.equal(all(plain).filter((n) => String(n.attrs.class) === "undone").length, 0);
-  assert.deepEqual(plain.kids.map((k) => text(k)), ["Reports", "Nothing to read yet.", "LINE: nothing new 2 times today, last at 19:00"]);
-  // Not done yesterday and not run since: still said, without a count of today.
-  const y = Date.now() - 36 * 3600 * 1000;
-  const old = card([{ ...run(1, { quiet: true, report: shut }), updatedAt: y }]);
-  assert.match(text(all(old).find((n) => String(n.attrs.class) === "undone")!), /not done at its last run, 19:00/);
+  assert.deepEqual(plain.kids.map((k) => (typeof k === "string" ? "" : String(k.attrs.class ?? k.tag))), ["row", "lately", "muted"]);
+  assert.equal(text(plain.kids.at(-1)!), "Nothing to read yet.");
+  // A routine that is off is not among them; with no runs and none on, there is no card at all.
+  assert.equal(card([], "en", [{ ...routine({ kind: "none" }), enabled: false }]), null);
 });
 
 test("the page's rules: the notice breaks its lines and its head wraps, so nothing runs past a narrow screen", () => {

@@ -191,7 +191,7 @@ test("the page: a routine whose last run was refused a connection says which, an
   assert.equal(text(shut), "Its last run was refused, 09:30The connection line is not open to LINE.Open it to LINE on the Connect page. Open the Connect page");
   assert.equal(text(all(row({ ...base, shut: { connection: "line", at: 1 } }, "zh-TW")).find((n) => n.attrs.class === "undone")!), "最近一次執行被拒（09:30）line 連線沒有開給「LINE」。到「連接」頁把它勾給「LINE」。 開啟「連接」頁");
   assert.equal(text(all(row({ ...base, shut: { connection: "line", noTools: true, at: 1 } }, "en")).find((n) => n.attrs.class === "undone")!), "Its last run was refused, 09:30The connection line is open to LINE, but has no tools open.Open the reading tools for line on the Connect page. Open the Connect page");
-  assert.equal(text(all(row({ ...base, shut: { connection: "line", noTools: true, at: 1 } }, "zh-TW")).find((n) => n.attrs.class === "undone")!), "最近一次執行被拒（09:30）line 連線已經開給「LINE」，但一個工具都沒有開。到「連接」頁打開 line 要用的讀取工具 開啟「連接」頁");
+  assert.equal(text(all(row({ ...base, shut: { connection: "line", noTools: true, at: 1 } }, "zh-TW")).find((n) => n.attrs.class === "undone")!), "最近一次執行被拒（09:30）line 連線已經開給「LINE」，但一個工具都沒有開。到「連接」頁打開 line 要用的讀取工具。 開啟「連接」頁");
   assert.match(text(all(row({ ...base, shut: { at: 1 } }, "en")).find((n) => n.attrs.class === "undone")!), /No connection is open to LINE\./);
   // Both at once: each has its own note, and they break their lines on a narrow screen.
   assert.equal(row({ ...base, shut: { connection: "line", at: 1 }, lacks: { from: "Social", connections: ["line"] } }, "en").kids.length, 4);

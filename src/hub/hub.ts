@@ -8,7 +8,7 @@ import type {
   Account, AgentAdapter, AgentEvent, Attachment, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, PublicAttachment, PublicPlan, PublicTask, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, RoutineLast, NotGiven, Skill, Referral, Refusal, Report } from "../core/types.ts";
 import { UploadError, type Uploads } from "./uploads.ts";
 import { refusedIn, rulesFor, type Refused } from "./refused.ts";
-import { due, parseWhen, whenText } from "./routines.ts";
+import { due, nextRun, parseWhen, whenText } from "./routines.ts";
 import { modelMatches, spent } from "./quota.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
@@ -771,10 +771,11 @@ export class Hub {
     if (latest > this.#readBefore) { this.#readBefore = latest; this.#opts.store.set("readBefore", latest); }
   }
 
-  get routines(): (Routine & { office: string; when: string; lacks?: { from: string; connections: string[] }; shut?: { connection?: string; noTools?: boolean; at: number }; last: RoutineLast })[] {
+  get routines(): (Routine & { office: string; when: string; lacks?: { from: string; connections: string[] }; shut?: { connection?: string; noTools?: boolean; at: number }; last: RoutineLast; next?: number })[] {
+    const now = new Date();
     return this.#routines.map((r) => {
-      const lacks = this.#lacks(r), shut = this.#shut(r);
-      return { ...r, office: this.officeName(r), when: whenText(r), ...(lacks ? { lacks } : {}), ...(shut ? { shut } : {}), last: this.#last(r) };
+      const lacks = this.#lacks(r), shut = this.#shut(r), next = nextRun(r, now);
+      return { ...r, office: this.officeName(r), when: whenText(r), ...(lacks ? { lacks } : {}), ...(shut ? { shut } : {}), last: this.#last(r, now), ...(next !== undefined ? { next } : {}) };
     });
   }
 

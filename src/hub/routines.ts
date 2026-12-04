@@ -69,3 +69,18 @@ export function due(r: Routine, now: Date): Pick<Routine, "lastRun" | "lastAt"> 
   // Older routines kept only the date: that day is done.
   return r.lastRun === today || (r.lastRun ?? "") >= key ? undefined : { lastRun: key };
 }
+
+/**
+ * When the routine is next given, to the minute, as the clock reads `due`: the first minute from
+ * `now` on (now itself when one is owed) within eight days; nothing when it is off or none comes.
+ * It is not marked as run here: what `due` would keep is left out.
+ */
+export function nextRun(r: Routine, now: Date): number | undefined {
+  if (!r.enabled) return undefined;
+  // Given on the sweep after its minute comes: an interval is counted from the minute it last ran in.
+  const at = r.lastAt === undefined ? r : { ...r, lastAt: r.lastAt - (r.lastAt % 60_000) };
+  const t = new Date(now);
+  t.setSeconds(0, 0);
+  for (let i = 0; i <= 8 * 24 * 60; i++, t.setMinutes(t.getMinutes() + 1)) if (due(at, t)) return t.getTime();
+  return undefined;
+}
