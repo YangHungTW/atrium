@@ -93,6 +93,8 @@ body.settingsview #scene { display: none !important; }
 .page.alone { grid-template-columns: minmax(0, 1fr); max-width: 960px; }
 #settings > .row:first-child h2 { margin: 0; font-size: 18px; }
 .tabs b { margin-left: 6px; font-size: 11px; background: var(--accent); color: #fff; border-radius: 999px; padding: 0 6px; line-height: 17px; }
+.tabs button { white-space: nowrap; }
+.tabs b.bad { background: var(--bad); margin-left: 4px; padding: 0; width: 8px; height: 8px; line-height: 8px; display: inline-block; vertical-align: super; }
 html, body { overscroll-behavior-x: none; }
 .scroll, .md .tablewrap, pre, .term { overscroll-behavior-x: contain; }
 /* A phone: one line at the top, and the conversation is a screen of its own, as in a messaging app. */
@@ -103,6 +105,8 @@ html, body { overscroll-behavior-x: none; }
   header.top .grow { flex: 1 1 0; }
   /* The button to reload takes the room of the name: the mark alone says whose page it is. */
   header.top:has(.reload) .brand span { display: none; }
+  /* So do the tabs, with their counts and red dot: the name would be squeezed onto three lines. */
+  header.top:has(.tabs) .brand span { display: none; }
   .tabs > * { padding: 5px 12px; min-height: 36px; }
   /* Smaller than 16px, iOS zooms the page in on every tap into a box. */
   input, textarea, select { font-size: 16px !important; }
@@ -908,7 +912,9 @@ function head() {
     // On a phone: the two screens of the office, and everything else behind one button.
     D ? h("div", { class: "seg tabs narrow" },
       h("button", { class: view === "chat" && !picked ? "on" : "", onclick: () => see("chat") }, "Talk", count(unread().length)),
-      found().length ? h("button", { class: view === "reports" && !picked ? "on" : "", onclick: () => see("reports") }, "Reports", count(unreadReports().length)) : null,
+      found().length || troubled().length ? h("button", { class: view === "reports" && !picked ? "on" : "", onclick: () => see("reports") }, "Reports", count(unreadReports().length),
+        // A routine whose last run went wrong (signed out, failed, …) is marked in red, read or not.
+        troubled().length ? h("b", { class: "bad", role: "img", title: tr(troubled().length + " routines need you"), "aria-label": tr(troubled().length + " routines need you") }) : null) : null,
       h("button", { class: view === "office" || picked ? "on" : "", onclick: () => see("office") }, "Office", count(D.needs.length))) : null,
     h("button", { class: "burger narrow", "aria-label": "Menu", onclick: () => { menu = !menu; repaint(); } }, h("i", {}), h("i", {}), h("i", {})),
     menu ? h("div", { class: "menu narrow", style: "flex-direction:column" },
@@ -2429,6 +2435,7 @@ function lastSaid(r) {
       if (c) return { tone: "bad", status: "Could not read " + c, why: "The connection " + c + " is not open to " + post + ".", todo: "Tick it for " + post + " on the Connect page; that can be done once signed in on this computer or the local network.", connect: true };
       return { tone: "bad", status: "Could not read any connection", why: "No connection is open to " + post + ".", todo: "Tick the one it needs for " + post + " on the Connect page; that can be done once signed in on this computer or the local network.", connect: true };
     }
+    case "logged_out": return signedOut(l.authError || {});
     case "conn_error": return l.connError
       ? { tone: "bad", status: "Connection error", why: l.undone || "", todo: "On the Connect page, test " + l.connError + " again on this computer, or sign in to it again.", connect: true }
       : { tone: "bad", status: "Connection error", why: l.undone || "", todo: again };
@@ -2440,6 +2447,26 @@ function lastSaid(r) {
     case "spent": return { tone: "bad", status: "Usage limit used up", why: l.spent ? spentText(l.spent) : "", todo: "It starts again by itself once the usage resets." };
     default: return { tone: "muted", status: "No run yet" };
   }
+}
+/**
+ * A connection the routine uses says it is not signed in: said as that, why in the user's words
+ * (never the service's own English), and how to sign in again, which is done only on the
+ * computer that runs the office.
+ */
+function signedOut(a) {
+  const name = a.connection || "", line = /^line\b/i.test(name), who = line ? "LINE" : name;
+  const why = line
+    ? { revoked: "LINE's server signed this computer out. The usual cause: the same account signed in to LINE for desktop on another computer.", expired: "The LINE sign-in on this computer ran out and could not be renewed.", missing: "LINE has not been signed in on this computer yet." }[a.kind]
+    : { revoked: "The service signed this computer out of " + name + ".", expired: "The sign-in to " + name + " on this computer ran out and could not be renewed.", missing: name + " has not been signed in on this computer yet." }[a.kind];
+  const todo = line
+    ? "On the Mac that runs Atrium, open the Connect page and press Sign in again on LINE, then tap Allow in LINE on your phone."
+    : "On the computer that runs Atrium, open the Connect page and press Sign in again on " + name + ".";
+  return { tone: "bad", status: who + " signed out", why: why || "", todo, connect: true };
+}
+/** The routines on where the user is looking whose last run went wrong: what the Reports tab marks in red. */
+function troubled() {
+  if (!D) return [];
+  return (D.routines || []).filter((r) => r.enabled && here(r) && lastSaid(r).tone === "bad");
 }
 /** Why a run did not do its work and what to do, written out under its line: nothing has to be opened to read it. */
 function saidWhy(s) {

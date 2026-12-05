@@ -1,0 +1,156 @@
+// LINE signed out, seen at once: the routine's line among the routines lately says "LINE 已登出",
+// why in the user's words and how to sign in again (on the Mac that runs Atrium); on a phone the
+// Reports tab is marked in red; on the Connect page the LINE card says it while closed, and its
+// top holds the way back in: the button and how a sign-in goes on this computer, the address to
+// open on that Mac anywhere else. (2026-12-05: 23 runs ended quietly while LINE was signed out.)
+// There is no browser here, so the pages' functions are run with a stand-in for `h`.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const file = (name: string) => readFileSync(fileURLToPath(new URL(`../src/hub/${name}`, import.meta.url)), "utf8");
+const office = file("office.html"), connect = file("connect.html");
+const fnOf = (page: string, name: string) => page.match(new RegExp(`^function ${name}\\([\\s\\S]*?^\\}$`, "m"))?.[0] ?? "";
+const line = (start: string) => office.split("\n").find((l) => l.startsWith(start)) ?? "";
+const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
+type Node = { tag: string; attrs: Record<string, any>; kids: (Node | string)[]; addEventListener(): void };
+const text = (n: Node | string | null): string => (n == null ? "" : typeof n === "string" ? n : n.kids.map(text).join(""));
+const all = (n: Node): Node[] => [n, ...n.kids.flatMap((k) => (typeof k === "string" ? [] : all(k)))];
+const cls = (n: Node, c: string) => String(n.attrs.class ?? "").split(" ").includes(c);
+const kidsOf = (n: Node) => n.kids.filter((k): k is Node => typeof k !== "string");
+
+/** The page's `h`, in the language asked for: text is put in that language on its way to the screen ("own" text and code as they are). */
+function maker(lang: string) {
+  I18N.lang = lang;
+  const tr = (s: string) => I18N.tr(s);
+  const h = (tag: string, attrs: Record<string, unknown> | null, ...kids: unknown[]): Node => {
+    const own = String(attrs?.class ?? "").split(" ").includes("own") || tag === "code" || tag === "h2";
+    return { tag, attrs: attrs ?? {}, kids: (kids.flat(Infinity).filter((k) => k != null && k !== false) as (Node | string)[]).map((k) => (typeof k === "string" && !own ? tr(k) : k)), addEventListener() {} };
+  };
+  return { tr, h };
+}
+
+const at = (hour: number, min = 0) => { const d = new Date(); d.setHours(hour, min, 0, 0); return d.getTime(); };
+const offices = [{ id: "g1", name: "助理", group: true }, { id: "p1", name: "LINE", within: "g1" }, { id: "p2", name: "信箱", within: "g1" }];
+const signedOut = { kind: "logged_out", todayQuiet: 0, todayUndone: 0, officeLabel: "助理 · LINE", at: at(11), authError: { connection: "line", kind: "revoked", at: at(10, 45) }, undone: "line: LINE signed this device out — usually because the same account logged in somewhere else. Call the `login` tool to reconnect" };
+const routine = (last: object, more: object = {}) => ({ id: "r1", name: "LINE", office: "LINE", officeId: "p1", enabled: true, when: "every 30m 09:00-22:00", text: "x", next: at(11, 30), last, ...more });
+
+/** The office page's functions about routines, with the routines given. */
+function officePage(lang: string, routines: object[]) {
+  const { tr, h } = maker(lang);
+  const D = { routines, office: { offices }, readBefore: 0 };
+  const roomOf = (o: any) => (o?.within ? offices.find((x) => x.id === o.within) : o);
+  const officeOf = (x: any) => offices.find((o) => o.id === x.officeId);
+  const consts = ["const routineOf = ", "const gist = ", "const ended = ", "const handDone = ", "const skippedNow = "].map(line).join("\n");
+  const fns = ["ending", "spentText", "skippedNote", "whyUndone", "lastSaid", "signedOut", "troubled", "saidWhy", "lastHead", "lately"].map((n) => fnOf(office, n)).join("\n");
+  return new Function("D", "h", "tr", "pill", "clock", "shownTasks", "openReport", "roomOf", "officeOf", "inside",
+    `const label = (id) => id;\nconst here = (x) => !inside || roomOf(officeOf(x)).id === inside;\n${consts}\n${fns}\nreturn { lastSaid, troubled, lately };`)(
+    D, h, tr, (t: string, k: string) => h("span", { class: "pill " + (k || "") }, t), () => "11:00", new Map(), () => {}, roomOf, officeOf, undefined) as { lastSaid(r: object): any; troubled(): object[]; lately(r: object, runs: object[]): Node };
+}
+
+test("routines lately: LINE signed out says so, why in the user's words and how to sign in again, with the way to the Connect page", () => {
+  const zh = officePage("zh-TW", [routine(signedOut)]).lately(routine(signedOut), []);
+  const head = all(zh).find((x) => cls(x, "rs-head"))!, box = all(zh).find((x) => cls(x, "undone"))!;
+  assert.equal(text(all(head).find((x) => cls(x, "rs-status"))!), "LINE 已登出");
+  assert.ok(all(head).some((x) => cls(x, "dot") && cls(x, "bad")), "in red");
+  assert.equal(text(box), "LINE 伺服器把這台電腦登出了，常見原因是同一個帳號在別台電腦登入桌面版 LINE。要你處理：請在跑 Atrium 的 Mac 上開連接頁，按 LINE 的「重新登入」，再到手機 LINE 按允許。 開啟「連接」頁");
+  assert.equal(all(box).find((n) => n.tag === "a")!.attrs.href, "/connect");
+  assert.ok(all(zh).find((x) => x.tag === "summary")!.kids.includes(box), "in the line's summary: seen while it is closed");
+  // Not the service's own English, not the login tool, not "run it now" or "test it again".
+  const all$ = text(zh);
+  assert.doesNotMatch(all$, /signed this device out|login|立刻執行|重新測試|Run now/);
+  assert.doesNotMatch(all$.replace(/LINE|Atrium|Mac/g, ""), /[A-Za-z]{3,}/, all$);
+
+  const en = text(all(officePage("en", [routine(signedOut)]).lately(routine(signedOut), [])).find((x) => cls(x, "undone"))!);
+  assert.equal(en, "LINE's server signed this computer out. The usual cause: the same account signed in to LINE for desktop on another computer.For you to do: On the Mac that runs Atrium, open the Connect page and press Sign in again on LINE, then tap Allow in LINE on your phone. Open the Connect page");
+
+  // Ran out, or never signed in: its own reason, the same way back.
+  const said = (kind: string) => text(all(officePage("zh-TW", []).lately(routine({ ...signedOut, authError: { connection: "line", kind, at: 1 } }), [])).find((x) => cls(x, "undone"))!);
+  assert.match(said("expired"), /^這台電腦上的 LINE 登入已過期，沒辦法自動續用。要你處理：請在跑 Atrium 的 Mac 上開連接頁/);
+  assert.match(said("missing"), /^這台電腦還沒登入過 LINE。要你處理：請在跑 Atrium 的 Mac 上開連接頁/);
+  I18N.lang = "en";
+});
+
+test("on a phone, the Reports tab is marked in red while a routine's last run went wrong, read or not", () => {
+  const routines = [routine(signedOut), routine({ kind: "quiet", todayQuiet: 2 }, { id: "r2", name: "信箱", officeId: "p2" }), routine({ kind: "failed" }, { id: "r3", enabled: false })];
+  assert.deepEqual(officePage("en", routines).troubled().map((r: any) => r.id), ["r1"], "the one signed out; not the quiet one, not one turned off");
+  for (const kind of ["conn_error", "failed", "refused", "not_given", "spent"]) assert.equal(officePage("en", [routine({ kind, refused: {}, notGiven: { kind: "staffing" }, spent: {} })]).troubled().length, 1, kind);
+  assert.equal(officePage("en", [routine({ kind: "quiet_unread" })]).troubled().length, 0);
+  // The tab: shown when a routine is in trouble even with no report, its red count beside the unread one.
+  const tab = line(`      found().length || troubled().length ? h("button"`);
+  assert.ok(tab, "the Reports tab is there when a routine went wrong");
+  assert.match(office, /troubled\(\)\.length \? h\("b", \{ class: "bad", role: "img", title: tr\(troubled\(\)\.length \+ " routines need you"\)/);
+  assert.match(office, /^\.tabs b\.bad \{ background: var\(--bad\);[^}]*width: 8px; height: 8px;/m, "a red dot");
+  assert.match(office, /^\.tabs button \{ white-space: nowrap; \}/m, "its words and dots on one line on a phone");
+  I18N.lang = "zh-TW";
+  assert.equal(I18N.tr("1 routines need you"), "1 個排程需要你處理");
+  I18N.lang = "en";
+});
+
+/** The Connect page's card of a connection, as the page builds it, from here (`local`) or from afar. */
+function card(lang: string, c: object, opts: { local: boolean; now?: object } = { local: true }) {
+  const { tr, h } = maker(lang);
+  const D = { local: opts.local, canUpdate: opts.local, localUrl: "http://127.0.0.1:4800/connect", computer: "mac-mini-m4", offices, connections: [c], catalog: [{ source: "kind:line", label: "LINE", signIn: { fields: [], now: opts.now } }] };
+  const fns = ["whyNot", "signedOutWhy", "signInAgain", "connection"].map((n) => fnOf(connect, n)).join("\n");
+  return new Function("D", "h", "tr", "pill", "act", "api", "ask", "queueUpdate",
+    `let busy = null;\nconst shown = new Set(), closed = new Set(), cardNotes = new Map(), pendingUpdates = new Map();\nconst localAddress = () => D?.localUrl || "http://127.0.0.1:4800/connect";\nconst focusCardNote = () => {};\n${fns}\nreturn connection(D.connections[0]);`)(
+    D, h, tr, (t: string, k: string) => h("span", { class: "pill " + (k || "") }, t), () => {}, () => {}, () => {}, () => {}) as Node;
+}
+const tools = Array.from({ length: 41 }, (_, i) => ({ name: "tool_" + i, description: "x", reads: true }));
+const line$ = { id: "c1", name: "line", label: "LINE", source: "kind:line", everyone: false, offices: ["p1"], enabled: true, known: tools, tools: tools.map((t) => t.name), error: "LINE signed this device out — usually because the same account logged in somewhere else.", authError: { kind: "revoked", at: at(10, 45) }, checkedAt: at(11) };
+
+test("Connect page: the LINE card says it is signed out, in red, while closed, without the service's English", () => {
+  const c = card("zh-TW", line$);
+  const summary = kidsOf(c)[0];
+  assert.equal(summary.tag, "summary");
+  const pills = all(summary).filter((x) => cls(x, "pill"));
+  assert.ok(pills.some((p) => cls(p, "bad") && text(p) === "已登出"), "a red 已登出");
+  assert.ok(!pills.some((p) => cls(p, "ok")), "nothing green");
+  assert.equal(text(all(summary).find((x) => cls(x, "signed-out"))!), "LINE 伺服器把這台電腦登出了，常見原因是同一個帳號在別台電腦登入桌面版 LINE。");
+  assert.doesNotMatch(text(c), /signed this device out/);
+  assert.equal(c.attrs.open, true, "it stands open, what to do at its top");
+  assert.match(connect, /^\.signed-out \{[^}]*color: var\(--bad\)/m);
+  // Signed in again: green again, nothing of it said.
+  const fine = card("zh-TW", { ...line$, error: undefined, authError: undefined });
+  assert.ok(all(kidsOf(fine)[0]).some((x) => cls(x, "pill") && cls(x, "ok")));
+  assert.ok(!all(fine).some((x) => cls(x, "signed-out")));
+  I18N.lang = "en";
+});
+
+test("Connect page from a phone or the network: the LINE card's top says to sign in again on that Mac, at its own address; no button", () => {
+  for (const [lang, said] of [["zh-TW", "重新登入要在跑 Atrium 的那台 Mac 上操作：在那台 Mac 開 http://127.0.0.1:4800/connect"], ["en", "Signing in again is done on the Mac that runs Atrium: on that Mac open http://127.0.0.1:4800/connect"]]) {
+    const c = card(lang, line$, { local: false });
+    const top = kidsOf(c)[1];
+    assert.ok(cls(top, "signin-here"), "right under the summary");
+    assert.equal(text(top), said);
+    assert.ok(!all(c).some((x) => x.tag === "button" && /Sign in again|重新登入/.test(text(x))), "signing in is not done from afar");
+  }
+  I18N.lang = "en";
+});
+
+test("Connect page on this computer: Sign in again and how it goes (the PIN) are at the top of the LINE card, above its 41 tools", () => {
+  const c = card("zh-TW", line$, { local: true });
+  const top = kidsOf(c)[1];
+  assert.ok(cls(top, "signin-top"), "right under the summary");
+  const button = all(top).find((x) => x.tag === "button")!;
+  assert.equal(text(button), "重新登入");
+  assert.ok(cls(button, "primary"), "the thing to press");
+  const kids = kidsOf(c), toolsAt = kids.findIndex((x) => x.tag === "div" && all(x).some((y) => cls(y, "tool")));
+  assert.ok(toolsAt > 1, "the tools come after it");
+  assert.ok(!kids.slice(toolsAt).some((x) => all(x).some((y) => x.tag !== "summary" && y.tag === "button" && text(y) === "重新登入")), "and not again below them");
+
+  // Pressed: how it goes is beside the button, the PIN to type on the phone with it.
+  const going = card("zh-TW", line$, { local: true, now: { state: "running", lines: ["Enter PIN 482913 in LINE on your phone."], at: 1 } });
+  const top2 = kidsOf(going)[1];
+  assert.match(text(top2), /處理中…等你操作…Enter PIN 482913 in LINE on your phone\./);
+  assert.ok(all(top2).find((x) => x.tag === "button")!.attrs.disabled, "not pressed twice");
+  I18N.lang = "en";
+});
+
+test("nothing runs past the screen: the new words wrap, at 390 px as at 1366", () => {
+  assert.match(connect, /^body \{[^}]*overflow-wrap: anywhere/m);
+  assert.match(connect, /^\.note \{[^}]*overflow-wrap: anywhere/m);
+  assert.match(connect, /^\.signed-out \{ flex-basis: 100%;/m, "its own line under the name, not pushed off the side");
+  assert.match(office, /^\.tabs b\.bad \{/m);
+});

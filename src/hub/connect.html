@@ -72,6 +72,8 @@ h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-tra
 .tool:first-of-type { border-top: 0; }
 .tool code { font: 13px var(--mono); white-space: nowrap; }
 .tool .desc { flex: 1 1 200px; min-width: 0; }
+.signed-out { flex-basis: 100%; color: var(--bad); }
+.signin-top > * + * { margin-top: 8px; }
 .loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12vh 16px; color: var(--muted); font-size: 13px; }
 .loading img { display: block; }
 </style>
@@ -114,7 +116,7 @@ async function api(path, body) {
 }
 
 let D = null, lastServerD = null, said = null, busy = null;
-const shown = new Set(), drafts = new Map(), cardNotes = new Map(), pendingUpdates = new Map(), updateChain = new Map();
+const shown = new Set(), closed = new Set(), drafts = new Map(), cardNotes = new Map(), pendingUpdates = new Map(), updateChain = new Map();
 const totalPending = () => [...pendingUpdates.values()].reduce((a, b) => a + b, 0);
 const localAddress = () => D?.localUrl || "http://127.0.0.1:4800/connect";
 /**
@@ -185,6 +187,36 @@ function queueUpdate(id, buildPatch) {
   updateChain.set(id, next);
 }
 
+/** Why a connection is not signed in, in the user's words: the service's own English is not shown for it. */
+function signedOutWhy(c) {
+  const a = c.authError, line = c.source === "kind:line";
+  if (!a) return "";
+  return (line
+    ? { revoked: "LINE's server signed this computer out. The usual cause: the same account signed in to LINE for desktop on another computer.", expired: "The LINE sign-in on this computer ran out and could not be renewed.", missing: "LINE has not been signed in on this computer yet." }
+    : { revoked: "The service signed this computer out of " + c.name + ".", expired: "The sign-in to " + c.name + " on this computer ran out and could not be renewed.", missing: c.name + " has not been signed in on this computer yet." })[a.kind] || "";
+}
+
+/**
+ * The top of a card that can be signed in to again: on the computer the office runs on, the
+ * button and how a sign-in under way goes (the PIN to type on the phone) beside it, above the
+ * list of tools; anywhere else, where to do it, since signing in is never done from afar.
+ */
+function signInAgain(c) {
+  const x = D.catalog.find((y) => y.source === c.source);
+  if (!x?.signIn) return null;
+  if (!D.local) return c.authError || c.source === "kind:line"
+    ? h("div", { class: "note warn small signin-here" }, "Signing in again is done on the Mac that runs Atrium: on that Mac open " + localAddress())
+    : null;
+  const now = x.signIn.now, running = now?.state === "running";
+  return h("div", { class: "signin-top" },
+    h("div", { class: "row" },
+      h("button", { class: c.authError ? "small primary" : "small", disabled: running || busy === c.id, title: "When it no longer gets in: its sign-in ran out, or was taken by another computer", onclick: () => act(c.id, () => api("/api/connections/signin", { id: c.id }), null) }, running ? "Working…" : "Sign in again"),
+      running ? h("span", { class: "muted small" }, "Waiting for you…") : null),
+    now ? h("div", { class: "note" + (now.state === "failed" ? " bad" : "") },
+      now.lines.map((l) => h("div", {}, l)),
+      now.url ? h("div", { style: "margin-top:6px" }, h("a", { href: now.url, target: "_blank", rel: "noopener", style: "font-weight:600" }, "Open the sign-in page →")) : null) : null);
+}
+
 function connection(c) {
   const can = D.canUpdate ?? D.local, canManage = D.local;
   const flip = (list, x, on) => (on ? [...new Set([...list, x])] : list.filter((y) => y !== x));
@@ -209,12 +241,16 @@ function connection(c) {
       : staleGroups.length
         ? pill("no active office", "warn")
         : pill("no office yet", "warn");
-  const el = h("details", { class: "card", "data-cid": c.id, open: shown.has(c.id) },
+  // Signed out, it stands open until the user closes it: what to do is at its top.
+  const el = h("details", { class: "card", "data-cid": c.id, open: shown.has(c.id) || (Boolean(c.authError) && !closed.has(c.id)) },
     h("summary", {}, h("h2", {}, c.name), h("span", { class: "grow muted small own" }, [c.label === c.name ? "" : c.label, c.account].filter(Boolean).join(" · ")),
       pendingUpdates.get(c.id) ? pill("Saving…") : null,
-      !c.enabled ? pill("off") : c.error ? pill("does not start", "bad") : pill(tr(c.tools.length + " of " + c.known.length + " tools open"), c.tools.length ? "ok" : "warn"),
-      scopePill),
-    c.error ? h("div", { class: "note bad own" }, c.error) : null,
+      !c.enabled ? pill("off") : c.authError ? pill("signed out", "bad") : c.error ? pill("does not start", "bad") : pill(tr(c.tools.length + " of " + c.known.length + " tools open"), c.tools.length ? "ok" : "warn"),
+      scopePill,
+      c.authError ? h("span", { class: "signed-out small" }, signedOutWhy(c)) : null),
+    signInAgain(c),
+    // The service's own words, unless they only say it is signed out, which is said above in the user's.
+    c.error && !c.authError ? h("div", { class: "note bad own" }, c.error) : null,
     note ? h("div", { class: "note card-note" + (note.bad ? " bad" : "") }, note.text) : null,
 
     h("h3", {}, "Who may use it"),
@@ -242,11 +278,10 @@ function connection(c) {
     can || canManage ? h("div", { class: "row" },
       canManage ? h("button", { class: "small", disabled: busy === c.id, onclick: () => act(c.id, () => api("/api/connections/test", { id: c.id }), "Tested.") }, busy === c.id ? "Working…" : "Test") : null,
       can ? h("button", { class: "small", onclick: () => queueUpdate(c.id, (cur) => ({ enabled: !cur.enabled })) }, c.enabled ? "Turn off" : "Turn on") : null,
-      canManage && D.catalog.find((x) => x.source === c.source)?.signIn ? h("button", { class: "small", title: "When it no longer gets in: its sign-in ran out, or was taken by another computer", onclick: () => act(c.id, () => api("/api/connections/signin", { id: c.id }), null) }, "Sign in again") : null,
       h("span", { class: "grow" }),
       c.checkedAt ? h("span", { class: "muted small" }, tr("checked " + new Date(c.checkedAt).toLocaleString())) : null,
       canManage ? h("button", { class: "small danger", onclick: async () => { if (await ask("Disconnect " + c.name + "? What signed it in is dropped from the office.")) act(c.id, () => api("/api/connections/remove", { id: c.id }), "Disconnected."); } }, "Disconnect") : null) : null);
-  el.addEventListener("toggle", () => { if (el.open) shown.add(c.id); else shown.delete(c.id); });
+  el.addEventListener("toggle", () => { if (el.open) { shown.add(c.id); closed.delete(c.id); } else { shown.delete(c.id); closed.add(c.id); } });
   return el;
 }
 
