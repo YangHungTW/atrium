@@ -87,6 +87,8 @@ export interface HubOptions {
   connections?: (officeId: string) => string[];
   /** The names of the connections an office may use now. It is how the hub can say which ones a routine's new post lacks; it opens none. */
   reach?: (officeId: string) => string[];
+  /** The connections whose service says they are not signed in now, by name: why, and since when. */
+  authErrors?: () => Record<string, { kind: "revoked" | "expired" | "missing"; at: number }>;
   /** What tokens cost, for vendors that report no money (default: the built-in list). */
   prices?: PriceList;
   /** How many workers the office may hold before the manager can no longer hire by itself (default 8). The user's own hires are not limited. */
@@ -812,11 +814,17 @@ export class Hub {
       ...(rep.summary ? { summary: rep.summary } : {}), ...(rep.undone ? { undone: rep.undone } : {}), ...(rep.refused ? { refused: rep.refused } : {}),
       ...(rep.connError ? { connError: rep.connError } : {}), ...(rep.notGiven ? { notGiven: rep.notGiven } : {}), ...(rep.spent ? { spent: rep.spent } : {}), ...(rep.read ? { read: rep.read } : {}),
     };
+    // A connection the run used (or, when it says of none, any open to it) that is signed out now:
+    // said as that, whatever the run noted, until a tool of it answers again or it is signed in again.
+    const auth = this.#opts.authErrors?.() ?? {};
+    const used = [...new Set([rep.connError, ...Object.keys(rep.read ?? {})].filter((n): n is string => Boolean(n)))];
+    const out = (used.length ? used : this.#opts.reach?.(this.#officeId(r)) ?? []).find((n) => auth[n]);
     let kind: RoutineLast["kind"];
     if (t.status === "running" || t.status === "queued") kind = "running";
     else if (rep.notGiven) kind = "not_given";
     else if (rep.spent) kind = "spent";
     else if (rep.refused) kind = "refused";
+    else if (out) kind = "logged_out";
     // Not done for any other reason: a connection's tool failed, or the answer itself said it could not be done.
     else if (rep.undone) kind = "conn_error";
     else if (t.status === "failed") kind = "failed";
@@ -825,7 +833,7 @@ export class Hub {
       const open = this.#opts.reach?.(this.#officeId(r)) ?? [];
       kind = rep.counted && open.length && !Object.values(rep.read ?? {}).some((n) => n > 0) ? "quiet_unread" : "quiet";
     } else kind = "reported";
-    return { ...base, kind, ...said, ...(kind === "running" ? { at: t.createdAt } : {}) };
+    return { ...base, kind, ...said, ...(kind === "running" ? { at: t.createdAt } : {}), ...(kind === "logged_out" ? { authError: { connection: out!, ...auth[out!] } } : {}) };
   }
 
   /**

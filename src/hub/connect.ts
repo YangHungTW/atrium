@@ -34,6 +34,11 @@ export interface Kind {
   name?: (fields: Record<string, string>) => string;
   /** Signing in to the service from the page, on the computer the office runs on. */
   signIn?: SignIn;
+  /**
+   * A tool of its own that only reads, called when it is tested: listing its tools does not tell
+   * whether it is signed in (LINE's connector lists them signed out too). Its error fails the test.
+   */
+  probe?: { tool: string; args: Record<string, unknown> };
 }
 
 export interface SignIn {
@@ -91,9 +96,52 @@ export interface Connection {
   /** Whose account it is, where the service says. */
   account?: string;
   error?: string;
+  /** The service said it is not signed in: set by a tool's answer or the test, gone once a tool answers again. */
+  authError?: AuthError;
   checkedAt?: number;
   createdAt: number;
 }
+
+/**
+ * Why a service says it is not signed in: revoked (it signed this computer out, e.g. LINE when the
+ * same account signs in on another computer), expired (the sign-in aged out and could not be
+ * renewed), missing (it was never signed in here).
+ */
+export interface AuthError {
+  kind: "revoked" | "expired" | "missing";
+  at: number;
+}
+
+/** Which of the sign-in failures a tool's error says, if any; anything else is an ordinary tool error. */
+export function authErrorOf(text: string): AuthError["kind"] | undefined {
+  // Expired first: its message says "Nothing signed this device out".
+  if (/session expired|token refresh failed/i.test(text)) return "expired";
+  if (/signed this device out|LOGGED_OUT|DIVESTED/i.test(text)) return "revoked";
+  if (/No persisted LINE session/i.test(text)) return "missing";
+  return undefined;
+}
+
+const SECRET_KEY = /\b(access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|pwd|pin|pincode|authorization|cookie|session[_-]?key|cert(?:ificate)?|api[_-]?key)\b(\s*["']?\s*[:=]\s*|\s+)(bearer\s+)?["']?[^\s"',;}]+["']?/gi;
+/**
+ * A line a connection wrote, with whatever looks like what signs it in blanked out: a JWT, a
+ * token, a secret, a password or PIN after its name, a bearer header, a long run of key-like
+ * characters.
+ */
+export function redact(line: string): string {
+  return line
+    .replace(/\beyJ[\w-]+\.[\w-]+(\.[\w-]*)?/g, "[redacted]")
+    .replace(/\bbearer\s+[\w.~+\/=-]+/gi, "Bearer [redacted]")
+    // "token: x", "pin=x" always; "PIN 123456" only when what follows looks like one (not "token refresh failed").
+    .replace(SECRET_KEY, (m, key: string, sep: string, bearer: string | undefined) => {
+      const value = m.slice(key.length + sep.length + (bearer?.length ?? 0)).replace(/^["']|["']$/g, "");
+      if (!/[:=]/.test(sep) && !bearer && !/\d/.test(value) && value.length < 16) return m;
+      return `${key}${/[:=]/.test(sep) ? sep.trim() : " "}[redacted]`;
+    })
+    .replace(/\b[A-Za-z0-9+\/_=.-]{32,}\b/g, (m) => (/[0-9]/.test(m) && /[A-Za-z]/.test(m) ? "[redacted]" : m));
+}
+
+/** What a connection writes to its error output that is kept in the hub's log: only lines about something going wrong. */
+const ERROR_LINE = /error|fail|exception|denied|refused|revoked|logged[ _-]?out|divested|expired|unauthori[sz]ed|forbidden|invalid|timed? ?out|warn/i;
 
 export interface CatalogEntry {
   source: string;
@@ -127,6 +175,8 @@ export interface ConnectOptions {
   callMs?: number;
   /** Whether an office id is a group of posts, which cannot be granted a connection directly. */
   isGroup?: (officeId: string) => boolean;
+  /** Where a connection's error lines go, already blanked of secrets (the hub's log). */
+  log?: (line: string) => void;
 }
 
 /**
@@ -165,6 +215,8 @@ export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fet
         again: () => ({}),
         start: (input, to) => lineSignIn(yomi, input.phone ?? "", to),
       },
+      // Reads one conversation's line, marks nothing read: whether LINE still has this computer signed in.
+      probe: { tool: "list_conversations", args: { limit: 1 } },
       launch: () => { const dir = join(dataDir, "connections", "line"); mkdirSync(dir, { recursive: true }); return { command: process.execPath, args: [yomi, "serve"], env: { YOMI_INDEX_DB_PATH: join(dir, "yomi-index.db"), YOMI_NO_UPDATE_CHECK: "1" } }; },
     },
     ...KINDS,
@@ -267,6 +319,8 @@ export function reads(tool: { name: string; annotations?: { readOnlyHint?: boole
 }
 
 const MAX_RESULT = 60_000;
+/** The text of a tool's answer. */
+const textOf = (res: any): string => (res?.content ?? []).map((p: any) => (p?.type === "text" ? String(p.text) : `[${p?.type ?? "content"} not shown]`)).join("\n") || (res?.structuredContent ? JSON.stringify(res.structuredContent) : "(nothing came back)");
 const slug = (s: string) => s.trim().toLowerCase().replace(/[\s_]+/g, "-");
 
 interface Running {
@@ -454,8 +508,19 @@ export class Connections {
       c.known = (listed?.tools ?? []).map((t: any) => ({ name: String(t.name), description: String(t.description ?? "").replace(/\s+/g, " ").slice(0, 400), schema: t.inputSchema ?? { type: "object" }, reads: reads(t) }));
       c.tools = c.tools.filter((t) => c.known.some((k) => k.name === t));
       delete c.error;
+      const kind = this.#kinds.find((k) => `kind:${k.id}` === c.source);
+      const probe = kind?.probe;
+      if (probe && c.known.some((t) => t.name === probe.tool)) {
+        const res = await this.#within(run.proc.request("tools/call", { name: probe.tool, arguments: probe.args }), "it did not answer");
+        const text = textOf(res);
+        if (res?.isError) {
+          this.#noteAuth(c, text);
+          throw new Error(text.slice(0, 400));
+        }
+        delete c.authError;
+      }
       // Whose account it is, said by the service itself: for the page, so that two of a kind can be told apart.
-      const who = this.#kinds.find((k) => `kind:${k.id}` === c.source)?.identify;
+      const who = kind?.identify;
       if (who && c.known.some((t) => t.name === who)) {
         const said = await this.#within(run.proc.request("tools/call", { name: who, arguments: {} }), "it did not say whose it is").catch(() => undefined);
         const address = /[\w.+-]+@[\w-]+(\.[\w-]+)+/.exec(JSON.stringify(said ?? ""))?.[0];
@@ -466,6 +531,19 @@ export class Connections {
       this.#stop(c.id);
     }
     c.checkedAt = Date.now();
+  }
+
+  /** A tool's error that says the service is not signed in is kept on the connection, for the page and the routines. */
+  #noteAuth(c: Connection, text: string): void {
+    const kind = authErrorOf(text);
+    if (!kind) return;
+    c.authError = { kind, at: Date.now() };
+    this.#save();
+  }
+
+  /** The connections that say they are not signed in, by name. */
+  get authErrors(): Record<string, AuthError> {
+    return Object.fromEntries(this.#all.filter((c) => c.authError).map((c) => [c.name, c.authError!]));
   }
 
   #within<T>(p: Promise<T>, what: string, ms = this.#opts.callMs ?? 120_000): Promise<T> {
@@ -483,6 +561,7 @@ export class Connections {
       header: true,
       onNotification: () => {},
       onRequest: (_m, _p, _reply, fail) => fail("not supported"),
+      onStderr: (line) => { if (ERROR_LINE.test(line)) (this.#opts.log ?? console.error)(`[connection ${c.name}] ${redact(line).slice(0, 500)}`); },
       onExit: () => { if (this.#running.get(c.id)?.proc === proc) this.#running.delete(c.id); },
     });
     const ready = this.#within(proc.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "atrium", version: "0" } }), "it did not start", 60_000)
@@ -568,12 +647,14 @@ export class Connections {
     try {
       const run = await this.#start(c);
       const res = await this.#within(run.proc.request("tools/call", { name: tool, arguments: args && typeof args === "object" ? args : {} }), `${c.name} did not answer`);
-      const text = (res?.content ?? []).map((p: any) => (p?.type === "text" ? String(p.text) : `[${p?.type ?? "content"} not shown]`)).join("\n") || (res?.structuredContent ? JSON.stringify(res.structuredContent) : "(nothing came back)");
+      const text = textOf(res);
       const out = text.length > MAX_RESULT ? `${text.slice(0, MAX_RESULT)}\n… (cut: ${text.length - MAX_RESULT} more characters; ask for less at a time)` : text;
       if (res?.isError) {
+        this.#noteAuth(c, text);
         onError?.({ connection: c.name, text: out });
         return `${c.name} reported an error: ${out}`;
       }
+      if (c.authError) { delete c.authError; this.#save(); }
       onUsed?.(c.name);
       return out;
     } catch (err: any) {

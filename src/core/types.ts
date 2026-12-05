@@ -476,12 +476,13 @@ export interface NotGiven { kind: "no-manager" | "away" | "nobody" | "staffing";
  * How a routine's last run went, said by the hub from its runs (never stored):
  * running; quiet (it looked and found nothing new); quiet_unread (it ended quietly but read
  * none of the connections open to it); reported; refused (a connection was shut to it);
- * conn_error (a connection's tool failed, or the answer said it could not be done); failed
+ * logged_out (a connection it uses says it is not signed in now: `authError`); conn_error (a
+ * connection's tool failed, or the answer said it could not be done); failed
  * (ended without its work and without saying why: no report, timed out); not_given (it was
  * not given to anyone); spent (the usage was used up); none (no run on record).
  */
 export interface RoutineLast {
-  kind: "running" | "quiet" | "quiet_unread" | "reported" | "refused" | "conn_error" | "failed" | "not_given" | "spent" | "none";
+  kind: "running" | "quiet" | "quiet_unread" | "reported" | "refused" | "logged_out" | "conn_error" | "failed" | "not_given" | "spent" | "none";
   /** When that was (the run's end, or its start while it runs); with none, when it last ran by the clock if known. */
   at?: number;
   /** Today's runs that ended quietly, and that did not do their work. */
@@ -494,6 +495,8 @@ export interface RoutineLast {
   undone?: string;
   refused?: Report["refused"];
   connError?: string;
+  /** With logged_out: the connection, why it is not signed in (revoked, expired, missing) and since when. */
+  authError?: { connection: string; kind: "revoked" | "expired" | "missing"; at: number };
   notGiven?: NotGiven;
   spent?: Report["spent"];
   read?: Record<string, number>;

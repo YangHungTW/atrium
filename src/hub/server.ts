@@ -754,6 +754,7 @@ function startMain(): void {
     uploads,
     connections: (officeId) => connections.briefing(officeId),
     reach: (officeId) => connections.for(officeId).map((c) => c.name),
+    authErrors: () => connections.authErrors,
     hubUrl,
     officeScript: OFFICE_SCRIPT,
     // ATRIUM_HC_SESSION names an hc session of its own, apart from the user's core.
