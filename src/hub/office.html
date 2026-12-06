@@ -327,7 +327,7 @@ button.icon svg { display: block; }
    high, under the header, where low would lie on the box to write in: always on a phone, where that box is the lower edge. */
 #toast { position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom)); z-index: 20; display: flex; justify-content: center; padding: 0 4vw; pointer-events: none; }
 #toast.high { bottom: auto; top: calc(var(--top, 56px) + 8px); }
-@media (max-width: 700px) { #toast { bottom: auto; top: calc(var(--top, 56px) + 8px); } }
+@media (pointer: coarse) and (max-height: 500px), (max-width: 700px) { #toast { bottom: auto; top: calc(var(--top, 56px) + 8px); } }
 #toast > div { max-width: 560px; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; pointer-events: auto; cursor: pointer; background: var(--text); color: var(--bg); border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 #toast > div.bad { background: var(--bad); color: #fff; }
 /* Files to go with what is said: a button beside the box, and above it one line of what was chosen, which scrolls sideways and takes no room from the box. */
@@ -878,7 +878,7 @@ function paint() {
   document.body.classList.toggle("settingsview", view === "settings" && Boolean(document.getElementById("settings")));
   // On a phone someone's terminal takes the screen (the styles apply only there).
   document.body.classList.toggle("termview", Boolean(picked && document.getElementById("desk")));
-  document.documentElement.style.setProperty("--top", document.getElementById("top").offsetHeight + "px");
+  measureTop();
   drawScene();
   // What was typed is put back by the page, without an input event: each box is measured once it is on the screen.
   widened.disconnect();
@@ -1666,7 +1666,18 @@ let chatAt = { bottom: true };
 /** Where someone's terminal takes the whole screen: a narrow screen, or a phone lying on its side. The same words as the styles' own condition. */
 const PHONE_TERM = "(max-width: 700px), (pointer: coarse) and (max-height: 500px)", phoneTerm = () => matchMedia(PHONE_TERM).matches;
 // With the keyboard up, a phone's screen is only what is left above it: the conversation (or the terminal that takes the screen) is made that high, so the box to write in stays in sight.
-const fit = () => { const v = window.visualViewport; document.documentElement.style.setProperty("--vvh", (v ? v.height : innerHeight) + "px"); if (document.body.classList.contains("chatview") || (document.body.classList.contains("termview") && phoneTerm())) scrollTo(0, 0); growAll(); };
+/**
+ * How high the line at the top of the page is (--top): what stands under it, the conversation on a phone and the
+ * toast, is measured from its lower edge. Not while it is not shown (a phone on its side with the keyboard up): its
+ * height then is nothing, and the conversation, laid out from it once the keyboard is down, would run under the
+ * lower edge of the screen. It is measured again when it comes back, as the keyboard goes (see keys).
+ */
+function measureTop() {
+  const top = document.getElementById("top");
+  if (!top || !top.getClientRects().length) return;
+  document.documentElement.style.setProperty("--top", top.offsetHeight + "px");
+}
+const fit = () => { const v = window.visualViewport; document.documentElement.style.setProperty("--vvh", (v ? v.height : innerHeight) + "px"); measureTop(); if (document.body.classList.contains("chatview") || (document.body.classList.contains("termview") && phoneTerm())) scrollTo(0, 0); growAll(); };
 if (window.visualViewport) window.visualViewport.addEventListener("resize", fit);
 addEventListener("resize", fit);
 fit();
@@ -1675,7 +1686,7 @@ fit();
 /** Whether a keyboard on the screen has taken room: what is seen is a good deal lower than the page is laid out for. */
 function keysUp(seen, whole) { return whole - seen > 120; }
 // Enlarged with two fingers, less is seen as well: counted back to the size of the page.
-const keys = () => { const v = window.visualViewport; document.body.classList.toggle("keys", Boolean(v) && keysUp(v.height * (v.scale || 1), innerHeight)); };
+const keys = () => { const v = window.visualViewport; document.body.classList.toggle("keys", Boolean(v) && keysUp(v.height * (v.scale || 1), innerHeight)); measureTop(); };
 if (window.visualViewport) window.visualViewport.addEventListener("resize", keys);
 addEventListener("resize", keys);
 keys();

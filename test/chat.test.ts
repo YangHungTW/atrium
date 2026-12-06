@@ -405,3 +405,23 @@ test("turned on its side or back, what was read in the middle of the conversatio
   assert.match(observer, /if \(chatAt\.bottom\) \{ if \(el\.scrollHeight - el\.clientHeight - el\.scrollTop > 1\) el\.scrollTop = el\.scrollHeight; return; \}/);
   assert.match(observer, /drift\(\(view\.top \+ view\.bottom\) \/ 2, r\.top \+ chatHeld\.at \* r\.height\)/);
 });
+
+test("the line at the top is measured only while it is shown, and again when the keyboard goes", () => {
+  // Hidden (a phone on its side with the keyboard up), its height is nothing: --top keeps what it was.
+  const measureTop = fn("measureTop");
+  assert.match(measureTop, /if \(!top \|\| !top\.getClientRects\(\)\.length\) return;/);
+  const set: [string, string][] = [];
+  const doc = (shown: boolean, height: number) => ({ getElementById: () => ({ getClientRects: () => (shown ? [{}] : []), offsetHeight: height }), documentElement: { style: { setProperty: (k: string, v: string) => set.push([k, v]) } } });
+  const run = (d: unknown) => new Function("document", `${measureTop}; measureTop();`)(d);
+  run(doc(true, 55.5));
+  run(doc(false, 0));
+  assert.deepEqual(set, [["--top", "55.5px"]], "not written as 0 while it is hidden");
+  run(doc(true, 55.5));
+  assert.deepEqual(set.at(-1), ["--top", "55.5px"]);
+  // Every place that measured it goes through this; the keyboard going (keys) and every change of size (fit) measure it again, as a repaint does.
+  assert.equal(page.match(/setProperty\("--top"/g)?.length, 1);
+  assert.match(line("const keys = () =>"), /classList\.toggle\("keys", [^;]*\); measureTop\(\); \};$/);
+  assert.match(line("const fit = () =>"), /setProperty\("--vvh", [^;]*\); measureTop\(\);/);
+  // The toast stands under the header wherever the conversation takes the screen, a phone on its side too.
+  assert.match(styles, /@media \(pointer: coarse\) and \(max-height: 500px\), \(max-width: 700px\) \{ #toast \{ bottom: auto; top: calc\(var\(--top, 56px\) \+ 8px\); \} \}/);
+});

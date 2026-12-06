@@ -136,7 +136,7 @@ test("the toast is as wide as the screen lets it be, and keeps off the box to wr
   assert.match(note, /pointer-events: auto; cursor: pointer/, "the note can be clicked away, and looks it");
   // High, under the header: on a phone always, elsewhere when low would cover the box to write in.
   assert.match(rule("#toast.high"), /bottom: auto; top: calc\(var\(--top, 56px\) \+ 8px\)/);
-  assert.match(page, /@media \(max-width: 700px\) \{ #toast \{ bottom: auto; top: calc\(var\(--top, 56px\) \+ 8px\); \} \}/);
+  assert.match(page, /@media \(pointer: coarse\) and \(max-height: 500px\), \(max-width: 700px\) \{ #toast \{ bottom: auto; top: calc\(var\(--top, 56px\) \+ 8px\); \} \}/);
 
   const covers = new Function(`${page.match(/^function covers\([^\n]*$/m)?.[0] ?? ""}; return covers;`)() as (a: object, b: object) => boolean;
   const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });

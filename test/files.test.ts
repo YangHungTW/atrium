@@ -158,7 +158,7 @@ test("a hub that runs an older program than the one on the disk is said so under
   // It is part of the header's place: everything below is measured from there, and the header is drawn anew by itself, apart from the box in use.
   assert.match(page, /document\.getElementById\("top"\)\.replaceChildren\(top, \.\.\.notices\(\)\);/);
   assert.match(page, /JSON\.stringify\(\[D && \[D\.needs, D\.office, stateNo, D\.settings,/, "what the hub says of itself comes with the office's state, and the page is painted when that is another");
-  assert.match(page, /setProperty\("--top", document\.getElementById\("top"\)\.offsetHeight \+ "px"\)/);
+  assert.match(page, /const top = document\.getElementById\("top"\);[\s\S]{0,80}document\.documentElement\.style\.setProperty\("--top", top\.offsetHeight \+ "px"\);/);
 });
 
 test("what is said about files has a Chinese text, also what the hub answers", () => {
