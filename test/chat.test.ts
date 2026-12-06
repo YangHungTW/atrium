@@ -350,3 +350,58 @@ test("the page is told both, and asks both of every answer", () => {
   assert.match(page, /function askedOf\(by\) \{ return once\("asked:" \+ by \+ ":" \+ inside, \(\) => askedNow\(by\)\); \}/);
   assert.match(page, /const kin = \(\) => once\("kin", \(\) => kinOf\(D\.state\.tasks\)\);/);
 });
+
+// ---- the conversation as a screen of its own ---------------------------------------------------
+const styles = (page.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? assert.fail("the page has its styles")).replace(/\/\*[\s\S]*?\*\//g, "");
+/** The rules of the block for a phone: what stands in that media query, nested blocks too. */
+const phone = (() => {
+  const at = styles.indexOf("@media (pointer: coarse) and (max-height: 500px), (max-width: 700px) {");
+  assert.ok(at >= 0, "the phone's block holds for a phone lying on its side too");
+  let depth = 0, i = styles.indexOf("{", at);
+  const from = i + 1;
+  for (; i < styles.length; i++) { if (styles[i] === "{") depth++; else if (styles[i] === "}" && --depth === 0) break; }
+  return styles.slice(from, i);
+})();
+const phoneSet = (selector: string) => [...phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].split(/,(?![^(]*\))/).map((s) => s.trim()).includes(selector)).map((m) => m[2].trim()).join(" ");
+
+test("on a phone, held either way, the conversation takes the screen and only it scrolls", () => {
+  // The same screens as a terminal that takes the screen: turned on its side the conversation stays.
+  assert.ok(page.includes('const PHONE_TERM = "(max-width: 700px), (pointer: coarse) and (max-height: 500px)"'));
+  assert.match(page, /narrow = \(\) => matchMedia\(PHONE_TERM\)\.matches;/);
+  assert.equal(phoneSet("body.chatview"), "overflow: hidden;", "the page under it does not scroll");
+  assert.match(phoneSet("body.chatview #chat"), /height: calc\(var\(--vvh, 100dvh\) - var\(--top, 53px\)\);/, "as high as what is seen, so the box stands on the keyboard");
+  assert.match(phoneSet("body.chatview .thread"), /flex: 1 1 0; max-height: none; min-height: 0;/);
+  assert.match(phoneSet("body.chatview .composer"), /flex: none;/);
+  // From edge to edge, a line above and under it; what is said in a column no wider than 760px, and off a notch.
+  assert.match(phoneSet("body.chatview .thread"), /padding: 10px max\(var\(--sr\), calc\(50% - 380px\)\) 10px max\(var\(--sl\), calc\(50% - 380px\)\);/);
+  assert.match(phoneSet("body.chatview #chat"), /--sl: max\(12px, env\(safe-area-inset-left\)\);/);
+  // Lying on its side with the keyboard up, the line at the top gives its room, and the conversation is as high as what is seen.
+  assert.match(phone, /body\.chatview\.keys #top \{ display: none; \}/);
+  assert.match(phone, /body\.chatview\.keys #chat \{ height: var\(--vvh, 100dvh\);/);
+  // Every button in it on one line, in English too.
+  assert.equal(phoneSet("#chat button"), "white-space: nowrap;");
+});
+
+test("the box and its buttons are one rounded field; Enter while a word is being composed sends nothing", () => {
+  assert.match(styles, /#chat \.composer \{ border: 1px solid var\(--line\); border-radius: 24px;/);
+  assert.match(styles, /#chat \.composer:focus-within \{ border-color: var\(--accent\);/, "where one is writing is still seen");
+  assert.match(page, /e\.key === "Enter" && !touch && !e\.shiftKey && !e\.isComposing && e\.keyCode !== 229\) \{ e\.preventDefault\(\); send\(\); \}/);
+});
+
+test("turned on its side or back, what was read in the middle of the conversation is put back in its middle", () => {
+  const midHeld = new Function(`${fn("midHeld")}; return midHeld;`)() as (list: { key: string; top: number; bottom: number }[], mid: number) => { key: string; at: number } | null;
+  const at = (key: string, y: number, h: number) => ({ key, top: y, bottom: y + h });
+  const list = [at("more", 0, 30), at("q:t1", 40, 60), at("unread", 100, 0), at("a:t1", 108, 400), at("q:t2", 520, 60)];
+  assert.deepEqual(midHeld(list, 208), { key: "a:t1", at: 0.25 }, "the piece across the middle, and how far down in it");
+  assert.deepEqual(midHeld(list, 70), { key: "q:t1", at: 0.5 });
+  assert.equal(midHeld(list, 104)?.key, "q:t1", "in a gap: the nearest piece, never the line of what is not read");
+  assert.deepEqual(midHeld(list, 900), { key: "q:t2", at: 1 }, "below everything: the last, at its bottom");
+  assert.equal(midHeld([at("more", 0, 30)], 10), null);
+  assert.equal(midHeld([], 10), null);
+  // It is noted whenever the conversation is moved or mended, and put back when the conversation's size changes; at its end it stays at its end.
+  assert.match(fn("scrolled"), /holdChat\(el\);/);
+  assert.match(fn("settleChat"), /holdChat\(el\);\n\}$/);
+  const observer = page.match(/^const resized = new ResizeObserver\([\s\S]*?^\}\);$/m)?.[0] ?? assert.fail("the conversation is watched for a change of size");
+  assert.match(observer, /if \(chatAt\.bottom\) \{ if \(el\.scrollHeight - el\.clientHeight - el\.scrollTop > 1\) el\.scrollTop = el\.scrollHeight; return; \}/);
+  assert.match(observer, /drift\(\(view\.top \+ view\.bottom\) \/ 2, r\.top \+ chatHeld\.at \* r\.height\)/);
+});

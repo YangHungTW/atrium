@@ -97,9 +97,13 @@ body.settingsview #scene { display: none !important; }
 .tabs b.bad { background: var(--bad); margin-left: 4px; padding: 0; width: 8px; height: 8px; line-height: 8px; display: inline-block; vertical-align: super; }
 html, body { overscroll-behavior-x: none; }
 .scroll, .md .tablewrap, pre, .term { overscroll-behavior-x: contain; }
-/* A phone: one line at the top, and the conversation is a screen of its own, as in a messaging app. */
-@media (max-width: 700px) {
+/* A phone: one line at the top, and the conversation is a screen of its own, as in a messaging app. Held upright
+   (narrow) or lying on its side (a finger, and not high): the same screens as a terminal that takes the whole screen
+   (PHONE_TERM), so turning the phone keeps the conversation where it is instead of bringing back the office's page. */
+@media (pointer: coarse) and (max-height: 500px), (max-width: 700px) {
   header.top { flex-wrap: nowrap; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); gap: 8px; position: relative; }
+  /* On its side, a phone's notch is at the left or the right. */
+  header.top { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
   header.top .wide { display: none !important; }
   .narrow { display: inline-flex !important; }
   header.top .grow { flex: 1 1 0; }
@@ -128,6 +132,23 @@ html, body { overscroll-behavior-x: none; }
   .composer button { white-space: nowrap; }
   #chat .keyhint { display: none; }
   #thread .msg { max-width: 94%; }
+  /* Every button of the conversation says what it does on one line, in English too. */
+  #chat button { white-space: nowrap; }
+  /* The screen of the conversation, top to bottom: whose it is, the conversation, the box to write in. Only the
+     conversation scrolls. It runs from edge to edge, a line above and under it, and what is said stands in a column
+     no wider than is read with ease, in the middle of a phone lying on its side; its sides keep off a notch. */
+  body.chatview #chat { --sl: max(12px, env(safe-area-inset-left)); --sr: max(12px, env(safe-area-inset-right)); padding-left: var(--sl); padding-right: var(--sr); }
+  body.chatview #chat > .row:first-child { flex: none; flex-wrap: nowrap; margin: 0 calc(-1 * var(--sr)) 0 calc(-1 * var(--sl)); padding: 0 var(--sr) 6px var(--sl); border-bottom: 1px solid var(--line); }
+  body.chatview #chat > .row:first-child > * { flex: none; }
+  body.chatview #chat > .row:first-child > h2 { flex: 1 1 0; }
+  body.chatview .thread { margin: 0 calc(-1 * var(--sr)) 0 calc(-1 * var(--sl)); padding: 10px max(var(--sr), calc(50% - 380px)) 10px max(var(--sl), calc(50% - 380px)); border-bottom: 1px solid var(--line); }
+  body.chatview #chat > .jump > div { right: max(8px, calc(50% - 372px)); }
+  body.chatview #chat > .tray, body.chatview #chat > .composer { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; }
+  /* Lying on its side with the keyboard up, little is seen: the line at the top of the page gives its room to the conversation. */
+  @media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+    body.chatview.keys #top { display: none; }
+    body.chatview.keys #chat { height: var(--vvh, 100dvh); padding-top: max(6px, env(safe-area-inset-top)); }
+  }
 }
 .seg { display: inline-flex; }
 .seg > * { border: 1px solid var(--line); padding: 7px 14px; min-height: 38px; color: var(--text); background: var(--panel); margin-left: -1px; display: inline-flex; align-items: center; }
@@ -288,6 +309,14 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .dots span { animation: none; } }
 .composer { display: flex; gap: 8px; align-items: flex-end; }
 .composer textarea { flex: 1 1 auto; min-width: 0; border-radius: 16px; resize: none; padding: 9px 12px; }
+/* In the conversation the box and the buttons beside it are one rounded field, as in a messaging app; the field, not
+   the box in it, shows where one is writing. */
+#chat .composer { border: 1px solid var(--line); border-radius: 24px; background: var(--bg); padding: 3px; gap: 2px; }
+#chat .composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#chat .composer textarea { border: 0; border-radius: 0; background: none; padding: 10px 6px; }
+#chat .composer textarea:focus { outline: none; }
+#chat .composer button.attach { border: 0; background: none; border-radius: 50%; }
+#chat .composer button.icon { border-radius: 50%; }
 /* A button that is a drawn mark and no word: as large as a finger needs, and at the foot of a box that has grown. */
 button.icon { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; align-self: flex-end; }
 button.icon svg { display: block; }
@@ -1651,7 +1680,8 @@ if (window.visualViewport) window.visualViewport.addEventListener("resize", keys
 addEventListener("resize", keys);
 keys();
 /** A finger, not a keyboard: Enter starts a new line there, and the button sends. */
-const touch = matchMedia("(pointer: coarse)").matches, narrow = () => matchMedia("(max-width: 700px)").matches;
+// A phone held either way: the conversation takes the screen there (see the styles), and its box starts at one line.
+const touch = matchMedia("(pointer: coarse)").matches, narrow = () => matchMedia(PHONE_TERM).matches;
 
 // ---- files sent along with what is said ----------------------------------------------
 // A file is put up to the hub as soon as it is chosen (with the button, pasted into the box,
@@ -2183,6 +2213,7 @@ function scrolled(e) {
   const was = chatAt.bottom;
   chatAt.bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   if (el.scrollTop < 80 && !chatAt.bottom) earlier();
+  holdChat(el);
   // Back at the end: what came meanwhile has been reached.
   if (chatAt.bottom && !was && chatNews) mendChat(); else showJumps();
 }
@@ -2233,9 +2264,50 @@ function settleChat(place) {
   const el = document.getElementById("thread");
   if (!el) return;
   const piece = place && !chatAt.bottom ? [...el.children].find((c) => c.dataset.key === place.key) : null;
-  if (!piece) { if (chatAt.bottom && el.scrollHeight - el.clientHeight - el.scrollTop > 1) el.scrollTop = el.scrollHeight; return; }
+  if (!piece) { if (chatAt.bottom && el.scrollHeight - el.clientHeight - el.scrollTop > 1) el.scrollTop = el.scrollHeight; holdChat(el); return; }
   const by = drift(place.y, piece.getBoundingClientRect().top);
   if (by) el.scrollTop += by;
+  holdChat(el);
+}
+
+// ---- turned on its side, or back -----------------------------------------------------------
+// The conversation gets another width and height at once: every answer breaks its lines anew, and what was in
+// sight would be somewhere else. What is read is what stands in the middle of the conversation: that place in
+// that piece is put back in the middle, so it is in sight however much lower the conversation has become.
+let chatHeld = null, chatSize = "";
+const resized = new ResizeObserver(() => {
+  const el = document.getElementById("thread");
+  if (!el) return;
+  const size = el.clientWidth + "x" + el.clientHeight;
+  if (size === chatSize) return;
+  chatSize = size;
+  if (chatAt.bottom) { if (el.scrollHeight - el.clientHeight - el.scrollTop > 1) el.scrollTop = el.scrollHeight; return; }
+  const piece = chatHeld && [...el.children].find((c) => c.dataset.key === chatHeld.key);
+  if (!piece) return;
+  const r = piece.getBoundingClientRect(), view = el.getBoundingClientRect();
+  const by = drift((view.top + view.bottom) / 2, r.top + chatHeld.at * r.height);
+  if (by) el.scrollTop += by;
+  holdChat(el);
+});
+/** Note what stands in the middle of the conversation now (see midHeld), and watch it for a change of size. */
+function holdChat(el) {
+  if (!el) return;
+  const view = el.getBoundingClientRect();
+  chatHeld = midHeld([...el.children].map((c) => { const r = c.getBoundingClientRect(); return { key: c.dataset.key || "", top: r.top, bottom: r.bottom }; }), (view.top + view.bottom) / 2);
+  if (!chatSize) chatSize = el.clientWidth + "x" + el.clientHeight;
+  resized.observe(el);
+}
+/**
+ * What is read in the conversation, of `list` ({ key, top, bottom } on the screen, top to bottom): the request or
+ * answer across its middle `mid`, else the nearest one, as { key, at } with `at` how far down in it the middle is
+ * (0 its top, 1 its bottom). Only a request or an answer holds it, as in heldBy.
+ */
+function midHeld(list, mid) {
+  const pieces = list.filter((c) => /^.:/.test(c.key) && c.bottom > c.top);
+  if (!pieces.length) return null;
+  const off = (c) => (mid < c.top ? c.top - mid : mid > c.bottom ? mid - c.bottom : 0);
+  const piece = pieces.reduce((a, b) => (off(b) < off(a) ? b : a));
+  return { key: piece.key, at: Math.min(1, Math.max(0, (mid - piece.top) / (piece.bottom - piece.top))) };
 }
 
 // ---- what waits on the user ---------------------------------------------------------
