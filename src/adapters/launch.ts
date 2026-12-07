@@ -49,6 +49,13 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
       // No suggested next prompt in the input box: the hub's Enter after a paste that did not
       // land would send the suggestion (a slash command, a dialog) instead of the task.
       promptSuggestionEnabled: false,
+      // No "Teach auto mode about your environment?" offer: Claude Code shows it once auto mode
+      // has blocked a few actions (a count kept for all sessions on this computer) and the
+      // session sees no autoMode.environment. An agent reads no user settings, so it never sees
+      // what /auto-mode-setup wrote there, and the offer came back in its terminal, holding up
+      // its turn until the user answered. This turns off only the offer and the command; the
+      // permission mode and what auto mode blocks stay as they were.
+      skillOverrides: { "auto-mode-setup": "off" },
       // The office tools are the office's own: never a question for the user, also in plan mode.
       // Besides them, read-only attachment folders and what the user allowed whoever holds this post (StartOptions.allow).
       permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...readRules, ...(opts.allow ?? [])] },

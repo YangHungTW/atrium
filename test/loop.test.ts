@@ -397,6 +397,25 @@ test("claude: the browser is given only when the setting says so, to read withou
   assert.deepEqual(vendorArgs("codex", join(dir, "c1"), opts(true)), vendorArgs("codex", join(dir, "c1"), opts(false)));
 });
 
+test("claude: no agent is offered the auto-mode setup, and every role keeps its permission mode", () => {
+  const dir = tmp("atrium-automode-");
+  const start = (role: "worker" | "manager" | "post"): string[] => vendorArgs("claude", join(dir, role), {
+    cwd: dir, readOnly: role === "manager", allow: role === "post" ? [`Edit(/${dir}/**)`] : undefined,
+    office: { script: "/x/office-mcp.ts", hubUrl: "http://127.0.0.1:4800", agentId: "abc", role },
+  });
+  const mode = (args: string[]) => (args.includes("--permission-mode") ? args[args.indexOf("--permission-mode") + 1] : undefined);
+  for (const role of ["worker", "manager", "post"] as const) {
+    const args = start(role);
+    const settings = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
+    assert.deepEqual(settings.skillOverrides, { "auto-mode-setup": "off" }, `${role}: no setup offer`);
+    assert.equal(settings.permissions.defaultMode, undefined, `${role}: the settings choose no mode`);
+    assert.equal(settings.skipAutoPermissionPrompt, undefined);
+  }
+  assert.equal(mode(start("worker")), undefined, "a worker keeps Claude Code's own starting mode");
+  assert.equal(mode(start("manager")), "plan");
+  assert.equal(mode(start("post")), "dontAsk");
+});
+
 test("agy: who it is travels in its environment; its settings hold for the run; the manager can neither write nor run", () => {
   const dir = tmp("atrium-agy-");
   const opts = (role: "worker" | "manager"): StartOptions => ({ cwd: dir, model: "gemini-x", readOnly: role === "manager", office: { script: "/x/office-mcp.ts", hubUrl: "http://127.0.0.1:4800", agentId: "abc", role } });
