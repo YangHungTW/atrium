@@ -567,7 +567,11 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
         return void res.end(readFileSync(CONNECT_PAGE));
       }
-      if (req.method === "GET" && url.pathname === "/api/connections") return json(res, 200, connectView(req, local));
+      if (req.method === "GET" && url.pathname === "/api/connections") {
+        // What the checks before a sign-in say (the last 3 digits of LINE's phone number): for this computer's page only.
+        if (local) await deps.connections?.refreshHints();
+        return json(res, 200, connectView(req, local));
+      }
       // The skills, on a page of their own.
       if (req.method === "GET" && url.pathname === "/skills") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
@@ -667,6 +671,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           try { deps.connections.signIn(body); } catch (err: any) { console.error(`[sign-in] refused: ${err?.message ?? err}`); throw err; }
         }
         else if (id === "signin-cancel") deps.connections.cancelSignIn(body);
+        else if (id === "signin-renew") await deps.connections.renewSignIn(body);
         else if (id === "update") {
           const ref = String(body.id ?? ""), slug = ref.trim().toLowerCase().replace(/[\s_]+/g, "-");
           const cur = deps.connections.list.find((c) => c.id === ref || c.name === slug);

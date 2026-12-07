@@ -76,7 +76,10 @@ h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-tra
 .signin-top > * + * { margin-top: 8px; }
 .signin-now > * + * { margin-top: 6px; }
 .signin-now ol { margin: 0; padding-left: 22px; }
-.signin-now .pin { font: 700 30px/1.2 var(--mono); letter-spacing: 0.12em; }
+.signin-now .pin { font: 700 40px/1.2 var(--mono); letter-spacing: 0.14em; }
+.signin-checks ul { margin: 4px 0 0; padding-left: 20px; }
+.signin-checks > .row { margin-top: 8px; }
+.signin-warning { font-weight: 600; color: var(--bad); }
 .signin-now .countdown { font-variant-numeric: tabular-nums; }
 .why-off { flex: 1 1 220px; min-width: 0; }
 button.off { opacity: 0.6; border-style: dashed; cursor: not-allowed; }
@@ -232,9 +235,13 @@ function signInAgain(c) {
         h("span", { class: "note warn small signin-here why-off" }, "Signing in again is done on the Mac that runs Atrium: on that Mac open " + localAddress())),
       refused);
   }
-  const now = x.signIn.now, running = now?.state === "running";
-  const again = () => act(c.id, () => api("/api/connections/signin", { id: c.id }).catch(signInRefused), null);
+  const now = x.signIn.now, running = now?.state === "running", phoneKey = "again-phone-" + c.id;
+  // Another phone number, typed only when the one kept here is not the user's: sent only then (yomi --phone).
+  const again = () => act(c.id, () => api("/api/connections/signin", { id: c.id, fields: drafts.get(phoneKey) ? { phone: drafts.get(phoneKey) } : {} }).catch(signInRefused), null);
   const cancel = () => act(c.id, () => api("/api/connections/signin-cancel", { id: c.id }), null);
+  const renew = () => act(c.id, () => api("/api/connections/signin-renew", { id: c.id }).catch(signInRefused), null);
+  const phone = x.signIn.fields.some((f) => f.key === "phone") ? h("input", { class: "grow phone-other", type: "tel", inputmode: "tel", autocomplete: "off", placeholder: "Another phone number (optional, +886…)", value: drafts.get(phoneKey) || "", "aria-label": "Another phone number (optional, +886…)" }) : null;
+  phone?.addEventListener("input", () => drafts.set(phoneKey, phone.value));
   return h("div", { class: "signin-top" },
     h("div", { class: "row" },
       h("button", { class: c.authError ? "small primary" : "small", disabled: running || busy === c.id, title: "When it no longer gets in: its sign-in ran out, or was taken by another computer", onclick: again }, busy === c.id ? "Working…" : running ? "Signing in…" : "Sign in again"),
@@ -242,14 +249,30 @@ function signInAgain(c) {
       running ? h("span", { class: "muted small why-off" }, "A sign-in is under way: finish it on your phone as below, or press Cancel to stop it.")
         : busy === c.id ? h("span", { class: "muted small why-off" }, "Sent: waiting for the office to start the sign-in…") : null),
     refused,
-    signInNow(x, now, again, cancel, busy === c.id));
+    running ? null : lineChecks(x, phone ? h("div", { class: "row" }, phone) : null),
+    signInNow(x, now, again, cancel, busy === c.id, renew));
 }
 
-/** The steps on the phone for a LINE sign-in, the one being done marked. */
-function lineSteps(now) {
-  const at = now.step === "approve" ? 2 : now.pin ? 1 : 0;
-  return h("ol", {}, ["Open LINE on your phone (the phone this LINE account is on).", "LINE asks for a PIN: type the PIN shown here.", "Then allow this computer in LINE (tap Allow / Confirm)."]
-    .map((t, i) => h("li", { style: i === at ? "font-weight:600" : i < at ? "opacity:.6" : null }, t)));
+/**
+ * What to check on the phone before a LINE sign-in starts: that it lets other devices sign in,
+ * that it is the main phone, and that the number this computer signs in with is the user's
+ * (only its last 3 digits are ever shown). `extra`: where another number is typed.
+ */
+function lineChecks(x, extra) {
+  if (x.source !== "kind:line") return null;
+  const end = x.signIn.phoneEnd;
+  return h("div", { class: "note small signin-checks" },
+    h("strong", {}, "Before you start, check on your phone:"),
+    h("ul", {},
+      h("li", {}, "In LINE: Home → Settings → Account → Allow login on other devices is on."),
+      h("li", {}, "Use your main phone: the one this LINE account is registered on."),
+      h("li", {}, end ? "The number this computer signs in with ends in " + end + ": it must match your LINE's number. If not, type yours below." : end === null ? "No phone number is kept on this computer yet: type yours below (+886…)." : "The number kept on this computer could not be read: to be sure, type yours below (+886…).")),
+    extra);
+}
+
+/** What to do on the phone for a LINE sign-in, as LINE itself says it (help.line.me 50001182). */
+function lineHow(x) {
+  return h("div", { class: "line-how" }, "On your main phone (the one LINE is registered on), close LINE completely from the background and open it again: a screen to type a verification code shows. Type the 6-digit PIN below, tick this computer (name: " + (x.signIn.device || "this Mac") + "), press User confirmation, then Allow or use biometrics. The phone may not show a notification.");
 }
 
 /** What is left of a deadline, m:ss. */
@@ -273,17 +296,25 @@ function whyEnded(x, now) {
  * LINE's deadline and Cancel; ended without signing in, why, with Try again and Cancel. Never a
  * box with nothing to press.
  */
-function signInNow(x, now, again, cancel, waiting) {
+function signInNow(x, now, again, cancel, waiting, renew) {
   if (!now) return null;
+  const line = x.source === "kind:line";
+  // LINE's 3 minutes for this PIN are up: it is said, and a new one is to be had.
+  const expired = now.step === "pin" && Boolean(now.pin) && Boolean(now.until) && now.until <= Date.now();
   // What it said, in the page's language where the office wrote it (Yomi's own words stay as they are).
   const said = now.lines.length ? h("details", { class: "small" }, h("summary", {}, "What it said"), h("div", { class: "muted" }, now.lines.map((l) => h("div", {}, l)))) : null;
   const last = now.lines.at(-1);
   if (now.state === "running") return h("div", { class: "note signin-now" },
     h("div", { class: "row" },
-      h("strong", { class: "grow" }, now.step === "approve" ? "Allow this computer in LINE on your phone" : now.pin ? "Type this PIN in LINE on your phone" : x.source === "kind:line" ? "Starting the LINE sign-in…" : "Waiting for you…"),
-      now.until ? h("span", { class: "pill countdown", "data-until": String(now.until) }, leftOf(now.until)) : null),
-    now.pin ? h("div", { class: "pin own", "aria-label": "PIN" }, now.pin) : null,
-    x.source === "kind:line" ? lineSteps(now) : null,
+      h("strong", { class: "grow" }, expired ? "This PIN is no longer valid" : now.step === "approve" ? "On your phone, press User confirmation, then Allow or use biometrics" : now.pin ? "Type this PIN in LINE on your main phone" : line ? "Starting the LINE sign-in…" : "Waiting for you…"),
+      now.until && !expired ? h("span", { class: "pill countdown", "data-until": String(now.until), "data-pin": now.step === "pin" ? "1" : null }, leftOf(now.until)) : null),
+    line ? lineHow(x) : null,
+    now.pin && !expired ? h("div", { class: "pin own", "aria-label": "PIN" }, now.pin) : null,
+    expired ? h("div", { class: "row" },
+      h("button", { class: "small primary", disabled: waiting || !renew, onclick: renew }, "Make a new PIN"),
+      h("span", { class: "muted small why-off" }, "LINE gives 3 minutes to type a PIN. A new PIN first ends this sign-in on this computer.")) : null,
+    // What LINE answered while it still runs (410): seen without opening anything.
+    now.warning ? h("div", { class: "signin-reason signin-warning" }, now.warning) : null,
     now.url ? h("div", {}, h("a", { href: now.url, target: "_blank", rel: "noopener", style: "font-weight:600" }, "Open the sign-in page →")) : null,
     said,
     h("div", { class: "row" },
@@ -297,7 +328,7 @@ function signInNow(x, now, again, cancel, waiting) {
     h("div", { class: "row" },
       h("button", { class: "small primary", disabled: waiting, onclick: again }, "Try again"),
       h("button", { class: "small", disabled: waiting, onclick: cancel }, "Cancel"),
-      h("span", { class: "muted small why-off" }, x.source === "kind:line" ? "Try again gives a new PIN: have LINE open on your phone first." : "Cancel clears this from the page.")));
+      h("span", { class: "muted small why-off" }, line ? "Try again gives a new PIN: then close LINE on your phone completely and open it again to type it." : "Cancel clears this from the page.")));
   return h("div", { class: "note signin-now" }, h("strong", {}, "Signed in."));
 }
 
@@ -408,9 +439,11 @@ function signing(x) {
   // Connected already (LINE, one per computer): how a sign-in goes is on its card under Connected.
   if (x.once && x.connected) return D.local && now ? h("div", { class: "muted small" }, "Already connected: how its sign-in goes, and Sign in again, are on its card under Connected.") : null;
   const cancel = () => act(x.source, () => api("/api/connections/signin-cancel", { source: x.source }), null);
+  const renew = () => act(x.source, () => api("/api/connections/signin-renew", { source: x.source }).catch(signInRefused), null);
   const running = now?.state === "running";
   return [
-    D.local ? signInNow(x, now, start, cancel, busy === x.source) : null,
+    D.local && !running ? lineChecks(x, null) : null,
+    D.local ? signInNow(x, now, start, cancel, busy === x.source, renew) : null,
     D.local && !running ? h("div", { class: "row" }, fields, h("button", { disabled: busy === x.source, onclick: start }, x.connected ? "Sign in to another account" : "Sign in")) : null,
   ];
 }
@@ -447,7 +480,16 @@ setInterval(async () => {
   }
 }, 1500);
 // The countdown to LINE's deadline, every second, without building the page again.
-setInterval(() => { for (const el of document.querySelectorAll(".countdown[data-until]")) el.textContent = leftOf(Number(el.dataset.until)); }, 1000);
+// A PIN's 3 minutes run out: the page is built again once, to say so and offer a new one.
+setInterval(() => {
+  let gone = false;
+  for (const el of document.querySelectorAll(".countdown[data-until]")) {
+    const until = Number(el.dataset.until);
+    el.textContent = leftOf(until);
+    if (el.dataset.pin && until <= Date.now()) gone = true;
+  }
+  if (gone && !busy) render();
+}, 1000);
 api("/api/connections").then((r) => { D = r; lastServerD = structuredClone(r); render(); }).catch((e) => { said = { bad: true, text: e.message }; render(); });
 </script>
 </body>

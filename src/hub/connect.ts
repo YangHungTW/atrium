@@ -3,12 +3,12 @@
 // any vendor asks the office to use one, and the hub decides whether that agent's office may,
 // and whether that tool was opened. So a secret never reaches an agent, and what a connection
 // may do is the same whoever asks.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { JsonRpcProcess } from "../adapters/jsonrpc.ts";
 
@@ -46,6 +46,13 @@ export interface SignIn {
   fields: { key: string; label: string; optional?: boolean }[];
   /** What to ask of a connection that exists, to sign it in again. */
   again(fields: Record<string, string>): Record<string, string>;
+  /** What the phone lists this computer as, for the page to say which one to tick. */
+  device?: string;
+  /**
+   * What is kept on this computer from an earlier sign-in, for the checks the page lists before
+   * one starts: only the last 3 digits of the phone number (null: none is kept; undefined: it could not be read).
+   */
+  hint?(): Promise<{ phoneEnd?: string | null }>;
   /**
    * Sign in. `say` tells the user how it goes (a PIN to type on their phone); `open` gives
    * them a page to open in their browser. Resolves with what the connection is started with.
@@ -58,7 +65,9 @@ export interface SignInTo {
   say(line: string): void;
   open(url: string): void;
   /** What the user is to do now (a PIN to type, a device to allow) and until when, for the page's steps and countdown. */
-  mark?(now: { step?: "pin" | "approve"; pin?: string; until?: number }): void;
+  mark?(now: { step?: "pin" | "approve"; pin?: string; until?: number; warning?: string }): void;
+  /** A line for the hub's log (never a PIN or a whole phone number). */
+  log?(line: string): void;
   /** Aborted when the user cancels or it ran out: what it started is to be stopped. */
   signal?: AbortSignal;
 }
@@ -81,6 +90,8 @@ export interface SignInState {
   pin?: string;
   /** When what the user is asked to do runs out (the service's own deadline): the page counts down to it. */
   until?: number;
+  /** Something the service said that the user is to see while it still runs (LINE answered 410). */
+  warning?: string;
   /** Ended without signing in: why (it ran out, the user cancelled, it failed). */
   why?: SignInWhy;
   ended?: number;
@@ -178,7 +189,7 @@ export interface CatalogEntry {
   /** There is nothing to tell two connections of it apart: one is all there can be. */
   once: boolean;
   /** It can be signed in to from the page: what that asks for, and how a sign-in under way stands. */
-  signIn?: { fields: SignIn["fields"]; now?: SignInState };
+  signIn?: { fields: SignIn["fields"]; now?: SignInState; device?: string; phoneEnd?: string | null };
 }
 
 /** What a page may see of a connection: everything but what signs it in. */
@@ -204,6 +215,8 @@ export interface ConnectOptions {
   log?: (line: string) => void;
   /** A sign-in still going after this long is stopped, so that the page never waits on it for ever. */
   signInMs?: number;
+  /** How long what a sign-in keeps from before (hint) is used before it is read again. */
+  hintMs?: number;
 }
 
 /**
@@ -239,7 +252,10 @@ export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fet
       available: () => existsSync(yomi),
       signIn: {
         fields: [{ key: "phone", label: "Phone (first time only)", optional: true }],
+        // Signed in again with the number Yomi kept, unless another is typed (the phone field, optional).
         again: () => ({}),
+        device: hostname(),
+        hint: async () => ({ phoneEnd: await linePhoneEnd() }),
         start: (input, to) => lineSignIn(yomi, input.phone ?? "", to),
       },
       // Reads one conversation's line, marks nothing read: whether LINE still has this computer signed in.
@@ -300,6 +316,49 @@ async function googleSignIn(home: string, account: string, to: { say(line: strin
   });
 }
 
+/** The last 3 digits of a phone number in a line, the rest of it never: "+886912345850" → "…850". */
+export function maskPhone(line: string): string {
+  return line.replace(/\+?\d[\d -]{6,}\d/g, (m) => { const d = m.replace(/\D/g, ""); return d.length >= 8 ? `…${d.slice(-3)}` : m; });
+}
+
+/** Where Yomi keeps its own files (its util/data-dir): YOMI_DATA_DIR, else the user's application data. */
+function yomiDataDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
+  if (env.YOMI_DATA_DIR) return env.YOMI_DATA_DIR;
+  return process.platform === "darwin" ? join(home, "Library", "Application Support", "yomi") : join(env.XDG_DATA_HOME ?? join(home, ".local", "share"), "yomi");
+}
+
+/** Yomi's own credentials from the login Keychain, read only (security find-generic-password): null when there are none. */
+function yomiKeychain(): Promise<string | null> {
+  return new Promise((done, fail) => execFile("security", ["find-generic-password", "-s", "dev.rikai.yomi.credentials", "-a", "line", "-w"], { timeout: 5000 }, (err, out) => {
+    // 44: no such item. Anything else (a locked Keychain): not known.
+    if (err) return (err as any).code === 44 ? done(null) : fail(err);
+    done(String(out));
+  }));
+}
+
+/**
+ * The last 3 digits of the phone number Yomi signs LINE in with (what it kept from the last
+ * sign-in: its credential file, else the Keychain, as Yomi itself reads them). Read only; the
+ * number itself never leaves this function. null: none is kept; undefined: it could not be read.
+ */
+export async function linePhoneEnd(opts: { dir?: string; keychain?: () => Promise<string | null> } = {}): Promise<string | null | undefined> {
+  let blob: string | null = null;
+  try {
+    const file = join(opts.dir ?? yomiDataDir(), "line-credentials.json");
+    if (existsSync(file)) blob = readFileSync(file, "utf8").trim() || null;
+    blob ??= await (opts.keychain ?? yomiKeychain)();
+  } catch { return undefined; }
+  if (!blob) return null;
+  try {
+    const digits = String(JSON.parse(blob).line_phone ?? "").replace(/\D/g, "");
+    return digits.length >= 3 ? digits.slice(-3) : null;
+  } catch { return undefined; }
+}
+
+/** What LINE's long poll answering 410 means, said on the page and in the hub's log (Yomi only notes it as DEBUG). */
+export const LINE_410 = "LINE answered 410: this sign-in expired or was refused";
+export const LINE_410_ZH = "LINE 回 410：這次登入已過期或被拒";
+
 /** LINE's own deadline for typing the PIN on the phone, from when it shows (yomi says "about 3 minutes"). */
 export const LINE_PIN_MS = 3 * 60_000;
 /** How long the phone is given to allow this computer once the PIN was typed: about as long, LINE does not say. */
@@ -318,12 +377,22 @@ export function lineSignIn(yomi: string, phone: string, to: SignInTo, limitMs = 
   // A Taiwanese number is in Taiwan; another country's number is asked for with its region in a terminal.
   if (number && !number.startsWith("+886")) throw new Error("only +886 numbers are signed in from here; another country's once in a terminal, with --region");
   if (to.signal?.aborted) throw new SignInFailed("the sign-in was cancelled", "cancelled");
-  to.say("Open LINE on your phone. A PIN shows here: type it in LINE within about 3 minutes, then allow this computer.");
+  to.say("Starting the LINE sign-in: a PIN shows here, to type on your main phone within 3 minutes.");
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [yomi, "login", ...(number ? ["--phone", number, "--region", "TW"] : [])], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, YOMI_NO_UPDATE_CHECK: "1" } });
-    let last = "", ranOut = false, settled = false, ended: SignInFailed | undefined;
+    let last = "", ranOut = false, settled = false, saw410 = false, ended: SignInFailed | undefined;
     const line = (l: string) => {
       const text = l.replace(/\x1b\[[0-9;]*m/g, "").trim();
+      // LINE's long poll answered 410 (expired, or refused): Yomi only notes it as DEBUG, the user is told.
+      if (/\btransport\.http_expected\b/.test(text) && /\bstatus=410\b/.test(text)) {
+        if (saw410) return;
+        saw410 = true;
+        last = LINE_410;
+        to.say(LINE_410);
+        to.mark?.({ warning: LINE_410 });
+        to.log?.(LINE_410_ZH);
+        return;
+      }
       if (!text || /\bDEBUG\b|SESSION-PERSIST|\be2ee\./.test(text)) return;
       // A Yomi that crashed ends on its stack and Node's version: the error above them is the reason.
       if (/^at\s|^Node\.js v\d|^\^+$|^throw\b|^file:\/\//.test(text)) return;
@@ -403,8 +472,10 @@ export class Connections {
   #running = new Map<string, Running>();
   #kinds: Kind[];
   #signing = new Map<string, SignInState>();
-  /** A sign-in under way: what stops it, and how it is told ended on the page. */
-  #stopSigning = new Map<string, { stop: AbortController; fail(err: SignInFailed): void }>();
+  /** A sign-in under way: what stops it, how it is told ended on the page, when it has ended, and what it was started with (for a new PIN). */
+  #stopSigning = new Map<string, { stop: AbortController; fail(err: SignInFailed): void; ended: Promise<void>; asked: Record<string, string>; again?: Connection; watchdog: NodeJS.Timeout }>();
+  /** What each kind kept from an earlier sign-in (SignIn.hint), and when it was read. */
+  #hints = new Map<string, { phoneEnd?: string | null; at: number }>();
 
   constructor(opts: ConnectOptions) {
     this.#opts = opts;
@@ -443,7 +514,7 @@ export class Connections {
       ...this.#kinds.filter((k) => k.available?.() ?? true).map((k) => {
         const mine = of(`kind:${k.id}`);
         const fields = k.fields.map((f) => ({ key: f.key, label: f.label, secret: f.secret, choices: f.choices?.().map((c) => ({ ...c, connected: mine.some((m) => m.fields[f.key] === c.value) })) }));
-        return { source: `kind:${k.id}`, label: k.label, note: k.note, fields, connected: mine.length, once: !k.fields.length, signIn: k.signIn && { fields: k.signIn.fields, now: this.#signing.get(`kind:${k.id}`) } };
+        return { source: `kind:${k.id}`, label: k.label, note: k.note, fields, connected: mine.length, once: !k.fields.length, signIn: k.signIn && { fields: k.signIn.fields, now: this.#signing.get(`kind:${k.id}`), device: k.signIn.device, phoneEnd: this.#hints.get(`kind:${k.id}`)?.phoneEnd } };
       }),
       ...Object.keys(this.#opts.file()).map((name) => ({ source: `file:${name}`, label: name, note: "Set up on this computer, in the hub's MCP file.", fields: [], connected: of(`file:${name}`).length, once: true })),
     ];
@@ -513,22 +584,69 @@ export class Connections {
     const kind = this.#kinds.find((k) => `kind:${k.id}` === source);
     if (!kind?.signIn || !(kind.available?.() ?? true)) throw new Error("that is not something signed in to from here");
     if (this.#signing.get(source)?.state === "running") throw new Error(`a sign-in to ${kind.label} is under way`);
-    const asked = again ? kind.signIn.again(again.fields) : Object.fromEntries(kind.signIn.fields.map((f) => [f.key, String(input.fields?.[f.key] ?? "").trim()]));
+    const typed = Object.fromEntries(kind.signIn.fields.map((f) => [f.key, String(input.fields?.[f.key] ?? "").trim()]));
+    // Signed in again: what the connection was made with, and what of the optional fields was typed (another phone number).
+    const asked = again ? { ...kind.signIn.again(again.fields), ...Object.fromEntries(Object.entries(typed).filter(([, v]) => v)) } : typed;
     for (const f of kind.signIn.fields) if (!again && !f.optional && !asked[f.key]) throw new Error(`${kind.label} needs: ${f.label}`);
-    const now: SignInState = { state: "running", lines: [], at: Date.now() };
+    this.#begin(source, kind, asked, again, { state: "running", lines: [], at: Date.now() }, again ? `again (${again.name}): started` : "started");
+  }
+
+  /**
+   * A new PIN: the sign-in under way is ended (its Yomi stopped and gone) and started again with
+   * what it was started with, its box on the page saying so meanwhile, never "failed".
+   */
+  async renewSignIn(input: { source?: string; id?: string }): Promise<void> {
+    const source = input.id ? this.#find(String(input.id)).source : String(input.source ?? "");
+    const kind = this.#kinds.find((k) => `kind:${k.id}` === source);
+    const run = this.#stopSigning.get(source);
+    if (!kind?.signIn || !run || this.#signing.get(source)?.state !== "running") throw new Error("no sign-in is under way to make a new PIN for");
+    const now: SignInState = { state: "running", lines: ["Ending the old PIN and asking LINE for a new one…"], at: Date.now() };
+    // From here the old one is not ours: what it says as it ends is not told.
+    this.#signing.set(source, now);
+    this.#stopSigning.delete(source);
+    clearTimeout(run.watchdog);
+    this.#log(kind, "new PIN asked: ending the sign-in under way first");
+    run.stop.abort(new SignInFailed("a new PIN was asked for", "cancelled"));
+    await Promise.race([run.ended, new Promise((r) => setTimeout(r, 6000).unref?.())]);
+    if (this.#signing.get(source) !== now) return;
+    this.#begin(source, kind, run.asked, run.again, now, "started again for a new PIN");
+  }
+
+  /** What is kept from earlier sign-ins, read again when it is older than hintMs (or `force`): for the page's checks. */
+  async refreshHints(force = false): Promise<void> {
+    const ms = this.#opts.hintMs ?? 30_000;
+    await Promise.all(this.#kinds.filter((k) => k.signIn?.hint && (k.available?.() ?? true)).map(async (k) => {
+      const source = `kind:${k.id}`, had = this.#hints.get(source);
+      if (!force && had && Date.now() - had.at < ms) return;
+      const got = await k.signIn!.hint!().catch(() => ({ phoneEnd: undefined }));
+      // Only ever the last 3 digits, whatever a hint gives.
+      const end = typeof got.phoneEnd === "string" ? got.phoneEnd.replace(/\D/g, "").slice(-3) || null : got.phoneEnd;
+      this.#hints.set(source, { phoneEnd: end, at: Date.now() });
+    }));
+  }
+
+  /** A line of a sign-in for the hub's log: never the PIN, never a whole phone number. */
+  #log(kind: Kind, what: string): void {
+    (this.#opts.log ?? console.error)(`[sign-in ${kind.label}] ${maskPhone(what).replace(/\bPIN:\s*\d+/g, "PIN: ****")}`);
+  }
+
+  #begin(source: string, kind: Kind, asked: Record<string, string>, again: Connection | undefined, now: SignInState, started: string): void {
     const stop = new AbortController();
     this.#signing.set(source, now);
-    const say = (line: string) => { now.lines = [...now.lines, line.slice(0, 300)].slice(-12); };
+    const say = (line: string) => { now.lines = [...now.lines, maskPhone(line).slice(0, 300)].slice(-12); };
     // How it ended: said once, not again when it is the service's own last line (Yomi's "Login failed: …").
-    const sayEnd = (line: string) => { if (now.lines.at(-1) !== line.slice(0, 300)) say(line); };
+    const sayEnd = (line: string) => { if (now.lines.at(-1) !== maskPhone(line).slice(0, 300)) say(line); };
     // Into the hub's log too, so a sign-in that went wrong can be looked into later; never the PIN.
-    const log = (what: string) => (this.#opts.log ?? console.error)(`[sign-in ${kind.label}] ${what.replace(/\bPIN:\s*\d+/g, "PIN: ****")}`);
-    log(again ? `again (${again.name}): started` : "started");
-    const mark = (m: { step?: "pin" | "approve"; pin?: string; until?: number }) => {
+    const log = (what: string) => this.#log(kind, what);
+    log(asked.phone ? `${started}, with another phone number (${maskPhone(asked.phone)})` : started);
+    const mark = (m: { step?: "pin" | "approve"; pin?: string; until?: number; warning?: string }) => {
       if (now.state !== "running") return;
       if ("step" in m) now.step = m.step;
       if ("pin" in m) { if (m.pin) now.pin = m.pin; else delete now.pin; }
       if ("until" in m) now.until = m.until;
+      if (m.warning) now.warning = m.warning;
+      if (m.pin) log(`PIN made, valid until ${new Date(now.until ?? Date.now()).toLocaleTimeString("en-GB")}`);
+      else if (m.step === "approve") log("PIN typed on the phone: waiting for it to allow this computer");
     };
     // Whatever the service does, the page is never left waiting on it: past this, it is stopped.
     const limitMs = this.#opts.signInMs ?? 10 * 60_000;
@@ -544,7 +662,7 @@ export class Connections {
       if (why) now.why = why;
     };
     // Started in its own turn, so that what it refuses at once is told like everything else it says.
-    void Promise.resolve().then(() => kind.signIn!.start(asked, { say, mark, open: (url) => { now.url = url; }, signal: stop.signal })).then(async (fields) => {
+    const ended = Promise.resolve().then(() => kind.signIn!.start(asked, { say, mark, log, open: (url) => { now.url = url; }, signal: stop.signal })).then(async (fields) => {
       if (!ours()) return;
       delete now.step; delete now.pin; delete now.until;
       const was = this.#all.find((c) => c.source === source && Object.entries(fields).every(([k, v]) => c.fields[k] === v));
@@ -553,6 +671,7 @@ export class Connections {
       end("done");
       say("Signed in.");
       log("signed in");
+      void this.refreshHints(true);
     }).catch((err: any) => {
       // Stopped from here (cancelled, or run out), it was already told why: see `fail` below.
       if (!ours()) return;
@@ -564,7 +683,7 @@ export class Connections {
     // Stopped from here, the page is told at once, whether the service has ended yet or not.
     const fail = (err: SignInFailed) => { if (ours()) { end("failed", err.why); sayEnd(err.message); log(`failed (${err.why}): ${err.message}`); } };
     stop.signal.addEventListener("abort", () => fail(stop.signal.reason instanceof SignInFailed ? stop.signal.reason : new SignInFailed("the sign-in was cancelled", "cancelled")), { once: true });
-    this.#stopSigning.set(source, { stop, fail });
+    this.#stopSigning.set(source, { stop, fail, ended, asked, again, watchdog });
   }
 
   /**

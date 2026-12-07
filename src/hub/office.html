@@ -2620,7 +2620,7 @@ function signedOut(a) {
     ? { revoked: "LINE's server signed this computer out. The usual cause: the same account signed in to LINE for desktop on another computer.", expired: "The LINE sign-in on this computer ran out and could not be renewed.", missing: "LINE has not been signed in on this computer yet." }[a.kind]
     : { revoked: "The service signed this computer out of " + name + ".", expired: "The sign-in to " + name + " on this computer ran out and could not be renewed.", missing: name + " has not been signed in on this computer yet." }[a.kind];
   const todo = line
-    ? "On the Mac that runs Atrium, open the Connect page and press Sign in again on LINE, then type the PIN it shows in LINE on your phone and allow this computer."
+    ? "On the Mac that runs Atrium, open the Connect page and press Sign in again on LINE; then on your main phone close LINE completely and open it again, and type the PIN the page shows."
     : "On the computer that runs Atrium, open the Connect page and press Sign in again on " + name + ".";
   return { tone: "bad", status: who + " signed out", why: why || "", todo, connect: true };
 }

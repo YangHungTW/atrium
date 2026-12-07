@@ -39,7 +39,8 @@ test("LINE's PIN ran out on the phone: the page is told it ended, why (timeout),
     const going = now()!;
     assert.deepEqual([going.state, going.step, going.pin], ["running", "pin", "623083"]);
     assert.ok(Math.abs(going.until! - (Date.now() + LINE_PIN_MS)) < 2000, "counts down to LINE's own 3 minutes, not 'about a minute'");
-    assert.match(going.lines[0], /within about 3 minutes/);
+    assert.match(going.lines[0], /within 3 minutes/);
+    assert.doesNotMatch(going.lines.join("\n"), /Keep LINE open|about a minute/);
     await until(() => now()!.state === "failed");
     const ended = now()!;
     assert.equal(ended.why, "timeout");
