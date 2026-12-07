@@ -75,12 +75,15 @@ test("Cancel ends Yomi's sign-in on this computer, says so at once, and clears t
 
 test("a Yomi that never ends is stopped by the office's own limit: the page is never left on 'signing in'", async () => {
   const { data, pidFile } = withYomi(`console.log("[Yomi] Starting passwordless login.");\nprocess.on("SIGTERM", () => {});\nsetInterval(() => {}, 1000);`);
-  const { c, now } = connections(data, 300);
+  // Long enough that Yomi is surely running (its pid written) when the limit stops it, even with the whole suite running at once.
+  const { c, now } = connections(data, 2500);
   try {
     c.signIn({ source: "kind:line" });
+    await until(() => existsSync(pidFile), 2400);
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    assert.equal(now()!.state, "running");
     await until(() => now()!.state === "failed");
     assert.equal(now()!.why, "timeout");
-    const pid = Number(readFileSync(pidFile, "utf8"));
     await until(() => !alive(pid), 6000);
   } finally { c.close(); }
 });
