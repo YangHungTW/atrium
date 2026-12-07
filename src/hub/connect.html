@@ -79,6 +79,7 @@ h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-tra
 .signin-now .pin { font: 700 30px/1.2 var(--mono); letter-spacing: 0.12em; }
 .signin-now .countdown { font-variant-numeric: tabular-nums; }
 .why-off { flex: 1 1 220px; min-width: 0; }
+.signin-reason { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12vh 16px; color: var(--muted); font-size: 13px; }
 .loading img { display: block; }
 </style>
@@ -256,7 +257,9 @@ function whyEnded(x, now) {
  */
 function signInNow(x, now, again, cancel, waiting) {
   if (!now) return null;
-  const said = now.lines.length ? h("details", { class: "small" }, h("summary", {}, "What it said"), h("div", { class: "own muted" }, now.lines.map((l) => h("div", {}, l)))) : null;
+  // What it said, in the page's language where the office wrote it (Yomi's own words stay as they are).
+  const said = now.lines.length ? h("details", { class: "small" }, h("summary", {}, "What it said"), h("div", { class: "muted" }, now.lines.map((l) => h("div", {}, l)))) : null;
+  const last = now.lines.at(-1);
   if (now.state === "running") return h("div", { class: "note signin-now" },
     h("div", { class: "row" },
       h("strong", { class: "grow" }, now.step === "approve" ? "Allow this computer in LINE on your phone" : now.pin ? "Type this PIN in LINE on your phone" : x.source === "kind:line" ? "Starting the LINE sign-in…" : "Waiting for you…"),
@@ -270,6 +273,8 @@ function signInNow(x, now, again, cancel, waiting) {
       h("span", { class: "muted small why-off" }, "Cancel stops the sign-in on this computer. Nothing in your account changes.")));
   if (now.state === "failed") return h("div", { class: "note bad signin-now" },
     h("strong", {}, whyEnded(x, now)),
+    // The reason itself, seen without opening anything: the last thing it said, wrapped, never cut.
+    last ? h("div", { class: "signin-reason" }, last) : null,
     said,
     h("div", { class: "row" },
       h("button", { class: "small primary", disabled: waiting, onclick: again }, "Try again"),
@@ -361,7 +366,7 @@ function offer(x) {
       return pick;
     }
     const el = h("input", { class: "grow", type: f.secret ? "password" : "text", autocomplete: "off", value: val(f.key) });
-    el.placeholder = f.key === "name" ? tr("its name here (optional)") : tr(f.label);
+    el.placeholder = f.key === "name" ? tr("Name (optional)") : tr(f.label);
     el.addEventListener("input", () => drafts.set(key(f.key), el.value));
     return el;
   });
@@ -371,7 +376,8 @@ function offer(x) {
       x.fields.some((f) => f.choices && !f.choices.length) ? pill("none found on this computer", "warn") : null),
     h("div", { class: "muted small" }, x.note),
     signing(x),
-    D.local && !full ? h("div", { class: "row" }, inputs, h("button", { class: "primary", disabled: busy === x.source, onclick: add }, busy === x.source ? "Connecting…" : x.connected ? "Connect another" : "Connect")) : null);
+    // While it signs in, connecting it by hand waits: what is connected comes of the sign-in.
+    x.signIn?.now?.state === "running" ? null : D.local && !full ? h("div", { class: "row" }, inputs, h("button", { class: "primary", disabled: busy === x.source, onclick: add }, busy === x.source ? "Connecting…" : x.connected ? "Connect another" : "Connect")) : null);
 }
 
 /** Signing in to a service from here: what it asks for, and how a sign-in under way goes. */

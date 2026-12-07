@@ -177,6 +177,46 @@ test("Connect page: a LINE sign-in that ran out says why, with Try again and Can
   I18N.lang = "en";
 });
 
+test("Connect page: any sign-in that failed says its reason under the heading, seen without opening anything; the office's own words in Chinese", () => {
+  const reasonOf = (lang: string, now: object) => {
+    const box = all(card(lang, { ...line$, error: undefined, authError: undefined }, { local: true, now })).find((x) => cls(x, "signin-now"))!;
+    const closedAway = new Set(all(box).filter((x) => x.tag === "details").flatMap((d) => all(d)));
+    const reason = all(box).find((x) => cls(x, "signin-reason"));
+    return { box, reason, hidden: reason ? closedAway.has(reason) : true };
+  };
+  // A plain failure (here a network error): Yomi's last words are right there, as they are.
+  const yomi = "[Yomi] Login failed: request to https://line.example/api failed, reason: getaddrinfo ENOTFOUND line.example — the network was unreachable while waiting for the PIN to be checked";
+  for (const lang of ["zh-TW", "en"]) {
+    const { box, reason, hidden } = reasonOf(lang, { state: "failed", why: "error", lines: ["Open LINE on your phone.", yomi], at: 1, ended: 2 });
+    assert.ok(reason, "a line of its reason");
+    assert.equal(hidden, false, "not inside the folded block");
+    assert.equal(text(reason!), yomi, "whole, not cut");
+    const kids = kidsOf(box);
+    assert.ok(kids.indexOf(reason!) === kids.findIndex((x) => x.tag === "strong") + 1, "right under the heading");
+    assert.ok(kids.some((x) => x.tag === "details"), "what it said is still kept below");
+  }
+  assert.match(connect, /^\.signin-reason \{[^}]*white-space: pre-wrap; overflow-wrap: anywhere;/m, "a long reason wraps");
+  // Every why: timed out, cancelled, stopped.
+  for (const [why, last, zh] of [["cancelled", "the sign-in was cancelled", "登入已取消"], ["timeout", "LINE did not finish signing in within 8 minutes", "LINE 沒有在 8 分鐘內完成登入"], ["interrupted", "the office stopped", "辦公室停止了"]]) {
+    const zhSide = reasonOf("zh-TW", { state: "failed", why, lines: [last], at: 1, ended: 2 });
+    assert.equal(text(zhSide.reason!), zh, "the office's own words in Chinese");
+    assert.equal(zhSide.hidden, false);
+    assert.equal(text(reasonOf("en", { state: "failed", why, lines: [last], at: 1, ended: 2 }).reason!), last);
+  }
+  // Nothing said: no empty line.
+  assert.equal(reasonOf("zh-TW", { state: "failed", why: "error", lines: [], at: 1 }).reason, undefined);
+  I18N.lang = "en";
+});
+
+test("Connect page: while LINE signs in, its name box and Connect wait; the boxes' hints are short enough for 390 px", () => {
+  assert.match(connect, /x\.signIn\?\.now\?\.state === "running" \? null : D\.local && !full \? h\("div", \{ class: "row" \}, inputs,/);
+  I18N.lang = "zh-TW";
+  assert.equal(I18N.tr("Name (optional)"), "名稱（選填）");
+  assert.equal(I18N.tr("Phone (first time only)"), "手機號碼（僅第一次）");
+  I18N.lang = "en";
+  assert.doesNotMatch(connect + file("connect.ts"), /its name here \(optional\)|phone number, only the first time/);
+});
+
 test("Connect page: the hub not answering is said and the buttons come back; the countdown ticks without building the page again", () => {
   assert.match(connect, /signal: AbortSignal\.timeout\(20000\)/);
   assert.match(connect, /The office did not answer within 20 seconds\. Try again\./);

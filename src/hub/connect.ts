@@ -226,7 +226,7 @@ export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fet
       identify: "gmail_get_profile",
       name: (f) => `gmail-${gmail().find((c) => c.value === f.dir)?.label ?? "account"}`,
       signIn: {
-        fields: [{ key: "account", label: "a short name for the account, e.g. family" }],
+        fields: [{ key: "account", label: "Account name, e.g. family" }],
         again: (f) => ({ account: f.dir.split("/").pop()!.replace(/^\.gmail-mcp-?/, "") }),
         start: (input, to) => googleSignIn(home, input.account ?? "", to, net),
       },
@@ -238,7 +238,7 @@ export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fet
       fields: [],
       available: () => existsSync(yomi),
       signIn: {
-        fields: [{ key: "phone", label: "phone number, only the first time (+8869…)", optional: true }],
+        fields: [{ key: "phone", label: "Phone (first time only)", optional: true }],
         again: () => ({}),
         start: (input, to) => lineSignIn(yomi, input.phone ?? "", to),
       },
