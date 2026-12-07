@@ -1,0 +1,31 @@
+#!/bin/sh
+# Yomi (LINE's connector) saves its sign-in with `security add-generic-password … -U -A`, and finds
+# `security` on PATH. -A sets the item's access list again on every update, and changing an access
+# list asks for the Mac's password each time: one sign-in asked six times (2026-12-07). The hub puts
+# this folder first on Yomi's PATH, so an update here keeps the access list the item already has.
+#
+# Everything goes on to /usr/bin/security as it came, but for a lone -A after add-generic-password.
+# What follows an option that takes a value (-s, -a, -w, …) is a value, even when it is "-A", and is
+# kept. Nothing is written anywhere: the password is in the arguments.
+#
+# ATRIUM_SECURITY_TARGET is only for the tests, to stand in for /usr/bin/security.
+target=${ATRIUM_SECURITY_TARGET:-/usr/bin/security}
+if [ "$1" = add-generic-password ]; then
+  n=$#
+  value=0
+  while [ "$n" -gt 0 ]; do
+    arg=$1
+    shift
+    n=$((n - 1))
+    if [ "$value" = 1 ]; then
+      value=0
+    else
+      case $arg in
+        -A) continue ;;
+        -[sawljcCDGTX]) value=1 ;;
+      esac
+    fi
+    set -- "$@" "$arg"
+  done
+fi
+exec "$target" "$@"

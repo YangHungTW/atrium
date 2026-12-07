@@ -9,13 +9,16 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSy
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import { homedir, hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { JsonRpcProcess } from "../adapters/jsonrpc.ts";
 
 export interface Launch {
   command: string;
   args?: string[];
   env?: Record<string, string>;
+  /** A line for the hub's log when it starts (never a secret). */
+  log?: string;
 }
 
 /** A service the page offers to connect: what it asks the user for, and how it is started with that. */
@@ -260,7 +263,7 @@ export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fet
       },
       // Reads one conversation's line, marks nothing read: whether LINE still has this computer signed in.
       probe: { tool: "list_conversations", args: { limit: 1 } },
-      launch: () => { const dir = join(dataDir, "connections", "line"); mkdirSync(dir, { recursive: true }); return { command: process.execPath, args: [yomi, "serve"], env: { YOMI_INDEX_DB_PATH: join(dir, "yomi-index.db"), YOMI_NO_UPDATE_CHECK: "1" } }; },
+      launch: () => { const dir = join(dataDir, "connections", "line"); mkdirSync(dir, { recursive: true }); return { command: process.execPath, args: [yomi, "serve"], env: { YOMI_INDEX_DB_PATH: join(dir, "yomi-index.db"), YOMI_NO_UPDATE_CHECK: "1", PATH: yomiPath() }, log: YOMI_SHIMS_LOG }; },
     },
     ...KINDS,
   ];
@@ -362,6 +365,20 @@ export async function linePhoneEnd(opts: { dir?: string; keychain?: () => Promis
 export const LINE_410 = "LINE did not answer (410)";
 export const LINE_410_ZH = "LINE 沒有回應（410）";
 
+/**
+ * Yomi saves LINE's sign-in in the keychain with `security add-generic-password … -U -A`, found on
+ * PATH. -A sets the item's access list again on every update, and that asks for the Mac's password
+ * each time: one sign-in asked six times. Yomi is started with this folder first on its PATH, whose
+ * `security` passes everything on to /usr/bin/security but that -A.
+ */
+export const YOMI_SHIMS = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "yomi-shims");
+const YOMI_SHIMS_LOG = "Yomi starts with bin/yomi-shims first on its PATH: its keychain updates keep the item's access list (no -A)";
+
+/** The PATH Yomi is started with: the shims' folder first, then the hub's own. */
+export function yomiPath(path = process.env.PATH): string {
+  return path ? `${YOMI_SHIMS}:${path}` : YOMI_SHIMS;
+}
+
 /** LINE's own deadline for typing the PIN on the phone, from when it shows (yomi says "about 3 minutes"). */
 export const LINE_PIN_MS = 3 * 60_000;
 /** How long the phone is given to allow this computer once the PIN was typed: about as long, LINE does not say. */
@@ -382,7 +399,8 @@ export function lineSignIn(yomi: string, phone: string, to: SignInTo, limitMs = 
   if (to.signal?.aborted) throw new SignInFailed("the sign-in was cancelled", "cancelled");
   to.say("Starting the LINE sign-in: a PIN shows here, to type on your main phone within 3 minutes.");
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [yomi, "login", ...(number ? ["--phone", number, "--region", "TW"] : [])], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, YOMI_NO_UPDATE_CHECK: "1" } });
+    const child = spawn(process.execPath, [yomi, "login", ...(number ? ["--phone", number, "--region", "TW"] : [])], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, YOMI_NO_UPDATE_CHECK: "1", PATH: yomiPath() } });
+    to.log?.(YOMI_SHIMS_LOG);
     let last = "", ranOut = false, settled = false, saw410 = false, ended: SignInFailed | undefined;
     const line = (l: string) => {
       const text = l.replace(/\x1b\[[0-9;]*m/g, "").trim();
@@ -799,6 +817,7 @@ export class Connections {
     let run = this.#running.get(c.id);
     if (run && !run.proc.exited) { this.#idle(c.id, run); await run.ready; return run; }
     const launch = this.#launch(c);
+    if (launch.log) (this.#opts.log ?? console.error)(`[connection ${c.name}] ${launch.log}`);
     // Only what a program needs to run at all, and what the connection itself was given: nothing else of the hub's.
     const env: NodeJS.ProcessEnv = { ...Object.fromEntries(["PATH", "HOME", "USER", "LANG", "TMPDIR", "SHELL"].map((k) => [k, process.env[k]]).filter(([, v]) => v !== undefined)), ...launch.env };
     const proc = new JsonRpcProcess(launch.command, launch.args ?? [], process.cwd(), env, {
