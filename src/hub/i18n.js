@@ -10,6 +10,8 @@ const I18N = (() => {
     "Drop": "移除", "Close": "關閉", "Stop": "停止", "Let go": "解僱", "Hire": "僱用", "Enter": "進入", "Dismiss": "略過", "Set": "設定", "Change": "變更",
     "Saved.": "已儲存。", "Sent.": "已送出。", "Dropped.": "已移除。", "Hired.": "已僱用。",
     "Theme: {0}": "主題：{0}", "Reload the page": "重新載入頁面", "auto": "自動", "light": "淺色", "dark": "深色",
+    "Layout": "排法", "Terminal": "終端機",
+    "Open someone's terminal from the office below; it takes this side of the page.": "從下方的辦公室打開某人的終端機，它會佔用頁面的這一側。",
     "yes": "是", "no": "否", "on": "開", "off": "關", "none": "無",
     "just now": "剛剛", "{#0} min ago": "{0} 分鐘前", "{#0} h ago": "{0} 小時前", "{#0} d ago": "{0} 天前",
     "Atrium office": "Atrium 辦公室", "{0}'s terminal": "{0} 的終端機",

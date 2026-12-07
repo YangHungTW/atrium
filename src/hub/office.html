@@ -81,8 +81,9 @@ header.top .grow { flex: 1 1 120px; min-width: 0; }
 /* Only where the browser's own way to reload is missing (see alone). */
 .reload { width: 40px; padding: 0; font-size: 20px; line-height: 1; flex: none; }
 .burger i { display: block; width: 18px; height: 2px; border-radius: 2px; background: var(--text); }
-.menu { position: absolute; right: 8px; top: calc(100% + 6px); min-width: 210px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px #0004; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
-.menu > * { border: 0; background: none; text-align: left; padding: 10px 12px; border-radius: 8px; color: var(--text); min-height: 44px; display: flex; align-items: center; font: inherit; }
+.menu { position: absolute; right: 8px; top: calc(100% + 6px); min-width: 210px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px #0004; padding: 6px; display: flex; flex-direction: column; gap: 2px; max-height: calc(var(--vvh, 100dvh) - var(--top, 56px) - 12px); overflow-y: auto; overscroll-behavior: contain; }
+/* Taller than what is seen (a phone on its side), the menu scrolls by itself: its lines keep their height. */
+.menu > * { flex: none; border: 0; background: none; text-align: left; padding: 10px 12px; border-radius: 8px; color: var(--text); min-height: 44px; display: flex; align-items: center; font: inherit; }
 .menu > .on { background: var(--info-bg); font-weight: 600; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; padding: 0; min-height: 0; }
 .keybar { display: flex; gap: 6px; flex-wrap: wrap; flex-basis: 100%; }
@@ -160,6 +161,14 @@ html, body { overscroll-behavior-x: none; }
 .page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 14px; padding-bottom: max(14px, env(safe-area-inset-bottom)); max-width: 1300px; margin: 0 auto; }
 .col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 @media (min-width: 880px) { .page { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } }
+/* The layouts other than the conversation, where the page is wide enough for two columns (WIDE): what waits on the
+   user on the left and the conversation on the right; or a terminal taking the room, the conversation narrow beside it. */
+@media (min-width: 880px) and (min-height: 501px), (min-width: 880px) and (pointer: fine) {
+  .page.lay-needs { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .page.lay-terminal { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); max-width: none; }
+  /* The narrow conversation leaves out how to send, as a phone does: its title keeps the room. */
+  .lay-terminal #chat .keyhint { display: none; }
+}
 
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
 .card > * + * { margin-top: 10px; }
@@ -279,6 +288,11 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 .pending.end .pending-list { left: auto; right: 0; }
 .pending-list > button { border: 0; background: none; min-height: 44px; padding: 8px 12px; border-radius: 8px; display: flex; gap: 16px; align-items: center; justify-content: space-between; text-align: left; color: var(--text); white-space: nowrap; }
 .pending-list > button:disabled { color: var(--muted); }
+/* The layouts, in the header's list and in the phone's menu: the one in use is ticked. */
+.pending-list > button.layoutpick, .menu > .layoutpick { justify-content: flex-start; gap: 8px; }
+.pending-list > button.layoutpick.on { background: var(--info-bg); font-weight: 600; }
+.layoutpick .tick { flex: none; width: 1.2em; color: var(--accent); font-weight: 700; }
+.menu > .menuhead { min-height: 0; padding: 6px 12px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .office-head:has(.pending-list), .pending-row:has(.pending-list) { position: relative; z-index: 3; }
 .need { scroll-margin-top: calc(var(--top, 53px) + 8px); }
 .need.flash { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -771,6 +785,28 @@ let inside = null, picked = null;
 let view = "chat", menu = false;
 try { view = localStorage.getItem("atrium-view") || "chat"; } catch {}
 if (!["chat", "reports", "office"].includes(view)) view = "chat";
+// How the page is laid out, chosen in the header's menu and kept on this device: the conversation as it always was
+// ("chat"), what waits on the user beside the conversation ("needs"), or a terminal with the conversation narrow beside
+// it ("terminal"). Side by side only where the page has two columns anyway (WIDE); on a phone the layout only says
+// which screen a page opened anew begins on. A page never opened before, or a value it does not know, is the conversation.
+const LAYOUTS = ["chat", "needs", "terminal"];
+const LAYOUT_NAMES = { chat: "Talk", needs: "Waiting on you", terminal: "Terminal" };
+function layoutOf(kept) { return LAYOUTS.includes(kept) ? kept : "chat"; }
+let layout = "chat";
+try { layout = layoutOf(localStorage.getItem("atrium-layout")); } catch {}
+// The page's own two columns (.page at 880px), but not a phone on its side, which has the phone's screens.
+const WIDE = matchMedia("(min-width: 880px) and (min-height: 501px), (min-width: 880px) and (pointer: fine)");
+WIDE.addEventListener("change", () => { painted = ""; paint(); });
+/** The screen a phone begins on in a layout: what waits on the user and the terminals are both on the office's screen. */
+function firstScreen(l) { return l === "chat" ? "chat" : "office"; }
+/** Another layout, from the menu: kept on this device; on a phone its screen is shown at once. */
+function setLayout(l) {
+  layout = layoutOf(l);
+  try { localStorage.setItem("atrium-layout", layout); } catch {}
+  menu = false; pendingOpen = null;
+  if (!WIDE.matches && view !== "settings") return go(inside, layout === "terminal" ? picked : null, firstScreen(layout));
+  painted = ""; paint();
+}
 // Where the settings were opened from: the way back out of them leads there.
 let away = { person: null, view };
 // Where one is, is in the address after the #: the office, who is looked at there, and on a phone which of
@@ -807,6 +843,8 @@ window.addEventListener("hashchange", () => {
   // Another office or another desk is read from its top; another screen of the same place is as it was left.
   if (was[0] !== inside || was[1] !== picked) window.scrollTo({ top: 0 });
 });
+// On a phone a page opened anew begins on its layout's screen, unless its address says which.
+if (layout !== "chat" && !WIDE.matches && !placeOf(location.hash).view) view = firstScreen(layout);
 readPlace();
 /** A project as the user names it: its folder under the projects' folder. */
 const short = (path) => (root && path.startsWith(root + "/") ? path.slice(root.length + 1) : path);
@@ -858,7 +896,7 @@ function unhurried(now) {
 let painted = "", paintedRead = "";
 const readStamp = () => (D ? known().size + ":" + D.readBefore : "");
 function paint() {
-  const now = JSON.stringify([D && [D.needs, D.pending, pendingOpen, D.office, stateNo, D.settings, D.platforms, D.routines, D.memory, D.skills, D.restart && [D.restart.can, D.restart.why, D.restart.lanUrls, D.restart.computer]], failed, restartState && restartState.phase, view, theme(), picked, inside, D && D.record, D && D.login]), nowRead = readStamp();
+  const now = JSON.stringify([D && [D.needs, D.pending, pendingOpen, D.office, stateNo, D.settings, D.platforms, D.routines, D.memory, D.skills, D.restart && [D.restart.can, D.restart.why, D.restart.lanUrls, D.restart.computer]], failed, restartState && restartState.phase, view, layout, theme(), picked, inside, D && D.record, D && D.login]), nowRead = readStamp();
   if (now === painted && nowRead === paintedRead) return;
   painted = now; paintedRead = nowRead;
   const inTerm = Boolean(live && live.host.contains(document.activeElement));
@@ -953,6 +991,7 @@ function head() {
     apart() ? h("button", { class: "reload", title: "Reload the page", "aria-label": "Reload the page", onclick: reload }, "↻") : null,
     out ? h("button", { class: "wide", onclick: out }, "Sign out") : null,
     tongue ? h("button", { class: "wide", title: "What the screens are written in, and what the agents write to you in", onclick: tongue }, other) : null,
+    D ? layoutPicker() : null,
     h("button", { class: "wide", onclick: turn }, "Theme: " + t),
     // On a phone: the two screens of the office, and everything else behind one button.
     D ? h("div", { class: "seg tabs narrow" },
@@ -965,11 +1004,25 @@ function head() {
     menu ? h("div", { class: "menu narrow", style: "flex-direction:column" },
       office(), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("a", { href: "/connect" }, "Connect"), D ? setup() : null,
       h("hr", {}),
+      D ? [h("div", { class: "menuhead", role: "presentation" }, "Layout"), layoutChoices(), h("hr", {})] : null,
       tongue ? h("button", { onclick: () => { menu = false; tongue(); } }, other) : null,
       h("button", { onclick: turn }, "Theme: " + t),
       out ? h("button", { onclick: out }, "Sign out") : null) : null,
     menu ? h("div", { class: "shade narrow", style: "display:block !important", onclick: () => { menu = false; repaint(); } }) : null);
   return top;
+}
+
+/** The layouts to choose from, the one in use ticked: in the phone's menu, and under the header's button for it. */
+function layoutChoices() {
+  return LAYOUTS.map((l) => h("button", { role: "menuitemradio", "aria-checked": String(l === layout), class: "layoutpick" + (l === layout ? " on" : ""), onclick: () => setLayout(l) },
+    h("span", { class: "tick", "aria-hidden": "true" }, l === layout ? "✓" : ""), LAYOUT_NAMES[l]));
+}
+/** On a computer: a button in the header that opens the layouts, like the list of what waits on the user. */
+function layoutPicker() {
+  const open = pendingOpen === "layout", flip = () => { pendingOpen = open ? null : "layout"; painted = ""; paint(); };
+  return h("span", { class: "pending end wide layoutmenu" },
+    h("button", { "aria-expanded": String(open), "aria-haspopup": "menu", onclick: flip }, "Layout"),
+    open ? h("div", { class: "pending-list", role: "menu" }, layoutChoices()) : null);
 }
 
 function render() {
@@ -983,6 +1036,7 @@ function render() {
   if (live && live.id !== picked) closeLive();
   const stopped = failed && !restartState ? h("div", { class: "page", style: "padding-bottom:0" }, h("div", { class: "note bad" }, "The hub stopped answering (" + failed + "). What is shown may be old.")) : null;
   if (view === "settings") return [top, h("div", {}, stopped, h("div", { class: "page alone" }, settings()))];
+  if (layout !== "chat" && WIDE.matches) return [top, h("div", {}, stopped, laidOut())];
   return [top, h("div", {},
     stopped,
     picked ? h("div", { class: "page", style: "grid-template-columns:minmax(0,1fr);padding-bottom:0" }, desk()) : null,
@@ -990,6 +1044,21 @@ function render() {
     h("div", { class: "page" },
       h("div", { class: "col" }, withFiles(chat()), waiting()),
       h("div", { class: "col" }, reports(), work(), inside ? null : posts(), people(), inside ? thisOffice() : null)))];
+}
+
+/** The office in a layout other than the conversation, on a page wide enough to put two things side by side. */
+function laidOut() {
+  const office = () => [reports(), work(), inside ? null : posts(), people(), inside ? thisOffice() : null];
+  if (layout === "needs") return [
+    picked ? h("div", { class: "page", style: "grid-template-columns:minmax(0,1fr);padding-bottom:0" }, desk()) : null,
+    !inside && !picked ? newOffice() : null,
+    h("div", { class: "page lay-needs" }, h("div", { class: "col" }, waiting(), office()), h("div", { class: "col" }, withFiles(chat())))];
+  // The terminal looked at takes the room; while nobody's is, the office is there to open one from.
+  return [
+    !inside && !picked ? newOffice() : null,
+    h("div", { class: "page lay-terminal" },
+      h("div", { class: "col" }, picked ? desk() : [h("div", { class: "note info" }, "Open someone's terminal from the office below; it takes this side of the page."), people(), waiting(), work(), reports(), inside ? null : posts(), inside ? thisOffice() : null]),
+      h("div", { class: "col" }, withFiles(chat())))];
 }
 
 // ---- the offices as pictures --------------------------------------------------
