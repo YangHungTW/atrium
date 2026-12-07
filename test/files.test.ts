@@ -156,8 +156,8 @@ test("a hub that runs an older program than the one on the disk is said so under
   assert.equal(I18N.tr(note.text), "hub 的程式已更新，重新啟動後才會生效。");
   I18N.lang = "en";
   // It is part of the header's place: everything below is measured from there, and the header is drawn anew by itself, apart from the box in use.
-  assert.match(page, /document\.getElementById\("top"\)\.replaceChildren\(top, \.\.\.notices\(\)\);/);
-  assert.match(page, /JSON\.stringify\(\[D && \[D\.needs, D\.office, stateNo, D\.settings,/, "what the hub says of itself comes with the office's state, and the page is painted when that is another");
+  assert.match(page, /document\.getElementById\("top"\)\.replaceChildren\(top, \.\.\.reminderBanner\(\), \.\.\.notices\(\)\);/);
+  assert.match(page, /JSON\.stringify\(\[D && \[D\.needs, D\.pending, pendingOpen, D\.office, stateNo, D\.settings,/, "what the hub says of itself comes with the office's state, and the page is painted when that is another");
   assert.match(page, /const top = document\.getElementById\("top"\);[\s\S]{0,80}document\.documentElement\.style\.setProperty\("--top", top\.offsetHeight \+ "px"\);/);
 });
 

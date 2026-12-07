@@ -271,6 +271,21 @@ th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
 #scene:empty { display: none; }
 .office-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
 .office-head h2 { font-size: 16px; }
+/* How much waits on the user: a count that opens onto its four kinds, each a way to the first of them. Nothing when nothing waits. */
+.pending { position: relative; display: inline-flex; flex: none; }
+.pending > button { white-space: nowrap; }
+.pending > button b { margin-left: 6px; font-size: 11px; background: var(--warn); color: #fff; border-radius: 999px; padding: 0 6px; line-height: 17px; }
+.pending-list { position: absolute; left: 0; top: calc(100% + 6px); z-index: 7; min-width: 210px; max-width: calc(100vw - 24px); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px #0004; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.pending.end .pending-list { left: auto; right: 0; }
+.pending-list > button { border: 0; background: none; min-height: 44px; padding: 8px 12px; border-radius: 8px; display: flex; gap: 16px; align-items: center; justify-content: space-between; text-align: left; color: var(--text); white-space: nowrap; }
+.pending-list > button:disabled { color: var(--muted); }
+.office-head:has(.pending-list), .pending-row:has(.pending-list) { position: relative; z-index: 3; }
+.need { scroll-margin-top: calc(var(--top, 53px) + 8px); }
+.need.flash { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The reminder that much waits, or long: said under the header until it is closed. */
+.stale.warn { background: var(--warn-bg); color: var(--warn); }
+.stale .shut { min-width: 32px; min-height: 32px; padding: 0 8px; }
+.why { margin-top: 4px; }
 .term { background: #11151a; color: #e3e7ec; border-radius: 8px; padding: 12px 14px; font: 13px/1.45 var(--mono); max-height: 62vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .termbox { border: 2px solid var(--who, var(--accent)); border-radius: 10px; overflow: hidden; }
 .termbox .term { border-radius: 0; }
@@ -816,7 +831,7 @@ async function load(now) {
     if (root === null) root = (await api("/api/projects")).root || "";
     const [needs, state, settings, routines, record, login, memory, read, restart] = await Promise.all([api("/api/needs"), stateNow(), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login"), api("/api/memory"), api("/api/read"), api("/api/hub/restart").catch(() => null)]);
     I18N.lang = settings.settings.language; document.documentElement.lang = I18N.lang;
-    D = { needs: needs.needs, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, read: read.read, readBefore: read.before || 0, record: record.record, login, memory: memory.memory, skills: memory.skills, restart };
+    D = { needs: needs.needs, pending: needs.pending || null, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, read: read.read, readBefore: read.before || 0, record: record.record, login, memory: memory.memory, skills: memory.skills, restart };
     failed = null;
   } catch (e) {
     failed = e.message || String(e);
@@ -843,7 +858,7 @@ function unhurried(now) {
 let painted = "", paintedRead = "";
 const readStamp = () => (D ? known().size + ":" + D.readBefore : "");
 function paint() {
-  const now = JSON.stringify([D && [D.needs, D.office, stateNo, D.settings, D.platforms, D.routines, D.memory, D.skills, D.restart && [D.restart.can, D.restart.why, D.restart.lanUrls, D.restart.computer]], failed, restartState && restartState.phase, view, theme(), picked, inside, D && D.record, D && D.login]), nowRead = readStamp();
+  const now = JSON.stringify([D && [D.needs, D.pending, pendingOpen, D.office, stateNo, D.settings, D.platforms, D.routines, D.memory, D.skills, D.restart && [D.restart.can, D.restart.why, D.restart.lanUrls, D.restart.computer]], failed, restartState && restartState.phase, view, theme(), picked, inside, D && D.record, D && D.login]), nowRead = readStamp();
   if (now === painted && nowRead === paintedRead) return;
   painted = now; paintedRead = nowRead;
   const inTerm = Boolean(live && live.host.contains(document.activeElement));
@@ -852,7 +867,7 @@ function paint() {
   // The conversation stays the element it is: what it is scrolled to, and a finger moving it, are the element's.
   const thread = document.getElementById("thread"), place = chatPlace(thread);
   const terminal = live, [top, page] = render();
-  document.getElementById("top").replaceChildren(top, ...notices());
+  document.getElementById("top").replaceChildren(top, ...reminderBanner(), ...notices());
   // The field in use stays, unless what was in it has just been sent: then it is a new, empty one.
   const twin = key && !cleared.has(key) ? [...page.querySelectorAll("[data-k]")].find((x) => x.dataset.k === key && x.tagName === active.tagName) : null;
   const next = page.querySelector("#thread"), jump = document.getElementById("jump"), nextJump = page.querySelector("#jump");
@@ -934,6 +949,7 @@ function head() {
     h("a", { class: "brand", href: "/" }, h("img", { src: "/icon.svg", alt: "", width: 28, height: 28 }), h("span", {}, "Atrium")),
     h("div", { class: "seg wide" }, office(), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("a", { href: "/connect" }, "Connect"), D ? setup() : null),
     h("div", { class: "grow" }),
+    D ? pendingBadge("head", D.needs, "end wide") : null,
     apart() ? h("button", { class: "reload", title: "Reload the page", "aria-label": "Reload the page", onclick: reload }, "↻") : null,
     out ? h("button", { class: "wide", onclick: out }, "Sign out") : null,
     tongue ? h("button", { class: "wide", title: "What the screens are written in, and what the agents write to you in", onclick: tongue }, other) : null,
@@ -1040,7 +1056,7 @@ function drawScene() {
       inside ? h("button", { class: "small", onclick: () => go(null) }, "← All offices") : null,
       many() || inside ? h("h2", {}, o.name) : null,
       many() || inside ? h("span", { class: "muted small" }, o.group ? (kids.length ? kids.map((k) => k.name + (k.manager ? " (" + k.manager + ")" : "")).join(" · ") : tr("no duties yet")) : empty ? "nobody here now; someone is hired when work comes" : o.manager ? o.manager + " manages" : "no manager yet") : null,
-      waits ? pill(waits + " waiting for you", "warn") : null,
+      pendingBadge("office:" + o.id, D.needs.filter((n) => names.has(n.office)), "", o.id),
       working ? pill(working + " working", "info") : null,
       // What the clock starts here, whether or not anyone is in now: an office that looks empty may still have work coming.
       ...duties(o).map((d) => h("span", { class: "pill info", title: d.text }, d.name ? d.name + " " + d.when : tr("runs {0}").replace("{0}", d.when))),
@@ -1949,6 +1965,8 @@ function chat() {
       inside ? h("button", { class: "back", title: "All offices", "aria-label": "All offices", onclick: () => go(null, null) }, plain("←")) : null,
       // Whose conversation this is: the office (or the duty in it) and who answers there. Names are put on the page as they are.
       h("h2", { class: "grow whose" }, h("span", { class: "where" }, plain(to ? to.where : inside ? D.office.offices.find((o) => o.id === inside)?.name || "" : "")), to ? h("span", {}, plain(" · " + to.name)) : h("span", {}, inside ? plain(" · ") : null, "Answers to you")), to ? h("span", { class: "muted small keyhint" }, "Enter sends; Shift+Enter starts a new line.") : null, to?.pick, h("span", { id: "unread", style: "display:contents" }, unreadBar(fresh))),
+    // On a phone the conversation takes the screen: how much waits on the user stands at its top (on a computer, in the header).
+    inHere().length ? h("div", { class: "row pending-row narrow" }, pendingBadge("chat", inHere(), "")) : null,
     // Its pieces are not drawn here: they are mended into the conversation that is on the page (see mendChat).
     h("div", { class: "thread", id: "thread", onscroll: scrolled }),
     // Filled and kept up by showJumps: what is in it changes with every move of the conversation, and nothing else is drawn for that.
@@ -2334,8 +2352,68 @@ const HINT = {
   refused: "or write the rule to allow instead, for instance Bash(curl -s https://example.com/*)",
 };
 
+/** What waits on the user where they are: everywhere, or in the office they are inside. */
+const inHere = () => D.needs.filter((n) => !inside || n.office === D.office.offices.find((o) => o.id === inside)?.name);
+
+// ---- how much waits on the user, and the reminder of it -------------------------------
+// Only said: however much waits, no work is held back. The kinds are the hub's own (groupOf in needs.ts).
+const GROUPS = [["approve", "Plans to approve"], ["answer", "Questions to answer"], ["stuck", "Stuck, needs you"], ["merge", "To merge"]];
+function groupOf(n) {
+  if (n.kind === "plan" || n.kind === "referral") return "approve";
+  if (n.kind === "question" || n.kind === "waiting") return "answer";
+  if (n.kind === "land" || (n.kind === "pr" && n.id.endsWith(":ready"))) return "merge";
+  return "stuck";
+}
+function waitsOf(list) {
+  const groups = { approve: 0, answer: 0, stuck: 0, merge: 0 };
+  for (const n of list) groups[groupOf(n)]++;
+  return { total: list.length, groups };
+}
+/** Which count's list of kinds is open, by its place: "head", "chat" or "office:<id>". */
+let pendingOpen = null;
+document.addEventListener("click", (e) => { if (pendingOpen && !e.target.closest?.(".pending")) { pendingOpen = null; painted = ""; paint(); } });
+/** "Waiting on you N", opening onto its kinds; nothing at all when nothing waits. `office`: the room the kinds lead into. */
+function pendingBadge(place, list, cls, office) {
+  const w = waitsOf(list);
+  if (!w.total) return null;
+  const open = pendingOpen === place, flip = () => { pendingOpen = open ? null : place; painted = ""; paint(); };
+  return h("span", { class: "pending " + cls },
+    h("button", { class: "small", "aria-expanded": String(open), "aria-haspopup": "menu", onclick: flip }, "Waiting on you", h("b", {}, String(w.total))),
+    open ? h("div", { class: "pending-list", role: "menu" }, GROUPS.map(([g, label]) => h("button", { role: "menuitem", disabled: !w.groups[g], onclick: () => toNeed(list.find((n) => groupOf(n) === g), office) }, h("span", {}, label), h("b", {}, String(w.groups[g]))))) : null);
+}
+/** To a need's card, on the screen that shows it, and marked there for a moment. */
+function toNeed(n, office) {
+  pendingOpen = null;
+  if (!n) return;
+  go(office === undefined ? inside : office, null, "office");
+  setTimeout(() => {
+    const el = document.querySelector(`[data-need="${CSS.escape(n.id)}"]`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    el.classList.add("flash");
+    setTimeout(() => el.classList.remove("flash"), 1600);
+  }, 60);
+}
+/** Whether the user closed the reminder for this count less than `repeatHours` ago: then it stays closed. */
+function reminderClosed(closed, total, now, repeatHours) { return Boolean(closed) && closed.count === total && now - closed.at < repeatHours * 3600000; }
+const closedReminder = () => { try { return JSON.parse(localStorage.getItem("atrium-reminder-closed") || "null"); } catch { return null; } };
+/** What the reminder says: how many wait, and that one waited long. */
+function reminderWords(rem, staleHours) {
+  return rem.reasons.map((x) => tr(x.kind === "count" ? (x.count === 1 ? "1 thing is waiting on you" : x.count + " things are waiting on you") : "One has waited over " + staleHours + " hours")).join(tr(" · "));
+}
+function reminderBanner() {
+  const p = D?.pending, rem = p?.reminder, r = D?.settings?.reminders;
+  if (!rem?.banner || !r || reminderClosed(closedReminder(), p.total, Date.now(), r.repeatHours)) return [];
+  const shut = () => { try { localStorage.setItem("atrium-reminder-closed", JSON.stringify({ count: p.total, at: Date.now() })); } catch {} painted = ""; paint(); };
+  const first = D.needs.slice().sort((a, b) => (a.since || Infinity) - (b.since || Infinity))[0];
+  return [h("div", { class: "stale warn", role: "status" },
+    plain(reminderWords(rem, r.staleHours)), " ",
+    first ? h("a", { href: hashOf(null, null, "office"), onclick: (e) => { e.preventDefault(); toNeed(first, null); } }, "See them") : null,
+    h("button", { class: "small shut", title: "Close the reminder", "aria-label": "Close the reminder", onclick: shut }, plain("×")))];
+}
+
 function waiting() {
-  const list = D.needs.filter((n) => !inside || n.office === D.office.offices.find((o) => o.id === inside)?.name);
+  const list = inHere();
   if (!list.length) return h("section", { class: "card" }, h("h2", {}, "Waiting on you"), h("div", { class: "muted" }, "Nothing. When a plan needs your approval, a result is ready to land, or someone has a question, it shows here."));
   return [h("div", { class: "row" }, h("h2", { class: "grow" }, "Waiting on you"), pill(String(list.length), "info")), list.map(need)];
 }
@@ -2714,6 +2792,8 @@ function settings() {
     h("div", { class: "line" }, h("span", { class: "grow" }, "Notify on this Mac when something waits on you"), toggle(s.notify, (v) => patch({ notify: v }))),
     h("div", { class: "line small muted" }, h("span", { class: "grow" }, "Your own MCP servers given to Claude Code agents: " + ((D.mcp?.servers || []).join(", ") || "none") + ". They are the mcpServers of " + (D.mcp?.file || "data/mcp.json") + "; a change reaches whoever is hired after it.")),
 
+    reminders(),
+
     h("h3", { style: "margin-top:16px" }, "Platforms: who may do what"),
     h("div", { class: "scroll" }, h("table", {},
       h("tr", {}, ["", "Use", "Manage", "Work", "Check", "At once"].map((x) => h("th", {}, x))),
@@ -2755,6 +2835,45 @@ function settings() {
     otherComputers(),
     hubRestart());
   return box;
+}
+
+/** When the user is reminded of what waits on them, and how. A reminder never holds work back. */
+function reminders() {
+  const s = D.settings, r = s.reminders;
+  const head = [h("h3", { style: "margin-top:16px" }, "Reminders"),
+    h("div", { class: "muted small" }, "However much waits on you, no work is held back or put off: you are only reminded.")];
+  // The hub runs a program from before the reminders: there is nothing to set until it is started again.
+  if (!r) return [...head, h("div", { class: "note warn small why", id: "reminders-why" },
+    "The hub's program is older than this page and has no reminders yet. Restart the hub to set them.", " ",
+    D.restart?.can ? h("a", { href: "#hub-restart", onclick: (e) => { e.preventDefault(); goToRestart(); } }, "Go to the restart") : whyNoRestart(D.restart))];
+  const set = (part) => patch({ reminders: part });
+  const saveCounts = () => {
+    const text = drafts.get("rem-counts") ?? r.thresholds.join(", ");
+    const counts = text.split(/[\s,，、]+/).filter(Boolean).map(Number);
+    if (counts.some((n) => !Number.isInteger(n) || n < 1)) return toast("Write whole numbers of 1 or more, with commas between.", true);
+    act(() => api("/api/settings", { reminders: { thresholds: counts } }).then(() => clear("rem-counts")), "Saved.");
+  };
+  const mac = s.notify, macOn = Boolean(r.mac && mac);
+  return [...head,
+    h("div", { class: "line" }, h("span", { class: "grow" }, "Remind when this many wait (any of them; empty: never by count)"),
+      h("span", { class: "row", style: "flex:none;flex-wrap:nowrap" },
+        field("rem-counts", h("input", { style: "width:96px;font-size:16px;padding:5px 8px", value: r.thresholds.join(", "), placeholder: "3, 6", "aria-label": "Counts that remind you", onkeydown: (e) => { if (e.key === "Enter") saveCounts(); } })),
+        h("button", { class: "small", onclick: saveCounts }, "Save"))),
+    h("div", { class: "line" }, h("span", { class: "grow" }, "Remind when one has waited this many hours (0: never)"), stepper(r.staleHours, 0, 720, (v) => set({ staleHours: v }))),
+    h("div", { class: "line" }, h("span", { class: "grow" }, "Remind of the same count at most once in this many hours"), stepper(r.repeatHours, 0, 168, (v) => set({ repeatHours: v }))),
+    h("div", { class: "line", style: "flex-wrap:wrap" }, h("span", { class: "grow", style: "flex:1 1 220px" }, "Quiet hours, by the clock of the computer the office runs on"),
+      h("span", { class: "row", style: "flex:none" },
+        r.quiet ? [
+          field("rem-from", h("input", { type: "time", style: "font-size:16px;padding:4px 6px", value: r.quiet.from, "aria-label": "Quiet from", onchange: (e) => { if (e.target.value) set({ quiet: { from: e.target.value, to: r.quiet.to } }); } })),
+          plain("–"),
+          field("rem-to", h("input", { type: "time", style: "font-size:16px;padding:4px 6px", value: r.quiet.to, "aria-label": "Quiet until", onchange: (e) => { if (e.target.value) set({ quiet: { from: r.quiet.from, to: e.target.value } }); } })),
+        ] : null,
+        toggle(Boolean(r.quiet), (v) => set({ quiet: v ? { from: "22:00", to: "09:00" } : null }), r.quiet ? "on" : "off"))),
+    h("div", { class: "line" }, h("span", { class: "grow" }, "Show a banner on this page"), toggle(r.banner, (v) => set({ banner: v }))),
+    h("div", { class: "line" }, h("span", { class: "grow" }, "Remind with a notification on the Mac"),
+      h("button", { class: "small" + (macOn ? " on" : ""), "aria-pressed": String(macOn), disabled: !mac, "aria-describedby": mac ? null : "reminders-mac-why", onclick: () => set({ mac: !r.mac }) }, macOn ? "yes" : "no")),
+    // Why it cannot be switched, and what to do instead, stands right under it: on a phone as well.
+    !mac ? h("div", { class: "note warn small why", id: "reminders-mac-why" }, "Notifications on the Mac are off. Turn on \"Notify on this Mac when something waits on you\" above first.") : null];
 }
 
 // ---- hub restart -----------------------------------------------------------------------------

@@ -201,3 +201,15 @@ test("however much waits on the user, no work is held back or put off", async ()
   assert.equal(adapters.at(-1)!.prompts.length, 1);
   assert.equal(pendingView(hub).total, 29);
 });
+
+test("the reminder settings are kept: a hub started again on the same store has them", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "atrium-rem-")), file = join(dir, "db.sqlite");
+  try {
+    const make = () => new Hub({ store: new Store(file), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => new Fake(p) });
+    make().updateSettings({ reminders: { thresholds: [2, 9], staleHours: 12, repeatHours: 1, quiet: { from: "23:00", to: "07:30" }, banner: false, mac: false } });
+    assert.deepEqual(make().settings.reminders, { thresholds: [2, 9], staleHours: 12, repeatHours: 1, quiet: { from: "23:00", to: "07:30" }, banner: false, mac: false });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
