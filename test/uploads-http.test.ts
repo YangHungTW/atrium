@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, type ClientRequest, type RequestOptions } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { Hub } from "../src/hub/hub.ts";
@@ -26,6 +26,26 @@ class FakeAdapter implements AgentAdapter {
   async interrupt() {}
   answer() {}
   async stop() { this.events.emit({ type: "status", status: "offline" }); }
+}
+
+/**
+ * The status a raw request to the hub is answered with; `send` writes what goes after the
+ * headers. It settles on the answer's status line: a request that errs (the hub closed the
+ * connection before answering), or is not answered within `ms`, fails the test instead of
+ * leaving it waiting for ever (2026-12-08: the 1 MB body cap test hung npm test).
+ */
+function statusOf(port: number, options: RequestOptions, send: (req: ClientRequest) => void, ms = 10_000): Promise<{ status: number; req: ClientRequest }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ hostname: "127.0.0.1", port, ...options }, (res) => {
+      clearTimeout(timer);
+      res.on("error", reject);
+      res.resume();
+      resolve({ status: res.statusCode ?? 0, req });
+    });
+    const timer = setTimeout(() => req.destroy(new Error(`${options.method} ${options.path}: no answer within ${ms / 1000} s`)), ms);
+    req.on("error", (err) => { clearTimeout(timer); reject(err); });
+    send(req);
+  });
 }
 
 const PNG_BYTES = Buffer.from([
@@ -190,23 +210,16 @@ test("POST /api/uploads errors: 400, 415, 413 (Content-Length & chunked), 507 qu
     assert.equal(bigCl.status, 413);
 
     // 413 oversized with chunked streaming (no Content-Length)
-    const bigChunkedStatus = await new Promise<number>((resolve, reject) => {
-      const req = httpRequest({
-        hostname: "127.0.0.1",
-        port: env.port,
-        path: "/api/uploads",
-        method: "POST",
-        headers: { "x-filename": "stream.txt", "transfer-encoding": "chunked" },
-      }, (res) => {
-        res.resume();
-        res.on("end", () => resolve(res.statusCode ?? 0));
-      });
-      req.on("error", () => {});
+    const bigChunked = await statusOf(env.port, {
+      path: "/api/uploads",
+      method: "POST",
+      headers: { "x-filename": "stream.txt", "transfer-encoding": "chunked" },
+    }, (req) => {
       req.write(Buffer.alloc(100, "x"));
       req.write(Buffer.alloc(100, "y"));
       req.end();
     });
-    assert.equal(bigChunkedStatus, 413);
+    assert.equal(bigChunked.status, 413);
 
     // 507 quota exceeded: store and claim 120 bytes (cannot be reclaimed), then 100 bytes exceeds 200-byte quota
     await env.hub.hire({ platform: "claude", role: "manager" });
@@ -231,22 +244,16 @@ test("POST /api/uploads errors: 400, 415, 413 (Content-Length & chunked), 507 qu
     assert.equal(overQuota.status, 507);
 
     // 408 idle timeout on stalled stream, leaving no stray tmp files
-    const timeoutStatus = await new Promise<number>((resolve) => {
-      const req = httpRequest({
-        hostname: "127.0.0.1",
-        port: env.port,
-        path: "/api/uploads",
-        method: "POST",
-        headers: { "x-filename": "slow.txt", "transfer-encoding": "chunked" },
-      }, (res) => {
-        res.resume();
-        res.on("end", () => resolve(res.statusCode ?? 0));
-      });
-      req.on("error", () => {});
+    const stalled = await statusOf(env.port, {
+      path: "/api/uploads",
+      method: "POST",
+      headers: { "x-filename": "slow.txt", "transfer-encoding": "chunked" },
+    }, (req) => {
       req.write("hello");
       // Intentionally never end() so server hits idle timeout
     });
-    assert.equal(timeoutStatus, 408);
+    stalled.req.destroy();
+    assert.equal(stalled.status, 408);
     // Only the single successful upload dir and empty .tmp should remain
     const tmpDir = join(env.uploadsDir, ".tmp");
     assert.equal(existsSync(tmpDir) ? readdirSync(tmpDir).length : 0, 0);
@@ -396,23 +403,15 @@ test("remote auth, CSRF Origin, GET / CSP img-src blob:, and 1 MB JSON body cap"
     assert.match(PAGE_CSP, /base-uri 'none'/);
     assert.match(PAGE_CSP, /form-action 'none'/);
 
-    // JSON body > 1 MB rejected with 413
-    const hugeJson = Buffer.from(JSON.stringify({ text: "x".repeat(1024 * 1024 + 64) }));
-    const tooBigJsonStatus = await new Promise<number>((resolve) => {
-      const req = httpRequest({
-        hostname: "127.0.0.1",
-        port: env.port,
-        path: "/api/instruct",
-        method: "POST",
-        headers: { cookie, "content-type": "application/json", "content-length": String(hugeJson.length) },
-      }, (res) => {
-        res.resume();
-        res.on("end", () => resolve(res.statusCode ?? 0));
-      });
-      req.on("error", () => {});
-      req.end(hugeJson);
-    });
-    assert.equal(tooBigJsonStatus, 413);
+    // JSON body > 1 MB rejected with 413 on its Content-Length alone: only the headers are sent,
+    // and the hub answers before any of the body (writing the body raced the hub closing the connection).
+    const tooBigJson = await statusOf(env.port, {
+      path: "/api/instruct",
+      method: "POST",
+      headers: { cookie, "content-type": "application/json", "content-length": String(1024 * 1024 + 64) },
+    }, (req) => req.flushHeaders());
+    tooBigJson.req.destroy();
+    assert.equal(tooBigJson.status, 413);
   } finally {
     await env.close();
   }
