@@ -39,6 +39,20 @@ of spaces, so the office keeps its full width (`--hub` and `--base` change the h
 the layout it starts from; a layout without a list of spaces gets the panel to the right of
 the office, `--width` wide). Run it again after updating Atrium.
 
+Any other Herdr layout works too (`--layout`, the newer name of `--base`): a layout's name is
+its file `~/.config/herdr-app/layouts/<name>.json`, or give a layout file itself. A layout with
+neither a list of spaces nor the office gets the panel as a column at the window's right edge.
+The installer writes only `atrium-<name>`, never the layout it starts from; `--list` shows the
+layouts there are and where the panel would go, and writes nothing.
+
+**換 layout**（隨時可以換，原本的 layout 不會被改；`--list` 先看有哪些）：
+
+```sh
+node herdr-app/install.mjs --layout <名字或 layout 檔> && herdr-app do layout.switch --name atrium-<名字>
+# 例：換成 Herdr 內建的 Terminals，atrium 面板放在最右邊一欄
+node herdr-app/install.mjs --layout terminals && herdr-app do layout.switch --name atrium-terminals
+```
+
 Environment variables: `ATRIUM_PORT` (default 4800), `ATRIUM_DATA` (default `./data`),
 `ATRIUM_PROJECTS` (the folder your projects live in; default: the first that exists of
 `~/Projects`, `~/projects`, `~/code`, `~/src`, `~/dev`, `~/Developer`, `~/workspace`, else your
