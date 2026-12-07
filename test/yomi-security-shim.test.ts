@@ -35,6 +35,12 @@ test("add-generic-password … -U -A: the -A is left out, everything else goes o
 
 test("a value that is \"-A\" (the password, a service, an account …) is kept", () => {
   assert.deepEqual(run(["add-generic-password", "-s", "svc", "-a", "line", "-w", "-A", "-U", "-A"]).args, ["add-generic-password", "-s", "svc", "-a", "line", "-w", "-A", "-U"]);
+  // -p is the older -w (Tomas's check, 2026-12-07: "-p -A" lost its -A and -s became the password).
+  assert.deepEqual(run(["add-generic-password", "-p", "-A", "-s", "s", "-a", "a", "-U"]).args, ["add-generic-password", "-p", "-A", "-s", "s", "-a", "a", "-U"]);
+  // Every option of `security add-generic-password -h` that takes a value keeps it; -U and -A take none.
+  const valued = ["-a", "-c", "-C", "-D", "-G", "-j", "-l", "-s", "-p", "-w", "-X", "-T"];
+  assert.deepEqual(run(["add-generic-password", ...valued.flatMap((o) => [o, "-A"]), "-U", "-A"]).args, ["add-generic-password", ...valued.flatMap((o) => [o, "-A"]), "-U"]);
+  assert.deepEqual(run(["add-generic-password", "-U", "-A", "-s", "s", "-A", "-w", "p"]).args, ["add-generic-password", "-U", "-s", "s", "-w", "p"]);
   assert.deepEqual(run(["add-generic-password", "-s", "-A", "-a", "-A", "-l", "-A", "-w", "p"]).args, ["add-generic-password", "-s", "-A", "-a", "-A", "-l", "-A", "-w", "p"]);
   assert.deepEqual(run(["add-generic-password", "-A", "-s", "s", "-T", "/usr/bin/security", "-w", "p", "/tmp/a.keychain-db"]).args, ["add-generic-password", "-s", "s", "-T", "/usr/bin/security", "-w", "p", "/tmp/a.keychain-db"]);
 });

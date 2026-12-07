@@ -22,7 +22,8 @@ if [ "$1" = add-generic-password ]; then
     else
       case $arg in
         -A) continue ;;
-        -[sawljcCDGTX]) value=1 ;;
+        # Those of `security add-generic-password -h` that take one: -p is the older -w.
+        -[sawpljcCDGTX]) value=1 ;;
       esac
     fi
     set -- "$@" "$arg"
