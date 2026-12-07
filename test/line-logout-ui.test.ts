@@ -92,7 +92,7 @@ test("on a phone, the Reports tab is marked in red while a routine's last run we
 function card(lang: string, c: object, opts: { local: boolean; now?: object } = { local: true }) {
   const { tr, h } = maker(lang);
   const D = { local: opts.local, canUpdate: opts.local, localUrl: "http://127.0.0.1:4800/connect", computer: "mac-mini-m4", offices, connections: [c], catalog: [{ source: "kind:line", label: "LINE", signIn: { fields: [], now: opts.now } }] };
-  const fns = ["whyNot", "signedOutWhy", "signInAgain", "connection"].map((n) => fnOf(connect, n)).join("\n");
+  const fns = ["whyNot", "signedOutWhy", "signInAgain", "lineSteps", "leftOf", "whyEnded", "signInNow", "connection"].map((n) => fnOf(connect, n)).join("\n");
   return new Function("D", "h", "tr", "pill", "act", "api", "ask", "queueUpdate",
     `let busy = null;\nconst shown = new Set(), closed = new Set(), cardNotes = new Map(), pendingUpdates = new Map();\nconst localAddress = () => D?.localUrl || "http://127.0.0.1:4800/connect";\nconst focusCardNote = () => {};\n${fns}\nreturn connection(D.connections[0]);`)(
     D, h, tr, (t: string, k: string) => h("span", { class: "pill " + (k || "") }, t), () => {}, () => {}, () => {}, () => {}) as Node;
@@ -141,10 +141,91 @@ test("Connect page on this computer: Sign in again and how it goes (the PIN) are
   assert.ok(!kids.slice(toolsAt).some((x) => all(x).some((y) => x.tag !== "summary" && y.tag === "button" && text(y) === "重新登入")), "and not again below them");
 
   // Pressed: how it goes is beside the button, the PIN to type on the phone with it.
-  const going = card("zh-TW", line$, { local: true, now: { state: "running", lines: ["Enter PIN 482913 in LINE on your phone."], at: 1 } });
+  const going = card("zh-TW", line$, { local: true, now: { state: "running", step: "pin", pin: "482913", until: Date.now() + 161_000, lines: ["[Yomi] PIN: 482913"], at: 1 } });
   const top2 = kidsOf(going)[1];
-  assert.match(text(top2), /處理中…等你操作…Enter PIN 482913 in LINE on your phone\./);
-  assert.ok(all(top2).find((x) => x.tag === "button")!.attrs.disabled, "not pressed twice");
+  const again = all(top2).find((x) => x.tag === "button")!;
+  assert.equal(text(again), "登入中…");
+  assert.ok(again.attrs.disabled, "not pressed twice");
+  assert.equal(text(all(top2).find((x) => cls(x, "why-off"))!), "登入進行中：照下面的步驟在手機上完成，或按「取消」停止。", "why it cannot be pressed, beside it");
+  assert.equal(text(all(top2).find((x) => cls(x, "pin"))!), "482913");
+  assert.match(text(all(top2).find((x) => cls(x, "countdown"))!), /^剩餘時間 2:4\d$/);
+  assert.match(text(top2), /請在手機 LINE 上輸入這組 PIN/);
+  assert.deepEqual(all(top2).filter((x) => x.tag === "li").map(text), ["打開手機上的 LINE（登入這個 LINE 帳號的那支手機）。", "LINE 會要你輸入 PIN：輸入這裡顯示的 PIN。", "接著在 LINE 允許這台電腦（按「允許」或「確認」）。"]);
+  const cancel = all(top2).find((x) => x.tag === "button" && text(x) === "取消")!;
+  assert.ok(cancel && !cancel.attrs.disabled, "Cancel can be pressed while it waits");
+  I18N.lang = "en";
+});
+
+test("Connect page: a LINE sign-in that ran out says why, with Try again and Cancel, in Chinese and English; never a box with nothing to press", () => {
+  const ended = { state: "failed", why: "timeout", lines: ["[Yomi] Login failed: PIN verification failed or timed out"], at: 1, ended: 2 };
+  for (const [lang, why, retry, cancel] of [["zh-TW", "手機上沒有在時限內輸入 PIN 或按允許，所以這次沒有登入。", "重試", "取消"], ["en", "LINE did not get the PIN or the Allow on your phone in time, so it did not sign in.", "Try again", "Cancel"]]) {
+    const c = card(lang, { ...line$, error: undefined, authError: undefined }, { local: true, now: ended });
+    assert.equal(c.attrs.open, true, "it opens by itself, so what happened is seen");
+    assert.ok(all(kidsOf(c)[0]).some((x) => cls(x, "pill") && cls(x, "bad")), "the closed card says it too");
+    const top = kidsOf(c)[1], box = all(top).find((x) => cls(x, "signin-now"))!;
+    assert.ok(cls(box, "bad"));
+    assert.equal(text(all(box).find((x) => x.tag === "strong")!), why);
+    const buttons = all(box).filter((x) => x.tag === "button");
+    assert.deepEqual(buttons.map(text), [retry, cancel]);
+    assert.ok(buttons.every((b) => !b.attrs.disabled));
+    assert.ok(!all(top).find((x) => x.tag === "button")!.attrs.disabled, "Sign in again is back");
+  }
+  const zh = (now: object) => text(all(card("zh-TW", line$, { local: true, now })).find((x) => cls(x, "signin-now"))!);
+  assert.match(zh({ ...ended, why: "cancelled" }), /^你取消了這次登入。/);
+  assert.match(zh({ state: "running", step: "approve", until: Date.now() + 5000, lines: [], at: 1 }), /^請在手機 LINE 上允許這台電腦剩餘時間 0:0\d/);
+  assert.match(zh({ state: "running", step: "pin", pin: "1", until: Date.now() - 1000, lines: [], at: 1 }), /時間到了，等 LINE 回覆中/);
+  I18N.lang = "en";
+});
+
+test("Connect page: any sign-in that failed says its reason under the heading, seen without opening anything; the office's own words in Chinese", () => {
+  const reasonOf = (lang: string, now: object) => {
+    const box = all(card(lang, { ...line$, error: undefined, authError: undefined }, { local: true, now })).find((x) => cls(x, "signin-now"))!;
+    const closedAway = new Set(all(box).filter((x) => x.tag === "details").flatMap((d) => all(d)));
+    const reason = all(box).find((x) => cls(x, "signin-reason"));
+    return { box, reason, hidden: reason ? closedAway.has(reason) : true };
+  };
+  // A plain failure (here a network error): Yomi's last words are right there, as they are.
+  const yomi = "[Yomi] Login failed: request to https://line.example/api failed, reason: getaddrinfo ENOTFOUND line.example — the network was unreachable while waiting for the PIN to be checked";
+  for (const lang of ["zh-TW", "en"]) {
+    const { box, reason, hidden } = reasonOf(lang, { state: "failed", why: "error", lines: ["Open LINE on your phone.", yomi], at: 1, ended: 2 });
+    assert.ok(reason, "a line of its reason");
+    assert.equal(hidden, false, "not inside the folded block");
+    assert.equal(text(reason!), yomi, "whole, not cut");
+    const kids = kidsOf(box);
+    assert.ok(kids.indexOf(reason!) === kids.findIndex((x) => x.tag === "strong") + 1, "right under the heading");
+    assert.ok(kids.some((x) => x.tag === "details"), "what it said is still kept below");
+  }
+  assert.match(connect, /^\.signin-reason \{[^}]*white-space: pre-wrap; overflow-wrap: anywhere;/m, "a long reason wraps");
+  // Every why: timed out, cancelled, stopped.
+  for (const [why, last, zh] of [["cancelled", "the sign-in was cancelled", "登入已取消"], ["timeout", "LINE did not finish signing in within 8 minutes", "LINE 沒有在 8 分鐘內完成登入"], ["interrupted", "the office stopped", "辦公室停止了"]]) {
+    const zhSide = reasonOf("zh-TW", { state: "failed", why, lines: [last], at: 1, ended: 2 });
+    assert.equal(text(zhSide.reason!), zh, "the office's own words in Chinese");
+    assert.equal(zhSide.hidden, false);
+    assert.equal(text(reasonOf("en", { state: "failed", why, lines: [last], at: 1, ended: 2 }).reason!), last);
+  }
+  // Nothing said: no empty line.
+  assert.equal(reasonOf("zh-TW", { state: "failed", why: "error", lines: [], at: 1 }).reason, undefined);
+  I18N.lang = "en";
+});
+
+test("Connect page: while LINE signs in, its name box and Connect wait; the boxes' hints are short enough for 390 px", () => {
+  assert.match(connect, /x\.signIn\?\.now\?\.state === "running" \? null : D\.local && !full \? h\("div", \{ class: "row" \}, inputs,/);
+  I18N.lang = "zh-TW";
+  assert.equal(I18N.tr("Name (optional)"), "名稱（選填）");
+  assert.equal(I18N.tr("Phone (first time only)"), "手機號碼（僅第一次）");
+  I18N.lang = "en";
+  assert.doesNotMatch(connect + file("connect.ts"), /its name here \(optional\)|phone number, only the first time/);
+});
+
+test("Connect page: the hub not answering is said and the buttons come back; the countdown ticks without building the page again", () => {
+  assert.match(connect, /signal: AbortSignal\.timeout\(20000\)/);
+  assert.match(connect, /The office did not answer within 20 seconds\. Try again\./);
+  assert.match(connect, /Cannot see how the sign-in goes: /);
+  assert.match(connect, /querySelectorAll\("\.countdown\[data-until\]"\)\) el\.textContent = leftOf\(/);
+  assert.match(connect, /^\.why-off \{ flex: 1 1 220px; min-width: 0; \}/m, "the reason wraps under the button at 390 px");
+  assert.doesNotMatch(connect, /gives about a minute/);
+  I18N.lang = "zh-TW";
+  for (const s of ["The office did not answer within 20 seconds. Try again.", "Cannot see how the sign-in goes: offline. Trying again…", "Already connected: how its sign-in goes, and Sign in again, are on its card under Connected.", "Open LINE on your phone. A PIN shows here: type it in LINE within about 3 minutes, then allow this computer."]) assert.match(I18N.tr(s), /[\u4e00-\u9fff]/, s);
   I18N.lang = "en";
 });
 

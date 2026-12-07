@@ -74,6 +74,12 @@ h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-tra
 .tool .desc { flex: 1 1 200px; min-width: 0; }
 .signed-out { flex-basis: 100%; color: var(--bad); }
 .signin-top > * + * { margin-top: 8px; }
+.signin-now > * + * { margin-top: 6px; }
+.signin-now ol { margin: 0; padding-left: 22px; }
+.signin-now .pin { font: 700 30px/1.2 var(--mono); letter-spacing: 0.12em; }
+.signin-now .countdown { font-variant-numeric: tabular-nums; }
+.why-off { flex: 1 1 220px; min-width: 0; }
+.signin-reason { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12vh 16px; color: var(--muted); font-size: 13px; }
 .loading img { display: block; }
 </style>
@@ -108,7 +114,9 @@ function h(tag, attrs, ...kids) {
 }
 const pill = (text, kind) => h("span", { class: "pill " + (kind || "") }, text);
 async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  // Never waited on for ever: a hub that does not answer is said, and the buttons come back.
+  const r = await fetch(path, { ...(body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), signal: AbortSignal.timeout(20000) })
+    .catch((e) => { throw new Error(e?.name === "TimeoutError" ? tr("The office did not answer within 20 seconds. Try again.") : tr("Could not reach the office: " + (e?.message || String(e)))); });
   if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j?.error) throw new Error(j?.error || "the hub refused (" + r.status + ")");
@@ -208,13 +216,71 @@ function signInAgain(c) {
     ? h("div", { class: "note warn small signin-here" }, "Signing in again is done on the Mac that runs Atrium: on that Mac open " + localAddress())
     : null;
   const now = x.signIn.now, running = now?.state === "running";
+  const again = () => act(c.id, () => api("/api/connections/signin", { id: c.id }), null);
+  const cancel = () => act(c.id, () => api("/api/connections/signin-cancel", { id: c.id }), null);
   return h("div", { class: "signin-top" },
     h("div", { class: "row" },
-      h("button", { class: c.authError ? "small primary" : "small", disabled: running || busy === c.id, title: "When it no longer gets in: its sign-in ran out, or was taken by another computer", onclick: () => act(c.id, () => api("/api/connections/signin", { id: c.id }), null) }, running ? "Working…" : "Sign in again"),
-      running ? h("span", { class: "muted small" }, "Waiting for you…") : null),
-    now ? h("div", { class: "note" + (now.state === "failed" ? " bad" : "") },
-      now.lines.map((l) => h("div", {}, l)),
-      now.url ? h("div", { style: "margin-top:6px" }, h("a", { href: now.url, target: "_blank", rel: "noopener", style: "font-weight:600" }, "Open the sign-in page →")) : null) : null);
+      h("button", { class: c.authError ? "small primary" : "small", disabled: running || busy === c.id, title: "When it no longer gets in: its sign-in ran out, or was taken by another computer", onclick: again }, busy === c.id ? "Working…" : running ? "Signing in…" : "Sign in again"),
+      // Why it cannot be pressed now, and what to do: beside it, without a tap.
+      running ? h("span", { class: "muted small why-off" }, "A sign-in is under way: finish it on your phone as below, or press Cancel to stop it.")
+        : busy === c.id ? h("span", { class: "muted small why-off" }, "Waiting for the office to answer…") : null),
+    signInNow(x, now, again, cancel, busy === c.id));
+}
+
+/** The steps on the phone for a LINE sign-in, the one being done marked. */
+function lineSteps(now) {
+  const at = now.step === "approve" ? 2 : now.pin ? 1 : 0;
+  return h("ol", {}, ["Open LINE on your phone (the phone this LINE account is on).", "LINE asks for a PIN: type the PIN shown here.", "Then allow this computer in LINE (tap Allow / Confirm)."]
+    .map((t, i) => h("li", { style: i === at ? "font-weight:600" : i < at ? "opacity:.6" : null }, t)));
+}
+
+/** What is left of a deadline, m:ss. */
+function leftOf(until) {
+  const s = Math.max(0, Math.round((until - Date.now()) / 1000));
+  return tr(s ? "time left: " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") : "Time is up: waiting for LINE to answer");
+}
+
+/** Why a sign-in ended without signing in, in the user's words; what the service said is kept below it. */
+function whyEnded(x, now) {
+  const line = x.source === "kind:line";
+  return ({
+    timeout: line ? "LINE did not get the PIN or the Allow on your phone in time, so it did not sign in." : "It was not finished in time, so it did not sign in.",
+    cancelled: "You cancelled the sign-in. Nothing was signed in, and nothing in your account changed.",
+    interrupted: "The office stopped while signing in, so it did not finish.",
+  })[now.why] || (line ? "LINE did not sign in." : "It did not sign in.");
+}
+
+/**
+ * How a sign-in goes, for its card: under way, the steps on the phone, the PIN, a countdown to
+ * LINE's deadline and Cancel; ended without signing in, why, with Try again and Cancel. Never a
+ * box with nothing to press.
+ */
+function signInNow(x, now, again, cancel, waiting) {
+  if (!now) return null;
+  // What it said, in the page's language where the office wrote it (Yomi's own words stay as they are).
+  const said = now.lines.length ? h("details", { class: "small" }, h("summary", {}, "What it said"), h("div", { class: "muted" }, now.lines.map((l) => h("div", {}, l)))) : null;
+  const last = now.lines.at(-1);
+  if (now.state === "running") return h("div", { class: "note signin-now" },
+    h("div", { class: "row" },
+      h("strong", { class: "grow" }, now.step === "approve" ? "Allow this computer in LINE on your phone" : now.pin ? "Type this PIN in LINE on your phone" : x.source === "kind:line" ? "Starting the LINE sign-in…" : "Waiting for you…"),
+      now.until ? h("span", { class: "pill countdown", "data-until": String(now.until) }, leftOf(now.until)) : null),
+    now.pin ? h("div", { class: "pin own", "aria-label": "PIN" }, now.pin) : null,
+    x.source === "kind:line" ? lineSteps(now) : null,
+    now.url ? h("div", {}, h("a", { href: now.url, target: "_blank", rel: "noopener", style: "font-weight:600" }, "Open the sign-in page →")) : null,
+    said,
+    h("div", { class: "row" },
+      h("button", { class: "small", disabled: waiting, onclick: cancel }, "Cancel"),
+      h("span", { class: "muted small why-off" }, "Cancel stops the sign-in on this computer. Nothing in your account changes.")));
+  if (now.state === "failed") return h("div", { class: "note bad signin-now" },
+    h("strong", {}, whyEnded(x, now)),
+    // The reason itself, seen without opening anything: the last thing it said, wrapped, never cut.
+    last ? h("div", { class: "signin-reason" }, last) : null,
+    said,
+    h("div", { class: "row" },
+      h("button", { class: "small primary", disabled: waiting, onclick: again }, "Try again"),
+      h("button", { class: "small", disabled: waiting, onclick: cancel }, "Cancel"),
+      h("span", { class: "muted small why-off" }, x.source === "kind:line" ? "Try again gives a new PIN: have LINE open on your phone first." : "Cancel clears this from the page.")));
+  return h("div", { class: "note signin-now" }, h("strong", {}, "Signed in."));
 }
 
 function connection(c) {
@@ -242,9 +308,11 @@ function connection(c) {
         ? pill("no active office", "warn")
         : pill("no office yet", "warn");
   // Signed out, it stands open until the user closes it: what to do is at its top.
-  const el = h("details", { class: "card", "data-cid": c.id, open: shown.has(c.id) || (Boolean(c.authError) && !closed.has(c.id)) },
+  const signNow = D.local ? D.catalog.find((y) => y.source === c.source)?.signIn?.now : null;
+  const el = h("details", { class: "card", "data-cid": c.id, open: shown.has(c.id) || ((Boolean(c.authError) || signNow?.state === "running" || signNow?.state === "failed") && !closed.has(c.id)) },
     h("summary", {}, h("h2", {}, c.name), h("span", { class: "grow muted small own" }, [c.label === c.name ? "" : c.label, c.account].filter(Boolean).join(" · ")),
       pendingUpdates.get(c.id) ? pill("Saving…") : null,
+      signNow?.state === "running" ? pill("signing in…", "warn") : signNow?.state === "failed" ? pill("sign-in did not finish", "bad") : null,
       !c.enabled ? pill("off") : c.authError ? pill("signed out", "bad") : c.error ? pill("does not start", "bad") : pill(tr(c.tools.length + " of " + c.known.length + " tools open"), c.tools.length ? "ok" : "warn"),
       scopePill,
       c.authError ? h("span", { class: "signed-out small" }, signedOutWhy(c)) : null),
@@ -298,7 +366,7 @@ function offer(x) {
       return pick;
     }
     const el = h("input", { class: "grow", type: f.secret ? "password" : "text", autocomplete: "off", value: val(f.key) });
-    el.placeholder = f.key === "name" ? tr("its name here (optional)") : tr(f.label);
+    el.placeholder = f.key === "name" ? tr("Name (optional)") : tr(f.label);
     el.addEventListener("input", () => drafts.set(key(f.key), el.value));
     return el;
   });
@@ -308,7 +376,8 @@ function offer(x) {
       x.fields.some((f) => f.choices && !f.choices.length) ? pill("none found on this computer", "warn") : null),
     h("div", { class: "muted small" }, x.note),
     signing(x),
-    D.local && !full ? h("div", { class: "row" }, inputs, h("button", { class: "primary", disabled: busy === x.source, onclick: add }, busy === x.source ? "Connecting…" : x.connected ? "Connect another" : "Connect")) : null);
+    // While it signs in, connecting it by hand waits: what is connected comes of the sign-in.
+    x.signIn?.now?.state === "running" ? null : D.local && !full ? h("div", { class: "row" }, inputs, h("button", { class: "primary", disabled: busy === x.source, onclick: add }, busy === x.source ? "Connecting…" : x.connected ? "Connect another" : "Connect")) : null);
 }
 
 /** Signing in to a service from here: what it asks for, and how a sign-in under way goes. */
@@ -318,12 +387,13 @@ function signing(x) {
   const now = s.now, key = (f) => "s-" + x.source + "-" + f;
   const start = () => act(x.source, () => api("/api/connections/signin", { source: x.source, fields: Object.fromEntries(s.fields.map((f) => [f.key, drafts.get(key(f.key)) || ""])) }), null);
   const fields = s.fields.map((f) => { const el = h("input", { class: "grow", placeholder: f.label, autocomplete: "off", value: drafts.get(key(f.key)) || "" }); el.addEventListener("input", () => drafts.set(key(f.key), el.value)); return el; });
+  // Connected already (LINE, one per computer): how a sign-in goes is on its card under Connected.
+  if (x.once && x.connected) return D.local && now ? h("div", { class: "muted small" }, "Already connected: how its sign-in goes, and Sign in again, are on its card under Connected.") : null;
+  const cancel = () => act(x.source, () => api("/api/connections/signin-cancel", { source: x.source }), null);
+  const running = now?.state === "running";
   return [
-    now ? h("div", { class: "note" + (now.state === "failed" ? " bad" : "") },
-      now.lines.map((l) => h("div", {}, l)),
-      now.url ? h("div", { style: "margin-top:6px" }, h("a", { href: now.url, target: "_blank", rel: "noopener", style: "font-weight:600" }, "Open the sign-in page →")) : null,
-      now.state === "running" ? h("div", { class: "muted small" }, "Waiting for you…") : null) : null,
-    D.local && now?.state !== "running" && !(x.once && x.connected) ? h("div", { class: "row" }, fields, h("button", { onclick: start }, x.connected ? "Sign in to another account" : "Sign in")) : null,
+    D.local ? signInNow(x, now, start, cancel, busy === x.source) : null,
+    D.local && !running ? h("div", { class: "row" }, fields, h("button", { disabled: busy === x.source, onclick: start }, x.connected ? "Sign in to another account" : "Sign in")) : null,
   ];
 }
 
@@ -349,8 +419,17 @@ function render() {
 setInterval(async () => {
   if (!D || busy || totalPending() > 0 || document.hidden || !D.catalog.some((x) => x.signIn?.now?.state === "running")) return;
   const el = document.activeElement, typing = el && (el.tagName === "INPUT" || el.tagName === "SELECT");
-  try { const next = await api("/api/connections"); lastServerD = structuredClone(next); if (!typing || JSON.stringify(next.catalog) !== JSON.stringify(D.catalog)) { D = next; render(); } } catch {}
+  try {
+    const next = await api("/api/connections"); lastServerD = structuredClone(next);
+    const wasOff = said?.poll; if (wasOff) said = null;
+    if (wasOff || !typing || JSON.stringify(next.catalog) !== JSON.stringify(D.catalog)) { D = next; render(); }
+  } catch (e) {
+    // Not left looking as if it waits: the page says it cannot see how the sign-in goes.
+    said = { bad: true, poll: true, text: tr("Cannot see how the sign-in goes: " + (e.message || String(e)) + ". Trying again…") }; render();
+  }
 }, 1500);
+// The countdown to LINE's deadline, every second, without building the page again.
+setInterval(() => { for (const el of document.querySelectorAll(".countdown[data-until]")) el.textContent = leftOf(Number(el.dataset.until)); }, 1000);
 api("/api/connections").then((r) => { D = r; lastServerD = structuredClone(r); render(); }).catch((e) => { said = { bad: true, text: e.message }; render(); });
 </script>
 </body>
