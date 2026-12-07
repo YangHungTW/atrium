@@ -296,6 +296,9 @@ function whyEnded(x, now) {
  * LINE's deadline and Cancel; ended without signing in, why, with Try again and Cancel. Never a
  * box with nothing to press.
  */
+/** Yomi's own report of LINE not asking the phone for the PIN it made (DESKTOPMAC passwordless sign-in). */
+const YOMI_ISSUE_8 = "https://github.com/RikaiDev/yomi/issues/8";
+
 function signInNow(x, now, again, cancel, waiting, renew) {
   if (!now) return null;
   const line = x.source === "kind:line";
@@ -310,6 +313,10 @@ function signInNow(x, now, again, cancel, waiting, renew) {
       now.until && !expired ? h("span", { class: "pill countdown", "data-until": String(now.until), "data-pin": now.step === "pin" ? "1" : null }, leftOf(now.until)) : null),
     line ? lineHow(x) : null,
     now.pin && !expired ? h("div", { class: "pin own", "aria-label": "PIN" }, now.pin) : null,
+    // A PIN only says LINE's server made one, not that the phone will be asked for it: said beside it, so nobody waits out the countdown.
+    line && now.pin && !expired ? h("div", { class: "note warn small pin-known" },
+      "LINE has made a PIN, but LINE is known to sometimes not push the screen to type it to your phone (Yomi known issue #8). If you opened LINE on your phone again and the screen has not shown within 1 minute, this is that problem: trying again usually does not help, so press Cancel first.",
+      " ", h("a", { href: YOMI_ISSUE_8, target: "_blank", rel: "noopener" }, "Yomi issue #8")) : null,
     expired ? h("div", { class: "row" },
       h("button", { class: "small primary", disabled: waiting || !renew, onclick: renew }, "Make a new PIN"),
       h("span", { class: "muted small why-off" }, "LINE gives 3 minutes to type a PIN. A new PIN first ends this sign-in on this computer.")) : null,
@@ -324,11 +331,13 @@ function signInNow(x, now, again, cancel, waiting, renew) {
     h("strong", {}, whyEnded(x, now)),
     // The reason itself, seen without opening anything: the last thing it said, wrapped, never cut.
     last ? h("div", { class: "signin-reason" }, last) : null,
+    // LINE did not answer (410) on the way: listed too, not only in what it said, folded away.
+    now.warning && now.warning !== last ? h("div", { class: "signin-reason signin-warning" }, now.warning) : null,
     said,
+    // Kept as it ended (what it said, and why) until the next sign-in starts: nothing here clears it.
     h("div", { class: "row" },
       h("button", { class: "small primary", disabled: waiting, onclick: again }, "Try again"),
-      h("button", { class: "small", disabled: waiting, onclick: cancel }, "Cancel"),
-      h("span", { class: "muted small why-off" }, line ? "Try again gives a new PIN: then close LINE on your phone completely and open it again to type it." : "Cancel clears this from the page.")));
+      h("span", { class: "muted small why-off" }, line ? "Try again gives a new PIN: then close LINE on your phone completely and open it again to type it." : "Try again starts the sign-in afresh.")));
   return h("div", { class: "note signin-now" }, h("strong", {}, "Signed in."));
 }
 

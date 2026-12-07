@@ -55,7 +55,7 @@ test("LINE's PIN ran out on the phone: the page is told it ended, why (timeout),
   } finally { c.close(); }
 });
 
-test("Cancel ends Yomi's sign-in on this computer, says so at once, and clears the box when pressed again", async () => {
+test("Cancel ends Yomi's sign-in on this computer, says so at once, and what happened stays until the next sign-in starts", async () => {
   const { data, pidFile } = withYomi(`${PIN}\nsetInterval(() => {}, 1000);`);
   const { c, now } = connections(data);
   try {
@@ -68,8 +68,13 @@ test("Cancel ends Yomi's sign-in on this computer, says so at once, and clears t
     await until(() => !alive(pid));
     await new Promise((r) => setTimeout(r, 100));
     assert.equal(now()!.why, "cancelled", "Yomi's end does not say otherwise");
+    const kept = structuredClone(now());
     c.cancelSignIn({ source: "kind:line" });
-    assert.equal(now(), undefined, "an ended sign-in is cleared from the page");
+    assert.deepEqual(now(), kept, "pressed again, an ended sign-in is kept as it ended: what it said, and why");
+    assert.match(kept!.lines.join("\n"), /PIN: 623083[\s\S]*the sign-in was cancelled/);
+    // Only the next sign-in replaces it.
+    c.signIn({ source: "kind:line" });
+    assert.deepEqual([now()!.state, now()!.why, now()!.lines.some((l) => /cancelled/.test(l))], ["running", undefined, false]);
     c.cancelSignIn({ source: "kind:line" });
   } finally { c.close(); }
 });

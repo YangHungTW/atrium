@@ -355,9 +355,12 @@ export async function linePhoneEnd(opts: { dir?: string; keychain?: () => Promis
   } catch { return undefined; }
 }
 
-/** What LINE's long poll answering 410 means, said on the page and in the hub's log (Yomi only notes it as DEBUG). */
-export const LINE_410 = "LINE answered 410: this sign-in expired or was refused";
-export const LINE_410_ZH = "LINE 回 410：這次登入已過期或被拒";
+/**
+ * LINE's long poll answering 410, said on the page and in the hub's log (Yomi only notes it as
+ * DEBUG, as a long poll's ordinary end: so it is not said to mean more than that LINE did not answer).
+ */
+export const LINE_410 = "LINE did not answer (410)";
+export const LINE_410_ZH = "LINE 沒有回應（410）";
 
 /** LINE's own deadline for typing the PIN on the phone, from when it shows (yomi says "about 3 minutes"). */
 export const LINE_PIN_MS = 3 * 60_000;
@@ -383,7 +386,9 @@ export function lineSignIn(yomi: string, phone: string, to: SignInTo, limitMs = 
     let last = "", ranOut = false, settled = false, saw410 = false, ended: SignInFailed | undefined;
     const line = (l: string) => {
       const text = l.replace(/\x1b\[[0-9;]*m/g, "").trim();
-      // LINE's long poll answered 410 (expired, or refused): Yomi only notes it as DEBUG, the user is told.
+      // What LINE's servers answered (Yomi's transport DEBUG lines): kept in the hub's log, to look into a sign-in afterwards.
+      if (/\btransport\.\w+/.test(text)) to.log?.(redact(text));
+      // LINE's long poll answered 410: Yomi only notes it as DEBUG, the user is told.
       if (/\btransport\.http_expected\b/.test(text) && /\bstatus=410\b/.test(text)) {
         if (saw410) return;
         saw410 = true;
@@ -626,8 +631,10 @@ export class Connections {
   }
 
   /** A line of a sign-in for the hub's log: never the PIN, never a whole phone number. */
+  /** A line of a sign-in for the hub's log, at this computer's local time (HH:MM:SS): never the PIN, never a whole phone number. */
   #log(kind: Kind, what: string): void {
-    (this.#opts.log ?? console.error)(`[sign-in ${kind.label}] ${maskPhone(what).replace(/\bPIN:\s*\d+/g, "PIN: ****")}`);
+    const at = new Date().toLocaleTimeString("en-GB", { hour12: false });
+    (this.#opts.log ?? console.error)(`[sign-in ${kind.label}] ${at} ${maskPhone(what).replace(/\bPIN:\s*\d+/g, "PIN: ****")}`);
   }
 
   #begin(source: string, kind: Kind, asked: Record<string, string>, again: Connection | undefined, now: SignInState, started: string): void {
@@ -688,13 +695,15 @@ export class Connections {
 
   /**
    * Cancel a sign-in from the page: one under way is stopped (what it started, Yomi's sign-in,
-   * ended) and said to be cancelled; one that has ended is cleared from the page.
+   * ended), said to be cancelled and logged with how it stood; one that has ended stays as it ended.
    */
   cancelSignIn(input: { source?: string; id?: string }): void {
     const source = input.id ? this.#find(String(input.id)).source : String(input.source ?? "");
     const now = this.#signing.get(source);
-    if (!now) return;
-    if (now.state !== "running") { this.#signing.delete(source); return; }
+    // One that has ended is kept as it ended (what it said, and why) until the next one starts: to look into afterwards.
+    if (!now || now.state !== "running") return;
+    const kind = this.#kinds.find((k) => `kind:${k.id}` === source);
+    if (kind) this.#log(kind, `cancelled by user after ${Math.round((Date.now() - now.at) / 1000)}s, ${now.step === "approve" ? "waiting for the phone to allow" : now.pin ? "PIN shown" : "no PIN yet"}, ${now.warning ? "LINE did not answer (410) before" : "no 410"}`);
     this.#stopSigning.get(source)?.stop.abort(new SignInFailed("the sign-in was cancelled", "cancelled"));
   }
 

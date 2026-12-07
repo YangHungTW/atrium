@@ -18,6 +18,8 @@ import { Uploads } from "../src/hub/uploads.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { tmp } from "./repo.ts";
 
+/** A line of the hub's log about a sign-in, its time (HH:MM:SS, this computer's) taken out; one without it is left as it is, to fail. */
+const untimed = (l: string) => l.replace(/^(\[sign-in [^\]]+\]) \d\d:\d\d:\d\d /, "$1 ");
 const PHONE = "+886912345678";
 /** A data folder whose Yomi is `body`; each run writes its pid and arguments to runs.txt. */
 function withYomi(body: string): { data: string; runs: () => { pid: number; args: string[] }[] } {
@@ -31,13 +33,13 @@ const until = async (ok: () => boolean, ms = 5000) => { const end = Date.now() +
 
 /** The office's connections with LINE (and one LINE connection already made, for Sign in again). */
 function lineOnly(data: string, hint?: () => Promise<{ phoneEnd?: string | null }>) {
-  const log: string[] = [];
+  const log: string[] = [], raw: string[] = [];
   const kept = new Map<string, unknown>([["connections", [{ id: "c1", name: "line", source: "kind:line", fields: {}, everyone: false, offices: [], tools: [], enabled: true, known: [], createdAt: 1 }]]]);
   const store = { get: (k: string) => kept.get(k), set: (k: string, v: unknown) => void kept.set(k, structuredClone(v)) };
   const line = kinds(data).find((k) => k.id === "line") as Kind;
   if (hint) line.signIn = { ...line.signIn!, hint };
-  const c = new Connections({ store, file: () => ({}), kinds: [line], log: (l) => log.push(l) });
-  return { c, log, now: () => c.catalog[0].signIn!.now! };
+  const c = new Connections({ store, file: () => ({}), kinds: [line], log: (l) => { raw.push(l); log.push(untimed(l)); } });
+  return { c, log, raw, now: () => c.catalog[0].signIn!.now! };
 }
 const WAIT_WITH_PIN = `const pin = String(100000 + (process.pid % 900000));
 console.log("[Yomi] Starting passwordless login.");
@@ -102,7 +104,7 @@ test("another phone number: typed, Sign in again passes --phone; not typed, Yomi
   } finally { c.close(); }
 });
 
-test("LINE answers 410 (Yomi notes it only as DEBUG): it is said on the page at once, and in the hub's log in Chinese, once", async () => {
+test("LINE answers 410 (Yomi notes it only as DEBUG): 'LINE did not answer (410)' on the page at once, and in the hub's log in Chinese, once", async () => {
   const { data } = withYomi(`console.log("[Yomi] PIN: 482913");
 const t = '[LINE] DEBUG transport.http_expected bytes=0 path="/acct/lp/lgn/sq/v1" status=410';
 console.error(t); console.error(t);
@@ -118,7 +120,8 @@ setTimeout(() => { console.error("[Yomi] Login failed: request expired"); proces
     await until(() => now().state === "failed");
     assert.equal(now().lines.at(-1), "[Yomi] Login failed: request expired");
     assert.equal(log.filter((l) => l === `[sign-in LINE] ${LINE_410_ZH}`).length, 1, log.join("\n"));
-    assert.equal(LINE_410_ZH, "LINE 回 410：這次登入已過期或被拒");
+    assert.deepEqual([LINE_410, LINE_410_ZH], ["LINE did not answer (410)", "LINE 沒有回應（410）"], "not said to mean more than LINE did not answer");
+    assert.equal(now().warning, LINE_410, "kept once it ended, for the page to list");
     assert.ok(!log.join("\n").includes("482913"), "never the PIN");
   } finally { c.close(); }
 });
@@ -177,4 +180,37 @@ test("the Connect page's data on this Mac has the last 3 digits for the checks, 
     assert.equal(phone.status, 200);
     assert.equal(read, 1, "another device does not make the hub read it");
   } finally { connections.close(); store.close(); }
+});
+
+test("the hub's log: every sign-in line at its local time; Yomi's transport lines kept (the PIN and a whole number masked); Cancel logged with how it stood, and what happened kept", async () => {
+  const { data } = withYomi(`console.log("[Yomi] PIN: 482913");
+console.error('[LINE] DEBUG transport.request path="/acct/lp/lgn/sq/v1" phone="${PHONE}" pin=482913 status=200');
+setTimeout(() => console.error('[LINE] DEBUG transport.http_expected bytes=0 path="/acct/lp/lgn/sq/v1" status=410'), 200);
+setInterval(() => {}, 1000);`);
+  const { c, log, raw, now } = lineOnly(data);
+  try {
+    const from = new Date().toLocaleTimeString("en-GB", { hour12: false });
+    c.signIn({ id: "c1" });
+    await until(() => now().warning === LINE_410);
+    await new Promise((r) => setTimeout(r, 1100));
+    c.cancelSignIn({ id: "c1" });
+    const to = new Date().toLocaleTimeString("en-GB", { hour12: false });
+    for (const l of raw) {
+      const at = /^\[sign-in LINE\] (\d\d:\d\d:\d\d) /.exec(l)?.[1];
+      assert.ok(at, l);
+      assert.ok(at! >= from && at! <= to, `${at} is this computer's time now (${from}–${to})`);
+    }
+    assert.ok(log.includes('[sign-in LINE] [LINE] DEBUG transport.http_expected bytes=0 path="/acct/lp/lgn/sq/v1" status=410'), log.join("\n"));
+    const request = log.find((l) => /transport\.request/.test(l))!;
+    assert.equal(request, '[sign-in LINE] [LINE] DEBUG transport.request path="/acct/lp/lgn/sq/v1" phone="…678" pin=[redacted] status=200');
+    assert.ok(!raw.join("\n").includes("482913") && !raw.join("\n").includes("912345678"), raw.join("\n"));
+    assert.match(log.find((l) => /cancelled by user/.test(l))!, /^\[sign-in LINE\] cancelled by user after [1-9]\d*s, PIN shown, LINE did not answer \(410\) before$/);
+    // Kept as it ended, to be looked into: what it said, why, and the 410; pressing Cancel again changes nothing.
+    const ended = structuredClone(now());
+    assert.deepEqual([ended.state, ended.why, ended.warning], ["failed", "cancelled", LINE_410]);
+    assert.ok(ended.lines.includes(LINE_410) && ended.lines.includes("[Yomi] PIN: 482913"));
+    c.cancelSignIn({ id: "c1" });
+    assert.deepEqual(now(), ended);
+    assert.equal(log.filter((l) => /cancelled by user/.test(l)).length, 1, "only a sign-in under way is cancelled");
+  } finally { c.close(); }
 });

@@ -92,7 +92,7 @@ test("on a phone, the Reports tab is marked in red while a routine's last run we
 function card(lang: string, c: object, opts: { local: boolean; now?: object; notes?: Map<string, object>; busy?: string; render?: () => void; drafts?: Map<string, string>; phoneEnd?: string | null | false; act?: (what: string, fn: () => unknown) => void; api?: (path: string, body?: object) => unknown } = { local: true }) {
   const { tr, h } = maker(lang);
   const D = { local: opts.local, canUpdate: opts.local, localUrl: "http://127.0.0.1:4800/connect", computer: "mac-mini-m4", offices, connections: [c], catalog: [{ source: "kind:line", label: "LINE", signIn: { fields: [{ key: "phone", label: "Phone (first time only)", optional: true }], now: opts.now, device: "mac-mini-m4.local", phoneEnd: opts.phoneEnd === undefined ? "850" : opts.phoneEnd === false ? undefined : opts.phoneEnd } }] };
-  const fns = ["whyNot", "signedOutWhy", "signInRefused", "signInAgain", "lineChecks", "lineHow", "leftOf", "whyEnded", "signInNow", "connection"].map((n) => fnOf(connect, n)).join("\n");
+  const fns = [connect.split("\n").find((l) => l.startsWith("const YOMI_ISSUE_8 = "))!, ...["whyNot", "signedOutWhy", "signInRefused", "signInAgain", "lineChecks", "lineHow", "leftOf", "whyEnded", "signInNow", "connection"].map((n) => fnOf(connect, n))].join("\n");
   return new Function("D", "h", "tr", "pill", "act", "api", "ask", "queueUpdate", "cardNotes", "busy", "render", "drafts",
     `const shown = new Set(), closed = new Set(), pendingUpdates = new Map();\nconst localAddress = () => D?.localUrl || "http://127.0.0.1:4800/connect";\nconst focusCardNote = () => {};\n${fns}\nreturn connection(D.connections[0]);`)(
     D, h, tr, (t: string, k: string) => h("span", { class: "pill " + (k || "") }, t), opts.act ?? (() => {}), opts.api ?? (() => {}), () => {}, () => {}, opts.notes ?? new Map(), opts.busy ?? null, opts.render ?? (() => {}), opts.drafts ?? new Map()) as Node;
@@ -210,9 +210,9 @@ test("Connect page on this computer: Sign in again and how it goes (the PIN) are
   I18N.lang = "en";
 });
 
-test("Connect page: a LINE sign-in that ran out says why, with Try again and Cancel, in Chinese and English; never a box with nothing to press", () => {
+test("Connect page: a LINE sign-in that ran out says why, with Try again, in Chinese and English; never a box with nothing to press, and kept as it ended", () => {
   const ended = { state: "failed", why: "timeout", lines: ["[Yomi] Login failed: PIN verification failed or timed out"], at: 1, ended: 2 };
-  for (const [lang, why, retry, cancel] of [["zh-TW", "手機上沒有在時限內輸入 PIN 或按允許，所以這次沒有登入。", "重試", "取消"], ["en", "LINE did not get the PIN or the Allow on your phone in time, so it did not sign in.", "Try again", "Cancel"]]) {
+  for (const [lang, why, retry] of [["zh-TW", "手機上沒有在時限內輸入 PIN 或按允許，所以這次沒有登入。", "重試"], ["en", "LINE did not get the PIN or the Allow on your phone in time, so it did not sign in.", "Try again"]]) {
     const c = card(lang, { ...line$, error: undefined, authError: undefined }, { local: true, now: ended });
     assert.equal(c.attrs.open, true, "it opens by itself, so what happened is seen");
     assert.ok(all(kidsOf(c)[0]).some((x) => cls(x, "pill") && cls(x, "bad")), "the closed card says it too");
@@ -220,7 +220,7 @@ test("Connect page: a LINE sign-in that ran out says why, with Try again and Can
     assert.ok(cls(box, "bad"));
     assert.equal(text(all(box).find((x) => x.tag === "strong")!), why);
     const buttons = all(box).filter((x) => x.tag === "button");
-    assert.deepEqual(buttons.map(text), [retry, cancel]);
+    assert.deepEqual(buttons.map(text), [retry], "nothing that would clear what happened: it stays until the next sign-in");
     assert.ok(buttons.every((b) => !b.attrs.disabled));
     assert.ok(!all(top).find((x) => x.tag === "button")!.attrs.disabled, "Sign in again is back");
   }
@@ -348,7 +348,39 @@ test("Connect page: what to do on the phone, as LINE says it, in both languages;
   assert.equal(how("zh-TW"), "在主要手機（註冊 LINE 的那支）上，把 LINE 從背景完全關掉再重新打開，會出現「輸入認證碼」畫面。輸入下面的 6 位數 PIN，勾選這台電腦（名稱：mac-mini-m4.local），按「用戶確認」，再按允許或做生物辨識。手機不一定會跳通知。");
   assert.equal(how("en"), "On your main phone (the one LINE is registered on), close LINE completely from the background and open it again: a screen to type a verification code shows. Type the 6-digit PIN below, tick this computer (name: mac-mini-m4.local), press User confirmation, then Allow or use biometrics. The phone may not show a notification.");
   for (const f of ["connect.html", "connect.ts", "i18n.js", "office.html"]) assert.doesNotMatch(file(f), /Keep LINE open|about a minute|保持 LINE 開著|約一分鐘/, f);
-  const warned = card("zh-TW", line$, { local: true, now: { state: "running", step: "pin", pin: "1", until: Date.now() + 9000, warning: "LINE answered 410: this sign-in expired or was refused", lines: [], at: 1 } });
-  assert.equal(text(all(warned).find((x) => cls(x, "signin-warning"))!), "LINE 回 410：這次登入已過期或被拒");
+  const warned = card("zh-TW", line$, { local: true, now: { state: "running", step: "pin", pin: "1", until: Date.now() + 9000, warning: "LINE did not answer (410)", lines: [], at: 1 } });
+  assert.equal(text(all(warned).find((x) => cls(x, "signin-warning"))!), "LINE 沒有回應（410）");
+  I18N.lang = "en";
+});
+
+test("Connect page: beside the PIN, honestly, that LINE is known to sometimes not ask the phone for it (Yomi issue #8), what to do, and the issue's link; not just a countdown", () => {
+  const pinNow = { state: "running", step: "pin", pin: "482913", until: Date.now() + 170_000, lines: [], at: 1 };
+  for (const [lang, said, link] of [
+    ["zh-TW", "LINE 已產生 PIN，但目前已知 LINE 有時不會把輸入畫面推到手機（yomi 已知問題 #8）。重開手機 LINE 後 1 分鐘內還是沒看到輸入畫面，就是這個問題，重試通常沒用，請先按取消。 yomi 已知問題 #8（GitHub）", "yomi 已知問題 #8（GitHub）"],
+    ["en", "LINE has made a PIN, but LINE is known to sometimes not push the screen to type it to your phone (Yomi known issue #8). If you opened LINE on your phone again and the screen has not shown within 1 minute, this is that problem: trying again usually does not help, so press Cancel first. Yomi issue #8", "Yomi issue #8"],
+  ]) {
+    const box = all(card(lang, line$, { local: true, now: pinNow })).find((x) => cls(x, "signin-now"))!;
+    const kids = kidsOf(box), pinAt = kids.findIndex((x) => cls(x, "pin")), known = kids.findIndex((x) => cls(x, "pin-known"));
+    assert.ok(pinAt > 0 && known === pinAt + 1, "right under the PIN");
+    assert.equal(text(kids[known]), said);
+    const a = all(kids[known]).find((x) => x.tag === "a")!;
+    assert.deepEqual([text(a), a.attrs.href, a.attrs.target], [link, "https://github.com/RikaiDev/yomi/issues/8", "_blank"]);
+    assert.ok(all(box).some((x) => x.tag === "button" && /^(取消|Cancel)$/.test(text(x))), "and Cancel, to press as it says");
+  }
+  // Not before there is a PIN, not once it ran out, not while the phone is to allow.
+  for (const now of [{ ...pinNow, pin: undefined, step: undefined }, { ...pinNow, until: Date.now() - 1000 }, { ...pinNow, step: "approve", pin: undefined }]) assert.ok(!all(card("zh-TW", line$, { local: true, now })).some((x) => cls(x, "pin-known")));
+  I18N.lang = "en";
+});
+
+test("Connect page: a sign-in that ended after LINE did not answer (410) lists that line on the failed box, not only in what it said, folded away", () => {
+  const ended = { state: "failed", why: "timeout", warning: "LINE did not answer (410)", lines: ["[Yomi] PIN: 1", "LINE did not answer (410)", "[Yomi] Login failed: PIN verification failed or timed out"], at: 1, ended: 2 };
+  const box = all(card("zh-TW", line$, { local: true, now: ended })).find((x) => cls(x, "signin-now"))!;
+  const folded = new Set(all(box).filter((x) => x.tag === "details").flatMap((d) => all(d)));
+  const listed = all(box).filter((x) => cls(x, "signin-reason") && !folded.has(x)).map(text);
+  assert.deepEqual(listed, ["[Yomi] Login failed: PIN verification failed or timed out", "LINE 沒有回應（410）"]);
+  assert.ok(cls(all(box).find((x) => cls(x, "signin-warning"))!, "signin-reason"), "wrapped like the reason");
+  // When the 410 is the last thing said, it is listed once.
+  const last410 = all(card("zh-TW", line$, { local: true, now: { ...ended, lines: ["LINE did not answer (410)"] } })).find((x) => cls(x, "signin-now"))!;
+  assert.equal(all(last410).filter((x) => cls(x, "signin-reason")).length, 1);
   I18N.lang = "en";
 });

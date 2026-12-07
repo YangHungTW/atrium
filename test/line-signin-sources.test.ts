@@ -33,10 +33,12 @@ function withYomi(body: string): string {
 }
 const until = async (ok: () => boolean, ms = 4000) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 20)); assert.ok(ok(), "it did not get there"); };
 
-/** What the hub writes to its log (stdout and stderr go to hub.log) while `fn` runs. */
+/** A line of the hub's log about a sign-in, its time (HH:MM:SS, this computer's) taken out; one without it is left as it is, to fail. */
+const untimed = (l: string) => l.replace(/^(\[sign-in [^\]]+\]) \d\d:\d\d:\d\d /, "$1 ");
+/** What the hub writes to its log (stdout and stderr go to hub.log) while `fn` runs, sign-in lines without their time. */
 async function logged<T>(fn: () => Promise<T>): Promise<{ out: T; log: string[] }> {
   const log: string[] = [], was = { log: console.log, error: console.error };
-  console.log = console.error = (...a: unknown[]) => void log.push(a.join(" "));
+  console.log = console.error = (...a: unknown[]) => void log.push(untimed(a.join(" ")));
   try { return { out: await fn(), log }; } finally { console.log = was.log; console.error = was.error; }
 }
 
@@ -105,7 +107,7 @@ function lineOnly(data: string) {
   const log: string[] = [];
   const store = { get: () => undefined, set: () => {} };
   const line = kinds(data).find((k) => k.id === "line") as Kind;
-  const c = new Connections({ store, file: () => ({}), kinds: [line], log: (l) => log.push(l) });
+  const c = new Connections({ store, file: () => ({}), kinds: [line], log: (l) => log.push(untimed(l)) });
   return { c, log, now: () => c.catalog[0].signIn!.now! };
 }
 
