@@ -50,7 +50,24 @@ export interface SignIn {
    * Sign in. `say` tells the user how it goes (a PIN to type on their phone); `open` gives
    * them a page to open in their browser. Resolves with what the connection is started with.
    */
-  start(input: Record<string, string>, to: { say(line: string): void; open(url: string): void }): Promise<Record<string, string>>;
+  start(input: Record<string, string>, to: SignInTo): Promise<Record<string, string>>;
+}
+
+/** What a sign-in is given to tell the page how it goes, and to be stopped by. */
+export interface SignInTo {
+  say(line: string): void;
+  open(url: string): void;
+  /** What the user is to do now (a PIN to type, a device to allow) and until when, for the page's steps and countdown. */
+  mark?(now: { step?: "pin" | "approve"; pin?: string; until?: number }): void;
+  /** Aborted when the user cancels or it ran out: what it started is to be stopped. */
+  signal?: AbortSignal;
+}
+
+/** Why a sign-in ended without signing in, in a word the page says in the user's language. */
+export type SignInWhy = "timeout" | "cancelled" | "error" | "interrupted";
+export class SignInFailed extends Error {
+  readonly why: SignInWhy;
+  constructor(message: string, why: SignInWhy) { super(message); this.why = why; }
 }
 
 /** How a sign-in stands, for the page. */
@@ -59,6 +76,14 @@ export interface SignInState {
   lines: string[];
   url?: string;
   at: number;
+  /** What the user is to do now: type the PIN in LINE on the phone, or allow this computer there. */
+  step?: "pin" | "approve";
+  pin?: string;
+  /** When what the user is asked to do runs out (the service's own deadline): the page counts down to it. */
+  until?: number;
+  /** Ended without signing in: why (it ran out, the user cancelled, it failed). */
+  why?: SignInWhy;
+  ended?: number;
 }
 
 export interface Field {
@@ -177,6 +202,8 @@ export interface ConnectOptions {
   isGroup?: (officeId: string) => boolean;
   /** Where a connection's error lines go, already blanked of secrets (the hub's log). */
   log?: (line: string) => void;
+  /** A sign-in still going after this long is stopped, so that the page never waits on it for ever. */
+  signInMs?: number;
 }
 
 /**
@@ -273,27 +300,66 @@ async function googleSignIn(home: string, account: string, to: { say(line: strin
   });
 }
 
-/** Sign in to LINE with Yomi's own sign-in, saying on the page what it says in a terminal (the PIN among it). */
-function lineSignIn(yomi: string, phone: string, to: { say(line: string): void }): Promise<Record<string, string>> {
+/** LINE's own deadline for typing the PIN on the phone, from when it shows (yomi says "about 3 minutes"). */
+export const LINE_PIN_MS = 3 * 60_000;
+/** How long the phone is given to allow this computer once the PIN was typed: about as long, LINE does not say. */
+export const LINE_APPROVE_MS = 3 * 60_000;
+/** Yomi itself waits well past LINE's deadlines: it is stopped after both have run out. */
+export const LINE_LIMIT_MS = 8 * 60_000;
+
+/**
+ * Sign in to LINE with Yomi's own sign-in, saying on the page what it says in a terminal: the
+ * PIN and what the phone is to do now are also marked, with LINE's deadline, for the page's steps
+ * and countdown. Cancelled (`to.signal`) or run out, Yomi is stopped, and why is said.
+ */
+export function lineSignIn(yomi: string, phone: string, to: SignInTo, limitMs = LINE_LIMIT_MS): Promise<Record<string, string>> {
   const number = phone.trim();
   if (number && !/^\+\d{8,15}$/.test(number)) throw new Error("the phone number is written with its country code: +8869…");
   // A Taiwanese number is in Taiwan; another country's number is asked for with its region in a terminal.
   if (number && !number.startsWith("+886")) throw new Error("only +886 numbers are signed in from here; another country's once in a terminal, with --region");
-  to.say("Keep LINE open on your phone: it asks you to allow this computer, and gives about a minute.");
+  if (to.signal?.aborted) throw new SignInFailed("the sign-in was cancelled", "cancelled");
+  to.say("Open LINE on your phone. A PIN shows here: type it in LINE within about 3 minutes, then allow this computer.");
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [yomi, "login", ...(number ? ["--phone", number, "--region", "TW"] : [])], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, YOMI_NO_UPDATE_CHECK: "1" } });
-    let last = "";
+    let last = "", ranOut = false, settled = false, ended: SignInFailed | undefined;
     const line = (l: string) => {
       const text = l.replace(/\x1b\[[0-9;]*m/g, "").trim();
       if (!text || /\bDEBUG\b|SESSION-PERSIST|\be2ee\./.test(text)) return;
       last = text.replace(/\bmid=\S+\s*/, "");
+      const pin = /\bPIN:\s*(\d{4,8})\b/.exec(text)?.[1];
+      if (pin) to.mark?.({ step: "pin", pin, until: Date.now() + LINE_PIN_MS });
+      else if (/approve the new device on your phone|Waiting for you to approve/i.test(text)) to.mark?.({ step: "approve", pin: undefined, until: Date.now() + LINE_APPROVE_MS });
+      if (/PIN verification failed or timed out|timed out/i.test(text)) ranOut = true;
       to.say(last);
     };
     createInterface({ input: child.stdout! }).on("line", line);
     createInterface({ input: child.stderr! }).on("line", line);
-    const timer = setTimeout(() => child.kill(), 6 * 60_000);
-    child.on("error", (err) => { clearTimeout(timer); reject(err); });
-    child.on("exit", (code) => { clearTimeout(timer); if (code === 0) resolve({}); else reject(new Error(last || "LINE did not sign in")); });
+    let hard: NodeJS.Timeout | undefined;
+    const stop = (why: SignInFailed) => {
+      if (settled || ended) return;
+      ended = why;
+      child.kill("SIGTERM");
+      // Yomi answers SIGTERM by ending; one that does not is ended for it.
+      hard = setTimeout(() => child.kill("SIGKILL"), 3000);
+      hard.unref?.();
+    };
+    const timer = setTimeout(() => stop(new SignInFailed(`LINE did not finish signing in within ${Math.round(limitMs / 60_000)} minutes`, "timeout")), limitMs);
+    const onAbort = () => stop(new SignInFailed("the sign-in was cancelled", "cancelled"));
+    to.signal?.addEventListener("abort", onAbort, { once: true });
+    const settle = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      to.signal?.removeEventListener("abort", onAbort);
+      if (err) reject(err); else resolve({});
+    };
+    child.on("error", (err) => settle(new SignInFailed(String(err.message), "error")));
+    child.on("exit", (code) => {
+      if (hard) clearTimeout(hard);
+      if (ended) return settle(ended);
+      if (code === 0) return settle();
+      settle(new SignInFailed(last || "LINE did not sign in", ranOut ? "timeout" : "error"));
+    });
   });
 }
 
@@ -335,6 +401,8 @@ export class Connections {
   #running = new Map<string, Running>();
   #kinds: Kind[];
   #signing = new Map<string, SignInState>();
+  /** A sign-in under way: what stops it, and how it is told ended on the page. */
+  #stopSigning = new Map<string, { stop: AbortController; fail(err: SignInFailed): void }>();
 
   constructor(opts: ConnectOptions) {
     this.#opts = opts;
@@ -446,21 +514,59 @@ export class Connections {
     const asked = again ? kind.signIn.again(again.fields) : Object.fromEntries(kind.signIn.fields.map((f) => [f.key, String(input.fields?.[f.key] ?? "").trim()]));
     for (const f of kind.signIn.fields) if (!again && !f.optional && !asked[f.key]) throw new Error(`${kind.label} needs: ${f.label}`);
     const now: SignInState = { state: "running", lines: [], at: Date.now() };
+    const stop = new AbortController();
     this.#signing.set(source, now);
     const say = (line: string) => { now.lines = [...now.lines, line.slice(0, 300)].slice(-12); };
+    const mark = (m: { step?: "pin" | "approve"; pin?: string; until?: number }) => {
+      if (now.state !== "running") return;
+      if ("step" in m) now.step = m.step;
+      if ("pin" in m) { if (m.pin) now.pin = m.pin; else delete now.pin; }
+      if ("until" in m) now.until = m.until;
+    };
+    // Whatever the service does, the page is never left waiting on it: past this, it is stopped.
+    const limitMs = this.#opts.signInMs ?? 10 * 60_000;
+    const watchdog = setTimeout(() => stop.abort(new SignInFailed(`it did not finish within ${Math.round(limitMs / 60_000)} minutes`, "timeout")), limitMs);
+    watchdog.unref?.();
+    const ours = () => this.#signing.get(source) === now && now.state === "running";
+    const end = (state: "done" | "failed", why?: SignInWhy) => {
+      clearTimeout(watchdog);
+      if (this.#stopSigning.get(source)?.stop === stop) this.#stopSigning.delete(source);
+      delete now.url; delete now.step; delete now.pin; delete now.until;
+      now.state = state;
+      now.ended = Date.now();
+      if (why) now.why = why;
+    };
     // Started in its own turn, so that what it refuses at once is told like everything else it says.
-    void Promise.resolve().then(() => kind.signIn!.start(asked, { say, open: (url) => { now.url = url; } })).then(async (fields) => {
-      delete now.url;
+    void Promise.resolve().then(() => kind.signIn!.start(asked, { say, mark, open: (url) => { now.url = url; }, signal: stop.signal })).then(async (fields) => {
+      if (!ours()) return;
+      delete now.step; delete now.pin; delete now.until;
       const was = this.#all.find((c) => c.source === source && Object.entries(fields).every(([k, v]) => c.fields[k] === v));
       if (was) await this.test(was.id);
       else await this.add({ source, fields });
-      now.state = "done";
+      end("done");
       say("Signed in.");
     }).catch((err: any) => {
-      delete now.url;
-      now.state = "failed";
+      // Stopped from here (cancelled, or run out), it was already told why: see `fail` below.
+      if (!ours()) return;
+      end("failed", err instanceof SignInFailed ? err.why : "error");
       say(String(err?.message ?? err));
     });
+    // Stopped from here, the page is told at once, whether the service has ended yet or not.
+    const fail = (err: SignInFailed) => { if (ours()) { end("failed", err.why); say(err.message); } };
+    stop.signal.addEventListener("abort", () => fail(stop.signal.reason instanceof SignInFailed ? stop.signal.reason : new SignInFailed("the sign-in was cancelled", "cancelled")), { once: true });
+    this.#stopSigning.set(source, { stop, fail });
+  }
+
+  /**
+   * Cancel a sign-in from the page: one under way is stopped (what it started, Yomi's sign-in,
+   * ended) and said to be cancelled; one that has ended is cleared from the page.
+   */
+  cancelSignIn(input: { source?: string; id?: string }): void {
+    const source = input.id ? this.#find(String(input.id)).source : String(input.source ?? "");
+    const now = this.#signing.get(source);
+    if (!now) return;
+    if (now.state !== "running") { this.#signing.delete(source); return; }
+    this.#stopSigning.get(source)?.stop.abort(new SignInFailed("the sign-in was cancelled", "cancelled"));
   }
 
   /** Who may use it, which tools are open, whether it is on. */
@@ -591,6 +697,7 @@ export class Connections {
   /** Stop everything that runs (the hub is closing). */
   close(): void {
     for (const id of [...this.#running.keys()]) this.#stop(id);
+    for (const { stop } of [...this.#stopSigning.values()]) stop.abort(new SignInFailed("the office stopped", "interrupted"));
   }
 
   // ---- what an agent sees and does ---------------------------------------------------------

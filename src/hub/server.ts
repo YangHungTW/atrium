@@ -653,6 +653,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if (id === "remove") deps.connections.remove(String(body.id ?? ""));
         else if (id === "test") await deps.connections.test(String(body.id ?? ""));
         else if (id === "signin") deps.connections.signIn(body);
+        else if (id === "signin-cancel") deps.connections.cancelSignIn(body);
         else if (id === "update") {
           const ref = String(body.id ?? ""), slug = ref.trim().toLowerCase().replace(/[\s_]+/g, "-");
           const cur = deps.connections.list.find((c) => c.id === ref || c.name === slug);
