@@ -177,7 +177,7 @@ test("what came through a tunnel or a proxy may not, by any of the headers one a
       const headers = { [name]: name === "x-forwarded-proto" ? "https" : "198.51.100.7" };
       const r = await ask(w.server, { path: "/api/connections/update", from: PHONE, cookie: w.session, headers, body: { id: w.line.id, offices: [w.trading.id] } });
       assert.equal(r.status, 403, name);
-      assert.deepEqual(r.json, { error: "only on the computer the office runs on" }, name);
+      assert.deepEqual(r.json, { error: "only on the computer the office runs on", why: "local-only", localUrl: "http://127.0.0.1:4800/connect" }, name);
       const seen = await ask(w.server, { path: "/api/connections", from: PHONE, cookie: w.session, headers });
       assert.equal(seen.status, 200, name);
       assert.equal(seen.json.canUpdate, false, name);
@@ -235,7 +235,7 @@ test("from outside this computer's networks it may not", async () => {
 test("connecting, disconnecting, signing in and who is let in stay with this computer alone", async () => {
   const w = await office();
   try {
-    const refused = { error: "only on the computer the office runs on" };
+    const refused = { error: "only on the computer the office runs on", why: "local-only", localUrl: "http://127.0.0.1:4800/connect" };
     const tries: [string, unknown][] = [
       ["/api/connections", { source: "kind:line", name: "another" }],
       ["/api/connections/remove", { id: w.line.id }],

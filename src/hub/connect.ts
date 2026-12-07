@@ -325,6 +325,8 @@ export function lineSignIn(yomi: string, phone: string, to: SignInTo, limitMs = 
     const line = (l: string) => {
       const text = l.replace(/\x1b\[[0-9;]*m/g, "").trim();
       if (!text || /\bDEBUG\b|SESSION-PERSIST|\be2ee\./.test(text)) return;
+      // A Yomi that crashed ends on its stack and Node's version: the error above them is the reason.
+      if (/^at\s|^Node\.js v\d|^\^+$|^throw\b|^file:\/\//.test(text)) return;
       last = text.replace(/\bmid=\S+\s*/, "");
       const pin = /\bPIN:\s*(\d{4,8})\b/.exec(text)?.[1];
       if (pin) to.mark?.({ step: "pin", pin, until: Date.now() + LINE_PIN_MS });
@@ -517,6 +519,11 @@ export class Connections {
     const stop = new AbortController();
     this.#signing.set(source, now);
     const say = (line: string) => { now.lines = [...now.lines, line.slice(0, 300)].slice(-12); };
+    // How it ended: said once, not again when it is the service's own last line (Yomi's "Login failed: …").
+    const sayEnd = (line: string) => { if (now.lines.at(-1) !== line.slice(0, 300)) say(line); };
+    // Into the hub's log too, so a sign-in that went wrong can be looked into later; never the PIN.
+    const log = (what: string) => (this.#opts.log ?? console.error)(`[sign-in ${kind.label}] ${what.replace(/\bPIN:\s*\d+/g, "PIN: ****")}`);
+    log(again ? `again (${again.name}): started` : "started");
     const mark = (m: { step?: "pin" | "approve"; pin?: string; until?: number }) => {
       if (now.state !== "running") return;
       if ("step" in m) now.step = m.step;
@@ -545,14 +552,17 @@ export class Connections {
       else await this.add({ source, fields });
       end("done");
       say("Signed in.");
+      log("signed in");
     }).catch((err: any) => {
       // Stopped from here (cancelled, or run out), it was already told why: see `fail` below.
       if (!ours()) return;
-      end("failed", err instanceof SignInFailed ? err.why : "error");
-      say(String(err?.message ?? err));
+      const why = err instanceof SignInFailed ? err.why : "error", message = String(err?.message ?? err);
+      end("failed", why);
+      sayEnd(message);
+      log(`failed (${why}): ${message}`);
     });
     // Stopped from here, the page is told at once, whether the service has ended yet or not.
-    const fail = (err: SignInFailed) => { if (ours()) { end("failed", err.why); say(err.message); } };
+    const fail = (err: SignInFailed) => { if (ours()) { end("failed", err.why); sayEnd(err.message); log(`failed (${err.why}): ${err.message}`); } };
     stop.signal.addEventListener("abort", () => fail(stop.signal.reason instanceof SignInFailed ? stop.signal.reason : new SignInFailed("the sign-in was cancelled", "cancelled")), { once: true });
     this.#stopSigning.set(source, { stop, fail });
   }

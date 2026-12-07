@@ -79,6 +79,7 @@ h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-tra
 .signin-now .pin { font: 700 30px/1.2 var(--mono); letter-spacing: 0.12em; }
 .signin-now .countdown { font-variant-numeric: tabular-nums; }
 .why-off { flex: 1 1 220px; min-width: 0; }
+button.off { opacity: 0.6; border-style: dashed; cursor: not-allowed; }
 .signin-reason { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12vh 16px; color: var(--muted); font-size: 13px; }
 .loading img { display: block; }
@@ -119,7 +120,7 @@ async function api(path, body) {
     .catch((e) => { throw new Error(e?.name === "TimeoutError" ? tr("The office did not answer within 20 seconds. Try again.") : tr("Could not reach the office: " + (e?.message || String(e)))); });
   if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j?.error) throw new Error(j?.error || "the hub refused (" + r.status + ")");
+  if (!r.ok || j?.error) throw Object.assign(new Error(j?.error || "the hub refused (" + r.status + ")"), { status: r.status, why: j?.why });
   return j;
 }
 
@@ -150,7 +151,8 @@ async function act(what, fn, done) {
     cardNotes.delete(what);
     said = done ? { text: done } : null;
   } catch (e) {
-    const note = { bad: true, text: e.message || String(e) };
+    // A sign-in the hub would not start is said beside its button (signInAgain), not further down.
+    const note = { bad: true, text: e.message || String(e), signin: e.signin === true };
     if (D?.connections.some((x) => x.id === what)) cardNotes.set(what, note);
     else said = note;
   }
@@ -204,26 +206,42 @@ function signedOutWhy(c) {
     : { revoked: "The service signed this computer out of " + c.name + ".", expired: "The sign-in to " + c.name + " on this computer ran out and could not be renewed.", missing: c.name + " has not been signed in on this computer yet." })[a.kind] || "";
 }
 
+/** What a sign-in the hub refused says: refused as not on this computer (403), where to do it instead. */
+function signInRefused(e) {
+  const err = e?.status === 403 ? new Error(tr("Signing in again is done only on the Mac that runs Atrium. Nothing was started. On that Mac open " + localAddress())) : e;
+  err.signin = true;
+  throw err;
+}
+
 /**
  * The top of a card that can be signed in to again: on the computer the office runs on, the
  * button and how a sign-in under way goes (the PIN to type on the phone) beside it, above the
- * list of tools; anywhere else, where to do it, since signing in is never done from afar.
+ * list of tools. Anywhere else the button is there too, the reason it does nothing here and
+ * where to do it beside it before it is pressed; pressed, it says so again, never nothing.
  */
 function signInAgain(c) {
   const x = D.catalog.find((y) => y.source === c.source);
   if (!x?.signIn) return null;
-  if (!D.local) return c.authError || c.source === "kind:line"
-    ? h("div", { class: "note warn small signin-here" }, "Signing in again is done on the Mac that runs Atrium: on that Mac open " + localAddress())
-    : null;
+  const note = cardNotes.get(c.id), refused = note?.signin ? h("div", { class: "note bad small signin-error", role: "alert" }, note.text) : null;
+  if (!D.local) {
+    if (!c.authError && c.source !== "kind:line") return null;
+    const tapped = () => { cardNotes.set(c.id, { bad: true, signin: true, text: tr("Nothing was sent: this page is not open on the Mac that runs Atrium. Open " + localAddress() + " on that Mac, then press Sign in again there.") }); render(); focusCardNote(c.id, ".signin-error"); };
+    return h("div", { class: "signin-top" },
+      h("div", { class: "row" },
+        h("button", { class: "small off", "aria-disabled": "true", title: "Signing in is done only on the Mac that runs Atrium", onclick: tapped }, "Sign in again"),
+        h("span", { class: "note warn small signin-here why-off" }, "Signing in again is done on the Mac that runs Atrium: on that Mac open " + localAddress())),
+      refused);
+  }
   const now = x.signIn.now, running = now?.state === "running";
-  const again = () => act(c.id, () => api("/api/connections/signin", { id: c.id }), null);
+  const again = () => act(c.id, () => api("/api/connections/signin", { id: c.id }).catch(signInRefused), null);
   const cancel = () => act(c.id, () => api("/api/connections/signin-cancel", { id: c.id }), null);
   return h("div", { class: "signin-top" },
     h("div", { class: "row" },
       h("button", { class: c.authError ? "small primary" : "small", disabled: running || busy === c.id, title: "When it no longer gets in: its sign-in ran out, or was taken by another computer", onclick: again }, busy === c.id ? "Working…" : running ? "Signing in…" : "Sign in again"),
       // Why it cannot be pressed now, and what to do: beside it, without a tap.
       running ? h("span", { class: "muted small why-off" }, "A sign-in is under way: finish it on your phone as below, or press Cancel to stop it.")
-        : busy === c.id ? h("span", { class: "muted small why-off" }, "Waiting for the office to answer…") : null),
+        : busy === c.id ? h("span", { class: "muted small why-off" }, "Sent: waiting for the office to start the sign-in…") : null),
+    refused,
     signInNow(x, now, again, cancel, busy === c.id));
 }
 
@@ -319,7 +337,7 @@ function connection(c) {
     signInAgain(c),
     // The service's own words, unless they only say it is signed out, which is said above in the user's.
     c.error && !c.authError ? h("div", { class: "note bad own" }, c.error) : null,
-    note ? h("div", { class: "note card-note" + (note.bad ? " bad" : "") }, note.text) : null,
+    note && !note.signin ? h("div", { class: "note card-note" + (note.bad ? " bad" : "") }, note.text) : null,
 
     h("h3", {}, "Who may use it"),
     // Why the boxes cannot be ticked from here, and where they can: beside them, without a tap.
@@ -385,7 +403,7 @@ function signing(x) {
   const s = x.signIn;
   if (!s) return null;
   const now = s.now, key = (f) => "s-" + x.source + "-" + f;
-  const start = () => act(x.source, () => api("/api/connections/signin", { source: x.source, fields: Object.fromEntries(s.fields.map((f) => [f.key, drafts.get(key(f.key)) || ""])) }), null);
+  const start = () => act(x.source, () => api("/api/connections/signin", { source: x.source, fields: Object.fromEntries(s.fields.map((f) => [f.key, drafts.get(key(f.key)) || ""])) }).catch(signInRefused), null);
   const fields = s.fields.map((f) => { const el = h("input", { class: "grow", placeholder: f.label, autocomplete: "off", value: drafts.get(key(f.key)) || "" }); el.addEventListener("input", () => drafts.set(key(f.key), el.value)); return el; });
   // Connected already (LINE, one per computer): how a sign-in goes is on its card under Connected.
   if (x.once && x.connected) return D.local && now ? h("div", { class: "muted small" }, "Already connected: how its sign-in goes, and Sign in again, are on its card under Connected.") : null;

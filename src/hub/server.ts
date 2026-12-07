@@ -290,6 +290,15 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     return { remote: !local, hasPassword: login.hasPassword, open: login.open, addresses };
   }
 
+  /**
+   * What a request refused as not from this computer is told: why, and the address to open on it.
+   * A connection's refused (a sign-in pressed on a phone) is logged, so that "I pressed it and
+   * nothing happened" can be looked into.
+   */
+  const onlyHere = (req: IncomingMessage, url: URL) => {
+    if (url.pathname.startsWith("/api/connections")) console.log(`refused ${req.method} ${url.pathname} from ${req.socket.remoteAddress}: only on this computer`);
+    return { error: "only on the computer the office runs on", why: "local-only", localUrl: `http://127.0.0.1:${port}/connect` };
+  };
   const officeOf = (agentId: string) => hub.snapshot().employees.find((e) => e.id === agentId)?.officeId ?? "main";
   /**
    * Why this request may not change who uses a connection, which of its tools are open and
@@ -450,7 +459,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         }
         // What the agents on this computer use to talk to the office, what decides who is let in, and the user's connections:
         // of those, only who uses one may be set from elsewhere, and only from this computer's own network.
-        if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !(url.pathname === "/api/connections/update" && canUpdateConnections(req, local)))) return json(res, 403, { error: "only on the computer the office runs on" });
+        if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !(url.pathname === "/api/connections/update" && canUpdateConnections(req, local)))) return json(res, 403, onlyHere(req, url));
       }
       if (req.method === "GET" && url.pathname === "/api/login") return json(res, 200, loginView(local));
       if (req.method === "POST" && url.pathname === "/api/login/out") {
@@ -653,7 +662,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         };
         if (id === "remove") deps.connections.remove(String(body.id ?? ""));
         else if (id === "test") await deps.connections.test(String(body.id ?? ""));
-        else if (id === "signin") deps.connections.signIn(body);
+        else if (id === "signin") {
+          // Refused before it starts (one under way, nothing to sign in to): said on the page and in the log alike.
+          try { deps.connections.signIn(body); } catch (err: any) { console.error(`[sign-in] refused: ${err?.message ?? err}`); throw err; }
+        }
         else if (id === "signin-cancel") deps.connections.cancelSignIn(body);
         else if (id === "update") {
           const ref = String(body.id ?? ""), slug = ref.trim().toLowerCase().replace(/[\s_]+/g, "-");
