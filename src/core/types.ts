@@ -616,6 +616,23 @@ export interface Settings {
   notify: boolean;
   /** What the screens are written in, and what the agents write to the user in. */
   language: Language;
+  /** When to remind the user that things wait on them. A reminder never holds any work back. */
+  reminders: ReminderSettings;
+}
+
+export interface ReminderSettings {
+  /** Remind when what waits on the user reaches any of these counts. None: never for the count. */
+  thresholds: number[];
+  /** Remind when anything has waited this many hours. 0: never for age. */
+  staleHours: number;
+  /** The same count is reminded of at most once in this many hours. */
+  repeatHours: number;
+  /** Hours of this computer's clock ("HH:MM") with no reminders; `from` after `to` runs past midnight. null: none. */
+  quiet: { from: string; to: string } | null;
+  /** Show a banner on the office page. */
+  banner: boolean;
+  /** Say it in a macOS notification (only while `notify` is on too). */
+  mac: boolean;
 }
 
 export type Language = "en" | "zh-TW";

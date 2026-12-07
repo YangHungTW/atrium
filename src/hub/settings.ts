@@ -1,7 +1,7 @@
 // The office's rules that the user changes while it runs: which vendor may do what, how much
 // may run at once, when a task is given up on. Kept in the store; every change is checked
 // here, so a screen can send whatever the user typed.
-import type { Platform, PlatformSettings, Settings } from "../core/types.ts";
+import type { Platform, PlatformSettings, ReminderSettings, Settings } from "../core/types.ts";
 
 export const ALL_PLATFORMS: Platform[] = ["claude", "codex", "agy", "pi"];
 
@@ -18,8 +18,18 @@ export function defaultSettings(): Settings {
     teamIdleMin: 20,
     notify: true,
     language: "en",
+    reminders: defaultReminders(),
   };
 }
+
+export const defaultReminders = (): ReminderSettings => ({
+  thresholds: [3, 6],
+  staleHours: 24,
+  repeatHours: 4,
+  quiet: { from: "22:00", to: "09:00" },
+  banner: true,
+  mac: true,
+});
 
 const int = (v: unknown, name: string, min: number, max: number): number => {
   const n = Number(v);
@@ -30,6 +40,35 @@ const bool = (v: unknown, name: string): boolean => {
   if (typeof v !== "boolean") throw new Error(`${name} must be true or false`);
   return v;
 };
+const clock = (v: unknown, name: string): string => {
+  const m = typeof v === "string" ? /^(\d{1,2}):(\d{2})$/.exec(v.trim()) : null;
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw new Error(`${name} must be a time of day, HH:MM`);
+  return `${m[1].padStart(2, "0")}:${m[2]}`;
+};
+
+function mergeReminders(to: ReminderSettings, v: unknown): void {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) throw new Error("reminders must be an object");
+  for (const [f, x] of Object.entries(v as object)) {
+    const name = `reminders.${f}`;
+    if (f === "thresholds") {
+      if (!Array.isArray(x) || x.length > 10) throw new Error(`${name} must be a list of at most 10 counts`);
+      to.thresholds = [...new Set(x.map((n) => int(n, name, 1, 10_000)))].sort((a, b) => a - b);
+    } else if (f === "staleHours") to.staleHours = int(x, name, 0, 24 * 30);
+    else if (f === "repeatHours") to.repeatHours = int(x, name, 0, 24 * 7);
+    else if (f === "quiet") {
+      if (x === null) to.quiet = null;
+      else if (typeof x !== "object" || Array.isArray(x)) throw new Error(`${name} must be { from, to } or null`);
+      else {
+        const q = x as Record<string, unknown>;
+        for (const k of Object.keys(q)) if (k !== "from" && k !== "to") throw new Error(`unknown setting: ${name}.${k}`);
+        const from = clock(q.from ?? to.quiet?.from, `${name}.from`), till = clock(q.to ?? to.quiet?.to, `${name}.to`);
+        if (from === till) throw new Error(`${name} must start and end at different times (null for none)`);
+        to.quiet = { from, to: till };
+      }
+    } else if (f === "banner" || f === "mac") to[f] = bool(x, name);
+    else throw new Error(`unknown setting: ${name}`);
+  }
+}
 
 /**
  * `current` with `patch` laid over it. Only what the patch names changes; an unknown name or a
@@ -38,6 +77,7 @@ const bool = (v: unknown, name: string): boolean => {
  */
 export function mergeSettings(current: Settings, patch: any): Settings {
   const next: Settings = structuredClone(current);
+  next.reminders ??= defaultReminders();
   if (patch === null || typeof patch !== "object") throw new Error("settings must be an object");
   for (const [k, v] of Object.entries(patch)) {
     if (k === "maxConcurrent") next.maxConcurrent = int(v, k, 1, 32);
@@ -48,6 +88,7 @@ export function mergeSettings(current: Settings, patch: any): Settings {
     else if (k === "notify") next.notify = bool(v, k);
     else if (k === "language") { if (v !== "en" && v !== "zh-TW") throw new Error("language must be en or zh-TW"); next.language = v; }
     else if (k === "teamIdleMin") next.teamIdleMin = int(v, k, 0, 24 * 60);
+    else if (k === "reminders") mergeReminders(next.reminders, v);
     else if (k === "platforms") {
       if (v === null || typeof v !== "object") throw new Error("platforms must be an object");
       for (const [name, p] of Object.entries(v as object)) {

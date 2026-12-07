@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
-import { answerNeed, needs } from "../src/hub/needs.ts";
+import { answerNeed, inQuiet, needs, pending, pendingView, reminder, Reminders, type Need } from "../src/hub/needs.ts";
+import { defaultSettings, loadSettings, mergeSettings } from "../src/hub/settings.ts";
 import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 class Fake implements AgentAdapter {
   platform: Platform;
@@ -77,4 +80,124 @@ test("a need the user put aside is left out", async () => {
   const id = needs(hub)[0].id;
   hub.dismiss(id);
   assert.deepEqual(needs(hub), []);
+});
+
+// ---- how much waits on the user, and when to remind them -------------------------------------
+
+const HOUR = 3_600_000;
+/** 2026-12-07 at that hour on this computer's clock. */
+const at = (h: number, m = 0) => new Date(2026, 11, 7, h, m).getTime();
+const need = (kind: Need["kind"], since?: number, id = `${kind}:${Math.random()}`): Need => ({ id, kind, title: "", text: "", options: [], office: "Main", since });
+const R = () => defaultSettings().reminders;
+
+test("the reminders are a setting, with their defaults, filled in for what an older version stored", () => {
+  assert.deepEqual(R(), { thresholds: [3, 6], staleHours: 24, repeatHours: 4, quiet: { from: "22:00", to: "09:00" }, banner: true, mac: true });
+  const old: any = defaultSettings();
+  delete old.reminders;
+  assert.deepEqual(loadSettings(old).reminders, R());
+  assert.deepEqual(mergeSettings(old, { notify: false }).reminders, R());
+  const s = mergeSettings(defaultSettings(), { reminders: { thresholds: [10, 2, 2], quiet: { from: "7:30" }, banner: false } });
+  assert.deepEqual(s.reminders, { ...R(), thresholds: [2, 10], quiet: { from: "07:30", to: "09:00" }, banner: false });
+  assert.equal(mergeSettings(s, { reminders: { quiet: null } }).reminders.quiet, null);
+});
+
+test("reminder settings that make no sense are refused, changing nothing", () => {
+  const s = defaultSettings();
+  for (const bad of [
+    { thresholds: [0] }, { thresholds: [-1] }, { thresholds: [1.5] }, { thresholds: "3" }, { thresholds: Array(11).fill(1) },
+    { staleHours: -1 }, { staleHours: 24 * 31 }, { repeatHours: -2 }, { repeatHours: 0.5 },
+    { quiet: { from: "25:00" } }, { quiet: { to: "9" } }, { quiet: { from: "09:00", to: "09:00" } }, { quiet: "22-9" }, { quiet: { from: "22:00", till: "1" } },
+    { banner: "yes" }, { mac: 1 }, { sms: true },
+  ]) assert.throws(() => mergeSettings(s, { reminders: bad }), undefined, JSON.stringify(bad));
+  assert.throws(() => mergeSettings(s, { reminders: null }));
+  assert.deepEqual(s.reminders, R());
+});
+
+test("what waits is counted in all and by its four kinds", () => {
+  const p = pending([need("plan", 5), need("referral"), need("question", 3), need("waiting"), need("stuck"), need("refused"), need("setup"), need("land"), need("pr", 9, "pr:p1:ready"), need("pr", 1, "pr:p2:stuck:0")]);
+  assert.equal(p.total, 10);
+  assert.deepEqual(p.groups, { approve: 2, answer: 2, stuck: 4, merge: 2 });
+  assert.equal(p.oldest, 1);
+  assert.equal(pending([]).oldest, undefined);
+});
+
+test("a reminder is due when the count reaches a threshold, and says which", () => {
+  const two = pending([need("plan"), need("plan")]), three = pending([...Array(3)].map(() => need("question"))), seven = pending([...Array(7)].map(() => need("question")));
+  assert.equal(reminder(two, R(), at(12)).due, false);
+  assert.deepEqual(reminder(three, R(), at(12)), { due: true, reasons: [{ kind: "count", count: 3, threshold: 3 }], quiet: false, banner: true });
+  assert.deepEqual(reminder(seven, R(), at(12)).reasons, [{ kind: "count", count: 7, threshold: 6 }]);
+  assert.equal(reminder(seven, { ...R(), thresholds: [] }, at(12)).due, false, "no thresholds: never for the count");
+});
+
+test("a reminder is due when anything has waited 24 hours, however few wait", () => {
+  const now = at(12);
+  assert.equal(reminder(pending([need("plan", now - 23 * HOUR)]), R(), now).due, false);
+  const old = pending([need("plan", now - 25 * HOUR)]);
+  assert.deepEqual(reminder(old, R(), now).reasons, [{ kind: "stale", hours: 25 }]);
+  assert.equal(reminder(old, { ...R(), staleHours: 0 }, now).due, false, "0: never for age");
+  assert.equal(reminder(old, { ...R(), staleHours: 30 }, now).due, false);
+});
+
+test("the same count is reminded of once in 4 hours; another count is reminded of at once", () => {
+  const r = new Reminders(), three = pending([...Array(3)].map(() => need("plan"))), four = pending([...Array(4)].map(() => need("plan")));
+  assert.ok(r.next(three, R(), at(10)));
+  assert.equal(r.next(three, R(), at(11)), undefined);
+  assert.equal(r.next(three, R(), at(13, 59)), undefined);
+  assert.ok(r.next(three, R(), at(14)), "4 hours later, again");
+  assert.ok(r.next(four, R(), at(14, 1)), "a new count is said at once");
+  assert.equal(r.next(four, R(), at(15)), undefined);
+  // The page's banner is no notification: it stays while the reason does.
+  assert.equal(reminder(four, R(), at(15)).banner, true);
+});
+
+test("nothing is reminded of in the quiet hours, which may run past midnight", () => {
+  const q = R().quiet;
+  assert.equal(inQuiet(q, at(22)), true);
+  assert.equal(inQuiet(q, at(23, 30)), true);
+  assert.equal(inQuiet(q, at(3)), true);
+  assert.equal(inQuiet(q, at(8, 59)), true);
+  assert.equal(inQuiet(q, at(9)), false);
+  assert.equal(inQuiet(q, at(21, 59)), false);
+  assert.equal(inQuiet({ from: "13:00", to: "14:00" }, at(13, 30)), true);
+  assert.equal(inQuiet(null, at(23)), false);
+  const many = pending([...Array(8)].map(() => need("plan", at(23) - 48 * HOUR)));
+  assert.deepEqual(reminder(many, R(), at(23)), { due: false, reasons: [{ kind: "count", count: 8, threshold: 6 }, { kind: "stale", hours: 48 }], quiet: true, banner: false });
+  const r = new Reminders();
+  assert.equal(r.next(many, R(), at(23)), undefined);
+  assert.equal(r.next(many, R(), at(8)), undefined);
+  assert.ok(r.next(many, R(), at(9)), "said when the quiet hours end");
+  assert.ok(new Reminders().next(many, { ...R(), quiet: null }, at(23)));
+});
+
+test("a channel switched off says nothing", async () => {
+  const { hub, m } = await office();
+  for (const t of ["a", "b", "c"]) hub.submitPlan(m!.id, t, ITEMS);
+  hub.updateSettings({ reminders: { quiet: null } });
+  assert.equal(pendingView(hub).reminder.banner, true);
+  hub.updateSettings({ reminders: { banner: false } });
+  const v = pendingView(hub);
+  assert.equal(v.reminder.due, true, "still due: the count is still shown");
+  assert.equal(v.reminder.banner, false, "but no banner");
+  assert.equal(v.total, 3);
+  assert.deepEqual(v.groups, { approve: 3, answer: 0, stuck: 0, merge: 0 });
+  // The notification is sent by the hub only when both its switch and notify are on.
+  const server = readFileSync(fileURLToPath(new URL("../src/hub/server.ts", import.meta.url)), "utf8");
+  assert.match(server, /const rem = r\.mac && hub\.settings\.notify \? reminders\.next\(p, r\) : undefined;\n\s*if \(rem\) say\(/);
+});
+
+test("however much waits on the user, no work is held back or put off", async () => {
+  const { hub, adapters, m } = await office();
+  hub.updateSettings({ reminders: { quiet: null, thresholds: [1] } });
+  for (let i = 0; i < 30; i++) hub.submitPlan(m!.id, `Plan ${i}`, ITEMS);
+  const v = pendingView(hub);
+  assert.equal(v.total, 30);
+  assert.equal(v.reminder.due, true);
+  // A plan approved now starts at once, and work given directly goes out at once.
+  await answerNeed(hub, needs(hub)[0].id, "approve");
+  assert.equal(adapters[1].prompts.length, 1, "Kai got the item at once");
+  const other = await hub.hire({ platform: "codex", cwd: "/tmp", name: "Ana" });
+  const t = hub.assign({ assigneeId: other.id, title: "Do it", body: "now" });
+  assert.notEqual(t.status, "queued", "not held back by what waits");
+  assert.equal(adapters.at(-1)!.prompts.length, 1);
+  assert.equal(pendingView(hub).total, 29);
 });

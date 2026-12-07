@@ -3,7 +3,7 @@
 // The Herdr app's Atrium mod reads it from the hub and posts the answers back. Nothing is
 // kept here: the list is read off the hub.
 import type { Hub } from "./hub.ts";
-import type { Plan } from "../core/types.ts";
+import type { Plan, ReminderSettings } from "../core/types.ts";
 
 export interface Need {
   /** `plan:<id>`, `land:<id>`, `question:<id>` or `waiting:<employee id>:<since>`. */
@@ -19,6 +19,8 @@ export interface Need {
   office: string;
   /** Where on the hub the result can be read before answering (a finished plan's review page). */
   review?: string;
+  /** Since when it has waited on the user, when that is known. */
+  since?: number;
 }
 
 export function needs(hub: Hub, now = Date.now()): Need[] {
@@ -27,27 +29,27 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
   const out: Need[] = [];
   const zh = hub.settings.language === "zh-TW";
   for (const p of s.plans) {
-    if (p.status === "proposed") out.push({ id: `plan:${p.id}`, kind: "plan", title: zh ? `核准計畫：${p.title}` : `Approve plan: ${p.title}`, text: planCard(p, (to) => to, zh), options: ["approve", "reject"], office: hub.officeName(p) });
+    if (p.status === "proposed") out.push({ id: `plan:${p.id}`, kind: "plan", title: zh ? `核准計畫：${p.title}` : `Approve plan: ${p.title}`, text: planCard(p, (to) => to, zh), options: ["approve", "reject"], office: hub.officeName(p), since: p.updatedAt });
     else if (p.pr?.state === "open") {
       // Out as a pull request: the user hears when it is ready to merge, or when the office cannot get it there.
       const ready = p.status === "done" && p.pr.mergeable === true && p.pr.review !== "changes_requested" && (p.pr.checks === "passing" || p.pr.checks === "none") && !p.pr.stuck;
-      if (ready) out.push({ id: `pr:${p.id}:ready`, kind: "pr", title: zh ? `合併 PR：${p.title}` : `Merge pull request: ${p.title}`, text: prCard(p, true, zh), options: ["merge"], review: `/review/${p.id}`, office: hub.officeName(p) });
-      else if (p.pr.stuck) out.push({ id: `pr:${p.id}:stuck:${p.pr.fixes}`, kind: "pr", title: zh ? `PR 需要你：${p.title}` : `Pull request needs you: ${p.title}`, text: prCard(p, false, zh), options: [], review: `/review/${p.id}`, office: hub.officeName(p) });
+      if (ready) out.push({ id: `pr:${p.id}:ready`, kind: "pr", title: zh ? `合併 PR：${p.title}` : `Merge pull request: ${p.title}`, text: prCard(p, true, zh), options: ["merge"], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
+      else if (p.pr.stuck) out.push({ id: `pr:${p.id}:stuck:${p.pr.fixes}`, kind: "pr", title: zh ? `PR 需要你：${p.title}` : `Pull request needs you: ${p.title}`, text: prCard(p, false, zh), options: [], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
     } else if (p.status === "done" && p.branch && p.repos?.length && !p.landed?.at) {
       const pr = !hub.cannotPr(p);
-      out.push({ id: `land:${p.id}`, kind: "land", title: zh ? `合併計畫：${p.title}` : `Land plan: ${p.title}`, text: landCard(p, pr, zh), options: pr ? ["land", "open pr"] : ["land"], review: `/review/${p.id}`, office: hub.officeName(p) });
+      out.push({ id: `land:${p.id}`, kind: "land", title: zh ? `合併計畫：${p.title}` : `Land plan: ${p.title}`, text: landCard(p, pr, zh), options: pr ? ["land", "open pr"] : ["land"], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
     }
   }
   // A plan that stopped short: the manager was told, but whether it goes on is the user's to see too.
   for (const p of s.plans) {
     if (p.status !== "blocked") continue;
     const gate = p.gateRun?.status === "failed";
-    out.push({ id: `stuck:${p.id}:${p.updatedAt}`, kind: "stuck", title: zh ? `卡住：${p.title}` : `Stuck: ${p.title}`, text: stuckCard(p, zh), options: gate ? ["rerun gate", "cancel plan"] : ["cancel plan"], review: `/review/${p.id}`, office: hub.officeName(p) });
+    out.push({ id: `stuck:${p.id}:${p.updatedAt}`, kind: "stuck", title: zh ? `卡住：${p.title}` : `Stuck: ${p.title}`, text: stuckCard(p, zh), options: gate ? ["rerun gate", "cancel plan"] : ["cancel plan"], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
   }
   for (const q of s.questions) {
     if (q.forManager) continue; // the manager answers it
     const asker = s.employees.find((e) => e.id === q.employeeId);
-    out.push({ id: `question:${q.id}`, kind: "question", title: zh ? `${asker?.name ?? "有位 agent"} 提問` : `${asker?.name ?? "an agent"} asks`, text: q.text, options: [], office: hub.officeName(asker) });
+    out.push({ id: `question:${q.id}`, kind: "question", title: zh ? `${asker?.name ?? "有位 agent"} 提問` : `${asker?.name ?? "an agent"} asks`, text: q.text, options: [], office: hub.officeName(asker), since: q.createdAt });
   }
   // What one office asks of another: it goes nowhere until the user has read it.
   for (const r of hub.referrals) {
@@ -63,7 +65,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
         `Passed on, ${to}${o?.manager ? ` (${o.manager})` : " (nobody there now; someone is hired)"} works by this text and answers you. An agent wrote it and it may quote things from outside (mail, messages): read it first.`,
         `Answer "approve" to pass it on; anything else is the reason it is not passed on, told to ${r.fromName}.`,
       ].join("\n")),
-      options: ["approve", "reject"], office: from,
+      options: ["approve", "reject"], office: from, since: r.createdAt,
     });
   }
   // What a post's holder was refused: nothing waits on it, but it stays refused until the user allows it.
@@ -93,7 +95,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
         `Once allowed, every later holder of the post can run it at any time, also when a mail, a message or a page it reads tells it to. A program that reaches the network (curl and the like) can send data out.`,
         r.rules.length ? `Answer "allow" to allow the rules above, or write the rules you want instead (one per line, for instance Bash(curl -s https://example.com/*)) for something narrower; dismiss this to keep it refused. It holds from the next holder on.` : `Write the rules you want (one per line) to allow it, or dismiss this to keep it refused.`,
       ].join("\n")),
-      options: r.rules.length ? ["allow"] : [], office: o.name,
+      options: r.rules.length ? ["allow"] : [], office: o.name, since: r.at,
     });
   }
   // The hub cannot answer a question on an agent's screen; it can only say that someone is stuck there.
@@ -102,7 +104,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
     out.push({
       id: `waiting:${w.employee.id}:${w.since}`, kind: "waiting", title: zh ? `${w.employee.name} 在終端機裡等你` : `${w.employee.name} waits in its terminal`,
       text: zh ? `${w.employee.name} 已經在終端機裡等了 ${Math.max(1, Math.round((now - w.since) / 60_000))} 分鐘${task ? `，正在做「${task.title}」` : ""}。這是只有你能在那裡回答的問題（權限、選擇）：打開它的終端機回答。在那之前它的工作不會往下走。` : `${w.employee.name} has been waiting for an answer in its terminal for ${Math.max(1, Math.round((now - w.since) / 60_000))} min${task ? `, on "${task.title}"` : ""}. It is a question only you can answer there (a permission, a choice): open its tab and answer it. Nothing else of its work moves until then.`,
-      options: [], office: hub.officeName(w.employee),
+      options: [], office: hub.officeName(w.employee), since: w.since,
     });
   }
   // A manager whose office has no projects can hire nobody and plan nothing, and would not say so by itself.
@@ -115,6 +117,100 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
     });
   }
   return out.filter((n) => !dismissed.has(n.id));
+}
+
+// ---- how much waits on the user, and when to remind them of it ------------------------------
+// Only counted and said: however much waits, no work is held back or put off for it.
+
+/** The four kinds of what waits on the user, by what the user does about it. */
+export type NeedGroup = "approve" | "answer" | "stuck" | "merge";
+
+/** Approve: a plan, or what one office passes to another. Answer: a question, or one asked in a terminal. Merge: a finished plan or a ready pull request. Stuck: everything else that needs the user to step in. */
+export function groupOf(n: Need): NeedGroup {
+  if (n.kind === "plan" || n.kind === "referral") return "approve";
+  if (n.kind === "question" || n.kind === "waiting") return "answer";
+  if (n.kind === "land" || (n.kind === "pr" && n.id.endsWith(":ready"))) return "merge";
+  return "stuck";
+}
+
+export interface Pending {
+  total: number;
+  groups: Record<NeedGroup, number>;
+  /** When the longest-waiting of them began to wait, when known. */
+  oldest?: number;
+}
+
+export function pending(list: Need[]): Pending {
+  const groups: Record<NeedGroup, number> = { approve: 0, answer: 0, stuck: 0, merge: 0 };
+  for (const n of list) groups[groupOf(n)]++;
+  const times = list.flatMap((n) => (n.since ? [n.since] : []));
+  return { total: list.length, groups, ...(times.length ? { oldest: Math.min(...times) } : {}) };
+}
+
+/** Why a reminder is due: the count reached a threshold, or something waited too long. */
+export type ReminderReason = { kind: "count"; count: number; threshold: number } | { kind: "stale"; hours: number };
+
+export interface Reminder {
+  /** Whether the user should be reminded now, by the reasons; false in the quiet hours. */
+  due: boolean;
+  reasons: ReminderReason[];
+  /** Inside the quiet hours. */
+  quiet: boolean;
+  /** What the page shows: a banner, when it is due and the banner is on. */
+  banner: boolean;
+}
+
+const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+/** Whether `now`, on this computer's clock, is inside the quiet hours (which may run past midnight). */
+export function inQuiet(quiet: ReminderSettings["quiet"], now: number): boolean {
+  if (!quiet) return false;
+  const d = new Date(now), m = d.getHours() * 60 + d.getMinutes(), from = minutesOf(quiet.from), to = minutesOf(quiet.to);
+  return from < to ? m >= from && m < to : m >= from || m < to;
+}
+
+/** Whether what waits calls for a reminder now, and why. It is the same however often it is asked. */
+export function reminder(p: Pending, r: ReminderSettings, now = Date.now()): Reminder {
+  const reasons: ReminderReason[] = [];
+  const reached = r.thresholds.filter((t) => p.total >= t);
+  if (reached.length) reasons.push({ kind: "count", count: p.total, threshold: Math.max(...reached) });
+  if (r.staleHours > 0 && p.oldest !== undefined && now - p.oldest >= r.staleHours * 3_600_000) reasons.push({ kind: "stale", hours: Math.floor((now - p.oldest) / 3_600_000) });
+  const quiet = inQuiet(r.quiet, now), due = reasons.length > 0 && !quiet;
+  return { due, reasons, quiet, banner: due && r.banner };
+}
+
+/** Said to the user, in their language. */
+export function reminderText(p: Pending, rem: Reminder, zh = false): string {
+  const parts = rem.reasons.map((x) => x.kind === "count"
+    ? (zh ? `有 ${x.count} 件在等你處理` : `${x.count} things wait on you`)
+    : (zh ? `有一件已經等了 ${x.hours} 小時` : `one has waited ${x.hours} hours`));
+  const g = p.groups;
+  const split = zh
+    ? `待核准 ${g.approve}、待回答 ${g.answer}、卡住 ${g.stuck}、待合併 ${g.merge}`
+    : `to approve ${g.approve}, to answer ${g.answer}, stuck ${g.stuck}, to merge ${g.merge}`;
+  return zh ? `${parts.join("；")}（${split}）` : `${parts.join("; ")} (${split})`;
+}
+
+/**
+ * The reminders that are sent (a macOS notification): when one is due, but the same count at
+ * most once in `repeatHours`. What was last sent is kept here, in memory.
+ */
+export class Reminders {
+  last?: { count: number; at: number };
+  /** The reminder to send now, or nothing. */
+  next(p: Pending, r: ReminderSettings, now = Date.now()): Reminder | undefined {
+    const rem = reminder(p, r, now);
+    if (!rem.due) return undefined;
+    if (this.last && this.last.count === p.total && now - this.last.at < r.repeatHours * 3_600_000) return undefined;
+    this.last = { count: p.total, at: now };
+    return rem;
+  }
+}
+
+/** What a page shows of it: the count, the four kinds, and whether to show the banner and why. */
+export function pendingView(hub: Hub, now = Date.now()): Pending & { reminder: Reminder } {
+  const p = pending(needs(hub, now));
+  return { ...p, reminder: reminder(p, hub.settings.reminders, now) };
 }
 
 /** Act on the user's answer to one need; throws when it no longer waits. */

@@ -22,7 +22,7 @@ import { ALL_PLATFORMS } from "./settings.ts";
 import { takeLock } from "./lock.ts";
 import { HcAdapter } from "../adapters/hc.ts";
 import { agyHasOffice } from "../adapters/launch.ts";
-import { answerNeed, needs } from "./needs.ts";
+import { answerNeed, needs, pending, pendingView, Reminders, reminderText } from "./needs.ts";
 import { listReviews, reviewOf } from "./review.ts";
 import { FORWARD_HEADERS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
 import { Terminals } from "./term.ts";
@@ -574,7 +574,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         const s = hub.snapshot(), plan = s.plans.find((p) => p.id === url.pathname.slice(12));
         return plan ? json(res, 200, { ...reviewOf(plan, s.employees, hub.offices.length > 1 ? hub.officeName(plan) : undefined), canPr: !hub.cannotPr(plan) }) : json(res, 404, { error: "no such plan" });
       }
-      if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub), office: officeView() });
+      if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub), office: officeView(), pending: pendingView(hub) });
       if (req.method === "GET" && url.pathname === "/api/settings") return json(res, 200, settingsView());
       if (req.method === "GET" && url.pathname === "/api/record") return json(res, 200, { record: hub.record() });
       if (req.method === "GET" && url.pathname === "/api/routines") return json(res, 200, { routines: hub.routines });
@@ -583,6 +583,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (req.method === "GET" && url.pathname === "/api/state") {
         return json(res, 200, {
           ...hub.snapshot(),
+          pending: pendingView(hub),
           hub: {
             stale: checkStale(),
             ...boot,
@@ -816,14 +817,20 @@ function startMain(): void {
       const q = (s: string) => `"${s.replace(/[\\"]/g, "\\$&").replace(/\s+/g, " ").slice(0, 180)}"`;
       execFile("/usr/bin/osascript", ["-e", `display notification ${q(text)} with title "Atrium" subtitle ${q(title)}`], () => {});
     };
+    // How much waits, when the settings call for a reminder of it: only said, never holding work back.
+    const reminders = new Reminders();
     let timer: NodeJS.Timeout | undefined;
     const look = () => {
       timer = undefined;
-      for (const n of needs(hub)) {
+      const list = needs(hub);
+      for (const n of list) {
         if (told.has(n.id)) continue;
         told.add(n.id);
         say(n.title, n.text);
       }
+      const r = hub.settings.reminders, p = pending(list);
+      const rem = r.mac && hub.settings.notify ? reminders.next(p, r) : undefined;
+      if (rem) say(hub.settings.language === "zh-TW" ? "待你處理" : "Waiting on you", reminderText(p, rem, hub.settings.language === "zh-TW"));
       const s = hub.snapshot();
       for (const t of s.tasks) {
         if (!announced(t) || told.has(`answer:${t.id}`)) continue;
