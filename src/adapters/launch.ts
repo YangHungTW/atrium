@@ -135,31 +135,48 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
   return args;
 }
 
-/** A TOML key for Codex's `-c`: bare when it may be, quoted otherwise. */
+/** A key inside one of Codex's inline tables (env, headers): bare when it may be, quoted otherwise. */
 const tomlKey = (k: string) => (/^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k));
 const tomlTable = (o: Record<string, unknown>) => `{${Object.entries(o).map(([k, v]) => `${tomlKey(k)}=${JSON.stringify(String(v))}`).join(",")}}`;
+/**
+ * A server name Codex can take in `-c mcp_servers.<name>.…`. Codex splits that key at every dot
+ * and does not read TOML quotes there: a name with a dot or a quote stops every Codex agent from
+ * starting, and one with a space is kept with its quotes. Any other name is left out.
+ */
+const CODEX_NAME = /^[A-Za-z0-9_-]+$/;
+
+/** One of the user's servers as Codex's `-c` arguments, or nothing when Codex cannot be given it. */
+function codexServer(name: string, raw: unknown): string[] {
+  if (name === "office" || !CODEX_NAME.test(name) || !raw || typeof raw !== "object") return [];
+  const c = raw as { command?: unknown; args?: unknown; env?: unknown; url?: unknown; headers?: unknown; type?: unknown };
+  const key = `mcp_servers.${name}`, out: string[] = [];
+  if (typeof c.command === "string") {
+    out.push("-c", `${key}.command=${JSON.stringify(c.command)}`);
+    if (Array.isArray(c.args)) out.push("-c", `${key}.args=${JSON.stringify(c.args.map(String))}`);
+    if (c.env && typeof c.env === "object") out.push("-c", `${key}.env=${tomlTable(c.env as Record<string, unknown>)}`);
+  } else if (typeof c.url === "string" && c.type !== "sse") {
+    out.push("-c", `${key}.url=${JSON.stringify(c.url)}`);
+    if (c.headers && typeof c.headers === "object") out.push("-c", `${key}.http_headers=${tomlTable(c.headers as Record<string, unknown>)}`);
+  }
+  return out;
+}
 
 /**
  * The user's own MCP servers as Codex's `-c mcp_servers.<name>.*` arguments, from the format
- * Claude Code reads: a command (args, env) or an HTTP url (headers). Anything else, such as an
- * SSE server, Codex cannot start and is left out.
+ * Claude Code reads: a command (args, env) or an HTTP url (headers). What Codex cannot start (an
+ * SSE server) or cannot be given by name (see CODEX_NAME) is left out.
  */
 export function codexServers(mcp: Record<string, unknown> | undefined): string[] {
-  const out: string[] = [];
-  for (const [name, raw] of Object.entries(mcp ?? {})) {
-    if (name === "office" || !raw || typeof raw !== "object") continue;
-    const c = raw as { command?: unknown; args?: unknown; env?: unknown; url?: unknown; headers?: unknown; type?: unknown };
-    const key = `mcp_servers.${tomlKey(name)}`;
-    if (typeof c.command === "string") {
-      out.push("-c", `${key}.command=${JSON.stringify(c.command)}`);
-      if (Array.isArray(c.args)) out.push("-c", `${key}.args=${JSON.stringify(c.args.map(String))}`);
-      if (c.env && typeof c.env === "object") out.push("-c", `${key}.env=${tomlTable(c.env as Record<string, unknown>)}`);
-    } else if (typeof c.url === "string" && c.type !== "sse") {
-      out.push("-c", `${key}.url=${JSON.stringify(c.url)}`);
-      if (c.headers && typeof c.headers === "object") out.push("-c", `${key}.http_headers=${tomlTable(c.headers as Record<string, unknown>)}`);
-    }
-  }
-  return out;
+  return Object.entries(mcp ?? {}).flatMap(([name, raw]) => codexServer(name, raw));
+}
+
+/** Which of the user's own servers (`mcp`) a platform's agent is actually started with, by name: what its briefing may say it has. */
+export function givenServers(platform: Platform, mcp: Record<string, unknown> | undefined): string[] {
+  const all = Object.entries(mcp ?? {}).filter(([name]) => name !== "office");
+  if (platform === "claude") return all.map(([name]) => name);
+  if (platform === "pi") return all.filter(([, c]) => c && typeof c === "object").map(([name]) => name);
+  if (platform === "codex") return all.filter(([name, c]) => codexServer(name, c).length > 0).map(([name]) => name);
+  return [];
 }
 
 /**

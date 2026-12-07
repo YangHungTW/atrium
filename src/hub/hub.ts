@@ -12,6 +12,7 @@ import { due, nextRun, parseWhen, whenText } from "./routines.ts";
 import { modelMatches, spent } from "./quota.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
+import { givenServers } from "../adapters/launch.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
@@ -149,8 +150,11 @@ export class Hub {
   #events = emitter<HubEvent>();
   #employees = new Map<string, Employee>();
   #adapters = new Map<string, AgentAdapter>();
-  /** The user's own MCP servers (data/mcp.json) each agent was started with, by name: what its briefing lists. */
-  #extraMcp = new Map<string, string[]>();
+  /**
+   * The user's own MCP servers (data/mcp.json) at each agent's start, by name: `given`, those its
+   * platform was actually started with (what its briefing lists); `all`, every one of them.
+   */
+  #extraMcp = new Map<string, { given: string[]; all: string[] }>();
   #tasks = new Map<string, Task>();
   #permissions = new Map<string, PendingPermission>();
   #questions = new Map<string, Question>();
@@ -310,17 +314,17 @@ export class Hub {
     return global ? "Kept in the memory that everyone in every office is given." : `Kept in the memory of ${this.officeName(from)}.`;
   }
 
-  /** The memory an employee is briefed with: everyone's, and for whoever runs an office, that office's. */
   /**
-   * The user's own MCP servers this agent was started with, so that it knows it has them. Antigravity
+   * The user's own MCP servers this agent was started with, so that it knows it has them: only those
+   * its platform was actually given (Codex leaves out names it cannot take, and SSE servers). Antigravity
    * gets none (it reads MCP servers only from its own global configuration, which the office does not
    * change): it is told so, lest it look for them. Nothing when there are none.
    */
   #extraMcpFor(e: Employee): string[] {
-    const names = this.#extraMcp.get(e.id) ?? [];
-    if (!names.length) return [];
-    if (e.platform === "agy") return [`The user's own MCP servers (${names.join(", ")}) are not in this session: Antigravity takes MCP servers only from its own global configuration, which the office does not change. When the work needs one of them, say so in your answer instead of looking for another way to it.`];
-    return [`Other MCP servers this session has (the user's own, besides "office"): ${names.join(", ")}. Their tools are yours to use for the work.`];
+    const { given, all } = this.#extraMcp.get(e.id) ?? { given: [], all: [] };
+    if (e.platform === "agy" && all.length) return [`The user's own MCP servers (${all.join(", ")}) are not in this session: Antigravity takes MCP servers only from its own global configuration, which the office does not change. When the work needs one of them, say so in your answer instead of looking for another way to it.`];
+    if (!given.length) return [];
+    return [`Other MCP servers this session has (the user's own, besides "office"): ${given.join(", ")}. Their tools are yours to use for the work.`];
   }
 
   /** The platforms a manager may hire workers on: switched on, allowed as workers, and supported here. */
@@ -329,6 +333,7 @@ export class Hub {
     return on.length ? (on.length === 1 ? on[0] : `${on.slice(0, -1).join(", ")} or ${on[on.length - 1]}`) : "none: tell the user with ask_user";
   }
 
+  /** The memory an employee is briefed with: everyone's, and for whoever runs an office, that office's. */
   #memoryFor(e: Employee): string[] {
     const g = this.#memory.global, o = e.role === "manager" ? this.#memory[this.#officeId(e)] : undefined;
     return [
@@ -1312,7 +1317,7 @@ export class Hub {
     this.#events.emit({ type: "employee", employee });
     if (deskError) this.#events.emit({ type: "agent", employeeId: employee.id, event: { type: "log", message: `no worktree, working in the project directory: ${deskError}` } });
     const extra = this.#opts.extraMcp?.(post?.servers);
-    this.#extraMcp.set(employee.id, Object.keys(extra ?? {}));
+    this.#extraMcp.set(employee.id, { given: givenServers(employee.platform, extra), all: Object.keys(extra ?? {}).filter((n) => n !== "office") });
     try {
       await adapter.start({
         cwd: employee.worktree ?? employee.cwd,
