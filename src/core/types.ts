@@ -257,11 +257,38 @@ export interface Task {
    * ("the worker is done, and here is what it found") reaches the conversation it belongs to.
    */
   forTask?: string;
+  /** The message in the conversation the user replied to with this one, as it was when they did. */
+  replyTo?: ReplyTo;
   /** Set when the task is one item of a scheduled plan. */
   planId?: string;
   itemId?: string;
   createdAt: number;
   updatedAt: number;
+}
+
+/**
+ * What a reply quotes, kept with the reply as it was when the user sent it: the quoted message
+ * may be gone later (an answered question) or long, and the reply still reads the same.
+ */
+export interface ReplyTo {
+  /** The user's own earlier message, an answer to it, or a question asked with ask_user. */
+  kind: "ask" | "answer" | "question";
+  /** The task's id, or the question's. */
+  id: string;
+  /** Which of its questions, counted from 1, when it asked several. */
+  part?: number;
+  /** The office the quoted message belongs to. Absent: the main one. */
+  officeId?: string;
+  /** Who said it, by name then. */
+  from: string;
+  /** When it was said (hub time). */
+  at: number;
+  /** For the page: one line, at most 200 characters. */
+  excerpt: string;
+  /** For whoever gets the reply: at most 2000 characters, longer ones kept at their first 1500 and last 300. */
+  text: string;
+  /** The title of the request the quoted message answers, when it answers one. */
+  about?: string;
 }
 
 export interface PendingPermission {

@@ -4,11 +4,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Hub, READ_KEPT } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
-import type { AgentAdapter, AgentEvent, Decision, Platform, StartOptions, Task } from "../src/core/types.ts";
+import type { AgentAdapter, AgentEvent, Decision, Platform, ReplyTo, StartOptions, Task } from "../src/core/types.ts";
+import { tmp } from "./repo.ts";
 
 const page = readFileSync(fileURLToPath(new URL("../src/hub/office.html", import.meta.url)), "utf8");
 /** A function of the page, as it is written there: on one line, or down to its closing brace. */
@@ -424,4 +427,34 @@ test("the line at the top is measured only while it is shown, and again when the
   assert.match(line("const fit = () =>"), /setProperty\("--vvh", [^;]*\); measureTop\(\);/);
   // The toast stands under the header wherever the conversation takes the screen, a phone on its side too.
   assert.match(styles, /@media \(pointer: coarse\) and \(max-height: 500px\), \(max-width: 700px\) \{ #toast \{ bottom: auto; top: calc\(var\(--top, 56px\) \+ 8px\); \} \}/);
+});
+
+test("a reply keeps what it quotes: saved and read back the same, and a database from before replies opens without it", () => {
+  const replyTo: ReplyTo = { kind: "answer", id: "t-quoted", part: 2, officeId: "o-blog", from: "Rina", at: 1_700_000_000_000, excerpt: "1. 用哪個字體？ 2. 首頁要不要輪播？", text: "1. 用哪個字體？\n2. 首頁要不要輪播？", about: "改版部落格" };
+  const task = (id: string, more: Partial<Task> = {}): Task => ({ id, title: "2 A", body: "# Instruction from the user\n2 A", assigneeId: "m", status: "queued", createdBy: "user", cwd: "/p", createdAt: 1, updatedAt: 1, ...more });
+  const path = join(tmp(), "atrium.sqlite");
+  const store = new Store(path);
+  store.saveTask(task("reply", { replyTo }));
+  store.saveTask(task("plain"));
+  store.close();
+  const again = new Store(path);
+  const read = again.listTasks();
+  assert.deepEqual(read.find((t) => t.id === "reply")?.replyTo, replyTo, "read back as it was saved");
+  assert.ok(!("replyTo" in read.find((t) => t.id === "plain")!), "a task that replies to nothing has no replyTo at all");
+  again.close();
+
+  // A database made before replies: its tasks table has no such column, and its tasks are not changed.
+  const old = join(tmp(), "atrium.sqlite"), db = new DatabaseSync(old);
+  db.exec(`CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT, body TEXT, assigneeId TEXT, status TEXT, createdBy TEXT, cwd TEXT, summary TEXT, createdAt INTEGER, updatedAt INTEGER, planId TEXT, itemId TEXT, assigneeName TEXT, assigneeRole TEXT, officeId TEXT, quiet INTEGER, forTask TEXT, report TEXT, attachments TEXT)`);
+  db.prepare("INSERT INTO tasks (id, title, body, assigneeId, status, createdBy, cwd, createdAt, updatedAt) VALUES ('before', 'old', 'old', 'm', 'done', 'user', '/p', 1, 1)").run();
+  db.close();
+  const opened = new Store(old);
+  const before = opened.listTasks();
+  assert.equal(before.length, 1);
+  assert.ok(!("replyTo" in before[0]), "an old task reads without replyTo");
+  opened.saveTask(task("after", { replyTo }));
+  assert.deepEqual(opened.listTasks().find((t) => t.id === "after")?.replyTo, replyTo, "the column was added, and a reply is kept in it");
+  opened.close();
+  const cols = (new DatabaseSync(old).prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name);
+  assert.ok(cols.includes("replyTo"));
 });
