@@ -11,7 +11,7 @@
 // disconnected, not removed. A plugin added at a commit SHA (not a branch or tag) is locked.
 import { createHash, randomBytes } from "node:crypto";
 import { readGithubPlugin, githubPlace } from "./github.ts";
-import { PluginRefused, clean, type PluginPreview, type RemotePlan } from "./plugin.ts";
+import { PluginRefused, clean, type PluginPreview, type PluginVariable, type RemotePlan } from "./plugin.ts";
 import { previewFolder } from "./plugin-folder.ts";
 import type { SafeFetch } from "./safe-net.ts";
 
@@ -79,6 +79,8 @@ export interface PluginCheck {
   latestSha: string;
   checkedAt: number;
   diff?: PluginDiff;
+  /** What each changed server asks to be filled in when updating: the values it had are not carried to what changed. */
+  fill?: { server: string; variables: PluginVariable[] }[];
 }
 
 /** What a plugin is added from: a GitHub URL with the commit its preview was read at, or a folder on this Mac. */
@@ -323,7 +325,9 @@ export class Plugins {
     const latest = await this.#latest(p);
     this.#keep({ ...this.#find(id), checkedAt, latestSha: latest.sha });
     if (latest.sha === p.sha) return { id: p.id, sha: p.sha, locked: false, upToDate: true, latestSha: latest.sha, checkedAt };
-    return { id: p.id, sha: p.sha, locked: false, upToDate: false, latestSha: latest.sha, checkedAt, diff: await this.#diff(p, latest.preview) };
+    const diff = await this.#diff(p, latest.preview);
+    const fill = diff.changed.map((c) => ({ server: c.server, variables: latest.preview.servers.find((s) => s.name === c.server)?.variables ?? [] })).filter((f) => f.variables.length);
+    return { id: p.id, sha: p.sha, locked: false, upToDate: false, latestSha: latest.sha, checkedAt, diff, fill };
   }
 
   /**

@@ -86,7 +86,11 @@ h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-tra
 .plugin-preview > * + * { margin-top: 12px; } .plugin-part h4 { margin: 0 0 6px; font-size: 14px; }
 .plugin-list { margin: 0; padding: 0; list-style: none; } .plugin-item { padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; }
 .plugin-item:first-child { border-top: 0; } .plugin-item > * + * { margin-top: 4px; } .plugin-item ul { margin: 4px 0 0; padding-left: 20px; }
-.plugin-preview .lbl, .plugin-preview b { margin-right: 0.3em; } .plugin-preview code { font: 13px var(--mono); overflow-wrap: anywhere; word-break: break-all; }
+.plugin-preview .lbl, .plugin-preview b, .installed-plugins .lbl, .from-plugin-of .lbl { margin-right: 0.3em; }
+.installed-plugins code, .from-plugin-of code, a.sha code { font: 13px var(--mono); overflow-wrap: anywhere; word-break: break-all; }
+.pick-server { gap: 8px; align-items: center; } .pick-server.off { opacity: 0.6; }
+.plugin-update { display: grid; gap: 8px; margin-top: 8px; }
+.untrusted { color: var(--warn); margin-right: 0.3em; } .plugin-preview code { font: 13px var(--mono); overflow-wrap: anywhere; word-break: break-all; }
 button.off { opacity: 0.6; border-style: dashed; cursor: not-allowed; }
 .signin-reason { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .actions > * + * { margin-top: 8px; }
@@ -471,6 +475,7 @@ function connection(c) {
     return h("div", {}, h("div", { class: "muted small" }, what),
       h("div", { class: "row" }, h("button", { class: "small danger", disabled: busy === c.id, onclick: revoke }, busy === c.id ? "Working…" : "Revoke sign-in")));
   }
+  const fromPluginOf = c.remote?.plugin ? (D.plugins || []).find((p) => p.id === c.remote.plugin.id) : null;
   // Signed out, it stands open until the user closes it: what to do is at its top.
   const signNow = D.local ? D.catalog.find((y) => y.source === c.source)?.signIn?.now ?? c.signInNow : null;
   const el = h("details", { class: "card", "data-cid": c.id, open: shown.has(c.id) || ((Boolean(c.authError) || signNow?.state === "running" || signNow?.state === "failed") && !closed.has(c.id)) },
@@ -486,6 +491,9 @@ function connection(c) {
     // The service's own words, unless they only say it is signed out, which is said above in the user's.
     c.error && !c.authError ? h("div", { class: "note bad own" }, c.error) : null,
     c.remote ? h("div", { class: "muted small" }, h("code", { class: "own" }, c.remote.url), " · ", c.remote.transport === "sse" ? "HTTP+SSE (older)" : "Streamable HTTP") : null,
+    // Added from a plugin: which, at which commit; its tools start closed like any third party's.
+    fromPluginOf ? h("div", { class: "small from-plugin-of" }, h("span", { class: "lbl" }, "From plugin"), h("strong", { class: "own" }, fromPluginOf.displayName), h("code", { class: "own" }, " @" + fromPluginOf.sha.slice(0, 7)),
+      " · ", h("span", { class: "muted" }, "Every tool starts closed: open the ones you want below.")) : null,
     c.recheck?.length ? h("div", { class: "note warn small" }, "The service changed what it says of a tool that was open, or added one: those are closed until you look at them again. Tick what you want open; saving the tools counts as looked at.") : null,
     note && !note.signin ? h("div", { class: "note card-note" + (note.bad ? " bad" : "") }, note.text) : null,
 
@@ -510,7 +518,9 @@ function connection(c) {
     h("div", { class: "muted small" }, c.source.startsWith("kind:") ? "Only what reads is opened when a service is connected. A tool that changes something (sends, deletes, marks) is opened here, by you." : "Nothing is opened by itself on a server the office does not know: open each tool here, by you. What it says of its own tools is not taken on trust."),
     c.known.length ? h("div", {}, c.known.map((t) => h("label", { class: "tool" + (can || c.tools.includes(t.name) ? "" : " off"), onclick: can || c.tools.includes(t.name) ? null : explainReadOnly },
       h("input", { type: "checkbox", checked: c.tools.includes(t.name), disabled: !(can || c.tools.includes(t.name)), onchange: async (e) => { if (e.target.checked && !t.reads && !await ask("Open " + t.name + " on " + c.name + "? It can change things in that account, and whoever may use this connection may then use it without asking you.")) { e.target.checked = false; return; } queueUpdate(c.id, (cur) => ({ tools: flip(cur.tools, t.name, e.target.checked) })); } }),
-      h("code", {}, t.name), t.reads ? null : pill("changes things", "warn"), c.recheck?.includes(t.name) ? pill("look again", "warn") : null, h("span", { class: "muted own desc" }, t.description)))) : h("div", { class: "muted" }, "It has not said what it offers yet. Test it."),
+      h("code", {}, t.name), t.reads ? null : pill("changes things", "warn"), c.recheck?.includes(t.name) ? pill("look again", "warn") : null,
+      // A remote server's own words about its tool: shown as data, marked as not to be trusted.
+      c.remote && t.description ? h("span", { class: "untrusted small" }, "From the remote service, not trusted:") : null, h("span", { class: "muted own desc" }, t.description)))) : h("div", { class: "muted" }, "It has not said what it offers yet. Test it."),
 
     // Turning off, disconnecting and reconnecting are on every card from anywhere; what cannot be done from here is drawn too, with why and where.
     h("div", { class: "actions" },
@@ -615,33 +625,63 @@ function signing(x) {
 /** A plugin read on this page (its preview, or why it could not be read), and whether it is being read. */
 let plugin = { preview: null, error: null, reading: false };
 
-/** Read the plugin in the folder typed, on this Mac: what it would add is shown; nothing is added. */
+/** A GitHub address, rather than a folder on this Mac. */
+const isGithub = (text) => /^(https?:\/\/)?(www\.)?github\.com\//i.test(text);
+
+/**
+ * Read the plugin typed (a GitHub address, or a folder on this Mac): what it would add is shown,
+ * read at one commit; nothing is added. A marketplace (a list of plugins) is shown to pick from.
+ */
 async function previewPlugin() {
   if (plugin.reading) return;
+  const typed = (drafts.get("plugin-path") || "").trim();
   plugin = { preview: null, error: null, reading: true }; render();
-  try { plugin = { preview: (await api("/api/plugins/preview", { path: drafts.get("plugin-path") || "" })).preview, error: null, reading: false }; }
-  catch (e) { plugin = { preview: null, error: refusedText(e), reading: false }; }
+  try {
+    if (isGithub(typed)) {
+      const url = /^https?:\/\//i.test(typed) ? typed : "https://" + typed;
+      const r = await api("/api/plugins/github-preview", { url });
+      plugin = r.marketplace ? { marketplace: r, error: null, reading: false }
+        : { preview: r.preview, digest: r.digest, from: { github: url, sha: r.sha }, at: r, error: null, reading: false };
+    } else {
+      const r = await api("/api/plugins/preview", { path: typed });
+      plugin = { preview: r.preview, digest: r.digest, from: { folder: typed }, error: null, reading: false };
+    }
+  } catch (e) { plugin = { preview: null, error: refusedText(e), reading: false }; }
   render();
 }
 
-/** Why a plugin cannot be previewed from here: it is read from the Mac's own folders. */
+/** Why a plugin cannot be read or added from here: it is done on the Mac itself. */
 function whyPluginHere() {
-  return "A plugin is read from a folder on the Mac that runs Atrium, so this is done on that Mac (" + (D?.computer || "") + "): open " + localAddress() + " there.";
+  return "Reading and adding a plugin is done on the Mac that runs Atrium (" + (D?.computer || "") + "): open " + localAddress() + " there.";
 }
 
 const FORMATS = { cursor: "Cursor", claude: "Claude Code", "agent-plugins": "Agent Plugins" };
 const SIGN_IN = { oauth: "Signs in with OAuth in your browser", key: "Needs a key or token you type in", none: "No sign-in" };
 /** A plugin's own words (its name, a server's, a path, a reason): put on the page as text, never translated. */
 const own = (text, tag = "span") => h(tag, { class: "own" }, String(text ?? ""));
+/** A commit on GitHub: its first 7 characters, linked to the commit (owner and repo as the hub read them). */
+const commitLink = (at, sha) => h("a", { class: "sha", href: "https://github.com/" + encodeURIComponent(at.owner) + "/" + encodeURIComponent(at.repo) + "/commit/" + encodeURIComponent(sha), target: "_blank", rel: "noopener noreferrer" }, own(String(sha).slice(0, 7), "code"));
+/** Whether a server of the preview is ticked to be added: all are, until unticked. */
+const ticked = (name) => drafts.get("plugin-tick:" + name) !== "0";
 
-/** One remote MCP server a plugin would add: where it is, how it signs in, and what the user fills in. */
+/** A value a plugin's server asks for: typed here (a secret as a password), kept only for adding. */
+function pluginValue(v, key) {
+  const el = h("input", { class: "grow", type: v.secret ? "password" : "text", autocomplete: "off", spellcheck: "false", value: drafts.get(key + v.name) || "", "aria-label": tr(v.secret ? "Secret value" : "Value") });
+  el.addEventListener("input", () => drafts.set(key + v.name, el.value));
+  return el;
+}
+
+/** One remote MCP server a plugin would add: ticked to add it, where it is, how it signs in, and what the user fills in. */
 function pluginServer(s) {
+  const box = h("input", { type: "checkbox", checked: ticked(s.name), disabled: !D.local });
+  box.addEventListener("change", () => { drafts.set("plugin-tick:" + s.name, box.checked ? "1" : "0"); render(); });
   return h("li", { class: "plugin-item" },
-    h("div", { class: "row" }, h("strong", { class: "own" }, s.name), pill(s.transport === "sse" ? "SSE" : "HTTP"), s.oauth ? pill("OAuth") : null),
+    h("label", { class: "row pick-server" }, box, h("strong", { class: "own" }, s.name), pill(s.transport === "sse" ? "SSE" : "HTTP"), s.oauth ? pill("OAuth") : null),
     own(s.url, "code"),
     s.variables.length ? h("div", { class: "small" }, "You fill in:", h("ul", {}, s.variables.map((v) => h("li", {},
       h("code", {}, v.name), v.secret ? [" ", pill("secret", "warn")] : null, v.label ? [" ", own(v.label)] : null,
-      v.description ? h("div", { class: "muted own" }, v.description) : null)))) : null);
+      v.description ? h("div", { class: "muted own" }, v.description) : null,
+      D.local && ticked(s.name) ? h("div", { class: "row" }, pluginValue(v, "plugin-value:")) : null)))) : null);
 }
 
 /** What a server would be given and ask for: where it connects, what is sent to it, how it signs in. */
@@ -653,38 +693,146 @@ function pluginPermission(p) {
     p.scopes.length ? h("div", { class: "small" }, h("span", { class: "lbl" }, "Access it asks for (OAuth scopes):"), p.scopes.map((x, i) => [i ? ", " : "", own(x, "code")])) : null);
 }
 
-/** A plugin's preview in three parts: the remote MCP servers it adds, what it leaves out and why, and what they would use. */
+/** Add the ticked servers of the plugin previewed, with what was typed: each a connection with every tool closed. */
+function addPlugin() {
+  const p = plugin.preview, names = p.servers.map((s) => s.name).filter(ticked);
+  const fields = Object.fromEntries([...drafts].filter(([k]) => k.startsWith("plugin-value:")).map(([k, v]) => [k.slice(13), v]));
+  act("plugin", () => api("/api/plugins/add", { from: plugin.from, digest: plugin.digest, servers: names, fields }).then((r) => {
+    for (const s of r.added.servers) shown.add(s.connectionId);
+    for (const k of [...drafts.keys()]) if (k.startsWith("plugin-")) drafts.delete(k);
+    plugin = { preview: null, error: null, reading: false };
+    return r;
+  }), "Added. Its servers are under Connected, every tool closed: open the ones you want on each card.");
+}
+
+/** A plugin's preview in three parts: the remote MCP servers it adds, what it leaves out and why, and what they would use; then adding the ticked ones. */
 function pluginPreview(p) {
+  const names = p.servers.map((s) => s.name).filter(ticked);
   return h("div", { class: "plugin-preview" },
     h("div", { class: "row" }, h("h2", {}, p.displayName), p.version ? h("span", { class: "pill own" }, "v" + p.version) : null, pill(FORMATS[p.format] || p.format)),
+    plugin.at ? h("div", { class: "small at" }, h("span", { class: "lbl" }, "Read at commit"), commitLink(plugin.at, plugin.at.sha), " ", h("span", { class: "muted" }, "(what is added is this commit, whatever the branch does later)")) : null,
     p.description ? h("div", { class: "muted small own" }, p.description) : null,
     h("section", { class: "plugin-part" }, h("h4", {}, "Remote MCP servers it would add (" + p.servers.length + ")"),
       p.servers.length ? h("ul", { class: "plugin-list" }, p.servers.map(pluginServer)) : h("div", { class: "muted small" }, "None: this plugin adds no remote MCP server.")),
     h("section", { class: "plugin-part" }, h("h4", {}, "Left out, and why (" + p.skipped.length + ")"),
       p.skipped.length ? h("ul", { class: "plugin-list" }, p.skipped.map((s) => h("li", { class: "plugin-item" },
-        own(s.name, "code"), h("div", { class: "own" }, s.reason), s.fix ? h("div", { class: "small" }, h("b", {}, "What to do:"), own(s.fix)) : null))) : h("div", { class: "muted small" }, "Nothing is left out."),
+        s.part === "mcp" ? h("label", { class: "row pick-server off" }, h("input", { type: "checkbox", disabled: true }), own(s.name, "code")) : own(s.name, "code"),
+        h("div", { class: "own" }, s.reason), s.fix ? h("div", { class: "small" }, h("b", {}, "What to do:"), own(s.fix)) : null))) : h("div", { class: "muted small" }, "Nothing is left out."),
       p.ignoredFields.length ? h("div", { class: "muted small" }, h("span", { class: "lbl" }, "Fields the office does not follow:"), p.ignoredFields.map((x, i) => [i ? ", " : "", own(x, "code")])) : null),
     h("section", { class: "plugin-part" }, h("h4", {}, "What it would use"),
       p.permissions.length ? h("ul", { class: "plugin-list" }, p.permissions.map(pluginPermission)) : h("div", { class: "muted small" }, "Nothing: no server would be added."),
       h("div", { class: "muted small" }, "Which tools a server offers is known only once it is connected; every tool starts closed until you open it.")),
-    h("div", { class: "note small" }, "This is a preview only: nothing has been added."));
+    h("div", { class: "note small" }, "This is a preview only: nothing has been added."),
+    p.servers.length ? h("div", { class: "row" },
+      h("button", { class: "primary", disabled: !names.length || busy === "plugin", onclick: addPlugin }, busy === "plugin" ? "Adding…" : names.length ? "Add the " + names.length + " ticked" : "Tick a server to add"),
+      h("span", { class: "muted small why-off" }, "Each becomes a connection under Connected, open to no office, every tool closed.")) : null);
 }
 
-/** Adding from a plugin: a folder on this Mac, previewed. From elsewhere it shows, drawn off, with why and where. */
+/** A marketplace (a list of plugins) at one commit: one is picked, then previewed at the same commit. */
+function pluginMarket(m) {
+  const pick = (e) => { drafts.set("plugin-path", e.url); previewPlugin(); };
+  return h("div", { class: "plugin-preview" },
+    h("div", { class: "row" }, h("h2", {}, m.marketplace.name), pill("marketplace")),
+    h("div", { class: "small at" }, h("span", { class: "lbl" }, "Read at commit"), commitLink(m, m.sha)),
+    h("h4", {}, "Pick a plugin (" + m.marketplace.plugins.length + ")"),
+    h("ul", { class: "plugin-list" }, m.marketplace.plugins.map((e) => h("li", { class: "plugin-item" },
+      h("div", { class: "row" }, h("strong", { class: "own" }, e.name), h("span", { class: "grow" }), h("button", { class: "small", onclick: () => pick(e) }, "Preview this one")),
+      e.description ? h("div", { class: "muted small own" }, e.description) : null))),
+    m.marketplace.skipped.length ? h("ul", { class: "plugin-list" }, m.marketplace.skipped.map((s) => h("li", { class: "plugin-item muted small" }, own(s.name, "code"), " ", own(s.reason)))) : null);
+}
+
+/** Adding from a plugin: a GitHub address or a folder on this Mac, previewed, then added. From elsewhere it shows, drawn off, with why and where. */
 function fromPlugin() {
   const path = h("input", { class: "grow", type: "text", autocomplete: "off", spellcheck: "false", value: drafts.get("plugin-path") || "", disabled: !D.local, "aria-label": tr("Plugin folder") });
-  path.placeholder = tr("Plugin folder on this Mac, e.g. ~/plugins/attio");
+  path.placeholder = tr("GitHub address, or a plugin folder on this Mac");
   path.addEventListener("input", () => drafts.set("plugin-path", path.value));
   path.addEventListener("keydown", (e) => { if (e.key === "Enter") previewPlugin(); });
   return h("section", { class: "card from-plugin" },
-    h("div", { class: "row" }, h("h2", {}, tr("A plugin in a folder")), pill("Cursor · Claude Code")),
+    h("div", { class: "row" }, h("h2", {}, tr("A plugin from GitHub or a folder")), pill("Cursor · Claude Code")),
     h("div", { class: "note warn small" }, "Programs a plugin brings to run on this computer are never run: only its remote (https) MCP servers can be added."),
-    h("div", { class: "muted small" }, "Shows what a plugin in a folder would add, what of it is left out and why, and what it would use. Nothing is added yet."),
+    h("div", { class: "muted small" }, "Shows what a plugin would add, what of it is left out and why, and what it would use; then you tick what to add. A GitHub plugin is read at one commit."),
     D.local
       ? h("div", { class: "row" }, path, h("button", { class: "primary", disabled: plugin.reading, onclick: previewPlugin }, plugin.reading ? "Reading…" : "Preview"))
       : h("div", { class: "row" }, path, offButtons(["Preview"], whyPluginHere())),
     plugin.error ? h("div", { class: "note bad own" }, plugin.error) : null,
+    D.local && plugin.marketplace ? pluginMarket(plugin.marketplace) : null,
     D.local && plugin.preview ? pluginPreview(plugin.preview) : null);
+}
+
+/** What was found when a plugin was checked for a newer version, by plugin. */
+const pluginChecks = new Map();
+const locked = (p) => p.source.kind === "github" && /^[0-9a-f]{40}$/i.test(p.source.ref);
+
+/** Why checking and updating a plugin cannot be done from here. */
+function whyPluginUpdateHere() {
+  return "Checking a plugin for updates and updating it are done on the Mac that runs Atrium (" + (D?.computer || "") + "): open " + localAddress() + " there.";
+}
+
+/** How the newer version differs: what an update would do, server by server. */
+function pluginDiff(d) {
+  const names = (xs) => xs.map((x, i) => [i ? ", " : "", own(x, "code")]);
+  return h("ul", { class: "plugin-list" },
+    d.changed.map((c) => h("li", { class: "plugin-item" },
+      h("div", {}, h("strong", { class: "own" }, c.server), " ", pill("changed", "warn")),
+      c.url ? h("div", { class: "small" }, h("span", { class: "lbl" }, "Address:"), own(c.url.from, "code"), " → ", own(c.url.to, "code")) : null,
+      c.transport ? h("div", { class: "small" }, h("span", { class: "lbl" }, "Transport:"), own(c.transport.from, "code"), " → ", own(c.transport.to, "code")) : null,
+      c.headers?.added.length ? h("div", { class: "small" }, h("span", { class: "lbl" }, "New headers:"), names(c.headers.added)) : null,
+      c.headers?.changed.length ? h("div", { class: "small" }, h("span", { class: "lbl" }, "Changed headers:"), names(c.headers.changed)) : null,
+      c.headers?.removed.length ? h("div", { class: "small" }, h("span", { class: "lbl" }, "Headers no longer sent:"), names(c.headers.removed)) : null,
+      c.signIn ? h("div", { class: "small" }, c.signIn === "oauth-added" ? "Now signs in with OAuth" : "No longer signs in with OAuth") : null,
+      c.scopes ? h("div", { class: "small" }, h("span", { class: "lbl" }, "New access it asks for (OAuth scopes):"), names(c.scopes)) : null,
+      c.variables ? h("div", { class: "small" }, h("span", { class: "lbl" }, "New values to fill in:"), names(c.variables)) : null,
+      h("div", { class: "muted small" }, "Updating closes every tool of it again and drops the values it was given: it asks for them, or a sign-in, again."))),
+    d.removed.map((n) => h("li", { class: "plugin-item" }, h("div", {}, h("strong", { class: "own" }, n), " ", pill("no longer in it", "bad")),
+      h("div", { class: "muted small" }, "Updating disconnects it; it is kept, not deleted."))),
+    d.added.map((n) => h("li", { class: "plugin-item" }, h("div", {}, h("strong", { class: "own" }, n), " ", pill("new in it")),
+      h("div", { class: "muted small" }, "Not added by updating: preview the plugin again to add it."))));
+}
+
+/** One plugin added: where it is from, the commit it is at, when it was last checked, and its update, if there is one. */
+function installedPlugin(p) {
+  const got = pluginChecks.get(p.id), key = "plugin-update:" + p.id + ":";
+  const check = () => act("check:" + p.id, async () => {
+    const r = await api("/api/plugins/check", { id: p.id });
+    pluginChecks.set(p.id, r);
+    return api("/api/connections");
+  }, null);
+  const update = () => act("check:" + p.id, () => api("/api/plugins/update", { id: p.id, sha: got.latestSha, fields: Object.fromEntries([...drafts].filter(([k]) => k.startsWith(key)).map(([k, v]) => [k.slice(key.length), v])) }).then((r) => {
+    pluginChecks.delete(p.id);
+    for (const k of [...drafts.keys()]) if (k.startsWith(key)) drafts.delete(k);
+    for (const a of r.updated.again) shown.add(a.connectionId);
+    return r;
+  }), "Updated. Changed servers have every tool closed again: fill in their values or sign in again on their cards.");
+  const working = busy === "check:" + p.id, s = p.source;
+  return h("li", { class: "plugin-item installed", "data-pid": p.id },
+    h("div", { class: "row" }, h("strong", { class: "own" }, p.displayName), locked(p) ? pill("locked", "ok") : null),
+    h("div", { class: "small" }, h("span", { class: "lbl" }, "From:"), s.kind === "github"
+      ? [own(s.owner + "/" + s.repo + (s.subdir ? "/" + s.subdir : ""), "code"), " · ", s.ref === "HEAD" ? "default branch" : own(s.ref, "code")]
+      : own(s.path, "code")),
+    h("div", { class: "small" }, h("span", { class: "lbl" }, s.kind === "github" ? "At commit:" : "At version:"), s.kind === "github" ? commitLink(s, p.sha) : own(p.sha.slice(0, 7), "code"),
+      " · ", p.checkedAt ? tr("last checked " + new Date(p.checkedAt).toLocaleString()) : tr("not checked yet")),
+    h("div", { class: "small" }, h("span", { class: "lbl" }, "Servers:"), p.servers.map((x, i) => [i ? ", " : "", own(x.name, "code"), x.removed ? [" ", pill("disconnected", "warn")] : null])),
+    locked(p) ? h("div", { class: "muted small" }, "Added at a commit, not a branch: it stays at that commit and is not checked for updates.")
+      : !D.local ? h("div", { class: "row" }, offButtons(["Check for updates"], whyPluginUpdateHere()))
+      : h("div", { class: "row" }, h("button", { class: "small", disabled: working, onclick: check }, working && !got ? "Checking…" : "Check for updates")),
+    got?.upToDate && !got.locked ? h("div", { class: "note ok small" }, "Up to date: there is no newer version.") : null,
+    got && !got.upToDate && D.local ? h("div", { class: "plugin-update" },
+      h("div", { class: "note warn small" }, h("span", { class: "lbl" }, "A newer version:"), s.kind === "github" ? commitLink(s, got.latestSha) : own(got.latestSha.slice(0, 7), "code"), " ", "Nothing changes until you update."),
+      pluginDiff(got.diff),
+      (got.fill || []).map((f) => h("div", { class: "small" }, h("span", { class: "lbl" }, "Values for"), own(f.server, "strong"), " ", h("span", { class: "muted" }, "(optional now: it asks again otherwise)"),
+        f.variables.map((v) => h("div", { class: "row" }, h("code", {}, v.name), v.secret ? pill("secret", "warn") : null, pluginValue(v, key))))),
+      h("div", { class: "row" },
+        h("button", { class: "primary", disabled: working, onclick: update }, working ? "Updating…" : "Update to " + got.latestSha.slice(0, 7)),
+        h("button", { onclick: () => { pluginChecks.delete(p.id); render(); } }, "Not now"))) : null);
+}
+
+/** The plugins added: each with its source, commit, and checking for updates (on the Mac only). */
+function installedPlugins() {
+  if (!D.plugins?.length) return null;
+  return h("section", { class: "card installed-plugins" },
+    h("div", { class: "row" }, h("h2", {}, tr("Plugins added")), pill(tr(D.plugins.length + " added"))),
+    h("div", { class: "muted small" }, "A plugin stays at the commit it was added at. Checking only says what a newer version changes; nothing is updated until you press Update."),
+    h("ul", { class: "plugin-list" }, D.plugins.map(installedPlugin)));
 }
 
 /** What can be done from where, said at the top of the page to whoever is not on the computer the office runs on. */
@@ -715,6 +863,7 @@ function render() {
         remoteOffer(),
         h("h3", { style: "margin-top:10px" }, "From a plugin"),
         fromPlugin(),
+        installedPlugins(),
         h("div", { class: "muted small" }, "A service that is not listed is added to the hub's MCP file on this computer (data/mcp.json); it then shows here to connect, with every tool closed until you open it."),
       ]));
 }
