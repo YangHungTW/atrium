@@ -20,7 +20,7 @@ import { ahead, branchExists, clashes, commitAll, ensureWorktree, git, headOf, i
 import { runCommand, type CommandResult } from "./gate.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, resolveProject, type Project } from "./projects.ts";
-import { BuiltinEngine, FAILED, GATE_ID, TERMINAL, tail } from "../engines/builtin.ts";
+import { BuiltinEngine, GATE_ID, TERMINAL, tail } from "../engines/builtin.ts";
 
 /** How much of what was said is kept, for the whole office, and how long one piece may be. */
 const SAID_KEEP = 300;
@@ -247,6 +247,7 @@ export class Hub {
       savePlan: (plan) => this.#savePlan(plan),
       remember: (plan, what, item, text) => this.#remember(plan, what, item, text),
       pushPr: (plan) => this.#pushPr(plan),
+      cancelQueued: (plan) => { for (const t of this.#tasks.values()) if (t.planId === plan.id && t.status === "queued") this.#updateTask(t, { status: "cancelled" }, true); },
       gate: (req, command, dirs, o) => this.#gate(req, command, dirs, o),
     });
   }
@@ -1708,14 +1709,7 @@ export class Hub {
   cancelPlan(planId: string, by = "user"): void {
     const plan = this.#plans.get(planId);
     if (!plan) throw new Error(`unknown plan ${planId}`);
-    for (const t of this.#tasks.values()) if (t.planId === plan.id && t.status === "queued") this.#updateTask(t, { status: "cancelled" }, true);
-    for (const i of plan.items) if (!TERMINAL.has(i.status) && i.status !== "running") i.status = "cancelled";
-    this.#builtin.stopGate(plan.id);
-    if (plan.gateRun?.status === "running") Object.assign(plan.gateRun, { status: "cancelled", endedAt: Date.now() });
-    plan.status = "cancelled";
-    this.#savePlan(plan);
-    const m = this.#employees.get(plan.proposedBy);
-    if (by === "user" && m) this.assign({ assigneeId: m.id, title: `Plan "${plan.title}" cancelled`, createdBy: "hub", forTask: plan.forTask ?? null, body: `# Plan cancelled by the user\nPlan "${plan.title}" was stopped. Items still running will finish; nothing else from it will be assigned. Wait for the user's next instruction.` });
+    this.#flow(plan).cancelPlan(plan, by);
   }
 
   // ---- the flow ----------------------------------------------------------
@@ -1791,72 +1785,14 @@ export class Hub {
     if (from.role !== "manager") return "Only the manager can retry plan items.";
     const plan = this.#planByPrefix(planId);
     if (!plan) return `No plan ${planId}.`;
-    const gateFailed = plan.status === "blocked" && plan.gateRun?.status === "failed";
-    if (itemId.trim() === GATE_ID) {
-      if (!gateFailed) return `Plan "${plan.title}" has no failed gate to run again.`;
-      this.#startGate(plan);
-      return `The gate is running again; you will hear once when it has passed or failed. End your turn now.`;
-    }
-    const item = plan.items.find((i) => i.id === itemId.trim());
-    if (!item) return `Plan "${plan.title}" has no item ${itemId}. Items: ${plan.items.map((i) => i.id).join(", ")}.`;
-    if (item.status === "done" && gateFailed) {
-      // Reopen integrated work: the worker starts from the integrated result and the gate runs again afterwards.
-      item.body += `\n\nThis item was reported done and integrated, but the office's gate (\`${plan.gateRun!.command}\`) then failed on the whole result. Everything the plan produced so far is in your working directory: fix the cause there, run the gate command yourself, then report_done.${note ? `\nNote from the manager: ${note}` : ""}\nGate output (last lines):\n${tail(plan.gateRun!.results.at(-1)?.output ?? "", 2000)}`;
-      Object.assign(item, { status: "planned", taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, verifyRun: undefined });
-      plan.status = "running";
-      this.#schedule(plan);
-      return `Item ${item.id} is back in the plan; the gate runs again when it is done, and you will hear once when the plan finishes or gets stuck again. End your turn now.`;
-    }
-    if (item.status !== "failed" && item.status !== "blocked") return `Item ${item.id} is ${item.status}; only failed or blocked items can be retried${plan.gateRun?.status === "failed" ? "" : " (a done item only after the plan's gate failed)"}.`;
-    if (item.status === "blocked") {
-      const bad = item.dependsOn.filter((d) => FAILED.has(plan.items.find((x) => x.id === d)!.status));
-      if (bad.length) return `Item ${item.id} is blocked by ${bad.join(", ")}; retry those first.`;
-    }
-    if (item.status === "failed" && item.summary) item.body += `\n\nA previous attempt failed: ${item.summary}${note ? `\nNote from the manager: ${note}` : ""}`;
-    else if (note) item.body += `\n\nNote from the manager: ${note}`;
-    Object.assign(item, { status: "planned", taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, verifyRun: undefined });
-    // Dependents that were blocked only by this item get another chance.
-    for (const d of plan.items) if (d.status === "blocked" && d.dependsOn.includes(item.id)) { d.status = "planned"; }
-    plan.status = "running";
-    this.#schedule(plan);
-    return `Item ${item.id} is back in the plan; you will hear once when the plan finishes or gets stuck again. End your turn now.`;
+    return this.#flow(plan).retryItem(plan, itemId, note);
   }
 
-  /**
-   * The user read an item's result and wants it changed: the item goes back to its worker
-   * with the review as its instruction, on top of what is integrated. Every check that rests
-   * on it runs again, and so does the gate: an old PASS says nothing about new work.
-   */
+  /** The user (or what came back on the plan's pull request) sends an item back: see BuiltinEngine.reviseItem. */
   reviseItem(planId: string, itemId: string, note: string, by: "user" | "pr" = "user"): void {
     const plan = this.#plans.get(planId);
     if (!plan) throw new Error(`unknown plan ${planId}`);
-    if (plan.landed?.at) throw new Error("this plan is already landed: ask the manager for a follow-up instead");
-    if (plan.status !== "done" && plan.status !== "blocked") throw new Error(`the plan is ${plan.status}; an item can be sent back when the plan has stopped`);
-    const item = plan.items.find((i) => i.id === itemId);
-    if (!item) throw new Error(`the plan has no item ${itemId}`);
-    if (item.kind !== "work") throw new Error("only work items can be sent back; a check runs again with the work it checks");
-    if (item.status !== "done" && item.status !== "failed") throw new Error(`item ${item.id} is ${item.status}; only a done or failed item can be sent back`);
-    if (!note.trim()) throw new Error("say what must change");
-    const here = item.status === "done" ? " Your earlier work is integrated and is in your working directory: change it there." : "";
-    item.body += by === "user"
-      ? `\n\nThe user reviewed the result of this item and sent it back.${here} Do what the review says, nothing else, then report_done.\nThe user's review:\n${note.trim()}`
-      : `\n\nThe plan's result was opened as a pull request, and what came back there has to be dealt with.${here} Fix what is listed, nothing else, then report_done; the office pushes the result itself (do not push).\n${note.trim()}`;
-    const fresh = { status: "planned" as const, taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, verifyRun: undefined };
-    Object.assign(item, fresh);
-    const byId = new Map(plan.items.map((i) => [i.id, i]));
-    const restsOn = (i: PlanItem, seen = new Set<string>()): boolean => i.dependsOn.some((d) => d === item.id || (!seen.has(d) && (seen.add(d), restsOn(byId.get(d)!, seen))));
-    for (const i of plan.items) {
-      if (i === item || !restsOn(i)) continue;
-      if (i.kind === "check" && i.status !== "running" && i.status !== "queued") {
-        if (i.status === "done" || i.status === "failed") i.body += `\n\nItem ${item.id} was changed after the user's review. Check again, on the result as it is now.`;
-        Object.assign(i, fresh);
-      } else if (i.status === "blocked") i.status = "planned";
-    }
-    this.#remember(plan, by === "user" ? "sent_back" : "pr_failed", item.id, note.trim());
-    // The gate's last result was about the work as it was.
-    plan.gateRun = undefined;
-    plan.status = "running";
-    this.#schedule(plan);
+    this.#flow(plan).reviseItem(plan, itemId, note, by);
   }
 
   #planByPrefix(id: string): Plan | undefined {

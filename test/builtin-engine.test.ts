@@ -24,7 +24,7 @@ const manager = { id: "m1", name: "Mia", role: "manager", platform: "claude", cw
 function host(over: Partial<BuiltinHost> & { workers?: Employee[]; exits?: Record<string, number> } = {}) {
   const workers = over.workers ?? [worker("Ann"), worker("Bob")];
   const plans: Plan[] = [];
-  const did: { assigned: { assigneeId: string; title: string; body: string; itemId?: string }[]; saved: number; pushed: number; remembered: string[]; gated: string[] } = { assigned: [], saved: 0, pushed: 0, remembered: [], gated: [] };
+  const did: { assigned: { assigneeId: string; title: string; body: string; itemId?: string }[]; saved: number; pushed: number; remembered: string[]; gated: string[]; cancelledTasks: string[] } = { assigned: [], saved: 0, pushed: 0, remembered: [], gated: [], cancelledTasks: [] };
   const h: BuiltinHost = {
     maxInFlight: 4,
     employee: (id) => (id === manager.id ? manager : workers.find((w) => w.id === id)),
@@ -39,6 +39,7 @@ function host(over: Partial<BuiltinHost> & { workers?: Employee[]; exits?: Recor
     savePlan: () => { did.saved++; },
     remember: (_p, what, i) => { did.remembered.push(`${what}:${i ?? ""}`); },
     pushPr: () => { did.pushed++; },
+    cancelQueued: (p) => { did.cancelledTasks.push(p.id); },
     gate: async (_req, command, dirs) => {
       did.gated.push(...dirs);
       const results = dirs.map((dir) => ({ dir, exitCode: over.exits?.[dir] ?? 0, timedOut: false, output: `${command} in ${dir}` }));
@@ -52,7 +53,7 @@ const until = async (ok: () => boolean) => { for (let i = 0; i < 500 && !ok(); i
 
 test("the flow is in src/engines/builtin.ts; git and gh stay in the hub", () => {
   const hub = source("hub/hub.ts"), builtin = source("engines/builtin.ts");
-  for (const name of ["schedule", "startGate", "runGate", "reportPlan"]) assert.match(builtin, new RegExp(`^  (async )?#?${name}\\(plan: Plan`, "m"), name);
+  for (const name of ["schedule", "startGate", "runGate", "reportPlan", "cancelPlan", "retryItem", "reviseItem"]) assert.match(builtin, new RegExp(`^  (async )?#?${name}\\(plan: Plan`, "m"), name);
   assert.match(builtin, /^export function itemBody\(plan: Plan, item: PlanItem\)/m);
   for (const name of ["#itemBody", "#reportPlan", "#runGate"]) assert.ok(!hub.includes(name), `${name} is no longer in the hub`);
   assert.match(hub, /^ {2}#schedule\(plan: Plan\): void \{\n {4}this\.#flow\(plan\)\.schedule\(plan\);\n {2}\}$/m, "the hub only hands scheduling to the engine");
@@ -150,6 +151,50 @@ test("a stopped gate decides nothing; a gate that cannot run fails the plan and 
   await until(() => q.status !== "gating");
   assert.equal(q.status, "blocked");
   assert.match(q.gateRun!.results[0].output, /the office could not run the gate: no checkout/);
+});
+
+test("retry_item: the gate again, a failed item with the manager's note, a done item only after the gate failed", async () => {
+  const { engine, did, track } = host();
+  const p = track(plan([item("a", { status: "failed", summary: "broke" }), item("b", { dependsOn: ["a"], status: "blocked" })], { status: "blocked" }));
+  assert.match(engine.retryItem(p, "gate"), /no failed gate/);
+  assert.match(engine.retryItem(p, "zz"), /has no item zz\. Items: a, b\./);
+  assert.match(engine.retryItem(p, "b"), /blocked by a; retry those first/);
+  assert.match(engine.retryItem(p, "a", "use the other API"), /back in the plan/);
+  assert.equal(p.status, "running");
+  assert.equal(p.items[0].status, "queued", "assigned again");
+  assert.equal(p.items[1].status, "planned", "its dependent gets another chance");
+  assert.match(did.assigned.at(-1)!.body, /A previous attempt failed: broke\nNote from the manager: use the other API/);
+
+  const g = track(plan([item("a", { status: "done" })], { id: "p3", status: "blocked", gate: "npm test", dirs: ["/w/Ann"], gateRun: { status: "failed", command: "npm test", startedAt: 0, results: [{ dir: "/w/Ann", exitCode: 1, timedOut: false, output: "1 failing" }] } }));
+  assert.match(engine.retryItem(g, "a", "fix the test"), /the gate runs again when it is done/);
+  assert.match(did.assigned.at(-1)!.body, /the office's gate \(`npm test`\) then failed[\s\S]*Note from the manager: fix the test[\s\S]*1 failing/);
+  g.status = "blocked"; g.gateRun!.status = "failed";
+  assert.match(engine.retryItem(g, "gate"), /The gate is running again/);
+  await until(() => g.status !== "gating");
+});
+
+test("reviseItem sends a work item back, runs again every check that rests on it and the gate; cancelPlan stops what has not started", () => {
+  const { engine, did, track } = host();
+  const p = track(plan([item("a", { status: "done" }), item("c", { kind: "check", dependsOn: ["a"], status: "done" })], { status: "done", gateRun: { status: "passed", command: "t", startedAt: 0, results: [] } }));
+  assert.throws(() => engine.reviseItem(p, "c", "again"), /only work items/);
+  assert.throws(() => engine.reviseItem(p, "a", "  "), /say what must change/);
+  engine.reviseItem(p, "a", "rename it");
+  assert.equal(p.gateRun, undefined);
+  assert.deepEqual(p.items.map((i) => i.status), ["queued", "planned"]);
+  assert.match(p.items[1].body, /Item a was changed after the user's review/);
+  assert.deepEqual(did.remembered, ["sent_back:a"]);
+  assert.match(did.assigned.at(-1)!.body, /The user's review:\nrename it$/);
+  assert.throws(() => engine.reviseItem(p, "a", "more"), /the plan is running/);
+
+  p.items[1].status = "running";
+  engine.cancelPlan(p);
+  assert.deepEqual(did.cancelledTasks, ["p1"]);
+  assert.equal(p.status, "cancelled");
+  assert.deepEqual(p.items.map((i) => i.status), ["cancelled", "running"], "what was queued is cancelled; what runs finishes");
+  assert.match(did.assigned.at(-1)!.title, /^Plan "the plan" cancelled$/);
+  const quiet = did.assigned.length;
+  engine.cancelPlan(track(plan([item("x")], { id: "p2" })), "m1");
+  assert.equal(did.assigned.length, quiet, "the manager who cancelled it is not told");
 });
 
 test("itemBody gives a check the criteria of everything it rests on", () => {
