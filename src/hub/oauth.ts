@@ -293,6 +293,11 @@ export class OAuth {
     return { ready, code, close };
   }
 
+  /** Whether a connection has a sign-in kept here (its tokens are not read out). */
+  signedIn(connectionId: string): boolean {
+    try { return Boolean(this.#deps.secrets.read(connectionId)); } catch { return false; }
+  }
+
   /**
    * The Authorization header for a request to `url`: the connection's token, renewed first when
    * it runs out within a minute. Only for the server it was issued for: another origin gets none.

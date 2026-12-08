@@ -16,6 +16,7 @@ import { ensureInstalled, entryOf } from "./connectors.ts";
 import { privateSignIn } from "./perms.ts";
 import { McpHttp } from "./mcp-http.ts";
 import { redactUrl, staticUrlProblem, type SafeFetch } from "./safe-net.ts";
+import type { OAuth } from "./oauth.ts";
 
 export interface Launch {
   /** A program to start (stdio); or, for a server of the hub's MCP file, `url` instead. */
@@ -262,8 +263,11 @@ export interface CatalogEntry {
   blocked?: Blocked;
 }
 
-/** What a page may see of a connection: everything but what signs it in. */
-export type ConnectionView = Omit<Connection, "fields"> & { label: string; filled: string[] };
+/**
+ * What a page may see of a connection: everything but what signs it in. A remote one that signs
+ * in with OAuth says whether it is signed in here, and how a sign-in to it goes.
+ */
+export type ConnectionView = Omit<Connection, "fields"> & { label: string; filled: string[]; signedIn?: boolean; signInNow?: SignInState };
 
 export interface Store {
   get(key: string): unknown;
@@ -289,8 +293,8 @@ export interface ConnectOptions {
   hintMs?: number;
   /** How a remote server is reached (tests: their own); safeFetch by default. */
   fetch?: SafeFetch;
-  /** The Authorization of a remote server signed in with OAuth (P4), when there is one. */
-  oauthHeaders?: (connectionId: string, url: string) => Promise<Record<string, string>>;
+  /** Signing in to remote servers with OAuth: their tokens kept by it (Secrets, 0600), never here. */
+  oauth?: Pick<OAuth, "signIn" | "headers" | "renew" | "revoke" | "signedIn">;
 }
 
 /**
@@ -621,6 +625,8 @@ export class Connections {
   #stopSigning = new Map<string, { stop: AbortController; fail(err: SignInFailed): void; ended: Promise<void>; asked: Record<string, string>; again?: Connection; watchdog: NodeJS.Timeout }>();
   /** What each kind kept from an earlier sign-in (SignIn.hint), and when it was read. */
   #hints = new Map<string, { phoneEnd?: string | null; at: number }>();
+  /** What a remote server last said with its 401 (WWW-Authenticate): where its sign-in is found. */
+  #challenges = new Map<string, string>();
 
   constructor(opts: ConnectOptions) {
     this.#opts = opts;
@@ -642,7 +648,8 @@ export class Connections {
     const { fields, ...rest } = c;
     // A remote server's address as the page shows it: what may sign in within it (user, password, a key in the query) is not.
     const remote = c.remote ? { ...c.remote, url: redactUrl(c.remote.url) } : undefined;
-    return { ...rest, ...(remote ? { remote } : {}), label: this.#label(c.source), filled: Object.keys(fields) };
+    const oauth = c.remote?.oauth ? { signedIn: this.#opts.oauth?.signedIn(c.id) ?? false, signInNow: this.#signing.get(c.source) } : {};
+    return { ...rest, ...(remote ? { remote } : {}), ...oauth, label: this.#label(c.source), filled: Object.keys(fields) };
   }
 
   /** The sign-ins under way (their kind's label): a restart of the hub cuts them short. */
@@ -788,7 +795,7 @@ export class Connections {
   signIn(input: { source?: string; id?: string; fields?: Record<string, unknown> }): void {
     const again = input.id ? this.#find(String(input.id)) : undefined;
     const source = again?.source ?? String(input.source ?? "");
-    const kind = this.#kinds.find((k) => `kind:${k.id}` === source);
+    const kind = again?.remote ? this.#remoteKind(again) : this.#kinds.find((k) => `kind:${k.id}` === source);
     if (!kind?.signIn) throw new Error("that is not something signed in to from here");
     const blocked = blockedOf(kind);
     if (blocked) throw new Error(blocked.why);
@@ -798,6 +805,64 @@ export class Connections {
     const asked = again ? { ...kind.signIn.again(again.fields), ...Object.fromEntries(Object.entries(typed).filter(([, v]) => v)) } : typed;
     for (const f of kind.signIn.fields) if (!again && !f.optional && !asked[f.key]) throw new Error(`${kind.label} needs: ${f.label}`);
     this.#begin(source, kind, asked, again, { state: "running", lines: [], at: Date.now() }, again ? `again (${again.name}): started` : "started");
+  }
+
+  /**
+   * Signing in to a remote server, as a kind would: with OAuth, in the user's browser on this
+   * computer, asking for what its plugin named when the server does not say. The tokens are
+   * kept by OAuth alone; signed in, it is asked afresh what it offers.
+   */
+  #remoteKind(c: Connection): Kind | undefined {
+    const oauth = this.#opts.oauth, remote = c.remote;
+    if (!oauth || !remote) return undefined;
+    return {
+      id: c.source, label: c.name, note: "", fields: [], launch: () => ({}),
+      signIn: {
+        fields: [], again: () => ({}),
+        start: async (_asked, to) => {
+          remote.oauth ??= {};
+          const done = await oauth.signIn(c.id, { url: remote.url, challenge: this.#challenges.get(c.id), scopes: remote.oauth.scopes, open: to.open, say: to.say, signal: to.signal });
+          to.log?.(`signed in at ${redactUrl(done.issuer)}`);
+          delete c.authError;
+          this.#save();
+          return {};
+        },
+      },
+    };
+  }
+
+  /**
+   * Revoke a remote server's sign-in: the service is asked to end it (when it can be), and the
+   * tokens kept here are deleted whatever it answers. The connection is kept, signed out.
+   */
+  async revoke(id: string): Promise<{ connection: ConnectionView; revoked: boolean; said: string }> {
+    const c = this.#find(id);
+    if (!c.remote?.oauth || !this.#opts.oauth) throw new Error(`${c.name} is not signed in with OAuth`);
+    this.#stop(c.id);
+    const { revoked, said } = await this.#opts.oauth.revoke(c.id);
+    c.authError = { kind: "missing", at: Date.now() };
+    this.#save();
+    (this.#opts.log ?? console.error)(`[connection ${c.name}] sign-in revoked: ${said}`);
+    return { connection: this.#view(c), revoked, said };
+  }
+
+  /**
+   * The server said 401. Not signed in here: said so on the connection, for the page to offer
+   * signing in. Signed in: renewed once (OAuth), and asked again; a second 401, or a renewal
+   * refused, says the sign-in ran out.
+   */
+  async #unauthorized(c: Connection, challenge: string | undefined, sent: Record<string, string>, again: boolean): Promise<boolean> {
+    if (challenge) this.#challenges.set(c.id, challenge.slice(0, 2000));
+    const oauth = this.#opts.oauth;
+    const out = (kind: AuthError["kind"]) => { c.authError = { kind, at: Date.now() }; if (c.remote) c.remote.oauth ??= {}; this.#save(); return false; };
+    if (!c.remote || !oauth) return out("missing");
+    if (!oauth.signedIn(c.id)) return out("missing");
+    if (again) return out("expired");
+    const used = /^Bearer\s+(.+)$/i.exec(sent.authorization ?? sent.Authorization ?? "")?.[1];
+    try { await oauth.renew(c.id, used); return true; } catch (err: any) {
+      (this.#opts.log ?? console.error)(`[connection ${c.name}] its sign-in could not be renewed: ${redact(String(err?.message ?? err)).slice(0, 200)}`);
+      return out("expired");
+    }
   }
 
   /**
@@ -957,12 +1022,22 @@ export class Connections {
     return this.#view(c);
   }
 
-  /** Drop the connection and what signs it in: unlike disconnect, there is nothing to reconnect afterwards. */
-  remove(id: string): void {
+  /**
+   * Drop the connection and what signs it in: unlike disconnect, there is nothing to reconnect
+   * afterwards. A remote one signed in with OAuth has its sign-in revoked first (its tokens kept
+   * here are deleted whatever the service answers); it is gone from the list at once.
+   */
+  remove(id: string): Promise<void> {
     const c = this.#find(id);
     this.#stop(c.id);
+    const oauth = this.#opts.oauth;
+    const revoked = c.remote?.oauth && oauth?.signedIn(c.id)
+      ? oauth.revoke(c.id).then(({ said }) => (this.#opts.log ?? console.error)(`[connection ${c.name}] sign-in revoked: ${said}`), (err) => (this.#opts.log ?? console.error)(`[connection ${c.name}] its sign-in could not be revoked: ${redact(String(err?.message ?? err)).slice(0, 200)}`))
+      : Promise.resolve();
     this.#all = this.#all.filter((x) => x !== c);
+    this.#challenges.delete(c.id);
     this.#save();
+    return revoked;
   }
 
   /**
@@ -1040,6 +1115,8 @@ export class Connections {
       const listed = await this.#within(run.proc.request("tools/list", {}), "it did not say what it offers");
       this.#takeTools(c, listed);
       delete c.error;
+      // A remote server that answered is signed in, whatever it said before.
+      if (c.remote) delete c.authError;
       const kind = this.#kinds.find((k) => `kind:${k.id}` === c.source);
       const probe = kind?.probe;
       if (probe && c.known.some((t) => t.name === probe.tool)) {
@@ -1157,7 +1234,9 @@ export class Connections {
       if (why) throw new Error(`${redactUrl(remote.url)} is not reached: ${why}`);
       const http = new McpHttp({
         url: remote.url, transport: remote.transport, fetch: this.#opts.fetch,
-        headers: async () => ({ ...remote.headers, ...(c.remote?.oauth && this.#opts.oauthHeaders ? await this.#opts.oauthHeaders(c.id, remote.url).catch(() => ({})) : {}) }),
+        // Its Bearer, renewed first when it runs out (OAuth.headers); none while it is not signed in here.
+        headers: async () => ({ ...remote.headers, ...(c.remote?.oauth && this.#opts.oauth?.signedIn(c.id) ? await this.#opts.oauth.headers(c.id, remote.url).catch(() => ({})) : {}) }),
+        unauthorized: (challenge, sent, again) => this.#unauthorized(c, challenge, sent, again),
         onNotification: (method) => { if (method === "notifications/tools/list_changed") void this.#relist(c); },
         onExit: () => { if (this.#running.get(c.id)?.proc === http) this.#running.delete(c.id); },
         log: (line) => (this.#opts.log ?? console.error)(`[connection ${c.name}] ${redact(this.#scrub(c, line)).slice(0, 500)}`),

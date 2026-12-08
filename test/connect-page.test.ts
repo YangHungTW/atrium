@@ -599,3 +599,22 @@ test("from a plugin, away from the Mac: the card shows, Preview is drawn off, an
   assert.match(page, /\.why-off \{ flex: 1 1 220px; min-width: 0; \}/, "the reason wraps beside the button on a phone");
   assert.match(page, /\.plugin-preview code \{[^}]*word-break: break-all/, "a long URL or path wraps on a phone");
 });
+
+test("a remote server signed in with OAuth: Revoke and what it does on its card; away from the Mac, drawn off with why and where, in both languages", () => {
+  const NOTES = { ...MAIL, id: "c9", name: "notes", label: "notes", source: "remote:notes", remote: { url: "https://mcp.example.com/mcp", transport: "http", oauth: {} }, signedIn: true };
+  for (const from of ["outside", "lan"] as const) {
+    const zh = cardOf("zh-TW", NOTES, from).card();
+    const off = button(zh, "撤銷登入");
+    assert.ok(cls(off, "off") && off.attrs["aria-disabled"] === "true", "pressed, it does nothing here");
+    assert.match(text(zh), /撤銷會請服務結束這台 Mac 的登入，並刪掉存在這裡的 token。連線會保留，但變成未登入/);
+    assert.match(text(zh), /撤銷登入要在跑 Atrium 的那台 Mac（mac-mini）上操作：在那台 Mac 開 http:\/\/127\.0\.0\.1:4800\/connect/);
+    // The reason is beside the button in the same row, not behind a tap: there on a narrow phone too.
+    const row = all(zh).find((n) => cls(n, "row") && n.kids.includes(off))!;
+    assert.ok(row.kids.some((k) => typeof k !== "string" && cls(k, "why-off")));
+    const en = cardOf("en", NOTES, from).card();
+    assert.match(text(en), /Revoking a sign-in is done on the Mac that runs Atrium \(mac-mini\)/);
+  }
+  // Not signed in, or not OAuth: nothing to revoke.
+  assert.ok(!buttons(cardOf("en", { ...NOTES, signedIn: false }, "outside").card()).some((b) => text(b) === "Revoke sign-in"));
+  assert.ok(!buttons(cardOf("en", MAIL, "outside").card()).some((b) => text(b) === "Revoke sign-in"));
+});

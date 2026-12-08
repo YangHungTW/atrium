@@ -24,6 +24,12 @@ export interface McpHttpOptions {
   transport?: "http" | "sse";
   /** Headers of the user's for every request (an Authorization: Bearer of their sign-in), asked for each time. */
   headers?: () => Record<string, string> | Promise<Record<string, string>>;
+  /**
+   * The server said 401 to a request sent with `sent` (its WWW-Authenticate: `challenge`). True:
+   * the sign-in was renewed, ask once more. Told again (`again`) when the second answer is 401
+   * too, which is then the request's answer.
+   */
+  unauthorized?: (challenge: string | undefined, sent: Record<string, string>, again: boolean) => Promise<boolean>;
   onNotification?: (method: string, params: Json) => void;
   /** It ended (killed, or its event stream ended or failed): nothing more is answered. */
   onExit?: (why: string) => void;
@@ -148,6 +154,25 @@ export class McpHttp {
     return { ...(await this.#opts.headers?.()) };
   }
 
+  /**
+   * A request with the user's headers; a 401 told to `unauthorized`, and asked once more with
+   * the headers asked for again when it renewed the sign-in. The first answer is dropped then.
+   */
+  async #authorized<T extends { status: number; headers: Record<string, unknown> }>(send: (headers: Record<string, string>) => Promise<T>, drop: (res: T) => void): Promise<T> {
+    let sent = await this.#headers();
+    let res = await send(sent);
+    const told = this.#opts.unauthorized;
+    if (res.status !== 401 || !told) return res;
+    const challenge = () => (typeof res.headers["www-authenticate"] === "string" ? res.headers["www-authenticate"] as string : undefined);
+    if (!(await told(challenge(), sent, false).catch(() => false))) return res;
+    drop(res);
+    this.#log("401: the sign-in was renewed, asking once more");
+    sent = await this.#headers();
+    res = await send(sent);
+    if (res.status === 401) await told(challenge(), sent, true).catch(() => false);
+    return res;
+  }
+
   /** One request, answered: by its POST (Streamable HTTP) or on the event stream (the older transport). */
   async #call(method: string, params: Json, again: boolean): Promise<Json> {
     const id = this.#nextId++;
@@ -204,21 +229,22 @@ export class McpHttp {
    * knows the session (404).
    */
   async #post(message: Json, waitFor?: number): Promise<"ok" | "refused" | "gone" | string> {
-    const res = await this.#fetch(this.#url.href, {
+    const res = await this.#authorized((sent) => this.#fetch(this.#url.href, {
       method: "POST",
       stream: true,
       idleMs: this.#opts.idleMs ?? SSE_IDLE_MS,
       timeoutMs: this.#opts.timeoutMs,
       headers: {
-        ...(await this.#headers()),
+        ...sent,
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         ...(message.method === "initialize" ? {} : { "mcp-protocol-version": this.#version }),
         ...(this.#session ? { "mcp-session-id": this.#session } : {}),
       },
       body: JSON.stringify(message),
-    });
+    }), (r) => r.stream.destroy());
     const type = String(res.headers["content-type"] ?? "").toLowerCase();
+    if (res.status === 401) { res.stream.destroy(); return "401 (not signed in)"; }
     if (res.status === 404 && this.#session) { res.stream.destroy(); return "gone"; }
     if ([400, 404, 405].includes(res.status) && !this.#session && message.method === "initialize") { res.stream.destroy(); return "refused"; }
     if (res.status < 200 || res.status >= 300) {
@@ -253,13 +279,14 @@ export class McpHttp {
   /** The older transport: its event stream opened once, the endpoint it names checked, then the message posted there. */
   async #postLegacy(message: Json): Promise<void> {
     const endpoint = await this.#openEvents();
-    const res = await this.#fetch(endpoint.href, {
+    const res = await this.#authorized((sent) => this.#fetch(endpoint.href, {
       method: "POST",
-      headers: { ...(await this.#headers()), "content-type": "application/json" },
+      headers: { ...sent, "content-type": "application/json" },
       body: JSON.stringify(message),
       timeoutMs: this.#opts.timeoutMs,
       maxBytes: 64 * 1024,
-    });
+    }), () => {});
+    if (res.status === 401) throw new Error("the server answered 401 (not signed in)");
     if (res.status < 200 || res.status >= 300) throw new Error(`the server answered ${res.status}`);
   }
 
@@ -267,14 +294,15 @@ export class McpHttp {
   #openEvents(): Promise<URL> {
     if (this.#endpoint) return Promise.resolve(this.#endpoint);
     this.#opening ??= (async () => {
-      const res = await this.#fetch(this.#url.href, {
+      const res = await this.#authorized((sent) => this.#fetch(this.#url.href, {
         stream: true,
         idleMs: this.#opts.idleMs ?? SSE_IDLE_MS,
         timeoutMs: this.#opts.timeoutMs,
         // A stream that lasts: its size is limited event by event, not as a whole.
         maxBytes: Number.MAX_SAFE_INTEGER,
-        headers: { ...(await this.#headers()), accept: "text/event-stream" },
-      });
+        headers: { ...sent, accept: "text/event-stream" },
+      }), (r) => r.stream.destroy());
+      if (res.status === 401) { res.stream.destroy(); throw new Error("the server answered 401 (not signed in)"); }
       if (res.status !== 200 || !String(res.headers["content-type"] ?? "").toLowerCase().startsWith("text/event-stream")) {
         res.stream.destroy();
         throw new Error(`the server offers neither Streamable HTTP nor an event stream (${res.status})`);

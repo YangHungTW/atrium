@@ -371,6 +371,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       ...boot, impact: restartImpact(),
     };
   };
+  const withoutUrl = <T extends { url?: string }>(now: T): T => { const { url: _, ...rest } = now; return rest as T; };
   const connectView = (req: IncomingMessage, local: boolean) => ({
     local,
     canUpdate: canUpdateConnections(req, local),
@@ -379,8 +380,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     lanUrls: ownHosts(ownAddresses(), port).map((h) => `http://${h}/connect`),
     computer: hostname().replace(/\.local$/, ""),
     localUrl: `http://127.0.0.1:${port}/connect`,
-    connections: deps.connections?.list ?? [],
-    catalog: deps.connections?.catalog ?? [],
+    // Where a sign-in under way is done (a page of the service, with its state) is for this computer's browser alone.
+    connections: (deps.connections?.list ?? []).map((c) => (local || !c.signInNow?.url ? c : { ...c, signInNow: withoutUrl(c.signInNow) })),
+    catalog: (deps.connections?.catalog ?? []).map((x) => (local || !x.signIn?.now?.url ? x : { ...x, signIn: { ...x.signIn, now: withoutUrl(x.signIn.now) } })),
     // Remote MCP servers connected by their https address: the page offers one more (local only).
     remotes: deps.connections?.remotes ?? 0,
     offices: hub.offices.map((o) => ({ id: o.id, name: o.name, standing: Boolean(o.standing), team: Boolean(o.team), group: Boolean(o.group), within: o.within ?? null })),
@@ -707,7 +709,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           const groups = new Set(hub.offices.filter((o) => o.group).map((o) => o.id));
           if (offices.some((o) => { const oid = String(o); return !kept.has(oid) && groups.has(oid); })) throw new Error("群組不能直接授權，請勾選底下的崗位");
         };
-        if (id === "remove") deps.connections.remove(String(body.id ?? ""));
+        // Deleting one signed in with OAuth revokes its sign-in first; revoking keeps the connection, signed out.
+        if (id === "remove") await deps.connections.remove(String(body.id ?? ""));
+        else if (id === "revoke") await deps.connections.revoke(String(body.id ?? ""));
         else if (id === "test") await deps.connections.test(String(body.id ?? ""));
         else if (id === "signin") {
           // Refused before it starts (one under way, nothing to sign in to): said on the page and in the log alike.
@@ -821,7 +825,7 @@ function startMain(): void {
   // The user's accounts and services: started here, used by agents through the office.
   // A remote server signed in with OAuth: its token, kept 0600 under data/connections, as its Authorization.
   const oauth = new OAuth({ secrets: new Secrets(DATA_DIR), log: (line) => console.log(line) });
-  const connections = new Connections({ store, kinds: kinds(DATA_DIR), oauthHeaders: (id, url) => oauth.headers(id, url), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
+  const connections = new Connections({ store, kinds: kinds(DATA_DIR), oauth, file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
 
   const hub = new Hub({
     store,

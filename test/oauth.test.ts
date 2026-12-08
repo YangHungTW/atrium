@@ -11,6 +11,13 @@ import { bearerChallenge, OAuth, OAuthError, pkce } from "../src/hub/oauth.ts";
 import { Secrets } from "../src/hub/secrets.ts";
 import { tlsServer, type TlsServer } from "./tls.ts";
 import { tmp } from "./repo.ts";
+import { Readable } from "node:stream";
+import { Connections, type Kind } from "../src/hub/connect.ts";
+import { Hub } from "../src/hub/hub.ts";
+import { Login } from "../src/hub/login.ts";
+import { createHubHttpServer } from "../src/hub/server.ts";
+import { Store } from "../src/hub/store.ts";
+import { Uploads } from "../src/hub/uploads.ts";
 
 const DNS = { "mcp.example.com": "1.2.3.4", "auth.example.com": "5.6.7.8" };
 
@@ -24,6 +31,9 @@ const as = {
   /** The refresh token that is still good. */
   current: "",
   revokeStatus: 200,
+  /** The access token the MCP server takes now, and every request any of the fake servers got. */
+  access: "",
+  requests: 0,
 };
 
 function form(text: string): Record<string, string> {
@@ -45,6 +55,7 @@ function metadata(v: string) {
 function issue(res: ServerResponse) {
   const n = ++as.serial;
   as.current = `rt-CANARY-${n}`;
+  as.access = `at-CANARY-${n}`;
   res.writeHead(200, { "content-type": "application/json" });
   res.end(JSON.stringify({ access_token: `at-CANARY-${n}`, refresh_token: as.current, token_type: "Bearer", expires_in: 3600, scope: "mcp:read" }));
 }
@@ -55,6 +66,20 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   for await (const c of req) text += c;
   const json = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
   const host = String(req.headers.host);
+  as.requests++;
+  // The MCP server itself: it takes only the access token issued last.
+  if (host === "mcp.example.com" && url.pathname === "/m/good" && req.method === "POST") {
+    if (req.headers.authorization !== `Bearer ${as.access}` || !as.access) {
+      res.writeHead(401, { "www-authenticate": 'Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/m/good"' });
+      return void res.end();
+    }
+    const m = JSON.parse(text);
+    if (m.id === undefined) { res.writeHead(202); return void res.end(); }
+    const result = m.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "good", version: "0" } }
+      : m.method === "tools/list" ? { tools: [{ name: "list_notes", description: "List notes.", inputSchema: { type: "object" } }] }
+      : { content: [{ type: "text", text: "two notes" }] };
+    return json(200, { jsonrpc: "2.0", id: m.id, result });
+  }
   const prm = /^\/\.well-known\/oauth-protected-resource\/m\/([\w-]+)$/.exec(url.pathname);
   if (host === "mcp.example.com" && prm) return json(200, { resource: `https://mcp.example.com/m/${prm[1]}`, authorization_servers: [`https://auth.example.com/${prm[1]}`], scopes_supported: ["mcp:read"] });
   const meta = /^\/\.well-known\/oauth-authorization-server\/([\w-]+)$/.exec(url.pathname);
@@ -271,4 +296,187 @@ test("hub.log after signing in, renewing and a failed renewal holds no token, co
   assert.match(text, /signed in at https:\/\/auth\.example\.com\/good/);
   assert.doesNotMatch(text, /CANARY/);
   assert.doesNotMatch(text, /code_verifier|state=/);
+});
+
+// ---- OAuth in connections: signed in, renewed, revoked, on this computer only ------------------
+
+const PORT = 4800;
+const OWN = [
+  { address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", internal: true },
+  { address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false },
+];
+/** A NAS on the home network, signed in to the office. */
+const NAS = "::ffff:10.0.1.20";
+
+/** One request to the hub as it would come from `from`, without a network. */
+function ask(server: any, q: { path: string; from: string; cookie?: string; body?: unknown }): Promise<{ status: number; json: any; text: string }> {
+  return new Promise((done) => {
+    const body = q.body === undefined ? [] : [Buffer.from(JSON.stringify(q.body))];
+    const local = q.from === "127.0.0.1";
+    const headers = { host: local ? `127.0.0.1:${PORT}` : `10.0.1.3:${PORT}`, "content-type": "application/json", ...(q.cookie ? { cookie: `atrium_session=${q.cookie}` } : {}) };
+    const req = Object.assign(Readable.from(body), { method: q.body === undefined ? "GET" : "POST", url: q.path, headers, socket: { remoteAddress: q.from } });
+    const res = {
+      headersSent: false, statusCode: 200, setHeader() {},
+      writeHead(status: number) { this.statusCode = status; this.headersSent = true; return this; },
+      end(data?: string | Buffer) { const text = String(data ?? ""); let json: any; try { json = JSON.parse(text); } catch { json = undefined; } done({ status: this.statusCode, json, text }); },
+    };
+    server.emit("request", req, res);
+  });
+}
+
+/** A hub of the test's: a remote connection to the MCP server above, its sign-in with OAuth, and the page's API. */
+async function office(extraKinds: Kind[] = []) {
+  const w = world(), dir = w.dir;
+  const store = new Store(join(dir, "atrium.sqlite"));
+  const connections = new Connections({ store, file: () => ({}), kinds: extraKinds, callMs: 5000, fetch: tls.fetch(DNS, w.log), log: w.log, oauth: w.oauth });
+  const uploads = new Uploads({ dir: join(dir, "uploads"), store });
+  const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
+  const login = new Login(join(dir, "login.json"));
+  login.setPassword("secret-pass-123");
+  login.setOpen(true);
+  const session = login.signIn("secret-pass-123", "10.0.1.20")!;
+  const server = createHubHttpServer({ hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN as any });
+  as.access = "";
+  const id = await connections.addRemote({ name: "notes", url: "https://mcp.example.com/m/good", transport: "http", oauth: { scopes: ["mcp:read"] } });
+  const view = () => connections.list.find((c) => c.id === id)!;
+  return { ...w, store, connections, server, session, id, view, close: () => { connections.close(); store.close(); } };
+}
+
+/** Sign in from the page (on this computer), the browser of the test's doing the rest; until it says how it ended. */
+async function signIn(o: Awaited<ReturnType<typeof office>>, open = browser({})) {
+  const r = await ask(o.server, { path: "/api/connections/signin", from: "127.0.0.1", body: { id: o.id } });
+  assert.equal(r.status, 200, r.text);
+  // The page is given the sign-in page to open: the test's browser opens it.
+  for (let i = 0; i < 100 && !o.view().signInNow?.url; i++) await new Promise((x) => setTimeout(x, 10));
+  open(o.view().signInNow!.url!);
+  for (let i = 0; i < 300 && o.view().signInNow?.state === "running"; i++) await new Promise((x) => setTimeout(x, 10));
+  return o.view();
+}
+
+test("a remote server that says 401: not signed in, said on the page; signed in from this computer, its tokens kept by OAuth alone (not in atrium.sqlite, not in the store)", async () => {
+  const o = await office();
+  try {
+    let c = o.view();
+    assert.deepEqual([c.authError?.kind, c.signedIn, c.known.length], ["missing", false, 0], "its 401 says it is not signed in here");
+    const page = await ask(o.server, { path: "/api/connections", from: "127.0.0.1" });
+    assert.equal(page.json.connections[0].signedIn, false);
+
+    c = await signIn(o);
+    assert.equal(c.signInNow?.state, "done", JSON.stringify(c.signInNow));
+    assert.deepEqual([c.signedIn, c.authError, c.known.map((t) => t.name), c.tools], [true, undefined, ["list_notes"], []]);
+    const page2 = (await ask(o.server, { path: "/api/connections", from: "127.0.0.1" })).text;
+    assert.doesNotMatch(page2, /CANARY/);
+
+    const secret = o.secrets.read(o.id)!;
+    assert.match(secret.accessToken, /^at-CANARY-/);
+    assert.ok(existsSync(o.secrets.path(o.id)));
+    const db = readFileSync(join(o.dir, "atrium.sqlite"));
+    for (const t of [secret.accessToken, secret.refreshToken!]) {
+      assert.equal(db.includes(Buffer.from(t)), false, `${t} is not in atrium.sqlite`);
+      assert.equal(JSON.stringify(o.store.get("connections")).includes(t), false, `${t} is not in the store`);
+    }
+    o.connections.update(o.id, { everyone: true, tools: ["list_notes"] });
+    assert.match(await o.connections.call("main", "notes", "list_notes", {}), /two notes/);
+  } finally { o.close(); }
+});
+
+test("a token that ran out is renewed by itself and the call asked once more; a renewal refused says the sign-in ran out; revoked, oauth.json is gone and it shows signed out", async () => {
+  const o = await office();
+  try {
+    await signIn(o);
+    o.connections.update(o.id, { everyone: true, tools: ["list_notes"] });
+    assert.match(await o.connections.call("main", "notes", "list_notes", {}), /two notes/);
+
+    // The server no longer takes the token it gave: 401, renewed with the refresh token, asked again.
+    const was = o.secrets.read(o.id)!.accessToken, refreshes = as.tokens.filter((t) => t.grant_type === "refresh_token").length;
+    as.access = "at-gone";
+    o.connections.close();
+    // The next token issued is the one the server takes.
+    const next = as.serial + 1;
+    const out = await o.connections.call("main", "notes", "list_notes", {});
+    assert.match(out, /two notes/, out);
+    assert.equal(as.tokens.filter((t) => t.grant_type === "refresh_token").length, refreshes + 1, "renewed once");
+    assert.equal(o.secrets.read(o.id)!.accessToken, `at-CANARY-${next}`);
+    assert.notEqual(o.secrets.read(o.id)!.accessToken, was);
+    assert.equal(o.view().authError, undefined);
+
+    // Renewal refused (the refresh token is no longer good): the sign-in ran out, said on the page in the user's words.
+    as.access = "at-gone-again";
+    as.current = "rt-not-this";
+    o.connections.close();
+    assert.match(await o.connections.call("main", "notes", "list_notes", {}), /401/);
+    assert.equal(o.view().authError?.kind, "expired");
+
+    // Signed in again, then revoked from this computer: the tokens kept here are deleted, the connection stays, signed out.
+    await signIn(o);
+    assert.equal(o.view().signedIn, true);
+    const revocations = as.revocations.length;
+    const r = await ask(o.server, { path: "/api/connections/revoke", from: "127.0.0.1", body: { id: o.id } });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(as.revocations.length, revocations + 2, "the refresh token, then the access token");
+    assert.equal(existsSync(o.secrets.path(o.id)), false, "oauth.json is deleted");
+    const after = r.json.connections.find((c: any) => c.id === o.id);
+    assert.deepEqual([after.signedIn, after.authError.kind], [false, "missing"]);
+    assert.match(await o.connections.call("main", "notes", "list_notes", {}), /401/);
+
+    // Deleting one that is signed in revokes its sign-in first.
+    await signIn(o);
+    const before = as.revocations.length;
+    await o.connections.remove(o.id);
+    assert.equal(as.revocations.length, before + 2);
+    assert.equal(existsSync(o.secrets.path(o.id)), false);
+  } finally { o.close(); }
+});
+
+test("from a NAS on the home network, signed in to the office: signin, signin-renew and revoke are refused (403), and the authorization server is sent nothing", async () => {
+  const o = await office();
+  try {
+    await signIn(o);
+    const seen = as.requests, revocations = as.revocations.length;
+    for (const path of ["/api/connections/signin", "/api/connections/signin-renew", "/api/connections/revoke"]) {
+      const r = await ask(o.server, { path, from: NAS, cookie: o.session, body: { id: o.id } });
+      assert.equal(r.status, 403, path);
+      assert.equal(r.json.why, "local-only", path);
+    }
+    await new Promise((x) => setTimeout(x, 50));
+    assert.equal(as.requests, seen, "not one request to the authorization server or the MCP server");
+    assert.equal(as.revocations.length, revocations);
+    assert.ok(existsSync(o.secrets.path(o.id)), "still signed in");
+    const page = await ask(o.server, { path: "/api/connections", from: NAS, cookie: o.session });
+    assert.equal(page.status, 200);
+    assert.deepEqual([page.json.local, page.json.connections[0].signedIn], [false, true]);
+  } finally { o.close(); }
+});
+
+test("seen from elsewhere than this computer, a sign-in under way has no address: neither in the catalog nor on a connection", async () => {
+  let release!: () => void;
+  const waiting = new Promise<void>((r) => { release = r; });
+  const kind: Kind = {
+    id: "mail", label: "Mail", note: "", fields: [], launch: () => ({ command: "never" }),
+    signIn: { fields: [], again: () => ({}), start: async (_a, to) => { to.open("https://auth.example.com/good/authorize?state=CANARY-state&client_id=x"); await waiting; throw new Error("stopped"); } },
+  };
+  const o = await office([kind]);
+  try {
+    o.connections.signIn({ source: "kind:mail" });
+    // The remote one's sign-in, its browser not yet back.
+    const r = await ask(o.server, { path: "/api/connections/signin", from: "127.0.0.1", body: { id: o.id } });
+    assert.equal(r.status, 200);
+    for (let i = 0; i < 100 && !o.view().signInNow?.url; i++) await new Promise((x) => setTimeout(x, 10));
+    const here = await ask(o.server, { path: "/api/connections", from: "127.0.0.1" });
+    assert.match(here.json.catalog.find((x: any) => x.source === "kind:mail").signIn.now.url, /^https:\/\/auth\.example\.com\/good\/authorize/);
+    assert.match(here.json.connections[0].signInNow.url, /^https:\/\/auth\.example\.com\/good\/authorize/);
+
+    const far = await ask(o.server, { path: "/api/connections", from: NAS, cookie: o.session });
+    assert.equal(far.status, 200);
+    const mail = far.json.catalog.find((x: any) => x.source === "kind:mail");
+    assert.equal(mail.signIn.now.state, "running", "how it stands is still said");
+    assert.equal("url" in mail.signIn.now, false);
+    assert.equal("url" in far.json.connections[0].signInNow, false);
+    assert.doesNotMatch(far.text, /authorize|CANARY-state|code_challenge/);
+  } finally {
+    release();
+    o.connections.cancelSignIn({ id: o.id });
+    o.connections.cancelSignIn({ source: "kind:mail" });
+    o.close();
+  }
 });
