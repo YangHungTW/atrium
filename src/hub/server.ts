@@ -29,6 +29,7 @@ import { Terminals } from "./term.ts";
 import { Connections, impactOf, kinds, widens, type Launch } from "./connect.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
 import type { Platform, Task } from "../core/types.ts";
+import { withStages } from "../core/stages.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = resolve(here, "..");
@@ -612,8 +613,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (req.method === "GET" && url.pathname === "/api/read") return json(res, 200, { read: hub.read, before: hub.readBefore });
       if (req.method === "GET" && url.pathname === "/api/memory") return json(res, 200, { memory: hub.memory, skills: hub.skills });
       if (req.method === "GET" && url.pathname === "/api/state") {
+        const s = hub.snapshot();
         return json(res, 200, {
-          ...hub.snapshot(),
+          ...s,
+          plans: s.plans.map(withStages),
           pending: pendingView(hub),
           hub: {
             stale: checkStale(),
@@ -711,7 +714,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         return json(res, 200, connectView(req, local));
       }
       if (name === "offices" && id === "remove") { deps.connections?.forget(String(body.id ?? "")); hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
-      if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null }); return json(res, 200, officeView()); }
+      if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, engine: body.engine, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null }); return json(res, 200, officeView()); }
       if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
       if (name === "office") return json(res, 200, { result: await officeTool(id, body) });
       if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role, office: typeof body.office === "string" ? body.office : undefined }));

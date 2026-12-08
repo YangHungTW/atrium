@@ -2,6 +2,8 @@
 // Every vendor adapter translates its native protocol into AgentEvent, and
 // accepts the same small set of commands, so the office never sees a vendor.
 
+import type { Stage } from "./engine.ts";
+
 export type Platform = "claude" | "codex" | "agy" | "pi";
 
 export type AgentStatus = "starting" | "idle" | "working" | "waiting" | "error" | "offline";
@@ -204,7 +206,17 @@ export type PublicAttachment = Omit<Attachment, "path">;
 export type PublicTask = Omit<Task, "attachments"> & { attachments?: PublicAttachment[] };
 
 /** Browser-facing plan shape returned in snapshots. */
-export type PublicPlan = Omit<Plan, "attachments"> & { attachments?: PublicAttachment[] };
+export type PublicPlan = Omit<Plan, "attachments"> & {
+  attachments?: PublicAttachment[];
+  /**
+   * Where it is in its flow, for its card (src/core/stages.ts): the stages, the index of the one
+   * it is at (their count once landed; null when rejected or cancelled), and the index of the next
+   * one that waits on the user. Given by the page's state, not kept.
+   */
+  stages?: Stage[];
+  stageIndex?: number | null;
+  waitingFor?: number | null;
+};
 
 /** Stored metadata for an uploaded file, before and after a task claims it. */
 export interface UploadRecord {
