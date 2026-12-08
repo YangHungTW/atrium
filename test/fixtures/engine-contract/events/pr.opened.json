@@ -1,0 +1,10 @@
+{
+  "protocol": 1,
+  "seq": 44,
+  "ts": "2026-12-07T15:04:05.000Z",
+  "type": "pr.opened",
+  "project": "shop",
+  "id": "add-cart",
+  "env": "staging",
+  "url": "https://github.com/acme/shop/pull/12"
+}

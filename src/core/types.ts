@@ -387,6 +387,12 @@ export interface Office {
   within?: string;
   /** The team is being let go: its lead was asked for the handover (that task) at this time. */
   leaving?: { at: number; taskId: string; noted?: boolean };
+  /**
+   * The engine whose flow the office runs (src/core/engine.ts): "builtin", the hub's own, when
+   * absent; otherwise an engine named in the hub's settings and run as a command
+   * (docs/engine-protocol.md).
+   */
+  engine?: string;
 }
 
 export interface PullRequest {

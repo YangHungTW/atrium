@@ -1,0 +1,9 @@
+{
+  "protocol": 1,
+  "seq": 49,
+  "ts": "2026-12-07T15:04:05.000Z",
+  "type": "confirm.withdrawn",
+  "project": "shop",
+  "id": "add-cart",
+  "confirmId": "c-7"
+}
