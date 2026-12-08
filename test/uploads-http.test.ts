@@ -586,3 +586,28 @@ test("createStaleChecker throttles checks, detects newer .ts files (ignoring HTM
   t += 500;
   assert.equal(checkDir(), true, "detects newer .ts source file");
 });
+
+test("POST /api/instruct with replyTo: the hub picks who gets it; a bad or unknown quote, or another office, is 400 and sends nothing", async () => {
+  const env = await setup();
+  try {
+    const m = await env.hub.hire({ platform: "claude", role: "manager" });
+    const first = env.hub.instruct("make the logo bigger");
+    const post = (body: unknown) => fetch(`${env.base}/api/instruct`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const count = env.hub.snapshot().tasks.length;
+    for (const replyTo of ["x", { task: first.id, question: "q" }, { task: first.id, part: "2" }, { question: "q", part: 1 }]) assert.equal((await post({ text: "hi", replyTo })).status, 400, JSON.stringify(replyTo));
+    const unknown = await post({ text: "hi", replyTo: { task: "nope" } });
+    assert.equal(unknown.status, 400);
+    assert.match(((await unknown.json()) as any).error, /no message nope/);
+    const elsewhere = await post({ text: "hi", office: "Elsewhere", replyTo: { task: first.id } });
+    assert.equal(elsewhere.status, 400);
+    assert.match(((await elsewhere.json()) as any).error, /belongs to Main: a reply to it goes there, not to Elsewhere/);
+    assert.equal(env.hub.snapshot().tasks.length, count, "no task was made");
+    const ok = await post({ text: "and bold", replyTo: { task: first.id } });
+    assert.equal(ok.status, 200);
+    const made = (await ok.json()) as any;
+    assert.equal(made.assigneeId, m.id);
+    assert.deepEqual([made.replyTo.kind, made.replyTo.id, made.replyTo.text], ["ask", first.id, "make the logo bigger"]);
+  } finally {
+    await env.close();
+  }
+});

@@ -722,8 +722,15 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if (body.attachmentIds !== undefined && (!Array.isArray(body.attachmentIds) || !body.attachmentIds.every((x: unknown) => typeof x === "string"))) {
           return json(res, 400, { error: "attachmentIds must be an array of upload ids" });
         }
-        const task = hub.instruct(typeof body.text === "string" ? body.text : "", typeof body.office === "string" ? body.office : undefined, false, body.attachmentIds);
-        return json(res, 200, publicTask(task));
+        const text = typeof body.text === "string" ? body.text : "", office = typeof body.office === "string" ? body.office : undefined;
+        // A reply names the message it answers: the hub works out from it who gets the reply.
+        if (body.replyTo !== undefined) {
+          const r = body.replyTo;
+          const ok = r && typeof r === "object" && (typeof r.task === "string" ? r.question === undefined && (r.part === undefined || typeof r.part === "number") : typeof r.question === "string" && r.task === undefined && r.part === undefined);
+          if (!ok) return json(res, 400, { error: "replyTo is {task, part?} or {question}" });
+          return json(res, 200, publicTask(await hub.instructReply(text, { task: r.task, part: r.part, question: r.question }, office, body.attachmentIds)));
+        }
+        return json(res, 200, publicTask(hub.instruct(text, office, false, body.attachmentIds)));
       }
       if (name === "fire") return json(res, 200, await hub.fire(body.id));
       if (name === "assign") return json(res, 200, hub.assign({ assigneeId: body.assigneeId, title: body.title, body: body.body }));

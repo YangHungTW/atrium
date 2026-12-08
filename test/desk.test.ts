@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { Hub } from "../src/hub/hub.ts";
+import { excerptOf, Hub, partOf, QUOTE_EXCERPT, QUOTE_TEXT, quoteText } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import { tryGit } from "../src/hub/git.ts";
@@ -151,4 +151,120 @@ test("a team whose result waits for the user is not let go", async () => {
   await tick();
   hub.sweep(Date.now() + 60 * 60_000);
   assert.equal(hub.snapshot().tasks.some((t) => t.title === "Handover"), false);
+});
+
+// A reply to a message of the conversation goes to whoever has to read it now, worked out from the message itself.
+async function answered(hub: Hub, adapters: Fake[], who: string, task: string, text: string) {
+  await tick();
+  assert.match(hub.answerUser(who, text), /The user has it/);
+  adapters.find((a) => a.started?.office.agentId === who)!.finish();
+  await tick();
+  const t = hub.snapshot().tasks.find((x) => x.id === task)!;
+  assert.equal(t.status, "done");
+  return t;
+}
+
+test("a reply goes to whoever leads the office the quoted message was said in, whatever office the page has", async () => {
+  const { hub, adapters } = company();
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  const asked = hub.instruct("the shop's cart loses items");
+  await hub.giveToTeam(desk.id, "shop", "the shop's cart loses items");
+  const deskSaid = await answered(hub, adapters, desk.id, asked.id, "The shop's team has it.");
+  const shop = hub.offices.find((o) => o.name === "shop")!, lead = hub.managerOf(shop.id)!;
+  const theirs = hub.snapshot().tasks.find((t) => t.assigneeId === lead.id)!;
+  const leadSaid = await answered(hub, adapters, lead.id, theirs.id, "Two questions:\n1. Keep the old cart?\n2. Which payment first?");
+
+  // No office named: the page is on the desk's conversation, and still the team's lead gets it.
+  const r = await hub.instructReply("1 A, 2 A", { task: leadSaid.id, part: 2 });
+  assert.equal(r.assigneeId, lead.id);
+  assert.match(r.body, /^# Instruction from the user\n1 A, 2 A$/, "what the user typed, as it is: the quote is kept beside it");
+  assert.deepEqual(r.replyTo, { kind: "answer", id: leadSaid.id, part: 2, officeId: shop.id, from: lead.name, at: leadSaid.updatedAt, excerpt: "2. Which payment first?", text: leadSaid.summary, about: leadSaid.title });
+  assert.equal(hub.snapshot().tasks.find((t) => t.id === r.id)!.replyTo!.id, leadSaid.id, "kept on the task");
+  // The office named, rightly: the same.
+  assert.equal((await hub.instructReply("ok", { task: leadSaid.id }, shop.name)).assigneeId, lead.id);
+
+  // What the front desk said goes to the front desk.
+  const d = await hub.instructReply("and the blog?", { task: deskSaid.id });
+  assert.equal(d.assigneeId, desk.id);
+  assert.match(d.body, /^# Request from the user\n/);
+  assert.equal(d.replyTo!.from, "Dana");
+  // The user's own words, not answered yet: to the office that has them, quoted without their header.
+  const own = await hub.instructReply("also the wishlist", { task: d.id });
+  assert.equal(own.assigneeId, desk.id);
+  assert.deepEqual([own.replyTo!.kind, own.replyTo!.from, own.replyTo!.text], ["ask", "user", "and the blog?"]);
+
+  // A worker's task: to the lead of its office, never to the worker.
+  assert.match(await hub.hireWorker(lead.id, "claude", "shop", "Wim"), /Hired Wim/);
+  assert.match(hub.assignTask(lead.id, "Wim", "Find the cause", "cart"), /Wim/);
+  const work = hub.snapshot().tasks.find((t) => t.title === "Find the cause")!;
+  assert.equal((await hub.instructReply("look at the cache", { task: work.id })).assigneeId, lead.id);
+});
+
+test("a reply to a team that was let go staffs it again; one an office took over stays with the office that does it", async () => {
+  const { hub, adapters } = company();
+  const desk = await hub.hire({ platform: "claude", role: "desk" });
+  await hub.giveToTeam(desk.id, "shop", "fix the cart");
+  const shop = hub.offices.find((o) => o.name === "shop")!, lead = hub.managerOf(shop.id)!;
+  const theirs = hub.snapshot().tasks.find((t) => t.assigneeId === lead.id)!;
+  const said = await answered(hub, adapters, lead.id, theirs.id, "Fixed: the cache key was stale.");
+  await hub.fire(lead.id);
+  assert.equal(hub.managerOf(shop.id), undefined);
+  const r = await hub.instructReply("and the checkout?", { task: said.id });
+  const next = hub.managerOf(shop.id)!;
+  assert.ok(next && next.id !== lead.id, "a new lead was hired");
+  assert.equal(r.assigneeId, next.id);
+  assert.equal(r.replyTo!.from, lead.name, "said by whoever said it then");
+  await answered(hub, adapters, next.id, r.id, "Looking at it.");
+
+  // The main office asks the shop's; the user passes it on; the shop's lead answers. A reply goes to the shop, not to who asked.
+  const m = await hub.hire({ platform: "claude", role: "manager", name: "Mona" });
+  assert.match(hub.askOffice(m.id, "shop", "export the orders"), /The user is asked/);
+  await hub.resolveReferral(hub.referrals[0].id, true);
+  const taken = hub.snapshot().tasks.find((t) => t.title === "export the orders")!;
+  assert.equal(taken.assigneeId, next.id);
+  const back = await answered(hub, adapters, next.id, taken.id, "Exported to orders.csv.");
+  const reply = await hub.instructReply("thanks, also last year", { task: back.id });
+  assert.equal(reply.assigneeId, next.id);
+  assert.equal(reply.replyTo!.officeId, shop.id);
+  assert.equal(hub.referrals.length, 0, "nothing is asked of the user for it: the user says it to that office");
+});
+
+test("a reply is not quietly sent elsewhere: a wrong office or a message that is not there sends nothing", async () => {
+  const { hub, adapters } = company();
+  const desk = await hub.hire({ platform: "claude", role: "desk" });
+  await hub.giveToTeam(desk.id, "shop", "fix the cart");
+  await hub.giveToTeam(desk.id, "blog", "new theme");
+  const shop = hub.offices.find((o) => o.name === "shop")!, lead = hub.managerOf(shop.id)!;
+  const theirs = hub.snapshot().tasks.find((t) => t.assigneeId === lead.id)!;
+  const said = await answered(hub, adapters, lead.id, theirs.id, "Done.");
+  const count = hub.snapshot().tasks.length;
+  await assert.rejects(hub.instructReply("x", { task: said.id }, "blog"), /belongs to shop: a reply to it goes there, not to blog/);
+  await assert.rejects(hub.instructReply("x", { task: "nope" }), /no message nope/);
+  await assert.rejects(hub.instructReply("x", { question: "nope" }), /no question nope/);
+  await assert.rejects(hub.instructReply("x", { task: said.id, part: 0 }), /part is the number of a question/);
+  await assert.rejects(hub.instructReply("  ", { task: said.id }), /say what you want/);
+  assert.equal(hub.snapshot().tasks.length, count, "no task was made");
+});
+
+test("a reply keeps a short line of what it quotes for the page, and the words, cut in the middle when long, for whoever gets it", async () => {
+  const long = "a".repeat(1600) + "b".repeat(1000) + "c".repeat(300);
+  const kept = quoteText(long);
+  assert.ok(kept.length <= QUOTE_TEXT);
+  assert.ok(kept.startsWith("a".repeat(1500) + "\n"));
+  assert.ok(kept.endsWith("\n" + "c".repeat(300)));
+  assert.match(kept, /… \(1100 characters left out\) …/);
+  assert.equal(quoteText("short\n"), "short");
+  assert.equal(excerptOf("x".repeat(500)).length, QUOTE_EXCERPT);
+  assert.equal(excerptOf("one\n\n two"), "one two");
+  assert.equal(partOf("Intro\n1. A or B?\n   more of it\n2. C or D?", 1), "1. A or B?\n   more of it");
+  assert.equal(partOf("1) x\n2) y", 2), "2) y");
+  assert.equal(partOf("nothing numbered", 1), undefined);
+
+  const { hub, adapters } = company();
+  const m = await hub.hire({ platform: "claude", role: "manager" });
+  const t = hub.instruct("write it all");
+  const said = await answered(hub, adapters, m.id, t.id, long);
+  const r = await hub.instructReply("ok", { task: said.id });
+  assert.ok(r.replyTo!.excerpt.length <= QUOTE_EXCERPT && r.replyTo!.text.length <= QUOTE_TEXT);
+  assert.equal(r.replyTo!.text, kept);
 });

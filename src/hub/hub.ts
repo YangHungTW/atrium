@@ -5,7 +5,7 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFile
 import { execFileSync } from "node:child_process";
 import { join, resolve, sep } from "node:path";
 import type {
-  Account, AgentAdapter, AgentEvent, Attachment, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, PublicAttachment, PublicPlan, PublicTask, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, RoutineLast, NotGiven, Skill, Referral, Refusal, Report } from "../core/types.ts";
+  Account, AgentAdapter, AgentEvent, Attachment, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, PublicAttachment, PublicPlan, PublicTask, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, RoutineLast, NotGiven, Skill, Referral, Refusal, Report, ReplyTo } from "../core/types.ts";
 import { UploadError, type Uploads } from "./uploads.ts";
 import { refusedIn, rulesFor, type Refused } from "./refused.ts";
 import { due, nextRun, parseWhen, whenText } from "./routines.ts";
@@ -143,6 +143,32 @@ const PLATFORMS: Record<string, Platform> = { claude: "claude", "claude code": "
 
 /** How many notes of what the user has read are kept (see Hub.readBefore for what is older). */
 export const READ_KEPT = 3000;
+
+/** How much of a quoted message a reply keeps: one line for the page, and the words for whoever gets the reply (its head and tail when longer). */
+export const QUOTE_EXCERPT = 200;
+export const QUOTE_TEXT = 2000;
+const QUOTE_HEAD = 1500, QUOTE_TAIL = 300;
+
+/** A quoted message as it is put on a reply's card: one line, cut at QUOTE_EXCERPT characters. */
+export function excerptOf(text: string): string {
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length > QUOTE_EXCERPT ? `${one.slice(0, QUOTE_EXCERPT - 1)}…` : one;
+}
+
+/** A quoted message as it is given with a reply: whole up to QUOTE_TEXT characters, else its head and tail and how much is left out between. */
+export function quoteText(text: string): string {
+  const t = text.trim();
+  return t.length > QUOTE_TEXT ? `${t.slice(0, QUOTE_HEAD)}\n… (${t.length - QUOTE_HEAD - QUOTE_TAIL} characters left out) …\n${t.slice(-QUOTE_TAIL)}` : t;
+}
+
+/** The `n`th of the numbered questions in a message (from its number to the next one's), or undefined when it has no such number. */
+export function partOf(text: string, n: number): string | undefined {
+  const lines = text.split("\n"), num = (l: string) => /^\s*(?:[-*]\s*)?(?:\*\*)?(\d+)\s*[.)、．:：]/.exec(l)?.[1];
+  const at = lines.findIndex((l) => num(l) === String(n));
+  if (at < 0) return undefined;
+  const end = lines.findIndex((l, i) => i > at && num(l) !== undefined);
+  return lines.slice(at, end < 0 ? undefined : end).join("\n").trim();
+}
 
 export class Hub {
   #opts: HubOptions;
@@ -1597,8 +1623,6 @@ export class Hub {
 
   /** An instruction from the user to an office's manager, who splits and delegates it. With one manager the office need not be named. */
   instruct(text: string, office?: string, through = false, attachmentIds?: string[], inherited?: Attachment[]): Task {
-    const clean = String(text ?? "").trim();
-    const ids = attachmentIds?.length ? attachmentIds : undefined;
     // Resolve who receives the instruction before claiming uploads so a failed call leaves them unattached.
     const desk = this.desk;
     let assigneeId: string;
@@ -1617,6 +1641,83 @@ export class Hub {
       // What the front desk passed on is the user's wish in the desk's words: the page tells the two apart by this line.
       header = through ? "# Request from the user (through the front desk)" : "# Instruction from the user";
     }
+    return this.#request(assigneeId, header, text, attachmentIds, inherited);
+  }
+
+  /**
+   * The user's reply to a message of the conversation (a request, its answer, or a question asked
+   * with ask_user): it goes to whoever has to read it now, worked out from that message and not
+   * from the page, with the message kept as it was. `office`, when the page names one, must be
+   * where the reply goes: a reply is never quietly sent somewhere else. A quoted message that
+   * is not there sends nothing.
+   */
+  async instructReply(text: string, quote: { task?: string; part?: number; question?: string }, office?: string, attachmentIds?: string[]): Promise<Task> {
+    if (!String(text ?? "").trim() && !attachmentIds?.length) throw new UploadError(400, "say what you want or attach a file");
+    const { to, replyTo } = this.#replyTarget(quote);
+    if (office?.trim()) {
+      const named = this.#officeBy(office);
+      const goes = to === "desk" ? this.#officeId(this.desk!) : to.id;
+      if (named?.id !== goes) throw new Error(`that message belongs to ${to === "desk" ? `the front desk (${this.desk!.name})` : to.name}: a reply to it goes there, not to ${named?.name ?? office}`);
+    }
+    let lead: Employee;
+    if (to === "desk") lead = this.desk!;
+    else {
+      const got = await this.#lead(to);
+      if (!got.lead) throw new Error(`nobody could be hired for ${to.name}: ${got.why}`);
+      if (to.leaving) { to.leaving = undefined; this.#storeOffices(); }
+      lead = got.lead;
+    }
+    return this.#request(lead.id, lead.role === "desk" ? "# Request from the user" : "# Instruction from the user", text, attachmentIds, undefined, replyTo);
+  }
+
+  /**
+   * Where a reply to a message goes, and what of that message it keeps. What the front desk said
+   * goes to the front desk; anything else to the office it was said in, to whoever leads it
+   * now: work an office took over from another stays with the office that does it.
+   */
+  #replyTarget(quote: { task?: string; part?: number; question?: string }): { to: Office | "desk"; replyTo: ReplyTo } {
+    const part = quote.part;
+    if (part !== undefined && !(Number.isInteger(part) && part >= 1)) throw new Error("part is the number of a question, from 1");
+    const officeOf = (officeId: string | undefined, gone: string): Office => {
+      const o = this.#offices.get(officeId ?? MAIN_OFFICE);
+      if (!o) throw new Error(`${gone} was said in an office that is closed: say it to the front desk or to an office instead`);
+      return o;
+    };
+    if (quote.question !== undefined) {
+      const q = this.#questions.get(String(quote.question));
+      if (!q) throw new Error(`no question ${quote.question}: it may have been answered already`);
+      const asker = this.#employees.get(q.employeeId);
+      if (!asker) throw new Error("whoever asked that question has left");
+      const to: Office | "desk" = asker.role === "desk" ? "desk" : officeOf(asker.officeId, "that question");
+      const said = part !== undefined ? partOf(q.text, part) : undefined;
+      return { to, replyTo: { kind: "question", id: q.id, ...(part !== undefined ? { part } : {}), ...(asker.officeId ? { officeId: asker.officeId } : {}), from: asker.name, at: q.createdAt, excerpt: excerptOf(said ?? q.text), text: quoteText(q.text) } };
+    }
+    const t = this.#tasks.get(String(quote.task ?? ""));
+    if (!t) throw new Error(`no message ${quote.task ?? ""} to reply to`);
+    // A task is a request and, once it has ended, its answer: the answer is what is quoted when there is one.
+    const answered = Boolean(t.summary) && t.status !== "queued" && t.status !== "running";
+    const desk = (t.assigneeRole ?? this.#employees.get(t.assigneeId)?.role) === "desk";
+    if (desk && !this.desk) throw new Error("that was said to the front desk, which is not here now: say it to an office instead");
+    const to: Office | "desk" = desk ? "desk" : officeOf(t.officeId, "that message");
+    const root = t.forTask ? this.#tasks.get(t.forTask) : undefined;
+    const words = answered ? t.summary! : t.body.replace(/^# [^\n]*\n/, "");
+    const said = part !== undefined ? partOf(words, part) : undefined;
+    const asker = this.#employees.get(t.createdBy)?.name;
+    return {
+      to,
+      replyTo: {
+        kind: answered ? "answer" : "ask", id: t.id, ...(part !== undefined ? { part } : {}), ...(t.officeId ? { officeId: t.officeId } : {}),
+        from: answered ? (t.assigneeName ?? this.#employees.get(t.assigneeId)?.name ?? "") : (asker ?? "user"),
+        at: answered ? t.updatedAt : t.createdAt, excerpt: excerptOf(said ?? words), text: quoteText(words),
+        ...(answered ? { about: (t.createdBy === "hub" && root ? root : t).title } : {}),
+      },
+    };
+  }
+
+  /** A request of the user's, given to `assigneeId` under `header`. */
+  #request(assigneeId: string, header: string, text: string, attachmentIds?: string[], inherited?: Attachment[], replyTo?: ReplyTo): Task {
+    const clean = String(text ?? "").trim();
+    const ids = attachmentIds?.length ? attachmentIds : undefined;
     const taskId = randomUUID();
     let attachments: Attachment[] | undefined;
     if (ids) {
@@ -1629,14 +1730,14 @@ export class Hub {
     const title = clean ? clean.split("\n")[0].slice(0, 80) : attachments![0].name.slice(0, 80);
     // Keep the trailing newline when only files were attached so the user-message marker still matches cleanly.
     const body = `${header}\n${clean}`;
-    return this.assign({ id: taskId, assigneeId, title, body, attachments });
+    return this.assign({ id: taskId, assigneeId, title, body, attachments, replyTo });
   }
 
   /**
    * `forTask`: the user's request this follows from. Left out, work one employee gives another
    * belongs to whatever request the giver is answering at that moment; null says it belongs to none.
    */
-  assign(input: { id?: string; assigneeId: string; title: string; body?: string; createdBy?: string; meetingId?: string; planId?: string; itemId?: string; forTask?: string | null; report?: Report; attachments?: Attachment[] }): Task {
+  assign(input: { id?: string; assigneeId: string; title: string; body?: string; createdBy?: string; meetingId?: string; planId?: string; itemId?: string; forTask?: string | null; report?: Report; attachments?: Attachment[]; replyTo?: ReplyTo }): Task {
     const employee = this.#mustEmployee(input.assigneeId);
     const now = Date.now();
     const forTask = input.forTask === undefined ? this.#requestOf(input.createdBy) : input.forTask ?? undefined;
@@ -1648,6 +1749,7 @@ export class Hub {
       cwd: employee.cwd, meetingId: input.meetingId, planId: input.planId, itemId: input.itemId, createdAt: now, updatedAt: now,
       assigneeName: employee.name, assigneeRole: employee.role, officeId: employee.officeId, forTask, report: input.report,
       attachments: input.attachments?.length ? input.attachments.map((a) => ({ ...a })) : undefined,
+      ...(input.replyTo ? { replyTo: input.replyTo } : {}),
     };
     this.#tasks.set(task.id, task);
     this.#opts.store.saveTask(task);
