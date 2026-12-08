@@ -28,6 +28,7 @@ import { FORWARD_HEADERS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLo
 import { Terminals } from "./term.ts";
 import { Connections, impactOf, kinds, widens, type Launch } from "./connect.ts";
 import { previewFolder } from "./plugin-folder.ts";
+import { Plugins, digestOf } from "./plugins.ts";
 import { privateDataDir } from "./perms.ts";
 import { OAuth } from "./oauth.ts";
 import { Secrets } from "./secrets.ts";
@@ -249,6 +250,8 @@ export interface HubHttpDeps {
   port?: number;
   terminals?: Terminals;
   connections?: Connections;
+  /** The plugins added, and adding one (from GitHub or a folder of this Mac). */
+  plugins?: Plugins;
   mcpFile?: () => { everyone: Record<string, unknown>; posts: Record<string, unknown> };
   mcpPath?: string;
   relisten?: () => void;
@@ -383,6 +386,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     catalog: deps.connections?.catalog ?? [],
     // Remote MCP servers connected by their https address: the page offers one more (local only).
     remotes: deps.connections?.remotes ?? 0,
+    plugins: deps.plugins?.list ?? [],
     offices: hub.offices.map((o) => ({ id: o.id, name: o.name, standing: Boolean(o.standing), team: Boolean(o.team), group: Boolean(o.group), within: o.within ?? null })),
   });
 
@@ -698,7 +702,13 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       // with the user's own sign-in. From elsewhere, signed in: turned off and on, disconnected, and who uses it and which tools are open
       // made narrower; from this computer's own network also wider, and reconnected (noUpdate).
       // A plugin in a folder of this Mac, previewed: what it would add, what it leaves out and why (this computer only, see above).
-      if (name === "plugins" && id === "preview") return json(res, 200, { preview: previewFolder(String(body.path ?? "")) });
+      if (name === "plugins" && id === "preview") { const preview = previewFolder(String(body.path ?? "")); return json(res, 200, { preview, digest: digestOf(preview) }); }
+      if (name === "plugins" && (id === "github-preview" || id === "add")) {
+        if (!deps.plugins) return json(res, 400, { error: "no plugins configured" });
+        if (id === "github-preview") return json(res, 200, await deps.plugins.githubPreview(String(body.url ?? "")));
+        const added = await deps.plugins.add({ from: body.from, digest: body.digest, servers: body.servers, fields: body.fields });
+        return json(res, 200, { added, ...connectView(req, local) });
+      }
       if (name === "connections") {
         if (!deps.connections) return json(res, 400, { error: "no connections configured" });
         const rejectGroup = (offices: unknown, existing: readonly string[] = []) => {
@@ -874,7 +884,8 @@ function startMain(): void {
     if (moved.length) console.log(`moved from ${MCP_FILE} to connections, every tool closed: ${moved.join(", ")} (copy kept at ${backup})`);
   } catch (err: any) { console.error(err?.message ?? err); }
 
-  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, mcpFile, mcpPath: MCP_FILE, relisten, proxies: proxiesOf(process.env.ATRIUM_PROXIES), restart: { label: launchdLabel(), stop } });
+  const plugins = new Plugins({ store, connections });
+  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: proxiesOf(process.env.ATRIUM_PROXIES), restart: { label: launchdLabel(), stop } });
 
   server.on("error", (e: any) => {
     console.error(e?.code === "EADDRINUSE" ? `Port ${PORT} is taken (another hub, or another program): stop it, or set ATRIUM_PORT.` : `The hub could not listen: ${e?.message ?? e}`);
