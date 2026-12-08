@@ -229,6 +229,24 @@ export interface Blocked {
   run?: string;
 }
 
+/** A remote server's address, headers (kept as `header:<Name>` fields) and OAuth, checked: what cannot be connected is refused with why. */
+function remotePlan(input: { url: string; transport: string; headers?: Record<string, string>; oauth?: { scopes?: string[] } }): { url: string; fields: Record<string, string>; oauth: { oauth?: { scopes?: string[] } } } {
+  const url = String(input.url ?? "").trim();
+  const why = staticUrlProblem(url);
+  if (why) throw new Error(`${redactUrl(url) || "that address"} is not connected: ${why}`);
+  if (input.transport !== "http" && input.transport !== "sse") throw new Error("a remote server is spoken to over \"http\" (Streamable HTTP) or \"sse\" (the older HTTP+SSE)");
+  const fields: Record<string, string> = {};
+  for (const [key, value] of Object.entries(input.headers ?? {})) {
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(key) || OWN_HEADERS.test(key)) throw new Error(`"${key.slice(0, 64)}" is not a header that can be sent`);
+    const v = String(value ?? "").trim();
+    if (!v) continue;
+    if (/[\r\n\0]/.test(v) || v.length > 4096) throw new Error(`the value of ${key} cannot be sent as a header`);
+    fields[`header:${key}`] = v;
+  }
+  const scopes = input.oauth?.scopes?.map(String).filter((x) => /^[\x21-\x7e]{1,200}$/.test(x)).slice(0, 50);
+  return { url, fields, oauth: input.oauth ? { oauth: scopes?.length ? { scopes } : {} } : {} };
+}
+
 /** A word of a command the user pastes into Terminal: quoted when it has anything a shell would read. */
 const shellWord = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
@@ -754,21 +772,9 @@ export class Connections {
     const name = slug(String(input.name ?? ""));
     if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)) throw new Error("a connection's name is short: lowercase letters, digits and dashes, at most 40");
     if (this.#all.some((c) => c.name === name || c.source === `remote:${name}`)) throw new Error(`there is already a connection "${name}"`);
-    const url = String(input.url ?? "").trim();
-    const why = staticUrlProblem(url);
-    if (why) throw new Error(`${redactUrl(url) || "that address"} is not connected: ${why}`);
-    if (input.transport !== "http" && input.transport !== "sse") throw new Error("a remote server is spoken to over \"http\" (Streamable HTTP) or \"sse\" (the older HTTP+SSE)");
-    const fields: Record<string, string> = {};
-    for (const [key, value] of Object.entries(input.headers ?? {})) {
-      if (!/^[A-Za-z0-9-]{1,64}$/.test(key) || OWN_HEADERS.test(key)) throw new Error(`"${key.slice(0, 64)}" is not a header that can be sent`);
-      const v = String(value ?? "").trim();
-      if (!v) continue;
-      if (/[\r\n\0]/.test(v) || v.length > 4096) throw new Error(`the value of ${key} cannot be sent as a header`);
-      fields[`header:${key}`] = v;
-    }
-    const scopes = input.oauth?.scopes?.map(String).filter((x) => /^[\x21-\x7e]{1,200}$/.test(x)).slice(0, 50);
+    const { url, fields, oauth } = remotePlan(input);
     const plugin = input.plugin ? { id: String(input.plugin.id), server: String(input.plugin.server) } : undefined;
-    const remote: Remote = { url, transport: input.transport, ...(input.oauth ? { oauth: scopes?.length ? { scopes } : {} } : {}), ...(plugin ? { plugin } : {}) };
+    const remote: Remote = { url, transport: input.transport, ...oauth, ...(plugin ? { plugin } : {}) };
     const c: Connection = { id: randomBytes(4).toString("hex"), name, source: `remote:${name}`, fields, everyone: false, offices: [], tools: [], enabled: true, known: [], createdAt: Date.now(), remote };
     this.#all.push(c);
     await this.#look(c);
@@ -776,6 +782,31 @@ export class Connections {
     delete c.recheck;
     this.#save();
     return c.id;
+  }
+
+  /**
+   * A remote connection pointed somewhere else (a plugin updated: its address, headers or what it
+   * signs in with changed). Every tool is closed again and the headers it had are dropped, so that
+   * nothing signed for the old address is sent to the new one; `headers` are the ones the user
+   * filled in again. Who may use it is kept. Refused as addRemote refuses.
+   */
+  async replan(id: string, input: { url: string; transport: "http" | "sse"; headers?: Record<string, string>; oauth?: { scopes?: string[] } }): Promise<ConnectionView> {
+    const c = this.#find(id);
+    if (!c.remote) throw new Error(`${c.name} is not a remote connection`);
+    const { url, fields, oauth } = remotePlan(input);
+    this.#stop(c.id);
+    c.remote = { url, transport: input.transport, ...oauth, ...(c.remote.plugin ? { plugin: c.remote.plugin } : {}) };
+    c.fields = fields;
+    c.tools = [];
+    c.known = [];
+    delete c.recheck;
+    delete c.authError;
+    delete c.account;
+    await this.#look(c);
+    c.tools = [];
+    delete c.recheck;
+    this.#save();
+    return this.#view(c);
   }
 
   /** Where a remote server is, how it is spoken to and its headers: a `remote:` connection, or a server of the hub's MCP file given by its address. */

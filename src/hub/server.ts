@@ -705,9 +705,15 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       // made narrower; from this computer's own network also wider, and reconnected (noUpdate).
       // A plugin in a folder of this Mac, previewed: what it would add, what it leaves out and why (this computer only, see above).
       if (name === "plugins" && id === "preview") { const preview = previewFolder(String(body.path ?? "")); return json(res, 200, { preview, digest: digestOf(preview) }); }
-      if (name === "plugins" && (id === "github-preview" || id === "add")) {
+      // An added plugin's newer version: looked for and told how it differs (check); taken only when the user presses update, on this Mac.
+      if (name === "plugins" && (id === "github-preview" || id === "add" || id === "check" || id === "update")) {
         if (!deps.plugins) return json(res, 400, { error: "no plugins configured" });
         if (id === "github-preview") return json(res, 200, await deps.plugins.githubPreview(String(body.url ?? "")));
+        if (id === "check") return json(res, 200, await deps.plugins.check(String(body.id ?? "")));
+        if (id === "update") {
+          const updated = await deps.plugins.update({ id: body.id, sha: body.sha, fields: body.fields });
+          return json(res, 200, { updated, ...connectView(req, local) });
+        }
         const added = await deps.plugins.add({ from: body.from, digest: body.digest, servers: body.servers, fields: body.fields });
         return json(res, 200, { added, ...connectView(req, local) });
       }
@@ -888,7 +894,7 @@ function startMain(): void {
     if (moved.length) console.log(`moved from ${MCP_FILE} to connections, every tool closed: ${moved.join(", ")} (copy kept at ${backup})`);
   } catch (err: any) { console.error(err?.message ?? err); }
 
-  const plugins = new Plugins({ store, connections });
+  const plugins = new Plugins({ store, connections, signOut: (id) => oauth.revoke(id) });
   const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: proxiesOf(process.env.ATRIUM_PROXIES), restart: { label: launchdLabel(), stop } });
 
   server.on("error", (e: any) => {
