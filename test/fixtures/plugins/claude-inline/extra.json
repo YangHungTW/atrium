@@ -1,0 +1,6 @@
+{
+  "search": {
+    "type": "http",
+    "url": "https://search.tickets.example.com/mcp"
+  }
+}

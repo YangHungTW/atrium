@@ -1,0 +1,15 @@
+{
+  "name": "hunter",
+  "displayName": "Hunter",
+  "version": "0.2.0",
+  "description": "Find and verify professional email addresses.",
+  "variables": {
+    "type": "object",
+    "required": ["HUNTER_API_KEY"],
+    "properties": {
+      "HUNTER_API_KEY": { "type": "string", "title": "Hunter API key", "description": "From hunter.io, API settings." },
+      "REGION": { "type": "string", "title": "Region", "default": "eu" }
+    }
+  },
+  "mcpServers": "./mcp.json"
+}

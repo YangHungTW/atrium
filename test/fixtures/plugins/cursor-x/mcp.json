@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "x": {
+      "type": "http",
+      "url": "https://api.x.com/mcp",
+      "auth": {
+        "CLIENT_ID": "NGdZYmo4VVp2T1BnRG55NlExOGQ6MTpjaQ",
+        "scopes": ["tweet.read", "users.read", "offline.access"]
+      }
+    },
+    "x-proxy": {
+      "type": "http",
+      "url": "https://api.cursor.com/rest-mcp/x/mcp",
+      "auth": { "CLIENT_ID": "${CLIENT_ID}", "CLIENT_SECRET": "${CLIENT_SECRET:-}" }
+    }
+  }
+}
