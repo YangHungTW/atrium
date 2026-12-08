@@ -103,3 +103,101 @@ test("the line is said in both languages", () => {
   I18N.lang = "en";
   assert.equal(I18N.tr("Reply to Ines"), "Reply to Ines");
 });
+
+// ---- what a reply answers, on the reply -------------------------------------------------------
+type T = { id: string; status: string; createdBy: string; assigneeRole?: string; officeId?: string; forTask?: string; title?: string; body?: string; createdAt?: number; updatedAt?: number; assigneeName?: string; replyTo?: Sent };
+type Sent = { kind: "ask" | "answer" | "question"; id: string; part?: number; officeId?: string; from: string; at: number; excerpt: string };
+type Place = { key?: string; reach?: number; need?: string; office?: string; why?: string };
+const place = new Function(`${fn("replyPlace")}; return replyPlace;`)() as (r: Sent, tasks: T[], needs: { id: string }[], asked: T[], kin: Map<string, T[]>, inside: string | null, roomOf: (t: T) => string) => Place;
+const said = (kind: Sent["kind"], id: string, over: Partial<Sent> = {}): Sent => ({ kind, id, from: "Ines", at: 1000, excerpt: "first words", ...over });
+
+test("a reply goes to the piece of what it answers: the user's own words, the answer, or what a worker was given", () => {
+  const tasks: T[] = [
+    { id: "t1", status: "done", createdBy: "user", assigneeRole: "desk", officeId: "main" },
+    { id: "t2", status: "done", createdBy: "user", assigneeRole: "manager", officeId: "shop" },
+    { id: "m2", status: "done", createdBy: "hub", assigneeRole: "manager", officeId: "shop", forTask: "t2" },
+    { id: "w2", status: "done", createdBy: "e1", assigneeRole: "worker", officeId: "shop", forTask: "t2" },
+  ];
+  const asked = [tasks[1], tasks[0]], kin = new Map([["t2", [tasks[2], tasks[3]]]]), room = (t: T) => t.officeId ?? "main";
+  assert.deepEqual(place(said("ask", "t1"), tasks, [], asked, kin, null, room), { key: "q:t1", reach: 2 });
+  assert.deepEqual(place(said("answer", "t1"), tasks, [], asked, kin, null, room), { key: "a:t1", reach: 2 });
+  // What followed from a request is reached by drawing that request.
+  assert.deepEqual(place(said("answer", "m2"), tasks, [], asked, kin, null, room), { key: "a:m2", reach: 1 });
+  assert.deepEqual(place(said("answer", "w2"), tasks, [], asked, kin, null, room), { key: "p:w2", reach: 1 });
+});
+
+test("a reply to a message far up is reached by drawing as many requests as it takes", () => {
+  const asked: T[] = Array.from({ length: 60 }, (_, i) => ({ id: "t" + (60 - i), status: "done", createdBy: "user", officeId: "main" }));
+  assert.deepEqual(place(said("answer", "t20"), asked, [], asked, new Map(), null, () => "main"), { key: "a:t20", reach: 41 });
+});
+
+test("a message in another office's conversation says which; one cancelled or gone says why and is not gone to", () => {
+  const tasks: T[] = [
+    { id: "s1", status: "done", createdBy: "user", officeId: "shop" },
+    { id: "s2", status: "done", createdBy: "hub", officeId: "shop", forTask: "s1" },
+    { id: "x1", status: "cancelled", createdBy: "user", officeId: "main" },
+    { id: "r1", status: "done", createdBy: "routine", officeId: "main" },
+  ];
+  const room = (t: T) => t.officeId ?? "main";
+  // Looked at in Main: the shop's conversation has it (what followed from a request is in the request's office).
+  assert.deepEqual(place(said("answer", "s1"), tasks, [], [], new Map(), "main", room), { key: "a:s1", office: "shop" });
+  assert.deepEqual(place(said("answer", "s2"), tasks, [], [], new Map(), "main", room), { key: "a:s2", office: "shop" });
+  assert.match(place(said("answer", "x1"), tasks, [], [], new Map(), null, room).why ?? "", /cancelled/);
+  assert.match(place(said("answer", "gone"), tasks, [], [], new Map(), null, room).why ?? "", /not here any more/);
+  assert.match(place(said("answer", "r1"), tasks, [], [], new Map(), null, room).why ?? "", /not in this conversation/);
+  // A question is gone to while it waits on the user, on its card.
+  assert.deepEqual(place(said("question", "q1"), tasks, [{ id: "question:q1" }], [], new Map(), null, room), { need: "question:q1" });
+  assert.match(place(said("question", "q2"), tasks, [{ id: "question:q1" }], [], new Map(), null, room).why ?? "", /answered already/);
+});
+
+test("when only what a reply answers changes, only that reply's piece is drawn again", () => {
+  let note = "a";
+  const pieces = new Function("I18N", "from", "clock", "h", "workingPiece", "answerPiece", "askedPiece", "replyNote",
+    `${line("const OWN = ")}\n${line("const going = ")}\n${fn("pieces")}; return pieces;`)(
+    { lang: "en" }, () => "Ines", (ms: number) => "at" + ms, () => "passed", () => "w", () => "a", () => "q", () => note,
+  ) as (list: T[], kin: Map<string, T[]>, fresh: Set<string>) => { key: string; v: string }[];
+  const ask = (id: string, k: number, replyTo?: Sent): T => ({ id, status: "done", createdBy: "user", title: id, body: "# Request from the user\n" + id, createdAt: k, updatedAt: k + 1, summary: "x", replyTo } as T);
+  const list = [ask("t1", 1), ask("t2", 5, said("answer", "t1"))];
+  const before = pieces(list, new Map(), new Set());
+  note = "b"; // the message it answers was cancelled meanwhile
+  const after = pieces(list, new Map(), new Set());
+  assert.deepEqual(before.map((p) => p.key), after.map((p) => p.key));
+  const changed = before.filter((p, i) => p.v !== after[i].v).map((p) => p.key);
+  assert.deepEqual(changed, ["q:t2"]);
+});
+
+test("going to what a reply answers is a leap: drawn first, put in the middle, marked a moment; nothing passed is read by it", () => {
+  const jump = fn("jumpTo");
+  assert.match(jump, /if \(reach > chatShown\) chatShown = Math\.min\(reach, chatShown \+ CHAT_REACH\);/);
+  assert.match(jump, /chatAt\.bottom = false; leaps\+\+;\s*mendChat\(\);/, "a leap, as to the first answer not read, before anything is drawn");
+  // Scrolled there at once, not smoothly past everything between.
+  assert.doesNotMatch(jump, /smooth|scrollIntoView/);
+  assert.match(jump, /mark\.classList\.add\("flash"\);\s*setTimeout\(\(\) => mark\.classList\.remove\("flash"\), 1600\);/);
+  assert.match(jump, /"The message is further up: " \+ CHAT_REACH \+ " more were drawn\. Press the quote again to go on\."/);
+  // What was in view when the leap came is not read: seen only after the moment, and only with no leap meanwhile.
+  assert.match(fn("seeing"), /const leap = leaps;[\s\S]*leap !== leaps\) return;/);
+  const go = fn("toReply");
+  assert.match(go, /if \(at\.why\) return toast\(at\.why, true\);/);
+  assert.match(go, /if \(at\.office\) \{ chatJump = r; return go\(at\.office, null, "chat"\); \}/);
+  assert.match(page, /if \(chatJump && document\.getElementById\("thread"\)\) \{ const r = chatJump; chatJump = null; toReply\(r\); \}/);
+});
+
+test("the line above a reply says who and when and its first words; one that can not be gone to is no button, and says why", () => {
+  const line = fn("repliedTo");
+  assert.match(line, /h\("b", \{\}, "Reply to " \+ \(r\.from === "user" \? "you" : r\.from\)\), plain\(" " \+ clock\(r\.at\)\), ": "/);
+  assert.match(line, /plain\(r\.excerpt\)/, "what someone wrote is put as it is");
+  assert.match(line, /if \(at\.why\) return h\("div", \{ class: "replied gone" \}, said, h\("div", \{ class: "why" \}, at\.why\)\);/);
+  assert.match(line, /h\("button", \{ class: "replied", [^}]*onclick: \(\) => toReply\(r\) \}/);
+  assert.match(line, /"In " \+ where \+ ": press to go there"/);
+  assert.match(fn("askedPiece"), /h\("div", \{ class: "msg me" \}, t\.replyTo \? repliedTo\(t\.replyTo\) : null, h\("div", \{ class: "bubble" \}/);
+  assert.match(page, /^\.msg \.replied \{[^}]*min-height: 44px;/m);
+  assert.match(page, /^#chat \.msg \.replied \{ white-space: normal; \}/m, "two lines, not one cut off, on a phone too");
+  I18N.lang = "zh-TW";
+  assert.equal(I18N.tr("Reply to Ines"), "回覆 Ines");
+  assert.equal(I18N.tr("Reply to you"), "回覆 你");
+  assert.equal(I18N.tr("Point 2"), "第 2 題");
+  assert.equal(I18N.tr("In Shop: press to go there"), "在 Shop：點一下切過去");
+  assert.equal(I18N.tr("The message is further up: 150 more were drawn. Press the quote again to go on."), "原訊息還在更上面：已多載入 150 則，再點一次引用繼續找。");
+  for (const why of ["The message it answers is not here any more.", "The message it answers was cancelled; it cannot be gone to.", "The message it answers is not in this conversation.", "That question was answered already; it is no longer waiting on you."]) assert.notEqual(I18N.tr(why), why, why);
+  I18N.lang = "en";
+});

@@ -402,6 +402,10 @@ const I18N = (() => {
     "upload timed out": "上傳逾時", "request body exceeds {0}": "內容超過 {0}",
     // ---- files sent along with a message ----
     "Reply to {0}": "回覆 {0}", "Reply to your own message": "回覆你自己的訊息", "Goes to {0}": "會送給 {0}", "Point {#0}: ": "第 {0} 題：", "Cancel the reply": "取消回覆",
+    "Point {#0}": "第 {0} 題", "To the message": "到原訊息", "To the message, in {0}": "到原訊息（在 {0}）", "In {0}: press to go there": "在 {0}：點一下切過去",
+    "The message it answers is not here any more.": "原訊息已不在了。", "The message it answers was cancelled; it cannot be gone to.": "原訊息已取消，沒辦法跳過去。",
+    "The message it answers is not in this conversation.": "原訊息不在這段對話裡。", "That question was answered already; it is no longer waiting on you.": "那一題已經回答過，不在待你處理裡了。",
+    "The message is further up: {#0} more were drawn. Press the quote again to go on.": "原訊息還在更上面：已多載入 {0} 則，再點一次引用繼續找。",
     "Attach files": "附加檔案", "Try again": "重試", "Remove": "移除", "Download": "下載", "Show the picture": "看大圖",
     "Drop the files here to send them along": "把檔案放到這裡就會附上", "Wait until the files are up.": "檔案還在上傳，請稍候。",
     "Try the file that was not sent up again, or remove it.": "有檔案上傳失敗，請重試或移除。",

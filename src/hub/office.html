@@ -408,6 +408,14 @@ button.unquote { flex: none; width: 44px; height: 44px; min-height: 44px; paddin
 :root:lang(zh-TW) { --unread-w: 80px; }
 .msg .who { max-width: calc(100cqw - var(--unread-w) - 12px); overflow-wrap: anywhere; }
 /* A long answer that was read shows its beginning, and the way to all of it. */
+/* What a reply answers stands above it: who said it and when, and its first words, on two lines at most. Pressed, the
+   conversation goes to it, which is marked for a moment; one that can not be gone to says why, under it. */
+.msg .replied { display: block; max-width: 100%; min-height: 44px; margin: 0 0 4px; padding: 5px 10px; border: 0; border-left: 3px solid var(--accent); border-radius: 8px; background: var(--soft); color: var(--text); font-size: 13px; line-height: 1.4; text-align: left; }
+#chat .msg .replied { white-space: normal; }
+.msg .replied .said { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.msg .replied .why { color: var(--muted); font-size: 12px; }
+.msg .replied.gone { border-left-color: var(--line); color: var(--muted); }
+#thread .flash { outline: 2px solid var(--accent); outline-offset: 2px; }
 .msg .bubble.folded { max-height: 220px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .msg > button.fold { margin: 4px 6px 0; }
 .chip { position: relative; flex: none; display: flex; align-items: center; gap: 8px; height: 56px; max-width: 220px; padding: 6px 30px 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; }
@@ -960,6 +968,8 @@ function paint() {
   for (const el of document.querySelectorAll("textarea[data-grow]")) { grow(el); widened.observe(el); }
   settleChat(place);
   dodge();
+  // Come here for the message a reply answers: gone to now that this conversation is on the page.
+  if (chatJump && document.getElementById("thread")) { const r = chatJump; chatJump = null; toReply(r); }
   for (const [s, top] of scroll) { const p = document.querySelector(`pre[data-s="${CSS.escape(s)}"]`); if (p) p.scrollTop = top; }
   if (key && !stays) {
     const el = document.querySelector(`[data-k="${CSS.escape(key)}"]`);
@@ -2177,7 +2187,7 @@ function answerPiece(t, about) {
 }
 /** What the user asked, or what was passed on in their name. */
 function askedPiece(t) {
-  return OWN.test(t.body) ? h("div", { class: "msg me" }, h("div", { class: "bubble" }, t.body.replace(OWN, "") ? h("pre", {}, t.body.replace(OWN, "")) : null, filesOf(t)), h("div", { class: "when" }, clock(t.createdAt)))
+  return OWN.test(t.body) ? h("div", { class: "msg me" }, t.replyTo ? repliedTo(t.replyTo) : null, h("div", { class: "bubble" }, t.body.replace(OWN, "") ? h("pre", {}, t.body.replace(OWN, "")) : null, filesOf(t)), h("div", { class: "when" }, clock(t.createdAt)))
     // Not the user's own words: the desk passed it on, or another office asked and the user let it through.
     : h("div", { class: "passed" }, "→ " + from(t) + "：" + t.title);
 }
@@ -2192,7 +2202,7 @@ function pieces(list, kin, fresh) {
   const version = (...parts) => tongue + parts.join("|");
   const work = (t, at) => out.push({ key: "a:" + t.id, v: version("going", from(t), t.assigneeId), at, fresh: null, make: () => workingPiece(t) });
   const answer = (t, about) => out.push({ key: "a:" + t.id, v: version(t.status, t.updatedAt, clock(t.updatedAt), from(t), about || "", (t.summary || "").length), at: t.updatedAt, fresh: fresh.has(t.id) ? t.id : null, ended: true, make: () => answerPiece(t, about) });
-  const passed = (t, key, at) => out.push({ key, v: version(from(t), t.title, clock(at), OWN.test(t.body) ? t.body.length + ":" + (t.attachments || []).map((a) => a.id).join(",") : ""), at, fresh: null, make: key[0] === "q" ? () => askedPiece(t) : () => h("div", { class: "passed" }, "→ " + from(t) + "：" + t.title) });
+  const passed = (t, key, at) => out.push({ key, v: version(from(t), t.title, clock(at), OWN.test(t.body) ? t.body.length + ":" + (t.attachments || []).map((a) => a.id).join(",") : "", t.replyTo ? replyNote(t.replyTo) : ""), at, fresh: null, make: key[0] === "q" ? () => askedPiece(t) : () => h("div", { class: "passed" }, "→ " + from(t) + "：" + t.title) });
   for (const t of list) {
     passed(t, "q:" + t.id, t.createdAt);
     if (going(t)) work(t, late); else answer(t);
@@ -2381,6 +2391,76 @@ function toEnd() {
   chatAt.bottom = true; leaps++;
   el.scrollTop = el.scrollHeight;
   mendChat();
+}
+
+// ---- what a reply answers, on the reply ---------------------------------------------------
+// Above a reply stands what it answers, as the hub kept it when the reply was sent: who said it, when, and its first
+// words. Pressed, the conversation goes to that message, as it goes to the first answer not read: what lies between is
+// not read by passing it, and what is not drawn yet is drawn first. A message in another office's conversation is
+// gone to there; one that was cancelled, or is no longer anywhere, says so and is not pressed.
+/**
+ * Where the message a reply answers (`r`, the hub's replyTo) is now, as the office stands: the piece to go to (`key`,
+ * and `reach`, how many requests must be drawn for it), the question waiting on the user (`need`), the office whose
+ * conversation has it (`office`); or why it can not be gone to (`why`). `roomOf` gives a task's office as it is looked at.
+ */
+function replyPlace(r, tasks, needs, asked, kin, inside, roomOf) {
+  if (r.kind === "question") {
+    const need = needs.find((n) => n.id === "question:" + r.id);
+    return need ? { need: need.id } : { why: "That question was answered already; it is no longer waiting on you." };
+  }
+  const t = tasks.find((x) => x.id === r.id);
+  if (!t) return { why: "The message it answers is not here any more." };
+  if (t.status === "cancelled") return { why: "The message it answers was cancelled; it cannot be gone to." };
+  const key = (r.kind === "ask" ? (t.createdBy === "user" ? "q:" : "p:") : t.assigneeRole === "worker" ? "p:" : "a:") + t.id;
+  const reach = asked.findIndex((x) => x.id === t.id || (kin.get(x.id) || []).some((f) => f.id === t.id)) + 1;
+  if (reach) return { key, reach };
+  const room = roomOf((t.forTask && tasks.find((x) => x.id === t.forTask)) || t);
+  if (inside && room && room !== inside) return { key, office: room };
+  return { why: "The message it answers is not in this conversation." };
+}
+/** Where the message a reply answers is, in the office as it is now. */
+const replyAt = (r) => replyPlace(r, D.state.tasks, D.needs, askedOf("user"), kin(), inside, (t) => roomOf(officeOf(t)).id);
+/** All a reply's line is drawn from: when only it changes (the message it answers was cancelled), only that piece is drawn again. */
+function replyNote(r) { const at = replyAt(r); return JSON.stringify([r.kind, r.id, r.part ?? 0, r.from, r.at, r.excerpt, at.why || at.office || ""]); }
+/** The line above a reply: what it answers, pressed to go there; or, when it can not be gone to, why not. */
+function repliedTo(r) {
+  const at = replyAt(r), where = at.office ? D.office.offices.find((o) => o.id === at.office)?.name || at.office : null;
+  const said = h("div", { class: "said" }, h("b", {}, "Reply to " + (r.from === "user" ? "you" : r.from)), plain(" " + clock(r.at)), ": ", r.part ? ["Point " + r.part, plain(" ")] : null, plain(r.excerpt));
+  if (at.why) return h("div", { class: "replied gone" }, said, h("div", { class: "why" }, at.why));
+  return h("button", { class: "replied", title: where ? "To the message, in " + where : "To the message", onclick: () => toReply(r) }, said, where ? h("div", { class: "why" }, "In " + where + ": press to go there") : null);
+}
+/** A reply to go to once another office's conversation is on the page. */
+let chatJump = null;
+/** Go to the message a reply answers: in this conversation, in another office's, or to the question that waits. */
+function toReply(r) {
+  const at = replyAt(r);
+  if (at.why) return toast(at.why, true);
+  if (at.need) return toNeed(D.needs.find((n) => n.id === at.need));
+  if (at.office) { chatJump = r; return go(at.office, null, "chat"); }
+  jumpTo(at.key, at.reach);
+}
+/**
+ * To a piece of the conversation (`key`), drawn first when it is not (`reach`, as many requests as it takes, at most
+ * CHAT_REACH more at a time), put in the middle and marked for a moment. A leap, as to the first answer not read: what
+ * was in view before it is not read by it, and nothing in between is passed on the way.
+ */
+function jumpTo(key, reach) {
+  const el = document.getElementById("thread");
+  if (!el) return;
+  const far = reach > chatShown + CHAT_REACH;
+  if (reach > chatShown) chatShown = Math.min(reach, chatShown + CHAT_REACH);
+  chatAt.bottom = false; leaps++;
+  mendChat();
+  if (far) { el.scrollTop = 0; showJumps(); return toast("The message is further up: " + CHAT_REACH + " more were drawn. Press the quote again to go on.", true); }
+  const node = chatPieces.get(key);
+  if (!node || !node.isConnected) return toast("The message it answers is not in this conversation.", true);
+  const r = node.getBoundingClientRect(), view = el.getBoundingClientRect();
+  el.scrollTop += r.height < view.height ? r.top - view.top - (view.height - r.height) / 2 : r.top - view.top - 6;
+  const mark = node.querySelector(".bubble") || node;
+  mark.classList.add("flash");
+  setTimeout(() => mark.classList.remove("flash"), 1600);
+  holdChat(el);
+  showJumps();
 }
 /** The user is at the top of what is drawn, or asked for it: the requests before these are drawn above them, and what is looked at stays where it is. */
 function earlier() {
