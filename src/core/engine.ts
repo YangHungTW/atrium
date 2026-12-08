@@ -155,8 +155,12 @@ export interface Framework {
   /** Puts the engine's confirmation before the user ("waiting on you"); the answer goes back with `answer`. */
   ask(req: ReqRef, confirm: { confirmId: string; kind: string; title: string; choices: Choice[] }): void;
   withdraw(req: ReqRef, confirmId: string): void;
-  /** Runs a gate's command in each directory, as the hub runs a plan's gate, and says how it went. */
-  gate(req: ReqRef, command: string, dirs: string[]): Promise<{ passed: boolean; results: { dir: string; exitCode: number | null; timedOut: boolean; output: string }[] }>;
+  /**
+   * Runs a gate's command in each directory, as the hub runs a plan's gate, and says how it went:
+   * it stops at the first that fails, and when `signal` aborts (the run it cut short is not reported).
+   * `commit` is the plan-branch commit a directory was run at, in worktree mode.
+   */
+  gate(req: ReqRef, command: string, dirs: string[], opts?: { signal?: AbortSignal }): Promise<{ passed: boolean; results: { dir: string; commit?: string; exitCode: number | null; timedOut: boolean; output: string }[] }>;
 }
 
 /**

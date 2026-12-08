@@ -1,0 +1,174 @@
+// The built-in engine (src/engines/builtin.ts) decides a plan's flow; the hub stays the framework:
+// employees, tasks, the store, running a gate's command and every git and gh action.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { BuiltinEngine, Unsupported, itemBody, type BuiltinHost } from "../src/engines/builtin.ts";
+import { STAGE_KINDS } from "../src/core/engine.ts";
+import { Hub } from "../src/hub/hub.ts";
+import { Store } from "../src/hub/store.ts";
+import type { Employee, Plan, PlanItem } from "../src/core/types.ts";
+
+const source = (path: string) => readFileSync(fileURLToPath(new URL(`../src/${path}`, import.meta.url)), "utf8");
+
+const item = (id: string, over: Partial<PlanItem> = {}): PlanItem => ({ id, to: "Ann", title: `do ${id}`, body: `body of ${id}`, dependsOn: [], kind: "work", status: "planned", ...over });
+const plan = (items: PlanItem[], over: Partial<Plan> = {}): Plan => ({ id: "p1", title: "the plan", proposedBy: "m1", items, status: "running", createdAt: 0, updatedAt: 0, ...over });
+const worker = (name: string, cwd = `/w/${name}`): Employee => ({ id: `id-${name}`, name, role: "worker", platform: "claude", cwd, status: "idle" } as Employee);
+const manager = { id: "m1", name: "Mia", role: "manager", platform: "claude", cwd: "/", status: "idle" } as Employee;
+
+/**
+ * A host that records what the engine asked of it; `gate` answers with the exit codes given per
+ * directory. Like the hub, assigning an item of a plan the test `track`s queues it.
+ */
+function host(over: Partial<BuiltinHost> & { workers?: Employee[]; exits?: Record<string, number> } = {}) {
+  const workers = over.workers ?? [worker("Ann"), worker("Bob")];
+  const plans: Plan[] = [];
+  const did: { assigned: { assigneeId: string; title: string; body: string; itemId?: string }[]; saved: number; pushed: number; remembered: string[]; gated: string[] } = { assigned: [], saved: 0, pushed: 0, remembered: [], gated: [] };
+  const h: BuiltinHost = {
+    maxInFlight: 4,
+    employee: (id) => (id === manager.id ? manager : workers.find((w) => w.id === id)),
+    managerOf: () => manager,
+    byName: (name) => workers.find((w) => w.name === name),
+    attachmentsOf: () => undefined,
+    assign: (input) => {
+      did.assigned.push(input);
+      const queued = plans.find((p) => p.id === input.planId)?.items.find((i) => i.id === input.itemId);
+      if (queued) queued.status = "queued";
+      return { id: `t${did.assigned.length}` } as never; },
+    savePlan: () => { did.saved++; },
+    remember: (_p, what, i) => { did.remembered.push(`${what}:${i ?? ""}`); },
+    pushPr: () => { did.pushed++; },
+    gate: async (_req, command, dirs) => {
+      did.gated.push(...dirs);
+      const results = dirs.map((dir) => ({ dir, exitCode: over.exits?.[dir] ?? 0, timedOut: false, output: `${command} in ${dir}` }));
+      return { passed: results.every((r) => r.exitCode === 0), results };
+    },
+    ...over,
+  };
+  return { engine: new BuiltinEngine(h), did, track: (p: Plan) => (plans.push(p), p) };
+}
+const until = async (ok: () => boolean) => { for (let i = 0; i < 500 && !ok(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(ok(), "it did not get there"); };
+
+test("the flow is in src/engines/builtin.ts; git and gh stay in the hub", () => {
+  const hub = source("hub/hub.ts"), builtin = source("engines/builtin.ts");
+  for (const name of ["schedule", "startGate", "runGate", "reportPlan"]) assert.match(builtin, new RegExp(`^  (async )?#?${name}\\(plan: Plan`, "m"), name);
+  assert.match(builtin, /^export function itemBody\(plan: Plan, item: PlanItem\)/m);
+  for (const name of ["#itemBody", "#reportPlan", "#runGate"]) assert.ok(!hub.includes(name), `${name} is no longer in the hub`);
+  assert.match(hub, /^ {2}#schedule\(plan: Plan\): void \{\n {4}this\.#flow\(plan\)\.schedule\(plan\);\n {2}\}$/m, "the hub only hands scheduling to the engine");
+  for (const name of ["landPlan(", "openPr(", "#pushPr(", "mergePr(", "followPrs(", "landDesk(", "#integrate("]) assert.ok(hub.includes(`  ${name}`), `${name} stays in the hub`);
+  assert.doesNotMatch(builtin, /from "\.\.\/hub\/(git|gate)\.ts"|from "node:child_process"|tryGit|scratchWorktree|runCommand|#gh\(/, "the engine runs no git, gh or command itself");
+});
+
+test("info names the built-in engine and the seven stage kinds; what it has no use for is refused", async () => {
+  const { engine } = host();
+  const info = await engine.info();
+  assert.equal(info.engine, "builtin");
+  assert.equal(info.protocol, 1);
+  assert.deepEqual(info.stageKinds, [...STAGE_KINDS]);
+  for (const call of [() => engine.status(), () => engine.board(), () => engine.get(), () => engine.dispatch(), () => engine.decide(), () => engine.answer(), () => engine.report()]) {
+    await assert.rejects(call(), Unsupported);
+  }
+  await assert.rejects(async () => { for await (const _ of engine.events()) { /* none */ } }, /does not support events/);
+});
+
+test("schedule assigns what is ready, up to the cap; a failure blocks what rests on it; the manager hears once", () => {
+  const { engine, did, track } = host({ maxInFlight: 1 });
+  const p = track(plan([item("a"), item("b"), item("c", { dependsOn: ["a"], to: "Bob" })]));
+  engine.schedule(p);
+  assert.deepEqual(did.assigned.map((a) => a.itemId), ["a"], "one in flight at most");
+  assert.deepEqual(p.dirs, ["/w/Ann"]);
+  assert.equal(p.items[0].status, "queued");
+  engine.schedule(p);
+  assert.equal(did.assigned.length, 1);
+
+  p.items[0].status = "failed";
+  p.items[0].summary = "broke";
+  engine.schedule(p);
+  assert.deepEqual(did.assigned.map((a) => a.itemId), ["a", "b"], "the cap is counted again before c is looked at");
+  p.items[1].status = "done";
+  engine.schedule(p);
+  assert.equal(p.items[2].status, "blocked");
+  assert.equal(p.status, "blocked");
+  assert.deepEqual(did.remembered, ["item_failed:a"]);
+  assert.equal(did.pushed, 0, "nothing goes to a pull request from a stuck plan");
+  const report = did.assigned.at(-1)!;
+  assert.equal(report.assigneeId, manager.id);
+  assert.match(report.title, /^Plan stuck: the plan/);
+  assert.match(report.body, /- c "do c" \(Bob, .+\): blocked \(needs a\)/);
+});
+
+test("an item for nobody fails; a plan whose items are all done, without a gate, is done and goes to its pull request", () => {
+  const { engine, did } = host();
+  const p = plan([item("a", { to: "Zed" })]);
+  engine.schedule(p);
+  assert.equal(p.items[0].status, "failed");
+  assert.equal(p.items[0].summary, "no worker named Zed");
+
+  const done = plan([item("a", { status: "done" })]);
+  engine.schedule(done);
+  assert.equal(done.status, "done");
+  assert.equal(did.pushed, 1);
+  assert.match(did.assigned.at(-1)!.body, /No gate command ran for this plan/);
+});
+
+test("the gate runs through the framework once per directory, stops at the first failure, and decides the plan", async () => {
+  const { engine, did } = host({ exits: { "/w/Bob": 2 } });
+  const p = plan([item("a", { status: "done" })], { gate: "npm test", dirs: ["/w/Ann", "/w/Bob", "/w/Cy"] });
+  engine.schedule(p);
+  assert.equal(p.status, "gating");
+  assert.deepEqual(engine.gates, ["p1"]);
+  await until(() => p.status !== "gating");
+  assert.deepEqual(did.gated, ["/w/Ann", "/w/Bob"], "the third directory is not run after a failure");
+  assert.equal(p.status, "blocked");
+  assert.equal(p.gateRun?.status, "failed");
+  assert.deepEqual(did.remembered, ["gate_failed:"]);
+  assert.match(did.assigned.at(-1)!.body, /# Gate failed[\s\S]*in \/w\/Bob: exit 2[\s\S]*retry_item\(plan_id, "gate"\)/);
+  assert.deepEqual(engine.gates, []);
+
+  const ok = host();
+  const q = plan([item("a", { status: "done" })], { gate: "npm test", dirs: ["/w/Ann"] });
+  ok.engine.startGate(q);
+  await until(() => q.status !== "gating");
+  assert.equal(q.status, "done");
+  assert.equal(ok.did.pushed, 1);
+});
+
+test("a stopped gate decides nothing; a gate that cannot run fails the plan and says why", async () => {
+  let release!: () => void;
+  const { engine, did } = host({ gate: (_r, _c, dirs, o) => new Promise((res) => { release = () => res({ passed: true, results: dirs.map((dir) => ({ dir, exitCode: 0, timedOut: false, output: "" })) }); o?.signal?.addEventListener("abort", () => release()); }) });
+  const p = plan([item("a", { status: "done" })], { gate: "npm test", dirs: ["/w/Ann"] });
+  engine.startGate(p);
+  engine.stopGates();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(p.status, "gating", "it starts over on the next run");
+  assert.equal(did.assigned.length, 0);
+
+  const broken = host({ gate: async () => { throw new Error("no checkout"); } });
+  const q = plan([item("a", { status: "done" })], { gate: "npm test", dirs: ["/w/Ann"] });
+  broken.engine.startGate(q);
+  await until(() => q.status !== "gating");
+  assert.equal(q.status, "blocked");
+  assert.match(q.gateRun!.results[0].output, /the office could not run the gate: no checkout/);
+});
+
+test("itemBody gives a check the criteria of everything it rests on", () => {
+  const p = plan([item("a", { accept: ["A holds"] }), item("c", { kind: "check", dependsOn: ["a"], accept: ["C holds"] })]);
+  const body = itemBody(p, p.items[1]);
+  assert.match(body, /^Part of plan "the plan" \(item c, a check\)\./);
+  assert.match(body, /- \[a\] A holds\n- C holds/);
+  assert.match(body, /body of c$/);
+});
+
+test("an office that names no engine runs on the built-in one; one that names another is not run on it", () => {
+  const store = new Store(":memory:");
+  store.set("offices", [{ id: "pi", name: "Pi office", projects: [], engine: "pi-atrium" }]);
+  store.savePlan(plan([item("a", { to: "Nobody" })], { id: "main-plan", status: "proposed" }));
+  store.savePlan(plan([item("a", { to: "Nobody" })], { id: "pi-plan", status: "proposed", officeId: "pi" }));
+  const hub = new Hub({ store, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: () => { throw new Error("no agents here"); } });
+  hub.resolvePlan("main-plan", true);
+  const main = store.listPlans().find((p) => p.id === "main-plan")!;
+  assert.equal(main.items[0].status, "failed", "the built-in engine scheduled it");
+  assert.equal(main.status, "blocked");
+  assert.throws(() => hub.resolvePlan("pi-plan", true), /engine "pi-atrium"/);
+});
