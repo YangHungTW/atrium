@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
-import { Connections, impactOf, kinds, reads, widens, type Kind } from "../src/hub/connect.ts";
+import { Connections, impactOf, kinds, reads, widens, type Kind, type Launch } from "../src/hub/connect.ts";
 import { tmp } from "./repo.ts";
 
 /** A small MCP server: it reads mail, could send it, and says which secret it was started with. */
@@ -216,7 +216,7 @@ test("a service with accounts: one service, a connection per account found on th
   const hidden: Kind = { ...chat, id: "hidden", available: () => false };
   const c = new Connections({ store, file: () => ({}), kinds: [mail, chat, hidden], callMs: 5000 });
   try {
-    assert.deepEqual(c.catalog.map((x) => x.source), ["kind:mail", "kind:chat"], "what cannot run on this computer is not offered");
+    assert.deepEqual(c.catalog.map((x) => [x.source, Boolean(x.blocked)]), [["kind:mail", false], ["kind:chat", false], ["kind:hidden", true]], "what cannot run on this computer is listed all the same, with why");
     await assert.rejects(c.add({ source: "kind:mail", fields: { dir: "/etc" } }), /not one found on this computer/);
     const a = await c.add({ source: "kind:mail", fields: { dir: "/a/personal" } });
     assert.deepEqual([a.name, a.label, a.account], ["mail-personal", "Mail", "personal@example.com"]);
@@ -241,10 +241,38 @@ test("the built-in services: Gmail offers the accounts signed in on this compute
   assert.equal(gmail.name!({ dir: join(home, ".gmail-mcp-work") }), "gmail-work");
   assert.deepEqual(gmail.launch({ dir: "/x" }).env, { GMAIL_MCP_CONFIG_DIR: "/x" });
   assert.equal(line.available!(), false);
+  assert.deepEqual(line.blocked!(), { why: "This Mac does not have Yomi (LINE's connector) installed yet.", fix: "In Terminal on this Mac, run the command below, then reload this page.", run: `npm install --prefix ${join(data, "tools/yomi")} @rikaidev/yomi` });
   mkdirSync(join(data, "tools/yomi/node_modules/@rikaidev/yomi"), { recursive: true });
   writeFileSync(join(data, "tools/yomi/node_modules/@rikaidev/yomi/run.mjs"), "");
   assert.equal(line.available!(), true);
+  assert.equal(line.blocked!(), undefined);
   assert.match(line.launch({}).env!.YOMI_INDEX_DB_PATH, /connections\/line\/yomi-index\.db$/);
+});
+
+test("what cannot be connected on this computer is listed with why and what to do, and connecting or signing in to it says why", async () => {
+  const kept = new Map<string, unknown>(), script = server();
+  const store = { get: (k: string) => kept.get(k), set: (k: string, v: unknown) => void kept.set(k, structuredClone(v)) };
+  const why = { why: "This Mac does not have Yomi (LINE's connector) installed yet.", fix: "In Terminal on this Mac, run the command below, then reload this page.", run: "npm install --prefix /x/tools/yomi @rikaidev/yomi" };
+  const chat: Kind = {
+    id: "chat", label: "Chat", note: "", fields: [], launch: () => ({ command: process.execPath, args: [script] }), blocked: () => why,
+    signIn: { fields: [], again: () => ({}), start: async () => ({}) },
+  };
+  const old: Kind = { id: "old", label: "Old", note: "", fields: [], launch: () => ({ command: process.execPath, args: [script] }), available: () => false };
+  const file = { remote: { url: "https://mcp.example.com/mcp" }, empty: {}, local: { command: process.execPath, args: [script] } } as unknown as Record<string, Launch>;
+  const c = new Connections({ store, file: () => file, kinds: [chat, old], callMs: 5000 });
+  try {
+    const of = (source: string) => c.catalog.find((x) => x.source === source)!;
+    assert.deepEqual(of("kind:chat").blocked, why);
+    assert.deepEqual(of("kind:old").blocked, { why: "What this service runs with is not installed on this computer.", fix: "Install it on this computer, then reload this page." }, "a kind with only `available` still says why");
+    assert.deepEqual(of("file:remote").blocked, { why: "This is a remote (URL) MCP server.", fix: "Atrium cannot connect remote MCP servers yet. It can be connected here once that support is finished." });
+    assert.deepEqual(of("file:empty").blocked, { why: "Its entry in the hub's MCP file has no command to start it.", fix: "Give it a command in data/mcp.json, or take it out." });
+    assert.equal(of("file:local").blocked, undefined);
+    await assert.rejects(c.add({ source: "kind:chat" }), { message: why.why });
+    await assert.rejects(c.add({ source: "file:remote" }), { message: "This is a remote (URL) MCP server." });
+    assert.throws(() => c.signIn({ source: "kind:chat" }), { message: why.why });
+    assert.equal(c.list.length, 0, "nothing was connected");
+    assert.equal((await c.add({ source: "file:local" })).name, "local");
+  } finally { c.close(); }
 });
 
 const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(ok(), "it did not get there"); };

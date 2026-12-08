@@ -32,8 +32,10 @@ export interface Kind {
   launch(fields: Record<string, string>): Launch;
   /** What is done before it is started: its connector installed from the lockfile (connectors.ts). */
   prepare?: () => Promise<unknown>;
-  /** Whether it can be connected on this computer at all (what it runs with is installed). */
+  /** Whether it can be connected on this computer at all (what it runs with is installed). `blocked` says why not. */
   available?: () => boolean;
+  /** Why it cannot be connected on this computer, and what the user does about it; undefined: it can. */
+  blocked?: () => Blocked | undefined;
   /** A tool of its own that says whose account this is; the first mail address in its answer is shown on the page. */
   identify?: string;
   /** What a connection of it is called when the user gives no name. */
@@ -190,6 +192,29 @@ export function redact(line: string): string {
 /** What a connection writes to its error output that is kept in the hub's log: only lines about something going wrong. */
 const ERROR_LINE = /error|fail|exception|denied|refused|revoked|logged[ _-]?out|divested|expired|unauthori[sz]ed|forbidden|invalid|timed? ?out|warn/i;
 
+/** Why something cannot be connected here, for the page: the reason, what to do, and a command to run for it (if any). */
+export interface Blocked {
+  why: string;
+  fix: string;
+  run?: string;
+}
+
+/** A word of a command the user pastes into Terminal: quoted when it has anything a shell would read. */
+const shellWord = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+
+/** Why a kind cannot be connected on this computer: what it says, or (only `available`) that what it runs with is missing. */
+function blockedOf(k: Kind): Blocked | undefined {
+  return k.blocked?.() ?? ((k.available?.() ?? true) ? undefined : { why: "What this service runs with is not installed on this computer.", fix: "Install it on this computer, then reload this page." });
+}
+
+/** Why a server of the hub's MCP file cannot be started from here. */
+function fileBlocked(server: unknown): Blocked | undefined {
+  const s = (server ?? {}) as { command?: unknown; url?: unknown };
+  if (typeof s.command === "string" && s.command) return undefined;
+  if (typeof s.url === "string" && s.url) return { why: "This is a remote (URL) MCP server.", fix: "Atrium cannot connect remote MCP servers yet. It can be connected here once that support is finished." };
+  return { why: "Its entry in the hub's MCP file has no command to start it.", fix: "Give it a command in data/mcp.json, or take it out." };
+}
+
 export interface CatalogEntry {
   source: string;
   label: string;
@@ -201,6 +226,8 @@ export interface CatalogEntry {
   once: boolean;
   /** It can be signed in to from the page: what that asks for, and how a sign-in under way stands. */
   signIn?: { fields: SignIn["fields"]; now?: SignInState; device?: string; phoneEnd?: string | null };
+  /** It cannot be connected on this computer: listed all the same, with why and what to do. */
+  blocked?: Blocked;
 }
 
 /** What a page may see of a connection: everything but what signs it in. */
@@ -262,6 +289,12 @@ export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fet
       note: "Your LINE account, through Yomi. LINE lets one computer be signed in at a time: signing in here signs out LINE on any other computer.",
       fields: [],
       available: () => existsSync(yomi),
+      // How data/tools/yomi was made: a package.json of its own there, with Yomi installed into it by npm.
+      blocked: () => (existsSync(yomi) ? undefined : {
+        why: "This Mac does not have Yomi (LINE's connector) installed yet.",
+        fix: "In Terminal on this Mac, run the command below, then reload this page.",
+        run: `npm install --prefix ${shellWord(join(dataDir, "tools", "yomi"))} @rikaidev/yomi`,
+      }),
       signIn: {
         fields: [{ key: "phone", label: "Phone (first time only)", optional: true }],
         // Signed in again with the number Yomi kept, unless another is typed (the phone field, optional).
@@ -545,12 +578,16 @@ export class Connections {
   get catalog(): CatalogEntry[] {
     const of = (source: string) => this.#all.filter((c) => c.source === source);
     return [
-      ...this.#kinds.filter((k) => k.available?.() ?? true).map((k) => {
-        const mine = of(`kind:${k.id}`);
+      // What cannot be connected here is listed all the same, with why and what to do.
+      ...this.#kinds.map((k) => {
+        const mine = of(`kind:${k.id}`), blocked = blockedOf(k);
         const fields = k.fields.map((f) => ({ key: f.key, label: f.label, secret: f.secret, choices: f.choices?.().map((c) => ({ ...c, connected: mine.some((m) => m.fields[f.key] === c.value) })) }));
-        return { source: `kind:${k.id}`, label: k.label, note: k.note, fields, connected: mine.length, once: !k.fields.length, signIn: k.signIn && { fields: k.signIn.fields, now: this.#signing.get(`kind:${k.id}`), device: k.signIn.device, phoneEnd: this.#hints.get(`kind:${k.id}`)?.phoneEnd } };
+        return { source: `kind:${k.id}`, label: k.label, note: k.note, fields, connected: mine.length, once: !k.fields.length, signIn: k.signIn && { fields: k.signIn.fields, now: this.#signing.get(`kind:${k.id}`), device: k.signIn.device, phoneEnd: this.#hints.get(`kind:${k.id}`)?.phoneEnd }, ...(blocked ? { blocked } : {}) };
       }),
-      ...Object.keys(this.#opts.file()).map((name) => ({ source: `file:${name}`, label: name, note: "Set up on this computer, in the hub's MCP file.", fields: [], connected: of(`file:${name}`).length, once: true })),
+      ...Object.entries(this.#opts.file()).map(([name, server]) => {
+        const blocked = fileBlocked(server);
+        return { source: `file:${name}`, label: name, note: "Set up on this computer, in the hub's MCP file.", fields: [], connected: of(`file:${name}`).length, once: true, ...(blocked ? { blocked } : {}) };
+      }),
     ];
   }
 
@@ -583,6 +620,7 @@ export class Connections {
     const source = String(input.source ?? "");
     const entry = this.catalog.find((x) => x.source === source);
     if (!entry) throw new Error("that is not something this hub can connect");
+    if (entry.blocked) throw new Error(entry.blocked.why);
     const kind = this.#kinds.find((k) => `kind:${k.id}` === source);
     if (entry.once && entry.connected) throw new Error(`${entry.label} is already connected`);
     const given = Object.fromEntries(entry.fields.map((f) => [f.key, String(input.fields?.[f.key] ?? "").trim()]));
@@ -616,7 +654,9 @@ export class Connections {
     const again = input.id ? this.#find(String(input.id)) : undefined;
     const source = again?.source ?? String(input.source ?? "");
     const kind = this.#kinds.find((k) => `kind:${k.id}` === source);
-    if (!kind?.signIn || !(kind.available?.() ?? true)) throw new Error("that is not something signed in to from here");
+    if (!kind?.signIn) throw new Error("that is not something signed in to from here");
+    const blocked = blockedOf(kind);
+    if (blocked) throw new Error(blocked.why);
     if (this.#signing.get(source)?.state === "running") throw new Error(`a sign-in to ${kind.label} is under way`);
     const typed = Object.fromEntries(kind.signIn.fields.map((f) => [f.key, String(input.fields?.[f.key] ?? "").trim()]));
     // Signed in again: what the connection was made with, and what of the optional fields was typed (another phone number).
@@ -649,7 +689,7 @@ export class Connections {
   /** What is kept from earlier sign-ins, read again when it is older than hintMs (or `force`): for the page's checks. */
   async refreshHints(force = false): Promise<void> {
     const ms = this.#opts.hintMs ?? 30_000;
-    await Promise.all(this.#kinds.filter((k) => k.signIn?.hint && (k.available?.() ?? true)).map(async (k) => {
+    await Promise.all(this.#kinds.filter((k) => k.signIn?.hint && !blockedOf(k)).map(async (k) => {
       const source = `kind:${k.id}`, had = this.#hints.get(source);
       if (!force && had && Date.now() - had.at < ms) return;
       const got = await k.signIn!.hint!().catch(() => ({ phoneEnd: undefined }));

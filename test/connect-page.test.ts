@@ -9,7 +9,7 @@ import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
-import { Connections, type Kind } from "../src/hub/connect.ts";
+import { Connections, kinds as builtInKinds, type Kind } from "../src/hub/connect.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { tmp } from "./repo.ts";
 
@@ -449,4 +449,70 @@ test("the top of the page says what can be done from where; on a phone the butto
   }
   I18N.lang = "en";
   for (const key of keys) assert.equal(I18N.tr(key), key, "English is the key itself");
+});
+
+// ---- what cannot be connected on this computer: listed all the same, with why and what to do ----
+
+test("Yomi not installed: GET /api/connections lists LINE with why and what to do, and connecting it is refused with why", async () => {
+  const dir = tmp("atrium-connect-blocked-");
+  const store = new Store(join(dir, "atrium.sqlite"));
+  const uploads = new Uploads({ dir: join(dir, "uploads"), store });
+  const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
+  const connections = new Connections({ store, file: () => ({}), kinds: builtInKinds(join(dir, "data"), join(dir, "home")), callMs: 5000 });
+  const login = new Login(join(dir, "login.json"));
+  const hosts = new Set<string>();
+  const server = createHubHttpServer({ hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0, connections, isLocal: () => true, interfaces: () => [] });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const port = (server.address() as AddressInfo).port, base = `http://127.0.0.1:${port}`;
+  hosts.add(`127.0.0.1:${port}`);
+  try {
+    const got = await (await fetch(`${base}/api/connections`)).json() as { catalog: { source: string; blocked?: { why: string; fix: string; run?: string } }[] };
+    const line = got.catalog.find((x) => x.source === "kind:line");
+    assert.ok(line?.blocked?.why, "LINE is listed, with why");
+    assert.match(line.blocked.why, /Yomi/);
+    assert.ok(line.blocked.fix);
+    assert.equal(line.blocked.run, `npm install --prefix ${join(dir, "data", "tools", "yomi")} @rikaidev/yomi`);
+    for (const path of ["/api/connections", "/api/connections/signin"]) {
+      const res = await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ source: "kind:line" }) });
+      assert.equal(res.status >= 400, true, path);
+      assert.match((await res.json() as { error: string }).error, /Yomi \(LINE's connector\) installed/, path);
+    }
+  } finally {
+    await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });
+    store.close();
+  }
+});
+
+test("a card that cannot be connected here says it, with why, what to do and the command, in both languages; nothing to fill in or press", () => {
+  const page = hubFile("connect.html");
+  assert.match(page, /\.blocked pre\.run \{[^}]*word-break: break-all/, "the command wraps on a phone");
+  const x = { source: "kind:line", label: "LINE", note: "Your LINE account, through Yomi. LINE lets one computer be signed in at a time: signing in here signs out LINE on any other computer.", fields: [], connected: 0, once: true,
+    blocked: { why: "This Mac does not have Yomi (LINE's connector) installed yet.", fix: "In Terminal on this Mac, run the command below, then reload this page.", run: "npm install --prefix /a/data/tools/yomi @rikaidev/yomi" } };
+  const cardIn = (lang: string) => {
+    I18N.lang = lang;
+    const tr = (s: string) => I18N.tr(s);
+    const h = (tag: string, attrs: Record<string, unknown> | null, ...kids: unknown[]): Node => {
+      const own = String(attrs?.class ?? "").split(" ").includes("own") || tag === "code" || tag === "h2";
+      return { tag, attrs: attrs ?? {}, kids: (kids.flat(Infinity).filter((k) => k != null && k !== false) as (Node | string)[]).map((k) => (typeof k === "string" && !own ? tr(k) : k)), addEventListener() {} };
+    };
+    const D = { local: true, catalog: [x] };
+    return new Function("D", "h", "tr", "pill", "drafts", "busy", `${fnOf(page, "offer")}\nreturn offer;`)(D, h, tr, (t: string, k: string) => h("span", { class: "pill " + (k || "") }, t), new Map(), null)(x) as Node;
+  };
+  const zh = cardIn("zh-TW"), en = cardIn("en");
+  I18N.lang = "en";
+  assert.deepEqual([buttons(zh), all(zh).filter((n) => n.tag === "input" || n.tag === "select")], [[], []], "no Connect, nothing to fill in");
+  assert.match(text(zh), /這台電腦不能用/);
+  assert.match(text(zh), /原因：這台 Mac 還沒安裝 Yomi（LINE 的連接程式）。/);
+  assert.match(text(zh), /怎麼做：在這台 Mac 打開「終端機」，執行下面這行指令；裝好後重新整理這個頁面。/);
+  const code = all(zh).find((n) => n.tag === "code")!;
+  assert.equal(text(code), x.blocked.run, "the command is shown as it is, not translated");
+  assert.equal(all(zh).find((n) => n.kids.includes(code))!.tag, "pre");
+  assert.match(text(en), /cannot be used on this computer.*Why:This Mac does not have Yomi/);
+  for (const s of ["cannot be used on this computer", "Why:", "What to do:", x.blocked.why, x.blocked.fix, "This is a remote (URL) MCP server.",
+    "Atrium cannot connect remote MCP servers yet. It can be connected here once that support is finished.", "Its entry in the hub's MCP file has no command to start it.",
+    "Give it a command in data/mcp.json, or take it out.", "What this service runs with is not installed on this computer.", "Install it on this computer, then reload this page."]) {
+    I18N.lang = "zh-TW";
+    assert.match(I18N.tr(s), /[一-鿿]/, s);
+    I18N.lang = "en";
+  }
 });
