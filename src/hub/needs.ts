@@ -254,7 +254,7 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
   } else if (need.kind === "waiting") {
     throw new Error("answer it in the agent's own terminal: the office does not type into a question there");
   } else {
-    await hub.reply(ref, text);
+    await hub.reply(ref, text, "user");
   }
 }
 

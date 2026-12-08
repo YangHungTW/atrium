@@ -736,7 +736,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (name === "assign") return json(res, 200, hub.assign({ assigneeId: body.assigneeId, title: body.title, body: body.body }));
       if (name === "say") return json(res, 200, await hub.say(body.employeeId, body.text));
       if (name === "interrupt") return json(res, 200, await hub.interrupt(body.employeeId));
-      if (name === "reply") return json(res, 200, await hub.reply(body.questionId, body.text));
+      if (name === "reply") return json(res, 200, await hub.reply(body.questionId, body.text, "user"));
       if (name === "plan") return json(res, 200, hub.resolvePlan(body.planId, Boolean(body.approved), body.note, typeof body.gate === "string" ? body.gate : undefined));
       if (name === "gate") return json(res, 200, hub.rerunGate(body.planId, typeof body.gate === "string" ? body.gate : undefined));
       if (name === "cancel_plan") return json(res, 200, hub.cancelPlan(body.planId));

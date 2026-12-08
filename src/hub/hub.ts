@@ -144,6 +144,10 @@ const PLATFORMS: Record<string, Platform> = { claude: "claude", "claude code": "
 /** How many notes of what the user has read are kept (see Hub.readBefore for what is older). */
 export const READ_KEPT = 3000;
 
+/** A question that is closed, as it was asked: who asked (by name too, they may be gone), in which office, and what. */
+interface Answered { id: string; employeeId: string; from: string; desk?: true; officeId?: string; text: string; createdAt: number }
+const ANSWERED_KEPT = 200;
+
 /** How much of a quoted message a reply keeps: one line for the page, and the words for whoever gets the reply (its head and tail when longer). */
 export const QUOTE_EXCERPT = 200;
 export const QUOTE_TEXT = 2000;
@@ -193,6 +197,8 @@ export class Hub {
   #plans = new Map<string, Plan>();
   #relayCount = new Map<string, number>();
   #referrals: Referral[] = [];
+  /** Questions that are closed (answered, or their asker left), the newest ANSWERED_KEPT: a reply to one still finds its office. */
+  #answered: Answered[] = [];
   #refusals: Refusal[] = [];
   /** Merges an office's engine asked for: each only a card for the user (src/core/guard.ts). */
   #mergeAsks: MergeAsk[] = [];
@@ -270,6 +276,7 @@ export class Hub {
     this.#memory = opts.store.get<Record<string, string>>("memory") ?? {};
     this.#skills = opts.store.get<Skill[]>("skills") ?? [];
     this.#referrals = opts.store.get<Referral[]>("referrals") ?? [];
+    this.#answered = opts.store.get<Answered[]>("answered") ?? [];
     this.#refusals = opts.store.get<Refusal[]>("refusals") ?? [];
     this.#mergeAsks = opts.store.get<MergeAsk[]>("mergeAsks") ?? [];
     for (const o of opts.store.get<Office[]>("offices") ?? []) if (o?.id && o.id !== MAIN_OFFICE) this.#offices.set(o.id, o);
@@ -1346,9 +1353,7 @@ export class Hub {
     this.#waitingSince.delete(id);
     for (const q of [...this.#questions.values()]) {
       if (q.employeeId !== id) continue; // nobody is left to hear the answer
-      this.#questions.delete(q.id);
-      this.#opts.store.deleteQuestion(q.id);
-      this.#events.emit({ type: "question_resolved", id: q.id });
+      this.#closeQuestion(q);
     }
     for (const t of this.#tasks.values())
       if (t.assigneeId === id && (t.status === "queued" || t.status === "running")) this.#updateTask(t, { status: "cancelled" });
@@ -1665,6 +1670,9 @@ export class Hub {
       const goes = to === "desk" ? this.#officeId(this.desk!) : to.id;
       if (named?.id !== goes) throw new Error(`that message belongs to ${to === "desk" ? `the front desk (${this.desk!.name})` : to.name}: a reply to it goes there, not to ${named?.name ?? office}`);
     }
+    // A question still waiting for its answer: this is the answer, to whoever asked it.
+    const q = quote.question !== undefined ? this.#questions.get(String(quote.question)) : undefined;
+    if (q && this.#employees.has(q.employeeId)) return this.#answerQuestion(q, text, replyTo, attachmentIds);
     let lead: Employee;
     if (to === "desk") lead = this.desk!;
     else {
@@ -1674,6 +1682,32 @@ export class Hub {
       lead = got.lead;
     }
     return this.#request(lead.id, lead.role === "desk" ? "# Request from the user" : "# Instruction from the user", text, attachmentIds, undefined, replyTo);
+  }
+
+  /**
+   * The user's answer to an open question, given by quoting it: delivered as the answer, and kept
+   * in the conversation as what the user said, so that they see which question they answered.
+   * It asks nothing of whoever asked: it is done as soon as it is said, and read by the user.
+   */
+  async #answerQuestion(q: Question, text: string, replyTo: ReplyTo, attachmentIds?: string[]): Promise<Task> {
+    const asker = this.#mustEmployee(q.employeeId), clean = String(text ?? "").trim(), now = Date.now();
+    const id = randomUUID();
+    let attachments: Attachment[] | undefined;
+    if (attachmentIds?.length) {
+      if (!this.#opts.uploads) throw new UploadError(400, "this hub does not accept file attachments");
+      attachments = this.#opts.uploads.claim(attachmentIds, id);
+    }
+    await this.reply(q.id, clean, "user", attachments);
+    const task: Task = {
+      id, title: (clean ? clean.split("\n")[0] : attachments![0].name).slice(0, 80), body: `${asker.role === "desk" ? "# Request from the user" : "# Instruction from the user"}\n${clean}`,
+      assigneeId: asker.id, status: "done", createdBy: "user", cwd: asker.cwd, createdAt: now, updatedAt: now,
+      assigneeName: asker.name, assigneeRole: asker.role, officeId: asker.officeId, ...(attachments?.length ? { attachments } : {}), replyTo,
+    };
+    this.#tasks.set(task.id, task);
+    this.#opts.store.saveTask(task);
+    this.#events.emit({ type: "task", task });
+    this.markRead([task.id]);
+    return task;
   }
 
   /**
@@ -1690,13 +1724,15 @@ export class Hub {
       return o;
     };
     if (quote.question !== undefined) {
-      const q = this.#questions.get(String(quote.question));
-      if (!q) throw new Error(`no question ${quote.question}: it may have been answered already`);
-      const asker = this.#employees.get(q.employeeId);
-      if (!asker) throw new Error("whoever asked that question has left");
-      const to: Office | "desk" = asker.role === "desk" ? "desk" : officeOf(asker.officeId, "that question");
+      // Still open, or closed and kept: the same question either way, asked in the same office.
+      const open = this.#questions.get(String(quote.question)), asker = open && this.#employees.get(open.employeeId);
+      const q: Answered | undefined = open && asker
+        ? { id: open.id, employeeId: asker.id, from: asker.name, ...(asker.role === "desk" ? { desk: true as const } : {}), ...(asker.officeId ? { officeId: asker.officeId } : {}), text: open.text, createdAt: open.createdAt }
+        : this.#answered.find((a) => a.id === String(quote.question));
+      if (!q) throw new Error(`no question ${quote.question} to reply to`);
+      const to: Office | "desk" = q.desk && this.desk ? "desk" : officeOf(q.desk ? MAIN_OFFICE : q.officeId, "that question");
       const said = part !== undefined ? partOf(q.text, part) : undefined;
-      return { to, replyTo: { kind: "question", id: q.id, ...(part !== undefined ? { part } : {}), ...(asker.officeId ? { officeId: asker.officeId } : {}), from: asker.name, at: q.createdAt, excerpt: excerptOf(said ?? q.text), text: quoteText(q.text) } };
+      return { to, replyTo: { kind: "question", id: q.id, ...(part !== undefined ? { part } : {}), ...(q.officeId ? { officeId: q.officeId } : {}), from: q.from, at: q.createdAt, excerpt: excerptOf(said ?? q.text), text: quoteText(q.text) } };
     }
     const t = this.#tasks.get(String(quote.task ?? ""));
     if (!t) throw new Error(`no message ${quote.task ?? ""} to reply to`);
@@ -1985,14 +2021,25 @@ export class Hub {
     this.#events.emit({ type: "plan", plan });
   }
 
-  /** The user's reply to an ask_manager question is delivered as a follow-up instruction. */
-  async reply(questionId: string, text: string): Promise<void> {
+  /** The answer to a question asked with ask_user or ask_manager, delivered as a follow-up instruction; `by` is who answered it. */
+  async reply(questionId: string, text: string, by: "user" | "manager" = "user", attachments?: Attachment[]): Promise<void> {
     const q = this.#questions.get(questionId);
     if (!q) throw new Error(`unknown question ${questionId}`);
-    this.#questions.delete(questionId);
-    this.#opts.store.deleteQuestion(questionId);
-    this.#events.emit({ type: "question_resolved", id: questionId });
-    await this.#tell(q.employeeId, text, `Answer from the manager to your question "${q.text}":\n${text}`);
+    this.#closeQuestion(q);
+    await this.#tell(q.employeeId, text, [`Answer from the ${by} to your question "${q.text}":\n${text}`, ...this.#attachmentsBlock(attachments)].join("\n"));
+  }
+
+  /** A question nobody waits for an answer to any more: kept as it was asked, for a reply that quotes it later. */
+  #closeQuestion(q: Question): void {
+    this.#questions.delete(q.id);
+    this.#opts.store.deleteQuestion(q.id);
+    const asker = this.#employees.get(q.employeeId);
+    if (asker) {
+      const kept: Answered = { id: q.id, employeeId: q.employeeId, from: asker.name, ...(asker.role === "desk" ? { desk: true as const } : {}), ...(asker.officeId ? { officeId: asker.officeId } : {}), text: q.text, createdAt: q.createdAt };
+      this.#answered = [...this.#answered.filter((a) => a.id !== q.id), kept].slice(-ANSWERED_KEPT);
+      this.#opts.store.set("answered", this.#answered);
+    }
+    this.#events.emit({ type: "question_resolved", id: q.id });
   }
 
   // ---- office tools (called by agents through the MCP bridge) -----------
@@ -2224,7 +2271,7 @@ export class Hub {
     if (from.role !== "manager") return "Only the manager can answer questions.";
     const q = this.#questions.get(questionId) ?? [...this.#questions.values()].find((x) => x.id.startsWith(questionId));
     if (!q) return `No open question ${questionId}.`;
-    void this.reply(q.id, text).catch(() => {});
+    void this.reply(q.id, text, "manager").catch(() => {});
     return `Answer delivered to ${this.#employees.get(q.employeeId)?.name ?? "the worker"}.`;
   }
 

@@ -213,3 +213,45 @@ test("the reminder settings are kept: a hub started again on the same store has 
     assert.deepEqual(make().settings.reminders, { thresholds: [2, 9], staleHours: 12, repeatHours: 1, quiet: { from: "23:00", to: "07:30" }, banner: false, mac: false });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("an answer is said to come from whoever gave it: the user on the card, the manager with answer_question", async () => {
+  const { hub, adapters, m, w } = await office();
+  hub.askManager(m!.id, "Which database?");
+  await answerNeed(hub, needs(hub).find((n) => n.kind === "question")!.id, "SQLite");
+  assert.match(adapters[0].prompts.at(-1)!, /^Answer from the user to your question "Which database\?":\nSQLite$/);
+  hub.askManager(w.id, "Which port?");
+  const q = hub.snapshot().questions[0];
+  assert.match(hub.answerQuestion(m!.id, q.id, "5432"), /Answer delivered to Kai/);
+  await new Promise((r) => setImmediate(r));
+  assert.match(adapters[1].prompts.at(-1)!, /^Answer from the manager to your question "Which port\?":\n5432$/);
+});
+
+test("replying to an open question in the conversation answers it; one answered already goes to whoever leads its office now", async () => {
+  const { hub, adapters, m } = await office();
+  const before = adapters[0].prompts.length;
+  hub.askManager(m!.id, "Two things:\n1. Which database?\n2. Which port?");
+  const q = hub.snapshot().questions[0];
+  assert.equal(needs(hub).filter((n) => n.kind === "question").length, 1);
+  const t = await hub.instructReply("1 SQLite, 2 5432", { question: q.id, part: 1 });
+  // Delivered as the answer, with the question, from the user: no new turn of work is queued for it.
+  assert.match(adapters[0].prompts.at(-1)!, /^Answer from the user to your question "Two things:\n1\. Which database\?\n2\. Which port\?":\n1 SQLite, 2 5432$/);
+  assert.equal(adapters[0].prompts.length, before + 1);
+  assert.equal(hub.snapshot().questions.length, 0);
+  assert.deepEqual(needs(hub).filter((n) => n.kind === "question"), []);
+  // In the conversation: what the user said, done, quoting the question, and nothing new to read.
+  const kept = hub.snapshot().tasks.find((x) => x.id === t.id)!;
+  assert.deepEqual([kept.status, kept.createdBy, kept.assigneeId, kept.body], ["done", "user", m!.id, "# Instruction from the user\n1 SQLite, 2 5432"]);
+  assert.deepEqual([kept.replyTo!.kind, kept.replyTo!.id, kept.replyTo!.from, kept.replyTo!.part, kept.replyTo!.excerpt], ["question", q.id, "Mori", 1, "1. Which database?"]);
+  assert.ok(hub.read.includes(t.id));
+
+  // Answered already: a reply to it is new work for whoever leads that office now.
+  const again = await hub.instructReply("make it 5433", { question: q.id });
+  assert.equal(again.assigneeId, m!.id);
+  assert.equal(again.replyTo!.kind, "question");
+  // Mori ends the turn the answer started; the reply is the next one.
+  adapters[0].events.emit({ type: "done", stopReason: "end_turn" });
+  adapters[0].events.emit({ type: "status", status: "idle" });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(adapters[0].prompts.at(-1)!, /# Replying to\nThe user is replying to Mori's question of [\s\S]*# Instruction from the user\nmake it 5433/);
+  await assert.rejects(hub.instructReply("x", { question: "never-asked" }), /no question never-asked/);
+});

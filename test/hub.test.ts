@@ -146,7 +146,7 @@ test("ask_manager pauses on the user; reply is delivered as a follow-up prompt",
   hub.askManager(e.id, "Which database?");
   const q = hub.snapshot().questions[0];
   await hub.reply(q.id, "SQLite");
-  assert.match(adapters[0].prompts.at(-1)!, /Answer from the manager.*Which database\?[\s\S]*SQLite/);
+  assert.match(adapters[0].prompts.at(-1)!, /Answer from the user.*Which database\?[\s\S]*SQLite/);
   assert.equal(hub.snapshot().questions.length, 0);
 });
 

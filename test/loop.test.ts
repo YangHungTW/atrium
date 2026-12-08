@@ -300,7 +300,7 @@ test("an open question and what the user put aside are still there after a resta
   const open = needs(again.hub);
   assert.deepEqual(open.map((n) => n.text), ["Which database?"]);
   await answerNeed(again.hub, q1.id, "SQLite");
-  assert.match(again.adapters[0].prompts.at(-1)!, /Answer from the manager to your question "Which database\?":\nSQLite/);
+  assert.match(again.adapters[0].prompts.at(-1)!, /Answer from the user to your question "Which database\?":\nSQLite/);
   assert.equal(store.listQuestions().length, 1, "the answered one is gone, the one put aside is still kept");
   await again.hub.fire(w.id);
   assert.equal(store.listQuestions().length, 0, "nobody is left to hear the answer");
