@@ -71,6 +71,7 @@ h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-tra
 .tool.off { opacity: 0.55; cursor: not-allowed; }
 .tool:first-of-type { border-top: 0; }
 .tool code { font: 13px var(--mono); white-space: nowrap; }
+.blocked .why { overflow-wrap: anywhere; } .blocked .why b { margin-right: 0.3em; } .blocked pre.run { word-break: break-all; user-select: all; }
 .tool .desc { flex: 1 1 200px; min-width: 0; }
 .signed-out { flex-basis: 100%; color: var(--bad); }
 .signin-top > * + * { margin-top: 8px; }
@@ -506,6 +507,13 @@ function connection(c) {
 }
 
 function offer(x) {
+  // It cannot be connected on this computer: why, and what to do about it, instead of what to fill in.
+  if (x.blocked) return h("section", { class: "card blocked" },
+    h("div", { class: "row" }, h("h2", {}, x.label), x.connected ? pill(x.once ? "connected" : tr(x.connected + " connected"), "ok") : null, pill("cannot be used on this computer", "warn")),
+    h("div", { class: "muted small" }, x.note),
+    h("div", { class: "why" }, h("b", {}, "Why:"), x.blocked.why),
+    h("div", { class: "why" }, h("b", {}, "What to do:"), x.blocked.fix),
+    x.blocked.run ? h("pre", { class: "run" }, h("code", {}, x.blocked.run)) : null);
   const key = (f) => "f-" + x.source + "-" + f, val = (f) => drafts.get(key(f)) || "";
   const free = x.fields.flatMap((f) => (f.choices || []).filter((c) => !c.connected));
   const full = x.once ? x.connected > 0 : x.fields.some((f) => f.choices) && !free.length;
