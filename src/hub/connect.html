@@ -465,10 +465,13 @@ function connection(c) {
       gone ? pill("disconnected", "warn") : !c.enabled ? pill("off") : c.authError ? pill("signed out", "bad") : c.error ? pill("does not start", "bad") : pill(tr(c.tools.length + " of " + c.known.length + " tools open"), c.tools.length ? "ok" : "warn"),
       gone ? null : scopePill,
       c.migrated && !c.tools.length && !gone ? pill("Moved here: open its tools one by one", "warn") : null,
+      c.recheck?.length && !gone ? pill("Look again: its tools changed", "warn") : null,
       c.authError ? h("span", { class: "signed-out small" }, signedOutWhy(c)) : null),
     signInAgain(c),
     // The service's own words, unless they only say it is signed out, which is said above in the user's.
     c.error && !c.authError ? h("div", { class: "note bad own" }, c.error) : null,
+    c.remote ? h("div", { class: "muted small" }, h("code", { class: "own" }, c.remote.url), " · ", c.remote.transport === "sse" ? "HTTP+SSE (older)" : "Streamable HTTP") : null,
+    c.recheck?.length ? h("div", { class: "note warn small" }, "The service changed what it says of a tool that was open, or added one: those are closed until you look at them again. Tick what you want open; saving the tools counts as looked at.") : null,
     note && !note.signin ? h("div", { class: "note card-note" + (note.bad ? " bad" : "") }, note.text) : null,
 
     h("h3", {}, "Who may use it"),
@@ -492,7 +495,7 @@ function connection(c) {
     h("div", { class: "muted small" }, c.source.startsWith("kind:") ? "Only what reads is opened when a service is connected. A tool that changes something (sends, deletes, marks) is opened here, by you." : "Nothing is opened by itself on a server the office does not know: open each tool here, by you. What it says of its own tools is not taken on trust."),
     c.known.length ? h("div", {}, c.known.map((t) => h("label", { class: "tool" + (can || c.tools.includes(t.name) ? "" : " off"), onclick: can || c.tools.includes(t.name) ? null : explainReadOnly },
       h("input", { type: "checkbox", checked: c.tools.includes(t.name), disabled: !(can || c.tools.includes(t.name)), onchange: async (e) => { if (e.target.checked && !t.reads && !await ask("Open " + t.name + " on " + c.name + "? It can change things in that account, and whoever may use this connection may then use it without asking you.")) { e.target.checked = false; return; } queueUpdate(c.id, (cur) => ({ tools: flip(cur.tools, t.name, e.target.checked) })); } }),
-      h("code", {}, t.name), t.reads ? null : pill("changes things", "warn"), h("span", { class: "muted own desc" }, t.description)))) : h("div", { class: "muted" }, "It has not said what it offers yet. Test it."),
+      h("code", {}, t.name), t.reads ? null : pill("changes things", "warn"), c.recheck?.includes(t.name) ? pill("look again", "warn") : null, h("span", { class: "muted own desc" }, t.description)))) : h("div", { class: "muted" }, "It has not said what it offers yet. Test it."),
 
     // Turning off, disconnecting and reconnecting are on every card from anywhere; what cannot be done from here is drawn too, with why and where.
     h("div", { class: "actions" },
@@ -543,6 +546,35 @@ function offer(x) {
     signing(x),
     // While it signs in, connecting it by hand waits: what is connected comes of the sign-in.
     x.signIn?.now?.state === "running" ? null : D.local && !full ? h("div", { class: "row" }, inputs, h("button", { class: "primary", disabled: busy === x.source, onclick: add }, busy === x.source ? "Connecting…" : x.connected ? "Connect another" : "Connect")) : null);
+}
+
+/**
+ * A remote MCP server by its https address: a third party's, so every tool starts closed and
+ * what it says of its own tools is not believed. Added on the Mac that runs Atrium only.
+ */
+function remoteOffer() {
+  const key = (f) => "r-" + f, val = (f) => drafts.get(key(f)) || "";
+  const input = (f, label, type = "text") => {
+    const el = h("input", { class: "grow", type, autocomplete: "off", "aria-label": label, value: val(f) });
+    el.placeholder = tr(label);
+    el.addEventListener("input", () => drafts.set(key(f), el.value));
+    return el;
+  };
+  const transport = h("select", { "aria-label": "Transport" }, [["http", "Streamable HTTP"], ["sse", "HTTP+SSE (older)"]].map(([v, label]) => h("option", { value: v, selected: (val("transport") || "http") === v }, label)));
+  transport.addEventListener("change", () => drafts.set(key("transport"), transport.value));
+  const add = () => act("remote", () => api("/api/connections", {
+    source: "remote", name: val("name"), url: val("url"), transport: val("transport") || "http",
+    headers: val("header") && val("value") ? { [val("header")]: val("value") } : undefined,
+  }).then((r) => { for (const k of [...drafts.keys()]) if (k.startsWith("r-")) drafts.delete(k); const made = r.connections.at(-1); if (made) shown.add(made.id); return r; }), "Connected, with every tool closed. Open the tools you want on its card.");
+  return h("section", { class: "card remote-offer" },
+    h("div", { class: "row" }, h("h2", {}, "Remote MCP (HTTPS address)"), D.remotes ? pill(tr(D.remotes + " connected"), "ok") : null),
+    h("div", { class: "note warn small" }, "A third party's service: every tool starts closed, and what it says of its own tools (that one only reads) is not taken on trust."),
+    h("div", { class: "muted small" }, "Only https addresses of public services are reached: not this computer, not your home network."),
+    D.local
+      ? [h("div", { class: "row" }, input("name", "Name"), input("url", "https:// address of the MCP server", "url"), transport),
+        h("div", { class: "row" }, input("header", "Header name (optional), e.g. Authorization"), input("value", "Its value (kept on this Mac, never shown)", "password"),
+          h("button", { class: "primary", disabled: busy === "remote", onclick: add }, busy === "remote" ? "Connecting…" : "Connect"))]
+      : h("div", { class: "row" }, offButtons(["Connect"], "Connecting a service is done on the Mac that runs Atrium (" + (D?.computer || "") + "): on that Mac open " + localAddress())));
 }
 
 /** Signing in to a service from here: what it asks for, and how a sign-in under way goes. */
@@ -664,6 +696,7 @@ function render() {
         D.connections.length ? D.connections.map(connection) : h("div", { class: "card muted" }, "Nothing is connected yet."),
         h("h3", { style: "margin-top:10px" }, "Can be connected"),
         D.catalog.map(offer),
+        remoteOffer(),
         h("h3", { style: "margin-top:10px" }, "From a plugin"),
         fromPlugin(),
         h("div", { class: "muted small" }, "A service that is not listed is added to the hub's MCP file on this computer (data/mcp.json); it then shows here to connect, with every tool closed until you open it."),

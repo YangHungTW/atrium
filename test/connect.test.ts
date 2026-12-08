@@ -266,11 +266,12 @@ test("what cannot be connected on this computer is listed with why and what to d
     const of = (source: string) => c.catalog.find((x) => x.source === source)!;
     assert.deepEqual(of("kind:chat").blocked, why);
     assert.deepEqual(of("kind:old").blocked, { why: "What this service runs with is not installed on this computer.", fix: "Install it on this computer, then reload this page." }, "a kind with only `available` still says why");
-    assert.deepEqual(of("file:remote").blocked, { why: "This is a remote (URL) MCP server.", fix: "Atrium cannot connect remote MCP servers yet. It can be connected here once that support is finished." });
+    // A remote server of the MCP file is connected now (over mcp-http), like any other.
+    assert.equal(of("file:remote").blocked, undefined);
     assert.deepEqual(of("file:empty").blocked, { why: "Its entry in the hub's MCP file has no command to start it.", fix: "Give it a command in data/mcp.json, or take it out." });
     assert.equal(of("file:local").blocked, undefined);
     await assert.rejects(c.add({ source: "kind:chat" }), { message: why.why });
-    await assert.rejects(c.add({ source: "file:remote" }), { message: "This is a remote (URL) MCP server." });
+    await assert.rejects(c.add({ source: "file:empty" }), { message: "Its entry in the hub's MCP file has no command to start it." });
     assert.throws(() => c.signIn({ source: "kind:chat" }), { message: why.why });
     assert.equal(c.list.length, 0, "nothing was connected");
     assert.equal((await c.add({ source: "file:local" })).name, "local");

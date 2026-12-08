@@ -29,6 +29,8 @@ import { Terminals } from "./term.ts";
 import { Connections, impactOf, kinds, widens, type Launch } from "./connect.ts";
 import { previewFolder } from "./plugin-folder.ts";
 import { privateDataDir } from "./perms.ts";
+import { OAuth } from "./oauth.ts";
+import { Secrets } from "./secrets.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
 import type { Platform, Task } from "../core/types.ts";
 import { withStages } from "../core/stages.ts";
@@ -379,6 +381,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     localUrl: `http://127.0.0.1:${port}/connect`,
     connections: deps.connections?.list ?? [],
     catalog: deps.connections?.catalog ?? [],
+    // Remote MCP servers connected by their https address: the page offers one more (local only).
+    remotes: deps.connections?.remotes ?? 0,
     offices: hub.offices.map((o) => ({ id: o.id, name: o.name, standing: Boolean(o.standing), team: Boolean(o.team), group: Boolean(o.group), within: o.within ?? null })),
   });
 
@@ -815,7 +819,9 @@ function startMain(): void {
   const store = new Store(join(DATA_DIR, "atrium.sqlite"));
   const uploads = new Uploads({ dir: join(DATA_DIR, "uploads"), store, limits: uploadLimitsFromEnv() });
   // The user's accounts and services: started here, used by agents through the office.
-  const connections = new Connections({ store, kinds: kinds(DATA_DIR), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
+  // A remote server signed in with OAuth: its token, kept 0600 under data/connections, as its Authorization.
+  const oauth = new OAuth({ secrets: new Secrets(DATA_DIR), log: (line) => console.log(line) });
+  const connections = new Connections({ store, kinds: kinds(DATA_DIR), oauthHeaders: (id, url) => oauth.headers(id, url), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
 
   const hub = new Hub({
     store,
