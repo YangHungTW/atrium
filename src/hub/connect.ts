@@ -5,7 +5,7 @@
 // may do is the same whoever asks.
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import { homedir, hostname } from "node:os";
@@ -149,6 +149,8 @@ export interface Connection {
    * reconnecting gives back who could use it before (`everyone`, `offices`) without a new sign-in.
    */
   disconnected?: { everyone: boolean; offices: string[]; at: number };
+  /** Moved here from the hub's MCP file (migrateFile), when: its tools start closed, to be opened one by one. */
+  migrated?: number;
 }
 
 /**
@@ -514,13 +516,20 @@ export function plainKinds(dataDir: string): Kind[] {
 
 const READS = /^(get|list|search|read|fetch|find|query|view|show|describe|count|retrieve|lookup)$/;
 const WRITES = /^(send|create|delete|update|trash|untrash|modify|mark|post|remove|add|set|put|patch|move|archive|invite|kick|leave|rename|block|unblock|accept|login|logout|unsend|react|cancel|exclude|include|collect|upload|write|edit|append|insert|reply|forward|draft)$/;
-/** Whether a tool only reads: it says so itself, or its name starts like a read and holds no word of changing. */
-export function reads(tool: { name: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }): boolean {
+/**
+ * Whether a tool only reads: its name starts like a read and holds no word of changing, or it says
+ * so itself. What it says of itself (readOnlyHint) is believed only of a service the hub knows
+ * (`trustHint`): a third party's server (the hub's MCP file, a remote one) could say anything.
+ */
+export function reads(tool: { name: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }, trustHint = true): boolean {
   const words = tool.name.toLowerCase().split(/[^a-z]+/).filter(Boolean);
   if (words.some((w) => WRITES.test(w))) return false;
-  if (tool.annotations?.readOnlyHint === true) return true;
+  if (trustHint && tool.annotations?.readOnlyHint === true) return true;
   return words.slice(0, 2).some((w) => READS.test(w));
 }
+
+/** A service the hub itself knows how to start (kinds), as against a third party's server. */
+const builtIn = (source: string) => source.startsWith("kind:");
 
 const MAX_RESULT = 60_000;
 /** The text of a tool's answer. */
@@ -640,7 +649,8 @@ export class Connections {
     const c: Connection = { id: Math.random().toString(16).slice(2, 10), name, source, fields, everyone: input.everyone === true, offices, tools: [], enabled: true, known: [], createdAt: Date.now() };
     this.#all.push(c);
     await this.#look(c);
-    c.tools = c.known.filter((t) => t.reads).map((t) => t.name);
+    // Only a service the hub knows opens what reads by itself; a third party's opens nothing until the user does.
+    c.tools = builtIn(c.source) ? c.known.filter((t) => t.reads).map((t) => t.name) : [];
     this.#save();
     return this.#view(c);
   }
@@ -828,6 +838,57 @@ export class Connections {
     this.#save();
   }
 
+  /**
+   * The servers of the hub's MCP file, which agents used to be started with, made connections
+   * once (the store's `mcpMigrated` says it was done): each "mcpServers" one open to every office,
+   * each "postServers" one to the posts that named it, as before, but with every tool closed
+   * until the user opens it on the Connect page. Nothing is started here. The file is kept as it
+   * is, and copied first to <file>.bak-<YYYYMMDD>. A file that cannot be read is tried again at
+   * the next start.
+   */
+  migrateFile(input: { path: string; posts: readonly { id: string; servers?: readonly string[] }[]; now?: Date }): { moved: string[]; backup?: string } {
+    if (this.#opts.store.get("mcpMigrated")) return { moved: [] };
+    const now = input.now ?? new Date();
+    let raw: string | undefined;
+    try { raw = readFileSync(input.path, "utf8"); } catch { raw = undefined; }
+    let all: any = {};
+    if (raw !== undefined) {
+      try { all = JSON.parse(raw); } catch (err: any) { throw new Error(`the hub's MCP file (${input.path}) could not be read, so nothing was moved from it: ${err?.message ?? err}`); }
+    }
+    const names = (x: unknown) => (x && typeof x === "object" && !Array.isArray(x) ? Object.keys(x).filter((n) => n !== "office") : []);
+    const everyone = names(all?.mcpServers), forPosts = names(all?.postServers);
+    let backup: string | undefined;
+    if (raw !== undefined && (everyone.length || forPosts.length)) {
+      const day = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+      backup = `${input.path}.bak-${day}`;
+      // A copy made earlier the same day is the older one: kept.
+      if (!existsSync(backup)) copyFileSync(input.path, backup, constants.COPYFILE_EXCL);
+    }
+    const moved: string[] = [];
+    for (const server of [...new Set([...everyone, ...forPosts])]) {
+      const source = `file:${server}`;
+      if (this.#all.some((c) => c.source === source)) continue;
+      const open = everyone.includes(server);
+      this.#all.push({
+        id: randomBytes(4).toString("hex"), name: this.#freeName(server), source, fields: {},
+        everyone: open, offices: open ? [] : input.posts.filter((p) => p.servers?.includes(server)).map((p) => p.id),
+        tools: [], enabled: true, known: [], createdAt: now.getTime(), migrated: now.getTime(),
+      });
+      moved.push(server);
+    }
+    this.#save();
+    this.#opts.store.set("mcpMigrated", { at: now.getTime(), moved, backup: backup ?? null });
+    return { moved, backup };
+  }
+
+  /** A connection's name made from a server's (lowercase letters, digits, dashes), not yet taken. */
+  #freeName(server: string): string {
+    const base = server.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 36) || "server";
+    let name = base;
+    for (let n = 2; this.#all.some((c) => c.name === name); n++) name = `${base}-${n}`;
+    return name;
+  }
+
   /** An office that was closed no longer names anything. */
   forget(officeId: string): void {
     for (const c of this.#all) {
@@ -850,7 +911,7 @@ export class Connections {
     try {
       const run = await this.#start(c);
       const listed = await this.#within(run.proc.request("tools/list", {}), "it did not say what it offers");
-      c.known = (listed?.tools ?? []).map((t: any) => ({ name: String(t.name), description: String(t.description ?? "").replace(/\s+/g, " ").slice(0, 400), schema: t.inputSchema ?? { type: "object" }, reads: reads(t) }));
+      c.known = (listed?.tools ?? []).map((t: any) => ({ name: String(t.name), description: String(t.description ?? "").replace(/\s+/g, " ").slice(0, 400), schema: t.inputSchema ?? { type: "object" }, reads: reads(t, builtIn(c.source)) }));
       c.tools = c.tools.filter((t) => c.known.some((k) => k.name === t));
       delete c.error;
       const kind = this.#kinds.find((k) => `kind:${k.id}` === c.source);

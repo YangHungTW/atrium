@@ -460,6 +460,7 @@ function connection(c) {
       signNow?.state === "running" ? pill("signing in…", "warn") : signNow?.state === "failed" ? pill("sign-in did not finish", "bad") : null,
       gone ? pill("disconnected", "warn") : !c.enabled ? pill("off") : c.authError ? pill("signed out", "bad") : c.error ? pill("does not start", "bad") : pill(tr(c.tools.length + " of " + c.known.length + " tools open"), c.tools.length ? "ok" : "warn"),
       gone ? null : scopePill,
+      c.migrated && !c.tools.length && !gone ? pill("Moved here: open its tools one by one", "warn") : null,
       c.authError ? h("span", { class: "signed-out small" }, signedOutWhy(c)) : null),
     signInAgain(c),
     // The service's own words, unless they only say it is signed out, which is said above in the user's.
@@ -484,7 +485,7 @@ function connection(c) {
     c.everyone ? h("div", { class: "muted small" }, "Every agent of every project can use the open tools below. Keep to one office what holds your own mail or messages.") : null,
 
     h("h3", {}, "Open tools"),
-    h("div", { class: "muted small" }, "Only what reads is opened when a service is connected. A tool that changes something (sends, deletes, marks) is opened here, by you."),
+    h("div", { class: "muted small" }, c.source.startsWith("kind:") ? "Only what reads is opened when a service is connected. A tool that changes something (sends, deletes, marks) is opened here, by you." : "Nothing is opened by itself on a server the office does not know: open each tool here, by you. What it says of its own tools is not taken on trust."),
     c.known.length ? h("div", {}, c.known.map((t) => h("label", { class: "tool" + (can || c.tools.includes(t.name) ? "" : " off"), onclick: can || c.tools.includes(t.name) ? null : explainReadOnly },
       h("input", { type: "checkbox", checked: c.tools.includes(t.name), disabled: !(can || c.tools.includes(t.name)), onchange: async (e) => { if (e.target.checked && !t.reads && !await ask("Open " + t.name + " on " + c.name + "? It can change things in that account, and whoever may use this connection may then use it without asking you.")) { e.target.checked = false; return; } queueUpdate(c.id, (cur) => ({ tools: flip(cur.tools, t.name, e.target.checked) })); } }),
       h("code", {}, t.name), t.reads ? null : pill("changes things", "warn"), h("span", { class: "muted own desc" }, t.description)))) : h("div", { class: "muted" }, "It has not said what it offers yet. Test it."),
@@ -584,7 +585,7 @@ function render() {
         D.connections.length ? D.connections.map(connection) : h("div", { class: "card muted" }, "Nothing is connected yet."),
         h("h3", { style: "margin-top:10px" }, "Can be connected"),
         D.catalog.map(offer),
-        h("div", { class: "muted small" }, "A service that is not listed is added to the hub's MCP file on this computer (data/mcp.json, under postServers); it then shows here to connect."),
+        h("div", { class: "muted small" }, "A service that is not listed is added to the hub's MCP file on this computer (data/mcp.json); it then shows here to connect, with every tool closed until you open it."),
       ]));
 }
 

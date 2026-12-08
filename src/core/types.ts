@@ -74,8 +74,6 @@ export interface OfficeMcpConfig {
 
 export interface StartOptions {
   cwd: string;
-  /** MCP servers of the user's own that the agent gets besides the office's, by name, as an MCP configuration file names them. */
-  mcp?: Record<string, unknown>;
   model?: string;
   office: OfficeMcpConfig;
   /** When true the agent may read but not change anything (manager mode). */
@@ -408,9 +406,9 @@ export interface Office {
    */
   allow?: string[];
   /**
-   * Standing only: MCP servers of the user's that only this post's holder is started with (a
-   * mailbox, a messenger), by the names they have in the hub's MCP file. What a post reads is
-   * not handed to everyone who writes code.
+   * Standing only, from before connections: the names of the hub's MCP file (postServers) this
+   * post's holder was started with. Read once, when the file is moved to connections (each
+   * becomes a connection open to the posts that named it); no agent is started with them.
    */
   servers?: string[];
   /**

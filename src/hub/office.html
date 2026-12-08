@@ -3264,7 +3264,7 @@ function settings() {
     h("div", { class: "line" }, h("span", { class: "grow" }, "A plan in one project with a gate starts without asking you (landing stays yours)"), toggle(s.autoApprove, (v) => patch({ autoApprove: v }))),
     h("div", { class: "line" }, h("span", { class: "grow" }, "Minutes a project's team may be quiet before it hands over and is let go (0: never)"), stepper(s.teamIdleMin, 0, 1440, (v) => patch({ teamIdleMin: v }))),
     h("div", { class: "line" }, h("span", { class: "grow" }, "Notify on this Mac when something waits on you"), toggle(s.notify, (v) => patch({ notify: v }))),
-    h("div", { class: "line small muted" }, h("span", { class: "grow" }, "Your own MCP servers given to Claude Code agents: " + ((D.mcp?.servers || []).join(", ") || "none") + ". They are the mcpServers of " + (D.mcp?.file || "data/mcp.json") + "; a change reaches whoever is hired after it.")),
+    h("div", { class: "line small muted" }, h("span", { class: "grow" }, "Your own MCP servers (data/mcp.json) are not given to agents: each is a connection. Choose who may use it and open its tools one by one on the Connect page."), h("a", { href: "/connect" }, "Connect")),
 
     reminders(),
 
@@ -3575,7 +3575,7 @@ function officeSetup(o) {
     main || o.standing || o.group ? null : h("div", { class: "row small", style: "margin-top:6px" }, h("span", { class: "grow muted" }, "Its workers at once (0: no limit of its own)"), stepper(o.maxConcurrent || 0, 0, 16, (v) => act(() => api("/api/offices", { id: o.id, maxConcurrent: v })))),
     main ? null : kept(key + "-goal", o.group ? "For everyone here" : "Goal", o.group ? "What every duty of this office is told before its own goal: who you are to them, how you want to be written to." : o.standing ? "What this post is to bring about for you: the result, not a list of chores. Whoever holds it is told this first." : "What this office is for, in your words. Its lead plans by it.", o.goal || "", 3, (text) => api("/api/offices", { id: o.id, goal: text })),
     o.standing ? kept(key + "-allow", "May use without asking", "One per line, as Claude Code names tools: WebSearch, WebFetch, mcp__gmail-personal__gmail_search, Bash(curl -s http://127.0.0.1:3000/*). Everything else is refused, and its answer says what it could not do. Holds for whoever is hired next.", (o.allow || []).join("\n"), 4, (text) => api("/api/offices", { id: o.id, allow: text.split("\n").map((x) => x.trim()).filter(Boolean) })) : null,
-    o.standing ? kept(key + "-servers", "Its own MCP servers", "Names from postServers in the hub's MCP file, separated by commas" + (D.mcp.postServers.length ? " (there: " + D.mcp.postServers.join(", ") + ")" : " (none are written there yet)") + ". Only this post's holder is started with them.", (o.servers || []).join(", "), 1, (text) => api("/api/offices", { id: o.id, servers: text.split(",").map((x) => x.trim()).filter(Boolean) })) : null,
+    o.standing ? h("div", { class: "muted small", style: "margin-top:6px" }, "Its MCP servers are connections: open them to this post on the Connect page.") : null,
     o.group ? null : kept(key + "-memory", "Memory", "What " + o.name + " has learned about its own work. Whoever leads it adds to this; whoever leads it next is given it.", D.memory.offices[o.id] || "", 5, (text) => api("/api/memory", { scope: o.id, text })));
 }
 

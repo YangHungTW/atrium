@@ -199,6 +199,8 @@ test("a connection that does not start is kept, with why, and can be tried again
     assert.match((await c.test(broken.id)).error ?? "", /process exited|did not start/);
     const local = await c.add({ source: "file:local", everyone: true });
     assert.equal(local.error, undefined);
+    // A server of the hub's MCP file opens no tool by itself: the user opens it.
+    c.update(local.id, { tools: ["mail_search"] });
     assert.equal(await c.call("main", "local", "mail_search", { query: "a" }), "found: a");
   } finally { c.close(); }
 });

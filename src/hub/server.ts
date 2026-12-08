@@ -778,9 +778,10 @@ function startMain(): void {
   }
 
   /**
-   * MCP servers the user wants their agents to have (an issue tracker, a design tool): the
-   * "mcpServers" of data/mcp.json, in the format Claude Code reads. Read when an agent starts,
-   * so a change needs no restart of the hub, only a new hire.
+   * MCP servers of the user's own (an issue tracker, a design tool): data/mcp.json, in the format
+   * Claude Code reads ("mcpServers", and "postServers" for posts). No agent is started with them:
+   * each is a connection, started by the hub and used through the office, tool by tool as the
+   * Connect page opens them. Read when the page asks, so a change needs no restart.
    */
   const MCP_FILE = join(DATA_DIR, "mcp.json");
   function mcpFile(): { everyone: Record<string, unknown>; posts: Record<string, unknown> } {
@@ -793,15 +794,6 @@ function startMain(): void {
       return { everyone: part(all?.mcpServers), posts: part(all?.postServers) };
     } catch { return { everyone: {}, posts: {} }; }
   }
-  /**
-   * What one agent is started with: the servers for everyone, and for a post's holder those of
-   * "postServers" that its post names (a mailbox is for whoever reads the mail, nobody else).
-   */
-  function extraMcp(own: string[] = []): Record<string, unknown> {
-    const f = mcpFile();
-    return { ...f.everyone, ...Object.fromEntries(own.filter((n) => n in f.posts).map((n) => [n, f.posts[n]])) };
-  }
-
   const store = new Store(join(DATA_DIR, "atrium.sqlite"));
   const uploads = new Uploads({ dir: join(DATA_DIR, "uploads"), store, limits: uploadLimitsFromEnv() });
   // The user's accounts and services: started here, used by agents through the office.
@@ -816,7 +808,6 @@ function startMain(): void {
     hubUrl,
     officeScript: OFFICE_SCRIPT,
     // ATRIUM_HC_SESSION names an hc session of its own, apart from the user's core.
-    extraMcp,
     createAdapter: (platform: Platform) => new HcAdapter(platform, { session: process.env.ATRIUM_HC_SESSION || undefined, dir: join(DATA_DIR, "hc") }),
     worktreeRoot: process.env.ATRIUM_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
     // Seconds a gate or verify command may run before it is killed and counts as failed.
@@ -853,6 +844,12 @@ function startMain(): void {
     unlock();
     process.exit(0);
   }
+  // What agents used to be started with from data/mcp.json, made connections once: open to whom it was, every tool closed.
+  try {
+    const { moved, backup } = connections.migrateFile({ path: MCP_FILE, posts: hub.offices.filter((o) => o.standing).map((o) => ({ id: o.id, servers: o.servers })) });
+    if (moved.length) console.log(`moved from ${MCP_FILE} to connections, every tool closed: ${moved.join(", ")} (copy kept at ${backup})`);
+  } catch (err: any) { console.error(err?.message ?? err); }
+
   const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, mcpFile, mcpPath: MCP_FILE, relisten, proxies: proxiesOf(process.env.ATRIUM_PROXIES), restart: { label: launchdLabel(), stop } });
 
   server.on("error", (e: any) => {
