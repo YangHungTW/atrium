@@ -97,5 +97,6 @@ test("a Yomi that never ends is stopped by the office's own limit: the page is n
 test("the hub's route: Cancel is asked of /api/connections/signin-cancel, on this computer only like signing in", () => {
   const server = readFileSync(new URL("../src/hub/server.ts", import.meta.url), "utf8");
   assert.match(server, /id === "signin-cancel"\) deps\.connections\.cancelSignIn\(body\)/);
-  assert.match(server, /req\.method === "POST" && url\.pathname\.startsWith\("\/api\/connections"\) && !\(url\.pathname === "\/api\/connections\/update"/, "every POST but update is refused from afar");
+  assert.match(server, /req\.method === "POST" && url\.pathname\.startsWith\("\/api\/connections"\) && !FROM_AFAR\.has\(url\.pathname\)/, "every POST but update, disconnect and reconnect is refused from afar");
+  assert.doesNotMatch(server.match(/const FROM_AFAR = [^\n]*/)![0], /signin/, "signing in, or cancelling it, is not among them");
 });

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
-import { Connections, kinds, reads, type Kind } from "../src/hub/connect.ts";
+import { Connections, impactOf, kinds, reads, widens, type Kind } from "../src/hub/connect.ts";
 import { tmp } from "./repo.ts";
 
 /** A small MCP server: it reads mail, could send it, and says which secret it was started with. */
@@ -97,6 +97,96 @@ test("a connection: started by the hub with what the user filled in, only its re
       assert.deepEqual(again.list, []);
     } finally { again.close(); }
   } finally { c.close(); delete process.env.ATRIUM_SECRET_OF_THE_HUB; }
+});
+
+test("disconnected: nobody may use it, what signs it in is kept, and reconnecting gives it back to exactly whom it was open to", async () => {
+  const w = world(), c = w.make();
+  try {
+    const mail = await c.add({ source: "kind:fake", name: "mail", fields: { token: "s3cret" }, offices: ["post1", "post2"] });
+    assert.equal(await c.call("post1", "mail", "mail_search", { query: "a" }), "found: a");
+
+    const off = c.disconnect(mail.id);
+    assert.deepEqual([off.everyone, off.offices, off.enabled], [false, [], false]);
+    assert.deepEqual(off.disconnected?.offices, ["post1", "post2"]);
+    assert.deepEqual([c.for("post1"), c.for("post2"), c.for("main")], [[], [], []]);
+    assert.match(await c.call("post1", "mail", "mail_search", { query: "a" }), /^Refused/);
+    assert.equal(c.shut("post1", "mail"), "mail");
+    const kept = (w.kept.get("connections") as { name: string; fields: Record<string, string> }[]).find((x) => x.name === "mail")!;
+    assert.deepEqual(kept.fields, { token: "s3cret" }, "what signs it in stays, for reconnect");
+    assert.doesNotMatch(JSON.stringify(c.list), /s3cret/);
+    // Disconnected twice, what it was open to is still the first one's.
+    assert.deepEqual(c.disconnect(mail.id).disconnected?.offices, ["post1", "post2"]);
+    // Given back by reconnect, not by ticking it open again.
+    assert.throws(() => c.update(mail.id, { offices: ["post1"] }), /mail is disconnected: reconnect it first/);
+    assert.throws(() => c.update(mail.id, { everyone: true }), /reconnect it first/);
+    assert.throws(() => c.update(mail.id, { enabled: true }), /reconnect it first/);
+
+    // An office closed meanwhile is not given back.
+    c.forget("post2");
+    const back = c.reconnect(mail.id);
+    assert.deepEqual([back.everyone, back.offices, back.enabled, back.disconnected], [false, ["post1"], true, undefined]);
+    assert.equal(await c.call("post1", "mail", "whoami", {}), "token=s3cret home=none", "no new sign-in");
+    assert.throws(() => c.reconnect(mail.id), /mail is not disconnected/);
+
+    // Open to everyone before, open to everyone again.
+    c.update(mail.id, { everyone: true });
+    c.disconnect(mail.id);
+    assert.equal(c.for("main").length, 0);
+    assert.equal(c.reconnect(mail.id).everyone, true);
+    assert.equal(c.for("main").length, 1);
+
+    // Only remove drops what signs it in.
+    c.remove(mail.id);
+    assert.deepEqual(w.kept.get("connections"), []);
+  } finally { c.close(); }
+});
+
+test("what widens a connection: an office, every office or a tool more; taking away and turning off or on do not", () => {
+  const c = { everyone: false, offices: ["a", "b"], tools: ["read"] };
+  assert.deepEqual(widens(c, { enabled: false } as never), []);
+  assert.deepEqual(widens(c, { offices: ["a"], tools: [], everyone: false }), []);
+  assert.deepEqual(widens(c, { offices: ["b", "a"] }), []);
+  assert.deepEqual(widens(c, { offices: ["a", "c"] }), ["offices"]);
+  assert.deepEqual(widens(c, { everyone: true }), ["everyone"]);
+  assert.deepEqual(widens(c, { tools: ["read", "send"] }), ["tools"]);
+  assert.deepEqual(widens({ ...c, everyone: true }, { everyone: true, offices: ["a"] }), [], "everyone kept on is not more");
+  assert.deepEqual(widens({ ...c, everyone: true }, { everyone: false }), []);
+});
+
+test("who would lose a connection: its offices, their routines, and when each last read through it", () => {
+  const offices = [
+    { id: "main", name: "Main" },
+    { id: "mailbox", name: "信箱", standing: true },
+    { id: "assistant", name: "助理", group: true },
+    { id: "chat", name: "聊天", standing: true, within: "assistant" },
+  ];
+  const routines = [
+    { id: "r1", name: "早上看信", text: "讀信", officeId: "mailbox" },
+    { id: "r2", text: "看聊天\n然後整理", officeId: "chat" },
+    { id: "r3", name: "日報", text: "寫日報" },
+  ];
+  const tasks = [
+    { updatedAt: 100, report: { routineId: "r1", read: { mail: 2 } } },
+    { updatedAt: 300, report: { routineId: "r1", read: { mail: 1 } } },
+    { updatedAt: 400, report: { routineId: "r1", read: { other: 5 } } },
+    { updatedAt: 500, report: { routineId: "r1" } },
+    { updatedAt: 200, report: { routineId: "r2", read: { mail: 1 } } },
+  ];
+  const named = impactOf({ name: "mail", everyone: false, offices: ["mailbox", "gone"] }, offices, routines, tasks);
+  assert.deepEqual(named, {
+    offices: [{ id: "mailbox", name: "信箱", kind: "post" }],
+    routines: [{ id: "r1", name: "早上看信", officeId: "mailbox", officeName: "信箱", lastUsed: 300 }],
+  });
+  const all = impactOf({ name: "mail", everyone: true, offices: [] }, offices, routines, tasks);
+  assert.deepEqual(all.offices, [{ id: "main", name: "Main", kind: "office" }, { id: "mailbox", name: "信箱", kind: "post" }, { id: "chat", name: "聊天", kind: "post" }], "a group of posts is no one who uses it");
+  assert.deepEqual(all.routines, [
+    { id: "r1", name: "早上看信", officeId: "mailbox", officeName: "信箱", lastUsed: 300 },
+    { id: "r2", name: "看聊天", officeId: "chat", officeName: "聊天", lastUsed: 200 },
+    { id: "r3", name: "日報", officeId: "main", officeName: "Main", lastUsed: null },
+  ]);
+  // Disconnected: whom reconnecting would give it back to.
+  assert.deepEqual(impactOf({ name: "mail", everyone: false, offices: [], disconnected: { everyone: false, offices: ["main"], at: 1 } }, offices, routines, tasks).routines.map((r) => [r.id, r.lastUsed]), [["r3", null]]);
+  assert.deepEqual(impactOf({ name: "mail", everyone: false, offices: [] }, offices, routines, tasks), { offices: [], routines: [] });
 });
 
 test("a connection that does not start is kept, with why, and can be tried again", async () => {

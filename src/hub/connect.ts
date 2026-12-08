@@ -139,6 +139,11 @@ export interface Connection {
   authError?: AuthError;
   checkedAt?: number;
   createdAt: number;
+  /**
+   * Disconnected: nobody may use it and it is off, but it is kept with what signs it in, so that
+   * reconnecting gives back who could use it before (`everyone`, `offices`) without a new sign-in.
+   */
+  disconnected?: { everyone: boolean; offices: string[]; at: number };
 }
 
 /**
@@ -725,9 +730,10 @@ export class Connections {
     this.#stopSigning.get(source)?.stop.abort(new SignInFailed("the sign-in was cancelled", "cancelled"));
   }
 
-  /** Who may use it, which tools are open, whether it is on. */
+  /** Who may use it, which tools are open, whether it is on. A disconnected one is given back by reconnect, not here. */
   update(id: string, patch: { everyone?: boolean; offices?: unknown; tools?: unknown; enabled?: boolean }): ConnectionView {
     const c = this.#find(id);
+    if (c.disconnected && (patch.everyone === true || (Array.isArray(patch.offices) && patch.offices.length) || patch.enabled === true)) throw new Error(`${c.name} is disconnected: reconnect it first`);
     const offices = Array.isArray(patch.offices) ? [...new Set(patch.offices.map(String))] : undefined;
     if (offices) this.#rejectGroup(offices, c.offices);
     if (typeof patch.everyone === "boolean") c.everyone = patch.everyone;
@@ -741,6 +747,34 @@ export class Connections {
     return this.#view(c);
   }
 
+  /**
+   * Disconnect: nobody may use it any more and it stops, but it is kept with what signs it in
+   * and who could use it, for reconnect. Nothing is sent to the service.
+   */
+  disconnect(id: string): ConnectionView {
+    const c = this.#find(id);
+    if (!c.disconnected) c.disconnected = { everyone: c.everyone, offices: [...c.offices], at: Date.now() };
+    c.everyone = false;
+    c.offices = [];
+    c.enabled = false;
+    this.#stop(c.id);
+    this.#save();
+    return this.#view(c);
+  }
+
+  /** Give a disconnected connection back to exactly whom it was open to before, and turn it on. */
+  reconnect(id: string): ConnectionView {
+    const c = this.#find(id);
+    if (!c.disconnected) throw new Error(`${c.name} is not disconnected`);
+    c.everyone = c.disconnected.everyone;
+    c.offices = c.disconnected.offices;
+    c.enabled = true;
+    delete c.disconnected;
+    this.#save();
+    return this.#view(c);
+  }
+
+  /** Drop the connection and what signs it in: unlike disconnect, there is nothing to reconnect afterwards. */
   remove(id: string): void {
     const c = this.#find(id);
     this.#stop(c.id);
@@ -750,7 +784,10 @@ export class Connections {
 
   /** An office that was closed no longer names anything. */
   forget(officeId: string): void {
-    for (const c of this.#all) c.offices = c.offices.filter((o) => o !== officeId);
+    for (const c of this.#all) {
+      c.offices = c.offices.filter((o) => o !== officeId);
+      if (c.disconnected) c.disconnected.offices = c.disconnected.offices.filter((o) => o !== officeId);
+    }
     this.#save();
   }
 
@@ -861,7 +898,7 @@ export class Connections {
 
   /** The connections an office may use. */
   for(officeId: string): Connection[] {
-    return this.#all.filter((c) => c.enabled && c.tools.length && (c.everyone || c.offices.includes(officeId)));
+    return this.#all.filter((c) => c.enabled && !c.disconnected && c.tools.length && (c.everyone || c.offices.includes(officeId)));
   }
 
   /**
@@ -927,4 +964,48 @@ export class Connections {
       return `${c.name} could not be used: ${msg.slice(0, 400)}`;
     }
   }
+}
+
+/**
+ * What a change to a connection would open wider than it is now: an office it is not open to,
+ * every office, a tool that is not open. Taking an office, every office or a tool away, and
+ * turning it off or on, widen nothing.
+ */
+export function widens(c: Pick<Connection, "everyone" | "offices" | "tools">, patch: { everyone?: unknown; offices?: unknown; tools?: unknown }): ("everyone" | "offices" | "tools")[] {
+  const out: ("everyone" | "offices" | "tools")[] = [];
+  if (patch.everyone === true && !c.everyone) out.push("everyone");
+  if (Array.isArray(patch.offices) && patch.offices.some((o) => !c.offices.includes(String(o)))) out.push("offices");
+  if (Array.isArray(patch.tools) && patch.tools.some((t) => !c.tools.includes(String(t)))) out.push("tools");
+  return out;
+}
+
+export interface Impact {
+  offices: { id: string; name: string; kind: "office" | "post" | "group" }[];
+  routines: { id: string; name: string; officeId: string; officeName: string; lastUsed: number | null }[];
+}
+
+/**
+ * Who would lose a connection if it were turned off or disconnected: the offices it is open to
+ * (every one but the groups of posts, when it is open to everyone), the routines of those
+ * offices, and when each routine last read through it (a run of it that `read` the connection).
+ * A disconnected one is told by whom reconnecting gives it back to. Names and times only.
+ */
+export function impactOf(
+  c: Pick<Connection, "name" | "everyone" | "offices" | "disconnected">,
+  offices: readonly { id: string; name: string; standing?: boolean; group?: boolean }[],
+  routines: readonly { id: string; name?: string; text: string; officeId?: string }[],
+  tasks: readonly { updatedAt: number; report?: { routineId?: string; read?: Record<string, number> } }[],
+  main = "main",
+): Impact {
+  const grant = c.disconnected ?? c;
+  const open = grant.everyone ? offices.filter((o) => !o.group) : offices.filter((o) => grant.offices.includes(o.id));
+  const ids = new Set(open.map((o) => o.id));
+  const lastUsed = (routineId: string) => tasks.reduce<number | null>((last, t) => (t.report?.routineId === routineId && (t.report.read?.[c.name] ?? 0) > 0 && (last === null || t.updatedAt > last) ? t.updatedAt : last), null);
+  return {
+    offices: open.map((o) => ({ id: o.id, name: o.name, kind: o.group ? "group" : o.standing ? "post" : "office" })),
+    routines: routines.filter((r) => ids.has(r.officeId ?? main)).map((r) => {
+      const officeId = r.officeId ?? main;
+      return { id: r.id, name: r.name || r.text.split("\n")[0].slice(0, 70), officeId, officeName: offices.find((o) => o.id === officeId)?.name ?? officeId, lastUsed: lastUsed(r.id) };
+    }),
+  };
 }

@@ -1,7 +1,8 @@
 // Who may use a connection can be chosen from a device on this computer's own network, signed
 // in and opening the hub by this computer's own address. A tunnel reaches the hub from the same
-// network, so nothing that came through one may; and connecting, disconnecting, signing in and
-// what decides who is let in stay with this computer alone.
+// network, so what came through one may only make a connection narrower: turn it off or on,
+// disconnect it, take offices and tools away. Connecting, testing, signing in, dropping what
+// signs a connection in, and what decides who is let in stay with this computer alone.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -28,7 +29,10 @@ const OWN: OwnAddress[] = [
   { address: "192.168.64.1", netmask: "255.255.255.0", family: "IPv4", internal: false },
   { address: "fe80::1", netmask: "ffff:ffff:ffff:ffff::", family: "IPv6", internal: false },
 ];
-const PHONE = "::ffff:10.0.1.47", TUNNEL = "::ffff:10.0.1.2", LAN_HOST = `10.0.1.3:${PORT}`;
+const PHONE = "::ffff:10.0.1.47", TUNNEL = "::ffff:10.0.1.2", LAN_HOST = `10.0.1.3:${PORT}`, OUTSIDE_HOST = "office.example";
+const LAN_URLS = ["http://10.0.1.3:4800/connect", "http://192.168.64.1:4800/connect"];
+/** What signs the test's connection in: never to be seen in an answer. */
+const TOKEN = "tok-very-secret-42";
 
 function fakeMcp(): string {
   const file = join(tmp("atrium-lan-mcp-"), "server.mjs");
@@ -69,9 +73,9 @@ async function office(proxies = new Set<string>()) {
   const store = new Store(join(dir, "atrium.sqlite")), uploads = new Uploads({ dir: join(dir, "uploads"), store });
   const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
   const trading = hub.saveOffice({ name: "Trading" });
-  const kinds: Kind[] = [{ id: "line", label: "LINE", note: "", fields: [], launch: () => ({ command: process.execPath, args: [script] }) }];
+  const kinds: Kind[] = [{ id: "line", label: "LINE", note: "", fields: [{ key: "token", label: "Token", secret: true }], launch: () => ({ command: process.execPath, args: [script] }) }];
   const connections = new Connections({ store, file: () => ({}), kinds, callMs: 5000 });
-  const line = await connections.add({ source: "kind:line", name: "line", offices: [] });
+  const line = await connections.add({ source: "kind:line", name: "line", fields: { token: TOKEN }, offices: [] });
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
@@ -80,7 +84,7 @@ async function office(proxies = new Set<string>()) {
   const server = createHubHttpServer({ hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "office.example"]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN, proxies });
   const grants = () => connections.list.find((c) => c.id === line.id)!.offices;
   const close = () => { connections.close(); store.close(); };
-  return { server, connections, login, line, trading, session, grants, close };
+  return { hub, server, connections, login, line, trading, session, grants, close };
 }
 
 test("an address is on this computer's own network when it shares a subnet with one of its addresses", () => {
@@ -177,7 +181,10 @@ test("what came through a tunnel or a proxy may not, by any of the headers one a
       const headers = { [name]: name === "x-forwarded-proto" ? "https" : "198.51.100.7" };
       const r = await ask(w.server, { path: "/api/connections/update", from: PHONE, cookie: w.session, headers, body: { id: w.line.id, offices: [w.trading.id] } });
       assert.equal(r.status, 403, name);
-      assert.deepEqual(r.json, { error: "only on the computer the office runs on", why: "local-only", localUrl: "http://127.0.0.1:4800/connect" }, name);
+      assert.equal(r.json.why, "proxy", name);
+      assert.match(r.json.error, /more offices or tools is done on the office's own network or on the computer it runs on/, name);
+      assert.deepEqual(r.json.where.lanUrls, LAN_URLS, name);
+      assert.equal(r.json.where.localUrl, "http://127.0.0.1:4800/connect", name);
       const seen = await ask(w.server, { path: "/api/connections", from: PHONE, cookie: w.session, headers });
       assert.equal(seen.status, 200, name);
       assert.equal(seen.json.canUpdate, false, name);
@@ -232,32 +239,140 @@ test("from outside this computer's networks it may not", async () => {
   } finally { w.close(); }
 });
 
-test("connecting, disconnecting, signing in and who is let in stay with this computer alone", async () => {
-  const w = await office();
+test("connecting, testing, signing in, dropping a sign-in and who is let in stay with this computer alone", async () => {
+  const w = await office(proxiesOf("10.0.1.2"));
   try {
-    const refused = { error: "only on the computer the office runs on", why: "local-only", localUrl: "http://127.0.0.1:4800/connect" };
     const tries: [string, unknown][] = [
-      ["/api/connections", { source: "kind:line", name: "another" }],
+      ["/api/connections", { source: "kind:line", name: "another", fields: { token: "x" } }],
       ["/api/connections/remove", { id: w.line.id }],
       ["/api/connections/signin", { id: w.line.id }],
+      ["/api/connections/signin-renew", { id: w.line.id }],
       ["/api/connections/test", { id: w.line.id }],
-      // Nothing but the one address is the one that is open.
+      // Nothing but the addresses that are open are open.
       ["/api/connections/update/", { id: w.line.id, offices: [w.trading.id] }],
       ["/api/connections/update/x", { id: w.line.id, offices: [w.trading.id] }],
+      ["/api/connections/disconnect/x", { id: w.line.id }],
       ["/api/login/set", { open: false }],
       ["/api/login/set", { password: "another-pass-123" }],
       ["/api/office/list_colleagues", { agentId: "x", args: {} }],
       ["/api/office/use_connection", { agentId: "x", args: { connection: "line", tool: "list_conversations" } }],
     ];
-    for (const [path, body] of tries) {
-      const r = await ask(w.server, { path, from: PHONE, cookie: w.session, body });
-      assert.equal(r.status, 403, path);
-      assert.deepEqual(r.json, refused, path);
+    // From the office's own network and through the tunnel alike.
+    for (const from of [{ from: PHONE }, { from: TUNNEL, host: OUTSIDE_HOST }]) {
+      for (const [path, body] of tries) {
+        const r = await ask(w.server, { path, ...from, cookie: w.session, body });
+        assert.equal(r.status, 403, `${from.from} ${path}`);
+        assert.equal(r.json.why, "local-only", path);
+        assert.equal(r.json.error, "only on the computer the office runs on", path);
+        assert.deepEqual(r.json.where.lanUrls, [], "nowhere but this computer");
+        assert.equal(r.json.where.localUrl, "http://127.0.0.1:4800/connect");
+        assert.equal(typeof r.json.where.computer, "string");
+      }
     }
     assert.equal(w.connections.list.length, 1);
+    assert.equal(w.connections.list[0].disconnected, undefined);
     assert.deepEqual(w.grants(), []);
     assert.equal(w.login.open, true);
     assert.ok(w.login.signedIn(w.session), "the password was not changed: the session stands");
+  } finally { w.close(); }
+});
+
+test("through the tunnel, signed in: off and on, narrower and disconnected; never wider, never reconnected", async () => {
+  const w = await office(proxiesOf("10.0.1.2"));
+  try {
+    w.connections.update(w.line.id, { offices: [w.trading.id, "main"] });
+    const out = (body: unknown, path = "/api/connections/update") => ask(w.server, { path, from: TUNNEL, host: OUTSIDE_HOST, cookie: w.session, headers: { "x-forwarded-for": "203.0.113.7", "x-forwarded-proto": "https" }, body });
+    const now = () => w.connections.list.find((c) => c.id === w.line.id)!;
+
+    for (const body of [{ id: w.line.id, enabled: false }, { id: w.line.id, enabled: true }, { id: w.line.id, offices: [w.trading.id] }, { id: w.line.id, tools: [] }]) {
+      const r = await out(body);
+      assert.equal(r.status, 200, JSON.stringify(body));
+      assert.equal(r.json.canUpdate, false, "the page still says it cannot be opened wider from here");
+    }
+    assert.deepEqual([now().enabled, now().offices, now().tools], [true, [w.trading.id], []]);
+    // Every office to some: narrower too.
+    w.connections.update(w.line.id, { everyone: true });
+    assert.equal((await out({ id: w.line.id, everyone: false })).status, 200);
+    assert.equal(now().everyone, false);
+
+    const wider: unknown[] = [{ id: w.line.id, offices: [w.trading.id, "main"] }, { id: w.line.id, everyone: true }, { id: w.line.id, tools: ["list_conversations"] }, { id: w.line.id, enabled: false, offices: [], tools: ["list_conversations"] }];
+    for (const body of wider) {
+      const r = await out(body);
+      assert.equal(r.status, 403, JSON.stringify(body));
+      assert.equal(r.json.why, "proxy");
+      assert.match(r.json.error, /Opening a connection to more offices or tools is done on the office's own network or on the computer it runs on/);
+      assert.deepEqual(r.json.where.lanUrls, LAN_URLS);
+      assert.equal(r.json.where.localUrl, "http://127.0.0.1:4800/connect");
+    }
+    assert.deepEqual([now().enabled, now().everyone, now().offices, now().tools], [true, false, [w.trading.id], []], "a refused change changes nothing, not even its narrower part");
+
+    const gone = await out({ id: w.line.id }, "/api/connections/disconnect");
+    assert.equal(gone.status, 200);
+    assert.deepEqual([now().enabled, now().everyone, now().offices, now().disconnected?.offices], [false, false, [], [w.trading.id]]);
+    assert.deepEqual(w.connections.for(w.trading.id), []);
+
+    const back = await out({ id: w.line.id }, "/api/connections/reconnect");
+    assert.equal(back.status, 403);
+    assert.equal(back.json.why, "proxy");
+    assert.match(back.json.error, /Reconnecting opens a connection again: that is done on the office's own network or on the computer it runs on/);
+    assert.deepEqual(back.json.where.lanUrls, LAN_URLS);
+    assert.ok(now().disconnected, "still disconnected");
+
+    // From another network straight, the same, and it is said so.
+    const far = await ask(w.server, { path: "/api/connections/reconnect", from: "203.0.113.5", cookie: w.session, body: { id: w.line.id } });
+    assert.deepEqual([far.status, far.json.why], [403, "network"]);
+    // Not signed in, nothing at all.
+    assert.equal((await ask(w.server, { path: "/api/connections/disconnect", from: TUNNEL, host: OUTSIDE_HOST, body: { id: w.line.id } })).status, 401);
+  } finally { w.close(); }
+});
+
+test("on the office's own network, signed in: disconnected and reconnected to exactly whom it was open to", async () => {
+  const w = await office();
+  try {
+    const lan = (path: string, body: unknown) => ask(w.server, { path, from: PHONE, cookie: w.session, body });
+    assert.equal((await lan("/api/connections/update", { id: w.line.id, offices: [w.trading.id, "main"], tools: ["list_conversations"] })).status, 200);
+    const before = structuredClone(w.connections.list[0]);
+
+    const gone = await lan("/api/connections/disconnect", { id: w.line.id });
+    assert.equal(gone.status, 200);
+    assert.deepEqual([gone.json.connections[0].enabled, gone.json.connections[0].offices], [false, []]);
+    assert.deepEqual([w.connections.for(w.trading.id), w.connections.for("main")], [[], []]);
+    // Ticked open while disconnected: no, it is reconnected.
+    const ticked = await lan("/api/connections/update", { id: w.line.id, offices: [w.trading.id] });
+    assert.equal(ticked.status, 400);
+    assert.match(ticked.json.error, /reconnect it first/);
+
+    const back = await lan("/api/connections/reconnect", { id: w.line.id });
+    assert.equal(back.status, 200);
+    const after = w.connections.list[0];
+    assert.deepEqual([after.everyone, after.offices, after.tools, after.enabled, after.disconnected], [before.everyone, before.offices, before.tools, true, undefined]);
+    assert.equal(w.connections.for(w.trading.id).length, 1);
+    assert.equal((await lan("/api/connections/reconnect", { id: w.line.id })).status, 400, "only what is disconnected is reconnected");
+  } finally { w.close(); }
+});
+
+test("who would lose a connection is read from anywhere signed in, and never with what signs it in", async () => {
+  const w = await office(proxiesOf("10.0.1.2"));
+  try {
+    const mailbox = w.hub.saveOffice({ name: "信箱", standing: true, goal: "讀信" });
+    w.connections.update(w.line.id, { offices: [mailbox.id] });
+    const morning = w.hub.saveRoutine({ name: "早上看信", text: "讀今天的信", at: "08:00", office: mailbox.id }).id;
+    w.hub.saveRoutine({ name: "盤前", text: "看盤", at: "08:30", office: w.trading.id });
+    const path = `/api/connections/impact?id=${w.line.id}`;
+    for (const q of [{ from: "127.0.0.1", host: `127.0.0.1:${PORT}` }, { from: PHONE, cookie: w.session }, { from: TUNNEL, host: OUTSIDE_HOST, cookie: w.session, headers: { "x-forwarded-for": "203.0.113.7" } }]) {
+      const r = await ask(w.server, { path, ...q });
+      assert.equal(r.status, 200, q.from);
+      assert.deepEqual(r.json.offices, [{ id: mailbox.id, name: "信箱", kind: "post" }]);
+      assert.deepEqual(r.json.routines.map((x: any) => [x.id, x.name, x.officeId, x.officeName, x.lastUsed]), [[morning, "早上看信", mailbox.id, "信箱", null]]);
+      assert.doesNotMatch(JSON.stringify(r.json), new RegExp(TOKEN));
+      assert.doesNotMatch(JSON.stringify(r.json), /"fields"|token/i);
+    }
+    w.connections.update(w.line.id, { everyone: true });
+    const all = await ask(w.server, { path, from: PHONE, cookie: w.session });
+    assert.deepEqual(all.json.offices.map((o: any) => o.name).sort(), ["Main", "Trading", "信箱"]);
+    assert.deepEqual(all.json.routines.map((x: any) => x.name).sort(), ["早上看信", "盤前"]);
+    assert.equal((await ask(w.server, { path, from: PHONE })).status, 401, "signed in first");
+    assert.equal((await ask(w.server, { path: "/api/connections/impact?id=nope", from: PHONE, cookie: w.session })).status, 404);
   } finally { w.close(); }
 });
 
@@ -286,7 +401,7 @@ test("this computer itself does as before, signed in to nothing", async () => {
     // Disconnecting and connecting are this computer's as before.
     assert.equal((await ask(w.server, { path: "/api/connections/remove", from: "127.0.0.1", host, body: { id: w.line.id } })).status, 200);
     assert.equal(w.connections.list.length, 0);
-    const made = await ask(w.server, { path: "/api/connections", from: "127.0.0.1", host, body: { source: "kind:line", name: "again" } });
+    const made = await ask(w.server, { path: "/api/connections", from: "127.0.0.1", host, body: { source: "kind:line", name: "again", fields: { token: "another" } } });
     assert.equal(made.status, 200, JSON.stringify(made.json));
     assert.equal(w.connections.list.length, 1);
   } finally { w.close(); }

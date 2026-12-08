@@ -88,7 +88,7 @@ test("HTTP /api/connections exposes canUpdate, localUrl, group/within metadata a
       body: JSON.stringify({ id: line.id, offices: [mail.id, linePost.id] }),
     });
     assert.equal(rPost.status, 403);
-    assert.deepEqual((await rPost.json()).error, "only on the computer the office runs on");
+    assert.match((await rPost.json()).error, /more offices or tools is done on the office's own network or on the computer it runs on/);
     assert.deepEqual(connections.list[0].offices, [mail.id], "remote 403 does not alter grants");
 
     // Local session: granting a group office is rejected with 400 and leaves grants untouched; granting the post succeeds.

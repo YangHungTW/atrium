@@ -78,8 +78,11 @@ test("skills: the page of their own is served with the others and written in bot
 test("connections: the page is served with the others, and changed on the office's own computer, or who uses one from its own network", () => {
   assert.match(file("connect.html"), /<script src="\/i18n\.js"><\/script>/);
   assert.match(file("server.ts"), /url\.pathname === "\/connect"/);
-  // Every change to a connection is refused to another computer, but one: who uses it, and that only as canUpdateConnections allows.
-  assert.match(file("server.ts"), /\(req\.method === "POST" && url\.pathname\.startsWith\("\/api\/connections"\) && !\(url\.pathname === "\/api\/connections\/update" && canUpdateConnections\(req, local\)\)\)\) return json\(res, 403/);
+  // Every change to a connection is refused to another computer, but these: turned off or on and who uses it (wider only as
+  // noUpdate allows), disconnected, and reconnected (as noUpdate allows); each checked again where it is done.
+  assert.match(file("server.ts"), /const FROM_AFAR = new Set\(\["\/api\/connections\/update", "\/api\/connections\/disconnect", "\/api\/connections\/reconnect"\]\);/);
+  assert.match(file("server.ts"), /\(req\.method === "POST" && url\.pathname\.startsWith\("\/api\/connections"\) && !FROM_AFAR\.has\(url\.pathname\)\)\) return json\(res, 403, onlyHere\(req, url\)\);/);
+  assert.match(file("server.ts"), /if \(no && cur && widens\(cur, body\)\.length\) return json\(res, 403/);
   assert.match(file("server.ts"), /const canUpdateConnections = \(req: IncomingMessage, local: boolean\) => noUpdate\(req, local\) === undefined;/);
   for (const page of ["office.html", "review.html", "skills.html"]) assert.match(file(page), /href: "\/connect"/, page);
   I18N.lang = "zh-TW";

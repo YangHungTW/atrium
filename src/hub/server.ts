@@ -26,7 +26,7 @@ import { answerNeed, needs, pending, pendingView, Reminders, reminderText } from
 import { listReviews, reviewOf } from "./review.ts";
 import { FORWARD_HEADERS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
 import { Terminals } from "./term.ts";
-import { Connections, kinds, type Launch } from "./connect.ts";
+import { Connections, impactOf, kinds, widens, type Launch } from "./connect.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
 import type { Platform, Task } from "../core/types.ts";
 
@@ -297,14 +297,26 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
    */
   const onlyHere = (req: IncomingMessage, url: URL) => {
     if (url.pathname.startsWith("/api/connections")) console.log(`refused ${req.method} ${url.pathname} from ${req.socket.remoteAddress}: only on this computer`);
-    return { error: "only on the computer the office runs on", why: "local-only", localUrl: `http://127.0.0.1:${port}/connect` };
+    return { error: "only on the computer the office runs on", why: "local-only", where: whereTo(false), localUrl: `http://127.0.0.1:${port}/connect` };
   };
+  /**
+   * Where what was refused can be done instead: the Connect page at this computer's addresses on
+   * its own networks (when the office's own network may do it), and this computer itself.
+   */
+  const whereTo = (lan: boolean) => ({
+    lanUrls: lan ? ownHosts(ownAddresses(), port).map((h) => `http://${h}/connect`) : [],
+    computer: hostname().replace(/\.local$/, ""),
+    localUrl: `http://127.0.0.1:${port}/connect`,
+  });
+  /** What may be asked of a connection from elsewhere than this computer, signed in, whether or not straight from its own network. */
+  const FROM_AFAR = new Set(["/api/connections/update", "/api/connections/disconnect", "/api/connections/reconnect"]);
   const officeOf = (agentId: string) => hub.snapshot().employees.find((e) => e.id === agentId)?.officeId ?? "main";
   /**
-   * Why this request may not change who uses a connection, which of its tools are open and
-   * whether it is on; undefined: it may. This computer may; another one only signed in, from
-   * this computer's own network and straight to one of its addresses (noUpdateFromNetwork).
-   * Connecting, disconnecting, testing and signing in stay with this computer alone.
+   * Why this request may not open a connection wider (to more offices, to more tools) or
+   * reconnect it; undefined: it may. This computer may; another one only signed in, from this
+   * computer's own network and straight to one of its addresses (noUpdateFromNetwork). Narrower,
+   * off and on, and disconnected may be asked from anywhere signed in. Connecting, testing,
+   * signing in and dropping what signs a connection in stay with this computer alone.
    */
   const noUpdate = (req: IncomingMessage, local: boolean): NoUpdate | undefined => (local ? undefined
     : noUpdateFromNetwork({ signedIn: login.signedIn(cookieOf(req.headers.cookie, SESSION_COOKIE)), address: req.socket.remoteAddress, host: req.headers.host, headers: req.headers, port, own: ownAddresses(), proxies }));
@@ -459,7 +471,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         }
         // What the agents on this computer use to talk to the office, what decides who is let in, and the user's connections:
         // of those, only who uses one may be set from elsewhere, and only from this computer's own network.
-        if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !(url.pathname === "/api/connections/update" && canUpdateConnections(req, local)))) return json(res, 403, onlyHere(req, url));
+        if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname))) return json(res, 403, onlyHere(req, url));
       }
       if (req.method === "GET" && url.pathname === "/api/login") return json(res, 200, loginView(local));
       if (req.method === "POST" && url.pathname === "/api/login/out") {
@@ -567,6 +579,12 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
         return void res.end(readFileSync(CONNECT_PAGE));
       }
+      // Who would lose a connection: its offices and their routines, with when each last read through it. Names and times, never what signs it in.
+      if (req.method === "GET" && url.pathname === "/api/connections/impact") {
+        const ref = url.searchParams.get("id") ?? "", c = deps.connections?.list.find((x) => x.id === ref || x.name === ref);
+        if (!c) return json(res, 404, { error: `there is no connection "${ref}"` });
+        return json(res, 200, impactOf(c, hub.offices, hub.routines, hub.snapshot().tasks));
+      }
       if (req.method === "GET" && url.pathname === "/api/connections") {
         // What the checks before a sign-in say (the last 3 digits of LINE's phone number): for this computer's page only.
         if (local) await deps.connections?.refreshHints();
@@ -654,8 +672,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (name === "routines" && id === "remove") { hub.removeRoutine(String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
       if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, name: typeof body.name === "string" ? body.name : undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled, reminded: body.reminded === true }); return json(res, 200, { routines: hub.routines }); }
       // Offices: make or change one (no id: a new one), or close one.
-      // Made, tested, signed in and dropped on this computer only (see above): a connection is a program started here, with the user's
-      // own sign-in. Who uses it and which tools are open can also be set from this computer's own network (canUpdateConnections).
+      // Made, tested, signed in and dropped with its sign-in on this computer only (see above): a connection is a program started here,
+      // with the user's own sign-in. From elsewhere, signed in: turned off and on, disconnected, and who uses it and which tools are open
+      // made narrower; from this computer's own network also wider, and reconnected (noUpdate).
       if (name === "connections") {
         if (!deps.connections) return json(res, 400, { error: "no connections configured" });
         const rejectGroup = (offices: unknown, existing: readonly string[] = []) => {
@@ -675,8 +694,18 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         else if (id === "update") {
           const ref = String(body.id ?? ""), slug = ref.trim().toLowerCase().replace(/[\s_]+/g, "-");
           const cur = deps.connections.list.find((c) => c.id === ref || c.name === slug);
+          // Not straight from the office's own network (a tunnel, another network): only narrower, never wider.
+          const no = noUpdate(req, local);
+          if (no && cur && widens(cur, body).length) return json(res, 403, { error: "Opening a connection to more offices or tools is done on the office's own network or on the computer it runs on", why: no, where: whereTo(true) });
           rejectGroup(body.offices, cur?.offices ?? []);
           deps.connections.update(ref, body);
+        }
+        else if (id === "disconnect") deps.connections.disconnect(String(body.id ?? ""));
+        else if (id === "reconnect") {
+          // Reconnecting opens it again to whom it was open to: wider, so not through a tunnel or from another network.
+          const no = noUpdate(req, local);
+          if (no) return json(res, 403, { error: "Reconnecting opens a connection again: that is done on the office's own network or on the computer it runs on", why: no, where: whereTo(true) });
+          deps.connections.reconnect(String(body.id ?? ""));
         }
         else { rejectGroup(body.offices); await deps.connections.add(body); }
         return json(res, 200, connectView(req, local));

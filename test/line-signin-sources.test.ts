@@ -83,7 +83,8 @@ test("Sign in again from this Mac, the home network and outside (through the NAS
     const { out: wan, log: wanLog } = await logged(() => ask(w.server, { path: "/api/connections/signin", from: NAS, host: "my-office.example", cookie: w.session, body, headers: { "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", "x-forwarded-host": "my-office.example" } }));
     for (const [r, log, from] of [[lan, lanLog, PHONE], [wan, wanLog, NAS]] as const) {
       assert.equal(r.status, 403, from);
-      assert.deepEqual(r.json, { error: "only on the computer the office runs on", why: "local-only", localUrl: "http://127.0.0.1:4800/connect" }, from);
+      assert.deepEqual([r.json.error, r.json.why, r.json.localUrl], ["only on the computer the office runs on", "local-only", "http://127.0.0.1:4800/connect"], from);
+      assert.deepEqual([r.json.where.lanUrls, r.json.where.localUrl], [[], "http://127.0.0.1:4800/connect"], from);
       assert.deepEqual(log, [`refused POST /api/connections/signin from ${from}: only on this computer`], from);
     }
     assert.equal(started, 0, "nothing was started from afar: Yomi was never called");
