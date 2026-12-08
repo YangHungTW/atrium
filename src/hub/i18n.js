@@ -402,7 +402,7 @@ const I18N = (() => {
     "upload timed out": "上傳逾時", "request body exceeds {0}": "內容超過 {0}",
     // ---- files sent along with a message ----
     "Reply to {0}": "回覆 {0}", "Reply to your own message": "回覆你自己的訊息", "Goes to {0}": "會送給 {0}", "Point {#0}: ": "第 {0} 題：", "Cancel the reply": "取消回覆",
-    "Reply": "回覆", "Reply to point {#0}: ": "回覆第 {0} 題：", "Select text": "選取文字", "Copy": "複製",
+    "Reply": "回覆", "Reply to point {#0}: ": "回覆第 {0} 題：", "Reply to point {#0}": "回覆第 {0} 題", "Reply to this message": "回覆這則", "Select text": "選取文字", "Copy": "複製",
     "Copying was not allowed here: choose Select text and copy it with the phone's own menu.": "這裡不允許直接複製：請選「選取文字」，再用手機的選單複製。",
     "Nobody here takes messages yet: hire a front desk or a manager first.": "這裡還沒有人可以收訊息：先雇用前台或經理。",
     "Still at work: it can be replied to once it is done. To add something, just send a new message.": "還在處理，做完才能回覆這則。要補充就直接傳新訊息。",

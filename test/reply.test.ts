@@ -251,7 +251,7 @@ test("nothing begins near an edge of the screen, in code, a table or files; a li
   assert.match(fn("fingers"), /e\.target\.closest\(UNTOUCHED \+ ", \.selectable"\) \|\| !offEdge\(t\.clientX, innerWidth\)/);
   assert.match(page, /#thread \.msg \.bubble \{ -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; \}/);
   assert.match(page, /#thread \.msg \.bubble a \{ -webkit-touch-callout: default; \}/);
-  assert.match(fn("fingers"), /!e\.target\.closest\("a"\)\)\) e\.preventDefault\(\);/);
+  assert.match(fn("fingers"), /!e\.target\.closest\("a"\)\)\) return void e\.preventDefault\(\);/);
 });
 
 test("the menu: reply, reply to each numbered point, copy, select text; each as high as a finger needs; reply puts the box in focus at once", () => {
@@ -273,4 +273,46 @@ test("the menu: reply, reply to each numbered point, copy, select text; each as 
   I18N.lang = "zh-TW";
   for (const [en, zh] of [["Reply", "回覆"], ["Reply to point 2: ", "回覆第 2 題："], ["Copy", "複製"], ["Select text", "選取文字"]]) assert.equal(I18N.tr(en), zh);
   I18N.lang = "en";
+});
+
+// ---- the way to reply, on a computer ---------------------------------------------------------
+test("on a computer every message has a reply button beside its time, seen with the mouse on it or with the focus, reached with Tab", () => {
+  assert.match(fn("answerPiece"), /h\("div", \{ class: "when" \}, clock\(t\.updatedAt\), replyButton\(key\)\)/);
+  assert.match(fn("askedPiece"), /h\("div", \{ class: "when" \}, clock\(t\.createdAt\), replyButton\("q:" \+ t\.id\)\)/);
+  const button = fn("replyButton");
+  // A button like any other: in the order Tab goes, with a name, and no way of hiding that takes it out of that order.
+  assert.match(button, /h\("button", \{ class: "reply", title: label, "aria-label": label, onclick: \(\) => replyNow\(key, part, text\) \}, mark\(REPLY\)\)/);
+  assert.doesNotMatch(button, /tabindex/);
+  assert.match(page, /^#thread button\.reply \{[^}]*opacity: 0; \}/m);
+  assert.doesNotMatch(page.match(/^#thread button\.reply \{[^}]*\}/m)?.[0] ?? "", /display: none|visibility: hidden/);
+  assert.match(page, /^#thread \.msg:hover > \.when > button\.reply, #thread li:hover > button\.reply, #thread button\.reply:focus-visible \{ opacity: 1; \}/m);
+  assert.match(page, /^@media \(hover: none\) \{ #thread button\.reply \{ display: none; \} \}/m, "with a finger the message is held or swiped instead");
+  assert.match(fn("replyNow"), /if \(r\.why\) return toast\(r\.why, true\);\s*quoteTask\(r\.t, r\.own, part, part \? text : r\.text\);/);
+});
+
+test("each numbered point of an answer has its own reply button, which says the point and sends it", () => {
+  const points = fn("pointButtons");
+  assert.match(points, /const points = pointsOf\(text\), lines = \[\.\.\.bubble\.querySelectorAll\("\.md > ol > li"\)\];/);
+  assert.match(points, /if \(!points\.length \|\| lines\.length !== points\.length\) return;/, "only when what is drawn is what the hub counts");
+  assert.match(points, /li\.append\(replyButton\(key, points\[i\]\.n, points\[i\]\.text\)\)/);
+  assert.match(fn("answerPiece"), /pointButtons\(bubble, key, said\(t\)\);/);
+  // The line above the box says the point; what is sent carries it.
+  assert.match(fn("quoteParts"), /q\.replyTo\.part \? "Point " \+ q\.replyTo\.part \+ ": " : null/);
+  assert.match(fn("quoteTask"), /quote\(\{ task: t\.id, part \}/);
+  I18N.lang = "zh-TW";
+  assert.equal(I18N.tr("Reply to point 2"), "回覆第 2 題");
+  assert.equal(I18N.tr("Reply to this message"), "回覆這則");
+  assert.equal(I18N.tr("Point 2: "), "第 2 題：");
+  I18N.lang = "en";
+});
+
+test("the other mouse button opens the same menu where it was pressed; selected words, a link and a box keep the browser's own", () => {
+  const fingers = fn("fingers");
+  assert.match(fingers, /const node = !touch && e\.target\.closest\?\.\("#thread > \[data-key\]"\);\s*if \(!node \|\| e\.target\.closest\("a, textarea, input"\) \|\| String\(getSelection\(\)\)\.trim\(\) \|\| !replyable\(node\.dataset\.key\)\) return;\s*e\.preventDefault\(\);/);
+  assert.match(fingers, /messageMenu\(node\.dataset\.key, node, e\.clientX \|\| e\.clientY \? \{ x: e\.clientX, y: e\.clientY \} : \{ x: box\.left \+ 16, y: box\.top \+ 16 \}\);/, "from the keyboard's menu key, at the message");
+  const menu = fn("messageMenu");
+  assert.match(menu, /class: "sheet-shade" \+ \(at \? " pointed" : ""\)/);
+  assert.match(menu, /sheet\.style\.left = Math\.max\(8, Math\.min\(at\.x, innerWidth - size\.width - 8\)\) \+ "px";/);
+  // Closed without a choice, the focus goes back where it was.
+  assert.match(fn("closeMenu"), /if \(back && menuFrom\?\.isConnected\) menuFrom\.focus\(\{ preventScroll: true \}\);/);
 });

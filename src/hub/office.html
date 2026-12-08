@@ -428,11 +428,21 @@ button.unquote { flex: none; width: 44px; height: 44px; min-height: 44px; paddin
 #thread > .swiping { transition: none; position: relative; }
 /* The way it replies shows beside a message swiped, clearer as it comes to replying. */
 #thread > .swiping::after { content: "↩"; position: absolute; top: 50%; right: -36px; transform: translateY(-50%); font-size: 20px; color: var(--accent); opacity: var(--swipe, 0); }
+/* On a computer: the way to reply, beside the time and each numbered point, seen with the mouse on it or the focus. */
+#thread button.reply { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 24px; margin: -6px 0 -6px 6px; padding: 0; vertical-align: middle; border: 0; border-radius: 50%; background: none; color: var(--muted); opacity: 0; }
+#thread button.reply svg { width: 16px; height: 16px; }
+#thread .msg:hover > .when > button.reply, #thread li:hover > button.reply, #thread button.reply:focus-visible { opacity: 1; }
+#thread button.reply:hover { color: var(--accent); background: var(--soft); }
+@media (hover: none) { #thread button.reply { display: none; } }
 .sheet-shade { position: fixed; inset: 0; z-index: 30; background: #0006; display: flex; align-items: flex-end; justify-content: center; }
 .sheet { width: 100%; max-width: 520px; max-height: calc(var(--vvh, 100dvh) - 16px); overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border-radius: 14px 14px 0 0; padding: 6px 8px max(8px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; }
 .sheet > button { flex: none; min-height: 44px; border: 0; background: none; text-align: left; padding: 10px 12px; border-radius: 8px; white-space: normal; }
 .sheet > button:disabled { opacity: .55; }
 .sheet > .why { padding: 0 12px 8px; color: var(--muted); font-size: 13px; }
+/* Asked for with a mouse: a small menu where it was asked for, over a page that stays as it is. */
+.sheet-shade.pointed { display: block; background: none; }
+.sheet-shade.pointed .sheet { position: fixed; width: auto; min-width: 220px; max-width: 360px; border: 1px solid var(--line); border-radius: 10px; padding: 4px; box-shadow: 0 12px 32px #0004; }
+.sheet-shade.pointed .sheet > button { min-height: 36px; padding: 7px 10px; }
 .sheet > button.cancel { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0; text-align: center; font-weight: 600; }
 .msg .bubble.folded { max-height: 220px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .msg > button.fold { margin: 4px 6px 0; }
@@ -2099,10 +2109,11 @@ function replyable(key) {
 /** The words of a piece as they are on the screen. */
 const wordsOf = (node) => (node.querySelector(".bubble") || node).innerText.trim();
 /** The menu of a message held: its ways to reply, to copy and to select. Outside the page that is drawn, so a repaint leaves it. */
-function messageMenu(key, node) {
+function messageMenu(key, node, at) {
   const r = replyable(key);
   if (!r) return;
   closeMenu();
+  menuFrom = document.activeElement;
   const reply = (part, text) => () => { closeMenu(); quoteTask(r.t, r.own, part, text); };
   const item = (label, run, why) => [h("button", { role: "menuitem", disabled: Boolean(why), onclick: run }, label), why ? h("div", { class: "why" }, why) : null];
   const points = r.why || r.own ? [] : pointsOf(r.text);
@@ -2113,10 +2124,47 @@ function messageMenu(key, node) {
     item("Copy", () => { closeMenu(); copy(wordsOf(node)); }),
     box ? item("Select text", () => { closeMenu(); box.classList.add("selectable"); const all = document.createRange(); all.selectNodeContents(box); getSelection().removeAllRanges(); getSelection().addRange(all); }) : null,
     h("button", { class: "cancel", onclick: closeMenu }, "Cancel"));
-  document.body.append(h("div", { class: "sheet-shade", id: "sheet", onclick: (e) => { if (e.target === e.currentTarget) closeMenu(); } }, sheet));
+  document.body.append(h("div", { class: "sheet-shade" + (at ? " pointed" : ""), id: "sheet", onclick: (e) => { if (e.target === e.currentTarget) closeMenu(); }, oncontextmenu: (e) => { if (e.target === e.currentTarget) { e.preventDefault(); closeMenu(); } } }, sheet));
+  // Opened with a mouse (or its key), the menu stands where it was asked for, inside the window.
+  if (at) {
+    const size = sheet.getBoundingClientRect();
+    sheet.style.left = Math.max(8, Math.min(at.x, innerWidth - size.width - 8)) + "px";
+    sheet.style.top = Math.max(8, Math.min(at.y, innerHeight - size.height - 8)) + "px";
+  }
   sheet.querySelector("button:not([disabled])")?.focus({ preventScroll: true });
 }
-function closeMenu() { document.getElementById("sheet")?.remove(); }
+/** What had the focus when the menu came: it gets it back when the menu goes without a choice. */
+let menuFrom = null;
+function closeMenu() {
+  const sheet = document.getElementById("sheet");
+  if (!sheet) return;
+  const back = sheet.contains(document.activeElement);
+  sheet.remove();
+  if (back && menuFrom?.isConnected) menuFrom.focus({ preventScroll: true });
+  menuFrom = null;
+}
+/** Reply to a piece of the conversation, or to one point of it (`part`, with what it says); or say why it can not be. */
+function replyNow(key, part, text) {
+  const r = replyable(key);
+  if (!r) return;
+  if (r.why) return toast(r.why, true);
+  quoteTask(r.t, r.own, part, part ? text : r.text);
+}
+// ---- the way to reply, on a computer ------------------------------------------------------
+// Beside the time of a message, and beside each numbered point of an answer: seen while the mouse is on it, or when
+// it has the focus (Tab reaches it, as any button); with a finger there is none, the message is held or swiped.
+/** Reply: an arrow that turns back. */
+const REPLY = "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11";
+function replyButton(key, part, text) {
+  const label = part ? "Reply to point " + part : "Reply to this message";
+  return h("button", { class: "reply", title: label, "aria-label": label, onclick: () => replyNow(key, part, text) }, mark(REPLY));
+}
+/** A button for each numbered point of an answer, at the end of its line: when the points the hub counts are the list that is drawn. */
+function pointButtons(bubble, key, text) {
+  const points = pointsOf(text), lines = [...bubble.querySelectorAll(".md > ol > li")];
+  if (!points.length || lines.length !== points.length) return;
+  lines.forEach((li, i) => li.append(replyButton(key, points[i].n, points[i].text)));
+}
 /** Put words on the clipboard, or say how else to: a page that is not https may not. */
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast("Copied."); }
@@ -2171,7 +2219,15 @@ function fingers(el) {
   });
   el.addEventListener("touchcancel", letGo);
   // A long press is the menu's, not the browser's (Android tells of it too); a link keeps its own.
-  el.addEventListener("contextmenu", (e) => { if (finger || (touch && e.target.closest?.("#thread > [data-key]") && !e.target.closest("a"))) e.preventDefault(); });
+  el.addEventListener("contextmenu", (e) => {
+    if (finger || (touch && e.target.closest?.("#thread > [data-key]") && !e.target.closest("a"))) return void e.preventDefault();
+    // With a mouse, the other button opens the same menu; the browser's own stays for words that are selected, a link, a box to write in.
+    const node = !touch && e.target.closest?.("#thread > [data-key]");
+    if (!node || e.target.closest("a, textarea, input") || String(getSelection()).trim() || !replyable(node.dataset.key)) return;
+    e.preventDefault();
+    const box = node.getBoundingClientRect();
+    messageMenu(node.dataset.key, node, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: box.left + 16, y: box.top + 16 });
+  });
   return el;
 }
 
@@ -2320,14 +2376,16 @@ function workingPiece(t) {
 }
 /** An answer, as its author wrote it. Whether it is read is not part of it: that is marked on it afterwards (see flag). */
 function answerPiece(t, about) {
+  const key = "a:" + t.id, bubble = h("div", { class: "bubble" }, answerOf(t, "It ended without a report."));
+  pointButtons(bubble, key, said(t));
   return h("div", { class: "msg" },
     h("div", { class: "who" }, from(t), about ? h("span", { class: "muted" }, "  ↳ " + about) : null),
-    h("div", { class: "bubble" }, answerOf(t, "It ended without a report.")),
-    h("div", { class: "when" }, clock(t.updatedAt)));
+    bubble,
+    h("div", { class: "when" }, clock(t.updatedAt), replyButton(key)));
 }
 /** What the user asked, or what was passed on in their name. */
 function askedPiece(t) {
-  return OWN.test(t.body) ? h("div", { class: "msg me" }, t.replyTo ? repliedTo(t.replyTo) : null, h("div", { class: "bubble" }, t.body.replace(OWN, "") ? h("pre", {}, t.body.replace(OWN, "")) : null, filesOf(t)), h("div", { class: "when" }, clock(t.createdAt)))
+  return OWN.test(t.body) ? h("div", { class: "msg me" }, t.replyTo ? repliedTo(t.replyTo) : null, h("div", { class: "bubble" }, t.body.replace(OWN, "") ? h("pre", {}, t.body.replace(OWN, "")) : null, filesOf(t)), h("div", { class: "when" }, clock(t.createdAt), replyButton("q:" + t.id)))
     // Not the user's own words: the desk passed it on, or another office asked and the user let it through.
     : h("div", { class: "passed" }, "→ " + from(t) + "：" + t.title);
 }
