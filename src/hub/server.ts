@@ -8,7 +8,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { createReadStream, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir, hostname, networkInterfaces } from "node:os";
@@ -27,6 +27,7 @@ import { listReviews, reviewOf } from "./review.ts";
 import { FORWARD_HEADERS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
 import { Terminals } from "./term.ts";
 import { Connections, impactOf, kinds, widens, type Launch } from "./connect.ts";
+import { privateDataDir } from "./perms.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
 import type { Platform, Task } from "../core/types.ts";
 import { withStages } from "../core/stages.ts";
@@ -327,11 +328,19 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
    * connection's users (noUpdate), and more: on this computer too, nothing that came through a
    * tunnel or proxy (its headers, or a host other than this computer's own name).
    */
+  /**
+   * Whether a request that reached this computer's loopback came through a tunnel or proxy on it:
+   * a forwarding header, or a host other than this computer's own names for itself.
+   */
+  const viaProxy = (req: IncomingMessage): boolean => {
+    const host = String(req.headers.host ?? "").trim().toLowerCase();
+    // The port the hub was started on, or the one this request came in on (the same, but for a test's server).
+    const ports = new Set([port, req.socket.localPort]);
+    return FORWARD_HEADERS.some((name) => req.headers[name] !== undefined) || ![...ports].some((p) => [`127.0.0.1:${p}`, `localhost:${p}`, `[::1]:${p}`].includes(host));
+  };
   const noRestart = (req: IncomingMessage, local: boolean): NoRestart | undefined => {
     if (local) {
-      const host = String(req.headers.host ?? "").trim().toLowerCase();
-      if (FORWARD_HEADERS.some((name) => req.headers[name] !== undefined)) return "proxy";
-      if (![`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`].includes(host)) return "proxy";
+      if (viaProxy(req)) return "proxy";
     } else {
       const no = noUpdate(req, false);
       if (no) return no;
@@ -474,6 +483,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         // of those, only who uses one may be set from elsewhere, and only from this computer's own network.
         if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname))) return json(res, 403, onlyHere(req, url));
       }
+      // Connecting, testing, signing in and dropping a connection are this computer's own: not
+      // through a tunnel on it either (one added later would otherwise reach them as loopback).
+      if (local && req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname) && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
       if (req.method === "GET" && url.pathname === "/api/login") return json(res, 200, loginView(local));
       if (req.method === "POST" && url.pathname === "/api/login/out") {
         login.signOut(session);
@@ -757,7 +769,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
 }
 
 function startMain(): void {
-  mkdirSync(DATA_DIR, { recursive: true });
+  // The hub's folder holds what signs the user in everywhere: theirs alone (0700), and its database and MCP file 0600.
+  privateDataDir(DATA_DIR, (line) => console.log(line));
   const hubUrl = `http://127.0.0.1:${PORT}`;
   // The names this hub answers to. A page in a browser can be made to call any address, so a
   // request that names another host, or comes from another site's page, is refused. To read the

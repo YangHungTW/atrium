@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JsonRpcProcess } from "../adapters/jsonrpc.ts";
 import { ensureInstalled, entryOf } from "./connectors.ts";
+import { privateSignIn } from "./perms.ts";
 
 export interface Launch {
   command: string;
@@ -31,7 +32,7 @@ export interface Kind {
   fields: Field[];
   launch(fields: Record<string, string>): Launch;
   /** What is done before it is started: its connector installed from the lockfile (connectors.ts). */
-  prepare?: () => Promise<unknown>;
+  prepare?: (fields: Record<string, string>, log: (line: string) => void) => Promise<unknown>;
   /** Whether it can be connected on this computer at all (what it runs with is installed). `blocked` says why not. */
   available?: () => boolean;
   /** Why it cannot be connected on this computer, and what the user does about it; undefined: it can. */
@@ -276,7 +277,8 @@ export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fet
       note: "One connection per Google account. Sign in to another account here: Google's page opens in your browser, on this computer.",
       fields: [{ key: "dir", label: "Account", choices: gmail }],
       launch: (f) => ({ command: process.execPath, args: [entryOf("gmail", dataDir)], env: { GMAIL_MCP_CONFIG_DIR: f.dir } }),
-      prepare: () => ensureInstalled("gmail", dataDir),
+      // The connector writes its sign-in again as others may read it: made the user's alone before every start.
+      prepare: async (f, log) => { privateSignIn(f.dir, ["token.json", "credentials.json"], log); await ensureInstalled("gmail", dataDir); },
       identify: "gmail_get_profile",
       name: (f) => `gmail-${gmail().find((c) => c.value === f.dir)?.label ?? "account"}`,
       signIn: {
@@ -933,10 +935,17 @@ export class Connections {
         if (address) c.account = address;
       }
     } catch (err: any) {
-      c.error = String(err?.message ?? err).slice(0, 400);
+      c.error = this.#scrub(c, String(err?.message ?? err)).slice(0, 400);
       this.#stop(c.id);
     }
     c.checkedAt = Date.now();
+  }
+
+  /** A text with what the user filled in as a secret for this connection (a Notion integration secret) blanked out. */
+  #scrub(c: Connection, text: string): string {
+    const kind = this.#kinds.find((k) => `kind:${k.id}` === c.source);
+    const secrets = (kind?.fields ?? []).filter((f) => f.secret).map((f) => c.fields[f.key]).filter((v): v is string => typeof v === "string" && v.length >= 4);
+    return secrets.reduce((t, v) => t.split(v).join("[redacted]"), text);
   }
 
   /** A tool's error that says the service is not signed in is kept on the connection, for the page and the routines. */
@@ -963,8 +972,8 @@ export class Connections {
     // Its connector installed first, from the lockfile: one that cannot be is said on the connection.
     const prepare = this.#kinds.find((k) => `kind:${k.id}` === c.source)?.prepare;
     if (prepare) {
-      try { await prepare(); } catch (err: any) {
-        c.error = `its connector could not be installed: ${String(err?.message ?? err)}`.slice(0, 400);
+      try { await prepare(c.fields, (line) => (this.#opts.log ?? console.error)(`[connection ${c.name}] ${line}`)); } catch (err: any) {
+        c.error = this.#scrub(c, `its connector could not be installed: ${String(err?.message ?? err)}`).slice(0, 400);
         this.#save();
         throw new Error(c.error);
       }
@@ -980,7 +989,7 @@ export class Connections {
       header: true,
       onNotification: () => {},
       onRequest: (_m, _p, _reply, fail) => fail("not supported"),
-      onStderr: (line) => { if (ERROR_LINE.test(line)) (this.#opts.log ?? console.error)(`[connection ${c.name}] ${redact(line).slice(0, 500)}`); },
+      onStderr: (line) => { if (ERROR_LINE.test(line)) (this.#opts.log ?? console.error)(`[connection ${c.name}] ${redact(this.#scrub(c, line)).slice(0, 500)}`); },
       onExit: () => { if (this.#running.get(c.id)?.proc === proc) this.#running.delete(c.id); },
     });
     const ready = this.#within(proc.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "atrium", version: "0" } }), "it did not start", 60_000)
@@ -1071,14 +1080,16 @@ export class Connections {
       const out = text.length > MAX_RESULT ? `${text.slice(0, MAX_RESULT)}\n… (cut: ${text.length - MAX_RESULT} more characters; ask for less at a time)` : text;
       if (res?.isError) {
         this.#noteAuth(c, text);
-        onError?.({ connection: c.name, text: out });
-        return `${c.name} reported an error: ${out}`;
+        // An error may say what it was started with (a service echoing the key it refused): never passed on.
+        const said = this.#scrub(c, out);
+        onError?.({ connection: c.name, text: said });
+        return `${c.name} reported an error: ${said}`;
       }
       if (c.authError) { delete c.authError; this.#save(); }
       onUsed?.(c.name);
       return out;
     } catch (err: any) {
-      const msg = String(err?.message ?? err);
+      const msg = this.#scrub(c, String(err?.message ?? err));
       onError?.({ connection: c.name, text: msg });
       return `${c.name} could not be used: ${msg.slice(0, 400)}`;
     }

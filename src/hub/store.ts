@@ -1,5 +1,7 @@
 // SQLite persistence for employees and tasks (node:sqlite, no dependencies).
+import { closeSync, existsSync, openSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { privateDatabase } from "./perms.ts";
 import type { Employee, Plan, Question, Said, Spend, Task, UploadRecord } from "../core/types.ts";
 
 /** SQLite returns NULL for absent optional columns; keep them absent instead. */
@@ -9,7 +11,12 @@ export class Store {
   #db: DatabaseSync;
 
   constructor(path: string) {
+    // It holds what signs connections in: the user's alone from the start (SQLite's -wal and
+    // -shm take its mode), and made so again when an older one is not.
+    const file = path !== ":memory:" && !path.startsWith("file:");
+    if (file && !existsSync(path)) closeSync(openSync(path, "wx", 0o600));
     this.#db = new DatabaseSync(path);
+    if (file) privateDatabase(path, (line) => console.log(line));
     this.#db.exec(`
       CREATE TABLE IF NOT EXISTS employees (
         id TEXT PRIMARY KEY, name TEXT, platform TEXT, gender TEXT, seed INTEGER,
