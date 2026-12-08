@@ -13,7 +13,7 @@ test("sending is a mark that still says what it is", () => {
   assert.match(page, /const sendButton = \(onclick, primary\) => h\("button", \{ class: primary \? "primary icon" : "icon", title: "Send", "aria-label": "Send", onclick \}, mark\(SEND\)\);/);
   // Both places a message is sent from use it, and none shows the word.
   assert.match(page, /sendButton\(send, true\)\) : null,/);
-  assert.match(page, /sendButton\(\(\) => \(typed\(key\) \? answer\(typed\(key\)\) : toast\("Write the answer first\.", true\)\)\)\) : null\);/);
+  assert.match(page, /sendButton\(\(\) => \(typed\(key\) \? answer\(typed\(key\)\) : toast\("Write the answer first\.", true\)\)\)\)\n\s*\/\/[^\n]*\n\s*: h\("div", \{ class: "why" \}/);
   assert.doesNotMatch(page, /\}, "Send"\)/);
   // The mark is drawn in the page itself, in the colour of the button's text, and is not read out.
   assert.match(page, /stroke: "currentColor"/);

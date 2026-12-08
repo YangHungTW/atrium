@@ -402,6 +402,11 @@ const I18N = (() => {
     "upload timed out": "上傳逾時", "request body exceeds {0}": "內容超過 {0}",
     // ---- files sent along with a message ----
     "Reply to {0}": "回覆 {0}", "Reply to your own message": "回覆你自己的訊息", "Goes to {0}": "會送給 {0}", "Point {#0}: ": "第 {0} 題：", "Cancel the reply": "取消回覆",
+    "Answer it in the conversation, with the question above the box": "在對話裡回答，輸入框上方會帶著這一題",
+    "It is answered with its buttons, not in words. To say something about the work, reply to its answer in the conversation.": "這張用上面的按鈕回應，不能用文字回覆。要針對這份工作說話，請在對話裡回覆它的回答。",
+    "It waits in its terminal: open the terminal and answer there. A reply in the conversation does not reach it.": "它在終端機裡等你：打開終端機在那裡回答。在對話裡回覆它收不到。",
+    "It is answered with its buttons, not in words.": "這張用上面的按鈕回應，不能用文字回覆。",
+    "The hub does not answer, so no reply can be sent now: wait until it is back, or reload the page.": "hub 沒有回應，現在送不出回覆：等它恢復，或重新載入頁面。",
     "Reply": "回覆", "Reply to point {#0}: ": "回覆第 {0} 題：", "Reply to point {#0}": "回覆第 {0} 題", "Reply to this message": "回覆這則", "Select text": "選取文字", "Copy": "複製",
     "Copying was not allowed here: choose Select text and copy it with the phone's own menu.": "這裡不允許直接複製：請選「選取文字」，再用手機的選單複製。",
     "Nobody here takes messages yet: hire a front desk or a manager first.": "這裡還沒有人可以收訊息：先雇用前台或經理。",

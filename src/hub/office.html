@@ -149,8 +149,8 @@ html, body { overscroll-behavior-x: none; }
   @media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
     body.chatview.keys #top { display: none; }
     body.chatview.keys #chat { height: var(--vvh, 100dvh); padding-top: max(6px, env(safe-area-inset-top)); }
-    /* Replying, so do whose conversation it is and what waits on the user: else the line of the reply pushes the box under the keys. */
-    body.chatview.keys #chat:has(> .quote:not([hidden])) > .row:first-child, body.chatview.keys #chat:has(> .quote:not([hidden])) > .pending-row { display: none !important; }
+    /* So do whose conversation it is and what waits on the user: else the box, with a reply or files above it, goes under the keys. They come back with the line at the top. */
+    body.chatview.keys #chat > .row:first-child, body.chatview.keys #chat > .pending-row { display: none !important; }
   }
 }
 .seg { display: inline-flex; }
@@ -255,6 +255,7 @@ html, body { overscroll-behavior-x: none; }
 .md table { border-collapse: collapse; font-size: 0.95em; }
 .md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
 .md th { background: var(--bg); }
+.need .why { margin-top: 8px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .need pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 46vh; overflow: auto; font-size: 14px; }
 .line { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); min-width: 0; }
 .line:first-of-type { border-top: 0; }
@@ -2101,6 +2102,7 @@ function pointsOf(text) {
 function replyable(key) {
   const t = D.state.tasks.find((x) => x.id === key.slice(2));
   if (!t || !/^[qapw]:/.test(key)) return null;
+  if (failed) return { t, why: "The hub does not answer, so no reply can be sent now: wait until it is back, or reload the page." };
   if (!document.querySelector('#chat textarea[data-k="tell"]')) return { t, why: "Nobody here takes messages yet: hire a front desk or a manager first." };
   if (key[0] === "w" || (key[0] === "a" && going(t))) return { t, why: "Still at work: it can be replied to once it is done. To add something, just send a new message." };
   if (key[0] === "a") return { t, own: false, text: said(t) };
@@ -2403,7 +2405,8 @@ function pieces(list, kin, fresh) {
   const passed = (t, key, at) => out.push({ key, v: version(from(t), t.title, clock(at), OWN.test(t.body) ? t.body.length + ":" + (t.attachments || []).map((a) => a.id).join(",") : "", t.replyTo ? replyNote(t.replyTo) : ""), at, fresh: null, make: key[0] === "q" ? () => askedPiece(t) : () => h("div", { class: "passed" }, "→ " + from(t) + "：" + t.title) });
   for (const t of list) {
     passed(t, "q:" + t.id, t.createdAt);
-    if (going(t)) work(t, late); else answer(t);
+    // The user's answer to an agent's question, given from the conversation, is kept done and with no report: their words alone, nobody answers them.
+    if (going(t)) work(t, late); else if (!(t.replyTo?.kind === "question" && t.status === "done" && !t.summary)) answer(t);
     // What followed from it: the work that was handed on, and what the manager said once it came back.
     for (const f of kin.get(t.id) || []) {
       if (f.assigneeRole === "worker") {
@@ -2867,13 +2870,35 @@ function need(n) {
     h("div", { class: "row" },
       person ? h("button", { class: "primary", onclick: () => openTerminal(person) }, "Open terminal") : null,
       n.options.map((o, i) => h("button", { class: i === 0 ? "primary" : o.startsWith("cancel") ? "danger" : "", onclick: () => press(o) }, o[0].toUpperCase() + o.slice(1))),
+      // A question can be answered from the conversation's box too, the question standing above it.
+      n.kind === "question" ? h("button", { title: "Answer it in the conversation, with the question above the box", onclick: () => replyQuestion(n) }, "Reply") : null,
       n.review ? h("a", { href: n.review, class: "seg" }, h("span", {}, "Review the result")) : null,
       h("div", { class: "grow" }),
       h("button", { class: "small", title: "Hide this; it is not answered", onclick: () => act(() => api("/api/needs/dismiss", { id: n.id })) }, "Dismiss")),
     HINT[n.kind] ? h("div", { class: "row" },
       // A box of one line that grows; Enter sends as it did when this was a one-line field, and never starts a new line.
       field(key, grows(h("textarea", { class: "wide", rows: 1, placeholder: HINT[n.kind], onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); if (typed(key)) answer(typed(key)); } } }))),
-      sendButton(() => (typed(key) ? answer(typed(key)) : toast("Write the answer first.", true)))) : null);
+      sendButton(() => (typed(key) ? answer(typed(key)) : toast("Write the answer first.", true))))
+      // No words answer it: said beside it, on a phone too, and what to do instead.
+      : h("div", { class: "why" }, NO_WORDS[n.kind] || NO_WORDS.other));
+}
+/** Why a card has no box to answer in, and what to do instead. */
+const NO_WORDS = {
+  land: "It is answered with its buttons, not in words. To say something about the work, reply to its answer in the conversation.",
+  pr: "It is answered with its buttons, not in words. To say something about the work, reply to its answer in the conversation.",
+  waiting: "It waits in its terminal: open the terminal and answer there. A reply in the conversation does not reach it.",
+  other: "It is answered with its buttons, not in words.",
+};
+/**
+ * Reply to an agent's question from the conversation: the line above the box says which question; sent, it is the
+ * answer, and the card goes. On a phone the box is on the conversation's screen: that is shown first, in the same
+ * press, so that the box takes the focus and the keyboard comes up.
+ */
+function replyQuestion(n) {
+  const id = n.id.slice("question:".length), q = D.state.questions.find((x) => x.id === id), who = D.state.employees.find((e) => e.id === q?.employeeId)?.name || "";
+  if (view !== "chat" && !WIDE.matches) { go(inside, null, "chat"); readPlace(); painted = ""; paint(); }
+  if (!document.querySelector('#chat textarea[data-k="tell"]')) return toast("Nobody here takes messages yet: hire a front desk or a manager first.", true);
+  quote({ question: id }, who, n.text, who, n.office);
 }
 
 /** Which answers the user opened or closed: kept over repaints. */

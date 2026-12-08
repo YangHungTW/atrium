@@ -90,7 +90,7 @@ test("sent, the reply says what it answers and goes where that came from; the li
 test("on a phone the line is as wide as the box, and lying on its side with the keyboard up it takes the room of the lines above, not of the box", () => {
   assert.match(page, /body\.chatview #chat > \.tray, body\.chatview #chat > \.quote, body\.chatview #chat > \.composer \{ width: 100%; max-width: 760px;/);
   const side = page.match(/@media \(pointer: coarse\) and \(max-height: 500px\) and \(orientation: landscape\) \{[\s\S]*?\n {2}\}/)?.[0] ?? assert.fail("the rules for a phone on its side");
-  assert.match(side, /body\.chatview\.keys #chat:has\(> \.quote:not\(\[hidden\]\)\) > \.row:first-child, body\.chatview\.keys #chat:has\(> \.quote:not\(\[hidden\]\)\) > \.pending-row \{ display: none !important; \}/);
+  assert.match(side, /body\.chatview\.keys #chat > \.row:first-child, body\.chatview\.keys #chat > \.pending-row \{ display: none !important; \}/);
 });
 
 test("the line is said in both languages", () => {
@@ -315,4 +315,42 @@ test("the other mouse button opens the same menu where it was pressed; selected 
   assert.match(menu, /sheet\.style\.left = Math\.max\(8, Math\.min\(at\.x, innerWidth - size\.width - 8\)\) \+ "px";/);
   // Closed without a choice, the focus goes back where it was.
   assert.match(fn("closeMenu"), /if \(back && menuFrom\?\.isConnected\) menuFrom\.focus\(\{ preventScroll: true \}\);/);
+});
+
+// ---- what can not be replied to, a question's card, and a phone on its side ------------------
+test("a question's card has a Reply: the line above the box is that question, and on a phone the conversation is shown in the same press", () => {
+  assert.match(fn("need"), /n\.kind === "question" \? h\("button", \{ title: "Answer it in the conversation, with the question above the box", onclick: \(\) => replyQuestion\(n\) \}, "Reply"\) : null,/);
+  const reply = fn("replyQuestion");
+  assert.match(reply, /const id = n\.id\.slice\("question:"\.length\)/);
+  assert.match(reply, /if \(view !== "chat" && !WIDE\.matches\) \{ go\(inside, null, "chat"\); readPlace\(\); painted = ""; paint\(\); \}/);
+  assert.match(reply, /quote\(\{ question: id \}, who, n\.text, who, n\.office\);/);
+  // Its answer, given so, is the user's words alone in the conversation: no "ended without a report" under it.
+  assert.match(fn("pieces"), /else if \(!\(t\.replyTo\?\.kind === "question" && t\.status === "done" && !t\.summary\)\) answer\(t\);/);
+});
+
+test("the user's answer to a question is drawn without an answer under it; a reply to a question that is still answered later gets its answer", () => {
+  const pieces = new Function("I18N", "from", "clock", "h", "workingPiece", "answerPiece", "askedPiece", "replyNote",
+    `${line("const OWN = ")}\n${line("const going = ")}\n${fn("pieces")}; return pieces;`)(
+    { lang: "en" }, () => "Ines", (ms: number) => "at" + ms, () => "passed", () => "w", () => "a", () => "q", () => "",
+  ) as (list: T[], kin: Map<string, T[]>, fresh: Set<string>) => { key: string }[];
+  const q: Sent = { kind: "question", id: "q1", from: "Mori", at: 1, excerpt: "port?" };
+  const ask = (id: string, over: Partial<T>): T => ({ id, status: "done", createdBy: "user", title: id, body: "# Request from the user\n4801", createdAt: 1, updatedAt: 2, replyTo: q, ...over } as T);
+  assert.deepEqual(pieces([ask("t1", {})], new Map(), new Set()).map((p) => p.key), ["q:t1"]);
+  assert.deepEqual(pieces([ask("t2", { summary: "ok, 4801" } as Partial<T>)], new Map(), new Set()).map((p) => p.key), ["q:t2", "a:t2"], "answered by the lead: its answer is drawn");
+  assert.deepEqual(pieces([ask("t3", { replyTo: undefined })], new Map(), new Set()).map((p) => p.key), ["q:t3", "a:t3"]);
+});
+
+test("what can not be replied to says why and what to do, in words on the page, not only on hover", () => {
+  const need = fn("need");
+  assert.match(need, /: h\("div", \{ class: "why" \}, NO_WORDS\[n\.kind\] \|\| NO_WORDS\.other\)\);/);
+  const words = page.match(/^const NO_WORDS = \{[\s\S]*?^\};/m)?.[0] ?? assert.fail("NO_WORDS");
+  for (const kind of ["land", "pr", "waiting", "other"]) assert.match(words, new RegExp(`\\b${kind}: "`), kind);
+  assert.match(page, /^\.need \.why \{[^}]*overflow-wrap: anywhere;/m, "a narrow phone breaks it, it is not cut");
+  const able = fn("replyable");
+  assert.match(able, /if \(failed\) return \{ t, why: "The hub does not answer, so no reply can be sent now: wait until it is back, or reload the page\." \};/);
+  // In the menu the reason stands under the item, not in a title.
+  assert.match(fn("messageMenu"), /why \? h\("div", \{ class: "why" \}, why\) : null/);
+  I18N.lang = "zh-TW";
+  for (const text of [...words.matchAll(/: "([^"]+)"/g)].map((m) => m[1]).concat(["The hub does not answer, so no reply can be sent now: wait until it is back, or reload the page.", "Answer it in the conversation, with the question above the box", "Reply"])) assert.notEqual(I18N.tr(text), text, text);
+  I18N.lang = "en";
 });
