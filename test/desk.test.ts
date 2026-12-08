@@ -268,3 +268,49 @@ test("a reply keeps a short line of what it quotes for the page, and the words, 
   assert.ok(r.replyTo!.excerpt.length <= QUOTE_EXCERPT && r.replyTo!.text.length <= QUOTE_TEXT);
   assert.equal(r.replyTo!.text, kept);
 });
+
+test("whoever gets a reply reads what it answers before the user's words: desk, post, manager and worker alike; without a quote nothing changes", async () => {
+  const root = tmp("atrium-projects-");
+  mkdirSync(join(root, "shop"));
+  const adapters: Fake[] = [];
+  const hub = new Hub({ store: new Store(":memory:"), projectsRoot: root, postsRoot: tmp("atrium-posts-"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  hub.updateSettings({ independentChecks: false });
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  assert.match(hub.createPost(desk.id, "Mail", "read the mail"), /Made the post "Mail"/);
+  assert.match(await hub.giveToPost(desk.id, "Mail", "anything new?"), /Given to the post Mail/);
+  const post = hub.managerOf(hub.offices.find((o) => o.name === "Mail")!.id)!;
+  const m = await hub.hire({ platform: "claude", role: "manager", name: "Mona" });
+  assert.match(await hub.hireWorker(m.id, "claude", "shop", "Wim"), /Hired Wim/);
+  const wim = hub.snapshot().employees.find((e) => e.name === "Wim")!;
+  const adapterOf = (id: string) => adapters.find((a) => a.started?.office.agentId === id)!;
+  const end = async (id: string) => { await tick(); adapterOf(id).finish(); await tick(); };
+  await end(post.id);
+
+  const at = new Date(2026, 11, 8, 12, 3).getTime();
+  const long = Array.from({ length: 30 }, (_, i) => `${String(i + 1).padStart(2, "0")} ${"x".repeat(97)}`).join("\n");
+  const replyTo = { kind: "answer" as const, id: "t-q", part: 2, officeId: "o-shop", from: "Rina", at, excerpt: "2. Which payment first?", text: quoteText(long), about: "the shop's cart" };
+  assert.equal(long.length, 3029);
+  const block = ["# Replying to", `The user is replying to Rina's answer of 2026-12-08 12:03 about their request "the shop's cart", to question 2 of it:`, ...quoteText(long).split("\n").map((l) => `> ${l}`), "Read the user's message below as their reply to that (question 2).", "", ""].join("\n");
+  for (const [who, body] of [[desk, "# Request from the user\n2 A"], [post, "# Request from the user (through the front desk)\n2 A"], [m, "# Instruction from the user\n2 A"], [wim, "# Instruction from the user\n2 A"]] as const) {
+    const a = adapterOf(who.id);
+    hub.assign({ assigneeId: who.id, title: "2 A", body });
+    await tick();
+    const plain = a.prompts.at(-1)!;
+    await end(who.id);
+    const t = hub.assign({ assigneeId: who.id, title: "2 A", body, replyTo });
+    await tick();
+    const quoted = a.prompts.at(-1)!;
+    await end(who.id);
+    assert.ok(quoted.includes(block + body), `${who.role}: the quote stands just before the user's words`);
+    assert.equal(quoted.replace(block, ""), plain, `${who.role}: the quote is all that is added`);
+    assert.ok(!plain.includes("# Replying to"), `${who.role}: nothing without a quote`);
+    assert.equal(t.body, body, "the task keeps only what the user typed");
+    // The long quote is its head and tail, and says how much was left out.
+    assert.match(quoted, /> 15 x+\n> … \(1229 characters left out\) …\n> {2}x+\n> 29 x+\n> 30 x+\n/);
+    assert.ok(!quoted.includes("> 16 "), "the middle is left out");
+  }
+  const own = hub.assign({ assigneeId: m.id, title: "and bold", body: "# Instruction from the user\nand bold", replyTo: { kind: "ask", id: "t-o", from: "user", at, excerpt: "make the logo bigger", text: "make the logo bigger" } });
+  await tick();
+  assert.match(adapterOf(m.id).prompts.at(-1)!, /# Replying to\nThe user is replying to their own message of 2026-12-08 12:03:\n> make the logo bigger\nRead the user's message below as their reply to that\.\n\n# Instruction from the user\nand bold/);
+  assert.equal(own.body, "# Instruction from the user\nand bold");
+});

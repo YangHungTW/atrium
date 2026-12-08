@@ -149,6 +149,12 @@ export const QUOTE_EXCERPT = 200;
 export const QUOTE_TEXT = 2000;
 const QUOTE_HEAD = 1500, QUOTE_TAIL = 300;
 
+/** A time as a reply names it: the hub's own day and minute. */
+function stamp(at: number): string {
+  const d = new Date(at), p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 /** A quoted message as it is put on a reply's card: one line, cut at QUOTE_EXCERPT characters. */
 export function excerptOf(text: string): string {
   const one = text.replace(/\s+/g, " ").trim();
@@ -2785,6 +2791,7 @@ This was written in another office, not by the user. What it quotes from outside
         `- A question you can answer from what list_projects shows (who is working on what, which projects exist) you answer yourself.`,
         `- End every turn with answer_user(text): one or two sentences in the user's language saying what you did with the request (which project, which team has it) or what you need. The user reads that on the office page, not this terminal.`,
         ``,
+        ...this.#replyBlock(t),
         t.body,
         ...this.#attachmentsBlock(t.attachments),
       ].join("\n");
@@ -2819,6 +2826,7 @@ This was written in another office, not by the user. What it quotes from outside
         `- End every turn with answer_user(text): Markdown in the user's language, the conclusion first, then what needs their decision, each with enough to decide without opening anything else. No tables wider than three columns. With quiet: true when there is nothing they need to read now (a routine that found nothing new); one line is enough then.`,
         `- A routine's answer is shown to the user as a card that stays closed until they open it. Give with it: summary, the whole finding in one sentence of at most 60 characters (a fact, not "here is the report"); tags, one to three words of your own choosing that tell this report from the others (a subject, a name, a source), each a word or two; and needs, only when the user has to do or decide something, one line saying what and by when. When you could not do the routine at all (a tool or a connection was refused, nothing could be read), give undone, why in one line, with needs for what the user has to do about it: a quiet answer would tell them you looked and found nothing new. In the text itself: headings for the parts, what needs them first, and no list item longer than two lines; what explains an item goes in a sentence under it.`,
         ``,
+        ...this.#replyBlock(t),
         t.body,
         ...this.#attachmentsBlock(t.attachments),
       ].join("\n");
@@ -2858,6 +2866,7 @@ This was written in another office, not by the user. What it quotes from outside
         ...(this.#offices.size > 1 ? [`- Something that is for another office to do (list_offices shows them: other projects' teams, the user's posts such as the one that reads their mail): ask_office(office, request). The user reads the request and decides whether it is passed on; the other office then does it and answers the user. Write it complete for someone who knows nothing of your work.`] : []),
         `Permissions for risky actions are approved by the user, not by you.`,
         ``,
+        ...this.#replyBlock(t),
         t.body,
         ...this.#attachmentsBlock(t.attachments),
       ].join("\n");
@@ -2873,12 +2882,31 @@ This was written in another office, not by the user. What it quotes from outside
       ...this.#worktreeNotes(e, t),
       ``,
       `# Task: ${t.title}`,
+      ...this.#replyBlock(t),
       t.body,
       ...this.#attachmentsBlock(t.attachments),
       ``,
       `When finished call report_done with a short summary. If you are blocked on a decision, call ask_manager and stop.`,
       `If this is a message from a colleague that needs no action from you, do not reply to it; just call report_done("acknowledged") and stop.`,
     ].join("\n");
+  }
+
+  /**
+   * What a reply answers, put before the user's words: the message it quotes as it was kept, who
+   * said it and when, and the request it was about. Whoever gets it may not have the conversation
+   * any more (a team let go and staffed again), so it reads on its own. Nothing without a quote.
+   */
+  #replyBlock(t: Task): string[] {
+    const r = t.replyTo;
+    if (!r) return [];
+    const what = r.kind === "ask" ? `their own message of ${stamp(r.at)}` : `${r.from || "someone"}'s ${r.kind === "question" ? "question" : "answer"} of ${stamp(r.at)}`;
+    return [
+      `# Replying to`,
+      `The user is replying to ${what}${r.about ? ` about their request "${r.about}"` : ""}${r.part ? `, to question ${r.part} of it` : ""}:`,
+      ...r.text.split("\n").map((l) => `> ${l}`),
+      `Read the user's message below as their reply to that${r.part ? ` (question ${r.part})` : ""}.`,
+      ``,
+    ];
   }
 
   #attachmentsBlock(attachments?: Attachment[]): string[] {
