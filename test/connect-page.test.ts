@@ -11,6 +11,7 @@ import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
 import { Connections, kinds as builtInKinds, type Kind } from "../src/hub/connect.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
+import { previewFolder } from "../src/hub/plugin-folder.ts";
 import { tmp } from "./repo.ts";
 
 const hubFile = (name: string) => readFileSync(fileURLToPath(new URL(`../src/hub/${name}`, import.meta.url)), "utf8");
@@ -515,4 +516,86 @@ test("a card that cannot be connected here says it, with why, what to do and the
     assert.match(I18N.tr(s), /[一-鿿]/, s);
     I18N.lang = "en";
   }
+});
+
+// ---- from a plugin: a folder's preview, built with the page's own h on a stand-in DOM ----
+
+/** An element of a stand-in DOM: what is appended is kept, and markup can never be set on it. */
+class FakeEl {
+  tagName: string; attrs: Record<string, string> = {}; children: (FakeEl | string)[] = []; className = ""; value = ""; disabled = false; placeholder = ""; checked = false;
+  constructor(tag: string) { this.tagName = tag.toUpperCase(); }
+  get classList() { return { contains: (c: string) => this.className.split(" ").includes(c) }; }
+  append(...kids: (FakeEl | string)[]) { this.children.push(...kids); }
+  setAttribute(k: string, v: string) { this.attrs[k] = String(v); if (k === "disabled") this.disabled = true; }
+  addEventListener() {}
+  scrollIntoView() {}
+  set innerHTML(_: string) { throw new Error("innerHTML was set"); }
+  set outerHTML(_: string) { throw new Error("outerHTML was set"); }
+  insertAdjacentHTML() { throw new Error("insertAdjacentHTML was called"); }
+  get textContent(): string { return this.children.map((c) => (typeof c === "string" ? c : c.textContent)).join(""); }
+}
+const elements = (e: FakeEl): FakeEl[] => [e, ...e.children.flatMap((c) => (typeof c === "string" ? [] : elements(c)))];
+
+/** The page's "From a plugin" card, built by the page's own functions in the language asked for. */
+function pluginCard(lang: string, from: "mac" | "lan", preview?: unknown) {
+  const page = hubFile("connect.html");
+  I18N.lang = lang;
+  const line = (name: string) => page.match(new RegExp(`^(const|let) ${name} = .*$`, "m"))?.[0] ?? assert.fail(`no ${name}`);
+  const code = [
+    ...["tr", "pill", "localAddress", "FORMATS", "SIGN_IN", "own", "plugin"].map(line),
+    ...["h", "refusedText", "whereText", "offButtons", "whyPluginHere", "pluginServer", "pluginPermission", "pluginPreview", "fromPlugin"].map((n) => fnOf(page, n)),
+    page.match(/^async function previewPlugin\([\s\S]*?^\}$/m)?.[0] ?? assert.fail("no previewPlugin"),
+  ].join("\n");
+  const document = { createElement: (tag: string) => new FakeEl(tag) };
+  const D = { local: from === "mac", computer: "mac-mini", localUrl: LOCAL, lanUrls: [LAN] };
+  const make = new Function("document", "I18N", "D", "drafts", "api", "render", `${code}\nreturn (p) => { plugin = { preview: p ?? null, error: null, reading: false }; return fromPlugin(); };`);
+  const card = make(document, I18N, D, new Map(), async () => ({}), () => {})(preview) as FakeEl;
+  I18N.lang = "en";
+  return card;
+}
+
+test("from a plugin, on the Mac: the preview in three parts under the warning that a plugin's own programs never run", () => {
+  const card = pluginCard("zh-TW", "mac", previewFolder(join(fileURLToPath(new URL("./fixtures/plugins/", import.meta.url)), "claude-dotmcp")));
+  const all = card.textContent;
+  assert.match(all, /plugin 自帶的本機程式一律不執行/);
+  assert.equal(elements(card).find((e) => e.tagName === "H2")!.textContent, "資料夾裡的 plugin");
+  const heads = elements(card).filter((e) => e.tagName === "H4").map((e) => e.textContent);
+  assert.deepEqual(heads, ["會加入的遠端 MCP（2 個）", "會略過的部分和原因（5 項）", "會用到的權限"]);
+  assert.match(all, /indexer.*這是要在本機執行的程式（node）；Atrium 一律不執行 plugin 帶來的本機程式/);
+  assert.match(all, /docs 連到 mcp\.docs\.example\.com會送出的標頭：Authorization需要你填入金鑰或 token/);
+  assert.match(all, /user_config\.api_token 機密 Docs API token/);
+  assert.match(all, /這只是預覽，還沒有加入任何東西。/);
+  const button = elements(card).find((e) => e.tagName === "BUTTON")!;
+  assert.equal(button.textContent, "預覽");
+  assert.equal(button.disabled, false);
+});
+
+test("a plugin whose names and descriptions are markup: shown as text, and no element of it is made", () => {
+  const preview = previewFolder(join(fileURLToPath(new URL("./fixtures/plugins/", import.meta.url)), "html-name"));
+  for (const lang of ["en", "zh-TW"]) {
+    const card = pluginCard(lang, "mac", preview);
+    const els = elements(card);
+    assert.deepEqual(els.filter((e) => ["IMG", "SCRIPT", "SVG", "IFRAME", "A"].includes(e.tagName)).map((e) => e.tagName), [], lang);
+    assert.ok(!els.some((e) => Object.keys(e.attrs).some((k) => /^on/i.test(k)) || Object.values(e.attrs).some((v) => /javascript:/i.test(v))), lang);
+    // Every one of them is on the page as the text it is.
+    for (const text of ['<img src=x onerror="window.PWNED=1">Evil', '<img src=y onerror="window.PWNED=6">', '<b onmouseover="window.PWNED=4">Token</b>', '<iframe src="javascript:window.PWNED=5"></iframe>', '<a href="javascript:window.PWNED=7">local</a>', "<svg onload=", "v1.0.0<script>window.PWNED=2</script>"]) assert.ok(card.textContent.includes(text), `${lang}: ${text}`);
+  }
+  assert.doesNotMatch(hubFile("connect.html"), /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+});
+
+test("from a plugin, away from the Mac: the card shows, Preview is drawn off, and why and where are beside it, in both languages", () => {
+  for (const [lang, why] of [["en", /A plugin is read from a folder on the Mac that runs Atrium, so this is done on that Mac \(mac-mini\): open http:\/\/127\.0\.0\.1:4800\/connect there\./], ["zh-TW", /plugin 是從跑 Atrium 的那台 Mac 上的資料夾讀的，所以要在那台 Mac（mac-mini）上操作：在那台 Mac 開 http:\/\/127\.0\.0\.1:4800\/connect。/]] as const) {
+    const card = pluginCard(lang, "lan");
+    const els = elements(card);
+    const button = els.find((e) => e.tagName === "BUTTON")!;
+    assert.equal(button.attrs["aria-disabled"], "true", lang);
+    assert.match(button.className, /\boff\b/, lang);
+    assert.equal(els.find((e) => e.tagName === "INPUT")!.disabled, true, lang);
+    const reason = els.find((e) => e.classList.contains("why-off"))!;
+    assert.match(reason.textContent, why, lang);
+    assert.match(card.textContent, lang === "en" ? /never run/ : /一律不執行/);
+  }
+  const page = hubFile("connect.html");
+  assert.match(page, /\.why-off \{ flex: 1 1 220px; min-width: 0; \}/, "the reason wraps beside the button on a phone");
+  assert.match(page, /\.plugin-preview code \{[^}]*word-break: break-all/, "a long URL or path wraps on a phone");
 });
