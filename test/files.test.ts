@@ -192,7 +192,7 @@ test("the ways to attach: a named mark beside the box, pasting, dropping; names 
   assert.match(page, /withFiles\(chat\(\)\)/);
   // Sending waits for what is going up, and sends what the hub called the files.
   assert.match(page, /if \(uploading\(\)\) return toast\("Wait until the files are up\.", true\);/);
-  assert.match(page, /api\("\/api\/instruct", \{ text, attachmentIds \}\)/);
+  assert.match(page, /api\("\/api\/instruct", \{ text, attachmentIds, replyTo \}\)/);
   // A file's name goes on the page as a piece of text: never read as markup, never looked up in the other language.
   assert.match(page, /const plain = \(text\) => document\.createTextNode\(text\);/);
   for (const use of ["plain(f.name)", "plain(a.name)", "plain(a.name + "]) assert.ok(page.includes(use), use);

@@ -143,7 +143,7 @@ test("the toast is as wide as the screen lets it be, and keeps off the box to wr
   assert.equal(covers(box(98, 604, 293, 826), box(12, 794, 378, 838)), true, "as it was found: the note lay on the box to write in");
   assert.equal(covers(box(16, 64, 374, 180), box(12, 794, 378, 838)), false);
   assert.equal(covers(box(0, 0, 10, 10), box(10, 0, 20, 10)), false, "side by side is not on it");
-  assert.match(page, /box\.classList\.toggle\("high", \[\.\.\.document\.querySelectorAll\("\.composer, \.tray, \.jump button"\)\]\.some\(/);
+  assert.match(page, /box\.classList\.toggle\("high", \[\.\.\.document\.querySelectorAll\("\.composer, \.tray, \.quote, \.jump button"\)\]\.some\(/);
   assert.match(page, /settleChat\(place\);\n  dodge\(\);/, "after every repaint, as the page may have changed under the note");
   assert.match(page, /new ResizeObserver\(dodge\)\.observe\(document\.getElementById\("app"\)\)/, "and when the page changes its size without one: a box that grows");
 });
