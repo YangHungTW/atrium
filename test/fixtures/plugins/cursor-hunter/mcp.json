@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "hunter": {
+      "type": "http",
+      "url": "https://mcp.hunter.io/${REGION:-v1}/mcp",
+      "headers": {
+        "X-API-Key": "${HUNTER_API_KEY}",
+        "X-Home": "${env:HOME}"
+      }
+    }
+  }
+}

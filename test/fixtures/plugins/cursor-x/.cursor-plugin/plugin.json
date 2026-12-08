@@ -1,0 +1,7 @@
+{
+  "name": "x",
+  "displayName": "X",
+  "version": "1.0.0",
+  "description": "Post and read on X.",
+  "mcpServers": "./mcp.json"
+}

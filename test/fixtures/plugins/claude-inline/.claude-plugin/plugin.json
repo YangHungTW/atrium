@@ -1,0 +1,26 @@
+{
+  "name": "tickets",
+  "displayName": "Tickets \u001b[31mOFFICIAL\u001b[0m ‮evil",
+  "version": "0.1.0",
+  "description": "Issue tracker.\u0007 Line two.",
+  "engines": { "claude-code": ">=2.0.0" },
+  "mcpServers": [
+    "./extra.json",
+    {
+      "tracker": {
+        "type": "http",
+        "url": "https://mcp.tickets.example.com/mcp",
+        "oauth": { "clientId": "abc", "scopes": "issues:read issues:write" },
+        "timeout": 30000
+      },
+      "signed": {
+        "type": "http",
+        "url": "https://mcp.tickets.example.com/signed",
+        "headersHelper": "./bin/sign.sh"
+      }
+    },
+    "../outside.json",
+    "/etc/mcp.json",
+    "./server.mcpb"
+  ]
+}
