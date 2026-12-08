@@ -144,6 +144,13 @@
 - 引擎不寫 `~/.pi`。
 - 不傳憑證，也不傳外掛的路徑。
 - argv 和 env 裡都不放任何秘密。token 的傳法見第 8 點。
+- atrium 這一端（`src/hub/engine-cli.ts`）的做法：
+  - 用 execFile／spawn 直接執行 `engine.command`，不經過 shell；工作目錄是那個辦公室的資料目錄。
+  - env 用白名單：hub 自己的 env 只帶 `PATH`、`LANG`、`LC_ALL`、`TZ`、`TMPDIR`，另外設：
+    - `PI_ATRIUM_DATA`：資料目錄；
+    - `HOME`：同一個資料目錄，所以引擎寫不到 `~/.pi`；
+    - `PI_ATRIUM_ADMIN=0`、`PI_ATRIUM_MANAGER=0`：關掉 pi-admin 和總管。這兩個名稱是 atrium 提議的，待 pi-atrium 確認。
+  - 每個子指令都有逾時（預設 30 秒），逾時就停掉，並告訴使用者原因。
 
 ### 8. decide 和 answer 的驗證
 
