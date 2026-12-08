@@ -878,7 +878,8 @@ test("worktrees: the gate tests the plan branch in a throwaway checkout, never t
   writeFileSync(join(desk, "lib.js"), "module.exports = 41;\n");
   hub.reportDone(a.id, "lib written"); mika.finish();
   assert.equal(plan.status, "gating");
-  await until(() => plan.status !== "gating");
+  // The gate runs `node`, and macOS (syspolicyd) queues a signature check for every program started: under a full test run node can wait about 10 s to start.
+  await until(() => plan.status !== "gating", 60_000);
   assert.equal(plan.status, "blocked", "the integrated result is wrong although the item is done");
   assert.equal(plan.gateRun?.results[0].exitCode, 1);
   assert.equal(plan.gateRun?.results[0].commit, headOf(root, plan.branch!), "the gate ran on the plan branch");
@@ -894,7 +895,7 @@ test("worktrees: the gate tests the plan branch in a throwaway checkout, never t
   assert.equal(readFileSync(join(desk, "lib.js"), "utf8"), "module.exports = 41;\n");
   writeFileSync(join(desk, "lib.js"), "module.exports = 42;\n");
   hub.reportDone(a.id, "fixed"); mika.finish();
-  await until(() => plan.status !== "gating");
+  await until(() => plan.status !== "gating", 60_000);
   assert.equal(plan.status, "done");
   assert.equal(plan.gateRun?.results[0].commit, headOf(root, plan.branch!));
   hub.landPlan(plan.id);
