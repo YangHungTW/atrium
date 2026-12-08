@@ -311,15 +311,17 @@ function signInRefused(e) {
  * where to do it beside it before it is pressed; pressed, it says so again, never nothing.
  */
 function signInAgain(c) {
-  const x = D.catalog.find((y) => y.source === c.source);
+  // A remote server that signs in with OAuth is signed in to as a service of the page's is: in the browser on this Mac.
+  const x = D.catalog.find((y) => y.source === c.source) || (c.remote?.oauth ? { source: c.source, label: c.name, signIn: { fields: [], now: c.signInNow } } : null);
   if (!x?.signIn) return null;
+  const first = c.remote?.oauth && !c.signedIn ? "Sign in" : "Sign in again";
   const note = cardNotes.get(c.id), refused = note?.signin ? h("div", { class: "note bad small signin-error", role: "alert" }, note.text) : null;
   if (!D.local) {
     if (!c.authError && c.source !== "kind:line") return null;
     const tapped = () => { cardNotes.set(c.id, { bad: true, signin: true, text: tr("Nothing was sent: this page is not open on the Mac that runs Atrium. Open " + localAddress() + " on that Mac, then press Sign in again there.") }); render(); focusCardNote(c.id, ".signin-error"); };
     return h("div", { class: "signin-top" },
       h("div", { class: "row" },
-        h("button", { class: "small off", "aria-disabled": "true", title: "Signing in is done only on the Mac that runs Atrium", onclick: tapped }, "Sign in again"),
+        h("button", { class: "small off", "aria-disabled": "true", title: "Signing in is done only on the Mac that runs Atrium", onclick: tapped }, first),
         h("span", { class: "note warn small signin-here why-off" }, "Signing in again is done on the Mac that runs Atrium: on that Mac open " + localAddress())),
       refused);
   }
@@ -332,7 +334,7 @@ function signInAgain(c) {
   phone?.addEventListener("input", () => drafts.set(phoneKey, phone.value));
   return h("div", { class: "signin-top" },
     h("div", { class: "row" },
-      h("button", { class: c.authError ? "small primary" : "small", disabled: running || busy === c.id, title: "When it no longer gets in: its sign-in ran out, or was taken by another computer", onclick: again }, busy === c.id ? "Working…" : running ? "Signing in…" : "Sign in again"),
+      h("button", { class: c.authError ? "small primary" : "small", disabled: running || busy === c.id, title: "When it no longer gets in: its sign-in ran out, or was taken by another computer", onclick: again }, busy === c.id ? "Working…" : running ? "Signing in…" : first),
       // Why it cannot be pressed now, and what to do: beside it, without a tap.
       running ? h("span", { class: "muted small why-off" }, "A sign-in is under way: finish it on your phone as below, or press Cancel to stop it.")
         : busy === c.id ? h("span", { class: "muted small why-off" }, "Sent: waiting for the office to start the sign-in…") : null),
@@ -456,8 +458,21 @@ function connection(c) {
       : staleGroups.length
         ? pill("no active office", "warn")
         : pill("no office yet", "warn");
+  /**
+   * Revoking a remote server's OAuth sign-in: the service is asked to end it and the token kept on
+   * this Mac is deleted; the connection stays, signed out. Only on that Mac: elsewhere the button
+   * is drawn all the same, with why and where beside it.
+   */
+  function revokeRow(c) {
+    if (!c.remote?.oauth || !c.signedIn) return null;
+    const what = "Revoke asks the service to end this Mac's sign-in and deletes the token kept here. The connection stays, signed out: sign in again to use it.";
+    if (!D.local) return h("div", {}, h("div", { class: "muted small" }, what), h("div", { class: "row" }, offButtons(["Revoke sign-in"], "Revoking a sign-in is done on the Mac that runs Atrium (" + (D?.computer || "") + "): on that Mac open " + localAddress())));
+    const revoke = async () => { if (await ask("Revoke the sign-in of " + c.name + "? Agents can no longer use it until you sign in again.")) act(c.id, () => api("/api/connections/revoke", { id: c.id }), "Sign-in revoked."); };
+    return h("div", {}, h("div", { class: "muted small" }, what),
+      h("div", { class: "row" }, h("button", { class: "small danger", disabled: busy === c.id, onclick: revoke }, busy === c.id ? "Working…" : "Revoke sign-in")));
+  }
   // Signed out, it stands open until the user closes it: what to do is at its top.
-  const signNow = D.local ? D.catalog.find((y) => y.source === c.source)?.signIn?.now : null;
+  const signNow = D.local ? D.catalog.find((y) => y.source === c.source)?.signIn?.now ?? c.signInNow : null;
   const el = h("details", { class: "card", "data-cid": c.id, open: shown.has(c.id) || ((Boolean(c.authError) || signNow?.state === "running" || signNow?.state === "failed") && !closed.has(c.id)) },
     h("summary", {}, h("h2", {}, c.name), h("span", { class: "grow muted small own" }, [c.label === c.name ? "" : c.label, c.account].filter(Boolean).join(" · ")),
       pendingUpdates.get(c.id) ? pill("Saving…") : null,
@@ -506,6 +521,7 @@ function connection(c) {
         h("span", { class: "grow" }),
         c.checkedAt ? h("span", { class: "muted small" }, tr("checked " + new Date(c.checkedAt).toLocaleString())) : null),
       confirmBlock(c),
+      revokeRow(c),
       canManage ? h("div", { class: "row" },
         h("button", { class: "small", disabled: busy === c.id, onclick: () => act(c.id, () => api("/api/connections/test", { id: c.id }), "Tested.") }, busy === c.id ? "Working…" : "Test"),
         h("button", { class: "small danger", onclick: async () => { if (await ask("Delete " + c.name + " and what signs it in? It cannot be reconnected afterwards.")) act(c.id, () => api("/api/connections/remove", { id: c.id }), "Deleted."); } }, "Delete with its sign-in"))
@@ -705,12 +721,12 @@ function render() {
 
 // While a sign-in is under way, how it goes is read again and again; what is typed is kept.
 setInterval(async () => {
-  if (!D || busy || totalPending() > 0 || document.hidden || !D.catalog.some((x) => x.signIn?.now?.state === "running")) return;
+  if (!D || busy || totalPending() > 0 || document.hidden || !(D.catalog.some((x) => x.signIn?.now?.state === "running") || D.connections.some((c) => c.signInNow?.state === "running"))) return;
   const el = document.activeElement, typing = el && (el.tagName === "INPUT" || el.tagName === "SELECT");
   try {
     const next = await api("/api/connections"); lastServerD = structuredClone(next);
     const wasOff = said?.poll; if (wasOff) said = null;
-    if (wasOff || !typing || JSON.stringify(next.catalog) !== JSON.stringify(D.catalog)) { D = next; render(); }
+    if (wasOff || !typing || JSON.stringify(next.catalog) !== JSON.stringify(D.catalog) || JSON.stringify(next.connections.map((c) => c.signInNow)) !== JSON.stringify(D.connections.map((c) => c.signInNow))) { D = next; render(); }
   } catch (e) {
     // Not left looking as if it waits: the page says it cannot see how the sign-in goes.
     said = { bad: true, poll: true, text: tr("Cannot see how the sign-in goes: " + (e.message || String(e)) + ". Trying again…") }; render();
