@@ -583,6 +583,11 @@ export interface Plan {
   branch?: string;
   repos?: string[];
   landed?: { at: number; commits: Record<string, string> };
+  /**
+   * The review's conclusion (REVIEW.md) as the office's engine gave it with the prepared pull
+   * request. Only "pass" lets the plan be landed, opened as a pull request or merged.
+   */
+  review?: { verdict: string; summary: string; at: number };
   createdAt: number;
   updatedAt: number;
 }

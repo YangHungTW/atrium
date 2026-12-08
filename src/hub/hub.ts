@@ -21,6 +21,8 @@ import { runCommand, type CommandResult } from "./gate.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, resolveProject, type Project } from "./projects.ts";
 import { BuiltinEngine, GATE_ID, TERMINAL, tail } from "../engines/builtin.ts";
+import { check, GuardError, type Actor, type GuardAction, type MergeAsk } from "../core/guard.ts";
+import type { EngineEvent } from "../core/engine.ts";
 
 /** How much of what was said is kept, for the whole office, and how long one piece may be. */
 const SAID_KEEP = 300;
@@ -46,6 +48,7 @@ export type HubEvent =
   | { type: "settings"; settings: Settings }
   | { type: "referrals"; referrals: Referral[] }
   | { type: "refusals"; refusals: Refusal[] }
+  | { type: "merge_asks"; asks: MergeAsk[] }
   | { type: "snapshot"; employees: Employee[]; tasks: PublicTask[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: PublicPlan[]; offices: (Office & { manager: string | null; workers: number })[]; spend: Spend[]; accounts: Account[]; said: Said[] };
 
 export interface HubOptions {
@@ -159,6 +162,8 @@ export class Hub {
   #relayCount = new Map<string, number>();
   #referrals: Referral[] = [];
   #refusals: Refusal[] = [];
+  /** Merges an office's engine asked for: each only a card for the user (src/core/guard.ts). */
+  #mergeAsks: MergeAsk[] = [];
   /** The last thing each employee said during its current task; the fallback summary when it ends without report_done. */
   #lastText = new Map<string, string>();
   /** What was said in words, oldest first: the newest SAID_KEEP of the whole office, also in the store. */
@@ -234,6 +239,7 @@ export class Hub {
     this.#skills = opts.store.get<Skill[]>("skills") ?? [];
     this.#referrals = opts.store.get<Referral[]>("referrals") ?? [];
     this.#refusals = opts.store.get<Refusal[]>("refusals") ?? [];
+    this.#mergeAsks = opts.store.get<MergeAsk[]>("mergeAsks") ?? [];
     for (const o of opts.store.get<Office[]>("offices") ?? []) if (o?.id && o.id !== MAIN_OFFICE) this.#offices.set(o.id, o);
     this.#offices.set(MAIN_OFFICE, { id: MAIN_OFFICE, name: opts.store.get<Office[]>("offices")?.find((o) => o?.id === MAIN_OFFICE)?.name ?? "Main", projects: [] });
     this.#dismissed = new Set(opts.store.get<string[]>("dismissed") ?? []);
@@ -669,11 +675,12 @@ export class Hub {
   }
 
   /** The user sends a finished plan out as a pull request instead of landing it here. */
-  openPr(planId: string): PullRequest {
+  openPr(planId: string, by: Actor = "user"): PullRequest {
     const plan = this.#plans.get(planId);
     if (!plan) throw new Error(`unknown plan ${planId}`);
     const no = this.cannotPr(plan);
     if (no) throw new Error(`no pull request: ${no}`);
+    this.#guard(plan, "open_pr", by, plan.repos!.slice(0, 1));
     const root = plan.repos![0], branch = plan.branch!;
     const base = tryGit(root, ["symbolic-ref", "-q", "--short", "HEAD"]).out;
     if (!base) throw new Error("no pull request: the project's checkout is on no branch to merge into");
@@ -766,9 +773,10 @@ export class Hub {
   }
 
   /** The user merges a pull request that is ready. */
-  mergePr(planId: string): void {
+  mergePr(planId: string, by: Actor = "user"): void {
     const plan = this.#plans.get(planId), pr = plan?.pr;
     if (!plan || !pr || pr.state !== "open") throw new Error("this plan has no open pull request");
+    this.#guard(plan, "merge_pr", by, [pr.repo]);
     const r = this.#gh(["pr", "merge", String(pr.number), "--merge"], pr.repo);
     if (!r.ok) throw new Error(`GitHub did not merge it: ${(r.err || r.out).slice(0, 400)}`);
     pr.checkedAt = 0;
@@ -1481,12 +1489,13 @@ export class Hub {
   }
 
   /** The user merges a finished plan's branch into the project's checkout. */
-  landPlan(planId: string): void {
+  landPlan(planId: string, by: Actor = "user"): void {
     const plan = this.#plans.get(planId);
     if (!plan?.branch || !plan.repos?.length) throw new Error("this plan has no branch to land");
     if (plan.status !== "done") throw new Error(`the plan is ${plan.status}; only a finished plan can be landed`);
     if (plan.landed?.at) throw new Error("this plan is already landed");
     if (plan.pr?.state === "open") throw new Error(`this plan is out as a pull request (${plan.pr.url}): merge it there`);
+    this.#guard(plan, "land", by, plan.repos.filter((root) => !plan.landed?.commits[root]));
     plan.landed ??= { at: 0, commits: {} };
     try {
       for (const root of plan.repos) {
@@ -1500,6 +1509,60 @@ export class Hub {
       this.#savePlan(plan);
       this.#refreshUnlanded();
     }
+  }
+
+  /**
+   * The framework's check before a plan's result leaves the office (src/core/guard.ts): the gate
+   * the hub ran itself passed on exactly the commit that would go out, a review the engine gave
+   * passed, every repository is one of the office's projects, and the user asked. Whatever the
+   * engine says about the plan being done does not count. Throws the reasons in both languages.
+   */
+  #guard(plan: Plan, action: GuardAction, by: Actor, roots: string[]): void {
+    const office = this.#officeId(plan);
+    const passed = plan.gateRun?.status === "passed" ? plan.gateRun.results.filter((r) => r.exitCode === 0 && r.commit) : [];
+    const verdict = check({
+      action, by, gate: plan.gate, gateRun: plan.gateRun,
+      review: plan.review,
+      repos: roots.map((root) => ({
+        root,
+        commit: (plan.branch && tryGit(root, ["rev-parse", "--verify", "-q", `${plan.branch}^{commit}`]).out) || null,
+        gated: passed.filter((r) => repoOf(r.dir)?.root === root).map((r) => r.commit!),
+        // Its projects are folders: the repository is the office's when the plan's work there was in one of them.
+        inOffice: this.#officeOfDir(root) === office || (plan.dirs ?? []).some((d) => repoOf(d)?.root === root && this.#officeOfDir(d) === office),
+      })),
+    });
+    if (!verdict.ok) throw new GuardError(action, verdict.reasons, this.settings.language === "zh-TW");
+  }
+
+  // ---- what an office's engine says ----------------------------------------
+  // An engine prepares and asks; it never pushes, opens, merges or lands. Its review is kept for
+  // the guard, and a merge it asks for is only a card for the user.
+
+  get mergeAsks(): MergeAsk[] {
+    return structuredClone(this.#mergeAsks);
+  }
+
+  /** One event from an office's engine. Only what is listed here is acted on, and nothing here leaves the office. */
+  engineEvent(officeId: string, event: EngineEvent): void {
+    const plan = "id" in event && event.id ? this.#plans.get(event.id) : undefined;
+    if (event.type === "pr.prepared" && plan && this.#officeId(plan) === this.#officeId({ officeId })) {
+      plan.review = { verdict: event.review.verdict, summary: event.review.summary, at: Date.now() };
+      this.#savePlan(plan);
+    } else if (event.type === "merge.requested") {
+      const office = this.#officeId({ officeId });
+      if (this.#mergeAsks.some((a) => a.office === this.officeName({ officeId: office }) && a.seq === event.seq)) return;
+      const mine = plan && this.#officeId(plan) === office ? plan : undefined;
+      this.#keepMergeAsks([...this.#mergeAsks, {
+        project: event.project, id: event.id, env: event.env, ...(event.url ? { url: event.url } : {}), seq: event.seq, at: Date.now(),
+        office: this.officeName({ officeId: office }), ...(mine ? { planId: mine.id } : {}),
+      }].slice(-200));
+    }
+  }
+
+  #keepMergeAsks(list: MergeAsk[]): void {
+    this.#mergeAsks = list;
+    this.#opts.store.set("mergeAsks", list);
+    this.#events.emit({ type: "merge_asks", asks: this.mergeAsks });
   }
 
   /** The user merges a worker's own branch (work done outside plans) into the project's checkout. */
