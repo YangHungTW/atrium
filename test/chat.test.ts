@@ -203,7 +203,7 @@ test("the two ways are buttons of their own place, kept up without drawing anyth
   assert.match(show, /mark\(UP\)[\s\S]*mark\(DOWN\)/, "drawn in lines, as the mark to send is");
   // Going up does not read what is passed; the toast keeps off them too.
   assert.doesNotMatch(fn("toUnread"), /markRead/);
-  assert.match(page, /querySelectorAll\("\.composer, \.tray, \.jump button"\)/);
+  assert.match(page, /querySelectorAll\("\.composer, \.tray, \.quote, \.jump button"\)/);
   const I18N = new Function(`${readFileSync(fileURLToPath(new URL("../src/hub/i18n.js", import.meta.url)), "utf8")}; return I18N;`)() as { lang: string; tr(s: string): string };
   I18N.lang = "zh-TW";
   assert.equal(I18N.tr("Not read from here"), "以下是未讀");
