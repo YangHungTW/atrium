@@ -12,6 +12,7 @@ import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JsonRpcProcess } from "../adapters/jsonrpc.ts";
+import { ensureInstalled, entryOf } from "./connectors.ts";
 
 export interface Launch {
   command: string;
@@ -29,6 +30,8 @@ export interface Kind {
   note: string;
   fields: Field[];
   launch(fields: Record<string, string>): Launch;
+  /** What is done before it is started: its connector installed from the lockfile (connectors.ts). */
+  prepare?: () => Promise<unknown>;
   /** Whether it can be connected on this computer at all (what it runs with is installed). */
   available?: () => boolean;
   /** A tool of its own that says whose account this is; the first mail address in its answer is shown on the page. */
@@ -243,7 +246,8 @@ export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fet
       label: "Gmail",
       note: "One connection per Google account. Sign in to another account here: Google's page opens in your browser, on this computer.",
       fields: [{ key: "dir", label: "Account", choices: gmail }],
-      launch: (f) => ({ command: "npx", args: ["@dev-hitesh-gupta/gmail-mcp-server"], env: { GMAIL_MCP_CONFIG_DIR: f.dir } }),
+      launch: (f) => ({ command: process.execPath, args: [entryOf("gmail", dataDir)], env: { GMAIL_MCP_CONFIG_DIR: f.dir } }),
+      prepare: () => ensureInstalled("gmail", dataDir),
       identify: "gmail_get_profile",
       name: (f) => `gmail-${gmail().find((c) => c.value === f.dir)?.label ?? "account"}`,
       signIn: {
@@ -270,7 +274,7 @@ export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fet
       probe: { tool: "list_conversations", args: { limit: 1 } },
       launch: () => { const dir = join(dataDir, "connections", "line"); mkdirSync(dir, { recursive: true }); return { command: process.execPath, args: [yomi, "serve"], env: { YOMI_INDEX_DB_PATH: join(dir, "yomi-index.db"), YOMI_NO_UPDATE_CHECK: "1", PATH: yomiPath() }, log: YOMI_SHIMS_LOG }; },
     },
-    ...KINDS,
+    ...plainKinds(dataDir),
   ];
 }
 
@@ -462,16 +466,18 @@ export function lineSignIn(yomi: string, phone: string, to: SignInTo, limitMs = 
   });
 }
 
-/** The services that need nothing of this computer but what the user types in. */
-export const KINDS: Kind[] = [
-  {
+/** The services that need nothing of this computer but what the user types in (their connector is installed in `dataDir`). */
+export function plainKinds(dataDir: string): Kind[] {
+  return [{
     id: "notion",
     label: "Notion",
     note: "Notion's own MCP server. In Notion: Settings, Connections, Develop or manage integrations, New integration; copy its secret, then share the pages it is to see with the integration.",
     fields: [{ key: "token", label: "Integration secret (ntn_…)", secret: true }],
-    launch: (f) => ({ command: "npx", args: ["-y", "@notionhq/notion-mcp-server"], env: { NOTION_TOKEN: f.token } }),
-  },
-];
+    // The secret goes in its environment, never on its command line (which any program here can list).
+    launch: (f) => ({ command: process.execPath, args: [entryOf("notion", dataDir)], env: { NOTION_TOKEN: f.token } }),
+    prepare: () => ensureInstalled("notion", dataDir),
+  }];
+}
 
 const READS = /^(get|list|search|read|fetch|find|query|view|show|describe|count|retrieve|lookup)$/;
 const WRITES = /^(send|create|delete|update|trash|untrash|modify|mark|post|remove|add|set|put|patch|move|archive|invite|kick|leave|rename|block|unblock|accept|login|logout|unsend|react|cancel|exclude|include|collect|upload|write|edit|append|insert|reply|forward|draft)$/;
@@ -507,7 +513,7 @@ export class Connections {
 
   constructor(opts: ConnectOptions) {
     this.#opts = opts;
-    this.#kinds = opts.kinds ?? KINDS;
+    this.#kinds = opts.kinds ?? [];
     const stored = opts.store.get("connections");
     this.#all = Array.isArray(stored) ? (stored as Connection[]) : [];
   }
@@ -853,6 +859,18 @@ export class Connections {
   async #start(c: Connection): Promise<Running> {
     let run = this.#running.get(c.id);
     if (run && !run.proc.exited) { this.#idle(c.id, run); await run.ready; return run; }
+    // Its connector installed first, from the lockfile: one that cannot be is said on the connection.
+    const prepare = this.#kinds.find((k) => `kind:${k.id}` === c.source)?.prepare;
+    if (prepare) {
+      try { await prepare(); } catch (err: any) {
+        c.error = `its connector could not be installed: ${String(err?.message ?? err)}`.slice(0, 400);
+        this.#save();
+        throw new Error(c.error);
+      }
+      // Another call may have started it while this one waited for the install.
+      run = this.#running.get(c.id);
+      if (run && !run.proc.exited) { this.#idle(c.id, run); await run.ready; return run; }
+    }
     const launch = this.#launch(c);
     if (launch.log) (this.#opts.log ?? console.error)(`[connection ${c.name}] ${launch.log}`);
     // Only what a program needs to run at all, and what the connection itself was given: nothing else of the hub's.

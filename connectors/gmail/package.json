@@ -1,0 +1,8 @@
+{
+  "name": "atrium-connector-gmail",
+  "private": true,
+  "description": "The Gmail MCP server at an exact version, installed by the hub with npm ci --ignore-scripts (src/hub/connectors.ts). Change it with scripts/bump-connector.sh.",
+  "dependencies": {
+    "@dev-hitesh-gupta/gmail-mcp-server": "1.0.0"
+  }
+}
