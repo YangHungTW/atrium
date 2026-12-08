@@ -201,3 +201,76 @@ test("the line above a reply says who and when and its first words; one that can
   for (const why of ["The message it answers is not here any more.", "The message it answers was cancelled; it cannot be gone to.", "The message it answers is not in this conversation.", "That question was answered already; it is no longer waiting on you."]) assert.notEqual(I18N.tr(why), why, why);
   I18N.lang = "en";
 });
+
+// ---- a message held, or swiped, with a finger ---------------------------------------------------
+const hand = new Function(`${line("const PRESS_MS = ")}\n${line("const SWIPE_WAY = ")}\n${line("const SWIPE_LOCK = ")}\n${line("const EDGE_PX = ")}\n${["offEdge", "lockOf", "swiped", "pointsOf"].map(fn).join("\n")}; return { PRESS_MS, PRESS_SLOP, SWIPE_WAY, SWIPE_PX, SWIPE_LOCK, EDGE_PX, offEdge, lockOf, swiped, pointsOf };`)() as {
+  PRESS_MS: number; PRESS_SLOP: number; SWIPE_WAY: number; SWIPE_PX: number; SWIPE_LOCK: number; EDGE_PX: number;
+  offEdge(x: number, width: number): boolean; lockOf(dx: number, dy: number): "swipe" | "scroll" | null; swiped(dx: number): boolean; pointsOf(text: string): { n: number; text: string }[];
+};
+
+test("held still for 450ms a message opens its menu; moved more than 10px first, it does not", () => {
+  assert.equal(hand.PRESS_MS, 450);
+  assert.equal(hand.PRESS_SLOP, 10);
+  assert.equal(hand.lockOf(6, -8), null, "still held");
+  assert.equal(hand.lockOf(0, 11), "scroll");
+  assert.equal(hand.lockOf(0, -11), "scroll");
+  // The time is the page's own: a phone tells of no long press. Moving gives it up.
+  const fingers = fn("fingers");
+  assert.match(fingers, /finger\.timer = setTimeout\(\(\) => \{ if \(!finger \|\| finger\.lock\) return; finger\.held = true; messageMenu\(finger\.key, finger\.node\); \}, PRESS_MS\);/);
+  assert.match(fingers, /if \(!finger\.lock\) return;\s*clearTimeout\(finger\.timer\);/);
+  // Moved a little, within what Chrome does not tell of as a touch move: the pointer's move gives it up too.
+  assert.match(fingers, /el\.addEventListener\("pointermove", \(e\) => \{\s*if \(finger && !finger\.held && e\.pointerType === "touch" && Math\.max\(Math\.abs\(e\.clientX - finger\.x\), Math\.abs\(e\.clientY - finger\.y\)\) > PRESS_SLOP\) clearTimeout\(finger\.timer\);/);
+  // Let go after the menu came up: what is now under the finger is not pressed by it.
+  assert.match(fingers, /if \(held\) return e\.preventDefault\(\);/);
+});
+
+test("swiped to the left 56px it replies to the whole message; sideways only when well more than up or down", () => {
+  assert.equal(hand.SWIPE_WAY, -1, "the one line to change for the other way");
+  assert.equal(hand.SWIPE_PX, 56);
+  assert.equal(hand.SWIPE_LOCK, 1.5);
+  assert.equal(hand.lockOf(-20, 5), "swipe");
+  assert.equal(hand.lockOf(-20, 14), "scroll", "not 1.5 times as much sideways");
+  assert.equal(hand.lockOf(20, 0), "scroll", "the other way is no reply");
+  assert.equal(hand.swiped(-55), false);
+  assert.equal(hand.swiped(-56), true);
+  assert.equal(hand.swiped(80), false);
+  assert.match(fn("fingers"), /if \(lock === "swipe" && swiped\(dx\)\) \{ const r = replyable\(key\); if \(r\?\.why\) toast\(r\.why, true\); else if \(r\) quoteTask\(r\.t, r\.own, undefined, r\.text\); \}/);
+  // Up and down stay the browser's, and are not waited for.
+  assert.match(page, /@media \(pointer: coarse\) \{\n {2}#thread \.msg \{ touch-action: pan-y; \}/);
+  assert.match(fn("fingers"), /el\.addEventListener\("touchmove", [\s\S]*?\}, \{ passive: true \}\);/);
+});
+
+test("nothing begins near an edge of the screen, in code, a table or files; a link keeps the phone's own menu", () => {
+  assert.equal(hand.EDGE_PX, 24);
+  assert.equal(hand.offEdge(23, 390), false);
+  assert.equal(hand.offEdge(24, 390), true);
+  assert.equal(hand.offEdge(366, 390), true);
+  assert.equal(hand.offEdge(367, 390), false);
+  const untouched = line("const UNTOUCHED = ");
+  for (const s of ["a", ".md pre", ".tablewrap", ".files", ".tray", "button"]) assert.match(untouched, new RegExp(`[" ]${s.replace(".", "\\.")}[,"]`), s);
+  assert.match(fn("fingers"), /e\.target\.closest\(UNTOUCHED \+ ", \.selectable"\) \|\| !offEdge\(t\.clientX, innerWidth\)/);
+  assert.match(page, /#thread \.msg \.bubble \{ -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; \}/);
+  assert.match(page, /#thread \.msg \.bubble a \{ -webkit-touch-callout: default; \}/);
+  assert.match(fn("fingers"), /!e\.target\.closest\("a"\)\)\) e\.preventDefault\(\);/);
+});
+
+test("the menu: reply, reply to each numbered point, copy, select text; each as high as a finger needs; reply puts the box in focus at once", () => {
+  assert.deepEqual(hand.pointsOf("我先確認三件事：\n\n1. 縮圖？\n2. 複製？\n3) 刪掉時？\n\n你分別回覆就好。"), [{ n: 1, text: "縮圖？" }, { n: 2, text: "複製？" }, { n: 3, text: "刪掉時？" }]);
+  assert.deepEqual(hand.pointsOf("**1.** 第一\n**2.** 第二"), [{ n: 1, text: "第一" }, { n: 2, text: "第二" }], "bold numbers are counted as the hub counts them");
+  assert.deepEqual(hand.pointsOf("1. only one"), [], "one point is the whole answer");
+  assert.deepEqual(hand.pointsOf("  1. inside\n  2. another"), [], "points inside a list are not the answer's");
+  assert.deepEqual(hand.pointsOf("2026 年 1 月"), []);
+  const menu = fn("messageMenu");
+  assert.match(menu, /item\("Reply", reply\(undefined, r\.text\), r\.why\)/);
+  assert.match(menu, /points\.map\(\(p\) => item\(\["Reply to point " \+ p\.n \+ ": "/);
+  assert.match(menu, /item\("Copy", /);
+  assert.match(menu, /item\("Select text", /);
+  // In the same press: a phone brings up its keyboard only for a box put in focus by the user's own touch.
+  assert.match(menu, /const reply = \(part, text\) => \(\) => \{ closeMenu\(\); quoteTask\(r\.t, r\.own, part, text\); \};/);
+  assert.match(fn("quote"), /if \(quoted\) document\.querySelector\('#chat textarea\[data-k="tell"\]'\)\?\.focus\(/);
+  assert.match(page, /^\.sheet > button \{[^}]*min-height: 44px;/m);
+  assert.match(fn("chat"), /fingers\(h\("div", \{ class: "thread", id: "thread", onscroll: scrolled \}\)\)/);
+  I18N.lang = "zh-TW";
+  for (const [en, zh] of [["Reply", "回覆"], ["Reply to point 2: ", "回覆第 2 題："], ["Copy", "複製"], ["Select text", "選取文字"]]) assert.equal(I18N.tr(en), zh);
+  I18N.lang = "en";
+});

@@ -416,6 +416,24 @@ button.unquote { flex: none; width: 44px; height: 44px; min-height: 44px; paddin
 .msg .replied .why { color: var(--muted); font-size: 12px; }
 .msg .replied.gone { border-left-color: var(--line); color: var(--muted); }
 #thread .flash { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* With a finger: a message is held for its menu and swiped to reply, and moving up and down is the conversation's.
+   Its words are not selected by holding them (the menu selects them); a link keeps the phone's own menu. */
+@media (pointer: coarse) {
+  #thread .msg { touch-action: pan-y; }
+  #thread .msg .bubble { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #thread .msg .bubble a { -webkit-touch-callout: default; }
+  #thread .msg .bubble.selectable { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+}
+#thread > [data-key] { transition: transform .2s; }
+#thread > .swiping { transition: none; position: relative; }
+/* The way it replies shows beside a message swiped, clearer as it comes to replying. */
+#thread > .swiping::after { content: "↩"; position: absolute; top: 50%; right: -36px; transform: translateY(-50%); font-size: 20px; color: var(--accent); opacity: var(--swipe, 0); }
+.sheet-shade { position: fixed; inset: 0; z-index: 30; background: #0006; display: flex; align-items: flex-end; justify-content: center; }
+.sheet { width: 100%; max-width: 520px; max-height: calc(var(--vvh, 100dvh) - 16px); overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border-radius: 14px 14px 0 0; padding: 6px 8px max(8px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; }
+.sheet > button { flex: none; min-height: 44px; border: 0; background: none; text-align: left; padding: 10px 12px; border-radius: 8px; white-space: normal; }
+.sheet > button:disabled { opacity: .55; }
+.sheet > .why { padding: 0 12px 8px; color: var(--muted); font-size: 13px; }
+.sheet > button.cancel { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0; text-align: center; font-weight: 600; }
 .msg .bubble.folded { max-height: 220px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .msg > button.fold { margin: 4px 6px 0; }
 .chip { position: relative; flex: none; display: flex; align-items: center; gap: 8px; height: 56px; max-width: 220px; padding: 6px 30px 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; }
@@ -2035,6 +2053,128 @@ function showQuote() {
   dodge();
 }
 
+// ---- a message pressed, or swiped, with a finger ----------------------------------------
+// Held still for a moment, a message opens its menu: reply to it, to one of its points, copy it, select its words.
+// Swiped sideways, it is replied to as a whole. A finger that moves first moves the conversation, as ever. Words are
+// not selected by pressing (the menu does that), except in a link, which keeps the phone's own menu; nothing begins
+// near an edge of the screen (the phone's own gestures are there), nor in what scrolls sideways of its own: code, a
+// table, files. A phone does not tell of a long press (iOS sends no contextmenu): it is timed here.
+/** How long a finger is held still for the menu, and how far it may move meanwhile. */
+const PRESS_MS = 450, PRESS_SLOP = 10;
+/** Which way a message is swiped to reply (-1: to the left, as LINE does), and how far. */
+const SWIPE_WAY = -1, SWIPE_PX = 56;
+/** Sideways counts once it is this many times more than up or down. */
+const SWIPE_LOCK = 1.5;
+/** How near an edge of the screen nothing begins. */
+const EDGE_PX = 24;
+/** Where nothing of this begins: what has a press of its own, or scrolls sideways of its own. */
+const UNTOUCHED = "a, button, .md pre, .tablewrap, .files, .tray, textarea, input";
+/** Whether a finger put down at `x` (of a screen `width` wide) is clear of its edges. */
+function offEdge(x, width) { return x >= EDGE_PX && x <= width - EDGE_PX; }
+/** What a finger that moved by `dx`, `dy` is doing: nothing yet, swiping the message, or moving the conversation. */
+function lockOf(dx, dy) {
+  if (Math.max(Math.abs(dx), Math.abs(dy)) <= PRESS_SLOP) return null;
+  return SWIPE_WAY * dx > 0 && Math.abs(dx) > SWIPE_LOCK * Math.abs(dy) ? "swipe" : "scroll";
+}
+/** Whether a swipe that went `dx` far replies. */
+function swiped(dx) { return SWIPE_WAY * dx >= SWIPE_PX; }
+/** The numbered points of an answer, at the start of its lines and not inside another, as the hub counts them: [{ n, text }]; none when it has fewer than two. */
+function pointsOf(text) {
+  const out = [];
+  for (const l of String(text ?? "").split("\n")) {
+    const m = /^(?:[-*]\s*)?(?:\*\*)?(\d+)\s*[.)、．:：]\s*(.*)$/.exec(l);
+    if (m && !out.some((p) => p.n === Number(m[1]))) out.push({ n: Number(m[1]), text: m[2].replace(/^\*\*\s*/, "") });
+  }
+  return out.length > 1 ? out : [];
+}
+/** What a piece of the conversation is to reply to: { t, own, text } of its task, or { why } it can not be; null for what is no message. */
+function replyable(key) {
+  const t = D.state.tasks.find((x) => x.id === key.slice(2));
+  if (!t || !/^[qapw]:/.test(key)) return null;
+  if (!document.querySelector('#chat textarea[data-k="tell"]')) return { t, why: "Nobody here takes messages yet: hire a front desk or a manager first." };
+  if (key[0] === "w" || (key[0] === "a" && going(t))) return { t, why: "Still at work: it can be replied to once it is done. To add something, just send a new message." };
+  if (key[0] === "a") return { t, own: false, text: said(t) };
+  return { t, own: key[0] === "q" && OWN.test(t.body), text: OWN.test(t.body) ? t.body.replace(OWN, "") : t.title };
+}
+/** The words of a piece as they are on the screen. */
+const wordsOf = (node) => (node.querySelector(".bubble") || node).innerText.trim();
+/** The menu of a message held: its ways to reply, to copy and to select. Outside the page that is drawn, so a repaint leaves it. */
+function messageMenu(key, node) {
+  const r = replyable(key);
+  if (!r) return;
+  closeMenu();
+  const reply = (part, text) => () => { closeMenu(); quoteTask(r.t, r.own, part, text); };
+  const item = (label, run, why) => [h("button", { role: "menuitem", disabled: Boolean(why), onclick: run }, label), why ? h("div", { class: "why" }, why) : null];
+  const points = r.why || r.own ? [] : pointsOf(r.text);
+  const box = node.querySelector(".bubble");
+  const sheet = h("div", { class: "sheet", role: "menu" },
+    item("Reply", reply(undefined, r.text), r.why),
+    points.map((p) => item(["Reply to point " + p.n + ": ", plain(excerptOf(p.text, 24))], reply(p.n, p.text))),
+    item("Copy", () => { closeMenu(); copy(wordsOf(node)); }),
+    box ? item("Select text", () => { closeMenu(); box.classList.add("selectable"); const all = document.createRange(); all.selectNodeContents(box); getSelection().removeAllRanges(); getSelection().addRange(all); }) : null,
+    h("button", { class: "cancel", onclick: closeMenu }, "Cancel"));
+  document.body.append(h("div", { class: "sheet-shade", id: "sheet", onclick: (e) => { if (e.target === e.currentTarget) closeMenu(); } }, sheet));
+  sheet.querySelector("button:not([disabled])")?.focus({ preventScroll: true });
+}
+function closeMenu() { document.getElementById("sheet")?.remove(); }
+/** Put words on the clipboard, or say how else to: a page that is not https may not. */
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast("Copied."); }
+  catch { toast("Copying was not allowed here: choose Select text and copy it with the phone's own menu.", true); }
+}
+addEventListener("keydown", (e) => { if (e.key === "Escape" && document.getElementById("sheet")) closeMenu(); });
+/** The finger on the conversation now: where it went down, on which piece, what it is doing, and the time it is held for the menu. */
+let finger = null;
+/** The finger is lifted, or what it began is given up: a message that was swiped goes back to its place. */
+function letGo() {
+  if (!finger) return;
+  clearTimeout(finger.timer);
+  if (finger.lock === "swipe") { finger.node.classList.remove("swiping"); finger.node.style.transform = ""; finger.node.style.removeProperty("--swipe"); }
+  finger = null;
+}
+/** The conversation listens to the finger: once, on its own element, which stays on the page through every repaint. */
+function fingers(el) {
+  el.addEventListener("touchstart", (e) => {
+    letGo();
+    for (const x of el.querySelectorAll(".selectable")) if (!x.contains(e.target)) x.classList.remove("selectable");
+    const t = e.touches[0], node = e.target.closest?.("#thread > [data-key]");
+    // Words being selected are the phone's to handle.
+    if (e.touches.length !== 1 || !node || e.target.closest(UNTOUCHED + ", .selectable") || !offEdge(t.clientX, innerWidth) || !replyable(node.dataset.key)) return;
+    finger = { x: t.clientX, y: t.clientY, node, key: node.dataset.key, lock: null, held: false };
+    finger.timer = setTimeout(() => { if (!finger || finger.lock) return; finger.held = true; messageMenu(finger.key, finger.node); }, PRESS_MS);
+  }, { passive: true });
+  el.addEventListener("touchmove", (e) => {
+    if (!finger || finger.held) return;
+    const t = e.touches[0], dx = t.clientX - finger.x, dy = t.clientY - finger.y;
+    if (!finger.lock) finger.lock = lockOf(dx, dy);
+    if (!finger.lock) return;
+    clearTimeout(finger.timer);
+    if (finger.lock === "scroll") return void (finger = null);
+    // Swiped, the message goes with the finger a little way, and says when letting go will reply.
+    const by = SWIPE_WAY * Math.min(SWIPE_PX + 24, Math.max(0, SWIPE_WAY * dx));
+    finger.dx = dx;
+    finger.node.classList.add("swiping");
+    finger.node.style.transform = "translateX(" + by + "px)";
+    finger.node.style.setProperty("--swipe", swiped(dx) ? "1" : String(Math.abs(by) / SWIPE_PX / 2));
+  }, { passive: true });
+  // Chrome tells of no touchmove while a finger is within its own small distance (about 15px); of the pointer it tells every move. A finger that moved is not held still.
+  el.addEventListener("pointermove", (e) => {
+    if (finger && !finger.held && e.pointerType === "touch" && Math.max(Math.abs(e.clientX - finger.x), Math.abs(e.clientY - finger.y)) > PRESS_SLOP) clearTimeout(finger.timer);
+  }, { passive: true });
+  el.addEventListener("touchend", (e) => {
+    if (!finger) return;
+    const { held, lock, dx, key } = finger;
+    letGo();
+    // The menu came up under the finger: letting go must not press what is now under it.
+    if (held) return e.preventDefault();
+    if (lock === "swipe" && swiped(dx)) { const r = replyable(key); if (r?.why) toast(r.why, true); else if (r) quoteTask(r.t, r.own, undefined, r.text); }
+  });
+  el.addEventListener("touchcancel", letGo);
+  // A long press is the menu's, not the browser's (Android tells of it too); a link keeps its own.
+  el.addEventListener("contextmenu", (e) => { if (finger || (touch && e.target.closest?.("#thread > [data-key]") && !e.target.closest("a"))) e.preventDefault(); });
+  return el;
+}
+
 // What was sent along is shown with the message. Each is drawn once and put back on a repaint:
 // drawn anew, every picture would be fetched again each time the office changes.
 const sentFiles = new Map();
@@ -2134,7 +2274,7 @@ function chat() {
     // On a phone the conversation takes the screen: how much waits on the user stands at its top (on a computer, in the header).
     inHere().length ? h("div", { class: "row pending-row narrow" }, pendingBadge("chat", inHere(), "")) : null,
     // Its pieces are not drawn here: they are mended into the conversation that is on the page (see mendChat).
-    h("div", { class: "thread", id: "thread", onscroll: scrolled }),
+    fingers(h("div", { class: "thread", id: "thread", onscroll: scrolled })),
     // Filled and kept up by showJumps: what is in it changes with every move of the conversation, and nothing else is drawn for that.
     h("div", { class: "jump", id: "jump" }),
     to ? h("div", { class: "composer" },

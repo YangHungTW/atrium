@@ -277,7 +277,7 @@ test("the page mends the conversation that is there, and marks what was read wit
   assert.match(page, /mendChat\(\);/);
   assert.match(page, /settleChat\(place\);\n  dodge\(\);/);
   // Its pieces are not part of the drawing: the drawing has an empty conversation, which the one on the page stands in for.
-  assert.match(page, /h\("div", \{ class: "thread", id: "thread", onscroll: scrolled \}\),/);
+  assert.match(page, /fingers\(h\("div", \{ class: "thread", id: "thread", onscroll: scrolled \}\)\),/);
   // Reading: the marks and the counts, then the page counts as drawn for it.
   assert.match(page, /if \(calm\) \{ unmark\(ids\); paintedRead = readStamp\(\); \}/);
   assert.doesNotMatch(fn("unmark"), /scrollTop|paint\(\)|replaceChildren\(page\)|mend/);
