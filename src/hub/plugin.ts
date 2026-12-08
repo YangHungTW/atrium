@@ -12,6 +12,8 @@ export interface PluginFiles {
   read(path: string): string | undefined;
   /** Paths that are links (symlinks, submodules): never read, only said to be left out. */
   links?: string[];
+  /** A file's size in bytes where it is known before reading (a listing gives it): one too large is not read. */
+  size?(path: string): number | undefined;
 }
 
 /** Something the user fills in before a server is connected: `${name}` in its url or headers. */
@@ -141,6 +143,8 @@ function depthOf(text: string): number {
 /** A file's JSON, or why it cannot be used. */
 function readJson(files: PluginFiles, path: string, links: Set<string>): { doc: unknown } | { why: string } {
   if (links.has(path)) return { why: "這是符號連結或子模組，不跟隨也不讀" };
+  const known = files.size?.(path);
+  if (known !== undefined && known > MAX_FILE_BYTES) return { why: `檔案太大（${Math.ceil(known / 1000)} KB，上限 100 KB）` };
   const text = files.read(path);
   if (text === undefined) return { why: "找不到這個檔案，或讀不到" };
   const bytes = Buffer.byteLength(text, "utf8");
