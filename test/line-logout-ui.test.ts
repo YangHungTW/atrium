@@ -92,9 +92,9 @@ test("on a phone, the Reports tab is marked in red while a routine's last run we
 function card(lang: string, c: object, opts: { local: boolean; now?: object; notes?: Map<string, object>; busy?: string; render?: () => void; drafts?: Map<string, string>; phoneEnd?: string | null | false; act?: (what: string, fn: () => unknown) => void; api?: (path: string, body?: object) => unknown } = { local: true }) {
   const { tr, h } = maker(lang);
   const D = { local: opts.local, canUpdate: opts.local, localUrl: "http://127.0.0.1:4800/connect", computer: "mac-mini-m4", offices, connections: [c], catalog: [{ source: "kind:line", label: "LINE", signIn: { fields: [{ key: "phone", label: "Phone (first time only)", optional: true }], now: opts.now, device: "mac-mini-m4.local", phoneEnd: opts.phoneEnd === undefined ? "850" : opts.phoneEnd === false ? undefined : opts.phoneEnd } }] };
-  const fns = [connect.split("\n").find((l) => l.startsWith("const YOMI_ISSUE_8 = "))!, ...["whyNot", "signedOutWhy", "signInRefused", "signInAgain", "lineChecks", "lineHow", "leftOf", "whyEnded", "signInNow", "connection"].map((n) => fnOf(connect, n))].join("\n");
+  const fns = [connect.split("\n").find((l) => l.startsWith("const YOMI_ISSUE_8 = "))!, ...["whyNot", "signedOutWhy", "signInRefused", "signInAgain", "lineChecks", "lineHow", "leftOf", "whyEnded", "signInNow", "whyNoReconnect", "whyOnlyThere", "offButtons", "askFirst", "confirmBlock", "connection"].map((n) => fnOf(connect, n))].join("\n");
   return new Function("D", "h", "tr", "pill", "act", "api", "ask", "queueUpdate", "cardNotes", "busy", "render", "drafts",
-    `const shown = new Set(), closed = new Set(), pendingUpdates = new Map();\nconst localAddress = () => D?.localUrl || "http://127.0.0.1:4800/connect";\nconst focusCardNote = () => {};\n${fns}\nreturn connection(D.connections[0]);`)(
+    `const shown = new Set(), closed = new Set(), pendingUpdates = new Map(), confirms = new Map();\nconst localAddress = () => D?.localUrl || "http://127.0.0.1:4800/connect";\nconst focusCardNote = () => {};\n${fns}\nreturn connection(D.connections[0]);`)(
     D, h, tr, (t: string, k: string) => h("span", { class: "pill " + (k || "") }, t), opts.act ?? (() => {}), opts.api ?? (() => {}), () => {}, () => {}, opts.notes ?? new Map(), opts.busy ?? null, opts.render ?? (() => {}), opts.drafts ?? new Map()) as Node;
 }
 /** The page's signInRefused, in the language asked for: what a refused sign-in is turned into. */
@@ -179,7 +179,7 @@ test("Connect page on this computer: a sign-in the hub refused (403) says why an
   // Both ways a sign-in is started go through it.
   assert.match(connect, /api\("\/api\/connections\/signin", \{ id: c\.id, fields: drafts\.get\(phoneKey\) \? \{ phone: drafts\.get\(phoneKey\) \} : \{\} \}\)\.catch\(signInRefused\)/);
   assert.match(connect, /\)\.catch\(signInRefused\), null\);\n  const fields/);
-  assert.match(connect, /throw Object\.assign\(new Error\(j\?\.error \|\| "the hub refused \(" \+ r\.status \+ "\)"\), \{ status: r\.status, why: j\?\.why \}\)/);
+  assert.match(connect, /throw Object\.assign\(new Error\(j\?\.error \|\| "the hub refused \(" \+ r\.status \+ "\)"\), \{ status: r\.status, why: j\?\.why, where: j\?\.where \}\)/);
   I18N.lang = "en";
 });
 

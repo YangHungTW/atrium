@@ -86,7 +86,7 @@ test("connections: the page is served with the others, and changed on the office
   assert.match(file("server.ts"), /const canUpdateConnections = \(req: IncomingMessage, local: boolean\) => noUpdate\(req, local\) === undefined;/);
   for (const page of ["office.html", "review.html", "skills.html"]) assert.match(file(page), /href: "\/connect"/, page);
   I18N.lang = "zh-TW";
-  for (const text of ["Connect", "3 of 19 tools open", "2 offices", "Open gmail_send on mail? It can change things in that account, and whoever may use this connection may then use it without asking you.", "Disconnect mail? What signed it in is dropped from the office."]) assert.notEqual(I18N.tr(text), text, text);
+  for (const text of ["Connect", "3 of 19 tools open", "2 offices", "Open gmail_send on mail? It can change things in that account, and whoever may use this connection may then use it without asking you.", "Disconnect mail?", "Delete mail and what signs it in? It cannot be reconnected afterwards."]) assert.notEqual(I18N.tr(text), text, text);
   I18N.lang = "en";
 });
 

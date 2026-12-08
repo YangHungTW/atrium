@@ -237,8 +237,8 @@ test("connect page i18n and CSS cover disabled styling, in-card reasons, group h
 
   I18N.lang = "zh-TW";
   const samples = [
-    "This address cannot change who may use a connection. On your home network open http://10.0.1.3:4800/connect instead, or do it on the computer the office runs on (mac-mini).",
-    "Connecting, disconnecting, testing and signing in to an account are done only on the computer the office runs on (mac-mini).",
+    "From this address you can untick offices and tools, not tick more. Opening it wider is done on your home network at http://10.0.1.3:4800/connect, or on the computer the office runs on (mac-mini).",
+    "Only on the Mac that runs Atrium (mac-mini): connect a service, test it, sign in again, and delete a connection with what signs it in.",
     "only on the computer the office runs on",
     "no active office",
     "no effect",
@@ -254,4 +254,199 @@ test("connect page i18n and CSS cover disabled styling, in-card reasons, group h
   assert.match(I18N.tr(samples[0]), /http:\/\/10\.0\.1\.3:4800\/connect/);
   assert.match(I18N.tr(samples[5]), /「助理」/);
   I18N.lang = "en";
+});
+
+// ---- the card from anywhere: off and on, disconnect, and what cannot be done from here said beside it ----
+
+type Node = { tag: string; attrs: Record<string, any>; kids: (Node | string)[]; addEventListener(): void };
+const text = (n: Node | string | null): string => (n == null ? "" : typeof n === "string" ? n : n.kids.map(text).join(""));
+const all = (n: Node): Node[] => [n, ...n.kids.flatMap((k) => (typeof k === "string" ? [] : all(k)))];
+const cls = (n: Node, c: string) => String(n.attrs.class ?? "").split(" ").includes(c);
+const fnOf = (page: string, name: string) => page.match(new RegExp(`^function ${name}\\([\\s\\S]*?^\\}$`, "m"))?.[0] ?? assert.fail(`no function ${name}`);
+const LAN = "http://10.0.1.3:4800/connect", LOCAL = "http://127.0.0.1:4800/connect";
+const OFFICES = [{ id: "main", name: "Main" }, { id: "p1", name: "信箱", standing: true }, { id: "p2", name: "聊天", standing: true }];
+const MAIL = { id: "c1", name: "mail", label: "Fake mail", source: "file:mail", everyone: false, offices: ["p1"], enabled: true, known: [{ name: "list", description: "List.", reads: true }, { name: "send", description: "Send.", reads: false }], tools: ["list"], filled: [], createdAt: 1 };
+const where = { lanUrls: [LAN], computer: "mac-mini", localUrl: LOCAL };
+/** Where the page is open: this Mac, the home network, or through the NAS. */
+const FROM = {
+  mac: { local: true, canUpdate: true, noUpdate: null },
+  lan: { local: false, canUpdate: true, noUpdate: null },
+  outside: { local: false, canUpdate: false, noUpdate: "proxy" },
+} as const;
+
+/** The page's card of a connection, built with a stand-in for `h`, in the language asked for; what it asks the hub is the test's. */
+function cardOf(lang: string, c: object, from: keyof typeof FROM, more: { confirms?: Map<string, any>; api?: (path: string, body?: unknown) => Promise<unknown>; act?: (what: string, fn: () => unknown) => void; queueUpdate?: (id: string, patch: (c: any) => object) => void; render?: () => void } = {}) {
+  const page = hubFile("connect.html");
+  I18N.lang = lang;
+  const tr = (s: string) => I18N.tr(s);
+  const h = (tag: string, attrs: Record<string, unknown> | null, ...kids: unknown[]): Node => {
+    const own = String(attrs?.class ?? "").split(" ").includes("own") || tag === "code" || tag === "h2";
+    return { tag, attrs: attrs ?? {}, kids: (kids.flat(Infinity).filter((k) => k != null && k !== false) as (Node | string)[]).map((k) => (typeof k === "string" && !own ? tr(k) : k)), addEventListener() {} };
+  };
+  const D = { ...FROM[from], lanUrls: [LAN], computer: "mac-mini", localUrl: LOCAL, offices: OFFICES, connections: [c], catalog: [] };
+  const fns = ["whyNot", "whyNoReconnect", "whyOnlyThere", "whereText", "refusedText", "offButtons", "askFirst", "confirmBlock", "signInAgain", "connection"].map((n) => fnOf(page, n)).join("\n");
+  const confirms = more.confirms ?? new Map();
+  const make = new Function("D", "h", "tr", "pill", "act", "api", "ask", "queueUpdate", "cardNotes", "busy", "render", "drafts", "confirms",
+    `const shown = new Set(), closed = new Set(), pendingUpdates = new Map();\nconst localAddress = () => D?.localUrl || "${LOCAL}";\nconst focusCardNote = () => {};\n${fns}\nreturn { card: () => connection(D.connections[0]), refusedText };`);
+  return make(D, h, tr, (t: string, k: string) => h("span", { class: "pill " + (k || "") }, t), more.act ?? (() => {}), more.api ?? (async () => ({})), async () => true, more.queueUpdate ?? (() => {}), new Map(), null, more.render ?? (() => {}), new Map(), confirms) as { card: () => Node; refusedText: (e: object) => string };
+}
+const buttons = (n: Node) => all(n).filter((x) => x.tag === "button");
+const button = (n: Node, label: string) => buttons(n).find((b) => text(b) === label) ?? assert.fail(`no button ${label} in ${buttons(n).map(text).join(", ")}`);
+/** The reason drawn beside an off button: what follows it in its row. */
+const reasonBeside = (card: Node, b: Node) => {
+  const row = all(card).find((x) => x.kids.includes(b))!;
+  return row.kids.slice(row.kids.indexOf(b) + 1).find((k): k is Node => typeof k !== "string" && cls(k, "why-off")) ?? assert.fail(`nothing beside ${text(b)}`);
+};
+const box = (card: Node, label: string) => all(card).find((x) => x.tag === "label" && text(x).startsWith(label)) ?? assert.fail(`no box ${label}`);
+const input = (label: Node) => all(label).find((x) => x.tag === "input")!;
+
+test("from outside, every card has Turn off and Disconnect to press; what cannot be done from here is drawn off with why and where", () => {
+  for (const [lang, off, disconnect, test$, del, why, widen] of [
+    ["en", "Turn off", "Disconnect", "Test", "Delete with its sign-in", /done on the Mac that runs Atrium \(mac-mini\): on that Mac open http:\/\/127\.0\.0\.1:4800\/connect/, /Opening it wider is done on your home network at http:\/\/10\.0\.1\.3:4800\/connect/],
+    ["zh-TW", "停用", "中斷", "測試", "刪除連線和登入資料", /只能在跑 Atrium 的 Mac（mac-mini）上做：在那台 Mac 開 http:\/\/127\.0\.0\.1:4800\/connect/, /擴大開放要在家裡的區網 http:\/\/10\.0\.1\.3:4800\/connect/],
+  ] as const) {
+    const card = cardOf(lang, MAIL, "outside").card();
+    for (const label of [off, disconnect]) {
+      const b = button(card, label);
+      assert.ok(!cls(b, "off") && !b.attrs.disabled && !b.attrs["aria-disabled"], `${label} can be pressed`);
+      assert.equal(typeof b.attrs.onclick, "function");
+    }
+    for (const label of [test$, del]) {
+      const b = button(card, label);
+      assert.ok(cls(b, "off") && b.attrs["aria-disabled"] === "true", `${label} is drawn off`);
+      assert.match(text(reasonBeside(card, b)), why, label);
+    }
+    // What is ticked can be unticked from here; what is not, and every office, only on the home network or the Mac.
+    assert.ok(!input(box(card, "信箱")).attrs.disabled && !cls(box(card, "信箱"), "off"));
+    for (const label of ["聊天", "Main", lang === "en" ? "Every office" : "所有辦公室"]) {
+      assert.ok(input(box(card, label)).attrs.disabled && cls(box(card, label), "off"), label);
+    }
+    const tools = all(card).filter((x) => cls(x, "tool"));
+    assert.deepEqual(tools.map((t) => [text(all(t).find((x) => x.tag === "code")!), Boolean(input(t).attrs.disabled)]), [["list", false], ["send", true]]);
+    assert.match(text(all(card).find((x) => cls(x, "whynot"))!), widen);
+  }
+  // At home and on the Mac the same card opens wider; only the Mac tests and deletes.
+  const lan = cardOf("en", MAIL, "lan").card();
+  assert.ok(!input(box(lan, "聊天")).attrs.disabled);
+  assert.ok(!all(lan).some((x) => cls(x, "whynot")));
+  assert.ok(cls(button(lan, "Test"), "off"));
+  const mac = cardOf("en", MAIL, "mac").card();
+  assert.ok(!cls(button(mac, "Test"), "off") && !cls(button(mac, "Delete with its sign-in"), "off"));
+  I18N.lang = "en";
+});
+
+test("a disconnected card says so, with Reconnect: pressed at home or on the Mac, drawn off outside with why and where", async () => {
+  const gone = { ...MAIL, offices: [], enabled: false, disconnected: { everyone: false, offices: ["p1"], at: 1 } };
+  for (const lang of ["en", "zh-TW"]) {
+    const card = cardOf(lang, gone, "outside").card();
+    assert.ok(all(card).some((x) => cls(x, "pill") && text(x) === (lang === "en" ? "disconnected" : "已中斷")));
+    const again = button(card, lang === "en" ? "Reconnect" : "重新連接");
+    assert.ok(cls(again, "off") && again.attrs["aria-disabled"] === "true");
+    assert.match(text(reasonBeside(card, again)), lang === "en" ? /Reconnecting gives it back to whom it was open to: do it on your home network at http:\/\/10\.0\.1\.3:4800\/connect, or on the Mac that runs Atrium \(mac-mini\)\./ : /重新連接會恢復開放範圍，要在家用區網 http:\/\/10\.0\.1\.3:4800\/connect 或在跑 Atrium 的 Mac（mac-mini）上做。/);
+    assert.ok(!buttons(card).some((b) => /Turn on|啟用|^Disconnect$|^中斷$/.test(text(b))), "turned on by reconnecting, not otherwise");
+    assert.ok(OFFICES.every((o) => input(box(card, o.name)).attrs.disabled), "nothing is ticked open while disconnected");
+  }
+  for (const from of ["lan", "mac"] as const) {
+    const asked: [string, unknown][] = [];
+    const card = cardOf("en", gone, from, { act: (_what, fn) => { fn(); }, api: async (path, body) => { asked.push([path, body]); return {}; } }).card();
+    const again = button(card, "Reconnect");
+    assert.ok(!cls(again, "off") && cls(again, "primary"), from);
+    again.attrs.onclick();
+    assert.deepEqual(asked, [["/api/connections/reconnect", { id: "c1" }]], from);
+  }
+  I18N.lang = "en";
+});
+
+test("Disconnect and Turn off ask first, in the card: who loses it and which routines, with when each last read it; never the browser's confirm()", async () => {
+  const impact = { offices: [{ id: "p1", name: "信箱", kind: "post" }], routines: [{ id: "r1", name: "早上看信", officeId: "p1", officeName: "信箱", lastUsed: Date.UTC(2026, 11, 8, 1, 5) }, { id: "r2", name: "晚上整理", officeId: "p1", officeName: "信箱", lastUsed: null }] };
+  for (const [lang, disconnect, sure, offices, routines, used, never, kept] of [
+    ["en", "Disconnect", "Yes, disconnect", "These offices and posts lose it:", "These routines cannot read it on their next run:", "早上看信 (信箱): last used ", "晚上整理 (信箱): not used yet", "What signs it in is kept, so it can be reconnected. To delete it completely, do it on the Mac that runs Atrium."],
+    ["zh-TW", "中斷", "確定中斷", "這些 office／崗位會失去它：", "這些排程下次執行會讀不到：", "早上看信（信箱）：最近一次使用 ", "晚上整理（信箱）：還沒用過", "中斷後登入資料會保留，可以重新連接；要完全刪除請在 Mac 上操作。"],
+  ] as const) {
+    const confirms = new Map(), asked: string[] = [], done: [string, unknown][] = [];
+    let page = cardOf(lang, MAIL, "outside", { confirms, api: async (path, body) => { if (body === undefined) { asked.push(path); return impact; } done.push([path, body]); return {}; }, act: (_w, fn) => { fn(); } });
+    await button(page.card(), disconnect).attrs.onclick();
+    assert.deepEqual(asked, ["/api/connections/impact?id=c1"]);
+    assert.deepEqual(done, [], "nothing is disconnected before it is confirmed");
+    const block = all(page.card()).find((x) => cls(x, "confirm"))!;
+    assert.ok(block, "asked in the card");
+    const said = text(block);
+    for (const part of [offices, "信箱", routines, used, never, kept]) assert.ok(said.includes(part), `${lang}: ${part} in ${said}`);
+    assert.deepEqual(buttons(block).map(text), [sure, lang === "en" ? "Cancel" : "取消"]);
+    button(block, sure).attrs.onclick();
+    assert.deepEqual(done, [["/api/connections/disconnect", { id: "c1" }]]);
+    assert.equal(confirms.size, 0);
+  }
+  // Nothing uses it: said so, not an empty list. Turning off asks the same, in its own words, and sends enabled: false.
+  const confirms = new Map(), patches: object[] = [];
+  const page = cardOf("zh-TW", MAIL, "outside", { confirms, api: async () => ({ offices: [], routines: [] }), queueUpdate: (_id, patch) => { patches.push(patch(MAIL)); } });
+  await button(page.card(), "停用").attrs.onclick();
+  const block = all(page.card()).find((x) => cls(x, "confirm"))!;
+  assert.match(text(block), /要停用 mail 嗎？目前沒有 office 或排程在用。停用後開放對象會保留/);
+  button(block, "確定停用").attrs.onclick();
+  assert.deepEqual(patches, [{ enabled: false }]);
+  // Cancel leaves it as it was.
+  const kept = new Map(), sent: unknown[] = [];
+  const again = cardOf("en", MAIL, "lan", { confirms: kept, api: async (p, b) => { if (b !== undefined) sent.push(b); return impact; } });
+  await button(again.card(), "Disconnect").attrs.onclick();
+  button(all(again.card()).find((x) => cls(x, "confirm"))!, "Cancel").attrs.onclick();
+  assert.equal(kept.size, 0);
+  assert.deepEqual(sent, []);
+  assert.doesNotMatch(hubFile("connect.html"), /\bconfirm\(/, "never the browser's dialog");
+  const offWords = text(all(cardOf("en", MAIL, "outside", { confirms: new Map([["c1", { what: "off", impact }]]) }).card()).find((x) => cls(x, "confirm"))!);
+  assert.match(offWords, /These offices and posts cannot read it while it is off:.*These routines cannot read it while it is off:/);
+  I18N.lang = "en";
+});
+
+test("a change the hub refuses (403) says on its card why and where it can be done, in both languages", () => {
+  const e = { status: 403, message: "Opening a connection to more offices or tools is done on the office's own network or on the computer it runs on", why: "proxy", where };
+  assert.equal(cardOf("zh-TW", MAIL, "outside").refusedText(e), "擴大開放要在區網或 Mac 上做。 請在家用區網開 http://10.0.1.3:4800/connect，或在跑 Atrium 的 Mac（mac-mini）上開 http://127.0.0.1:4800/connect。");
+  assert.equal(cardOf("en", MAIL, "outside").refusedText({ ...e, message: "only on the computer the office runs on", where: { lanUrls: [], computer: "mac-mini", localUrl: LOCAL } }), "only on the computer the office runs on On the Mac that runs Atrium (mac-mini) open http://127.0.0.1:4800/connect.");
+  assert.equal(cardOf("en", MAIL, "outside").refusedText({ status: 400, message: "mail is disconnected: reconnect it first" }), "mail is disconnected: reconnect it first");
+  const page = hubFile("connect.html");
+  assert.match(page, /cardNotes\.set\(id, \{ bad: true, text: refusedText\(e\) \}\)/, "a box the hub refused says it on its card");
+  assert.match(page, /text: e\.signin \? e\.message \|\| String\(e\) : refusedText\(e\)/);
+  I18N.lang = "en";
+});
+
+test("the top of the page says what can be done from where; on a phone the buttons are 40 px high and nothing runs past the screen", () => {
+  const page = hubFile("connect.html");
+  assert.match(page, /@media \(max-width: 700px\) \{ \.card button, \.confirm button \{ min-height: 40px; \} \}/);
+  assert.match(page, /\.confirm \{[^}]*min-width: 0/);
+  assert.match(page, /\.why-off \{ flex: 1 1 220px; min-width: 0; \}/);
+  assert.match(page, /D\.local \? null : places\(\),/);
+  I18N.lang = "zh-TW";
+  const keys = [
+    "Here, on the office's own network: turn a connection off and on, disconnect and reconnect it, and choose who may use it and which of its tools are open.",
+    "Here, away from the office's own network: turn a connection off and on, disconnect it, and untick who may use it and which of its tools are open.",
+    `On your home network (${LAN}): also reconnect, and open it to more offices and tools.`,
+    "On the office's own network: also reconnect, and open it to more offices and tools.",
+    "Only on the Mac that runs Atrium (mac-mini): connect a service, test it, sign in again, and delete a connection with what signs it in.",
+    "disconnected", "Reconnect", "Reconnected.", "Delete with its sign-in", "Deleted.", "Disconnect", "Disconnected.", "Turn off", "Turn on",
+    "Delete mail and what signs it in? It cannot be reconnected afterwards.",
+    "Disconnected: no office may use it. Reconnect gives it back to whom it was open to.",
+    "Disconnect mail?", "Turn off mail?", "Yes, disconnect", "Yes, turn off", "Reading who uses it…", "Could not read who uses it: timeout",
+    "These offices and posts lose it:", "These offices and posts cannot read it while it is off:", "These routines cannot read it on their next run:", "These routines cannot read it while it is off:",
+    "早上看信 (信箱): last used 12/8/2026", "早上看信 (信箱): not used yet", "No office or routine uses it now.",
+    "What signs it in is kept, so it can be reconnected. To delete it completely, do it on the Mac that runs Atrium.",
+    "Turned off, it keeps who may use it: turn it on to give it back.",
+    `Reconnecting gives it back to whom it was open to: do it on your home network at ${LAN}, or on the Mac that runs Atrium (mac-mini).`,
+    "Reconnecting gives it back to whom it was open to: do it on the Mac that runs Atrium (mac-mini).",
+    `Testing it, and deleting it with what signs it in, are done on the Mac that runs Atrium (mac-mini): on that Mac open ${LOCAL}`,
+    `This device is not on the office's own network: here you can untick offices and tools, not tick more. Opening it wider is done on that network at ${LAN}, or on the computer the office runs on (mac-mini).`,
+    "This device is not on the office's own network: here you can untick offices and tools, not tick more. Opening it wider is done on the computer the office runs on (mac-mini).",
+    `From this address you can untick offices and tools, not tick more. Opening it wider is done on your home network at ${LAN}, or on the computer the office runs on (mac-mini).`,
+    "From this address you can untick offices and tools, not tick more. Opening it wider is done on the computer the office runs on (mac-mini).",
+    `On your home network open ${LAN}, or on the Mac that runs Atrium (mac-mini) open ${LOCAL}.`, `On the Mac that runs Atrium (mac-mini) open ${LOCAL}.`,
+    "Opening a connection to more offices or tools is done on the office's own network or on the computer it runs on",
+    "Reconnecting opens a connection again: that is done on the office's own network or on the computer it runs on",
+    "mail is disconnected: reconnect it first", "mail is not disconnected",
+  ];
+  for (const key of keys) {
+    const zh = I18N.tr(key);
+    assert.notEqual(zh, key, `no zh-TW for: ${key}`);
+    assert.match(zh, /[一-鿿]/, key);
+  }
+  I18N.lang = "en";
+  for (const key of keys) assert.equal(I18N.tr(key), key, "English is the key itself");
 });

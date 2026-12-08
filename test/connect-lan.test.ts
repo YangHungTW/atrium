@@ -407,17 +407,20 @@ test("this computer itself does as before, signed in to nothing", async () => {
   } finally { w.close(); }
 });
 
-test("the page says beside the boxes why they cannot be ticked and where they can, in both languages", () => {
+test("the page says beside the boxes why they cannot be ticked wider and where they can, in both languages", () => {
   const html = hubFile("connect.html");
-  // Beside the boxes of who may use it, whenever it cannot be changed: not only after a tap.
-  assert.match(html, /h\("h3", \{\}, "Who may use it"\),\n[^\n]*\n\s*!can \? h\("div", \{ class: "note warn small whynot" \}, whyNot\(\)\) : null,/);
-  assert.match(html, /const can = D\.canUpdate \?\? D\.local, canManage = D\.local;/);
+  // Beside the boxes of who may use it, whenever it cannot be opened wider: not only after a tap.
+  assert.match(html, /h\("h3", \{\}, "Who may use it"\),\n[^\n]*\n[^\n]*\n\s*: !can \? h\("div", \{ class: "note warn small whynot" \}, whyNot\(\)\) : null,/);
+  assert.match(html, /const can = D\.canUpdate \?\? D\.local, canManage = D\.local, gone = Boolean\(c\.disconnected\);/);
+  // What is ticked can be unticked from anywhere; only what is not ticked waits for the home network or the Mac.
+  assert.match(html, /const box = \(on\) => !gone && \(can \|\| on\);/);
   // It wraps: an address is long for a phone.
   assert.match(html, /\.note \{[^}]*overflow-wrap: anywhere/);
-  // What stays with this computer is said where the page begins, to whoever is not on it.
-  assert.match(html, /D\.local \? null : h\("div", \{ class: "note small" \}, \(D\.canUpdate \? "From here you can choose who may use a connection and which of its tools are open\. " : ""\) \+ "Connecting, disconnecting, testing and signing in to an account are done only on the computer the office runs on \(" \+ \(D\.computer \|\| ""\) \+ "\)\."\)/);
-  // Its buttons for those are this computer's alone.
-  assert.match(html, /canManage \? h\("button", \{ class: "small danger"/);
+  // What can be done from where is said where the page begins, to whoever is not on the Mac.
+  assert.match(html, /D\.local \? null : places\(\),/);
+  // Testing and deleting are this computer's: drawn off anywhere else, with why.
+  assert.match(html, /canManage \? h\("div", \{ class: "row" \},\n\s*h\("button", \{ class: "small", disabled: busy === c\.id, onclick: \(\) => act\(c\.id, \(\) => api\("\/api\/connections\/test"/);
+  assert.match(html, /: h\("div", \{ class: "row" \}, offButtons\(\["Test", "Delete with its sign-in"\], whyOnlyThere\(\)\)\)/);
   assert.match(html, /D\.local && !full \? h\("div", \{ class: "row" \}, inputs/);
 
   const whyNot = new Function("D", "tr", `${html.match(/^function whyNot\(\) \{[\s\S]*?^\}/m)?.[0] ?? ""}; return whyNot();`) as (D: unknown, tr: (s: string) => string) => string;
@@ -427,20 +430,18 @@ test("the page says beside the boxes why they cannot be ticked and where they ca
     whyNot({ noUpdate: "proxy", lanUrls: [], computer }, (s) => s),
     whyNot({ noUpdate: "network", lanUrls: lan, computer }, (s) => s),
     whyNot({ noUpdate: "network", lanUrls: [], computer }, (s) => s),
-    "From here you can choose who may use a connection and which of its tools are open. Connecting, disconnecting, testing and signing in to an account are done only on the computer the office runs on (mac-mini).",
-    "Connecting, disconnecting, testing and signing in to an account are done only on the computer the office runs on (mac-mini).",
   ];
-  assert.equal(texts[0], "This address cannot change who may use a connection. On your home network open http://10.0.1.3:4800/connect instead, or do it on the computer the office runs on (mac-mini).");
-  assert.match(texts[2], /^This device is not on the office's own network.*open http:\/\/10\.0\.1\.3:4800\/connect, or do it on the computer the office runs on \(mac-mini\)\.$/);
+  assert.equal(texts[0], "From this address you can untick offices and tools, not tick more. Opening it wider is done on your home network at http://10.0.1.3:4800/connect, or on the computer the office runs on (mac-mini).");
+  assert.match(texts[2], /^This device is not on the office's own network: here you can untick.*at http:\/\/10\.0\.1\.3:4800\/connect, or on the computer the office runs on \(mac-mini\)\.$/);
   I18N.lang = "zh-TW";
   for (const text of texts) {
     const out = I18N.tr(text);
     assert.notEqual(out, text, text);
-    assert.match(out, /[一-鿿]/, text);
     assert.match(out, /mac-mini/, text);
-    assert.match(out, /本機操作/, text);
+    assert.match(out, /擴大開放/, text);
+    assert.match(out, /取消勾選/, text);
   }
-  assert.match(I18N.tr(texts[0]), /區網網址 http:\/\/10\.0\.1\.3:4800\/connect/);
+  assert.match(I18N.tr(texts[0]), /區網 http:\/\/10\.0\.1\.3:4800\/connect/);
   assert.match(I18N.tr(texts[2]), /http:\/\/10\.0\.1\.3:4800\/connect/);
   I18N.lang = "en";
   for (const text of texts) assert.equal(I18N.tr(text), text);

@@ -84,6 +84,13 @@ h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-tra
 .why-off { flex: 1 1 220px; min-width: 0; }
 button.off { opacity: 0.6; border-style: dashed; cursor: not-allowed; }
 .signin-reason { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.actions > * + * { margin-top: 8px; }
+.confirm { border: 1px solid var(--bad); border-radius: 10px; padding: 12px; background: var(--bad-bg); min-width: 0; }
+.confirm > * + * { margin-top: 8px; }
+.confirm ul { margin: 4px 0 0; padding-left: 20px; }
+.confirm li { overflow-wrap: anywhere; }
+.place { margin: 4px 0 0; padding-left: 20px; }
+@media (max-width: 700px) { .card button, .confirm button { min-height: 40px; } }
 .loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12vh 16px; color: var(--muted); font-size: 13px; }
 .loading img { display: block; }
 </style>
@@ -123,26 +130,102 @@ async function api(path, body) {
     .catch((e) => { throw new Error(e?.name === "TimeoutError" ? tr("The office did not answer within 20 seconds. Try again.") : tr("Could not reach the office: " + (e?.message || String(e)))); });
   if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j?.error) throw Object.assign(new Error(j?.error || "the hub refused (" + r.status + ")"), { status: r.status, why: j?.why });
+  if (!r.ok || j?.error) throw Object.assign(new Error(j?.error || "the hub refused (" + r.status + ")"), { status: r.status, why: j?.why, where: j?.where });
   return j;
 }
 
 let D = null, lastServerD = null, said = null, busy = null;
-const shown = new Set(), closed = new Set(), drafts = new Map(), cardNotes = new Map(), pendingUpdates = new Map(), updateChain = new Map();
+const shown = new Set(), closed = new Set(), drafts = new Map(), cardNotes = new Map(), pendingUpdates = new Map(), updateChain = new Map(), confirms = new Map();
 const totalPending = () => [...pendingUpdates.values()].reduce((a, b) => a + b, 0);
 const localAddress = () => D?.localUrl || "http://127.0.0.1:4800/connect";
 /**
- * Why who uses a connection cannot be changed from here, and what to do instead: said beside
- * the boxes themselves, always, with the address to open on the office's own network.
+ * Why a connection cannot be opened wider from here, and where it can: said beside the boxes
+ * themselves, always, with the address to open on the office's own network. What is ticked can
+ * still be unticked from here.
  */
 function whyNot() {
   const lan = (D?.lanUrls || []).join(tr(" or ")), on = D?.computer || "";
   if (D?.noUpdate === "network") return lan
-    ? "This device is not on the office's own network, so who may use a connection cannot be changed from it. On that network open " + lan + ", or do it on the computer the office runs on (" + on + ")."
-    : "This device is not on the office's own network, so who may use a connection cannot be changed from it. Do it on the computer the office runs on (" + on + ").";
+    ? "This device is not on the office's own network: here you can untick offices and tools, not tick more. Opening it wider is done on that network at " + lan + ", or on the computer the office runs on (" + on + ")."
+    : "This device is not on the office's own network: here you can untick offices and tools, not tick more. Opening it wider is done on the computer the office runs on (" + on + ").";
   return lan
-    ? "This address cannot change who may use a connection. On your home network open " + lan + " instead, or do it on the computer the office runs on (" + on + ")."
-    : "This address cannot change who may use a connection. Do it on the computer the office runs on (" + on + ").";
+    ? "From this address you can untick offices and tools, not tick more. Opening it wider is done on your home network at " + lan + ", or on the computer the office runs on (" + on + ")."
+    : "From this address you can untick offices and tools, not tick more. Opening it wider is done on the computer the office runs on (" + on + ").";
+}
+
+/** Why reconnecting cannot be done from here, and where it can: the office's own network, or the Mac. */
+function whyNoReconnect() {
+  const lan = (D?.lanUrls || []).join(tr(" or ")), on = D?.computer || "";
+  return lan
+    ? "Reconnecting gives it back to whom it was open to: do it on your home network at " + lan + ", or on the Mac that runs Atrium (" + on + ")."
+    : "Reconnecting gives it back to whom it was open to: do it on the Mac that runs Atrium (" + on + ").";
+}
+
+/** Why testing and deleting cannot be done from here: on the Mac only. */
+function whyOnlyThere() {
+  return "Testing it, and deleting it with what signs it in, are done on the Mac that runs Atrium (" + (D?.computer || "") + "): on that Mac open " + localAddress();
+}
+
+/** Where the hub says a refused change can be done (its 403's where), as a sentence. */
+function whereText(where) {
+  if (!where) return "";
+  const lan = (where.lanUrls || []).join(tr(" or ")), on = where.computer || D?.computer || "", here = where.localUrl || localAddress();
+  return lan ? "On your home network open " + lan + ", or on the Mac that runs Atrium (" + on + ") open " + here + "." : "On the Mac that runs Atrium (" + on + ") open " + here + ".";
+}
+
+/** What a refused change says on its card: the hub's reason, and where it can be done instead. */
+function refusedText(e) {
+  const why = tr(e?.message || String(e));
+  return e?.status === 403 && e.where ? why + " " + tr(whereText(e.where)) : why;
+}
+
+/**
+ * Buttons that do nothing from here, drawn all the same: dashed, with the reason and the place
+ * to do it beside them (`why`), which a tap brings into view.
+ */
+function offButtons(labels, why) {
+  const reason = h("span", { class: "note warn small why-off" }, why);
+  return [...labels.map((label) => h("button", { class: "small off", "aria-disabled": "true", onclick: () => reason.scrollIntoView({ block: "nearest" }) }, label)), reason];
+}
+
+/** Disconnecting or turning off, asked first in the card itself: whom it takes the connection from, read from the hub. */
+function askFirst(c, what) {
+  confirms.set(c.id, { what });
+  render();
+  // Answered after Cancel, or after the other button was pressed: what it read is not shown.
+  const keep = (got) => { if (confirms.get(c.id)?.what === what) confirms.set(c.id, { what, ...got }); };
+  return api("/api/connections/impact?id=" + encodeURIComponent(c.id))
+    .then((impact) => keep({ impact }), (e) => keep({ error: tr("Could not read who uses it: " + (e.message || String(e))) }))
+    .then(render);
+}
+
+/** The block that asks before a connection is disconnected or turned off: who loses it, and the two answers. */
+function confirmBlock(c) {
+  const q = confirms.get(c.id);
+  if (!q) return null;
+  const off = q.what === "off", i = q.impact;
+  const cancel = () => { confirms.delete(c.id); render(); };
+  const yes = () => {
+    confirms.delete(c.id);
+    if (off) queueUpdate(c.id, () => ({ enabled: false }));
+    else act(c.id, () => api("/api/connections/disconnect", { id: c.id }), "Disconnected.");
+  };
+  const when = (r) => r.lastUsed ? tr(r.name + " (" + r.officeName + "): last used " + new Date(r.lastUsed).toLocaleString()) : tr(r.name + " (" + r.officeName + "): not used yet");
+  return h("div", { class: "confirm", role: "alertdialog" },
+    h("strong", {}, off ? "Turn off " + c.name + "?" : "Disconnect " + c.name + "?"),
+    q.error ? h("div", { class: "note bad small" }, q.error)
+      : !i ? h("div", { class: "muted small" }, "Reading who uses it…")
+      : !i.offices.length && !i.routines.length ? h("div", {}, "No office or routine uses it now.")
+      : [
+        i.offices.length ? h("div", {}, off ? "These offices and posts cannot read it while it is off:" : "These offices and posts lose it:",
+          h("ul", {}, i.offices.map((o) => h("li", {}, h("span", { class: "own" }, o.name), o.kind === "post" ? [" ", pill("post")] : null)))) : null,
+        i.routines.length ? h("div", {}, off ? "These routines cannot read it while it is off:" : "These routines cannot read it on their next run:",
+          h("ul", {}, i.routines.map((r) => h("li", { class: "own" }, when(r))))) : null,
+      ],
+    h("div", { class: "muted small" }, off ? "Turned off, it keeps who may use it: turn it on to give it back." : "What signs it in is kept, so it can be reconnected. To delete it completely, do it on the Mac that runs Atrium."),
+    h("div", { class: "row" },
+      h("button", { class: "small danger", disabled: !i && !q.error, onclick: yes }, off ? "Yes, turn off" : "Yes, disconnect"),
+      h("button", { class: "small", onclick: cancel }, "Cancel")));
 }
 
 async function act(what, fn, done) {
@@ -155,7 +238,7 @@ async function act(what, fn, done) {
     said = done ? { text: done } : null;
   } catch (e) {
     // A sign-in the hub would not start is said beside its button (signInAgain), not further down.
-    const note = { bad: true, text: e.message || String(e), signin: e.signin === true };
+    const note = { bad: true, text: e.signin ? e.message || String(e) : refusedText(e), signin: e.signin === true };
     if (D?.connections.some((x) => x.id === what)) cardNotes.set(what, note);
     else said = note;
   }
@@ -191,7 +274,7 @@ function queueUpdate(id, buildPatch) {
     } catch (e) {
       const left = (pendingUpdates.get(id) || 1) - 1;
       if (left > 0) pendingUpdates.set(id, left); else pendingUpdates.delete(id);
-      cardNotes.set(id, { bad: true, text: e.message || String(e) });
+      cardNotes.set(id, { bad: true, text: refusedText(e) });
       if (totalPending() === 0 && lastServerD) D = structuredClone(lastServerD);
       render();
       focusCardNote(id);
@@ -342,7 +425,10 @@ function signInNow(x, now, again, cancel, waiting, renew) {
 }
 
 function connection(c) {
-  const can = D.canUpdate ?? D.local, canManage = D.local;
+  // can: open it wider and reconnect it (this computer, or straight from its own network); canManage: test it and delete it (this computer).
+  // From anywhere signed in it is turned off and on, disconnected, and what is ticked unticked.
+  const can = D.canUpdate ?? D.local, canManage = D.local, gone = Boolean(c.disconnected);
+  const box = (on) => !gone && (can || on);
   const flip = (list, x, on) => (on ? [...new Set([...list, x])] : list.filter((y) => y !== x));
   const byId = new Map(D.offices.map((o) => [o.id, o]));
   const groups = D.offices.filter((o) => o.group), groupIds = new Set(groups.map((o) => o.id));
@@ -371,8 +457,8 @@ function connection(c) {
     h("summary", {}, h("h2", {}, c.name), h("span", { class: "grow muted small own" }, [c.label === c.name ? "" : c.label, c.account].filter(Boolean).join(" · ")),
       pendingUpdates.get(c.id) ? pill("Saving…") : null,
       signNow?.state === "running" ? pill("signing in…", "warn") : signNow?.state === "failed" ? pill("sign-in did not finish", "bad") : null,
-      !c.enabled ? pill("off") : c.authError ? pill("signed out", "bad") : c.error ? pill("does not start", "bad") : pill(tr(c.tools.length + " of " + c.known.length + " tools open"), c.tools.length ? "ok" : "warn"),
-      scopePill,
+      gone ? pill("disconnected", "warn") : !c.enabled ? pill("off") : c.authError ? pill("signed out", "bad") : c.error ? pill("does not start", "bad") : pill(tr(c.tools.length + " of " + c.known.length + " tools open"), c.tools.length ? "ok" : "warn"),
+      gone ? null : scopePill,
       c.authError ? h("span", { class: "signed-out small" }, signedOutWhy(c)) : null),
     signInAgain(c),
     // The service's own words, unless they only say it is signed out, which is said above in the user's.
@@ -381,15 +467,16 @@ function connection(c) {
 
     h("h3", {}, "Who may use it"),
     // Why the boxes cannot be ticked from here, and where they can: beside them, without a tap.
-    !can ? h("div", { class: "note warn small whynot" }, whyNot()) : null,
+    gone ? h("div", { class: "note warn small whynot" }, "Disconnected: no office may use it. Reconnect gives it back to whom it was open to.")
+      : !can ? h("div", { class: "note warn small whynot" }, whyNot()) : null,
     h("div", { class: "row" },
-      h("label", { class: "pick" + (can ? "" : " off"), onclick: can ? null : explainReadOnly },
-        h("input", { type: "checkbox", checked: c.everyone, disabled: !can, onchange: (e) => queueUpdate(c.id, () => ({ everyone: e.target.checked })) }), "Every office, every agent"),
-      c.everyone ? null : assignable.map((o) => h("label", { class: "pick" + (can ? "" : " off"), onclick: can ? null : explainReadOnly },
-        h("input", { type: "checkbox", checked: c.offices.includes(o.id), disabled: !can, onchange: (e) => queueUpdate(c.id, (cur) => ({ offices: flip(cur.offices, o.id, e.target.checked) })) }),
+      h("label", { class: "pick" + (box(c.everyone) ? "" : " off"), onclick: box(c.everyone) ? null : explainReadOnly },
+        h("input", { type: "checkbox", checked: c.everyone, disabled: !box(c.everyone), onchange: (e) => queueUpdate(c.id, () => ({ everyone: e.target.checked })) }), "Every office, every agent"),
+      c.everyone ? null : assignable.map((o) => h("label", { class: "pick" + (box(c.offices.includes(o.id)) ? "" : " off"), onclick: box(c.offices.includes(o.id)) ? null : explainReadOnly },
+        h("input", { type: "checkbox", checked: c.offices.includes(o.id), disabled: !box(c.offices.includes(o.id)), onchange: (e) => queueUpdate(c.id, (cur) => ({ offices: flip(cur.offices, o.id, e.target.checked) })) }),
         h("span", { class: "own" }, labelOf(o)), o.standing ? h("span", { class: "muted" }, "post") : null)),
-      c.everyone ? null : staleGroups.map((g) => h("label", { class: "pick warn" + (can ? "" : " off"), onclick: can ? null : explainReadOnly },
-        h("input", { type: "checkbox", checked: true, disabled: !can, onchange: (e) => queueUpdate(c.id, (cur) => ({ offices: flip(cur.offices, g.id, e.target.checked) })) }),
+      c.everyone ? null : staleGroups.map((g) => h("label", { class: "pick warn" + (box(true) ? "" : " off"), onclick: box(true) ? null : explainReadOnly },
+        h("input", { type: "checkbox", checked: true, disabled: !box(true), onchange: (e) => queueUpdate(c.id, (cur) => ({ offices: flip(cur.offices, g.id, e.target.checked) })) }),
         h("span", { class: "own" }, g.name), pill("no effect", "warn")))),
     !c.everyone && staleGroups.length ? h("div", { class: "note warn small" }, staleGroups.map((g) => g.name).join("、") + " is an office of posts, so selecting it does not grant access to its posts. Select the individual posts instead (you can uncheck it here).") : null,
     !c.everyone && !staleGroups.length && groups.length ? h("div", { class: "muted small" }, groups.map((g) => g.name).join("、") + " is an office of posts and cannot be selected directly. Select each post under it instead.") : null,
@@ -397,16 +484,23 @@ function connection(c) {
 
     h("h3", {}, "Open tools"),
     h("div", { class: "muted small" }, "Only what reads is opened when a service is connected. A tool that changes something (sends, deletes, marks) is opened here, by you."),
-    c.known.length ? h("div", {}, c.known.map((t) => h("label", { class: "tool" + (can ? "" : " off"), onclick: can ? null : explainReadOnly },
-      h("input", { type: "checkbox", checked: c.tools.includes(t.name), disabled: !can, onchange: async (e) => { if (e.target.checked && !t.reads && !await ask("Open " + t.name + " on " + c.name + "? It can change things in that account, and whoever may use this connection may then use it without asking you.")) { e.target.checked = false; return; } queueUpdate(c.id, (cur) => ({ tools: flip(cur.tools, t.name, e.target.checked) })); } }),
+    c.known.length ? h("div", {}, c.known.map((t) => h("label", { class: "tool" + (can || c.tools.includes(t.name) ? "" : " off"), onclick: can || c.tools.includes(t.name) ? null : explainReadOnly },
+      h("input", { type: "checkbox", checked: c.tools.includes(t.name), disabled: !(can || c.tools.includes(t.name)), onchange: async (e) => { if (e.target.checked && !t.reads && !await ask("Open " + t.name + " on " + c.name + "? It can change things in that account, and whoever may use this connection may then use it without asking you.")) { e.target.checked = false; return; } queueUpdate(c.id, (cur) => ({ tools: flip(cur.tools, t.name, e.target.checked) })); } }),
       h("code", {}, t.name), t.reads ? null : pill("changes things", "warn"), h("span", { class: "muted own desc" }, t.description)))) : h("div", { class: "muted" }, "It has not said what it offers yet. Test it."),
 
-    can || canManage ? h("div", { class: "row" },
-      canManage ? h("button", { class: "small", disabled: busy === c.id, onclick: () => act(c.id, () => api("/api/connections/test", { id: c.id }), "Tested.") }, busy === c.id ? "Working…" : "Test") : null,
-      can ? h("button", { class: "small", onclick: () => queueUpdate(c.id, (cur) => ({ enabled: !cur.enabled })) }, c.enabled ? "Turn off" : "Turn on") : null,
-      h("span", { class: "grow" }),
-      c.checkedAt ? h("span", { class: "muted small" }, tr("checked " + new Date(c.checkedAt).toLocaleString())) : null,
-      canManage ? h("button", { class: "small danger", onclick: async () => { if (await ask("Disconnect " + c.name + "? What signed it in is dropped from the office.")) act(c.id, () => api("/api/connections/remove", { id: c.id }), "Disconnected."); } }, "Disconnect") : null) : null);
+    // Turning off, disconnecting and reconnecting are on every card from anywhere; what cannot be done from here is drawn too, with why and where.
+    h("div", { class: "actions" },
+      h("div", { class: "row" },
+        gone ? null : h("button", { class: "small", disabled: busy === c.id, onclick: () => c.enabled ? askFirst(c, "off") : queueUpdate(c.id, () => ({ enabled: true })) }, c.enabled ? "Turn off" : "Turn on"),
+        gone ? (can ? h("button", { class: "small primary", disabled: busy === c.id, onclick: () => act(c.id, () => api("/api/connections/reconnect", { id: c.id }), "Reconnected.") }, busy === c.id ? "Working…" : "Reconnect") : offButtons(["Reconnect"], whyNoReconnect()))
+          : h("button", { class: "small danger", disabled: busy === c.id, onclick: () => askFirst(c, "disconnect") }, busy === c.id ? "Working…" : "Disconnect"),
+        h("span", { class: "grow" }),
+        c.checkedAt ? h("span", { class: "muted small" }, tr("checked " + new Date(c.checkedAt).toLocaleString())) : null),
+      confirmBlock(c),
+      canManage ? h("div", { class: "row" },
+        h("button", { class: "small", disabled: busy === c.id, onclick: () => act(c.id, () => api("/api/connections/test", { id: c.id }), "Tested.") }, busy === c.id ? "Working…" : "Test"),
+        h("button", { class: "small danger", onclick: async () => { if (await ask("Delete " + c.name + " and what signs it in? It cannot be reconnected afterwards.")) act(c.id, () => api("/api/connections/remove", { id: c.id }), "Deleted."); } }, "Delete with its sign-in"))
+        : h("div", { class: "row" }, offButtons(["Test", "Delete with its sign-in"], whyOnlyThere()))));
   el.addEventListener("toggle", () => { if (el.open) { shown.add(c.id); closed.delete(c.id); } else { shown.delete(c.id); closed.add(c.id); } });
   return el;
 }
@@ -457,6 +551,17 @@ function signing(x) {
   ];
 }
 
+/** What can be done from where, said at the top of the page to whoever is not on the computer the office runs on. */
+function places() {
+  const lan = (D.lanUrls || []).join(tr(" or ")), on = D.computer || "";
+  return h("div", { class: "note small places" },
+    D.canUpdate ? "Here, on the office's own network: turn a connection off and on, disconnect and reconnect it, and choose who may use it and which of its tools are open."
+      : "Here, away from the office's own network: turn a connection off and on, disconnect it, and untick who may use it and which of its tools are open.",
+    h("ul", { class: "place" },
+      D.canUpdate ? null : h("li", {}, lan ? "On your home network (" + lan + "): also reconnect, and open it to more offices and tools." : "On the office's own network: also reconnect, and open it to more offices and tools."),
+      h("li", {}, "Only on the Mac that runs Atrium (" + on + "): connect a service, test it, sign in again, and delete a connection with what signs it in.")));
+}
+
 function render() {
   document.title = tr("Atrium connections");
   document.getElementById("app").replaceChildren(
@@ -466,7 +571,7 @@ function render() {
       h("div", { class: "muted small" }, "Your accounts and services, connected to the office. The office starts each one and keeps what signs it in; agents of every vendor use it through the office, and never see the sign-in. You choose which offices may use a connection, and which of its tools are open."),
       said ? h("div", { class: "note" + (said.bad ? " bad" : "") }, said.text) : null,
       !D ? h("div", { class: "loading" }, h("img", { src: "/icon-loading.svg", width: 84, height: 84, alt: "" }), h("div", {}, "Loading…")) : [
-        D.local ? null : h("div", { class: "note small" }, (D.canUpdate ? "From here you can choose who may use a connection and which of its tools are open. " : "") + "Connecting, disconnecting, testing and signing in to an account are done only on the computer the office runs on (" + (D.computer || "") + ")."),
+        D.local ? null : places(),
         h("h3", {}, "Connected"),
         D.connections.length ? D.connections.map(connection) : h("div", { class: "card muted" }, "Nothing is connected yet."),
         h("h3", { style: "margin-top:10px" }, "Can be connected"),
