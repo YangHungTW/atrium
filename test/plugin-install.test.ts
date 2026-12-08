@@ -46,8 +46,13 @@ function commitOf(name: string, edit: (path: string, text: string) => string = (
 /** GitHub as a stand-in: `main` points at `head.sha`, and both commits can be read by their SHA. */
 function github() {
   const commits = new Map([[OLD, commitOf("claude-dotmcp")]]);
-  // What the upstream pushes after the preview: the docs server moves to another address.
-  commits.set(NEW, commitOf("claude-dotmcp", (p, t) => (p === ".mcp.json" ? t.replace("mcp.docs.example.com", "moved.example.net") : t)));
+  // What the upstream pushes after the preview: the docs server moves to another address, and the events server is gone.
+  commits.set(NEW, commitOf("claude-dotmcp", (p, t) => {
+    if (p !== ".mcp.json") return t;
+    const j = JSON.parse(t.replace("mcp.docs.example.com", "moved.example.net"));
+    delete j.mcpServers.events;
+    return JSON.stringify(j, null, 2);
+  }));
   const head = { sha: OLD };
   const urls: string[] = [];
   const answer = (status: number, body: string) => ({ status, headers: {}, url: "", body: Buffer.from(body) });
@@ -128,7 +133,7 @@ async function hubServer() {
     await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });
     store.close();
   };
-  return { at, ask, token, store, gh, mcp, log, close };
+  return { at, ask, token, store, gh, mcp, log, connections, close };
 }
 
 const URL_ = "https://github.com/acme/docs/tree/main";
@@ -251,4 +256,96 @@ test("a plugin that puts a secret in the address (which is shown wherever the co
   await assert.rejects(p.add({ from: { folder: dir }, digest: digestOf(preview), servers: ["s"], fields: { API_KEY: CANARY } }), /把機密的值放在網址裡/);
   assert.equal(made, 0);
   assert.equal(kept.get("plugins"), undefined);
+});
+
+/** The plugin added through the hub from `url` (main, or pinned to a commit), with docs and events. */
+async function added(h: Awaited<ReturnType<typeof hubServer>>, url = URL_) {
+  const seen = await h.ask("POST", "/api/plugins/github-preview", { url });
+  const r = await h.ask("POST", "/api/plugins/add", { from: { github: url, sha: seen.body.sha }, digest: seen.body.digest, servers: ["docs", "events"], fields: { [TOKEN]: CANARY } });
+  assert.equal(r.status, 200, r.text);
+  return r.body.added;
+}
+
+test("check, no newer version: upToDate, and only when it was looked is kept; a plugin added at a commit SHA is locked and nothing is asked of GitHub", async () => {
+  const h = await hubServer();
+  try {
+    const p = await added(h);
+    const r = await h.ask("POST", "/api/plugins/check", { id: p.id });
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual([r.body.upToDate, r.body.locked, r.body.sha, r.body.latestSha, r.body.diff], [true, false, OLD, OLD, undefined]);
+    const kept = (h.store.get("plugins") as any[])[0];
+    assert.equal(kept.sha, OLD);
+    assert.equal(kept.checkedAt, r.body.checkedAt);
+
+    const pinned = `https://github.com/acme/docs/tree/${OLD}`;
+    const h2 = await hubServer();
+    try {
+      const q = await added(h2, pinned);
+      h2.gh.head.sha = NEW;
+      h2.gh.urls.length = 0;
+      const c = await h2.ask("POST", "/api/plugins/check", { id: q.id });
+      assert.deepEqual([c.body.upToDate, c.body.locked, c.body.latestSha], [true, true, OLD], "已鎖定");
+      assert.deepEqual(h2.gh.urls, [], "a locked plugin asks GitHub nothing");
+      const u = await h2.ask("POST", "/api/plugins/update", { id: q.id, sha: NEW });
+      assert.equal(u.status, 400);
+      assert.match(u.body.error, /已鎖定/);
+    } finally { await h2.close(); }
+  } finally { await h.close(); }
+});
+
+test("a newer version: check lists what changed and nothing changes until update; update (on this Mac only) closes the moved server's tools and disconnects the one gone", async () => {
+  const h = await hubServer();
+  try {
+    const p = await added(h);
+    const [docs, events] = p.servers.map((s: any) => s.connectionId);
+    h.connections.update(docs, { tools: ["search"] });
+    h.gh.head.sha = NEW;
+
+    const c = await h.ask("POST", "/api/plugins/check", { id: p.id });
+    assert.equal(c.status, 200, c.text);
+    assert.deepEqual([c.body.upToDate, c.body.sha, c.body.latestSha], [false, OLD, NEW]);
+    assert.deepEqual(c.body.diff, { added: [], removed: ["events"], changed: [{ server: "docs", url: { from: "https://mcp.docs.example.com/mcp", to: "https://moved.example.net/mcp" } }] });
+    // Not updated: the plugin stays at its commit, its connections as they were.
+    const before = (h.store.get("plugins") as any[])[0];
+    assert.equal(before.sha, OLD);
+    assert.equal(before.latestSha, NEW);
+    let list = (await h.ask("GET", "/api/connections")).body.connections;
+    assert.deepEqual(list.find((x: any) => x.id === docs).tools, ["search"]);
+    assert.equal(list.find((x: any) => x.id === docs).remote.url, "https://mcp.docs.example.com/mcp");
+    assert.equal(list.find((x: any) => x.id === events).disconnected, undefined);
+
+    // From the NAS, signed in: 403, and still nothing changed.
+    h.at.from = NAS;
+    const far = await h.ask("POST", "/api/plugins/update", { id: p.id, sha: NEW }, { cookie: `atrium_session=${h.token}` });
+    assert.equal(far.status, 403);
+    assert.equal(far.body.why, "local-only");
+    h.at.from = undefined;
+    const proxied = await h.ask("POST", "/api/plugins/update", { id: p.id, sha: NEW }, { "x-forwarded-for": "203.0.113.9" });
+    assert.equal(proxied.status, 403);
+    assert.equal(proxied.body.why, "proxy");
+    assert.equal((h.store.get("plugins") as any[])[0].sha, OLD);
+
+    h.mcp.seen.length = 0;
+    const u = await h.ask("POST", "/api/plugins/update", { id: p.id, sha: NEW });
+    assert.equal(u.status, 200, u.text);
+    assert.deepEqual(u.body.updated.again, [{ server: "docs", connectionId: docs, fill: [TOKEN], signIn: false }], "its token is asked for again");
+    list = u.body.connections;
+    const moved = list.find((x: any) => x.id === docs);
+    assert.equal(moved.remote.url, "https://moved.example.net/mcp");
+    assert.deepEqual(moved.tools, [], "every tool closed again");
+    assert.deepEqual(moved.filled, [], "the old token is not kept for the new address");
+    assert.ok(!h.mcp.seen.some((s) => JSON.stringify(s.headers).includes(CANARY)), "nothing signed for the old address went to the new one");
+    const gone = list.find((x: any) => x.id === events);
+    assert.ok(gone, "the server gone from the plugin is kept");
+    assert.ok(gone.disconnected, "and disconnected");
+    assert.deepEqual([gone.enabled, gone.everyone, gone.offices], [false, false, []]);
+    const kept = (h.store.get("plugins") as any[])[0];
+    assert.equal(kept.sha, NEW);
+    assert.equal(kept.servers.find((s: any) => s.name === "events").removed > 0, true);
+    assert.ok(!JSON.stringify(kept).includes(CANARY));
+    assert.ok(h.log.some((l) => l.startsWith("[plugin docs-kit] updated from 0123456789ab to fedcba987654")));
+
+    const again = await h.ask("POST", "/api/plugins/check", { id: p.id });
+    assert.deepEqual([again.body.upToDate, again.body.sha], [true, NEW]);
+  } finally { await h.close(); }
 });
