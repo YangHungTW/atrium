@@ -345,6 +345,13 @@ button.icon svg { display: block; }
 @media (pointer: coarse) and (max-height: 500px), (max-width: 700px) { #toast { bottom: auto; top: calc(var(--top, 56px) + 8px); } }
 #toast > div { max-width: 560px; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; pointer-events: auto; cursor: pointer; background: var(--text); color: var(--bg); border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 #toast > div.bad { background: var(--bad); color: #fff; }
+/* A plan's stage, one line on its card: the stage it is at, and the next one that is yours. On a phone only the first. */
+.stage { flex-wrap: wrap; gap: 2px 12px; border-top: 0; padding: 2px 0 4px; }
+.stage > span { min-width: 0; overflow-wrap: anywhere; }
+.stage .stage-you { color: var(--warn); }
+@media (pointer: coarse) and (max-height: 500px), (max-width: 700px) { .stage .stage-you { display: none; } }
+/* The office's flow engine: the one in use, and the one not open yet with why beside it. */
+.engine .why { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 /* Files to go with what is said: a button beside the box, and above it one line of what was chosen, which scrolls sideways and takes no room from the box. */
 button.attach { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; align-self: flex-end; color: var(--muted); }
 button.attach svg { display: block; }
@@ -2427,6 +2434,8 @@ function need(n) {
   const press = async (o) => { if (!sure[o] || await ask(sure[o])) answer(o, o === "approve" ? "Approved. The work starts." : o === "allow" ? "Allowed, from the next holder on." : undefined); };
   return h("section", { class: "card need " + n.kind, "data-need": n.id },
     h("div", { class: "row" }, pill(label, tone), many() && !inside ? pill(n.office) : null, h("strong", { class: "grow" }, n.title.replace(/^(Approve plan|Land plan|Stuck|Merge pull request|Pull request needs you): |^(核准計畫|合併計畫|卡住|合併 PR|PR 需要你)：/, ""))),
+    // A plan's card says where the plan is; what it says and offers stays as it was.
+    stageLine(D.state.plans.find((p) => p.id === /^(?:plan|land|stuck|pr):([^:]+)/.exec(n.id)?.[1])),
     h("pre", { "data-s": n.id }, n.text),
     h("div", { class: "row" },
       person ? h("button", { class: "primary", onclick: () => openTerminal(person) }, "Open terminal") : null,
@@ -2721,6 +2730,18 @@ function reports() {
     told.length > reportsShown ? h("button", { class: "small", onclick: () => { reportsShown += 10; painted = null; paint(); } }, "Show older") : null);
 }
 
+/**
+ * Where a plan is in its flow, in one line: "Stage 3/6: …" for the stage it is at, and the next
+ * stage that waits on you, when that is a later one. The other stages are only counted.
+ */
+function stageLine(p) {
+  if (!p?.stages?.length || p.stageIndex == null || p.stageIndex >= p.stages.length) return null;
+  const now = p.stages[p.stageIndex], you = p.waitingFor != null && p.waitingFor !== p.stageIndex ? p.stages[p.waitingFor] : null;
+  return h("div", { class: "line small stage", "data-stage": now.id },
+    h("span", { class: "stage-now" }, "Stage " + (p.stageIndex + 1) + "/" + p.stages.length + ": " + now.name, p.waitingFor === p.stageIndex ? h("span", { class: "muted" }, " · " + tr("yours")) : null),
+    you ? h("span", { class: "stage-you" }, "Next for you: " + you.name) : null);
+}
+
 function work() {
   const plans = D.state.plans.filter(here).filter((p) => p.status === "running" || p.status === "blocked" || (p.status === "done" && !p.landed?.at)).sort((a, b) => b.updatedAt - a.updatedAt);
   const managers = new Set(D.state.employees.filter((e) => e.role !== "worker").map((e) => e.id));
@@ -2734,6 +2755,7 @@ function work() {
     plans.map((p) => h("div", {},
       h("div", { class: "row" }, pill(p.status === "done" ? "ready to land" : p.status, p.status === "done" ? "ok" : TONE[p.status]), many() && !inside ? pill(officeOf(p).name) : null,
         h("a", { style: "flex:1 1 200px;font-weight:600", href: "/review/" + p.id }, p.title), p.pr ? pill("PR " + p.pr.state + (p.pr.state === "open" ? ", checks " + p.pr.checks : ""), p.pr.checks === "failing" ? "bad" : "info") : null),
+      stageLine(p),
       p.items.map((i) => h("div", { class: "line small" }, h("span", { class: "dot " + (TONE[i.status] || "") }),
         h("span", { class: "grow" }, i.title), h("span", { class: "muted" }, i.to + " · " + tr(i.status)))))),
     reports.length ? h("h3", { style: "margin-top:14px" }, "Reports from the workers") : null,
@@ -3097,11 +3119,25 @@ function officeSetup(o) {
         h("option", { value: "", selected: !o.within }, tr("by itself")), D.office.offices.filter((x) => x.group).map((x) => h("option", { value: x.id, selected: o.within === x.id }, x.name))) : null) : h("div", { class: "row", style: "margin-top:6px" },
       field(key, h("input", { class: "wide", value: o.projects.map(short).join(", "), placeholder: "its projects, by folder name, separated by commas", onkeydown: (e) => { if (e.key === "Enter") save(); } })),
       h("button", { class: "small", onclick: save }, "Save")),
+    o.standing || o.group ? null : engineRow(o),
     main || o.standing || o.group ? null : h("div", { class: "row small", style: "margin-top:6px" }, h("span", { class: "grow muted" }, "Its workers at once (0: no limit of its own)"), stepper(o.maxConcurrent || 0, 0, 16, (v) => act(() => api("/api/offices", { id: o.id, maxConcurrent: v })))),
     main ? null : kept(key + "-goal", o.group ? "For everyone here" : "Goal", o.group ? "What every duty of this office is told before its own goal: who you are to them, how you want to be written to." : o.standing ? "What this post is to bring about for you: the result, not a list of chores. Whoever holds it is told this first." : "What this office is for, in your words. Its lead plans by it.", o.goal || "", 3, (text) => api("/api/offices", { id: o.id, goal: text })),
     o.standing ? kept(key + "-allow", "May use without asking", "One per line, as Claude Code names tools: WebSearch, WebFetch, mcp__gmail-personal__gmail_search, Bash(curl -s http://127.0.0.1:3000/*). Everything else is refused, and its answer says what it could not do. Holds for whoever is hired next.", (o.allow || []).join("\n"), 4, (text) => api("/api/offices", { id: o.id, allow: text.split("\n").map((x) => x.trim()).filter(Boolean) })) : null,
     o.standing ? kept(key + "-servers", "Its own MCP servers", "Names from postServers in the hub's MCP file, separated by commas" + (D.mcp.postServers.length ? " (there: " + D.mcp.postServers.join(", ") + ")" : " (none are written there yet)") + ". Only this post's holder is started with them.", (o.servers || []).join(", "), 1, (text) => api("/api/offices", { id: o.id, servers: text.split(",").map((x) => x.trim()).filter(Boolean) })) : null,
     o.group ? null : kept(key + "-memory", "Memory", "What " + o.name + " has learned about its own work. Whoever leads it adds to this; whoever leads it next is given it.", D.memory.offices[o.id] || "", 5, (text) => api("/api/memory", { scope: o.id, text })));
+}
+
+/**
+ * The engine an office's plans run on. Only the built-in one for now: pi-atrium is shown, not
+ * offered, with why and what is to come, so that its place is known before it opens.
+ */
+function engineRow(o) {
+  const builtin = !o.engine || o.engine === "builtin";
+  return h("div", { class: "row small engine", style: "margin-top:6px", "data-engine": o.id },
+    h("span", { class: "muted" }, "Flow engine"),
+    h("button", { class: "small" + (builtin ? " on" : ""), "aria-pressed": String(builtin), onclick: () => act(() => api("/api/offices", { id: o.id, engine: "builtin" }), "Saved.") }, "Built-in"),
+    h("button", { class: "small", disabled: true, "aria-disabled": "true", "aria-describedby": "engine-why-" + o.id }, "pi-atrium"),
+    h("span", { class: "muted why", id: "engine-why-" + o.id }, "Not open yet: it opens once pi-atrium has finished its engine mode. Until then this office runs on the built-in engine."));
 }
 
 /** A longer text of the office's that the user may rewrite: shown as it is kept, saved as a whole. */

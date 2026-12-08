@@ -431,7 +431,7 @@ export class Hub {
    * own). Throws, changing nothing, when a project is another office's or people of another
    * office work in it.
    */
-  saveOffice(input: { id?: string; name?: string; projects?: string[]; maxConcurrent?: number | null; goal?: string | null; standing?: boolean; allow?: string[]; servers?: string[]; group?: boolean; within?: string | null }): Office {
+  saveOffice(input: { id?: string; name?: string; engine?: string | null; projects?: string[]; maxConcurrent?: number | null; goal?: string | null; standing?: boolean; allow?: string[]; servers?: string[]; group?: boolean; within?: string | null }): Office {
     const was = input.id ? this.#offices.get(input.id) : undefined;
     if (input.id && !was) throw new Error(`no office ${input.id}`);
     const next: Office = was ? structuredClone(was) : { id: randomUUID().slice(0, 8), name: "", projects: [] };
@@ -441,6 +441,11 @@ export class Hub {
       const twin = [...this.#offices.values()].find((o) => o.id !== next.id && o.name.toLowerCase() === name.toLowerCase());
       if (twin) throw new Error(`there is already an office called ${twin.name}`);
       next.name = name;
+    }
+    // The engine its plans run on: only the built-in one, until pi-atrium has finished its engine mode.
+    if (input.engine !== undefined && input.engine !== null && input.engine !== "") {
+      if (input.engine !== "builtin") throw new Error(`the engine "${String(input.engine).slice(0, 40)}" is not available: an office runs on the built-in engine until pi-atrium has finished its engine mode`);
+      next.engine = undefined; // the built-in one is what no setting means
     }
     // What an office is, a post or one with projects, is settled when it is made.
     if (!was && input.standing) {
