@@ -134,6 +134,8 @@ const PR_EVERY_MS = 60_000;
 const MAX_PR_FIXES = 3;
 /** How long one layer of memory may grow before whoever adds to it has to tidy it. */
 const MEMORY_MAX = 12_000;
+/** The projects' teams whose leads hand work to each other directly until the user sets officeTrust. */
+export const DEFAULT_TRUST = ["atrium", "pi-atrium"];
 const SKILL_MAX = 20_000;
 /** How long an agent that was told to stop gets to end its turn before the hub ends it itself. */
 const STOP_GRACE_MS = 60_000;
@@ -305,11 +307,30 @@ export class Hub {
 
   /** Change some settings; they hold from the next thing the hub decides. Throws, changing nothing, on a value that makes no sense. */
   updateSettings(patch: unknown): Settings {
-    this.#settings = mergeSettings(this.#settings, patch);
+    const next = mergeSettings(this.#settings, patch);
+    // Only a project's team may be trusted: a post reads outside content, a group or an office of no project is no team.
+    for (const id of next.officeTrust ?? []) {
+      const o = this.#offices.get(id);
+      if (!o) throw new Error(`officeTrust: no office ${id}`);
+      if (!o.team || o.standing || o.group) throw new Error(`only a project's team can be trusted: ${o.name} is ${o.standing ? "a post" : o.group ? "a group" : "an office of no project's team"}`);
+    }
+    this.#settings = next;
     this.#opts.store.set("settings", this.#settings);
     this.#events.emit({ type: "settings", settings: this.settings });
     this.#pumpAll(); // a raised cap or a platform switched on lets waiting work start
     return this.settings;
+  }
+
+  /**
+   * Whether an office's lead may hand work to another trusted office's lead without the user
+   * passing it on: one the user ticked (officeTrust), or by default a team named in DEFAULT_TRUST;
+   * either way only while it is a project's team.
+   */
+  trusted(officeId: string): boolean {
+    const o = this.#offices.get(officeId);
+    if (!o?.team || o.standing || o.group) return false;
+    const list = this.#settings.officeTrust;
+    return list ? list.includes(o.id) : DEFAULT_TRUST.includes(o.name.toLowerCase());
   }
 
   /** Why nobody may be hired on this platform in this role, by the user's settings. */

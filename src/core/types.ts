@@ -668,6 +668,11 @@ export interface Settings {
   language: Language;
   /** When to remind the user that things wait on them. A reminder never holds any work back. */
   reminders: ReminderSettings;
+  /**
+   * The offices (by id; only projects' teams) whose leads hand work to each other without the
+   * user passing it on. Absent: the teams named in DEFAULT_TRUST (src/hub/hub.ts).
+   */
+  officeTrust?: string[];
 }
 
 export interface ReminderSettings {

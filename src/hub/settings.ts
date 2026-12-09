@@ -89,6 +89,15 @@ export function mergeSettings(current: Settings, patch: any): Settings {
     else if (k === "language") { if (v !== "en" && v !== "zh-TW") throw new Error("language must be en or zh-TW"); next.language = v; }
     else if (k === "teamIdleMin") next.teamIdleMin = int(v, k, 0, 24 * 60);
     else if (k === "reminders") mergeReminders(next.reminders, v);
+    else if (k === "officeTrust") {
+      // null: back to the default (DEFAULT_TRUST); which ids are teams is the hub's to check.
+      if (v === null) delete next.officeTrust;
+      else if (Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim())) {
+        const ids = [...new Set(v.map((x: string) => x.trim()))];
+        if (ids.length > 50) throw new Error("officeTrust holds at most 50 offices");
+        next.officeTrust = ids;
+      } else throw new Error("officeTrust must be a list of office ids, or null for the default");
+    }
     else if (k === "platforms") {
       if (v === null || typeof v !== "object") throw new Error("platforms must be an object");
       for (const [name, p] of Object.entries(v as object)) {
