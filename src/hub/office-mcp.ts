@@ -26,8 +26,8 @@ const SAVE_SKILL = {
 };
 const REMEMBER = {
   name: "remember",
-  description: "Keep a lasting fact for whoever works here next: they start without your memory and are given this. One fact per call, complete in itself.",
-  inputSchema: { type: "object", properties: { text: str, scope: { type: "string", enum: ["office", "global"], description: "office (default): this office's own memory. global: given to everyone in every office; only when the user said so." }, replace: { type: "boolean", description: "true: text replaces the whole memory (to tidy it when it has grown too long)." } }, required: ["text"] },
+  description: "Keep a lasting fact in this office's memory for whoever works here next: they start without your memory and are given this. One fact per call, complete in itself. What everyone in every office should know is kept by the front desk, not here: say it in your answer to the user.",
+  inputSchema: { type: "object", properties: { text: str, replace: { type: "boolean", description: "true: text replaces the whole memory (to tidy it when it has grown too long)." } }, required: ["text"] },
 };
 
 // Other offices. Nothing reaches one of them but through the user.
