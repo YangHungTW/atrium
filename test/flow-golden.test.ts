@@ -6,8 +6,9 @@
 // The format is described in docs/flow-golden.md.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
@@ -17,6 +18,11 @@ import type { AgentAdapter, AgentEvent, Decision, Employee, Plan, PlanItem, Plat
 import { makeRepo, tmp } from "./repo.ts";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/flow-golden/", import.meta.url));
+// A scenario runs about a hundred git commands. Each goes to git itself, not through a stand-in that
+// looks for it first: on macOS /usr/bin/git asks xcrun every time, which takes most of a second
+// while the whole suite runs at once. The same git, found once.
+const GIT_HOME = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim();
+if (existsSync(join(GIT_HOME, "git"))) process.env.PATH = `${GIT_HOME}${delimiter}${process.env.PATH ?? ""}`;
 const UPDATE = process.env.UPDATE_GOLDEN === "1";
 /** The hub's clock while a scenario runs: frozen, and moved on by STEP_MS at each step of the test. */
 const EPOCH = Date.UTC(2026, 0, 1);
