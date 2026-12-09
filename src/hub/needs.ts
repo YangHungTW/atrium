@@ -24,6 +24,8 @@ export interface Need {
   since?: number;
   /** A referral: why it was not passed on straight between offices (the page words it from the code). */
   why?: HandoffWhy;
+  /** A referral: the matter it belongs to (Handoff.thread), to find its hand-offs by. */
+  thread?: string;
 }
 
 export function needs(hub: Hub, now = Date.now()): Need[] {
@@ -81,7 +83,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
         `Answer "approve" to pass it on; anything else is the reason it is not passed on, told to ${r.fromName}.`,
         ...(r.why ? [`Why it waits on you: ${handoffWhyText(r.why)}.`] : []),
       ].join("\n")),
-      options: ["approve", "reject"], office: from, since: r.createdAt, ...(r.why ? { why: r.why } : {}),
+      options: ["approve", "reject"], office: from, since: r.createdAt, ...(r.why ? { why: r.why } : {}), ...(r.thread ? { thread: r.thread } : {}),
     });
   }
   // What a post's holder was refused: nothing waits on it, but it stays refused until the user allows it.

@@ -378,6 +378,10 @@ button.icon svg { display: block; }
 .handoff details pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; margin: 6px 0 0; }
 .handoff .row { flex-wrap: wrap; }
 .handoff button { min-height: 40px; margin-top: 6px; }
+.waits-why { margin: 8px 0; }
+.waits-why .todo { display: block; margin-top: 2px; }
+.waits-why .row { flex-wrap: wrap; margin-top: 6px; }
+.waits-why button { min-height: 40px; }
 .trust-why .todo { display: block; margin-top: 2px; }
 .engine .why { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 /* Files to go with what is said: a button beside the box, and above it one line of what was chosen, which scrolls sideways and takes no room from the box. */
@@ -2877,6 +2881,7 @@ function need(n) {
     h("div", { class: "row" }, pill(label, tone), many() && !inside ? pill(n.office) : null, h("strong", { class: "grow" }, n.title.replace(/^(Approve plan|Land plan|Stuck|Merge pull request|Pull request needs you): |^(核准計畫|合併計畫|卡住|合併 PR|PR 需要你)：/, ""))),
     // A plan's card says where the plan is; what it says and offers stays as it was.
     stageLine(D.state.plans.find((p) => p.id === /^(?:plan|land|stuck|pr):([^:]+)/.exec(n.id)?.[1])),
+    n.kind === "referral" && n.why ? waitsWhy(n) : null,
     h("pre", { "data-s": n.id }, n.text),
     h("div", { class: "row" },
       person ? h("button", { class: "primary", onclick: () => openTerminal(person) }, "Open terminal") : null,
@@ -2893,6 +2898,23 @@ function need(n) {
       // No words answer it: said beside it, on a phone too, and what to do instead.
       : h("div", { class: "why" }, NO_WORDS[n.kind] || NO_WORDS.other));
 }
+/**
+ * Why a hand-off between offices waits on the user this time instead of going straight: the reason,
+ * the same sentence as in the hand-offs' log, and what can be done about it. An office that could be
+ * trusted is one press from its tick in the settings; a post never is, and says why.
+ */
+function waitsWhy(n) {
+  const o = n.why.code === "untrusted" && n.why.office ? D.trust?.offices.find((x) => x.name === n.why.office) : null;
+  const post = o && !o.trustable ? TRUST_WHY[o.why] : null;
+  return h("div", { class: "note warn waits-why" },
+    h("strong", {}, "Why this waits for you"),
+    h("div", {}, whyText(n.why)),
+    post ? h("div", { class: "small" }, h("span", {}, post[0]), h("span", { class: "todo" }, post[1])) : null,
+    h("div", { class: "row" },
+      o && o.trustable && !o.trusted ? h("button", { onclick: () => toTrust() }, "Tick it in the settings") : null,
+      n.thread ? h("button", { onclick: () => toMatter(n.thread) }, "See this matter's hand-offs") : null));
+}
+
 /** Why a card has no box to answer in, and what to do instead. */
 const NO_WORDS = {
   land: "It is answered with its buttons, not in words. To say something about the work, reply to its answer in the conversation.",
@@ -3647,6 +3669,16 @@ function handoffs() {
     list.length ? list.map(handoff) : h("div", { class: "muted" }, inside ? "This office has handed nothing to another office yet, nor been handed anything." : "No hand-offs between offices yet."),
     log.more && 30 * handoffPages < 200 ? h("button", { class: "small", onclick: () => { handoffPages++; load(true); } }, "Show 30 more") : null);
 }
+/** To the hand-offs of one matter only. */
+function toMatter(thread) {
+  handoffFor = inside; handoffThread = thread;
+  toHandoffs();
+}
+/** To the ticks of the offices trusted with direct hand-offs, in the settings. */
+function toTrust() {
+  toSettings();
+  setTimeout(() => document.getElementById("trust")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+}
 /** From the settings to the hand-offs, on the office's screen. */
 function toHandoffs() {
   go(inside, null, "office");
@@ -3681,7 +3713,7 @@ function trustList() {
     ];
   };
   return [
-    h("h3", { style: "margin-top:16px" }, "Direct hand-offs between offices"),
+    h("h3", { style: "margin-top:16px", id: "trust" }, "Direct hand-offs between offices"),
     h("div", { class: "muted small" }, "The leads of the offices ticked here give work to each other directly, and answer each other directly, without asking you. One matter goes back and forth at most " + t.perThread + " times, and at most " + t.perHour + " hand-offs an hour; past that it comes to you as a pass-on card again. Merging, pull requests, sending anything out and deleting still wait for your press. Offices not ticked come to you as a pass-on card, as before."),
     t.offices.map(row),
     ids.length === 1 ? h("div", { class: "why small muted" }, "Tick at least two: a hand-off goes from one ticked office to another.") : null,

@@ -167,13 +167,13 @@ test("every new text is said in Chinese, with the numbers, names and times kept"
   assert.deepEqual(said, [
     "LINE 不在直接交辦的信任清單裡，所以先等你看過。",
     "其中一間 office 不在直接交辦的信任清單裡，所以先等你看過。",
-    "它附了你的檔案，所以先等你看過。",
-    "這件事的源頭來自信任清單以外（崗位、信件、訊息），所以先等你看過。",
+    "它帶了附件，要你先看過。",
+    "這件事的源頭來自信件或 LINE 等外部內容（信任清單以外），要你先看過。",
     "這件事已經來回 7 次（上限 6 次），可能在原地打轉，所以先等你看過。",
     "這兩間 office 這一小時已經互相交辦 10 次（上限每小時 10 次），所以先等你看過。",
     `這兩間 office 這一小時已經互相交辦 10 次（上限每小時 10 次），所以先等你看過。${p.whyText({ code: "hour", count: 10, limit: 10, until: AT }).match(/after (.*)\.$/)![1]} 之後恢復直接交辦。`,
-    "對方 office 找不到人接手，所以先等你看過。",
-    "這次先等你看過。",
+    "對方 office 現在沒有負責人可以接，所以先等你看過。",
+    "這次要你先看過再決定。",
   ]);
   assert.equal(I18N.tr("See the hand-offs"), "看交辦紀錄");
   I18N.lang = "en";
