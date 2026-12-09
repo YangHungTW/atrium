@@ -14,7 +14,8 @@ export type Role = "worker" | "manager" | "desk";
 
 export type AgentEvent =
   | { type: "status"; status: AgentStatus; detail?: string }
-  | { type: "text"; text: string }
+  /** What the agent said; `for` as on done: the tag of the prompt whose turn it is, when the adapter knows it. */
+  | { type: "text"; text: string; for?: string }
   | { type: "tool"; name: string; title?: string; state: "started" | "completed" | "failed" }
   | { type: "permission"; requestId: string; title: string; detail?: string }
   /**

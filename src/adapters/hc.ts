@@ -225,7 +225,11 @@ export class HcAdapter implements AgentAdapter {
       } catch (e) {
         if (e instanceof HcError && e.kind === "status_mismatch") {
           // It started working meanwhile (on something of the user's): wait for that to end.
-          while (await this.#get().then((t) => (word = t.status?.state) === "working", () => false)) { live(); await wait(); }
+          while (await this.#get().then((t) => (word = t.status?.state) === "working", () => false)) {
+            live();
+            if (Date.now() > busyEnd) throw new Error(`${this.#name} is still busy with its turn before`);
+            await wait();
+          }
           continue;
         }
         if (!(e instanceof HcError && e.kind === "blocked")) throw e;
@@ -343,7 +347,7 @@ export class HcAdapter implements AgentAdapter {
       if (turn && status === "idle" && (worked || quiet > (this.#opts.quietMs ?? 300_000))) {
         this.#turn = undefined;
         const last = await this.#lastWords(turn.text).catch(() => "");
-        if (last) this.#events.emit({ type: "text", text: last });
+        if (last) this.#events.emit({ type: "text", text: last, ...(turn.tag !== undefined && { for: turn.tag }) });
         this.#emitStatus(status);
         this.#events.emit({ type: "done", stopReason: word === "error" ? "failed" : "end_turn", ...(turn.tag !== undefined && { for: turn.tag }) });
         return;

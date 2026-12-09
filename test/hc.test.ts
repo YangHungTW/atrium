@@ -14,6 +14,8 @@ import { tmp } from "./repo.ts";
  * agent is refused, as hc does. Errors go to stderr as `{error: {kind}}` with hc's exit codes.
  * A `stuck` agent keeps the next pasted text in its input box until Enter is pressed (`keys … enter`).
  * With `holdOn`, a prompt with that text in it keeps the agent working until `hold` is cleared.
+ * `replies` ({text in the prompt: answer}) puts another answer on the screen than "Did the work".
+ * `mismatch` refuses that many `send --if` (the agent starts working just then, and holds).
  */
 function fakeHc(dir: string, terminals: Record<string, unknown> = {}) {
   const state = join(dir, "state.json"), log = join(dir, "calls.log"), bin = join(dir, "hc");
@@ -52,6 +54,7 @@ if (cmd === "run") {
   const t = st.terminals[rest[0]];
   if (!t) fail("not_found", 3);
   else if (t.status.state === "blocked" && !fs.existsSync(S + ".answered")) fail("blocked", 9);
+  else if (only && t.mismatch > 0) { t.mismatch--; t.status.state = "working"; t.hold = true; save(); fail("status_mismatch", 1); } // it started working just then
   else if (only && t.status.state !== only) fail("status_mismatch", 1);
   else if (t.deaf > 0) { t.deaf--; save(); out({ sent: true, turn: t.turn ?? 0 }); } // typed into an agent that was not listening
   else if (t.stuck > 0) { t.stuck--; t.held = "[Pasted text #17 +" + rest[1].split("\\n").length + " lines]"; t.last = rest[1]; save(); out({ turn: t.turn ?? 0, status: "idle", started: false }); }
@@ -59,7 +62,7 @@ if (cmd === "run") {
   else { t.status.state = "working"; t.busy = 2; t.last = rest[1]; t.hold = Boolean(t.holdOn && rest[1].includes(t.holdOn)); save(); out({ sent: true, turn: t.turn ?? 0 }); }
 } else if (cmd === "read") {
   const t = st.terminals[rest.at(-1)];
-  process.stdout.write("  # Rules\\n  be brief\\n" + (t && t.last && !t.held ? "  " + t.last + "\\n" : "") + "\\n● Called 2 MCP tools (office/list_projects)\\n• Did the work.\\n\\n────────\\n› " + (t && t.held ? t.held : "Ask Codex to do anything") + "\\n────────\\n? for shortcuts\\n");
+  process.stdout.write("  # Rules\\n  be brief\\n" + (t && t.last && !t.held ? "  " + t.last + "\\n" : "") + "\\n● Called 2 MCP tools (office/list_projects)\\n" + ((t && t.replies && Object.entries(t.replies).find(([k]) => String(t.last ?? "").includes(k)) || [0, "• Did the work."])[1]) + "\\n\\n────────\\n› " + (t && t.held ? t.held : "Ask Codex to do anything") + "\\n────────\\n? for shortcuts\\n");
 }
 else if (cmd === "keys") {
   const t = st.terminals[rest[0]];
@@ -418,5 +421,66 @@ test("a paste in the input box that is not the prompt (a draft of the user's) is
   h.set("kai-fa6592", { held: "[Pasted text #3 +418 lines]" });
   await new Promise((r) => setTimeout(r, 400));
   assert.ok(!h.calls().some((c) => c.args[0] === "keys"), "the user's draft stays");
+  a.detach();
+});
+
+test("the answer to what the user said in the middle of a task is the user's to read, and none of the next task's", async () => {
+  const dir = tmp(), h = fakeHc(dir);
+  const work = join(dir, "work");
+  mkdirSync(work);
+  const hub = new Hub({ store: new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => new HcAdapter(p, { app: false, bin: h.bin, dir, pollMs: 20 }) });
+  const m = await hub.hire({ platform: "codex", cwd: work, role: "manager", name: "Nadia" });
+  const w = await hub.hire({ platform: "claude", cwd: work, name: "Mika" });
+  const term = () => Object.keys(h.state().terminals).find((k) => k.startsWith("mika-"))!;
+  const last = () => String(h.state().terminals[term()].last ?? "");
+  h.set(term(), { holdOn: "TASK-", replies: { "USER-SAYS-X": "• ANSWER-TO-USER", "TASK-1": "• WORDS-OF-TASK-1", "TASK-2": "• WORDS-OF-TASK-2" } });
+  hub.submitPlan(m.id, "Two", [
+    { id: "t1", to: "Mika", title: "First", body: "TASK-1", accept: ["done"] },
+    { id: "t2", to: "Mika", title: "Second", body: "TASK-2", accept: ["t2.md exists"], verify: "test -f t2.md" },
+  ]);
+  const plan = hub.snapshot().plans[0];
+  hub.resolvePlan(plan.id, true);
+  await until(() => last().includes("TASK-1"));
+
+  void hub.say(w.id, "USER-SAYS-X"); // in the middle of the manager's first task
+  await new Promise((r) => setTimeout(r, 100));
+  hub.reportDone(w.id, "report one");
+  h.set(term(), { hold: false, busy: 1 }); // the first task ends; the second is given, behind what the user said
+
+  // What the user said has its turn, and its answer comes, before the second task's prompt goes in.
+  await until(() => last().includes("TASK-2") && h.state().terminals[term()].hold === true);
+  const said = () => hub.snapshot().said.filter((x) => x.employeeId === w.id && !x.fromUser);
+  const answer = said().find((x) => x.text.includes("ANSWER-TO-USER"));
+  assert.ok(answer, "the answer was kept");
+  assert.equal(answer!.toUser, true, "the user reads it in the conversation");
+  const t2 = hub.snapshot().tasks.find((t) => t.title === "Second")!;
+  assert.notEqual(answer!.taskId, t2.id, "not the second task's");
+
+  // The second task: the agent works, reports and stops.
+  writeFileSync(join(work, "t2.md"), "two\n");
+  hub.reportDone(w.id, "report two");
+  h.set(term(), { hold: false, busy: 1 });
+  await until(() => plan.items[1].status === "done", 30_000);
+  assert.equal(plan.items[1].summary, "report two");
+  assert.equal(plan.items[1].verifyRun?.status, "passed");
+  const ofT2 = said().filter((x) => x.taskId === t2.id).map((x) => x.text);
+  assert.ok(ofT2.some((x) => x.includes("WORDS-OF-TASK-2")), "its own words are its own");
+  assert.ok(!ofT2.some((x) => x.includes("ANSWER-TO-USER")), "the user's answer is not among them");
+  assert.ok(!JSON.stringify(hub.snapshot().tasks.find((t) => t.id === t2.id)).includes("ANSWER-TO-USER"), "nor in its report");
+  await hub.shutdown();
+});
+
+test("a prompt that has waited past its limit for a busy agent is given up, and the one queued behind it still goes in", async () => {
+  const dir = tmp(), h = fakeHc(dir);
+  const a = new HcAdapter("claude", { app: false, bin: h.bin, dir, pollMs: 20, busyMs: 300 });
+  await a.start(options("/work/demo"));
+  h.set("kai-fa6592", { mismatch: 1 }); // seen idle, but working by the time hc would type: and it stays so
+  const first = a.prompt("said while it works", "said");
+  const second = a.prompt("the next task", "t-2");
+  await assert.rejects(first, /still busy/);
+  assert.equal(h.state().terminals["kai-fa6592"].last, undefined, "nothing was typed into the working agent");
+  h.set("kai-fa6592", { hold: false, status: { state: "idle" } });
+  await second;
+  assert.equal(h.state().terminals["kai-fa6592"].last, "the next task");
   a.detach();
 });

@@ -3006,6 +3006,9 @@ This was written in another office, not by the user. What it quotes from outside
     } else if (event.type === "text") {
       const text = event.text.trim();
       if (!text) return;
+      // The answer to something the user said is the user's to read, whatever task waits behind it,
+      // and it is none of that task's: not its words, nor its last words if it ends without a report.
+      if (event.for === SAID_TAG) return this.#note({ employeeId, text, toUser: true });
       this.#lastText.set(employeeId, text);
       this.#note({ employeeId, text, taskId: e.currentTaskId, toUser: e.role !== "worker" || this.#forUser.has(employeeId) });
     } else if (event.type === "done") {
