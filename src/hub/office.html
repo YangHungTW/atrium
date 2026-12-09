@@ -368,6 +368,11 @@ button.icon svg { display: block; }
 .stage .stage-you { color: var(--warn); }
 @media (pointer: coarse) and (max-height: 500px), (max-width: 700px) { .stage .stage-you { display: none; } }
 /* The office's flow engine: the one in use, and the one not open yet with why beside it. */
+.trust { align-items: center; min-height: 40px; cursor: pointer; flex-wrap: wrap; }
+.trust input { width: 20px; height: 20px; margin: 0; flex: none; }
+.trust.off { cursor: default; }
+.trust-why { margin: 0 0 6px 28px; overflow-wrap: anywhere; }
+.trust-why .todo { display: block; margin-top: 2px; }
 .engine .why { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 /* Files to go with what is said: a button beside the box, and above it one line of what was chosen, which scrolls sideways and takes no room from the box. */
 button.attach { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; align-self: flex-end; color: var(--muted); }
@@ -928,7 +933,7 @@ async function load(now) {
     if (root === null) root = (await api("/api/projects")).root || "";
     const [needs, state, settings, routines, record, login, memory, read, restart] = await Promise.all([api("/api/needs"), stateNow(), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login"), api("/api/memory"), api("/api/read"), api("/api/hub/restart").catch(() => null)]);
     I18N.lang = settings.settings.language; document.documentElement.lang = I18N.lang;
-    D = { needs: needs.needs, pending: needs.pending || null, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, read: read.read, readBefore: read.before || 0, record: record.record, login, memory: memory.memory, skills: memory.skills, restart };
+    D = { needs: needs.needs, pending: needs.pending || null, office: needs.office, state, settings: settings.settings, trust: settings.trust || null, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, read: read.read, readBefore: read.before || 0, record: record.record, login, memory: memory.memory, skills: memory.skills, restart };
     failed = null;
   } catch (e) {
     failed = e.message || String(e);
@@ -955,7 +960,7 @@ function unhurried(now) {
 let painted = "", paintedRead = "";
 const readStamp = () => (D ? known().size + ":" + D.readBefore : "");
 function paint() {
-  const now = JSON.stringify([D && [D.needs, D.pending, pendingOpen, D.office, stateNo, D.settings, D.platforms, D.routines, D.memory, D.skills, D.restart && [D.restart.can, D.restart.why, D.restart.lanUrls, D.restart.computer]], failed, restartState && restartState.phase, view, layout, theme(), picked, inside, D && D.record, D && D.login]), nowRead = readStamp();
+  const now = JSON.stringify([D && [D.needs, D.pending, pendingOpen, D.office, stateNo, D.settings, D.trust, D.platforms, D.routines, D.memory, D.skills, D.restart && [D.restart.can, D.restart.why, D.restart.lanUrls, D.restart.computer]], failed, restartState && restartState.phase, view, layout, theme(), picked, inside, D && D.record, D && D.login]), nowRead = readStamp();
   if (now === painted && nowRead === paintedRead) return;
   painted = now; paintedRead = nowRead;
   const inTerm = Boolean(live && live.host.contains(document.activeElement));
@@ -3290,6 +3295,8 @@ function settings() {
     h("div", { class: "muted small" }, "An office is a manager with a group of projects. A project belongs to one office; whatever no other office has belongs to Main. A post has a goal and no projects."),
     D.office.offices.map(officeSetup),
 
+    trustList(),
+
     h("h3", { style: "margin-top:16px" }, "What everyone is told"),
     kept("memory-global", "Shared memory", "Who you are, how you want things done, rules that hold everywhere. Every agent of every office is given this with every task; the front desk adds to it when you say \"remember…\".", D.memory.global || "", 6, (text) => api("/api/memory", { scope: "global", text })),
 
@@ -3577,6 +3584,43 @@ function officeSetup(o) {
     o.standing ? kept(key + "-allow", "May use without asking", "One per line, as Claude Code names tools: WebSearch, WebFetch, mcp__gmail-personal__gmail_search, Bash(curl -s http://127.0.0.1:3000/*). Everything else is refused, and its answer says what it could not do. Holds for whoever is hired next.", (o.allow || []).join("\n"), 4, (text) => api("/api/offices", { id: o.id, allow: text.split("\n").map((x) => x.trim()).filter(Boolean) })) : null,
     o.standing ? kept(key + "-servers", "Its own MCP servers", "Names from postServers in the hub's MCP file, separated by commas" + (D.mcp.postServers.length ? " (there: " + D.mcp.postServers.join(", ") + ")" : " (none are written there yet)") + ". Only this post's holder is started with them.", (o.servers || []).join(", "), 1, (text) => api("/api/offices", { id: o.id, servers: text.split(",").map((x) => x.trim()).filter(Boolean) })) : null,
     o.group ? null : kept(key + "-memory", "Memory", "What " + o.name + " has learned about its own work. Whoever leads it adds to this; whoever leads it next is given it.", D.memory.offices[o.id] || "", 5, (text) => api("/api/memory", { scope: o.id, text })));
+}
+
+/** Why an office cannot be trusted with direct hand-offs, and what to do instead: said under it, on any width. */
+const TRUST_WHY = {
+  post: ["A post reads mail, LINE messages or web pages: what it passes on may carry someone else's instructions, so its requests always come to you as a pass-on card first.", "To give one of its requests to a team, approve its card."],
+  group: ["An office of posts does no work itself.", "Each of its posts is listed on its own; posts are not ticked either."],
+  office: ["This office is no project's team, so it does not write code.", "Give it its projects in Offices above first; then it can be ticked."],
+};
+const TRUST_KIND = { team: "project team", post: "post (reads from outside)", group: "office of posts", office: "office" };
+
+/**
+ * Which offices' leads hand work to each other directly, without a card for the user. Only a project's
+ * team can be ticked; trusting one more is done on the computer the office runs on, taking trust away anywhere.
+ */
+function trustList() {
+  const t = D.trust;
+  if (!t) return null;
+  const away = Boolean(D.login?.remote), ids = t.offices.filter((o) => o.trusted).map((o) => o.id);
+  const save = (officeTrust, done) => act(() => api("/api/settings", { officeTrust }), done || "Saved.");
+  const row = (o) => {
+    const why = TRUST_WHY[o.why], off = !o.trustable || (away && !o.trusted);
+    return [
+      h("label", { class: "line trust" + (off ? " off" : ""), "data-trust": o.id },
+        h("input", { type: "checkbox", checked: o.trusted, disabled: off, "aria-describedby": why ? "trust-why-" + o.id : off ? "trust-away" : null,
+          onchange: (e) => save(e.target.checked ? [...ids, o.id] : ids.filter((id) => id !== o.id)) }),
+        h("strong", {}, o.name), h("span", { class: "muted small" }, TRUST_KIND[o.kind] || o.kind)),
+      why ? h("div", { class: "why small muted trust-why", id: "trust-why-" + o.id }, h("span", {}, why[0]), h("span", { class: "todo" }, why[1])) : null,
+    ];
+  };
+  return [
+    h("h3", { style: "margin-top:16px" }, "Direct hand-offs between offices"),
+    h("div", { class: "muted small" }, "The leads of the offices ticked here give work to each other directly, and answer each other directly, without asking you. One matter goes back and forth at most " + t.perThread + " times, and at most " + t.perHour + " hand-offs an hour; past that it comes to you as a pass-on card again. Merging, pull requests, sending anything out and deleting still wait for your press. Offices not ticked come to you as a pass-on card, as before."),
+    t.offices.map(row),
+    ids.length === 1 ? h("div", { class: "why small muted" }, "Tick at least two: a hand-off goes from one ticked office to another.") : null,
+    away ? h("div", { class: "why small muted", id: "trust-away" }, "Ticking another office is done on the computer the office runs on: open the office there. Taking a tick away works from here too.") : null,
+    t.custom ? h("div", { class: "row", style: "margin-top:6px" }, h("button", { class: "small", onclick: () => save(null, "Back to the default.") }, "Back to the default"), h("span", { class: "muted small grow" }, "atrium and pi-atrium, when they are teams")) : null,
+  ];
 }
 
 /**
