@@ -17,7 +17,11 @@ export type AgentEvent =
   | { type: "text"; text: string }
   | { type: "tool"; name: string; title?: string; state: "started" | "completed" | "failed" }
   | { type: "permission"; requestId: string; title: string; detail?: string }
-  | { type: "done"; stopReason: string }
+  /**
+   * A turn ended. `for`: the tag given with the prompt that started it; absent for a prompt
+   * without one, or when the adapter does not say: then it is the turn of the latest prompt.
+   */
+  | { type: "done"; stopReason: string; for?: string }
   /**
    * What the agent used since its previous usage event (one turn or one model call), never a
    * running total. `inputTokens` leaves out what was read from the cache (`cachedInputTokens`);
@@ -95,15 +99,20 @@ export interface StartOptions {
 export interface AgentAdapter {
   readonly platform: Platform;
   start(opts: StartOptions): Promise<void>;
-  /** Send an instruction. While a turn is running the adapter queues or steers, vendor permitting. */
-  prompt(text: string): Promise<void>;
+  /**
+   * Send an instruction. While a turn is running the adapter queues or steers, vendor permitting.
+   * `tag` (a task's id) comes back as `for` on the done event of the turn it starts.
+   */
+  prompt(text: string, tag?: string): Promise<void>;
+  /** A prompt with this tag that has not gone in yet never will: its prompt() rejects with PromptDropped. */
+  drop?(tag: string): void;
   interrupt(): Promise<void>;
   answer(requestId: string, decision: Decision): void;
   stop(): Promise<void>;
   /** The hub is stopping but the agent may keep running (Herdr); absent: the hub stops it. */
   detach?(): void;
   /** After a hub restart: the agent was given a turn before, which may still be running; report its end. */
-  resumeTurn?(): void;
+  resumeTurn?(tag?: string): void;
   /** What the agent's terminal shows now, with some of what scrolled off above it, as text; absent: it has no terminal. */
   screen?(history?: number): Promise<string>;
   /** The command, and what to add to its environment, that puts a terminal on the agent's own (keys go in, its screen comes out). */

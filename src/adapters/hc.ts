@@ -61,8 +61,13 @@ const markOf = (text: string) => (text.split("\n").map((l) => l.trim()).filter(B
 
 /** A line of the agent's input box with something in it (`> text`, `❯ [Pasted text #3 +40 lines]`): what it holds. */
 const INPUT_LINE = /^\s*[│┃|]?\s*[>❯›]\s+(\S.*?)\s*[│┃|]?\s*$/;
-/** How an agent shows long pasted text in its input box until it is sent (Claude Code, Codex). */
-const PASTED = /\[Pasted (text|content)\b/i;
+/** How an agent shows long pasted text in its input box until it is sent: `[Pasted text #17 +418 lines]` (Claude Code), `[Pasted Content 1234 chars]` (Codex). */
+const PASTED = /\[Pasted (?:text|content)\b[^\]]*?\+?(\d+) (lines?|chars?)\]/gi;
+/** Whether a paste shown as `n` lines or chars is this text (counted a little differently by each agent), and not a draft of the user's. */
+const ourPaste = (text: string, n: number, unit: string) => {
+  const want = unit.startsWith("line") ? text.split("\n").length : text.length;
+  return Math.abs(n - want) <= Math.max(1, Math.round(want * 0.01));
+};
 /** The rules above and below an agent's input box. */
 const RULE = /^\s*[╭╰]?[─━]{8,}[╮╯]?\s*$/;
 /** Without its rules in sight, the lines at the bottom of a screen where the input box is. */
@@ -72,7 +77,12 @@ const INPUT_AREA = 8;
  * A turn the hub started: when it was sent, whether the agent has been busy since, the
  * terminal's turn count when the text went in, and the text, to find on the screen.
  */
-type Turn = { at: number; busy: boolean; turn?: number; text?: string; resent?: boolean };
+type Turn = { at: number; busy: boolean; turn?: number; text?: string; resent?: boolean; tag?: string };
+
+/** A prompt the hub no longer wants (its task ended) before it went in. */
+export class PromptDropped extends Error {
+  constructor(tag: string) { super(`the prompt for ${tag} was dropped before it was sent`); this.name = "PromptDropped"; }
+}
 
 export class HcError extends Error {
   readonly kind: string;
@@ -119,6 +129,8 @@ export class HcAdapter implements AgentAdapter {
   #turn?: Turn;
   /** The prompt being sent: the next waits for it. */
   #sending: Promise<void> = Promise.resolve();
+  /** Prompts waiting their turn, and whether each has been dropped. */
+  #queued = new Set<{ tag?: string; dropped: boolean }>();
 
   constructor(platform: Platform, opts: HcOptions) {
     this.platform = platform;
@@ -164,25 +176,35 @@ export class HcAdapter implements AgentAdapter {
    * taken. Text typed into an agent that is still working (or pasted, its Enter lost) stays in its
    * input box unsent, and the turn would wait for nothing until it is given up on.
    */
-  async prompt(text: string): Promise<void> {
+  async prompt(text: string, tag?: string): Promise<void> {
     if (!this.#started) throw new Error("hc: not started");
-    const before = this.#sending;
+    const before = this.#sending, entry = { tag, dropped: false };
     let done!: () => void;
     this.#sending = new Promise<void>((r) => (done = r));
+    this.#queued.add(entry);
     try {
       await before;
-      await this.#send(text);
+      await this.#send(text, entry);
     } finally {
+      this.#queued.delete(entry);
       done();
     }
   }
 
-  async #send(text: string): Promise<void> {
+  drop(tag: string): void {
+    for (const q of this.#queued) if (q.tag === tag) q.dropped = true;
+  }
+
+  async #send(text: string, entry: { tag?: string; dropped: boolean }): Promise<void> {
     const wait = () => new Promise((r) => setTimeout(r, this.#opts.pollMs ?? 1500));
+    const live = () => { if (entry.dropped) throw new PromptDropped(entry.tag ?? "a prompt"); };
     // The turn before (the hub's, or one picked up after a restart) is over first, and the agent says it is not working.
     const busyEnd = Date.now() + (this.#opts.busyMs ?? 60 * 60_000);
+    let word: string | undefined;
     for (;;) {
-      const working = this.#turn !== undefined || (await this.#get().then((t) => t.status?.state === "working", () => false));
+      live();
+      word = undefined;
+      const working = this.#turn !== undefined || (await this.#get().then((t) => (word = t.status?.state) === "working", () => false));
       if (!working) break;
       if (Date.now() > busyEnd) throw new Error(`${this.#name} is still busy with its turn before`);
       await wait();
@@ -191,13 +213,21 @@ export class HcAdapter implements AgentAdapter {
     // wait until the user has answered in Herdr.
     const end = Date.now() + (this.#opts.readyMs ?? 10 * 60_000);
     for (;;) {
+      live();
       try {
-        const sent = await this.#cli(["send", "--json", this.#name, text], 90_000);
+        // hc pastes only after a few quiet seconds: an agent seen idle must still be idle then.
+        // (Its `--if` knows only idle and working; an agent that said "done" is sent to as before.)
+        const sent = await this.#cli(["send", "--json", ...(word === "idle" ? ["--if", "idle"] : []), this.#name, text], 90_000);
         // The turn is timed from when the text went in, not from when the hub asked for it.
-        this.#turn = { at: Date.now(), busy: false, turn: typeof sent?.turn === "number" ? sent.turn : undefined, text };
+        this.#turn = { at: Date.now(), busy: false, turn: typeof sent?.turn === "number" ? sent.turn : undefined, text, tag: entry.tag };
         if (sent?.started !== true) await this.#submit(this.#turn);
         return;
       } catch (e) {
+        if (e instanceof HcError && e.kind === "status_mismatch") {
+          // It started working meanwhile (on something of the user's): wait for that to end.
+          while (await this.#get().then((t) => (word = t.status?.state) === "working", () => false)) { live(); await wait(); }
+          continue;
+        }
         if (!(e instanceof HcError && e.kind === "blocked")) throw e;
         if (Date.now() > end) throw new Error(`${this.#name} is waiting for an answer in Herdr`);
         this.#emitStatus("waiting");
@@ -235,8 +265,8 @@ export class HcAdapter implements AgentAdapter {
     return String(typeof text === "string" ? text : text?.text ?? "").split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
   }
 
-  resumeTurn(): void {
-    this.#turn = { at: Date.now(), busy: this.#status !== undefined && this.#status !== "idle" };
+  resumeTurn(tag?: string): void {
+    this.#turn = { at: Date.now(), busy: this.#status !== undefined && this.#status !== "idle", tag };
   }
 
   /** Permission prompts are answered in the terminal, by the user. */
@@ -252,6 +282,7 @@ export class HcAdapter implements AgentAdapter {
 
   /** The hub stops but the agent keeps running in herdr-core, to be picked up on the next start. */
   detach(): void {
+    for (const q of this.#queued) q.dropped = true;
     clearInterval(this.#timer);
     this.#timer = undefined;
   }
@@ -314,7 +345,7 @@ export class HcAdapter implements AgentAdapter {
         const last = await this.#lastWords(turn.text).catch(() => "");
         if (last) this.#events.emit({ type: "text", text: last });
         this.#emitStatus(status);
-        this.#events.emit({ type: "done", stopReason: word === "error" ? "failed" : "end_turn" });
+        this.#events.emit({ type: "done", stopReason: word === "error" ? "failed" : "end_turn", ...(turn.tag !== undefined && { for: turn.tag }) });
         return;
       }
       this.#emitStatus(status);
@@ -327,7 +358,8 @@ export class HcAdapter implements AgentAdapter {
 
   /** Closed in Herdr by the user, or the agent exited. */
   #gone(): void {
-    if (this.#turn) { this.#turn = undefined; this.#events.emit({ type: "done", stopReason: "failed" }); }
+    const turn = this.#turn;
+    if (turn) { this.#turn = undefined; this.#events.emit({ type: "done", stopReason: "failed", ...(turn.tag !== undefined && { for: turn.tag }) }); }
     this.#emitStatus("offline");
   }
 
@@ -354,7 +386,9 @@ export class HcAdapter implements AgentAdapter {
     const box = rules.length >= 2 ? lines.slice(rules.at(-2)! + 1, rules.at(-1)) : lines.slice(-INPUT_AREA);
     return box.some((l) => {
       const held = INPUT_LINE.exec(l)?.[1];
-      return Boolean(held && (PASTED.test(held) || (mark && held.includes(mark))));
+      if (!held) return false;
+      if (mark && held.includes(mark)) return true;
+      return [...held.matchAll(PASTED)].some((m) => ourPaste(prompt, Number(m[1]), m[2].toLowerCase()));
     });
   }
 

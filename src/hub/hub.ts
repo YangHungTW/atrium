@@ -28,6 +28,8 @@ const SAID_KEEP = 300;
 const SAID_MAX_CHARS = 20_000;
 /** How long saying something to an agent waits for it to go in before the caller is answered (it goes in when the agent is free). */
 const TELL_WAIT_MS = 5_000;
+/** The tag of a prompt that is something said to an agent, not a task. */
+const SAID_TAG = "said";
 
 export type HubEvent =
   | { type: "employee"; employee: Employee }
@@ -1194,7 +1196,7 @@ export class Hub {
     for (const e of this.#opts.store.listEmployees()) {
       const running = this.#opts.turnsSurviveRestart ? [...this.#tasks.values()].find((t) => t.assigneeId === e.id && t.status === "running") : undefined;
       await this.#spawn({ ...e, officeId: e.officeId ?? undefined, status: "starting", currentTaskId: running?.id });
-      if (running) { this.#adapters.get(e.id)?.resumeTurn?.(); resumed.add(running.id); this.#turnStart.set(e.id, Date.now()); }
+      if (running) { this.#adapters.get(e.id)?.resumeTurn?.(running.id); resumed.add(running.id); this.#turnStart.set(e.id, Date.now()); }
     }
     for (const t of this.#tasks.values()) {
       if (t.status !== "running" || resumed.has(t.id)) continue;
@@ -1819,7 +1821,8 @@ export class Hub {
     this.#forUser.add(employeeId);
     this.#note({ employeeId, text: shown.trim(), toUser: false, fromUser: true });
     // An agent that is working gets it when its turn ends: whoever said it does not wait that long.
-    const sent = this.#adapters.get(employeeId)!.prompt(prompt);
+    // Tagged as said, not a task's: the end of its turn does not end the task that waits behind it.
+    const sent = this.#adapters.get(employeeId)!.prompt(prompt, SAID_TAG);
     const held = await Promise.race([sent.then(() => false), new Promise<boolean>((r) => setTimeout(() => r(true), TELL_WAIT_MS).unref())]);
     if (held) sent.catch((err: Error) => this.#events.emit({ type: "agent", employeeId, event: { type: "log", message: `could not send what was said: ${err.message}` } }));
   }
@@ -2770,10 +2773,12 @@ This was written in another office, not by the user. What it quotes from outside
     if (next.createdBy === "user") this.#forUser.add(employeeId); else this.#forUser.delete(employeeId);
     this.#updateTask(next, { status: "running" });
     this.#events.emit({ type: "employee", employee: e });
-    void this.#adapters.get(employeeId)!.prompt(this.#composePrompt(e, next)).then(() => {
+    void this.#adapters.get(employeeId)!.prompt(this.#composePrompt(e, next), next.id).then(() => {
       // An adapter may hold the prompt until the agent is free: the task's time runs from when it went in.
       if (e.currentTaskId === next.id && this.#turnStart.has(employeeId)) this.#turnStart.set(employeeId, Date.now());
     }, (err) => {
+      // Dropped because the task ended meanwhile, or the employee is on other work by now: nothing of this task's to undo.
+      if (err?.name === "PromptDropped" || e.currentTaskId !== next.id) return;
       this.#updateTask(next, { status: "failed", summary: err.message });
       e.currentTaskId = undefined;
       this.#turnStart.delete(employeeId);
@@ -3004,6 +3009,9 @@ This was written in another office, not by the user. What it quotes from outside
       this.#lastText.set(employeeId, text);
       this.#note({ employeeId, text, taskId: e.currentTaskId, toUser: e.role !== "worker" || this.#forUser.has(employeeId) });
     } else if (event.type === "done") {
+      // The end of a turn that is not the task's (something the user said, queued before the task's
+      // prompt went in) does not end the task: its own turn has not even started.
+      if (event.for !== undefined && e.currentTaskId && event.for !== e.currentTaskId) return;
       this.#endTurn(e, event.stopReason === "failed" || event.stopReason === "error");
     }
   }
@@ -3190,6 +3198,8 @@ This was written in another office, not by the user. What it quotes from outside
 
   #updateTask(task: Task, patch: Partial<Task>, skipSchedule = false): void {
     Object.assign(task, patch, { updatedAt: Date.now() });
+    // An ended task's prompt that still waits in its agent's queue is not sent later.
+    if (TERMINAL.has(task.status as PlanItem["status"]) && task.assigneeId) this.#adapters.get(task.assigneeId)?.drop?.(task.id);
     this.#opts.store.saveTask(task);
     this.#events.emit({ type: "task", task });
     const item = this.#itemOf(task);

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HcAdapter, spaceId } from "../src/adapters/hc.ts";
+import { Hub } from "../src/hub/hub.ts";
+import { Store } from "../src/hub/store.ts";
 import type { AgentEvent, StartOptions } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
 
@@ -11,6 +13,7 @@ import { tmp } from "./repo.ts";
  * A send makes the agent "working" for two reads of `get`, then "done"; a send to a blocked
  * agent is refused, as hc does. Errors go to stderr as `{error: {kind}}` with hc's exit codes.
  * A `stuck` agent keeps the next pasted text in its input box until Enter is pressed (`keys … enter`).
+ * With `holdOn`, a prompt with that text in it keeps the agent working until `hold` is cleared.
  */
 function fakeHc(dir: string, terminals: Record<string, unknown> = {}) {
   const state = join(dir, "state.json"), log = join(dir, "calls.log"), bin = join(dir, "hc");
@@ -27,7 +30,8 @@ const st = JSON.parse(fs.readFileSync(S, "utf8"));
 const save = () => { fs.writeFileSync(S + "." + process.pid, JSON.stringify(st)); fs.renameSync(S + "." + process.pid, S); };
 const out = (v) => console.log(JSON.stringify(v));
 const fail = (kind, code) => { console.error(JSON.stringify({ error: { kind, message: kind, hint: "" } })); process.exitCode = code; };
-const rest = args.slice(1).filter((a) => !a.startsWith("--"));
+const only = args.includes("--if") ? args[args.indexOf("--if") + 1] : undefined;
+const rest = args.slice(1).filter((a, i, all) => !a.startsWith("--") && all[i - 1] !== "--if");
 const cmd = args[0];
 if (cmd === "run") {
   const name = args[args.indexOf("--name") + 1];
@@ -40,6 +44,7 @@ if (cmd === "run") {
     if (t.status && t.status.state === "blocked" && fs.existsSync(S + ".answered")) t.status.state = "idle";
     // A slow starter reads the prompt for a while before it says it works.
     if (t.lag > 0 && --t.lag === 0) { t.status.state = "working"; t.busy = 2; }
+    else if (t.hold) {}
     else if (t.busy > 0 && --t.busy === 0) { t.status.state = "done"; t.turn = (t.turn ?? 0) + 1; }
     save(); out(t);
   }
@@ -47,10 +52,11 @@ if (cmd === "run") {
   const t = st.terminals[rest[0]];
   if (!t) fail("not_found", 3);
   else if (t.status.state === "blocked" && !fs.existsSync(S + ".answered")) fail("blocked", 9);
+  else if (only && t.status.state !== only) fail("status_mismatch", 1);
   else if (t.deaf > 0) { t.deaf--; save(); out({ sent: true, turn: t.turn ?? 0 }); } // typed into an agent that was not listening
-  else if (t.stuck > 0) { t.stuck--; t.held = "[Pasted text #17 +418 lines]"; t.last = rest[1]; save(); out({ turn: t.turn ?? 0, status: "idle", started: false }); }
+  else if (t.stuck > 0) { t.stuck--; t.held = "[Pasted text #17 +" + rest[1].split("\\n").length + " lines]"; t.last = rest[1]; save(); out({ turn: t.turn ?? 0, status: "idle", started: false }); }
   else if (t.slow) { t.lag = t.slow; t.last = rest[1]; save(); out({ sent: true, turn: t.turn ?? 0 }); }
-  else { t.status.state = "working"; t.busy = 2; t.last = rest[1]; save(); out({ sent: true, turn: t.turn ?? 0 }); }
+  else { t.status.state = "working"; t.busy = 2; t.last = rest[1]; t.hold = Boolean(t.holdOn && rest[1].includes(t.holdOn)); save(); out({ sent: true, turn: t.turn ?? 0 }); }
 } else if (cmd === "read") {
   const t = st.terminals[rest.at(-1)];
   process.stdout.write("  # Rules\\n  be brief\\n" + (t && t.last && !t.held ? "  " + t.last + "\\n" : "") + "\\n● Called 2 MCP tools (office/list_projects)\\n• Did the work.\\n\\n────────\\n› " + (t && t.held ? t.held : "Ask Codex to do anything") + "\\n────────\\n? for shortcuts\\n");
@@ -325,9 +331,92 @@ test("a prompt still in the input box when the agent never worked is submitted w
   // The agent did not show the paste yet right after the send: the box fills in afterwards.
   h.set("kai-fa6592", { deaf: 1 });
   await a.prompt("c-p4: check the fix");
-  h.set("kai-fa6592", { held: "[Pasted text #12 +418 lines]" });
+  h.set("kai-fa6592", { held: "[Pasted text #12 +1 lines]" });
   await until(() => events.some((e) => e.type === "done"));
   assert.equal(h.calls().filter((c) => c.args[0] === "send").length, 1, "not pasted a second time");
   assert.ok(h.calls().some((c) => c.args[0] === "keys"));
+  a.detach();
+});
+
+test("what the user says to a working agent is not taken for the next task's turn: that task ends only after its own prompt went in and ran, with its own report and verify", async () => {
+  const dir = tmp(), h = fakeHc(dir);
+  const work = join(dir, "work");
+  mkdirSync(work);
+  const hub = new Hub({ store: new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => new HcAdapter(p, { app: false, bin: h.bin, dir, pollMs: 20 }) });
+  const m = await hub.hire({ platform: "codex", cwd: work, role: "manager", name: "Nadia" });
+  const w = await hub.hire({ platform: "claude", cwd: work, name: "Mika" });
+  const term = () => Object.keys(h.state().terminals).find((k) => k.startsWith("mika-"))!;
+  h.set(term(), { holdOn: "TASK-" }); // a task's turn lasts until the test lets it end
+  hub.submitPlan(m.id, "Two", [
+    { id: "t1", to: "Mika", title: "First", body: "TASK-1", accept: ["done"] },
+    { id: "t2", to: "Mika", title: "Second", body: "TASK-2", accept: ["t2.md exists"], verify: "test -f t2.md" },
+  ]);
+  const plan = hub.snapshot().plans[0];
+  const sends = () => h.calls().filter((c) => c.args[0] === "send").map((c) => c.args.at(-1)!);
+  // What was sent when the second task's turn was taken to be over.
+  let sentAtEnd: string[] | undefined;
+  hub.on((ev) => {
+    if (ev.type === "task" && ev.task.title === "Second" && ev.task.status !== "running" && ev.task.status !== "queued" && !sentAtEnd) sentAtEnd = sends();
+  });
+  hub.resolvePlan(plan.id, true);
+  const last = () => String(h.state().terminals[term()].last ?? "");
+  await until(() => last().includes("TASK-1"));
+
+  // While the first task works, the user says something; then the first task ends and the second is due.
+  void hub.say(w.id, "USER-SAYS-X");
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(sends().length, 1, "nothing is typed into the working agent");
+  hub.reportDone(w.id, "report one");
+  h.set(term(), { hold: false, busy: 1 });
+
+  // The user's words go in first and their turn ends; the second task is still waiting for its own.
+  await until(() => last().includes("TASK-2") && h.state().terminals[term()].hold === true);
+  const order = sends().map((t) => (t.includes("TASK-1") ? "TASK-1" : t.includes("TASK-2") ? "TASK-2" : t));
+  assert.deepEqual(order, ["TASK-1", "USER-SAYS-X", "TASK-2"]);
+  assert.equal(sentAtEnd, undefined, "the second task did not end with the user's turn");
+  assert.equal(plan.items[1].status, "running");
+  assert.equal(plan.items[1].verifyRun, undefined, "no verify on work that was never asked for");
+
+  // The agent does the second task, reports and stops.
+  writeFileSync(join(work, "t2.md"), "two\n");
+  hub.reportDone(w.id, "report two");
+  h.set(term(), { hold: false, busy: 1 });
+  await until(() => plan.items[1].status === "done", 30_000);
+  assert.ok(sentAtEnd?.some((t) => t.includes("TASK-2")), "it ended after its own prompt went in");
+  assert.equal(plan.items[0].summary, "report one");
+  assert.equal(plan.items[1].summary, "report two");
+  assert.equal(plan.items[1].verifyRun?.status, "passed", "its verify ran on its own work");
+  await hub.shutdown();
+});
+
+test("a turn's end says which prompt it was for; a prompt dropped before it went in is never sent", async () => {
+  const dir = tmp(), h = fakeHc(dir);
+  const a = new HcAdapter("claude", { app: false, bin: h.bin, dir, pollMs: 20 });
+  const events: AgentEvent[] = [];
+  a.on((e) => events.push(e));
+  await a.start(options("/work/demo"));
+  h.set("kai-fa6592", { holdOn: "one" });
+  await a.prompt("task one", "t-1");
+  const said = a.prompt("hello");
+  const two = a.prompt("task two", "t-2");
+  a.drop("t-2");
+  h.set("kai-fa6592", { hold: false, busy: 1 });
+  await said;
+  await assert.rejects(two, (e: Error) => e.name === "PromptDropped");
+  await until(() => events.filter((e) => e.type === "done").length === 2);
+  assert.deepEqual(events.filter((e) => e.type === "done").map((e) => (e as { for?: string }).for), ["t-1", undefined]);
+  assert.deepEqual(h.calls().filter((c) => c.args[0] === "send").map((c) => c.args.at(-1)), ["task one", "hello"]);
+  a.detach();
+});
+
+test("a paste in the input box that is not the prompt (a draft of the user's) is not submitted", async () => {
+  const dir = tmp(), h = fakeHc(dir);
+  const a = new HcAdapter("claude", { app: false, bin: h.bin, dir, pollMs: 20, resendMs: 100 });
+  await a.start(options("/work/demo"));
+  h.set("kai-fa6592", { deaf: 1 });
+  await a.prompt("line 1\nline 2\nline 3");
+  h.set("kai-fa6592", { held: "[Pasted text #3 +418 lines]" });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(!h.calls().some((c) => c.args[0] === "keys"), "the user's draft stays");
   a.detach();
 });
