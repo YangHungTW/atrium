@@ -256,6 +256,10 @@ html, body { overscroll-behavior-x: none; }
 .md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
 .md th { background: var(--bg); }
 .need .why { margin-top: 8px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.need .request-body { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; margin: 6px 0; overflow-wrap: anywhere; }
+.need .request-body.folded { max-height: 14em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.need .request .unfold { min-height: 40px; }
+.need .request-after { white-space: pre-wrap; margin-top: 6px; }
 .need pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 46vh; overflow: auto; font-size: 14px; }
 .line { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); min-width: 0; }
 .line:first-of-type { border-top: 0; }
@@ -368,6 +372,21 @@ button.icon svg { display: block; }
 .stage .stage-you { color: var(--warn); }
 @media (pointer: coarse) and (max-height: 500px), (max-width: 700px) { .stage .stage-you { display: none; } }
 /* The office's flow engine: the one in use, and the one not open yet with why beside it. */
+.trust { align-items: center; min-height: 40px; cursor: pointer; flex-wrap: wrap; }
+.trust input { width: 20px; height: 20px; margin: 0; flex: none; }
+.trust.off { cursor: default; }
+.trust-why { margin: 0 0 6px 28px; overflow-wrap: anywhere; }
+.handoff .who { overflow-wrap: anywhere; margin: 4px 0; }
+.handoff .who code, .handoff summary code { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.handoff summary { cursor: pointer; min-height: 32px; overflow-wrap: anywhere; }
+.handoff details pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; margin: 6px 0 0; }
+.handoff .row { flex-wrap: wrap; }
+.handoff button { min-height: 40px; margin-top: 6px; }
+.waits-why { margin: 8px 0; }
+.waits-why .todo { display: block; margin-top: 2px; }
+.waits-why .row { flex-wrap: wrap; margin-top: 6px; }
+.waits-why button { min-height: 40px; }
+.trust-why .todo { display: block; margin-top: 2px; }
 .engine .why { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 /* Files to go with what is said: a button beside the box, and above it one line of what was chosen, which scrolls sideways and takes no room from the box. */
 button.attach { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; align-self: flex-end; color: var(--muted); }
@@ -926,9 +945,9 @@ async function stateNow() {
 async function load(now) {
   try {
     if (root === null) root = (await api("/api/projects")).root || "";
-    const [needs, state, settings, routines, record, login, memory, read, restart] = await Promise.all([api("/api/needs"), stateNow(), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login"), api("/api/memory"), api("/api/read"), api("/api/hub/restart").catch(() => null)]);
+    const [needs, state, settings, routines, record, login, memory, read, restart, handoffs] = await Promise.all([api("/api/needs"), stateNow(), api("/api/settings"), api("/api/routines"), api("/api/record"), api("/api/login"), api("/api/memory"), api("/api/read"), api("/api/hub/restart").catch(() => null), api(handoffsUrl()).catch(() => null)]);
     I18N.lang = settings.settings.language; document.documentElement.lang = I18N.lang;
-    D = { needs: needs.needs, pending: needs.pending || null, office: needs.office, state, settings: settings.settings, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, read: read.read, readBefore: read.before || 0, record: record.record, login, memory: memory.memory, skills: memory.skills, restart };
+    D = { needs: needs.needs, pending: needs.pending || null, office: needs.office, state, settings: settings.settings, trust: settings.trust || null, mcp: settings.mcp, platforms: settings.platforms, routines: routines.routines, read: read.read, readBefore: read.before || 0, record: record.record, login, memory: memory.memory, skills: memory.skills, restart, handoffs };
     failed = null;
   } catch (e) {
     failed = e.message || String(e);
@@ -955,7 +974,7 @@ function unhurried(now) {
 let painted = "", paintedRead = "";
 const readStamp = () => (D ? known().size + ":" + D.readBefore : "");
 function paint() {
-  const now = JSON.stringify([D && [D.needs, D.pending, pendingOpen, D.office, stateNo, D.settings, D.platforms, D.routines, D.memory, D.skills, D.restart && [D.restart.can, D.restart.why, D.restart.lanUrls, D.restart.computer]], failed, restartState && restartState.phase, view, layout, theme(), picked, inside, D && D.record, D && D.login]), nowRead = readStamp();
+  const now = JSON.stringify([D && [D.needs, D.pending, pendingOpen, D.office, stateNo, D.settings, D.trust, D.platforms, D.handoffs, handoffThread, D.routines, D.memory, D.skills, D.restart && [D.restart.can, D.restart.why, D.restart.lanUrls, D.restart.computer]], failed, restartState && restartState.phase, view, layout, theme(), picked, inside, D && D.record, D && D.login]), nowRead = readStamp();
   if (now === painted && nowRead === paintedRead) return;
   painted = now; paintedRead = nowRead;
   const inTerm = Boolean(live && live.host.contains(document.activeElement));
@@ -1104,12 +1123,12 @@ function render() {
     !inside && !picked ? newOffice() : null,
     h("div", { class: "page" },
       h("div", { class: "col" }, withFiles(chat()), waiting()),
-      h("div", { class: "col" }, reports(), work(), inside ? null : posts(), people(), inside ? thisOffice() : null)))];
+      h("div", { class: "col" }, reports(), work(), handoffs(), inside ? null : posts(), people(), inside ? thisOffice() : null)))];
 }
 
 /** The office in a layout other than the conversation, on a page wide enough to put two things side by side. */
 function laidOut() {
-  const office = () => [reports(), work(), inside ? null : posts(), people(), inside ? thisOffice() : null];
+  const office = () => [reports(), work(), handoffs(), inside ? null : posts(), people(), inside ? thisOffice() : null];
   if (layout === "needs") return [
     picked ? h("div", { class: "page", style: "grid-template-columns:minmax(0,1fr);padding-bottom:0" }, desk()) : null,
     !inside && !picked ? newOffice() : null,
@@ -2866,7 +2885,8 @@ function need(n) {
     h("div", { class: "row" }, pill(label, tone), many() && !inside ? pill(n.office) : null, h("strong", { class: "grow" }, n.title.replace(/^(Approve plan|Land plan|Stuck|Merge pull request|Pull request needs you): |^(核准計畫|合併計畫|卡住|合併 PR|PR 需要你)：/, ""))),
     // A plan's card says where the plan is; what it says and offers stays as it was.
     stageLine(D.state.plans.find((p) => p.id === /^(?:plan|land|stuck|pr):([^:]+)/.exec(n.id)?.[1])),
-    h("pre", { "data-s": n.id }, n.text),
+    n.kind === "referral" && n.why ? waitsWhy(n) : null,
+    n.kind === "referral" && n.body ? requestOf(n) : h("pre", { "data-s": n.id }, n.text),
     h("div", { class: "row" },
       person ? h("button", { class: "primary", onclick: () => openTerminal(person) }, "Open terminal") : null,
       n.options.map((o, i) => h("button", { class: i === 0 ? "primary" : o.startsWith("cancel") ? "danger" : "", onclick: () => press(o) }, o[0].toUpperCase() + o.slice(1))),
@@ -2882,6 +2902,41 @@ function need(n) {
       // No words answer it: said beside it, on a phone too, and what to do instead.
       : h("div", { class: "why" }, NO_WORDS[n.kind] || NO_WORDS.other));
 }
+/** Requests on cards shown whole, by the card's id. */
+const unfolded = new Set();
+/** A request this long is folded until it is unfolded: its first lines show, and the button to see it all. */
+const FOLD_CHARS = 600, FOLD_LINES = 10;
+/**
+ * What another office asks (or answers), on the card that waits for the user to pass it on: whole,
+ * as it was written (lists, paragraphs, code), never cut. A long one is folded to its first lines
+ * until "Show the whole request". The card's own words stand before and after it, as they were said.
+ */
+function requestOf(n) {
+  const long = n.body.length > FOLD_CHARS || n.body.split("\n").length > FOLD_LINES, open = !long || unfolded.has(n.id);
+  const flip = () => { if (unfolded.has(n.id)) unfolded.delete(n.id); else unfolded.add(n.id); painted = ""; paint(); };
+  return h("div", { class: "request" },
+    n.around?.[0] ? h("div", { class: "small muted" }, plain(n.around[0])) : null,
+    h("div", { class: "request-body" + (open ? "" : " folded"), "data-s": n.id }, md(n.body)),
+    long ? h("button", { class: "small unfold", "aria-expanded": String(open), onclick: flip }, open ? "Fold the request" : "Show the whole request") : null,
+    n.around?.[1] ? h("div", { class: "small muted request-after" }, plain(n.around[1])) : null);
+}
+/**
+ * Why a hand-off between offices waits on the user this time instead of going straight: the reason,
+ * the same sentence as in the hand-offs' log, and what can be done about it. An office that could be
+ * trusted is one press from its tick in the settings; a post never is, and says why.
+ */
+function waitsWhy(n) {
+  const o = n.why.code === "untrusted" && n.why.office ? D.trust?.offices.find((x) => x.name === n.why.office) : null;
+  const post = o && !o.trustable ? TRUST_WHY[o.why] : null;
+  return h("div", { class: "note warn waits-why" },
+    h("strong", {}, "Why this waits for you"),
+    h("div", {}, whyText(n.why)),
+    post ? h("div", { class: "small" }, h("span", {}, post[0]), h("span", { class: "todo" }, post[1])) : null,
+    h("div", { class: "row" },
+      o && o.trustable && !o.trusted ? h("button", { onclick: () => toTrust() }, "Tick it in the settings") : null,
+      n.thread ? h("button", { onclick: () => toMatter(n.thread) }, "See this matter's hand-offs") : null));
+}
+
 /** Why a card has no box to answer in, and what to do instead. */
 const NO_WORDS = {
   land: "It is answered with its buttons, not in words. To say something about the work, reply to its answer in the conversation.",
@@ -3290,6 +3345,8 @@ function settings() {
     h("div", { class: "muted small" }, "An office is a manager with a group of projects. A project belongs to one office; whatever no other office has belongs to Main. A post has a goal and no projects."),
     D.office.offices.map(officeSetup),
 
+    trustList(),
+
     h("h3", { style: "margin-top:16px" }, "What everyone is told"),
     kept("memory-global", "Shared memory", "Who you are, how you want things done, rules that hold everywhere. Every agent of every office is given this with every task; the front desk adds to it when you say \"remember…\".", D.memory.global || "", 6, (text) => api("/api/memory", { scope: "global", text })),
 
@@ -3577,6 +3634,115 @@ function officeSetup(o) {
     o.standing ? kept(key + "-allow", "May use without asking", "One per line, as Claude Code names tools: WebSearch, WebFetch, mcp__gmail-personal__gmail_search, Bash(curl -s http://127.0.0.1:3000/*). Everything else is refused, and its answer says what it could not do. Holds for whoever is hired next.", (o.allow || []).join("\n"), 4, (text) => api("/api/offices", { id: o.id, allow: text.split("\n").map((x) => x.trim()).filter(Boolean) })) : null,
     o.standing ? kept(key + "-servers", "Its own MCP servers", "Names from postServers in the hub's MCP file, separated by commas" + (D.mcp.postServers.length ? " (there: " + D.mcp.postServers.join(", ") + ")" : " (none are written there yet)") + ". Only this post's holder is started with them.", (o.servers || []).join(", "), 1, (text) => api("/api/offices", { id: o.id, servers: text.split(",").map((x) => x.trim()).filter(Boolean) })) : null,
     o.group ? null : kept(key + "-memory", "Memory", "What " + o.name + " has learned about its own work. Whoever leads it adds to this; whoever leads it next is given it.", D.memory.offices[o.id] || "", 5, (text) => api("/api/memory", { scope: o.id, text })));
+}
+
+// ---- hand-offs between offices ------------------------------------------------------
+// Every hand-off and reply between offices, straight or through a card, for the user to read
+// afterwards: who gave what to whom, and when. What was written is shown as text, never as markup.
+
+/** How many pages of 30 are shown, of which office (null: all), and the one matter shown alone, if any. */
+let handoffPages = 1, handoffFor = null, handoffThread = null;
+/** Where the hand-offs shown now are read: those of the office looked into, else all of them. */
+function handoffsUrl() {
+  if (handoffFor !== inside) { handoffFor = inside; handoffPages = 1; handoffThread = null; }
+  const q = new URLSearchParams();
+  if (inside) q.set("office", inside);
+  q.set("limit", String(Math.min(200, 30 * handoffPages)));
+  return "/api/handoffs?" + q;
+}
+/** Why a hand-off waited on the user instead of going straight: one sentence, the same on the log and on its card. */
+function whyText(why) {
+  if (!why) return "";
+  if (why.code === "untrusted") return (why.office || "One of the offices") + " is not among the teams you trust to hand work to each other directly, so it waited for you.";
+  if (why.code === "attachments") return "It carries your files, so it waited for you.";
+  if (why.code === "outside") return "What it follows from came from outside the teams you trust (a post, a mail, a message), so it waited for you.";
+  if (why.code === "thread") return "This matter has gone back and forth " + (why.round ?? "") + " times (the limit is " + (why.limit ?? "") + "); it may be going round in circles, so it waited for you.";
+  if (why.code === "hour") return "These two offices handed work to each other " + (why.count ?? "") + " times within the hour (the limit is " + (why.limit ?? "") + "), so it waited for you." + (why.until ? " They hand work directly again after " + clock(why.until) + "." : "");
+  if (why.code === "no-lead") return "Nobody could be staffed in the other office to take it, so it waited for you.";
+  return "It waited for you to read it first.";
+}
+const HANDOFF_HOW = {
+  "direct delivered": ["Went directly", "ok"], "direct failed": ["Did not arrive", "bad"],
+  "card waiting": ["Pass-on card: waits for you", "warn"], "card delivered": ["Pass-on card: you passed it on", "info"],
+  "card declined": ["Pass-on card: you did not pass it on", "bad"], "card failed": ["Pass-on card: did not arrive", "bad"],
+};
+/** One hand-off: when, from whom to whom, what kind and which round, how it went and why, and what was written. */
+function handoff(x) {
+  const [how, tone] = HANDOFF_HOW[x.via + " " + x.status] || [x.via + " · " + x.status, ""];
+  const first = (x.text || "").split("\n")[0].slice(0, 120);
+  return h("div", { class: "line handoff", "data-handoff": x.id },
+    h("div", { class: "grow" },
+      h("div", { class: "row small" }, h("span", { class: "muted" }, clock(x.at)), pill(x.kind === "reply" ? "Reply" : "Hand-off", "info"), h("span", { class: "muted" }, "Round " + x.round + " of " + (D.trust?.perThread || 6))),
+      h("div", { class: "who" }, h("code", {}, x.fromOffice + " (" + x.fromName + ")"), " → ", h("code", {}, x.toOffice + (x.toName ? " (" + x.toName + ")" : ""))),
+      h("div", { class: "row small" }, pill(how, tone), x.attachments ? h("span", { class: "muted" }, x.attachments === 1 ? "1 file went with it" : x.attachments + " files went with it") : null),
+      x.why ? h("div", { class: "why small" }, whyText(x.why)) : null,
+      h("details", { class: "said" }, h("summary", {}, h("code", {}, first || " ")), h("pre", {}, x.text || "")),
+      handoffThread ? null : h("button", { class: "small", onclick: () => { handoffThread = x.thread; painted = ""; paint(); } }, "Only this matter")));
+}
+/** The hand-offs between offices: of the office looked into, else all; newest first. */
+function handoffs() {
+  const log = D.handoffs;
+  if (!log) return null;
+  const list = handoffThread ? log.handoffs.filter((x) => x.thread === handoffThread) : log.handoffs;
+  return h("section", { class: "card handoffs", id: "handoffs" },
+    h("div", { class: "row" }, h("h2", { class: "grow" }, "Hand-offs between offices"),
+      handoffThread ? h("button", { class: "small", onclick: () => { handoffThread = null; painted = ""; paint(); } }, "Show all") : null),
+    handoffThread ? h("div", { class: "muted small" }, "Only this matter, of what is loaded.") : null,
+    list.length ? list.map(handoff) : h("div", { class: "muted" }, inside ? "This office has handed nothing to another office yet, nor been handed anything." : "No hand-offs between offices yet."),
+    log.more && 30 * handoffPages < 200 ? h("button", { class: "small", onclick: () => { handoffPages++; load(true); } }, "Show 30 more") : null);
+}
+/** To the hand-offs of one matter only. */
+function toMatter(thread) {
+  handoffFor = inside; handoffThread = thread;
+  toHandoffs();
+}
+/** To the ticks of the offices trusted with direct hand-offs, in the settings. */
+function toTrust() {
+  toSettings();
+  setTimeout(() => document.getElementById("trust")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+}
+/** From the settings to the hand-offs, on the office's screen. */
+function toHandoffs() {
+  go(inside, null, "office");
+  setTimeout(() => document.getElementById("handoffs")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+}
+
+/** Why an office cannot be trusted with direct hand-offs, and what to do instead: said under it, on any width. */
+const TRUST_WHY = {
+  post: ["A post reads mail, LINE messages or web pages: what it passes on may carry someone else's instructions, so its requests always come to you as a pass-on card first.", "To give one of its requests to a team, approve its card."],
+  group: ["An office of posts does no work itself.", "Each of its posts is listed on its own; posts are not ticked either."],
+  office: ["This office is no project's team, so it does not write code.", "Give it its projects in Offices above first; then it can be ticked."],
+};
+const TRUST_KIND = { team: "project team", post: "post (reads from outside)", group: "office of posts", office: "office" };
+
+/**
+ * Which offices' leads hand work to each other directly, without a card for the user. Only a project's
+ * team can be ticked; trusting one more is done on the computer the office runs on, taking trust away anywhere.
+ */
+function trustList() {
+  const t = D.trust;
+  if (!t) return null;
+  const away = Boolean(D.login?.remote), ids = t.offices.filter((o) => o.trusted).map((o) => o.id);
+  const save = (officeTrust, done) => act(() => api("/api/settings", { officeTrust }), done || "Saved.");
+  const row = (o) => {
+    const why = TRUST_WHY[o.why], off = !o.trustable || (away && !o.trusted);
+    return [
+      h("label", { class: "line trust" + (off ? " off" : ""), "data-trust": o.id },
+        h("input", { type: "checkbox", checked: o.trusted, disabled: off, "aria-describedby": why ? "trust-why-" + o.id : off ? "trust-away" : null,
+          onchange: (e) => save(e.target.checked ? [...ids, o.id] : ids.filter((id) => id !== o.id)) }),
+        h("strong", {}, o.name), h("span", { class: "muted small" }, TRUST_KIND[o.kind] || o.kind)),
+      why ? h("div", { class: "why small muted trust-why", id: "trust-why-" + o.id }, h("span", {}, why[0]), h("span", { class: "todo" }, why[1])) : null,
+    ];
+  };
+  return [
+    h("h3", { style: "margin-top:16px", id: "trust" }, "Direct hand-offs between offices"),
+    h("div", { class: "muted small" }, "The leads of the offices ticked here give work to each other directly, and answer each other directly, without asking you. One matter goes back and forth at most " + t.perThread + " times, and at most " + t.perHour + " hand-offs an hour; past that it comes to you as a pass-on card again. Merging, pull requests, sending anything out and deleting still wait for your press. Offices not ticked come to you as a pass-on card, as before."),
+    t.offices.map(row),
+    ids.length === 1 ? h("div", { class: "why small muted" }, "Tick at least two: a hand-off goes from one ticked office to another.") : null,
+    away ? h("div", { class: "why small muted", id: "trust-away" }, "Ticking another office is done on the computer the office runs on: open the office there. Taking a tick away works from here too.") : null,
+    t.custom ? h("div", { class: "row", style: "margin-top:6px" }, h("button", { class: "small", onclick: () => save(null, "Back to the default.") }, "Back to the default"), h("span", { class: "muted small grow" }, "atrium and pi-atrium, when they are teams")) : null,
+    h("div", { class: "row", style: "margin-top:6px" }, h("button", { style: "min-height:40px", onclick: () => toHandoffs() }, "See the hand-offs")),
+  ];
 }
 
 /**

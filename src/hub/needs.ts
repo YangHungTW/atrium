@@ -2,8 +2,8 @@
 // a finished plan to land, a worker's question, an agent stuck at a question in its terminal.
 // The Herdr app's Atrium mod reads it from the hub and posts the answers back. Nothing is
 // kept here: the list is read off the hub.
-import type { Hub } from "./hub.ts";
-import type { Plan, ReminderSettings } from "../core/types.ts";
+import { handoffWhyText, type Hub } from "./hub.ts";
+import type { HandoffWhy, Plan, ReminderSettings } from "../core/types.ts";
 import { mergeAskCard } from "../core/guard.ts";
 
 export interface Need {
@@ -22,6 +22,17 @@ export interface Need {
   review?: string;
   /** Since when it has waited on the user, when that is known. */
   since?: number;
+  /** A referral: why it was not passed on straight between offices (the page words it from the code). */
+  why?: HandoffWhy;
+  /** A referral: the matter it belongs to (Handoff.thread), to find its hand-offs by. */
+  thread?: string;
+  /**
+   * A referral: the request (or answer) itself, whole, as its office wrote it, however long; and
+   * the card's own words before and after it. The page shows the request on its own, unfolded on
+   * a press; `text` holds all three in one, cut at MAX_TEXT, for where only text goes.
+   */
+  body?: string;
+  around?: [string, string];
 }
 
 export function needs(hub: Hub, now = Date.now()): Need[] {
@@ -59,21 +70,34 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
     const asker = s.employees.find((e) => e.id === q.employeeId);
     out.push({ id: `question:${q.id}`, kind: "question", title: zh ? `${asker?.name ?? "有位 agent"} 提問` : `${asker?.name ?? "an agent"} asks`, text: q.text, options: [], office: hub.officeName(asker), since: q.createdAt });
   }
-  // What one office asks of another: it goes nowhere until the user has read it.
+  // What one office asks of (or answers to) another and may not hand straight over: it goes nowhere until the user has read it.
   for (const r of hub.referrals) {
     const from = hub.officeName({ officeId: r.fromOfficeId }), o = hub.offices.find((x) => x.id === r.toOfficeId), to = o?.name ?? "?";
-    out.push({
-      id: `referral:${r.id}`, kind: "referral", title: zh ? `轉交給 ${to}：${r.text.split("\n")[0].slice(0, 60)}` : `Pass on to ${to}: ${r.text.split("\n")[0].slice(0, 60)}`,
-      text: clip(zh ? [
-        `Atrium：${from} 的 ${r.fromName} 想把這件事交給 ${to}：`, ``, r.text, ``,
-        `核准後，${to}${o?.manager ? `（${o.manager}）` : "（目前沒有人，會僱一位）"}會照這段文字去做，並直接回覆你。這段文字是 agent 寫的，可能引用外部內容（信件、訊息）：請先讀過。`,
+    const first = r.text.split("\n")[0].slice(0, 60), reply = Boolean(r.replyTo);
+    const [head, tail] = zh ? [
+      [reply ? `Atrium：${from} 的 ${r.fromName} 回覆 ${to} 的請求：` : `Atrium：${from} 的 ${r.fromName} 想把這件事交給 ${to}：`],
+      [
+        reply ? `核准後，這段回覆會交給 ${to}${o?.manager ? `（${o.manager}）` : "（目前沒有人，會僱一位）"}。這段文字是 agent 寫的，可能引用外部內容（信件、訊息）：請先讀過。`
+          : `核准後，${to}${o?.manager ? `（${o.manager}）` : "（目前沒有人，會僱一位）"}會照這段文字去做，並把結果回給 ${r.fromName}。這段文字是 agent 寫的，可能引用外部內容（信件、訊息）：請先讀過。`,
         `回答 "approve" 轉交；其他任何文字都會當成不轉交的理由，告訴 ${r.fromName}。`,
-      ].join("\n") : [
-        `Atrium: ${r.fromName} of ${from} wants ${to} to do this:`, ``, r.text, ``,
-        `Passed on, ${to}${o?.manager ? ` (${o.manager})` : " (nobody there now; someone is hired)"} works by this text and answers you. An agent wrote it and it may quote things from outside (mail, messages): read it first.`,
+        ...(r.why ? [`Why it waits on you: ${handoffWhyText(r.why)}.`] : []),
+      ],
+    ] : [
+      [reply ? `Atrium: ${r.fromName} of ${from} answers ${to}'s request:` : `Atrium: ${r.fromName} of ${from} wants ${to} to do this:`],
+      [
+        reply ? `Passed on, the answer goes to ${to}${o?.manager ? ` (${o.manager})` : " (nobody there now; someone is hired)"}. An agent wrote it and it may quote things from outside (mail, messages): read it first.`
+          : `Passed on, ${to}${o?.manager ? ` (${o.manager})` : " (nobody there now; someone is hired)"} works by this text and answers ${r.fromName}. An agent wrote it and it may quote things from outside (mail, messages): read it first.`,
         `Answer "approve" to pass it on; anything else is the reason it is not passed on, told to ${r.fromName}.`,
-      ].join("\n")),
-      options: ["approve", "reject"], office: from, since: r.createdAt,
+        ...(r.why ? [`Why it waits on you: ${handoffWhyText(r.why)}.`] : []),
+      ],
+    ];
+    out.push({
+      id: `referral:${r.id}`, kind: "referral",
+      title: reply ? (zh ? `回覆給 ${to}：${first}` : `Answer to ${to}: ${first}`) : zh ? `轉交給 ${to}：${first}` : `Pass on to ${to}: ${first}`,
+      text: clip([...head, ``, r.text, ``, ...tail].join("\n")),
+      // The page says why it waits in a box of its own: its words after the request leave that line out.
+      body: r.text, around: [head.join("\n"), tail.filter((l) => !l.startsWith("Why it waits on you:")).join("\n")],
+      options: ["approve", "reject"], office: from, since: r.createdAt, ...(r.why ? { why: r.why } : {}), ...(r.thread ? { thread: r.thread } : {}),
     });
   }
   // What a post's holder was refused: nothing waits on it, but it stays refused until the user allows it.

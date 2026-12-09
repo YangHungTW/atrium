@@ -91,7 +91,10 @@ test("memory: everyone is given what the user wants known, an office's lead what
   assert.match(hub.remember(lead.id, "x".repeat(13_000)), /Tidy it: call remember again with replace: true/);
   assert.match(hub.remember(lead.id, "Only this.", undefined, true), /memory of shop/);
   assert.equal(hub.memory.offices[shop], "Only this.");
-  assert.match(hub.remember(lead.id, "Everyone: no force-push.", "global"), /everyone in every office/);
+  const everyone = hub.memory.global;
+  assert.match(hub.remember(lead.id, "Everyone: no force-push.", "global"), /^Nothing was kept: only the front desk/);
+  assert.equal(hub.memory.global, everyone, "a lead does not write what everyone is given");
+  hub.remember(desk.id, "Everyone: no force-push.");
 
   // A worker is told what holds for everyone, not the office's own notes, and keeps no memory.
   const w = await hub.hire({ platform: "codex", cwd: "shop", name: "Wim" });

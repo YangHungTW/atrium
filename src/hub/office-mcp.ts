@@ -26,16 +26,22 @@ const SAVE_SKILL = {
 };
 const REMEMBER = {
   name: "remember",
-  description: "Keep a lasting fact for whoever works here next: they start without your memory and are given this. One fact per call, complete in itself.",
-  inputSchema: { type: "object", properties: { text: str, scope: { type: "string", enum: ["office", "global"], description: "office (default): this office's own memory. global: given to everyone in every office; only when the user said so." }, replace: { type: "boolean", description: "true: text replaces the whole memory (to tidy it when it has grown too long)." } }, required: ["text"] },
+  description: "Keep a lasting fact in this office's memory for whoever works here next: they start without your memory and are given this. One fact per call, complete in itself. What everyone in every office should know is kept by the front desk, not here: say it in your answer to the user.",
+  inputSchema: { type: "object", properties: { text: str, replace: { type: "boolean", description: "true: text replaces the whole memory (to tidy it when it has grown too long)." } }, required: ["text"] },
 };
 
-// Other offices. Nothing reaches one of them but through the user.
+// Other offices. Between two teams the user trusts, a request goes straight to the other lead;
+// anything else reaches another office only through the user. Answers go back to who asked.
 const LIST_OFFICES = { name: "list_offices", description: "List the other offices (the teams of the user's projects, their posts) and what each is there for.", inputSchema: { type: "object", properties: {} } };
 const ASK_OFFICE = {
   name: "ask_office",
-  description: "Ask another office to do something that is its to do, not yours. The user reads the request and decides whether it is passed on; the other office then does it and answers the user.",
+  description: "Ask another office to do something that is its to do, not yours. Between two projects' teams the user trusts it goes straight to the other office's lead; otherwise the user reads it first and decides whether it is passed on. The other office then does it and answers you (reply_office), as a new message.",
   inputSchema: { type: "object", properties: { office: { type: "string", description: "The office's name, as list_offices shows it." }, request: { type: "string", description: "What is wanted and why, complete for someone who knows nothing of your work; where a fact comes from (whose mail, which chat)." } }, required: ["office", "request"] },
+};
+const REPLY_OFFICE = {
+  name: "reply_office",
+  description: "Answer the request from another office you are working on now: the answer goes to whoever asked, not to the user. Once per request.",
+  inputSchema: { type: "object", properties: { request: { type: "string", description: "The request's id, as the request gave it." }, text: { type: "string", description: "The answer, complete for whoever asked: what was done or found, and what was not." } }, required: ["request", "text"] },
 };
 
 // The user's accounts and services. The hub keeps what signs them in and decides what each office may do with them.
@@ -76,6 +82,7 @@ const WORKER_TOOLS = [
 const MANAGER_TOOLS = [
   LIST_OFFICES,
   ASK_OFFICE,
+  REPLY_OFFICE,
   CONNECTIONS,
   USE_CONNECTION,
   LIST_COLLEAGUES,
@@ -222,7 +229,7 @@ const DESK_TOOLS = [
   ASK_USER,
 ];
 // Whoever holds a post does the work alone: it answers, asks, remembers.
-const POST_TOOLS = [ANSWER_USER, ASK_USER, REMEMBER, READ_SKILL, SAVE_SKILL, LIST_OFFICES, ASK_OFFICE, CONNECTIONS, USE_CONNECTION];
+const POST_TOOLS = [ANSWER_USER, ASK_USER, REMEMBER, READ_SKILL, SAVE_SKILL, LIST_OFFICES, ASK_OFFICE, REPLY_OFFICE, CONNECTIONS, USE_CONNECTION];
 
 const TOOLS = !AGENT ? [] : ROLE === "desk" ? DESK_TOOLS : ROLE === "post" ? POST_TOOLS : ROLE === "manager" ? MANAGER_TOOLS : WORKER_TOOLS;
 

@@ -12,7 +12,7 @@ import { createReadStream, mkdirSync, readdirSync, readFileSync, statSync } from
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir, hostname, networkInterfaces } from "node:os";
-import { Hub } from "./hub.ts";
+import { DEFAULT_TRUST, Hub } from "./hub.ts";
 import { Store } from "./store.ts";
 import { defaultProjectsRoot } from "./projects.ts";
 import { loadPrices } from "./prices.ts";
@@ -379,8 +379,30 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       // The user's own MCP servers that agents are started with, and where they are written down.
       mcp: { file: mcpPath, servers: Object.keys(f.everyone), postServers: Object.keys(f.posts) },
       platforms: ALL_PLATFORMS.map((id) => ({ id, label: PLATFORM_LABEL[id], unsupported: UNSUPPORTED[id], signIn: SIGN_IN[id], account: accounts.find((a) => a.platform === id) })),
+      trust: trustView(),
     };
   }
+
+  /** Which offices hand work to each other's leads directly; `why`: why one cannot be ticked, as a code the page words. */
+  function trustView() {
+    return {
+      custom: hub.settings.officeTrust !== undefined, perThread: 6, perHour: 10,
+      offices: hub.offices.map((o) => {
+        const kind = o.standing ? "post" : o.group ? "group" : o.team ? "team" : "office";
+        return { id: o.id, name: o.name, kind, trustable: kind === "team", trusted: hub.trusted(o.id), ...(kind === "team" ? {} : { why: kind }) };
+      }),
+    };
+  }
+  /** The offices that would be trusted after `officeTrust` (null: the default) and are not now. */
+  const newlyTrusted = (officeTrust: unknown): string[] => {
+    const before = hub.offices.filter((o) => hub.trusted(o.id)).map((o) => o.id);
+    const after = officeTrust === null ? hub.offices.filter((o) => o.team && !o.standing && !o.group && DEFAULT_TRUST.includes(o.name.toLowerCase())).map((o) => o.id) : Array.isArray(officeTrust) ? officeTrust.map(String) : [];
+    return after.filter((id) => !before.includes(id));
+  };
+  /** Straight from this computer: not from another one, nor through a tunnel or proxy (its headers, or a host other than this computer's own name). */
+  const onThisComputer = (req: IncomingMessage, local: boolean): boolean => local
+    && !FORWARD_HEADERS.some((name) => req.headers[name] !== undefined)
+    && [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`].includes(String(req.headers.host ?? "").trim().toLowerCase());
 
   /** What the panel needs to know besides the needs: the offices, who manages each, and who could be hired as a manager. */
   function officeView() {
@@ -430,6 +452,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       case "cancel_plan": return hub.cancelPlanByManager(agentId, String(args.plan_id ?? ""));
       case "list_offices": return hub.listOffices(agentId);
       case "ask_office": return hub.askOffice(agentId, String(args.office ?? ""), String(args.request ?? ""));
+      case "reply_office": return hub.replyOffice(agentId, String(args.request ?? ""), String(args.text ?? ""));
       // What is shut to the office is noted by the hub itself, on the run it happened in: the answer may not say it.
       case "connections": noteShut(agentId); return deps.connections?.describe(officeOf(agentId)) ?? [];
       case "use_connection": noteShut(agentId, String(args.connection ?? "")); return deps.connections ? deps.connections.call(officeOf(agentId), String(args.connection ?? ""), String(args.tool ?? ""), args.args, ({ connection, text }) => hub.connectionFailed(agentId, connection, text), (connection) => hub.connectionUsed(agentId, connection)) : "no connections configured";
@@ -611,6 +634,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (req.method === "GET" && url.pathname === "/api/record") return json(res, 200, { record: hub.record() });
       if (req.method === "GET" && url.pathname === "/api/routines") return json(res, 200, { routines: hub.routines });
       if (req.method === "GET" && url.pathname === "/api/read") return json(res, 200, { read: hub.read, before: hub.readBefore });
+      if (req.method === "GET" && url.pathname === "/api/handoffs") {
+        const before = Number(url.searchParams.get("before"));
+        return json(res, 200, hub.handoffsView({ office: url.searchParams.get("office") || undefined, before: Number.isFinite(before) && before > 0 ? before : undefined, limit: Number(url.searchParams.get("limit")) || 30 }));
+      }
       if (req.method === "GET" && url.pathname === "/api/memory") return json(res, 200, { memory: hub.memory, skills: hub.skills });
       if (req.method === "GET" && url.pathname === "/api/state") {
         const s = hub.snapshot();
@@ -661,6 +688,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (name === "needs" && id === "answer") { await answerNeed(hub, String(body.id ?? ""), String(body.text ?? "")); return json(res, 200, { ok: true }); }
       if (name === "needs" && id === "dismiss") { hub.dismiss(String(body.id ?? "")); return json(res, 200, { ok: true }); }
       if (name === "settings") {
+        // Trusting an office lets its lead's words reach another team unread: that is chosen on this computer alone; taking trust away, anywhere.
+        if (body && typeof body === "object" && "officeTrust" in body && !onThisComputer(req, local) && newlyTrusted(body.officeTrust).length) return json(res, 403, { ...onlyHere(req, url), error: "offices are trusted only on the computer the office runs on" });
         hub.updateSettings(body);
         // Pi's "signed in" depends on its model's provider: ask again when that may have changed.
         if (body?.platforms) void hub.refreshAccounts(Object.keys(body.platforms).filter((p): p is Platform => ALL_PLATFORMS.includes(p as Platform)));
