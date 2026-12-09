@@ -10,6 +10,7 @@ import { tmp } from "./repo.ts";
  * A stand-in `hc`: keeps its terminals in a JSON file and logs every call (with HC_SESSION).
  * A send makes the agent "working" for two reads of `get`, then "done"; a send to a blocked
  * agent is refused, as hc does. Errors go to stderr as `{error: {kind}}` with hc's exit codes.
+ * A `stuck` agent keeps the next pasted text in its input box until Enter is pressed (`keys … enter`).
  */
 function fakeHc(dir: string, terminals: Record<string, unknown> = {}) {
   const state = join(dir, "state.json"), log = join(dir, "calls.log"), bin = join(dir, "hc");
@@ -47,11 +48,17 @@ if (cmd === "run") {
   if (!t) fail("not_found", 3);
   else if (t.status.state === "blocked" && !fs.existsSync(S + ".answered")) fail("blocked", 9);
   else if (t.deaf > 0) { t.deaf--; save(); out({ sent: true, turn: t.turn ?? 0 }); } // typed into an agent that was not listening
+  else if (t.stuck > 0) { t.stuck--; t.held = "[Pasted text #17 +418 lines]"; t.last = rest[1]; save(); out({ turn: t.turn ?? 0, status: "idle", started: false }); }
   else if (t.slow) { t.lag = t.slow; t.last = rest[1]; save(); out({ sent: true, turn: t.turn ?? 0 }); }
   else { t.status.state = "working"; t.busy = 2; t.last = rest[1]; save(); out({ sent: true, turn: t.turn ?? 0 }); }
 } else if (cmd === "read") {
   const t = st.terminals[rest.at(-1)];
-  process.stdout.write("  # Rules\\n  be brief\\n" + (t && t.last ? "  " + t.last + "\\n" : "") + "\\n● Called 2 MCP tools (office/list_projects)\\n• Did the work.\\n\\n────────\\n› Ask Codex to do anything\\n────────\\n? for shortcuts\\n");
+  process.stdout.write("  # Rules\\n  be brief\\n" + (t && t.last && !t.held ? "  " + t.last + "\\n" : "") + "\\n● Called 2 MCP tools (office/list_projects)\\n• Did the work.\\n\\n────────\\n› " + (t && t.held ? t.held : "Ask Codex to do anything") + "\\n────────\\n? for shortcuts\\n");
+}
+else if (cmd === "keys") {
+  const t = st.terminals[rest[0]];
+  if (t && t.held && rest[1] === "enter") { t.held = undefined; t.status.state = "working"; t.busy = 2; }
+  save(); out({});
 }
 else if (cmd === "kill") { const t = st.terminals[rest[0]]; if (t) { t.state = "finished"; t.status = null; } save(); out({}); }
 else if (cmd === "rm") { delete st.terminals[rest[0]]; save(); out({}); }
@@ -259,5 +266,68 @@ console.log(JSON.stringify({ ok: true }));
     ["do", "tab.rename", "--id", "kai-fa6592", "--name", "Kai"],
     ["do", "space.rename", "--id", "atrium-demo", "--name", "demo"],
   ]);
+  a.detach();
+});
+
+test("a second prompt waits for the agent's turn before it to end, also when hc said the agent stopped while it still works", async () => {
+  const dir = tmp(), h = fakeHc(dir);
+  const a = new HcAdapter("claude", { app: false, bin: h.bin, dir, pollMs: 20 });
+  const events: AgentEvent[] = [];
+  const sendsAtDone: number[] = [];
+  a.on((e) => { events.push(e); if (e.type === "done") sendsAtDone.push(h.calls().filter((c) => c.args[0] === "send").length); });
+  await a.start(options("/work/demo"));
+  h.set("kai-fa6592", { slow: 1 });
+  const first = a.prompt("Task c-p2");
+  await first;
+  h.set("kai-fa6592", { slow: 0, busy: 15 }); // a long first turn
+  const second = a.prompt("Task c-p4");
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(h.calls().filter((c) => c.args[0] === "send").length, 1, "nothing is typed into a turn that is going");
+  await second;
+  await until(() => events.filter((e) => e.type === "done").length === 2);
+  assert.deepEqual(sendsAtDone, [1, 2], "the second prompt went in only after the first turn had ended");
+  assert.equal(h.state().terminals["kai-fa6592"].last, "Task c-p4");
+
+  // The turn is over for the adapter, but the agent still works (it said it stopped between two steps).
+  h.set("kai-fa6592", { status: { state: "working" }, busy: 10 });
+  const third = a.prompt("Task c-p5");
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(h.calls().filter((c) => c.args[0] === "send").length, 2, "not while the agent works");
+  await third;
+  await until(() => events.filter((e) => e.type === "done").length === 3);
+  assert.equal(h.state().terminals["kai-fa6592"].last, "Task c-p5");
+  a.detach();
+});
+
+test("a prompt left in the agent's input box after its paste is submitted with Enter, not pasted again", async () => {
+  const dir = tmp(), h = fakeHc(dir);
+  const a = new HcAdapter("claude", { app: false, bin: h.bin, dir, pollMs: 20, resendMs: 100 });
+  const events: AgentEvent[] = [];
+  a.on((e) => events.push(e));
+  await a.start(options("/work/demo"));
+  h.set("kai-fa6592", { stuck: 1 });
+  await a.prompt("# Task\nc-p4: check the fix");
+  await until(() => events.some((e) => e.type === "done"));
+  assert.deepEqual(events.find((e) => e.type === "done"), { type: "done", stopReason: "end_turn" });
+  assert.equal(h.calls().filter((c) => c.args[0] === "send").length, 1, "pasted once");
+  assert.ok(h.calls().some((c) => c.args[0] === "keys" && c.args.at(-1) === "enter"), "Enter pressed");
+  assert.ok(events.some((e) => e.type === "log" && /left the prompt in its input box/.test(e.message)));
+  assert.equal(h.state().terminals["kai-fa6592"].held, undefined, "the input box is empty");
+  a.detach();
+});
+
+test("a prompt still in the input box when the agent never worked is submitted with Enter at the resend, not stacked", async () => {
+  const dir = tmp(), h = fakeHc(dir);
+  const a = new HcAdapter("claude", { app: false, bin: h.bin, dir, pollMs: 20, resendMs: 100 });
+  const events: AgentEvent[] = [];
+  a.on((e) => events.push(e));
+  await a.start(options("/work/demo"));
+  // The agent did not show the paste yet right after the send: the box fills in afterwards.
+  h.set("kai-fa6592", { deaf: 1 });
+  await a.prompt("c-p4: check the fix");
+  h.set("kai-fa6592", { held: "[Pasted text #12 +418 lines]" });
+  await until(() => events.some((e) => e.type === "done"));
+  assert.equal(h.calls().filter((c) => c.args[0] === "send").length, 1, "not pasted a second time");
+  assert.ok(h.calls().some((c) => c.args[0] === "keys"));
   a.detach();
 });

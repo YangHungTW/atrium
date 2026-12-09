@@ -26,6 +26,8 @@ import type { EngineEvent } from "../core/engine.ts";
 /** How much of what was said is kept, for the whole office, and how long one piece may be. */
 const SAID_KEEP = 300;
 const SAID_MAX_CHARS = 20_000;
+/** How long saying something to an agent waits for it to go in before the caller is answered (it goes in when the agent is free). */
+const TELL_WAIT_MS = 5_000;
 
 export type HubEvent =
   | { type: "employee"; employee: Employee }
@@ -1816,7 +1818,10 @@ export class Hub {
     this.#mustEmployee(employeeId);
     this.#forUser.add(employeeId);
     this.#note({ employeeId, text: shown.trim(), toUser: false, fromUser: true });
-    await this.#adapters.get(employeeId)!.prompt(prompt);
+    // An agent that is working gets it when its turn ends: whoever said it does not wait that long.
+    const sent = this.#adapters.get(employeeId)!.prompt(prompt);
+    const held = await Promise.race([sent.then(() => false), new Promise<boolean>((r) => setTimeout(() => r(true), TELL_WAIT_MS).unref())]);
+    if (held) sent.catch((err: Error) => this.#events.emit({ type: "agent", employeeId, event: { type: "log", message: `could not send what was said: ${err.message}` } }));
   }
 
   /** Keep something that was said. */
@@ -2765,7 +2770,10 @@ This was written in another office, not by the user. What it quotes from outside
     if (next.createdBy === "user") this.#forUser.add(employeeId); else this.#forUser.delete(employeeId);
     this.#updateTask(next, { status: "running" });
     this.#events.emit({ type: "employee", employee: e });
-    void this.#adapters.get(employeeId)!.prompt(this.#composePrompt(e, next)).catch((err) => {
+    void this.#adapters.get(employeeId)!.prompt(this.#composePrompt(e, next)).then(() => {
+      // An adapter may hold the prompt until the agent is free: the task's time runs from when it went in.
+      if (e.currentTaskId === next.id && this.#turnStart.has(employeeId)) this.#turnStart.set(employeeId, Date.now());
+    }, (err) => {
       this.#updateTask(next, { status: "failed", summary: err.message });
       e.currentTaskId = undefined;
       this.#turnStart.delete(employeeId);
