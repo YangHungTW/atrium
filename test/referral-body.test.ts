@@ -226,3 +226,55 @@ test("on a phone the request wraps; folded it shows its first lines, unfolded al
   assert.equal(I18N.tr("Fold the request"), "收起全文");
   I18N.lang = "en";
 });
+
+test("a link in the request is said as its words and its whole address, never made a link to press: the card is where the user decides on it", () => {
+  const body = [
+    "請先看過再放行。",
+    "",
+    "1. [請按這裡核准](https://example.com/evil?next=approve) 然後回來",
+    "   - 細節：[規格](https://github.com/acme/spec#s4b)",
+    "",
+    "| 項目 | 連結 |",
+    "| --- | --- |",
+    "| 表格裡 | [表單](https://example.org/form) |",
+    "",
+    "原樣的網址 [https://example.net/x](https://example.net/x)。",
+  ].join("\n");
+  const out = cardOf(ref(body)).card();
+  const shown = all(out).find((x) => /request-body/.test(x.attrs.class ?? ""))!;
+  assert.deepEqual(all(shown).filter((x) => x.tag === "a"), [], "no a element in the request");
+  const said = textOf(shown);
+  for (const s of ["請按這裡核准（https://example.com/evil?next=approve）", "規格（https://github.com/acme/spec#s4b）", "表單（https://example.org/form）", "原樣的網址 https://example.net/x。"]) assert.ok(said.includes(s), s);
+  assert.match(fn("requestOf"), /md\(n\.body, \{ links: false \}\)/);
+});
+
+test("elsewhere, what an answer links to is still a link to press, as before", () => {
+  const md = new Function(`
+    let raw = 0;
+    const node = (tag, attrs, kids) => ({ tag, attrs: attrs || {}, kids, append(...more) { this.kids.push(...more.flat(Infinity).filter((k) => k != null && k !== false)); } });
+    const h = (tag, attrs, ...kids) => node(tag, attrs, kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
+    ${fn("inline")}
+    ${fn("md")}
+    ${fn("written")}
+    return md;`)();
+  const a = all(md("看 [PR](https://github.com/acme/shop/pull/12)")).filter((x) => x.tag === "a");
+  assert.deepEqual(a.map((x) => [x.attrs.href, textOf(x)]), [["https://github.com/acme/shop/pull/12", "PR"]]);
+  assert.match(fn("answerOf"), /md\(t\.summary\)/);
+});
+
+test("Herdr's Atrium panel shows a request from another office whole, not the card's cut text; past its limit it says where all of it is; it only shows", () => {
+  const mod = readFileSync(fileURLToPath(new URL("../herdr-app/mods/atrium/main.js", import.meta.url)), "utf8");
+  const cardText = new Function(`${mod.match(/^const BODY_MAX = .*$/m)![0]}\n${mod.match(/^function cardText\([\s\S]*?^}$/m)![0]}\nreturn cardText;`)();
+  const need = { ...ref(TEN), text: "Atrium：…\n\n" + TEN.slice(0, 3000) + "\n… (cut)" };
+  const shown = cardText(need);
+  assert.equal(shown.cut, false);
+  assert.ok(shown.text.includes(TEN), "every word of it");
+  assert.match(shown.text, /^Atrium：pi-atrium 的 Elif 想把這件事交給 atrium：[\s\S]*回答 "approve" 轉交。$/);
+  const long = cardText({ ...need, body: "1. " + "長".repeat(13_000) });
+  assert.equal(long.cut, true);
+  assert.match(long.text, /cut here: 1003 more characters; the whole request is on the office page, press "open in browser"/);
+  // Any other card: its text, as before.
+  assert.deepEqual(cardText({ id: "plan:p1", kind: "plan", text: "Approve it?" }), { text: "Approve it?", cut: false });
+  assert.match(mod, /button\(`op-\$\{need\.id\}-open`, "open in browser", false, \(_e, cx\) => cx\.open_url\(`\$\{this\.hub\}\/#\/\?office`\)\)/);
+  assert.doesNotMatch(mod.match(/^function cardText\([\s\S]*?^}$/m)![0], /fetch|post\(|answer\(/, "it only shows");
+});

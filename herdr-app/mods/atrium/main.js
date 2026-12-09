@@ -15,6 +15,19 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, theme, notify, checking } from "herdr";
 
 const EVERY = 3000;
+/**
+ * What a card says, for the panel: a request from another office (`body`) whole, with the card's own
+ * words around it, up to BODY_MAX characters; past that, cut here and said where all of it is. Any
+ * other card's text as the hub gives it. Only shown: nothing here answers or sends.
+ */
+const BODY_MAX = 12000;
+function cardText(need) {
+  if (typeof need.body !== "string") return { text: need.text, cut: false };
+  const cut = need.body.length > BODY_MAX;
+  const body = cut ? `${need.body.slice(0, BODY_MAX)}\n… (cut here: ${need.body.length - BODY_MAX} more characters; the whole request is on the office page, press "open in browser")` : need.body;
+  return { text: [need.around?.[0], "", body, "", need.around?.[1]].filter((x) => x !== undefined && x !== null).join("\n").trim(), cut };
+}
+
 const KIND = { plan: "PLAN", land: "LAND", question: "ASKS", waiting: "WAITS", stuck: "STUCK", pr: "PR", setup: "SET UP", referral: "PASS ON", refused: "REFUSED" };
 const PLATFORMS = ["claude", "codex", "agy", "pi"];
 const ROLES = ["manager", "worker", "checker"];
@@ -238,8 +251,12 @@ export default class Atrium extends View {
       .hover((s) => s.opacity(0.85)).on_click(action).child(text);
 
     const detail = (need) => v_flex().gap(8).px(10).pb(10)
-      .child(v_flex().id(`op-text-${need.id}`).max_h(180).overflow_y_scroll().p(8).rounded(6).bg(t.background).text_size(11.5).text_color(t.muted)
-        .children(need.text.split("\n").map((line) => div().min_h(15).child(line))))
+      .child(v_flex().id(`op-text-${need.id}`).max_h(need.body ? 320 : 180).overflow_y_scroll().p(8).rounded(6).bg(t.background).text_size(11.5).text_color(t.muted)
+        .children(cardText(need).text.split("\n").map((line) => div().min_h(15).child(line))))
+      // A request from another office is read whole on the office page too (folded there, with "Show the whole request").
+      .when(Boolean(need.body), (el) => el.child(h_flex().gap(6).items_center()
+        .child(div().text_size(11).text_color(t.dim).child(cardText(need).cut ? "Cut short here: read all of it on the office page." : "Also on the office page, with its lists as lists."))
+        .child(button(`op-${need.id}-open`, "open in browser", false, (_e, cx) => cx.open_url(`${this.hub}/#/?office`)))))
       .child(h_flex().gap(6).flex_wrap().items_center()
         .children(need.options.map((o, i) => button(`op-${need.id}-${o}`, this.busy === need.id ? "…" : o, i === 0, (_e, cx) => {
           // "reject" alone says nothing to the manager: it needs the reason typed below.
