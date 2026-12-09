@@ -259,6 +259,12 @@ export interface Task {
   forTask?: string;
   /** The message in the conversation the user replied to with this one, as it was when they did. */
   replyTo?: ReplyTo;
+  /**
+   * Given by another office (a Handoff): which one, so that it is answered with reply_office.
+   * `outside`: it came from beyond the trusted teams (a post, an office the user does not trust),
+   * so what follows from it goes through the user again. `reply`: it is itself the answer.
+   */
+  handoff?: { id: string; thread: string; round: number; fromOfficeId: string; fromId: string; fromName: string; outside?: boolean; reply?: boolean; replied?: boolean; forTask?: string };
   /** Set when the task is one item of a scheduled plan. */
   planId?: string;
   itemId?: string;
@@ -704,6 +710,65 @@ export interface Referral {
   /** User attachments carried from the asking office's task into the receiving office's task. */
   attachments?: Attachment[];
   createdAt: number;
+  /** The matter it belongs to (Handoff.thread) and which ask of it this is, from 1. Absent on one kept from before. */
+  thread?: string;
+  round?: number;
+  /** A reply to this request (its id) rather than a request of its own. */
+  replyTo?: string;
+  /** Why it waits on the user rather than going straight to the other office. */
+  why?: HandoffWhy;
+  /** The user's request the asker was answering, which a reply comes back to. */
+  forTask?: string;
+}
+
+/**
+ * Why a hand-off between offices waits on the user (a Referral) instead of going straight to the
+ * other lead: one of the offices is not a trusted team, it carries the user's files, the matter
+ * has gone back and forth too often or the two offices too often this hour, what is passed on
+ * came from outside the trusted teams, or nobody could be staffed to take it.
+ */
+export interface HandoffWhy {
+  code: "untrusted" | "attachments" | "thread" | "hour" | "outside" | "no-lead";
+  /** thread: which ask of the matter this is. */
+  round?: number;
+  /** thread, hour: the limit that was reached. */
+  limit?: number;
+  /** hour: how many went straight between the two offices in the last hour. */
+  count?: number;
+  /** hour: when the oldest of those leaves the hour (hub time). */
+  until?: number;
+  /** untrusted: the office that is not trusted, by name. */
+  office?: string;
+}
+
+/**
+ * One hand-off between offices, as the user reads it afterwards: who gave what to whom and when,
+ * whether it went straight (two trusted teams) or through the user, and what became of it.
+ */
+export interface Handoff {
+  id: string;
+  at: number;
+  kind: "ask" | "reply";
+  via: "direct" | "card";
+  status: "delivered" | "waiting" | "declined" | "failed";
+  why?: HandoffWhy;
+  /** The matter it belongs to: an ask made while working on a hand-off carries that one's on. */
+  thread: string;
+  /** Which ask of the thread this is (a reply has the round of the ask it answers), from 1. */
+  round: number;
+  /** A reply: the ask it answers. */
+  requestId?: string;
+  fromOfficeId: string;
+  fromOffice: string;
+  fromName: string;
+  toOfficeId: string;
+  toOffice: string;
+  /** The lead it was given to, once it was. */
+  toName?: string;
+  /** What was asked or answered, secrets blanked out. */
+  text: string;
+  /** How many of the user's files went with it. */
+  attachments?: number;
 }
 
 /**

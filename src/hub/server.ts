@@ -452,6 +452,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       case "cancel_plan": return hub.cancelPlanByManager(agentId, String(args.plan_id ?? ""));
       case "list_offices": return hub.listOffices(agentId);
       case "ask_office": return hub.askOffice(agentId, String(args.office ?? ""), String(args.request ?? ""));
+      case "reply_office": return hub.replyOffice(agentId, String(args.request ?? ""), String(args.text ?? ""));
       // What is shut to the office is noted by the hub itself, on the run it happened in: the answer may not say it.
       case "connections": noteShut(agentId); return deps.connections?.describe(officeOf(agentId)) ?? [];
       case "use_connection": noteShut(agentId, String(args.connection ?? "")); return deps.connections ? deps.connections.call(officeOf(agentId), String(args.connection ?? ""), String(args.tool ?? ""), args.args, ({ connection, text }) => hub.connectionFailed(agentId, connection, text), (connection) => hub.connectionUsed(agentId, connection)) : "no connections configured";
@@ -633,6 +634,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (req.method === "GET" && url.pathname === "/api/record") return json(res, 200, { record: hub.record() });
       if (req.method === "GET" && url.pathname === "/api/routines") return json(res, 200, { routines: hub.routines });
       if (req.method === "GET" && url.pathname === "/api/read") return json(res, 200, { read: hub.read, before: hub.readBefore });
+      if (req.method === "GET" && url.pathname === "/api/handoffs") {
+        const before = Number(url.searchParams.get("before"));
+        return json(res, 200, hub.handoffsView({ office: url.searchParams.get("office") || undefined, before: Number.isFinite(before) && before > 0 ? before : undefined, limit: Number(url.searchParams.get("limit")) || 30 }));
+      }
       if (req.method === "GET" && url.pathname === "/api/memory") return json(res, 200, { memory: hub.memory, skills: hub.skills });
       if (req.method === "GET" && url.pathname === "/api/state") {
         const s = hub.snapshot();
