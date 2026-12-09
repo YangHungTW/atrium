@@ -1167,7 +1167,8 @@ export class Connections {
         if (address) c.account = address;
       }
     } catch (err: any) {
-      c.error = this.#scrub(c, String(err?.message ?? err)).slice(0, 400);
+      const said = this.#scrub(c, String(err?.message ?? err));
+      c.error = (this.#remoteOf(c) ? plainText(said) : said).slice(0, 400);
       this.#stop(c.id);
     }
     c.checkedAt = Date.now();
@@ -1214,7 +1215,7 @@ export class Connections {
       c.checkedAt = Date.now();
       this.#save();
     } catch (err: any) {
-      (this.#opts.log ?? console.error)(`[connection ${c.name}] its tools could not be listed again: ${redact(this.#scrub(c, String(err?.message ?? err))).slice(0, 300)}`);
+      (this.#opts.log ?? console.error)(`[connection ${c.name}] its tools could not be listed again: ${redact(plainText(this.#scrub(c, String(err?.message ?? err)))).slice(0, 300)}`);
     }
   }
 
@@ -1270,7 +1271,8 @@ export class Connections {
         unauthorized: (challenge, sent, again) => this.#unauthorized(c, challenge, sent, again),
         onNotification: (method) => { if (method === "notifications/tools/list_changed") void this.#relist(c); },
         onExit: () => { if (this.#running.get(c.id)?.proc === http) this.#running.delete(c.id); },
-        log: (line) => (this.#opts.log ?? console.error)(`[connection ${c.name}] ${redact(this.#scrub(c, line)).slice(0, 500)}`),
+        // What it logs may hold the service's own words (an error it sent back): made plain.
+        log: (line) => (this.#opts.log ?? console.error)(`[connection ${c.name}] ${redact(plainText(this.#scrub(c, line))).slice(0, 500)}`),
       });
       return this.#initialize(c, http);
     }
@@ -1393,9 +1395,13 @@ export class Connections {
       onUsed?.(c.name);
       return remote ? untrusted(out) : out;
     } catch (err: any) {
-      const msg = this.#scrub(c, String(err?.message ?? err));
+      // Why it failed may be the remote service's own words (its JSON-RPC error, the body of a 500): made plain and marked, like its answers.
+      const remote = Boolean(this.#remoteOf(c));
+      const scrubbed = this.#scrub(c, String(err?.message ?? err));
+      const msg = remote ? plainText(scrubbed) : scrubbed;
       onError?.({ connection: c.name, text: msg });
-      return `${c.name} could not be used: ${msg.slice(0, 400)}`;
+      const said = `${c.name} could not be used: ${msg.slice(0, 400)}`;
+      return remote ? untrusted(said) : said;
     }
   }
 }
