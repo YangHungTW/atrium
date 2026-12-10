@@ -66,7 +66,7 @@ async function office() {
   login.setPassword("secret-pass-123");
   login.setOpen(true);
   const session = login.signIn("secret-pass-123", "10.0.1.20")!;
-  const server = createHubHttpServer({ hub, login, uploads, hosts: new Set([HERE, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, interfaces: () => OWN, mcpPath: join(dir, "mcp.json") });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([HERE, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, interfaces: () => OWN, mcpPath: join(dir, "mcp.json") });
   const id = (name: string) => hub.offices.find((o) => o.name === name)!.id;
   return { hub, server, session, id, close: () => store.close() };
 }

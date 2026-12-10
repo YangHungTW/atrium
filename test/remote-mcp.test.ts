@@ -211,7 +211,7 @@ test("added only on this computer: from a NAS on the home network, signed in, it
   login.setPassword("secret-pass-123");
   login.setOpen(true);
   const session = login.signIn("secret-pass-123", "10.0.1.20")!;
-  const server = createHubHttpServer({ hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections: x.c, interfaces: () => OWN });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections: x.c, interfaces: () => OWN });
   try {
     const body = { source: "remote", name: "items", url: "https://mcp.example.com/mcp", transport: "http" };
     const far = await ask(server, { path: "/api/connections", from: NAS, host: `10.0.1.3:${PORT}`, cookie: session, body });

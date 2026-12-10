@@ -82,6 +82,7 @@ function office(label: string | null = "com.example.atrium.hub", boot?: Boot) {
   const session = login.signIn("secret-pass-123", "10.0.1.47")!;
   const stops: number[] = [];
   const server = createHubHttpServer({
+    localAuth: "trust",
     hub, login, uploads, hosts: new Set([LOCAL_HOST, `localhost:${PORT}`, PUBLIC_HOST]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT,
     interfaces: () => OWN, proxies: new Set(["10.0.1.2"]), isLocal: (a) => a === HERE, isStale: () => false, boot,
     restart: { label: label ?? undefined, stop: () => { stops.push(Date.now()); } },

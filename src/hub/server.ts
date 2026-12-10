@@ -24,7 +24,7 @@ import { HcAdapter } from "../adapters/hc.ts";
 import { agyHasOffice } from "../adapters/launch.ts";
 import { answerNeed, needs, pending, pendingView, Reminders, reminderText } from "./needs.ts";
 import { listReviews, reviewOf } from "./review.ts";
-import { FORWARD_HEADERS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
+import { FORWARD_HEADERS, HERE_COOKIE, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
 import { Terminals } from "./term.ts";
 import { Connections, impactOf, kinds, widens, type Launch } from "./connect.ts";
 import { previewFolder } from "./plugin-folder.ts";
@@ -91,6 +91,8 @@ const VENDOR_TYPES: Record<string, string> = { js: "text/javascript; charset=utf
 export const PAGE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' blob:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 export const MAX_JSON_BYTES = 1024 * 1024;
 const UPLOAD_IDLE_MS = 60_000;
+/** How often a page may have this computer's browser opened with a one-time code. */
+const HERE_EVERY_MS = 30_000;
 
 // The office as a picture is drawn from the sprites of the Office mod installed in the Herdr
 // app on this computer (github.com/DustyPolk/herdr-office): the hub hands them to its own
@@ -256,6 +258,14 @@ export interface HubHttpDeps {
   mcpPath?: string;
   relisten?: () => void;
   isLocal?: (addr: string | undefined) => boolean;
+  /**
+   * What a request straight from this computer needs to decide something (POST, DELETE, an
+   * agent's terminal, an attachment): "session", a session of this computer's browser or of the
+   * password (the default); "trust", none, as before there were sessions here (tests of other things).
+   */
+  localAuth?: "session" | "trust";
+  /** Opens this computer's browser at a URL: how a one-time code reaches it (POST /api/login/here). */
+  openHere?: (url: string) => void;
   /** The addresses this computer has on its networks (default: what the system reports). */
   interfaces?: () => OwnAddress[];
   /** Where a tunnel or proxy reaches the hub from (ATRIUM_PROXIES): never taken for a device on the network. */
@@ -284,7 +294,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   const uploadIdleMs = deps.uploadIdleMs ?? UPLOAD_IDLE_MS;
   const checkStale = deps.isStale ?? createStaleChecker();
   const boot: Boot = deps.boot ?? { bootId: randomUUID(), pid: process.pid, startedAt: Date.now() };
+  const localAuth = deps.localAuth ?? "session";
   let restarting = false;
+  /** When this computer's browser was last opened with a code: not more often than HERE_EVERY_MS. */
+  let openedHere = 0;
 
   /** The pages' translations, ending with the language now in use. */
   function i18n(res: ServerResponse): void {
@@ -292,11 +305,32 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     res.end(`${readFileSync(I18N_SCRIPT, "utf8")}\nI18N.lang = ${JSON.stringify(hub.settings.language)};\n`);
   }
 
-  /** What a screen shows about being reached from elsewhere; the addresses only to this computer. */
-  function loginView(local: boolean) {
+  /** What a screen shows about being reached from elsewhere; the addresses only to this computer. `signedIn`: whether this request's session holds. */
+  function loginView(local: boolean, signedIn: boolean) {
     const addresses = local ? [`${hostname().replace(/\.local$/, "")}.local`, ...Object.values(networkInterfaces()).flat().filter((n) => n && !n.internal && n.family === "IPv4").map((n) => n!.address)].map((h) => `http://${h}:${port}/`) : [];
-    return { remote: !local, hasPassword: login.hasPassword, open: login.open, addresses };
+    return { remote: !local, hasPassword: login.hasPassword, open: login.open, addresses, signedIn };
   }
+
+  /** The cookie of this computer's browser: one per port, since a browser keeps 127.0.0.1's cookies for every port alike (a test hub must not end the office's). */
+  const hereCookie = (req: IncomingMessage) => `${HERE_COOKIE}_${req.socket.localPort ?? port}`;
+  /**
+   * Whether a request from this computer is signed in: by its browser's cookie, straight (not
+   * through a tunnel or proxy on it), or by the password's session, however it came.
+   */
+  const signedHere = (req: IncomingMessage): boolean =>
+    (!viaProxy(req) && login.signedInHere(cookieOf(req.headers.cookie, hereCookie(req)))) || login.signedInHere(cookieOf(req.headers.cookie, SESSION_COOKIE));
+  /**
+   * Whether a request from this computer decides something, and so needs a session: every POST
+   * and DELETE, an agent's terminal and an attachment. Not the agents' own office tools (they
+   * have no browser; B), what only reads, the pages, and signing in.
+   */
+  const decides = (req: IncomingMessage, url: URL): boolean => {
+    const path = url.pathname;
+    if (path.startsWith("/api/office/")) return false;
+    if (req.method === "POST" && ["/api/login", "/api/login/here", "/api/login/here/use"].includes(path)) return false;
+    if (req.method === "GET" || req.method === "HEAD") return path.startsWith("/api/term/") || path.startsWith("/api/uploads/");
+    return true;
+  };
 
   /**
    * What a request refused as not from this computer is told: why, and the address to open on it.
@@ -519,20 +553,58 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         // of those, only who uses one may be set from elsewhere, and only from this computer's own network.
         if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || pluginHere(req, url) || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname))) return json(res, 403, onlyHere(req, url));
       }
-      // Connecting, testing, signing in and dropping a connection are this computer's own: not
-      // through a tunnel on it either (one added later would otherwise reach them as loopback).
-      if (local && (pluginHere(req, url) || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname))) && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
-      if (req.method === "GET" && url.pathname === "/api/login") return json(res, 200, loginView(local));
+      if (local) {
+        // Connecting, testing, signing in and dropping a connection are this computer's own: not
+        // through a tunnel on it either (one added later would otherwise reach them as loopback).
+        if ((pluginHere(req, url) || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname))) && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
+        // A one-time code is handed to this computer's browser alone: asked for and used straight, not through a tunnel.
+        if (req.method === "POST" && url.pathname.startsWith("/api/login/here") && viaProxy(req)) return json(res, 403, { error: "this computer's browser signs in on this computer itself", why: "proxy" });
+        // On this computer too, what decides is the user's, in a browser signed in: not a program that happens to run here.
+        if (localAuth === "session" && decides(req, url) && !signedHere(req)) return json(res, 401, { error: "sign in on this computer first: open the office here, or sign in with the password", why: "here" });
+        if (req.method === "GET" && url.pathname === "/login") {
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+          return void res.end(readFileSync(LOGIN_PAGE));
+        }
+        // This computer's browser opened with a one-time code: what is answered never holds the code.
+        if (req.method === "POST" && url.pathname === "/api/login/here") {
+          if (!deps.openHere) return json(res, 409, { error: "this hub cannot open a browser: sign in with the password", why: "no-browser" });
+          const wait = openedHere + HERE_EVERY_MS - Date.now();
+          if (wait > 0) return json(res, 429, { error: `a browser was opened a moment ago: wait ${Math.ceil(wait / 1000)} s`, why: "wait" });
+          openedHere = Date.now();
+          deps.openHere(`http://127.0.0.1:${req.socket.localPort ?? port}/login#here=${login.newCode()}`);
+          return json(res, 202, { ok: true });
+        }
+        if (req.method === "POST" && url.pathname === "/api/login/here/use") {
+          const token = login.useCode(String((await readJson(req)).code ?? ""));
+          if (!token) return json(res, 401, { error: "that code does not sign in now: open the office here again", why: "code" });
+          res.setHeader("set-cookie", `${hereCookie(req)}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}`);
+          return json(res, 200, { ok: true });
+        }
+        // The password signs in here too, whether or not other computers are let in (a browser reaching this computer through an SSH tunnel).
+        if (req.method === "POST" && url.pathname === "/api/login") {
+          const from = req.socket.remoteAddress ?? "", wait = login.mustWait(from);
+          if (wait) return json(res, 429, { error: `too many wrong passwords: wait ${Math.ceil(wait / 60)} min` });
+          const token = login.signIn(String((await readJson(req)).password ?? ""), from, { here: true });
+          if (!token) return json(res, 401, { error: login.hasPassword ? "wrong password" : "no password is set" });
+          res.setHeader("set-cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}${secure}`);
+          return json(res, 200, { ok: true });
+        }
+      }
+      if (req.method === "GET" && url.pathname === "/api/login") return json(res, 200, loginView(local, local ? signedHere(req) : login.signedIn(session)));
       if (req.method === "POST" && url.pathname === "/api/login/out") {
         login.signOut(session);
         res.setHeader("set-cookie", `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`);
+        if (local) {
+          login.signOut(cookieOf(req.headers.cookie, hereCookie(req)));
+          res.appendHeader("set-cookie", `${hereCookie(req)}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+        }
         return json(res, 200, { ok: true });
       }
       if (req.method === "POST" && url.pathname === "/api/login/set") {
         const body = await readJson(req);
         if (typeof body.password === "string" && body.password) login.setPassword(body.password);
         if (typeof body.open === "boolean") login.setOpen(body.open);
-        json(res, 200, loginView(true));
+        json(res, 200, loginView(true, true));
         return void deps.relisten?.();
       }
       // Uploaded attachments: raw-byte streaming upload, safe retrieval, and unattached deletion.
@@ -924,7 +996,9 @@ function startMain(): void {
   } catch (err: any) { console.error(err?.message ?? err); }
 
   const plugins = new Plugins({ store, connections, signOut: (id) => oauth.revoke(id) });
-  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: proxiesOf(process.env.ATRIUM_PROXIES), restart: { label: launchdLabel(), stop } });
+  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: proxiesOf(process.env.ATRIUM_PROXIES), restart: { label: launchdLabel(), stop },
+    // A one-time code reaches this computer's browser only: in the URL it is opened at (the default browser).
+    openHere: (url) => execFile("/usr/bin/open", [url], () => {}) });
 
   server.on("error", (e: any) => {
     console.error(e?.code === "EADDRINUSE" ? `Port ${PORT} is taken (another hub, or another program): stop it, or set ATRIUM_PORT.` : `The hub could not listen: ${e?.message ?? e}`);

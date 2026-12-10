@@ -31,6 +31,7 @@ async function hubServer() {
   const at = { from: undefined as string | undefined };
   const hosts = new Set<string>();
   const server = createHubHttpServer({
+    localAuth: "trust",
     hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0,
     isLocal: (addr) => isLoopback(at.from ?? addr),
     interfaces: () => [{ address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false }],

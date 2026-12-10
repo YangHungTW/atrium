@@ -1,12 +1,11 @@
-// Who may use the hub from another computer. The hub was made for one computer: whatever
-// reaches it over loopback (a browser here, an agent's office tools, an SSH tunnel) is the
-// user. Opened to the network it asks everyone else for a password first, since whoever
-// reaches it can have agents run commands on this computer.
+// Who may use the hub. The hub was made for one computer, and opened to the network it asks
+// everyone else for a password first, since whoever reaches it can have agents run commands on
+// this computer.
 //
-// On this computer too, what decides (approving, landing, the settings) is for the user, not
-// for a program that happens to run here: a browser on it is signed in by a one-time code the
-// hub hands it when it opens the page (a URL only this computer's browser is given), or by the
-// password where there is one.
+// On this computer too, what decides (approving, landing, the settings, a terminal) is for the
+// user, not for a program that happens to run here (an agent's shell): a browser on it is
+// signed in by a one-time code the hub hands it in the URL it opens it at, or by the password
+// where there is one (a browser through an SSH tunnel). The agents' office tools need neither.
 //
 // Kept in one file beside the data, readable by the user alone: the password as a salted
 // scrypt hash, whether the network is let in, and the sessions (hashed, so that the file
@@ -212,6 +211,8 @@ export function proxiesOf(text: string | undefined): Set<string> {
 }
 
 export const SESSION_COOKIE = "atrium_session";
+/** The cookie of this computer's browser, signed in by a one-time code; its name ends with the hub's port (`atrium_here_4800`). */
+export const HERE_COOKIE = "atrium_here";
 export const SESSION_SECONDS = SESSION_MS / 1000;
 
 export function cookieOf(header: string | undefined, name: string): string | undefined {

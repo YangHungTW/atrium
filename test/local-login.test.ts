@@ -1,9 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Hub } from "../src/hub/hub.ts";
 import { CODE_MS, Login } from "../src/hub/login.ts";
+import { createHubHttpServer } from "../src/hub/server.ts";
+import { Store } from "../src/hub/store.ts";
+import { Uploads } from "../src/hub/uploads.ts";
 
 const file = () => join(mkdtempSync(join(tmpdir(), "atrium-local-login-")), "login.json");
 const DAY = 24 * 3600_000;
@@ -87,4 +92,131 @@ test("a session of this computer's browser is no session for another computer, a
   l.signOut(here);
   assert.equal(l.signedInHere(here), false);
   assert.equal(l.someoneHere, false);
+});
+
+// ---- the hub's HTTP server: on this computer too, what decides needs a session -------------
+
+/** A hub on loopback with the default localAuth ("session"), and what it opened this computer's browser at. */
+async function serve(t: { after: (fn: () => Promise<void> | void) => void }) {
+  const data = mkdtempSync(join(tmpdir(), "atrium-local-server-"));
+  const store = new Store(join(data, "atrium.sqlite"));
+  const hub = new Hub({ store, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null" });
+  const login = new Login(join(data, "login.json"));
+  const uploads = new Uploads({ dir: join(data, "uploads"), store });
+  const hosts = new Set<string>(), opened: string[] = [];
+  const server = createHubHttpServer({ hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", openHere: (url) => void opened.push(url) });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const port = (server.address() as AddressInfo).port, base = `http://127.0.0.1:${port}`;
+  hosts.add(`127.0.0.1:${port}`);
+  t.after(() => new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); }));
+  const ask = (method: string, path: string, opts: { body?: unknown; cookie?: string; headers?: Record<string, string> } = {}) => fetch(base + path, {
+    method,
+    headers: { ...(opts.body === undefined ? {} : { "content-type": "application/json" }), ...(opts.cookie ? { cookie: opts.cookie } : {}), ...(opts.headers ?? {}) },
+    ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
+  });
+  return { hub, login, port, opened, ask };
+}
+
+/** What decides, each as a page or a program on this computer would ask it. */
+const DECIDING: [string, string, unknown?][] = [
+  ["POST", "/api/plan", { planId: "nope", approved: true }],
+  ["POST", "/api/needs/answer", { id: "nope", text: "approve" }],
+  ["POST", "/api/land", { planId: "nope" }],
+  ["POST", "/api/pr/merge", { planId: "nope" }],
+  ["POST", "/api/settings", { language: "zh-TW" }],
+  ["POST", "/api/login/set", { password: "a password for the test" }],
+  ["POST", "/api/term/in", { stream: "nope", data: "bHMK" }],
+  ["POST", "/api/connections", { source: "kind:nope" }],
+  ["POST", "/api/hub/restart", {}],
+  ["POST", "/api/instruct", { text: "do it" }],
+  ["DELETE", "/api/uploads/nope"],
+  ["GET", "/api/term/nope"],
+  ["GET", "/api/uploads/nope"],
+];
+
+test("from this computer without a session, what decides is refused with why \"here\", and nothing changes", async (t) => {
+  const { hub, login, ask } = await serve(t);
+  for (const [method, path, body] of DECIDING) {
+    const r = await ask(method, path, { body });
+    assert.equal(r.status, 401, `${method} ${path}`);
+    assert.equal((await r.json() as any).why, "here", `${method} ${path}`);
+  }
+  assert.equal(hub.settings.language, "en", "the settings are as they were");
+  assert.equal(login.hasPassword, false, "no password was set");
+  assert.equal(hub.snapshot().tasks.length, 0, "no instruction was given");
+  // A cookie that signs nothing in is no session.
+  const r = await ask("POST", "/api/settings", { body: { language: "zh-TW" }, cookie: "atrium_here_1=made-up; atrium_session=made-up" });
+  assert.equal(r.status, 401);
+});
+
+test("the agents' office tools, what only reads and the pages are as before", async (t) => {
+  const { ask } = await serve(t);
+  for (const path of ["/", "/login", "/api/state", "/api/needs", "/api/settings", "/api/record", "/api/handoffs", "/api/login", "/i18n.js"]) {
+    assert.equal((await ask("GET", path)).status, 200, path);
+  }
+  const tool = await ask("POST", "/api/office/read_skill", { body: { agentId: "nobody", args: { name: "nothing" } } });
+  assert.equal(tool.status, 200);
+  assert.equal((await (await ask("GET", "/api/login")).json() as any).signedIn, false);
+});
+
+test("a one-time code opens this computer's browser and signs it in; then what decides goes through", async (t) => {
+  const { hub, login, port, opened, ask } = await serve(t);
+  const asked = await ask("POST", "/api/login/here");
+  assert.equal(asked.status, 202);
+  const said = await asked.text();
+  assert.equal(opened.length, 1);
+  const [, code] = /^http:\/\/127\.0\.0\.1:\d+\/login#here=([\w-]+)$/.exec(opened[0]) ?? assert.fail(opened[0]);
+  assert.ok(!said.includes(code), "the answer never holds the code: only the browser opened at it does");
+  assert.equal((await ask("POST", "/api/login/here")).status, 429, "not opened again at once");
+  assert.equal(opened.length, 1);
+
+  assert.equal((await ask("POST", "/api/login/here/use", { body: { code: "not it" } })).status, 401);
+  const used = await ask("POST", "/api/login/here/use", { body: { code } });
+  assert.equal(used.status, 200);
+  const set = used.headers.get("set-cookie") ?? "";
+  assert.match(set, new RegExp(`^atrium_here_${port}=[\\w-]+; HttpOnly; SameSite=Strict; Path=/; Max-Age=\\d+$`));
+  const cookie = set.split(";")[0];
+  const again = await ask("POST", "/api/login/here/use", { body: { code } });
+  assert.equal(again.status, 401, "a code signs in once");
+  assert.equal((await again.json() as any).why, "code");
+
+  for (const [method, path, body] of DECIDING) {
+    if (path === "/api/hub/restart" || path === "/api/login/set") continue;
+    assert.notEqual((await ask(method, path, { body, cookie })).status, 401, `${method} ${path}`);
+  }
+  assert.equal(hub.settings.language, "zh-TW", "the settings changed");
+  assert.equal((await ask("POST", "/api/login/set", { body: { password: "a password for the test" }, cookie })).status, 200);
+  assert.equal(login.hasPassword, true);
+  assert.equal((await (await ask("GET", "/api/login", { cookie })).json() as any).signedIn, true);
+
+  // Signed out, the cookie no longer signs in.
+  const out = await ask("POST", "/api/login/out", { cookie });
+  assert.match(out.headers.get("set-cookie") ?? "", new RegExp(`atrium_here_${port}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`));
+  assert.equal((await ask("POST", "/api/settings", { body: { language: "en" }, cookie })).status, 401);
+});
+
+test("over loopback the password signs in too, also with the network closed", async (t) => {
+  const { hub, login, ask } = await serve(t);
+  login.setPassword("correct horse");
+  assert.equal((await ask("POST", "/api/login", { body: { password: "wrong horse!!" } })).status, 401);
+  const r = await ask("POST", "/api/login", { body: { password: "correct horse" } });
+  assert.equal(r.status, 200);
+  const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0];
+  assert.match(cookie, /^atrium_session=/);
+  assert.equal((await ask("POST", "/api/settings", { body: { language: "zh-TW" }, cookie })).status, 200);
+  assert.equal(hub.settings.language, "zh-TW");
+});
+
+test("through a tunnel or proxy on this computer: connecting and a code are refused as proxy, and the browser's cookie is no session", async (t) => {
+  const { login, port, opened, ask } = await serve(t);
+  const via = { "x-forwarded-for": "203.0.113.9" };
+  for (const [path, body] of [["/api/connections", { source: "kind:nope" }], ["/api/plugins/preview", { path: "/tmp" }], ["/api/login/here", {}], ["/api/login/here/use", { code: "x" }]] as const) {
+    const r = await ask("POST", path, { body, headers: via });
+    assert.equal(r.status, 403, path);
+    assert.equal((await r.json() as any).why, "proxy", path);
+  }
+  assert.equal(opened.length, 0);
+  const cookie = `atrium_here_${port}=${login.useCode(login.newCode())}`;
+  assert.equal((await ask("POST", "/api/settings", { body: { language: "zh-TW" }, cookie })).status, 200, "straight, it signs in");
+  assert.equal((await ask("POST", "/api/settings", { body: { language: "en" }, cookie, headers: via })).status, 401, "through a proxy, it does not");
 });
