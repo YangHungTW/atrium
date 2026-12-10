@@ -7,7 +7,7 @@
   "engines": { "node": ">=25" },
   "scripts": {
     "start": "node src/hub/server.ts",
-    "test": "node --test --test-timeout=120000 \"test/**/*.test.ts\""
+    "test": "node --test --test-timeout=300000 \"test/**/*.test.ts\""
   },
   "license": "MIT"
 }

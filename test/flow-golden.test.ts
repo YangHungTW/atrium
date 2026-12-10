@@ -43,7 +43,9 @@ class FakeAdapter implements AgentAdapter {
 }
 
 /** Wait for `ok`, on the real clock (Date is frozen here), and never for ever. */
-async function until(ok: () => boolean, what: string, ms = 20_000): Promise<void> {
+// A minute: with other test runs going at once, starting a program here can take seconds (macOS checks
+// every program that is not its own as it starts), and many seconds when many start together.
+async function until(ok: () => boolean, what: string, ms = 60_000): Promise<void> {
   const end = performance.now() + ms;
   while (!ok()) {
     if (performance.now() > end) throw new Error(`timed out waiting: ${what}`);
@@ -346,7 +348,7 @@ function serialize(golden: { scenario: string; sequence: Row[] }): string {
 }
 
 for (const s of SCENARIOS) {
-  test(`flow golden: ${s.name}`, { timeout: 45_000 }, async (t) => {
+  test(`flow golden: ${s.name}`, { timeout: 240_000 }, async (t) => {
     const o = await office(t, { autoApprove: s.autoApprove });
     await s.run(o);
     o.rec.look();

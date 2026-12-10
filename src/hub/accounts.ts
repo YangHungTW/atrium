@@ -18,7 +18,8 @@ import { JsonRpcProcess, resolveCommand } from "../adapters/jsonrpc.ts";
  */
 export const SIGN_IN: Record<Platform, string> = { claude: "claude auth login", codex: "codex login", agy: "agy", pi: "pi auth login <provider>" };
 
-const TIMEOUT_MS = 20_000;
+/** How long a CLI may take to say whether it is signed in: ATRIUM_ACCOUNT_TIMEOUT seconds, default 20. */
+const timeoutMs = () => (Number(process.env.ATRIUM_ACCOUNT_TIMEOUT) > 0 ? Number(process.env.ATRIUM_ACCOUNT_TIMEOUT) * 1000 : 20_000);
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** The last line a CLI printed: where it says what went wrong. */
 const lastLine = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean).pop()?.slice(0, 200);
@@ -56,8 +57,9 @@ export async function checkAccount(platform: Platform, model?: string): Promise<
 /** Run a CLI to its end. A non-zero exit is an answer here, not an error; not finding the CLI is. */
 function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    execFile(resolveCommand(command), args, { env, cwd: tmpdir(), timeout: TIMEOUT_MS, maxBuffer: 1 << 20 }, (err: any, stdout, stderr) => {
-      if (err && typeof err.code !== "number") return reject(err.killed ? new Error(`${command} ${args.join(" ")} did not answer in ${TIMEOUT_MS / 1000}s`) : err);
+    const ms = timeoutMs();
+    execFile(resolveCommand(command), args, { env, cwd: tmpdir(), timeout: ms, maxBuffer: 1 << 20 }, (err: any, stdout, stderr) => {
+      if (err && typeof err.code !== "number") return reject(err.killed ? new Error(`${command} ${args.join(" ")} did not answer in ${ms / 1000}s`) : err);
       resolve({ code: err ? err.code : 0, stdout, stderr });
     });
   });
@@ -73,7 +75,8 @@ async function askCodex(): Promise<Omit<Account, "platform" | "checkedAt">> {
     onExit: () => failed?.(new Error("codex app-server exited before it answered")),
   });
   // spawn reports a missing binary through the pending request, which then rejects with ENOENT in its message
-  const timer = setTimeout(() => failed?.(new Error(`codex app-server did not answer in ${TIMEOUT_MS / 1000}s`)), TIMEOUT_MS);
+  const ms = timeoutMs();
+  const timer = setTimeout(() => failed?.(new Error(`codex app-server did not answer in ${ms / 1000}s`)), ms);
   try {
     const ask = (method: string, params: unknown) => Promise.race([rpc.request(method, params), gone]);
     await ask("initialize", { clientInfo: { name: "atrium", version: "0.0.1" } });

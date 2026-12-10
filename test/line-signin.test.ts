@@ -18,7 +18,9 @@ function withYomi(body: string): { data: string; pidFile: string } {
   return { data, pidFile };
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const until = async (ok: () => boolean, ms = 4000) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 20)); assert.ok(ok(), "it did not get there"); };
+// A minute: with other test runs going at once, starting a program here can take seconds (macOS checks
+// every program that is not its own as it starts), and many seconds when many start together.
+const until = async (ok: () => boolean, ms = 60_000) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 20)); assert.ok(ok(), "it did not get there"); };
 function connections(data: string, signInMs?: number) {
   const kept = new Map<string, unknown>();
   const store = { get: (k: string) => kept.get(k), set: (k: string, v: unknown) => void kept.set(k, structuredClone(v)) };
@@ -81,16 +83,17 @@ test("Cancel ends Yomi's sign-in on this computer, says so at once, and what hap
 
 test("a Yomi that never ends is stopped by the office's own limit: the page is never left on 'signing in'", async () => {
   const { data, pidFile } = withYomi(`console.log("[Yomi] Starting passwordless login.");\nprocess.on("SIGTERM", () => {});\nsetInterval(() => {}, 1000);`);
-  // Long enough that Yomi is surely running (its pid written) when the limit stops it, even with the whole suite running at once.
-  const { c, now } = connections(data, 2500);
+  // Long enough that Yomi is surely running (its pid written) when the limit stops it, even with the whole suite running at once
+  // and other runs beside it: starting it can take many seconds then.
+  const { c, now } = connections(data, 30_000);
   try {
     c.signIn({ source: "kind:line" });
-    await until(() => existsSync(pidFile), 2400);
+    await until(() => existsSync(pidFile), 29_000);
     const pid = Number(readFileSync(pidFile, "utf8"));
     assert.equal(now()!.state, "running");
     await until(() => now()!.state === "failed");
     assert.equal(now()!.why, "timeout");
-    await until(() => !alive(pid), 6000);
+    await until(() => !alive(pid), 60_000);
   } finally { c.close(); }
 });
 
