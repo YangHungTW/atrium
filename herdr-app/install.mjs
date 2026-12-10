@@ -4,7 +4,7 @@
 // office. Run it again after changing either. It writes only these two things, under
 // ~/.config/herdr-app (or $HERDR_APP_HOME).
 //
-//   node herdr-app/install.mjs [--hub http://127.0.0.1:4800] [--base office] [--width 340]
+//   node herdr-app/install.mjs [--hub http://127.0.0.1:4800] [--base office] [--width 340] [--board]
 //
 // With --agy it does one other thing instead, and only that: it registers the office tools in
 // Antigravity's global MCP configuration (~/.gemini/config/mcp_config.json, through
@@ -18,7 +18,7 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withAtrium } from "./layout.mjs";
+import { withAtrium, withBoard } from "./layout.mjs";
 
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
 const home = process.env.HERDR_APP_HOME || join(homedir(), ".config/herdr-app");
@@ -42,6 +42,15 @@ const from = join(home, "layouts", `${base}.json`);
 if (!existsSync(from)) { console.error(`No layout "${base}" at ${from}: install it first (herdr.dev/layouts/DustyPolk/herdr-office).`); process.exit(1); }
 
 cpSync(join(here, "mods/atrium"), join(home, "mods/atrium"), { recursive: true });
+
+// --board: the board layout instead (atrium-board): the board in the sidebar, no office picture.
+if (process.argv.includes("--board")) {
+  cpSync(join(here, "mods/atrium-board"), join(home, "mods/atrium-board"), { recursive: true });
+  const to = join(home, "layouts", "atrium-board.json");
+  writeFileSync(to, JSON.stringify(withBoard(JSON.parse(readFileSync(from, "utf8")), { hub, width }), null, 2) + "\n");
+  console.log(`Atrium board: ${join(home, "mods/atrium-board")}\nLayout: ${to} (hub ${hub})\nShow it: herdr-app do layout.switch --name atrium-board\nBack: herdr-app do layout.switch --name atrium-office`);
+  process.exit(0);
+}
 
 const to = join(home, "layouts", "atrium-office.json");
 writeFileSync(to, JSON.stringify(withAtrium(JSON.parse(readFileSync(from, "utf8")), { hub, width }), null, 2) + "\n");

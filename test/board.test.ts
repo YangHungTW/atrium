@@ -1,0 +1,143 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildBoard, terminalName } from "../herdr-app/mods/atrium-board/model.js";
+import { withBoard } from "../herdr-app/layout.mjs";
+import { terminalName as hubTerminalName } from "../src/adapters/launch.ts";
+
+const NOW = 1_800_000_000_000;
+const emp = (name, role, officeId, extra = {}) => ({ id: `${name.toLowerCase()}-0001-aaaa`, name, platform: "claude", role, officeId, status: "idle", cwd: "/p", ...extra });
+
+const STATE = {
+  offices: [
+    { id: "main", name: "Main", projects: [] },
+    { id: "o1", name: "atrium", projects: ["/p/atrium"], team: true },
+    { id: "o2", name: "yxr-nas", projects: ["/p/yxr-nas"], team: true },
+    { id: "g", name: "助理", projects: [], group: true },
+    { id: "mail", name: "信箱", projects: [], standing: true, within: "g" },
+  ],
+  employees: [
+    emp("Ines", "desk", undefined),
+    emp("Nils", "manager", "o1", { status: "working", currentTaskId: "tl" }),
+    emp("Kai", "worker", "o1", { status: "working", currentTaskId: "t2" }),
+    emp("Mio", "worker", "o1", { status: "working", currentTaskId: "t1" }),
+    emp("Tomas", "worker", "o1", { status: "working", currentTaskId: "tx" }),
+    emp("Sora", "worker", "o1"),
+    emp("Mika", "manager", "mail", { status: "waiting", currentTaskId: "tm" }),
+  ],
+  tasks: [
+    { id: "tl", title: "讀回報", assigneeId: "nils", status: "running", updatedAt: NOW - 60_000 },
+    { id: "t1", title: "輸入框", planId: "p1", itemId: "i1", status: "running", updatedAt: NOW - 5 * 60_000 },
+    { id: "t2", title: "檢查輸入框", planId: "p1", itemId: "i2", status: "running", updatedAt: NOW - 3 * 60_000 },
+    { id: "tx", title: "臨時的事", status: "running", updatedAt: NOW - 60_000 },
+    { id: "tm", title: "收信", status: "running", updatedAt: NOW - 4 * 60_000 },
+  ],
+  plans: [
+    { id: "p0", officeId: "o1", title: "舊的", status: "done", items: [] },
+    { id: "p1", officeId: "o1", title: "打字不中斷", status: "running", updatedAt: NOW, items: [
+      { id: "i1", to: "Mio", kind: "work", status: "running" },
+      { id: "i2", to: "Kai", kind: "check", status: "planned" },
+      { id: "i3", to: "Mio", kind: "work", status: "done" },
+    ] },
+  ],
+};
+
+test("terminalName is the hub's", () => {
+  for (const [n, id] of [["Mio", "9e8a59aa-x"], ["Ines", "073302bc-a454"], ["小明", "abc"], ["--Zed--", "ZZ-99"]]) assert.equal(terminalName(n, id), hubTerminalName(n, id));
+});
+
+test("board: offices as cards, lead first, tags from the plan", () => {
+  const b = buildBoard({ state: STATE, now: NOW });
+  assert.deepEqual(b.desk.map((m) => [m.name, m.tag]), [["Ines", "前台"]]);
+  // the group with someone waiting comes first, then the working team; the empty ones are quiet
+  assert.deepEqual(b.offices.map((c) => c.name), ["助理", "atrium"]);
+  assert.deepEqual(b.quiet.map((c) => c.name).sort(), ["Main", "yxr-nas"]);
+  const atrium = b.offices[1];
+  assert.deepEqual(atrium.plan, { id: "p1", title: "打字不中斷", status: "running", done: 1, total: 3 });
+  assert.deepEqual(atrium.members.map((m) => [m.name, m.tag, m.state]), [
+    ["Nils", "lead", "working"],
+    ["Mio", "開發 #1", "working"],
+    ["Kai", "檢查 #2", "working"],
+    ["Tomas", "開發 · 臨時", "working"],
+    ["Sora", "", "idle"],
+  ]);
+  assert.equal(atrium.members[1].minutes, 5);
+  assert.deepEqual(b.offices[0].members.map((m) => [m.name, m.tag, m.state, m.minutes]), [["Mika", "值班 · 信箱", "waiting", 4]]);
+  assert.deepEqual(b.counts, { working: 4, waiting: 1, needs: 0 });
+});
+
+test("board: Herdr's terminals give the address, the title and the waiting state", () => {
+  const mio = STATE.employees.find((e) => e.name === "Mio");
+  const sora = STATE.employees.find((e) => e.name === "Sora");
+  const b = buildBoard({
+    state: STATE, now: NOW,
+    terminals: [{ address: "t-mio", name: terminalName(mio.name, mio.id), state: "live" }, { address: "t-sora", name: terminalName(sora.name, sora.id), state: "live" }],
+    agents: [{ address: "t-mio", status: "working", title: "npm test", tab: "tab1" }, { address: "t-sora", status: "blocked", title: terminalName(sora.name, sora.id), tab: "tab2" }],
+    spaces: [{ tabs: [{ id: "tab1", working_since: NOW - 12 * 60_000 }] }],
+  });
+  const m = b.offices.flatMap((c) => c.members);
+  const got = (n) => m.find((x) => x.name === n);
+  assert.equal(got("Mio").terminal, "t-mio");
+  assert.equal(got("Mio").activity, "npm test");
+  assert.equal(got("Mio").minutes, 12);
+  // stuck at a question in its terminal: waiting, and its title (only the terminal's name) is not an activity
+  assert.equal(got("Sora").state, "waiting");
+  assert.equal(got("Sora").activity, "");
+  // agent.next follows the board: the waiting team first
+  assert.deepEqual(b.order, ["t-sora", "t-mio"]);
+});
+
+test("board: no hub state yet is an empty board, not an error", () => {
+  assert.deepEqual(buildBoard({ state: null }), { desk: [], offices: [], quiet: [], counts: { working: 0, waiting: 0, needs: 0 }, order: [] });
+});
+
+// The shape of DustyPolk's office layout, as atrium-office already changed it.
+const BASE = {
+  id: "root", type: "row", preview: "layouts/office.svg", background: "canvas",
+  children: [
+    { id: "sidebar", type: "column", size: { px: 268 }, children: [
+      { id: "brand", type: "block", content: { mod: "workspace-chrome" }, size: { px: 46 } },
+      { id: "sidebar-lists", type: "column", children: [
+        { id: "spaces", type: "block", content: { mod: "spaces" }, size: { weight: 1 } },
+        { id: "atrium", type: "block", content: { mod: "atrium", props: { hub: "x" } }, size: { weight: 1 } },
+      ] },
+    ] },
+    { id: "work", type: "column", children: [
+      { id: "tabs", type: "block", content: { mod: "tabs" }, size: { px: 42 } },
+      { id: "office", type: "block", content: { mod: "office" }, size: { px: 250 } },
+      { id: "work-body", type: "row", children: [
+        { id: "main", type: "block", tab: "active" },
+        { id: "panel", type: "column", size: { px: 368 }, children: [{ id: "panel-body", type: "stack", children: [] }] },
+      ] },
+    ] },
+  ],
+};
+
+test("withBoard: board in the sidebar, spaces hidden, no office picture, needs on the right", () => {
+  const hub = "http://127.0.0.1:4800";
+  const out = withBoard(BASE, { hub, width: 340 });
+  const json = JSON.stringify(out);
+  assert.doesNotMatch(json, /"mod":"office"/);
+  assert.equal(out.preview, undefined);
+  const sidebar = out.children[0];
+  assert.deepEqual(sidebar.size, { px: 340 });
+  const lists = sidebar.children[1].children;
+  assert.deepEqual(lists.map((c) => [c.id, c.content.mod, Boolean(c.hidden)]), [["board", "atrium-board", false], ["spaces", "spaces", true]]);
+  assert.equal(lists[0].content.props.hub, hub);
+  const panel = out.children[1].children[1].children[1];
+  assert.deepEqual(panel.children.map((c) => c.id), ["atrium", "panel-body"]);
+  assert.deepEqual(panel.children[1].size, { weight: 1 });
+  // the base is left as it was
+  assert.match(JSON.stringify(BASE), /"mod":"office"/);
+});
+
+test("withBoard: a base without spaces is refused, one without a panel gets the needs under the board", () => {
+  assert.throws(() => withBoard({ id: "root", type: "row", children: [] }, { hub: "h" }), /spaces/);
+  const out = withBoard({ id: "root", type: "column", children: [{ id: "spaces", type: "block", content: { mod: "spaces" } }, { id: "main", type: "block", tab: "active" }] }, { hub: "h" });
+  assert.deepEqual(out.children.map((c) => c.id), ["board", "spaces", "atrium", "main"]);
+  // a hidden panel (the office layout's own) is left hidden, and the needs go under the board
+  const hidden = structuredClone(BASE);
+  hidden.children[1].children[2].children[1].hidden = true;
+  const o2 = withBoard(hidden, { hub: "h" });
+  assert.deepEqual(o2.children[0].children[1].children.map((c) => [c.id, c.size?.weight]), [["board", 2], ["spaces", 1], ["atrium", 1]]);
+  assert.deepEqual(o2.children[1].children[1].children[1].children.map((c) => c.id), ["panel-body"]);
+});

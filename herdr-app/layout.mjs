@@ -34,3 +34,48 @@ export function withAtrium(layout, { hub, width }) {
     };
   });
 }
+
+/**
+ * The board layout (`atrium-board`), made from the same base as `atrium-office`: the Atrium
+ * board where the list of spaces was, what needs you at the top of the right panel, and the
+ * work area (the active tab) left as it is. When the base hides its right panel, the needs go
+ * under the board instead. The office picture is left out: with more than a
+ * few offices it no longer reads. The list of spaces stays in the layout, hidden, for
+ * `layout.toggle {"id": "spaces"}`. A base without a right panel gets the needs under the board.
+ */
+export function withBoard(layout, { hub, width = 340 }) {
+  const out = structuredClone(layout);
+  const isMod = (node, mod) => node?.type === "block" && node.content?.mod === mod;
+  const walk = (node, visit, parent = null) => {
+    if (!node || typeof node !== "object") return;
+    visit(node, parent);
+    if (Array.isArray(node.children)) for (const c of [...node.children]) walk(c, visit, node);
+  };
+  const block = (id, mod, extra) => ({ id, type: "block", content: { mod, props: { hub } }, ...extra });
+
+  // Out: the office picture, and the panel of atrium-office if the base already had one.
+  walk(out, (node, parent) => {
+    if (parent && (isMod(node, "office") || isMod(node, "atrium"))) parent.children = parent.children.filter((c) => c !== node);
+  });
+
+  let column = null;
+  walk(out, (node) => { if (!column && Array.isArray(node.children) && node.children.some((c) => isMod(c, "spaces"))) column = node; });
+  if (!column) throw new Error(`the layout has no block showing the "spaces" mod`);
+  const at = column.children.findIndex((c) => isMod(c, "spaces"));
+  column.children[at] = { ...column.children[at], hidden: true };
+  column.children.splice(at, 0, block("board", "atrium-board", { size: { weight: 1 }, min: 200 }));
+
+  walk(out, (node) => { if (node.id === "sidebar" && node.size?.px) node.size = { ...node.size, px: width }; });
+
+  let panel = null;
+  walk(out, (node) => { if (!panel && node.id === "panel" && Array.isArray(node.children)) panel = node; });
+  // A panel the base hides (DustyPolk's office does, for files and changes) would hide the needs too.
+  if (panel && !panel.hidden) {
+    panel.children = [block("atrium", "atrium", { size: { weight: 1 }, min: 140 }), ...panel.children.map((c) => (c.size ? c : { ...c, size: { weight: 1 } }))];
+  } else {
+    column.children[at] = { ...column.children[at], size: { weight: 2 } };
+    column.children.splice(at + 2, 0, block("atrium", "atrium", { size: { weight: 1 }, min: 140 }));
+  }
+  delete out.preview;
+  return out;
+}
