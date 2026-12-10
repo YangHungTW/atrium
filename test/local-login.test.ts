@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hub } from "../src/hub/hub.ts";
 import { CODE_MS, Login } from "../src/hub/login.ts";
-import { createHubHttpServer } from "../src/hub/server.ts";
+import { createHubHttpServer, hereOpener, hereUrl, openHereAtStart } from "../src/hub/server.ts";
 import { Store } from "../src/hub/store.ts";
 import { Uploads } from "../src/hub/uploads.ts";
 
@@ -219,4 +219,40 @@ test("through a tunnel or proxy on this computer: connecting and a code are refu
   const cookie = `atrium_here_${port}=${login.useCode(login.newCode())}`;
   assert.equal((await ask("POST", "/api/settings", { body: { language: "zh-TW" }, cookie })).status, 200, "straight, it signs in");
   assert.equal((await ask("POST", "/api/settings", { body: { language: "en" }, cookie, headers: via })).status, 401, "through a proxy, it does not");
+});
+
+// ---- when the hub starts: this computer's browser opened with a code (ATRIUM_LOGIN_OPEN) ----
+
+test("the hub starts with no browser here signed in: one is opened at /login with the code after #, and the log never holds it", () => {
+  const l = new Login(file()), opened: string[] = [], logged: string[] = [];
+  assert.equal(openHereAtStart(l, 4801, (url) => void opened.push(url), (line) => void logged.push(line)), true);
+  assert.equal(opened.length, 1);
+  const [, code] = /^http:\/\/127\.0\.0\.1:4801\/login#here=([\w-]{43})$/.exec(opened[0]) ?? assert.fail(opened[0]);
+  assert.equal(opened[0].indexOf(code), opened[0].indexOf("#") + "#here=".length, "the code is only after #");
+  assert.equal(logged.length, 1);
+  assert.ok(!logged.join("\n").includes(code), "the log says a browser was opened, not with what");
+  assert.equal(hereUrl(4800, "abc"), "http://127.0.0.1:4800/login#here=abc");
+  // The code it was opened with signs it in; once one is signed in, the next start opens nothing.
+  assert.ok(l.useCode(code));
+  assert.equal(openHereAtStart(l, 4801, (url) => void opened.push(url), () => {}), false);
+  assert.equal(opened.length, 1);
+  assert.equal(openHereAtStart(new Login(file()), 4801, undefined, () => {}), false, "none: nothing is opened");
+});
+
+test("ATRIUM_LOGIN_OPEN: open (the default) runs open with the URL, none opens nothing, file: writes the URL to a file only the user reads", () => {
+  const ran: [string, string[]][] = [];
+  const run = (f: string, args: string[]) => void ran.push([f, args]);
+  for (const setting of [undefined, "", "open", " open "]) {
+    hereOpener(setting, run)!("http://127.0.0.1:4800/login#here=x");
+  }
+  assert.deepEqual(ran, Array(4).fill(["/usr/bin/open", ["http://127.0.0.1:4800/login#here=x"]]), "the URL is one argument, no shell");
+  assert.equal(hereOpener("none", run), undefined);
+  assert.equal(ran.length, 4, "none ran nothing");
+
+  const to = join(mkdtempSync(join(tmpdir(), "atrium-login-open-")), "here-url.txt");
+  hereOpener(`file:${to}`, run)!("http://127.0.0.1:4801/login#here=y");
+  assert.equal(readFileSync(to, "utf8"), "http://127.0.0.1:4801/login#here=y\n");
+  assert.equal(statSync(to).mode & 0o777, 0o600);
+  assert.equal(ran.length, 4, "file: opens no browser");
+  for (const bad of ["file:", "file:relative/path.txt", "chrome", "file"]) assert.throws(() => hereOpener(bad, run), /ATRIUM_LOGIN_OPEN is open, none or file:<absolute path>/, bad);
 });
