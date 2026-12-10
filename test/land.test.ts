@@ -1,5 +1,6 @@
 // Landing a plan that no longer fits the checkout: the refusal says why and in which files,
-// and the checkout is left exactly as it was.
+// and the checkout is left exactly as it was. A plan with nothing to land is refused too: landed
+// means the checkout holds the plan's last commit.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Hub } from "../src/hub/hub.ts";
@@ -11,6 +12,8 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { branchExists, clashes, commitAll, git, headOf, tryGit } from "../src/hub/git.ts";
 import { makeRepo, tmp } from "./repo.ts";
+import { reviewOf } from "../src/hub/review.ts";
+import { needs } from "../src/hub/needs.ts";
 
 /** An agent that does what the test says: it only starts, takes a prompt, and ends its turn. */
 class FakeAdapter implements AgentAdapter {
@@ -106,6 +109,67 @@ test("whatever else stops the merge is said in git's own words, and the user's u
 });
 
 const file = (name: string) => readFileSync(fileURLToPath(new URL(`../src/hub/${name}`, import.meta.url)), "utf8");
+
+test("a plan whose branch is not there is refused, says why in the user's language, and is not marked landed", async () => {
+  const { hub, root, plan } = await finished();
+  // As it was found: the work stayed on another branch, and the plan's own was never made.
+  git(root, ["branch", "-D", plan.branch!]);
+  const before = state(root);
+  assert.throws(() => hub.landPlan(plan.id), (e: Error) => {
+    assert.equal(e.message, `the plan's branch ${plan.branch} does not exist in ${root}: its work was never integrated there, so there is nothing to land. Ask the manager to integrate the items' work into that branch, then land again.`);
+    const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
+    I18N.lang = "zh-TW";
+    assert.equal(I18N.tr(e.message), `這個計畫的分支 ${plan.branch} 在 ${root} 裡不存在：項目的成果從來沒有整合進去，所以沒有東西可以 land。請主管把項目的成果整合進這個分支，再 land 一次。`);
+    return true;
+  });
+  assert.equal(plan.landed, undefined, "landed is not even begun");
+  assert.deepEqual(state(root), before);
+  // The review page cannot land it and says why; the card says why instead of asking to land.
+  const r = reviewOf(plan);
+  assert.equal(r.canLand, false);
+  assert.match(r.landBlocked!, /does not exist/);
+  hub.updateSettings({ language: "zh-TW" });
+  const card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
+  assert.deepEqual(card.options, [], "no land to answer with");
+  assert.match(card.text, /不存在/);
+});
+
+test("a plan whose branch brings nothing the checkout does not have is refused: there is nothing to land", async () => {
+  const { hub, root, plan } = await finished();
+  git(root, ["branch", "-f", plan.branch!, "HEAD"]);
+  const before = state(root);
+  assert.throws(() => hub.landPlan(plan.id), (e: Error) => {
+    assert.ok(e.message.startsWith(`the plan's branch ${plan.branch} has no change that ${root} does not already have: there is nothing to land.`), e.message);
+    return true;
+  });
+  assert.equal(plan.landed, undefined);
+  assert.deepEqual(state(root), before);
+  assert.ok(branchExists(root, plan.branch!), "the branch is left where it is");
+  assert.equal(reviewOf(plan).canLand, false);
+  git(root, ["remote", "add", "origin", join(tmp("atrium-origin-"), "nowhere.git")]); // asked for, never reached
+  assert.match(hub.cannotPr(plan) ?? "", /nothing to land/, "nor does it go out as a pull request");
+});
+
+test("a plan that lands leaves its last commit in the checkout, and the landing commit is kept", async () => {
+  const { hub, root, plan } = await finished();
+  const tip = headOf(root, `refs/heads/${plan.branch}`);
+  const r = reviewOf(plan);
+  assert.equal(r.canLand, true);
+  assert.equal(r.landBlocked, undefined);
+  hub.landPlan(plan.id);
+  assert.ok(tryGit(root, ["merge-base", "--is-ancestor", tip, "HEAD"]).ok, "the checkout holds the plan's last commit");
+  assert.deepEqual(plan.landed!.commits, { [root]: headOf(root) }, "and what is kept is the commit the checkout is on");
+  assert.ok(plan.landed!.at > 0);
+  assert.equal(readFileSync(join(root, "README.md"), "utf8"), "# Demo by Mika\n");
+});
+
+test("the reason Land cannot be pressed is beside it on the review page, on a phone too", () => {
+  const page = file("review.html");
+  assert.match(page, /!landed && review\.landBlocked \? h\("p", \{ class: "land-why", role: "note" \}, review\.landBlocked\) : null/);
+  const rule = page.match(/^\.land-why \{([^}]*)\}/m)?.[1] ?? "";
+  assert.match(rule, /flex: 1 0 100%/, "a line of its own under the buttons");
+  assert.match(rule, /overflow-wrap: anywhere/, "a long branch name or path wraps on a narrow screen");
+});
 
 test("the refusal is read in the user's language, and stays on the page long enough to be read", () => {
   const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };

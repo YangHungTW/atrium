@@ -16,6 +16,7 @@ import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
 import { ahead, branchExists, clashes, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged, type GitResult } from "./git.ts";
+import { nothingToLand } from "./review.ts";
 import { runCommand, type CommandResult } from "./gate.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, resolveProject, type Project } from "./projects.ts";
@@ -709,7 +710,9 @@ export class Hub {
         if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
         const work = plan.items.filter((i) => i.kind === "work");
         const at = plan.landed!.commits[root];
-        const files = at ? tryGit(root, ["diff", "--name-only", `${at}^1`, at]) : tryGit(root, ["diff", "--name-only", `HEAD...${plan.branch}`]);
+        // A pull request's merge commit is not here before the user pulls: then the branch says it.
+        const landedHere = at ? tryGit(root, ["diff", "--name-only", `${at}^1`, at]) : undefined;
+        const files = landedHere?.ok ? landedHere : tryGit(root, ["diff", "--name-only", `HEAD...${plan.branch}`]);
         const line = {
           ts: new Date().toISOString().replace(/\.\d+Z$/, "Z"), feature: safeRef(plan.title).slice(0, 60), phase: "summary", agent: "atrium",
           outcome: "merged", files: files.ok ? files.out.split("\n").filter(Boolean).length : 0, tokens: 0, tools: {},
@@ -749,7 +752,7 @@ export class Hub {
     if (plan.status !== "done") return `the plan is ${plan.status}; only a finished plan is opened as a pull request`;
     if (!plan.branch || plan.repos?.length !== 1) return "a pull request is for a plan in one repository; land this one here";
     if (!tryGit(plan.repos[0], ["remote", "get-url", "origin"]).ok) return "the repository has no remote called origin";
-    return undefined;
+    return nothingToLand(plan);
   }
 
   /** The user sends a finished plan out as a pull request instead of landing it here. */
@@ -801,7 +804,7 @@ export class Hub {
       const pr = plan.pr;
       if (!pr || pr.state !== "open" || now - pr.checkedAt < PR_EVERY_MS) continue;
       pr.checkedAt = now;
-      const r = this.#gh(["pr", "view", String(pr.number), "--json", "state,mergeable,reviewDecision,statusCheckRollup"], pr.repo);
+      const r = this.#gh(["pr", "view", String(pr.number), "--json", "state,mergeable,reviewDecision,statusCheckRollup,mergeCommit"], pr.repo);
       if (!r.ok) continue; // offline, rate limited: next time
       let v: any;
       try { v = JSON.parse(r.out); } catch { continue; }
@@ -816,7 +819,9 @@ export class Hub {
       });
       if (pr.state === "merged") {
         // In the repository on GitHub now; the checkout here gets it with the user's next pull.
-        plan.landed = { at: now, commits: {} };
+        // What is kept is GitHub's merge commit: the base holds it, and with it the plan's branch.
+        const at = typeof v.mergeCommit?.oid === "string" ? v.mergeCommit.oid : undefined;
+        plan.landed = { at: now, commits: at ? { [pr.repo]: at } : {} };
         this.#writeLedger(plan);
       } else if (pr.state === "open" && plan.status === "done") {
         this.#fixPr(plan, pr, bad);
@@ -1567,12 +1572,19 @@ export class Hub {
     if (plan.status !== "done") throw new Error(`the plan is ${plan.status}; only a finished plan can be landed`);
     if (plan.landed?.at) throw new Error("this plan is already landed");
     if (plan.pr?.state === "open") throw new Error(`this plan is out as a pull request (${plan.pr.url}): merge it there`);
+    // A branch that is not there, or brings nothing, would be marked landed with the checkout unchanged.
+    const empty = nothingToLand(plan);
+    if (empty) throw new Error(empty);
     this.#guard(plan, "land", by, plan.repos.filter((root) => !plan.landed?.commits[root]));
     plan.landed ??= { at: 0, commits: {} };
     try {
       for (const root of plan.repos) {
-        if (plan.landed.commits[root]) continue;
-        plan.landed.commits[root] = this.#land(root, plan.branch, `Land plan: ${plan.title}`);
+        if (plan.landed.commits[root] || ahead(root, "HEAD", plan.branch) === 0) continue;
+        const tip = headOf(root, `refs/heads/${plan.branch}`);
+        const at = this.#land(root, plan.branch, `Land plan: ${plan.title}`);
+        // Landed is what the checkout holds, not what git was asked to do.
+        if (!tryGit(root, ["merge-base", "--is-ancestor", tip, at]).ok) throw new Error(`landing ${plan.branch} did not bring its last commit ${tip.slice(0, 7)} into ${root}: the plan is not marked landed. Look at the checkout with git log, then land again.`);
+        plan.landed.commits[root] = at;
         tryGit(root, ["branch", "-d", plan.branch]);
       }
       plan.landed.at = Date.now();

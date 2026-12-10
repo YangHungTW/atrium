@@ -3,7 +3,7 @@
 // verdict of whoever checked it) next to exactly what the item changed, and the whole
 // difference that Land would merge. Read off the plan and git; nothing is kept here.
 import type { Employee, Plan, PlanItem, PublicPlan } from "../core/types.ts";
-import { branchExists, tryGit } from "./git.ts";
+import { ahead, branchExists, tryGit } from "./git.ts";
 
 export interface DiffLine { t: " " | "+" | "-"; o?: number; n?: number; s: string }
 export interface DiffFile {
@@ -131,12 +131,33 @@ export interface Review {
   /** Per repository, everything Land would merge (or did merge). `clean` false: it conflicts with the checkout as it is now. */
   whole: { repo: string; clean: boolean; files: DiffFile[] }[];
   canLand: boolean;
+  /** Why the finished plan cannot be landed although nothing else stops it: there is nothing of it to land. */
+  landBlocked?: string;
   totals: { files: number; add: number; del: number; flagged: number; unproven: number };
 }
 
 export function listReviews(plans: (Plan | PublicPlan)[], officeName?: (p: Plan | PublicPlan) => string): { id: string; title: string; status: Plan["status"]; landed: boolean; items: number; updatedAt: number; office?: string }[] {
   return plans.filter((p) => p.status !== "proposed").sort((a, b) => b.updatedAt - a.updatedAt)
     .map((p) => ({ id: p.id, title: p.title, status: p.status, landed: Boolean(p.landed?.at), items: p.items.length, updatedAt: p.updatedAt, office: officeName?.(p) }));
+}
+
+/**
+ * Why there is nothing of this plan to land, if so: its branch is missing in a repository it has
+ * not landed in yet, or holds no commit that the checkout there does not have. Landing it would
+ * mark the plan landed with nothing brought in.
+ */
+export function nothingToLand(plan: Pick<Plan, "branch" | "repos" | "landed">, zh = false): string | undefined {
+  const branch = plan.branch;
+  const left = (plan.repos ?? []).filter((root) => !plan.landed?.commits[root]);
+  if (!branch || !left.length) return undefined;
+  const missing = left.find((root) => !branchExists(root, branch));
+  if (missing) return zh
+    ? `這個計畫的分支 ${branch} 在 ${missing} 裡不存在：項目的成果從來沒有整合進去，所以沒有東西可以 land。請主管把項目的成果整合進這個分支，再 land 一次。`
+    : `the plan's branch ${branch} does not exist in ${missing}: its work was never integrated there, so there is nothing to land. Ask the manager to integrate the items' work into that branch, then land again.`;
+  if (left.every((root) => ahead(root, "HEAD", branch) === 0)) return zh
+    ? `這個計畫的分支 ${branch} 對 ${left.join("、")} 沒有任何改動，沒有東西可以 land。如果項目的成果在別的分支上，請主管把它整合到這個分支，再 land 一次。`
+    : `the plan's branch ${branch} has no change that ${left.join(", ")} does not already have: there is nothing to land. If the items' work is on another branch, ask the manager to bring it onto this one, then land again.`;
+  return undefined;
 }
 
 export function reviewOf(plan: Plan | PublicPlan, employees: Employee[] = [], office?: string): Review {
@@ -185,13 +206,15 @@ export function reviewOf(plan: Plan | PublicPlan, employees: Employee[] = [], of
     }
   }
 
+  const blocked = plan.status === "done" && !landed && plan.pr?.state !== "open" ? nothingToLand(plan) : undefined;
   const all = whole.length ? whole.flatMap((w) => w.files) : items.flatMap((i) => i.rounds.flatMap((r) => r.files));
   return {
     plan: { id: plan.id, title: plan.title, status: plan.status, branch: plan.branch, gate: plan.gate, gateRun: plan.gateRun, landed: plan.landed, updatedAt: plan.updatedAt, pr: plan.pr, history: plan.history },
     manager: employees.find((e) => e.id === plan.proposedBy)?.name,
     office,
     items, whole,
-    canLand: plan.status === "done" && Boolean(plan.branch) && repos.length > 0 && !landed && plan.pr?.state !== "open",
+    canLand: plan.status === "done" && Boolean(plan.branch) && repos.length > 0 && !landed && plan.pr?.state !== "open" && !blocked,
+    ...(blocked ? { landBlocked: blocked } : {}),
     totals: {
       files: all.length,
       add: all.reduce((s, f) => s + f.add, 0),

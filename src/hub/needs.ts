@@ -5,6 +5,7 @@
 import { handoffWhyText, type Hub } from "./hub.ts";
 import type { HandoffWhy, Plan, ReminderSettings } from "../core/types.ts";
 import { mergeAskCard } from "../core/guard.ts";
+import { nothingToLand } from "./review.ts";
 
 export interface Need {
   /** `plan:<id>`, `land:<id>`, `question:<id>` or `waiting:<employee id>:<since>`. */
@@ -48,6 +49,12 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
       if (ready) out.push({ id: `pr:${p.id}:ready`, kind: "pr", title: zh ? `合併 PR：${p.title}` : `Merge pull request: ${p.title}`, text: prCard(p, true, zh), options: ["merge"], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
       else if (p.pr.stuck) out.push({ id: `pr:${p.id}:stuck:${p.pr.fixes}`, kind: "pr", title: zh ? `PR 需要你：${p.title}` : `Pull request needs you: ${p.title}`, text: prCard(p, false, zh), options: [], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
     } else if (p.status === "done" && p.branch && p.repos?.length && !p.landed?.at) {
+      // Nothing to land: the user is told why and what to do, not offered a land that would bring nothing.
+      const empty = nothingToLand(p, zh);
+      if (empty) {
+        out.push({ id: `land:${p.id}`, kind: "land", title: zh ? `沒有東西可以合併：${p.title}` : `Nothing to land: ${p.title}`, text: emptyLandCard(p, empty, zh), options: [], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
+        continue;
+      }
       const pr = !hub.cannotPr(p);
       out.push({ id: `land:${p.id}`, kind: "land", title: zh ? `合併計畫：${p.title}` : `Land plan: ${p.title}`, text: landCard(p, pr, zh), options: pr ? ["land", "open pr"] : ["land"], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
     }
@@ -380,6 +387,12 @@ export function prCard(plan: Plan, ready: boolean, zh = false): string {
     `Checks: ${pr.checks}. Review: ${pr.review.replace("_", " ")}. ${pr.mergeable === false ? "It conflicts with its base." : ""}`,
     `Look at it on GitHub, or send an item back from the review page with what to do.`,
   ].join("\n"));
+}
+
+/** A finished plan with nothing to land: why, and what to do about it. */
+export function emptyLandCard(plan: Plan, why: string, zh = false): string {
+  if (zh) return clip([`Atrium：計畫「${plan.title}」完成了，但不能合併。`, why, `在那之前，你的工作目錄什麼都沒有改變。`].join("\n"));
+  return clip([`Atrium: plan "${plan.title}" is done, but it cannot be landed.`, why.charAt(0).toUpperCase() + why.slice(1), `Until then, nothing in your checkout has changed.`].join("\n"));
 }
 
 export function landCard(plan: Plan, pr = false, zh = false): string {
