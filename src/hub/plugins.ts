@@ -10,7 +10,7 @@
 // sign-in changed and asks for its values or sign-in again; a server the plugin no longer has is
 // disconnected, not removed. A plugin added at a commit SHA (not a branch or tag) is locked.
 import { createHash, randomBytes } from "node:crypto";
-import { readGithubPlugin, githubPlace } from "./github.ts";
+import { SHA, readGithubPlugin, githubPlace } from "./github.ts";
 import { PluginRefused, clean, type PluginPreview, type PluginVariable, type RemotePlan } from "./plugin.ts";
 import { previewFolder } from "./plugin-folder.ts";
 import type { SafeFetch } from "./safe-net.ts";
@@ -104,7 +104,8 @@ export function digestOf(preview: PluginPreview): string {
   return createHash("sha256").update(JSON.stringify(preview)).digest("hex");
 }
 
-const SHA = /^[0-9a-f]{40}$/;
+/** Added from GitHub at a commit SHA (not a branch or tag): locked there. */
+const lockedAt = (p: InstalledPlugin) => p.source.kind === "github" && SHA.test(p.source.ref.toLowerCase());
 
 /** A connection's name for a server of a plugin: lowercase, digits and dashes, at most 40. */
 function connectionName(plugin: string, server: string, taken: (n: string) => boolean): string {
@@ -318,7 +319,7 @@ export class Plugins {
   async check(id: string): Promise<PluginCheck> {
     const p = this.#find(id);
     const checkedAt = Date.now();
-    if (p.source.kind === "github" && SHA.test(p.source.ref.toLowerCase())) {
+    if (lockedAt(p)) {
       this.#keep({ ...p, checkedAt, latestSha: p.sha });
       return { id: p.id, sha: p.sha, locked: true, upToDate: true, latestSha: p.sha, checkedAt };
     }
@@ -340,7 +341,7 @@ export class Plugins {
   async update(input: { id?: unknown; sha?: unknown; fields?: Record<string, unknown> }): Promise<{ plugin: InstalledPlugin; diff: PluginDiff; again: { server: string; connectionId: string; fill: string[]; signIn: boolean }[] }> {
     const p = this.#find(String(input.id ?? ""));
     const sha = String(input.sha ?? "").toLowerCase();
-    if (p.source.kind === "github" && SHA.test(p.source.ref.toLowerCase())) throw new PluginRefused("這個 plugin 已鎖定在一個 commit，不會更新");
+    if (lockedAt(p)) throw new PluginRefused("這個 plugin 已鎖定在一個 commit，不會更新");
     if (!sha) throw new PluginRefused("缺少要更新到的版本，請先檢查新版本");
     if (sha === p.sha) throw new PluginRefused("已經是這個版本了");
     let now: PluginPreview;

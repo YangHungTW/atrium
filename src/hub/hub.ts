@@ -186,6 +186,11 @@ function stamp(at: number): string {
 }
 
 /** A quoted message as it is put on a reply's card: one line, cut at QUOTE_EXCERPT characters. */
+/** The first line of what the user asks of an agent: the front desk is asked, an office is instructed. */
+function userHeader(role: Role): string {
+  return role === "desk" ? "# Request from the user" : "# Instruction from the user";
+}
+
 export function excerptOf(text: string): string {
   const one = text.replace(/\s+/g, " ").trim();
   return one.length > QUOTE_EXCERPT ? `${one.slice(0, QUOTE_EXCERPT - 1)}…` : one;
@@ -1703,10 +1708,10 @@ export class Hub {
     else {
       const got = await this.#lead(to);
       if (!got.lead) throw new Error(`nobody could be hired for ${to.name}: ${got.why}`);
-      if (to.leaving) { to.leaving = undefined; this.#storeOffices(); }
+      this.#stays(to);
       lead = got.lead;
     }
-    return this.#request(lead.id, lead.role === "desk" ? "# Request from the user" : "# Instruction from the user", text, attachmentIds, undefined, replyTo);
+    return this.#request(lead.id, userHeader(lead.role), text, attachmentIds, undefined, replyTo);
   }
 
   /**
@@ -1717,14 +1722,10 @@ export class Hub {
   async #answerQuestion(q: Question, text: string, replyTo: ReplyTo, attachmentIds?: string[]): Promise<Task> {
     const asker = this.#mustEmployee(q.employeeId), clean = String(text ?? "").trim(), now = Date.now();
     const id = randomUUID();
-    let attachments: Attachment[] | undefined;
-    if (attachmentIds?.length) {
-      if (!this.#opts.uploads) throw new UploadError(400, "this hub does not accept file attachments");
-      attachments = this.#opts.uploads.claim(attachmentIds, id);
-    }
+    const attachments = attachmentIds?.length ? this.#claim(attachmentIds, id) : undefined;
     await this.reply(q.id, clean, "user", attachments);
     const task: Task = {
-      id, title: (clean ? clean.split("\n")[0] : attachments![0].name).slice(0, 80), body: `${asker.role === "desk" ? "# Request from the user" : "# Instruction from the user"}\n${clean}`,
+      id, title: (clean ? clean.split("\n")[0] : attachments![0].name).slice(0, 80), body: `${userHeader(asker.role)}\n${clean}`,
       assigneeId: asker.id, status: "done", createdBy: "user", cwd: asker.cwd, createdAt: now, updatedAt: now,
       assigneeName: asker.name, assigneeRole: asker.role, officeId: asker.officeId, ...(attachments?.length ? { attachments } : {}), replyTo,
     };
@@ -1781,6 +1782,12 @@ export class Hub {
     };
   }
 
+  /** Uploads given to a task; an error when this hub takes none. */
+  #claim(ids: string[], taskId: string): Attachment[] {
+    if (!this.#opts.uploads) throw new UploadError(400, "this hub does not accept file attachments");
+    return this.#opts.uploads.claim(ids, taskId);
+  }
+
   /** A request of the user's, given to `assigneeId` under `header`. */
   #request(assigneeId: string, header: string, text: string, attachmentIds?: string[], inherited?: Attachment[], replyTo?: ReplyTo): Task {
     const clean = String(text ?? "").trim();
@@ -1788,8 +1795,7 @@ export class Hub {
     const taskId = randomUUID();
     let attachments: Attachment[] | undefined;
     if (ids) {
-      if (!this.#opts.uploads) throw new UploadError(400, "this hub does not accept file attachments");
-      attachments = this.#opts.uploads.claim(ids, taskId);
+      attachments = this.#claim(ids, taskId);
     } else if (inherited?.length) {
       attachments = inherited.map((a) => ({ ...a }));
     }
@@ -2427,12 +2433,29 @@ export class Hub {
     }));
   }
 
+  /** Why a hand-off between offices `own` and `other` waits on the user because one of them is not trusted; undefined: both are. */
+  #untrustedWhy(own: string, other: string): HandoffWhy | undefined {
+    for (const id of [own, other]) if (!this.trusted(id)) return { code: "untrusted", office: this.#offices.get(id)?.name ?? id };
+    return undefined;
+  }
+
+  /** An office given work again is no longer on its way out. */
+  #stays(o: Office): void {
+    if (o.leaving) { o.leaving = undefined; this.#storeOffices(); }
+  }
+
+  /** A hand-off kept for the user to pass on or not: the card they decide on. */
+  #refer(h: Handoff, said: { text: string; fromId: string; forTask?: string }, why: HandoffWhy): void {
+    this.#keepReferrals([...this.#referrals, { id: h.id, fromOfficeId: h.fromOfficeId, fromId: said.fromId, fromName: h.fromName, toOfficeId: h.toOfficeId, text: said.text, createdAt: h.at, thread: h.thread, round: h.round, why, forTask: said.forTask, ...(h.requestId ? { replyTo: h.requestId } : {}) }]);
+  }
+
   /**
    * Why an ask from office `own` to `to` waits on the user instead of going straight to its lead;
    * undefined: it goes straight. Once a matter is over a limit, the rest of it goes through the user too.
    */
   #handoffWhy(own: string, to: Office, thread: string, round: number, attachments: Attachment[] | undefined, now: Task["handoff"]): HandoffWhy | undefined {
-    for (const id of [own, to.id]) if (!this.trusted(id)) return { code: "untrusted", office: this.#offices.get(id)?.name ?? id };
+    const untrusted = this.#untrustedWhy(own, to.id);
+    if (untrusted) return untrusted;
     if (attachments?.length) return { code: "attachments" };
     if (now?.outside) return { code: "outside" };
     if (round > HANDOFF_PER_THREAD) return { code: "thread", round, limit: HANDOFF_PER_THREAD };
@@ -2496,13 +2519,13 @@ export class Hub {
     const own = this.#officeId(from), to = this.#offices.get(h.fromOfficeId);
     if (!to) return "The office that asked is closed: say what you would have answered in your answer to the user.";
     this.#updateTask(task, { handoff: { ...h, replied: true }, summary: said });
-    const why: HandoffWhy | undefined = [own, to.id].map((id) => this.trusted(id) ? undefined : { code: "untrusted" as const, office: this.#offices.get(id)?.name ?? id }).find(Boolean);
+    const why = this.#untrustedWhy(own, to.id);
     const rec = this.#logHandoff({
       id: randomUUID().slice(0, 8), at: Date.now(), kind: "reply", via: why ? "card" : "direct", status: "waiting", ...(why ? { why } : {}), thread: h.thread, round: h.round, requestId: h.id,
       fromOfficeId: own, fromOffice: this.officeName(from), fromName: from.name, toOfficeId: to.id, toOffice: to.name, text: redact(said),
     });
     if (why) {
-      this.#keepReferrals([...this.#referrals, { id: rec.id, fromOfficeId: own, fromId: from.id, fromName: from.name, toOfficeId: to.id, text: said, createdAt: rec.at, thread: h.thread, round: h.round, replyTo: h.id, why, forTask: h.forTask }]);
+      this.#refer(rec, { text: said, fromId: from.id, forTask: h.forTask }, why);
       return `The user is asked whether your answer is passed on to ${to.name} (${handoffWhyText(why)}). That is the end of this request: end your turn.`;
     }
     void this.#deliver(rec, { text: said, fromId: from.id, forTask: h.forTask });
@@ -2517,10 +2540,10 @@ export class Hub {
       if (!to) { this.#markHandoff(h.id, { status: "failed" }); return; }
       const why: HandoffWhy = { code: "no-lead" };
       this.#markHandoff(h.id, { via: "card", why });
-      this.#keepReferrals([...this.#referrals, { id: h.id, fromOfficeId: h.fromOfficeId, fromId: said.fromId, fromName: h.fromName, toOfficeId: h.toOfficeId, text: said.text, createdAt: h.at, thread: h.thread, round: h.round, why, forTask: said.forTask, ...(h.requestId ? { replyTo: h.requestId } : {}) }]);
+      this.#refer(h, said, why);
       return;
     }
-    if (to.leaving) { to.leaving = undefined; this.#storeOffices(); }
+    this.#stays(to);
     this.#give(h, got.lead, said, true);
   }
 
@@ -2577,7 +2600,7 @@ Do not ask for it again unless something has changed.` });
     this.#referrals = rest();
     const { lead, why } = await this.#lead(to).catch((err) => ({ lead: undefined, why: String(err?.message ?? err) }));
     if (!lead) { this.#keepReferrals([...this.#referrals, r]); throw new Error(`nobody could be hired for ${to.name}: ${why}`); }
-    if (to.leaving) { to.leaving = undefined; this.#storeOffices(); }
+    this.#stays(to);
     this.#keepReferrals(this.#referrals);
     // One kept from before hand-offs were logged stands for a matter of its own.
     const h = this.#handoffs.find((x) => x.id === r.id) ?? { id: r.id, at: r.createdAt, kind: r.replyTo ? "reply" as const : "ask" as const, via: "card" as const, status: "waiting" as const, ...(r.why ? { why: r.why } : {}), thread: r.thread ?? r.id, round: r.round ?? 1, ...(r.replyTo ? { requestId: r.replyTo } : {}), fromOfficeId: r.fromOfficeId, fromOffice, fromName: r.fromName, toOfficeId: to.id, toOffice: to.name, text: redact(r.text) };
@@ -2656,7 +2679,7 @@ Do not ask for it again unless something has changed.` });
     }
     const { lead, hired, why } = await this.#lead(office);
     if (!lead) return `Nobody could be hired to lead ${office.name}: ${why}. Tell the user with answer_user.`;
-    if (office.leaving) { office.leaving = undefined; this.#storeOffices(); }
+    this.#stays(office);
     this.instruct(request, office.id, true, undefined, inherited);
     return `Given to the team of ${office.name}: its lead ${lead.name}${hired ? " was hired for it" : ""} plans it, staffs it and answers the user; the user is told when something waits on them. Your part is done: tell the user with answer_user, in a sentence or two, which project it is and who has it, then end your turn.`;
   }

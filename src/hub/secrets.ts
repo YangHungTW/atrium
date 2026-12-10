@@ -7,6 +7,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { makePrivate } from "./perms.ts";
 
 /** The tokens of one connection, and what is needed to renew them. */
 export interface OAuthSecret {
@@ -55,7 +56,7 @@ export class Secrets {
     if (!existsSync(file)) return undefined;
     const st = lstatSync(file);
     if (!st.isFile()) throw new Error(`${file} is not a file`);
-    if ((st.mode & 0o777) !== 0o600) chmodSync(file, 0o600);
+    makePrivate(file);
     const value = JSON.parse(readFileSync(file, "utf8"));
     if (!value || typeof value.accessToken !== "string") throw new Error(`${file} holds no access token`);
     return value as OAuthSecret;

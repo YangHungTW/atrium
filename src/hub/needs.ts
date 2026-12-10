@@ -80,7 +80,6 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
         reply ? `核准後，這段回覆會交給 ${to}${o?.manager ? `（${o.manager}）` : "（目前沒有人，會僱一位）"}。這段文字是 agent 寫的，可能引用外部內容（信件、訊息）：請先讀過。`
           : `核准後，${to}${o?.manager ? `（${o.manager}）` : "（目前沒有人，會僱一位）"}會照這段文字去做，並把結果回給 ${r.fromName}。這段文字是 agent 寫的，可能引用外部內容（信件、訊息）：請先讀過。`,
         `回答 "approve" 轉交；其他任何文字都會當成不轉交的理由，告訴 ${r.fromName}。`,
-        ...(r.why ? [`Why it waits on you: ${handoffWhyText(r.why)}.`] : []),
       ],
     ] : [
       [reply ? `Atrium: ${r.fromName} of ${from} answers ${to}'s request:` : `Atrium: ${r.fromName} of ${from} wants ${to} to do this:`],
@@ -88,15 +87,15 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
         reply ? `Passed on, the answer goes to ${to}${o?.manager ? ` (${o.manager})` : " (nobody there now; someone is hired)"}. An agent wrote it and it may quote things from outside (mail, messages): read it first.`
           : `Passed on, ${to}${o?.manager ? ` (${o.manager})` : " (nobody there now; someone is hired)"} works by this text and answers ${r.fromName}. An agent wrote it and it may quote things from outside (mail, messages): read it first.`,
         `Answer "approve" to pass it on; anything else is the reason it is not passed on, told to ${r.fromName}.`,
-        ...(r.why ? [`Why it waits on you: ${handoffWhyText(r.why)}.`] : []),
       ],
     ];
+    // The page says why it waits in a box of its own: its words after the request leave that line out.
+    const whyLine = r.why ? [`Why it waits on you: ${handoffWhyText(r.why)}.`] : [];
     out.push({
       id: `referral:${r.id}`, kind: "referral",
       title: reply ? (zh ? `回覆給 ${to}：${first}` : `Answer to ${to}: ${first}`) : zh ? `轉交給 ${to}：${first}` : `Pass on to ${to}: ${first}`,
-      text: clip([...head, ``, r.text, ``, ...tail].join("\n")),
-      // The page says why it waits in a box of its own: its words after the request leave that line out.
-      body: r.text, around: [head.join("\n"), tail.filter((l) => !l.startsWith("Why it waits on you:")).join("\n")],
+      text: clip([...head, ``, r.text, ``, ...tail, ...whyLine].join("\n")),
+      body: r.text, around: [head.join("\n"), tail.join("\n")],
       options: ["approve", "reject"], office: from, since: r.createdAt, ...(r.why ? { why: r.why } : {}), ...(r.thread ? { thread: r.thread } : {}),
     });
   }

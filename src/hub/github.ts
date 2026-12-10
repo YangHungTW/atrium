@@ -12,7 +12,7 @@ export const MAX_TREE_ENTRIES = 5000;
 /** At most this many files are read from the repository for one plugin. */
 const MAX_FETCHED = 20;
 const MAX_MARKETPLACE_PLUGINS = 500;
-const SHA = /^[0-9a-f]{40}$/;
+export const SHA = /^[0-9a-f]{40}$/;
 const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
 const RATE_LIMITED = "GitHub 匿名額度用完，約一小時後再試";
 const MANIFEST_FILES = [".cursor-plugin/plugin.json", ".claude-plugin/plugin.json", "plugin.json"];

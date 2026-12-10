@@ -240,7 +240,6 @@ function placeholders(text: string): Placeholders {
 }
 
 interface Context {
-  format: PluginPreview["format"];
   /** What the manifest says of its variables (Cursor `variables`, Claude Code `userConfig`). */
   declared: (name: string) => { label?: string; description?: string; secret?: boolean; default?: string };
   skipped: PluginSkip[];
@@ -363,7 +362,7 @@ export function parsePlugin(files: PluginFiles): PluginPreview {
   const vars = isRecord(m.variables) && isRecord(m.variables.properties) ? m.variables.properties : {};
   const userConfig = isRecord(m.userConfig) ? m.userConfig : {};
   const cx: Context = {
-    format, skipped, ignored,
+    skipped, ignored,
     declared: (v) => {
       const d = v.startsWith("user_config.") ? userConfig[v.slice("user_config.".length)] : vars[v];
       if (!isRecord(d)) return {};

@@ -83,6 +83,9 @@ const INPUT_AREA = 8;
  */
 type Turn = { at: number; busy: boolean; turn?: number; text?: string; resent?: boolean; tag?: string };
 
+/** What a turn's events say of the prompt they are for: its tag, when it has one. */
+const forOf = (turn: Turn) => (turn.tag !== undefined ? { for: turn.tag } : {});
+
 /** A prompt the hub no longer wants (its task ended) before it went in. */
 export class PromptDropped extends Error {
   constructor(tag: string) { super(`the prompt for ${tag} was dropped before it was sent`); this.name = "PromptDropped"; }
@@ -260,10 +263,15 @@ export class HcAdapter implements AgentAdapter {
       await new Promise((r) => setTimeout(r, Math.min(this.#opts.pollMs ?? 1500, 1000)));
       if (this.#turn !== turn || turn.busy) return;
       if (!(await this.#pending(turn.text!).catch(() => false))) return;
-      this.#events.emit({ type: "log", message: `${this.#name} left the prompt in its input box; pressing Enter` });
-      await this.#cli(["keys", this.#name, "enter"], 15_000).catch(() => {});
+      await this.#pressEnter();
       turn.at = Date.now();
     }
+  }
+
+  /** The prompt left in the agent's input box, submitted. */
+  async #pressEnter(): Promise<void> {
+    this.#events.emit({ type: "log", message: `${this.#name} left the prompt in its input box; pressing Enter` });
+    await this.#cli(["keys", this.#name, "enter"], 15_000).catch(() => {});
   }
 
   async interrupt(): Promise<void> {
@@ -365,8 +373,7 @@ export class HcAdapter implements AgentAdapter {
         turn.resent = true;
         // Still in its input box: sent, not again (that would stack a second copy there), but with Enter.
         if (await this.#pending(turn.text).catch(() => false)) {
-          this.#events.emit({ type: "log", message: `${this.#name} left the prompt in its input box; pressing Enter` });
-          await this.#cli(["keys", this.#name, "enter"], 15_000).catch(() => {});
+          await this.#pressEnter();
           if (this.#turn === turn) turn.at = Date.now();
         } else if (!(await this.#shows(turn.text).catch(() => true))) {
           this.#events.emit({ type: "log", message: `${this.#name} did not take the prompt; sending it again` });
@@ -378,9 +385,9 @@ export class HcAdapter implements AgentAdapter {
       if (turn && status === "idle" && (worked || quiet > (this.#opts.quietMs ?? 300_000))) {
         this.#turn = undefined;
         const last = await this.#lastWords(turn.text).catch(() => "");
-        if (last) this.#events.emit({ type: "text", text: last, ...(turn.tag !== undefined && { for: turn.tag }) });
+        if (last) this.#events.emit({ type: "text", text: last, ...forOf(turn) });
         this.#emitStatus(status);
-        this.#events.emit({ type: "done", stopReason: word === "error" ? "failed" : "end_turn", ...(turn.tag !== undefined && { for: turn.tag }) });
+        this.#events.emit({ type: "done", stopReason: word === "error" ? "failed" : "end_turn", ...forOf(turn) });
         return;
       }
       this.#emitStatus(status);
@@ -394,7 +401,7 @@ export class HcAdapter implements AgentAdapter {
   /** Closed in Herdr by the user, or the agent exited. */
   #gone(): void {
     const turn = this.#turn;
-    if (turn) { this.#turn = undefined; this.#events.emit({ type: "done", stopReason: "failed", ...(turn.tag !== undefined && { for: turn.tag }) }); }
+    if (turn) { this.#turn = undefined; this.#events.emit({ type: "done", stopReason: "failed", ...forOf(turn) }); }
     this.#emitStatus("offline");
   }
 

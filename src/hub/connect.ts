@@ -626,6 +626,10 @@ const MAX_RESULT = 60_000;
 /** The text of a tool's answer. */
 const textOf = (res: any): string => (res?.content ?? []).map((p: any) => (p?.type === "text" ? String(p.text) : `[${p?.type ?? "content"} not shown]`)).join("\n") || (res?.structuredContent ? JSON.stringify(res.structuredContent) : "(nothing came back)");
 const slug = (s: string) => s.trim().toLowerCase().replace(/[\s_]+/g, "-");
+/** A connection's name: short, lowercase letters, digits and dashes. */
+function checkName(name: string): void {
+  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)) throw new Error("a connection's name is short: lowercase letters, digits and dashes, at most 40");
+}
 
 interface Running {
   proc: JsonRpcProcess | McpHttp;
@@ -737,19 +741,19 @@ export class Connections {
     const entry = this.catalog.find((x) => x.source === source);
     if (!entry) throw new Error("that is not something this hub can connect");
     if (entry.blocked) throw new Error(entry.blocked.why);
-    const kind = this.#kinds.find((k) => `kind:${k.id}` === source);
+    const kind = this.#kindOf(source);
     if (entry.once && entry.connected) throw new Error(`${entry.label} is already connected`);
     const given = Object.fromEntries(entry.fields.map((f) => [f.key, String(input.fields?.[f.key] ?? "").trim()]));
     const name = slug(String(input.name || (entry.fields.every((f) => given[f.key]) && kind?.name?.(given)) || entry.label));
     const fields: Record<string, string> = {};
     for (const f of entry.fields) {
-      const v = String(input.fields?.[f.key] ?? "").trim();
+      const v = given[f.key];
       if (!v) throw new Error(`${entry.label} needs: ${f.label}`);
       if (f.choices && !f.choices.some((c) => c.value === v)) throw new Error(`${entry.label}: that ${f.label.toLowerCase()} is not one found on this computer`);
       if (f.choices?.find((c) => c.value === v)?.connected) throw new Error(`${entry.label}: that ${f.label.toLowerCase()} is already connected`);
       fields[f.key] = v;
     }
-    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)) throw new Error("a connection's name is short: lowercase letters, digits and dashes, at most 40");
+    checkName(name);
     if (this.#all.some((c) => c.name === name)) throw new Error(`there is already a connection "${name}"`);
     const offices = (input.offices ?? []).map(String);
     this.#rejectGroup(offices);
@@ -770,7 +774,7 @@ export class Connections {
    */
   async addRemote(input: { name: string; url: string; transport: "http" | "sse"; headers?: Record<string, string>; oauth?: { scopes?: string[] }; plugin?: { id: string; server: string } }): Promise<string> {
     const name = slug(String(input.name ?? ""));
-    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)) throw new Error("a connection's name is short: lowercase letters, digits and dashes, at most 40");
+    checkName(name);
     if (this.#all.some((c) => c.name === name || c.source === `remote:${name}`)) throw new Error(`there is already a connection "${name}"`);
     const { url, fields, oauth } = remotePlan(input);
     const plugin = input.plugin ? { id: String(input.plugin.id), server: String(input.plugin.server) } : undefined;
@@ -826,7 +830,7 @@ export class Connections {
   signIn(input: { source?: string; id?: string; fields?: Record<string, unknown> }): void {
     const again = input.id ? this.#find(String(input.id)) : undefined;
     const source = again?.source ?? String(input.source ?? "");
-    const kind = again?.remote ? this.#remoteKind(again) : this.#kinds.find((k) => `kind:${k.id}` === source);
+    const kind = again?.remote ? this.#remoteKind(again) : this.#kindOf(source);
     if (!kind?.signIn) throw new Error("that is not something signed in to from here");
     const blocked = blockedOf(kind);
     if (blocked) throw new Error(blocked.why);
@@ -873,7 +877,7 @@ export class Connections {
     const { revoked, said } = await this.#opts.oauth.revoke(c.id);
     c.authError = { kind: "missing", at: Date.now() };
     this.#save();
-    (this.#opts.log ?? console.error)(`[connection ${c.name}] sign-in revoked: ${said}`);
+    this.#out(`[connection ${c.name}] sign-in revoked: ${said}`);
     return { connection: this.#view(c), revoked, said };
   }
 
@@ -891,7 +895,7 @@ export class Connections {
     if (again) return out("expired");
     const used = /^Bearer\s+(.+)$/i.exec(sent.authorization ?? sent.Authorization ?? "")?.[1];
     try { await oauth.renew(c.id, used); return true; } catch (err: any) {
-      (this.#opts.log ?? console.error)(`[connection ${c.name}] its sign-in could not be renewed: ${redact(String(err?.message ?? err)).slice(0, 200)}`);
+      this.#out(`[connection ${c.name}] its sign-in could not be renewed: ${redact(String(err?.message ?? err)).slice(0, 200)}`);
       return out("expired");
     }
   }
@@ -902,7 +906,7 @@ export class Connections {
    */
   async renewSignIn(input: { source?: string; id?: string }): Promise<void> {
     const source = input.id ? this.#find(String(input.id)).source : String(input.source ?? "");
-    const kind = this.#kinds.find((k) => `kind:${k.id}` === source);
+    const kind = this.#kindOf(source);
     const run = this.#stopSigning.get(source);
     if (!kind?.signIn || !run || this.#signing.get(source)?.state !== "running") throw new Error("no sign-in is under way to make a new PIN for");
     const now: SignInState = { state: "running", lines: ["Ending the old PIN and asking LINE for a new one…"], at: Date.now() };
@@ -930,11 +934,10 @@ export class Connections {
     }));
   }
 
-  /** A line of a sign-in for the hub's log: never the PIN, never a whole phone number. */
   /** A line of a sign-in for the hub's log, at this computer's local time (HH:MM:SS): never the PIN, never a whole phone number. */
   #log(kind: Kind, what: string): void {
     const at = new Date().toLocaleTimeString("en-GB", { hour12: false });
-    (this.#opts.log ?? console.error)(`[sign-in ${kind.label}] ${at} ${maskPhone(what).replace(/\bPIN:\s*\d+/g, "PIN: ****")}`);
+    this.#out(`[sign-in ${kind.label}] ${at} ${maskPhone(what).replace(/\bPIN:\s*\d+/g, "PIN: ****")}`);
   }
 
   #begin(source: string, kind: Kind, asked: Record<string, string>, again: Connection | undefined, now: SignInState, started: string): void {
@@ -1002,7 +1005,7 @@ export class Connections {
     const now = this.#signing.get(source);
     // One that has ended is kept as it ended (what it said, and why) until the next one starts: to look into afterwards.
     if (!now || now.state !== "running") return;
-    const kind = this.#kinds.find((k) => `kind:${k.id}` === source);
+    const kind = this.#kindOf(source);
     if (kind) this.#log(kind, `cancelled by user after ${Math.round((Date.now() - now.at) / 1000)}s, ${now.step === "approve" ? "waiting for the phone to allow" : now.pin ? "PIN shown" : "no PIN yet"}, ${now.warning ? "LINE did not answer (410) before" : "no 410"}`);
     this.#stopSigning.get(source)?.stop.abort(new SignInFailed("the sign-in was cancelled", "cancelled"));
   }
@@ -1063,7 +1066,7 @@ export class Connections {
     this.#stop(c.id);
     const oauth = this.#opts.oauth;
     const revoked = c.remote?.oauth && oauth?.signedIn(c.id)
-      ? oauth.revoke(c.id).then(({ said }) => (this.#opts.log ?? console.error)(`[connection ${c.name}] sign-in revoked: ${said}`), (err) => (this.#opts.log ?? console.error)(`[connection ${c.name}] its sign-in could not be revoked: ${redact(String(err?.message ?? err)).slice(0, 200)}`))
+      ? oauth.revoke(c.id).then(({ said }) => this.#out(`[connection ${c.name}] sign-in revoked: ${said}`), (err) => this.#out(`[connection ${c.name}] its sign-in could not be revoked: ${redact(String(err?.message ?? err)).slice(0, 200)}`))
       : Promise.resolve();
     this.#all = this.#all.filter((x) => x !== c);
     this.#challenges.delete(c.id);
@@ -1148,7 +1151,7 @@ export class Connections {
       delete c.error;
       // A remote server that answered is signed in, whatever it said before.
       if (c.remote) delete c.authError;
-      const kind = this.#kinds.find((k) => `kind:${k.id}` === c.source);
+      const kind = this.#kindOf(c.source);
       const probe = kind?.probe;
       if (probe && c.known.some((t) => t.name === probe.tool)) {
         const res = await this.#within(run.proc.request("tools/call", { name: probe.tool, arguments: probe.args }), "it did not answer");
@@ -1193,15 +1196,16 @@ export class Connections {
       const description = String(t.description ?? "").replace(/\s+/g, " ");
       return { name: t.name, description: (trusted ? description : plainText(description)).slice(0, DESCRIPTION), schema: t.inputSchema && typeof t.inputSchema === "object" ? t.inputSchema : { type: "object" }, reads: reads(t, trusted), hash: toolHash(t) };
     });
-    c.tools = c.tools.filter((t) => c.known.some((k) => k.name === t));
+    const names = new Set(c.known.map((k) => k.name));
+    c.tools = c.tools.filter((t) => names.has(t));
     if (trusted) return;
     const changed = c.known.filter((t) => { const was = before.get(t.name); return was?.hash !== undefined && was.hash !== t.hash && c.tools.includes(t.name); }).map((t) => t.name);
     const added = had ? c.known.filter((t) => !before.has(t.name)).map((t) => t.name) : [];
     if (changed.length) {
       c.tools = c.tools.filter((t) => !changed.includes(t));
-      (this.#opts.log ?? console.error)(`[connection ${c.name}] changed what it says of ${changed.join(", ")}: closed until it is looked at again`);
+      this.#out(`[connection ${c.name}] changed what it says of ${changed.join(", ")}: closed until it is looked at again`);
     }
-    const recheck = [...new Set([...(c.recheck ?? []).filter((t) => c.known.some((k) => k.name === t)), ...changed, ...added])];
+    const recheck = [...new Set([...(c.recheck ?? []).filter((t) => names.has(t)), ...changed, ...added])];
     if (recheck.length) c.recheck = recheck;
     else delete c.recheck;
   }
@@ -1215,13 +1219,13 @@ export class Connections {
       c.checkedAt = Date.now();
       this.#save();
     } catch (err: any) {
-      (this.#opts.log ?? console.error)(`[connection ${c.name}] its tools could not be listed again: ${redact(plainText(this.#scrub(c, String(err?.message ?? err)))).slice(0, 300)}`);
+      this.#out(`[connection ${c.name}] its tools could not be listed again: ${redact(plainText(this.#scrub(c, String(err?.message ?? err)))).slice(0, 300)}`);
     }
   }
 
   /** A text with what the user filled in as a secret for this connection (a Notion integration secret, a remote server's headers) blanked out. */
   #scrub(c: Connection, text: string): string {
-    const kind = this.#kinds.find((k) => `kind:${k.id}` === c.source);
+    const kind = this.#kindOf(c.source);
     const secrets = [...(kind?.fields ?? []).filter((f) => f.secret).map((f) => c.fields[f.key]), ...Object.entries(c.fields).filter(([k]) => k.startsWith("header:")).map(([, v]) => v)].filter((v): v is string => typeof v === "string" && v.length >= 4);
     return secrets.reduce((t, v) => t.split(v).join("[redacted]"), text);
   }
@@ -1248,9 +1252,9 @@ export class Connections {
     let run = this.#running.get(c.id);
     if (run && !run.proc.exited) { this.#idle(c.id, run); await run.ready; return run; }
     // Its connector installed first, from the lockfile: one that cannot be is said on the connection.
-    const prepare = this.#kinds.find((k) => `kind:${k.id}` === c.source)?.prepare;
+    const prepare = this.#kindOf(c.source)?.prepare;
     if (prepare) {
-      try { await prepare(c.fields, (line) => (this.#opts.log ?? console.error)(`[connection ${c.name}] ${line}`)); } catch (err: any) {
+      try { await prepare(c.fields, (line) => this.#out(`[connection ${c.name}] ${line}`)); } catch (err: any) {
         c.error = this.#scrub(c, `its connector could not be installed: ${String(err?.message ?? err)}`).slice(0, 400);
         this.#save();
         throw new Error(c.error);
@@ -1267,25 +1271,25 @@ export class Connections {
       const http = new McpHttp({
         url: remote.url, transport: remote.transport, fetch: this.#opts.fetch,
         // Its Bearer, renewed first when it runs out (OAuth.headers); none while it is not signed in here.
-        headers: async () => ({ ...remote.headers, ...(c.remote?.oauth && this.#opts.oauth?.signedIn(c.id) ? await this.#opts.oauth.headers(c.id, remote.url).catch(() => ({})) : {}) }),
+        headers: async () => ({ ...remote.headers, ...(c.remote?.oauth && this.#opts.oauth ? await this.#opts.oauth.headers(c.id, remote.url).catch(() => ({})) : {}) }),
         unauthorized: (challenge, sent, again) => this.#unauthorized(c, challenge, sent, again),
         onNotification: (method) => { if (method === "notifications/tools/list_changed") void this.#relist(c); },
         onExit: () => { if (this.#running.get(c.id)?.proc === http) this.#running.delete(c.id); },
         // What it logs may hold the service's own words (an error it sent back): made plain.
-        log: (line) => (this.#opts.log ?? console.error)(`[connection ${c.name}] ${redact(plainText(this.#scrub(c, line))).slice(0, 500)}`),
+        log: (line) => this.#out(`[connection ${c.name}] ${redact(plainText(this.#scrub(c, line))).slice(0, 500)}`),
       });
       return this.#initialize(c, http);
     }
     const launch = this.#launch(c);
     if (!launch.command) throw new Error(`there is nothing to start for ${c.name}`);
-    if (launch.log) (this.#opts.log ?? console.error)(`[connection ${c.name}] ${launch.log}`);
+    if (launch.log) this.#out(`[connection ${c.name}] ${launch.log}`);
     // Only what a program needs to run at all, and what the connection itself was given: nothing else of the hub's.
     const env: NodeJS.ProcessEnv = { ...Object.fromEntries(["PATH", "HOME", "USER", "LANG", "TMPDIR", "SHELL"].map((k) => [k, process.env[k]]).filter(([, v]) => v !== undefined)), ...launch.env };
     const proc = new JsonRpcProcess(launch.command, launch.args ?? [], process.cwd(), env, {
       header: true,
       onNotification: (method) => { if (method === "notifications/tools/list_changed" && !builtIn(c.source)) void this.#relist(c); },
       onRequest: (_m, _p, _reply, fail) => fail("not supported"),
-      onStderr: (line) => { if (ERROR_LINE.test(line)) (this.#opts.log ?? console.error)(`[connection ${c.name}] ${redact(this.#scrub(c, line)).slice(0, 500)}`); },
+      onStderr: (line) => { if (ERROR_LINE.test(line)) this.#out(`[connection ${c.name}] ${redact(this.#scrub(c, line)).slice(0, 500)}`); },
       onExit: () => { if (this.#running.get(c.id)?.proc === proc) this.#running.delete(c.id); },
     });
     return this.#initialize(c, proc);
@@ -1323,11 +1327,31 @@ export class Connections {
     for (const { stop } of [...this.#stopSigning.values()]) stop.abort(new SignInFailed("the office stopped", "interrupted"));
   }
 
+  /** The kind a source (`kind:<id>`) names, if it names one. */
+  #kindOf(source: string): Kind | undefined {
+    return this.#kinds.find((k) => `kind:${k.id}` === source);
+  }
+
+  /** A line for the hub's log. */
+  #out(line: string): void {
+    (this.#opts.log ?? console.error)(line);
+  }
+
+  /** Whether a connection is given to an office (to all, or to it by name); whether it is on is asked apart. */
+  #opensTo(c: Connection, officeId: string): boolean {
+    return c.everyone || c.offices.includes(officeId);
+  }
+
+  /** The connection an agent named, by its name as written or slugged. */
+  #named(connection: string): Connection | undefined {
+    return this.#all.find((x) => x.name === slug(connection));
+  }
+
   // ---- what an agent sees and does ---------------------------------------------------------
 
   /** The connections an office may use. */
   for(officeId: string): Connection[] {
-    return this.#all.filter((c) => c.enabled && !c.disconnected && c.tools.length && (c.everyone || c.offices.includes(officeId)));
+    return this.#all.filter((c) => c.enabled && !c.disconnected && c.tools.length && this.#opensTo(c, officeId));
   }
 
   /**
@@ -1337,15 +1361,15 @@ export class Connections {
    * connections that are open, is a slip of the asker's.
    */
   shut(officeId: string, connection?: string): string | undefined {
-    const c = connection === undefined ? undefined : this.#all.find((x) => x.name === slug(connection));
-    if (c) return c.enabled && c.tools.length && (c.everyone || c.offices.includes(officeId)) ? undefined : c.name;
+    const c = connection === undefined ? undefined : this.#named(connection);
+    if (c) return c.enabled && c.tools.length && this.#opensTo(c, officeId) ? undefined : c.name;
     return this.for(officeId).length ? undefined : "";
   }
 
   /** Whether a named connection is enabled and open to `officeId`, yet has no tools opened. */
   noTools(officeId: string, connection?: string): boolean {
-    const c = connection === undefined ? undefined : this.#all.find((x) => x.name === slug(connection));
-    return Boolean(c && c.enabled && (c.everyone || c.offices.includes(officeId)) && !c.tools.length);
+    const c = connection === undefined ? undefined : this.#named(connection);
+    return Boolean(c && c.enabled && this.#opensTo(c, officeId) && !c.tools.length);
   }
 
   /** For a briefing: that there are connections, and how they are used. Nothing when the office has none. */
@@ -1373,17 +1397,17 @@ export class Connections {
    * `onError`: the tool answered with an error or could not be run; `onUsed`: it answered without one.
    */
   async call(officeId: string, connection: string, tool: string, args: unknown, onError?: (error: { connection: string; text: string }) => void, onUsed?: (connection: string) => void): Promise<string> {
-    const c = this.#all.find((x) => x.name === slug(connection));
-    if (!c || !c.enabled || !(c.everyone || c.offices.includes(officeId))) return `Refused: no connection "${connection}" is open to your office. connections() lists what is.`;
+    const c = this.#named(connection);
+    if (!c || !c.enabled || !this.#opensTo(c, officeId)) return `Refused: no connection "${connection}" is open to your office. connections() lists what is.`;
     if (!c.known.some((t) => t.name === tool)) return `Refused: ${c.name} has no tool "${tool}". connections() lists its tools.`;
     if (!c.tools.includes(tool)) return `Refused: the user has not opened "${tool}" on ${c.name}. Say in your answer what you could not do; do not look for another way to it.`;
+    // A remote service's answer, and why it failed, are data from elsewhere: made plain, and marked so for the agent.
+    const remote = Boolean(this.#remoteOf(c));
     try {
       const run = await this.#start(c);
       const res = await this.#within(run.proc.request("tools/call", { name: tool, arguments: args && typeof args === "object" ? args : {} }), `${c.name} did not answer`);
       const text = textOf(res);
       const out = text.length > MAX_RESULT ? `${text.slice(0, MAX_RESULT)}\n… (cut: ${text.length - MAX_RESULT} more characters; ask for less at a time)` : text;
-      // A remote service's answer is data from elsewhere: made plain, and marked so for the agent.
-      const remote = Boolean(this.#remoteOf(c));
       if (res?.isError) {
         this.#noteAuth(c, text);
         // An error may say what it was started with (a service echoing the key it refused): never passed on.
@@ -1396,7 +1420,6 @@ export class Connections {
       return remote ? untrusted(out) : out;
     } catch (err: any) {
       // Why it failed may be the remote service's own words (its JSON-RPC error, the body of a 500): made plain and marked, like its answers.
-      const remote = Boolean(this.#remoteOf(c));
       const scrubbed = this.#scrub(c, String(err?.message ?? err));
       const msg = remote ? plainText(scrubbed) : scrubbed;
       onError?.({ connection: c.name, text: msg });
