@@ -137,7 +137,7 @@ async function api(path, body) {
   // Never waited on for ever: a hub that does not answer is said, and the buttons come back.
   const r = await fetch(path, { ...(body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), signal: AbortSignal.timeout(20000) })
     .catch((e) => { throw new Error(e?.name === "TimeoutError" ? tr("The office did not answer within 20 seconds. Try again.") : tr("Could not reach the office: " + (e?.message || String(e)))); });
-  if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); }
+  if (r.status === 401) { location.replace("/login?next=" + encodeURIComponent(location.pathname + location.search + location.hash)); return new Promise(() => {}); } // signed in, the sign-in page comes back here
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j?.error) throw Object.assign(new Error(j?.error || "the hub refused (" + r.status + ")"), { status: r.status, why: j?.why, where: j?.where });
   return j;

@@ -31,7 +31,9 @@ function withYomi(body: string): string {
   writeFileSync(join(dir, "run.mjs"), body);
   return data;
 }
-const until = async (ok: () => boolean, ms = 4000) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 20)); assert.ok(ok(), "it did not get there"); };
+// A minute: with other test runs going at once, starting a program here can take seconds (macOS checks
+// every program that is not its own as it starts), and many seconds when many start together.
+const until = async (ok: () => boolean, ms = 60_000) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 20)); assert.ok(ok(), "it did not get there"); };
 
 /** A line of the hub's log about a sign-in, its time (HH:MM:SS, this computer's) taken out; one without it is left as it is, to fail. */
 const untimed = (l: string) => l.replace(/^(\[sign-in [^\]]+\]) \d\d:\d\d:\d\d /, "$1 ");
@@ -70,7 +72,7 @@ function office(start: (input: Record<string, string>, to: SignInTo) => Promise<
   login.setPassword("secret-pass-123");
   login.setOpen(true);
   const session = login.signIn("secret-pass-123", "10.0.1.47")!;
-  const server = createHubHttpServer({ hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "my-office.example"]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN, proxies: new Set(["10.0.1.2"]) });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "my-office.example"]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN, proxies: new Set(["10.0.1.2"]) });
   return { server, connections, session, close: () => { connections.close(); store.close(); } };
 }
 

@@ -48,7 +48,7 @@ test("POST /api/offices refuses another engine with the reason, and takes the bu
   const { hub, store, data } = hubOn();
   const uploads = new Uploads({ dir: join(data, "uploads"), store });
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ hub, login: new Login(join(data, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", isLocal: () => true });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login: new Login(join(data, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", isLocal: () => true });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(base.slice(7));

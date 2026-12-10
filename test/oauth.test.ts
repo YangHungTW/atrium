@@ -335,7 +335,7 @@ async function office(extraKinds: Kind[] = []) {
   login.setPassword("secret-pass-123");
   login.setOpen(true);
   const session = login.signIn("secret-pass-123", "10.0.1.20")!;
-  const server = createHubHttpServer({ hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN as any });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN as any });
   as.access = "";
   const id = await connections.addRemote({ name: "notes", url: "https://mcp.example.com/m/good", transport: "http", oauth: { scopes: ["mcp:read"] } });
   const view = () => connections.list.find((c) => c.id === id)!;

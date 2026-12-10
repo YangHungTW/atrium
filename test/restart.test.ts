@@ -61,7 +61,9 @@ function ask(server: Server, q: Ask): Promise<{ status: number; json: any }> {
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 20));
-async function until(ok: () => boolean, ms = 10_000): Promise<void> {
+// A minute: with other test runs going at once, starting a program here can take seconds (macOS checks
+// every program that is not its own as it starts), and many seconds when many start together.
+async function until(ok: () => boolean, ms = 60_000): Promise<void> {
   const end = Date.now() + ms;
   while (!ok()) {
     if (Date.now() > end) throw new Error("timed out waiting");
@@ -82,6 +84,7 @@ function office(label: string | null = "com.example.atrium.hub", boot?: Boot) {
   const session = login.signIn("secret-pass-123", "10.0.1.47")!;
   const stops: number[] = [];
   const server = createHubHttpServer({
+    localAuth: "trust",
     hub, login, uploads, hosts: new Set([LOCAL_HOST, `localhost:${PORT}`, PUBLIC_HOST]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT,
     interfaces: () => OWN, proxies: new Set(["10.0.1.2"]), isLocal: (a) => a === HERE, isStale: () => false, boot,
     restart: { label: label ?? undefined, stop: () => { stops.push(Date.now()); } },

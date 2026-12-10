@@ -82,6 +82,7 @@ async function setup(opts: { limits?: Partial<UploadLimits>; isLocal?: () => boo
   hub.updateSettings({ taskTimeoutMin: 0 });
   const hosts = new Set<string>();
   const server = createHubHttpServer({
+    localAuth: "trust",
     hub,
     login,
     uploads,

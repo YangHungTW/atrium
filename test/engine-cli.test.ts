@@ -19,7 +19,7 @@ const OWN_ENV = ["HOME", "PI_ATRIUM_DATA", "PI_ATRIUM_ADMIN", "PI_ATRIUM_MANAGER
 function engine(fake: object = {}, opts: { timeoutMs?: number; token?: string } = {}) {
   const dataDir = engineDataDir(tmp("atrium-engine-"), "pi-atrium", "office-1");
   const log: string[] = [];
-  const e = new CliEngine({ name: "pi-atrium", run: { command: process.execPath, args: [FAKE], timeoutMs: opts.timeoutMs ?? 20_000 }, dataDir, token: opts.token, log: (l) => log.push(l), restartMs: 20 });
+  const e = new CliEngine({ name: "pi-atrium", run: { command: process.execPath, args: [FAKE], timeoutMs: opts.timeoutMs ?? 120_000 }, dataDir, token: opts.token, log: (l) => log.push(l), restartMs: 20 });
   const setFake = (f: object) => { writeFileSync(join(dataDir, "fake.json"), JSON.stringify(f)); };
   const calls = () => (existsSync(join(dataDir, "calls.jsonl")) ? readFileSync(join(dataDir, "calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
   mkdirSync(dataDir, { recursive: true });

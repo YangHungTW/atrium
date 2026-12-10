@@ -10,6 +10,11 @@
 // It asks the Atrium hub on this computer (props.hub, default http://127.0.0.1:4800) every
 // few seconds and posts your answers back. "review" on a finished plan opens the hub's review
 // page for it in your browser. Nothing else: no programs, no other hosts.
+//
+// On this Mac too, deciding now takes a browser signed in to the office (so that a program running
+// here cannot press for the user), and this panel has no sign-in and keeps none. Once the hub refuses
+// it so (401, why "here"), it sends nothing more: each button that would decide becomes "decide on
+// the office page", which opens that page in the browser, with why beside it. Reading goes on.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, theme, notify, checking } from "herdr";
@@ -27,6 +32,12 @@ function cardText(need) {
   const body = cut ? `${need.body.slice(0, BODY_MAX)}\n… (cut here: ${need.body.length - BODY_MAX} more characters; the whole request is on the office page, press "open in browser")` : need.body;
   return { text: [need.around?.[0], "", body, "", need.around?.[1]].filter((x) => x !== undefined && x !== null).join("\n").trim(), cut };
 }
+
+/** Whether the hub refused because what decides needs a browser signed in on this Mac: not tried again, nothing kept. */
+function signInHere(status, answer) { return status === 401 && answer?.why === "here"; }
+const HERE_WHY = "On this Mac too, deciding needs a browser signed in to the office, so that a program running here cannot press for you. This panel has no sign-in: decide it on the office page.";
+/** The office page in the browser: `office` for what waits for you, `settings` for the settings. */
+const officePage = (hub, where) => `${hub}/#/?${where}`;
 
 const KIND = { plan: "PLAN", land: "LAND", question: "ASKS", waiting: "WAITS", stuck: "STUCK", pr: "PR", setup: "SET UP", referral: "PASS ON", refused: "REFUSED" };
 const PLATFORMS = ["claude", "codex", "agy", "pi"];
@@ -53,6 +64,7 @@ export default class Atrium extends View {
     this.error = null;
     this.busy = null;
     this.failed = null; // { id, message }: an answer the hub refused
+    this.here = false; // the hub refused a decision from here: decided on the office page from then on (see signInHere)
     this.text = "";
     this.input = InputState.new({ value: "", placeholder: "or answer in your own words" });
     this.input.on("change", (_e, cx) => { this.text = this.input.value(); cx.notify(); });
@@ -132,13 +144,15 @@ export default class Atrium extends View {
 
   /** Make or change a routine, or (remove: true) drop it; with no body, ask what there is. */
   saveRoutine(body, cx, then) {
+    if (body && this.here) return;
     cx.spawn(async (cx) => {
       try {
         const r = body
           ? await fetch(`${this.hub}/api/routines${body.remove ? "/remove" : ""}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
           : await fetch(`${this.hub}/api/routines`);
         const j = await r.json();
-        if (j.error) this.settingsError = j.error;
+        if (signInHere(r.status, j)) this.toOfficePage();
+        else if (j.error) this.settingsError = j.error;
         else { this.settingsError = null; this.routines = j.routines; then?.(); }
       } catch (e) {
         this.settingsError = `the hub did not answer: ${e?.message ?? e}`;
@@ -149,11 +163,13 @@ export default class Atrium extends View {
 
   /** Make or change an office, or (remove: true) close it. */
   saveOffice(body, cx, then) {
+    if (this.here) return;
     cx.spawn(async (cx) => {
       try {
         const r = await fetch(`${this.hub}/api/offices${body.remove ? "/remove" : ""}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
         const j = await r.json();
-        if (j.error) this.settingsError = j.error;
+        if (signInHere(r.status, j)) this.toOfficePage();
+        else if (j.error) this.settingsError = j.error;
         else { this.settingsError = null; this.office = j; this.takeOffices(); then?.(); }
       } catch (e) {
         this.settingsError = `the hub did not answer: ${e?.message ?? e}`;
@@ -171,10 +187,13 @@ export default class Atrium extends View {
   }
 
   change(patch, cx) {
+    if (this.here) return;
     cx.spawn(async (cx) => {
       try {
         const r = await fetch(`${this.hub}/api/settings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
-        this.take(await r.json());
+        const j = await r.json();
+        if (signInHere(r.status, j)) this.toOfficePage();
+        else this.take(j);
       } catch (e) {
         this.settingsError = `the hub did not answer: ${e?.message ?? e}`;
       }
@@ -202,7 +221,7 @@ export default class Atrium extends View {
 
   /** Hire the manager; from then on the user talks to it in its own tab, in the space HQ. */
   hire(platform, office, cx) {
-    if (this.busy) return;
+    if (this.busy || this.here) return;
     this.busy = "hire";
     this.failed = null;
     cx.notify();
@@ -210,7 +229,8 @@ export default class Atrium extends View {
       try {
         const r = await fetch(`${this.hub}/api/hire`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ platform, role: "manager", office }) });
         const j = await r.json();
-        if (j.error) this.failed = { id: "hire", message: j.error };
+        if (signInHere(r.status, j)) this.toOfficePage();
+        else if (j.error) this.failed = { id: "hire", message: j.error };
       } catch (e) {
         this.failed = { id: "hire", message: `the hub did not answer: ${e?.message ?? e}` };
       }
@@ -221,7 +241,7 @@ export default class Atrium extends View {
   }
 
   post(what, body, id, cx) {
-    if (this.busy) return;
+    if (this.busy || this.here) return;
     this.busy = id;
     this.failed = null;
     cx.notify();
@@ -229,7 +249,8 @@ export default class Atrium extends View {
       try {
         const r = await fetch(`${this.hub}/api/needs/${what}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
         const j = await r.json();
-        if (j.error) this.failed = { id, message: j.error };
+        if (signInHere(r.status, j)) this.toOfficePage();
+        else if (j.error) this.failed = { id, message: j.error };
       } catch (e) {
         this.failed = { id, message: `the hub did not answer: ${e?.message ?? e}` };
       }
@@ -237,6 +258,13 @@ export default class Atrium extends View {
       cx.notify();
       this.refresh(cx);
     });
+  }
+
+  /** Refused for want of a browser signed in on this Mac: from now on, what decides is done on the office page. */
+  toOfficePage() {
+    this.here = true;
+    this.failed = null;
+    this.settingsError = null;
   }
 
   render() {
@@ -249,6 +277,10 @@ export default class Atrium extends View {
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12).font_medium().cursor_pointer()
       .hover((s) => s.opacity(0.85)).on_click(action).child(text);
+    // In place of what would decide, once the hub asked for a browser signed in on this Mac: the office page, and why.
+    const elsewhere = (id, where) => v_flex().gap(4)
+      .child(div().text_size(11).text_color(t.muted).child(HERE_WHY))
+      .child(h_flex().child(button(id, "decide on the office page", true, (_e, cx) => cx.open_url(officePage(this.hub, where)))));
 
     const detail = (need) => v_flex().gap(8).px(10).pb(10)
       .child(v_flex().id(`op-text-${need.id}`).max_h(need.body ? 320 : 180).overflow_y_scroll().p(8).rounded(6).bg(t.background).text_size(11.5).text_color(t.muted)
@@ -257,7 +289,9 @@ export default class Atrium extends View {
       .when(Boolean(need.body), (el) => el.child(h_flex().gap(6).items_center()
         .child(div().text_size(11).text_color(t.dim).child(cardText(need).cut ? "Cut short here: read all of it on the office page." : "Also on the office page, with its lists as lists."))
         .child(button(`op-${need.id}-open`, "open in browser", false, (_e, cx) => cx.open_url(`${this.hub}/#/?office`)))))
-      .child(h_flex().gap(6).flex_wrap().items_center()
+      .when(this.here, (el) => el.child(elsewhere(`op-${need.id}-office`, "office"))
+        .when(Boolean(need.review), (el) => el.child(h_flex().child(button(`op-${need.id}-review`, "review", false, (_e, cx) => cx.open_url(`${this.hub}${need.review}`))))))
+      .when(!this.here, (el) => el.child(h_flex().gap(6).flex_wrap().items_center()
         .children(need.options.map((o, i) => button(`op-${need.id}-${o}`, this.busy === need.id ? "…" : o, i === 0, (_e, cx) => {
           // "reject" alone says nothing to the manager: it needs the reason typed below.
           if (o === "reject" && !this.text.trim()) { this.failed = { id: need.id, message: "say why below, then press Enter" }; this.input.focus(); cx.notify(); }
@@ -265,7 +299,7 @@ export default class Atrium extends View {
         })))
         .when(Boolean(need.review), (el) => el.child(button(`op-${need.id}-review`, "review", false, (_e, cx) => cx.open_url(`${this.hub}${need.review}`))))
         .when(need.kind === "land", (el) => el.child(button(`op-${need.id}-dismiss`, "leave on branch", false, (_e, cx) => this.post("dismiss", { id: need.id }, need.id, cx)))))
-      .child(Input.new(this.input).h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12).text_color(t.foreground))
+      .child(Input.new(this.input).h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12).text_color(t.foreground)))
       .when(this.failed?.id === need.id, (el) => el.child(div().text_size(11.5).text_color(t.blocked ?? t.accent).child(this.failed.message)));
 
     const row = (need) => v_flex().rounded(8).bg(t.raised).border_1().border_color(this.open === need.id ? t.accent : t.border)
@@ -282,7 +316,8 @@ export default class Atrium extends View {
       .child(div().text_size(12).text_color(t.muted).child(this.office.managerPlatforms.length
         ? `${many ? `${o.name} has no manager yet` : "No manager yet"}. Hire one; you then talk to it in its tab, in the space ${where(o)}.`
         : `${many ? `${o.name} has no manager yet` : "No manager yet"}, and the settings allow no platform as manager.`))
-      .child(h_flex().gap(6).flex_wrap().children(this.office.managerPlatforms.map((p, i) => button(`op-hire-${o.id}-${p.id}`, this.busy === "hire" ? "…" : p.label, i === 0, (_e, cx) => this.hire(p.id, o.id, cx)))))
+      .child(this.here ? elsewhere(`op-hire-${o.id}-office`, "office")
+        : h_flex().gap(6).flex_wrap().children(this.office.managerPlatforms.map((p, i) => button(`op-hire-${o.id}-${p.id}`, this.busy === "hire" ? "…" : p.label, i === 0, (_e, cx) => this.hire(p.id, o.id, cx)))))
       .when(this.failed?.id === "hire", (el) => el.child(div().text_size(11.5).text_color(t.blocked ?? t.accent).child(this.failed.message))));
 
     // ---- settings -----------------------------------------------------------
@@ -330,6 +365,7 @@ export default class Atrium extends View {
       if (!this.settings) return [div().px(4).text_size(11.5).text_color(t.dim).child(this.settingsError ?? "asking the hub…")];
       const s = this.settings.settings;
       return [
+        ...(this.here ? [v_flex().p(8).rounded(8).bg(t.raised).border_1().border_color(t.border).child(elsewhere("op-settings-office", "settings"))] : []),
         ...this.settings.platforms.map(platformRow),
         v_flex().gap(6).p(8).rounded(8).bg(t.raised).border_1().border_color(t.border)
           .child(div().text_size(12.5).font_medium().child("Everyone together"))

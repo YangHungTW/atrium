@@ -192,7 +192,9 @@ test("an agent that has not reported yet is starting; one that exits mid-turn go
   await a.start(options("/work/demo"));
   h.set("kai-fa6592", { status: null });
   await until(() => events.at(-1)?.type === "status" && (events.at(-1) as { status: string }).status === "starting");
-  h.set("kai-fa6592", { status: { state: "idle" } });
+  // The turn keeps working until the terminal ends: a read of the stand-in already under way would
+  // otherwise see it done before it is ended, with reads slow while other test runs go at once.
+  h.set("kai-fa6592", { status: { state: "idle" }, holdOn: "work" });
   await a.prompt("work");
   h.set("kai-fa6592", { state: "finished", status: null, busy: 0 });
   await until(() => events.some((e) => e.type === "status" && e.status === "offline"));
@@ -327,7 +329,9 @@ test("a prompt left in the agent's input box after its paste is submitted with E
 
 test("a prompt still in the input box when the agent never worked is submitted with Enter at the resend, not stacked", async () => {
   const dir = tmp(), h = fakeHc(dir);
-  const a = new HcAdapter("claude", { app: false, bin: h.bin, dir, pollMs: 20, resendMs: 100 });
+  // The resend waits longer than the adapter's own look after sending takes, even while other test
+  // runs go at once: the box is filled (below) before the resend looks at it.
+  const a = new HcAdapter("claude", { app: false, bin: h.bin, dir, pollMs: 20, resendMs: 5000 });
   const events: AgentEvent[] = [];
   a.on((e) => events.push(e));
   await a.start(options("/work/demo"));

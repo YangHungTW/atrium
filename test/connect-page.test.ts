@@ -57,7 +57,7 @@ test("HTTP /api/connections exposes canUpdate, localUrl, group/within metadata a
   let local = true;
   const hosts = new Set<string>();
   let port = 0;
-  const makeServer = (p: number) => createHubHttpServer({ hub, login, uploads, hosts, hubUrl: `http://127.0.0.1:${p}`, port: p, connections, isLocal: () => local, interfaces: () => [] });
+  const makeServer = (p: number) => createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts, hubUrl: `http://127.0.0.1:${p}`, port: p, connections, isLocal: () => local, interfaces: () => [] });
   let server = makeServer(0);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   port = (server.address() as AddressInfo).port;
@@ -152,7 +152,7 @@ test("POST /api/connections and /api/connections/update reject group offices whi
   ];
   const connections = new Connections({ store, file: () => ({}), kinds, callMs: 5000, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ hub, login: new Login(join(dir, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0, connections, isLocal: () => true });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login: new Login(join(dir, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0, connections, isLocal: () => true });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(base.slice(7));
@@ -462,7 +462,7 @@ test("Yomi not installed: GET /api/connections lists LINE with why and what to d
   const connections = new Connections({ store, file: () => ({}), kinds: builtInKinds(join(dir, "data"), join(dir, "home")), callMs: 5000 });
   const login = new Login(join(dir, "login.json"));
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0, connections, isLocal: () => true, interfaces: () => [] });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0, connections, isLocal: () => true, interfaces: () => [] });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const port = (server.address() as AddressInfo).port, base = `http://127.0.0.1:${port}`;
   hosts.add(`127.0.0.1:${port}`);

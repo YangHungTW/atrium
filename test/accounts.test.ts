@@ -87,6 +87,10 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   process.stdout.write(JSON.stringify(a === undefined ? { id: m.id, error: { code: -32600, message: "codex account authentication required to read rate limits" } } : { id: m.id, result: a }) + "\\n");
 });`);
 
+// The stand-in CLIs are programs started afresh: with other test runs going at once that can take
+// longer than the 20 s a real CLI is given (macOS checks every program that is not its own as it starts).
+process.env.ATRIUM_ACCOUNT_TIMEOUT = "120";
+
 async function withBins<T>(bins: Partial<Record<"CLAUDE" | "CODEX" | "AGY", string>>, fn: () => Promise<T>): Promise<T> {
   const keys = Object.keys(bins).map((k) => `ATRIUM_${k}_BIN`);
   const before = keys.map((k) => process.env[k]);

@@ -26,14 +26,23 @@ input { background: var(--bg); color: var(--fg); margin-bottom: 10px; }
 button { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; cursor: pointer; }
 button:disabled { opacity: .6; }
 #err { color: var(--bad); font-size: 14px; min-height: 21px; margin-top: 10px; }
+#said { color: var(--muted); font-size: 14px; margin-top: 10px; }
+#said:empty { display: none; }
+#here { margin-bottom: 12px; }
+#or { margin: 4px 0 10px; }
 </style>
 </head>
 <body>
-<main>
+<main hidden>
   <h1>Atrium</h1>
-  <p>This office runs on another computer. Its password, please.</p>
-  <input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus>
-  <button id="go">Sign in</button>
+  <p id="why">This office runs on another computer. Its password, please.</p>
+  <button id="here" type="button" hidden>Confirm on this Mac</button>
+  <p id="or" hidden>Or sign in with the office's password.</p>
+  <div id="by-password">
+    <input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus>
+    <button id="go">Sign in</button>
+  </div>
+  <div id="said" role="status"></div>
   <div id="err" role="alert"></div>
 </main>
 <script src="/i18n.js"></script>
@@ -41,23 +50,81 @@ button:disabled { opacity: .6; }
 "use strict";
 // The page is written in English; each text is put in the language in use.
 document.documentElement.lang = I18N.lang;
-for (const el of document.querySelectorAll("main p, #go")) el.textContent = I18N.tr(el.textContent);
-document.getElementById("pw").placeholder = I18N.tr("Password");
-const pw = document.getElementById("pw"), go = document.getElementById("go"), err = document.getElementById("err");
+const $ = (id) => document.getElementById(id), tr = (text) => I18N.tr(text);
+for (const id of ["why", "here", "or", "go"]) $(id).textContent = tr($(id).textContent);
+$("pw").placeholder = tr("Password");
+const pw = $("pw"), go = $("go"), err = $("err"), said = $("said"), here = $("here");
+// Where to go on once signed in: back to the page that sent the user here, on this site only.
+const next = ((n) => (/^\/(?![/\\])/.test(n) && !n.startsWith("/login") ? n : "/"))(new URLSearchParams(location.search).get("next") || "/");
+// A one-time code this Mac's browser was opened with: taken off the address at once, before it is used,
+// so that it is neither in the address bar nor in the history.
+const code = new URLSearchParams(location.hash.slice(1)).get("here");
+if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) });
+  return { status: r.status, ok: r.ok, d: await r.json().catch(() => ({})) };
+}
+const say = (text, bad) => { (bad ? err : said).textContent = tr(text); (bad ? said : err).textContent = ""; };
+
 async function signIn() {
   if (!pw.value) return;
   go.disabled = true; err.textContent = "";
   try {
-    const r = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: pw.value }) });
-    const d = await r.json().catch(() => ({}));
-    if (r.ok) { location.replace("/"); return; }
-    err.textContent = I18N.tr(d.error || "That did not work.");
+    const r = await post("/api/login", { password: pw.value });
+    if (r.ok) { location.replace(next); return; }
+    say(r.d.error || "That did not work.", true);
     pw.select();
-  } catch { err.textContent = I18N.tr("The office does not answer."); }
+  } catch { say("The office does not answer.", true); }
   go.disabled = false;
 }
 go.addEventListener("click", signIn);
 pw.addEventListener("keydown", (e) => { if (e.key === "Enter") signIn(); });
+
+/** Has this Mac's browser open a page that signs it in; this page goes on when that is done. */
+async function confirmHere() {
+  here.disabled = true;
+  try {
+    const r = await post("/api/login/here");
+    if (r.status === 202) say("A page opened in this Mac's browser to sign it in. This page goes on by itself once that is done.");
+    else say(r.d.error || "That did not work.", true);
+  } catch { say("The office does not answer.", true); }
+  here.disabled = false;
+}
+here.addEventListener("click", confirmHere);
+
+/** On this Mac: whether this browser is signed in yet (by a page opened elsewhere in it, or by the password), every 2 s. */
+function watch() {
+  const look = async () => {
+    const v = await fetch("/api/login").then((r) => r.json()).catch(() => null);
+    if (v?.signedIn) { clearInterval(timer); location.replace(next); }
+  };
+  const timer = setInterval(look, 2000);
+}
+
+async function start() {
+  const view = await fetch("/api/login").then((r) => (r.ok ? r.json() : { remote: true })).catch(() => null);
+  document.querySelector("main").hidden = false;
+  if (!view) return say("The office does not answer.", true);
+  // From another computer: the password, as ever.
+  if (view.remote) return;
+  if (code) {
+    say("Signing in on this Mac…");
+    try {
+      const r = await post("/api/login/here/use", { code });
+      if (r.ok) { say("Signed in on this Mac."); location.replace(next); return; }
+      say(r.d.error || "That did not work.", true);
+    } catch { return say("The office does not answer.", true); }
+  } else if (view.signedIn) { location.replace(next); return; }
+  $("why").textContent = tr(view.hasPassword
+    ? "Confirm that it is you at this Mac: Atrium opens a page in this Mac's browser that signs it in. Approving, answering and changing settings need it, so that a program running here cannot press for you."
+    : "Confirm that it is you at this Mac: Atrium opens a page in this Mac's browser that signs it in. Approving, answering and changing settings need it, so that a program running here cannot press for you. If this is not the Mac's default browser, open the office in that one instead.");
+  here.hidden = false;
+  $("or").hidden = $("by-password").hidden = !view.hasPassword;
+  (view.hasPassword ? pw : here).focus();
+  watch();
+}
+start();
 </script>
 </body>
 </html>

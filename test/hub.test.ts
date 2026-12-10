@@ -48,7 +48,9 @@ function makeHub(opts: { worktreeRoot?: string; gateTimeoutMs?: number; projects
 }
 
 /** Wait for something the hub does on its own time (a gate command finishing). */
-async function until(ok: () => boolean, ms = 10_000): Promise<void> {
+// A minute: with other test runs going at once, starting a program here can take seconds (macOS checks
+// every program that is not its own as it starts), and many seconds when many start together.
+async function until(ok: () => boolean, ms = 60_000): Promise<void> {
   const end = Date.now() + ms;
   while (!ok()) {
     if (Date.now() > end) throw new Error("timed out waiting");

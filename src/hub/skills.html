@@ -89,7 +89,7 @@ function h(tag, attrs, ...kids) {
 }
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); }
+  if (r.status === 401) { location.replace("/login?next=" + encodeURIComponent(location.pathname + location.search + location.hash)); return new Promise(() => {}); } // signed in, the sign-in page comes back here
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j?.error) throw new Error(j?.error || "the hub refused (" + r.status + ")");
   return j;

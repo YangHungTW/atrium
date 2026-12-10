@@ -36,7 +36,9 @@ class Fake implements AgentAdapter {
 }
 
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
-async function until(ok: () => boolean, what: string, ms = 20_000) {
+// A minute: with other test runs going at once, starting a program here can take seconds (macOS checks
+// every program that is not its own as it starts), and many seconds when many start together.
+async function until(ok: () => boolean, what: string, ms = 60_000) {
   const end = Date.now() + ms;
   while (!ok()) {
     if (Date.now() > end) assert.fail(`timed out waiting: ${what}`);

@@ -47,13 +47,19 @@ many workers the office may hold before the manager stops hiring by itself; defa
 `ATRIUM_WORKTREES=0` to let everyone work in the project directory itself (see
 [Worktrees and landing](#worktrees-and-landing)), `ATRIUM_GATE_TIMEOUT` (seconds, default 600)
 for a gate or verify command, `ATRIUM_ACCOUNTS=0` to stop the hub asking the CLIs whether
-they are signed in, `ATRIUM_HC_SESSION` for an hc session apart from your own core, `ATRIUM_PROXIES` (addresses,
+they are signed in (`ATRIUM_ACCOUNT_TIMEOUT`, seconds, default 20: how long one may take to answer), `ATRIUM_HC_SESSION` for an hc session apart from your own core, `ATRIUM_PROXIES` (addresses,
 separated by commas) for where a tunnel or reverse proxy reaches the hub from: what comes from
 them is never taken for a device on your own network, which, signed in and opening the hub by
-this computer's own address, may choose who uses a connection.
+this computer's own address, may choose who uses a connection. `ATRIUM_LOGIN_OPEN` says how
+this computer's browser is signed in when the hub starts (see
+[Signing in on this computer](#signing-in-on-this-computer)): `open` (the default) opens it,
+`none` never does, `file:<absolute path>` writes the URL to that file instead (readable by you
+alone; for a test hub).
 
-The hub binds to localhost only and has no authentication. One hub runs per data folder: a
-second one started on the same folder is refused and names the first.
+The hub binds to localhost only. On this computer too, what decides (approving, landing,
+merging, the settings, a terminal) needs your browser signed in; the agents' office tools do
+not. One hub runs per data folder: a second one started on the same folder is refused and
+names the first.
 
 ## How it works
 
@@ -444,12 +450,36 @@ it as `hc attach` puts a terminal on it, so what is typed goes to the agent key 
 takes the page's size. It is drawn with xterm.js (`src/hub/vendor/xterm`, MIT), and needs
 `python3` on the hub's computer for the pseudo-terminal (`src/hub/pty.py`).
 
-The hub listens on this computer only, and asks this computer nothing: whoever reaches it
-here can instruct, land and merge. From another device there are two ways.
+### Signing in on this computer
+
+What decides (an approval, an answer, landing, merging, the settings, the password, a
+terminal, an attachment, a restart) is yours, also on the Mac the hub runs on: a program there
+(an agent's shell with `curl`) is refused with `401` and `why: "here"`. What only reads, the
+pages, and the agents' own office tools are as before.
+
+- **The first time**: when the hub starts and no browser here is signed in, it opens your
+  default browser at `http://127.0.0.1:4800/login#here=…`. That page signs it in and goes on to
+  the office. The code is one-time: it works once, for 60 seconds, and only the latest one; it
+  comes after `#`, which a browser never sends, so it is in no log, and the hub keeps only a
+  hash of what it is exchanged for.
+- **A tab opened before**: what it asks is refused and it goes to the sign-in page; *Confirm on
+  this Mac* there has the hub open the browser with a new code (once in 30 seconds), and the
+  tab goes on by itself once the browser is signed in.
+- **After 30 days** the session ends: the next thing you decide goes to the sign-in page, and
+  *Confirm on this Mac* signs the browser in again. Restarting the hub does too, since it
+  opens the browser when nobody here is signed in. Signing out (`/api/login/out`) ends it at once.
+- **Another browser than the default one**, or `ATRIUM_LOGIN_OPEN=none`: sign in with the
+  password (Settings, *Other computers*; the switch need not be on).
+
+The session is kept in `data/login.json` as a hash, for 30 days, and in a cookie named after the
+port (`atrium_here_4800`), so a test hub on another port signs nothing of the office's out.
+
+The hub listens on this computer only. From another device there are two ways.
 
 - **A private connection**: an SSH forward (`ssh -N -L 4800:127.0.0.1:4800 you@the-mac`, then
   open `http://127.0.0.1:4800/` on that device), or a private network such as Tailscale with
-  the name it gives in `ATRIUM_HOSTS`. Encrypted, and nothing to set up in the hub.
+  the name it gives in `ATRIUM_HOSTS`. Encrypted; what decides needs the password there, since
+  only this computer's own browser is given a code.
 - **The network it is on, with a password**: in the page's Settings, under *Other computers*,
   choose a password (10 characters or more) and turn the switch on. The hub then listens on
   every address; another computer opens `http://<the-mac>.local:4800/` and signs in. A session

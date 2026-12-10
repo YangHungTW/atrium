@@ -29,7 +29,9 @@ function withYomi(body: string): { data: string; runs: () => { pid: number; args
   return { data, runs: () => (existsSync(runs) ? readFileSync(runs, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []) };
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const until = async (ok: () => boolean, ms = 5000) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 20)); assert.ok(ok(), "it did not get there"); };
+// A minute: with other test runs going at once, starting a program here can take seconds (macOS checks
+// every program that is not its own as it starts), and many seconds when many start together.
+const until = async (ok: () => boolean, ms = 60_000) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 20)); assert.ok(ok(), "it did not get there"); };
 
 /** The office's connections with LINE (and one LINE connection already made, for Sign in again). */
 function lineOnly(data: string, hint?: () => Promise<{ phoneEnd?: string | null }>) {
