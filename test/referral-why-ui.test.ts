@@ -25,7 +25,9 @@ const TRUST = { perThread: 6, perHour: 10, custom: false, offices: [
   { id: "y1", name: "yxr-nas", kind: "team", trustable: true, trusted: false },
   { id: "m1", name: "信箱", kind: "post", trustable: false, trusted: false, why: "post" },
 ] };
-const UNTIL = new Date(2026, 11, 9, 15, 20).getTime();
+// Today at 15:20, whatever day the tests run: the page says a time from today as hours and minutes only.
+const TODAY = new Date();
+const UNTIL = new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate(), 15, 20).getTime();
 
 /** need() as the page runs it, with h() making plain nodes, and where its buttons lead recorded. */
 function card(n: object) {

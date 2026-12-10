@@ -20,7 +20,9 @@ const all = (n: any, out: Node[] = []): Node[] => {
   return out;
 };
 
-const AT = new Date(2026, 11, 9, 14, 5).getTime();
+// Today at 14:05, whatever day the tests run: the page says a time from today as hours and minutes only.
+const TODAY = new Date();
+const AT = new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate(), 14, 5).getTime();
 /** A hand-off that went straight, and a reply the user did not pass on, whose text is markup. */
 const LOG = {
   more: true,
@@ -177,4 +179,11 @@ test("every new text is said in Chinese, with the numbers, names and times kept"
   ]);
   assert.equal(I18N.tr("See the hand-offs"), "看交辦紀錄");
   I18N.lang = "en";
+});
+
+test("a time from today is hours and minutes only; one from yesterday also says the day, across a month or a year too", () => {
+  const clock = new Function(`${page.match(/^const clock = .*$/m)![0]}; return clock;`)() as (ms: number) => string;
+  assert.equal(clock(AT), "14:05");
+  const day = new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate() - 1, 14, 5);
+  assert.equal(clock(day.getTime()), `${day.getMonth() + 1}/${day.getDate()} 14:05`);
 });
