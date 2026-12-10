@@ -728,16 +728,56 @@ function pluginPreview(p) {
       h("span", { class: "muted small why-off" }, "Each becomes a connection under Connected, open to no office, every tool closed.")) : null);
 }
 
-/** A marketplace (a list of plugins) at one commit: one is picked, then previewed at the same commit. */
+/** Cursor's official plugins: one press reads their list (github.com/cursor/plugins), like typing its address. */
+const CURSOR_PLUGINS = "https://github.com/cursor/plugins";
+/** What a plugin of a list holds, as the hub read it off the file list. Only "mcp" can be used here. */
+const PART_LABEL = { mcp: "MCP", skills: "skills", agents: "agents", commands: "commands", rules: "rules", hooks: "hooks" };
+
+/**
+ * A marketplace (a list of plugins) at one commit: one is picked, then previewed at the same commit.
+ * A long list is searched and narrowed in place (typing keeps its focus); by default it shows the
+ * ones with an MCP server, the only part the office can use. That is read off the file list: the
+ * preview says for sure.
+ */
 function pluginMarket(m) {
   const pick = (e) => { drafts.set("plugin-path", e.url); previewPlugin(); };
+  const all = m.marketplace.plugins;
+  const hasMcp = (e) => (e.parts || []).includes("mcp");
+  const counts = { mcp: all.filter(hasMcp).length, other: all.filter((e) => !hasMcp(e)).length, all: all.length };
+  const items = all.map((e) => {
+    const li = h("li", { class: "plugin-item" },
+      h("div", { class: "row" }, h("strong", { class: "own" }, e.name),
+        (e.parts || []).map((p) => [" ", pill(PART_LABEL[p] || p, p === "mcp" ? "ok" : "")]),
+        h("span", { class: "grow" }), h("button", { class: "small", onclick: () => pick(e) }, "Preview this one")),
+      e.description ? h("div", { class: "muted small own" }, e.description) : null,
+      hasMcp(e) ? null : h("div", { class: "muted small" }, "No MCP server: what it holds works in Cursor only, not in the office."));
+    li.dataset.text = (e.name + " " + (e.description || "")).toLowerCase();
+    li.dataset.kind = hasMcp(e) ? "mcp" : "other";
+    return li;
+  });
+  const shown = h("span", { class: "muted small" });
+  const filter = () => drafts.get("market-filter") || "mcp";
+  const apply = () => {
+    const q = (drafts.get("market-q") || "").trim().toLowerCase(), f = filter();
+    let n = 0;
+    for (const li of items) { li.hidden = !((!q || li.dataset.text.includes(q)) && (f === "all" || li.dataset.kind === f)); if (!li.hidden) n++; }
+    shown.textContent = tr(n + " shown");
+  };
+  const search = h("input", { class: "grow", type: "search", autocomplete: "off", spellcheck: "false", value: drafts.get("market-q") || "", "aria-label": tr("Search plugins") });
+  search.placeholder = tr("Search by name or what it does");
+  search.addEventListener("input", () => { drafts.set("market-q", search.value); apply(); });
+  const segs = [["mcp", "Usable here ({0})"], ["other", "Cursor only ({0})"], ["all", "All ({0})"]].map(([f, label]) => {
+    const b = h("button", { type: "button", class: filter() === f ? "on" : "", "aria-pressed": String(filter() === f) }, tr(label.replace("{0}", counts[f])));
+    b.addEventListener("click", () => { drafts.set("market-filter", f); for (const x of segs) { x.className = x === b ? "on" : ""; x.setAttribute("aria-pressed", String(x === b)); } apply(); });
+    return b;
+  });
+  apply();
   return h("div", { class: "plugin-preview" },
     h("div", { class: "row" }, h("h2", {}, m.marketplace.name), pill("marketplace")),
     h("div", { class: "small at" }, h("span", { class: "lbl" }, "Read at commit"), commitLink(m, m.sha)),
-    h("h4", {}, "Pick a plugin (" + m.marketplace.plugins.length + ")"),
-    h("ul", { class: "plugin-list" }, m.marketplace.plugins.map((e) => h("li", { class: "plugin-item" },
-      h("div", { class: "row" }, h("strong", { class: "own" }, e.name), h("span", { class: "grow" }), h("button", { class: "small", onclick: () => pick(e) }, "Preview this one")),
-      e.description ? h("div", { class: "muted small own" }, e.description) : null))),
+    h("div", { class: "row" }, search),
+    h("div", { class: "row" }, h("div", { class: "seg", role: "group", "aria-label": tr("Which plugins") }, segs), h("span", { class: "grow" }), shown),
+    h("ul", { class: "plugin-list" }, items),
     m.marketplace.skipped.length ? h("ul", { class: "plugin-list" }, m.marketplace.skipped.map((s) => h("li", { class: "plugin-item muted small" }, own(s.name, "code"), " ", own(s.reason)))) : null);
 }
 
@@ -752,7 +792,8 @@ function fromPlugin() {
     h("div", { class: "note warn small" }, "Programs a plugin brings to run on this computer are never run: only its remote (https) MCP servers can be added."),
     h("div", { class: "muted small" }, "Shows what a plugin would add, what of it is left out and why, and what it would use; then you tick what to add. A GitHub plugin is read at one commit."),
     D.local
-      ? h("div", { class: "row" }, path, h("button", { class: "primary", disabled: plugin.reading, onclick: previewPlugin }, plugin.reading ? "Reading…" : "Preview"))
+      ? h("div", { class: "row" }, path, h("button", { class: "primary", disabled: plugin.reading, onclick: previewPlugin }, plugin.reading ? "Reading…" : "Preview"),
+          h("button", { disabled: plugin.reading, onclick: () => { drafts.set("plugin-path", CURSOR_PLUGINS); previewPlugin(); } }, "Cursor's official plugins"))
       : h("div", { class: "row" }, path, offButtons(["Preview"], whyPluginHere())),
     plugin.error ? h("div", { class: "note bad own" }, plugin.error) : null,
     D.local && plugin.marketplace ? pluginMarket(plugin.marketplace) : null,

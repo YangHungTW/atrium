@@ -10,7 +10,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { GITHUB_HOSTS, githubPlace, readGithubPlugin, type GithubMarketplace, type GithubPlugin } from "../src/hub/github.ts";
+import { CURSOR_PLUGINS, GITHUB_HOSTS, githubPlace, partsOf, readGithubPlugin, type GithubMarketplace, type GithubPlugin } from "../src/hub/github.ts";
 import { createSafeFetch, type SafeFetch, type SafeFetchOptions } from "../src/hub/safe-net.ts";
 
 // Nothing is run: every way of starting a program is a stand-in that records it.
@@ -144,8 +144,8 @@ test("a marketplace: its plugins in this repository to choose from, each pinned 
   assert.deepEqual(got.marketplace, {
     name: "acme-plugins",
     plugins: [
-      { name: "attio", description: "CRM records.", subdir: "attio", url: `https://github.com/acme/plugins/tree/${SHA}/attio` },
-      { name: "x", description: "Post on X.", subdir: "third_party/x", url: `https://github.com/acme/plugins/tree/${SHA}/third_party/x` },
+      { name: "attio", description: "CRM records.", subdir: "attio", url: `https://github.com/acme/plugins/tree/${SHA}/attio`, parts: ["mcp"] },
+      { name: "x", description: "Post on X.", subdir: "third_party/x", url: `https://github.com/acme/plugins/tree/${SHA}/third_party/x`, parts: ["mcp"] },
     ],
     skipped: [
       { name: "elsewhere", reason: "只支援同一個 repo 裡的相對路徑；這個 plugin 放在別的地方" },
@@ -170,8 +170,8 @@ test("GitHub's anonymous limit, a missing repository or ref, a SHA that does not
     ["https://github.com/acme/plugins/tree/nope", {}, /找不到 acme\/plugins 或其中的「nope」/],
     ["https://github.com/acme/plugins/tree/fedcba9876543210fedcba9876543210fedcba98", { [`${API}/commits/fedcba9876543210fedcba9876543210fedcba98`]: { status: 200, body: SHA } }, /和網址裡的 SHA 不一樣/],
     ["https://github.com/acme/plugins/tree/main", { [`${API}/commits/main`]: { status: 200, body: "<html>" } }, /沒有給出 commit SHA/],
-    ["https://github.com/acme/plugins/tree/main", { [`${API}/git/trees/${SHA}?recursive=1`]: { status: 200, body: JSON.stringify({ tree: [], truncated: true }) } }, /檔案太多（上限 5000 個）/],
-    ["https://github.com/acme/plugins/tree/main", { [`${API}/git/trees/${SHA}?recursive=1`]: { status: 200, body: JSON.stringify({ tree: Array.from({ length: 5001 }, (_, i) => ({ path: `f${i}`, mode: "100644", type: "blob" })) }) } }, /檔案太多（上限 5000 個）/],
+    ["https://github.com/acme/plugins/tree/main", { [`${API}/git/trees/${SHA}?recursive=1`]: { status: 200, body: JSON.stringify({ tree: [], truncated: true }) } }, /檔案太多（上限 20000 個）/],
+    ["https://github.com/acme/plugins/tree/main", { [`${API}/git/trees/${SHA}?recursive=1`]: { status: 200, body: JSON.stringify({ tree: Array.from({ length: 20001 }, (_, i) => ({ path: `f${i}`, mode: "100644", type: "blob" })) }) } }, /檔案太多（上限 20000 個）/],
     ["https://github.com/acme/plugins/tree/main/not/here", {}, /沒有「not\/here」這個資料夾/],
     ["https://github.com/acme/plugins/tree/main", { [`${API}/commits/main`]: { status: 500 } }, /GitHub 回了 500/],
   ];
@@ -208,4 +208,16 @@ test("through the real safeFetch: a redirect away from GitHub's hosts is refused
 
 test("nothing was run while reading plugins from GitHub", () => {
   assert.deepEqual(ran, []);
+});
+
+test("a marketplace entry says what its folder holds, from the file list alone", () => {
+  const paths = ["a/mcp.json", "a/.cursor-plugin/plugin.json", "b/skills/x/SKILL.md", "b/rules/r.mdc", "b/hooks/hooks.json", "c/.mcp.json", "c/agents/rev.md", "c/commands/go.md", "ab/mcp.json", "d/README.md"];
+  assert.deepEqual(partsOf(paths, "a"), ["mcp"]);
+  assert.deepEqual(partsOf(paths, "b"), ["skills", "rules", "hooks"]);
+  assert.deepEqual(partsOf(paths, "c"), ["mcp", "agents", "commands"]);
+  assert.deepEqual(partsOf(paths, "d"), []);
+  assert.deepEqual(partsOf(["mcp.json"], ""), ["mcp"]);
+  // a sibling whose name starts the same is not this folder
+  assert.deepEqual(partsOf(["ab/mcp.json"], "a"), []);
+  assert.equal(CURSOR_PLUGINS, "https://github.com/cursor/plugins");
 });

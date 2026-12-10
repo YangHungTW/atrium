@@ -8,7 +8,7 @@ import { SafeNetError, safeFetch, type SafeFetch, type SafeResponse } from "./sa
 /** The only hosts asked, also after a redirect. */
 export const GITHUB_HOSTS = ["github.com", "api.github.com", "raw.githubusercontent.com"];
 /** A repository listed with more than this many entries is not read. */
-export const MAX_TREE_ENTRIES = 5000;
+export const MAX_TREE_ENTRIES = 20000;
 /** At most this many files are read from the repository for one plugin. */
 const MAX_FETCHED = 20;
 const MAX_MARKETPLACE_PLUGINS = 500;
@@ -43,6 +43,27 @@ export interface MarketplaceEntry {
   description: string;
   subdir: string;
   url: string;
+  /**
+   * What its folder holds, read off the file list alone (nothing fetched): "mcp" (an mcp.json or
+   * .mcp.json, which the office may be able to use), and the parts it leaves out ("skills",
+   * "agents", "commands", "rules", "hooks"). A guess to sort a long list by: the preview decides.
+   */
+  parts: string[];
+}
+
+/** The office's own address for Cursor's official plugins, offered on the page. */
+export const CURSOR_PLUGINS = "https://github.com/cursor/plugins";
+
+/** What a plugin folder holds, from the paths under it. */
+export function partsOf(paths: string[], subdir: string): string[] {
+  const head = subdir ? `${subdir}/` : "";
+  const mine = new Set(paths.filter((p) => p.startsWith(head)).map((p) => p.slice(head.length)));
+  const parts: string[] = [];
+  if (mine.has("mcp.json") || mine.has(".mcp.json")) parts.push("mcp");
+  for (const part of ["skills", "agents", "commands", "rules", "hooks"]) {
+    if ([...mine].some((p) => p.startsWith(`${part}/`) || p === `${part}.json`)) parts.push(part);
+  }
+  return parts;
 }
 
 /** A folder that is a marketplace (a list of plugins), not a plugin: the user picks one. */
@@ -152,6 +173,7 @@ async function rawFile(fetch: SafeFetch, place: GithubPlace, sha: string, path: 
 function marketplaceOf(doc: unknown, place: GithubPlace, sha: string, tree: TreeEntry[]): GithubMarketplace["marketplace"] {
   const m = (doc && typeof doc === "object" ? doc : {}) as Record<string, any>;
   const plugins: MarketplaceEntry[] = [], skipped: { name: string; reason: string }[] = [];
+  const paths = tree.filter((e) => e.type === "blob").map((e) => e.path);
   const root = typeof m.metadata?.pluginRoot === "string" ? m.metadata.pluginRoot : "";
   for (const p of (Array.isArray(m.plugins) ? m.plugins : []).slice(0, MAX_MARKETPLACE_PLUGINS)) {
     const name = clean(p?.name, 64) || "（沒有名稱）";
@@ -161,7 +183,7 @@ function marketplaceOf(doc: unknown, place: GithubPlace, sha: string, tree: Tree
     if (subdir === undefined) { skipped.push({ name, reason: "路徑不能含 ..，也不能用絕對路徑" }); continue; }
     if (!tree.some((e) => e.path.startsWith(subdir ? `${subdir}/` : ""))) { skipped.push({ name, reason: "repo 裡找不到這個資料夾" }); continue; }
     const url = `https://github.com/${place.owner}/${place.repo}/tree/${sha}${subdir ? `/${subdir.split("/").map(encodeURIComponent).join("/")}` : ""}`;
-    plugins.push({ name, description: clean(p?.description, 500), subdir, url });
+    plugins.push({ name, description: clean(p?.description, 500), subdir, url, parts: partsOf(paths, subdir) });
   }
   return { name: clean(m.name, 80), plugins, skipped };
 }
