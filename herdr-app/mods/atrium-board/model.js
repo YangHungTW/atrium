@@ -62,6 +62,7 @@ export function buildBoard({ state, needs = [], agents = [], terminals = [], spa
     return {
       id: e.id, name: e.name, platform: e.platform, model: e.model ?? null, state: st,
       role: e.role, tag: "", item: null,
+      since: since ?? null,
       minutes: since ? Math.max(0, Math.floor((now - since) / 60000)) : null,
       activity: activityOf(agent, task, name),
       task, terminal: terminal?.address ?? null, terminalName: name,

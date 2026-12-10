@@ -1,4 +1,13 @@
 import { test } from "node:test";
+import type { Server } from "node:http";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { Hub } from "../src/hub/hub.ts";
+import { Store } from "../src/hub/store.ts";
+import { Login } from "../src/hub/login.ts";
+import { Uploads } from "../src/hub/uploads.ts";
+import { createHubHttpServer } from "../src/hub/server.ts";
+import { tmp } from "./repo.ts";
 import assert from "node:assert/strict";
 import { buildBoard, terminalName } from "../herdr-app/mods/atrium-board/model.js";
 import { withBoard } from "../herdr-app/layout.mjs";
@@ -140,4 +149,45 @@ test("withBoard: a base without spaces is refused, one without a panel gets the 
   const o2 = withBoard(hidden, { hub: "h" });
   assert.deepEqual(o2.children[0].children[1].children.map((c) => [c.id, c.size?.weight]), [["board", 2], ["spaces", 1], ["atrium", 1]]);
   assert.deepEqual(o2.children[1].children[1].children[1].children.map((c) => c.id), ["panel-body"]);
+});
+
+function get(server: Server, path: string): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+  return new Promise((done) => {
+    const req = Object.assign(Readable.from([]), { method: "GET", url: path, headers: { host: "127.0.0.1:4800" }, socket: { remoteAddress: "127.0.0.1" } });
+    const sent: Record<string, string> = {};
+    const res = {
+      headersSent: false, statusCode: 200,
+      setHeader(name: string, value: string) { sent[name.toLowerCase()] = String(value); },
+      writeHead(status: number, more: Record<string, string> = {}) { this.statusCode = status; this.headersSent = true; for (const [k, v] of Object.entries(more)) sent[k.toLowerCase()] = String(v); return this; },
+      end(data?: string | Buffer) { done({ status: this.statusCode, headers: sent, body: String(data ?? "") }); },
+    };
+    server.emit("request", req, res);
+  });
+}
+
+test("/m: the phone page, the board's model and its own home-screen manifest", async () => {
+  const dir = tmp("atrium-m-");
+  const store = new Store(join(dir, "atrium.sqlite"));
+  const uploads = new Uploads({ dir: join(dir, "uploads"), store });
+  const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
+  const login = new Login(join(dir, "login.json"));
+  const server = createHubHttpServer({ hub, login, uploads, hosts: new Set(["127.0.0.1:4800"]), hubUrl: "http://127.0.0.1:4800", port: 4800 });
+  try {
+    const page = await get(server, "/m");
+    assert.equal(page.status, 200);
+    assert.equal(page.headers["cache-control"], "no-store");
+    assert.match(page.body, /import \{ buildBoard \} from "\/m\/board-model\.js"/);
+    for (const api of ["/api/state", "/api/needs", "/api/needs/answer", "/api/instruct", "/api/say", "/api/screen/"]) assert.ok(page.body.includes(api), api);
+    // what agents and others wrote is put in as text, never as HTML
+    assert.doesNotMatch(page.body, /innerHTML/);
+    const model = await get(server, "/m/board-model.js");
+    assert.equal(model.status, 200);
+    assert.match(model.headers["content-type"], /javascript/);
+    assert.match(model.body, /export function buildBoard/);
+    const manifest = JSON.parse((await get(server, "/m/manifest.webmanifest")).body);
+    assert.deepEqual([manifest.start_url, manifest.scope, manifest.id], ["/m", "/m", "/m"]);
+    assert.equal(JSON.parse((await get(server, "/manifest.webmanifest")).body).start_url, "/");
+  } finally {
+    store.close();
+  }
 });

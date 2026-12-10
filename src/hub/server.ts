@@ -65,6 +65,10 @@ const UNSUPPORTED: Partial<Record<Platform, string>> = {
 
 const REVIEW_PAGE = join(here, "review.html");
 const OFFICE_PAGE = join(here, "office.html");
+// The office on a phone (/m): the board as cards, what waits for you, and a request box. It draws the
+// board with the Herdr board mod's own model.js, so both say the same about who does what.
+const M_PAGE = join(here, "m.html");
+const BOARD_MODEL = join(here, "../../herdr-app/mods/atrium-board/model.js");
 const SCENE_SCRIPT = join(here, "office-scene.js");
 const LOGIN_PAGE = join(here, "login.html");
 // What lets a phone keep the office on its home screen as an app: the mark, in the sizes the
@@ -77,7 +81,10 @@ const MANIFEST = JSON.stringify({
   background_color: "#070b16", theme_color: "#070b16",
   icons: [{ src: "/icon-192.png", sizes: "192x192", type: "image/png" }, { src: "/icon-512.png", sizes: "512x512", type: "image/png" }, { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }, { src: "/icon.svg", sizes: "any", type: "image/svg+xml" }],
 });
+/** /m kept on the home screen opens on /m, apart from the office page. */
+const M_MANIFEST = JSON.stringify({ ...JSON.parse(MANIFEST), id: "/m", name: "Atrium", short_name: "Atrium", start_url: "/m", scope: "/m" });
 function appFile(path: string, res: ServerResponse): boolean {
+  if (path === "/m/manifest.webmanifest") { res.writeHead(200, { "content-type": "application/manifest+json", "cache-control": "no-cache" }); res.end(M_MANIFEST); return true; }
   if (path === "/manifest.webmanifest") { res.writeHead(200, { "content-type": "application/manifest+json", "cache-control": "no-cache" }); res.end(MANIFEST); return true; }
   path = APP_ALIASES[path] ?? path;
   if (!APP_FILES[path]) return false;
@@ -985,6 +992,14 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         // What the checks before a sign-in say (the last 3 digits of LINE's phone number): for this computer's page only.
         if (local) await deps.connections?.refreshHints();
         return json(res, 200, connectView(req, local));
+      }
+      if (req.method === "GET" && url.pathname === "/m") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+        return void res.end(readFileSync(M_PAGE));
+      }
+      if (req.method === "GET" && url.pathname === "/m/board-model.js") {
+        res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" });
+        return void res.end(readFileSync(BOARD_MODEL));
       }
       // The skills, on a page of their own.
       if (req.method === "GET" && url.pathname === "/skills") {
