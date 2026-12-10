@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "attio": {
+      "type": "http",
+      "url": "https://mcp.attio.com/mcp",
+      "placement": "server"
+    }
+  }
+}

@@ -36,6 +36,7 @@ function company(store = new Store(":memory:")) {
   mkdirSync(join(root, "shop"), { recursive: true });
   const adapters: Fake[] = [];
   const hub = new Hub({
+    // What an older server.ts gave: the hub takes it no more, and starts nobody with it.
     extraMcp: (own = []) => ({ tracker: {}, ...Object.fromEntries(own.map((n) => [n, {}])) }),
     store, projectsRoot: root, postsRoot: posts, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null",
     createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; },
@@ -142,9 +143,10 @@ test("a post: a goal and no project; its holder is hired when work comes, works 
   assert.throws(() => hub.saveOffice({ id: hub.offices[0].id, allow: ["WebSearch"] }), /only a post/);
   assert.throws(() => hub.saveOffice({ id: mail.id, allow: ["rm -rf; x"] }), /not a tool name/);
   hub.saveOffice({ id: mail.id, allow: ["mcp__gmail__gmail_search", "WebSearch"] });
-  assert.throws(() => hub.saveOffice({ id: hub.offices[0].id, servers: ["gmail"] }), /only a post has MCP servers/);
-  hub.saveOffice({ id: mail.id, servers: ["gmail"] });
-  assert.deepEqual(Object.keys(adapters[0].started!.mcp!), ["tracker"], "the front desk is not given a post's mailbox");
+  // A post's MCP servers are connections now, opened to it on the Connect page: none is named here, nor given to anyone.
+  assert.throws(() => hub.saveOffice({ id: hub.offices[0].id, servers: ["gmail"] }), /請到連線頁授權/);
+  assert.throws(() => hub.saveOffice({ id: mail.id, servers: ["gmail"] }), /請到連線頁授權/);
+  assert.equal((adapters[0].started as any).mcp, undefined, "the front desk is given none of the MCP file's servers");
   const { needs } = await import("../src/hub/needs.ts");
 
   const list = hub.deskProjects(desk.id) as any;
@@ -158,7 +160,7 @@ test("a post: a goal and no project; its holder is hired when work comes, works 
   assert.equal(a.started!.readOnly, false);
   assert.equal(a.started!.office.role, "post");
   assert.equal(a.started!.space, "Mail");
-  assert.deepEqual(Object.keys(a.started!.mcp!), ["tracker", "gmail"]);
+  assert.equal((a.started as any).mcp, undefined, "nor is a post's holder");
   assert.deepEqual(a.started!.allow, [`Edit(/${holder.cwd}/**)`, `Write(/${holder.cwd}/**)`, "mcp__gmail__gmail_search", "WebSearch"]);
   assert.match(a.prompts[0], /You hold the post "Mail"[\s\S]*The goal of this post, in the user's words:\nSave me the time I spend reading mail\.[\s\S]*# Request from the user \(through the front desk\)\nWhat needs me today\?/);
   assert.match(a.prompts[0], /It holds no files yet\. Read them with your file tools \(Read, Glob, Grep\), not the shell/);

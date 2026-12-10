@@ -1,0 +1,9 @@
+{
+  "name": "docs-kit",
+  "version": "2.1.0",
+  "description": "Docs search, with a local indexer.",
+  "author": { "name": "Example" },
+  "userConfig": {
+    "api_token": { "type": "string", "title": "Docs API token", "description": "Settings, API.", "sensitive": true }
+  }
+}

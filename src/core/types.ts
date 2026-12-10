@@ -14,10 +14,15 @@ export type Role = "worker" | "manager" | "desk";
 
 export type AgentEvent =
   | { type: "status"; status: AgentStatus; detail?: string }
-  | { type: "text"; text: string }
+  /** What the agent said; `for` as on done: the tag of the prompt whose turn it is, when the adapter knows it. */
+  | { type: "text"; text: string; for?: string }
   | { type: "tool"; name: string; title?: string; state: "started" | "completed" | "failed" }
   | { type: "permission"; requestId: string; title: string; detail?: string }
-  | { type: "done"; stopReason: string }
+  /**
+   * A turn ended. `for`: the tag given with the prompt that started it; absent for a prompt
+   * without one, or when the adapter does not say: then it is the turn of the latest prompt.
+   */
+  | { type: "done"; stopReason: string; for?: string }
   /**
    * What the agent used since its previous usage event (one turn or one model call), never a
    * running total. `inputTokens` leaves out what was read from the cache (`cachedInputTokens`);
@@ -74,8 +79,6 @@ export interface OfficeMcpConfig {
 
 export interface StartOptions {
   cwd: string;
-  /** MCP servers of the user's own that the agent gets besides the office's, by name, as an MCP configuration file names them. */
-  mcp?: Record<string, unknown>;
   model?: string;
   office: OfficeMcpConfig;
   /** When true the agent may read but not change anything (manager mode). */
@@ -97,15 +100,20 @@ export interface StartOptions {
 export interface AgentAdapter {
   readonly platform: Platform;
   start(opts: StartOptions): Promise<void>;
-  /** Send an instruction. While a turn is running the adapter queues or steers, vendor permitting. */
-  prompt(text: string): Promise<void>;
+  /**
+   * Send an instruction. While a turn is running the adapter queues or steers, vendor permitting.
+   * `tag` (a task's id) comes back as `for` on the done event of the turn it starts.
+   */
+  prompt(text: string, tag?: string): Promise<void>;
+  /** A prompt with this tag that has not gone in yet never will: its prompt() rejects with PromptDropped. */
+  drop?(tag: string): void;
   interrupt(): Promise<void>;
   answer(requestId: string, decision: Decision): void;
   stop(): Promise<void>;
   /** The hub is stopping but the agent may keep running (Herdr); absent: the hub stops it. */
   detach?(): void;
   /** After a hub restart: the agent was given a turn before, which may still be running; report its end. */
-  resumeTurn?(): void;
+  resumeTurn?(tag?: string): void;
   /** What the agent's terminal shows now, with some of what scrolled off above it, as text; absent: it has no terminal. */
   screen?(history?: number): Promise<string>;
   /** The command, and what to add to its environment, that puts a terminal on the agent's own (keys go in, its screen comes out). */
@@ -414,9 +422,9 @@ export interface Office {
    */
   allow?: string[];
   /**
-   * Standing only: MCP servers of the user's that only this post's holder is started with (a
-   * mailbox, a messenger), by the names they have in the hub's MCP file. What a post reads is
-   * not handed to everyone who writes code.
+   * Standing only, from before connections: the names of the hub's MCP file (postServers) this
+   * post's holder was started with. Read once, when the file is moved to connections (each
+   * becomes a connection open to the posts that named it); no agent is started with them.
    */
   servers?: string[];
   /**

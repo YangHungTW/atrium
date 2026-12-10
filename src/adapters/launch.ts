@@ -43,7 +43,9 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     // Absolute path rules in Claude Code use a double leading slash: Read(//path/**).
     // Granted read-only across every role (worker, read-only desk/manager, and dontAsk post); never Edit/Write.
     const readRules = readDirs.map((d) => `Read(/${d}/**)`);
-    writeFileSync(mcp, JSON.stringify({ mcpServers: { ...opts.mcp, office: { command: process.execPath, args: [opts.office.script], env } } }));
+    // The office's bridge only: the user's own MCP servers (data/mcp.json) are connections, used
+    // through the office tool by tool as the Connect page opens them, never handed to an agent.
+    writeFileSync(mcp, JSON.stringify({ mcpServers: { office: { command: process.execPath, args: [opts.office.script], env } } }));
     // Only the project's settings plus these: the user's plugins cost ~100k tokens a turn.
     writeFileSync(settings, JSON.stringify({
       // No suggested next prompt in the input box: the hub's Enter after a paste that did not
@@ -83,8 +85,6 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
       "-c", `mcp_servers.office.args=${JSON.stringify([opts.office.script])}`,
       "-c", `mcp_servers.office.env=${toml(env)}`,
       "-c", "mcp_servers.office.default_tools_approval_mode=\"approve\"",
-      // The user's own servers (data/mcp.json): their tools are asked about as Codex asks about any.
-      ...codexServers(opts.mcp),
       // The hub made this folder (a worktree) or the user chose it: no trust question for it.
       // Codex asks about the repository a folder belongs to, which for a worktree is the project itself.
       ...[...new Set([opts.cwd, repositoryOf(opts.cwd)])].flatMap((d) => ["-c", `projects.${JSON.stringify(d)}.trust_level="trusted"`]),
@@ -101,12 +101,7 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     // the manager is simply given no tool that writes. Pi's read tool reads any local path directly,
     // so readDirs needs no extra flag.
     const ext = join(dir, "office.ts");
-    // The user's own servers (data/mcp.json) are registered the same way, "direct" too: a server
-    // left to pi's default (codemode) is listed only in a section of the system prompt that an
-    // extension replacing the prompt can drop, and the agent would not know it has them.
-    const extra = Object.entries(opts.mcp ?? {}).filter(([name, c]) => name !== "office" && c && typeof c === "object")
-      .map(([name, c]) => `  pi.registerMcpServer(${JSON.stringify(name)}, ${JSON.stringify({ ...(c as object), exposure: "direct" })});\n`).join("");
-    writeFileSync(ext, `export default function (pi) {\n  pi.registerMcpServer("office", ${JSON.stringify({ command: process.execPath, args: [opts.office.script], env, exposure: "direct", description: "The Atrium office: colleagues, tasks, reports." })});\n${extra}}\n`);
+    writeFileSync(ext, `export default function (pi) {\n  pi.registerMcpServer("office", ${JSON.stringify({ command: process.execPath, args: [opts.office.script], env, exposure: "direct", description: "The Atrium office: colleagues, tasks, reports." })});\n}\n`);
     const args = ["-e", ext];
     if (opts.readOnly) args.push("--tools", "read,grep,find,ls,mcp__office__*");
     if (opts.model) args.push("--model", opts.model);
@@ -114,8 +109,7 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
   }
   // Antigravity takes MCP servers only from its global configuration: the office bridge is
   // registered there once (herdr-app/install.mjs --agy) and learns who it is from the
-  // environment (launchEnv). The user's own servers (opts.mcp) are not given to it, since the
-  // office does not write into that configuration; its briefing says so. The rest holds for this run only and is never saved: the office
+  // environment (launchEnv). The rest holds for this run only and is never saved: the office
   // tools need no question, the folder the hub chose is trusted, and the manager, whose plan
   // mode would hold back the office tools too, is instead refused every write and command.
   // Extra readDirs (uploads) use Antigravity's exact directory-path rules (no globs):
@@ -133,50 +127,6 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
   if (!opts.readOnly) args.push("--mode", "auto");
   if (opts.model) args.push("--model", opts.model);
   return args;
-}
-
-/** A key inside one of Codex's inline tables (env, headers): bare when it may be, quoted otherwise. */
-const tomlKey = (k: string) => (/^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k));
-const tomlTable = (o: Record<string, unknown>) => `{${Object.entries(o).map(([k, v]) => `${tomlKey(k)}=${JSON.stringify(String(v))}`).join(",")}}`;
-/**
- * A server name Codex can take in `-c mcp_servers.<name>.…`. Codex splits that key at every dot
- * and does not read TOML quotes there: a name with a dot or a quote stops every Codex agent from
- * starting, and one with a space is kept with its quotes. Any other name is left out.
- */
-const CODEX_NAME = /^[A-Za-z0-9_-]+$/;
-
-/** One of the user's servers as Codex's `-c` arguments, or nothing when Codex cannot be given it. */
-function codexServer(name: string, raw: unknown): string[] {
-  if (name === "office" || !CODEX_NAME.test(name) || !raw || typeof raw !== "object") return [];
-  const c = raw as { command?: unknown; args?: unknown; env?: unknown; url?: unknown; headers?: unknown; type?: unknown };
-  const key = `mcp_servers.${name}`, out: string[] = [];
-  if (typeof c.command === "string") {
-    out.push("-c", `${key}.command=${JSON.stringify(c.command)}`);
-    if (Array.isArray(c.args)) out.push("-c", `${key}.args=${JSON.stringify(c.args.map(String))}`);
-    if (c.env && typeof c.env === "object") out.push("-c", `${key}.env=${tomlTable(c.env as Record<string, unknown>)}`);
-  } else if (typeof c.url === "string" && c.type !== "sse") {
-    out.push("-c", `${key}.url=${JSON.stringify(c.url)}`);
-    if (c.headers && typeof c.headers === "object") out.push("-c", `${key}.http_headers=${tomlTable(c.headers as Record<string, unknown>)}`);
-  }
-  return out;
-}
-
-/**
- * The user's own MCP servers as Codex's `-c mcp_servers.<name>.*` arguments, from the format
- * Claude Code reads: a command (args, env) or an HTTP url (headers). What Codex cannot start (an
- * SSE server) or cannot be given by name (see CODEX_NAME) is left out.
- */
-export function codexServers(mcp: Record<string, unknown> | undefined): string[] {
-  return Object.entries(mcp ?? {}).flatMap(([name, raw]) => codexServer(name, raw));
-}
-
-/** Which of the user's own servers (`mcp`) a platform's agent is actually started with, by name: what its briefing may say it has. */
-export function givenServers(platform: Platform, mcp: Record<string, unknown> | undefined): string[] {
-  const all = Object.entries(mcp ?? {}).filter(([name]) => name !== "office");
-  if (platform === "claude") return all.map(([name]) => name);
-  if (platform === "pi") return all.filter(([, c]) => c && typeof c === "object").map(([name]) => name);
-  if (platform === "codex") return all.filter(([name, c]) => codexServer(name, c).length > 0).map(([name]) => name);
-  return [];
 }
 
 /**

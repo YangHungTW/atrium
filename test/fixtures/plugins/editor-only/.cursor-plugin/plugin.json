@@ -1,0 +1,8 @@
+{
+  "name": "team-rules",
+  "displayName": "Team rules",
+  "version": "1.0.0",
+  "description": "Rules and hooks for the editor.",
+  "rules": "./rules/",
+  "hooks": "./hooks/hooks.json"
+}

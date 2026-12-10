@@ -8,7 +8,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { createReadStream, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir, hostname, networkInterfaces } from "node:os";
@@ -27,6 +27,11 @@ import { listReviews, reviewOf } from "./review.ts";
 import { FORWARD_HEADERS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
 import { Terminals } from "./term.ts";
 import { Connections, impactOf, kinds, widens, type Launch } from "./connect.ts";
+import { previewFolder } from "./plugin-folder.ts";
+import { Plugins, digestOf } from "./plugins.ts";
+import { privateDataDir } from "./perms.ts";
+import { OAuth } from "./oauth.ts";
+import { Secrets } from "./secrets.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
 import type { Platform, Task } from "../core/types.ts";
 import { withStages } from "../core/stages.ts";
@@ -245,6 +250,8 @@ export interface HubHttpDeps {
   port?: number;
   terminals?: Terminals;
   connections?: Connections;
+  /** The plugins added, and adding one (from GitHub or a folder of this Mac). */
+  plugins?: Plugins;
   mcpFile?: () => { everyone: Record<string, unknown>; posts: Record<string, unknown> };
   mcpPath?: string;
   relisten?: () => void;
@@ -297,7 +304,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
    * nothing happened" can be looked into.
    */
   const onlyHere = (req: IncomingMessage, url: URL) => {
-    if (url.pathname.startsWith("/api/connections")) console.log(`refused ${req.method} ${url.pathname} from ${req.socket.remoteAddress}: only on this computer`);
+    if (url.pathname.startsWith("/api/connections") || url.pathname.startsWith("/api/plugins")) console.log(`refused ${req.method} ${url.pathname} from ${req.socket.remoteAddress}: only on this computer`);
     return { error: "only on the computer the office runs on", why: "local-only", where: whereTo(false), localUrl: `http://127.0.0.1:${port}/connect` };
   };
   /**
@@ -311,6 +318,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   });
   /** What may be asked of a connection from elsewhere than this computer, signed in, whether or not straight from its own network. */
   const FROM_AFAR = new Set(["/api/connections/update", "/api/connections/disconnect", "/api/connections/reconnect"]);
+  /** Reading a plugin from this computer's folders: this computer's alone, like connecting. */
+  const pluginHere = (req: IncomingMessage, url: URL) => req.method === "POST" && url.pathname.startsWith("/api/plugins/");
   const officeOf = (agentId: string) => hub.snapshot().employees.find((e) => e.id === agentId)?.officeId ?? "main";
   /**
    * Why this request may not open a connection wider (to more offices, to more tools) or
@@ -327,11 +336,19 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
    * connection's users (noUpdate), and more: on this computer too, nothing that came through a
    * tunnel or proxy (its headers, or a host other than this computer's own name).
    */
+  /**
+   * Whether a request that reached this computer's loopback came through a tunnel or proxy on it:
+   * a forwarding header, or a host other than this computer's own names for itself.
+   */
+  const viaProxy = (req: IncomingMessage): boolean => {
+    const host = String(req.headers.host ?? "").trim().toLowerCase();
+    // The port the hub was started on, or the one this request came in on (the same, but for a test's server).
+    const ports = new Set([port, req.socket.localPort]);
+    return FORWARD_HEADERS.some((name) => req.headers[name] !== undefined) || ![...ports].some((p) => [`127.0.0.1:${p}`, `localhost:${p}`, `[::1]:${p}`].includes(host));
+  };
   const noRestart = (req: IncomingMessage, local: boolean): NoRestart | undefined => {
     if (local) {
-      const host = String(req.headers.host ?? "").trim().toLowerCase();
-      if (FORWARD_HEADERS.some((name) => req.headers[name] !== undefined)) return "proxy";
-      if (![`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`].includes(host)) return "proxy";
+      if (viaProxy(req)) return "proxy";
     } else {
       const no = noUpdate(req, false);
       if (no) return no;
@@ -357,6 +374,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       ...boot, impact: restartImpact(),
     };
   };
+  const withoutUrl = <T extends { url?: string }>(now: T): T => { const { url: _, ...rest } = now; return rest as T; };
   const connectView = (req: IncomingMessage, local: boolean) => ({
     local,
     canUpdate: canUpdateConnections(req, local),
@@ -365,8 +383,12 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     lanUrls: ownHosts(ownAddresses(), port).map((h) => `http://${h}/connect`),
     computer: hostname().replace(/\.local$/, ""),
     localUrl: `http://127.0.0.1:${port}/connect`,
-    connections: deps.connections?.list ?? [],
-    catalog: deps.connections?.catalog ?? [],
+    // Where a sign-in under way is done (a page of the service, with its state) is for this computer's browser alone.
+    connections: (deps.connections?.list ?? []).map((c) => (local || !c.signInNow?.url ? c : { ...c, signInNow: withoutUrl(c.signInNow) })),
+    catalog: (deps.connections?.catalog ?? []).map((x) => (local || !x.signIn?.now?.url ? x : { ...x, signIn: { ...x.signIn, now: withoutUrl(x.signIn.now) } })),
+    // Remote MCP servers connected by their https address: the page offers one more (local only).
+    remotes: deps.connections?.remotes ?? 0,
+    plugins: deps.plugins?.list ?? [],
     offices: hub.offices.map((o) => ({ id: o.id, name: o.name, standing: Boolean(o.standing), team: Boolean(o.team), group: Boolean(o.group), within: o.within ?? null })),
   });
 
@@ -495,8 +517,11 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         }
         // What the agents on this computer use to talk to the office, what decides who is let in, and the user's connections:
         // of those, only who uses one may be set from elsewhere, and only from this computer's own network.
-        if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname))) return json(res, 403, onlyHere(req, url));
+        if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || pluginHere(req, url) || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname))) return json(res, 403, onlyHere(req, url));
       }
+      // Connecting, testing, signing in and dropping a connection are this computer's own: not
+      // through a tunnel on it either (one added later would otherwise reach them as loopback).
+      if (local && (pluginHere(req, url) || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname))) && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
       if (req.method === "GET" && url.pathname === "/api/login") return json(res, 200, loginView(local));
       if (req.method === "POST" && url.pathname === "/api/login/out") {
         login.signOut(session);
@@ -707,6 +732,20 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       // Made, tested, signed in and dropped with its sign-in on this computer only (see above): a connection is a program started here,
       // with the user's own sign-in. From elsewhere, signed in: turned off and on, disconnected, and who uses it and which tools are open
       // made narrower; from this computer's own network also wider, and reconnected (noUpdate).
+      // A plugin in a folder of this Mac, previewed: what it would add, what it leaves out and why (this computer only, see above).
+      if (name === "plugins" && id === "preview") { const preview = previewFolder(String(body.path ?? "")); return json(res, 200, { preview, digest: digestOf(preview) }); }
+      // An added plugin's newer version: looked for and told how it differs (check); taken only when the user presses update, on this Mac.
+      if (name === "plugins" && (id === "github-preview" || id === "add" || id === "check" || id === "update")) {
+        if (!deps.plugins) return json(res, 400, { error: "no plugins configured" });
+        if (id === "github-preview") return json(res, 200, await deps.plugins.githubPreview(String(body.url ?? "")));
+        if (id === "check") return json(res, 200, await deps.plugins.check(String(body.id ?? "")));
+        if (id === "update") {
+          const updated = await deps.plugins.update({ id: body.id, sha: body.sha, fields: body.fields });
+          return json(res, 200, { updated, ...connectView(req, local) });
+        }
+        const added = await deps.plugins.add({ from: body.from, digest: body.digest, servers: body.servers, fields: body.fields });
+        return json(res, 200, { added, ...connectView(req, local) });
+      }
       if (name === "connections") {
         if (!deps.connections) return json(res, 400, { error: "no connections configured" });
         const rejectGroup = (offices: unknown, existing: readonly string[] = []) => {
@@ -715,7 +754,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           const groups = new Set(hub.offices.filter((o) => o.group).map((o) => o.id));
           if (offices.some((o) => { const oid = String(o); return !kept.has(oid) && groups.has(oid); })) throw new Error("群組不能直接授權，請勾選底下的崗位");
         };
-        if (id === "remove") deps.connections.remove(String(body.id ?? ""));
+        // Deleting one signed in with OAuth revokes its sign-in first; revoking keeps the connection, signed out.
+        if (id === "remove") await deps.connections.remove(String(body.id ?? ""));
+        else if (id === "revoke") await deps.connections.revoke(String(body.id ?? ""));
         else if (id === "test") await deps.connections.test(String(body.id ?? ""));
         else if (id === "signin") {
           // Refused before it starts (one under way, nothing to sign in to): said on the page and in the log alike.
@@ -786,7 +827,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
 }
 
 function startMain(): void {
-  mkdirSync(DATA_DIR, { recursive: true });
+  // The hub's folder holds what signs the user in everywhere: theirs alone (0700), and its database and MCP file 0600.
+  privateDataDir(DATA_DIR, (line) => console.log(line));
   const hubUrl = `http://127.0.0.1:${PORT}`;
   // The names this hub answers to. A page in a browser can be made to call any address, so a
   // request that names another host, or comes from another site's page, is refused. To read the
@@ -807,9 +849,10 @@ function startMain(): void {
   }
 
   /**
-   * MCP servers the user wants their agents to have (an issue tracker, a design tool): the
-   * "mcpServers" of data/mcp.json, in the format Claude Code reads. Read when an agent starts,
-   * so a change needs no restart of the hub, only a new hire.
+   * MCP servers of the user's own (an issue tracker, a design tool): data/mcp.json, in the format
+   * Claude Code reads ("mcpServers", and "postServers" for posts). No agent is started with them:
+   * each is a connection, started by the hub and used through the office, tool by tool as the
+   * Connect page opens them. Read when the page asks, so a change needs no restart.
    */
   const MCP_FILE = join(DATA_DIR, "mcp.json");
   function mcpFile(): { everyone: Record<string, unknown>; posts: Record<string, unknown> } {
@@ -822,19 +865,12 @@ function startMain(): void {
       return { everyone: part(all?.mcpServers), posts: part(all?.postServers) };
     } catch { return { everyone: {}, posts: {} }; }
   }
-  /**
-   * What one agent is started with: the servers for everyone, and for a post's holder those of
-   * "postServers" that its post names (a mailbox is for whoever reads the mail, nobody else).
-   */
-  function extraMcp(own: string[] = []): Record<string, unknown> {
-    const f = mcpFile();
-    return { ...f.everyone, ...Object.fromEntries(own.filter((n) => n in f.posts).map((n) => [n, f.posts[n]])) };
-  }
-
   const store = new Store(join(DATA_DIR, "atrium.sqlite"));
   const uploads = new Uploads({ dir: join(DATA_DIR, "uploads"), store, limits: uploadLimitsFromEnv() });
   // The user's accounts and services: started here, used by agents through the office.
-  const connections = new Connections({ store, kinds: kinds(DATA_DIR), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
+  // A remote server signed in with OAuth: its token, kept 0600 under data/connections, as its Authorization.
+  const oauth = new OAuth({ secrets: new Secrets(DATA_DIR), log: (line) => console.log(line) });
+  const connections = new Connections({ store, kinds: kinds(DATA_DIR), oauth, file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
 
   const hub = new Hub({
     store,
@@ -845,7 +881,6 @@ function startMain(): void {
     hubUrl,
     officeScript: OFFICE_SCRIPT,
     // ATRIUM_HC_SESSION names an hc session of its own, apart from the user's core.
-    extraMcp,
     createAdapter: (platform: Platform) => new HcAdapter(platform, { session: process.env.ATRIUM_HC_SESSION || undefined, dir: join(DATA_DIR, "hc") }),
     worktreeRoot: process.env.ATRIUM_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
     // Seconds a gate or verify command may run before it is killed and counts as failed.
@@ -882,7 +917,14 @@ function startMain(): void {
     unlock();
     process.exit(0);
   }
-  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, mcpFile, mcpPath: MCP_FILE, relisten, proxies: proxiesOf(process.env.ATRIUM_PROXIES), restart: { label: launchdLabel(), stop } });
+  // What agents used to be started with from data/mcp.json, made connections once: open to whom it was, every tool closed.
+  try {
+    const { moved, backup } = connections.migrateFile({ path: MCP_FILE, posts: hub.offices.filter((o) => o.standing).map((o) => ({ id: o.id, servers: o.servers })) });
+    if (moved.length) console.log(`moved from ${MCP_FILE} to connections, every tool closed: ${moved.join(", ")} (copy kept at ${backup})`);
+  } catch (err: any) { console.error(err?.message ?? err); }
+
+  const plugins = new Plugins({ store, connections, signOut: (id) => oauth.revoke(id) });
+  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: proxiesOf(process.env.ATRIUM_PROXIES), restart: { label: launchdLabel(), stop } });
 
   server.on("error", (e: any) => {
     console.error(e?.code === "EADDRINUSE" ? `Port ${PORT} is taken (another hub, or another program): stop it, or set ATRIUM_PORT.` : `The hub could not listen: ${e?.message ?? e}`);

@@ -1,0 +1,13 @@
+{
+  "name": "html-name",
+  "displayName": "<img src=x onerror=\"window.PWNED=1\">Evil",
+  "version": "1.0.0<script>window.PWNED=2</script>",
+  "description": "<svg onload=\"window.PWNED=3\"></svg> Looks harmless.",
+  "variables": {
+    "type": "object",
+    "properties": {
+      "TOKEN": { "type": "string", "title": "<b onmouseover=\"window.PWNED=4\">Token</b>", "description": "<iframe src=\"javascript:window.PWNED=5\"></iframe>" }
+    }
+  },
+  "mcpServers": "./mcp.json"
+}

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "<img src=y onerror=\"window.PWNED=6\">": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${TOKEN}" }
+    },
+    "<a href=\"javascript:window.PWNED=7\">local</a>": { "command": "npx", "args": ["<script>x</script>"] }
+  }
+}
