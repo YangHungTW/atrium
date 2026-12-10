@@ -558,6 +558,25 @@ const I18N = (() => {
     // ---- signing in ----
     "This office runs on another computer. Its password, please.": "這間辦公室在另一台電腦上執行。請輸入它的密碼。", "Password": "密碼", "Sign in": "登入",
     "That did not work.": "沒有成功。", "The office does not answer.": "辦公室沒有回應。", "wrong password": "密碼錯誤",
+    "Confirm on this Mac": "在這台 Mac 上確認", "Or sign in with the office's password.": "或輸入辦公室的密碼登入。",
+    "Confirm that it is you at this Mac: Atrium opens a page in this Mac's browser that signs it in. Approving, answering and changing settings need it, so that a program running here cannot press for you.":
+      "請確認是你在這台 Mac 前：Atrium 會在這台 Mac 的瀏覽器開一個頁面，讓它登入。核准、回答和改設定都要先登入，這樣在這台電腦上跑的程式就不能代替你按。",
+    "Confirm that it is you at this Mac: Atrium opens a page in this Mac's browser that signs it in. Approving, answering and changing settings need it, so that a program running here cannot press for you. If this is not the Mac's default browser, open the office in that one instead.":
+      "請確認是你在這台 Mac 前：Atrium 會在這台 Mac 的瀏覽器開一個頁面，讓它登入。核准、回答和改設定都要先登入，這樣在這台電腦上跑的程式就不能代替你按。如果這不是 Mac 的預設瀏覽器，請改用預設瀏覽器打開辦公室。",
+    "A page opened in this Mac's browser to sign it in. This page goes on by itself once that is done.": "已在這台 Mac 的瀏覽器開了一個登入頁面。那邊登入完成後，這一頁會自己繼續。",
+    "Signing in on this Mac…": "正在這台 Mac 上登入…", "Signed in on this Mac.": "已在這台 Mac 上登入。",
+    "This browser is not signed in on this Mac": "這個瀏覽器還沒在這台 Mac 上登入",
+    "Approving, answering, sending and changing settings now need this browser signed in, on this Mac too, so that a program running here cannot press for you. Reading goes on as before.":
+      "現在核准、回答、送出和改設定，即使在這台 Mac 上也要先登入，這樣在這台電腦上跑的程式就不能代替你按。瀏覽照常。",
+    "Sign in with the password": "用密碼登入",
+    "Not done: this browser is not signed in on this Mac yet. Confirm on this Mac (at the top), then do it again.": "沒有做成：這個瀏覽器還沒在這台 Mac 上登入。請按上方的「在這台 Mac 上確認」，再做一次。",
+    "Signed in on this Mac. You can go on where you were.": "已在這台 Mac 上登入，可以從剛才的地方繼續。",
+    "that code does not sign in now: open the office here again": "這個代碼現在不能登入了：請在這台電腦上重新打開辦公室",
+    "this hub cannot open a browser: sign in with the password": "這個 hub 沒辦法開瀏覽器：請用密碼登入",
+    "a browser was opened a moment ago: wait {#0} s": "剛剛已經開過瀏覽器：請等 {0} 秒",
+    "this computer's browser signs in on this computer itself": "這台電腦的瀏覽器要直接在這台電腦上登入",
+    "sign in on this computer first: open the office here, or sign in with the password": "請先在這台電腦上登入：在這裡打開辦公室，或用密碼登入",
+    "no password is set": "還沒有設定密碼", "too many wrong passwords: wait {#0} min": "密碼錯太多次：請等 {0} 分鐘",
   };
 
   const exact = new Map(), patterns = [];

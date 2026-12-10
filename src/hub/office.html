@@ -361,9 +361,18 @@ button.icon svg { display: block; }
 /* The toast's place spans the screen and centres the note in it, so the note is as wide as its text up to 92% of the
    screen (a place hung at the middle by its left edge would have only the right half to be wide in). It stands low;
    high, under the header, where low would lie on the box to write in: always on a phone, where that box is the lower edge. */
+/* This browser is not signed in on this Mac: why, and how, stands under the top line until it is. */
+#here { position: sticky; top: var(--top, 56px); z-index: 5; padding: 8px 12px 0; }
+#here .note { max-width: 760px; margin: 0 auto; display: grid; gap: 8px; box-shadow: 0 6px 20px #0003; }
+#here .note > div { color: var(--text); }
+#here .row { display: flex; flex-wrap: wrap; gap: 8px; }
+#here button { min-height: 44px; }
 #toast { position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom)); z-index: 20; display: flex; justify-content: center; padding: 0 4vw; pointer-events: none; }
 #toast.high { bottom: auto; top: calc(var(--top, 56px) + 8px); }
 @media (pointer: coarse) and (max-height: 500px), (max-width: 700px) { #toast { bottom: auto; top: calc(var(--top, 56px) + 8px); } }
+/* A toast up there stands under the note on signing in, never on it. */
+#here:not([hidden]) ~ #toast.high { top: calc(var(--top, 56px) + var(--here, 0px) + 8px); }
+@media (pointer: coarse) and (max-height: 500px), (max-width: 700px) { #here:not([hidden]) ~ #toast { top: calc(var(--top, 56px) + var(--here, 0px) + 8px); } }
 #toast > div { max-width: 560px; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; pointer-events: auto; cursor: pointer; background: var(--text); color: var(--bg); border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 #toast > div.bad { background: var(--bad); color: #fff; }
 /* A plan's stage, one line on its card: the stage it is at, and the next one that is yours. On a phone only the first. */
@@ -584,6 +593,7 @@ dialog.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowr
 </head>
 <body>
 <div id="top"></div>
+<div id="here" hidden></div>
 <div id="scene"></div>
 <div id="app"><div class="page"><div class="loading"><img src="/icon-loading.svg" width="84" height="84" alt=""><div>Loading…</div></div></div></div>
 <div id="toast"></div>
@@ -640,10 +650,62 @@ const pill = (text, kind) => h("span", { class: "pill " + (kind || "") }, text);
 
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); } // from another computer, not signed in
+  if (r.status === 401) return signInFirst(r);
   const j = await r.json().catch(() => ({ error: "the hub answered with something that is not JSON" }));
   if (!r.ok || j?.error) throw new Error(j?.error || "the hub refused (" + r.status + ")");
   return j;
+}
+
+/**
+ * Not signed in. From another computer: to the sign-in page. On this Mac (`why: "here"`), only
+ * what decides is refused: the page stays, says why and how to sign in, and goes on by itself.
+ */
+async function signInFirst(r) {
+  const j = await r.json().catch(() => ({}));
+  if (j.why !== "here") { location.replace("/login"); return new Promise(() => {}); }
+  hereNote();
+  throw new Error("Not done: this browser is not signed in on this Mac yet. Confirm on this Mac (at the top), then do it again.");
+}
+
+/** Says, under the top line, why nothing can be decided from this browser yet and how to sign it in; looks every 2 s whether it is. */
+let hereWatch = null, hereSize = null;
+async function hereNote() {
+  if (hereWatch) return;
+  hereWatch = setInterval(async () => {
+    const v = await fetch("/api/login").then((r) => r.json()).catch(() => null);
+    if (!v?.signedIn) return;
+    clearInterval(hereWatch); hereWatch = null;
+    const box = document.getElementById("here");
+    box.hidden = true; box.replaceChildren();
+    hereSize?.disconnect(); hereSize = null;
+    toast("Signed in on this Mac. You can go on where you were.");
+    painted = ""; load(true);
+  }, 2000);
+  const view = await fetch("/api/login").then((r) => r.json()).catch(() => ({}));
+  const said = h("div", { class: "small", role: "status" });
+  const confirm = async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      const r = await fetch("/api/login/here", { method: "POST" });
+      const j = await r.json().catch(() => ({}));
+      said.textContent = tr(r.status === 202 ? "A page opened in this Mac's browser to sign it in. This page goes on by itself once that is done." : j.error || "That did not work.");
+    } catch { said.textContent = tr("The office does not answer."); }
+    b.disabled = false;
+  };
+  const back = encodeURIComponent(location.pathname + location.search + location.hash);
+  const box = document.getElementById("here");
+  if (!hereWatch) return;
+  box.replaceChildren(h("div", { class: "note warn", role: "alert" },
+    h("strong", {}, "This browser is not signed in on this Mac"),
+    h("div", {}, "Approving, answering, sending and changing settings now need this browser signed in, on this Mac too, so that a program running here cannot press for you. Reading goes on as before."),
+    h("div", { class: "row" },
+      h("button", { class: "primary", onclick: confirm }, "Confirm on this Mac"),
+      view.hasPassword ? h("button", { onclick: () => location.assign("/login?next=" + back) }, "Sign in with the password") : null),
+    said));
+  box.hidden = false;
+  hereSize = new ResizeObserver(() => document.documentElement.style.setProperty("--here", box.offsetHeight + "px"));
+  hereSize.observe(box);
 }
 
 /** How long a refusal stays on the screen: seven seconds, and longer for one that takes longer to read, up to half a minute. */
@@ -1954,7 +2016,13 @@ function upload(f) {
   x.setRequestHeader("Content-Type", "application/octet-stream");
   x.upload.onprogress = (e) => { if (mine() && e.lengthComputable) { f.sent = e.loaded / e.total; const bar = document.querySelector(`[data-file="${f.key}"] .bar i`); if (bar) bar.style.width = Math.round(f.sent * 100) + "%"; } };
   x.onload = () => {
-    if (x.status === 401) return void location.replace("/login");
+    if (x.status === 401) {
+      let why = null;
+      try { why = JSON.parse(x.responseText).why; } catch {}
+      if (why !== "here") return void location.replace("/login");
+      hereNote();
+      return failed("Not done: this browser is not signed in on this Mac yet. Confirm on this Mac (at the top), then do it again.");
+    }
     let j = null;
     try { j = JSON.parse(x.responseText); } catch {}
     if (x.status !== 200 || !j?.id) return failed(refusal(x.status, j?.error));
@@ -2261,7 +2329,7 @@ function fingers(el) {
 const sentFiles = new Map();
 async function fetchFile(a) {
   const r = await fetch("/api/uploads/" + a.id);
-  if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); }
+  if (r.status === 401) return signInFirst(r);
   if (!r.ok) throw new Error("This file is no longer kept.");
   return r.blob();
 }
@@ -3503,7 +3571,7 @@ function hubRestart() {
 
 async function postRestart(force) {
   const r = await fetch("/api/hub/restart", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(force ? { force: true } : {}) });
-  if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); }
+  if (r.status === 401) return signInFirst(r);
   const j = await r.json().catch(() => ({ error: "the hub answered with something that is not JSON" }));
   return { status: r.status, ok: r.ok, json: j };
 }
