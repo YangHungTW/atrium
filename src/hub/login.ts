@@ -3,18 +3,27 @@
 // user. Opened to the network it asks everyone else for a password first, since whoever
 // reaches it can have agents run commands on this computer.
 //
+// On this computer too, what decides (approving, landing, the settings) is for the user, not
+// for a program that happens to run here: a browser on it is signed in by a one-time code the
+// hub hands it when it opens the page (a URL only this computer's browser is given), or by the
+// password where there is one.
+//
 // Kept in one file beside the data, readable by the user alone: the password as a salted
 // scrypt hash, whether the network is let in, and the sessions (hashed, so that the file
-// does not hold anything that signs in).
+// does not hold anything that signs in). A one-time code is never written down.
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { makePrivate } from "./perms.ts";
 
 export const MIN_PASSWORD = 10;
 const SESSION_MS = 30 * 24 * 3600_000;
 /** Wrong passwords one address may send in a while before it must wait. */
 const TRIES = 5, TRIES_MS = 5 * 60_000;
+/** How long a one-time code for this computer's browser may wait to be used. */
+export const CODE_MS = 60_000;
 
-interface Kept { salt?: string; hash?: string; lan?: boolean; sessions?: Record<string, number> }
+/** `sessions`: signed in by the password; `here`: this computer's browser, signed in by a one-time code. */
+interface Kept { salt?: string; hash?: string; lan?: boolean; sessions?: Record<string, number>; here?: Record<string, number> }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -23,6 +32,8 @@ export class Login {
   #kept: Kept = {};
   #tries = new Map<string, number[]>();
   #now: () => number;
+  /** The one code that may sign this computer's browser in now: its hash, and until when. */
+  #code?: { hash: string; until: number };
 
   constructor(file: string, now: () => number = Date.now) {
     this.#file = file;
@@ -60,34 +71,78 @@ export class Login {
     return recent.length >= TRIES ? Math.ceil((recent[0] + TRIES_MS - now) / 1000) : 0;
   }
 
-  /** The session of whoever sent the right password, to keep in a cookie; undefined: it was wrong. */
-  signIn(password: string, address: string): string | undefined {
-    if (!this.open || this.mustWait(address)) return undefined;
+  /**
+   * The session of whoever sent the right password, to keep in a cookie; undefined: it was wrong.
+   * `here`: it came over loopback, where the password signs in whether or not the network is open.
+   */
+  signIn(password: string, address: string, opts: { here?: boolean } = {}): string | undefined {
+    if (!(opts.here ? this.hasPassword : this.open) || this.mustWait(address)) return undefined;
     const right = Buffer.from(this.#kept.hash!, "hex"), given = scryptSync(String(password), Buffer.from(this.#kept.salt!, "hex"), 32);
     if (!timingSafeEqual(right, given)) { this.#tries.get(address)!.push(this.#now()); return undefined; }
     this.#tries.delete(address);
-    const token = randomBytes(32).toString("base64url"), now = this.#now();
-    const sessions = Object.fromEntries(Object.entries(this.#kept.sessions ?? {}).filter(([, until]) => until > now));
-    sessions[sha(token)] = now + SESSION_MS;
-    this.#kept.sessions = sessions;
-    this.#save();
-    return token;
+    return this.#issue("sessions");
   }
 
+  /** Signed in from another computer: by the password, while the network is open. */
   signedIn(token: string | undefined): boolean {
     if (!token || !this.open) return false;
     return (this.#kept.sessions?.[sha(token)] ?? 0) > this.#now();
   }
 
+  /**
+   * A new one-time code for this computer's browser (256 bits): it signs in once, within
+   * CODE_MS, and only while it is the latest; the one before it no longer does.
+   */
+  newCode(): string {
+    const code = randomBytes(32).toString("base64url");
+    this.#code = { hash: sha(code), until: this.#now() + CODE_MS };
+    return code;
+  }
+
+  /** The session a one-time code is exchanged for, to keep in a cookie; undefined: no such code now. A wrong code leaves the right one as it is. */
+  useCode(code: string | undefined): string | undefined {
+    const kept = this.#code;
+    if (!code || !kept || kept.until <= this.#now()) return undefined;
+    if (!timingSafeEqual(Buffer.from(sha(String(code)), "hex"), Buffer.from(kept.hash, "hex"))) return undefined;
+    this.#code = undefined;
+    return this.#issue("here");
+  }
+
+  /** Signed in on this computer: by a one-time code, or by the password (which here needs no open network). */
+  signedInHere(token: string | undefined): boolean {
+    if (!token) return false;
+    const key = sha(token), now = this.#now();
+    return (this.#kept.here?.[key] ?? 0) > now || (this.hasPassword && (this.#kept.sessions?.[key] ?? 0) > now);
+  }
+
+  /** Whether this computer's browser holds a session that still holds: if not, the hub hands it a code when it starts. */
+  get someoneHere(): boolean {
+    const now = this.#now();
+    return Object.values(this.#kept.here ?? {}).some((until) => until > now);
+  }
+
+  /** Ends a session, of either kind. */
   signOut(token: string | undefined): void {
-    if (!token || !this.#kept.sessions?.[sha(token)]) return;
-    delete this.#kept.sessions[sha(token)];
+    if (!token) return;
+    const key = sha(token), kinds = (["sessions", "here"] as const).filter((k) => this.#kept[k]?.[key]);
+    if (!kinds.length) return;
+    for (const k of kinds) delete this.#kept[k]![key];
     this.#save();
+  }
+
+  /** A new session of a kind: only its hash is kept, beside those that still hold. */
+  #issue(kind: "sessions" | "here"): string {
+    const token = randomBytes(32).toString("base64url"), now = this.#now();
+    const kept = Object.fromEntries(Object.entries(this.#kept[kind] ?? {}).filter(([, until]) => until > now));
+    kept[sha(token)] = now + SESSION_MS;
+    this.#kept[kind] = kept;
+    this.#save();
+    return token;
   }
 
   #save(): void {
     writeFileSync(this.#file, JSON.stringify(this.#kept, null, 2), { mode: 0o600 });
-    chmodSync(this.#file, 0o600);
+    makePrivate(this.#file);
   }
 }
 

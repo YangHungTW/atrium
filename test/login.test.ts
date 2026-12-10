@@ -72,3 +72,14 @@ test("loopback and cookies", () => {
   assert.equal(cookieOf("a=1; atrium_session=abc; b=2", "atrium_session"), "abc");
   assert.equal(cookieOf(undefined, "atrium_session"), undefined);
 });
+
+test("closing the network signs out the other computers, not this computer's browser", () => {
+  const l = new Login(file());
+  l.setPassword("correct horse"); l.setOpen(true);
+  const away = l.signIn("correct horse", "10.0.0.2")!;
+  const here = l.useCode(l.newCode())!;
+  l.setOpen(false);
+  assert.equal(l.signedIn(away), false);
+  assert.equal(l.signedInHere(away), false);
+  assert.equal(l.signedInHere(here), true);
+});
