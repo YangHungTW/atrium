@@ -650,9 +650,10 @@ export function imagesAsFiles(answer: ImageAnswer, dir: string): string {
   let n = 0;
   return answer.content.map((b) => {
     if (b.type === "text") return b.text;
-    const file = join(dir, `${Date.now()}-${randomBytes(6).toString("hex")}.${b.mimeType.slice("image/".length).replace("jpeg", "jpg")}`);
+    // Numbered in the answer's order: the parts of a tall image are image 1, 2, … as the text says.
+    const file = join(dir, `${Date.now()}-${randomBytes(6).toString("hex")}-${++n}.${b.mimeType.slice("image/".length).replace("jpeg", "jpg")}`);
     writeFileSync(file, Buffer.from(b.data, "base64"), { mode: 0o600, flag: "wx" });
-    return `[image ${++n} (${b.mimeType}) saved on this computer: ${file}; read that file to see it]`;
+    return `[image ${n} (${b.mimeType}) saved on this computer: ${file}; read that file to see it]`;
   }).join("\n");
 }
 
@@ -679,26 +680,86 @@ const SHRINK_STEPS: [number, number][] = [[1600, 80], [1600, 60], [1600, 40], [1
 const sips = (args: string[]) => new Promise<string>((ok, no) => execFile("/usr/bin/sips", args, { timeout: 20_000 }, (err, out) => (err ? no(err) : ok(String(out)))));
 
 /**
- * An image made a JPEG of at most SHRINK_TO, its long edge at most SHRINK_EDGE; undefined when
- * it is that small already. Worked on in a folder of its own (0700, files 0600), removed after.
+ * A tall image (a long screenshot of a chat): more than TALL times as high as wide. Made
+ * smaller whole, its writing would be a few pixels high; it is cut in parts instead, from the
+ * top, at most TALL_WIDTH wide (never wider than it is), each at most TALL_PART high and
+ * overlapping the one before by TALL_OVERLAP (so that no line is only half in either), at most
+ * TALL_MOST of them, each a JPEG of at most SHRINK_TO at a quality of no less than 60.
  */
-async function smaller(bytes: Buffer): Promise<Buffer | undefined> {
+export const TALL = 2;
+export const TALL_WIDTH = 1200;
+export const TALL_PART = 1600;
+export const TALL_OVERLAP = 80;
+export const TALL_MOST = 8;
+const TALL_QUALITIES = [80, 70, 60];
+
+/** What smaller() made of an image: one piece, or the first parts of a tall one and how many it has; `note`: why it is not in parts although it is tall. */
+interface Smaller { pieces: Buffer[]; parts?: number; note?: string }
+
+/**
+ * An image made small enough for an agent: a tall one in parts (see TALL), any other a JPEG of
+ * at most SHRINK_TO with its long edge at most SHRINK_EDGE; undefined when it is that small
+ * already. Worked on in a folder of its own (0700, files 0600), removed after.
+ */
+async function smaller(bytes: Buffer): Promise<Smaller | undefined> {
   const dir = mkdtempSync(join(tmpdir(), "atrium-shrink-"));
   try {
     const from = join(dir, "image"), to = join(dir, "smaller.jpg");
     writeFileSync(from, bytes, { mode: 0o600 });
-    const said = await sips(["-g", "pixelWidth", "-g", "pixelHeight", from]);
-    const long = Math.max(Number(/pixelWidth: (\d+)/.exec(said)?.[1] ?? 0), Number(/pixelHeight: (\d+)/.exec(said)?.[1] ?? 0));
-    if (!long) throw new Error("its size could not be read");
-    if (bytes.length <= SHRINK_TO && long <= SHRINK_EDGE) return undefined;
+    const [width, height] = await dimensions(from);
+    let note: string | undefined;
+    if (height > TALL * width && height * Math.min(1, TALL_WIDTH / width) > TALL_PART) {
+      try { return await inParts(from, width, height, dir); } catch (err: any) {
+        note = `it could not be cut in parts (${plainText(String(err?.message ?? err)).slice(0, 120)}), so it is given whole, made smaller`;
+      }
+    }
+    const long = Math.max(width, height);
+    if (!note && bytes.length <= SHRINK_TO && long <= SHRINK_EDGE) return undefined;
     for (const [edge, quality] of SHRINK_STEPS) {
       await sips(["-s", "format", "jpeg", "-s", "formatOptions", String(quality), ...(long > edge ? ["-Z", String(edge)] : []), from, "--out", to]);
       chmodSync(to, 0o600);
       const out = readFileSync(to);
-      if (out.length <= SHRINK_TO && imageTypeOf(out) === "image/jpeg") return out;
+      if (out.length <= SHRINK_TO && imageTypeOf(out) === "image/jpeg") return { pieces: [out], note };
     }
     throw new Error(`not under ${size(SHRINK_TO)} even at 600 px`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** An image's width and height, as sips reads them. */
+async function dimensions(file: string): Promise<[number, number]> {
+  const said = await sips(["-g", "pixelWidth", "-g", "pixelHeight", file]);
+  const width = Number(/pixelWidth: (\d+)/.exec(said)?.[1] ?? 0), height = Number(/pixelHeight: (\d+)/.exec(said)?.[1] ?? 0);
+  if (!width || !height) throw new Error("its size could not be read");
+  return [width, height];
+}
+
+/** A tall image's first TALL_MOST parts, from the top (see TALL), and how many parts it has. */
+async function inParts(from: string, width: number, height: number, dir: string): Promise<Smaller> {
+  let src = from;
+  if (width > TALL_WIDTH) {
+    src = join(dir, "narrower.png");
+    await sips(["-s", "format", "png", "--resampleWidth", String(TALL_WIDTH), from, "--out", src]);
+    chmodSync(src, 0o600);
+    [width, height] = await dimensions(src);
+  }
+  // sips does not crop as asked at the image's edges: an offset of 0 is taken for none (it crops
+  // from the middle), and a crop that ends at the last row gives the whole image. The parts are
+  // cut from rows 1 to height - 2: a row of pixels less at the top and the bottom.
+  const first = 1, last = height - 2, step = TALL_PART - TALL_OVERLAP, parts = Math.ceil((last - first + 1 - TALL_OVERLAP) / step), pieces: Buffer[] = [];
+  for (let i = 0; i < Math.min(parts, TALL_MOST); i++) {
+    const top = first + i * step, high = Math.min(TALL_PART, last + 1 - top), to = join(dir, `part-${i + 1}.jpg`);
+    let piece: Buffer | undefined;
+    for (const quality of TALL_QUALITIES) {
+      await sips(["-s", "format", "jpeg", "-s", "formatOptions", String(quality), "-c", String(high), String(width), "--cropOffset", String(top), "0", src, "--out", to]);
+      chmodSync(to, 0o600);
+      const out = readFileSync(to), [w, h] = await dimensions(to);
+      if (w !== width || h !== high) throw new Error(`part ${i + 1} came out ${w}×${h}, not ${width}×${high}`);
+      if (out.length <= SHRINK_TO && imageTypeOf(out) === "image/jpeg") { piece = out; break; }
+    }
+    if (!piece) throw new Error(`part ${i + 1} is more than ${size(SHRINK_TO)} even at a quality of ${TALL_QUALITIES.at(-1)}`);
+    pieces.push(piece);
+  }
+  return { pieces, parts };
 }
 
 const BASE64_RUN = /[A-Za-z0-9+/]{1000,}={0,2}/g;
@@ -755,12 +816,22 @@ async function partsOf(res: any, line = false): Promise<{ text: string; images: 
     let buf = Buffer.from(data, "base64"), mimeType = imageTypeOf(buf), note = "";
     if (!mimeType) return `[image not passed on: it was said to be ${said}, but its bytes are not an image of a type the office passes on (${IMAGE_TYPES.join(", ")})]`;
     if (line) {
-      try {
-        const small = await smaller(buf);
-        if (small) { note = `, made smaller from ${size(bytes)}`; buf = small; mimeType = "image/jpeg"; bytes = small.length; }
-      } catch (err: any) {
+      let small: Smaller | undefined;
+      try { small = await smaller(buf); } catch (err: any) {
         return `[image not passed on: it is ${size(bytes)} and could not be made smaller (${plainText(String(err?.message ?? err)).slice(0, 120)}); ask for it again with preview: true]`;
       }
+      if (small?.parts) {
+        // A tall image: its parts in order, each said with where it stands.
+        const said = [`[a tall image of ${size(bytes)}: cut from the top in ${small.parts} parts, each overlapping the one before a little${small.parts > small.pieces.length ? `; it is very long, so only its first ${small.pieces.length} parts of ${small.parts} are given` : ""}]`];
+        for (const [i, piece] of small.pieces.entries()) {
+          if (total + piece.length > MAX_IMAGES) { said.push(`[part ${i + 1}/${small.parts} and after it not passed on: this answer's images would be more than the ${size(MAX_IMAGES)} they may be together]`); break; }
+          total += piece.length;
+          images.push({ data: piece.toString("base64"), mimeType: "image/jpeg" });
+          said.push(`[image ${images.length} (image/jpeg, ${size(piece.length)}, part ${i + 1}/${small.parts}): given below]`);
+        }
+        return said.join("\n");
+      }
+      if (small) { note = `, made smaller from ${size(bytes)}${small.note ? `; ${small.note}` : ""}`; buf = small.pieces[0]; mimeType = "image/jpeg"; bytes = buf.length; }
     }
     if (total + bytes > MAX_IMAGES) return `[image not passed on: with it this answer's images would be more than the ${size(MAX_IMAGES)} they may be together]`;
     total += bytes;

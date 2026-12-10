@@ -7,13 +7,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { Connections, MAX_IMAGE, SHRINK_EDGE, SHRINK_TO, UNTRUSTED_END, UNTRUSTED_START, type Kind } from "../src/hub/connect.ts";
+import { Connections, MAX_IMAGE, SHRINK_EDGE, SHRINK_TO, TALL_MOST, TALL_OVERLAP, TALL_PART, TALL_WIDTH, UNTRUSTED_END, UNTRUSTED_START, type Kind } from "../src/hub/connect.ts";
 import { Hub } from "../src/hub/hub.ts";
 import { Login } from "../src/hub/login.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
@@ -292,5 +292,111 @@ test("a LINE photo for an agent on pi: the smaller JPEG as a file, 0600; what ca
       assert.match(out, /\[image not passed on: it was said to be image\/jpeg, but its bytes are not an image of a type the office passes on \(image\/png, image\/jpeg, image\/gif, image\/webp\)\]/, what);
       assert.doesNotMatch(out, /svg|IGNORE/, `${what}: nothing of it is passed on`);
     }
+  } finally { await x.close(); }
+});
+
+/**
+ * A long screenshot of a chat, as a JPEG made by sips: lines of "words" (dark bars) on white, and
+ * down its left edge a gray that steps every TALL_PART - TALL_OVERLAP pixels (the part it falls
+ * in, 40 + 40 × part), by which the order of the parts is told. The words go as far right as
+ * `reach`, as a chat's bubbles do.
+ */
+function screenshot(width: number, height: number, quality: number, reach = width - 120): Buffer {
+  // A BMP's rows go from the bottom up: `at(y)` is where row y from the top starts.
+  const dir = tmp("atrium-shot-"), row = Math.ceil((width * 3) / 4) * 4, bmp = Buffer.alloc(54 + row * height), at = (y: number) => 54 + (height - 1 - y) * row;
+  bmp.fill(246, 54);
+  bmp.write("BM"); bmp.writeUInt32LE(bmp.length, 2); bmp.writeUInt32LE(54, 10); bmp.writeUInt32LE(40, 14); bmp.writeInt32LE(width, 18); bmp.writeInt32LE(height, 22);
+  bmp.writeUInt16LE(1, 26); bmp.writeUInt16LE(24, 28); bmp.writeUInt32LE(row * height, 34);
+  let seed = 7;
+  const random = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 16);
+  for (let line = 0; line * 40 < height; line++) {
+    const ink = Buffer.alloc(row, 246);
+    for (let x = 40; x < reach;) { const w = 20 + (random() % 90); ink.fill(35, x * 3, Math.min(reach, x + w) * 3); x += w + 14; }
+    for (let y = line * 40 + 10; y < Math.min(height, line * 40 + 28); y++) ink.copy(bmp, at(y));
+  }
+  for (let y = 0; y < height; y++) bmp.fill(40 + 40 * Math.floor(y / (TALL_PART - TALL_OVERLAP)), at(y), at(y) + 24 * 3);
+  try {
+    writeFileSync(join(dir, "in.bmp"), bmp);
+    execFileSync("/usr/bin/sips", ["-s", "format", "jpeg", "-s", "formatOptions", String(quality), join(dir, "in.bmp"), "--out", join(dir, "out.jpg")], { stdio: "ignore" });
+    return readFileSync(join(dir, "out.jpg"));
+  } finally { rmSync(dir, { recursive: true, force: true }); } // its BMP is 20 to 100 MB
+}
+
+/** A JPEG part's width, height and the gray at its top left (read back through sips as a BMP). */
+function partOf(b: Buffer): { width: number; height: number; gray: number } {
+  jpegEdge(b);
+  const dir = tmp("atrium-part-");
+  let bmp: Buffer;
+  try {
+    writeFileSync(join(dir, "p.jpg"), b);
+    execFileSync("/usr/bin/sips", ["-s", "format", "bmp", join(dir, "p.jpg"), "--out", join(dir, "p.bmp")], { stdio: "ignore" });
+    bmp = readFileSync(join(dir, "p.bmp"));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const at = bmp.readUInt32LE(10), width = bmp.readInt32LE(18), h = bmp.readInt32LE(22), height = Math.abs(h);
+  const bpp = bmp.readUInt16LE(28) / 8, row = Math.ceil((width * bpp) / 4) * 4, y = h > 0 ? height - 1 - 4 : 4;
+  return { width, height, gray: bmp[at + y * row + 8 * bpp + 1] };
+}
+
+test("a long screenshot from LINE is cut from the top in parts, each an image block a JPEG at most 1600 high, under 300 KB, in order, said which part it is", async () => {
+  const x = await world();
+  try {
+    const agent = await x.hub.hire({ platform: "claude", cwd: x.data, name: "Vera" });
+    const long = screenshot(1170, 6000, 70);
+    assert.ok(long.length > 800 * 1024 && long.length < MAX_IMAGE, `about 900 KB (${long.length})`);
+    x.line.set([{ type: "image", data: long.toString("base64"), mimeType: "image/jpeg" }]);
+    const parts = await x.use(agent.id, "line", "get_message_media");
+    const images = parts.filter((p) => p.type === "image");
+    assert.ok(images.length >= 2 && images.length <= TALL_MOST, `${images.length} parts`);
+    assert.equal(images.length, 4, "6000 high: from rows 1, 1521, 3041 and 4561");
+    assert.ok(parts[0].text.startsWith(`${UNTRUSTED_START}\n`) && parts.at(-1).text === UNTRUSTED_END, "marked before and after");
+    assert.match(parts[0].text, /cut from the top in 4 parts/);
+    for (const [i, p] of images.entries()) {
+      const b = Buffer.from(p.data, "base64"), part = partOf(b);
+      assert.equal(p.mimeType, "image/jpeg");
+      assert.ok(b.length <= SHRINK_TO, `part ${i + 1}: ${b.length} bytes`);
+      assert.equal(part.width, 1170, `part ${i + 1}: as wide as it was (narrower than ${TALL_WIDTH})`);
+      // A row of pixels less at the top and the bottom (sips crops as asked only within its edges).
+      assert.equal(part.height, i < 3 ? TALL_PART : 6000 - 2 - 3 * (TALL_PART - TALL_OVERLAP), `part ${i + 1}: its height`);
+      assert.ok(Math.abs(part.gray - (40 + 40 * i)) <= 12, `part ${i + 1} is the ${i + 1}th from the top (gray ${part.gray})`);
+      assert.match(parts[0].text, new RegExp(`\\[image ${i + 1} \\(image/jpeg, \\d+ KB, part ${i + 1}/4\\): given below\\]`));
+    }
+    assert.doesNotMatch(parts[0].text, NO_BASE64);
+
+    // Wider than TALL_WIDTH: made that wide first, then cut.
+    x.line.set([{ type: "image", data: screenshot(1500, 7000, 60, 1000).toString("base64"), mimeType: "image/jpeg" }]);
+    const answer = await x.use(agent.id, "line", "get_message_media"), wide = answer.filter((p) => p.type === "image");
+    assert.ok(wide.length >= 2 && wide.length <= TALL_MOST, answer[0].text);
+    for (const p of wide) assert.equal(partOf(Buffer.from(p.data, "base64")).width, TALL_WIDTH);
+
+    // Not tall (less than twice as high as wide): one image, as before.
+    x.line.set([{ type: "image", data: screenshot(1170, 2200, 70).toString("base64"), mimeType: "image/jpeg" }]);
+    assert.deepEqual((await x.use(agent.id, "line", "get_message_media")).map((p) => p.type), ["text", "image", "text"]);
+  } finally { await x.close(); }
+});
+
+test("a very long screenshot: only its first 8 parts, and the text says of how many; on pi each part is a file of its own, 0600, numbered", async () => {
+  const x = await world();
+  try {
+    const claude = await x.hub.hire({ platform: "claude", cwd: x.data, name: "Vera" });
+    const longest = screenshot(1170, 30000, 40);
+    assert.ok(longest.length < MAX_IMAGE, `under 5 MB (${longest.length})`);
+    x.line.set([{ type: "image", data: longest.toString("base64"), mimeType: "image/jpeg" }]);
+    const parts = await x.use(claude.id, "line", "get_message_media");
+    const images = parts.filter((p) => p.type === "image");
+    assert.equal(images.length, TALL_MOST);
+    assert.match(parts[0].text, /cut from the top in 20 parts, each overlapping the one before a little; it is very long, so only its first 8 parts of 20 are given/);
+    assert.match(parts[0].text, /\[image 8 \(image\/jpeg, \d+ KB, part 8\/20\): given below\]/);
+    assert.ok(images.every((p) => Buffer.from(p.data, "base64").length <= SHRINK_TO));
+
+    const pi = await x.hub.hire({ platform: "pi", cwd: x.data, name: "Pia" });
+    x.line.set([{ type: "image", data: screenshot(1170, 6000, 70).toString("base64"), mimeType: "image/jpeg" }]);
+    const [said] = await x.use(pi.id, "line", "get_message_media");
+    const files = [...said.text.matchAll(/saved on this computer: (\S+-(\d)\.jpg);/g)];
+    assert.deepEqual(files.map((m) => Number(m[2])), [1, 2, 3, 4], said.text);
+    for (const [i, m] of files.entries()) {
+      assert.equal(statSync(m[1]).mode & 0o777, 0o600);
+      assert.ok(Math.abs(partOf(readFileSync(m[1])).gray - (40 + 40 * i)) <= 12, `file ${i + 1} holds part ${i + 1}`);
+    }
+    for (const n of [1, 2, 3, 4]) assert.match(said.text, new RegExp(`\\[image ${n} \\(image/jpeg, \\d+ KB, part ${n}/4\\)[^]*\\[image ${n} \\(image/jpeg\\) saved on this computer: \\S+-${n}\\.jpg;`), `image ${n} is part ${n}, in file ${n}`);
   } finally { await x.close(); }
 });
