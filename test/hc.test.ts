@@ -484,3 +484,50 @@ test("a prompt that has waited past its limit for a busy agent is given up, and 
   assert.equal(h.state().terminals["kai-fa6592"].last, "the next task");
   a.detach();
 });
+
+/** A stand-in herdr-app that takes every rename and logs it. */
+function fakeApp(dir: string) {
+  const app = join(dir, "herdr-app"), log = join(dir, "app.log");
+  writeFileSync(app, `#!${process.execPath}
+require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+console.log(JSON.stringify({ ok: true }));
+`);
+  chmodSync(app, 0o755);
+  return { app, calls: (): string[][] => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []) };
+}
+
+test("an agent picked up after the hub restarted is named in the app again: its tab by the employee, its space by the project", async () => {
+  // Tomas's terminal, in a space the app called after Kai's worktree, in a tab shown by its number.
+  const dir = tmp(), h = fakeHc(dir, { "kai-fa6592": { address: "t4", name: "kai-fa6592", state: "live", status: { state: "idle" }, reported: true, labels: { "herdr.space": "atrium-demo", where: "kai-551b110e / 2" } } });
+  const { app, calls } = fakeApp(dir);
+  const a = new HcAdapter("codex", { bin: h.bin, dir, pollMs: 30, app });
+  await a.start(options("/work/demo"));
+  assert.ok(!h.calls().some((c) => c.args[0] === "run" || c.args[0] === "kill"), "the live terminal is neither started again nor ended");
+  await until(() => calls().length >= 2);
+  assert.deepEqual(calls(), [
+    ["do", "tab.rename", "--id", "kai-fa6592", "--name", "Kai"],
+    ["do", "space.rename", "--id", "atrium-demo", "--name", "demo"],
+  ]);
+  a.detach();
+});
+
+test("a tab the app shows by its number is named again, at most once a while; a tab the user named is left alone", async () => {
+  const dir = tmp(), h = fakeHc(dir, { "kai-fa6592": { address: "t4", name: "kai-fa6592", state: "live", status: { state: "idle" }, reported: true, labels: { where: "demo / Kai" } } });
+  const { app, calls } = fakeApp(dir);
+  const a = new HcAdapter("codex", { bin: h.bin, dir, pollMs: 30, app, renameEveryMs: 200 });
+  await a.start(options("/work/demo"));
+  await until(() => calls().length >= 2); // named once when picked up
+  // The app lost the names (it was restarted): the tab is a number again, and is named again.
+  h.set("kai-fa6592", { labels: { where: "kai-551b110e / 1" } });
+  await until(() => calls().length >= 4);
+  assert.deepEqual(calls().slice(2), [
+    ["do", "tab.rename", "--id", "kai-fa6592", "--name", "Kai"],
+    ["do", "space.rename", "--id", "atrium-demo", "--name", "demo"],
+  ]);
+  // The user calls the tab something of their own: it stays so.
+  h.set("kai-fa6592", { labels: { where: "demo / my reviewer" } });
+  const n = calls().length;
+  await new Promise((r) => setTimeout(r, 700));
+  assert.equal(calls().length, n, "nothing renamed over the user's own name");
+  a.detach();
+});

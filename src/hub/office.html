@@ -256,6 +256,10 @@ html, body { overscroll-behavior-x: none; }
 .md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
 .md th { background: var(--bg); }
 .need .why { margin-top: 8px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.need .request-body { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; margin: 6px 0; overflow-wrap: anywhere; }
+.need .request-body.folded { max-height: 14em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.need .request .unfold { min-height: 40px; }
+.need .request-after { white-space: pre-wrap; margin-top: 6px; }
 .need pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 46vh; overflow: auto; font-size: 14px; }
 .line { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); min-width: 0; }
 .line:first-of-type { border-top: 0; }
@@ -1747,19 +1751,23 @@ const said = (t) => (t.summary || "").replace(/^\(no report; last words\)\s*/, "
 // ---- an answer as its author wrote it -------------------------------------------------
 // Managers and workers write Markdown. Only what an answer needs is read (headings, lists,
 // tables, code, bold), and every piece becomes a text node: nothing is parsed as HTML.
-function inline(text) {
+// `links: false`: a link is said as its words and its address, never made a link to press: for what
+// someone outside wrote and the user decides on, where words can hide where a press would go.
+function inline(text, opts = {}) {
   const out = [], re = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
   let at = 0, m;
   while ((m = re.exec(text))) {
     if (m.index > at) out.push(text.slice(at, m.index));
-    out.push(m[1] !== undefined ? h("code", {}, m[1]) : m[2] !== undefined ? h("strong", {}, m[2]) : h("a", { href: m[4], target: "_blank", rel: "noopener noreferrer" }, m[3]));
+    out.push(m[1] !== undefined ? h("code", {}, m[1]) : m[2] !== undefined ? h("strong", {}, m[2])
+      : opts.links === false ? (m[3] === m[4] ? m[4] : `${m[3]}（${m[4]}）`)
+      : h("a", { href: m[4], target: "_blank", rel: "noopener noreferrer" }, m[3]));
     at = re.lastIndex;
   }
   if (at < text.length) out.push(text.slice(at));
   return out;
 }
-function md(text) { raw++; try { return written(text); } finally { raw--; } }
-function written(text) {
+function md(text, opts = {}) { raw++; try { return written(text, opts); } finally { raw--; } }
+function written(text, opts = {}) {
   const lines = text.replace(/\r/g, "").split("\n"), root = h("div", { class: "md" });
   const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
   const item = /^(\s*)([-*•]|\d+[.)])\s+(.*)$/;
@@ -1774,10 +1782,10 @@ function written(text) {
       continue;
     }
     const head = /^(#{1,6})\s+(.*)$/.exec(l);
-    if (head) { root.append(h("h" + Math.min(5, head[1].length + 2), {}, inline(head[2]))); i++; continue; }
+    if (head) { root.append(h("h" + Math.min(5, head[1].length + 2), {}, inline(head[2], opts))); i++; continue; }
     if (l.trim().startsWith("|") && /^\s*\|?[\s:|-]*-[\s:|-]*$/.test(lines[i + 1] || "")) {
-      const table = h("table", {}, h("tr", {}, cells(l).map((c) => h("th", {}, inline(c)))));
-      for (i += 2; i < lines.length && lines[i].trim().startsWith("|"); i++) table.append(h("tr", {}, cells(lines[i]).map((c) => h("td", {}, inline(c)))));
+      const table = h("table", {}, h("tr", {}, cells(l).map((c) => h("th", {}, inline(c, opts)))));
+      for (i += 2; i < lines.length && lines[i].trim().startsWith("|"); i++) table.append(h("tr", {}, cells(lines[i]).map((c) => h("td", {}, inline(c, opts)))));
       root.append(h("div", { class: "tablewrap" }, table));
       continue;
     }
@@ -1790,9 +1798,9 @@ function written(text) {
           const m = item.exec(lines[i]);
           if (m && m[1].length > indent && li) { li.append(build(m[1].length)); continue; }
           if (m && m[1].length < indent) break;
-          if (m) { li = h("li", {}, inline(m[3])); list.append(li); i++; continue; }
+          if (m) { li = h("li", {}, inline(m[3], opts)); list.append(li); i++; continue; }
           // A wrapped line of the item above it.
-          if (lines[i].trim() && /^\s+/.test(lines[i]) && li) { li.append(" ", ...inline(lines[i].trim())); i++; continue; }
+          if (lines[i].trim() && /^\s+/.test(lines[i]) && li) { li.append(" ", ...inline(lines[i].trim(), opts)); i++; continue; }
           break;
         }
         return list;
@@ -1803,7 +1811,7 @@ function written(text) {
     const para = [l.trim()];
     for (i++; i < lines.length && lines[i].trim() && !/^\s*```|^#{1,6}\s|^\s*\|/.test(lines[i]) && !item.test(lines[i]); i++) para.push(lines[i].trim());
     const p = h("p", {});
-    para.forEach((x, k) => { if (k) p.append(h("br", {})); p.append(...inline(x)); });
+    para.forEach((x, k) => { if (k) p.append(h("br", {})); p.append(...inline(x, opts)); });
     root.append(p);
   }
   return root;
@@ -2882,7 +2890,7 @@ function need(n) {
     // A plan's card says where the plan is; what it says and offers stays as it was.
     stageLine(D.state.plans.find((p) => p.id === /^(?:plan|land|stuck|pr):([^:]+)/.exec(n.id)?.[1])),
     n.kind === "referral" && n.why ? waitsWhy(n) : null,
-    h("pre", { "data-s": n.id }, n.text),
+    n.kind === "referral" && n.body ? requestOf(n) : h("pre", { "data-s": n.id }, n.text),
     h("div", { class: "row" },
       person ? h("button", { class: "primary", onclick: () => openTerminal(person) }, "Open terminal") : null,
       n.options.map((o, i) => h("button", { class: i === 0 ? "primary" : o.startsWith("cancel") ? "danger" : "", onclick: () => press(o) }, o[0].toUpperCase() + o.slice(1))),
@@ -2897,6 +2905,24 @@ function need(n) {
       sendButton(() => (typed(key) ? answer(typed(key)) : toast("Write the answer first.", true))))
       // No words answer it: said beside it, on a phone too, and what to do instead.
       : h("div", { class: "why" }, NO_WORDS[n.kind] || NO_WORDS.other));
+}
+/** Requests on cards shown whole, by the card's id. */
+const unfolded = new Set();
+/** A request this long is folded until it is unfolded: its first lines show, and the button to see it all. */
+const FOLD_CHARS = 600, FOLD_LINES = 10;
+/**
+ * What another office asks (or answers), on the card that waits for the user to pass it on: whole,
+ * as it was written (lists, paragraphs, code), never cut. A long one is folded to its first lines
+ * until "Show the whole request". The card's own words stand before and after it, as they were said.
+ */
+function requestOf(n) {
+  const long = n.body.length > FOLD_CHARS || n.body.split("\n").length > FOLD_LINES, open = !long || unfolded.has(n.id);
+  const flip = () => { if (unfolded.has(n.id)) unfolded.delete(n.id); else unfolded.add(n.id); painted = ""; paint(); };
+  return h("div", { class: "request" },
+    n.around?.[0] ? h("div", { class: "small muted" }, plain(n.around[0])) : null,
+    h("div", { class: "request-body" + (open ? "" : " folded"), "data-s": n.id }, md(n.body, { links: false })),
+    long ? h("button", { class: "small unfold", "aria-expanded": String(open), onclick: flip }, open ? "Fold the request" : "Show the whole request") : null,
+    n.around?.[1] ? h("div", { class: "small muted request-after" }, plain(n.around[1])) : null);
 }
 /**
  * Why a hand-off between offices waits on the user this time instead of going straight: the reason,

@@ -189,6 +189,7 @@ const I18N = (() => {
     "Nobody could be staffed in the other office to take it, so it waited for you.": "對方 office 現在沒有負責人可以接，所以先等你看過。",
     "It waited for you to read it first.": "這次要你先看過再決定。",
     "Why this waits for you": "為什麼這次要你按", "Tick it in the settings": "到設定勾選", "See this matter's hand-offs": "看這件事的交辦紀錄",
+    "Show the whole request": "展開全文", "Fold the request": "收起全文",
     "What everyone is told": "每個人都會被告知的事", "Shared memory": "共用記憶",
     "Who you are, how you want things done, rules that hold everywhere. Every agent of every office is given this with every task; the front desk adds to it when you say \"remember…\".": "你是誰、你希望事情怎麼做、到處都適用的規則。每間辦公室的每個 agent 每次接任務都會拿到；你說「記住…」時，櫃台會加進來。",
     "Skills": "Skill", "Atrium skills": "Atrium Skill", "Open the list": "打開清單", "none yet": "還沒有", "New skill": "新增 skill", "written by {0}": "作者：{0}", "you": "你", "Edit": "編輯", "Cancel": "取消", "Added.": "已新增。",

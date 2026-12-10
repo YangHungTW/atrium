@@ -26,6 +26,13 @@ export interface Need {
   why?: HandoffWhy;
   /** A referral: the matter it belongs to (Handoff.thread), to find its hand-offs by. */
   thread?: string;
+  /**
+   * A referral: the request (or answer) itself, whole, as its office wrote it, however long; and
+   * the card's own words before and after it. The page shows the request on its own, unfolded on
+   * a press; `text` holds all three in one, cut at MAX_TEXT, for where only text goes.
+   */
+  body?: string;
+  around?: [string, string];
 }
 
 export function needs(hub: Hub, now = Date.now()): Need[] {
@@ -67,22 +74,29 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
   for (const r of hub.referrals) {
     const from = hub.officeName({ officeId: r.fromOfficeId }), o = hub.offices.find((x) => x.id === r.toOfficeId), to = o?.name ?? "?";
     const first = r.text.split("\n")[0].slice(0, 60), reply = Boolean(r.replyTo);
-    out.push({
-      id: `referral:${r.id}`, kind: "referral",
-      title: reply ? (zh ? `回覆給 ${to}：${first}` : `Answer to ${to}: ${first}`) : zh ? `轉交給 ${to}：${first}` : `Pass on to ${to}: ${first}`,
-      text: clip(zh ? [
-        reply ? `Atrium：${from} 的 ${r.fromName} 回覆 ${to} 的請求：` : `Atrium：${from} 的 ${r.fromName} 想把這件事交給 ${to}：`, ``, r.text, ``,
+    const [head, tail] = zh ? [
+      [reply ? `Atrium：${from} 的 ${r.fromName} 回覆 ${to} 的請求：` : `Atrium：${from} 的 ${r.fromName} 想把這件事交給 ${to}：`],
+      [
         reply ? `核准後，這段回覆會交給 ${to}${o?.manager ? `（${o.manager}）` : "（目前沒有人，會僱一位）"}。這段文字是 agent 寫的，可能引用外部內容（信件、訊息）：請先讀過。`
           : `核准後，${to}${o?.manager ? `（${o.manager}）` : "（目前沒有人，會僱一位）"}會照這段文字去做，並把結果回給 ${r.fromName}。這段文字是 agent 寫的，可能引用外部內容（信件、訊息）：請先讀過。`,
         `回答 "approve" 轉交；其他任何文字都會當成不轉交的理由，告訴 ${r.fromName}。`,
         ...(r.why ? [`Why it waits on you: ${handoffWhyText(r.why)}.`] : []),
-      ].join("\n") : [
-        reply ? `Atrium: ${r.fromName} of ${from} answers ${to}'s request:` : `Atrium: ${r.fromName} of ${from} wants ${to} to do this:`, ``, r.text, ``,
+      ],
+    ] : [
+      [reply ? `Atrium: ${r.fromName} of ${from} answers ${to}'s request:` : `Atrium: ${r.fromName} of ${from} wants ${to} to do this:`],
+      [
         reply ? `Passed on, the answer goes to ${to}${o?.manager ? ` (${o.manager})` : " (nobody there now; someone is hired)"}. An agent wrote it and it may quote things from outside (mail, messages): read it first.`
           : `Passed on, ${to}${o?.manager ? ` (${o.manager})` : " (nobody there now; someone is hired)"} works by this text and answers ${r.fromName}. An agent wrote it and it may quote things from outside (mail, messages): read it first.`,
         `Answer "approve" to pass it on; anything else is the reason it is not passed on, told to ${r.fromName}.`,
         ...(r.why ? [`Why it waits on you: ${handoffWhyText(r.why)}.`] : []),
-      ].join("\n")),
+      ],
+    ];
+    out.push({
+      id: `referral:${r.id}`, kind: "referral",
+      title: reply ? (zh ? `回覆給 ${to}：${first}` : `Answer to ${to}: ${first}`) : zh ? `轉交給 ${to}：${first}` : `Pass on to ${to}: ${first}`,
+      text: clip([...head, ``, r.text, ``, ...tail].join("\n")),
+      // The page says why it waits in a box of its own: its words after the request leave that line out.
+      body: r.text, around: [head.join("\n"), tail.filter((l) => !l.startsWith("Why it waits on you:")).join("\n")],
       options: ["approve", "reject"], office: from, since: r.createdAt, ...(r.why ? { why: r.why } : {}), ...(r.thread ? { thread: r.thread } : {}),
     });
   }

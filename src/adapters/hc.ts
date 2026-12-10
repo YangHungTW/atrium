@@ -35,6 +35,8 @@ export interface HcOptions {
   busyMs?: number;
   /** The herdr-app executable, to name the agent's space and tab (default: ~/.local/bin/herdr-app); false: leave the app's own names. */
   app?: string | false;
+  /** How long after naming the app's space and tab a tab still shown by its number is named again (default 60 s). */
+  renameEveryMs?: number;
 }
 
 /** What herdr-core says about one terminal (the fields the adapter uses). */
@@ -47,6 +49,8 @@ export interface HcTerminal {
   reported?: boolean;
   /** Goes up each time the status leaves `working`. */
   turn?: number;
+  /** Its labels; the app writes `where` there: "<space> / <tab>", a tab it has no name for by its number. */
+  labels?: Record<string, string> | null;
 }
 
 /** What a terminal shows besides the agent's words: rules, an empty prompt, key hints, the agent's notes on its tool calls. */
@@ -131,6 +135,10 @@ export class HcAdapter implements AgentAdapter {
   #sending: Promise<void> = Promise.resolve();
   /** Prompts waiting their turn, and whether each has been dropped. */
   #queued = new Set<{ tag?: string; dropped: boolean }>();
+  /** The names the app is to show: the space's id and name, and the tab's name. */
+  #names?: { space: string; spaceName?: string; tabName?: string };
+  /** When the names were last given to the app, and whether that is still going on. */
+  #named = { at: 0, busy: false };
 
   constructor(platform: Platform, opts: HcOptions) {
     this.platform = platform;
@@ -148,9 +156,12 @@ export class HcAdapter implements AgentAdapter {
     this.#name = terminalName(opts.name ?? this.platform, opts.office.agentId);
     this.#emitStatus("starting");
     // An agent of ours that outlived the hub (herdr-core keeps it running) is picked up again.
+    this.#names = { space: spaceId(opts.space ?? "office"), spaceName: opts.space, tabName: opts.name };
     const live = await this.#get().catch(() => undefined);
     if (live?.state === "live") {
       this.#events.emit({ type: "log", message: `picked up ${this.#name} in herdr-core (${live.address})` });
+      // Named again: the app may have been closed when it was first named, or lost the names since.
+      void this.#nameInApp();
     } else {
       // A finished terminal of that name is in the way of a new one.
       if (live) await this.#cli(["rm", this.#name]).catch(() => {});
@@ -163,7 +174,7 @@ export class HcAdapter implements AgentAdapter {
         "--", ...Object.entries(launchEnv(this.platform, opts)).flatMap(([k, v], i) => [...(i ? [] : ["env"]), `${k}=${v}`]),
         BIN[this.platform], ...vendorArgs(this.platform, join(this.#opts.dir, this.#name), opts),
       ]);
-      void this.#nameInApp(spaceId(opts.space ?? "office"), opts.space, opts.name);
+      void this.#nameInApp();
     }
     this.#started = true;
     this.#timer = setInterval(() => void this.#poll(), this.#opts.pollMs ?? 1500);
@@ -296,16 +307,35 @@ export class HcAdapter implements AgentAdapter {
    * give them the project's and the employee's names. The app takes a moment to show a new
    * terminal, and may not be open at all, which is fine.
    */
-  async #nameInApp(space: string, spaceName?: string, tabName?: string): Promise<void> {
-    if (this.#opts.app === false) return;
+  async #nameInApp(): Promise<void> {
+    const names = this.#names;
+    if (this.#opts.app === false || !names || this.#named.busy) return;
+    const { space, spaceName, tabName } = names;
     const bin = this.#opts.app ?? join(homedir(), ".local/bin/herdr-app");
     const run = (args: string[]) => new Promise<boolean>((resolve) => execFile(bin, ["do", ...args], { timeout: 10_000 }, (err) => resolve(!err)));
-    for (let i = 0; i < 8; i++) {
-      await new Promise((r) => setTimeout(r, this.#opts.pollMs ?? 1500));
-      if (tabName && !(await run(["tab.rename", "--id", this.#name, "--name", tabName]))) continue;
-      if (spaceName) await run(["space.rename", "--id", space, "--name", spaceName]);
-      return;
+    this.#named = { at: Date.now(), busy: true };
+    try {
+      for (let i = 0; i < 8; i++) {
+        await new Promise((r) => setTimeout(r, this.#opts.pollMs ?? 1500));
+        if (tabName && !(await run(["tab.rename", "--id", this.#name, "--name", tabName]))) continue;
+        if (spaceName) await run(["space.rename", "--id", space, "--name", spaceName]);
+        return;
+      }
+    } finally {
+      this.#named = { at: Date.now(), busy: false };
     }
+  }
+
+  /**
+   * The app shows a tab it has no name for by its number, and its space after the folder of its
+   * first terminal (a worker's worktree, so another worker's name): named again then, at most
+   * once a minute. A tab the user named is left as they named it.
+   */
+  #renameIfUnnamed(t: HcTerminal): void {
+    const where = t.labels?.where;
+    if (!where || !this.#names?.tabName || this.#named.busy || Date.now() - this.#named.at < (this.#opts.renameEveryMs ?? 60_000)) return;
+    const tab = where.slice(where.lastIndexOf(" / ") + 3);
+    if (/^\d+$/.test(tab.trim())) void this.#nameInApp();
   }
 
   async #get(): Promise<HcTerminal> {
@@ -318,6 +348,7 @@ export class HcAdapter implements AgentAdapter {
     try {
       const t = await this.#get();
       if (t.state !== "live") return this.#gone();
+      this.#renameIfUnnamed(t);
       const word = t.status?.state;
       // Before its first report an agent is still coming up.
       const status: AgentStatus =

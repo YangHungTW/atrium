@@ -31,6 +31,8 @@ const SAID_MAX_CHARS = 20_000;
 const TELL_WAIT_MS = 5_000;
 /** The tag of a prompt that is something said to an agent, not a task. */
 const SAID_TAG = "said";
+/** The longest request or answer one office gives another: all of it reaches the other office and the user's card, never a cut piece. */
+const HANDOFF_MAX_CHARS = 20_000;
 
 export type HubEvent =
   | { type: "employee"; employee: Employee }
@@ -2451,8 +2453,9 @@ export class Hub {
   askOffice(fromId: string, office: string, request: string): string {
     const from = this.#mustEmployee(fromId);
     if (from.role !== "manager") return "Only whoever runs an office asks another office. Ask your manager with ask_manager.";
-    const text = request.trim().slice(0, 4000);
+    const text = request.trim();
     if (!text) return "Give the request itself, complete for someone who knows nothing of your work.";
+    if (text.length > HANDOFF_MAX_CHARS) return `The request is ${text.length} characters; at most ${HANDOFF_MAX_CHARS} go to another office, and nothing is cut. Shorten it, or put the long part in a file in the project and say where it is.`;
     const own = this.#officeId(from), to = this.#officeBy(office);
     if (!to) return `No office "${office}". list_offices shows the others.`;
     if (to.id === own) return "That is your own office: do it yourself, or assign it.";
@@ -2487,8 +2490,9 @@ export class Hub {
     const task = this.#tasks.get(from.currentTaskId ?? ""), h = task?.handoff;
     if (!task || !h || h.reply || h.id !== request.trim()) return `There is no request "${request.trim().slice(0, 40)}" for you to answer: reply_office answers the request from another office you are working on now, by the id it gave.`;
     if (h.replied) return "You answered that request already: a request is answered once. Anything more is a new request (ask_office).";
-    const said = text.trim().slice(0, 4000);
+    const said = text.trim();
     if (!said) return "Give the answer itself, complete for whoever asked.";
+    if (said.length > HANDOFF_MAX_CHARS) return `The answer is ${said.length} characters; at most ${HANDOFF_MAX_CHARS} go to another office, and nothing is cut. Shorten it, or put the long part in a file in the project and say where it is.`;
     const own = this.#officeId(from), to = this.#offices.get(h.fromOfficeId);
     if (!to) return "The office that asked is closed: say what you would have answered in your answer to the user.";
     this.#updateTask(task, { handoff: { ...h, replied: true }, summary: said });
