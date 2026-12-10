@@ -8,8 +8,8 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { createReadStream, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { createReadStream, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir, hostname, networkInterfaces } from "node:os";
 import { DEFAULT_TRUST, Hub } from "./hub.ts";
@@ -29,7 +29,7 @@ import { Terminals } from "./term.ts";
 import { Connections, impactOf, kinds, widens, type Launch } from "./connect.ts";
 import { previewFolder } from "./plugin-folder.ts";
 import { Plugins, digestOf } from "./plugins.ts";
-import { privateDataDir } from "./perms.ts";
+import { makePrivate, privateDataDir } from "./perms.ts";
 import { OAuth } from "./oauth.ts";
 import { Secrets } from "./secrets.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
@@ -136,6 +136,43 @@ export function launchdLabel(env: NodeJS.ProcessEnv = process.env): string | und
   if (own) return own;
   const xpc = env.XPC_SERVICE_NAME?.trim();
   return xpc && xpc !== "0" && !xpc.startsWith("application.") ? xpc : undefined;
+}
+
+/**
+ * Where this computer's browser is sent to sign in with a one-time code. The code comes after
+ * "#": a browser never sends that part, so neither the hub nor anything between keeps it in a log.
+ */
+export function hereUrl(port: number, code: string): string {
+  return `http://127.0.0.1:${port}/login#here=${code}`;
+}
+
+/**
+ * How a one-time code reaches this computer's browser (ATRIUM_LOGIN_OPEN): "open", the default,
+ * opens the default browser at its URL; "none" never opens one (sign in with the password);
+ * "file:<absolute path>" writes the URL to that file, readable by the user alone (a test hub).
+ */
+export function hereOpener(setting: string | undefined, run: (file: string, args: string[]) => void = (file, args) => void execFile(file, args, () => {})): ((url: string) => void) | undefined {
+  const how = setting?.trim() || "open";
+  if (how === "none") return undefined;
+  if (how === "open") return (url) => run("/usr/bin/open", [url]);
+  const file = how.startsWith("file:") ? how.slice(5) : "";
+  if (!file || !isAbsolute(file)) throw new Error(`ATRIUM_LOGIN_OPEN is open, none or file:<absolute path>, not "${how}"`);
+  return (url) => {
+    writeFileSync(file, `${url}\n`, { mode: 0o600 });
+    makePrivate(file);
+  };
+}
+
+/**
+ * When the hub starts and no browser on this computer is signed in: one opened with a code, so
+ * that the first thing the user does here is not refused. The log says so, never the code.
+ * Whether it was opened.
+ */
+export function openHereAtStart(login: Login, port: number, open: ((url: string) => void) | undefined, log: (line: string) => void = console.log): boolean {
+  if (!open || login.someoneHere) return false;
+  open(hereUrl(port, login.newCode()));
+  log("no browser on this computer is signed in: one was opened to sign it in (ATRIUM_LOGIN_OPEN)");
+  return true;
 }
 
 /** This run of the hub: a page that sees another bootId knows the hub was started again. */
@@ -571,7 +608,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           const wait = openedHere + HERE_EVERY_MS - Date.now();
           if (wait > 0) return json(res, 429, { error: `a browser was opened a moment ago: wait ${Math.ceil(wait / 1000)} s`, why: "wait" });
           openedHere = Date.now();
-          deps.openHere(`http://127.0.0.1:${req.socket.localPort ?? port}/login#here=${login.newCode()}`);
+          deps.openHere(hereUrl(req.socket.localPort ?? port, login.newCode()));
           return json(res, 202, { ok: true });
         }
         if (req.method === "POST" && url.pathname === "/api/login/here/use") {
@@ -996,9 +1033,10 @@ function startMain(): void {
   } catch (err: any) { console.error(err?.message ?? err); }
 
   const plugins = new Plugins({ store, connections, signOut: (id) => oauth.revoke(id) });
+  const openHere = hereOpener(process.env.ATRIUM_LOGIN_OPEN);
   const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: proxiesOf(process.env.ATRIUM_PROXIES), restart: { label: launchdLabel(), stop },
-    // A one-time code reaches this computer's browser only: in the URL it is opened at (the default browser).
-    openHere: (url) => execFile("/usr/bin/open", [url], () => {}) });
+    // A one-time code reaches this computer's browser only: in the URL it is opened at.
+    openHere });
 
   server.on("error", (e: any) => {
     console.error(e?.code === "EADDRINUSE" ? `Port ${PORT} is taken (another hub, or another program): stop it, or set ATRIUM_PORT.` : `The hub could not listen: ${e?.message ?? e}`);
@@ -1046,6 +1084,7 @@ function startMain(): void {
 
   server.listen(PORT, listening, async () => {
     console.log(`Atrium hub listening on ${hubUrl}${login.open ? " and to other computers, which sign in" : ""} (data: ${DATA_DIR}, projects: ${PROJECTS})`);
+    try { openHereAtStart(login, PORT, openHere); } catch (err: any) { console.error(`a browser on this computer could not be opened to sign in: ${err?.message ?? err}`); }
     void hub.refreshAccounts();
     setInterval(() => void hub.refreshAccounts(), ACCOUNTS_EVERY_MS).unref();
     await hub.restore();
