@@ -26,7 +26,7 @@ import { answerNeed, needs, pending, pendingView, Reminders, reminderText } from
 import { listReviews, reviewOf } from "./review.ts";
 import { FORWARD_HEADERS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
 import { Terminals } from "./term.ts";
-import { Connections, impactOf, kinds, widens, type Launch } from "./connect.ts";
+import { Connections, SEES_IMAGES, imagesAsFiles, impactOf, isImageAnswer, kinds, widens, type Launch } from "./connect.ts";
 import { previewFolder } from "./plugin-folder.ts";
 import { Plugins, digestOf } from "./plugins.ts";
 import { privateDataDir } from "./perms.ts";
@@ -270,6 +270,8 @@ export interface HubHttpDeps {
    * hub never runs the restart script or unloads its own job: an unloaded job would take that with it.
    */
   restart?: { label?: string; stop: () => Promise<void> | void };
+  /** Where images a connection answered with are written for agents that cannot be shown them (default: beside the uploads). */
+  imageDir?: string;
 }
 
 export function createHubHttpServer(deps: HubHttpDeps): Server {
@@ -786,7 +788,13 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (name === "offices" && id === "remove") { deps.connections?.forget(String(body.id ?? "")); hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
       if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, engine: body.engine, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null }); return json(res, 200, officeView()); }
       if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
-      if (name === "office") return json(res, 200, { result: await officeTool(id, body) });
+      if (name === "office") {
+        const result = await officeTool(id, body);
+        if (!isImageAnswer(result)) return json(res, 200, { result });
+        // Images a connection answered with: as MCP image blocks to an agent that is shown them, as files (0600, under data/) to one that is not.
+        const platform = hub.snapshot().employees.find((e) => e.id === body.agentId)?.platform;
+        return json(res, 200, platform && SEES_IMAGES.includes(platform) ? { content: result.content } : { result: imagesAsFiles(result, deps.imageDir ?? join(dirname(uploads.dir), "connection-images")) });
+      }
       if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role, office: typeof body.office === "string" ? body.office : undefined }));
       if (name === "instruct") {
         if (body.attachmentIds !== undefined && (!Array.isArray(body.attachmentIds) || !body.attachmentIds.every((x: unknown) => typeof x === "string"))) {

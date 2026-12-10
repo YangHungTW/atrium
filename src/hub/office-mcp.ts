@@ -243,6 +243,9 @@ const write = (o: unknown) => process.stdout.write(JSON.stringify(o) + "\n");
 const UNREACHED = new Set(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "EADDRNOTAVAIL", "UND_ERR_CONNECT_TIMEOUT"]);
 const unreached = (e: any) => UNREACHED.has(e?.cause?.code ?? e?.code);
 
+/** A part of an answer an agent can be given: text, or an image as base64 with its type. */
+const isPart = (p: any) => (p?.type === "text" && typeof p.text === "string") || (p?.type === "image" && typeof p.data === "string" && typeof p.mimeType === "string");
+
 /** POST to the hub, tried again while it cannot be reached, until HUB_WAIT_MS has gone by. */
 async function toHub(path: string, body: unknown): Promise<Response> {
   const end = Date.now() + HUB_WAIT_MS;
@@ -275,15 +278,16 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       reply({ tools: TOOLS.map((t) => ({ ...t, annotations: { readOnlyHint: true } })) });
       break;
     case "tools/call": {
-      let text: string;
+      let content: unknown[];
       try {
         const res = await toHub(`/api/office/${encodeURIComponent(msg.params.name)}`, { agentId: AGENT, args: msg.params.arguments ?? {} });
         const body: any = await res.json();
-        text = typeof body.result === "string" ? body.result : JSON.stringify(body.result ?? body);
+        // An answer with images (use_connection) comes as its MCP parts, already marked and checked by the hub: passed on as they are.
+        content = Array.isArray(body.content) ? body.content.filter(isPart) : [{ type: "text", text: typeof body.result === "string" ? body.result : JSON.stringify(body.result ?? body) }];
       } catch (e: any) {
-        text = unreached(e) ? `office tool failed: the hub could not be reached for ${Math.round(HUB_WAIT_MS / 1000)} s (${e.cause?.code ?? e.code}); try again in a while` : `office tool failed: ${e.message}`;
+        content = [{ type: "text", text: unreached(e) ? `office tool failed: the hub could not be reached for ${Math.round(HUB_WAIT_MS / 1000)} s (${e.cause?.code ?? e.code}); try again in a while` : `office tool failed: ${e.message}` }];
       }
-      reply({ content: [{ type: "text", text }] });
+      reply({ content });
       break;
     }
     case "ping":
