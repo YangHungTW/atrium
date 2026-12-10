@@ -939,11 +939,11 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         return void res.end(readFileSync(SCENE_SCRIPT));
       }
       if (req.method === "GET" && url.pathname.startsWith("/vendor/")) {
-        // The terminal emulator the page draws with (vendor/xterm): a file of that folder by its plain name.
-        const name = /^\/vendor\/xterm\/([a-z-]+\.(js|css))$/.exec(url.pathname);
-        const file = name && join(VENDOR, "xterm", name[1]);
+        // What the pages draw with: the terminal emulator (vendor/xterm) and the avatars (vendor/dicebear), a file by its plain name.
+        const name = /^\/vendor\/(xterm|dicebear)\/([a-z-]+\.(js|css))$/.exec(url.pathname);
+        const file = name && join(VENDOR, name[1], name[2]);
         if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "not found" });
-        res.writeHead(200, { "content-type": VENDOR_TYPES[name![2]], "cache-control": "max-age=86400" });
+        res.writeHead(200, { "content-type": VENDOR_TYPES[name![3]], "cache-control": "max-age=86400" });
         return void res.end(readFileSync(file));
       }
       if (req.method === "GET" && url.pathname.startsWith("/api/term/")) {

@@ -50,6 +50,17 @@ const STATE = {
   ],
 };
 
+test("avatars: the same seed draws the same face, and the license names Notionists' CC0", async () => {
+  const { avatar } = await import("../src/hub/vendor/dicebear/dicebear.js");
+  const a = avatar("3032922207");
+  assert.match(a, /^<svg /);
+  assert.equal(avatar("3032922207"), a);
+  assert.notEqual(avatar("17"), a);
+  const license = (await import("node:fs")).readFileSync(new URL("../src/hub/vendor/dicebear/LICENSE", import.meta.url), "utf8");
+  assert.match(license, /Notionists[\s\S]*CC0 1\.0/);
+  assert.match(license, /MIT License/);
+});
+
 test("terminalName is the hub's", () => {
   for (const [n, id] of [["Mio", "9e8a59aa-x"], ["Ines", "073302bc-a454"], ["小明", "abc"], ["--Zed--", "ZZ-99"]]) assert.equal(terminalName(n, id), hubTerminalName(n, id));
 });
@@ -70,6 +81,7 @@ test("board: offices as cards, lead first, tags from the plan", () => {
     ["Sora", "", "idle"],
   ]);
   assert.equal(atrium.members[1].minutes, 5);
+  assert.equal(atrium.members[1].seed, STATE.employees.find((e) => e.name === "Mio").id);
   assert.deepEqual(b.offices[0].members.map((m) => [m.name, m.tag, m.state, m.minutes]), [["Mika", "值班 · 信箱", "waiting", 4]]);
   assert.deepEqual(b.counts, { working: 4, waiting: 1, needs: 0 });
 });
@@ -187,6 +199,13 @@ test("/m: the phone page, the board's model and its own home-screen manifest", a
     const manifest = JSON.parse((await get(server, "/m/manifest.webmanifest")).body);
     assert.deepEqual([manifest.start_url, manifest.scope, manifest.id], ["/m", "/m", "/m"]);
     assert.equal(JSON.parse((await get(server, "/manifest.webmanifest")).body).start_url, "/");
+    // the avatars: DiceBear Notionists, served from vendor with its licenses, same face for the same seed
+    assert.match(page.body, /import \{ avatar \} from "\/vendor\/dicebear\/dicebear\.js"/);
+    const dice = await get(server, "/vendor/dicebear/dicebear.js");
+    assert.equal(dice.status, 200);
+    assert.match(dice.headers["content-type"], /javascript/);
+    assert.equal((await get(server, "/vendor/dicebear/../server.ts")).status, 404);
+    assert.equal((await get(server, "/vendor/xterm/xterm.js")).status, 200);
   } finally {
     store.close();
   }

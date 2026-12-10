@@ -60,7 +60,7 @@ export function buildBoard({ state, needs = [], agents = [], terminals = [], spa
     const st = stateOf(e, agent);
     const since = st === "working" ? (agent && tabSince.get(agent.tab)) ?? task?.updatedAt ?? null : st === "waiting" ? task?.updatedAt ?? null : null;
     return {
-      id: e.id, name: e.name, platform: e.platform, model: e.model ?? null, state: st,
+      id: e.id, name: e.name, seed: e.seed ?? e.id, platform: e.platform, model: e.model ?? null, state: st,
       role: e.role, tag: "", item: null,
       since: since ?? null,
       minutes: since ? Math.max(0, Math.floor((now - since) / 60000)) : null,

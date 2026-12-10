@@ -67,9 +67,12 @@ main { padding: 12px 12px calc(84px + env(safe-area-inset-bottom)); max-width: 6
 .p.row { min-height: 0; display: flex; align-items: center; gap: 10px; padding: 8px 10px; }
 .p.s-waiting { background: var(--wait-card); border-color: var(--wait-line); grid-column: 1 / -1; min-height: 0; }
 .p.s-idle { opacity: .72; min-height: 0; grid-column: 1 / -1; }
-.av { position: relative; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 12.5px; font-weight: 600; flex: none;
+.av { position: relative; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 12.5px; font-weight: 600; flex: none;
   background: var(--card); color: var(--dim); border: 1px solid var(--line2); }
-.row .av { width: 28px; height: 28px; font-size: 11.5px; }
+.row .av { width: 30px; height: 30px; font-size: 11.5px; }
+.av img { width: 100%; height: 100%; border-radius: 50%; background: #dde3ee; display: block; }
+.s-working .av img { background: #c9f1f6; } .s-working.check .av img { background: #cdf1dd; }
+.s-waiting .av img { background: #ffd3da; } .s-idle .av img { filter: grayscale(1); opacity: .8; }
 .av::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid currentColor; opacity: 0; }
 .s-working .av { color: var(--work); border-color: var(--work); background: var(--work-bg); }
 .s-working .av::after { animation: pulse 1.8s ease-out infinite; }
@@ -154,6 +157,7 @@ nav .badge { position: absolute; top: 0; left: 50%; margin-left: 6px; background
 
 <script type="module">
 import { buildBoard } from "/m/board-model.js";
+import { avatar } from "/vendor/dicebear/dicebear.js";
 
 const EVERY = 3000, BEATS = 30;
 const KIND = { plan: ["計畫", "c-plan"], land: ["可以 land", "c-check"], question: ["問題", "c-wait"], waiting: ["等你", "c-wait"], stuck: ["卡住", "c-wait"], pr: ["PR", "c-plan"], setup: ["設定", "c-dim"], referral: ["轉交", "c-plan"], refused: ["被拒", "c-wait"] };
@@ -214,6 +218,13 @@ function beat() {
 }
 
 const board = () => buildBoard({ state: S.state, needs: S.needs });
+/** A person's face: DiceBear Notionists from their seed, the same face every time (a blob: URL, as the page's policy allows no data:). */
+const faces = new Map();
+function face(m) {
+  const key = String(m.seed ?? m.id);
+  if (!faces.has(key)) faces.set(key, URL.createObjectURL(new Blob([avatar(key)], { type: "image/svg+xml" })));
+  return h("div", { class: "av" }, h("img", { src: faces.get(key), alt: "", draggable: "false" }));
+}
 const clock = (since) => { if (!since) return ""; const s = Math.max(0, Math.floor((Date.now() - since) / 1000)); const m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}` : `${m}:${String(s % 60).padStart(2, "0")}`; };
 const tagClass = (m) => m.state === "waiting" ? "c-wait" : m.tag.startsWith("檢查") ? "c-check" : m.tag === "lead" || m.tag === "前台" || !m.tag ? "c-dim" : m.state === "working" ? "c-work" : "c-dim";
 
@@ -222,8 +233,8 @@ function personCard(m, row) {
   const time = m.state === "waiting" ? `等你 ${clock(m.since)}` : m.state === "working" ? clock(m.since) || "…" : m.state === "idle" ? "空閒" : m.state;
   const who = h("div", { class: "who" }, m.name, m.tag ? h("span", { class: `chip ${tagClass(m)}` }, m.tag) : null);
   const body = row || m.state === "waiting"
-    ? [h("div", { class: "av" }, m.name.slice(0, 2)), h("div", { style: "flex:1;min-width:0" }, who, m.activity && m.state !== "idle" ? h("div", { class: "act" }, `› ${m.activity}`) : null, m.state === "waiting" ? h("div", { class: "act", style: "color:var(--wait)" }, "點開看他的畫面，或到「待辦」回答") : null), h("span", { class: "time", "data-since": m.since ?? "", "data-kind": m.state }, time)]
-    : [h("div", { class: "av" }, m.name.slice(0, 2)), who, m.activity && m.state !== "idle" ? h("div", { class: "act" }, `› ${m.activity}`) : null, h("span", { class: "time", "data-since": m.since ?? "", "data-kind": m.state }, time)];
+    ? [face(m), h("div", { style: "flex:1;min-width:0" }, who, m.activity && m.state !== "idle" ? h("div", { class: "act" }, `› ${m.activity}`) : null, m.state === "waiting" ? h("div", { class: "act", style: "color:var(--wait)" }, "點開看他的畫面，或到「待辦」回答") : null), h("span", { class: "time", "data-since": m.since ?? "", "data-kind": m.state }, time)]
+    : [face(m), who, m.activity && m.state !== "idle" ? h("div", { class: "act" }, `› ${m.activity}`) : null, h("span", { class: "time", "data-since": m.since ?? "", "data-kind": m.state }, time)];
   return h("button", { class: cls, style: row && m.state !== "waiting" ? "" : "", onclick: () => openPerson(m.id) }, body);
 }
 
@@ -355,7 +366,7 @@ function renderPerson() {
   sheet.replaceChildren(
     h("div", { class: "grab", onclick: closePerson }),
     h("div", { class: `shead p s-${m.state}`, style: "border-radius:0;background:none;border-width:0 0 1px;min-height:0;display:flex" },
-      h("div", { class: "av" }, m.name.slice(0, 2)),
+      face(m),
       h("div", {}, h("div", { class: "who" }, m.name, m.tag ? h("span", { class: `chip ${tagClass(m)}` }, m.tag) : null), h("div", { class: "act" }, `${m.platform}${m.model ? ` · ${m.model}` : ""}${office ? ` · ${office.name}` : ""}`)),
       h("button", { class: "x", "aria-label": "關閉", onclick: closePerson }, "✕")),
     h("div", { class: "sbody" },
