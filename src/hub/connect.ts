@@ -5,10 +5,10 @@
 // may do is the same whoever asks.
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JsonRpcProcess } from "../adapters/jsonrpc.ts";
@@ -658,26 +658,115 @@ export function imagesAsFiles(answer: ImageAnswer, dir: string): string {
 
 const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
 
+/** What an image's first bytes say it is, whatever it was called; undefined: none of IMAGE_TYPES. */
+export function imageTypeOf(b: Buffer): string | undefined {
+  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (/^GIF8[79]a/.test(b.subarray(0, 6).toString("latin1"))) return "image/gif";
+  if (b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
+  return undefined;
+}
+
+/** LINE's tools that answer with a picture: what they give is made small enough for an agent's tool output before it is passed on. */
+export const LINE_IMAGE_TOOLS = ["get_message_media", "get_message_image"];
+/** How small an image of those is made: its long edge, and its size as a JPEG. */
+export const SHRINK_EDGE = 1600;
+export const SHRINK_TO = 300 * 1024;
+/** Long edges and JPEG qualities tried in turn, until one is small enough. */
+const SHRINK_STEPS: [number, number][] = [[1600, 80], [1600, 60], [1600, 40], [1200, 60], [1200, 40], [900, 50], [600, 50]];
+
+/** macOS's own image tool (no package of anyone's): run without a shell. */
+const sips = (args: string[]) => new Promise<string>((ok, no) => execFile("/usr/bin/sips", args, { timeout: 20_000 }, (err, out) => (err ? no(err) : ok(String(out)))));
+
+/**
+ * An image made a JPEG of at most SHRINK_TO, its long edge at most SHRINK_EDGE; undefined when
+ * it is that small already. Worked on in a folder of its own (0700, files 0600), removed after.
+ */
+async function smaller(bytes: Buffer): Promise<Buffer | undefined> {
+  const dir = mkdtempSync(join(tmpdir(), "atrium-shrink-"));
+  try {
+    const from = join(dir, "image"), to = join(dir, "smaller.jpg");
+    writeFileSync(from, bytes, { mode: 0o600 });
+    const said = await sips(["-g", "pixelWidth", "-g", "pixelHeight", from]);
+    const long = Math.max(Number(/pixelWidth: (\d+)/.exec(said)?.[1] ?? 0), Number(/pixelHeight: (\d+)/.exec(said)?.[1] ?? 0));
+    if (!long) throw new Error("its size could not be read");
+    if (bytes.length <= SHRINK_TO && long <= SHRINK_EDGE) return undefined;
+    for (const [edge, quality] of SHRINK_STEPS) {
+      await sips(["-s", "format", "jpeg", "-s", "formatOptions", String(quality), ...(long > edge ? ["-Z", String(edge)] : []), from, "--out", to]);
+      chmodSync(to, 0o600);
+      const out = readFileSync(to);
+      if (out.length <= SHRINK_TO && imageTypeOf(out) === "image/jpeg") return out;
+    }
+    throw new Error(`not under ${size(SHRINK_TO)} even at 600 px`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+const BASE64_RUN = /[A-Za-z0-9+/]{1000,}={0,2}/g;
+
+/**
+ * LINE's answer as its parts, where a picture may come as JSON in a text (an image's fields, or
+ * MCP content as JSON): each image found is taken out as an image part, and what else the JSON
+ * says (a file name, a size) stays as text, without base64 of any kind.
+ */
+function lineParts(content: any[]): any[] {
+  return content.flatMap((p: any) => {
+    if (p?.type !== "text") return [p];
+    const text = String(p.text), found: any[] = [];
+    let json: unknown;
+    try { json = /^\s*[[{]/.test(text) ? JSON.parse(text) : undefined; } catch { json = undefined; }
+    if (json === undefined) return [{ type: "text", text: text.replace(BASE64_RUN, (m) => `[base64 left out: ${size(Buffer.byteLength(m, "base64"))}]`) }];
+    const walk = (v: any): any => {
+      if (Array.isArray(v)) return v.map(walk);
+      if (!v || typeof v !== "object") return typeof v === "string" && v.length >= 1000 && /^[A-Za-z0-9+/\s]+={0,2}$/.test(v) ? `[base64 left out: ${size(Buffer.byteLength(v, "base64"))}]` : v;
+      const data = [v.data, v.base64, v.blob].find((d) => typeof d === "string" && d.length > 0);
+      const mimeType = [v.mimeType, v.mime_type, v.mimetype, v.contentType, v.mime].find((m) => typeof m === "string");
+      if (data && (v.type === "image" || (mimeType && /^image\//i.test(mimeType)))) {
+        found.push({ type: "image", data, mimeType: mimeType ?? "" });
+        const rest = Object.fromEntries(Object.entries(v).filter(([k]) => !["data", "base64", "blob"].includes(k)).map(([k, x]) => [k, walk(x)]));
+        return { ...rest, image: `image ${found.length} of this text: given as an image` };
+      }
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    };
+    const left = walk(json);
+    return [{ type: "text", text: JSON.stringify(left) }, ...found];
+  });
+}
+
 /**
  * A tool's answer as text, and the images in it that may be passed on. An image that may not
- * (not one of IMAGE_TYPES, not base64, too large) is said in the text instead, with why.
+ * (not one of IMAGE_TYPES by what it says and by its bytes, not base64, too large) is said in
+ * the text instead, with why. `line`: an answer of LINE's picture tools, its pictures taken out
+ * of JSON and made small enough for an agent (smaller()).
  */
-function partsOf(res: any): { text: string; images: { data: string; mimeType: string }[] } {
+async function partsOf(res: any, line = false): Promise<{ text: string; images: { data: string; mimeType: string }[] }> {
   const images: { data: string; mimeType: string }[] = [];
   let total = 0;
-  const lines = (res?.content ?? []).map((p: any) => {
+  const lines: string[] = [];
+  const content = Array.isArray(res?.content) ? res.content : [];
+  for (const p of line ? lineParts(content) : content) lines.push(await (async () => {
     if (p?.type === "text") return String(p.text);
     if (p?.type !== "image") return `[${p?.type ?? "content"} not shown]`;
-    const mimeType = String(p.mimeType ?? "").toLowerCase(), data = typeof p.data === "string" ? p.data.replace(/\s+/g, "") : "";
-    if (!IMAGE_TYPES.includes(mimeType)) return `[image not passed on: "${plainText(mimeType).slice(0, 60)}" is not an image type the office passes on (${IMAGE_TYPES.join(", ")})]`;
+    const said = String(p.mimeType ?? "").toLowerCase(), data = typeof p.data === "string" ? p.data.replace(/\s+/g, "") : "";
+    if (!IMAGE_TYPES.includes(said)) return `[image not passed on: "${plainText(said).slice(0, 60)}" is not an image type the office passes on (${IMAGE_TYPES.join(", ")})]`;
     if (!data || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return `[image not passed on: its data is not base64]`;
-    const bytes = Buffer.byteLength(data, "base64");
+    let bytes = Buffer.byteLength(data, "base64");
     if (bytes > MAX_IMAGE) return `[image not passed on: ${size(bytes)} is more than the ${size(MAX_IMAGE)} one image may be]`;
+    // What it is, by its own bytes: a name says nothing (an SVG or a page of text called image/jpeg).
+    let buf = Buffer.from(data, "base64"), mimeType = imageTypeOf(buf), note = "";
+    if (!mimeType) return `[image not passed on: it was said to be ${said}, but its bytes are not an image of a type the office passes on (${IMAGE_TYPES.join(", ")})]`;
+    if (line) {
+      try {
+        const small = await smaller(buf);
+        if (small) { note = `, made smaller from ${size(bytes)}`; buf = small; mimeType = "image/jpeg"; bytes = small.length; }
+      } catch (err: any) {
+        return `[image not passed on: it is ${size(bytes)} and could not be made smaller (${plainText(String(err?.message ?? err)).slice(0, 120)}); ask for it again with preview: true]`;
+      }
+    }
     if (total + bytes > MAX_IMAGES) return `[image not passed on: with it this answer's images would be more than the ${size(MAX_IMAGES)} they may be together]`;
     total += bytes;
-    images.push({ data, mimeType });
-    return `[image ${images.length} (${mimeType}, ${size(bytes)}): given below]`;
-  });
+    images.push({ data: note ? buf.toString("base64") : data, mimeType });
+    return `[image ${images.length} (${mimeType}, ${size(bytes)}${note}): given below]`;
+  })());
   const text = lines.join("\n") || (res?.structuredContent ? JSON.stringify(res.structuredContent) : "(nothing came back)");
   return { text, images };
 }
@@ -1462,7 +1551,7 @@ export class Connections {
     try {
       const run = await this.#start(c);
       const res = await this.#within(run.proc.request("tools/call", { name: tool, arguments: args && typeof args === "object" ? args : {} }), `${c.name} did not answer`);
-      const { text, images } = partsOf(res);
+      const { text, images } = await partsOf(res, c.source === "kind:line" && LINE_IMAGE_TOOLS.includes(tool));
       const out = text.length > MAX_RESULT ? `${text.slice(0, MAX_RESULT)}\n… (cut: ${text.length - MAX_RESULT} more characters; ask for less at a time)` : text;
       if (res?.isError) {
         this.#noteAuth(c, text);
