@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { HcAdapter, spaceId } from "../src/adapters/hc.ts";
+import { HcAdapter, inTemp, spaceId } from "../src/adapters/hc.ts";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import type { AgentEvent, StartOptions } from "../src/core/types.ts";
@@ -533,5 +534,36 @@ test("a tab the app shows by its number is named again, at most once a while; a 
   const n = calls().length;
   await new Promise((r) => setTimeout(r, 700));
   assert.equal(calls().length, n, "nothing renamed over the user's own name");
+  a.detach();
+});
+
+test("a hub whose data or project is in a temp folder (a test's) never opens a terminal in the user's own hc, nor names anything in the user's app", async (t) => {
+  // The user's own hc and Herdr app, where the adapter finds them by default (~/.local/bin): stand-ins that log what reaches them.
+  const home = tmp(), bin = join(home, ".local", "bin");
+  mkdirSync(bin, { recursive: true });
+  const own = fakeHc(bin), app = fakeApp(bin);
+  const was = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => { process.env.HOME = was; });
+  assert.equal(homedir(), home);
+  const data = tmp();
+  assert.ok(inTemp(data) && inTemp("/tmp/x") && inTemp("/var/folders/st/abc/T/atrium-land-ui-D8OQLQ/repos"));
+  assert.ok(!inTemp("/Users/someone/Projects/atrium") && !inTemp("/tmpfoo"));
+  // No hc of its own given: refused before anything is run, whether the data, the project, or both are a test's.
+  for (const [opts, cwd] of [
+    [{ dir: join(data, "hc") }, "/work/demo"],
+    [{ dir: "/Users/someone/atrium/data/hc" }, join(data, "repos")],
+    [{ bin: join(bin, "hc"), dir: join(data, "hc") }, join(data, "repos")],
+  ] as const) {
+    await assert.rejects(new HcAdapter("claude", { ...opts, pollMs: 30 }).start(options(cwd)), /not opened in your own hc: .*temp folder.*ATRIUM_HC_SESSION/);
+  }
+  assert.equal(existsSync(join(bin, "calls.log")), false, "nothing reached the user's hc");
+  // With an hc session of its own it opens there, and the user's app is told no names.
+  const a = new HcAdapter("claude", { session: "atrium-test", dir: join(data, "hc"), pollMs: 30 });
+  await a.start(options(join(data, "repos")));
+  assert.ok(own.calls().some((c) => c.args[0] === "run"));
+  assert.ok(own.calls().every((c) => c.session === "atrium-test"), "every call went to the session of its own");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(app.calls(), [], "no space or tab of the user's app was named");
   a.detach();
 });

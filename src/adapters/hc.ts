@@ -7,8 +7,9 @@
 // the program itself reports. A turn the hub started is over when the agent was busy and is
 // ready again. Permission prompts never reach the hub: they are the user's, in the terminal.
 import { execFile } from "node:child_process";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
 import type { AgentAdapter, AgentEvent, AgentStatus, Platform, StartOptions } from "../core/types.ts";
 import { terminalName, vendorArgs, launchEnv } from "./launch.ts";
 import { emitter } from "./jsonrpc.ts";
@@ -16,7 +17,7 @@ import { emitter } from "./jsonrpc.ts";
 export interface HcOptions {
   /** The hc executable (default: ~/.local/bin/hc, where herdr-core installs itself). */
   bin?: string;
-  /** An hc session of its own (tests); absent: the user's core. */
+  /** An hc session of its own (tests, a hub tried out by hand: ATRIUM_HC_SESSION); absent: the user's core. With one, the user's Herdr app is not told names unless `app` is given. */
   session?: string;
   /** Where the adapter writes the agent's launch files (MCP and settings). */
   dir: string;
@@ -115,6 +116,31 @@ export function hcCli(opts: { bin?: string; session?: string }) {
     });
 }
 
+/** The folders of what does not last: this computer's temp folder (os.tmpdir(), /var/folders/…), and /tmp. */
+function tempRoots(): string[] {
+  const roots = [tmpdir(), "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"];
+  try { roots.push(realpathSync(tmpdir())); } catch {}
+  return roots.map((r) => resolve(r));
+}
+
+/** Whether a path lies in a temp folder: the data or the project of a test, never the user's own. */
+export function inTemp(path: string): boolean {
+  const p = resolve(path);
+  return tempRoots().some((r) => p === r || p.startsWith(r + sep));
+}
+
+/**
+ * Why a terminal may not be opened in the user's own hc; undefined: it may. A hub whose data or
+ * project is in a temp folder is a test's (or one tried out by hand): its agents would stay in
+ * the user's Herdr app after it, an agent nobody runs. It is given an hc of its own instead: a
+ * session (ATRIUM_HC_SESSION), or another hc program.
+ */
+export function notInUsersHc(opts: { bin?: string; session?: string; dir: string }, cwd: string): string | undefined {
+  if (opts.session || (opts.bin && resolve(opts.bin) !== join(homedir(), ".local/bin/hc"))) return undefined;
+  if (!inTemp(opts.dir) && !inTemp(cwd)) return undefined;
+  return `not opened in your own hc: this hub's data or project is in a temp folder (${inTemp(opts.dir) ? opts.dir : cwd}), so it is a test's. Give it an hc of its own: ATRIUM_HC_SESSION=<name> (or a session in HcOptions)`;
+}
+
 /** A Herdr app space id for a project name: the app makes a space of an id it does not know. */
 export function spaceId(name: string): string {
   return `atrium-${name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "office"}`;
@@ -156,6 +182,8 @@ export class HcAdapter implements AgentAdapter {
   get name(): string { return this.#name; }
 
   async start(opts: StartOptions): Promise<void> {
+    const refused = notInUsersHc(this.#opts, opts.cwd);
+    if (refused) throw new Error(refused);
     this.#name = terminalName(opts.name ?? this.platform, opts.office.agentId);
     this.#emitStatus("starting");
     // An agent of ours that outlived the hub (herdr-core keeps it running) is picked up again.
@@ -317,7 +345,8 @@ export class HcAdapter implements AgentAdapter {
    */
   async #nameInApp(): Promise<void> {
     const names = this.#names;
-    if (this.#opts.app === false || !names || this.#named.busy) return;
+    // An hc session of its own is not the one the user's app shows: its names would only add spaces there.
+    if (this.#opts.app === false || (this.#opts.app === undefined && this.#opts.session) || !names || this.#named.busy) return;
     const { space, spaceName, tabName } = names;
     const bin = this.#opts.app ?? join(homedir(), ".local/bin/herdr-app");
     const run = (args: string[]) => new Promise<boolean>((resolve) => execFile(bin, ["do", ...args], { timeout: 10_000 }, (err) => resolve(!err)));

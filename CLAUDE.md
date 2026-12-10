@@ -17,3 +17,7 @@ Hub code (`src/hub/*.ts`) and changes to the launchd plist need a restart.
 ## Checks
 
 `npm test` (about 100 s) before saying it is done. There is no tsc; the tests are the check.
+
+A hub you start yourself to try something (port 4801 or 4802, data in a temp folder) gets
+`ATRIUM_HC_SESSION=<a name of its own>`: without it, the agents it hires would open in the user's
+own Herdr and stay there after it. The hub refuses to open them in the user's hc anyway.
