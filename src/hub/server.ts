@@ -26,7 +26,7 @@ import { answerNeed, needs, pending, pendingView, Reminders, reminderText } from
 import { listReviews, reviewOf } from "./review.ts";
 import { FORWARD_HEADERS, HERE_COOKIE, HERE_SECONDS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, plainAddress, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
 import { Terminals } from "./term.ts";
-import { Connections, SEES_IMAGES, imagesAsFiles, impactOf, isImageAnswer, kinds, widens, type Launch } from "./connect.ts";
+import { Connections, SEES_IMAGES, readMcpFile, imagesAsFiles, impactOf, isImageAnswer, kinds, widens, type Launch } from "./connect.ts";
 import { previewFolder } from "./plugin-folder.ts";
 import { Plugins, digestOf } from "./plugins.ts";
 import { makePrivate, privateDataDir, privateGmail } from "./perms.ts";
@@ -1086,14 +1086,7 @@ function startMain(): void {
    */
   const MCP_FILE = join(DATA_DIR, "mcp.json");
   function mcpFile(): { everyone: Record<string, unknown>; posts: Record<string, unknown> } {
-    // A server started as a command (npx, uvx) is looked up on the PATH the hub itself has: an
-    // agent's terminal may have a shorter one, on which the command is not found.
-    const withPath = (v: any) => (v && typeof v === "object" && typeof v.command === "string" && process.env.PATH ? { ...v, env: { PATH: process.env.PATH, ...(v.env ?? {}) } } : v);
-    const part = (x: unknown) => (x && typeof x === "object" ? Object.fromEntries(Object.entries(x).filter(([name]) => name !== "office").map(([name, v]) => [name, withPath(v)])) : {});
-    try {
-      const all = JSON.parse(readFileSync(MCP_FILE, "utf8"));
-      return { everyone: part(all?.mcpServers), posts: part(all?.postServers) };
-    } catch { return { everyone: {}, posts: {} }; }
+    return readMcpFile(MCP_FILE);
   }
   const store = new Store(join(DATA_DIR, "atrium.sqlite"));
   const uploads = new Uploads({ dir: join(DATA_DIR, "uploads"), store, limits: uploadLimitsFromEnv() });

@@ -301,9 +301,28 @@ export function offsiteOf(how: { auth: Auth; runsHere: boolean; file?: boolean }
 /** How a kind signs in, when it does not say: on the page (OAuth), with a secret typed in, or not at all. */
 const authOf = (k: Kind): Auth => k.auth ?? (k.signIn ? "oauth" : k.fields.some((f) => f.secret) ? "token" : "none");
 /** A server of the hub's MCP file: what it runs on the Mac, or the remote one it reaches with headers of its own. */
+/**
+ * The user's MCP file (data/mcp.json), as the hub runs it: "mcpServers" and "postServers", without
+ * the office's own. A server started as a command (npx, uvx) is given the PATH the hub itself has
+ * (`path`): an agent's terminal may have a shorter one, on which the command is not found. What the
+ * user wrote in its env comes after, and wins.
+ */
+export function readMcpFile(file: string, path = process.env.PATH): { everyone: Record<string, unknown>; posts: Record<string, unknown> } {
+  const withPath = (v: any) => (v && typeof v === "object" && typeof v.command === "string" && path ? { ...v, env: { PATH: path, ...(v.env ?? {}) } } : v);
+  const part = (x: unknown) => (x && typeof x === "object" ? Object.fromEntries(Object.entries(x).filter(([name]) => name !== "office").map(([name, v]) => [name, withPath(v)])) : {});
+  try {
+    const all = JSON.parse(readFileSync(file, "utf8"));
+    return { everyone: part(all?.mcpServers), posts: part(all?.postServers) };
+  } catch { return { everyone: {}, posts: {} }; }
+}
+
+/** Env that says where programs are, never who signs in: the hub adds PATH to every command (readMcpFile). */
+const NOT_A_KEY = new Set(["PATH"]);
+
 function describeFile(server: unknown): Described {
   const s = (server ?? {}) as { command?: unknown; headers?: Record<string, unknown>; env?: Record<string, unknown> };
-  const auth: Auth = Object.keys(s.headers ?? {}).length || Object.keys(s.env ?? {}).length ? "token" : "none";
+  const keyed = Object.keys(s.headers ?? {}).length > 0 || Object.keys(s.env ?? {}).some((name) => !NOT_A_KEY.has(name));
+  const auth: Auth = keyed ? "token" : "none";
   return { category: "other", auth, offsite: offsiteOf({ auth, runsHere: typeof s.command === "string", file: true }) };
 }
 

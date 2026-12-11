@@ -14,7 +14,7 @@ import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { FORWARD_HEADERS, Login, noUpdateFromNetwork, onOwnNetwork, ownHosts, plainAddress, proxiesOf, totp, unbase32, type OwnAddress } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
-import { Connections, type Kind } from "../src/hub/connect.ts";
+import { Connections, readMcpFile, type Kind } from "../src/hub/connect.ts";
 import { TWO_STEP_FIRST, createHubHttpServer } from "../src/hub/server.ts";
 import { tmp } from "./repo.ts";
 import { bindTwoStep } from "./two-step.ts";
@@ -590,4 +590,43 @@ test("the Connect page's data says, of every service and connection, its categor
     }
     assert.equal(o.connections.list.length, 1, "nothing was added");
   } finally { o.close(); }
+});
+
+test("the MCP file as the hub reads it (mcp.json, PATH added to each command): a command with no env of the user's signs in with nothing; a key in env or headers is a token", async () => {
+  const dir = tmp("atrium-mcpfile-");
+  const file = join(dir, "mcp.json");
+  writeFileSync(file, JSON.stringify({
+    mcpServers: {
+      plain: { command: "npx", args: ["-y", "some-mcp"] },
+      keyed: { command: "npx", args: ["-y", "keyed-mcp"], env: { API_KEY: "sk-x" } },
+      headed: { type: "http", url: "https://mcp.example.com/h", headers: { Authorization: "Bearer x" } },
+      open: { type: "http", url: "https://mcp.example.com/o" },
+    },
+    postServers: { quiet: { command: "uvx", args: ["quiet-mcp"] } },
+  }));
+  // What the hub runs: PATH is given to every command, also to one whose env the user left out.
+  const read = () => { const f = readMcpFile(file, "/opt/homebrew/bin:/usr/bin:/bin"); return { ...f.everyone, ...f.posts }; };
+  assert.deepEqual((read().plain as any).env, { PATH: "/opt/homebrew/bin:/usr/bin:/bin" });
+  const store = new Store(join(dir, "atrium.sqlite")), uploads = new Uploads({ dir: join(dir, "uploads"), store });
+  const at = (name: string) => ({ id: name, name, source: `file:${name}`, fields: {}, everyone: false, offices: [], tools: [], enabled: true, known: [], createdAt: 1 });
+  store.set("connections", ["plain", "keyed", "headed", "open", "quiet"].map(at));
+  const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
+  const connections = new Connections({ store, file: read as () => Record<string, any>, kinds: [], callMs: 5000 });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login: new Login(join(dir, "login.json")), uploads, hosts: new Set([`127.0.0.1:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN });
+  try {
+    const r = await ask(server, { path: "/api/connections", from: "127.0.0.1", host: `127.0.0.1:${PORT}` });
+    assert.equal(r.status, 200);
+    const want = { plain: "none", keyed: "token", headed: "token", open: "none", quiet: "none" };
+    for (const side of ["catalog", "connections"] as const) {
+      const of = (name: string) => r.json[side].find((x: any) => x.source === `file:${name}`) ?? assert.fail(`${side}: file:${name}`);
+      for (const [name, auth] of Object.entries(want)) {
+        const x = of(name);
+        assert.equal(x.auth, auth, `${side}: ${name}`);
+        assert.equal(x.category, "other", `${side}: ${name}`);
+        assert.notEqual(x.offsite, "ok", `${side}: ${name}`);
+      }
+      // A command runs a program on the Mac; that is what it says, key or not.
+      assert.match(of("plain").offsite.why, /MCP file/);
+    }
+  } finally { connections.close(); store.close(); }
 });
