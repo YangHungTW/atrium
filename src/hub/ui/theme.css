@@ -66,6 +66,9 @@ button { cursor: pointer; }
   font: 700 9.5px/1 var(--mono); color: var(--bg); border: 1.5px solid var(--card); }
 .pf-claude { background: var(--pf-claude); } .pf-agy { background: var(--pf-agy); } .pf-pi { background: var(--pf-pi); } .pf-codex { background: var(--pf-codex); }
 
+/* ---- a report's tags (the tags a report_done gives): #word in the plan colour ---- */
+.tag { font: 11px var(--mono); color: var(--plan); background: var(--plan-bg); border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+
 /* ---- "等你 m:ss": the red bubble over someone who waits ---- */
 .bubble { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px 3px 7px; border-radius: 14px; background: var(--wait); color: #fff;
   font: 600 12px/1.2 var(--mono); position: relative; animation: bob 1.6s ease-in-out infinite; white-space: nowrap; }

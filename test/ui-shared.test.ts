@@ -93,7 +93,7 @@ test("ui people: the platform badge's words and the role tag's colour", () => {
 });
 
 test("ui pages: no HTML from text, the shared pieces used, the words in the one table", () => {
-  for (const name of ["kit.html", "kit.js", "avatar.js", "dom.js", "needs.js", "people.js", "signals.js"]) assert.doesNotMatch(file(name), /innerHTML|outerHTML|insertAdjacentHTML/, name);
+  for (const name of ["kit.html", "mock.html", "kit.js", "avatar.js", "dom.js", "needs.js", "people.js", "signals.js"]) assert.doesNotMatch(file(name), /innerHTML|outerHTML|insertAdjacentHTML/, name);
   const m = readFileSync(join(UI, "../m.html"), "utf8");
   assert.match(m, /<link rel="stylesheet" href="\/ui\/theme\.css">/);
   assert.match(m, /<script src="\/i18n\.js"><\/script>\s*<script type="module">/);
@@ -102,6 +102,9 @@ test("ui pages: no HTML from text, the shared pieces used, the words in the one 
   assert.doesNotMatch(m, /function h\(|const KIND =/, "/m has no copies of the shared helpers");
   // no furniture anywhere: people and readouts (the user's call, 2026-12-11)
   assert.doesNotMatch(file("theme.css") + file("kit.js") + m, /furniture|--f-ink/);
+  // /i18n.js declares `const I18N`: a global binding, never a property of globalThis, so the modules name it directly
+  assert.doesNotMatch(file("i18n.js"), /globalThis\.I18N|window\.I18N/);
+  assert.match(file("i18n.js"), /typeof I18N !== "undefined" \? I18N\.tr\(text\)/);
   const zh = new Function(`${readFileSync(join(UI, "../i18n.js"), "utf8")}; I18N.lang = "zh-TW"; return I18N;`)();
   for (const [word] of Object.values(KINDS())) assert.notEqual(zh.tr(word), word, word);
 });
@@ -132,6 +135,10 @@ test("ui: the hub serves the shared pieces by plain name, the board's model from
     assert.equal(page.status, 200);
     assert.equal(page.headers["content-security-policy"], PAGE_CSP);
     assert.match(page.body, /from "\/ui\/kit\.js"/);
+    const mock = await get(server, "/ui/mock");
+    assert.equal(mock.status, 200);
+    assert.equal(mock.headers["content-security-policy"], PAGE_CSP);
+    assert.match(mock.body, /from "\/ui\/kit\.js"/);
     const css = await get(server, "/ui/theme.css");
     assert.equal(css.status, 200);
     assert.match(css.headers["content-type"], /text\/css/);

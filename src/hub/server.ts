@@ -74,7 +74,8 @@ const SCENE_SCRIPT = join(here, "office-scene.js");
 // kit page that shows them all, to agree on the look. The board's model is the Herdr mod's own file.
 const UI_DIR = join(here, "ui");
 const UI_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
-const KIT_PAGE = join(UI_DIR, "kit.html");
+/** The new UI's own pages: the kit (every piece, to agree on the look) and the mock-ups of every screen. */
+const UI_PAGES: Record<string, string> = { "/ui/kit": join(UI_DIR, "kit.html"), "/ui/mock": join(UI_DIR, "mock.html") };
 const LOGIN_PAGE = join(here, "login.html");
 // What lets a phone keep the office on its home screen as an app: the mark, in the sizes the
 // systems ask for, and the manifest. They say nothing about the office, so they need no session.
@@ -1002,9 +1003,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
         return void res.end(readFileSync(M_PAGE));
       }
-      if (req.method === "GET" && url.pathname === "/ui/kit") {
+      if (req.method === "GET" && UI_PAGES[url.pathname]) {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-        return void res.end(readFileSync(KIT_PAGE));
+        return void res.end(readFileSync(UI_PAGES[url.pathname]));
       }
       if (req.method === "GET" && url.pathname.startsWith("/ui/")) {
         const name = /^\/ui\/([a-z0-9-]+)\.(js|css)$/.exec(url.pathname);
