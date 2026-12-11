@@ -12,7 +12,7 @@
 <script src="/vendor/xterm/xterm.js"></script>
 <script src="/vendor/xterm/addon-fit.js"></script>
 <script src="/vendor/qrcode/qrcodegen.js"></script>
-<script src="/i18n.js"></script>
+<script src="/qr.js"></script>
 <link rel="apple-touch-icon" href="/icon-180.png">
 <title>Atrium</title>
 <link rel="stylesheet" href="/ui/theme.css">
@@ -159,14 +159,15 @@ textarea { resize: vertical; min-height: 40px; }
 .toolrow .desc { grid-column: 2; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .toolrow .warnq { grid-column: 2; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--wait); font-size: 12.5px; }
 .pin { font: 700 34px var(--mono); letter-spacing: .3em; color: var(--text); }
+.line.col { flex-direction: column; align-items: stretch; }
 .countdown { font: 12px var(--mono); font-variant-numeric: tabular-nums; }
 .conn ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
 .setrow.click { cursor: pointer; }
 .setrow.click:hover { background: var(--card2); }
 svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start; }
-.tag { font: 11px var(--mono); border: 1px solid var(--line2); border-radius: 6px; padding: 1px 6px; color: var(--muted); }
-.tag.ok { color: var(--check); border-color: var(--check); }
-.tag.bad { color: var(--wait); border-color: var(--wait-line); }
+.st { font: 11px var(--mono); border: 1px solid var(--line2); border-radius: 6px; padding: 1px 6px; color: var(--muted); }
+.st.ok { color: var(--check); border-color: var(--check); }
+.st.bad { color: var(--wait); border-color: var(--wait-line); }
 .planview { padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; flex: 1; }
 .planview .sec { font: 600 11px var(--mono); color: var(--dim); letter-spacing: .06em; text-transform: uppercase; margin-top: 4px; }
 .item { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 9px 12px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; align-items: baseline; }
@@ -277,9 +278,13 @@ svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start
 <script type="module">
 import { buildBoard } from "/ui/board-model.js";
 import { h, typingIn } from "/ui/dom.js";
+import { tr } from "/ui/i18n.js";
 import { face, tagClass, platformTitle, PLATFORMS } from "/ui/avatar.js";
 import { kindOf, answerLabel, needTitle, clock, DANGER, URGENT } from "/ui/needs.js";
 import { room, person, segments, led, tick } from "/ui/kit.js";
+// /app is written in Chinese: what it shows of the hub's own English (a service's description, a
+// sign-in's steps, "3 min ago") is in Chinese too, whatever the office's language setting says.
+if (typeof I18N !== "undefined") I18N.lang = "zh-TW";
 
 const EVERY = 3000, BEATS = 30, REPORTS = 30;
 const S = {
@@ -305,7 +310,7 @@ const I = {
   ask: "M4 12l16-8-6 16-2-7z",
   chat: "M4 5h16v11H9l-5 4z|M8 9.5h8M8 12.5h5",
   plan: "M5 4h14v16H5z|M8.5 9l1.5 1.5L13 7.5|M8.5 15l1.5 1.5L13 13.5|M15 9.5h1M15 15.5h1",
-  gear: "M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z|M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3a1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8a1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  set: "M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z|M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3a1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8a1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
   talk: "M4 5h16v11H9l-5 4z",
   stop: "M7 7h10v10H7z",
   close: "M6 6l12 12M18 6L6 18",
@@ -340,7 +345,7 @@ async function load(parts = ["state", "needs", "reports"]) {
     }
     S.error = null; S.signIn = false; S.lastOk = Date.now();
   } catch { S.error = "連不到 hub"; }
-  render();
+  render("data");
 }
 
 // Told of changes as they happen (GET /api/live): only what changed is fetched. While it is open the
@@ -889,9 +894,11 @@ function pushCtl() {
 
 
 // ---- 設定: what the office runs with, its connections, signing in, push, and the hub itself ----
-// Each part is fetched when the tab is opened and after a change; what is not here yet (adding a
-// connection, plugins, a new password, two-step verification) is one press away on its own page.
-const C = { settings: null, conns: null, login: null, push: null, restart: null, sure: null, restarting: null, err: null, more: null, two: null };
+// Each part is fetched when the tab is opened, and kept from the answer of each change. Plugins
+// alone are on their own page (/skills).
+const C = { settings: null, conns: null, login: null, push: null, restart: null, sure: null, restarting: false, forceWhy: null, err: null, more: null, two: null };
+/** What may be missing (an answer other than 200 leaves it empty); the others keep what they had. */
+const MAY_LACK = new Set(["restart", "push"]);
 async function loadSettings(only) {
   const want = only ? [only] : ["settings", "conns", "login", "push", "restart"];
   const url = { settings: "/api/settings", conns: "/api/connections", login: "/api/login", push: "/api/push", restart: "/api/hub/restart" };
@@ -899,19 +906,27 @@ async function loadSettings(only) {
     await Promise.all(want.map(async (k) => {
       const r = await fetch(url[k]);
       if (r.status === 401) { S.signIn = true; return; }
-      C[k] = r.ok ? await r.json() : (k === "restart" || k === "push" ? null : C[k]);
+      C[k] = r.ok ? await r.json() : MAY_LACK.has(k) ? null : C[k];
     }));
     C.err = null;
   } catch { C.err = "連不到 hub"; }
   render();
 }
-async function setSetting(body, said) {
-  if (S.busy) return;
-  S.busy = "settings";
-  try { C.settings = await api("/api/settings", body); if (said) toast(said); }
-  catch (e) { toast(e.message); }
+/** One change at a time: busy while `call` goes, its answer kept by `keep`, said in a toast; a refusal said by `fail`. */
+async function busyDo(key, call, { keep, said, fail = toast } = {}) {
+  if (S.busy) return null;
+  S.busy = key; render();
+  try { const r = await call(); keep?.(r); if (said) toast(said); return r; }
+  catch (e) { fail(e.message); return null; }
   finally { S.busy = null; render(); }
 }
+/** Pressed once it asks, in place: the button that does it and 取消 (`holder.sure` is the key being asked). Null when not asked. */
+const confirmIn = (holder, key, label, run, cls = "danger") => holder.sure === key
+  ? [h("button", { class: `btn sm ${cls}`, disabled: !!S.busy, onclick: (e) => { e.preventDefault(); holder.sure = null; run(); } }, label),
+    h("button", { class: "btn sm", onclick: (e) => { e.preventDefault(); holder.sure = null; render(); } }, "取消")]
+  : null;
+const askIn = (holder, key) => { holder.sure = key; render(); };
+const setSetting = (body, said) => busyDo("settings", () => api("/api/settings", body), { keep: (r) => (C.settings = r), said });
 const sw = (on, set, label) => h("button", { class: "sw" + (on ? " on" : ""), role: "switch", "aria-checked": String(!!on), "aria-label": label, disabled: !!S.busy, onclick: () => set(!on) });
 function stepper(value, min, max, set, label) {
   return h("span", { class: "stepper", role: "group", "aria-label": label },
@@ -921,7 +936,7 @@ function stepper(value, min, max, set, label) {
 }
 const row = (label, sub, ctl, why) => h("div", { class: "setrow" }, h("div", { class: "lbl" }, label), sub ? h("div", { class: "sub" }, sub) : null, h("div", { class: "ctl" }, ...[ctl].flat().filter(Boolean)), why ? h("div", { class: "why" }, why) : null);
 const grp = (title, ...rows) => h("section", { class: "setgrp" }, h("div", { class: "sec" }, title), ...rows.flat().filter(Boolean));
-const ago = (t) => { if (!t) return ""; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "剛剛" : m < 60 ? `${m} 分鐘前` : m < 1440 ? `${Math.round(m / 60)} 小時前` : `${Math.round(m / 1440)} 天前`; };
+const ago = (t) => { if (!t) return ""; const m = Math.round((Date.now() - t) / 60000); return tr(m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`); };
 
 function viewSettings() {
   const out = [];
@@ -939,7 +954,7 @@ function viewSettings() {
 
   out.push(grp("AI 平台", ...(C.settings.platforms ?? []).map((p) => {
     const c = s.platforms?.[p.id] ?? {}, a = p.account, open = C.more === p.id;
-    const state = p.unsupported ? h("span", { class: "tag" }, "這台不支援") : !a ? h("span", { class: "tag" }, "沒檢查過") : a.state === "in" ? h("span", { class: "tag ok" }, a.plan || "已登入") : h("span", { class: "tag bad" }, "沒登入");
+    const state = p.unsupported ? h("span", { class: "st" }, "這台不支援") : !a ? h("span", { class: "st" }, "沒檢查過") : a.state === "in" ? h("span", { class: "st ok" }, a.plan || "已登入") : h("span", { class: "st bad" }, "沒登入");
     const roles = [["manager", "主管"], ["worker", "做事"], ["checker", "檢查"]].filter(([k]) => c[k]).map(([, l]) => l).join("・");
     const r = row(p.label, c.enabled ? `${roles || "沒有角色"}・最多 ${c.maxConcurrent ?? "?"} 個${c.model ? `・${c.model}` : ""}` : (a?.state === "out" ? `在 terminal 執行 ${p.signIn}` : "關閉"),
       [state, h("button", { class: "btn sm", "aria-expanded": String(open), onclick: () => { C.more = open ? null : p.id; render(); } }, open ? "收起" : "細節"),
@@ -968,12 +983,11 @@ function viewSettings() {
     pu?.on && (pu.subscriptions ?? []).length ? (pu.subscriptions ?? []).map((x) => row(deviceName(x.agent) || x.service, x.at ? `${ago(x.at)}加入・${x.service}` : x.service, null)) : null));
 
   const r = C.restart;
-  const restart = C.restarting ? [h("span", { class: "tag" }, C.restarting)]
-    : !r ? [h("span", { class: "tag" }, "讀不到")]
-    : !r.can ? [h("span", { class: "tag bad" }, "不能從這裡重啟")]
-    : C.sure === "restart" ? [h("button", { class: "btn sm danger", onclick: () => restartHub(false) }, "確定重啟"), h("button", { class: "btn sm", onclick: () => { C.sure = null; render(); } }, "取消")]
-    : C.sure === "force" ? [h("button", { class: "btn sm danger", onclick: () => restartHub(true) }, "還是重啟"), h("button", { class: "btn sm", onclick: () => { C.sure = null; render(); } }, "取消")]
-    : [h("button", { class: "btn sm danger", onclick: () => { C.sure = "restart"; render(); } }, "重啟 hub")];
+  const restart = C.restarting ? [h("span", { class: "st" }, "重啟中…")]
+    : !r ? [h("span", { class: "st" }, "讀不到")]
+    : !r.can ? [h("span", { class: "st bad" }, "不能從這裡重啟")]
+    : confirmIn(C, "restart", "確定重啟", () => restartHub(false)) ?? confirmIn(C, "force", "還是重啟", () => restartHub(true))
+      ?? [h("button", { class: "btn sm danger", onclick: () => askIn(C, "restart") }, "重啟 hub")];
   const im = r?.impact, busy = im ? [im.running.length && `${im.running.length} 件在跑`, im.queued.length && `${im.queued.length} 件排隊`, im.gates.length && `${im.gates.length} 個 gate`, im.terminals && `${im.terminals} 個 terminal 連著`].filter(Boolean) : [];
   out.push(grp("Hub",
     row("重啟 hub", r ? `${r.computer}・pid ${r.pid}・${ago(r.startedAt)}啟動` : null, restart,
@@ -996,17 +1010,15 @@ function platformMore(p, c) {
     h("div", { class: "line" }, model, h("button", { class: "btn sm", disabled: !!S.busy, onclick: saveModel }, "存")),
     p.id === "claude" ? h("div", { class: "line" },
       h("span", { class: "grow" }, "新雇用的 agent 可以讀你的 Chrome（以你的登入身分）"),
-      chromeAsk ? [h("button", { class: "btn sm danger", onclick: () => { C.sure = null; put("chrome", true, "Chrome 開放了"); } }, "確定開放"), h("button", { class: "btn sm", onclick: () => { C.sure = null; render(); } }, "取消")]
-        : sw(!!c.chrome, (v) => { if (v) { C.sure = "chrome"; render(); } else put("chrome", false, "Chrome 關掉了"); }, "Claude Code 讀 Chrome")) : null,
+      confirmIn(C, "chrome", "確定開放", () => put("chrome", true, "Chrome 開放了"))
+        ?? sw(!!c.chrome, (v) => (v ? askIn(C, "chrome") : put("chrome", false, "Chrome 關掉了")), "Claude Code 讀 Chrome")) : null,
     chromeAsk ? h("div", { class: "line warn" }, "它們會不經詢問就讀分頁、打開網頁；在網頁上點擊、輸入才要先問你。") : null,
     p.signIn && p.account?.state !== "in" ? h("div", { class: "line" }, h("span", { class: "grow" }, "登入：在這台 Mac 的 terminal 執行"), h("code", {}, p.signIn)) : null);
 }
 
 /** Signing in from elsewhere: the password, letting other computers in, and two-step verification (bound again here, its QR code drawn here). */
 function securityRows(l) {
-  const busy = !!S.busy, ask = (key, q, label, run, cls = "danger") => C.sure === key
-    ? [h("button", { class: `btn sm ${cls}`, disabled: busy, onclick: () => { C.sure = null; run(); } }, label), h("button", { class: "btn sm", onclick: () => { C.sure = null; render(); } }, "取消")]
-    : null;
+  const busy = !!S.busy;
   const rows = [];
 
   const pw = h("input", { id: "new-pw", type: "password", autocomplete: "new-password", placeholder: l.hasPassword ? "新密碼（至少 10 個字）" : "設一個密碼（至少 10 個字）", onkeydown: (e) => { if (e.key === "Enter") savePw(); } });
@@ -1014,7 +1026,7 @@ function securityRows(l) {
     if (pw.value.length < 10) return toast("至少 10 個字");
     loginAct("/api/login/set", { password: pw.value }, l.hasPassword ? "密碼換好了：在其他地方登入的都被登出了" : "密碼設好了");
   };
-  const pwRow = row("密碼", l.hasPassword ? "換了之後，在其他地方登入的都會被登出" : "還沒設：其他電腦不能登入", h("span", { class: "tag" + (l.hasPassword ? " ok" : " bad") }, l.hasPassword ? "設好了" : "還沒設"));
+  const pwRow = row("密碼", l.hasPassword ? "換了之後，在其他地方登入的都會被登出" : "還沒設：其他電腦不能登入", h("span", { class: "st" + (l.hasPassword ? " ok" : " bad") }, l.hasPassword ? "設好了" : "還沒設"));
   pwRow.append(h("div", { class: "setmore" }, h("div", { class: "line" }, pw, h("button", { class: "btn sm", disabled: busy, onclick: savePw }, l.hasPassword ? "換密碼" : "設密碼"))));
   rows.push(pwRow);
 
@@ -1027,90 +1039,59 @@ function securityRows(l) {
     rows.push(r);
   } else if (t?.secret) {
     const code = h("input", { id: "two-code", inputmode: "numeric", autocomplete: "one-time-code", placeholder: "App 顯示的 6 位數", onkeydown: (e) => { if (e.key === "Enter") finish(); } });
-    const finish = async () => {
-      if (!code.value.trim()) return toast("輸入 App 顯示的代碼");
-      S.busy = "two";
-      try { const j = await api("/api/login/two-step/finish", { code: code.value.trim() }); C.two = { backup: j.backup }; toast("兩步驟驗證綁好了"); loadSettings("login"); }
-      catch (e) { toast(e.message); }
-      finally { S.busy = null; render(); }
-    };
+    const finish = () => code.value.trim()
+      ? busyDo("two", () => api("/api/login/two-step/finish", { code: code.value.trim() }), { keep: (j) => { C.two = { backup: j.backup }; loadSettings("login"); }, said: "兩步驟驗證綁好了" })
+      : toast("輸入 App 顯示的代碼");
     const r = row("綁定兩步驟驗證", "用手機的驗證 App（1Password、Google Authenticator…）掃這個 QR code，或貼上金鑰或連結，再輸入它顯示的代碼。", null);
     r.append(h("div", { class: "setmore" },
-      qrSvg(t.uri, "驗證 App 連結的 QR code"),
+      t.qr,
       h("div", { class: "line" }, h("code", { class: "grow" }, t.secret), h("button", { class: "btn sm", onclick: () => copyText(t.secret) }, "複製金鑰")),
       h("div", { class: "line" }, h("code", { class: "grow" }, t.uri), h("button", { class: "btn sm", onclick: () => copyText(t.uri) }, "複製連結")),
       h("div", { class: "line" }, code, h("button", { class: "btn sm primary", disabled: busy, onclick: finish }, "確認"), h("button", { class: "btn sm", onclick: () => { C.two = null; render(); } }, "取消"))));
     rows.push(r);
   } else {
-    const begin = async () => {
-      if (!l.hasPassword) return toast("先設密碼");
-      S.busy = "two";
-      try { C.two = await api("/api/login/two-step/start", {}); }
-      catch (e) { toast(e.message); }
-      finally { S.busy = null; render(); }
-    };
+    // The QR code is drawn once, here: a render only moves it.
+    const begin = () => l.hasPassword
+      ? busyDo("two", () => api("/api/login/two-step/start", {}), { keep: (t) => (C.two = { ...t, qr: qrSvg(t.uri, "驗證 App 連結的 QR code") }) })
+      : toast("先設密碼");
     rows.push(row("兩步驟驗證", l.twoStep ? "從其他電腦登入要密碼和驗證 App 的代碼" : "還沒綁：其他電腦要綁好才能登入",
-      ask("rebind", "", "確定重新綁定", begin, "primary") ?? ask("drop", "", "確定關閉", () => loginAct("/api/login/two-step/drop", {}, "兩步驟驗證關了")) ??
-      (l.twoStep ? [h("span", { class: "tag ok" }, "綁好了"), h("button", { class: "btn sm", disabled: busy, onclick: () => { C.sure = "rebind"; render(); } }, "重新綁定"), h("button", { class: "btn sm danger", disabled: busy, onclick: () => { C.sure = "drop"; render(); } }, "關閉")]
-        : [h("span", { class: "tag bad" }, "還沒綁"), h("button", { class: "btn sm primary", disabled: busy, onclick: begin }, "綁定")]),
+      confirmIn(C, "rebind", "確定重新綁定", begin, "primary") ?? confirmIn(C, "drop", "確定關閉", () => loginAct("/api/login/two-step/drop", {}, "兩步驟驗證關了")) ??
+      (l.twoStep ? [h("span", { class: "st ok" }, "綁好了"), h("button", { class: "btn sm", disabled: busy, onclick: () => askIn(C, "rebind") }, "重新綁定"), h("button", { class: "btn sm danger", disabled: busy, onclick: () => askIn(C, "drop") }, "關閉")]
+        : [h("span", { class: "st bad" }, "還沒綁"), h("button", { class: "btn sm primary", disabled: busy, onclick: begin }, "綁定")]),
       C.sure === "rebind" ? "新的確認之後，App 裡舊的帳號和舊的備用碼就不能用了。" : C.sure === "drop" ? "關掉之後，其他電腦要等重新綁好才能登入，在其他地方登入的都會被登出。" : null));
   }
 
   rows.push(row("讓其他電腦登入", l.open ? (l.addresses ?? []).join("  ") : l.wanted ? "開了，但要綁好兩步驟驗證才能登入" : "只有這台 Mac 能用",
-    ask("open", "", "確定開放", () => loginAct("/api/login/set", { open: true }, "其他電腦可以用密碼和兩步驟驗證登入了"), "primary") ??
-      sw(!!l.wanted, (v) => { if (!v) return loginAct("/api/login/set", { open: false }, "只剩這台 Mac 能用了"); if (!l.hasPassword) return toast("先設密碼"); C.sure = "open"; render(); }, "讓其他電腦登入"),
+    confirmIn(C, "open", "確定開放", () => loginAct("/api/login/set", { open: true }, "其他電腦可以用密碼和兩步驟驗證登入了"), "primary") ??
+      sw(!!l.wanted, (v) => (!v ? loginAct("/api/login/set", { open: false }, "只剩這台 Mac 能用了") : !l.hasPassword ? toast("先設密碼") : askIn(C, "open")), "讓其他電腦登入"),
     C.sure === "open" ? "登入的人可以讓 agent 在這台電腦上執行指令。連線沒有加密時，只在你信任的網路上用。" : null));
   if (l.remote) rows.push(row("這個裝置", null, h("button", { class: "btn sm danger", disabled: busy, onclick: signOut }, "登出")));
   return rows;
 }
 
-async function loginAct(path, body, said) {
-  if (S.busy) return;
-  S.busy = "login";
-  try { C.login = { ...C.login, ...(await api(path, body)) }; toast(said); }
-  catch (e) { toast(e.message); }
-  finally { S.busy = null; render(); }
-}
+const loginAct = (path, body, said) => busyDo("login", () => api(path, body), { keep: (r) => (C.login = { ...C.login, ...r }), said });
 function copyText(text) { navigator.clipboard?.writeText(text).then(() => toast("複製了"), () => toast("選取後自己複製")); }
 
-/** A QR code of `text`, drawn here as an SVG (vendor/qrcode): black on white, so a camera reads it in either theme. Null: no generator. */
-function qrSvg(text, label) {
-  if (typeof qrcodegen === "undefined") return null;
-  const qr = qrcodegen.QrCode.encodeText(text, qrcodegen.QrCode.Ecc.MEDIUM), quiet = 4, n = qr.size + quiet * 2;
-  const svg = document.createElementNS(NS, "svg");
-  for (const [k, v] of Object.entries({ class: "qr", viewBox: `0 0 ${n} ${n}`, role: "img", "aria-label": label, "shape-rendering": "crispEdges" })) svg.setAttribute(k, v);
-  let d = "";
-  for (let y = 0; y < qr.size; y++) for (let x = 0; x < qr.size; x++) if (qr.getModule(x, y)) d += `M${x + quiet} ${y + quiet}h1v1h-1z`;
-  const bg = document.createElementNS(NS, "rect"), dots = document.createElementNS(NS, "path");
-  for (const [k, v] of Object.entries({ width: n, height: n, fill: "#fff" })) bg.setAttribute(k, v);
-  dots.setAttribute("d", d); dots.setAttribute("fill", "#000");
-  svg.append(bg, dots);
-  return svg;
-}
 
 
 // ---- connections, in the focus area: one connection (who may use it, its tools, signing in, test,
 // turning off, disconnecting, deleting), or adding one from the directory. Every change goes to
 // /api/connections*, which answers with all of them again.
-/** The hub's own English (what a service is, why it cannot be done here), in the page's language where i18n.js has it. */
-const t_ = (text) => (typeof I18N !== "undefined" && text ? I18N.tr(String(text)) : text ?? "");
-const CONN_OPEN = new Set();
 const connDraft = new Map();
 const draftInput = (key, attrs = {}) => { const el = h("input", { autocomplete: "off", ...attrs, value: connDraft.get(key) ?? "" }); el.addEventListener("input", () => connDraft.set(key, el.value)); return el; };
 const connSub = (c, offices) => c.disconnected ? "中斷了：沒有 office 能用" : `${c.everyone ? "所有 office" : (c.offices ?? []).map((id) => offices.get(id) ?? id).join("、") || "還沒給任何 office"}・開了 ${(c.tools ?? []).length}/${(c.known ?? []).length} 個工具${c.checkedAt ? `・${ago(c.checkedAt)}檢查` : ""}`;
-const connTag = (c) => c.disconnected ? h("span", { class: "tag" }, "中斷了") : !c.enabled ? h("span", { class: "tag" }, "關著")
-  : c.authError ? h("span", { class: "tag bad" }, "登出了") : c.error ? h("span", { class: "tag bad" }, "啟動不了")
-  : c.remote?.oauth && !c.signedIn ? h("span", { class: "tag bad" }, "還沒授權") : h("span", { class: "tag ok" }, "開著");
-function openConn(id) { S.focus = { kind: "conn", id, sure: null, impact: null, note: null }; render(); (C.conns ? Promise.resolve() : loadSettings("conns")).then(watchSignIn); }
-function openAddConn() { S.focus = { kind: "addconn", note: null }; render(); (C.conns ? Promise.resolve() : loadSettings("conns")).then(watchSignIn); }
+const connTag = (c) => c.disconnected ? h("span", { class: "st" }, "中斷了") : !c.enabled ? h("span", { class: "st" }, "關著")
+  : c.authError ? h("span", { class: "st bad" }, "登出了") : c.error ? h("span", { class: "st bad" }, "啟動不了")
+  : c.remote?.oauth && !c.signedIn ? h("span", { class: "st bad" }, "還沒授權") : h("span", { class: "st ok" }, "開著");
+/** A connection's view in the focus area, the connections read first if they are not yet. */
+function openConnView(f) { S.focus = f; render(); (C.conns ? Promise.resolve() : loadSettings("conns")).then(watchSignIn); }
+const openConn = (id) => openConnView({ kind: "conn", id, sure: null, impact: null, note: null });
+const openAddConn = () => openConnView({ kind: "addconn", note: null });
 
 /** A change to the connections: busy while it goes, the answer kept as the new list, said in a toast or under the card. */
-async function connAct(path, body, said, f = S.focus) {
-  if (S.busy) return null;
-  S.busy = "conn"; if (f) f.note = null; render();
-  try { const r = await api(path, body); if (r?.connections) C.conns = r; if (said) toast(said); return r; }
-  catch (e) { if (f) f.note = e.message; else toast(e.message); return null; }
-  finally { S.busy = null; render(); }
+function connAct(path, body, said, f = S.focus) {
+  if (f && !S.busy) f.note = null;
+  return busyDo("conn", () => api(path, body), { keep: (r) => { if (r?.connections) C.conns = r; }, said, fail: (m) => (f ? (f.note = m) : toast(m)) });
 }
 
 function viewConn(f) {
@@ -1121,9 +1102,7 @@ function viewConn(f) {
   const labelOf = (o) => { const up = o.within ? byId.get(o.within) : null; return up ? `${up.name} · ${o.name}` : o.name; };
   const flip = (list, x, on) => (on ? [...new Set([...list, x])] : list.filter((y) => y !== x));
   const update = (patch, said) => connAct("/api/connections/update", { id: c.id, ...patch }, said);
-  const ask = (key, label, run, cls = "danger") => f.sure === key
-    ? [h("button", { class: `btn sm ${cls}`, disabled: busy, onclick: () => { f.sure = null; run(); } }, label), h("button", { class: "btn sm", onclick: () => { f.sure = null; render(); } }, "取消")]
-    : null;
+  const ask = (key, label, run, cls) => confirmIn(f, key, label, run, cls);
   const askImpact = async (key) => { f.sure = key; f.impact = null; render(); try { f.impact = await fetch(`/api/connections/impact?id=${encodeURIComponent(c.id)}`).then((r) => r.json()); } catch { f.impact = { error: true }; } render(); };
   const impact = f.impact, whoLoses = (f.sure === "off" || f.sure === "disconnect") ? h("div", { class: "note" },
     !impact ? "讀取誰在用…" : impact.error ? "讀不到誰在用" : !impact.offices?.length && !impact.routines?.length ? "現在沒有 office 或例行工作在用它。"
@@ -1135,22 +1114,21 @@ function viewConn(f) {
       h("button", { class: `btn sm ${c.authError || !c.signedIn ? "primary" : ""}`, disabled: busy || (!D.local && c.offsite !== "ok"), onclick: async () => {
         const r = await connAct("/api/connections/oauth/ticket", { id: c.id, back: "app" }, null); if (r?.start) location.assign(r.start);
       } }, c.signedIn ? "重新授權" : "授權"),
-      h("span", { class: "note" }, !D.local && c.offsite !== "ok" && typeof c.offsite === "object" ? t_(c.offsite.why) : "會打開服務自己的頁面，允許之後回到這裡。"),
-      c.signedIn ? (ask("revoke", "確定撤銷", () => connAct("/api/connections/revoke", { id: c.id }, "授權撤銷了")) ?? h("button", { class: "btn sm danger", disabled: busy, onclick: () => { f.sure = "revoke"; render(); } }, "撤銷授權")) : null)
+      h("span", { class: "note" }, !D.local && c.offsite !== "ok" && typeof c.offsite === "object" ? tr(c.offsite.why) : "會打開服務自己的頁面，允許之後回到這裡。"),
+      c.signedIn ? (ask("revoke", "確定撤銷", () => connAct("/api/connections/revoke", { id: c.id }, "授權撤銷了")) ?? h("button", { class: "btn sm danger", disabled: busy, onclick: () => askIn(f, "revoke") }, "撤銷授權")) : null)
     : cat?.signIn ? [c.authError ? h("div", { class: "note bad" }, signedOutWhy(c)) : null, phoneSignIn(cat, { id: c.id }, cat.signIn.now ?? c.signInNow, true)] : null;
 
   const tools = c.known ?? [];
   const toolRow = (t) => {
     const on = (c.tools ?? []).includes(t.name), asking = f.sure === `tool:${t.name}`;
     const box = h("input", { type: "checkbox", checked: on, disabled: busy, "aria-label": t.name, onchange: (e) => {
-      if (e.target.checked && !t.reads) { e.target.checked = false; f.sure = `tool:${t.name}`; return render(); }
+      if (e.target.checked && !t.reads) { e.target.checked = false; return askIn(f, `tool:${t.name}`); }
       update({ tools: flip(c.tools ?? [], t.name, e.target.checked) });
     } });
-    return h("label", { class: "toolrow" }, box, h("span", {}, h("code", {}, t.name), t.reads ? null : h("span", { class: "tag bad", style: "margin-left:6px" }, "會改東西"), c.recheck?.includes(t.name) ? h("span", { class: "tag bad", style: "margin-left:6px" }, "再看一次") : null),
+    return h("label", { class: "toolrow" }, box, h("span", {}, h("code", {}, t.name), t.reads ? null : h("span", { class: "st bad", style: "margin-left:6px" }, "會改東西"), c.recheck?.includes(t.name) ? h("span", { class: "st bad", style: "margin-left:6px" }, "再看一次") : null),
       t.description ? h("span", { class: "desc", title: t.description }, c.remote ? `（服務自己說的，未經查證）${t.description}` : t.description) : null,
       asking ? h("span", { class: "warnq" }, `打開後，能用這條連線的 agent 都能用 ${t.name} 改那個帳號裡的東西，不會先問你。`,
-        h("button", { class: "btn sm danger", onclick: (e) => { e.preventDefault(); f.sure = null; update({ tools: flip(c.tools ?? [], t.name, true) }, `${t.name} 打開了`); } }, "確定打開"),
-        h("button", { class: "btn sm", onclick: (e) => { e.preventDefault(); f.sure = null; render(); } }, "取消")) : null);
+        confirmIn(f, `tool:${t.name}`, "確定打開", () => update({ tools: flip(c.tools ?? [], t.name, true) }, `${t.name} 打開了`))) : null);
   };
 
   return [
@@ -1167,7 +1145,7 @@ function viewConn(f) {
           h("label", { class: "pick" + (gone ? " off" : "") }, h("input", { type: "checkbox", checked: !!c.everyone, disabled: gone || busy, onchange: (e) => update({ everyone: e.target.checked }) }), "所有 office、所有 agent"),
           ...(c.everyone ? [] : offices.filter((o) => !o.group || (c.offices ?? []).includes(o.id)).map((o) => h("label", { class: "pick" + (gone ? " off" : "") },
             h("input", { type: "checkbox", checked: (c.offices ?? []).includes(o.id), disabled: gone || busy, onchange: (e) => update({ offices: flip(c.offices ?? [], o.id, e.target.checked) }) }),
-            labelOf(o), o.standing ? h("span", { class: "tag" }, "post") : null, groupIds.has(o.id) ? h("span", { class: "tag bad" }, "沒有作用") : null)))),
+            labelOf(o), o.standing ? h("span", { class: "st" }, "post") : null, groupIds.has(o.id) ? h("span", { class: "st bad" }, "沒有作用") : null)))),
         c.everyone ? h("div", { class: "note" }, "每個專案的 agent 都能用下面打開的工具。放著你自己信件或訊息的連線，最好只給一個 office。") : null),
       h("div", { class: "conn" }, h("h3", {}, `工具 · 開了 ${(c.tools ?? []).length}/${tools.length}`),
         h("div", { class: "note" }, c.source?.startsWith("kind:") ? "連上時只會打開讀取用的工具；會改東西的（寄出、刪除、標記）要你自己打開。" : "office 不認識的服務，每個工具都要你自己打開；它對自己工具的說法不會被當真。"),
@@ -1183,7 +1161,7 @@ function viewConn(f) {
         whoLoses,
         f.sure === "off" ? h("div", { class: "note" }, "關掉會保留誰能用，打開就還回去。") : f.sure === "disconnect" ? h("div", { class: "note" }, "登入資料會留著，之後可以重新連線。要完全刪除請用下面的「刪除」。") : null,
         h("div", { class: "line" }, ask("remove", "確定刪除", () => connAct("/api/connections/remove", { id: c.id }, "刪除了").then((r) => { if (r) closeFocus(); }))
-          ?? h("button", { class: "btn sm danger", disabled: busy, onclick: () => { f.sure = "remove"; render(); } }, "刪除連線和登入資料")),
+          ?? h("button", { class: "btn sm danger", disabled: busy, onclick: () => askIn(f, "remove") }, "刪除連線和登入資料")),
         f.sure === "remove" ? h("div", { class: "note bad" }, `刪除 ${c.name} 和它的登入資料，之後不能重新連線。`) : null)),
   ];
 }
@@ -1195,11 +1173,11 @@ function signInHere(x) {
   const can = C.conns?.local || x.offsite === "ok";
   const start = () => connAct("/api/connections/signin", { source: x.source, fields: Object.fromEntries(s.fields.map((g) => [g.key, connDraft.get(`${x.source}:s:${g.key}`) ?? ""])) }, null).then(() => watchSignIn());
   const cancel = () => connAct("/api/connections/signin-cancel", { source: x.source }, "登入取消了");
-  return h("div", { class: "line", style: "flex-direction:column;align-items:stretch" },
+  return h("div", { class: "line col" },
     running ? h("div", { class: "note" }, "登入進行中：在這台 Mac 的瀏覽器完成服務的登入頁。", now.url ? [" ", h("a", { href: now.url, target: "_blank", rel: "noopener" }, "打開登入頁")] : null) : null,
     now?.state === "failed" ? h("div", { class: "note bad" }, `登入沒有完成${now.lines?.length ? `：${now.lines.at(-1)}` : ""}`) : null,
     running ? h("div", { class: "line" }, h("button", { class: "btn sm", disabled: busy, onclick: cancel }, "取消登入"))
-      : h("div", { class: "line" }, ...s.fields.map((g) => draftInput(`${x.source}:s:${g.key}`, { placeholder: t_(g.label), "aria-label": t_(g.label) })),
+      : h("div", { class: "line" }, ...s.fields.map((g) => draftInput(`${x.source}:s:${g.key}`, { placeholder: tr(g.label), "aria-label": tr(g.label) })),
         h("button", { class: "btn sm primary", disabled: busy || !can, onclick: start }, x.connected ? "登入另一個帳號" : "登入")),
     !can ? h("div", { class: "note bad" }, "要在跑 Atrium 的 Mac 上登入。") : null);
 }
@@ -1208,63 +1186,70 @@ function signInHere(x) {
 function signedOutWhy(c) {
   const a = c.authError, line = c.source === "kind:line";
   if (!a) return "";
-  return (line ? { revoked: "LINE 的伺服器把這台電腦登出了。常見原因：同一個帳號在另一台電腦登入了 LINE 桌面版。", expired: "這台電腦的 LINE 登入過期了，也沒辦法自動更新。", missing: "這台電腦還沒登入過 LINE。" }
-    : { revoked: `服務把這台電腦的 ${c.name} 登出了。`, expired: `這台電腦的 ${c.name} 登入過期了，也沒辦法自動更新。`, missing: `這台電腦還沒登入過 ${c.name}。` })[a.kind] ?? "";
+  return tr((line
+    ? { revoked: "LINE's server signed this computer out. The usual cause: the same account signed in to LINE for desktop on another computer.", expired: "The LINE sign-in on this computer ran out and could not be renewed.", missing: "LINE has not been signed in on this computer yet." }
+    : { revoked: "The service signed this computer out of " + c.name + ".", expired: "The sign-in to " + c.name + " on this computer ran out and could not be renewed.", missing: c.name + " has not been signed in on this computer yet." })[a.kind] || "");
 }
 
+/** Yomi's own report of LINE not asking the phone for the PIN it made. */
+const YOMI_ISSUE_8 = "https://github.com/RikaiDev/yomi/issues/8";
 /**
- * Signing in with the phone (LINE): what to check first, then the PIN to type on the phone with
- * LINE's deadline counting down, a new PIN once it ran out, Cancel; ended without signing in, why,
- * and Try again. `who`: {source} for a new connection, {id} for one that exists.
+ * Signing in with the phone (LINE), in the Connect page's words (one wording in i18n.js): what to
+ * check first, then the PIN with LINE's deadline counting down, a new PIN once it ran out, Cancel;
+ * ended without signing in, why, and Try again. `who`: {source} for a new connection, {id} for one that exists.
  */
 function phoneSignIn(x, who, now, again) {
   const busy = !!S.busy, running = now?.state === "running", line = x.source === "kind:line";
   const can = C.conns?.local || x.offsite === "ok";
   const phoneKey = `${who.id ?? x.source}:phone`;
-  const start = () => connAct("/api/connections/signin", { ...who, fields: connDraft.get(phoneKey) ? { phone: connDraft.get(phoneKey) } : {} }, null).then(() => watchSignIn());
-  const cancel = () => connAct("/api/connections/signin-cancel", who, "登入取消了");
-  const renew = () => connAct("/api/connections/signin-renew", who, null).then(() => watchSignIn());
-  if (!can) return h("div", { class: "note bad" }, t_(typeof x.offsite === "object" ? x.offsite.why : "要在跑 Atrium 的 Mac 上登入。"));
-  const end = x.signIn.phoneEnd;
-  const checks = line && !running ? h("div", { class: "note" }, h("b", {}, "開始前，在手機上確認："), h("ul", {},
-    h("li", {}, "LINE：主頁 → 設定 → 我的帳號 →「允許自其他裝置登入」是開著的。"),
-    h("li", {}, "用主手機：註冊這個 LINE 帳號的那支。"),
-    h("li", {}, end ? `這台電腦登入用的號碼末三碼是 ${end}，要跟你 LINE 的號碼一樣；不一樣就在下面輸入你的。` : end === null ? "這台電腦還沒存電話號碼：在下面輸入你的（+886…）。" : "讀不到這台電腦存的號碼：保險起見，在下面輸入你的（+886…）。"))) : null;
+  const start = () => connAct("/api/connections/signin", { ...who, fields: connDraft.get(phoneKey) ? { phone: connDraft.get(phoneKey) } : {} }, null).then(watchSignIn);
+  const cancel = () => connAct("/api/connections/signin-cancel", who, null);
+  const renew = () => connAct("/api/connections/signin-renew", who, null).then(watchSignIn);
+  if (!can) return h("div", { class: "note bad" }, typeof x.offsite === "object" ? tr(x.offsite.why) : "要在跑 Atrium 的 Mac 上登入。");
+  const end = x.signIn.phoneEnd, col = (...kids) => h("div", { class: "line col" }, ...kids);
+  const checks = line && !running ? h("div", { class: "note" }, h("b", {}, tr("Before you start, check on your phone:")), h("ul", {},
+    h("li", {}, tr("In LINE: Home → Settings → Account → Allow login on other devices is on.")),
+    h("li", {}, tr("Use your main phone: the one this LINE account is registered on.")),
+    h("li", {}, tr(end ? "The number this computer signs in with ends in " + end + ": it must match your LINE's number. If not, type yours below." : end === null ? "No phone number is kept on this computer yet: type yours below (+886…)." : "The number kept on this computer could not be read: to be sure, type yours below (+886…).")))) : null;
   const lines = now?.lines ?? [], last = lines.at(-1);
-  const said = lines.length ? h("details", { class: "note" }, h("summary", {}, "它說了什麼"), ...lines.map((l) => h("div", {}, l))) : null;
+  const said = lines.length ? h("details", { class: "note" }, h("summary", {}, tr("What it said")), ...lines.map((l) => h("div", {}, l))) : null;
   if (running) {
     const expired = now.step === "pin" && !!now.pin && !!now.until && now.until <= Date.now();
-    return h("div", { class: "line", style: "flex-direction:column;align-items:stretch" },
-      h("div", { class: "line" }, h("b", { style: "flex:1" }, expired ? "這個 PIN 已經失效" : now.step === "approve" ? "在手機上按「用戶確認」，再按「允許」或用生物辨識" : now.pin ? "在手機上輸入這個 PIN" : "準備登入中…"),
-        now.until && !expired ? h("span", { class: "tag countdown", "data-until": String(now.until) }, leftOf(now.until)) : null),
-      line ? h("div", { class: "note" }, `在主手機上把 LINE 從背景完全關掉再打開，會出現輸入驗證碼的畫面。輸入下面的 6 位數 PIN，勾選這台電腦（名稱：${x.signIn.device || "這台 Mac"}），按「用戶確認」，再按「允許」或用生物辨識。手機不一定會跳通知。`) : null,
+    return col(
+      h("div", { class: "line" }, h("b", { style: "flex:1" }, tr(expired ? "This PIN is no longer valid" : now.step === "approve" ? "On your phone, press User confirmation, then Allow or use biometrics" : now.pin ? "Type this PIN in LINE on your main phone" : line ? "Starting the LINE sign-in…" : "Waiting for you…")),
+        now.until && !expired ? h("span", { class: "st countdown", "data-until": String(now.until) }, leftOf(now.until)) : null),
+      line ? h("div", { class: "note" }, tr("On your main phone (the one LINE is registered on), close LINE completely from the background and open it again: a screen to type a verification code shows. Type the 6-digit PIN below, tick this computer (name: " + (x.signIn.device || "this Mac") + "), press User confirmation, then Allow or use biometrics. The phone may not show a notification.")) : null,
       now.pin && !expired ? h("div", { class: "pin", "aria-label": "PIN" }, now.pin) : null,
-      line && now.pin && !expired ? h("div", { class: "note" }, "LINE 已經產生 PIN，但有時不會把輸入畫面推到手機（Yomi 已知問題 #8）。重新打開 LINE 後一兩分鐘還沒出現，就按取消再試一次。") : null,
-      expired ? h("div", { class: "line" }, h("button", { class: "btn sm primary", disabled: busy, onclick: renew }, "產生新的 PIN"), h("span", { class: "note" }, "LINE 給 3 分鐘輸入 PIN。新的 PIN 會先結束這次登入。")) : null,
+      line && now.pin && !expired ? h("div", { class: "note" }, tr("LINE has made a PIN, but LINE is known to sometimes not push the screen to type it to your phone (Yomi known issue #8). If you opened LINE on your phone again and the screen has not shown within 1 minute, this is that problem: trying again usually does not help, so press Cancel first."),
+        " ", h("a", { href: YOMI_ISSUE_8, target: "_blank", rel: "noopener" }, tr("Yomi issue #8"))) : null,
+      expired ? h("div", { class: "line" }, h("button", { class: "btn sm primary", disabled: busy, onclick: renew }, tr("Make a new PIN")), h("span", { class: "note" }, tr("LINE gives 3 minutes to type a PIN. A new PIN first ends this sign-in on this computer."))) : null,
       now.warning ? h("div", { class: "note bad" }, now.warning) : null,
-      now.url ? h("a", { href: now.url, target: "_blank", rel: "noopener" }, "打開登入頁 →") : null,
+      now.url ? h("a", { href: now.url, target: "_blank", rel: "noopener" }, tr("Open the sign-in page →")) : null,
       said,
-      h("div", { class: "line" }, h("button", { class: "btn sm", disabled: busy, onclick: cancel }, "取消"), h("span", { class: "note" }, "取消只會停掉這台電腦上的登入，帳號裡什麼都不會變。")));
+      h("div", { class: "line" }, h("button", { class: "btn sm", disabled: busy, onclick: cancel }, tr("Cancel")), h("span", { class: "note" }, tr("Cancel stops the sign-in on this computer. Nothing in your account changes."))));
   }
-  const why = now?.state === "failed" ? ({ timeout: line ? "手機上的 PIN 或「允許」沒有及時完成，所以沒有登入。" : "沒有及時完成，所以沒有登入。", cancelled: "你取消了登入，帳號裡什麼都沒變。", interrupted: "登入途中 office 停了，所以沒有完成。" })[now.why] ?? (line ? "LINE 沒有登入。" : "沒有登入。") : null;
-  return h("div", { class: "line", style: "flex-direction:column;align-items:stretch" },
-    why ? h("div", { class: "note bad" }, h("b", {}, why), last ? h("div", {}, last) : null) : null, why ? said : null,
+  const why = now?.state === "failed" ? tr(({ timeout: line ? "LINE did not get the PIN or the Allow on your phone in time, so it did not sign in." : "It was not finished in time, so it did not sign in.", cancelled: "You cancelled the sign-in. Nothing was signed in, and nothing in your account changed.", interrupted: "The office stopped while signing in, so it did not finish." })[now.why] || (line ? "LINE did not sign in." : "It did not sign in.")) : null;
+  return col(
+    why ? h("div", { class: "note bad" }, h("b", {}, why), last ? h("div", {}, last) : null, now.warning && now.warning !== last ? h("div", {}, now.warning) : null) : null, why ? said : null,
+    why ? h("div", { class: "note" }, tr(line ? "Try again gives a new PIN: then close LINE on your phone completely and open it again to type it." : "Try again starts the sign-in afresh.")) : null,
     checks,
     h("div", { class: "line" },
-      x.signIn.fields.some((g) => g.key === "phone") ? draftInput(phoneKey, { type: "tel", inputmode: "tel", placeholder: again ? "另一個電話號碼（可不填，+886…）" : "電話號碼（第一次才要，+886…）", "aria-label": "電話號碼" }) : null,
-      h("button", { class: `btn sm ${again && !why ? "" : "primary"}`, disabled: busy, onclick: start }, why ? "再試一次" : again ? "重新登入" : "登入")));
+      x.signIn.fields.some((g) => g.key === "phone") ? draftInput(phoneKey, { type: "tel", inputmode: "tel", placeholder: tr(again ? "Another phone number (optional, +886…)" : "Phone (first time only)"), "aria-label": "電話號碼" }) : null,
+      h("button", { class: `btn sm ${again && !why ? "" : "primary"}`, disabled: busy, onclick: start }, tr(why ? "Try again" : again ? "Sign in again" : "Sign in"))));
 }
-/** What is left of a deadline, m:ss; the countdowns on the page are moved on every second without drawing it again. */
+/** What is left of a deadline, m:ss (moved on every second by the page's clock, without drawing the page again). */
 function leftOf(until) {
   const s = Math.max(0, Math.round((until - Date.now()) / 1000));
-  return s ? `剩 ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "時間到：等 LINE 回應";
+  return tr(s ? "time left: " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") : "Time is up: waiting for LINE to answer");
 }
-setInterval(() => { for (const el of document.querySelectorAll(".countdown[data-until]")) el.textContent = leftOf(Number(el.dataset.until)); }, 1000);
 
 /** While a sign-in runs, the connections are read again every 2 s, so the page sees it finish (and the new connection). */
 let signWatch = null;
 function watchSignIn() {
   clearTimeout(signWatch);
+  const shown = S.tab === "set" || S.focus?.kind === "conn" || S.focus?.kind === "addconn";
+  if (!shown) return;
+  if (document.hidden) { signWatch = setTimeout(watchSignIn, 2000); return; }
   const running = [...(C.conns?.catalog ?? []).map((x) => x.signIn?.now), ...(C.conns?.connections ?? []).map((c) => c.signInNow)].some((n) => n?.state === "running");
   if (!running) return;
   signWatch = setTimeout(async () => { await loadSettings("conns"); watchSignIn(); }, 2000);
@@ -1284,22 +1269,22 @@ function viewAddConn(f) {
     const fresh = r?.connections?.find((c) => !before.has(c.id));
     if (fresh) { for (const k of [...connDraft.keys()]) if (k.startsWith(`${body.source}:`)) connDraft.delete(k); openConn(fresh.id); }
   };
-  const count = (n) => (n ? h("span", { class: "tag ok" }, `已連 ${n}`) : null);
-  const meta = (e) => h("div", { class: "line" }, h("span", { class: "tag" }, AUTH[e.auth] ?? e.auth), e.setup === "one-click" ? h("span", { class: "tag ok" }, "一步完成") : e.setup === "needs-user" ? h("span", { class: "tag bad" }, "需要你準備東西") : null);
-  const needs = (e) => (e.needs ? h("div", { class: "note" }, `要準備：${t_(e.needs.what)}`) : null);
-  const away = (e) => (!D.local && e.offsite && typeof e.offsite === "object" ? h("div", { class: "note bad" }, t_(e.offsite.why)) : null);
+  const count = (n) => (n ? h("span", { class: "st ok" }, `已連 ${n}`) : null);
+  const meta = (e) => h("div", { class: "line" }, h("span", { class: "st" }, AUTH[e.auth] ?? e.auth), e.setup === "one-click" ? h("span", { class: "st ok" }, "一步完成") : e.setup === "needs-user" ? h("span", { class: "st bad" }, "需要你準備東西") : null);
+  const needs = (e) => (e.needs ? h("div", { class: "note" }, `要準備：${tr(e.needs.what)}`) : null);
+  const away = (e) => (!D.local && e.offsite && typeof e.offsite === "object" ? h("div", { class: "note bad" }, tr(e.offsite.why)) : null);
 
   const card = (e) => {
     const src = e.action;
     if (src.startsWith("preset:") && src !== "preset:github") {
       const n = D.connections.filter((c) => c.preset === src.slice(7)).length;
-      return h("div", { class: "conn" }, h("h3", {}, t_(e.label), count(n)), meta(e), away(e),
+      return h("div", { class: "conn" }, h("h3", {}, tr(e.label), count(n)), meta(e), away(e),
         h("div", { class: "note" }, "在服務自己的頁面登入，不用複製貼上。連上時不給任何 office、工具全關，之後在這裡授權、選誰能用。"),
         h("div", { class: "line" }, h("button", { class: "btn sm primary", disabled: busy, onclick: () => made({ source: src }, "連上了：接著授權，再選誰能用") }, "連線")));
     }
     if (src === "preset:github") {
       const n = D.connections.filter((c) => c.preset === "github").length, tok = draftInput(`${src}:token`, { type: "password", placeholder: "Fine-grained token（github_pat_…）", "aria-label": "GitHub token" });
-      return h("div", { class: "conn" }, h("h3", {}, t_(e.label), count(n)), meta(e), needs(e), away(e),
+      return h("div", { class: "conn" }, h("h3", {}, tr(e.label), count(n)), meta(e), needs(e), away(e),
         h("div", { class: "note bad" }, "GitHub 沒辦法告訴 office 一個 fine-grained token 有哪些權限：只給 Contents 和 Metadata 唯讀。Classic token（ghp_…）會被拒絕。"),
         h("div", { class: "line" }, tok, h("button", { class: "btn sm primary", disabled: busy, onclick: () => made({ source: src, fields: { token: connDraft.get(`${src}:token`) ?? "" } }, "連上了：選誰能用、開哪些工具") }, "連線")));
     }
@@ -1307,18 +1292,18 @@ function viewAddConn(f) {
       const kept = D.googleClient, n = D.connections.filter((c) => c.source === "builtin:google").length;
       const file = h("input", { type: "file", accept: ".json,application/json", "aria-label": "Google Cloud 的 client JSON" });
       file.addEventListener("change", async () => { const x = file.files?.[0]; if (x) await connAct("/api/connections/google-client", { json: await x.text() }, "client 存好了：接著按連線，再授權"); });
-      return h("div", { class: "conn" }, h("h3", {}, t_(e.label), count(n), kept ? h("span", { class: "tag ok" }, "client 上傳了") : null), meta(e), needs(e),
+      return h("div", { class: "conn" }, h("h3", {}, tr(e.label), count(n), kept ? h("span", { class: "st ok" }, "client 上傳了") : null), meta(e), needs(e),
         h("div", { class: "note" }, "由 office 自己回答：讀你的行事曆和 Drive 檔案，只向 Google 要讀取權限。先上傳 Google Cloud 的 OAuth client（Web application）JSON。"),
         kept ? h("div", { class: "note" }, h("code", {}, kept.clientId)) : null,
         h("div", { class: "line" }, file, h("button", { class: `btn sm ${kept ? "primary" : ""}`, disabled: busy || !kept, onclick: () => made({ source: src }, "連上了：接著授權，再選誰能用") }, "連線")));
     }
     const x = D.catalog?.find((y) => y.source === src);
-    if (!x) return h("div", { class: "conn" }, h("h3", {}, t_(e.label)), meta(e), h("div", { class: "note" }, "這台不能用。"));
-    if (x.blocked) return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected), h("span", { class: "tag bad" }, "這台不能用")), h("div", { class: "note" }, t_(x.blocked.why)), h("div", { class: "note" }, t_(x.blocked.fix)), x.blocked.run ? h("div", { class: "note" }, h("code", {}, x.blocked.run)) : null);
+    if (!x) return h("div", { class: "conn" }, h("h3", {}, tr(e.label)), meta(e), h("div", { class: "note" }, "這台不能用。"));
+    if (x.blocked) return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected), h("span", { class: "st bad" }, "這台不能用")), h("div", { class: "note" }, tr(x.blocked.why)), h("div", { class: "note" }, tr(x.blocked.fix)), x.blocked.run ? h("div", { class: "note" }, h("code", {}, x.blocked.run)) : null);
     const full = x.once ? x.connected > 0 : x.fields.some((g) => g.choices) && !x.fields.flatMap((g) => (g.choices ?? []).filter((c) => !c.connected)).length;
-    if (x.signIn && x.auth === "phone") return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected)), meta(e), away(e), h("div", { class: "note" }, t_(x.note)),
+    if (x.signIn && x.auth === "phone") return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected)), meta(e), away(e), h("div", { class: "note" }, tr(x.note)),
       full ? h("div", { class: "note" }, "已經連上了：重新登入在它自己的頁面。") : phoneSignIn(x, { source: x.source }, x.signIn.now, false));
-    if (x.signIn) return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected)), meta(e), away(e), h("div", { class: "note" }, t_(x.note)), signInHere(x));
+    if (x.signIn) return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected)), meta(e), away(e), h("div", { class: "note" }, tr(x.note)), signInHere(x));
     const inputs = [...x.fields, { key: "name", label: "名稱（可不填）" }].map((g) => {
       const k = `${src}:${g.key}`;
       if (g.choices) {
@@ -1330,8 +1315,8 @@ function viewAddConn(f) {
       }
       return draftInput(k, { type: g.secret ? "password" : "text", placeholder: g.label, "aria-label": g.label });
     });
-    return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected), x.fields.some((g) => g.choices && !g.choices.length) ? h("span", { class: "tag bad" }, "這台找不到") : null), meta(e), away(e),
-      h("div", { class: "note" }, t_(x.note)),
+    return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected), x.fields.some((g) => g.choices && !g.choices.length) ? h("span", { class: "st bad" }, "這台找不到") : null), meta(e), away(e),
+      h("div", { class: "note" }, tr(x.note)),
       full ? h("div", { class: "note" }, "都連上了。") : h("div", { class: "line" }, ...inputs,
         h("button", { class: "btn sm primary", disabled: busy, onclick: () => made({ source: src, name: connDraft.get(`${src}:name`) ?? "", fields: Object.fromEntries(x.fields.map((g) => [g.key, connDraft.get(`${src}:${g.key}`) ?? ""])) }, "連上了：選誰能用") }, x.connected ? "再連一個" : "連線")));
   };
@@ -1372,20 +1357,20 @@ async function signOut() {
 
 /** Restart: asked once in place; if the hub says work is still going, asked again with what it is; then watched until a new hub answers. */
 async function restartHub(force) {
-  C.sure = null; C.restarting = "重啟中…"; render();
+  C.sure = null; C.restarting = true; render();
   const before = C.restart?.bootId;
   try {
     const r = await fetch("/api/hub/restart", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(force ? { force: true } : {}) });
     const j = await r.json().catch(() => ({}));
-    if (r.status === 409 && j.why === "busy") { C.restarting = null; C.sure = "force"; C.forceWhy = (j.blocking ?? []).map((b) => b.title || b.name || b.kind || String(b)); return render(); }
+    if (r.status === 409 && j.why === "busy") { C.restarting = false; C.sure = "force"; C.forceWhy = (j.blocking ?? []).map((b) => b.title || b.name || b.kind || String(b)); return render(); }
     if (!r.ok && r.status !== 202) throw new Error(j.error || `hub 回了 ${r.status}`);
-  } catch (e) { C.restarting = null; toast(e.message); return render(); }
+  } catch (e) { C.restarting = false; toast(e.message); return render(); }
   for (let i = 0; i < 60; i++) {
     await new Promise((ok) => setTimeout(ok, 1000));
     const now = await fetch("/api/hub/restart").then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    if (now && now.bootId && now.bootId !== before) { C.restart = now; C.restarting = null; toast("hub 重啟好了"); return load(); }
+    if (now && now.bootId && now.bootId !== before) { C.restart = now; C.restarting = false; toast("hub 重啟好了"); return load(); }
   }
-  C.restarting = null; toast("hub 還沒回來，等一下再看看"); render();
+  C.restarting = false; toast("hub 還沒回來，等一下再看看"); render();
 }
 
 // ---- navigation ----
@@ -1397,15 +1382,22 @@ function drawNav() {
   $("nav").replaceChildren(h("div", { class: "mark", "aria-hidden": "true" }, "A"),
     ...TABS.slice(0, 3).map(([k, l]) => tab(k, l)),
     h("button", { class: S.focus?.kind === "chat" ? "on" : "", "data-tab": "chat", onclick: openChat }, icon(I.chat), "對話"), tab("plan", "計畫"),
-    h("div", { class: "spacer" }), h("button", { title: "指令面板（⌘K）", onclick: openPalette }, h("span", { class: "kbd" }, "⌘K")), h("button", { class: S.tab === "set" ? "on" : "", "data-tab": "set", onclick: () => go("set") }, icon(I.gear), "設定"));
-  $("tabbar").replaceChildren(...TABS.map(([k, l]) => tab(k, l)), h("button", { class: S.tab === "set" ? "on" : "", "data-tab": "set", onclick: () => go("set") }, icon(I.gear), "設定"));
+    h("div", { class: "spacer" }), h("button", { title: "指令面板（⌘K）", onclick: openPalette }, h("span", { class: "kbd" }, "⌘K")), tab("set", "設定"));
+  $("tabbar").replaceChildren(...TABS.map(([k, l]) => tab(k, l)), tab("set", "設定"));
 }
 
-function go(tab) { S.tab = tab; history.replaceState(null, "", `#${tab}`); $("floor").scrollTop = 0; if (tab === "set") loadSettings(); render(); }
+/** Show a tab: the settings are read when theirs is opened. */
+function showTab(tab) { S.tab = tab; if (tab === "set") loadSettings(); render(); }
+function go(tab) { history.replaceState(null, "", `#${tab}`); $("floor").scrollTop = 0; showTab(tab); }
 
 // ---- drawing: each part on its own, and never the one someone is typing in ----
-function render() {
+/**
+ * Draw the page. `why` "data": only the office's state, needs or reports changed, so the settings
+ * and the connection views (which read none of them) are left as they are.
+ */
+function render(why) {
   const b = S.state ? board() : null;
+  const dataOnly = why === "data";
   drawNav();
   fillOffices();
   const titles = { board: "工作中", needs: "待辦", ask: "交辦", plan: "計畫", set: "設定" };
@@ -1415,7 +1407,7 @@ function render() {
   $("ppush").replaceChildren(pushCtl());
 
   const floor = $("floor");
-  if (!typingIn(floor) || S.busy) {
+  if ((!typingIn(floor) || S.busy) && !(dataOnly && S.tab === "set")) {
     const top = floor.scrollTop;
     const notice = S.signIn ? h("div", { class: "banner" }, "這個裝置還沒登入。", h("a", { href: "/login" }, "登入"), "後再回來。")
       : S.error ? h("div", { class: "banner" }, `${S.error}，稍後會自動重試。`) : null;
@@ -1434,7 +1426,7 @@ function render() {
 
   const fb = $("focusbody");
   if (!(S.focus?.kind === "person" && S.focus.live && S.focus.id === T.id)) closeTerm();
-  if (!typingIn(fb)) {
+  if (!typingIn(fb) && !(dataOnly && (S.focus?.kind === "conn" || S.focus?.kind === "addconn"))) {
     // The plan and the conversation scroll on their own: drawn again, each stays where it was (the conversation at its end if it was there).
     const was = fb.querySelector(".planview, .chat"), top = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
     const key = S.focus ? `${S.focus.kind}:${S.focus.id ?? S.focus.office ?? ""}` : "", same = fb.dataset.key === key;
@@ -1452,19 +1444,19 @@ $("scrim").addEventListener("click", closeFocus);
 addEventListener("click", (e) => { if (P.menu && !e.target.closest(".pushctl")) { P.menu = false; render(); } });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && S.focus && !wide.matches) closeFocus(); });
 for (const q of [wide, phone]) q.addEventListener("change", render);
-addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t && t !== S.tab) { S.tab = t; if (t === "set") loadSettings(); render(); } });
+addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t && t !== S.tab) showTab(t); });
 
 // The clocks tick here, not on the hub.
 setInterval(() => {
   tick(document);
+  for (const el of document.querySelectorAll(".countdown[data-until]")) el.textContent = leftOf(Number(el.dataset.until));
   const ago = S.lastOk ? Math.round((Date.now() - S.lastOk) / 1000) : null;
   for (const el of document.querySelectorAll(".livetext")) el.textContent = S.error || S.signIn ? "離線" : ago == null ? "連線中…" : ago < 6 || live.open ? "LIVE" : `${ago} 秒前`;
 }, 1000);
 
-render();
+showTab(S.tab);
 load();
 listen();
-if (S.tab === "set") loadSettings();
 pushInit();
 // The heartbeat takes one sample every 3 s, whenever the state came: the line moves at one pace.
 setInterval(() => { if (S.state && !document.hidden) { beat(); if (S.tab === "board" && !typingIn($("floor"))) render(); } }, EVERY);

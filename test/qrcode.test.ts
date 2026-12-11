@@ -45,35 +45,35 @@ test("the generator: the smallest version that holds the link, with the three fi
   assert.equal(bits(again), bits(qr));
 });
 
-/** qrSvg of a page, run with stand-in SVG elements; what it made. */
-function svgOf(page: string, text: string) {
-  const src = file(page);
-  const fn = src.slice(src.indexOf("function qrSvg("), src.indexOf("\n}\n", src.indexOf("function qrSvg(")) + 2);
+/** qrSvg (/qr.js, every page's), run with stand-in SVG elements; what it made. */
+function svgOf(text: string) {
+  const fn = file("qr.js");
   const made: { tag: string; attrs: Record<string, string>; kids: unknown[] }[] = [];
   const document = { createElementNS: (_ns: string, tag: string) => { const e = { tag, attrs: {} as Record<string, string>, kids: [] as unknown[], setAttribute(k: string, v: unknown) { this.attrs[k] = String(v); }, append(...k: unknown[]) { this.kids.push(...k); } }; made.push(e); return e; } };
   const svg = new Function("document", "qrcodegen", `${fn}; return qrSvg;`)(document, qrcodegen)(text, "the link");
   return { svg, made };
 }
 
-test("the sign-in page and the office's settings draw the link as a QR code: black squares on a white ground with its quiet zone", () => {
+test("one drawing for every page (/qr.js): black squares on a white ground with its quiet zone; the sign-in page, the office and /app load it after the generator", () => {
   const uri = "otpauth://totp/Atrium%3Amac?secret=JBSWY3DPEHPK3PXP&issuer=Atrium";
   const qr = qrcodegen.QrCode.encodeText(uri, qrcodegen.QrCode.Ecc.MEDIUM), dark = Array.from({ length: qr.size * qr.size }, (_, i) => qr.getModule(i % qr.size, Math.floor(i / qr.size))).filter(Boolean).length;
-  for (const page of ["login.html", "office.html"]) {
-    const { svg, made } = svgOf(page, uri);
-    assert.equal(svg.tag, "svg", page);
-    assert.equal(svg.attrs.viewBox, `0 0 ${qr.size + 8} ${qr.size + 8}`, page);
-    assert.equal(svg.attrs["aria-label"], "the link");
-    const [bg, dots] = svg.kids as { attrs: Record<string, string> }[];
-    assert.equal(bg.attrs.fill, "#fff");
-    assert.equal(dots.attrs.fill, "#000");
-    assert.equal((dots.attrs.d.match(/M/g) ?? []).length, dark, page);
-    assert.equal(made.length, 3);
+  const { svg, made } = svgOf(uri);
+  assert.equal(svg.tag, "svg");
+  assert.equal(svg.attrs.viewBox, `0 0 ${qr.size + 8} ${qr.size + 8}`);
+  assert.equal(svg.attrs["aria-label"], "the link");
+  const [bg, dots] = svg.kids as { attrs: Record<string, string> }[];
+  assert.equal(bg.attrs.fill, "#fff");
+  assert.equal(dots.attrs.fill, "#000");
+  assert.equal((dots.attrs.d.match(/M/g) ?? []).length, dark);
+  assert.equal(made.length, 3);
+  assert.doesNotMatch(file("qr.js"), /innerHTML|insertAdjacentHTML/);
+  for (const page of ["login.html", "office.html", "app.html"]) {
     const markup = file(page);
-    assert.ok(markup.includes('<script src="/vendor/qrcode/qrcodegen.js"></script>'), page);
-    assert.doesNotMatch(markup.match(/function qrSvg\([\s\S]*?\n\}\n/)![0], /innerHTML|insertAdjacentHTML/, page);
+    assert.ok(markup.includes('<script src="/vendor/qrcode/qrcodegen.js"></script>\n<script src="/qr.js"></script>'), page);
+    assert.doesNotMatch(markup, /function qrSvg\(/, `${page} draws with /qr.js, not a copy of its own`);
   }
   // Without the generator, nothing is drawn (the link and the key are still there).
-  assert.equal(new Function("document", `${file("login.html").match(/function qrSvg\([\s\S]*?\n\}\n/)![0]}; return qrSvg("x", "y");`)({}), undefined);
+  assert.equal(new Function("document", `${file("qr.js")}; return qrSvg("x", "y");`)({}), null);
 });
 
 test("the generator is served before signing in, like the sign-in page's other files; other vendor files stay behind the sign-in", async () => {
@@ -93,6 +93,9 @@ test("the generator is served before signing in, like the sign-in page's other f
     assert.equal(gen.status, 200);
     assert.match(gen.headers.get("content-type") ?? "", /javascript/);
     assert.equal(await gen.text(), GEN);
+    const draw = await get("/qr.js");
+    assert.equal(draw.status, 200);
+    assert.equal(await draw.text(), file("qr.js"));
     assert.notEqual((await get("/vendor/xterm/xterm.js")).status, 200);
   } finally {
     server.close();

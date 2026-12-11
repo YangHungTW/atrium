@@ -26,7 +26,8 @@ function hubOf(routes: Record<string, Answer | (() => Answer)>, log: string[]) {
 // ---- the sign-in page --------------------------------------------------------------------
 
 const LOGIN = file("login.html");
-const loginScript = [...LOGIN.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+// The page's own scripts, after /qr.js (which every page loads for its QR code).
+const loginScript = file("qr.js") + "\n" + [...LOGIN.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
 
 /** login.html's script on a page of stand-in elements, at `address`, with the hub answering `routes`. */
 async function signInPage(address: string, routes: Record<string, Answer | (() => Answer)>) {

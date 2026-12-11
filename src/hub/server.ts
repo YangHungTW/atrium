@@ -44,6 +44,8 @@ import { withStages } from "../core/stages.ts";
 const here = dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = resolve(here, "..");
 const STALE_CHECK_EVERY_MS = 30_000;
+/** Where a sign-in sends the browser back to: the page it began on (only these two). */
+type Back = "/app#set" | "/connect";
 const PORT = Number(process.env.ATRIUM_PORT ?? 4800);
 const DATA_DIR = resolve(process.env.ATRIUM_DATA ?? join(here, "../../data"));
 // Whether to ask the vendors' CLIs if they are signed in and what their limits are, and how often.
@@ -82,9 +84,9 @@ const UI_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8",
 const UI_PAGES: Record<string, string> = { "/ui/kit": join(UI_DIR, "kit.html"), "/ui/mock": join(UI_DIR, "mock.html") };
 const LOGIN_PAGE = join(here, "login.html");
 // What lets a phone keep the office on its home screen as an app: the mark, in the sizes the
-// systems ask for, and the manifest; and the QR code generator the sign-in page draws the
-// authenticator app's link with. They say nothing about the office, so they need no session.
-const APP_FILES: Record<string, string> = { "/icon.svg": "image/svg+xml", "/icon-loading.svg": "image/svg+xml", "/icon-180.png": "image/png", "/icon-192.png": "image/png", "/icon-512.png": "image/png", "/vendor/qrcode/qrcodegen.js": "text/javascript; charset=utf-8" };
+// systems ask for, and the manifest; and the QR code generator and its drawing (/qr.js), which the
+// sign-in page draws the authenticator app's link with. They say nothing about the office, so they need no session.
+const APP_FILES: Record<string, string> = { "/icon.svg": "image/svg+xml", "/icon-loading.svg": "image/svg+xml", "/icon-180.png": "image/png", "/icon-192.png": "image/png", "/icon-512.png": "image/png", "/vendor/qrcode/qrcodegen.js": "text/javascript; charset=utf-8", "/qr.js": "text/javascript; charset=utf-8" };
 /** Where iOS looks for the home-screen picture by itself, whatever the page says. */
 const APP_ALIASES: Record<string, string> = { "/apple-touch-icon.png": "/icon-180.png", "/apple-touch-icon-precomposed.png": "/icon-180.png" };
 const MANIFEST = JSON.stringify({
@@ -443,8 +445,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   const callbacks = deps.callbacks ?? [];
   const publicCallback = callbacks.find((u) => u.startsWith("https://"));
   const publicHost = publicCallback ? new URL(publicCallback).host : undefined;
-  const tickets = new Map<string, { connectionId: string; session: string; away: boolean; origin: string; at: number; back?: string }>();
-  const signingIn = new Map<string, { connectionId: string; session: string; away: boolean; origin: string; at: number; back?: string }>();
+  /** A sign-in under way; `back`: the page it began on, where the browser is sent once it is done. */
+  type Waiting = { connectionId: string; session: string; away: boolean; origin: string; at: number; back: Back };
+  const tickets = new Map<string, Waiting>();
+  const signingIn = new Map<string, Waiting>();
   const keep = <T extends { at: number }>(map: Map<string, T>, ms: number, key: string, value: T) => {
     for (const [k, v] of map) if (now() - v.at > ms) map.delete(k);
     while (map.size >= OAUTH_WAITING_MAX) map.delete(map.keys().next().value!);
@@ -471,10 +475,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   };
   const oauthRefused = (req: IncomingMessage, url: URL, why: string) => console.log(`oauth: refused ${req.method} ${url.pathname} from ${fromHere(req) ? "this computer" : req.socket.remoteAddress}: ${why}`);
   const fromHere = (req: IncomingMessage) => checkLocal(req.socket.remoteAddress);
-  /** A page of the sign-in's own: what happened in plain words, and the way back to the Connect page. */
-  const oauthPage = (res: ServerResponse, status: number, text: string, headers: Record<string, string | string[]> = {}) => {
+  /** A page of the sign-in's own: what happened in plain words, and the way back to the page it began on (the Connect page when that is not known). */
+  const oauthPage = (res: ServerResponse, status: number, text: string, headers: Record<string, string | string[]> = {}, back: Back = "/connect") => {
     res.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP, ...headers });
-    res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="font:16px system-ui;padding:40px">${text} <a href="/connect">Back to Connect</a></body>`);
+    res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="font:16px system-ui;padding:40px">${text} <a href="${back}">${back === "/connect" ? "Back to Connect" : "Back to Atrium"}</a></body>`);
   };
 
   /** POST /api/connections/oauth/ticket {id}: a ticket to /oauth/start for a remote OAuth connection that exists, for the session that asks. */
@@ -502,7 +506,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     if (!origin || !deps.oauth) return refuse(400, "not at one of the office's own callback addresses", "open the office at 127.0.0.1 or localhost, or at its public address, to sign in");
     const ticket = randomBytes(32).toString("base64url");
     // Where the browser comes back to once signed in: the Connect page, or /app's settings when it began there (one fixed place, never an address sent in).
-    const back = body?.back === "app" ? "/app#set" : "/connect";
+    const back: Back = body?.back === "app" ? "/app#set" : "/connect";
     keep(tickets, TICKET_MS, sessionKey(ticket), { connectionId: c.id, session, away: !here, origin, at: now(), back });
     console.log(`oauth: ticket for ${c.name} (${here ? "this computer" : "through the NAS"})`);
     json(res, 200, { start: `${origin}/oauth/start?t=${encodeURIComponent(ticket)}` });
@@ -542,7 +546,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     const cookie = cookieOf(req.headers.cookie, OAUTH_COOKIE) ?? "";
     const f = cookie ? take(signingIn, SIGN_IN_MS, sessionKey(cookie)) : undefined;
     if (!f) { oauthRefused(req, url, cookie ? "no sign-in waits for that cookie, or it ran out" : "no atrium_oauth cookie"); return oauthPage(res, 400, "This is not a sign-in the office began, or it ran out. Begin it again from the Connect page.", { "set-cookie": clear }); }
-    const no = (why: string) => { oauthRefused(req, url, why); oauthPage(res, 400, "This is not a sign-in the office began, or it ran out. Begin it again from the Connect page.", { "set-cookie": clear }); };
+    const no = (why: string) => { oauthRefused(req, url, why); oauthPage(res, 400, "This is not a sign-in the office began, or it ran out. Begin it again from the Connect page.", { "set-cookie": clear }, f.back); };
     if (f.origin !== origin || f.away === here) return no("the answer came back to another address");
     if (!login.holds(f.session, f.away)) return no("the session that began it no longer holds");
     const said = url.searchParams.get("error");
@@ -553,7 +557,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     } catch (err: any) {
       return no(`the answer was not taken: ${err?.message ?? err}`);
     }
-    res.writeHead(302, { location: f.back === "/app#set" ? "/app#set" : "/connect", "cache-control": "no-store", "set-cookie": clear });
+    res.writeHead(302, { location: f.back, "cache-control": "no-store", "set-cookie": clear });
     res.end();
   }
 

@@ -208,7 +208,7 @@ test("/app, settings: its own tab (the settings, platforms, connections, signing
   assert.match(page, /function viewSettings\(\)/);
   assert.match(page, /S\.tab === "set" \? viewSettings\(\)/);
   // the nav and the phone's tab bar open it here, not on another page
-  assert.match(page, /"data-tab": "set", onclick: \(\) => go\("set"\)/);
+  assert.match(page, /tab\("set", "設定"\)/);
   assert.doesNotMatch(page, /away\("設定"/);
   // a setting is posted as it is changed; a platform by its own key
   assert.match(page, /setSetting\(\{ platforms: \{ \[p\.id\]: \{ enabled: v \} \} \}/);
@@ -219,16 +219,16 @@ test("/app, settings: its own tab (the settings, platforms, connections, signing
   // a platform's details: its roles, how many at once, its model; the user's Chrome only after asking in place
   assert.match(page, /function platformMore\(p, c\)/);
   assert.match(page, /put\("model", model\.value\.trim\(\)/);
-  assert.match(page, /C\.sure = "chrome"/);
+  assert.match(page, /askIn\(C, "chrome"\)/);
   // the password (at least 10 characters), two-step verification bound again here with its QR code and backup codes, or turned off after asking
   for (const api of ['"/api/login/set"', '"/api/login/two-step/start"', '"/api/login/two-step/finish"', '"/api/login/two-step/drop"']) assert.ok(page.includes(api), api);
   assert.match(page, /pw\.value\.length < 10/);
-  assert.ok(page.includes('<script src="/vendor/qrcode/qrcodegen.js"></script>'));
+  assert.ok(page.includes('<script src="/vendor/qrcode/qrcodegen.js"></script>\n<script src="/qr.js"></script>'));
   assert.match(page, /qrSvg\(t\.uri, /);
   assert.match(page, /C\.two = \{ backup: j\.backup \}/);
-  assert.match(page, /ask\("drop", /);
+  assert.match(page, /confirmIn\(C, "drop", /);
   // letting other computers in is asked first; closing it is not
-  assert.match(page, /if \(!v\) return loginAct\("\/api\/login\/set", \{ open: false \}/);
+  assert.match(page, /!v \? loginAct\("\/api\/login\/set", \{ open: false \}/);
   // connections here: one opened in the focus area (who may use it, its tools, signing in, test, off, disconnect, delete), or adding one
   assert.match(page, /function viewConn\(f\)/);
   assert.match(page, /function viewAddConn\(f\)/);
@@ -236,7 +236,7 @@ test("/app, settings: its own tab (the settings, platforms, connections, signing
   // OAuth comes back to /app
   assert.match(page, /"\/api\/connections\/oauth\/ticket", \{ id: c\.id, back: "app" \}/);
   // a tool that changes things is asked about in place before it is opened; a reading one opens at once
-  assert.match(page, /if \(e\.target\.checked && !t\.reads\) \{ e\.target\.checked = false; f\.sure = `tool:\$\{t\.name\}`/);
+  assert.match(page, /if \(e\.target\.checked && !t\.reads\) \{ e\.target\.checked = false; return askIn\(f, `tool:\$\{t\.name\}`\)/);
   // turning off and disconnecting say first who loses it
   assert.match(page, /askImpact\("off"\)/);
   assert.match(page, /askImpact\("disconnect"\)/);
@@ -248,7 +248,12 @@ test("/app, settings: its own tab (the settings, platforms, connections, signing
   assert.match(page, /phoneSignIn\(cat, \{ id: c\.id \}/);
   for (const api of ['"/api/connections/signin-renew"']) assert.ok(page.includes(api), api);
   assert.match(page, /querySelectorAll\("\.countdown\[data-until\]"\)/);
-  assert.match(page, /「允許自其他裝置登入」/);
+  // in the Connect page's words, one wording in i18n.js
+  assert.ok(page.includes('tr("In LINE: Home → Settings → Account → Allow login on other devices is on.")'));
+  // /i18n.js once (it declares a const), and the settings left alone when only the office's state changed
+  assert.equal(page.split('<script src="/i18n.js"></script>').length, 2);
+  assert.match(page, /dataOnly && S\.tab === "set"/);
+  assert.match(page, /I18N\.lang = "zh-TW"/);
   // the hub's English is put through i18n.js
   assert.ok(page.includes('<script src="/i18n.js"></script>'));
   // the old full page stays one press away
