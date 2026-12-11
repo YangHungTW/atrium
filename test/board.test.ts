@@ -242,8 +242,14 @@ test("/app, settings: its own tab (the settings, platforms, connections, signing
   assert.match(page, /askImpact\("disconnect"\)/);
   // a remote server by its https address, every tool closed
   assert.match(page, /made\(\{ source: "remote", name: g\("name"\), url: g\("url"\)/);
-  // LINE's phone sign-in stays on the Connect page; the hub's English is put through i18n.js
-  assert.match(page, /x\.signIn && x\.auth === "phone"/);
+  // LINE's phone sign-in here too: the checks first, the PIN and LINE's deadline counting down, a new PIN, Cancel, why it ended
+  assert.match(page, /function phoneSignIn\(x, who, now, again\)/);
+  assert.match(page, /phoneSignIn\(x, \{ source: x\.source \}/);
+  assert.match(page, /phoneSignIn\(cat, \{ id: c\.id \}/);
+  for (const api of ['"/api/connections/signin-renew"']) assert.ok(page.includes(api), api);
+  assert.match(page, /querySelectorAll\("\.countdown\[data-until\]"\)/);
+  assert.match(page, /「允許自其他裝置登入」/);
+  // the hub's English is put through i18n.js
   assert.ok(page.includes('<script src="/i18n.js"></script>'));
   // the old full page stays one press away
   assert.match(page, /"舊版完整介面"/);

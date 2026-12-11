@@ -158,6 +158,9 @@ textarea { resize: vertical; min-height: 40px; }
 .toolrow code { font: 12.5px var(--mono); overflow-wrap: anywhere; }
 .toolrow .desc { grid-column: 2; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .toolrow .warnq { grid-column: 2; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--wait); font-size: 12.5px; }
+.pin { font: 700 34px var(--mono); letter-spacing: .3em; color: var(--text); }
+.countdown { font: 12px var(--mono); font-variant-numeric: tabular-nums; }
+.conn ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
 .setrow.click { cursor: pointer; }
 .setrow.click:hover { background: var(--card2); }
 svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start; }
@@ -1098,7 +1101,7 @@ const connSub = (c, offices) => c.disconnected ? "中斷了：沒有 office 能�
 const connTag = (c) => c.disconnected ? h("span", { class: "tag" }, "中斷了") : !c.enabled ? h("span", { class: "tag" }, "關著")
   : c.authError ? h("span", { class: "tag bad" }, "登出了") : c.error ? h("span", { class: "tag bad" }, "啟動不了")
   : c.remote?.oauth && !c.signedIn ? h("span", { class: "tag bad" }, "還沒授權") : h("span", { class: "tag ok" }, "開著");
-function openConn(id) { S.focus = { kind: "conn", id, sure: null, impact: null, note: null }; render(); if (!C.conns) loadSettings("conns"); }
+function openConn(id) { S.focus = { kind: "conn", id, sure: null, impact: null, note: null }; render(); (C.conns ? Promise.resolve() : loadSettings("conns")).then(watchSignIn); }
 function openAddConn() { S.focus = { kind: "addconn", note: null }; render(); (C.conns ? Promise.resolve() : loadSettings("conns")).then(watchSignIn); }
 
 /** A change to the connections: busy while it goes, the answer kept as the new list, said in a toast or under the card. */
@@ -1134,7 +1137,7 @@ function viewConn(f) {
       } }, c.signedIn ? "重新授權" : "授權"),
       h("span", { class: "note" }, !D.local && c.offsite !== "ok" && typeof c.offsite === "object" ? t_(c.offsite.why) : "會打開服務自己的頁面，允許之後回到這裡。"),
       c.signedIn ? (ask("revoke", "確定撤銷", () => connAct("/api/connections/revoke", { id: c.id }, "授權撤銷了")) ?? h("button", { class: "btn sm danger", disabled: busy, onclick: () => { f.sure = "revoke"; render(); } }, "撤銷授權")) : null)
-    : cat?.signIn ? h("div", { class: "line" }, h("span", { class: "note" }, c.authError ? "要重新登入：" : "登入狀態與重新登入（要用手機）："), h("a", { class: "btn sm", href: "/connect" }, "到連線頁登入")) : null;
+    : cat?.signIn ? [c.authError ? h("div", { class: "note bad" }, signedOutWhy(c)) : null, phoneSignIn(cat, { id: c.id }, cat.signIn.now ?? c.signInNow, true)] : null;
 
   const tools = c.known ?? [];
   const toolRow = (t) => {
@@ -1200,11 +1203,69 @@ function signInHere(x) {
         h("button", { class: "btn sm primary", disabled: busy || !can, onclick: start }, x.connected ? "登入另一個帳號" : "登入")),
     !can ? h("div", { class: "note bad" }, "要在跑 Atrium 的 Mac 上登入。") : null);
 }
+
+/** Why a connection is signed out, in the user's words (the service's own English is not shown for it). */
+function signedOutWhy(c) {
+  const a = c.authError, line = c.source === "kind:line";
+  if (!a) return "";
+  return (line ? { revoked: "LINE 的伺服器把這台電腦登出了。常見原因：同一個帳號在另一台電腦登入了 LINE 桌面版。", expired: "這台電腦的 LINE 登入過期了，也沒辦法自動更新。", missing: "這台電腦還沒登入過 LINE。" }
+    : { revoked: `服務把這台電腦的 ${c.name} 登出了。`, expired: `這台電腦的 ${c.name} 登入過期了，也沒辦法自動更新。`, missing: `這台電腦還沒登入過 ${c.name}。` })[a.kind] ?? "";
+}
+
+/**
+ * Signing in with the phone (LINE): what to check first, then the PIN to type on the phone with
+ * LINE's deadline counting down, a new PIN once it ran out, Cancel; ended without signing in, why,
+ * and Try again. `who`: {source} for a new connection, {id} for one that exists.
+ */
+function phoneSignIn(x, who, now, again) {
+  const busy = !!S.busy, running = now?.state === "running", line = x.source === "kind:line";
+  const can = C.conns?.local || x.offsite === "ok";
+  const phoneKey = `${who.id ?? x.source}:phone`;
+  const start = () => connAct("/api/connections/signin", { ...who, fields: connDraft.get(phoneKey) ? { phone: connDraft.get(phoneKey) } : {} }, null).then(() => watchSignIn());
+  const cancel = () => connAct("/api/connections/signin-cancel", who, "登入取消了");
+  const renew = () => connAct("/api/connections/signin-renew", who, null).then(() => watchSignIn());
+  if (!can) return h("div", { class: "note bad" }, t_(typeof x.offsite === "object" ? x.offsite.why : "要在跑 Atrium 的 Mac 上登入。"));
+  const end = x.signIn.phoneEnd;
+  const checks = line && !running ? h("div", { class: "note" }, h("b", {}, "開始前，在手機上確認："), h("ul", {},
+    h("li", {}, "LINE：主頁 → 設定 → 我的帳號 →「允許自其他裝置登入」是開著的。"),
+    h("li", {}, "用主手機：註冊這個 LINE 帳號的那支。"),
+    h("li", {}, end ? `這台電腦登入用的號碼末三碼是 ${end}，要跟你 LINE 的號碼一樣；不一樣就在下面輸入你的。` : end === null ? "這台電腦還沒存電話號碼：在下面輸入你的（+886…）。" : "讀不到這台電腦存的號碼：保險起見，在下面輸入你的（+886…）。"))) : null;
+  const lines = now?.lines ?? [], last = lines.at(-1);
+  const said = lines.length ? h("details", { class: "note" }, h("summary", {}, "它說了什麼"), ...lines.map((l) => h("div", {}, l))) : null;
+  if (running) {
+    const expired = now.step === "pin" && !!now.pin && !!now.until && now.until <= Date.now();
+    return h("div", { class: "line", style: "flex-direction:column;align-items:stretch" },
+      h("div", { class: "line" }, h("b", { style: "flex:1" }, expired ? "這個 PIN 已經失效" : now.step === "approve" ? "在手機上按「用戶確認」，再按「允許」或用生物辨識" : now.pin ? "在手機上輸入這個 PIN" : "準備登入中…"),
+        now.until && !expired ? h("span", { class: "tag countdown", "data-until": String(now.until) }, leftOf(now.until)) : null),
+      line ? h("div", { class: "note" }, `在主手機上把 LINE 從背景完全關掉再打開，會出現輸入驗證碼的畫面。輸入下面的 6 位數 PIN，勾選這台電腦（名稱：${x.signIn.device || "這台 Mac"}），按「用戶確認」，再按「允許」或用生物辨識。手機不一定會跳通知。`) : null,
+      now.pin && !expired ? h("div", { class: "pin", "aria-label": "PIN" }, now.pin) : null,
+      line && now.pin && !expired ? h("div", { class: "note" }, "LINE 已經產生 PIN，但有時不會把輸入畫面推到手機（Yomi 已知問題 #8）。重新打開 LINE 後一兩分鐘還沒出現，就按取消再試一次。") : null,
+      expired ? h("div", { class: "line" }, h("button", { class: "btn sm primary", disabled: busy, onclick: renew }, "產生新的 PIN"), h("span", { class: "note" }, "LINE 給 3 分鐘輸入 PIN。新的 PIN 會先結束這次登入。")) : null,
+      now.warning ? h("div", { class: "note bad" }, now.warning) : null,
+      now.url ? h("a", { href: now.url, target: "_blank", rel: "noopener" }, "打開登入頁 →") : null,
+      said,
+      h("div", { class: "line" }, h("button", { class: "btn sm", disabled: busy, onclick: cancel }, "取消"), h("span", { class: "note" }, "取消只會停掉這台電腦上的登入，帳號裡什麼都不會變。")));
+  }
+  const why = now?.state === "failed" ? ({ timeout: line ? "手機上的 PIN 或「允許」沒有及時完成，所以沒有登入。" : "沒有及時完成，所以沒有登入。", cancelled: "你取消了登入，帳號裡什麼都沒變。", interrupted: "登入途中 office 停了，所以沒有完成。" })[now.why] ?? (line ? "LINE 沒有登入。" : "沒有登入。") : null;
+  return h("div", { class: "line", style: "flex-direction:column;align-items:stretch" },
+    why ? h("div", { class: "note bad" }, h("b", {}, why), last ? h("div", {}, last) : null) : null, why ? said : null,
+    checks,
+    h("div", { class: "line" },
+      x.signIn.fields.some((g) => g.key === "phone") ? draftInput(phoneKey, { type: "tel", inputmode: "tel", placeholder: again ? "另一個電話號碼（可不填，+886…）" : "電話號碼（第一次才要，+886…）", "aria-label": "電話號碼" }) : null,
+      h("button", { class: `btn sm ${again && !why ? "" : "primary"}`, disabled: busy, onclick: start }, why ? "再試一次" : again ? "重新登入" : "登入")));
+}
+/** What is left of a deadline, m:ss; the countdowns on the page are moved on every second without drawing it again. */
+function leftOf(until) {
+  const s = Math.max(0, Math.round((until - Date.now()) / 1000));
+  return s ? `剩 ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "時間到：等 LINE 回應";
+}
+setInterval(() => { for (const el of document.querySelectorAll(".countdown[data-until]")) el.textContent = leftOf(Number(el.dataset.until)); }, 1000);
+
 /** While a sign-in runs, the connections are read again every 2 s, so the page sees it finish (and the new connection). */
 let signWatch = null;
 function watchSignIn() {
   clearTimeout(signWatch);
-  const running = (C.conns?.catalog ?? []).some((x) => x.signIn?.now?.state === "running");
+  const running = [...(C.conns?.catalog ?? []).map((x) => x.signIn?.now), ...(C.conns?.connections ?? []).map((c) => c.signInNow)].some((n) => n?.state === "running");
   if (!running) return;
   signWatch = setTimeout(async () => { await loadSettings("conns"); watchSignIn(); }, 2000);
 }
@@ -1255,8 +1316,8 @@ function viewAddConn(f) {
     if (!x) return h("div", { class: "conn" }, h("h3", {}, t_(e.label)), meta(e), h("div", { class: "note" }, "這台不能用。"));
     if (x.blocked) return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected), h("span", { class: "tag bad" }, "這台不能用")), h("div", { class: "note" }, t_(x.blocked.why)), h("div", { class: "note" }, t_(x.blocked.fix)), x.blocked.run ? h("div", { class: "note" }, h("code", {}, x.blocked.run)) : null);
     const full = x.once ? x.connected > 0 : x.fields.some((g) => g.choices) && !x.fields.flatMap((g) => (g.choices ?? []).filter((c) => !c.connected)).length;
-    if (x.signIn && x.auth === "phone") return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected)), meta(e), h("div", { class: "note" }, t_(x.note)),
-      h("div", { class: "line" }, h("span", { class: "note" }, full ? "已經連上了：重新登入在連線頁。" : "要用手機輸入 PIN 登入，在連線頁做："), h("a", { class: "btn sm", href: "/connect" }, "到連線頁")));
+    if (x.signIn && x.auth === "phone") return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected)), meta(e), away(e), h("div", { class: "note" }, t_(x.note)),
+      full ? h("div", { class: "note" }, "已經連上了：重新登入在它自己的頁面。") : phoneSignIn(x, { source: x.source }, x.signIn.now, false));
     if (x.signIn) return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected)), meta(e), away(e), h("div", { class: "note" }, t_(x.note)), signInHere(x));
     const inputs = [...x.fields, { key: "name", label: "名稱（可不填）" }].map((g) => {
       const k = `${src}:${g.key}`;
