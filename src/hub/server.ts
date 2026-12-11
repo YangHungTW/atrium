@@ -681,10 +681,15 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         // The password signs in on this computer itself, not through a tunnel on it: from there it would sign in without
         // two-step verification, and its wrong guesses would lock out this computer's own sign-in. Nothing is counted.
         if (req.method === "POST" && url.pathname === "/api/login" && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
-        // What decides is not done through a tunnel on this computer, whatever session it holds (see signedHere).
-        if (decides(req, url) && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
+        // What decides is not done through a tunnel on this computer, whatever session it holds (see signedHere);
+        // nor are the agents' office tools used through one: the agents call straight (ATRIUM_HUB_URL, 127.0.0.1, no forwarding header).
+        if ((decides(req, url) || url.pathname.startsWith("/api/office/")) && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
         // On this computer too, what decides is the user's, in a browser signed in: not a program that happens to run here.
-        if (localAuth === "session" && decides(req, url) && !signedHere(req)) return json(res, 401, { error: "sign in on this computer first: open the office here, or sign in with the password", why: "here" });
+        if (localAuth === "session" && decides(req, url) && !signedHere(req)) {
+          // Logged, so that a press refused here (the Herdr panel has no sign-in) can be found later.
+          console.log(`refused ${req.method} ${url.pathname} from this computer: not signed in (why: here)`);
+          return json(res, 401, { error: "sign in on this computer first: open the office here, or sign in with the password", why: "here" });
+        }
         if (req.method === "GET" && url.pathname === "/login") return void loginPage(res);
         // This computer's browser opened with a one-time code: what is answered never holds the code.
         if (req.method === "POST" && url.pathname === "/api/login/here") {

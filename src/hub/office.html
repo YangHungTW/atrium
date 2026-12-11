@@ -2955,7 +2955,7 @@ function need(n) {
   const sure = { allow: "Allow this from now on? Whoever holds the post can then run it at any time, without asking you.", land: "Merge this plan into your checkout now?", merge: "Merge the pull request on GitHub now?", "open pr": "Push the branch and open a pull request? This leaves this computer.", "cancel plan": "Cancel this plan? Its work stays on its branch, nothing of it lands." };
   const press = async (o) => { if (!sure[o] || await ask(sure[o])) answer(o, o === "approve" ? "Approved. The work starts." : o === "allow" ? "Allowed, from the next holder on." : undefined); };
   return h("section", { class: "card need " + n.kind, "data-need": n.id },
-    h("div", { class: "row" }, pill(label, tone), many() && !inside ? pill(n.office) : null, h("strong", { class: "grow" }, n.title.replace(/^(Approve plan|Land plan|Stuck|Merge pull request|Pull request needs you): |^(核准計畫|合併計畫|卡住|合併 PR|PR 需要你)：/, ""))),
+    h("div", { class: "row" }, pill(label, tone), many() && !inside ? pill(n.office) : null, h("strong", { class: "grow" }, n.title.replace(/^(Approve plan|Land plan|Run the gate again to land|Stuck|Merge pull request|Pull request needs you): |^(核准計畫|合併計畫|關卡要重跑才能合併|卡住|合併 PR|PR 需要你)：/, ""))),
     // A plan's card says where the plan is; what it says and offers stays as it was.
     stageLine(D.state.plans.find((p) => p.id === /^(?:plan|land|stuck|pr):([^:]+)/.exec(n.id)?.[1])),
     n.kind === "referral" && n.why ? waitsWhy(n) : null,

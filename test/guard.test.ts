@@ -10,7 +10,8 @@ import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import { commitAll, git, headOf, tryGit, type GitResult } from "../src/hub/git.ts";
-import { needs } from "../src/hub/needs.ts";
+import { answerNeed, needs } from "../src/hub/needs.ts";
+import { reviewOf } from "../src/hub/review.ts";
 import { check, GuardError, type GuardFacts } from "../src/core/guard.ts";
 import type { EngineEvent, Requirement } from "../src/core/engine.ts";
 import type { AgentAdapter, AgentEvent, Decision, Platform, StartOptions } from "../src/core/types.ts";
@@ -213,4 +214,50 @@ test("guard.check: every reason at once, in both languages; a repository of anot
   // No gate: today's rules, nothing about one.
   assert.deepEqual(check({ action: "land", by: "user", repos: [{ root: "/p/shop", commit: null, gated: [], inOffice: true }] }), { ok: true });
   assert.equal(new GuardError("land", v.reasons, true).message.split("\n")[0], "沒有合併到你的 checkout：");
+});
+
+/** The plan's branch gets one more commit after its gate passed: what bb24db1 did to plan f8b48a52. */
+function lateCommit(root: string, branch: string) {
+  const wt = tmp("atrium-late-");
+  git(root, ["worktree", "add", "-q", wt, branch]);
+  writeFileSync(join(wt, "late.txt"), "not gated\n");
+  commitAll(wt, "late");
+  git(root, ["worktree", "remove", "--force", wt]);
+}
+
+test("the branch moved after its gate passed: the card offers to run the gate again, not a land that is refused; once it passes on the new commit, it lands", async () => {
+  const { hub, root, plan } = await finished("true", "zh-TW");
+  assert.equal(plan.status, "done");
+  lateCommit(root, plan.branch!);
+  const tip = headOf(root, `refs/heads/${plan.branch}`);
+  // Landing it is still refused: the check is as strict as before.
+  refused(() => hub.landPlan(plan.id), /not on [0-9a-f]{8}, which is what would go out/, /不是要送出去的 [0-9a-f]{8}/);
+
+  const card = needs(hub).find((n) => n.id === `land:${plan.id}`);
+  assert.ok(card, "the user is still told about the plan");
+  assert.deepEqual(card.options, ["rerun gate"], "no land button that can only be refused");
+  assert.match(card.title, /關卡要重跑/);
+  assert.match(card.text, new RegExp(tip.slice(0, 7)), "the card names the commit the gate has not run on");
+  const r = reviewOf(plan);
+  assert.equal(r.canLand, false, "the review page does not offer Land either");
+  assert.equal(r.canRegate, true);
+  assert.match(r.landBlocked ?? "", new RegExp(tip.slice(0, 7)));
+
+  // The user's answer runs the office's own gate on the branch as it is now.
+  await answerNeed(hub, card.id, "rerun gate");
+  await until(() => plan.status !== "gating");
+  assert.equal(plan.status, "done");
+  assert.ok(plan.gateRun!.results.some((x) => x.commit === tip), "the gate ran on the new commit");
+  assert.deepEqual(needs(hub).find((n) => n.id === `land:${plan.id}`)?.options, ["land"]);
+  assert.equal(reviewOf(plan).canLand, true);
+  hub.landPlan(plan.id);
+  assert.ok(tryGit(root, ["merge-base", "--is-ancestor", tip, "HEAD"]).ok, "the late commit is in the checkout");
+});
+
+test("running the gate again is only for a failed gate, or a passed one the branch has moved past", async () => {
+  const { hub, plan } = await finished("true");
+  assert.equal(plan.status, "done");
+  assert.throws(() => hub.rerunGate(plan.id), /no failed gate to run again|already passed/);
+  assert.equal(reviewOf(plan).canRegate, false);
+  assert.equal(plan.status, "done");
 });

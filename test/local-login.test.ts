@@ -160,6 +160,22 @@ test("the agents' office tools, what only reads and the pages are as before", as
   assert.equal((await (await ask("GET", "/api/login")).json() as any).signedIn, false);
 });
 
+test("the agents' office tools are not used through a tunnel on this computer: 403 proxy, and the tool is never reached; straight, as before", async (t) => {
+  const { hub, ask } = await serve(t);
+  const reached: string[] = [];
+  t.mock.method(hub, "listColleagues", (id: string) => { reached.push(id); return []; });
+  for (const via of [{ "x-forwarded-for": "203.0.113.9" }, { "cf-connecting-ip": "203.0.113.9" }, { "x-forwarded-proto": "https" }, { "x-forwarded-host": "office.example" }]) {
+    const r = await ask("POST", "/api/office/list_colleagues", { body: { agentId: "somebody", args: {} }, headers: via });
+    assert.equal(r.status, 403, JSON.stringify(via));
+    assert.equal((await r.json() as any).why, "proxy");
+  }
+  assert.deepEqual(reached, [], "the tool was never reached");
+  // How an agent calls it (office-mcp.ts: ATRIUM_HUB_URL, 127.0.0.1, content-type only): as before.
+  const straight = await ask("POST", "/api/office/list_colleagues", { body: { agentId: "somebody", args: {} } });
+  assert.equal(straight.status, 200);
+  assert.deepEqual(reached, ["somebody"]);
+});
+
 test("a one-time code opens this computer's browser and signs it in; then what decides goes through", async (t) => {
   const { hub, login, port, opened, ask } = await serve(t);
   const asked = await ask("POST", "/api/login/here");

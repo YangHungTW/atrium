@@ -3,7 +3,7 @@
 // verdict of whoever checked it) next to exactly what the item changed, and the whole
 // difference that Land would merge. Read off the plan and git; nothing is kept here.
 import type { Employee, Plan, PlanItem, PublicPlan } from "../core/types.ts";
-import { ahead, branchExists, tryGit } from "./git.ts";
+import { ahead, branchExists, repoOf, tryGit } from "./git.ts";
 
 export interface DiffLine { t: " " | "+" | "-"; o?: number; n?: number; s: string }
 export interface DiffFile {
@@ -131,8 +131,10 @@ export interface Review {
   /** Per repository, everything Land would merge (or did merge). `clean` false: it conflicts with the checkout as it is now. */
   whole: { repo: string; clean: boolean; files: DiffFile[] }[];
   canLand: boolean;
-  /** Why the finished plan cannot be landed although nothing else stops it: there is nothing of it to land. */
+  /** Why the finished plan cannot be landed although nothing else stops it: there is nothing of it to land, or its gate ran on an older commit. */
   landBlocked?: string;
+  /** The gate passed, but the branch moved since: running it again (POST /api/gate) is the way to Land. */
+  canRegate: boolean;
   totals: { files: number; add: number; del: number; flagged: number; unproven: number };
 }
 
@@ -157,6 +159,27 @@ export function nothingToLand(plan: Pick<Plan, "branch" | "repos" | "landed">, z
   if (left.every((root) => ahead(root, "HEAD", branch) === 0)) return zh
     ? `這個計畫的分支 ${branch} 對 ${left.join("、")} 沒有任何改動，沒有東西可以 land。如果項目的成果在別的分支上，請主管把它整合到這個分支，再 land 一次。`
     : `the plan's branch ${branch} has no change that ${left.join(", ")} does not already have: there is nothing to land. If the items' work is on another branch, ask the manager to bring it onto this one, then land again.`;
+  return undefined;
+}
+
+/**
+ * Why the plan's passed gate no longer counts, if so: its branch got commits after the gate ran,
+ * in a repository it has not landed in yet, so the commit that would go out is not the one the
+ * gate passed on. The guard refuses landing it (src/core/guard.ts) until the gate runs again on it.
+ */
+export function gateOutdated(plan: Pick<Plan, "branch" | "repos" | "landed" | "gate" | "gateRun">, zh = false): string | undefined {
+  const branch = plan.branch, run = plan.gateRun;
+  if (!branch || !plan.gate?.trim() || run?.status !== "passed") return undefined;
+  for (const root of (plan.repos ?? []).filter((r) => !plan.landed?.commits[r])) {
+    const tip = tryGit(root, ["rev-parse", "--verify", "-q", `refs/heads/${branch}^{commit}`]).out;
+    if (!tip) continue; // a missing branch is nothingToLand's to say
+    const gated = run.results.filter((r) => r.exitCode === 0 && r.commit && repoOf(r.dir)?.root === root).map((r) => r.commit!);
+    if (gated.includes(tip)) continue;
+    const was = gated.length ? gated.map((c) => c.slice(0, 7)).join(zh ? "、" : ", ") : (zh ? "辦公室不知道的 commit" : "no commit the office knows");
+    return zh
+      ? `關卡通過之後，分支 ${branch} 在 ${root} 又多了 commit：關卡跑的是 ${was}，現在要合併的是 ${tip.slice(0, 7)}。沒有在它上面通過關卡就不能合併；重跑關卡，通過後就能合併。`
+      : `the branch ${branch} got commits in ${root} after its gate passed: the gate ran on ${was}, and what would land now is ${tip.slice(0, 7)}. It cannot land until the gate passes on that; run the gate again, and once it passes it can land.`;
+  }
   return undefined;
 }
 
@@ -206,7 +229,9 @@ export function reviewOf(plan: Plan | PublicPlan, employees: Employee[] = [], of
     }
   }
 
-  const blocked = plan.status === "done" && !landed && plan.pr?.state !== "open" ? nothingToLand(plan) : undefined;
+  const waits = plan.status === "done" && !landed && plan.pr?.state !== "open";
+  const outdated = waits && !nothingToLand(plan) ? gateOutdated(plan) : undefined;
+  const blocked = waits ? nothingToLand(plan) ?? outdated : undefined;
   const all = whole.length ? whole.flatMap((w) => w.files) : items.flatMap((i) => i.rounds.flatMap((r) => r.files));
   return {
     plan: { id: plan.id, title: plan.title, status: plan.status, branch: plan.branch, gate: plan.gate, gateRun: plan.gateRun, landed: plan.landed, updatedAt: plan.updatedAt, pr: plan.pr, history: plan.history },
@@ -215,6 +240,7 @@ export function reviewOf(plan: Plan | PublicPlan, employees: Employee[] = [], of
     items, whole,
     canLand: plan.status === "done" && Boolean(plan.branch) && repos.length > 0 && !landed && plan.pr?.state !== "open" && !blocked,
     ...(blocked ? { landBlocked: blocked } : {}),
+    canRegate: Boolean(outdated),
     totals: {
       files: all.length,
       add: all.reduce((s, f) => s + f.add, 0),

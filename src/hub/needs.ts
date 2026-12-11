@@ -5,7 +5,7 @@
 import { handoffWhyText, type Hub } from "./hub.ts";
 import type { HandoffWhy, Plan, ReminderSettings } from "../core/types.ts";
 import { mergeAskCard } from "../core/guard.ts";
-import { nothingToLand } from "./review.ts";
+import { gateOutdated, nothingToLand } from "./review.ts";
 
 export interface Need {
   /** `plan:<id>`, `land:<id>`, `question:<id>` or `waiting:<employee id>:<since>`. */
@@ -53,6 +53,12 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
       const empty = nothingToLand(p, zh);
       if (empty) {
         out.push({ id: `land:${p.id}`, kind: "land", title: zh ? `沒有東西可以合併：${p.title}` : `Nothing to land: ${p.title}`, text: emptyLandCard(p, empty, zh), options: [], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
+        continue;
+      }
+      // The branch moved after the gate passed: Land would only be refused by the guard, so the card offers the way to it.
+      const outdated = gateOutdated(p, zh);
+      if (outdated) {
+        out.push({ id: `land:${p.id}`, kind: "land", title: zh ? `關卡要重跑才能合併：${p.title}` : `Run the gate again to land: ${p.title}`, text: outdatedLandCard(p, outdated, zh), options: ["rerun gate"], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
         continue;
       }
       const pr = !hub.cannotPr(p);
@@ -261,7 +267,10 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
     hub.resolvePlan(ref, a.approved, a.note, a.gate);
   } else if (need.kind === "land") {
     const t = text.trim().toLowerCase();
-    if (t === "open pr" || t === "pr") hub.openPr(ref);
+    // The gate ran on an older commit: "land" (a panel that still offers it) gets the guard's reason, said and logged by landPlan.
+    if (need.options.includes("rerun gate") && t === "rerun gate") hub.rerunGate(ref);
+    else if (need.options.includes("rerun gate") && !LAND.includes(t)) throw new Error(`answer "rerun gate" to run the gate on the branch as it is now; it can land once that passes`);
+    else if (t === "open pr" || t === "pr") hub.openPr(ref);
     else if (LAND.includes(t)) hub.landPlan(ref);
     else throw new Error(`answer "land" to merge it here, "open pr" to send it out as a pull request, or dismiss it`);
   } else if (need.kind === "pr") {
@@ -387,6 +396,12 @@ export function prCard(plan: Plan, ready: boolean, zh = false): string {
     `Checks: ${pr.checks}. Review: ${pr.review.replace("_", " ")}. ${pr.mergeable === false ? "It conflicts with its base." : ""}`,
     `Look at it on GitHub, or send an item back from the review page with what to do.`,
   ].join("\n"));
+}
+
+/** A finished plan whose branch moved after its gate passed: why it cannot land yet, and the way to it. */
+export function outdatedLandCard(plan: Plan, why: string, zh = false): string {
+  if (zh) return clip([`Atrium：計畫「${plan.title}」做完了，但現在還不能合併。`, why, `關卡：${plan.gate}`, `回答 "rerun gate" 讓辦公室在分支現在的樣子上重跑關卡。在那之前，你的 checkout 沒有任何改變。`].join("\n"));
+  return clip([`Atrium: plan "${plan.title}" is done, but it cannot be landed yet.`, why.charAt(0).toUpperCase() + why.slice(1), `Gate: ${plan.gate}`, `Answer "rerun gate" to have the office run it on the branch as it is now. Until then, nothing in your checkout has changed.`].join("\n"));
 }
 
 /** A finished plan with nothing to land: why, and what to do about it. */
