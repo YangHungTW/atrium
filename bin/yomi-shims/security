@@ -8,25 +8,66 @@
 # What follows an option that takes a value (-s, -a, -w, …) is a value, even when it is "-A", and is
 # kept. Nothing is written anywhere: the password is in the arguments.
 #
+# An item an older Yomi made with -A lets any program read it, and keeping its access list keeps
+# that. So during a LINE sign-in the user started from the page (the hub sets ATRIUM_YOMI_SIGN_IN=1
+# for that alone, never for `yomi serve`), an item to be saved whose access list lets any program
+# decrypt it is deleted first, in the keychain it is in, and added again without -A: it then trusts
+# /usr/bin/security alone, as an item `security` makes does. At no other time is it deleted.
+#
+# What that leaves: the item still trusts /usr/bin/security, so a program on this Mac that runs
+# `security find-generic-password -w` can still read it without being asked. That is how Yomi keeps
+# its sign-in (through the security command), not something this shim can change.
+#
 # ATRIUM_SECURITY_TARGET is only for the tests, to stand in for /usr/bin/security.
 target=${ATRIUM_SECURITY_TARGET:-/usr/bin/security}
+
+# The keychain that holds the generic password of service $1 and account $2, when its access list
+# lets any program decrypt it ("applications: <null>" under the entry that grants decrypt); nothing
+# otherwise. `dump-keychain -a` lists access lists without their secrets and asks for nothing.
+open_to_all() {
+  "$target" dump-keychain -a 2>/dev/null | awk -v s="$1" -v a="$2" '
+    function done() { if (svce && acct && open && kc != "") { print kc; found = 1; exit } }
+    /^keychain: / { done(); kc = substr($0, 11); gsub(/^"|"$/, "", kc); svce = 0; acct = 0; open = 0; dec = 0; next }
+    { line = $0; sub(/^ +/, "", line) }
+    line == "\"svce\"<blob>=\"" s "\"" { svce = 1 }
+    line == "\"acct\"<blob>=\"" a "\"" { acct = 1 }
+    /^ +authorizations \(/ { dec = ($0 ~ / decrypt( |$)/); next }
+    /^ +entry [0-9]+:/ { dec = 0 }
+    dec && /^ +applications: <null>/ { open = 1 }
+    END { if (!found) done() }'
+}
+
 if [ "$1" = add-generic-password ]; then
   n=$#
   value=0
+  opt=
+  service=
+  account=
   while [ "$n" -gt 0 ]; do
     arg=$1
     shift
     n=$((n - 1))
     if [ "$value" = 1 ]; then
       value=0
+      case $opt in
+        -s) service=$arg ;;
+        -a) account=$arg ;;
+      esac
     else
       case $arg in
         -A) continue ;;
         # Those of `security add-generic-password -h` that take one: -p is the older -w.
-        -[sawpljcCDGTX]) value=1 ;;
+        -[sawpljcCDGTX]) value=1 opt=$arg ;;
       esac
     fi
     set -- "$@" "$arg"
   done
+  if [ "$ATRIUM_YOMI_SIGN_IN" = 1 ] && [ -n "$service" ] && [ -n "$account" ]; then
+    keychain=$(open_to_all "$service" "$account")
+    if [ -n "$keychain" ]; then
+      "$target" delete-generic-password -s "$service" -a "$account" "$keychain" >/dev/null 2>&1
+      echo "atrium: the keychain item $service ($account) let any program read it: deleted, and saved again trusting /usr/bin/security alone" >&2
+    fi
+  fi
 fi
 exec "$target" "$@"

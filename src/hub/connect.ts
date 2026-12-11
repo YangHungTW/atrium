@@ -479,6 +479,13 @@ export const LINE_410_ZH = "LINE 沒有回應（410）";
  * `security` passes everything on to /usr/bin/security but that -A.
  */
 export const YOMI_SHIMS = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "yomi-shims");
+/**
+ * Set for `yomi login` alone, a sign-in the user started from the page, never for `yomi serve`:
+ * then the shim deletes and adds again an item an older Yomi made with -A, which any program could
+ * read, so that it trusts /usr/bin/security alone. It still trusts that: a program on this Mac that
+ * runs `security` can still read it, which is how Yomi keeps its sign-in and not the hub's to change.
+ */
+export const YOMI_SIGN_IN = "ATRIUM_YOMI_SIGN_IN";
 const YOMI_SHIMS_LOG = "Yomi starts with bin/yomi-shims first on its PATH: its keychain updates keep the item's access list (no -A)";
 
 /** The PATH Yomi is started with: the shims' folder first, then the hub's own. */
@@ -506,7 +513,7 @@ export function lineSignIn(yomi: string, phone: string, to: SignInTo, limitMs = 
   if (to.signal?.aborted) throw new SignInFailed("the sign-in was cancelled", "cancelled");
   to.say("Starting the LINE sign-in: a PIN shows here, to type on your main phone within 3 minutes.");
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [yomi, "login", ...(number ? ["--phone", number, "--region", "TW"] : [])], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, YOMI_NO_UPDATE_CHECK: "1", PATH: yomiPath() } });
+    const child = spawn(process.execPath, [yomi, "login", ...(number ? ["--phone", number, "--region", "TW"] : [])], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, YOMI_NO_UPDATE_CHECK: "1", PATH: yomiPath(), [YOMI_SIGN_IN]: "1" } });
     to.log?.(YOMI_SHIMS_LOG);
     let last = "", ranOut = false, settled = false, saw410 = false, ended: SignInFailed | undefined;
     const line = (l: string) => {

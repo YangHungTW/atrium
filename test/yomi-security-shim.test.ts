@@ -6,9 +6,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { YOMI_SHIMS, kinds, lineSignIn, yomiPath } from "../src/hub/connect.ts";
+import { YOMI_SHIMS, YOMI_SIGN_IN, kinds, lineSignIn, yomiPath } from "../src/hub/connect.ts";
 import { tmp } from "./repo.ts";
 
 const SHIM = join(YOMI_SHIMS, "security");
@@ -75,4 +75,96 @@ test("Yomi's login is started with the shims first on its PATH too, and the hub'
   await lineSignIn(join(dir, "run.mjs"), "", { say: () => {}, open: () => {}, log: (l) => logged.push(l) }).catch(() => {});
   assert.equal(readFileSync(seen, "utf8"), `${YOMI_SHIMS}:${process.env.PATH}`);
   assert.ok(logged.some((l) => /yomi-shims/.test(l)));
+});
+
+// ---- an item an older Yomi made with -A: deleted and added again, in a sign-in alone ----------
+
+const LOGIN_KEYCHAIN = "/Users/someone/Library/Keychains/login.keychain-db";
+interface Item { svce: string; acct: string; keychain?: string; decrypt: string[] | null }
+/** What `security dump-keychain -a` lists of these items: their attributes and access lists, no secrets. `decrypt: null`: any program may decrypt it. */
+function dumpOf(items: Item[]): string {
+  return items.map((it) => [
+    `keychain: "${it.keychain ?? LOGIN_KEYCHAIN}"`, "version: 512", `class: "genp"`, "attributes:",
+    `    "acct"<blob>="${it.acct}"`, `    "cdat"<timedate>=0x32303236313031303037353830305A00  "20261010075800Z\\000"`, `    "svce"<blob>="${it.svce}"`,
+    "access: 3 entries",
+    "    entry 0:", "        authorizations (1): encrypt", "        don't-require-password", `        description: ${it.svce}`, "        applications: <null>",
+    "    entry 1:", "        authorizations (6): decrypt derive export_clear export_wrapped mac sign", "        don't-require-password", `        description: ${it.svce}`,
+    ...(it.decrypt === null ? ["        applications: <null>"] : [`        applications (${it.decrypt.length}):`, ...it.decrypt.map((a, i) => `            ${i}: ${a} (OK)`)]),
+    "    entry 2:", "        authorizations (1): change_acl", `        description: ${it.svce}`, "        applications (0):",
+  ].join("\n")).join("\n") + "\n";
+}
+
+/**
+ * Runs the shim with a stand-in for /usr/bin/security (never the real one, so no keychain is
+ * touched and nothing asks for the Mac's password): `dump-keychain` lists `items`, and every call is
+ * written down, one argument a line. `signIn`: as during a sign-in the user started (ATRIUM_YOMI_SIGN_IN=1).
+ */
+function runWith(items: Item[], args: string[], signIn: boolean) {
+  const dir = tmp("atrium-shim-acl-"), calls = join(dir, "calls"), dump = join(dir, "dump.txt"), target = join(dir, "security");
+  mkdirSync(calls);
+  writeFileSync(dump, dumpOf(items));
+  writeFileSync(target, `#!/bin/sh\nn=$(ls ${JSON.stringify(calls)} | wc -l | tr -d ' ')\nfor a in "$@"; do printf '%s\\n' "$a"; done > ${JSON.stringify(calls)}/$n\nif [ "$1" = dump-keychain ]; then cat ${JSON.stringify(dump)}; fi\nexit 0\n`, { mode: 0o755 });
+  const env: NodeJS.ProcessEnv = { ...process.env, ATRIUM_SECURITY_TARGET: target };
+  if (signIn) env[YOMI_SIGN_IN] = "1"; else delete env[YOMI_SIGN_IN];
+  const r = spawnSync(SHIM, args, { encoding: "utf8", env });
+  const made = readdirSync(calls).sort((a, b) => Number(a) - Number(b)).map((f) => readFileSync(join(calls, f), "utf8").split("\n").slice(0, -1));
+  return { status: r.status, stderr: r.stderr, calls: made };
+}
+
+const SAVE = ["add-generic-password", "-s", "dev.rikai.yomi.credentials", "-a", "line", "-w", "{\"token\":\"CANARY\"}", "-U", "-A"];
+const SAVED = SAVE.slice(0, -1);
+
+test("in a sign-in, an item any program could read is deleted in its keychain, then added again without -A", () => {
+  const r = runWith([{ svce: "other.service", acct: "x", decrypt: ["/Applications/Other.app"] }, { svce: "dev.rikai.yomi.credentials", acct: "line", decrypt: null }], SAVE, true);
+  assert.equal(r.status, 0);
+  assert.deepEqual(r.calls, [
+    ["dump-keychain", "-a"],
+    ["delete-generic-password", "-s", "dev.rikai.yomi.credentials", "-a", "line", LOGIN_KEYCHAIN],
+    SAVED,
+  ]);
+  assert.match(r.stderr, /dev\.rikai\.yomi\.credentials \(line\) let any program read it: deleted, and saved again trusting \/usr\/bin\/security alone/);
+  assert.doesNotMatch(r.stderr, /CANARY/, "the password is never said");
+  // In whichever keychain it is.
+  const elsewhere = runWith([{ svce: "dev.rikai.yomi.credentials", acct: "line", keychain: "/Users/someone/Library/Keychains/other.keychain-db", decrypt: null }], SAVE, true);
+  assert.deepEqual(elsewhere.calls[1], ["delete-generic-password", "-s", "dev.rikai.yomi.credentials", "-a", "line", "/Users/someone/Library/Keychains/other.keychain-db"]);
+});
+
+test("in a sign-in, an item whose access list is as it should be is not deleted; nor one that is not there yet", () => {
+  for (const items of [
+    [{ svce: "dev.rikai.yomi.credentials", acct: "line", decrypt: ["/usr/bin/security"] }],
+    [{ svce: "dev.rikai.yomi.credentials", acct: "line", decrypt: [] }],
+    [],
+    // Another item open to any program, or the same service for another account, is not this one.
+    [{ svce: "other.service", acct: "line", decrypt: null }, { svce: "dev.rikai.yomi.credentials", acct: "someone-else", decrypt: null }, { svce: "dev.rikai.yomi.credentials", acct: "line", decrypt: ["/usr/bin/security"] }],
+  ]) {
+    const r = runWith(items, SAVE, true);
+    assert.deepEqual(r.calls, [["dump-keychain", "-a"], SAVED], JSON.stringify(items));
+    assert.equal(r.stderr, "");
+  }
+});
+
+test("outside a sign-in (yomi serve refreshing its token), nothing is ever deleted, open to all or not", () => {
+  const open: Item[] = [{ svce: "dev.rikai.yomi.credentials", acct: "line", decrypt: null }];
+  assert.deepEqual(runWith(open, SAVE, false).calls, [SAVED]);
+  // And in a sign-in, nothing but saving looks at the access list: other commands go on as they came.
+  for (const args of [["find-generic-password", "-s", "dev.rikai.yomi.credentials", "-a", "line", "-w"], ["delete-generic-password", "-s", "dev.rikai.yomi.credentials", "-a", "line"]]) {
+    assert.deepEqual(runWith(open, args, true).calls, [args]);
+  }
+});
+
+test("only Yomi's login is started as a sign-in: its serve, and the hub's own environment, are not", async () => {
+  assert.equal(YOMI_SIGN_IN, "ATRIUM_YOMI_SIGN_IN");
+  const launch = kinds(tmp("atrium-data-")).find((k) => k.id === "line")!.launch({});
+  assert.equal(launch.env![YOMI_SIGN_IN], undefined, "serve is not");
+  assert.equal(process.env[YOMI_SIGN_IN], undefined);
+  const data = tmp("atrium-data-"), dir = join(data, "tools/yomi/node_modules/@rikaidev/yomi"), seen = join(data, "flag.txt");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "run.mjs"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(seen)}, String(process.env.${"ATRIUM_YOMI_SIGN_IN"}));\nprocess.exit(1);\n`);
+  await lineSignIn(join(dir, "run.mjs"), "", { say: () => {}, open: () => {} }).catch(() => {});
+  assert.equal(readFileSync(seen, "utf8"), "1", "login is");
+});
+
+test("the shim says what is left: the item still trusts /usr/bin/security", () => {
+  const text = readFileSync(SHIM, "utf8");
+  assert.match(text, /still trusts \/usr\/bin\/security, so a program on this Mac that runs\n# `security find-generic-password -w` can still read it/);
 });
