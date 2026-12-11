@@ -6,7 +6,7 @@ import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
-import { createHubHttpServer } from "../src/hub/server.ts";
+import { createHubHttpServer, PAGE_CSP } from "../src/hub/server.ts";
 import { tmp } from "./repo.ts";
 import assert from "node:assert/strict";
 import { buildBoard, terminalName } from "../herdr-app/mods/atrium-board/model.js";
@@ -179,7 +179,7 @@ function get(server: Server, path: string): Promise<{ status: number; headers: R
   });
 }
 
-test("/m: the phone page, the board's model and its own home-screen manifest", async () => {
+test("/app: the office as one page (/m leads there), the board's model and its home-screen manifest", async () => {
   const dir = tmp("atrium-m-");
   const store = new Store(join(dir, "atrium.sqlite"));
   const uploads = new Uploads({ dir: join(dir, "uploads"), store });
@@ -187,22 +187,30 @@ test("/m: the phone page, the board's model and its own home-screen manifest", a
   const login = new Login(join(dir, "login.json"));
   const server = createHubHttpServer({ hub, login, uploads, hosts: new Set(["127.0.0.1:4800"]), hubUrl: "http://127.0.0.1:4800", port: 4800 });
   try {
-    const page = await get(server, "/m");
+    const old = await get(server, "/m");
+    assert.equal(old.status, 302);
+    assert.equal(old.headers.location, "/app");
+    const page = await get(server, "/app");
     assert.equal(page.status, 200);
+    assert.equal(page.headers["content-security-policy"], PAGE_CSP);
     assert.equal(page.headers["cache-control"], "no-store");
     assert.match(page.body, /import \{ buildBoard \} from "\/ui\/board-model\.js"/);
-    for (const api of ["/api/state", "/api/needs", "/api/needs/answer", "/api/instruct", "/api/say", "/api/screen/"]) assert.ok(page.body.includes(api), api);
+    for (const api of ["/api/state", "/api/needs", "/api/needs/answer", "/api/instruct", "/api/say", "/api/screen/", "/api/reports", "/api/read", "/api/interrupt"]) assert.ok(page.body.includes(api), api);
     // what agents and others wrote is put in as text, never as HTML
     assert.doesNotMatch(page.body, /innerHTML/);
+    // the reports column: none yet, and a `before` that is not a time is ignored
+    const reports = await get(server, "/api/reports?before=nope&limit=5");
+    assert.equal(reports.status, 200);
+    assert.deepEqual(JSON.parse(reports.body), { reports: [], more: false, unread: 0 });
     const model = await get(server, "/m/board-model.js");
     assert.equal(model.status, 200);
     assert.match(model.headers["content-type"], /javascript/);
     assert.match(model.body, /export function buildBoard/);
     const manifest = JSON.parse((await get(server, "/m/manifest.webmanifest")).body);
-    assert.deepEqual([manifest.start_url, manifest.scope, manifest.id], ["/m", "/m", "/m"]);
+    assert.deepEqual([manifest.start_url, manifest.scope, manifest.id], ["/app", "/", "/m"]);
     assert.equal(JSON.parse((await get(server, "/manifest.webmanifest")).body).start_url, "/");
     // the avatars: DiceBear Notionists, served from vendor with its licenses, same face for the same seed
-    assert.match(page.body, /import \{ face, tagClass, platformTitle \} from "\/ui\/avatar\.js"/);
+    assert.match(page.body, /import \{ face, tagClass, platformTitle, PLATFORMS \} from "\/ui\/avatar\.js"/);
     const dice = await get(server, "/vendor/dicebear/dicebear.js");
     assert.equal(dice.status, 200);
     assert.match(dice.headers["content-type"], /javascript/);

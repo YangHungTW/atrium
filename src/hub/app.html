@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07090f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Atrium">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/m/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<title>Atrium</title>
+<link rel="stylesheet" href="/ui/theme.css">
+<style>
+/* /app: the office as one page. Wide: nav | floor | focus | right. Narrower: the focus area slides
+   over from the right. Phone: one column, tabs at the bottom, the focus area a sheet. */
+html, body { height: 100%; }
+body { overflow: hidden; }
+svg.i { width: 18px; height: 18px; flex: none; }
+.app { display: grid; grid-template-columns: 72px minmax(0, 1fr) minmax(420px, 520px) 340px; height: 100%; }
+.nav { border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 14px 0; gap: 6px; background: var(--card); }
+.nav .mark { width: 30px; height: 30px; border-radius: 8px; border: 1.5px solid var(--work); display: grid; place-items: center; font: 700 14px var(--mono); color: var(--work); margin-bottom: 14px; }
+.nav button, .nav a { width: 60px; min-height: 52px; border: 0; background: none; color: var(--dim); font-size: 11px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 8px; position: relative; text-decoration: none; }
+.nav .on { color: var(--text); background: var(--card2); }
+.nav .on::before { content: ""; position: absolute; left: -6px; top: 12px; bottom: 12px; width: 2px; background: var(--work); border-radius: 2px; }
+.nav svg.i { width: 21px; height: 21px; }
+.nav .badge, .tabbar .badge { position: absolute; top: 4px; right: 10px; background: var(--wait); color: #fff; font: 600 10px var(--mono); border-radius: 8px; padding: 0 5px; }
+.nav .spacer { flex: 1; }
+.nav [data-tab="ask"] { display: none; }
+.col { min-width: 0; height: 100%; overflow: hidden; display: flex; flex-direction: column; }
+.col-head { display: flex; align-items: center; gap: 10px; padding: 12px 18px 10px; border-bottom: 1px solid var(--line); min-height: 52px; flex: none; }
+.col-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.col-body { padding: 14px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+.floor { border-right: 1px solid var(--line); }
+.focus { border-right: 1px solid var(--line); background: color-mix(in srgb, var(--card) 50%, var(--bg)); }
+.right { background: var(--card); }
+.legend { display: flex; gap: 12px; font-size: 11.5px; color: var(--muted); align-items: center; margin-left: auto; }
+.legend .pf { position: static; display: inline-grid; margin-right: 4px; vertical-align: -3px; width: 14px; height: 14px; font-size: 8.5px; }
+.live { font: 11px var(--mono); color: var(--dim); display: inline-flex; align-items: center; gap: 5px; }
+.live .led { width: 7px; height: 7px; }
+.banner { padding: 10px 12px; border-radius: 10px; background: var(--wait-card); border: 1px solid var(--wait-line); color: var(--wait); font-size: 13.5px; }
+.banner a { color: inherit; font-weight: 600; }
+.empty { text-align: center; color: var(--dim); padding: 40px 16px; font-size: 13.5px; }
+.empty b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
+.quietbtn { width: 100%; text-align: left; background: transparent; border: 1px dashed var(--line2); border-radius: 10px; padding: 10px 12px; color: var(--muted); font-size: 13px; display: flex; gap: 8px; min-height: 44px; align-items: center; }
+.quietbtn span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.btn { white-space: nowrap; min-height: 36px; border-radius: 8px; border: 1px solid var(--line2); background: var(--card2); font-size: 13.5px; padding: 0 14px; color: var(--text); display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; }
+.btn.primary { background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; }
+.btn.ok { background: var(--check); border-color: var(--check); color: var(--bg); font-weight: 600; }
+.btn.danger { color: var(--wait); border-color: var(--wait-line); }
+.btn.sm { min-height: 32px; font-size: 12.5px; padding: 0 10px; }
+.btn:disabled { opacity: .5; }
+.linkbtn { background: none; border: 0; color: var(--work); font-size: 12.5px; padding: 4px 0; }
+textarea, select { width: 100%; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); padding: 8px 10px; font-size: 14px; color: var(--text); }
+textarea { resize: vertical; min-height: 40px; }
+
+/* ---- the right column: to-dos, then reports ---- */
+.sec { font: 600 11px var(--mono); color: var(--dim); letter-spacing: .1em; display: flex; align-items: center; gap: 8px; }
+.sec b { color: var(--wait); }
+.sec .new { color: #3b82f6; }
+.sec .linkbtn { margin-left: auto; font: 12px var(--sans, inherit); letter-spacing: 0; }
+.need { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--bg); display: flex; flex-direction: column; gap: 7px; }
+.need.urgent { border-color: var(--wait-line); background: var(--wait-card); }
+.need .top { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); min-width: 0; }
+.need .top .ro { margin-left: auto; }
+.need .top .office { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.need .t { font-weight: 600; font-size: 13.5px; overflow-wrap: anywhere; }
+.need .x { font-size: 12.5px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6.2em; overflow: hidden; }
+.need .x.open { max-height: none; }
+.need .opts { display: flex; gap: 6px; flex-wrap: wrap; }
+.need .say { display: flex; gap: 6px; align-items: flex-end; }
+.need .say textarea { flex: 1; font-size: 13px; }
+.report { display: grid; grid-template-columns: 8px auto minmax(0, 1fr); gap: 2px 8px; align-items: start; padding: 8px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; width: 100%; color: inherit; font: inherit; }
+.report:hover, .report.on { background: var(--card2); }
+.report .dot { width: 7px; height: 7px; border-radius: 50%; background: #3b82f6; margin-top: 8px; }
+.report .dot.read { background: transparent; }
+.report .av { width: 26px; height: 26px; grid-row: span 3; }
+.report .who { font-size: 12.5px; font-weight: 600; display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+.report .who .ro { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.report .who .ro:last-child { margin-left: auto; flex: none; }
+.report .txt { grid-column: 3; font-size: 12.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.report .tags, .rep-full .tags { grid-column: 3; display: flex; gap: 5px; flex-wrap: wrap; margin-top: 4px; }
+
+/* ---- the focus area ---- */
+.who-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 3px 12px; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--line); flex: none; }
+.who-head .av { grid-row: span 3; width: 52px; height: 52px; }
+.who-head .nm { font-size: 17px; font-weight: 600; display: flex; gap: 8px; align-items: center; min-width: 0; }
+.who-head .meta { font: 12px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-head .btns { grid-row: span 3; display: flex; gap: 8px; align-self: start; }
+.focus .x { display: none; }
+.screen { flex: 1; min-height: 120px; margin: 12px 14px 0; border-radius: 8px; border: 1px solid var(--line); background: #04060b; color: #c5d3c8; font: 11.5px/1.5 var(--mono); padding: 10px 12px; overflow: auto; white-space: pre; }
+.screen.wrap { white-space: pre-wrap; word-break: break-all; }
+.tools { display: flex; gap: 8px; align-items: center; margin: 10px 14px 0; font-size: 12px; color: var(--dim); flex: none; }
+.tools .sp { flex: 1; }
+.sayrow { display: flex; gap: 8px; margin: 10px 14px 0; align-items: flex-end; flex: none; }
+.sayrow textarea { flex: 1; }
+.rep-full { padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; flex: 1; }
+.rep-full .body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; }
+.hint { flex: 1; display: grid; place-items: center; text-align: center; color: var(--dim); font-size: 13px; padding: 24px; }
+
+/* ---- the hand-off box: one node, moved between layouts, never redrawn ---- */
+.composer { margin: 12px 14px 14px; border: 1px solid var(--line2); border-radius: 10px; background: var(--card); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; flex: none; }
+.composer textarea { border: 0; background: none; padding: 0; min-height: 44px; font-size: 14px; resize: none; }
+.composer textarea:focus { outline: none; }
+.composer:focus-within { border-color: var(--work); }
+.composer .row { display: flex; align-items: center; gap: 8px; }
+.composer select { width: auto; max-width: 60%; font-size: 12.5px; padding: 4px 8px; background: var(--card2); }
+.composer .send { margin-left: auto; }
+.kbd { font: 11px var(--mono); color: var(--dim); border: 1px solid var(--line2); border-radius: 5px; padding: 1px 5px; }
+
+/* ---- plans ---- */
+.planrow { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; text-decoration: none; color: inherit; }
+.planrow .top { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+.planrow .top .ro { margin-left: auto; }
+.planrow .t { font-weight: 600; font-size: 13.5px; }
+.needs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; align-items: start; }
+
+.toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 30; background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 22px; font-size: 13.5px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 86vw; }
+.toast.show { opacity: 1; }
+.scrim { display: none; }
+.tabbar, .phead { display: none; }
+
+/* Narrower: the focus area slides over the floor from the right; the hand-off box has a tab of its own. */
+@media (max-width: 1279px) {
+  .app { grid-template-columns: 72px minmax(0, 1fr) 320px; }
+  .nav [data-tab="ask"] { display: flex; }
+  .focus { position: fixed; top: 0; bottom: 0; right: 0; width: min(520px, 100%); z-index: 20; transform: translateX(105%); transition: transform .22s ease-out; box-shadow: -20px 0 40px rgba(0,0,0,.35); background: var(--card); }
+  .focus.open { transform: none; }
+  .focus .x { display: inline-flex; }
+  .scrim.open { display: block; position: fixed; inset: 0; z-index: 19; background: rgba(2, 4, 10, .5); }
+}
+/* Phone: one column, tabs at the bottom, the focus area a sheet from below. */
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+  .nav, .right { display: none; }
+  .phead { display: flex; align-items: center; gap: 10px; padding: max(10px, env(safe-area-inset-top)) 16px 10px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 88%, transparent); }
+  .phead h1 { margin: 0; font-size: 18px; flex: 1; }
+  .floor { border: 0; }
+  .floor > .col-head { display: none; }
+  .col-body { padding: 12px; }
+  .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--line); padding: 6px 0 max(8px, env(safe-area-inset-bottom)); background: var(--card); }
+  .tabbar button, .tabbar a { background: none; border: 0; color: var(--dim); font-size: 10.5px; display: flex; flex-direction: column; align-items: center; gap: 3px; position: relative; min-height: 44px; text-decoration: none; justify-content: center; }
+  .tabbar .on { color: var(--text); }
+  .tabbar svg.i { width: 21px; height: 21px; }
+  .tabbar .badge { top: 0; right: auto; left: 50%; margin-left: 5px; }
+  .focus { top: 56px; width: 100%; border-radius: 18px 18px 0 0; transform: translateY(105%); padding-bottom: env(safe-area-inset-bottom); }
+  .who-head .btns .btn span { display: none; }
+  .needs-grid { grid-template-columns: minmax(0, 1fr); }
+  .btn { min-height: 44px; }
+  .btn.sm { min-height: 40px; }
+  textarea, select { font-size: 16px; }
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="phead"><h1>Atrium</h1><span class="live" id="plive"></span><span id="pcounts"></span></header>
+  <aside class="nav" id="nav"></aside>
+  <section class="col floor"><div class="col-head" id="floorhead"></div><div class="col-body" id="floor"></div></section>
+  <section class="col focus" id="focus"><div id="focusbody" style="display:flex;flex-direction:column;flex:1;min-height:0"></div><div id="dock"></div></section>
+  <aside class="col right"><div class="col-head" id="righthead"></div><div class="col-body" id="right" style="gap:10px"></div></aside>
+  <nav class="tabbar" id="tabbar"></nav>
+</div>
+<div class="scrim" id="scrim"></div>
+<div class="toast" id="toast"></div>
+
+<script src="/i18n.js"></script>
+<script type="module">
+import { buildBoard } from "/ui/board-model.js";
+import { h, typingIn } from "/ui/dom.js";
+import { face, tagClass, platformTitle, PLATFORMS } from "/ui/avatar.js";
+import { kindOf, answerLabel, needTitle, clock, DANGER, URGENT } from "/ui/needs.js";
+import { room, person, segments, led, tick } from "/ui/kit.js";
+
+const EVERY = 3000, BEATS = 30, REPORTS = 30;
+const S = {
+  tab: location.hash.slice(1) || "board", state: null, needs: [], reports: [], unread: 0, more: false, extra: [],
+  error: null, signIn: false, quiet: false, open: new Set(), saying: new Set(), busy: null, lastOk: 0,
+  focus: null, // { kind: "person", id, screen } | { kind: "report", id }
+  wrap: false, beats: new Map(), last: new Map(),
+};
+const $ = (id) => document.getElementById(id);
+const wide = matchMedia("(min-width: 1280px)"), phone = matchMedia("(max-width: 760px)");
+
+// ---- icons: line drawings of our own, in the colour of their text ----
+const NS = "http://www.w3.org/2000/svg";
+function icon(d) {
+  const s = document.createElementNS(NS, "svg");
+  for (const [k, v] of Object.entries({ class: "i", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.7", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) s.setAttribute(k, v);
+  for (const one of d.split("|")) { const p = document.createElementNS(NS, "path"); p.setAttribute("d", one); s.append(p); }
+  return s;
+}
+const I = {
+  board: "M4 5h7v6H4z|M13 5h7v4h-7z|M13 11h7v8h-7z|M4 13h7v6H4z",
+  needs: "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z|M10 20.5a2.2 2.2 0 0 0 4 0",
+  ask: "M4 12l16-8-6 16-2-7z",
+  chat: "M4 5h16v11H9l-5 4z|M8 9.5h8M8 12.5h5",
+  plan: "M5 4h14v16H5z|M8.5 9l1.5 1.5L13 7.5|M8.5 15l1.5 1.5L13 13.5|M15 9.5h1M15 15.5h1",
+  gear: "M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z|M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3a1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8a1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  talk: "M4 5h16v11H9l-5 4z",
+  stop: "M7 7h10v10H7z",
+  close: "M6 6l12 12M18 6L6 18",
+  out: "M14 4h6v6|M20 4l-9 9|M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
+};
+
+function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2200); }
+
+async function api(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { S.signIn = true; render(); throw new Error("請先登入"); }
+  if (!r.ok) throw new Error(j.error || `hub 回了 ${r.status}`);
+  return j;
+}
+
+async function load() {
+  try {
+    const [st, nd, rp] = await Promise.all([fetch("/api/state"), fetch("/api/needs"), fetch(`/api/reports?limit=${REPORTS}`)]);
+    if ([st, nd, rp].some((r) => r.status === 401)) { S.signIn = true; return render(); }
+    if (!st.ok || !nd.ok || !rp.ok) throw new Error();
+    S.state = await st.json();
+    S.needs = (await nd.json()).needs ?? [];
+    const r = await rp.json();
+    S.reports = r.reports ?? []; S.unread = r.unread ?? 0; if (!S.extra.length) S.more = !!r.more;
+    S.error = null; S.signIn = false; S.lastOk = Date.now();
+    beat();
+  } catch { S.error = "連不到 hub"; }
+  render();
+}
+
+/** One beat per office: how many of its people changed what they do since the last look. */
+function beat() {
+  const b = board();
+  for (const c of [...b.offices, ...b.quiet]) {
+    let n = 0;
+    for (const m of c.members) {
+      const key = `${m.state}|${m.task?.id ?? ""}|${m.task?.updatedAt ?? ""}|${m.activity}`;
+      if (S.last.has(m.id) && S.last.get(m.id) !== key) n++;
+      S.last.set(m.id, key);
+    }
+    const list = S.beats.get(c.id) ?? Array(BEATS).fill(0);
+    list.push(n + (c.working ? 0.3 : 0)); if (list.length > BEATS) list.shift();
+    S.beats.set(c.id, list);
+  }
+}
+
+const board = () => buildBoard({ state: S.state, needs: S.needs });
+const everyone = (b = board()) => [...b.desk, ...b.offices.flatMap((c) => c.members), ...b.quiet.flatMap((c) => c.members)];
+const allReports = () => [...S.reports, ...S.extra.filter((x) => !S.reports.some((r) => r.id === x.id))];
+/** The room a report belongs in: a post's report lights its group's room. */
+function roomOfOffice(officeId) {
+  const o = (S.state?.offices ?? []).find((x) => x.id === officeId);
+  return o?.standing && o.within ? o.within : officeId ?? "main";
+}
+
+// ---- the floor ----
+function legend() {
+  return h("div", { class: "legend" }, ["claude", "agy", "pi"].map((pf) => h("span", {}, h("span", { class: `pf pf-${pf}` }, PLATFORMS[pf].mark), PLATFORMS[pf].name)));
+}
+function counts(b) {
+  return [
+    b?.counts.working ? h("span", { class: "chip c-work" }, `${b.counts.working} 運作`) : null,
+    S.needs.length ? h("span", { class: "chip c-wait" }, `${S.needs.length} 等你`) : null,
+  ];
+}
+function liveDot() {
+  const off = S.error || S.signIn;
+  const ago = S.lastOk ? Math.round((Date.now() - S.lastOk) / 1000) : null;
+  return [led(off ? "wait" : "work", !off), h("span", { class: "livetext" }, off ? "離線" : ago == null ? "連線中…" : ago < 6 ? "LIVE" : `${ago} 秒前`)];
+}
+
+function viewBoard() {
+  if (!S.state) return h("div", { class: "empty" }, h("b", {}, "連線中"), "正在讀取 office 的狀態");
+  const b = board(), now = Date.now(), open = (m) => openPerson(m.id);
+  const fresh = new Set(allReports().filter((r) => !r.read && r.officeId).map((r) => roomOfOffice(r.officeId)));
+  const out = [];
+  if (phone.matches && S.needs.length) out.push(h("button", { class: "banner", style: "text-align:left;display:flex;min-height:44px;align-items:center", onclick: () => go("needs") }, h("span", { style: "flex:1" }, `${S.needs.length} 件事等你決定`), "›"));
+  if (b.desk.length) out.push(h("div", { class: "hud k-idle", style: "padding:8px" }, b.desk.map((m) => person(m, { now, onopen: open }))));
+  out.push(...b.offices.map((c) => room(c, { beats: S.beats.get(c.id) ?? [], fresh: fresh.has(c.id), now, onopen: open })));
+  if (!b.offices.length) out.push(h("div", { class: "empty" }, h("b", {}, "大家都很安靜"), "在交辦框說一件事，office 就會動起來"));
+  if (b.quiet.length) {
+    out.push(h("button", { class: "quietbtn", "aria-expanded": String(S.quiet), onclick: () => { S.quiet = !S.quiet; render(); } }, h("span", {}, `安靜：${b.quiet.map((c) => c.name).join(" · ")}`), h("span", {}, S.quiet ? "收起" : "展開")));
+    if (S.quiet) out.push(...b.quiet.map((c) => room(c, { beats: S.beats.get(c.id) ?? [], fresh: fresh.has(c.id), now, onopen: open })));
+  }
+  return out;
+}
+
+// ---- to-dos: every answer a card offers, right on the card ----
+function needCard(n, { full = false } = {}) {
+  const [label, cls] = kindOf(n);
+  const expanded = S.open.has(n.id), saying = S.saying.has(n.id) || full;
+  const text = n.body ? [n.around?.[0], n.body, n.around?.[1]].filter(Boolean).join("\n\n") : n.text;
+  const area = h("textarea", { rows: 1, placeholder: n.kind === "plan" ? "退回的理由，或 gate: <指令>" : "用你自己的話回答", "data-need": n.id });
+  const send = async (answer) => {
+    if (S.busy) return;
+    if (answer === "reject" && !area.value.trim()) { S.saying.add(n.id); render(); document.querySelector(`[data-need="${CSS.escape(n.id)}"]`)?.focus(); toast("退回要寫理由"); return; }
+    S.busy = n.id; render();
+    try { await api("/api/needs/answer", { id: n.id, text: answer === "reject" ? area.value.trim() : answer }); S.saying.delete(n.id); toast("送出了"); }
+    catch (e) { toast(e.message); }
+    S.busy = null; await load();
+  };
+  const long = text && (text.length > 140 || text.split("\n").length > 3);
+  return h("article", { class: `need${URGENT.has(n.kind) ? " urgent" : ""}` },
+    h("div", { class: "top" }, h("span", { class: `chip ${cls}` }, label), h("span", { class: "office" }, n.office || ""), n.since ? h("span", { class: "ro" }, h("b", { class: "tick", "data-since": n.since }, clock(n.since))) : null),
+    h("div", { class: "t" }, needTitle(n)),
+    text ? h("div", { class: `x${expanded || full ? " open" : ""}` }, text) : null,
+    long && !full ? h("button", { class: "linkbtn", style: "align-self:flex-start", onclick: () => { expanded ? S.open.delete(n.id) : S.open.add(n.id); render(); } }, expanded ? "收起" : "看全部") : null,
+    h("div", { class: "opts" },
+      (n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" ? " ok" : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : answerLabel(o))),
+      n.review ? h("a", { class: "btn sm", href: n.review }, "Review") : null,
+      !saying ? h("button", { class: "linkbtn", style: "margin-left:auto", onclick: () => { S.saying.add(n.id); render(); document.querySelector(`[data-need="${CSS.escape(n.id)}"]`)?.focus(); } }, "用自己的話") : null),
+    saying ? h("div", { class: "say" }, area, h("button", { class: "btn sm", onclick: () => area.value.trim() && send(area.value.trim()) }, "送出")) : null);
+}
+
+// ---- reports: what the leads, the posts and the front desk said to you ----
+function since(at) {
+  const m = Math.max(0, Math.round((Date.now() - at) / 60000));
+  return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+}
+const tags = (r) => (r.tags?.length ? h("div", { class: "tags" }, r.tags.map((t) => h("span", { class: "tag" }, `#${t}`))) : null);
+/** Who said it, as a tag: the front desk, a post's holder (值班), or an office's lead. */
+const roleOf = (r) => (r.role === "desk" ? "前台" : (S.state?.offices ?? []).find((o) => o.id === r.officeId)?.standing ? "值班" : "lead");
+function faceOf(r) {
+  const m = everyone().find((x) => x.id === r.employeeId);
+  return face(m ?? { id: r.employeeId, seed: r.seed, platform: r.platform, state: "idle" }, { badge: false });
+}
+function reportRow(r) {
+  const on = S.focus?.kind === "report" && S.focus.id === r.id;
+  return h("button", { class: `report${on ? " on" : ""}`, type: "button", onclick: () => openReport(r.id) },
+    h("span", { class: `dot${r.read ? " read" : ""}`, "aria-label": r.read ? "" : "未讀" }), faceOf(r),
+    h("div", { class: "who" }, r.name, h("span", { class: "ro" }, r.role === "desk" ? "前台" : r.office ?? ""), h("span", { class: "ro" }, since(r.at))),
+    h("div", { class: "txt" }, r.text), tags(r));
+}
+function reportsList() {
+  const list = allReports();
+  const out = [h("div", { class: "sec", style: "margin-top:6px" }, "回報", S.unread ? h("span", { class: "new" }, `${S.unread} 新`) : null,
+    S.unread ? h("button", { class: "linkbtn", onclick: markAllRead }, "全部已讀") : null)];
+  if (!list.length) out.push(h("div", { class: "ro", style: "padding:8px 4px" }, "還沒有回報"));
+  out.push(...list.map(reportRow));
+  if (S.more) out.push(h("button", { class: "linkbtn", style: "align-self:center", onclick: moreReports }, "更早的回報"));
+  return out;
+}
+async function moreReports() {
+  const last = allReports().at(-1); if (!last) return;
+  try {
+    const r = await (await fetch(`/api/reports?limit=${REPORTS}&before=${last.at}`)).json();
+    S.extra.push(...(r.reports ?? [])); S.more = !!r.more; render();
+  } catch { toast("讀不到更早的回報"); }
+}
+async function markRead(ids) {
+  if (!ids.length) return;
+  for (const r of allReports()) if (ids.includes(r.id)) r.read = true;
+  S.unread = Math.max(0, S.unread - ids.length); render();
+  try { await api("/api/read", { ids }); } catch {}
+}
+async function markAllRead() {
+  const ids = allReports().filter((r) => !r.read).map((r) => r.id);
+  await markRead(ids);
+  if (S.unread) await load();
+}
+
+function viewNeeds() {
+  const out = [];
+  if (!S.needs.length) out.push(h("div", { class: "empty" }, h("b", {}, "沒有等你的事"), "有計畫要核准、要 land 或有人問問題時，會出現在這裡"));
+  else out.push(h("div", { class: "needs-grid" }, S.needs.map((n) => needCard(n))));
+  if (phone.matches) out.push(...reportsList());
+  return out;
+}
+
+// ---- plans: the live ones, then the latest; each opens its review ----
+const LIVE = new Set(["proposed", "approved", "running", "gating", "landing", "blocked"]);
+function viewPlans() {
+  const plans = [...(S.state?.plans ?? [])].sort((a, b) => (LIVE.has(b.status) - LIVE.has(a.status)) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, 30);
+  if (!plans.length) return h("div", { class: "empty" }, h("b", {}, "還沒有計畫"), "lead 擬好計畫送你核准後，會出現在這裡");
+  const officeName = (id) => (S.state.offices ?? []).find((o) => o.id === (id ?? "main"))?.name ?? "";
+  return plans.map((p) => {
+    const items = p.items ?? [], done = items.filter((i) => i.status === "done").length;
+    return h("a", { class: "planrow", href: `/review/${encodeURIComponent(p.id)}` },
+      h("div", { class: "top" }, h("span", { class: `chip ${LIVE.has(p.status) ? "c-plan" : p.status === "landed" || p.status === "done" ? "c-check" : "c-dim"}` }, p.status), officeName(p.officeId), h("span", { class: "ro" }, h("b", {}, `${done}/${items.length}`))),
+      h("div", { class: "t" }, p.title), items.length ? segments({ items: items.map((i) => ({ status: i.status, taskId: i.taskId })) }) : null);
+  });
+}
+
+// ---- the hand-off box: made once ----
+const composer = (() => {
+  const area = h("textarea", { rows: 2, placeholder: "說一件要做的事…", "aria-label": "交辦" });
+  const sel = h("select", { "aria-label": "交給誰" });
+  const btn = h("button", { class: "btn sm primary send", type: "button" }, icon(I.ask), "交辦");
+  const send = async () => {
+    const text = area.value.trim(); if (!text) { area.focus(); return; }
+    btn.disabled = true;
+    try { await api("/api/instruct", { text, office: sel.value || undefined }); area.value = ""; toast("交辦出去了"); if (S.tab === "ask") go("board"); await load(); }
+    catch (e) { toast(e.message); }
+    btn.disabled = false;
+  };
+  btn.addEventListener("click", send);
+  area.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } });
+  const el = h("div", { class: "composer" }, area, h("div", { class: "row" }, sel, h("span", { class: "ro send" }, h("span", { class: "kbd" }, "⌘↵"), " 送出"), btn));
+  return { el, sel, area };
+})();
+function fillOffices() {
+  const offices = (S.state?.offices ?? []).filter((o) => !o.group && !o.standing && o.id !== "main");
+  const want = ["", ...offices.map((o) => o.name)].join("\n");
+  if (composer.sel.dataset.have === want) return;
+  const was = composer.sel.value;
+  composer.sel.replaceChildren(h("option", { value: "" }, "交給前台（自動分派）"), offices.map((o) => h("option", { value: o.name }, o.name)));
+  composer.sel.value = offices.some((o) => o.name === was) ? was : "";
+  composer.sel.dataset.have = want;
+}
+/** Wide: under the focus area. Otherwise: the 交辦 tab. */
+function placeComposer() {
+  const home = wide.matches ? $("dock") : S.tab === "ask" ? $("floor") : null;
+  if (home && composer.el.parentElement !== home) home.append(composer.el);
+  else if (!home && composer.el.isConnected) composer.el.remove();
+}
+
+// ---- the focus area: a person, or a report ----
+function openPerson(id) { S.focus = { kind: "person", id, screen: null }; render(); pollScreen(); }
+function openReport(id) {
+  S.focus = { kind: "report", id }; render();
+  const r = allReports().find((x) => x.id === id);
+  if (r && !r.read) markRead([id]);
+}
+function closeFocus() { S.focus = null; render(); }
+async function pollScreen() {
+  const f = S.focus; if (f?.kind !== "person") return;
+  try { f.screen = await (await fetch(`/api/screen/${encodeURIComponent(f.id)}`)).json(); } catch { f.screen = { none: "讀不到 terminal" }; }
+  if (S.focus === f) { drawScreen(); clearTimeout(pollScreen.t); pollScreen.t = setTimeout(pollScreen, 2500); }
+}
+function drawScreen() {
+  const el = $("screen"), f = S.focus; if (!el || f?.kind !== "person") return;
+  const s = f.screen, atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+  el.textContent = !s ? "讀取中…" : s.none ?? s.text ?? "";
+  if (atEnd) el.scrollTop = el.scrollHeight;
+}
+const closeBtn = () => h("button", { class: "btn sm x", "aria-label": "關閉", onclick: closeFocus }, icon(I.close));
+
+function viewPerson(f) {
+  const b = board(), m = everyone(b).find((x) => x.id === f.id);
+  if (!m) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "meta" }, "這個人已經不在 office 了"), closeBtn())];
+  const office = [...b.offices, ...b.quiet].find((c) => c.members.includes(m));
+  const say = h("textarea", { rows: 1, placeholder: `對 ${m.name} 說…`, id: "say" });
+  const talk = async () => {
+    const text = say.value.trim(); if (!text) { say.focus(); return; }
+    try { await api("/api/say", { employeeId: m.id, text }); say.value = ""; toast(`跟 ${m.name} 說了`); } catch (e) { toast(e.message); }
+  };
+  say.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); talk(); } });
+  const stop = async () => { try { await api("/api/interrupt", { employeeId: m.id }); toast(`請 ${m.name} 停下來了`); } catch (e) { toast(e.message); } };
+  const keep = $("screen");
+  const scr = keep ?? h("pre", { class: "screen", id: "screen", tabindex: "0", "aria-label": `${m.name} 的 terminal` }, "讀取中…");
+  scr.className = `screen${S.wrap ? " wrap" : ""}`;
+  const emp = (S.state?.employees ?? []).find((e) => e.id === m.id);
+  return [
+    h("div", { class: "who-head" }, face(m),
+      h("div", { class: "nm" }, h("span", {}, m.name), m.tag ? h("span", { class: `chip ${tagClass(m)}` }, m.tag) : null,
+        m.state === "working" || m.state === "waiting" ? h("span", { class: "ro" }, h("b", { class: "tick", "data-since": m.since ?? "", style: `color:var(--${m.state === "waiting" ? "wait" : "work"})` }, clock(m.since))) : null),
+      h("div", { class: "btns" },
+        h("button", { class: "btn sm", onclick: () => $("say")?.focus() }, icon(I.talk), h("span", {}, "說話")),
+        m.state === "working" ? h("button", { class: "btn sm danger", onclick: stop }, icon(I.stop), h("span", {}, "停止")) : null,
+        closeBtn()),
+      h("div", { class: "meta", title: platformTitle(m.platform, m.model) }, `${platformTitle(m.platform, m.model)}${office ? ` · ${office.name}` : ""}`),
+      h("div", { class: "meta" }, m.task ? `› ${m.task.title}` : "目前沒有工作", emp?.branch ? h("span", { style: "color:var(--dim)" }, ` · ${emp.branch}`) : null)),
+    h("div", { class: "tools" }, h("span", { class: "sp" }, "terminal（唯讀，每 2.5 秒更新）"), h("button", { class: "btn sm", onclick: () => { S.wrap = !S.wrap; render(); } }, S.wrap ? "原寬" : "折行")),
+    scr,
+    h("div", { class: "sayrow" }, say, h("button", { class: "btn sm", onclick: talk }, "說")),
+  ];
+}
+
+function viewReport(f) {
+  const r = allReports().find((x) => x.id === f.id);
+  if (!r) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "meta" }, "這則回報不在最近的清單裡了"), closeBtn())];
+  return [
+    h("div", { class: "who-head" }, faceOf(r),
+      h("div", { class: "nm" }, h("span", {}, r.name), h("span", { class: "chip c-dim" }, roleOf(r)), h("span", { class: "ro" }, since(r.at))),
+      h("div", { class: "btns" }, h("button", { class: "btn sm", onclick: () => openPerson(r.employeeId) }, icon(I.talk), h("span", {}, "找他")), closeBtn()),
+      h("div", { class: "meta" }, r.office ?? ""), h("div", { class: "meta" }, new Date(r.at).toLocaleString("zh-TW", { hour12: false }))),
+    h("div", { class: "rep-full" }, tags(r), h("div", { class: "body" }, r.text)),
+  ];
+}
+
+function viewFocus() {
+  const f = S.focus;
+  if (!f) return [h("div", { class: "hint" }, h("div", {}, h("div", { style: "font-size:14px;color:var(--muted);margin-bottom:6px" }, "點平面圖上的人或右邊的回報"), "會在這裡打開"))];
+  return f.kind === "person" ? viewPerson(f) : viewReport(f);
+}
+
+// ---- navigation ----
+const TABS = [["board", "工作中"], ["needs", "待辦"], ["ask", "交辦"], ["plan", "計畫"]];
+function drawNav() {
+  const badge = (k) => (k === "needs" && S.needs.length ? h("span", { class: "badge" }, String(S.needs.length)) : null);
+  const tab = (k, label) => h("button", { class: S.tab === k ? "on" : "", "data-tab": k, onclick: () => go(k) }, icon(I[k]), label, badge(k));
+  // 對話 and 設定 still live on the full office page; they move here in the next stages.
+  const away = (label, ic, href) => h("a", { href, title: `${label}（在完整版）` }, icon(I[ic]), label);
+  $("nav").replaceChildren(h("div", { class: "mark", "aria-hidden": "true" }, "A"),
+    ...TABS.slice(0, 3).map(([k, l]) => tab(k, l)), away("對話", "chat", "/"), tab("plan", "計畫"),
+    h("div", { class: "spacer" }), away("設定", "gear", "/"));
+  $("tabbar").replaceChildren(...TABS.map(([k, l]) => tab(k, l)), away("完整版", "out", "/"));
+}
+
+function go(tab) { S.tab = tab; history.replaceState(null, "", `#${tab}`); $("floor").scrollTop = 0; render(); }
+
+// ---- drawing: each part on its own, and never the one someone is typing in ----
+function render() {
+  const b = S.state ? board() : null;
+  drawNav();
+  fillOffices();
+  const titles = { board: "工作中", needs: "待辦", ask: "交辦", plan: "計畫" };
+  $("floorhead").replaceChildren(...[h("h2", {}, titles[S.tab] ?? "工作中"), h("span", { class: "live" }, liveDot()), ...counts(b), S.tab === "board" ? legend() : null].filter(Boolean));
+  $("plive").replaceChildren(...liveDot()); $("pcounts").replaceChildren(...counts(b).filter(Boolean));
+  $("righthead").replaceChildren(h("div", { class: "sec" }, "待辦", S.needs.length ? h("b", {}, String(S.needs.length)) : null));
+
+  const floor = $("floor");
+  if (!typingIn(floor) || S.busy) {
+    const top = floor.scrollTop;
+    const notice = S.signIn ? h("div", { class: "banner" }, "這個裝置還沒登入。", h("a", { href: "/login" }, "登入"), "後再回來。")
+      : S.error ? h("div", { class: "banner" }, `${S.error}，稍後會自動重試。`) : null;
+    const v = S.tab === "needs" ? viewNeeds() : S.tab === "plan" ? viewPlans() : S.tab === "ask" ? (wide.matches ? [h("div", { class: "ro" }, "交辦框在中間那欄的下方。")] : []) : viewBoard();
+    floor.replaceChildren(...[notice, v].flat().filter(Boolean));
+    if (S.tab === "ask" && !wide.matches) floor.prepend(composer.el);
+    floor.scrollTop = top;
+  }
+
+  const right = $("right");
+  if (!typingIn(right) || S.busy) {
+    const top = right.scrollTop;
+    right.replaceChildren(...(S.needs.length ? S.needs.map((n) => needCard(n)) : [h("div", { class: "ro", style: "padding:4px" }, "沒有等你的事")]), ...reportsList());
+    right.scrollTop = top;
+  }
+
+  const fb = $("focusbody");
+  if (!typingIn(fb)) { fb.replaceChildren(...viewFocus()); drawScreen(); }
+  const opened = !!S.focus;
+  $("focus").classList.toggle("open", opened);
+  $("scrim").classList.toggle("open", opened && !wide.matches);
+  placeComposer();
+}
+$("scrim").addEventListener("click", closeFocus);
+addEventListener("keydown", (e) => { if (e.key === "Escape" && S.focus && !wide.matches) closeFocus(); });
+for (const q of [wide, phone]) q.addEventListener("change", render);
+addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t && t !== S.tab) { S.tab = t; render(); } });
+
+// The clocks tick here, not on the hub.
+setInterval(() => {
+  tick(document);
+  const ago = S.lastOk ? Math.round((Date.now() - S.lastOk) / 1000) : null;
+  for (const el of document.querySelectorAll(".livetext")) el.textContent = S.error || S.signIn ? "離線" : ago == null ? "連線中…" : ago < 6 ? "LIVE" : `${ago} 秒前`;
+}, 1000);
+
+render();
+load();
+setInterval(() => { if (!document.hidden) load(); }, EVERY);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+</script>
+</body>
+</html>

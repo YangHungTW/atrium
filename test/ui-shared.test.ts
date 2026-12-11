@@ -94,12 +94,13 @@ test("ui people: the platform badge's words and the role tag's colour", () => {
 
 test("ui pages: no HTML from text, the shared pieces used, the words in the one table", () => {
   for (const name of ["kit.html", "mock.html", "kit.js", "avatar.js", "dom.js", "needs.js", "people.js", "signals.js"]) assert.doesNotMatch(file(name), /innerHTML|outerHTML|insertAdjacentHTML/, name);
-  const m = readFileSync(join(UI, "../m.html"), "utf8");
+  const m = readFileSync(join(UI, "../app.html"), "utf8");
+  assert.doesNotMatch(m, /innerHTML|outerHTML|insertAdjacentHTML/, "app.html");
   assert.match(m, /<link rel="stylesheet" href="\/ui\/theme\.css">/);
   assert.match(m, /<script src="\/i18n\.js"><\/script>\s*<script type="module">/);
   for (const mod of ["/ui/board-model.js", "/ui/dom.js", "/ui/avatar.js", "/ui/needs.js", "/ui/kit.js"]) assert.ok(m.includes(`from "${mod}"`), mod);
-  assert.doesNotMatch(m, /--bg: #/, "/m has no tokens of its own");
-  assert.doesNotMatch(m, /function h\(|const KIND =/, "/m has no copies of the shared helpers");
+  assert.doesNotMatch(m, /--bg: #/, "/app has no tokens of its own");
+  assert.doesNotMatch(m, /function h\(|const KIND =/, "/app has no copies of the shared helpers");
   // no furniture anywhere: people and readouts (the user's call, 2026-12-11)
   assert.doesNotMatch(file("theme.css") + file("kit.js") + m, /furniture|--f-ink/);
   // /i18n.js declares `const I18N`: a global binding, never a property of globalThis, so the modules name it directly
