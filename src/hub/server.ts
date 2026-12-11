@@ -7,6 +7,7 @@
 // shown by the Atrium mod (herdr-app/ in this repository).
 import { reportsOf } from "./reports.ts";
 import { Live } from "./live.ts";
+import { Push, checkSubscription, pushNew } from "./push.ts";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -70,6 +71,7 @@ const OFFICE_PAGE = join(here, "office.html");
 // The office on a phone (/m): the board as cards, what waits for you, and a request box. It draws the
 // board with the Herdr board mod's own model.js, so both say the same about who does what.
 const APP_PAGE = join(here, "app.html");
+const SW_FILE = join(here, "sw.js");
 const BOARD_MODEL = join(here, "../../herdr-app/mods/atrium-board/model.js");
 const SCENE_SCRIPT = join(here, "office-scene.js");
 // What every new screen shares (theme.css, faces, indicators, words), a file by its plain name, and the
@@ -361,6 +363,8 @@ export interface HubHttpDeps {
   localAuth?: "session" | "trust";
   /** Opens this computer's browser at a URL: how a one-time code reaches it (POST /api/login/here). */
   openHere?: (url: string) => void;
+  /** Web Push to the browsers that subscribed; absent, /api/push says it is off. */
+  push?: Push;
   /** The addresses this computer has on its networks (default: what the system reports). */
   interfaces?: () => OwnAddress[];
   /** Where a tunnel or proxy reaches the hub from (ATRIUM_PROXIES): never taken for a device on the network. */
@@ -1013,6 +1017,12 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
         return void res.end(readFileSync(APP_PAGE));
       }
+      // The service worker that shows pushes; at the root so that it may serve every page of the office.
+      if (req.method === "GET" && url.pathname === "/sw.js") {
+        res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", "service-worker-allowed": "/", "content-security-policy": "default-src 'none'" });
+        return void res.end(readFileSync(SW_FILE));
+      }
+      if (req.method === "GET" && url.pathname === "/api/push") return json(res, 200, deps.push ? { on: true, publicKey: deps.push.publicKey, subscriptions: deps.push.list } : { on: false });
       if (req.method === "GET" && url.pathname === "/m") {
         res.writeHead(302, { location: "/app", "cache-control": "no-store" });
         return void res.end();
@@ -1103,6 +1113,24 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       const [, api, name, id] = url.pathname.split("/");
       if (api !== "api") return json(res, 404, { error: "not found" });
 
+      if (name === "push") {
+        const push = deps.push;
+        if (!push) return json(res, 503, { error: "push is off on this hub" });
+        if (id === "subscribe") {
+          const s = checkSubscription(body.subscription, String(req.headers["user-agent"] ?? "").slice(0, 120));
+          if (typeof s === "string") return json(res, 400, { error: s });
+          push.subscribe(s);
+          return json(res, 200, { ok: true, subscriptions: push.list });
+        }
+        if (id === "unsubscribe") { push.unsubscribe(String(body.endpoint ?? body.id ?? "")); return json(res, 200, { ok: true, subscriptions: push.list }); }
+        if (id === "test") {
+          const only = String(body.endpoint ?? body.id ?? "");
+          if (!only || !push.has(only) && !push.list.some((x) => x.id === only)) return json(res, 404, { error: "this browser has not subscribed" });
+          const zh = hub.settings.language === "zh-TW";
+          return json(res, 200, await push.send({ title: "Atrium", body: zh ? "推播開好了：有事等你時，會這樣通知。" : "Push works: this is how you will hear that something waits on you.", tag: "test", url: "/app#needs" }, { only }));
+        }
+        return json(res, 404, { error: "not found" });
+      }
       if (name === "term" && id === "in") { terminals.write(String(body.stream ?? ""), Buffer.from(String(body.data ?? ""), "base64")); return json(res, 200, { ok: true }); }
       if (name === "term" && id === "size") { terminals.resize(String(body.stream ?? ""), body.cols, body.rows); return json(res, 200, { ok: true }); }
       if (name === "needs" && id === "answer") { await answerNeed(hub, String(body.id ?? ""), String(body.text ?? "")); return json(res, 200, { ok: true }); }
@@ -1352,7 +1380,10 @@ function startMain(): void {
 
   const plugins = new Plugins({ store, connections, signOut: (id) => oauth.revoke(id) });
   const openHere = hereOpener(process.env.ATRIUM_LOGIN_OPEN);
-  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: PROXIES, oauth, callbacks: CALLBACKS, restart: { label: launchdLabel(), stop },
+  // Web Push: its key and the browsers that subscribed are kept in the store. ATRIUM_PUSH_SUBJECT: the
+  // mailto: or https: the push services may write to about the hub's requests (a generic one if unset).
+  const push = new Push({ store, subject: process.env.ATRIUM_PUSH_SUBJECT || undefined });
+  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: PROXIES, oauth, callbacks: CALLBACKS, restart: { label: launchdLabel(), stop }, push,
     // A one-time code reaches this computer's browser only: in the URL it is opened at.
     openHere });
 
@@ -1400,6 +1431,21 @@ function startMain(): void {
     setInterval(look, 30_000).unref();
   }
 
+  /** Push to the subscribed browsers what newly waits on the user (push.ts PUSHED): once per thing, nothing old at start. */
+  function watchPush(): void {
+    const told = new Set(needs(hub).map((n) => n.id));
+    let timer: NodeJS.Timeout | undefined, busy = false;
+    const look = async () => {
+      timer = undefined;
+      if (busy) { timer = setTimeout(look, 1500); return; }
+      busy = true;
+      try { await pushNew(push, needs(hub), told, hub.settings.language === "zh-TW"); } catch (err: any) { console.error(`push: ${err?.message ?? err}`); }
+      busy = false;
+    };
+    hub.on(() => { timer ??= setTimeout(look, 1500); });
+    setInterval(() => void look(), 30_000).unref();
+  }
+
   server.listen(PORT, listening, async () => {
     console.log(`Atrium hub listening on ${hubUrl}${login.open ? " and to other computers, which sign in" : login.waitsForTwoStep ? " and to other computers, told to wait for two-step verification to be set up on this computer" : ""} (data: ${DATA_DIR}, projects: ${PROJECTS})`);
     try { openHereAtStart(login, PORT, openHere); } catch (err: any) { console.error(`a browser on this computer could not be opened to sign in: ${err?.message ?? err}`); }
@@ -1407,6 +1453,7 @@ function startMain(): void {
     setInterval(() => void hub.refreshAccounts(), ACCOUNTS_EVERY_MS).unref();
     await hub.restore();
     watchNeeds();
+    watchPush();
     setInterval(() => { try { hub.sweep(); } catch (e: any) { console.error(`sweep: ${e?.message ?? e}`); } }, SWEEP_EVERY_MS).unref();
   });
 

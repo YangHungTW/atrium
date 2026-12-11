@@ -116,6 +116,13 @@ textarea { resize: vertical; min-height: 40px; }
 .planrow .t { font-weight: 600; font-size: 13.5px; }
 .needs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; align-items: start; }
 
+/* ---- push: one bell, its state in words; a small menu while it is on ---- */
+.pushctl { position: relative; margin-left: auto; }
+.pushctl > button { display: inline-flex; align-items: center; gap: 5px; background: none; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 12px; min-height: 32px; padding: 0 9px; white-space: nowrap; }
+.pushctl > button.on { color: var(--work); border-color: color-mix(in srgb, var(--work) 40%, transparent); }
+.pushctl > button svg.i { width: 15px; height: 15px; }
+.pushctl .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 25; width: 240px; border: 1px solid var(--line2); border-radius: 10px; background: var(--card2); box-shadow: 0 12px 30px rgba(0,0,0,.35); padding: 10px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.pushctl .menu .btn { width: 100%; }
 .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 30; background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 22px; font-size: 13.5px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 86vw; }
 .toast.show { opacity: 1; }
 .scrim { display: none; }
@@ -155,7 +162,7 @@ textarea { resize: vertical; min-height: 40px; }
 </head>
 <body>
 <div class="app" id="app">
-  <header class="phead"><h1>Atrium</h1><span class="live" id="plive"></span><span id="pcounts"></span></header>
+  <header class="phead"><h1>Atrium</h1><span class="live" id="plive"></span><span id="pcounts"></span><span id="ppush"></span></header>
   <aside class="nav" id="nav"></aside>
   <section class="col floor"><div class="col-head" id="floorhead"></div><div class="col-body" id="floor"></div></section>
   <section class="col focus" id="focus"><div id="focusbody" style="display:flex;flex-direction:column;flex:1;min-height:0"></div><div id="dock"></div></section>
@@ -202,6 +209,8 @@ const I = {
   stop: "M7 7h10v10H7z",
   close: "M6 6l12 12M18 6L6 18",
   out: "M14 4h6v6|M20 4l-9 9|M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
+  bell: "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z|M10 20.5a2.2 2.2 0 0 0 4 0",
+  belloff: "M6 16V11a6 6 0 0 1 9.5-4.9|M18 11v5l1.5 2H8|M10 20.5a2.2 2.2 0 0 0 4 0|M4 4l16 16",
 };
 
 function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2200); }
@@ -292,7 +301,7 @@ function counts(b) {
 function liveDot() {
   const off = S.error || S.signIn;
   const ago = S.lastOk ? Math.round((Date.now() - S.lastOk) / 1000) : null;
-  return [led(off ? "wait" : "work", !off), h("span", { class: "livetext" }, off ? "離線" : ago == null ? "連線中…" : ago < 6 ? "LIVE" : `${ago} 秒前`)];
+  return [led(off ? "wait" : "work", !off), h("span", { class: "livetext" }, off ? "離線" : ago == null ? "連線中…" : ago < 6 || live.open ? "LIVE" : `${ago} 秒前`)];
 }
 
 function viewBoard() {
@@ -510,6 +519,62 @@ function viewFocus() {
   return f.kind === "person" ? viewPerson(f) : viewReport(f);
 }
 
+// ---- push: what waits on you reaches this device while no page is open (push.ts, /sw.js) ----
+const P = { state: "unknown", reg: null, sub: null, key: null, menu: false, busy: false };
+const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const keyBytes = (k) => Uint8Array.from(atob(k.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const sameKey = (sub, key) => { const a = sub?.options?.applicationServerKey; if (!a || !key) return true; const x = new Uint8Array(a), y = keyBytes(key); return x.length === y.length && x.every((v, i) => v === y[i]); };
+
+async function pushInit() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) { P.state = ios && !standalone() ? "home" : "none"; return render(); }
+  try {
+    const info = await (await fetch("/api/push")).json();
+    if (!info.on) { P.state = "off-hub"; return render(); }
+    P.key = info.publicKey;
+    P.reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    await navigator.serviceWorker.ready;
+    P.sub = await P.reg.pushManager.getSubscription();
+    // A subscription made with another key of the hub's is of no use: made again with this one.
+    if (P.sub && !sameKey(P.sub, P.key)) { await P.sub.unsubscribe(); P.sub = null; }
+    if (P.sub) await api("/api/push/subscribe", { subscription: P.sub.toJSON() }).catch(() => {}); // the hub may have dropped it
+    P.state = P.sub ? "on" : Notification.permission === "denied" ? "denied" : "off";
+  } catch { P.state = "none"; }
+  render();
+}
+async function pushOn() {
+  if (P.busy) return;
+  P.busy = true; render();
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { P.state = perm === "denied" ? "denied" : "off"; toast("沒有開啟通知"); return; }
+    P.sub = await P.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(P.key) });
+    await api("/api/push/subscribe", { subscription: P.sub.toJSON() });
+    P.state = "on"; P.menu = false; toast("推播開好了，有事等你時會通知這個裝置");
+  } catch (e) { toast(e.message || "開不了推播"); }
+  finally { P.busy = false; render(); }
+}
+async function pushOff() {
+  try { if (P.sub) { await api("/api/push/unsubscribe", { endpoint: P.sub.endpoint }); await P.sub.unsubscribe(); } P.sub = null; P.state = "off"; P.menu = false; toast("這個裝置不再收推播"); }
+  catch (e) { toast(e.message); }
+  render();
+}
+async function pushTest() {
+  try { const r = await api("/api/push/test", { endpoint: P.sub.endpoint }); toast(r.sent ? "送出了，幾秒內會收到" : "推播服務沒有收下，等一下再試"); }
+  catch (e) { toast(e.message); }
+}
+function pushCtl() {
+  const why = { home: "iPhone 要先「加入主畫面」，從主畫面打開才能收推播。", none: "這個瀏覽器不能收推播。", denied: "通知被瀏覽器擋住了：到瀏覽器或系統設定裡，允許這個網站的通知。", "off-hub": "這個 hub 沒有開推播。" }[P.state];
+  if (P.state === "unknown") return h("span", {});
+  const on = P.state === "on";
+  const label = on ? "推播開著" : P.state === "off" ? "開啟推播" : "推播";
+  const btn = h("button", { type: "button", class: on ? "on" : "", "aria-expanded": String(P.menu), onclick: () => { if (P.state === "off" && !P.menu) return pushOn(); P.menu = !P.menu; render(); } }, icon(on ? I.bell : I.belloff), P.busy ? "…" : label);
+  const menu = P.menu ? h("div", { class: "menu" },
+    on ? [h("div", {}, "有人問你、等你、卡住，或有計畫要核准、可以合併時，會通知這個裝置。"), h("button", { class: "btn sm", onclick: pushTest }, "送一則測試"), h("button", { class: "btn sm danger", onclick: pushOff }, "關閉這個裝置的推播")]
+      : [h("div", {}, why ?? ""), P.state === "off" ? h("button", { class: "btn sm primary", onclick: pushOn }, "開啟推播") : null]) : null;
+  return h("div", { class: "pushctl" }, btn, menu);
+}
+
 // ---- navigation ----
 const TABS = [["board", "工作中"], ["needs", "待辦"], ["ask", "交辦"], ["plan", "計畫"]];
 function drawNav() {
@@ -533,7 +598,8 @@ function render() {
   const titles = { board: "工作中", needs: "待辦", ask: "交辦", plan: "計畫" };
   $("floorhead").replaceChildren(...[h("h2", {}, titles[S.tab] ?? "工作中"), h("span", { class: "live" }, liveDot()), ...counts(b), S.tab === "board" ? legend() : null].filter(Boolean));
   $("plive").replaceChildren(...liveDot()); $("pcounts").replaceChildren(...counts(b).filter(Boolean));
-  $("righthead").replaceChildren(h("div", { class: "sec" }, "待辦", S.needs.length ? h("b", {}, String(S.needs.length)) : null));
+  $("righthead").replaceChildren(h("div", { class: "sec" }, "待辦", S.needs.length ? h("b", {}, String(S.needs.length)) : null), pushCtl());
+  $("ppush").replaceChildren(pushCtl());
 
   const floor = $("floor");
   if (!typingIn(floor) || S.busy) {
@@ -561,6 +627,7 @@ function render() {
   placeComposer();
 }
 $("scrim").addEventListener("click", closeFocus);
+addEventListener("click", (e) => { if (P.menu && !e.target.closest(".pushctl")) { P.menu = false; render(); } });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && S.focus && !wide.matches) closeFocus(); });
 for (const q of [wide, phone]) q.addEventListener("change", render);
 addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t && t !== S.tab) { S.tab = t; render(); } });
@@ -569,12 +636,13 @@ addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t &
 setInterval(() => {
   tick(document);
   const ago = S.lastOk ? Math.round((Date.now() - S.lastOk) / 1000) : null;
-  for (const el of document.querySelectorAll(".livetext")) el.textContent = S.error || S.signIn ? "離線" : ago == null ? "連線中…" : ago < 6 ? "LIVE" : `${ago} 秒前`;
+  for (const el of document.querySelectorAll(".livetext")) el.textContent = S.error || S.signIn ? "離線" : ago == null ? "連線中…" : ago < 6 || live.open ? "LIVE" : `${ago} 秒前`;
 }, 1000);
 
 render();
 load();
 listen();
+pushInit();
 // The heartbeat takes one sample every 3 s, whenever the state came: the line moves at one pace.
 setInterval(() => { if (S.state && !document.hidden) { beat(); if (S.tab === "board" && !typingIn($("floor"))) render(); } }, EVERY);
 let asked = Date.now();
