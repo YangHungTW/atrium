@@ -487,6 +487,9 @@ function render() {
     if (!await ask((open ? "You have " + open + " comment(s) that were not sent back. " : "") + "Merge branch " + p.branch + " into your checkout now?")) return;
     act(() => api("/api/land", { planId }), "Landed: the plan's work is in your checkout.");
   });
+  // The branch moved after its gate passed: Land waits for the gate to pass on what would land.
+  const regate = h("button", { class: "primary", disabled: busy }, "Run the gate again");
+  regate.addEventListener("click", () => act(() => api("/api/gate", { planId }), "The gate is running on the branch as it is now. Land is pressable once it passes."));
   const pr = p.pr;
   const openPr = h("button", { disabled: busy }, "Open pull request");
   openPr.addEventListener("click", async () => {
@@ -518,6 +521,7 @@ function render() {
           h("span", { class: "wide" }, seg([[false, "Unified"], [true, "Side by side"]], prefs.split, (v) => { prefs.split = v; save("atrium-review-prefs", prefs); render(); })),
           review.canPr && !landed ? openPr : null,
           pr?.state === "open" && p.status === "done" && pr.mergeable === true && pr.checks !== "failing" && pr.checks !== "pending" && pr.review !== "changes_requested" ? mergePr : null,
+          !landed && pr?.state !== "open" && review.canRegate ? regate : null,
           !landed && pr?.state !== "open" ? land : null,
           !landed && review.landBlocked ? h("p", { class: "land-why", role: "note" }, review.landBlocked) : null))),
     h("div", { class: "layout" },

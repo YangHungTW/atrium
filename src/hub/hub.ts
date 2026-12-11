@@ -16,7 +16,7 @@ import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
 import { ahead, branchExists, clashes, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged, type GitResult } from "./git.ts";
-import { nothingToLand } from "./review.ts";
+import { gateOutdated, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import type { PluginSkillView } from "./plugins.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
@@ -2048,12 +2048,18 @@ export class Hub {
     return { passed: results.length > 0 && results.every((r) => r.exitCode === 0), results };
   }
 
-  /** The user runs a failed gate again, optionally with a corrected command. */
+  /**
+   * The user runs a failed gate again, optionally with a corrected command; or a passed one whose
+   * plan's branch got commits since (gateOutdated), on the same command, so that what lands is what
+   * passed. The guard is unchanged: landing still needs the gate passed on the commit that goes out.
+   */
   rerunGate(planId: string, gate?: string): void {
     const plan = this.#plans.get(planId);
     if (!plan) throw new Error(`unknown plan ${planId}`);
-    if (plan.status !== "blocked" || plan.gateRun?.status !== "failed") throw new Error("this plan has no failed gate to run again");
-    if (gate?.trim()) plan.gate = gate.trim();
+    const failed = plan.status === "blocked" && plan.gateRun?.status === "failed";
+    const outdated = plan.status === "done" && !plan.landed?.at && plan.pr?.state !== "open" && Boolean(gateOutdated(plan));
+    if (!failed && !outdated) throw new Error(plan.status === "done" && plan.gateRun?.status === "passed" ? "the gate already passed on what would land: there is nothing to run again" : "this plan has no failed gate to run again");
+    if (failed && gate?.trim()) plan.gate = gate.trim();
     this.#startGate(plan);
   }
 
