@@ -94,6 +94,8 @@ h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-tra
 button.off { opacity: 0.6; border-style: dashed; cursor: not-allowed; }
 .signin-reason { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .actions > * + * { margin-top: 8px; }
+.skill-text > summary { cursor: pointer; color: var(--accent); }
+.skill-text pre { margin-top: 6px; max-height: 360px; overflow: auto; }
 .confirm { border: 1px solid var(--bad); border-radius: 10px; padding: 12px; background: var(--bad-bg); min-width: 0; }
 .confirm > * + * { margin-top: 8px; }
 .confirm ul { margin: 4px 0 0; padding-left: 20px; }
@@ -641,10 +643,10 @@ async function previewPlugin() {
       const url = /^https?:\/\//i.test(typed) ? typed : "https://" + typed;
       const r = await api("/api/plugins/github-preview", { url });
       plugin = r.marketplace ? { marketplace: r, error: null, reading: false }
-        : { preview: r.preview, digest: r.digest, from: { github: url, sha: r.sha }, at: r, error: null, reading: false };
+        : { preview: r.preview, digest: r.digest, taken: r.taken || [], from: { github: url, sha: r.sha }, at: r, error: null, reading: false };
     } else {
       const r = await api("/api/plugins/preview", { path: typed });
-      plugin = { preview: r.preview, digest: r.digest, from: { folder: typed }, error: null, reading: false };
+      plugin = { preview: r.preview, digest: r.digest, taken: r.taken || [], from: { folder: typed }, error: null, reading: false };
     }
   } catch (e) { plugin = { preview: null, error: refusedText(e), reading: false }; }
   render();
@@ -693,27 +695,87 @@ function pluginPermission(p) {
     p.scopes.length ? h("div", { class: "small" }, h("span", { class: "lbl" }, "Access it asks for (OAuth scopes):"), p.scopes.map((x, i) => [i ? ", " : "", own(x, "code")])) : null);
 }
 
-/** Add the ticked servers of the plugin previewed, with what was typed: each a connection with every tool closed. */
+/** Add the ticked servers and skills of the plugin previewed, with what was typed: each server a connection with every tool closed. */
 function addPlugin() {
-  const p = plugin.preview, names = p.servers.map((s) => s.name).filter(ticked);
+  const p = plugin.preview, names = p.servers.map((s) => s.name).filter(ticked), skills = skillPicks(p).picks;
   const fields = Object.fromEntries([...drafts].filter(([k]) => k.startsWith("plugin-value:")).map(([k, v]) => [k.slice(13), v]));
-  act("plugin", () => api("/api/plugins/add", { from: plugin.from, digest: plugin.digest, servers: names, fields }).then((r) => {
+  act("plugin", () => api("/api/plugins/add", { from: plugin.from, digest: plugin.digest, servers: names, skills, fields }).then((r) => {
     for (const s of r.added.servers) shown.add(s.connectionId);
     for (const k of [...drafts.keys()]) if (k.startsWith("plugin-")) drafts.delete(k);
     plugin = { preview: null, error: null, reading: false };
     return r;
-  }), "Added. Its servers are under Connected, every tool closed: open the ones you want on each card.");
+  }), names.length ? "Added. Its servers are under Connected, every tool closed: open the ones you want on each card."
+    : "Added. Its skills are given to no office yet: tick the offices on the plugin below.");
+}
+
+/** A skill's name in the office: lowercase, digits and dashes, at most 40 (as the hub takes it). */
+const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const skillSlug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "");
+/** The name first offered for a plugin's skill: its own, or <plugin>-<its name> when that is taken or not one the office takes. */
+function skillNameFor(pluginName, s, taken) {
+  const own = s.suggested || s.name;
+  return SKILL_NAME.test(own) && !taken.includes(own) ? own : skillSlug(pluginName + "-" + own);
+}
+/** Why a skill cannot be added under `name`: not a name, or one a skill of the office has already. */
+function skillNameProblem(name, taken) {
+  if (!SKILL_NAME.test(name)) return "Lowercase letters, digits and dashes, at most 40: rename it to add it.";
+  if (taken.includes(name)) return tr("The name " + name + " is already used by another skill: rename it to add it.");
+  return null;
+}
+/**
+ * The skills of the preview with the name each would have, why it cannot be ticked (if so), and
+ * those ticked that can be added (`picks`). None is ticked until the user ticks it; two ticked
+ * under one name are both held back until one is renamed.
+ */
+function skillPicks(p) {
+  const taken = plugin.taken || [];
+  const rows = (p.skills || []).map((s) => {
+    const name = drafts.get("plugin-skill-name:" + s.path) ?? skillNameFor(p.name, s, taken);
+    const problem = s.usable ? skillNameProblem(name, taken) : null;
+    return { s, name, problem, clash: s.usable && taken.includes(s.suggested || s.name), ticked: s.usable && !problem && drafts.get("plugin-skill:" + s.path) === "1" };
+  });
+  for (const r of rows) if (r.ticked && rows.some((x) => x !== r && x.ticked && x.name === r.name)) r.twice = true;
+  return { rows, picks: rows.filter((r) => r.ticked && !r.twice).map((r) => ({ path: r.s.path, name: r.name })) };
+}
+
+/** A skill's whole text, folded away until opened: a third party's words, shown as they are. */
+const skillText = (label, body) => h("details", { class: "skill-text small" }, h("summary", {}, label), h("pre", { class: "own" }, body));
+
+/** One skill of the preview: ticked to add it (never at first), its name (renamed when taken), what it says, and its text. */
+function pluginSkill(r) {
+  const { s } = r, nameKey = "plugin-skill-name:" + s.path;
+  const box = h("input", { type: "checkbox", checked: r.ticked, disabled: !D.local || !s.usable || Boolean(r.problem) });
+  box.addEventListener("change", () => { drafts.set("plugin-skill:" + s.path, box.checked ? "1" : "0"); render(); });
+  const rename = s.usable && (r.name !== s.name || drafts.has(nameKey) || r.problem);
+  let field = null;
+  if (rename) {
+    field = h("input", { type: "text", autocomplete: "off", spellcheck: "false", value: r.name, "aria-label": tr("Name in the office"), disabled: !D.local });
+    field.addEventListener("input", () => drafts.set(nameKey, field.value.trim()));
+    field.addEventListener("change", () => render());
+  }
+  return h("li", { class: "plugin-item" },
+    h("label", { class: "row pick-server" + (s.usable ? "" : " off") }, box, h("strong", { class: "own" }, s.name), pill("skill"), s.usable ? null : pill("cannot be added", "bad")),
+    s.description ? h("div", { class: "muted small own" }, s.description) : null,
+    s.usable ? null : h("div", { class: "small" }, h("span", { class: "lbl" }, "Why:"), own(s.why)),
+    r.clash ? h("div", { class: "note warn small" }, tr("The name " + (s.suggested || s.name) + " is already used by another skill: it can be added only under another name.")) : null,
+    rename ? h("div", { class: "row small" }, h("span", { class: "lbl" }, "Name in the office:"), field) : null,
+    r.problem ? h("div", { class: "note warn small" }, r.problem) : null,
+    r.twice ? h("div", { class: "note warn small" }, "Two ticked skills have this name: rename one of them.") : null,
+    s.usable ? skillText(tr("Full text (" + s.chars + " characters)"), s.body) : null);
 }
 
 /** A plugin's preview in three parts: the remote MCP servers it adds, what it leaves out and why, and what they would use; then adding the ticked ones. */
 function pluginPreview(p) {
-  const names = p.servers.map((s) => s.name).filter(ticked);
+  const names = p.servers.map((s) => s.name).filter(ticked), skills = skillPicks(p), count = names.length + skills.picks.length;
   return h("div", { class: "plugin-preview" },
     h("div", { class: "row" }, h("h2", {}, p.displayName), p.version ? h("span", { class: "pill own" }, "v" + p.version) : null, pill(FORMATS[p.format] || p.format)),
     plugin.at ? h("div", { class: "small at" }, h("span", { class: "lbl" }, "Read at commit"), commitLink(plugin.at, plugin.at.sha), " ", h("span", { class: "muted" }, "(what is added is this commit, whatever the branch does later)")) : null,
     p.description ? h("div", { class: "muted small own" }, p.description) : null,
     h("section", { class: "plugin-part" }, h("h4", {}, "Remote MCP servers it would add (" + p.servers.length + ")"),
       p.servers.length ? h("ul", { class: "plugin-list" }, p.servers.map(pluginServer)) : h("div", { class: "muted small" }, "None: this plugin adds no remote MCP server.")),
+    p.skills?.length ? h("section", { class: "plugin-part plugin-skills" }, h("h4", {}, "Skills it could add (" + p.skills.length + ")"),
+      h("div", { class: "muted small" }, "Only the text of each SKILL.md is read: files beside it are never fetched or run. None is added unless you tick it. Agents are given a skill as a third party's text, in the offices that may use this plugin's connection (a plugin of skills alone: the offices you tick on it once added)."),
+      h("ul", { class: "plugin-list" }, skills.rows.map(pluginSkill))) : null,
     h("section", { class: "plugin-part" }, h("h4", {}, "Left out, and why (" + p.skipped.length + ")"),
       p.skipped.length ? h("ul", { class: "plugin-list" }, p.skipped.map((s) => h("li", { class: "plugin-item" },
         s.part === "mcp" ? h("label", { class: "row pick-server off" }, h("input", { type: "checkbox", disabled: true }), own(s.name, "code")) : own(s.name, "code"),
@@ -723,9 +785,9 @@ function pluginPreview(p) {
       p.permissions.length ? h("ul", { class: "plugin-list" }, p.permissions.map(pluginPermission)) : h("div", { class: "muted small" }, "Nothing: no server would be added."),
       h("div", { class: "muted small" }, "Which tools a server offers is known only once it is connected; every tool starts closed until you open it.")),
     h("div", { class: "note small" }, "This is a preview only: nothing has been added."),
-    p.servers.length ? h("div", { class: "row" },
-      h("button", { class: "primary", disabled: !names.length || busy === "plugin", onclick: addPlugin }, busy === "plugin" ? "Adding…" : names.length ? "Add the " + names.length + " ticked" : "Tick a server to add"),
-      h("span", { class: "muted small why-off" }, "Each becomes a connection under Connected, open to no office, every tool closed.")) : null);
+    p.servers.length || p.skills?.length ? h("div", { class: "row" },
+      h("button", { class: "primary", disabled: !count || busy === "plugin", onclick: addPlugin }, busy === "plugin" ? "Adding…" : count ? "Add the " + count + " ticked" : p.skills?.length ? "Tick a server or a skill to add" : "Tick a server to add"),
+      p.servers.length ? h("span", { class: "muted small why-off" }, "Each becomes a connection under Connected, open to no office, every tool closed.") : null) : null);
 }
 
 /** Cursor's official plugins: one press reads their list (github.com/cursor/plugins), like typing its address. */
@@ -810,8 +872,58 @@ function whyPluginUpdateHere() {
   return "Checking a plugin for updates and updating it are done on the Mac that runs Atrium (" + (D?.computer || "") + "): open " + localAddress() + " there.";
 }
 
-/** How the newer version differs: what an update would do, server by server. */
-function pluginDiff(d) {
+/** What the user ticked of a newer version's skills: changes to take, and new skills to add (with their names). */
+function skillUpdate(p, got) {
+  const key = "plugin-upskill:" + p.id + ":", taken = (D.plugins || []).flatMap((x) => (x.skills || []).map((k) => k.name));
+  const newer = (path) => (got.skills || []).find((s) => s.path === path);
+  return {
+    key, newer,
+    nameOf: (path) => drafts.get(key + "name:" + path) ?? skillNameFor(p.name, newer(path) || { name: path.split("/")[1] || "skill" }, taken),
+    accept: (got.diff.skills?.changed || []).filter((n) => drafts.get(key + "accept:" + n) === "1"),
+    add() { return (got.diff.skills?.added || []).filter((x) => drafts.get(key + "add:" + x) === "1").map((x) => ({ path: x, name: this.nameOf(x) })); },
+  };
+}
+
+/** A box ticked in the update's differences, none at first. */
+function updateBox(k, label) {
+  const box = h("input", { type: "checkbox", checked: drafts.get(k) === "1" });
+  box.addEventListener("change", () => { drafts.set(k, box.checked ? "1" : "0"); render(); });
+  return h("label", { class: "row pick-server" }, box, label);
+}
+
+/** How a newer version's skills differ: a change taken only when ticked, a new one added only when ticked (under a name), one gone removed. */
+function skillDiff(d, p, got) {
+  if (!d.skills || !p || !got) return [];
+  const u = skillUpdate(p, got);
+  return [
+    d.skills.changed.map((n) => {
+      const mine = (p.skills || []).find((k) => k.name === n), next = mine ? u.newer(mine.path) : null;
+      return h("li", { class: "plugin-item" },
+        h("div", {}, h("strong", { class: "own" }, n), " ", pill("skill"), " ", pill("changed", "warn")),
+        next?.description ? h("div", { class: "muted small own" }, next.description) : null,
+        updateBox(u.key + "accept:" + n, "Take the new text"),
+        h("div", { class: "muted small" }, "Not ticked, it keeps the text it has now."),
+        next ? skillText(tr("New text (" + next.chars + " characters)"), next.body) : null,
+        mine ? skillText("Text now", mine.body) : null);
+    }),
+    d.skills.removed.map((n) => h("li", { class: "plugin-item" }, h("div", {}, h("strong", { class: "own" }, n), " ", pill("skill"), " ", pill("no longer in it", "bad")),
+      h("div", { class: "muted small" }, "Updating removes this skill."))),
+    d.skills.added.map((path) => {
+      const next = u.newer(path), nameKey = u.key + "name:" + path;
+      const field = h("input", { type: "text", autocomplete: "off", spellcheck: "false", value: u.nameOf(path), "aria-label": tr("Name in the office") });
+      field.addEventListener("input", () => drafts.set(nameKey, field.value.trim()));
+      return h("li", { class: "plugin-item" },
+        h("div", {}, h("strong", { class: "own" }, next?.name || path), " ", pill("skill"), " ", pill("new in it")),
+        next?.description ? h("div", { class: "muted small own" }, next.description) : null,
+        updateBox(u.key + "add:" + path, "Add this skill"),
+        h("div", { class: "row small" }, h("span", { class: "lbl" }, "Name in the office:"), field),
+        next ? skillText(tr("Full text (" + next.chars + " characters)"), next.body) : null);
+    }),
+  ];
+}
+
+/** How the newer version differs: what an update would do, server by server, then skill by skill. */
+function pluginDiff(d, p, got) {
   const names = (xs) => xs.map((x, i) => [i ? ", " : "", own(x, "code")]);
   return h("ul", { class: "plugin-list" },
     d.changed.map((c) => h("li", { class: "plugin-item" },
@@ -828,7 +940,52 @@ function pluginDiff(d) {
     d.removed.map((n) => h("li", { class: "plugin-item" }, h("div", {}, h("strong", { class: "own" }, n), " ", pill("no longer in it", "bad")),
       h("div", { class: "muted small" }, "Updating disconnects it; it is kept, not deleted."))),
     d.added.map((n) => h("li", { class: "plugin-item" }, h("div", {}, h("strong", { class: "own" }, n), " ", pill("new in it")),
-      h("div", { class: "muted small" }, "Not added by updating: preview the plugin again to add it."))));
+      h("div", { class: "muted small" }, "Not added by updating: preview the plugin again to add it."))),
+    skillDiff(d, p, got));
+}
+
+/** Plugins asked about before being removed: the block in the card says what goes with each. */
+const pluginRemoving = new Set();
+
+/** Why removing a plugin, or choosing who is given its skills, cannot be done from here. */
+function whyPluginRemoveHere() {
+  return "Removing a plugin, and choosing who is given its skills, are done on the Mac that runs Atrium (" + (D?.computer || "") + "): open " + localAddress() + " there.";
+}
+
+/** The block that asks before a plugin is removed: the connections deleted with it (and what signs them in), and its skills. */
+function removeBlock(p) {
+  if (!pluginRemoving.has(p.id)) return null;
+  const conns = p.servers.map((x) => D.connections.find((c) => c.id === x.connectionId)).filter(Boolean), skills = p.skills || [];
+  const yes = () => { pluginRemoving.delete(p.id); act("remove:" + p.id, () => api("/api/plugins/remove", { id: p.id }), "Removed, with its connections and skills."); };
+  return h("div", { class: "confirm", role: "alertdialog" },
+    h("strong", {}, tr("Remove the plugin " + p.displayName + "?")),
+    conns.length ? h("div", {}, "These connections are deleted with it, and what signs them in:", h("ul", {}, conns.map((c) => h("li", { class: "own" }, c.name)))) : h("div", {}, "It has no connection."),
+    skills.length ? h("div", {}, "These skills are removed with it:", h("ul", {}, skills.map((k) => h("li", { class: "own" }, k.name)))) : null,
+    h("div", { class: "muted small" }, "It cannot be undone: to use the plugin again, preview it and add it again."),
+    h("div", { class: "row" },
+      h("button", { class: "small danger", onclick: yes }, "Yes, remove"),
+      h("button", { class: "small", onclick: () => { pluginRemoving.delete(p.id); render(); } }, "Cancel")));
+}
+
+/**
+ * Who is given the skills of a plugin without connections: the offices ticked here, none at
+ * first. One with connections gives them where its connections are open, said instead.
+ */
+function skillOffices(p) {
+  if (!p.skills?.length) return null;
+  if (p.servers.some((x) => !x.removed)) return h("div", { class: "muted small" }, "Its skills are given to the offices its connections are open to.");
+  const on = p.offices || [], working = busy === "offices:" + p.id;
+  const set = (id, yes) => act("offices:" + p.id, () => api("/api/plugins/offices", { id: p.id, offices: yes ? [...new Set([...on, id])] : on.filter((x) => x !== id) }), null);
+  const boxes = D.offices.filter((o) => !o.group).map((o) => {
+    const box = h("input", { type: "checkbox", checked: on.includes(o.id), disabled: !D.local || working });
+    box.addEventListener("change", () => set(o.id, box.checked));
+    return h("label", { class: "pick" + (D.local ? "" : " off") }, box, h("span", { class: "own" }, o.name));
+  });
+  return h("div", { class: "small skill-offices" },
+    h("span", { class: "lbl" }, "Offices given its skills:"),
+    // Away from this Mac the boxes are drawn off: why, and what to do, is said beside Remove plugin below.
+    h("div", { class: "row" }, boxes),
+    on.length ? null : h("div", { class: "muted" }, "No office is given its skills yet."));
 }
 
 /** One plugin added: where it is from, the commit it is at, when it was last checked, and its update, if there is one. */
@@ -839,12 +996,15 @@ function installedPlugin(p) {
     pluginChecks.set(p.id, r);
     return api("/api/connections");
   }, null);
-  const update = () => act("check:" + p.id, () => api("/api/plugins/update", { id: p.id, sha: got.latestSha, fields: Object.fromEntries([...drafts].filter(([k]) => k.startsWith(key)).map(([k, v]) => [k.slice(key.length), v])) }).then((r) => {
-    pluginChecks.delete(p.id);
-    for (const k of [...drafts.keys()]) if (k.startsWith(key)) drafts.delete(k);
-    for (const a of r.updated.again) shown.add(a.connectionId);
-    return r;
-  }), "Updated. Changed servers have every tool closed again: fill in their values or sign in again on their cards.");
+  const update = () => {
+    const u = skillUpdate(p, got), skills = { accept: u.accept, add: u.add() };
+    act("check:" + p.id, () => api("/api/plugins/update", { id: p.id, sha: got.latestSha, skills, fields: Object.fromEntries([...drafts].filter(([k]) => k.startsWith(key)).map(([k, v]) => [k.slice(key.length), v])) }).then((r) => {
+      pluginChecks.delete(p.id);
+      for (const k of [...drafts.keys()]) if (k.startsWith(key) || k.startsWith(u.key)) drafts.delete(k);
+      for (const a of r.updated.again) shown.add(a.connectionId);
+      return r;
+    }), "Updated. Changed servers have every tool closed again: fill in their values or sign in again on their cards.");
+  };
   const working = busy === "check:" + p.id, s = p.source;
   return h("li", { class: "plugin-item installed", "data-pid": p.id },
     h("div", { class: "row" }, h("strong", { class: "own" }, p.displayName), locked(p) ? pill("locked", "ok") : null),
@@ -853,19 +1013,24 @@ function installedPlugin(p) {
       : own(s.path, "code")),
     h("div", { class: "small" }, h("span", { class: "lbl" }, s.kind === "github" ? "At commit:" : "At version:"), s.kind === "github" ? commitLink(s, p.sha) : own(p.sha.slice(0, 7), "code"),
       " · ", p.checkedAt ? tr("last checked " + new Date(p.checkedAt).toLocaleString()) : tr("not checked yet")),
-    h("div", { class: "small" }, h("span", { class: "lbl" }, "Servers:"), p.servers.map((x, i) => [i ? ", " : "", own(x.name, "code"), x.removed ? [" ", pill("disconnected", "warn")] : null])),
+    p.servers.length ? h("div", { class: "small" }, h("span", { class: "lbl" }, "Servers:"), p.servers.map((x, i) => [i ? ", " : "", own(x.name, "code"), x.removed ? [" ", pill("disconnected", "warn")] : null])) : null,
+    p.skills?.length ? h("div", { class: "small" }, h("span", { class: "lbl" }, "Skills:"), p.skills.map((k, i) => [i ? ", " : "", own(k.name, "code")])) : null,
+    skillOffices(p),
     locked(p) ? h("div", { class: "muted small" }, "Added at a commit, not a branch: it stays at that commit and is not checked for updates.")
       : !D.local ? h("div", { class: "row" }, offButtons(["Check for updates"], whyPluginUpdateHere()))
       : h("div", { class: "row" }, h("button", { class: "small", disabled: working, onclick: check }, working && !got ? "Checking…" : "Check for updates")),
     got?.upToDate && !got.locked ? h("div", { class: "note ok small" }, "Up to date: there is no newer version.") : null,
     got && !got.upToDate && D.local ? h("div", { class: "plugin-update" },
       h("div", { class: "note warn small" }, h("span", { class: "lbl" }, "A newer version:"), s.kind === "github" ? commitLink(s, got.latestSha) : own(got.latestSha.slice(0, 7), "code"), " ", "Nothing changes until you update."),
-      pluginDiff(got.diff),
+      pluginDiff(got.diff, p, got),
       (got.fill || []).map((f) => h("div", { class: "small" }, h("span", { class: "lbl" }, "Values for"), own(f.server, "strong"), " ", h("span", { class: "muted" }, "(optional now: it asks again otherwise)"),
         f.variables.map((v) => h("div", { class: "row" }, h("code", {}, v.name), v.secret ? pill("secret", "warn") : null, pluginValue(v, key))))),
       h("div", { class: "row" },
         h("button", { class: "primary", disabled: working, onclick: update }, working ? "Updating…" : "Update to " + got.latestSha.slice(0, 7)),
-        h("button", { onclick: () => { pluginChecks.delete(p.id); render(); } }, "Not now"))) : null);
+        h("button", { onclick: () => { pluginChecks.delete(p.id); render(); } }, "Not now"))) : null,
+    !D.local ? h("div", { class: "row" }, offButtons(["Remove plugin"], whyPluginRemoveHere()))
+      : pluginRemoving.has(p.id) ? removeBlock(p)
+      : h("div", { class: "row" }, h("button", { class: "small danger", disabled: busy === "remove:" + p.id, onclick: () => { pluginRemoving.add(p.id); render(); } }, busy === "remove:" + p.id ? "Removing…" : "Remove plugin")));
 }
 
 /** The plugins added: each with its source, commit, and checking for updates (on the Mac only). */

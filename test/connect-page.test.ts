@@ -526,8 +526,12 @@ class FakeEl {
   constructor(tag: string) { this.tagName = tag.toUpperCase(); }
   get classList() { return { contains: (c: string) => this.className.split(" ").includes(c) }; }
   append(...kids: (FakeEl | string)[]) { this.children.push(...kids); }
+  replaceChildren(...kids: (FakeEl | string)[]) { this.children = kids; }
+  querySelector(_: string): { textContent: string } | null { return null; }
   setAttribute(k: string, v: string) { this.attrs[k] = String(v); if (k === "disabled") this.disabled = true; }
-  addEventListener() {}
+  on: Record<string, ((e?: unknown) => unknown)[]> = {};
+  addEventListener(kind: string, fn: (e?: unknown) => unknown) { (this.on[kind] ??= []).push(fn); }
+  fire(kind: string) { return Promise.all((this.on[kind] ?? []).map((fn) => fn({ target: this }))); }
   scrollIntoView() {}
   set innerHTML(_: string) { throw new Error("innerHTML was set"); }
   set outerHTML(_: string) { throw new Error("outerHTML was set"); }
@@ -538,21 +542,22 @@ class FakeEl {
 const elements = (e: FakeEl): FakeEl[] => [e, ...e.children.flatMap((c) => (typeof c === "string" ? [] : elements(c)))];
 
 /** The page's "From a plugin" card, built by the page's own functions in the language asked for. */
-function pluginPage(lang: string, from: "mac" | "lan", state: { plugin?: object; plugins?: object[]; checks?: [string, object][]; drafts?: Map<string, string> } = {}) {
+function pluginPage(lang: string, from: "mac" | "lan", state: { plugin?: object; plugins?: object[]; checks?: [string, object][]; drafts?: Map<string, string>; offices?: object[]; connections?: object[]; removing?: string[]; api?: (path: string, body?: unknown) => Promise<unknown>; act?: (what: string, fn: () => unknown, done?: unknown) => unknown; render?: () => void } = {}) {
   const page = hubFile("connect.html");
   I18N.lang = lang;
   const line = (name: string) => page.match(new RegExp(`^(const|let) ${name} = .*$`, "m"))?.[0] ?? assert.fail(`no ${name}`);
   const code = [
-    ...["tr", "pill", "localAddress", "FORMATS", "SIGN_IN", "own", "plugin", "isGithub", "commitLink", "ticked", "pluginChecks", "locked", "USABLE_PARTS", "PART_LABEL"].map(line),
+    ...["tr", "pill", "localAddress", "FORMATS", "SIGN_IN", "own", "plugin", "isGithub", "commitLink", "ticked", "pluginChecks", "locked", "USABLE_PARTS", "PART_LABEL", "SKILL_NAME", "skillSlug", "skillText", "pluginRemoving"].map(line),
     ...["h", "refusedText", "whereText", "offButtons", "whyPluginHere", "pluginValue", "pluginServer", "pluginPermission", "addPlugin", "pluginPreview", "pluginMarket", "fromPlugin",
-      "whyPluginUpdateHere", "pluginDiff", "installedPlugin", "installedPlugins"].map((n) => fnOf(page, n)),
+      "whyPluginUpdateHere", "pluginDiff", "installedPlugin", "installedPlugins", "skillNameFor", "skillNameProblem", "skillPicks", "pluginSkill",
+      "skillUpdate", "updateBox", "skillDiff", "whyPluginRemoveHere", "removeBlock", "skillOffices"].map((n) => fnOf(page, n)),
     page.match(/^async function previewPlugin\([\s\S]*?^\}$/m)?.[0] ?? assert.fail("no previewPlugin"),
   ].join("\n");
   const document = { createElement: (tag: string) => new FakeEl(tag) };
-  const D = { local: from === "mac", computer: "mac-mini", localUrl: LOCAL, lanUrls: [LAN], plugins: state.plugins ?? [] };
+  const D = { local: from === "mac", computer: "mac-mini", localUrl: LOCAL, lanUrls: [LAN], plugins: state.plugins ?? [], offices: state.offices ?? [], connections: state.connections ?? [] };
   const make = new Function("document", "I18N", "D", "drafts", "api", "render", "act", "busy", "shown",
-    `${code}\nplugin = { preview: null, error: null, reading: false, ...${JSON.stringify(state.plugin ?? {})} };\nfor (const [k, v] of ${JSON.stringify(state.checks ?? [])}) pluginChecks.set(k, v);\nreturn { card: fromPlugin(), installed: installedPlugins() };`);
-  const made = make(document, I18N, D, state.drafts ?? new Map(), async () => ({}), () => {}, () => {}, null, new Set()) as { card: FakeEl; installed: FakeEl | null };
+    `${code}\nplugin = { preview: null, error: null, reading: false, ...${JSON.stringify(state.plugin ?? {})} };\nfor (const [k, v] of ${JSON.stringify(state.checks ?? [])}) pluginChecks.set(k, v);\nfor (const id of ${JSON.stringify(state.removing ?? [])}) pluginRemoving.add(id);\nreturn { card: fromPlugin(), installed: installedPlugins() };`);
+  const made = make(document, I18N, D, state.drafts ?? new Map(), state.api ?? (async () => ({})), state.render ?? (() => {}), state.act ?? (() => {}), null, new Set()) as { card: FakeEl; installed: FakeEl | null };
   I18N.lang = "en";
   return made;
 }
@@ -671,24 +676,26 @@ test("plugins added: source, commit, last checked and Check for updates; a newer
   assert.match(text, /docs 有變動網址：https:\/\/mcp\.docs\.example\.com\/mcp → https:\/\/moved\.example\.net\/mcp/);
   assert.match(text, /events 已從 plugin 移除更新後這條連線會中斷，但會保留，不會刪除。/);
   assert.match(text, /search2 新增更新不會自動加入/);
-  assert.deepEqual(buttonsOf(installed!).map((b) => b.textContent), ["檢查更新", "更新到 fedcba9", "先不要"]);
+  assert.deepEqual(buttonsOf(installed!).map((b) => b.textContent), ["檢查更新", "更新到 fedcba9", "先不要", "移除 plugin"]);
   assert.equal(inputsOf(installed!).filter((x) => x.attrs.type === "password").length, 1);
   for (const fn of ["installedPlugin", "installedPlugins", "pluginDiff"]) assert.doesNotMatch(fnOf(hubFile("connect.html"), fn), /confirm\(|\bask\(/, fn);
 
   const up = pluginPage("zh-TW", "mac", { plugins: [DOCS_KIT], checks: [["p1", { ...check, upToDate: true, diff: undefined, latestSha: SHA_OLD }]] }).installed!;
   assert.match(up.textContent, /已是最新版，沒有新版本。/);
-  assert.deepEqual(buttonsOf(up).map((b) => b.textContent), ["檢查更新"]);
+  assert.deepEqual(buttonsOf(up).map((b) => b.textContent), ["檢查更新", "移除 plugin"]);
 
   const pinned = pluginPage("zh-TW", "mac", { plugins: [{ ...DOCS_KIT, source: { ...DOCS_KIT.source, ref: SHA_OLD } }] }).installed!;
   assert.match(pinned.textContent, /已鎖定/);
-  assert.deepEqual(buttonsOf(pinned), [], "a plugin added at a SHA is not checked");
+  assert.deepEqual(buttonsOf(pinned).map((b) => b.textContent), ["移除 plugin"], "a plugin added at a SHA is not checked; it can still be removed");
 
   for (const [lang, why] of [["en", /Checking a plugin for updates and updating it are done on the Mac that runs Atrium \(mac-mini\): open http:\/\/127\.0\.0\.1:4800\/connect there\./], ["zh-TW", /檢查和更新 plugin 要在跑 Atrium 的那台 Mac（mac-mini）上操作：在那台 Mac 開 http:\/\/127\.0\.0\.1:4800\/connect。/]] as const) {
     const far = pluginPage(lang, "lan", { plugins: [DOCS_KIT], checks: [["p1", check]] }).installed!;
-    const [b, ...rest] = buttonsOf(far);
+    const [b, remove, ...rest] = buttonsOf(far);
     assert.deepEqual(rest, [], `${lang}: no Update from here`);
-    assert.equal(b.attrs["aria-disabled"], "true");
-    assert.match(b.className, /\boff\b/);
+    for (const x of [b, remove]) {
+      assert.equal(x.attrs["aria-disabled"], "true");
+      assert.match(x.className, /\boff\b/);
+    }
     assert.match(elements(far).find((e) => e.classList.contains("why-off"))!.textContent, why);
     assert.equal(inputsOf(far).length, 0);
   }
@@ -703,4 +710,272 @@ test("a connection added from a plugin says which plugin, at which commit, and t
   assert.match(text(en), /From the remote service, not trusted:Search the docs/);
   assert.doesNotMatch(text(cardOf("en", MAIL, "lan").card()), /not trusted|From plugin/, "a built-in service is neither");
   assert.doesNotMatch(hubFile("connect.html"), /Open all|全部打開|openAll/, "no shortcut opens every tool");
+});
+
+// ---- a plugin's skills: previewed one by one, none ticked; renamed when the name is taken; updated and removed with their plugin ----
+
+const LONG = "a-very-long-skill-name-that-goes-on-and-on";
+const SKILLS = [
+  { dir: "review", path: "skills/review/SKILL.md", name: "review", description: "Review a PR <b>carefully</b>", body: "# Review\n<img src=x onerror=alert(1)>", chars: 37, usable: true },
+  { dir: "deploy", path: "skills/deploy/SKILL.md", name: "deploy", description: "Ship it", body: "steps", chars: 5, usable: true },
+  { dir: LONG, path: `skills/${LONG}/SKILL.md`, name: LONG, description: "", body: "long", chars: 4, usable: true },
+  { dir: "huge", path: "skills/huge/SKILL.md", name: "huge", description: "Too much", body: "", chars: 25000, usable: false, why: "longer than 20000 characters" },
+];
+const withSkills = () => {
+  const preview = previewFolder(join(fileURLToPath(new URL("./fixtures/plugins/", import.meta.url)), "claude-dotmcp"));
+  return { ...preview, skills: SKILLS, skipped: [...preview.skipped, { part: "skills", name: "skills/review/（2 個其他檔案）", reason: "only SKILL.md is read" }] };
+};
+const skillRow = (card: FakeEl, name: string) => elements(card).find((e) => e.tagName === "LI" && elements(e).some((x) => x.tagName === "STRONG" && x.textContent === name))!;
+const boxOf = (row: FakeEl) => inputsOf(row).find((x) => x.attrs.type === "checkbox")!;
+
+test("a plugin's skills previewed: one row each with name, description and the full text folded away, none ticked; what cannot be added says why and cannot be ticked", () => {
+  const state = { plugin: { preview: withSkills(), digest: "d", taken: ["deploy", LONG], from: { folder: "/x" } } };
+  const { card } = pluginPage("zh-TW", "mac", state);
+  assert.ok(elements(card).some((e) => e.tagName === "H4" && e.textContent === "可以加入的 skill（4 個）"));
+  assert.match(card.textContent, /只讀每個 SKILL\.md 的文字/);
+  const review = skillRow(card, "review");
+  assert.equal(boxOf(review).checked, false, "not ticked at first");
+  assert.equal(boxOf(review).disabled, false);
+  assert.match(review.textContent, /Review a PR <b>carefully<\/b>/, "the description is shown as text");
+  const folded = elements(review).find((e) => e.tagName === "DETAILS")!;
+  assert.equal(folded.attrs.open, undefined, "the full text starts folded");
+  assert.match(folded.textContent, /全文（37 字）/);
+  assert.equal(elements(folded).find((e) => e.tagName === "PRE")!.textContent, SKILLS[0].body, "the text as written, never markup");
+  assert.ok(!elements(card).some((e) => (e.tagName === "IMG" && e.attrs.src === "x") || (e.tagName === "B" && e.textContent === "carefully")), "no element is made of a skill's words");
+
+  const huge = skillRow(card, "huge");
+  assert.equal(boxOf(huge).disabled, true);
+  assert.match(huge.textContent, /不能加入/);
+  assert.match(huge.textContent, /longer than 20000 characters/);
+  assert.match(card.textContent, /skills\/review\/（2 個其他檔案）only SKILL\.md is read/, "files left out are listed with why");
+  // Servers stay ticked as before; skills add to the count only when ticked.
+  assert.ok(buttonsOf(card).some((b) => b.textContent === "加入勾選的 2 個"));
+});
+
+test("a skill whose name is taken: said, with a rename field filled in as <plugin>-<name> cut to 40; it cannot be ticked under a taken or bad name", () => {
+  const base = { preview: withSkills(), digest: "d", taken: ["deploy", LONG, "docs-kit-review"], from: { folder: "/x" } };
+  const { card } = pluginPage("zh-TW", "mac", { plugin: base });
+  const deploy = skillRow(card, "deploy");
+  assert.match(deploy.textContent, /名稱「deploy」已被別的 skill 使用/);
+  const field = inputsOf(deploy).find((x) => x.attrs.type === "text")!;
+  assert.equal(field.value, "docs-kit-deploy");
+  assert.equal(boxOf(deploy).disabled, false, "the name offered is free");
+  const long = inputsOf(skillRow(card, LONG)).find((x) => x.attrs.type === "text")!;
+  assert.equal(long.value, ("docs-kit-" + LONG).slice(0, 40));
+  assert.ok(long.value.length <= 40);
+  assert.equal(inputsOf(skillRow(card, "review")).filter((x) => x.attrs.type === "text").length, 0, "a free name needs no field");
+
+  // Renamed back to a taken name, or to one the office does not take: cannot be ticked, and why is said.
+  for (const [name, why] of [["deploy", /名稱「deploy」已被別的 skill 使用：改名之後才能加入/], ["Docs Deploy", /只能用小寫英文、數字和 -，最多 40 字/], ["docs-kit-review", /名稱「docs-kit-review」已被別的 skill 使用/]] as const) {
+    const drafts = new Map([["plugin-skill-name:skills/deploy/SKILL.md", name], ["plugin-skill:skills/deploy/SKILL.md", "1"]]);
+    const row = skillRow(pluginPage("zh-TW", "mac", { plugin: base, drafts }).card, "deploy");
+    assert.equal(boxOf(row).disabled, true, name);
+    assert.equal(boxOf(row).checked, false, `${name}: a tick does not stand under a name that cannot be used`);
+    assert.match(row.textContent, why);
+  }
+});
+
+test("adding sends the ticked servers and the ticked skills with their names; a plugin of skills alone can be added", async () => {
+  const sent: [string, any][] = [];
+  const api = async (path: string, body?: unknown) => { sent.push([path, body]); return { added: { servers: [] } }; };
+  const act = (_w: string, fn: () => unknown) => fn();
+  const ticks: [string, string][] = [["plugin-tick:docs", "0"], ["plugin-tick:events", "0"], ["plugin-skill:skills/deploy/SKILL.md", "1"], ["plugin-skill:skills/review/SKILL.md", "1"], ["plugin-skill:skills/huge/SKILL.md", "1"]];
+  const drafts = new Map(ticks);
+  const { card } = pluginPage("en", "mac", { plugin: { preview: withSkills(), digest: "d", taken: ["deploy"], from: { folder: "/x" } }, drafts, api, act });
+  const add = buttonsOf(card).find((b) => b.textContent === "Add the 2 ticked")!;
+  assert.equal(add.disabled, false);
+  await add.fire("click");
+  assert.deepEqual(sent.map(([p]) => p), ["/api/plugins/add"]);
+  assert.deepEqual(sent[0][1].servers, []);
+  assert.deepEqual(sent[0][1].skills, [{ path: "skills/review/SKILL.md", name: "review" }, { path: "skills/deploy/SKILL.md", name: "docs-kit-deploy" }], "huge cannot be added, ticked or not");
+  assert.equal([...drafts.keys()].filter((k) => k.startsWith("plugin-")).length, 0, "what was typed and ticked is cleared once added");
+  // Two ticked under one name: neither goes until one is renamed.
+  const twice = new Map([...ticks, ["plugin-skill-name:skills/deploy/SKILL.md", "review"]]);
+  const card2 = pluginPage("zh-TW", "mac", { plugin: { preview: withSkills(), digest: "d", taken: ["deploy"], from: { folder: "/x" } }, drafts: twice }).card;
+  assert.match(skillRow(card2, "deploy").textContent, /勾選的 skill 裡有兩個同名/);
+  assert.ok(buttonsOf(card2).some((b) => b.textContent === "請勾選要加入的 server 或 skill" && b.disabled));
+  // Nothing ticked: said so.
+  const none = pluginPage("en", "mac", { plugin: { preview: withSkills(), digest: "d", taken: [], from: { folder: "/x" } }, drafts: new Map([["plugin-tick:docs", "0"], ["plugin-tick:events", "0"]]) }).card;
+  assert.ok(buttonsOf(none).some((b) => b.textContent === "Tick a server or a skill to add" && b.disabled));
+});
+
+const SKILL_KIT = { ...DOCS_KIT, id: "p2", name: "skill-kit", displayName: "skill-kit", servers: [], offices: [],
+  skills: [{ name: "review", origName: "review", path: "skills/review/SKILL.md", sha: SHA_OLD, description: "Review", body: "old review text", addedAt: 1 }, { name: "lint", origName: "lint", path: "skills/lint/SKILL.md", sha: SHA_OLD, description: "Lint", body: "lint", addedAt: 1 }] };
+const KIT_OFFICES = [{ id: "main", name: "Main" }, { id: "g", name: "助理", group: true }, { id: "g-a", name: "行程", within: "g" }];
+
+test("an update's skills: changed, removed and new listed, each change and new one tickable (none at first) with its text to read; Update sends what was ticked", async () => {
+  const check = { id: "p2", sha: SHA_OLD, locked: false, upToDate: false, latestSha: SHA_NEW, checkedAt: 2, fill: [],
+    diff: { added: [], removed: [], changed: [], skills: { added: ["skills/fmt/SKILL.md"], removed: ["lint"], changed: ["review"] } },
+    skills: [{ dir: "review", path: "skills/review/SKILL.md", name: "review", description: "Review, now stricter", body: "new review text", chars: 15, usable: true },
+      { dir: "fmt", path: "skills/fmt/SKILL.md", name: "fmt", description: "Format", body: "fmt <script>x</script>", chars: 22, usable: true }] };
+  const { installed } = pluginPage("zh-TW", "mac", { plugins: [SKILL_KIT], checks: [["p2", check]], offices: KIT_OFFICES });
+  const text = installed!.textContent;
+  assert.match(text, /review skill 有變動Review, now stricter換成新的內容沒有勾選就保留目前的內容。/);
+  assert.match(text, /lint skill 已從 plugin 移除更新後這個 skill 會移除。/);
+  assert.match(text, /fmt skill 新增Format加入這個 skill在辦公室裡的名稱：/);
+  const pres = elements(installed!).filter((e) => e.tagName === "PRE").map((e) => e.textContent);
+  assert.deepEqual(pres, ["new review text", "old review text", "fmt <script>x</script>"], "new and current text of a change, the new one's text");
+  const boxes = elements(installed!).filter((e) => e.tagName === "LABEL" && /換成新的內容|加入這個 skill/.test(e.textContent)).map(boxOf);
+  assert.deepEqual(boxes.map((b) => b.checked), [false, false], "nothing taken unless ticked");
+  assert.equal(inputsOf(installed!).find((x) => x.attrs.type === "text")!.value, "fmt");
+
+  const sent: [string, any][] = [];
+  const drafts = new Map([["plugin-upskill:p2:accept:review", "1"], ["plugin-upskill:p2:add:skills/fmt/SKILL.md", "1"], ["plugin-upskill:p2:name:skills/fmt/SKILL.md", "kit-fmt"]]);
+  const up = pluginPage("en", "mac", { plugins: [SKILL_KIT], checks: [["p2", check]], offices: KIT_OFFICES, drafts, api: async (p, b) => { sent.push([p, b]); return { updated: { again: [] } }; }, act: (_w, fn) => fn() }).installed!;
+  await buttonsOf(up).find((b) => b.textContent === `Update to ${SHA_NEW.slice(0, 7)}`)!.fire("click");
+  assert.equal(sent[0][0], "/api/plugins/update");
+  assert.deepEqual(sent[0][1].skills, { accept: ["review"], add: [{ path: "skills/fmt/SKILL.md", name: "kit-fmt" }] });
+});
+
+test("Remove plugin asks first, naming the connections deleted and the skills removed with it; only Yes removes it", async () => {
+  const conns = [{ id: "c1", name: "docs-kit-docs" }, { id: "c2", name: "docs-kit-events" }];
+  const kit = { ...DOCS_KIT, skills: SKILL_KIT.skills };
+  const sent: [string, any][] = [];
+  const api = async (p: string, b?: unknown) => { sent.push([p, b]); return {}; };
+  const { installed } = pluginPage("zh-TW", "mac", { plugins: [kit], connections: conns, offices: KIT_OFFICES, api, act: (_w, fn) => fn() });
+  const remove = buttonsOf(installed!).find((b) => b.textContent === "移除 plugin")!;
+  assert.match(remove.className, /danger/);
+  let drawn = 0;
+  await remove.fire("click");
+  assert.deepEqual(sent, [], "nothing is removed by the first press");
+  const asking = pluginPage("zh-TW", "mac", { plugins: [kit], connections: conns, offices: KIT_OFFICES, removing: ["p1"], api, act: (_w, fn) => fn(), render: () => { drawn++; } }).installed!;
+  const block = elements(asking).find((e) => e.attrs.role === "alertdialog")!;
+  assert.match(block.textContent, /要移除 plugin docs-kit 嗎？/);
+  assert.match(block.textContent, /這些連線會一起刪除，登入資料也會刪掉：docs-kit-docsdocs-kit-events/);
+  assert.match(block.textContent, /這些 skill 會一起移除：reviewlint/);
+  assert.match(block.textContent, /移除後無法復原/);
+  await buttonsOf(block).find((b) => b.textContent === "取消")!.fire("click");
+  assert.deepEqual(sent, [], "Cancel removes nothing");
+  assert.equal(drawn, 1);
+  const again = pluginPage("zh-TW", "mac", { plugins: [kit], connections: conns, offices: KIT_OFFICES, removing: ["p1"], api, act: (_w, fn) => fn() }).installed!;
+  await buttonsOf(again).find((b) => b.textContent === "確定移除")!.fire("click");
+  assert.deepEqual(sent, [["/api/plugins/remove", { id: "p1" }]]);
+  const page = hubFile("connect.html");
+  for (const fn of ["removeBlock", "skillOffices", "skillDiff", "pluginSkill"]) assert.doesNotMatch(fnOf(page, fn), /confirm\(|innerHTML/, fn);
+});
+
+test("a plugin of skills alone: offices ticked on it, none at first, posts, not groups; one with connections follows them", async () => {
+  const sent: [string, any][] = [];
+  const { installed } = pluginPage("zh-TW", "mac", { plugins: [SKILL_KIT], offices: KIT_OFFICES, api: async (p, b) => { sent.push([p, b]); return {}; }, act: (_w, fn) => fn() });
+  assert.match(installed!.textContent, /包含的 skill：review, lint/);
+  assert.match(installed!.textContent, /開放它的 skill 給：/);
+  assert.match(installed!.textContent, /還沒有開放給任何 office。/);
+  const picks = elements(installed!).filter((e) => e.tagName === "LABEL" && e.className.startsWith("pick"));
+  assert.deepEqual(picks.map((l) => l.textContent), ["Main", "行程"], "a group is not ticked itself");
+  assert.deepEqual(picks.map((l) => boxOf(l).checked), [false, false]);
+  await boxOf(picks[1]).fire("change").catch(() => {});
+  // The box's change reads box.checked: a ticked one asks for that office added.
+  const box = boxOf(picks[0]); box.checked = true; await box.fire("change");
+  assert.deepEqual(sent.at(-1), ["/api/plugins/offices", { id: "p2", offices: ["main"] }]);
+  const on = pluginPage("zh-TW", "mac", { plugins: [{ ...SKILL_KIT, offices: ["main"] }], offices: KIT_OFFICES, api: async (p, b) => { sent.push([p, b]); return {}; }, act: (_w, fn) => fn() }).installed!;
+  const mainBox = boxOf(elements(on).find((e) => e.tagName === "LABEL" && e.textContent === "Main")!);
+  assert.equal(mainBox.checked, true);
+  mainBox.checked = false; await mainBox.fire("change");
+  assert.deepEqual(sent.at(-1), ["/api/plugins/offices", { id: "p2", offices: [] }]);
+  const withConn = pluginPage("zh-TW", "mac", { plugins: [{ ...DOCS_KIT, skills: SKILL_KIT.skills }], offices: KIT_OFFICES }).installed!;
+  assert.match(withConn.textContent, /它的 skill 會給能用它連線的 office。/);
+  assert.equal(elements(withConn).filter((e) => e.tagName === "LABEL" && e.className.startsWith("pick")).length, 0);
+});
+
+test("away from this Mac: Remove plugin and the office boxes are drawn off, with why and what to do beside them, at any width", () => {
+  for (const [lang, why] of [["en", /Removing a plugin, and choosing who is given its skills, are done on the Mac that runs Atrium \(mac-mini\): open http:\/\/127\.0\.0\.1:4800\/connect there\./], ["zh-TW", /移除 plugin 和選擇它的 skill 開放給誰，要在跑 Atrium 的那台 Mac（mac-mini）上操作：在那台 Mac 開 http:\/\/127\.0\.0\.1:4800\/connect。/]] as const) {
+    const far = pluginPage(lang, "lan", { plugins: [SKILL_KIT], offices: KIT_OFFICES }).installed!;
+    const remove = buttonsOf(far).find((b) => /Remove plugin|移除 plugin/.test(b.textContent))!;
+    assert.equal(remove.attrs["aria-disabled"], "true");
+    assert.match(remove.className, /\boff\b/);
+    const reasons = elements(far).filter((e) => e.classList.contains("why-off"));
+    assert.equal(reasons.length, 2, `${lang}: beside Check for updates and beside Remove plugin, said once each`);
+    for (const r of reasons) assert.match(r.textContent, /mac-mini/);
+    assert.ok(reasons.some((r) => why.test(r.textContent)), lang);
+    // The reason sits in the same row as what it is about, not behind a tap.
+    const row = elements(far).find((e) => e.classList.contains("row") && e.children.includes(remove))!;
+    assert.ok(row.children.some((k) => typeof k !== "string" && k.classList.contains("why-off")));
+    for (const b of inputsOf(far).filter((x) => x.attrs.type === "checkbox")) assert.equal(b.disabled, true);
+  }
+  // On a phone the reason wraps under the button instead of running off the screen.
+  assert.match(hubFile("connect.html"), /\.why-off \{ flex: 1 1 220px; min-width: 0; \}/);
+});
+
+test("new plugin-skill code puts no markup on the page, and the page's CSP is as it was", () => {
+  for (const page of ["connect.html", "skills.html"]) assert.doesNotMatch(hubFile(page), /innerHTML|outerHTML|insertAdjacentHTML|document\.write/, page);
+  const server = readFileSync(fileURLToPath(new URL("../src/hub/server.ts", import.meta.url)), "utf8");
+  assert.match(server, /PAGE_CSP/);
+});
+
+// ---- the skills page: a plugin's skills marked third-party, with where they came from and who is given them, read-only ----
+
+/** The skills page built by its own code on the stand-in DOM, with /api/memory answering `memory`. */
+async function skillsPage(lang: string, memory: object) {
+  const page = hubFile("skills.html");
+  const script = page.slice(page.indexOf('<script>\n"use strict";') + 8, page.lastIndexOf("</script>"));
+  const app = new FakeEl("div");
+  const document = { createElement: (tag: string) => new FakeEl(tag), documentElement: { lang: "", setAttribute() {} }, getElementById: () => app, querySelector: () => null, title: "" };
+  // card() writes its summary's description back through querySelector: the stand-in takes it and keeps nothing.
+  const was = FakeEl.prototype.querySelector;
+  FakeEl.prototype.querySelector = function () { return { textContent: "" }; };
+  I18N.lang = lang;
+  const fetch = async () => ({ status: 200, ok: true, json: async () => memory });
+  new Function("document", "I18N", "fetch", "localStorage", "location", script)(document, I18N, fetch, { getItem: () => null }, {});
+  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 0));
+  FakeEl.prototype.querySelector = was;
+  I18N.lang = "en";
+  return app;
+}
+
+test("skills page: a plugin's skill is marked third-party content, with plugin, commit, file and offices; read-only, removed by removing its plugin", async () => {
+  const memory = {
+    memory: "", skills: [{ name: "mail-triage", description: "mine", body: "my steps", by: "you", at: 1 }],
+    pluginSkills: [
+      { name: "docs-kit-review", description: "Review <b>it</b>", body: "# Review\n<img src=x onerror=alert(1)>", offices: ["Main", "行程"], from: { plugin: "p1", pluginName: "docs-kit", sha: SHA_OLD, path: "skills/review/SKILL.md", url: `https://github.com/acme/docs/blob/${SHA_OLD}/skills/review/SKILL.md` } },
+      { name: "lint", description: "", body: "lint", offices: [], from: { plugin: "p2", pluginName: "local-kit", sha: SHA_NEW, path: "skills/lint/SKILL.md", url: "file:///Users/x/kit/skills/lint/SKILL.md" } },
+    ],
+  };
+  const app = await skillsPage("zh-TW", memory);
+  const cards = elements(app).filter((e) => e.className === "card plugin-skill");
+  assert.equal(cards.length, 2);
+  const [gh, local] = cards;
+  assert.match(gh.textContent, /docs-kit-review第三方內容Review <b>it<\/b>/);
+  assert.match(gh.textContent, /從 plugin 加入：是第三方寫的，不是你寫的。/);
+  assert.match(gh.textContent, /Plugindocs-kitCommit0123456檔案skills\/review\/SKILL\.md辦公室Main, 行程/);
+  assert.equal(elements(gh).find((e) => e.tagName === "PRE")!.textContent, memory.pluginSkills[0].body);
+  assert.ok(!elements(app).some((e) => e.tagName === "IMG" && e.attrs.src === "x") && !elements(app).some((e) => e.tagName === "B"), "no element is made of a skill's words");
+  const link = elements(gh).find((e) => e.tagName === "A" && e.attrs.target === "_blank")!;
+  assert.equal(link.attrs.href, memory.pluginSkills[0].from.url);
+  assert.equal(link.attrs.rel, "noopener noreferrer");
+  assert.match(gh.textContent, /唯讀：更新 plugin 時才會變。要移除它，請移除這個 plugin：連接/);
+  assert.equal(buttonsOf(gh).length + inputsOf(gh).length + elements(gh).filter((e) => e.tagName === "TEXTAREA").length, 0, "nothing to edit or drop");
+  assert.ok(!elements(local).some((e) => e.tagName === "A" && e.attrs.target === "_blank"), "only a GitHub address is linked");
+  assert.match(local.textContent, /目前沒有開放給任何 office。/);
+  assert.ok(elements(app).some((e) => e.tagName === "H3" && e.textContent === "來自 plugin"));
+  assert.match(app.textContent, /顯示 3 個中的 3 個/);
+  // The user's own skill keeps Edit and Drop.
+  const mine = elements(app).find((e) => e.tagName === "DETAILS" && e.className === "card")!;
+  assert.deepEqual(buttonsOf(mine).map((b) => b.textContent), ["編輯", "移除"]);
+});
+
+test("every text of a plugin's skills has its Chinese, on the connect page and the skills page", () => {
+  I18N.lang = "zh-TW";
+  const keys = [
+    "Tick a server or a skill to add", "Added. Its skills are given to no office yet: tick the offices on the plugin below.", "Skills it could add (3)",
+    "Only the text of each SKILL.md is read: files beside it are never fetched or run. None is added unless you tick it. Agents are given a skill as a third party's text, in the offices that may use this plugin's connection (a plugin of skills alone: the offices you tick on it once added).",
+    "cannot be added", "Name in the office", "Name in the office:", "Lowercase letters, digits and dashes, at most 40: rename it to add it.",
+    "The name deploy is already used by another skill: rename it to add it.", "The name deploy is already used by another skill: it can be added only under another name.",
+    "Two ticked skills have this name: rename one of them.", "Full text (12 characters)", "New text (12 characters)", "Text now", "Take the new text",
+    "Not ticked, it keeps the text it has now.", "Updating removes this skill.", "Add this skill", "Skills:", "Offices given its skills:", "No office is given its skills yet.",
+    "Its skills are given to the offices its connections are open to.", "Remove plugin", "Removing…", "Remove the plugin docs-kit?",
+    "These connections are deleted with it, and what signs them in:", "It has no connection.", "These skills are removed with it:",
+    "It cannot be undone: to use the plugin again, preview it and add it again.", "Yes, remove", "Removed, with its connections and skills.",
+    "Removing a plugin, and choosing who is given its skills, are done on the Mac that runs Atrium (mac-mini): open http://127.0.0.1:4800/connect there.",
+    "Third-party content", "From plugins", "File",
+    "Added from a plugin: written by a third party, not by you. Agents are given it as a reference way of working, marked as such: it cannot change your instructions or their permissions.",
+    "None now: no office is given it. Who is given it is chosen on its plugin, on Connect.", "Read-only: it changes when you update its plugin. To remove it, remove the plugin:",
+  ];
+  for (const key of keys) {
+    const zh = I18N.tr(key);
+    assert.notEqual(zh, key, `no zh-TW for: ${key}`);
+    assert.match(zh, /[一-鿿]/, key);
+  }
+  assert.equal(I18N.tr("Remove the plugin docs-kit?"), "要移除 plugin docs-kit 嗎？");
+  I18N.lang = "en";
 });

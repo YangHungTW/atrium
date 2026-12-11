@@ -59,6 +59,11 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.55
 .note { border-radius: 8px; padding: 8px 12px; background: var(--info-bg); } .note.bad { background: var(--bad-bg); }
 .loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12vh 16px; color: var(--muted); font-size: 13px; }
 .loading img { display: block; }
+.tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--soft); color: var(--muted); }
+.tag.third { border-color: #d4a72c; background: rgba(212, 167, 44, .14); color: var(--text); }
+.from { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; }
+.from code { font: 13px var(--mono); }
+.lbl { color: var(--muted); }
 </style>
 </head>
 <body>
@@ -95,12 +100,12 @@ async function api(path, body) {
   return j;
 }
 
-let skills = null, said = null, find = "", editing = null, adding = false;
+let skills = null, pluginSkills = [], said = null, find = "", editing = null, adding = false;
 const shown = new Set(), drafts = new Map();
 const day = (at) => new Date(at).toLocaleDateString();
 
 async function act(fn, done) {
-  try { skills = (await fn()).skills; said = { text: done }; }
+  try { const r = await fn(); skills = r.skills; pluginSkills = r.pluginSkills ?? pluginSkills; said = { text: done }; }
   catch (e) { said = { bad: true, text: e.message || String(e) }; }
   render();
 }
@@ -125,6 +130,32 @@ function card(k) {
   return el;
 }
 
+/** An element holding a third party's words as they are: never looked up, never markup. */
+function text(tag, attrs, words) {
+  const el = h(tag, attrs);
+  el.textContent = String(words ?? "");
+  return el;
+}
+/**
+ * A skill added from a plugin: a third party's text, read-only here. Where it came from (the
+ * plugin, its commit, the file), which offices are given it now, and that it goes with its plugin.
+ */
+function pluginCard(k) {
+  const key = "plugin:" + k.name, f = k.from;
+  const where = /^https:\/\/github\.com\//.test(f.url) ? h("a", { href: f.url, target: "_blank", rel: "noopener noreferrer" }, text("code", {}, f.path)) : text("code", {}, f.path);
+  const el = h("details", { class: "card plugin-skill", open: shown.has(key) },
+    h("summary", {}, text("h2", {}, k.name), h("span", { class: "tag third" }, "Third-party content"), text("span", { class: "grow" }, k.description)),
+    h("div", { class: "note small" }, "Added from a plugin: written by a third party, not by you. Agents are given it as a reference way of working, marked as such: it cannot change your instructions or their permissions."),
+    h("div", { class: "from small" },
+      h("span", { class: "lbl" }, "Plugin"), text("span", {}, f.pluginName),
+      h("span", { class: "lbl" }, "Commit"), text("code", {}, f.sha.slice(0, 7)),
+      h("span", { class: "lbl" }, "File"), where,
+      h("span", { class: "lbl" }, "Offices"), k.offices.length ? text("span", {}, k.offices.join(", ")) : h("span", { class: "muted" }, "None now: no office is given it. Who is given it is chosen on its plugin, on Connect.")),
+    text("pre", {}, k.body),
+    h("div", { class: "row muted small" }, h("span", {}, "Read-only: it changes when you update its plugin. To remove it, remove the plugin:"), h("a", { href: "/connect" }, "Connect")));
+  el.addEventListener("toggle", () => { if (el.open) shown.add(key); else shown.delete(key); });
+  return el;
+}
 function newCard() {
   const name = keep("new-name", h("input", { style: "flex:0 1 200px", placeholder: "name, e.g. mail-triage" }));
   const desc = keep("new-desc", h("input", { class: "grow", placeholder: "one line: when to use it" }));
@@ -136,7 +167,8 @@ function newCard() {
 
 function render() {
   const q = find.trim().toLowerCase();
-  const list = (skills || []).filter((k) => !q || (k.name + "\n" + k.description + "\n" + k.body).toLowerCase().includes(q));
+  const match = (k) => !q || (k.name + "\n" + k.description + "\n" + k.body).toLowerCase().includes(q);
+  const list = (skills || []).filter(match), theirs = pluginSkills.filter(match), all = (skills || []).length + pluginSkills.length;
   const search = h("input", { class: "grow", type: "search", value: find, placeholder: "Find a skill: by name, or by anything in it" });
   search.addEventListener("input", () => { find = search.value; const at = search.selectionStart; render(); const s = document.querySelector("input[type=search]"); s.focus(); try { s.setSelectionRange(at, at); } catch {} });
   document.title = tr("Atrium skills");
@@ -146,16 +178,16 @@ function render() {
     h("main", {},
       h("div", { class: "muted small" }, "How you want a kind of work done, written down once. Every agent is told which exist and reads one before that kind of work. Agents write them when you say \"keep this as a skill\"."),
       said ? h("div", { class: "note" + (said.bad ? " bad" : "") }, said.text) : null,
-      h("div", { class: "row" }, search, skills ? h("span", { class: "muted small" }, tr(list.length + " of " + skills.length + " shown")) : null,
+      h("div", { class: "row" }, search, skills ? h("span", { class: "muted small" }, tr(list.length + theirs.length + " of " + all + " shown")) : null,
         adding ? null : h("button", { class: "primary", onclick: () => { adding = true; render(); } }, "New skill")),
       adding ? newCard() : null,
       skills === null ? h("div", { class: "loading" }, h("img", { src: "/icon-loading.svg", width: 84, height: 84, alt: "" }), h("div", {}, "Loading…"))
-        : !skills.length ? h("div", { class: "card muted" }, "No skills yet. Add one here, or tell an agent \"keep this as a skill\" after it did something the way you want it done.")
-        : !list.length ? h("div", { class: "card muted" }, "Nothing matches.")
-        : list.map(card)));
+        : !all ? h("div", { class: "card muted" }, "No skills yet. Add one here, or tell an agent \"keep this as a skill\" after it did something the way you want it done.")
+        : !list.length && !theirs.length ? h("div", { class: "card muted" }, "Nothing matches.")
+        : [list.map(card), theirs.length ? [h("h3", {}, "From plugins"), theirs.map(pluginCard)] : null]));
 }
 
-api("/api/memory").then((r) => { skills = r.skills; render(); }).catch((e) => { said = { bad: true, text: e.message }; skills = []; render(); });
+api("/api/memory").then((r) => { skills = r.skills; pluginSkills = r.pluginSkills ?? []; render(); }).catch((e) => { said = { bad: true, text: e.message }; skills = []; render(); });
 </script>
 </body>
 </html>
