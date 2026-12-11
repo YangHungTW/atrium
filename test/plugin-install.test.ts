@@ -101,7 +101,7 @@ async function hubServer() {
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const token = login.signIn("secret-pass-123", NAS)!;
+  const token = login.signIn("secret-pass-123")!;
   // The hub's log: what the connections write, and anything said on the console.
   const log: string[] = [];
   for (const m of ["log", "error", "warn", "info"] as const) mock.method(console, m, (...a: unknown[]) => { log.push(a.map(String).join(" ")); });

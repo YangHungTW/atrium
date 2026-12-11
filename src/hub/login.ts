@@ -8,28 +8,46 @@
 // where there is one (a browser through an SSH tunnel). The agents' office tools need neither.
 //
 // Kept in one file beside the data, readable by the user alone: the password as a salted
-// scrypt hash, whether the network is let in, and the sessions (hashed, so that the file
-// does not hold anything that signs in). A one-time code is never written down.
+// scrypt hash, whether the network is let in, the sessions (hashed, so that the file does not
+// hold anything that signs in) and the wrong passwords. A one-time code is never written down.
+//
+// Wrong passwords are counted for the account, not for an address: every request from outside
+// comes through the NAS with the same address, so counting by address let anyone out there lock
+// the user out, and a restart forgot it all. Other computers and this one are counted apart, so
+// that guessing from outside never locks this computer out.
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { makePrivate } from "./perms.ts";
 
 export const MIN_PASSWORD = 10;
 const SESSION_MS = 30 * 24 * 3600_000;
-/** Wrong passwords one address may send in a while before it must wait. */
-const TRIES = 5, TRIES_MS = 5 * 60_000;
+/** Wrong passwords in a row before the account must wait, from one side. */
+const TRIES = 5;
+/** How long the first wait is; each one after it twice the one before, up to LOCK_MAX_MS. */
+const LOCK_MS = 5 * 60_000, LOCK_MAX_MS = 60 * 60_000;
+/** A day without a wrong password forgets the ones before it and how long the waits had grown. */
+const FORGET_MS = 24 * 3600_000;
+/** The one account there is. */
+const ACCOUNT = "owner";
 /** How long a one-time code for this computer's browser may wait to be used. */
 export const CODE_MS = 60_000;
 
-/** `sessions`: signed in by the password; `here`: this computer's browser, signed in by a one-time code. */
-interface Kept { salt?: string; hash?: string; lan?: boolean; sessions?: Record<string, number>; here?: Record<string, number> }
+/** Where a password was sent from: another computer, or this one over loopback. Each is counted apart. */
+type Side = "away" | "here";
+/** One side's wrong passwords: how many in a row, how many waits so far, until when it waits now, and when the last one came. */
+interface Tries { wrong: number; locks: number; until: number; last: number }
+
+/**
+ * `sessions`: signed in by the password; `here`: this computer's browser, signed in by a one-time
+ * code; `tries`: the wrong passwords, by account and then by side.
+ */
+interface Kept { salt?: string; hash?: string; lan?: boolean; sessions?: Record<string, number>; here?: Record<string, number>; tries?: Record<string, Partial<Record<Side, Tries>>> }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
 export class Login {
   #file: string;
   #kept: Kept = {};
-  #tries = new Map<string, number[]>();
   #now: () => number;
   /** The one code that may sign this computer's browser in now: its hash, and until when. */
   #code?: { hash: string; until: number };
@@ -63,23 +81,44 @@ export class Login {
     this.#save();
   }
 
-  /** Seconds this address must wait before it may try a password again; 0: it may. */
-  mustWait(address: string): number {
-    const now = this.#now(), recent = (this.#tries.get(address) ?? []).filter((t) => now - t < TRIES_MS);
-    this.#tries.set(address, recent);
-    return recent.length >= TRIES ? Math.ceil((recent[0] + TRIES_MS - now) / 1000) : 0;
+  /** Seconds a password from this side must wait before it is tried; 0: it may be. `here`: over loopback. */
+  mustWait(opts: { here?: boolean } = {}): number {
+    const t = this.#triesOf(opts.here ? "here" : "away"), now = this.#now();
+    return t && t.until > now ? Math.ceil((t.until - now) / 1000) : 0;
   }
 
   /**
-   * The session of whoever sent the right password, to keep in a cookie; undefined: it was wrong.
+   * The session of whoever sent the right password, to keep in a cookie; undefined: it was wrong,
+   * or this side waits (then even the right one is refused, so that waiting tells nothing of it).
    * `here`: it came over loopback, where the password signs in whether or not the network is open.
    */
-  signIn(password: string, address: string, opts: { here?: boolean } = {}): string | undefined {
-    if (!(opts.here ? this.hasPassword : this.open) || this.mustWait(address)) return undefined;
+  signIn(password: string, opts: { here?: boolean } = {}): string | undefined {
+    const side: Side = opts.here ? "here" : "away";
+    if (!(opts.here ? this.hasPassword : this.open) || this.mustWait(opts)) return undefined;
     const right = Buffer.from(this.#kept.hash!, "hex"), given = scryptSync(String(password), Buffer.from(this.#kept.salt!, "hex"), 32);
-    if (!timingSafeEqual(right, given)) { this.#tries.get(address)!.push(this.#now()); return undefined; }
-    this.#tries.delete(address);
+    if (!timingSafeEqual(right, given)) { this.#wrong(side); return undefined; }
+    if (this.#kept.tries?.[ACCOUNT]?.[side]) delete this.#kept.tries[ACCOUNT][side];
     return this.#issue("sessions");
+  }
+
+  /** This side's wrong passwords as kept, unless a day went by without one (and it waits no more). */
+  #triesOf(side: Side): Tries | undefined {
+    const t = this.#kept.tries?.[ACCOUNT]?.[side], now = this.#now();
+    return t && (t.until > now || now - t.last < FORGET_MS) ? t : undefined;
+  }
+
+  /** One more wrong password from this side, written down: the TRIES-th in a row makes it wait, each wait twice the last. */
+  #wrong(side: Side): void {
+    const now = this.#now(), t = this.#triesOf(side) ?? { wrong: 0, locks: 0, until: 0, last: 0 };
+    t.wrong += 1;
+    t.last = now;
+    if (t.wrong >= TRIES) {
+      t.until = now + Math.min(LOCK_MS * 2 ** t.locks, LOCK_MAX_MS);
+      t.locks += 1;
+      t.wrong = 0;
+    }
+    ((this.#kept.tries ??= {})[ACCOUNT] ??= {})[side] = t;
+    this.#save();
   }
 
   /** Signed in from another computer: by the password, while the network is open. */

@@ -52,7 +52,7 @@ test("HTTP /api/connections exposes canUpdate, localUrl, group/within metadata a
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const token = login.signIn("secret-pass-123", "10.0.1.9")!;
+  const token = login.signIn("secret-pass-123")!;
 
   let local = true;
   const hosts = new Set<string>();

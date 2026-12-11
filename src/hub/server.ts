@@ -627,9 +627,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           return void res.end(readFileSync(LOGIN_PAGE));
         }
         if (req.method === "POST" && url.pathname === "/api/login") {
-          const from = req.socket.remoteAddress ?? "", wait = login.mustWait(from);
+          // Counted for the account from other computers, whatever address they come from (all of them the NAS's, from outside).
+          const wait = login.mustWait();
           if (wait) return json(res, 429, { error: `too many wrong passwords: wait ${Math.ceil(wait / 60)} min` });
-          const token = login.signIn(String((await readJson(req)).password ?? ""), from);
+          const token = login.signIn(String((await readJson(req)).password ?? ""));
           if (!token) return json(res, 401, { error: "wrong password" });
           res.setHeader("set-cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}${secure}`);
           return json(res, 200, { ok: true });
@@ -671,9 +672,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         }
         // The password signs in here too, whether or not other computers are let in (a browser reaching this computer through an SSH tunnel).
         if (req.method === "POST" && url.pathname === "/api/login") {
-          const from = req.socket.remoteAddress ?? "", wait = login.mustWait(from);
+          // Counted apart from other computers': guessing from outside never locks this computer out.
+          const wait = login.mustWait({ here: true });
           if (wait) return json(res, 429, { error: `too many wrong passwords: wait ${Math.ceil(wait / 60)} min` });
-          const token = login.signIn(String((await readJson(req)).password ?? ""), from, { here: true });
+          const token = login.signIn(String((await readJson(req)).password ?? ""), { here: true });
           if (!token) return json(res, 401, { error: login.hasPassword ? "wrong password" : "no password is set" });
           res.setHeader("set-cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}${secure}`);
           return json(res, 200, { ok: true });

@@ -81,7 +81,7 @@ function office(label: string | null = "com.example.atrium.hub", boot?: Boot) {
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const session = login.signIn("secret-pass-123", "10.0.1.47")!;
+  const session = login.signIn("secret-pass-123")!;
   const stops: number[] = [];
   const server = createHubHttpServer({
     localAuth: "trust",

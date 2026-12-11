@@ -61,20 +61,20 @@ test("a one-time code is used once, within 60 seconds, and only while it is the 
 test("over loopback the password signs in although the network is not open; a wrong one does not", () => {
   let now = 1_000_000;
   const l = new Login(file(), () => now);
-  assert.equal(l.signIn("correct horse", "127.0.0.1", { here: true }), undefined, "no password set: nothing to sign in with");
+  assert.equal(l.signIn("correct horse", { here: true }), undefined, "no password set: nothing to sign in with");
   l.setPassword("correct horse");
   assert.equal(l.open, false);
-  assert.equal(l.signIn("correct horse", "10.0.0.2"), undefined, "from another computer it still needs the network open");
-  assert.equal(l.signIn("wrong horse!!", "127.0.0.1", { here: true }), undefined);
-  const token = l.signIn("correct horse", "127.0.0.1", { here: true })!;
+  assert.equal(l.signIn("correct horse"), undefined, "from another computer it still needs the network open");
+  assert.equal(l.signIn("wrong horse!!", { here: true }), undefined);
+  const token = l.signIn("correct horse", { here: true })!;
   assert.ok(token);
   assert.equal(l.signedInHere(token), true);
   assert.equal(l.signedIn(token), false, "it is no session for another computer while the network is closed");
   // Five wrong passwords make loopback wait as well.
-  for (let i = 0; i < 5; i++) assert.equal(l.signIn("guess number " + i, "::1", { here: true }), undefined);
-  assert.equal(l.signIn("correct horse", "::1", { here: true }), undefined);
+  for (let i = 0; i < 5; i++) assert.equal(l.signIn("guess number " + i, { here: true }), undefined);
+  assert.equal(l.signIn("correct horse", { here: true }), undefined);
   now += 5 * 60_000 + 1;
-  assert.ok(l.signIn("correct horse", "::1", { here: true }));
+  assert.ok(l.signIn("correct horse", { here: true }));
   // A new password signs out what the old one signed in; a code's session stays, it never knew the password.
   const byCode = l.useCode(l.newCode())!;
   l.setPassword("another horse");
@@ -255,4 +255,32 @@ test("ATRIUM_LOGIN_OPEN: open (the default) runs open with the URL, none opens n
   assert.equal(statSync(to).mode & 0o777, 0o600);
   assert.equal(ran.length, 4, "file: opens no browser");
   for (const bad of ["file:", "file:relative/path.txt", "chrome", "file"]) assert.throws(() => hereOpener(bad, run), /ATRIUM_LOGIN_OPEN is open, none or file:<absolute path>/, bad);
+});
+
+test("from outside, five wrong passwords answer 429, the right one too, while this computer's /api/login still signs in", async (t) => {
+  const data = mkdtempSync(join(tmpdir(), "atrium-lockout-"));
+  const store = new Store(join(data, "atrium.sqlite"));
+  const hub = new Hub({ store, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null" });
+  const login = new Login(join(data, "login.json"));
+  login.setPassword("correct horse"); login.setOpen(true);
+  const uploads = new Uploads({ dir: join(data, "uploads"), store });
+  const hosts = new Set<string>();
+  // One login, reached as another computer would (every request through the NAS) and as this one.
+  const away = createHubHttpServer({ hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", isLocal: () => false });
+  const here = createHubHttpServer({ hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0" });
+  const base = async (s: typeof away) => { await new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r())); return `http://127.0.0.1:${(s.address() as AddressInfo).port}`; };
+  const awayBase = await base(away), hereBase = await base(here);
+  hosts.add(hereBase.slice("http://".length));
+  t.after(() => new Promise<void>((r) => { let n = 2; const done = () => { if (--n === 0) { store.close(); r(); } }; for (const s of [away, here]) { s.close(done); s.closeAllConnections(); } }));
+  const signIn = (b: string, password: string) => fetch(`${b}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password }) });
+
+  for (let i = 0; i < 5; i++) assert.equal((await signIn(awayBase, "guess number " + i)).status, 401);
+  const refused = await signIn(awayBase, "correct horse");
+  assert.equal(refused.status, 429, "while it waits, the right password is refused as a wrong one would be");
+  assert.equal((await refused.json() as any).error, "too many wrong passwords: wait 5 min");
+  assert.equal(refused.headers.get("set-cookie"), null, "and no session is given");
+  const signed = await signIn(hereBase, "correct horse");
+  assert.equal(signed.status, 200, "this computer signs in all the same");
+  assert.match(signed.headers.get("set-cookie") ?? "", /^atrium_session=/);
+  assert.equal((await signIn(awayBase, "correct horse")).status, 429, "signing in here does not end the wait outside");
 });

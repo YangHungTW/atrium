@@ -79,7 +79,7 @@ async function office(proxies = new Set<string>()) {
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const session = login.signIn("secret-pass-123", "10.0.1.47")!;
+  const session = login.signIn("secret-pass-123")!;
   // Whether a request is from this computer is told by its address as ever: only the list of this computer's addresses is the test's.
   const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "office.example"]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN, proxies });
   const grants = () => connections.list.find((c) => c.id === line.id)!.offices;

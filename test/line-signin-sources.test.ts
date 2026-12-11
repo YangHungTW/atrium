@@ -71,7 +71,7 @@ function office(start: (input: Record<string, string>, to: SignInTo) => Promise<
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const session = login.signIn("secret-pass-123", "10.0.1.47")!;
+  const session = login.signIn("secret-pass-123")!;
   const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "my-office.example"]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN, proxies: new Set(["10.0.1.2"]) });
   return { server, connections, session, close: () => { connections.close(); store.close(); } };
 }

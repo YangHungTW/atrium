@@ -27,7 +27,7 @@ async function hubServer() {
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const token = login.signIn("secret-pass-123", NAS)!;
+  const token = login.signIn("secret-pass-123")!;
   const at = { from: undefined as string | undefined };
   const hosts = new Set<string>();
   const server = createHubHttpServer({
