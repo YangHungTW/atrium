@@ -12,6 +12,7 @@
 <script src="/vendor/xterm/xterm.js"></script>
 <script src="/vendor/xterm/addon-fit.js"></script>
 <script src="/vendor/qrcode/qrcodegen.js"></script>
+<script src="/i18n.js"></script>
 <link rel="apple-touch-icon" href="/icon-180.png">
 <title>Atrium</title>
 <link rel="stylesheet" href="/ui/theme.css">
@@ -142,6 +143,23 @@ textarea { resize: vertical; min-height: 40px; }
 .setmore code, .setmore pre { font: 12px var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; color: var(--text); }
 .setmore pre { border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
 .setmore .warn { color: var(--wait); }
+/* Connections in the focus area: a card per thing, ticks for who may use it and which tools are open. */
+.conn { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.conn h3 { margin: 0; font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.conn .note { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.conn .note.bad { color: var(--wait); }
+.conn .line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.conn input:not([type=checkbox]), .conn select { flex: 1 1 200px; min-width: 0; min-height: 34px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 0 10px; font-size: 16px; }
+.conn input[type=file] { border: 0; padding: 0; }
+.pick { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; border: 1px solid var(--line2); border-radius: 8px; padding: 4px 9px; cursor: pointer; }
+.pick input { margin: 0; }
+.pick.off { opacity: .5; }
+.toolrow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: start; font-size: 13px; padding: 4px 0; border-top: 1px solid var(--line); }
+.toolrow code { font: 12.5px var(--mono); overflow-wrap: anywhere; }
+.toolrow .desc { grid-column: 2; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.toolrow .warnq { grid-column: 2; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--wait); font-size: 12.5px; }
+.setrow.click { cursor: pointer; }
+.setrow.click:hover { background: var(--card2); }
 svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start; }
 .tag { font: 11px var(--mono); border: 1px solid var(--line2); border-radius: 6px; padding: 1px 6px; color: var(--muted); }
 .tag.ok { color: var(--check); border-color: var(--check); }
@@ -759,7 +777,7 @@ function viewChat(f) {
 function viewFocus() {
   const f = S.focus;
   if (!f) return [h("div", { class: "hint" }, h("div", {}, h("div", { style: "font-size:14px;color:var(--muted);margin-bottom:6px" }, "點平面圖上的人或右邊的回報"), "會在這裡打開"))];
-  return f.kind === "person" ? viewPerson(f) : f.kind === "plan" ? viewPlan(f) : f.kind === "chat" ? viewChat(f) : viewReport(f);
+  return f.kind === "person" ? viewPerson(f) : f.kind === "plan" ? viewPlan(f) : f.kind === "chat" ? viewChat(f) : f.kind === "conn" ? viewConn(f) : f.kind === "addconn" ? viewAddConn(f) : viewReport(f);
 }
 
 // ---- ⌘K: find a person, a plan or an action by typing ----
@@ -770,7 +788,8 @@ function paletteOptions() {
   const b = S.state ? board() : null;
   for (const m of b ? everyone(b) : []) if (has(m.name, m.task?.title)) out.push({ grp: "人", el: [face(m, { badge: false }), m.name, m.tag ? h("span", { class: `chip ${tagClass(m)}` }, m.tag) : null, h("span", { class: "ro" }, m.task?.title ?? "")], run: () => openPerson(m.id) });
   for (const p of (S.state?.plans ?? []).filter((x) => LIVE.has(x.status) || x.updatedAt > Date.now() - 14 * 864e5)) if (has(p.title)) out.push({ grp: "計畫", el: [p.title, h("span", { class: "ro" }, PLAN_ST[p.status] ?? p.status)], run: () => openPlan(p.id) });
-  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["連線與 plugin", () => location.assign("/connect")], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
+  for (const c of C.conns?.connections ?? []) if (has(c.name, c.label)) out.push({ grp: "連線", el: [c.name, h("span", { class: "ro" }, c.label ?? "")], run: () => openConn(c.id) });
+  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["新增連線", openAddConn], ["連線與 plugin", () => location.assign("/connect")], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
   for (const [label, run] of acts) if (has(label)) out.push({ grp: "動作", el: [label], run });
   return out.slice(0, 40);
 }
@@ -928,12 +947,14 @@ function viewSettings() {
 
   const conns = C.conns?.connections ?? [], plugins = C.conns?.plugins ?? [], offices = new Map((C.conns?.offices ?? []).map((o) => [o.id, o.name]));
   out.push(grp("連線",
-    ...conns.map((c) => row(c.label || c.name,
-      `${c.everyone ? "所有 office" : (c.offices ?? []).map((id) => offices.get(id) ?? id).join("、") || "還沒給任何 office"}・${(c.tools ?? []).length} 個工具${c.checkedAt ? `・${ago(c.checkedAt)}檢查` : ""}`,
-      h("span", { class: "tag" + (c.enabled ? " ok" : "") }, c.enabled ? "開著" : "關著"))),
-    conns.length ? null : row("還沒有連線", "Notion、GitHub、Google、LINE、自己的 MCP server…", null),
-    row(`Plugin ${plugins.length ? `・${plugins.length} 個` : ""}`, "Cursor 官方 plugin、skills", h("a", { class: "btn sm", href: "/skills" }, "管理")),
-    row("新增、測試、刪除連線、設定誰能用", null, h("a", { class: "btn sm primary", href: "/connect" }, "管理連線"))));
+    ...conns.map((c) => {
+      const r = row(c.label && c.label !== c.name ? `${c.name} · ${c.label}` : c.name, connSub(c, offices), [connTag(c), h("button", { class: "btn sm", onclick: (e) => { e.stopPropagation(); openConn(c.id); } }, "管理")]);
+      r.classList.add("click"); r.addEventListener("click", () => openConn(c.id));
+      return r;
+    }),
+    conns.length ? null : row("還沒有連線", "Notion、GitHub、Google、Gmail、LINE、自己的 MCP server…", null),
+    row("新增連線", "從目錄挑一個服務，或接上自己的 MCP server（https）", h("button", { class: "btn sm primary", onclick: openAddConn }, "新增")),
+    row(`Plugin${plugins.length ? `・${plugins.length} 個` : ""}`, "Cursor 官方 plugin、skills", h("a", { class: "btn sm", href: "/skills" }, "管理"))));
 
   const l = C.login;
   if (l) out.push(grp("登入與安全", ...securityRows(l)));
@@ -1062,6 +1083,219 @@ function qrSvg(text, label) {
   dots.setAttribute("d", d); dots.setAttribute("fill", "#000");
   svg.append(bg, dots);
   return svg;
+}
+
+
+// ---- connections, in the focus area: one connection (who may use it, its tools, signing in, test,
+// turning off, disconnecting, deleting), or adding one from the directory. Every change goes to
+// /api/connections*, which answers with all of them again.
+/** The hub's own English (what a service is, why it cannot be done here), in the page's language where i18n.js has it. */
+const t_ = (text) => (typeof I18N !== "undefined" && text ? I18N.tr(String(text)) : text ?? "");
+const CONN_OPEN = new Set();
+const connDraft = new Map();
+const draftInput = (key, attrs = {}) => { const el = h("input", { autocomplete: "off", ...attrs, value: connDraft.get(key) ?? "" }); el.addEventListener("input", () => connDraft.set(key, el.value)); return el; };
+const connSub = (c, offices) => c.disconnected ? "中斷了：沒有 office 能用" : `${c.everyone ? "所有 office" : (c.offices ?? []).map((id) => offices.get(id) ?? id).join("、") || "還沒給任何 office"}・開了 ${(c.tools ?? []).length}/${(c.known ?? []).length} 個工具${c.checkedAt ? `・${ago(c.checkedAt)}檢查` : ""}`;
+const connTag = (c) => c.disconnected ? h("span", { class: "tag" }, "中斷了") : !c.enabled ? h("span", { class: "tag" }, "關著")
+  : c.authError ? h("span", { class: "tag bad" }, "登出了") : c.error ? h("span", { class: "tag bad" }, "啟動不了")
+  : c.remote?.oauth && !c.signedIn ? h("span", { class: "tag bad" }, "還沒授權") : h("span", { class: "tag ok" }, "開著");
+function openConn(id) { S.focus = { kind: "conn", id, sure: null, impact: null, note: null }; render(); if (!C.conns) loadSettings("conns"); }
+function openAddConn() { S.focus = { kind: "addconn", note: null }; render(); (C.conns ? Promise.resolve() : loadSettings("conns")).then(watchSignIn); }
+
+/** A change to the connections: busy while it goes, the answer kept as the new list, said in a toast or under the card. */
+async function connAct(path, body, said, f = S.focus) {
+  if (S.busy) return null;
+  S.busy = "conn"; if (f) f.note = null; render();
+  try { const r = await api(path, body); if (r?.connections) C.conns = r; if (said) toast(said); return r; }
+  catch (e) { if (f) f.note = e.message; else toast(e.message); return null; }
+  finally { S.busy = null; render(); }
+}
+
+function viewConn(f) {
+  const D = C.conns, c = D?.connections?.find((x) => x.id === f.id);
+  if (!c) return [h("div", { class: "planhead" }, h("h2", {}, D ? "這條連線不見了" : "讀取中…"), closeBtn())];
+  const gone = !!c.disconnected, busy = !!S.busy, offices = D.offices ?? [];
+  const byId = new Map(offices.map((o) => [o.id, o])), groupIds = new Set(offices.filter((o) => o.group).map((o) => o.id));
+  const labelOf = (o) => { const up = o.within ? byId.get(o.within) : null; return up ? `${up.name} · ${o.name}` : o.name; };
+  const flip = (list, x, on) => (on ? [...new Set([...list, x])] : list.filter((y) => y !== x));
+  const update = (patch, said) => connAct("/api/connections/update", { id: c.id, ...patch }, said);
+  const ask = (key, label, run, cls = "danger") => f.sure === key
+    ? [h("button", { class: `btn sm ${cls}`, disabled: busy, onclick: () => { f.sure = null; run(); } }, label), h("button", { class: "btn sm", onclick: () => { f.sure = null; render(); } }, "取消")]
+    : null;
+  const askImpact = async (key) => { f.sure = key; f.impact = null; render(); try { f.impact = await fetch(`/api/connections/impact?id=${encodeURIComponent(c.id)}`).then((r) => r.json()); } catch { f.impact = { error: true }; } render(); };
+  const impact = f.impact, whoLoses = (f.sure === "off" || f.sure === "disconnect") ? h("div", { class: "note" },
+    !impact ? "讀取誰在用…" : impact.error ? "讀不到誰在用" : !impact.offices?.length && !impact.routines?.length ? "現在沒有 office 或例行工作在用它。"
+      : [impact.offices?.length ? `這些 office 會${f.sure === "off" ? "暫時" : ""}用不到：${impact.offices.map((o) => o.name).join("、")}。` : "", impact.routines?.length ? `例行工作：${impact.routines.map((r) => r.name).join("、")}。` : ""].join(" ")) : null;
+
+  // Signing in: OAuth on the service's own page (it comes back to /app); a phone sign-in (LINE) stays on the Connect page.
+  const oauth = c.remote?.oauth, cat = D.catalog?.find((y) => y.source === c.source);
+  const signIn = oauth ? h("div", { class: "line" },
+      h("button", { class: `btn sm ${c.authError || !c.signedIn ? "primary" : ""}`, disabled: busy || (!D.local && c.offsite !== "ok"), onclick: async () => {
+        const r = await connAct("/api/connections/oauth/ticket", { id: c.id, back: "app" }, null); if (r?.start) location.assign(r.start);
+      } }, c.signedIn ? "重新授權" : "授權"),
+      h("span", { class: "note" }, !D.local && c.offsite !== "ok" && typeof c.offsite === "object" ? t_(c.offsite.why) : "會打開服務自己的頁面，允許之後回到這裡。"),
+      c.signedIn ? (ask("revoke", "確定撤銷", () => connAct("/api/connections/revoke", { id: c.id }, "授權撤銷了")) ?? h("button", { class: "btn sm danger", disabled: busy, onclick: () => { f.sure = "revoke"; render(); } }, "撤銷授權")) : null)
+    : cat?.signIn ? h("div", { class: "line" }, h("span", { class: "note" }, c.authError ? "要重新登入：" : "登入狀態與重新登入（要用手機）："), h("a", { class: "btn sm", href: "/connect" }, "到連線頁登入")) : null;
+
+  const tools = c.known ?? [];
+  const toolRow = (t) => {
+    const on = (c.tools ?? []).includes(t.name), asking = f.sure === `tool:${t.name}`;
+    const box = h("input", { type: "checkbox", checked: on, disabled: busy, "aria-label": t.name, onchange: (e) => {
+      if (e.target.checked && !t.reads) { e.target.checked = false; f.sure = `tool:${t.name}`; return render(); }
+      update({ tools: flip(c.tools ?? [], t.name, e.target.checked) });
+    } });
+    return h("label", { class: "toolrow" }, box, h("span", {}, h("code", {}, t.name), t.reads ? null : h("span", { class: "tag bad", style: "margin-left:6px" }, "會改東西"), c.recheck?.includes(t.name) ? h("span", { class: "tag bad", style: "margin-left:6px" }, "再看一次") : null),
+      t.description ? h("span", { class: "desc", title: t.description }, c.remote ? `（服務自己說的，未經查證）${t.description}` : t.description) : null,
+      asking ? h("span", { class: "warnq" }, `打開後，能用這條連線的 agent 都能用 ${t.name} 改那個帳號裡的東西，不會先問你。`,
+        h("button", { class: "btn sm danger", onclick: (e) => { e.preventDefault(); f.sure = null; update({ tools: flip(c.tools ?? [], t.name, true) }, `${t.name} 打開了`); } }, "確定打開"),
+        h("button", { class: "btn sm", onclick: (e) => { e.preventDefault(); f.sure = null; render(); } }, "取消")) : null);
+  };
+
+  return [
+    h("div", { class: "planhead" }, h("h2", {}, c.name), closeBtn(),
+      h("div", { class: "meta" }, connTag(c), c.label && c.label !== c.name ? h("span", {}, c.label) : null, c.account ? h("span", {}, c.account) : null, c.checkedAt ? h("span", {}, `${ago(c.checkedAt)}檢查`) : null)),
+    h("div", { class: "planview" },
+      f.note ? h("div", { class: "banner" }, f.note) : null,
+      c.error && !c.authError ? h("div", { class: "conn" }, h("div", { class: "note bad" }, c.error)) : null,
+      c.remote ? h("div", { class: "conn" }, h("div", { class: "note" }, h("code", {}, c.remote.url), ` · ${c.remote.transport === "sse" ? "HTTP+SSE" : "Streamable HTTP"}`), c.remote.plugin ? h("div", { class: "note" }, "從 plugin 加進來的：每個工具一開始都關著。") : null) : null,
+      signIn ? h("div", { class: "conn" }, h("h3", {}, "登入"), signIn) : null,
+      h("div", { class: "conn" }, h("h3", {}, "誰能用"),
+        gone ? h("div", { class: "note" }, "中斷了：沒有 office 能用。重新連線會還給原本的 office。") : null,
+        h("div", { class: "line" },
+          h("label", { class: "pick" + (gone ? " off" : "") }, h("input", { type: "checkbox", checked: !!c.everyone, disabled: gone || busy, onchange: (e) => update({ everyone: e.target.checked }) }), "所有 office、所有 agent"),
+          ...(c.everyone ? [] : offices.filter((o) => !o.group || (c.offices ?? []).includes(o.id)).map((o) => h("label", { class: "pick" + (gone ? " off" : "") },
+            h("input", { type: "checkbox", checked: (c.offices ?? []).includes(o.id), disabled: gone || busy, onchange: (e) => update({ offices: flip(c.offices ?? [], o.id, e.target.checked) }) }),
+            labelOf(o), o.standing ? h("span", { class: "tag" }, "post") : null, groupIds.has(o.id) ? h("span", { class: "tag bad" }, "沒有作用") : null)))),
+        c.everyone ? h("div", { class: "note" }, "每個專案的 agent 都能用下面打開的工具。放著你自己信件或訊息的連線，最好只給一個 office。") : null),
+      h("div", { class: "conn" }, h("h3", {}, `工具 · 開了 ${(c.tools ?? []).length}/${tools.length}`),
+        h("div", { class: "note" }, c.source?.startsWith("kind:") ? "連上時只會打開讀取用的工具；會改東西的（寄出、刪除、標記）要你自己打開。" : "office 不認識的服務，每個工具都要你自己打開；它對自己工具的說法不會被當真。"),
+        c.recheck?.length ? h("div", { class: "note bad" }, "服務改了某個已打開工具的說法，或加了新的：那些先關著，勾起來就算看過了。") : null,
+        tools.length ? tools.map(toolRow) : h("div", { class: "note" }, "它還沒說自己有哪些工具：按「測試」。")),
+      h("div", { class: "conn" }, h("h3", {}, "這條連線"),
+        h("div", { class: "line" },
+          h("button", { class: "btn sm", disabled: busy, onclick: () => connAct("/api/connections/test", { id: c.id }, "測試好了") }, "測試"),
+          gone ? h("button", { class: "btn sm primary", disabled: busy, onclick: () => connAct("/api/connections/reconnect", { id: c.id }, "重新連上了") }, "重新連線")
+            : ask("off", "確定關掉", () => update({ enabled: false }, "關掉了")) ?? ask("disconnect", "確定中斷", () => connAct("/api/connections/disconnect", { id: c.id }, "中斷了"))
+              ?? [h("button", { class: "btn sm", disabled: busy, onclick: () => (c.enabled ? askImpact("off") : update({ enabled: true }, "打開了")) }, c.enabled ? "關掉" : "打開"),
+                h("button", { class: "btn sm danger", disabled: busy, onclick: () => askImpact("disconnect") }, "中斷")]),
+        whoLoses,
+        f.sure === "off" ? h("div", { class: "note" }, "關掉會保留誰能用，打開就還回去。") : f.sure === "disconnect" ? h("div", { class: "note" }, "登入資料會留著，之後可以重新連線。要完全刪除請用下面的「刪除」。") : null,
+        h("div", { class: "line" }, ask("remove", "確定刪除", () => connAct("/api/connections/remove", { id: c.id }, "刪除了").then((r) => { if (r) closeFocus(); }))
+          ?? h("button", { class: "btn sm danger", disabled: busy, onclick: () => { f.sure = "remove"; render(); } }, "刪除連線和登入資料")),
+        f.sure === "remove" ? h("div", { class: "note bad" }, `刪除 ${c.name} 和它的登入資料，之後不能重新連線。`) : null)),
+  ];
+}
+
+
+/** A service signed in on this Mac's browser (Gmail): what it asks for, the button, and how the sign-in under way goes; the hub adds the connection when it is done. */
+function signInHere(x) {
+  const s = x.signIn, now = s.now, busy = !!S.busy, running = now?.state === "running";
+  const can = C.conns?.local || x.offsite === "ok";
+  const start = () => connAct("/api/connections/signin", { source: x.source, fields: Object.fromEntries(s.fields.map((g) => [g.key, connDraft.get(`${x.source}:s:${g.key}`) ?? ""])) }, null).then(() => watchSignIn());
+  const cancel = () => connAct("/api/connections/signin-cancel", { source: x.source }, "登入取消了");
+  return h("div", { class: "line", style: "flex-direction:column;align-items:stretch" },
+    running ? h("div", { class: "note" }, "登入進行中：在這台 Mac 的瀏覽器完成服務的登入頁。", now.url ? [" ", h("a", { href: now.url, target: "_blank", rel: "noopener" }, "打開登入頁")] : null) : null,
+    now?.state === "failed" ? h("div", { class: "note bad" }, `登入沒有完成${now.lines?.length ? `：${now.lines.at(-1)}` : ""}`) : null,
+    running ? h("div", { class: "line" }, h("button", { class: "btn sm", disabled: busy, onclick: cancel }, "取消登入"))
+      : h("div", { class: "line" }, ...s.fields.map((g) => draftInput(`${x.source}:s:${g.key}`, { placeholder: t_(g.label), "aria-label": t_(g.label) })),
+        h("button", { class: "btn sm primary", disabled: busy || !can, onclick: start }, x.connected ? "登入另一個帳號" : "登入")),
+    !can ? h("div", { class: "note bad" }, "要在跑 Atrium 的 Mac 上登入。") : null);
+}
+/** While a sign-in runs, the connections are read again every 2 s, so the page sees it finish (and the new connection). */
+let signWatch = null;
+function watchSignIn() {
+  clearTimeout(signWatch);
+  const running = (C.conns?.catalog ?? []).some((x) => x.signIn?.now?.state === "running");
+  if (!running) return;
+  signWatch = setTimeout(async () => { await loadSettings("conns"); watchSignIn(); }, 2000);
+}
+
+const CATEGORY = { mail: "信件", "calendar-files": "行事曆與檔案", docs: "文件", code: "程式碼", chat: "聊天", other: "其他" };
+const AUTH = { oauth: "在服務自己的頁面登入", token: "你提供 token", none: "不用輸入東西", phone: "用手機登入" };
+
+/** Adding a connection: the directory by category (each in one step, with a token, Google's client file, or the fields of a kind), and a remote MCP server by its https address. */
+function viewAddConn(f) {
+  const D = C.conns;
+  if (!D) return [h("div", { class: "planhead" }, h("h2", {}, "新增連線"), closeBtn()), h("div", { class: "planview" }, h("div", { class: "ro" }, "讀取中…"))];
+  const busy = !!S.busy;
+  const made = async (body, said) => {
+    const before = new Set((D.connections ?? []).map((c) => c.id));
+    const r = await connAct("/api/connections", body, said);
+    const fresh = r?.connections?.find((c) => !before.has(c.id));
+    if (fresh) { for (const k of [...connDraft.keys()]) if (k.startsWith(`${body.source}:`)) connDraft.delete(k); openConn(fresh.id); }
+  };
+  const count = (n) => (n ? h("span", { class: "tag ok" }, `已連 ${n}`) : null);
+  const meta = (e) => h("div", { class: "line" }, h("span", { class: "tag" }, AUTH[e.auth] ?? e.auth), e.setup === "one-click" ? h("span", { class: "tag ok" }, "一步完成") : e.setup === "needs-user" ? h("span", { class: "tag bad" }, "需要你準備東西") : null);
+  const needs = (e) => (e.needs ? h("div", { class: "note" }, `要準備：${t_(e.needs.what)}`) : null);
+  const away = (e) => (!D.local && e.offsite && typeof e.offsite === "object" ? h("div", { class: "note bad" }, t_(e.offsite.why)) : null);
+
+  const card = (e) => {
+    const src = e.action;
+    if (src.startsWith("preset:") && src !== "preset:github") {
+      const n = D.connections.filter((c) => c.preset === src.slice(7)).length;
+      return h("div", { class: "conn" }, h("h3", {}, t_(e.label), count(n)), meta(e), away(e),
+        h("div", { class: "note" }, "在服務自己的頁面登入，不用複製貼上。連上時不給任何 office、工具全關，之後在這裡授權、選誰能用。"),
+        h("div", { class: "line" }, h("button", { class: "btn sm primary", disabled: busy, onclick: () => made({ source: src }, "連上了：接著授權，再選誰能用") }, "連線")));
+    }
+    if (src === "preset:github") {
+      const n = D.connections.filter((c) => c.preset === "github").length, tok = draftInput(`${src}:token`, { type: "password", placeholder: "Fine-grained token（github_pat_…）", "aria-label": "GitHub token" });
+      return h("div", { class: "conn" }, h("h3", {}, t_(e.label), count(n)), meta(e), needs(e), away(e),
+        h("div", { class: "note bad" }, "GitHub 沒辦法告訴 office 一個 fine-grained token 有哪些權限：只給 Contents 和 Metadata 唯讀。Classic token（ghp_…）會被拒絕。"),
+        h("div", { class: "line" }, tok, h("button", { class: "btn sm primary", disabled: busy, onclick: () => made({ source: src, fields: { token: connDraft.get(`${src}:token`) ?? "" } }, "連上了：選誰能用、開哪些工具") }, "連線")));
+    }
+    if (src === "builtin:google") {
+      const kept = D.googleClient, n = D.connections.filter((c) => c.source === "builtin:google").length;
+      const file = h("input", { type: "file", accept: ".json,application/json", "aria-label": "Google Cloud 的 client JSON" });
+      file.addEventListener("change", async () => { const x = file.files?.[0]; if (x) await connAct("/api/connections/google-client", { json: await x.text() }, "client 存好了：接著按連線，再授權"); });
+      return h("div", { class: "conn" }, h("h3", {}, t_(e.label), count(n), kept ? h("span", { class: "tag ok" }, "client 上傳了") : null), meta(e), needs(e),
+        h("div", { class: "note" }, "由 office 自己回答：讀你的行事曆和 Drive 檔案，只向 Google 要讀取權限。先上傳 Google Cloud 的 OAuth client（Web application）JSON。"),
+        kept ? h("div", { class: "note" }, h("code", {}, kept.clientId)) : null,
+        h("div", { class: "line" }, file, h("button", { class: `btn sm ${kept ? "primary" : ""}`, disabled: busy || !kept, onclick: () => made({ source: src }, "連上了：接著授權，再選誰能用") }, "連線")));
+    }
+    const x = D.catalog?.find((y) => y.source === src);
+    if (!x) return h("div", { class: "conn" }, h("h3", {}, t_(e.label)), meta(e), h("div", { class: "note" }, "這台不能用。"));
+    if (x.blocked) return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected), h("span", { class: "tag bad" }, "這台不能用")), h("div", { class: "note" }, t_(x.blocked.why)), h("div", { class: "note" }, t_(x.blocked.fix)), x.blocked.run ? h("div", { class: "note" }, h("code", {}, x.blocked.run)) : null);
+    const full = x.once ? x.connected > 0 : x.fields.some((g) => g.choices) && !x.fields.flatMap((g) => (g.choices ?? []).filter((c) => !c.connected)).length;
+    if (x.signIn && x.auth === "phone") return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected)), meta(e), h("div", { class: "note" }, t_(x.note)),
+      h("div", { class: "line" }, h("span", { class: "note" }, full ? "已經連上了：重新登入在連線頁。" : "要用手機輸入 PIN 登入，在連線頁做："), h("a", { class: "btn sm", href: "/connect" }, "到連線頁")));
+    if (x.signIn) return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected)), meta(e), away(e), h("div", { class: "note" }, t_(x.note)), signInHere(x));
+    const inputs = [...x.fields, { key: "name", label: "名稱（可不填）" }].map((g) => {
+      const k = `${src}:${g.key}`;
+      if (g.choices) {
+        const free = g.choices.filter((c) => !c.connected);
+        if (!free.some((c) => c.value === connDraft.get(k))) connDraft.set(k, free[0]?.value ?? "");
+        const sel = h("select", { "aria-label": g.label }, g.choices.map((c) => h("option", { value: c.value, disabled: c.connected, selected: c.value === connDraft.get(k) }, c.label + (c.connected ? " ✓" : ""))));
+        sel.addEventListener("change", () => connDraft.set(k, sel.value));
+        return sel;
+      }
+      return draftInput(k, { type: g.secret ? "password" : "text", placeholder: g.label, "aria-label": g.label });
+    });
+    return h("div", { class: "conn" }, h("h3", {}, x.label, count(x.connected), x.fields.some((g) => g.choices && !g.choices.length) ? h("span", { class: "tag bad" }, "這台找不到") : null), meta(e), away(e),
+      h("div", { class: "note" }, t_(x.note)),
+      full ? h("div", { class: "note" }, "都連上了。") : h("div", { class: "line" }, ...inputs,
+        h("button", { class: "btn sm primary", disabled: busy, onclick: () => made({ source: src, name: connDraft.get(`${src}:name`) ?? "", fields: Object.fromEntries(x.fields.map((g) => [g.key, connDraft.get(`${src}:${g.key}`) ?? ""])) }, "連上了：選誰能用") }, x.connected ? "再連一個" : "連線")));
+  };
+
+  const r = (k) => `remote:${k}`;
+  const transport = h("select", { "aria-label": "傳輸方式" }, [["http", "Streamable HTTP"], ["sse", "HTTP+SSE（舊）"]].map(([v, l]) => h("option", { value: v, selected: (connDraft.get(r("transport")) ?? "http") === v }, l)));
+  transport.addEventListener("change", () => connDraft.set(r("transport"), transport.value));
+  const remote = h("div", { class: "conn" }, h("h3", {}, "自己的 MCP server（https）", count(D.remotes)),
+    h("div", { class: "note bad" }, "第三方的服務：每個工具一開始都關著，它對自己工具的說法（例如「只會讀」）不會被當真。"),
+    h("div", { class: "note" }, "只連公開服務的 https 網址：不能連這台電腦或你家裡的網路。"),
+    h("div", { class: "line" }, draftInput(r("name"), { placeholder: "名稱", "aria-label": "名稱" }), draftInput(r("url"), { type: "url", placeholder: "https:// MCP server 網址", "aria-label": "網址" }), transport),
+    h("div", { class: "line" }, draftInput(r("header"), { placeholder: "Header 名稱（可不填），例如 Authorization", "aria-label": "Header 名稱" }), draftInput(r("value"), { type: "password", placeholder: "它的值（只存在這台 Mac）", "aria-label": "Header 的值" }),
+      h("button", { class: "btn sm primary", disabled: busy, onclick: () => {
+        const g = (k) => connDraft.get(r(k)) ?? "";
+        made({ source: "remote", name: g("name"), url: g("url"), transport: g("transport") || "http", headers: g("header") && g("value") ? { [g("header")]: g("value") } : undefined }, "連上了：工具都關著，在這裡打開要的");
+      } }, "連線")));
+
+  return [
+    h("div", { class: "planhead" }, h("h2", {}, "新增連線"), closeBtn(), h("div", { class: "meta" }, h("span", {}, "連上之後：授權（如果要）、選誰能用、打開工具"))),
+    h("div", { class: "planview" },
+      f.note ? h("div", { class: "banner" }, f.note) : null,
+      ...(D.directory ?? []).flatMap((g) => [h("div", { class: "sec" }, CATEGORY[g.category] ?? g.category), ...g.entries.map(card)]),
+      h("div", { class: "sec" }, "其他"), remote,
+      h("div", { class: "conn" }, h("h3", {}, "從 plugin 加"), h("div", { class: "line" }, h("span", { class: "note" }, "GitHub 上的 plugin 或這台 Mac 的資料夾，先預覽再加。"), h("a", { class: "btn sm", href: "/connect" }, "到連線頁")))),
+  ];
 }
 
 /** A browser's name from its user agent, in a few words: "iPhone · Safari". */

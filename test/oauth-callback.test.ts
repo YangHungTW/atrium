@@ -115,8 +115,8 @@ type Office = ReturnType<typeof office>;
 type From = typeof HERE | typeof AWAY;
 
 /** POST the ticket, then follow it to /oauth/start: the service's page and the atrium_oauth cookie set. */
-async function begin(o: Office, from: From, cookie: string, id = "notes") {
-  const ticket = await ask(o.server, { ...from, path: "/api/connections/oauth/ticket", cookie, body: { id }, headers: { ...(from.headers ?? {}), origin: from === AWAY ? `https://${PUBLIC}` : `http://${HERE.host}` } });
+async function begin(o: Office, from: From, cookie: string, id = "notes", extra: Record<string, unknown> = {}) {
+  const ticket = await ask(o.server, { ...from, path: "/api/connections/oauth/ticket", cookie, body: { id, ...extra }, headers: { ...(from.headers ?? {}), origin: from === AWAY ? `https://${PUBLIC}` : `http://${HERE.host}` } });
   o.said.push(ticket.body);
   if (ticket.status !== 200) return { ticket };
   const start = new URL(ticket.json.start);
@@ -167,6 +167,17 @@ test("on this computer: ticket, /oauth/start, the service, /oauth/callback; the 
   assert.match(o.secrets.read("notes")!.accessToken, /^at-CANARY-/);
   assert.equal(notes(o).signedIn, true);
   assert.equal(notes(o).authError, undefined, "the connection no longer says it is signed out");
+});
+
+test("begun on /app (back: app), the browser comes back to /app's settings; any other back, to the Connect page, never to an address sent in", async (t) => {
+  for (const [extra, where] of [[{ back: "app" }, "/app#set"], [{ back: "https://evil.example/" }, "/connect"], [{ back: "/app#set" }, "/connect"], [{}, "/connect"]] as const) {
+    const o = office(t);
+    const b = await begin(o, HERE, o.hereByPassword, "notes", extra);
+    assert.equal(b.ticket.status, 200);
+    const r = await back(o, HERE, signsIn(b.started!.headers.location).query, b.oauthCookie);
+    assert.equal(r.status, 302);
+    assert.equal(r.headers.location, where, JSON.stringify(extra));
+  }
 });
 
 test("from another computer through the NAS (https, the public name), with a session of two-step verification: the same, and the cookie is Secure", async (t) => {

@@ -229,6 +229,22 @@ test("/app, settings: its own tab (the settings, platforms, connections, signing
   assert.match(page, /ask\("drop", /);
   // letting other computers in is asked first; closing it is not
   assert.match(page, /if \(!v\) return loginAct\("\/api\/login\/set", \{ open: false \}/);
+  // connections here: one opened in the focus area (who may use it, its tools, signing in, test, off, disconnect, delete), or adding one
+  assert.match(page, /function viewConn\(f\)/);
+  assert.match(page, /function viewAddConn\(f\)/);
+  for (const api of ['"/api/connections/update"', '"/api/connections/test"', '"/api/connections/disconnect"', '"/api/connections/reconnect"', '"/api/connections/remove"', '"/api/connections/revoke"', '"/api/connections/signin"', '"/api/connections/signin-cancel"', '"/api/connections/google-client"', "/api/connections/impact?id="]) assert.ok(page.includes(api), api);
+  // OAuth comes back to /app
+  assert.match(page, /"\/api\/connections\/oauth\/ticket", \{ id: c\.id, back: "app" \}/);
+  // a tool that changes things is asked about in place before it is opened; a reading one opens at once
+  assert.match(page, /if \(e\.target\.checked && !t\.reads\) \{ e\.target\.checked = false; f\.sure = `tool:\$\{t\.name\}`/);
+  // turning off and disconnecting say first who loses it
+  assert.match(page, /askImpact\("off"\)/);
+  assert.match(page, /askImpact\("disconnect"\)/);
+  // a remote server by its https address, every tool closed
+  assert.match(page, /made\(\{ source: "remote", name: g\("name"\), url: g\("url"\)/);
+  // LINE's phone sign-in stays on the Connect page; the hub's English is put through i18n.js
+  assert.match(page, /x\.signIn && x\.auth === "phone"/);
+  assert.ok(page.includes('<script src="/i18n.js"></script>'));
   // the old full page stays one press away
   assert.match(page, /"舊版完整介面"/);
   assert.doesNotMatch(page, /\bconfirm\(/);

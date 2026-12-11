@@ -443,8 +443,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   const callbacks = deps.callbacks ?? [];
   const publicCallback = callbacks.find((u) => u.startsWith("https://"));
   const publicHost = publicCallback ? new URL(publicCallback).host : undefined;
-  const tickets = new Map<string, { connectionId: string; session: string; away: boolean; origin: string; at: number }>();
-  const signingIn = new Map<string, { connectionId: string; session: string; away: boolean; origin: string; at: number }>();
+  const tickets = new Map<string, { connectionId: string; session: string; away: boolean; origin: string; at: number; back?: string }>();
+  const signingIn = new Map<string, { connectionId: string; session: string; away: boolean; origin: string; at: number; back?: string }>();
   const keep = <T extends { at: number }>(map: Map<string, T>, ms: number, key: string, value: T) => {
     for (const [k, v] of map) if (now() - v.at > ms) map.delete(k);
     while (map.size >= OAUTH_WAITING_MAX) map.delete(map.keys().next().value!);
@@ -501,7 +501,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     const origin = originOf(req, here);
     if (!origin || !deps.oauth) return refuse(400, "not at one of the office's own callback addresses", "open the office at 127.0.0.1 or localhost, or at its public address, to sign in");
     const ticket = randomBytes(32).toString("base64url");
-    keep(tickets, TICKET_MS, sessionKey(ticket), { connectionId: c.id, session, away: !here, origin, at: now() });
+    // Where the browser comes back to once signed in: the Connect page, or /app's settings when it began there (one fixed place, never an address sent in).
+    const back = body?.back === "app" ? "/app#set" : "/connect";
+    keep(tickets, TICKET_MS, sessionKey(ticket), { connectionId: c.id, session, away: !here, origin, at: now(), back });
     console.log(`oauth: ticket for ${c.name} (${here ? "this computer" : "through the NAS"})`);
     json(res, 200, { start: `${origin}/oauth/start?t=${encodeURIComponent(ticket)}` });
   }
@@ -531,7 +533,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       } catch (err: any) {
         return refuse(`the sign-in could not begin: ${err?.message ?? err}`, "The service's sign-in could not be begun. Look at the Connect page, then try again.");
       }
-      keep(signingIn, SIGN_IN_MS, sessionKey(cookie), { connectionId: target.id, session: t.session, away: t.away, origin, at: now() });
+      keep(signingIn, SIGN_IN_MS, sessionKey(cookie), { connectionId: target.id, session: t.session, away: t.away, origin, at: now(), back: t.back });
       res.writeHead(302, { location: page, "cache-control": "no-store", "set-cookie": `${OAUTH_COOKIE}=${cookie}; Path=/oauth/callback; Max-Age=${SIGN_IN_MS / 1000}; HttpOnly; SameSite=Lax${secure}` });
       return void res.end();
     }
@@ -551,7 +553,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     } catch (err: any) {
       return no(`the answer was not taken: ${err?.message ?? err}`);
     }
-    res.writeHead(302, { location: "/connect", "cache-control": "no-store", "set-cookie": clear });
+    res.writeHead(302, { location: f.back === "/app#set" ? "/app#set" : "/connect", "cache-control": "no-store", "set-cookie": clear });
     res.end();
   }
 

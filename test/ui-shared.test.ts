@@ -155,3 +155,17 @@ test("ui: the hub serves the shared pieces by plain name, the board's model from
     store.close();
   }
 });
+
+test("ui dom: typing is a text box, a textarea or a list; a box ticked or a file chosen is not, so a page answers it at once", async () => {
+  const saved = (globalThis as any).document;
+  try {
+    const { typingIn } = await import("../src/hub/ui/dom.js");
+    const root = { contains: () => true };
+    const at = (tagName: string, type = "") => { (globalThis as any).document = { activeElement: { tagName, type } }; return typingIn(root); };
+    for (const [tag, type] of [["INPUT", "text"], ["INPUT", "password"], ["INPUT", ""], ["INPUT", "url"], ["TEXTAREA", ""], ["SELECT", ""]]) assert.equal(at(tag, type), true, `${tag} ${type}`);
+    for (const type of ["checkbox", "radio", "file", "button", "CHECKBOX"]) assert.equal(at("INPUT", type), false, type);
+    assert.equal(at("BUTTON"), false);
+    (globalThis as any).document = { activeElement: { tagName: "INPUT", type: "text" } };
+    assert.equal(typingIn({ contains: () => false }), false, "outside the part being drawn");
+  } finally { (globalThis as any).document = saved; }
+});

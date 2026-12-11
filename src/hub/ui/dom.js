@@ -15,8 +15,9 @@ export function h(tag, props, ...kids) {
   return el;
 }
 
-/** Whether someone is typing in `root`: then a page does not redraw it. */
+/** Whether someone is typing in `root`: then a page does not redraw it. A box that is ticked, or a file chosen, is not typing: a page answers it at once. */
+const NOT_TYPING = new Set(["checkbox", "radio", "file", "button", "submit", "reset", "range", "color"]);
 export const typingIn = (root) => {
   const a = document.activeElement;
-  return !!a && ["TEXTAREA", "INPUT", "SELECT"].includes(a.tagName) && root.contains(a);
+  return !!a && (a.tagName === "TEXTAREA" || a.tagName === "SELECT" || (a.tagName === "INPUT" && !NOT_TYPING.has(String(a.type).toLowerCase()))) && root.contains(a);
 };
