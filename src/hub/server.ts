@@ -6,6 +6,7 @@
 // runtime under the Herdr app: it shows up in the app's window, and what needs the user is
 // shown by the Atrium mod (herdr-app/ in this repository).
 import { reportsOf } from "./reports.ts";
+import { Live } from "./live.ts";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -401,6 +402,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   const uploadIdleMs = deps.uploadIdleMs ?? UPLOAD_IDLE_MS;
   const checkStale = deps.isStale ?? createStaleChecker();
   const boot: Boot = deps.boot ?? { bootId: randomUUID(), pid: process.pid, startedAt: Date.now() };
+  // The pages listening for changes (GET /api/live): told what changed, never the data itself.
+  const live = new Live({ bootId: boot.bootId });
+  const unlive = hub.on((e) => live.event(e));
   const localAuth = deps.localAuth ?? "session";
   let restarting = false;
   /** When this computer's browser was last opened with a code: not more often than HERE_EVERY_MS. */
@@ -773,7 +777,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     }
   }
 
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", hubUrl);
     try {
       const local = checkLocal(req.socket.remoteAddress), host = String(req.headers.host ?? "").toLowerCase(), origin = req.headers.origin;
@@ -972,6 +976,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" });
         res.write(`event: stream\ndata: ${id}\n\n`);
         req.on("close", () => terminals.close(id));
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/api/live") {
+        if (!live.add(res, (fn) => req.on("close", fn))) return json(res, 429, { error: "too many pages are listening; this one asks every few seconds instead" });
         return;
       }
       if (req.method === "GET" && url.pathname.startsWith("/api/screen/")) return json(res, 200, await hub.screenOf(decodeURIComponent(url.pathname.slice(12))));
@@ -1238,6 +1246,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       }
     }
   });
+  server.on("close", () => { live.close(); unlive(); });
+  return server;
 }
 
 function startMain(): void {

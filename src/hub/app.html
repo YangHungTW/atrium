@@ -214,19 +214,44 @@ async function api(path, body) {
   return j;
 }
 
-async function load() {
+/** Fetch the parts of the page that changed (all of them by default); each sends its ETag, so an unchanged one is a 304. */
+async function load(parts = ["state", "needs", "reports"]) {
+  const want = new Set(parts);
   try {
-    const [st, nd, rp] = await Promise.all([fetch("/api/state"), fetch("/api/needs"), fetch(`/api/reports?limit=${REPORTS}`)]);
-    if ([st, nd, rp].some((r) => r.status === 401)) { S.signIn = true; return render(); }
-    if (!st.ok || !nd.ok || !rp.ok) throw new Error();
-    S.state = await st.json();
-    S.needs = (await nd.json()).needs ?? [];
-    const r = await rp.json();
-    S.reports = r.reports ?? []; S.unread = r.unread ?? 0; if (!S.extra.length) S.more = !!r.more;
+    const ask = { state: "/api/state", needs: "/api/needs", reports: `/api/reports?limit=${REPORTS}` };
+    const got = await Promise.all([...want].map(async (k) => [k, await fetch(ask[k])]));
+    if (got.some(([, r]) => r.status === 401)) { S.signIn = true; return render(); }
+    if (got.some(([, r]) => !r.ok)) throw new Error();
+    for (const [k, r] of got) {
+      const j = await r.json();
+      if (k === "state") S.state = j;
+      else if (k === "needs") S.needs = j.needs ?? [];
+      else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; }
+    }
     S.error = null; S.signIn = false; S.lastOk = Date.now();
-    beat();
   } catch { S.error = "連不到 hub"; }
   render();
+}
+
+// Told of changes as they happen (GET /api/live): only what changed is fetched. While it is open the
+// page asks on its own only every 30 s, in case a message was lost; without it, every 3 s.
+const live = { open: false, boot: null };
+function listen() {
+  if (!window.EventSource) return;
+  const es = new EventSource("/api/live");
+  es.addEventListener("hello", (e) => {
+    const { bootId } = JSON.parse(e.data || "{}");
+    const again = live.boot && live.boot !== bootId;
+    live.open = true; live.boot = bootId;
+    load(); // what happened while it was away
+    if (again) S.beats.clear();
+  });
+  let want = new Set(), timer = null;
+  es.addEventListener("changed", (e) => {
+    for (const k of JSON.parse(e.data || "[]")) want.add(k);
+    timer ??= setTimeout(() => { const parts = [...want]; want = new Set(); timer = null; if (!document.hidden) load(parts); }, 50);
+  });
+  es.onerror = () => { live.open = false; };
 }
 
 /** One beat per office: how many of its people changed what they do since the last look. */
@@ -549,7 +574,14 @@ setInterval(() => {
 
 render();
 load();
-setInterval(() => { if (!document.hidden) load(); }, EVERY);
+listen();
+// The heartbeat takes one sample every 3 s, whenever the state came: the line moves at one pace.
+setInterval(() => { if (S.state && !document.hidden) { beat(); if (S.tab === "board" && !typingIn($("floor"))) render(); } }, EVERY);
+let asked = Date.now();
+setInterval(() => {
+  if (document.hidden || Date.now() - asked < (live.open ? 30_000 : EVERY)) return;
+  asked = Date.now(); load();
+}, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 </script>
 </body>
