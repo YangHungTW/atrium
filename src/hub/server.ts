@@ -657,6 +657,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     // Where a sign-in under way is done (a page of the service, with its state) is for this computer's browser alone.
     connections: (deps.connections?.list ?? []).map((c) => (local || !c.signInNow?.url ? c : { ...c, signInNow: withoutUrl(c.signInNow) })),
     catalog: (deps.connections?.catalog ?? []).map((x) => (local || !x.signIn?.now?.url ? x : { ...x, signIn: { ...x.signIn, now: withoutUrl(x.signIn.now) } })),
+    // The services offered, by what they are for: how each is set up, signed in, and from where (directory.ts).
+    directory: deps.connections?.directory ?? [],
     // Remote MCP servers connected by their https address: the page offers one more (local only).
     remotes: deps.connections?.remotes ?? 0,
     plugins: deps.plugins?.list ?? [],

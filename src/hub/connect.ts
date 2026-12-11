@@ -17,6 +17,7 @@ import { GMAIL_DIR, GMAIL_FILES, makePrivate, privateSignIn } from "./perms.ts";
 import { McpHttp } from "./mcp-http.ts";
 import { redactUrl, staticUrlProblem, type SafeFetch } from "./safe-net.ts";
 import type { OAuth } from "./oauth.ts";
+import { directory, type DirectoryGroup } from "./directory.ts";
 
 export interface Launch {
   /** A program to start (stdio); or, for a server of the hub's MCP file, `url` instead. */
@@ -1039,6 +1040,11 @@ export class Connections {
         return { source: `file:${name}`, label: name, note: "Set up on this computer, in the hub's MCP file.", ...describeFile(server), fields: [], connected: of(`file:${name}`).length, once: true, ...(blocked ? { blocked } : {}) };
       }),
     ];
+  }
+
+  /** The services the Connect page offers, by what they are for (directory.ts). */
+  get directory(): DirectoryGroup[] {
+    return directory({ kinds: this.#kinds, blocked: blockedOf, offsiteOAuth: this.#opts.offsiteOAuth });
   }
 
   /** How many remote MCP servers are connected by their address: the page offers to add one more (addRemote). */
