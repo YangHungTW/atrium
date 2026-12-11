@@ -11,7 +11,7 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
-import { Login, type OwnAddress } from "../src/hub/login.ts";
+import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
 import { createHubHttpServer, launchdLabel, type Boot } from "../src/hub/server.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
@@ -20,10 +20,6 @@ import { tmp } from "./repo.ts";
 import { bindTwoStep } from "./two-step.ts";
 
 const PORT = 4800;
-const OWN: OwnAddress[] = [
-  { address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", internal: true },
-  { address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false },
-];
 const HERE = "127.0.0.1", PHONE = "::ffff:10.0.1.47", TUNNEL = "::ffff:10.0.1.2", AFAR = "::ffff:203.0.113.9";
 const LAN_HOST = `10.0.1.3:${PORT}`, LOCAL_HOST = `127.0.0.1:${PORT}`, PUBLIC_HOST = "office.example";
 
@@ -88,22 +84,23 @@ function office(label: string | null = "com.example.atrium.hub", boot?: Boot) {
   const server = createHubHttpServer({
     localAuth: "trust",
     hub, login, uploads, hosts: new Set([LOCAL_HOST, `localhost:${PORT}`, PUBLIC_HOST]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT,
-    interfaces: () => OWN, proxies: new Set(["10.0.1.2"]), isLocal: (a) => a === HERE, isStale: () => false, boot,
+    proxies: new Set(["10.0.1.2"]), isLocal: (a) => a === HERE, isStale: () => false, boot,
     restart: { label: label ?? undefined, stop: () => { stops.push(Date.now()); } },
   });
   return { hub, adapters, server, session, stops, dir };
 }
 const restart = (w: ReturnType<typeof office>, q: Partial<Ask> & { from: string }) => ask(w.server, { path: "/api/hub/restart", body: {}, ...q });
 
-test("who may restart the hub: this computer, or a device on its own network signed in; nothing through a tunnel", async () => {
+test("who may restart the hub: this computer, or any device signed in, wherever it comes from; nothing through a tunnel on this computer", async () => {
   const cases: [string, Partial<Ask> & { from: string }, number, string | null][] = [
     ["this computer", { from: HERE, host: LOCAL_HOST }, 202, null],
     ["a phone at home, signed in, by this computer's address", { from: PHONE, host: LAN_HOST, cookie: "SESSION" }, 202, null],
     ["a phone at home, not signed in", { from: PHONE, host: LAN_HOST }, 401, "signin"],
-    ["signed in, through the tunnel (its address)", { from: TUNNEL, host: LAN_HOST, cookie: "SESSION" }, 403, "proxy"],
-    ["signed in, by the public name", { from: PHONE, host: PUBLIC_HOST, cookie: "SESSION" }, 403, "proxy"],
-    ["signed in, with forwarding headers", { from: PHONE, host: LAN_HOST, cookie: "SESSION", headers: { "cf-connecting-ip": "203.0.113.9" } }, 403, "proxy"],
-    ["signed in, from another network", { from: AFAR, host: LAN_HOST, cookie: "SESSION" }, 403, "network"],
+    ["signed in, through the NAS (its address)", { from: TUNNEL, host: LAN_HOST, cookie: "SESSION" }, 202, null],
+    ["signed in, by the public name", { from: PHONE, host: PUBLIC_HOST, cookie: "SESSION" }, 202, null],
+    ["signed in, with forwarding headers", { from: PHONE, host: LAN_HOST, cookie: "SESSION", headers: { "cf-connecting-ip": "203.0.113.9" } }, 202, null],
+    ["signed in, from another network", { from: AFAR, host: LAN_HOST, cookie: "SESSION" }, 202, null],
+    ["not signed in, from another network", { from: AFAR, host: LAN_HOST }, 401, "signin"],
     ["this computer, but through a local tunnel by the public name", { from: HERE, host: PUBLIC_HOST }, 403, "proxy"],
     ["this computer, but with forwarding headers", { from: HERE, host: LOCAL_HOST, headers: { "x-forwarded-for": "203.0.113.9" } }, 403, "proxy"],
   ];

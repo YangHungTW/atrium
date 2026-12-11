@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { DEFAULT_TRUST, Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
-import { Login, type OwnAddress } from "../src/hub/login.ts";
+import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { mergeSettings, loadSettings } from "../src/hub/settings.ts";
@@ -31,10 +31,6 @@ class Fake implements AgentAdapter {
 }
 
 const PORT = 4800, HERE = `127.0.0.1:${PORT}`, LAN_HOST = `10.0.1.3:${PORT}`, NAS = "::ffff:10.0.1.20";
-const OWN: OwnAddress[] = [
-  { address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", internal: true },
-  { address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false },
-];
 
 interface Ask { path: string; from: string; host?: string; cookie?: string; headers?: Record<string, string>; body?: unknown }
 /** One request as the hub would get it from `from`, without a network. */
@@ -68,7 +64,7 @@ async function office() {
   login.setOpen(true);
   const twoStep = bindTwoStep(login);
   const session = login.signIn("secret-pass-123", { code: twoStep.code() })!;
-  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([HERE, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, interfaces: () => OWN, mcpPath: join(dir, "mcp.json") });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([HERE, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, mcpPath: join(dir, "mcp.json") });
   const id = (name: string) => hub.offices.find((o) => o.name === name)!.id;
   return { hub, server, session, id, close: () => store.close() };
 }
@@ -125,42 +121,34 @@ test("officeTrust: a list of ids made unique, at most 50; null goes back to the 
   assert.deepEqual(loadSettings(mergeSettings(base, { officeTrust: ["a"] })).officeTrust, ["a"], "kept as stored");
 });
 
-test("trusting is done on this computer: from the NAS or through a proxy it is 403 local-only; taking trust away works from anywhere; null is the default again", async () => {
+test("trusting is done from anywhere signed in: from the NAS too; through a proxy on this computer it is 403; null is the default again", async () => {
   const { hub, server, session, id, close } = await office();
   try {
     const atrium = id("atrium"), pi = id("pi-atrium"), nas = id("yxr-nas");
-    // From the NAS, signed in: adding yxr-nas is refused, and so is adding it beside what is trusted already.
-    for (const officeTrust of [[atrium, pi, nas], [nas]]) {
-      const r = await ask(server, { path: "/api/settings", from: NAS, host: LAN_HOST, cookie: session, body: { officeTrust } });
-      assert.equal(r.status, 403);
-      assert.equal(r.json.why, "local-only");
-    }
-    // On this computer, but through a proxy (its headers, or another host): refused too, as proxy, like everything that decides through one.
+    // On this computer, but through a proxy (its headers, or another host): refused, as proxy, like everything that decides through one.
     for (const q of [{ headers: { "x-forwarded-for": "203.0.113.9" } }, { host: `localhost:${PORT}`, headers: { "x-forwarded-host": "office.example" } }]) {
       const r = await ask(server, { path: "/api/settings", from: "127.0.0.1", body: { officeTrust: [atrium, pi, nas] }, ...q });
       assert.equal(r.status, 403, JSON.stringify(q));
       assert.equal(r.json.why, "proxy");
     }
     assert.equal(hub.settings.officeTrust, undefined, "nothing changed");
+    // Not signed in from the NAS: nothing.
+    assert.equal((await ask(server, { path: "/api/settings", from: NAS, host: LAN_HOST, body: { officeTrust: [atrium, nas] } })).status, 401);
 
-    // From the NAS, taking pi-atrium away is allowed.
-    const off = await ask(server, { path: "/api/settings", from: NAS, host: LAN_HOST, cookie: session, body: { officeTrust: [atrium] } });
-    assert.equal(off.status, 200);
-    assert.deepEqual(off.json.settings.officeTrust, [atrium]);
-    assert.deepEqual([off.json.trust.custom, row(off.json.trust, "pi-atrium").trusted, row(off.json.trust, "atrium").trusted], [true, false, true]);
-    // Back to the default from the NAS would trust pi-atrium again: refused there.
-    assert.equal((await ask(server, { path: "/api/settings", from: NAS, host: LAN_HOST, cookie: session, body: { officeTrust: null } })).status, 403);
-    // Other settings from the NAS are not held up by this.
-    assert.equal((await ask(server, { path: "/api/settings", from: NAS, host: LAN_HOST, cookie: session, body: { notify: false } })).status, 200);
-
-    // On this computer: yxr-nas is added, then null goes back to the default.
-    const on = await ask(server, { path: "/api/settings", from: "127.0.0.1", body: { officeTrust: [atrium, nas] } });
-    assert.equal(on.status, 200);
-    assert.deepEqual([row(on.json.trust, "yxr-nas").trusted, row(on.json.trust, "pi-atrium").trusted], [true, false]);
-    const reset = await ask(server, { path: "/api/settings", from: "127.0.0.1", body: { officeTrust: null } });
+    // From the NAS, signed in: yxr-nas is trusted, pi-atrium taken away.
+    const far = await ask(server, { path: "/api/settings", from: NAS, host: LAN_HOST, cookie: session, body: { officeTrust: [atrium, nas] } });
+    assert.equal(far.status, 200);
+    assert.deepEqual(far.json.settings.officeTrust, [atrium, nas]);
+    assert.deepEqual([far.json.trust.custom, row(far.json.trust, "yxr-nas").trusted, row(far.json.trust, "pi-atrium").trusted, row(far.json.trust, "atrium").trusted], [true, true, false, true]);
+    // Back to the default, from the NAS as well.
+    const reset = await ask(server, { path: "/api/settings", from: NAS, host: LAN_HOST, cookie: session, body: { officeTrust: null } });
     assert.equal(reset.status, 200);
     assert.equal(reset.json.settings.officeTrust, undefined);
     assert.deepEqual([reset.json.trust.custom, row(reset.json.trust, "atrium").trusted, row(reset.json.trust, "pi-atrium").trusted, row(reset.json.trust, "yxr-nas").trusted], [false, true, true, false]);
+    // On this computer the same.
+    const on = await ask(server, { path: "/api/settings", from: "127.0.0.1", body: { officeTrust: [atrium, nas] } });
+    assert.equal(on.status, 200);
+    assert.deepEqual([row(on.json.trust, "yxr-nas").trusted, row(on.json.trust, "pi-atrium").trusted], [true, false]);
   } finally { close(); }
 });
 

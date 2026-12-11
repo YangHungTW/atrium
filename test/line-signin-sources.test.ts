@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
-import { Login, type OwnAddress } from "../src/hub/login.ts";
+import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
 import { Connections, kinds, type Kind, type SignInTo } from "../src/hub/connect.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
@@ -18,10 +18,6 @@ import { tmp } from "./repo.ts";
 import { bindTwoStep } from "./two-step.ts";
 
 const PORT = 4800;
-const OWN: OwnAddress[] = [
-  { address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", internal: true },
-  { address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false },
-];
 /** The phone on the home network, and the NAS that forwards the outside address to the hub. */
 const PHONE = "::ffff:10.0.1.47", NAS = "::ffff:10.0.1.2";
 
@@ -74,37 +70,30 @@ function office(start: (input: Record<string, string>, to: SignInTo) => Promise<
   login.setOpen(true);
   const twoStep = bindTwoStep(login);
   const session = login.signIn("secret-pass-123", { code: twoStep.code() })!;
-  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "my-office.example"]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN, proxies: new Set(["10.0.1.2"]) });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "my-office.example"]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, proxies: new Set(["10.0.1.2"]) });
   return { server, connections, session, close: () => { connections.close(); store.close(); } };
 }
 
-test("Sign in again from this Mac, the home network and outside (through the NAS): only this Mac starts it; the others get 403 with why and where, and it is logged", async () => {
+test("Sign in again from this Mac, the home network or outside (through the NAS): signed in, any of them starts it, and the page anywhere is told how it goes", async () => {
   let started = 0;
   const w = office(() => { started++; return new Promise(() => {}); });
   try {
     const body = { source: "kind:line" };
-    const { out: lan, log: lanLog } = await logged(() => ask(w.server, { path: "/api/connections/signin", from: PHONE, host: `10.0.1.3:${PORT}`, cookie: w.session, body }));
-    const { out: wan, log: wanLog } = await logged(() => ask(w.server, { path: "/api/connections/signin", from: NAS, host: "my-office.example", cookie: w.session, body, headers: { "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", "x-forwarded-host": "my-office.example" } }));
-    for (const [r, log, from] of [[lan, lanLog, PHONE], [wan, wanLog, NAS]] as const) {
-      assert.equal(r.status, 403, from);
-      assert.deepEqual([r.json.error, r.json.why, r.json.localUrl], ["only on the computer the office runs on", "local-only", "http://127.0.0.1:4800/connect"], from);
-      assert.deepEqual([r.json.where.lanUrls, r.json.where.localUrl], [[], "http://127.0.0.1:4800/connect"], from);
-      assert.deepEqual(log, [`refused POST /api/connections/signin from ${from}: only on this computer`], from);
-    }
-    assert.equal(started, 0, "nothing was started from afar: Yomi was never called");
-    // The page from afar knows before anything is pressed: not this computer.
-    const seen = await ask(w.server, { path: "/api/connections", from: NAS, host: "my-office.example", cookie: w.session, headers: { "x-forwarded-for": "203.0.113.9" } });
-    assert.deepEqual([seen.status, seen.json.local, seen.json.localUrl], [200, false, "http://127.0.0.1:4800/connect"]);
-
-    const { out: here, log } = await logged(() => ask(w.server, { path: "/api/connections/signin", from: "127.0.0.1", host: `127.0.0.1:${PORT}`, body }));
-    assert.equal(here.status, 200);
+    const { out: wan, log } = await logged(() => ask(w.server, { path: "/api/connections/signin", from: NAS, host: "my-office.example", cookie: w.session, body, headers: { "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", "x-forwarded-host": "my-office.example" } }));
+    assert.equal(wan.status, 200, JSON.stringify(wan.json));
     await until(() => started === 1);
-    assert.equal(here.json.catalog[0].signIn.now.state, "running", "the page is told at once that it is under way");
+    assert.equal(wan.json.catalog[0].signIn.now.state, "running", "the page is told at once that it is under way");
+    assert.equal(wan.json.local, false);
     assert.deepEqual(log, ["[sign-in LINE] started"]);
-    // Pressed again while it runs: refused with its reason, on the page and in the log.
-    const { out: twice, log: twiceLog } = await logged(() => ask(w.server, { path: "/api/connections/signin", from: "127.0.0.1", host: `127.0.0.1:${PORT}`, body }));
-    assert.deepEqual([twice.status, twice.json.error], [400, "a sign-in to LINE is under way"]);
-    assert.deepEqual(twiceLog, ["[sign-in] refused: a sign-in to LINE is under way"]);
+    // Pressed again while it runs, from here or from the home network: refused with its reason, on the page and in the log.
+    for (const q of [{ from: "127.0.0.1", host: `127.0.0.1:${PORT}` }, { from: PHONE, host: `10.0.1.3:${PORT}`, cookie: w.session }]) {
+      const { out: twice, log: twiceLog } = await logged(() => ask(w.server, { path: "/api/connections/signin", ...q, body }));
+      assert.deepEqual([twice.status, twice.json.error], [400, "a sign-in to LINE is under way"], q.from);
+      assert.deepEqual(twiceLog, ["[sign-in] refused: a sign-in to LINE is under way"], q.from);
+    }
+    assert.equal(started, 1);
+    // Not signed in: nothing.
+    assert.equal((await ask(w.server, { path: "/api/connections/signin", from: PHONE, host: `10.0.1.3:${PORT}`, body })).status, 401);
   } finally { w.close(); }
 });
 

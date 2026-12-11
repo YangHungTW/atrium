@@ -36,7 +36,6 @@ async function hubServer() {
     localAuth: "trust",
     hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0,
     isLocal: (addr) => isLoopback(at.from ?? addr),
-    interfaces: () => [{ address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false }],
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const port = (server.address() as AddressInfo).port;
@@ -86,16 +85,15 @@ test("from 127.0.0.1: a plugin folder's preview; a folder that is no plugin, or 
   } finally { await h.close(); }
 });
 
-test("from the NAS (::ffff:10.0.1.2), signed in: 403, local-only; through a tunnel on this computer: 403, proxy", async () => {
+test("from the NAS (::ffff:10.0.1.2), signed in: a folder of this Mac is previewed as here; not signed in, 401; through a tunnel on this computer: 403, proxy", async () => {
   const h = await hubServer();
   try {
     h.at.from = NAS;
     const signed = await h.post({ path: join(FIXTURES, "cursor-attio") }, { cookie: `atrium_session=${h.token}` });
-    assert.equal(signed.status, 403);
-    assert.equal(signed.body.why, "local-only");
-    assert.equal(signed.body.preview, undefined);
+    assert.equal(signed.status, 200);
+    assert.ok(signed.body.preview);
     const anon = await h.post({ path: join(FIXTURES, "cursor-attio") });
-    assert.equal(anon.status, 401, "not signed in: not even told it is this computer's");
+    assert.equal(anon.status, 401, "not signed in: nothing");
 
     h.at.from = undefined;
     for (const headers of [{ "x-forwarded-for": "203.0.113.9" }, { forwarded: "for=203.0.113.9" }, { "cf-connecting-ip": "203.0.113.9" }, { host: "office.example" }]) {

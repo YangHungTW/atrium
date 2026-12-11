@@ -38,12 +38,12 @@ async function signInPage(address: string, routes: Record<string, Answer | (() =
   const words = (id: string) => LOGIN.match(new RegExp(`id="${id}"[^>]*>([^<]*)<`))?.[1] ?? "";
   const els: Record<string, ReturnType<typeof el> & { children?: { textContent: string }[] }> = Object.fromEntries(["why", "here", "or", "by-password", "pw", "code", "go", "said", "err"].map((id) => [id, el(id, words(id))]));
   els.main = el("main"); els.main.hidden = true;
-  // The steps to take on the Mac before other computers can sign in, as the page lists them.
-  els.todo = Object.assign(el("todo"), { children: [...LOGIN.matchAll(/<li>([^<]+)<\/li>/g)].map((m) => ({ textContent: m[1] })) });
-  for (const id of ["here", "or", "code", "todo"]) els[id].hidden = true;
+  // Setting up two-step verification: hidden until the hub says it must come first.
+  for (const id of ["setup", "set-pw", "newpw", "set-pw-go", "bind", "uri", "secret", "copy-uri", "copy-secret", "bindcode", "bind-go", "backup", "codes", "copy-codes", "done"]) els[id] = el(id, words(id));
+  for (const id of ["here", "or", "code", "setup", "set-pw", "bind", "backup"]) els[id].hidden = true;
   const location = { pathname: url.pathname, search: url.search, hash: url.hash, replace: (u: string) => { went.push(u); log.push(`go ${u}`); } };
   const history = { replaceState: (_s: unknown, _t: string, u: string) => { const n = new URL(u, "http://127.0.0.1:4801"); Object.assign(location, { pathname: n.pathname, search: n.search, hash: n.hash }); log.push(`address ${u}`); } };
-  const document = { documentElement: {} as { lang?: string }, getElementById: (id: string) => els[id], querySelector: (s: string) => (s === "main" ? els.main : null) };
+  const document = { documentElement: {} as { lang?: string }, getElementById: (id: string) => els[id], querySelector: (s: string) => (s === "main" ? els.main : null), querySelectorAll: () => [] as unknown[] };
   let next = 1;
   const setInterval = (f: () => void) => { timers.set(next, f); return next++; };
   const clearInterval = (id: number) => timers.delete(id);
@@ -149,7 +149,7 @@ test("from another computer: the password and the app's code, no button, nothing
   assert.equal(p.els.or.hidden, true);
   assert.equal(p.els["by-password"].hidden, false);
   assert.equal(p.els.code.hidden, false);
-  assert.equal(p.els.todo.hidden, true);
+  assert.equal(p.els.setup.hidden, true);
   assert.equal(p.els.go.textContent, "登入");
   assert.equal(p.els.pw.placeholder, "密碼");
   assert.equal(p.els.code.placeholder, "App 上的 6 位數代碼，或一組備用碼");
@@ -169,21 +169,63 @@ test("from another computer: the password and the app's code, no button, nothing
   I18N.lang = "en";
 });
 
-test("from another computer before two-step verification is bound: why, and the steps to take on the Mac; nothing to type", async () => {
+test("from another computer before two-step verification is bound: the password alone, then the page sets it up and goes on", async () => {
   I18N.lang = "zh-TW";
-  const p = await signInPage("/login", { "GET /api/login": { status: 403, body: { error: "two-step verification is not set up yet", why: "two-step" } } });
-  assert.equal(p.els.main.hidden, false);
-  assert.match(p.els.why.textContent, /^其他電腦還不能登入：還沒設定兩步驟驗證。/);
-  assert.equal(p.els.todo.hidden, false);
-  assert.deepEqual(p.els.todo.children!.map((li) => li.textContent), [
-    "到跑 Atrium 的那台 Mac 前面，在那裡打開辦公室。",
-    "打開「設定」裡的「其他電腦」，按「設定兩步驟驗證」。",
-    "用手機上的驗證 App（Google Authenticator、1Password 等）加入，再輸入它顯示的代碼。",
-    "回到這裡，用密碼和 App 的代碼登入。",
-  ]);
+  let setup = false;
+  const p = await signInPage("/login?next=%2Fapp", {
+    "GET /api/login": () => ({ status: 200, body: { remote: true, hasPassword: true, twoStep: false, signedIn: false, setup } }),
+    "POST /api/login": () => { setup = true; return { status: 200, body: { ok: true, setup: true } }; },
+    "POST /api/login/two-step/start": { status: 200, body: { secret: "JBSWY3DPEHPK3PXP", uri: "otpauth://totp/Atrium%3Amac?secret=JBSWY3DPEHPK3PXP&issuer=Atrium" } },
+    "POST /api/login/two-step/finish": { status: 200, body: { backup: ["abcd-efgh", "ijkl-mnop"] } },
+  });
+  assert.equal(p.els.why.textContent, "第一次登入：輸入密碼後，接著設定兩步驟驗證。");
+  assert.equal(p.els["by-password"].hidden, false);
+  assert.equal(p.els.code.hidden, true, "no app is bound yet: no code to ask for");
+  assert.equal(p.els.setup.hidden, true);
+  p.els.pw.value = "secret-pass-123";
+  await p.els.go.on.click();
+  await tick();
+  assert.ok(p.log.includes(`POST /api/login ${JSON.stringify({ password: "secret-pass-123" })}`), p.log.join("\n"));
+  assert.deepEqual(p.went, [], "not on yet: two-step verification comes first");
+  assert.equal(p.els.setup.hidden, false);
   assert.equal(p.els["by-password"].hidden, true);
+  assert.equal(p.els["set-pw"].hidden, true, "there is a password already");
+  assert.equal(p.els.bind.hidden, false);
+  assert.match(p.els.why.textContent, /^繼續之前，先設定兩步驟驗證。/);
+  assert.equal(p.els.uri.textContent, "otpauth://totp/Atrium%3Amac?secret=JBSWY3DPEHPK3PXP&issuer=Atrium");
+  assert.equal(p.els.secret.textContent, "JBSWY3DPEHPK3PXP");
+  p.els.bindcode.value = " 123456 ";
+  await (p.els["bind-go"] as any).onclick();
+  await tick();
+  assert.ok(p.log.includes(`POST /api/login/two-step/finish ${JSON.stringify({ code: "123456" })}`), p.log.join("\n"));
+  assert.equal(p.els.bind.hidden, true);
+  assert.equal(p.els.backup.hidden, false);
+  assert.equal(p.els.codes.textContent, "abcd-efgh\nijkl-mnop");
+  assert.deepEqual(p.went, [], "the backup codes stay until the user has kept them");
+  (p.els.done as any).onclick();
+  assert.deepEqual(p.went, ["/app"]);
+  I18N.lang = "en";
+});
+
+test("on this Mac, signed in with two-step verification still to set up and no password: a password first, then the app", async () => {
+  I18N.lang = "zh-TW";
+  const p = await signInPage("/login", {
+    "GET /api/login": { status: 200, body: { remote: false, hasPassword: false, twoStep: false, signedIn: true, setup: true } },
+    "POST /api/login/set": { status: 200, body: { hasPassword: true } },
+    "POST /api/login/two-step/start": { status: 200, body: { secret: "S", uri: "otpauth://totp/x?secret=S" } },
+  });
+  assert.deepEqual(p.went, []);
+  assert.equal(p.els.setup.hidden, false);
+  assert.equal(p.els["set-pw"].hidden, false);
+  assert.equal(p.els.bind.hidden, true);
   assert.equal(p.els.here.hidden, true);
-  assert.equal(p.timers.size, 0);
+  p.els.newpw.value = "a-long-password";
+  await (p.els["set-pw-go"] as any).onclick();
+  await tick();
+  assert.ok(p.log.includes(`POST /api/login/set ${JSON.stringify({ password: "a-long-password" })}`), p.log.join("\n"));
+  assert.equal(p.els["set-pw"].hidden, true);
+  assert.equal(p.els.bind.hidden, false);
+  assert.equal(p.els.secret.textContent, "S");
   I18N.lang = "en";
 });
 

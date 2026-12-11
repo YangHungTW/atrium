@@ -9,7 +9,7 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
-import { Login, type OwnAddress } from "../src/hub/login.ts";
+import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { tmp } from "./repo.ts";
@@ -59,20 +59,14 @@ test("restart button lives only at the bottom of Settings and stale banner links
   assert.match(page, /failed && !restartState \?/);
 });
 
-test("whyNoRestart explains every blocked reason with actionable instructions in both languages", () => {
+test("whyNoRestart explains every reason the hub still gives, in both languages; nothing left of the network rule", () => {
   const whyNoRestart = new Function("r", "tr", `${fn("whyNoRestart")}; return whyNoRestart(r);`) as (r: unknown, tr: (s: string) => string) => string;
-  const lan = ["http://10.0.1.3:4800/"], computer = "mac-mini";
+  const computer = "mac-mini";
   const cases: [unknown, RegExp][] = [
-    [{ why: "proxy", lanUrls: lan, computer }, /http:\/\/10\.0\.1\.3:4800\/.*mac-mini/],
-    [{ why: "proxy", lanUrls: [], computer }, /mac-mini/],
-    [{ why: "network", lanUrls: lan, computer }, /http:\/\/10\.0\.1\.3:4800\/.*mac-mini/],
-    [{ why: "network", lanUrls: [], computer }, /mac-mini/],
-    [{ why: "not-launchd", lanUrls: lan, computer }, /launchd/],
-    [{ why: "restarting", lanUrls: lan, computer }, /restarting/i],
-    [{ why: "signin", lanUrls: lan, computer }, /Sign in/i],
+    [{ why: "not-launchd", computer }, /launchd/],
+    [{ why: "restarting", computer }, /restarting/i],
     [null, /terminal/i],
   ];
-
   for (const [input, re] of cases) {
     const en = whyNoRestart(input, (s) => s);
     assert.match(en, re);
@@ -82,14 +76,7 @@ test("whyNoRestart explains every blocked reason with actionable instructions in
     assert.match(zh, /[一-鿿]/, en);
     I18N.lang = "en";
   }
-
-  // Verify specific zh-TW phrasing keeps the LAN address and computer name intact.
-  I18N.lang = "zh-TW";
-  const proxyZh = I18N.tr(whyNoRestart({ why: "proxy", lanUrls: lan, computer }, (s) => I18N.tr(s)));
-  assert.match(proxyZh, /http:\/\/10\.0\.1\.3:4800\//);
-  assert.match(proxyZh, /mac-mini/);
-  assert.match(proxyZh, /對外網址/);
-  I18N.lang = "en";
+  assert.doesNotMatch(fn("whyNoRestart"), /"proxy"|"network"|lanUrls/);
 });
 
 test("confirmation dialog, 409 force flow, bootId polling, terminal reconnect, and i18n are wired cleanly", () => {
@@ -142,21 +129,17 @@ test("confirmation dialog, 409 force flow, bootId polling, terminal reconnect, a
   I18N.lang = "en";
 });
 
-test("GET /api/hub/restart includes lanUrls and computer name for actionable disabled guidance", async () => {
+test("GET /api/hub/restart includes the computer name for its guidance; through a tunnel nothing is read", async () => {
   const dir = tmp("atrium-restart-view-");
   const store = new Store(join(dir, "atrium.sqlite"));
   const uploads = new Uploads({ dir: join(dir, "uploads"), store });
   const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
   const login = new Login(join(dir, "login.json"));
-  const own: OwnAddress[] = [
-    { address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", internal: true },
-    { address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false },
-  ];
   const server: Server = createHubHttpServer({
     hub, login, uploads,
     hosts: new Set(["127.0.0.1:4800", "office.example"]),
     hubUrl: "http://127.0.0.1:4800", port: 4800,
-    interfaces: () => own, isLocal: () => true,
+    isLocal: () => true,
   });
   try {
     const view = (host: string) => new Promise<{ status: number; json: any }>((done) => {
@@ -174,7 +157,7 @@ test("GET /api/hub/restart includes lanUrls and computer name for actionable dis
     assert.equal(res.status, 200);
     assert.equal(res.json.can, false);
     assert.equal(res.json.why, "not-launchd");
-    assert.deepEqual(res.json.lanUrls, ["http://10.0.1.3:4800/"]);
+    assert.equal("lanUrls" in res.json, false);
     assert.ok(typeof res.json.computer === "string" && res.json.computer.length > 0);
     // Through a tunnel on this computer (a public name over loopback) nothing is read, this neither.
     const through = await view("office.example");

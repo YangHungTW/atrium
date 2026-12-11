@@ -3209,8 +3209,8 @@ function signedOut(a) {
     ? { revoked: "LINE's server signed this computer out. The usual cause: the same account signed in to LINE for desktop on another computer.", expired: "The LINE sign-in on this computer ran out and could not be renewed.", missing: "LINE has not been signed in on this computer yet." }[a.kind]
     : { revoked: "The service signed this computer out of " + name + ".", expired: "The sign-in to " + name + " on this computer ran out and could not be renewed.", missing: name + " has not been signed in on this computer yet." }[a.kind];
   const todo = line
-    ? "On the Mac that runs Atrium, open the Connect page and press Sign in again on LINE; then on your main phone close LINE completely and open it again, and type the PIN the page shows."
-    : "On the computer that runs Atrium, open the Connect page and press Sign in again on " + name + ".";
+    ? "Open the Connect page and press Sign in again on LINE; then on your main phone close LINE completely and open it again, and type the PIN the page shows."
+    : "Open the Connect page and press Sign in again on " + name + ".";
   return { tone: "bad", status: who + " signed out", why: why || "", todo, connect: true };
 }
 /** The routines on where the user is looking whose last run went wrong: what the Reports tab marks in red. */
@@ -3489,16 +3489,8 @@ let restartState = null;
 
 function whyNoRestart(r) {
   if (!r) return "This hub does not support restarting from the page yet. Restart it from a terminal on the computer the office runs on.";
-  const lan = (r.lanUrls || []).join(tr(" or ")), on = r.computer || "";
-  if (r.why === "proxy") return lan
-    ? "The hub cannot be restarted from a public address or proxy. On your home network open " + lan + " instead, or do it on the computer the office runs on (" + on + ")."
-    : "The hub cannot be restarted from a public address or proxy. Do it on the computer the office runs on (" + on + ").";
-  if (r.why === "network") return lan
-    ? "This device is not on the office's own network, so the hub cannot be restarted from it. On that network open " + lan + ", or do it on the computer the office runs on (" + on + ")."
-    : "This device is not on the office's own network, so the hub cannot be restarted from it. Do it on the computer the office runs on (" + on + ").";
   if (r.why === "not-launchd") return "This hub was not started by launchd, so nothing would start it again. Restart it manually in a terminal on the computer the office runs on.";
   if (r.why === "restarting") return "The hub is already restarting. Wait a moment for it to come back.";
-  if (r.why === "signin") return "Sign in first to restart the hub.";
   return "The hub cannot be restarted from here.";
 }
 
@@ -3669,11 +3661,9 @@ async function pollRestart() {
 }
 
 // ---- other computers -------------------------------------------------------------------------
-// Whether the office answers to the network, and the password it asks for there. Decided on
-// the computer the office runs on only: who is signed in from elsewhere cannot change it.
+// Whether the office answers to the network, the password it asks for there, and two-step verification.
 function otherComputers() {
   const l = D.login;
-  if (l.remote) return [h("h3", {}, "Other computers"), h("div", { class: "muted small" }, "You are signed in from another computer. Who is let in, and the password, are set on the computer the office runs on.")];
   const set = (body, done) => act(() => api("/api/login/set", body).then(() => clear("login-pw")), done);
   const save = () => { const pw = drafts.get("login-pw") || ""; if (pw.length < 10) return toast("At least 10 characters.", true); set({ password: pw }, l.hasPassword ? "Password changed. Everyone signed in elsewhere is signed out." : "Password set."); };
   return [
@@ -3828,18 +3818,18 @@ const TRUST_KIND = { team: "project team", post: "post (reads from outside)", gr
 
 /**
  * Which offices' leads hand work to each other directly, without a card for the user. Only a project's
- * team can be ticked; trusting one more is done on the computer the office runs on, taking trust away anywhere.
+ * team can be ticked.
  */
 function trustList() {
   const t = D.trust;
   if (!t) return null;
-  const away = Boolean(D.login?.remote), ids = t.offices.filter((o) => o.trusted).map((o) => o.id);
+  const ids = t.offices.filter((o) => o.trusted).map((o) => o.id);
   const save = (officeTrust, done) => act(() => api("/api/settings", { officeTrust }), done || "Saved.");
   const row = (o) => {
-    const why = TRUST_WHY[o.why], off = !o.trustable || (away && !o.trusted);
+    const why = TRUST_WHY[o.why], off = !o.trustable;
     return [
       h("label", { class: "line trust" + (off ? " off" : ""), "data-trust": o.id },
-        h("input", { type: "checkbox", checked: o.trusted, disabled: off, "aria-describedby": why ? "trust-why-" + o.id : off ? "trust-away" : null,
+        h("input", { type: "checkbox", checked: o.trusted, disabled: off, "aria-describedby": why ? "trust-why-" + o.id : null,
           onchange: (e) => save(e.target.checked ? [...ids, o.id] : ids.filter((id) => id !== o.id)) }),
         h("strong", {}, o.name), h("span", { class: "muted small" }, TRUST_KIND[o.kind] || o.kind)),
       why ? h("div", { class: "why small muted trust-why", id: "trust-why-" + o.id }, h("span", {}, why[0]), h("span", { class: "todo" }, why[1])) : null,
@@ -3850,7 +3840,6 @@ function trustList() {
     h("div", { class: "muted small" }, "The leads of the offices ticked here give work to each other directly, and answer each other directly, without asking you. One matter goes back and forth at most " + t.perThread + " times, and at most " + t.perHour + " hand-offs an hour; past that it comes to you as a pass-on card again. Merging, pull requests, sending anything out and deleting still wait for your press. Offices not ticked come to you as a pass-on card, as before."),
     t.offices.map(row),
     ids.length === 1 ? h("div", { class: "why small muted" }, "Tick at least two: a hand-off goes from one ticked office to another.") : null,
-    away ? h("div", { class: "why small muted", id: "trust-away" }, "Ticking another office is done on the computer the office runs on: open the office there. Taking a tick away works from here too.") : null,
     t.custom ? h("div", { class: "row", style: "margin-top:6px" }, h("button", { class: "small", onclick: () => save(null, "Back to the default.") }, "Back to the default"), h("span", { class: "muted small grow" }, "atrium and pi-atrium, when they are teams")) : null,
     h("div", { class: "row", style: "margin-top:6px" }, h("button", { style: "min-height:40px", onclick: () => toHandoffs() }, "See the hand-offs")),
   ];

@@ -214,12 +214,12 @@ async function hubServer(connections: Connections, dir: string, store: Store, ex
   const uploads = new Uploads({ dir: join(dir, "uploads"), store });
   const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ localAuth: "trust", hub, login: new Login(join(dir, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0, connections, isLocal: () => true, interfaces: () => [] });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login: new Login(join(dir, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0, connections, isLocal: () => true });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const port = (server.address() as AddressInfo).port;
   // The hub knows the port it was started on: the test's server is made again on that port.
   await new Promise<void>((r) => server.close(() => r()));
-  const real = createHubHttpServer({ localAuth: "trust", hub, login: new Login(join(dir, "login.json")), uploads, hosts, hubUrl: `http://127.0.0.1:${port}`, port, connections, isLocal: () => true, interfaces: () => [] });
+  const real = createHubHttpServer({ localAuth: "trust", hub, login: new Login(join(dir, "login.json")), uploads, hosts, hubUrl: `http://127.0.0.1:${port}`, port, connections, isLocal: () => true });
   await new Promise<void>((r) => real.listen(port, "127.0.0.1", () => r()));
   for (const h of [`127.0.0.1:${port}`, `localhost:${port}`, ...extraHosts]) hosts.add(h);
   return { port, close: () => new Promise<void>((r) => { real.closeAllConnections(); real.close(() => r()); }) };

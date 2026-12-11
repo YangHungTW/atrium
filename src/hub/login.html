@@ -31,8 +31,11 @@ button:disabled { opacity: .6; }
 #here { margin-bottom: 12px; }
 #or { margin: 4px 0 10px; }
 /* Why other computers cannot sign in yet, and what to do: as wide as the page, on a phone too. */
-#todo { margin: 0 0 6px; padding-left: 20px; font-size: 14px; overflow-wrap: anywhere; }
-#todo li { margin-bottom: 6px; }
+#setup ol { margin: 0 0 12px; padding-left: 20px; font-size: 14px; }
+#setup li { margin-bottom: 6px; }
+#setup code, #setup pre { display: block; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
+#setup button.quiet { background: transparent; color: var(--accent); margin-bottom: 12px; }
+#setup .lbl { font-size: 13px; color: var(--muted); margin: 0 0 4px; }
 </style>
 </head>
 <body>
@@ -41,12 +44,31 @@ button:disabled { opacity: .6; }
   <p id="why">This office runs on another computer. Its password, please.</p>
   <button id="here" type="button" hidden>Confirm on this Mac</button>
   <p id="or" hidden>Or sign in with the office's password.</p>
-  <ol id="todo" hidden>
-    <li>Go to the Mac that runs Atrium and open the office there.</li>
-    <li>Open Settings, then Other computers, and choose Set up two-step verification.</li>
-    <li>Add it to an authenticator app on your phone (Google Authenticator, 1Password, …) and type the code it shows.</li>
-    <li>Come back here and sign in with the password and the app's code.</li>
-  </ol>
+  <div id="setup" hidden>
+    <div id="set-pw" hidden>
+      <input id="newpw" type="password" autocomplete="new-password" placeholder="choose a password (at least 10 characters)">
+      <button id="set-pw-go" type="button">Set the password</button>
+    </div>
+    <div id="bind" hidden>
+      <ol>
+        <li>In an authenticator app (1Password, Google Authenticator, …), add a one-time password with this link or this key.</li>
+        <li>Type the 6-digit code it shows.</li>
+      </ol>
+      <p class="lbl">Link</p>
+      <code id="uri"></code>
+      <button id="copy-uri" class="quiet" type="button">Copy the link</button>
+      <p class="lbl">Key</p>
+      <code id="secret"></code>
+      <button id="copy-secret" class="quiet" type="button">Copy the key</button>
+      <input id="bindcode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code">
+      <button id="bind-go" type="button">Confirm</button>
+    </div>
+    <div id="backup" hidden>
+      <pre id="codes"></pre>
+      <button id="copy-codes" class="quiet" type="button">Copy</button>
+      <button id="done" type="button">I have kept them</button>
+    </div>
+  </div>
   <div id="by-password">
     <input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus>
     <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code from the app, or a backup code" hidden>
@@ -62,7 +84,9 @@ button:disabled { opacity: .6; }
 document.documentElement.lang = I18N.lang;
 const $ = (id) => document.getElementById(id), tr = (text) => I18N.tr(text);
 for (const id of ["why", "here", "or", "go"]) $(id).textContent = tr($(id).textContent);
-for (const li of $("todo").children) li.textContent = tr(li.textContent);
+for (const el of document.querySelectorAll("#setup li, #setup button, #setup .lbl")) el.textContent = tr(el.textContent);
+$("newpw").placeholder = tr("choose a password (at least 10 characters)");
+$("bindcode").placeholder = tr("6-digit code");
 $("pw").placeholder = tr("Password");
 $("code").placeholder = tr("6-digit code from the app, or a backup code");
 const pw = $("pw"), code2 = $("code"), go = $("go"), err = $("err"), said = $("said"), here = $("here");
@@ -86,7 +110,7 @@ async function signIn() {
   go.disabled = true; err.textContent = "";
   try {
     const r = await post("/api/login", code2.hidden ? { password: pw.value } : { password: pw.value, code: code2.value.trim() });
-    if (r.ok) { location.replace(next); return; }
+    if (r.ok) { await goOn(); return; }
     say(r.d.error || "That did not work.", true);
     if (code2.hidden) pw.select();
     else { code2.value = ""; code2.focus(); }
@@ -109,11 +133,67 @@ async function confirmHere() {
 }
 here.addEventListener("click", confirmHere);
 
+/**
+ * Signed in: on to the page asked for, unless two-step verification must be set up first. Then
+ * this page sets it up: a password first if there is none, the app's link and key, its first
+ * code, and the backup codes, shown this once.
+ */
+async function goOn(view) {
+  view = view || await fetch("/api/login").then((r) => r.json()).catch(() => null);
+  if (!view?.setup) return location.replace(next);
+  for (const id of ["here", "or", "by-password"]) $(id).hidden = true;
+  $("setup").hidden = false;
+  err.textContent = said.textContent = "";
+  $("why").textContent = tr("Set up two-step verification before going on. From then on, signing in from another computer asks for the password and the app's code.");
+  if (!view.hasPassword) {
+    $("set-pw").hidden = false;
+    $("newpw").focus();
+    $("set-pw-go").onclick = async () => {
+      const r = await post("/api/login/set", { password: $("newpw").value }).catch(() => null);
+      if (!r?.ok) return say(r?.d.error || "That did not work.", true);
+      $("set-pw").hidden = true;
+      bind();
+    };
+    return;
+  }
+  bind();
+}
+
+/** Begins binding: the secret for the app, then its first code; on the backup codes once that holds. */
+async function bind() {
+  const r = await post("/api/login/two-step/start").catch(() => null);
+  if (!r?.ok) return say(r?.d.error || "That did not work.", true);
+  $("bind").hidden = false;
+  $("uri").textContent = r.d.uri;
+  $("secret").textContent = r.d.secret;
+  const copied = (text) => navigator.clipboard?.writeText(text).then(() => say("Copied."), () => say("Select it and copy it.", true));
+  $("copy-uri").onclick = () => copied(r.d.uri);
+  $("copy-secret").onclick = () => copied(r.d.secret);
+  const confirm = async () => {
+    const code = $("bindcode").value.trim();
+    if (!code) return $("bindcode").focus();
+    $("bind-go").disabled = true;
+    const f = await post("/api/login/two-step/finish", { code }).catch(() => null);
+    $("bind-go").disabled = false;
+    if (!f?.ok) { $("bindcode").value = ""; $("bindcode").focus(); return say(f?.d.error || "That did not work.", true); }
+    $("bind").hidden = true;
+    $("backup").hidden = false;
+    $("why").textContent = tr("Two-step verification is on. Your backup codes:") + " " + tr("Each one signs in once in place of the app's code, if the phone is lost. Keep them somewhere safe: they are not shown again.");
+    say("");
+    $("codes").textContent = f.d.backup.join("\n");
+    $("copy-codes").onclick = () => copied(f.d.backup.join("\n"));
+    $("done").onclick = () => location.replace(next);
+  };
+  $("bind-go").onclick = confirm;
+  $("bindcode").onkeydown = (e) => { if (e.key === "Enter") confirm(); };
+  $("bindcode").focus();
+}
+
 /** On this Mac: whether this browser is signed in yet (by a page opened elsewhere in it, or by the password), every 2 s. */
 function watch() {
   const look = async () => {
     const v = await fetch("/api/login").then((r) => r.json()).catch(() => null);
-    if (v?.signedIn) { clearInterval(timer); location.replace(next); }
+    if (v?.signedIn) { clearInterval(timer); goOn(v); }
   };
   const timer = setInterval(look, 2000);
 }
@@ -122,23 +202,20 @@ async function start() {
   const view = await fetch("/api/login").then(async (r) => (r.ok ? r.json() : { remote: true, why: (await r.json().catch(() => ({}))).why })).catch(() => null);
   document.querySelector("main").hidden = false;
   if (!view) return say("The office does not answer.", true);
-  // From another computer, before two-step verification is bound on the Mac: why it cannot sign in, and what to do.
-  if (view.remote && view.why === "two-step") {
-    $("why").textContent = tr("Other computers cannot sign in yet: two-step verification is not set up. It can only be set up on the Mac that runs Atrium, so that someone who learns the password cannot set it up for themselves.");
-    $("todo").hidden = false;
-    $("by-password").hidden = true;
-    return;
-  }
+  // Signed in already, with two-step verification still to set up: set it up now.
+  if (view.setup) return goOn(view);
+  // From another computer, before two-step verification is set up: the password alone, then it is set up.
+  if (view.remote && view.twoStep === false) { $("why").textContent = tr("The first sign-in: the password, then two-step verification is set up."); return; }
   // From another computer: the password, and the code of the authenticator app.
   if (view.remote) { $("why").textContent = tr("This office runs on another computer. Its password and the code of your authenticator app, please."); code2.hidden = false; return; }
   if (code) {
     say("Signing in on this Mac…");
     try {
       const r = await post("/api/login/here/use", { code });
-      if (r.ok) { say("Signed in on this Mac."); location.replace(next); return; }
+      if (r.ok) { say("Signed in on this Mac."); await goOn(); return; }
       say(r.d.error || "That did not work.", true);
     } catch { return say("The office does not answer.", true); }
-  } else if (view.signedIn) { location.replace(next); return; }
+  } else if (view.signedIn) { return goOn(view); }
   $("why").textContent = tr(view.hasPassword
     ? "Confirm that it is you at this Mac: Atrium opens a page in this Mac's browser that signs it in. Approving, answering and changing settings need it, so that a program running here cannot press for you."
     : "Confirm that it is you at this Mac: Atrium opens a page in this Mac's browser that signs it in. Approving, answering and changing settings need it, so that a program running here cannot press for you. If this is not the Mac's default browser, open the office in that one instead.");

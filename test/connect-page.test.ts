@@ -38,7 +38,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   return file;
 }
 
-test("HTTP /api/connections exposes canUpdate, localUrl, group/within metadata and keeps POST from elsewhere than this computer's network 403", async () => {
+test("HTTP /api/connections exposes group/within metadata, nothing of where it may be changed; signed in from elsewhere, it is opened wider like here", async () => {
   const dir = tmp("atrium-connect-http-"), script = fakeMcp();
   const store = new Store(join(dir, "atrium.sqlite"));
   const uploads = new Uploads({ dir: join(dir, "uploads"), store });
@@ -60,7 +60,7 @@ test("HTTP /api/connections exposes canUpdate, localUrl, group/within metadata a
   let local = true;
   const hosts = new Set<string>();
   let port = 0;
-  const makeServer = (p: number) => createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts, hubUrl: `http://127.0.0.1:${p}`, port: p, connections, isLocal: () => local, interfaces: () => [] });
+  const makeServer = (p: number) => createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts, hubUrl: `http://127.0.0.1:${p}`, port: p, connections, isLocal: () => local });
   let server = makeServer(0);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   port = (server.address() as AddressInfo).port;
@@ -71,15 +71,13 @@ test("HTTP /api/connections exposes canUpdate, localUrl, group/within metadata a
   const base = `http://127.0.0.1:${port}`;
 
   try {
-    // Remote signed-in session: GET succeeds with local=false, canUpdate=false; POST is refused with 403.
+    // Remote signed-in session: GET succeeds with local=false and nothing of the old network rule; POST opens it wider.
     local = false;
     const rGet = await fetch(`${base}/api/connections`, { headers: { cookie: `atrium_session=${token}` } });
     assert.equal(rGet.status, 200);
     const remoteView = await rGet.json() as any;
     assert.equal(remoteView.local, false);
-    assert.equal(remoteView.canUpdate, false);
-    assert.equal(remoteView.noUpdate, "proxy");
-    assert.equal(remoteView.localUrl, `http://127.0.0.1:${port}/connect`);
+    for (const gone of ["canUpdate", "noUpdate", "localUrl", "lanUrls", "computer"]) assert.equal(gone in remoteView, false, gone);
     const grpEntry = remoteView.offices.find((o: any) => o.id === grp.id);
     const lineEntry = remoteView.offices.find((o: any) => o.id === linePost.id);
     assert.equal(grpEntry.group, true);
@@ -91,9 +89,10 @@ test("HTTP /api/connections exposes canUpdate, localUrl, group/within metadata a
       headers: { "content-type": "application/json", cookie: `atrium_session=${token}` },
       body: JSON.stringify({ id: line.id, offices: [mail.id, linePost.id] }),
     });
-    assert.equal(rPost.status, 403);
-    assert.match((await rPost.json()).error, /more offices or tools is done on the office's own network or on the computer it runs on/);
-    assert.deepEqual(connections.list[0].offices, [mail.id], "remote 403 does not alter grants");
+    assert.equal(rPost.status, 200);
+    assert.deepEqual(connections.list[0].offices, [mail.id, linePost.id], "opened wider from elsewhere");
+    assert.equal((await fetch(`${base}/api/connections/update`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: line.id, offices: [] }) })).status, 401, "not signed in: nothing");
+    connections.update(line.id, { offices: [mail.id] });
 
     // Local session: granting a group office is rejected with 400 and leaves grants untouched; granting the post succeeds.
     local = true;
@@ -116,7 +115,7 @@ test("HTTP /api/connections exposes canUpdate, localUrl, group/within metadata a
     });
     assert.equal(withPost.status, 200);
     const after = await withPost.json() as any;
-    assert.equal(after.canUpdate, true);
+    assert.equal("canUpdate" in after, false);
     assert.deepEqual(after.connections[0].offices, [linePost.id]);
     assert.equal(await connections.call(linePost.id, "line", "list_conversations", {}), "ok:list_conversations");
   } finally {
@@ -241,9 +240,6 @@ test("connect page i18n and CSS cover disabled styling, in-card reasons, group h
 
   I18N.lang = "zh-TW";
   const samples = [
-    "From this address you can untick offices and tools, not tick more. Opening it wider is done on your home network at http://10.0.1.3:4800/connect, or on the computer the office runs on (mac-mini).",
-    "Only on the Mac that runs Atrium (mac-mini): connect a service, test it, sign in again, and delete a connection with what signs it in.",
-    "only on the computer the office runs on",
     "no active office",
     "no effect",
     "助理 is an office of posts and cannot be selected directly. Select each post under it instead.",
@@ -255,8 +251,7 @@ test("connect page i18n and CSS cover disabled styling, in-card reasons, group h
     assert.notEqual(out, s, `missing zh-TW translation for: ${s}`);
     assert.match(out, /[\u4e00-\u9fff]/, `expected Chinese characters for: ${s}`);
   }
-  assert.match(I18N.tr(samples[0]), /http:\/\/10\.0\.1\.3:4800\/connect/);
-  assert.match(I18N.tr(samples[5]), /「助理」/);
+  assert.match(I18N.tr(samples[2]), /「助理」/);
   I18N.lang = "en";
 });
 
@@ -267,15 +262,13 @@ const text = (n: Node | string | null): string => (n == null ? "" : typeof n ===
 const all = (n: Node): Node[] => [n, ...n.kids.flatMap((k) => (typeof k === "string" ? [] : all(k)))];
 const cls = (n: Node, c: string) => String(n.attrs.class ?? "").split(" ").includes(c);
 const fnOf = (page: string, name: string) => page.match(new RegExp(`^function ${name}\\([\\s\\S]*?^\\}$`, "m"))?.[0] ?? assert.fail(`no function ${name}`);
-const LAN = "http://10.0.1.3:4800/connect", LOCAL = "http://127.0.0.1:4800/connect";
 const OFFICES = [{ id: "main", name: "Main" }, { id: "p1", name: "信箱", standing: true }, { id: "p2", name: "聊天", standing: true }];
 const MAIL = { id: "c1", name: "mail", label: "Fake mail", source: "file:mail", everyone: false, offices: ["p1"], enabled: true, known: [{ name: "list", description: "List.", reads: true }, { name: "send", description: "Send.", reads: false }], tools: ["list"], filled: [], createdAt: 1 };
-const where = { lanUrls: [LAN], computer: "mac-mini", localUrl: LOCAL };
-/** Where the page is open: this Mac, the home network, or through the NAS. */
+/** Where the page is open: this Mac, the home network, or through the NAS (signed in with two-step verification). */
 const FROM = {
-  mac: { local: true, canUpdate: true, noUpdate: null },
-  lan: { local: false, canUpdate: true, noUpdate: null },
-  outside: { local: false, canUpdate: false, noUpdate: "proxy" },
+  mac: { local: true },
+  lan: { local: false },
+  outside: { local: false },
 } as const;
 
 /** The page's card of a connection, built with a stand-in for `h`, in the language asked for; what it asks the hub is the test's. */
@@ -287,70 +280,45 @@ function cardOf(lang: string, c: object, from: keyof typeof FROM, more: { confir
     const own = String(attrs?.class ?? "").split(" ").includes("own") || tag === "code" || tag === "h2";
     return { tag, attrs: attrs ?? {}, kids: (kids.flat(Infinity).filter((k) => k != null && k !== false) as (Node | string)[]).map((k) => (typeof k === "string" && !own ? tr(k) : k)), addEventListener() {} };
   };
-  const D = { ...FROM[from], lanUrls: [LAN], computer: "mac-mini", localUrl: LOCAL, offices: OFFICES, connections: [c], catalog: [], plugins: more.plugins };
-  const fns = ["whyNot", "whyNoReconnect", "whyOnlyThere", "whereText", "refusedText", "offButtons", "onlyOnTheMac", "askFirst", "confirmBlock", "signInAgain", "connection"].map((n) => fnOf(page, n)).join("\n");
+  const D = { ...FROM[from], offices: OFFICES, connections: [c], catalog: [], plugins: more.plugins };
+  const fns = ["refusedText", "onlyOnTheMac", "askFirst", "confirmBlock", "signInAgain", "connection"].map((n) => fnOf(page, n)).join("\n");
   const confirms = more.confirms ?? new Map();
   const make = new Function("D", "h", "tr", "pill", "act", "api", "ask", "queueUpdate", "cardNotes", "busy", "render", "drafts", "confirms",
-    `const shown = new Set(), closed = new Set(), pendingUpdates = new Map();\nconst localAddress = () => D?.localUrl || "${LOCAL}";\nconst focusCardNote = () => {};\n${fns}\nreturn { card: () => connection(D.connections[0]), refusedText };`);
+    `const shown = new Set(), closed = new Set(), pendingUpdates = new Map();\nconst focusCardNote = () => {};\n${fns}\nreturn { card: () => connection(D.connections[0]), refusedText };`);
   return make(D, h, tr, (t: string, k: string) => h("span", { class: "pill " + (k || "") }, t), more.act ?? (() => {}), more.api ?? (async () => ({})), async () => true, more.queueUpdate ?? (() => {}), new Map(), null, more.render ?? (() => {}), new Map(), confirms) as { card: () => Node; refusedText: (e: object) => string };
 }
 const buttons = (n: Node) => all(n).filter((x) => x.tag === "button");
 const button = (n: Node, label: string) => buttons(n).find((b) => text(b) === label) ?? assert.fail(`no button ${label} in ${buttons(n).map(text).join(", ")}`);
-/** The reason drawn beside an off button: what follows it in its row. */
-const reasonBeside = (card: Node, b: Node) => {
-  const row = all(card).find((x) => x.kids.includes(b))!;
-  return row.kids.slice(row.kids.indexOf(b) + 1).find((k): k is Node => typeof k !== "string" && cls(k, "why-off")) ?? assert.fail(`nothing beside ${text(b)}`);
-};
 const box = (card: Node, label: string) => all(card).find((x) => x.tag === "label" && text(x).startsWith(label)) ?? assert.fail(`no box ${label}`);
 const input = (label: Node) => all(label).find((x) => x.tag === "input")!;
 
-test("from outside, every card has Turn off and Disconnect to press; what cannot be done from here is drawn off with why and where", () => {
-  for (const [lang, off, disconnect, test$, del, why, widen] of [
-    ["en", "Turn off", "Disconnect", "Test", "Delete with its sign-in", /done on the Mac that runs Atrium \(mac-mini\): on that Mac open http:\/\/127\.0\.0\.1:4800\/connect/, /Opening it wider is done on your home network at http:\/\/10\.0\.1\.3:4800\/connect/],
-    ["zh-TW", "停用", "中斷", "測試", "刪除連線和登入資料", /只能在跑 Atrium 的 Mac（mac-mini）上做：在那台 Mac 開 http:\/\/127\.0\.0\.1:4800\/connect/, /擴大開放要在家裡的區網 http:\/\/10\.0\.1\.3:4800\/connect/],
-  ] as const) {
-    const card = cardOf(lang, MAIL, "outside").card();
-    for (const label of [off, disconnect]) {
-      const b = button(card, label);
-      assert.ok(!cls(b, "off") && !b.attrs.disabled && !b.attrs["aria-disabled"], `${label} can be pressed`);
-      assert.equal(typeof b.attrs.onclick, "function");
+test("from anywhere, signed in, every card is the same: Turn off, Disconnect, Test and Delete to press, every office and tool to tick, nothing drawn off", () => {
+  for (const from of ["mac", "lan", "outside"] as const) {
+    for (const [lang, off, disconnect, test$, del, every] of [["en", "Turn off", "Disconnect", "Test", "Delete with its sign-in", "Every office"], ["zh-TW", "停用", "中斷", "測試", "刪除連線和登入資料", "所有辦公室"]] as const) {
+      const card = cardOf(lang, MAIL, from).card();
+      for (const label of [off, disconnect, test$, del]) {
+        const b = button(card, label);
+        assert.ok(!cls(b, "off") && !b.attrs.disabled && !b.attrs["aria-disabled"], `${from}: ${label} can be pressed`);
+        assert.equal(typeof b.attrs.onclick, "function");
+      }
+      for (const label of ["信箱", "聊天", "Main", every]) assert.ok(!input(box(card, label)).attrs.disabled && !cls(box(card, label), "off"), `${from}: ${label}`);
+      const tools = all(card).filter((x) => cls(x, "tool"));
+      assert.deepEqual(tools.map((t) => [text(all(t).find((x) => x.tag === "code")!), Boolean(input(t).attrs.disabled)]), [["list", false], ["send", false]]);
+      assert.ok(!all(card).some((x) => cls(x, "whynot") || cls(x, "why-off")), `${from}: no reason why not`);
     }
-    for (const label of [test$, del]) {
-      const b = button(card, label);
-      assert.ok(cls(b, "off") && b.attrs["aria-disabled"] === "true", `${label} is drawn off`);
-      assert.match(text(reasonBeside(card, b)), why, label);
-    }
-    // What is ticked can be unticked from here; what is not, and every office, only on the home network or the Mac.
-    assert.ok(!input(box(card, "信箱")).attrs.disabled && !cls(box(card, "信箱"), "off"));
-    for (const label of ["聊天", "Main", lang === "en" ? "Every office" : "所有辦公室"]) {
-      assert.ok(input(box(card, label)).attrs.disabled && cls(box(card, label), "off"), label);
-    }
-    const tools = all(card).filter((x) => cls(x, "tool"));
-    assert.deepEqual(tools.map((t) => [text(all(t).find((x) => x.tag === "code")!), Boolean(input(t).attrs.disabled)]), [["list", false], ["send", true]]);
-    assert.match(text(all(card).find((x) => cls(x, "whynot"))!), widen);
   }
-  // At home and on the Mac the same card opens wider; only the Mac tests and deletes.
-  const lan = cardOf("en", MAIL, "lan").card();
-  assert.ok(!input(box(lan, "聊天")).attrs.disabled);
-  assert.ok(!all(lan).some((x) => cls(x, "whynot")));
-  assert.ok(cls(button(lan, "Test"), "off"));
-  const mac = cardOf("en", MAIL, "mac").card();
-  assert.ok(!cls(button(mac, "Test"), "off") && !cls(button(mac, "Delete with its sign-in"), "off"));
   I18N.lang = "en";
 });
 
-test("a disconnected card says so, with Reconnect: pressed at home or on the Mac, drawn off outside with why and where", async () => {
+test("a disconnected card says so, with Reconnect to press from anywhere; nothing is ticked open while disconnected", async () => {
   const gone = { ...MAIL, offices: [], enabled: false, disconnected: { everyone: false, offices: ["p1"], at: 1 } };
   for (const lang of ["en", "zh-TW"]) {
     const card = cardOf(lang, gone, "outside").card();
     assert.ok(all(card).some((x) => cls(x, "pill") && text(x) === (lang === "en" ? "disconnected" : "已中斷")));
-    const again = button(card, lang === "en" ? "Reconnect" : "重新連接");
-    assert.ok(cls(again, "off") && again.attrs["aria-disabled"] === "true");
-    assert.match(text(reasonBeside(card, again)), lang === "en" ? /Reconnecting gives it back to whom it was open to: do it on your home network at http:\/\/10\.0\.1\.3:4800\/connect, or on the Mac that runs Atrium \(mac-mini\)\./ : /重新連接會恢復開放範圍，要在家用區網 http:\/\/10\.0\.1\.3:4800\/connect 或在跑 Atrium 的 Mac（mac-mini）上做。/);
     assert.ok(!buttons(card).some((b) => /Turn on|啟用|^Disconnect$|^中斷$/.test(text(b))), "turned on by reconnecting, not otherwise");
     assert.ok(OFFICES.every((o) => input(box(card, o.name)).attrs.disabled), "nothing is ticked open while disconnected");
   }
-  for (const from of ["lan", "mac"] as const) {
+  for (const from of ["outside", "lan", "mac"] as const) {
     const asked: [string, unknown][] = [];
     const card = cardOf("en", gone, from, { act: (_what, fn) => { fn(); }, api: async (path, body) => { asked.push([path, body]); return {}; } }).card();
     const again = button(card, "Reconnect");
@@ -364,8 +332,8 @@ test("a disconnected card says so, with Reconnect: pressed at home or on the Mac
 test("Disconnect and Turn off ask first, in the card: who loses it and which routines, with when each last read it; never the browser's confirm()", async () => {
   const impact = { offices: [{ id: "p1", name: "信箱", kind: "post" }], routines: [{ id: "r1", name: "早上看信", officeId: "p1", officeName: "信箱", lastUsed: Date.UTC(2026, 11, 8, 1, 5) }, { id: "r2", name: "晚上整理", officeId: "p1", officeName: "信箱", lastUsed: null }] };
   for (const [lang, disconnect, sure, offices, routines, used, never, kept] of [
-    ["en", "Disconnect", "Yes, disconnect", "These offices and posts lose it:", "These routines cannot read it on their next run:", "早上看信 (信箱): last used ", "晚上整理 (信箱): not used yet", "What signs it in is kept, so it can be reconnected. To delete it completely, do it on the Mac that runs Atrium."],
-    ["zh-TW", "中斷", "確定中斷", "這些 office／崗位會失去它：", "這些排程下次執行會讀不到：", "早上看信（信箱）：最近一次使用 ", "晚上整理（信箱）：還沒用過", "中斷後登入資料會保留，可以重新連接；要完全刪除請在 Mac 上操作。"],
+    ["en", "Disconnect", "Yes, disconnect", "These offices and posts lose it:", "These routines cannot read it on their next run:", "早上看信 (信箱): last used ", "晚上整理 (信箱): not used yet", "What signs it in is kept, so it can be reconnected. To delete it completely, use Delete with its sign-in."],
+    ["zh-TW", "中斷", "確定中斷", "這些 office／崗位會失去它：", "這些排程下次執行會讀不到：", "早上看信（信箱）：最近一次使用 ", "晚上整理（信箱）：還沒用過", "中斷後登入資料會保留，可以重新連接；要完全刪除請按「刪除連線和登入資料」。"],
   ] as const) {
     const confirms = new Map(), asked: string[] = [], done: [string, unknown][] = [];
     let page = cardOf(lang, MAIL, "outside", { confirms, api: async (path, body) => { if (body === undefined) { asked.push(path); return impact; } done.push([path, body]); return {}; }, act: (_w, fn) => { fn(); } });
@@ -402,48 +370,32 @@ test("Disconnect and Turn off ask first, in the card: who loses it and which rou
   I18N.lang = "en";
 });
 
-test("a change the hub refuses (403) says on its card why and where it can be done, in both languages", () => {
-  const e = { status: 403, message: "Opening a connection to more offices or tools is done on the office's own network or on the computer it runs on", why: "proxy", where };
-  assert.equal(cardOf("zh-TW", MAIL, "outside").refusedText(e), "擴大開放要在區網或 Mac 上做。 請在家用區網開 http://10.0.1.3:4800/connect，或在跑 Atrium 的 Mac（mac-mini）上開 http://127.0.0.1:4800/connect。");
-  assert.equal(cardOf("en", MAIL, "outside").refusedText({ ...e, message: "only on the computer the office runs on", where: { lanUrls: [], computer: "mac-mini", localUrl: LOCAL } }), "only on the computer the office runs on On the Mac that runs Atrium (mac-mini) open http://127.0.0.1:4800/connect.");
+test("a change the hub refuses says on its card the hub's reason, in the page's language", () => {
   assert.equal(cardOf("en", MAIL, "outside").refusedText({ status: 400, message: "mail is disconnected: reconnect it first" }), "mail is disconnected: reconnect it first");
+  assert.equal(cardOf("zh-TW", MAIL, "outside").refusedText({ status: 400, message: "Disconnected." }), "已中斷。");
+  assert.equal(cardOf("en", MAIL, "outside").refusedText("plain"), "plain");
   const page = hubFile("connect.html");
   assert.match(page, /cardNotes\.set\(id, \{ bad: true, text: refusedText\(e\) \}\)/, "a box the hub refused says it on its card");
   assert.match(page, /text: e\.signin \? e\.message \|\| String\(e\) : refusedText\(e\)/);
   I18N.lang = "en";
 });
 
-test("the top of the page says what can be done from where; on a phone the buttons are 40 px high and nothing runs past the screen", () => {
+test("the page says nothing of what can be done from where; on a phone the buttons are 40 px high and nothing runs past the screen", () => {
   const page = hubFile("connect.html");
   assert.match(page, /@media \(max-width: 700px\) \{ \.card button, \.confirm button \{ min-height: 40px; \} \}/);
   assert.match(page, /\.confirm \{[^}]*min-width: 0/);
   assert.match(page, /\.why-off \{ flex: 1 1 220px; min-width: 0; \}/);
-  assert.match(page, /D\.local \? null : places\(\),/);
+  for (const gone of ["places(", "whyNot(", "offButtons(", "localAddress(", "D.canUpdate", "lanUrls"]) assert.ok(!page.includes(gone), gone);
   I18N.lang = "zh-TW";
   const keys = [
-    "Here, on the office's own network: turn a connection off and on, disconnect and reconnect it, and choose who may use it and which of its tools are open.",
-    "Here, away from the office's own network: turn a connection off and on, disconnect it, and untick who may use it and which of its tools are open.",
-    `On your home network (${LAN}): also reconnect, and open it to more offices and tools.`,
-    "On the office's own network: also reconnect, and open it to more offices and tools.",
-    "Only on the Mac that runs Atrium (mac-mini): connect a service, test it, sign in again, and delete a connection with what signs it in.",
     "disconnected", "Reconnect", "Reconnected.", "Delete with its sign-in", "Deleted.", "Disconnect", "Disconnected.", "Turn off", "Turn on",
     "Delete mail and what signs it in? It cannot be reconnected afterwards.",
     "Disconnected: no office may use it. Reconnect gives it back to whom it was open to.",
     "Disconnect mail?", "Turn off mail?", "Yes, disconnect", "Yes, turn off", "Reading who uses it…", "Could not read who uses it: timeout",
     "These offices and posts lose it:", "These offices and posts cannot read it while it is off:", "These routines cannot read it on their next run:", "These routines cannot read it while it is off:",
     "早上看信 (信箱): last used 12/8/2026", "早上看信 (信箱): not used yet", "No office or routine uses it now.",
-    "What signs it in is kept, so it can be reconnected. To delete it completely, do it on the Mac that runs Atrium.",
+    "What signs it in is kept, so it can be reconnected. To delete it completely, use Delete with its sign-in.",
     "Turned off, it keeps who may use it: turn it on to give it back.",
-    `Reconnecting gives it back to whom it was open to: do it on your home network at ${LAN}, or on the Mac that runs Atrium (mac-mini).`,
-    "Reconnecting gives it back to whom it was open to: do it on the Mac that runs Atrium (mac-mini).",
-    `Testing it, and deleting it with what signs it in, are done on the Mac that runs Atrium (mac-mini): on that Mac open ${LOCAL}`,
-    `This device is not on the office's own network: here you can untick offices and tools, not tick more. Opening it wider is done on that network at ${LAN}, or on the computer the office runs on (mac-mini).`,
-    "This device is not on the office's own network: here you can untick offices and tools, not tick more. Opening it wider is done on the computer the office runs on (mac-mini).",
-    `From this address you can untick offices and tools, not tick more. Opening it wider is done on your home network at ${LAN}, or on the computer the office runs on (mac-mini).`,
-    "From this address you can untick offices and tools, not tick more. Opening it wider is done on the computer the office runs on (mac-mini).",
-    `On your home network open ${LAN}, or on the Mac that runs Atrium (mac-mini) open ${LOCAL}.`, `On the Mac that runs Atrium (mac-mini) open ${LOCAL}.`,
-    "Opening a connection to more offices or tools is done on the office's own network or on the computer it runs on",
-    "Reconnecting opens a connection again: that is done on the office's own network or on the computer it runs on",
     "mail is disconnected: reconnect it first", "mail is not disconnected",
   ];
   for (const key of keys) {
@@ -465,7 +417,7 @@ test("Yomi not installed: GET /api/connections lists LINE with why and what to d
   const connections = new Connections({ store, file: () => ({}), kinds: builtInKinds(join(dir, "data"), join(dir, "home")), callMs: 5000 });
   const login = new Login(join(dir, "login.json"));
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0, connections, isLocal: () => true, interfaces: () => [] });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0, connections, isLocal: () => true });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const port = (server.address() as AddressInfo).port, base = `http://127.0.0.1:${port}`;
   hosts.add(`127.0.0.1:${port}`);
@@ -550,14 +502,14 @@ function pluginPage(lang: string, from: "mac" | "lan", state: { plugin?: object;
   I18N.lang = lang;
   const line = (name: string) => page.match(new RegExp(`^(const|let) ${name} = .*$`, "m"))?.[0] ?? assert.fail(`no ${name}`);
   const code = [
-    ...["tr", "pill", "localAddress", "FORMATS", "SIGN_IN", "own", "plugin", "isGithub", "commitLink", "ticked", "pluginChecks", "locked", "USABLE_PARTS", "PART_LABEL", "SKILL_NAME", "skillSlug", "skillText", "pluginRemoving"].map(line),
-    ...["h", "refusedText", "whereText", "offButtons", "whyPluginHere", "pluginValue", "pluginServer", "pluginPermission", "addPlugin", "pluginPreview", "pluginMarket", "fromPlugin",
-      "whyPluginUpdateHere", "pluginDiff", "installedPlugin", "installedPlugins", "skillNameFor", "skillNameProblem", "skillPicks", "pluginSkill",
-      "skillUpdate", "updateBox", "skillDiff", "whyPluginRemoveHere", "removeBlock", "skillOffices"].map((n) => fnOf(page, n)),
+    ...["tr", "pill", "FORMATS", "SIGN_IN", "own", "plugin", "isGithub", "commitLink", "ticked", "pluginChecks", "locked", "USABLE_PARTS", "PART_LABEL", "SKILL_NAME", "skillSlug", "skillText", "pluginRemoving"].map(line),
+    ...["h", "refusedText", "pluginValue", "pluginServer", "pluginPermission", "addPlugin", "pluginPreview", "pluginMarket", "fromPlugin",
+      "pluginDiff", "installedPlugin", "installedPlugins", "skillNameFor", "skillNameProblem", "skillPicks", "pluginSkill",
+      "skillUpdate", "updateBox", "skillDiff", "removeBlock", "skillOffices"].map((n) => fnOf(page, n)),
     page.match(/^async function previewPlugin\([\s\S]*?^\}$/m)?.[0] ?? assert.fail("no previewPlugin"),
   ].join("\n");
   const document = { createElement: (tag: string) => new FakeEl(tag) };
-  const D = { local: from === "mac", computer: "mac-mini", localUrl: LOCAL, lanUrls: [LAN], plugins: state.plugins ?? [], offices: state.offices ?? [], connections: state.connections ?? [] };
+  const D = { local: from === "mac", plugins: state.plugins ?? [], offices: state.offices ?? [], connections: state.connections ?? [] };
   const make = new Function("document", "I18N", "D", "drafts", "api", "render", "act", "busy", "shown",
     `${code}\nplugin = { preview: null, error: null, reading: false, ...${JSON.stringify(state.plugin ?? {})} };\nfor (const [k, v] of ${JSON.stringify(state.checks ?? [])}) pluginChecks.set(k, v);\nfor (const id of ${JSON.stringify(state.removing ?? [])}) pluginRemoving.add(id);\nreturn { card: fromPlugin(), installed: installedPlugins() };`);
   const made = make(document, I18N, D, state.drafts ?? new Map(), state.api ?? (async () => ({})), state.render ?? (() => {}), state.act ?? (() => {}), null, new Set()) as { card: FakeEl; installed: FakeEl | null };
@@ -607,36 +559,33 @@ test("a plugin whose names and descriptions are markup: shown as text, and no el
   assert.doesNotMatch(hubFile("connect.html"), /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
 });
 
-test("from a plugin, away from the Mac: the card shows, Preview is drawn off, and why and where are beside it, in both languages", () => {
-  for (const [lang, why] of [["en", /Reading and adding a plugin is done on the Mac that runs Atrium \(mac-mini\): open http:\/\/127\.0\.0\.1:4800\/connect there\./], ["zh-TW", /讀取和加入 plugin 要在跑 Atrium 的那台 Mac（mac-mini）上操作：在那台 Mac 開 http:\/\/127\.0\.0\.1:4800\/connect。/]] as const) {
+test("from a plugin, from another computer: the card is the same as on the Mac, Preview and its field to use", () => {
+  for (const lang of ["en", "zh-TW"]) {
     const card = pluginCard(lang, "lan");
     const els = elements(card);
     const button = els.find((e) => e.tagName === "BUTTON")!;
-    assert.equal(button.attrs["aria-disabled"], "true", lang);
-    assert.match(button.className, /\boff\b/, lang);
-    assert.equal(els.find((e) => e.tagName === "INPUT")!.disabled, true, lang);
-    const reason = els.find((e) => e.classList.contains("why-off"))!;
-    assert.match(reason.textContent, why, lang);
+    assert.ok(!button.attrs["aria-disabled"] && !/\boff\b/.test(button.className), lang);
+    assert.equal(els.find((e) => e.tagName === "INPUT")!.disabled, false, lang);
+    assert.ok(!els.some((e) => e.classList.contains("why-off")), lang);
     assert.match(card.textContent, lang === "en" ? /never run/ : /一律不執行/);
   }
   const page = hubFile("connect.html");
-  assert.match(page, /\.why-off \{ flex: 1 1 220px; min-width: 0; \}/, "the reason wraps beside the button on a phone");
+  assert.match(page, /\.why-off \{ flex: 1 1 220px; min-width: 0; \}/, "a note wraps beside the button on a phone");
   assert.match(page, /\.plugin-preview code \{[^}]*word-break: break-all/, "a long URL or path wraps on a phone");
 });
 
-test("a remote server signed in with OAuth: Revoke and what it does on its card; away from the Mac, drawn off with why and where, in both languages", () => {
+test("a remote server signed in with OAuth: Revoke and what it does on its card, to press from anywhere, in both languages", async () => {
   const NOTES = { ...MAIL, id: "c9", name: "notes", label: "notes", source: "remote:notes", remote: { url: "https://mcp.example.com/mcp", transport: "http", oauth: {} }, signedIn: true };
-  for (const from of ["outside", "lan"] as const) {
+  for (const from of ["outside", "lan", "mac"] as const) {
     const zh = cardOf("zh-TW", NOTES, from).card();
     const off = button(zh, "撤銷登入");
-    assert.ok(cls(off, "off") && off.attrs["aria-disabled"] === "true", "pressed, it does nothing here");
+    assert.ok(!cls(off, "off") && !off.attrs["aria-disabled"] && typeof off.attrs.onclick === "function", from);
     assert.match(text(zh), /撤銷會請服務結束這台 Mac 的登入，並刪掉存在這裡的 token。連線會保留，但變成未登入/);
-    assert.match(text(zh), /撤銷登入要在跑 Atrium 的那台 Mac（mac-mini）上操作：在那台 Mac 開 http:\/\/127\.0\.0\.1:4800\/connect/);
-    // The reason is beside the button in the same row, not behind a tap: there on a narrow phone too.
-    const row = all(zh).find((n) => cls(n, "row") && n.kids.includes(off))!;
-    assert.ok(row.kids.some((k) => typeof k !== "string" && cls(k, "why-off")));
-    const en = cardOf("en", NOTES, from).card();
-    assert.match(text(en), /Revoking a sign-in is done on the Mac that runs Atrium \(mac-mini\)/);
+    assert.ok(!all(zh).some((k) => cls(k, "why-off")), from);
+    const asked: string[] = [];
+    const en = cardOf("en", NOTES, from, { act: (_w, fn) => { fn(); }, api: async (path) => { asked.push(path); return {}; } });
+    await button(en.card(), "Revoke sign-in").attrs.onclick();
+    assert.deepEqual(asked, ["/api/connections/revoke"], from);
   }
   // Not signed in, or not OAuth: nothing to revoke.
   assert.ok(!buttons(cardOf("en", { ...NOTES, signedIn: false }, "outside").card()).some((b) => text(b) === "Revoke sign-in"));
@@ -666,7 +615,7 @@ test("a GitHub plugin previewed: each server ticked to add, what cannot be used 
   assert.ok(buttonsOf(none).some((b) => b.textContent === "Tick a server to add" && b.disabled));
 });
 
-test("plugins added: source, commit, last checked and Check for updates; a newer version's differences with Update to and Not now, never confirm(); locked at a SHA; away from the Mac, drawn off with why", () => {
+test("plugins added: source, commit, last checked and Check for updates; a newer version's differences with Update to and Not now, never confirm(); locked at a SHA; the same from another computer", () => {
   const check = { id: "p1", sha: SHA_OLD, locked: false, upToDate: false, latestSha: SHA_NEW, checkedAt: 2,
     diff: { added: ["search2"], removed: ["events"], changed: [{ server: "docs", url: { from: "https://mcp.docs.example.com/mcp", to: "https://moved.example.net/mcp" } }] },
     fill: [{ server: "docs", variables: [{ name: "user_config.api_token", label: "Docs API token", secret: true }] }] };
@@ -691,17 +640,12 @@ test("plugins added: source, commit, last checked and Check for updates; a newer
   assert.match(pinned.textContent, /已鎖定/);
   assert.deepEqual(buttonsOf(pinned).map((b) => b.textContent), ["移除 plugin"], "a plugin added at a SHA is not checked; it can still be removed");
 
-  for (const [lang, why] of [["en", /Checking a plugin for updates and updating it are done on the Mac that runs Atrium \(mac-mini\): open http:\/\/127\.0\.0\.1:4800\/connect there\./], ["zh-TW", /檢查和更新 plugin 要在跑 Atrium 的那台 Mac（mac-mini）上操作：在那台 Mac 開 http:\/\/127\.0\.0\.1:4800\/connect。/]] as const) {
-    const far = pluginPage(lang, "lan", { plugins: [DOCS_KIT], checks: [["p1", check]] }).installed!;
-    const [b, remove, ...rest] = buttonsOf(far);
-    assert.deepEqual(rest, [], `${lang}: no Update from here`);
-    for (const x of [b, remove]) {
-      assert.equal(x.attrs["aria-disabled"], "true");
-      assert.match(x.className, /\boff\b/);
-    }
-    assert.match(elements(far).find((e) => e.classList.contains("why-off"))!.textContent, why);
-    assert.equal(inputsOf(far).length, 0);
-  }
+  // From another computer, signed in: the same, Update and its secret field included, nothing drawn off.
+  const far = pluginPage("zh-TW", "lan", { plugins: [DOCS_KIT], checks: [["p1", check]] }).installed!;
+  assert.deepEqual(buttonsOf(far).map((b) => b.textContent), ["檢查更新", "更新到 fedcba9", "先不要", "移除 plugin"]);
+  for (const b of buttonsOf(far)) assert.ok(!b.attrs["aria-disabled"] && !/\boff\b/.test(b.className), b.textContent);
+  assert.equal(inputsOf(far).filter((x) => x.attrs.type === "password").length, 1);
+  assert.ok(!elements(far).some((e) => e.classList.contains("why-off")));
 });
 
 test("a connection added from a plugin says which plugin, at which commit, and that every tool starts closed; a remote server's tool descriptions are marked not trusted", () => {
@@ -880,23 +824,16 @@ test("a plugin of skills alone: offices ticked on it, none at first, posts, not 
   assert.equal(elements(withConn).filter((e) => e.tagName === "LABEL" && e.className.startsWith("pick")).length, 0);
 });
 
-test("away from this Mac: Remove plugin and the office boxes are drawn off, with why and what to do beside them, at any width", () => {
-  for (const [lang, why] of [["en", /Removing a plugin, and choosing who is given its skills, are done on the Mac that runs Atrium \(mac-mini\): open http:\/\/127\.0\.0\.1:4800\/connect there\./], ["zh-TW", /移除 plugin 和選擇它的 skill 開放給誰，要在跑 Atrium 的那台 Mac（mac-mini）上操作：在那台 Mac 開 http:\/\/127\.0\.0\.1:4800\/connect。/]] as const) {
+test("from another computer: Remove plugin and the office boxes are there to use, as on the Mac", () => {
+  for (const lang of ["en", "zh-TW"]) {
     const far = pluginPage(lang, "lan", { plugins: [SKILL_KIT], offices: KIT_OFFICES }).installed!;
     const remove = buttonsOf(far).find((b) => /Remove plugin|移除 plugin/.test(b.textContent))!;
-    assert.equal(remove.attrs["aria-disabled"], "true");
-    assert.match(remove.className, /\boff\b/);
-    const reasons = elements(far).filter((e) => e.classList.contains("why-off"));
-    assert.equal(reasons.length, 2, `${lang}: beside Check for updates and beside Remove plugin, said once each`);
-    for (const r of reasons) assert.match(r.textContent, /mac-mini/);
-    assert.ok(reasons.some((r) => why.test(r.textContent)), lang);
-    // The reason sits in the same row as what it is about, not behind a tap.
-    const row = elements(far).find((e) => e.classList.contains("row") && e.children.includes(remove))!;
-    assert.ok(row.children.some((k) => typeof k !== "string" && k.classList.contains("why-off")));
-    for (const b of inputsOf(far).filter((x) => x.attrs.type === "checkbox")) assert.equal(b.disabled, true);
+    assert.ok(!remove.attrs["aria-disabled"] && !/\boff\b/.test(remove.className), lang);
+    assert.ok(!elements(far).some((e) => e.classList.contains("why-off")), lang);
+    const boxes = inputsOf(far).filter((x) => x.attrs.type === "checkbox");
+    assert.ok(boxes.length > 0, lang);
+    for (const b of boxes) assert.equal(b.disabled, false, lang);
   }
-  // On a phone the reason wraps under the button instead of running off the screen.
-  assert.match(hubFile("connect.html"), /\.why-off \{ flex: 1 1 220px; min-width: 0; \}/);
 });
 
 test("new plugin-skill code puts no markup on the page, and the page's CSP is as it was", () => {
@@ -997,11 +934,11 @@ function directoryOf(lang: string, from: keyof typeof FROM, more: { googleClient
   const kinds = [{ id: "gmail", label: "Gmail", category: "mail", auth: "oauth", note: "", fields: [], launch: () => ({}) }, { id: "line", label: "LINE", category: "chat", auth: "phone", note: "", fields: [], launch: () => ({}) }] as Kind[];
   const groups = directory({ kinds, blocked: () => undefined, offsiteOAuth: () => (more.offsiteOk ? "ok" : { why: "x", how: "y" }) });
   const catalog = [{ source: "kind:gmail", label: "Gmail", note: "One connection per Google account.", fields: [], connected: 0, once: false }, { source: "kind:line", label: "LINE", note: "Your LINE account.", fields: [], connected: 0, once: true }];
-  const D = { ...FROM[from], lanUrls: [LAN], computer: "mac-mini", localUrl: LOCAL, offices: OFFICES, connections: [], catalog, directory: groups, googleClient: more.googleClient ?? null };
+  const D = { ...FROM[from], offices: OFFICES, connections: [], catalog, directory: groups, googleClient: more.googleClient ?? null };
   const line = (name: string) => page.match(new RegExp(`^const ${name} = .*$`, "m"))?.[0] ?? assert.fail(`no ${name}`);
-  const code = [...["AUTH_LABEL", "CATEGORY_LABEL"].map(line), ...["offButtons", "entryMeta", "onlyOnTheMac", "presetOffer", "tokenOffer", "googleOffer", "signing", "offer", "directoryCard", "directoryOffers"].map((n) => fnOf(page, n))].join("\n");
+  const code = [...["AUTH_LABEL", "CATEGORY_LABEL"].map(line), ...["entryMeta", "onlyOnTheMac", "presetOffer", "tokenOffer", "googleOffer", "signing", "offer", "directoryCard", "directoryOffers"].map((n) => fnOf(page, n))].join("\n");
   const made = new Function("D", "h", "tr", "pill", "act", "api", "busy", "drafts", "shown",
-    `const localAddress = () => D.localUrl;\n${code}\nreturn directoryOffers();`)(D, h, tr, (t: string, k: string) => h("span", { class: "pill " + (k || "") }, t), () => {}, async () => ({}), null, new Map(), new Set()) as Node[];
+    `${code}\nreturn directoryOffers();`)(D, h, tr, (t: string, k: string) => h("span", { class: "pill " + (k || "") }, t), () => {}, async () => ({}), null, new Map(), new Set()) as Node[];
   I18N.lang = "en";
   return made;
 }
@@ -1031,21 +968,18 @@ test("on the Mac: the directory's cards by category, Notion, GitHub and Google a
   }
 });
 
-test("from elsewhere (through the NAS): no token field and no JSON upload; beside them why, and that it is typed on the Connect page of this Mac", () => {
+test("from elsewhere (through the NAS), signed in: the token field and the JSON upload are there as on the Mac, with what to bring", () => {
   for (const from of ["outside", "lan"] as const) {
-    const zh = directoryOf("zh-TW", from), en = directoryOf("en", from);
-    for (const groups of [zh, en]) {
-      assert.equal(groups.flatMap(all).filter((n) => n.tag === "input" && (n.attrs.type === "password" || n.attrs.type === "file")).length, 0, "nothing to type or upload");
+    for (const lang of ["zh-TW", "en"] as const) {
+      const groups = directoryOf(lang, from);
+      const github = cardNamed(groups, "GitHub (read-only)"), google = cardNamed(groups, "Google Calendar and Drive (read-only)");
+      assert.equal(all(github).filter((n) => n.tag === "input" && n.attrs.type === "password").length, 1, `${from}: the token field`);
+      assert.equal(all(google).filter((n) => n.tag === "input" && n.attrs.type === "file").length, 1, `${from}: the JSON upload`);
+      assert.ok(!groups.flatMap(all).some((n) => cls(n, "only-mac")), `${from}: nothing says to go to the Mac`);
+      if (lang === "zh-TW") assert.match(text(github), /你要準備：GitHub 的 fine-grained 唯讀 token/);
     }
-    const github = cardNamed(zh, "GitHub (read-only)"), google = cardNamed(zh, "Google Calendar and Drive (read-only)");
-    assert.match(text(github), /原因：token 只能在執行 Atrium 的 Mac 上輸入/);
-    assert.match(text(github), /怎麼做：請在這台 Mac 的連線頁輸入：在那台 Mac 上打開 http:\/\/127\.0\.0\.1:4800\/connect/);
-    assert.match(text(google), /怎麼做：請在這台 Mac 的連線頁上傳：在那台 Mac 上打開 http:\/\/127\.0\.0\.1:4800\/connect/);
-    assert.match(text(cardNamed(en, "GitHub (read-only)")), /What to do:Type it on the Connect page of this Mac/);
-    // What to bring is still said, so that it can be got ready.
-    assert.match(text(github), /你要準備：GitHub 的 fine-grained 唯讀 token/);
   }
-  // On a phone (390 wide): the reasons wrap, nothing has a width of its own, and the rows wrap.
+  // On a phone (390 wide): nothing has a width of its own, and the rows wrap.
   const page = hubFile("connect.html");
   assert.match(page, /\.only-mac \.why \{ overflow-wrap: anywhere; \}/);
   assert.match(page, /\.row \{ display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; \}/);
@@ -1080,15 +1014,11 @@ test("an OAuth connection that may be signed in from elsewhere has Authorize, or
   assert.ok(!/LINE signs in with/.test(text(line)), "said in Chinese");
 });
 
-test("every new text of the directory, its notes away from the Mac and Authorize has its Chinese; what a service says is put as text", () => {
+test("every new text of the directory, its notes and Authorize has its Chinese; what a service says is put as text", () => {
   I18N.lang = "zh-TW";
   try {
     for (const s of ["Signs in on the service's own page", "A token you bring", "Nothing to type here", "one step", "needs something from you", "You bring:", "Where:", "Why:", "What to do:",
-      "Mail", "Calendar and files", "Documents", "Code", "Chat", "Other", "Authorize", "Authorize again", "Choose the service", "Allow access", "Choose the offices",
-      "A token is typed only on the Mac that runs Atrium, so that it never crosses the network or reaches another computer.",
-      "Type it on the Connect page of this Mac: on that Mac open http://127.0.0.1:4800/connect",
-      "The client JSON holds its secret: it is uploaded only on the Mac that runs Atrium, never from another computer.",
-      "Upload it on the Connect page of this Mac: on that Mac open http://127.0.0.1:4800/connect"]) {
+      "Mail", "Calendar and files", "Documents", "Code", "Chat", "Other", "Authorize", "Authorize again", "Choose the service", "Allow access", "Choose the offices"]) {
       assert.match(I18N.tr(s), /[一-鿿]/, s);
     }
   } finally { I18N.lang = "en"; }

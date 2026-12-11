@@ -11,7 +11,7 @@ import { Connections, MAX_TOOLS, UNTRUSTED_END, UNTRUSTED_START, plainText } fro
 import { callbackUrls, OAuth } from "../src/hub/oauth.ts";
 import { Secrets } from "../src/hub/secrets.ts";
 import { Hub } from "../src/hub/hub.ts";
-import { Login, type OwnAddress } from "../src/hub/login.ts";
+import { Login } from "../src/hub/login.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { Store } from "../src/hub/store.ts";
 import { Uploads } from "../src/hub/uploads.ts";
@@ -20,10 +20,6 @@ import { tlsServer } from "./tls.ts";
 import { bindTwoStep } from "./two-step.ts";
 
 const PORT = 4800;
-const OWN: OwnAddress[] = [
-  { address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", internal: true },
-  { address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false },
-];
 /** A NAS on the same home network as this computer. */
 const NAS = "::ffff:10.0.1.20";
 const DNS = { "mcp.example.com": "93.184.216.34", "inside.example.com": "10.0.0.5" };
@@ -209,7 +205,7 @@ function ask(server: ReturnType<typeof createHubHttpServer>, q: { path: string; 
   });
 }
 
-test("added only on this computer: from a NAS on the home network, signed in, it is refused (403); on this computer a bad address says why", async () => {
+test("added from anywhere signed in: from a NAS on the home network too, a bad address says why; not signed in, nothing", async () => {
   const x = await world(), dir = tmp("atrium-remote-hub-");
   const uploads = new Uploads({ dir: join(dir, "uploads"), store: x.store });
   const hub = new Hub({ store: x.store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
@@ -218,23 +214,18 @@ test("added only on this computer: from a NAS on the home network, signed in, it
   login.setOpen(true);
   const twoStep = bindTwoStep(login);
   const session = login.signIn("secret-pass-123", { code: twoStep.code() })!;
-  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections: x.c, interfaces: () => OWN });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections: x.c });
   try {
     const body = { source: "remote", name: "items", url: "https://mcp.example.com/mcp", transport: "http" };
-    const far = await ask(server, { path: "/api/connections", from: NAS, host: `10.0.1.3:${PORT}`, cookie: session, body });
-    assert.equal(far.status, 403);
-    assert.equal(far.json.why, "local-only");
-    assert.equal(x.c.list.length, 0, "nothing was added");
-    const seen = await ask(server, { path: "/api/connections", from: NAS, host: `10.0.1.3:${PORT}`, cookie: session });
-    assert.equal(seen.json.local, false, "the page there says it is done on the Mac");
-
-    const here = `127.0.0.1:${PORT}`;
+    const far = (b: unknown, cookie?: string) => ask(server, { path: "/api/connections", from: NAS, host: `10.0.1.3:${PORT}`, cookie, body: b });
+    assert.equal((await far(body)).status, 401, "not signed in: nothing");
+    assert.equal(x.c.list.length, 0);
     for (const [url, why] of [["https://127.0.0.1/", /127\.0\.0\.1 is a private, local or reserved address/], ["https://foo.local/", /foo\.local is a name on the local network/]] as const) {
-      const r = await ask(server, { path: "/api/connections", from: "127.0.0.1", host: here, body: { ...body, url } });
+      const r = await far({ ...body, url }, session);
       assert.equal(r.status, 400, url);
       assert.match(r.json.error, why, url);
     }
-    const made = await ask(server, { path: "/api/connections", from: "127.0.0.1", host: here, body });
+    const made = await far(body, session);
     assert.equal(made.status, 200, JSON.stringify(made.json));
     assert.deepEqual(made.json.connections.map((c: any) => [c.source, c.tools.length, c.everyone]), [["remote:items", 0, false]]);
     assert.equal(made.json.remotes, 1);
@@ -337,7 +328,7 @@ function notion(w: World) {
   return { as, serve };
 }
 
-test("Notion in one step: added on this computer only, open to nobody with every tool closed; signed in at the hub's callback (DCR, PKCE), its tools listed, its token renewed", async (t) => {
+test("Notion in one step: added from anywhere signed in, open to nobody with every tool closed; signed in at the hub's callback (DCR, PKCE), its tools listed, its token renewed", async (t) => {
   const w: World = { tools: TOOLS(), answer: "three items", listChanged: false, calls: [] };
   const n = notion(w);
   const dns = { "mcp.notion.com": "208.103.161.1", "auth.example.com": "93.184.216.34" };
@@ -354,15 +345,12 @@ test("Notion in one step: added on this computer only, open to nobody with every
   login.setOpen(true);
   const twoStep = bindTwoStep(login, () => clock.now);
   const away = login.signIn("secret-pass-123", { code: twoStep.code() })!, here = login.signIn("secret-pass-123", { here: true })!;
-  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections: c, interfaces: () => OWN, oauth, callbacks, now: () => clock.now });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections: c, oauth, callbacks, now: () => clock.now });
   t.after(() => { c.close(); tls.close(); store.close(); });
   const HERE = { from: "127.0.0.1", host: `127.0.0.1:${PORT}` };
 
-  // Added: from the NAS, signed in with two-step verification, refused; on this computer, a remote connection to Notion's address.
-  const far = await ask(server, { path: "/api/connections", from: NAS, host: `10.0.1.3:${PORT}`, cookie: away, body: { source: "preset:notion" } });
-  assert.equal(far.status, 403);
-  assert.equal(c.list.length, 0, "nothing was added from elsewhere");
-  const made = await ask(server, { ...HERE, path: "/api/connections", cookie: here, body: { source: "preset:notion" } });
+  // Added from the NAS, signed in with two-step verification: a remote connection to Notion's address.
+  const made = await ask(server, { path: "/api/connections", from: NAS, host: `10.0.1.3:${PORT}`, cookie: away, body: { source: "preset:notion" } });
   assert.equal(made.status, 200, JSON.stringify(made.json));
   const added = made.json.connections[0];
   assert.deepEqual([added.name, added.source, added.preset, added.remote.url, added.remote.transport, added.category, added.auth], ["notion", "remote:notion", "notion", "https://mcp.notion.com/mcp", "http", "docs", "oauth"]);

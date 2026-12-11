@@ -75,15 +75,11 @@ test("skills: the page of their own is served with the others and written in bot
   I18N.lang = "en";
 });
 
-test("connections: the page is served with the others, and changed on the office's own computer, or who uses one from its own network", () => {
+test("connections: the page is served with the others; from another computer, signed in, everything but the agents' own office tools is let through", () => {
   assert.match(file("connect.html"), /<script src="\/i18n\.js"><\/script>/);
   assert.match(file("server.ts"), /url\.pathname === "\/connect"/);
-  // Every change to a connection is refused to another computer, but these: turned off or on and who uses it (wider only as
-  // noUpdate allows), disconnected, and reconnected (as noUpdate allows); each checked again where it is done.
-  assert.match(file("server.ts"), /const FROM_AFAR = new Set\(\["\/api\/connections\/update", "\/api\/connections\/disconnect", "\/api\/connections\/reconnect"\]\);/);
-  assert.match(file("server.ts"), /\(req\.method === "POST" && url\.pathname\.startsWith\("\/api\/connections"\) && !FROM_AFAR\.has\(url\.pathname\)\)\) return json\(res, 403, onlyHere\(req, url\)\);/);
-  assert.match(file("server.ts"), /if \(no && cur && widens\(cur, body\)\.length\) return json\(res, 403/);
-  assert.match(file("server.ts"), /const canUpdateConnections = \(req: IncomingMessage, local: boolean\) => noUpdate\(req, local\) === undefined;/);
+  assert.match(file("server.ts"), /if \(url\.pathname\.startsWith\("\/api\/office\/"\)\) return json\(res, 403, onlyHere\(\)\);/);
+  for (const gone of ["FROM_AFAR", "canUpdateConnections", "noUpdate(", "widens("]) assert.ok(!file("server.ts").includes(gone), gone);
   for (const page of ["office.html", "review.html", "skills.html"]) assert.match(file(page), /href: "\/connect"/, page);
   I18N.lang = "zh-TW";
   for (const text of ["Connect", "3 of 19 tools open", "2 offices", "Open gmail_send on mail? It can change things in that account, and whoever may use this connection may then use it without asking you.", "Disconnect mail?", "Delete mail and what signs it in? It cannot be reconnected afterwards."]) assert.notEqual(I18N.tr(text), text, text);

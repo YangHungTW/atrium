@@ -116,7 +116,6 @@ async function hubServer() {
     localAuth: "trust",
     hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0, connections, plugins,
     isLocal: (addr) => isLoopback(at.from ?? addr),
-    interfaces: () => [{ address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false }],
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const port = (server.address() as AddressInfo).port;
@@ -202,28 +201,21 @@ test("the branch moved on after the preview: adding still reads the commit previ
   } finally { await h.close(); }
 });
 
-test("from the NAS (::ffff:10.0.1.2), signed in: add and github-preview are 403 local-only, and nothing is added", async () => {
+test("from the NAS (::ffff:10.0.1.2), signed in: github-preview and add are done as here; through a proxy on this computer it is 403 and nothing is added", async () => {
   const h = await hubServer();
   try {
-    const seen = await h.ask("POST", "/api/plugins/github-preview", { url: URL_ });
-    h.at.from = NAS;
-    const cookie = { cookie: `atrium_session=${h.token}` };
-    for (const [path, body] of [
-      ["/api/plugins/add", { from: { github: URL_, sha: seen.body.sha }, digest: seen.body.digest, servers: ["docs"], fields: { [TOKEN]: "t" } }],
-      ["/api/plugins/github-preview", { url: URL_ }],
-    ] as const) {
-      const r = await h.ask("POST", path, body, cookie);
-      assert.equal(r.status, 403, path);
-      assert.equal(r.body.why, "local-only", path);
-    }
-    assert.equal(h.store.get("plugins"), undefined);
-    h.at.from = undefined;
-    const proxied = await h.ask("POST", "/api/plugins/add", { from: { github: URL_, sha: seen.body.sha }, digest: seen.body.digest, servers: ["docs"] }, { "x-forwarded-for": "203.0.113.9" });
+    const proxied = await h.ask("POST", "/api/plugins/github-preview", { url: URL_ }, { "x-forwarded-for": "203.0.113.9" });
     assert.equal(proxied.status, 403);
     assert.equal(proxied.body.why, "proxy");
-    const list = await h.ask("GET", "/api/connections");
-    assert.deepEqual(list.body.connections, []);
-    assert.deepEqual(list.body.plugins, []);
+    h.at.from = NAS;
+    const cookie = { cookie: `atrium_session=${h.token}` };
+    assert.equal((await h.ask("POST", "/api/plugins/github-preview", { url: URL_ })).status, 401, "not signed in: nothing");
+    const seen = await h.ask("POST", "/api/plugins/github-preview", { url: URL_ }, cookie);
+    assert.equal(seen.status, 200, seen.text);
+    const r = await h.ask("POST", "/api/plugins/add", { from: { github: URL_, sha: seen.body.sha }, digest: seen.body.digest, servers: ["docs"], fields: { [TOKEN]: "t" } }, cookie);
+    assert.equal(r.status, 200, r.text);
+    assert.equal((h.store.get("plugins") as any[]).length, 1);
+    assert.equal(r.body.connections.length, 1);
   } finally { await h.close(); }
 });
 
@@ -296,7 +288,7 @@ test("check, no newer version: upToDate, and only when it was looked is kept; a 
   } finally { await h.close(); }
 });
 
-test("a newer version: check lists what changed and nothing changes until update; update (on this Mac only) closes the moved server's tools and disconnects the one gone", async () => {
+test("a newer version: check lists what changed and nothing changes until update; update (from anywhere signed in, never through a proxy here) closes the moved server's tools and disconnects the one gone", async () => {
   const h = await hubServer();
   try {
     const p = await added(h);
@@ -317,12 +309,7 @@ test("a newer version: check lists what changed and nothing changes until update
     assert.equal(list.find((x: any) => x.id === docs).remote.url, "https://mcp.docs.example.com/mcp");
     assert.equal(list.find((x: any) => x.id === events).disconnected, undefined);
 
-    // From the NAS, signed in: 403, and still nothing changed.
-    h.at.from = NAS;
-    const far = await h.ask("POST", "/api/plugins/update", { id: p.id, sha: NEW }, { cookie: `atrium_session=${h.token}` });
-    assert.equal(far.status, 403);
-    assert.equal(far.body.why, "local-only");
-    h.at.from = undefined;
+    // Through a proxy on this computer: 403, and still nothing changed.
     const proxied = await h.ask("POST", "/api/plugins/update", { id: p.id, sha: NEW }, { "x-forwarded-for": "203.0.113.9" });
     assert.equal(proxied.status, 403);
     assert.equal(proxied.body.why, "proxy");

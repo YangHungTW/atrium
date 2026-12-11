@@ -302,10 +302,6 @@ test("hub.log after signing in, renewing and a failed renewal holds no token, co
 // ---- OAuth in connections: signed in, renewed, revoked, on this computer only ------------------
 
 const PORT = 4800;
-const OWN = [
-  { address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", internal: true },
-  { address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false },
-];
 /** A NAS on the home network, signed in to the office. */
 const NAS = "::ffff:10.0.1.20";
 
@@ -337,7 +333,7 @@ async function office(extraKinds: Kind[] = []) {
   login.setOpen(true);
   const twoStep = bindTwoStep(login);
   const session = login.signIn("secret-pass-123", { code: twoStep.code() })!;
-  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN as any });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections });
   as.access = "";
   const id = await connections.addRemote({ name: "notes", url: "https://mcp.example.com/m/good", transport: "http", oauth: { scopes: ["mcp:read"] } });
   const view = () => connections.list.find((c) => c.id === id)!;
@@ -430,27 +426,22 @@ test("a token that ran out is renewed by itself and the call asked once more; a 
   } finally { o.close(); }
 });
 
-test("from a NAS on the home network, signed in to the office: signin, signin-renew and revoke are refused (403), and the authorization server is sent nothing", async () => {
+test("from a NAS on the home network, signed in to the office: revoking is done as here, the service asked to end it and the token deleted", async () => {
   const o = await office();
   try {
     await signIn(o);
-    const seen = as.requests, revocations = as.revocations.length;
-    for (const path of ["/api/connections/signin", "/api/connections/signin-renew", "/api/connections/revoke"]) {
-      const r = await ask(o.server, { path, from: NAS, cookie: o.session, body: { id: o.id } });
-      assert.equal(r.status, 403, path);
-      assert.equal(r.json.why, "local-only", path);
-    }
-    await new Promise((x) => setTimeout(x, 50));
-    assert.equal(as.requests, seen, "not one request to the authorization server or the MCP server");
-    assert.equal(as.revocations.length, revocations);
-    assert.ok(existsSync(o.secrets.path(o.id)), "still signed in");
-    const page = await ask(o.server, { path: "/api/connections", from: NAS, cookie: o.session });
-    assert.equal(page.status, 200);
-    assert.deepEqual([page.json.local, page.json.connections[0].signedIn], [false, true]);
+    const revocations = as.revocations.length;
+    const r = await ask(o.server, { path: "/api/connections/revoke", from: NAS, cookie: o.session, body: { id: o.id } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.ok(as.revocations.length > revocations, "the service was asked to end it");
+    assert.ok(!existsSync(o.secrets.path(o.id)), "the token is deleted");
+    assert.deepEqual([r.json.local, r.json.connections[0].signedIn], [false, false]);
+    // Not signed in to the office: nothing.
+    assert.equal((await ask(o.server, { path: "/api/connections/revoke", from: NAS, body: { id: o.id } })).status, 401);
   } finally { o.close(); }
 });
 
-test("seen from elsewhere than this computer, a sign-in under way has no address: neither in the catalog nor on a connection", async () => {
+test("a sign-in under way is shown with its address here and to a page signed in from elsewhere alike", async () => {
   let release!: () => void;
   const waiting = new Promise<void>((r) => { release = r; });
   const kind: Kind = {
@@ -468,13 +459,15 @@ test("seen from elsewhere than this computer, a sign-in under way has no address
     assert.match(here.json.catalog.find((x: any) => x.source === "kind:mail").signIn.now.url, /^https:\/\/auth\.example\.com\/good\/authorize/);
     assert.match(here.json.connections[0].signInNow.url, /^https:\/\/auth\.example\.com\/good\/authorize/);
 
+    // Signed in from elsewhere, the page there is told the same: it may finish the sign-in itself.
     const far = await ask(o.server, { path: "/api/connections", from: NAS, cookie: o.session });
     assert.equal(far.status, 200);
     const mail = far.json.catalog.find((x: any) => x.source === "kind:mail");
-    assert.equal(mail.signIn.now.state, "running", "how it stands is still said");
-    assert.equal("url" in mail.signIn.now, false);
-    assert.equal("url" in far.json.connections[0].signInNow, false);
-    assert.doesNotMatch(far.text, /authorize|CANARY-state|code_challenge/);
+    assert.equal(mail.signIn.now.state, "running");
+    assert.match(mail.signIn.now.url, /^https:\/\/auth\.example\.com\/good\/authorize/);
+    assert.match(far.json.connections[0].signInNow.url, /^https:\/\/auth\.example\.com\/good\/authorize/);
+    // Not signed in, nothing at all.
+    assert.equal((await ask(o.server, { path: "/api/connections", from: NAS })).status, 401);
   } finally {
     release();
     o.connections.cancelSignIn({ id: o.id });

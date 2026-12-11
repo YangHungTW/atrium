@@ -137,16 +137,18 @@ test("classic tokens, what is not a fine-grained one, and a token GitHub refuses
   await assert.rejects(checkGithubToken("ghp_x", o.fetch), /classic/);
 });
 
-test("from elsewhere, signed in with two-step verification, or through a tunnel on this computer: 403, nothing sent to GitHub", async (t) => {
+test("from elsewhere, signed in with two-step verification, the token is typed and checked as here; through a tunnel on this computer: 403, nothing sent to GitHub", async (t) => {
   const o = await office(t);
   const fwd = { "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" };
-  const far = await o.post({ from: NAS, host: "office.example.com", cookie: o.away, headers: fwd, path: "/api/connections", body: add(GOOD) });
-  assert.equal(far.status, 403, far.body);
   const tunnel = await o.post({ ...HERE, headers: fwd, path: "/api/connections", body: add(GOOD) });
   assert.equal(tunnel.status, 403, tunnel.body);
   assert.equal(tunnel.json.why, "proxy");
   assert.deepEqual(o.seen.user, []);
   assert.equal(o.c.list.length, 0);
+  const far = await o.post({ from: NAS, host: "office.example.com", cookie: o.away, headers: fwd, path: "/api/connections", body: add(GOOD) });
+  assert.equal(far.status, 200, far.body);
+  assert.equal(o.seen.user.length, 1, "checked with GitHub before it is kept");
+  assert.equal(o.c.list.length, 1);
 });
 
 test("the token is in no answer, log line or GET /api/connections, here or from elsewhere; what keeps it is 0600", async (t) => {

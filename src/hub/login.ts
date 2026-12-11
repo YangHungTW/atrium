@@ -54,9 +54,10 @@ interface Tries { wrong: number; locks: number; until: number; last: number }
 /**
  * How a session was signed in: from another computer by the password and two-step verification, on
  * this computer by the password alone, or this computer's browser by a one-time code. Only "two-step"
- * lets another computer in.
+ * lets another computer in. "setup": another computer by the password alone, before two-step
+ * verification is bound: it may only bind it, and becomes "two-step" once it has.
  */
-export type SessionVia = "two-step" | "here-password" | "here-code";
+export type SessionVia = "two-step" | "here-password" | "here-code" | "setup";
 /** A session as kept: until when it holds, and how it was signed in. */
 interface Session { until: number; via: SessionVia }
 
@@ -77,7 +78,7 @@ function sessionsOf(kept: unknown, via: SessionVia): Record<string, Session> {
   const out: Record<string, Session> = {};
   for (const [key, v] of Object.entries(kept)) {
     if (typeof v === "number") out[key] = { until: v, via };
-    else if (v && typeof v === "object" && typeof v.until === "number" && ["two-step", "here-password", "here-code"].includes(v.via)) out[key] = { until: v.until, via: v.via };
+    else if (v && typeof v === "object" && typeof v.until === "number" && ["two-step", "here-password", "here-code", "setup"].includes(v.via)) out[key] = { until: v.until, via: v.via };
   }
   return out;
 }
@@ -183,7 +184,7 @@ export class Login {
    * returned (this once; only their hashes are kept). Everyone signed in from elsewhere is signed
    * out: they signed in without it. Undefined: no binding under way, or not its code.
    */
-  finishTwoStep(code: string): string[] | undefined {
+  finishTwoStep(code: string, keep?: string): string[] | undefined {
     const binding = this.#binding, now = this.#now();
     if (!binding || binding.until <= now) return undefined;
     const step = this.#taken(binding.secret, plainCode(code), []);
@@ -191,7 +192,9 @@ export class Login {
     this.#binding = undefined;
     const backup = Array.from({ length: BACKUP_CODES }, () => base32(randomBytes(5)).toLowerCase().replace(/^(.{4})/, "$1-"));
     this.#kept.twoStep = { secret: base32(binding.secret), used: [step], backup: backup.map((c) => sha(plainCode(c))) };
-    this.#kept.sessions = {};
+    // Everyone else is signed out; whoever bound it stays, now with two-step verification if it came from elsewhere.
+    const mine = keep ? this.#kept.sessions?.[sha(keep)] : undefined;
+    this.#kept.sessions = mine && mine.until > this.#now() ? { [sha(keep!)]: { until: mine.until, via: mine.via === "setup" ? "two-step" : mine.via } } : {};
     this.#save();
     return backup;
   }
@@ -257,15 +260,18 @@ export class Login {
    * or this side waits (then even the right one is refused, so that waiting tells nothing of it).
    * `here`: it came over loopback, where the password signs in whether or not the network is open.
    * From another computer the `code` of two-step verification is asked too: a wrong or missing one
-   * counts as a wrong password, and which of the two was wrong is not told.
+   * counts as a wrong password, and which of the two was wrong is not told. Before two-step
+   * verification is bound (the network opened with a password), the password alone gives a
+   * "setup" session, which may only bind it.
    */
   signIn(password: string, opts: { here?: boolean; code?: string } = {}): string | undefined {
     const side: Side = opts.here ? "here" : "away";
-    if (!(opts.here ? this.hasPassword : this.open) || this.mustWait(opts)) return undefined;
+    const first = !opts.here && this.waitsForTwoStep;
+    if (!(opts.here ? this.hasPassword : this.open || first) || this.mustWait(opts)) return undefined;
     const right = Buffer.from(this.#kept.hash!, "hex"), given = scryptSync(String(password), Buffer.from(this.#kept.salt!, "hex"), 32);
-    if (!timingSafeEqual(right, given) || (!opts.here && !this.#second(opts.code))) { this.#wrong(side); return undefined; }
+    if (!timingSafeEqual(right, given) || (!opts.here && !first && !this.#second(opts.code))) { this.#wrong(side); return undefined; }
     if (this.#kept.tries?.[ACCOUNT]?.[side]) delete this.#kept.tries[ACCOUNT][side];
-    return this.#issue("sessions", opts.here ? "here-password" : "two-step");
+    return this.#issue("sessions", opts.here ? "here-password" : first ? "setup" : "two-step");
   }
 
   /** This side's wrong passwords as kept, unless a day went by without one (and it waits no more). */
@@ -306,6 +312,13 @@ export class Login {
     const now = this.#now(), s = this.#kept.sessions?.[key];
     if (twoStep) return this.open && s?.via === "two-step" && s.until > now;
     return (this.#kept.here?.[key]?.until ?? 0) > now || (this.hasPassword && (s?.until ?? 0) > now);
+  }
+
+  /** Whether the session is another computer's, signed in by the password before two-step verification was bound: it may only bind it. */
+  inSetup(token: string | undefined): boolean {
+    if (!token || this.twoStep || !this.waitsForTwoStep) return false;
+    const s = this.#kept.sessions?.[sha(token)];
+    return s?.via === "setup" && s.until > this.#now();
   }
 
   /** Whether the session still holds and was signed in with two-step verification: what acting from another computer needs. */
@@ -377,59 +390,12 @@ export function isLoopback(address: string | undefined): boolean {
   return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
 }
 
-/** One address this computer has on a network, as the system reports it (os.networkInterfaces). */
-export interface OwnAddress { address: string; netmask: string; family: string | number; internal: boolean }
-
 /** What a request carries once something stood between the browser and the hub: a tunnel, a reverse proxy. */
 export const FORWARD_HEADERS = ["x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "forwarded", "cf-connecting-ip", "cf-ray"];
 
 /** An IPv4 address as it is written, also when it came in over a socket that speaks both (::ffff:10.0.1.9). */
 export function plainAddress(address: string | undefined): string {
   return String(address ?? "").trim().toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
-}
-
-function v4(address: string): number | undefined {
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(address);
-  if (!m || m.slice(1).some((n) => Number(n) > 255)) return undefined;
-  return m.slice(1).reduce((sum, n) => sum * 256 + Number(n), 0);
-}
-
-const lanOf = (own: OwnAddress[]) => own.filter((n) => !n.internal && (n.family === "IPv4" || n.family === 4) && v4(n.address) !== undefined);
-
-/** Whether an address is on a network this computer is on itself: the same subnet as one of its own addresses. IPv4 only. */
-export function onOwnNetwork(address: string | undefined, own: OwnAddress[]): boolean {
-  const from = v4(plainAddress(address));
-  if (from === undefined) return false;
-  return lanOf(own).some((n) => {
-    const mask = v4(n.netmask), mine = v4(n.address)!;
-    // A mask of nothing would make every address a neighbour.
-    return mask !== undefined && mask !== 0 && ((from & mask) >>> 0) === ((mine & mask) >>> 0);
-  });
-}
-
-/** The names this computer is reached by on its own networks: each of its addresses, with the hub's port. */
-export function ownHosts(own: OwnAddress[], port: number): string[] {
-  return lanOf(own).map((n) => `${n.address}:${port}`);
-}
-
-/** Why a request from another computer may not change who uses a connection. */
-export type NoUpdate = "signin" | "proxy" | "network";
-
-/**
- * Whether a request that is not from this computer may change who uses a connection, and if
- * not, why. It may only when all of this holds: it is signed in; it came straight to one of
- * this computer's own addresses (no tunnel or proxy in between, by its headers, by the host it
- * names, and by the addresses the user listed as proxies); and it comes from a network this
- * computer is on itself. A tunnel reaches the hub from the same network, so where a request
- * comes from is never enough alone.
- */
-export function noUpdateFromNetwork(q: { signedIn: boolean; address: string | undefined; host: string | undefined; headers: Record<string, unknown>; port: number; own: OwnAddress[]; proxies: ReadonlySet<string> }): NoUpdate | undefined {
-  if (!q.signedIn) return "signin";
-  if (FORWARD_HEADERS.some((name) => q.headers[name] !== undefined)) return "proxy";
-  if (q.proxies.has(plainAddress(q.address))) return "proxy";
-  if (!ownHosts(q.own, q.port).includes(String(q.host ?? "").trim().toLowerCase())) return "proxy";
-  if (!onOwnNetwork(q.address, q.own)) return "network";
-  return undefined;
 }
 
 /** The addresses named in ATRIUM_PROXIES (separated by commas): where a tunnel or proxy reaches the hub from. */

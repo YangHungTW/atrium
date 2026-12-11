@@ -171,7 +171,7 @@ test("the Connect page's data on this Mac has the last 3 digits for the checks, 
   login.setOpen(true);
   const twoStep = bindTwoStep(login);
   const session = login.signIn("secret-pass-123", { code: twoStep.code() })!;
-  const server = createHubHttpServer({ hub, login, uploads, hosts: new Set(["127.0.0.1:4800"]), hubUrl: "http://127.0.0.1:4800", port: 4800, connections, interfaces: () => [{ address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false }] });
+  const server = createHubHttpServer({ hub, login, uploads, hosts: new Set(["127.0.0.1:4800"]), hubUrl: "http://127.0.0.1:4800", port: 4800, connections });
   try {
     const here = await ask(server, { path: "/api/connections", from: "127.0.0.1", host: "127.0.0.1:4800" });
     assert.equal(here.status, 200);

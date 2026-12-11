@@ -26,10 +26,35 @@ test("nobody is let in before there is a password and the network is opened", ()
   l.setOpen(true);
   assert.equal(l.open, false, "not before two-step verification is bound");
   assert.equal(l.waitsForTwoStep, true);
-  assert.equal(l.signIn("correct horse", { code: "123456" }), undefined);
+  assert.equal(l.signIn("wrong horse!!"), undefined);
+  // Before two-step verification is bound, the password alone gives a session that may only bind it.
+  const first = l.signIn("correct horse")!;
+  assert.ok(first);
+  assert.equal(l.inSetup(first), true);
+  assert.equal(l.signedIn(first), false, "it lets nothing else in");
   bindTwoStep(l);
   assert.equal(l.open, true);
   assert.equal(l.waitsForTwoStep, false);
+  assert.equal(l.inSetup(first), false);
+  assert.equal(l.signedIn(first), false, "bound by someone else: it is signed out");
+});
+
+test("the setup session that binds two-step verification stays signed in, now as a full one; everyone else elsewhere is signed out", () => {
+  const l = new Login(file());
+  l.setPassword("correct horse");
+  l.setOpen(true);
+  const mine = l.signIn("correct horse")!, other = l.signIn("correct horse")!, here = l.useCode(l.newCode())!;
+  assert.equal(l.inSetup(mine), true);
+  const { secret } = l.startTwoStep();
+  const key = unbase32(secret);
+  assert.ok(l.finishTwoStep(totp(key, Date.now()), mine));
+  assert.equal(l.signedIn(mine), true, "the session that bound it goes on");
+  assert.equal(l.passedTwoStep(mine), true);
+  assert.equal(l.signedIn(other), false);
+  assert.equal(l.inSetup(other), false);
+  assert.equal(l.signedInHere(here), true, "this computer's browser stays signed in");
+  // From now on the password alone gives nothing.
+  assert.equal(l.signIn("correct horse"), undefined);
 });
 
 test("the right password opens a session that lasts, survives a restart and can be ended", () => {
@@ -333,7 +358,7 @@ test("a wrong or missing code counts as a wrong password: five lock other comput
   assert.ok(l.signIn("correct horse", { code: code() }));
 });
 
-test("binding again or unbinding signs out everyone signed in from elsewhere; unbound, other computers are not let in", () => {
+test("binding again or unbinding signs out everyone signed in from elsewhere; unbound, other computers may only bind it again", () => {
   const { l, code } = opened();
   const away = l.signIn("correct horse", { code: code() })!, here = l.useCode(l.newCode())!;
   bindTwoStep(l);
@@ -345,6 +370,8 @@ test("binding again or unbinding signs out everyone signed in from elsewhere; un
   assert.equal(l.open, false);
   assert.equal(l.waitsForTwoStep, true);
   assert.equal(l.signedIn(next), false);
-  assert.equal(l.signIn("correct horse", { code: again.code() }), undefined);
+  const setup = l.signIn("correct horse", { code: again.code() })!;
+  assert.equal(l.signedIn(setup), false, "unbound, the password gives only a session that may bind it again");
+  assert.equal(l.inSetup(setup), true);
   assert.equal(l.signedInHere(here), true, "this computer's browser stays signed in");
 });

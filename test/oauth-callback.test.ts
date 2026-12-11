@@ -260,7 +260,7 @@ test("every refusal exchanges nothing: the cookie missing or another, the state 
   assert.ok(o.logged.filter((l) => l.startsWith("oauth: refused")).length >= 20, o.logged.join("\n"));
 });
 
-test("from elsewhere, adding or removing a connection and typing a key are still refused (403), with a session of two-step verification", async (t) => {
+test("from elsewhere, with a session of two-step verification, adding, removing and typing a key are let through: each answered on its own merits, never refused as this computer's alone", async (t) => {
   const o = office(t);
   for (const [path, body] of [
     ["/api/connections", { source: "kind:line", name: "again" }],
@@ -270,9 +270,12 @@ test("from elsewhere, adding or removing a connection and typing a key are still
     ["/api/connections/remote", { name: "x", url: "https://mcp.example.com/x" }],
   ] as const) {
     const r = await ask(o.server, { ...AWAY, path, cookie: o.away, body });
-    assert.equal(r.status, 403, `${path} ${JSON.stringify(body)}`);
+    assert.notEqual(r.json?.why, "local-only", `${path} ${JSON.stringify(body)}`);
+    assert.notEqual(r.status, 401, `${path}: signed in`);
   }
-  assert.equal(o.connections.list.length, 3, "nothing was added or removed");
+  assert.ok(!o.connections.list.some((c) => c.id === "notes"), "removed from elsewhere");
+  // Not signed in: nothing.
+  assert.equal((await ask(o.server, { ...AWAY, path: "/api/connections/remove", body: { id: "x" } })).status, 401);
 });
 
 test("what is answered and logged along the way holds no token, code or state", async (t) => {

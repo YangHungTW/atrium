@@ -147,7 +147,7 @@ async function signIn(o: Office) {
   return { id, page, back, code, state: page.searchParams.get("state")! };
 }
 
-test("the client JSON: a web client uploaded on this computer is kept 0600 and its secret never answered; a desktop one, one without redirect URIs or without the office's callback, and an upload from elsewhere are refused", async (t) => {
+test("the client JSON: a web client uploaded on this computer is kept 0600 and its secret never answered; a desktop one, one without redirect URIs or without the office's callback, and one through a tunnel on this computer are refused; from elsewhere signed in it is uploaded too", async (t) => {
   const o = await office(t);
   const ok = await o.post({ ...o.HERE, path: "/api/connections/google-client", body: { json: web() } });
   assert.equal(ok.status, 200, ok.body);
@@ -170,11 +170,14 @@ test("the client JSON: a web client uploaded on this computer is kept 0600 and i
     assert.match(r.json.error, why, what);
     assert.ok(!r.body.includes(CLIENT_SECRET), what);
   }
-  const far = await o.post({ from: NAS, host: PUBLIC, cookie: o.away, headers: AWAY_HEADERS, path: "/api/connections/google-client", body: { json: web({ client_id: "999-other.apps.googleusercontent.com" }) } });
-  assert.equal(far.status, 403, far.body);
   const tunnel = await o.post({ ...o.HERE, headers: AWAY_HEADERS, path: "/api/connections/google-client", body: { json: web({ client_id: "999-other.apps.googleusercontent.com" }) } });
   assert.equal(tunnel.status, 403);
-  assert.equal(o.c.googleClient!.clientId, CLIENT_ID, "nothing from elsewhere was kept");
+  assert.equal(o.c.googleClient!.clientId, CLIENT_ID, "nothing through a tunnel on this computer was kept");
+  // From elsewhere, signed in with two-step verification: uploaded as here, and its secret never answered.
+  const far = await o.post({ from: NAS, host: PUBLIC, cookie: o.away, headers: AWAY_HEADERS, path: "/api/connections/google-client", body: { json: web({ client_id: "999-other.apps.googleusercontent.com" }) } });
+  assert.equal(far.status, 200, far.body);
+  assert.ok(!far.body.includes(CLIENT_SECRET));
+  assert.equal(o.c.googleClient!.clientId, "999-other.apps.googleusercontent.com");
 });
 
 test("scopes: exactly calendar.readonly and drive.readonly; a token granted more, or fewer, is revoked at once and the sign-in fails", async (t) => {

@@ -91,14 +91,14 @@ test("unticking sends officeTrust without that office; ticking adds it; back to 
   assert.match(custom.text, /Tick at least two/, "one office ticked trusts nobody: said so");
 });
 
-test("away from the office's computer a new tick is not offered, with why; taking a tick away still works", async () => {
+test("signed in from another computer, the list is the same as here: a new tick is offered, and taking one away works", async () => {
   const s = shown({ custom: false, perThread: 6, perHour: 10, offices: OFFICES }, true);
-  assert.equal(s.box("y1").attrs.disabled, true);
-  assert.equal(s.box("y1").attrs["aria-describedby"], "trust-away");
-  assert.match(textOf(all(s.out).find((n) => n.attrs.id === "trust-away")), /done on the computer the office runs on/);
-  assert.ok(!s.box("a1").attrs.disabled);
+  assert.ok(!s.box("y1").attrs.disabled);
+  assert.equal(s.box("y1").attrs["aria-describedby"], null);
+  assert.ok(!all(s.out).some((n) => n.attrs.id === "trust-away"));
+  await s.box("y1").attrs.onchange({ target: { checked: true } });
   await s.box("a1").attrs.onchange({ target: { checked: false } });
-  assert.deepEqual(s.sent, [["/api/settings", { officeTrust: ["p1"] }]]);
+  assert.deepEqual(s.sent, [["/api/settings", { officeTrust: ["a1", "p1", "y1"] }], ["/api/settings", { officeTrust: ["p1"] }]]);
 });
 
 test("on a phone: each line is at least 40px high and the reasons wrap; nothing hides them", () => {

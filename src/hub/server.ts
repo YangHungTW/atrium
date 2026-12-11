@@ -27,9 +27,9 @@ import { HcAdapter } from "../adapters/hc.ts";
 import { agyHasOffice } from "../adapters/launch.ts";
 import { answerNeed, needs, pending, pendingView, Reminders, reminderText } from "./needs.ts";
 import { listReviews, reviewOf } from "./review.ts";
-import { FORWARD_HEADERS, HERE_COOKIE, HERE_SECONDS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, sessionKey, isLoopback, noUpdateFromNetwork, ownHosts, plainAddress, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
+import { FORWARD_HEADERS, HERE_COOKIE, HERE_SECONDS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, sessionKey, isLoopback, plainAddress, proxiesOf } from "./login.ts";
 import { Terminals } from "./term.ts";
-import { Connections, SEES_IMAGES, offsiteOAuth, readMcpFile, imagesAsFiles, impactOf, isImageAnswer, kinds, widens, type Launch } from "./connect.ts";
+import { Connections, SEES_IMAGES, offsiteOAuth, readMcpFile, imagesAsFiles, impactOf, isImageAnswer, kinds, type Launch } from "./connect.ts";
 import { previewFolder } from "./plugin-folder.ts";
 import { Plugins, digestOf } from "./plugins.ts";
 import { makePrivate, privateDataDir, privateGmail } from "./perms.ts";
@@ -107,8 +107,8 @@ const SKILLS_PAGE = join(here, "skills.html");
 const CONNECT_PAGE = join(here, "connect.html");
 const VENDOR = join(here, "vendor");
 const VENDOR_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
-/** What another computer is told while the network is opened but two-step verification is not bound yet. */
-export const TWO_STEP_FIRST = "two-step verification is not set up yet: on the Mac that runs Atrium, open the office, Settings, Other computers, and set it up";
+/** What is told while two-step verification must be bound before anything else. */
+export const TWO_STEP_SETUP = "set up two-step verification first: sign in, and the sign-in page sets it up";
 export const PAGE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' blob:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 export const MAX_JSON_BYTES = 1024 * 1024;
 const UPLOAD_IDLE_MS = 60_000;
@@ -239,7 +239,7 @@ export function openHereAtStart(login: Login, port: number, open: ((url: string)
 export interface Boot { bootId: string; pid: number; startedAt: number }
 
 /** Why the hub may not be restarted from a page: who asks, or how the hub runs. */
-export type NoRestart = NoUpdate | "not-launchd";
+export type NoRestart = "not-launchd";
 
 /**
  * Whether a task's end is an answer the user is told of on this Mac: what a request's own holder
@@ -343,6 +343,11 @@ export function createStaleChecker(opts?: StaleCheckOptions): () => boolean {
 export interface HubHttpDeps {
   hub: Hub;
   login: Login;
+  /**
+   * Nothing but signing in and binding two-step verification until it is bound, on this computer
+   * too: the first sign-in goes on to binding it (the office's own hub; a test's hub leaves it off).
+   */
+  twoStepFirst?: boolean;
   uploads: Uploads;
   hosts: Set<string>;
   hubUrl: string;
@@ -365,8 +370,6 @@ export interface HubHttpDeps {
   openHere?: (url: string) => void;
   /** Web Push to the browsers that subscribed; absent, /api/push says it is off. */
   push?: Push;
-  /** The addresses this computer has on its networks (default: what the system reports). */
-  interfaces?: () => OwnAddress[];
   /** Where a tunnel or proxy reaches the hub from (ATRIUM_PROXIES): never taken for a device on the network. */
   proxies?: ReadonlySet<string>;
   uploadIdleMs?: number;
@@ -401,7 +404,6 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   const mcpPath = deps.mcpPath ?? join(DATA_DIR, "mcp.json");
   const readMcp = deps.mcpFile ?? (() => ({ everyone: {}, posts: {} }));
   const checkLocal = deps.isLocal ?? isLoopback;
-  const ownAddresses = deps.interfaces ?? (() => Object.values(networkInterfaces()).flat().filter((n) => n !== undefined));
   const proxies = deps.proxies ?? new Set<string>();
   const uploadIdleMs = deps.uploadIdleMs ?? UPLOAD_IDLE_MS;
   const checkStale = deps.isStale ?? createStaleChecker();
@@ -421,10 +423,14 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   }
 
   /** What a screen shows about being reached from elsewhere; the addresses only to this computer. `signedIn`: whether this request's session holds. */
-  function loginView(local: boolean, signedIn: boolean) {
+  function loginView(local: boolean, signedIn: boolean, setup = local && signedIn && Boolean(deps.twoStepFirst) && !login.twoStep) {
     const addresses = local ? [`${hostname().replace(/\.local$/, "")}.local`, ...Object.values(networkInterfaces()).flat().filter((n) => n && !n.internal && n.family === "IPv4").map((n) => n!.address)].map((h) => `http://${h}:${port}/`) : [];
-    return { remote: !local, hasPassword: login.hasPassword, open: login.open, wanted: login.wanted, twoStep: login.twoStep, addresses, signedIn };
+    return { remote: !local, hasPassword: login.hasPassword, open: login.open, wanted: login.wanted, twoStep: login.twoStep, addresses, signedIn, setup };
   }
+  /** What may be asked before two-step verification is bound, where it must be first: signing in and out, the password, and binding it. */
+  const setsUp = (url: URL) => url.pathname === "/api/login" || url.pathname.startsWith("/api/login/");
+  /** The pages, which are sent to the sign-in page (to bind two-step verification) while it must come first. */
+  const PAGES = new Set(["/", "/app", "/m", "/connect", "/skills", "/review"]);
 
   // ---- signing a remote OAuth connection in at the hub's own callback ----------------------------
   // POST /api/connections/oauth/ticket gives a ticket (once, TICKET_MS) for the session that asks;
@@ -553,8 +559,21 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
     res.end(readFileSync(LOGIN_PAGE));
   }
-  /** Who is let in, the password and two-step verification: set on this computer alone, never from another one. */
-  const setsLogin = (url: URL) => url.pathname === "/api/login/set" || url.pathname.startsWith("/api/login/two-step");
+
+  /**
+   * Binding two-step verification: a secret for the app, then its first code, which gives the backup
+   * codes once. The session that binds it stays signed in (from elsewhere, as a full session); everyone
+   * else is signed out. True: the request was one of these, and is answered.
+   */
+  async function twoStepRoute(req: IncomingMessage, res: ServerResponse, url: URL, keep: string | undefined, local: boolean): Promise<boolean> {
+    if (req.method !== "POST") return false;
+    if (url.pathname === "/api/login/two-step/start") { json(res, 200, login.startTwoStep(hostname().replace(/\.local$/, ""))); return true; }
+    if (url.pathname !== "/api/login/two-step/finish") return false;
+    const backup = login.finishTwoStep(String((await readJson(req)).code ?? ""), keep);
+    if (!backup) { json(res, 400, { error: "that is not the code the app shows now: check the phone's clock, or begin again", why: "code" }); return true; }
+    json(res, 200, { backup, ...loginView(local, true) });
+    return true;
+  }
 
   /** The cookie of this computer's browser: one per port, since a browser keeps 127.0.0.1's cookies for every port alike (a test hub must not end the office's). */
   const hereCookie = (req: IncomingMessage) => `${HERE_COOKIE}_${req.socket.localPort ?? port}`;
@@ -579,44 +598,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     return true;
   };
 
-  /**
-   * What a request refused as not from this computer is told: why, and the address to open on it.
-   * A connection's refused (a sign-in pressed on a phone) is logged, so that "I pressed it and
-   * nothing happened" can be looked into.
-   */
-  const onlyHere = (req: IncomingMessage, url: URL) => {
-    if (url.pathname.startsWith("/api/connections") || url.pathname.startsWith("/api/plugins")) console.log(`refused ${req.method} ${url.pathname} from ${req.socket.remoteAddress}: only on this computer`);
-    return { error: "only on the computer the office runs on", why: "local-only", where: whereTo(false), localUrl: `http://127.0.0.1:${port}/connect` };
-  };
-  /**
-   * Where what was refused can be done instead: the Connect page at this computer's addresses on
-   * its own networks (when the office's own network may do it), and this computer itself.
-   */
-  const whereTo = (lan: boolean) => ({
-    lanUrls: lan ? ownHosts(ownAddresses(), port).map((h) => `http://${h}/connect`) : [],
-    computer: hostname().replace(/\.local$/, ""),
-    localUrl: `http://127.0.0.1:${port}/connect`,
-  });
-  /** What may be asked of a connection from elsewhere than this computer, signed in, whether or not straight from its own network. */
-  const FROM_AFAR = new Set(["/api/connections/update", "/api/connections/disconnect", "/api/connections/reconnect"]);
-  /** Reading a plugin from this computer's folders: this computer's alone, like connecting. */
-  const pluginHere = (req: IncomingMessage, url: URL) => req.method === "POST" && url.pathname.startsWith("/api/plugins/");
+  /** What is told to what may only come from this computer itself: the agents' own office tools, and nothing through a tunnel on it. */
+  const onlyHere = () => ({ error: "only on the computer the office runs on", why: "local-only" });
   const officeOf = (agentId: string) => hub.snapshot().employees.find((e) => e.id === agentId)?.officeId ?? "main";
-  /**
-   * Why this request may not open a connection wider (to more offices, to more tools) or
-   * reconnect it; undefined: it may. This computer may; another one only signed in, from this
-   * computer's own network and straight to one of its addresses (noUpdateFromNetwork). Narrower,
-   * off and on, and disconnected may be asked from anywhere signed in. Connecting, testing,
-   * signing in and dropping what signs a connection in stay with this computer alone.
-   */
-  const noUpdate = (req: IncomingMessage, local: boolean): NoUpdate | undefined => (local ? undefined
-    : noUpdateFromNetwork({ signedIn: login.signedIn(cookieOf(req.headers.cookie, SESSION_COOKIE)), address: req.socket.remoteAddress, host: req.headers.host, headers: req.headers, port, own: ownAddresses(), proxies }));
-  const canUpdateConnections = (req: IncomingMessage, local: boolean) => noUpdate(req, local) === undefined;
-  /**
-   * Why this request may not restart the hub; undefined: it may. The rule of who may change a
-   * connection's users (noUpdate), and more: on this computer too, nothing that came through a
-   * tunnel or proxy (its headers, or a host other than this computer's own name).
-   */
   /**
    * Whether a request that reached this computer's loopback came through a tunnel or proxy on it:
    * a forwarding header, or a host other than this computer's own names for itself.
@@ -630,15 +614,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   /** Whether a request from another computer came through the NAS or another proxy: from an address of ATRIUM_PROXIES, or with a forwarding header. */
   const throughProxy = (req: IncomingMessage): boolean =>
     proxies.has(plainAddress(req.socket.remoteAddress)) || FORWARD_HEADERS.some((name) => req.headers[name] !== undefined);
-  const noRestart = (req: IncomingMessage, local: boolean): NoRestart | undefined => {
-    if (local) {
-      if (viaProxy(req)) return "proxy";
-    } else {
-      const no = noUpdate(req, false);
-      if (no) return no;
-    }
-    return deps.restart?.label ? undefined : "not-launchd";
-  };
+  /** Why the hub cannot be restarted from the page; undefined: it can. Whoever is signed in may, here or from elsewhere. */
+  const noRestart = (): NoRestart | undefined => (deps.restart?.label ? undefined : "not-launchd");
   /** What a restart would cut short now; `blocking`: what it would stop that is not taken up again as it was (asked to go on with `force`). */
   const restartImpact = () => {
     const now = hub.inFlight();
@@ -649,11 +626,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     ];
     return { ...now, signingIn: deps.connections?.signingIn ?? [], terminals: terminals.count, blocking };
   };
-  const restartView = (req: IncomingMessage, local: boolean) => {
-    const why = restarting ? "restarting" : noRestart(req, local);
+  const restartView = () => {
+    const why = restarting ? "restarting" : noRestart();
     return {
       can: !why, why: why ?? null, label: deps.restart?.label ?? null,
-      lanUrls: ownHosts(ownAddresses(), port).map((h) => `http://${h}/`),
       computer: hostname().replace(/\.local$/, ""),
       ...boot, impact: restartImpact(),
     };
@@ -669,18 +645,11 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     const pluginSkills = (deps.plugins?.skills() ?? []).map((k) => ({ ...k, offices: offices.filter((o) => o.has.has(k.name)).map((o) => o.name) }));
     return { memory: hub.memory, skills: hub.skills, pluginSkills };
   };
-  const withoutUrl = <T extends { url?: string }>(now: T): T => { const { url: _, ...rest } = now; return rest as T; };
-  const connectView = (req: IncomingMessage, local: boolean) => ({
+  const connectView = (local: boolean) => ({
+    // Whether the page is open on this computer: a remote server's OAuth sign-in from elsewhere comes back at the public address (offsite).
     local,
-    canUpdate: canUpdateConnections(req, local),
-    // Why not, for the page to say what to do instead; and where on this computer's own networks the page can be changed from.
-    noUpdate: noUpdate(req, local) ?? null,
-    lanUrls: ownHosts(ownAddresses(), port).map((h) => `http://${h}/connect`),
-    computer: hostname().replace(/\.local$/, ""),
-    localUrl: `http://127.0.0.1:${port}/connect`,
-    // Where a sign-in under way is done (a page of the service, with its state) is for this computer's browser alone.
-    connections: (deps.connections?.list ?? []).map((c) => (local || !c.signInNow?.url ? c : { ...c, signInNow: withoutUrl(c.signInNow) })),
-    catalog: (deps.connections?.catalog ?? []).map((x) => (local || !x.signIn?.now?.url ? x : { ...x, signIn: { ...x.signIn, now: withoutUrl(x.signIn.now) } })),
+    connections: deps.connections?.list ?? [],
+    catalog: deps.connections?.catalog ?? [],
     // The services offered, by what they are for: how each is set up, signed in, and from where (directory.ts).
     directory: deps.connections?.directory ?? [],
     // The Google client uploaded: its id and redirect URIs, never its secret.
@@ -720,10 +689,6 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     const after = officeTrust === null ? hub.offices.filter((o) => o.team && !o.standing && !o.group && DEFAULT_TRUST.includes(o.name.toLowerCase())).map((o) => o.id) : Array.isArray(officeTrust) ? officeTrust.map(String) : [];
     return after.filter((id) => !before.includes(id));
   };
-  /** Straight from this computer: not from another one, nor through a tunnel or proxy (its headers, or a host other than this computer's own name). */
-  const onThisComputer = (req: IncomingMessage, local: boolean): boolean => local
-    && !FORWARD_HEADERS.some((name) => req.headers[name] !== undefined)
-    && [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`].includes(String(req.headers.host ?? "").trim().toLowerCase());
 
   /** What the panel needs to know besides the needs: the offices, who manages each, and who could be hired as a manager. */
   function officeView() {
@@ -795,7 +760,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if (origin !== undefined && !hosts.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
         // Through a tunnel or proxy on this computer it is not this computer: nothing is answered, reading
         // and the pages neither. What reaches the hub from outside comes through the NAS, not over loopback.
-        if (viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
+        if (viaProxy(req)) return json(res, 403, { ...onlyHere(), why: "proxy" });
         if (req.method === "GET" && (url.pathname === "/oauth/start" || url.pathname === "/oauth/callback")) return void await oauthRoute(req, res, url, true);
       } else {
         // Another computer. It is let in only while the network is opened (with a password and
@@ -803,13 +768,30 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         // signing in needs a session.
         if (!login.open) {
           if (!login.waitsForTwoStep) return json(res, 403, { error: "this office is not open to other computers" });
-          // Opened, with a password, but two-step verification is not bound yet: the sign-in page (and what it needs to show)
-          // says why and what to do; nothing else is answered, signing in neither.
+          // Opened, with a password, but two-step verification is not bound yet: the password alone signs in,
+          // and the session it gives may do nothing but bind two-step verification (then it is a full one).
+          if (origin !== undefined && origin.replace(/^https?:\/\//i, "").toLowerCase() !== host) return json(res, 403, { error: "requests from other sites' pages are refused" });
           if (req.method === "GET" && url.pathname === "/i18n.js") return void i18n(res);
           if (req.method === "GET" && appFile(url.pathname, res)) return;
           if (req.method === "GET" && url.pathname === "/login") return void loginPage(res);
           if (req.method === "GET" && !url.pathname.startsWith("/api/")) { res.writeHead(302, { location: "/login", "cache-control": "no-store" }); return void res.end(); }
-          return json(res, 403, { error: TWO_STEP_FIRST, why: "two-step" });
+          if (req.method === "GET" && url.pathname === "/api/login") return json(res, 200, loginView(false, false, login.inSetup(session)));
+          if (req.method === "POST" && url.pathname === "/api/login") {
+            const wait = login.mustWait();
+            if (wait) return json(res, 429, { error: `too many wrong passwords: wait ${Math.ceil(wait / 60)} min` });
+            const token = login.signIn(String((await readJson(req)).password ?? ""));
+            if (!token) return json(res, 401, { error: "wrong password" });
+            res.setHeader("set-cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}${secure}`);
+            return json(res, 200, { ok: true, setup: true });
+          }
+          if (req.method === "POST" && url.pathname === "/api/login/out") {
+            login.signOut(session);
+            res.setHeader("set-cookie", `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`);
+            return json(res, 200, { ok: true });
+          }
+          if (!login.inSetup(session)) return json(res, 401, { error: "sign in first", why: "signin" });
+          if (await twoStepRoute(req, res, url, session, false)) return;
+          return json(res, 403, { error: TWO_STEP_SETUP, why: "two-step-first" });
         }
         if (origin !== undefined && origin.replace(/^https?:\/\//i, "").toLowerCase() !== host) return json(res, 403, { error: "requests from other sites' pages are refused" });
         // Signing in at the hub's own callback: tied to a ticket, a cookie and the state, not to a session cookie (which the service's redirect does not carry).
@@ -827,8 +809,6 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           res.setHeader("set-cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}${secure}`);
           return json(res, 200, { ok: true });
         }
-        // Not even asked for a session: the answer is the same signed in or not.
-        if (setsLogin(url)) return json(res, 403, onlyHere(req, url));
         if (!login.signedIn(session)) {
           if (req.method === "GET" && !url.pathname.startsWith("/api/")) { res.writeHead(302, { location: "/login", "cache-control": "no-store" }); return void res.end(); }
           return json(res, 401, { error: "sign in first" });
@@ -836,7 +816,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if (req.method === "POST" && url.pathname === "/api/connections/oauth/ticket") return oauthTicket(req, res, url, false, await readJson(req));
         // What the agents on this computer use to talk to the office, what decides who is let in, and the user's connections:
         // of those, only who uses one may be set from elsewhere, and only from this computer's own network.
-        if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || pluginHere(req, url) || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname))) return json(res, 403, onlyHere(req, url));
+        if (url.pathname.startsWith("/api/office/")) return json(res, 403, onlyHere());
       }
       if (local) {
         // Through a tunnel on this computer nothing gets this far (refused as proxy above): connecting, a one-time
@@ -849,6 +829,14 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           return json(res, 401, { error: "sign in on this computer first: open the office here, or sign in with the password", why: "here" });
         }
         if (req.method === "GET" && url.pathname === "/login") return void loginPage(res);
+        // Until two-step verification is bound, the first thing done here is binding it: the pages go to the sign-in page, which does it.
+        if (deps.twoStepFirst && !login.twoStep) {
+          if (req.method === "GET" && (PAGES.has(url.pathname) || url.pathname.startsWith("/review/"))) {
+            res.writeHead(302, { location: `/login?next=${encodeURIComponent(url.pathname)}`, "cache-control": "no-store" });
+            return void res.end();
+          }
+          if (decides(req, url) && !setsUp(url)) return json(res, 403, { error: TWO_STEP_SETUP, why: "two-step-first" });
+        }
         if (req.method === "POST" && url.pathname === "/api/connections/oauth/ticket") return oauthTicket(req, res, url, true, await readJson(req));
         // This computer's browser opened with a one-time code: what is answered never holds the code.
         if (req.method === "POST" && url.pathname === "/api/login/here") {
@@ -893,13 +881,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         json(res, 200, loginView(true, true));
         return void deps.relisten?.();
       }
-      // Binding two-step verification, on this computer: a secret for the app, then its first code, which gives the backup codes once.
-      if (req.method === "POST" && url.pathname === "/api/login/two-step/start") return json(res, 200, login.startTwoStep(hostname().replace(/\.local$/, "")));
-      if (req.method === "POST" && url.pathname === "/api/login/two-step/finish") {
-        const backup = login.finishTwoStep(String((await readJson(req)).code ?? ""));
-        if (!backup) return json(res, 400, { error: "that is not the code the app shows now: check the phone's clock, or begin again", why: "code" });
-        return json(res, 200, { backup, ...loginView(true, true) });
-      }
+      if (await twoStepRoute(req, res, url, local ? cookieOf(req.headers.cookie, SESSION_COOKIE) : session, local)) return;
       if (req.method === "POST" && url.pathname === "/api/login/two-step/drop") {
         login.dropTwoStep();
         return json(res, 200, loginView(true, true));
@@ -1010,7 +992,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (req.method === "GET" && url.pathname === "/api/connections") {
         // What the checks before a sign-in say (the last 3 digits of LINE's phone number): for this computer's page only.
         if (local) await deps.connections?.refreshHints();
-        return json(res, 200, connectView(req, local));
+        return json(res, 200, connectView(local));
       }
       // The office as one page, for every width; /m was its phone half and now leads there.
       if (req.method === "GET" && url.pathname === "/app") {
@@ -1088,12 +1070,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         });
       }
       // Restarting the hub from a page: it ends, and launchd starts it again (KeepAlive).
-      if (req.method === "GET" && url.pathname === "/api/hub/restart") return json(res, 200, restartView(req, local));
+      if (req.method === "GET" && url.pathname === "/api/hub/restart") return json(res, 200, restartView());
       if (req.method === "POST" && url.pathname === "/api/hub/restart") {
         const body = await readJson(req);
-        const why = noRestart(req, local);
-        if (why === "signin") return json(res, 401, { error: "sign in first", why });
-        if (why === "proxy" || why === "network") return json(res, 403, { error: "the hub is restarted only on this computer or from its own network, signed in", why });
+        const why = noRestart();
         if (why) return json(res, 409, { error: "this hub was not started by launchd, so nothing would start it again: restart it in a terminal", why });
         if (restarting) return json(res, 409, { error: "the hub is restarting already", why: "restarting" });
         const impact = restartImpact();
@@ -1136,8 +1116,6 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (name === "needs" && id === "answer") { await answerNeed(hub, String(body.id ?? ""), String(body.text ?? "")); return json(res, 200, { ok: true }); }
       if (name === "needs" && id === "dismiss") { hub.dismiss(String(body.id ?? "")); return json(res, 200, { ok: true }); }
       if (name === "settings") {
-        // Trusting an office lets its lead's words reach another team unread: that is chosen on this computer alone; taking trust away, anywhere.
-        if (body && typeof body === "object" && "officeTrust" in body && !onThisComputer(req, local) && newlyTrusted(body.officeTrust).length) return json(res, 403, { ...onlyHere(req, url), error: "offices are trusted only on the computer the office runs on" });
         hub.updateSettings(body);
         // Pi's "signed in" depends on its model's provider: ask again when that may have changed.
         if (body?.platforms) void hub.refreshAccounts(Object.keys(body.platforms).filter((p): p is Platform => ALL_PLATFORMS.includes(p as Platform)));
@@ -1152,13 +1130,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (name === "routines" && id === "remove") { hub.removeRoutine(String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
       if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, name: typeof body.name === "string" ? body.name : undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled, reminded: body.reminded === true }); return json(res, 200, { routines: hub.routines }); }
       // Offices: make or change one (no id: a new one), or close one.
-      // Made, tested, signed in and dropped with its sign-in on this computer only (see above): a connection is a program started here,
-      // with the user's own sign-in. From elsewhere, signed in: turned off and on, disconnected, and who uses it and which tools are open
-      // made narrower; from this computer's own network also wider, and reconnected (noUpdate).
-      // A plugin in a folder of this Mac, previewed: what it would add, what it leaves out and why (this computer only, see above).
+      // A plugin in a folder of this Mac, previewed: what it would add, what it leaves out and why.
       // With a preview, the skill names already in use (`taken`, not part of what adding checks): a skill of the plugin is renamed before it is ticked.
       if (name === "plugins" && id === "preview") { const preview = previewFolder(String(body.path ?? "")); return json(res, 200, { preview, digest: digestOf(preview), taken: skillsTaken() }); }
-      // An added plugin's newer version: looked for and told how it differs (check); taken only when the user presses update, on this Mac.
+      // An added plugin's newer version: looked for and told how it differs (check); taken only when the user presses update.
       // Removing one takes its skills and the connections it made with it; who may use the skills of one without connections is ticked on its card.
       if (name === "plugins" && ["github-preview", "add", "check", "update", "remove", "offices"].includes(id)) {
         if (!deps.plugins) return json(res, 400, { error: "no plugins configured" });
@@ -1169,11 +1144,11 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if (id === "check") return json(res, 200, await deps.plugins.check(String(body.id ?? "")));
         if (id === "update") {
           const updated = await deps.plugins.update({ id: body.id, sha: body.sha, fields: body.fields, skills: body.skills, taken: hub.skills.map((k) => k.name) });
-          return json(res, 200, { updated, ...connectView(req, local) });
+          return json(res, 200, { updated, ...connectView(local) });
         }
         if (id === "remove") {
           const removed = await deps.plugins.remove(String(body.id ?? ""));
-          return json(res, 200, { removed: removed.id, ...connectView(req, local) });
+          return json(res, 200, { removed: removed.id, ...connectView(local) });
         }
         if (id === "offices") {
           const offices = Array.isArray(body.offices) ? body.offices.map(String) : body.offices;
@@ -1183,10 +1158,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
             if (unknown !== undefined) return json(res, 400, { error: `沒有這個 office：${unknown}` });
           }
           const plugin = deps.plugins.setOffices(String(body.id ?? ""), offices);
-          return json(res, 200, { plugin, ...connectView(req, local) });
+          return json(res, 200, { plugin, ...connectView(local) });
         }
         const added = await deps.plugins.add({ from: body.from, digest: body.digest, servers: body.servers, skills: body.skills, fields: body.fields, taken: hub.skills.map((k) => k.name) });
-        return json(res, 200, { added, ...connectView(req, local) });
+        return json(res, 200, { added, ...connectView(local) });
       }
       if (name === "connections") {
         if (!deps.connections) return json(res, 400, { error: "no connections configured" });
@@ -1211,21 +1186,15 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         else if (id === "update") {
           const ref = String(body.id ?? ""), slug = ref.trim().toLowerCase().replace(/[\s_]+/g, "-");
           const cur = deps.connections.list.find((c) => c.id === ref || c.name === slug);
-          // Not straight from the office's own network (a tunnel, another network): only narrower, never wider.
-          const no = noUpdate(req, local);
-          if (no && cur && widens(cur, body).length) return json(res, 403, { error: "Opening a connection to more offices or tools is done on the office's own network or on the computer it runs on", why: no, where: whereTo(true) });
           rejectGroup(body.offices, cur?.offices ?? []);
           deps.connections.update(ref, body);
         }
         else if (id === "disconnect") deps.connections.disconnect(String(body.id ?? ""));
         else if (id === "reconnect") {
-          // Reconnecting opens it again to whom it was open to: wider, so not through a tunnel or from another network.
-          const no = noUpdate(req, local);
-          if (no) return json(res, 403, { error: "Reconnecting opens a connection again: that is done on the office's own network or on the computer it runs on", why: no, where: whereTo(true) });
           deps.connections.reconnect(String(body.id ?? ""));
         }
         else { rejectGroup(body.offices); await deps.connections.add(body); }
-        return json(res, 200, connectView(req, local));
+        return json(res, 200, connectView(local));
       }
       if (name === "offices" && id === "remove") { deps.connections?.forget(String(body.id ?? "")); hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
       if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, engine: body.engine, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null }); return json(res, 200, officeView()); }
@@ -1383,7 +1352,7 @@ function startMain(): void {
   // Web Push: its key and the browsers that subscribed are kept in the store. ATRIUM_PUSH_SUBJECT: the
   // mailto: or https: the push services may write to about the hub's requests (a generic one if unset).
   const push = new Push({ store, subject: process.env.ATRIUM_PUSH_SUBJECT || undefined });
-  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: PROXIES, oauth, callbacks: CALLBACKS, restart: { label: launchdLabel(), stop }, push,
+  const server = createHubHttpServer({ hub, login, twoStepFirst: true, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: PROXIES, oauth, callbacks: CALLBACKS, restart: { label: launchdLabel(), stop }, push,
     // A one-time code reaches this computer's browser only: in the URL it is opened at.
     openHere });
 

@@ -108,7 +108,6 @@ async function office(opts: { localAuth?: "session" | "trust" } = {}) {
     localAuth: opts.localAuth ?? "trust",
     hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0, connections, plugins,
     isLocal: (addr) => isLoopback(at.from ?? addr),
-    interfaces: () => [{ address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false }],
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const port = (server.address() as AddressInfo).port;
@@ -307,7 +306,7 @@ test("an update: skills new, gone and changed are listed with the new text; a ch
   } finally { await o.close(); }
 });
 
-test("removing a plugin takes its record, its skills and the connections it made; only on this computer, signed in", async () => {
+test("removing a plugin takes its record, its skills and the connections it made; signed in, from here or elsewhere", async () => {
   const o = await office();
   try {
     assert.equal((await o.add(drivePlugin(), ["drive"], [SEARCH, SHARE])).added.status, 200);
@@ -315,8 +314,8 @@ test("removing a plugin takes its record, its skills and the connections it made
     o.connections.update(o.connections.list[0].id, { offices: ["main"], tools: ["search"] });
 
     o.at.from = NAS;
-    const afar = await o.ask("/api/plugins/remove", { id }, { cookie: `atrium_session=${o.token}` });
-    assert.equal(afar.status, 403, "from the NAS, signed in: this computer only");
+    const afar = await o.ask("/api/plugins/remove", { id });
+    assert.equal(afar.status, 401, "from the NAS, not signed in: nothing");
     o.at.from = undefined;
     assert.equal(o.connections.list.length, 1);
 

@@ -1,8 +1,7 @@
 // LINE signed out, seen at once: the routine's line among the routines lately says "LINE 已登出",
-// why in the user's words and how to sign in again (on the Mac that runs Atrium); on a phone the
-// Reports tab is marked in red; on the Connect page the LINE card says it while closed, and its
-// top holds the way back in: the button and how a sign-in goes on this computer, the address to
-// open on that Mac anywhere else. (2026-12-05: 23 runs ended quietly while LINE was signed out.)
+// why in the user's words and how to sign in again; on a phone the Reports tab is marked in red;
+// on the Connect page the LINE card says it while closed, and its top holds the way back in: the
+// button and how a sign-in goes, from here or from elsewhere alike. (2026-12-05: 23 runs ended quietly while LINE was signed out.)
 // There is no browser here, so the pages' functions are run with a stand-in for `h`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -54,7 +53,7 @@ test("routines lately: LINE signed out says so, why in the user's words and how 
   const head = all(zh).find((x) => cls(x, "rs-head"))!, box = all(zh).find((x) => cls(x, "undone"))!;
   assert.equal(text(all(head).find((x) => cls(x, "rs-status"))!), "LINE 已登出");
   assert.ok(all(head).some((x) => cls(x, "dot") && cls(x, "bad")), "in red");
-  assert.equal(text(box), "LINE 伺服器把這台電腦登出了，常見原因是同一個帳號在別台電腦登入桌面版 LINE。要你處理：請在跑 Atrium 的 Mac 上開連接頁，按 LINE 的「重新登入」；再到主要手機上把 LINE 完全關掉重開，輸入頁面上顯示的 PIN。 開啟「連接」頁");
+  assert.equal(text(box), "LINE 伺服器把這台電腦登出了，常見原因是同一個帳號在別台電腦登入桌面版 LINE。要你處理：開連接頁，按 LINE 的「重新登入」；再到主要手機上把 LINE 完全關掉重開，輸入頁面上顯示的 PIN。 開啟「連接」頁");
   assert.equal(all(box).find((n) => n.tag === "a")!.attrs.href, "/connect");
   assert.ok(all(zh).find((x) => x.tag === "summary")!.kids.includes(box), "in the line's summary: seen while it is closed");
   // Not the service's own English, not the login tool, not "run it now" or "test it again".
@@ -63,12 +62,12 @@ test("routines lately: LINE signed out says so, why in the user's words and how 
   assert.doesNotMatch(all$.replace(/LINE|Atrium|Mac|PIN/g, ""), /[A-Za-z]{3,}/, all$);
 
   const en = text(all(officePage("en", [routine(signedOut)]).lately(routine(signedOut), [])).find((x) => cls(x, "undone"))!);
-  assert.equal(en, "LINE's server signed this computer out. The usual cause: the same account signed in to LINE for desktop on another computer.For you to do: On the Mac that runs Atrium, open the Connect page and press Sign in again on LINE; then on your main phone close LINE completely and open it again, and type the PIN the page shows. Open the Connect page");
+  assert.equal(en, "LINE's server signed this computer out. The usual cause: the same account signed in to LINE for desktop on another computer.For you to do: Open the Connect page and press Sign in again on LINE; then on your main phone close LINE completely and open it again, and type the PIN the page shows. Open the Connect page");
 
   // Ran out, or never signed in: its own reason, the same way back.
   const said = (kind: string) => text(all(officePage("zh-TW", []).lately(routine({ ...signedOut, authError: { connection: "line", kind, at: 1 } }), [])).find((x) => cls(x, "undone"))!);
-  assert.match(said("expired"), /^這台電腦上的 LINE 登入已過期，沒辦法自動續用。要你處理：請在跑 Atrium 的 Mac 上開連接頁/);
-  assert.match(said("missing"), /^這台電腦還沒登入過 LINE。要你處理：請在跑 Atrium 的 Mac 上開連接頁/);
+  assert.match(said("expired"), /^這台電腦上的 LINE 登入已過期，沒辦法自動續用。要你處理：開連接頁/);
+  assert.match(said("missing"), /^這台電腦還沒登入過 LINE。要你處理：開連接頁/);
   I18N.lang = "en";
 });
 
@@ -91,16 +90,16 @@ test("on a phone, the Reports tab is marked in red while a routine's last run we
 /** The Connect page's card of a connection, as the page builds it, from here (`local`) or from afar. */
 function card(lang: string, c: object, opts: { local: boolean; now?: object; notes?: Map<string, object>; busy?: string; render?: () => void; drafts?: Map<string, string>; phoneEnd?: string | null | false; act?: (what: string, fn: () => unknown) => void; api?: (path: string, body?: object) => unknown } = { local: true }) {
   const { tr, h } = maker(lang);
-  const D = { local: opts.local, canUpdate: opts.local, localUrl: "http://127.0.0.1:4800/connect", computer: "mac-mini-m4", offices, connections: [c], catalog: [{ source: "kind:line", label: "LINE", signIn: { fields: [{ key: "phone", label: "Phone (first time only)", optional: true }], now: opts.now, device: "mac-mini-m4.local", phoneEnd: opts.phoneEnd === undefined ? "850" : opts.phoneEnd === false ? undefined : opts.phoneEnd } }] };
-  const fns = [connect.split("\n").find((l) => l.startsWith("const YOMI_ISSUE_8 = "))!, ...["whyNot", "signedOutWhy", "signInRefused", "signInAgain", "lineChecks", "lineHow", "leftOf", "whyEnded", "signInNow", "whyNoReconnect", "whyOnlyThere", "offButtons", "askFirst", "confirmBlock", "connection"].map((n) => fnOf(connect, n))].join("\n");
+  const D = { local: opts.local, offices, connections: [c], catalog: [{ source: "kind:line", label: "LINE", signIn: { fields: [{ key: "phone", label: "Phone (first time only)", optional: true }], now: opts.now, device: "mac-mini-m4.local", phoneEnd: opts.phoneEnd === undefined ? "850" : opts.phoneEnd === false ? undefined : opts.phoneEnd } }] };
+  const fns = [connect.split("\n").find((l) => l.startsWith("const YOMI_ISSUE_8 = "))!, ...["signedOutWhy", "signInRefused", "signInAgain", "lineChecks", "lineHow", "leftOf", "whyEnded", "signInNow", "onlyOnTheMac", "askFirst", "confirmBlock", "connection"].map((n) => fnOf(connect, n))].join("\n");
   return new Function("D", "h", "tr", "pill", "act", "api", "ask", "queueUpdate", "cardNotes", "busy", "render", "drafts",
-    `const shown = new Set(), closed = new Set(), pendingUpdates = new Map(), confirms = new Map();\nconst localAddress = () => D?.localUrl || "http://127.0.0.1:4800/connect";\nconst focusCardNote = () => {};\n${fns}\nreturn connection(D.connections[0]);`)(
+    `const shown = new Set(), closed = new Set(), pendingUpdates = new Map(), confirms = new Map();\nconst focusCardNote = () => {};\n${fns}\nreturn connection(D.connections[0]);`)(
     D, h, tr, (t: string, k: string) => h("span", { class: "pill " + (k || "") }, t), opts.act ?? (() => {}), opts.api ?? (() => {}), () => {}, () => {}, opts.notes ?? new Map(), opts.busy ?? null, opts.render ?? (() => {}), opts.drafts ?? new Map()) as Node;
 }
 /** The page's signInRefused, in the language asked for: what a refused sign-in is turned into. */
 function refusedAs(lang: string, e: object): Error & { signin?: boolean } {
   const { tr } = maker(lang);
-  const f = new Function("tr", "localAddress", `${fnOf(connect, "signInRefused")}\nreturn signInRefused;`)(tr, () => "http://127.0.0.1:4800/connect");
+  const f = new Function("tr", `${fnOf(connect, "signInRefused")}\nreturn signInRefused;`)(tr);
   try { f(e); } catch (err) { return err as Error; }
   throw new Error("it did not throw");
 }
@@ -125,51 +124,35 @@ test("Connect page: the LINE card says it is signed out, in red, while closed, w
   I18N.lang = "en";
 });
 
-test("Connect page from a phone or the network: beside Sign in again, before it is pressed, why it does nothing here and to open 127.0.0.1:4800/connect on that Mac; pressed, it says so", () => {
-  for (const [lang, said, label, tapped] of [
-    ["zh-TW", "重新登入要在跑 Atrium 的那台 Mac 上操作：在那台 Mac 開 http://127.0.0.1:4800/connect", "重新登入", "沒有送出：這個頁面不是在跑 Atrium 的 Mac 上開的。請在那台 Mac 上開 http://127.0.0.1:4800/connect，再按那裡的「重新登入」。"],
-    ["en", "Signing in again is done on the Mac that runs Atrium: on that Mac open http://127.0.0.1:4800/connect", "Sign in again", "Nothing was sent: this page is not open on the Mac that runs Atrium. Open http://127.0.0.1:4800/connect on that Mac, then press Sign in again there."],
-  ]) {
-    // LINE signed out, or not: from afar the way back is said all the same.
-    for (const c$ of [line$, { ...line$, error: undefined, authError: undefined }]) {
-      const notes = new Map<string, object>();
-      let rendered = 0;
-      const c = card(lang, c$, { local: false, notes, render: () => { rendered++; } });
-      const top = kidsOf(c)[1];
-      assert.ok(cls(top, "signin-top"), "right under the summary");
-      const row = kidsOf(top)[0], [button, why] = kidsOf(row);
-      assert.equal(button.tag, "button");
-      assert.equal(text(button), label);
-      assert.ok(cls(button, "off") && button.attrs["aria-disabled"] === "true", "it looks like it cannot be used here");
-      assert.ok(!button.attrs.disabled, "but a tap is not swallowed");
-      assert.ok(cls(why, "signin-here") && cls(why, "why-off"), "the reason beside it, wrapping under it at 390 px");
-      assert.equal(text(why), said);
-      // Pressed: nothing is sent, and it says so beside the button at once.
-      button.attrs.onclick();
-      assert.equal(rendered, 1);
-      const again = card(lang, c$, { local: false, notes });
-      const box = all(kidsOf(again)[1]).find((x) => cls(x, "signin-error"))!;
-      assert.equal(text(box), tapped);
-      assert.ok(!all(again).some((x) => cls(x, "card-note")), "said once, beside the button, not again below");
-    }
+test("Connect page from a phone or the network: Sign in again is at the top of the LINE card to press, as on the Mac, and pressing it asks the hub", () => {
+  for (const [lang, label] of [["zh-TW", "重新登入"], ["en", "Sign in again"]]) {
+    const asked: string[] = [];
+    const c = card(lang, line$, { local: false, act: (_what, fn) => fn(), api: (path) => { asked.push(path); return Promise.resolve({}); } });
+    const top = kidsOf(c)[1];
+    assert.ok(cls(top, "signin-top"), "right under the summary");
+    const button = all(top).find((x) => x.tag === "button")!;
+    assert.equal(text(button), label);
+    assert.ok(!cls(button, "off") && !button.attrs["aria-disabled"], "nothing drawn off");
+    button.attrs.onclick();
+    assert.deepEqual(asked, ["/api/connections/signin"]);
+    assert.ok(!all(c).some((x) => cls(x, "signin-here")), "no note to go to the Mac");
   }
-  assert.match(connect, /^button\.off \{[^}]*cursor: not-allowed/m);
+  assert.doesNotMatch(connect, /Signing in again is done on the Mac that runs Atrium/);
   I18N.lang = "en";
 });
 
-test("Connect page on this computer: a sign-in the hub refused (403) says why and what to do beside the button, never nothing; any other refusal its own reason", () => {
-  const e403 = refusedAs("zh-TW", Object.assign(new Error("only on the computer the office runs on"), { status: 403, why: "local-only" }));
-  assert.equal(e403.message, "重新登入只能在跑 Atrium 的 Mac 本機進行，這次什麼都沒有開始。請在那台 Mac 上開 http://127.0.0.1:4800/connect");
+test("Connect page: a sign-in the hub refused says the hub's own reason beside the button, never nothing", () => {
+  const e403 = refusedAs("zh-TW", Object.assign(new Error("signing in from another computer is done through the office's public address, over https"), { status: 403, why: "oauth" }));
+  assert.equal(e403.message, "signing in from another computer is done through the office's public address, over https", "the hub's own reason, as it is");
   assert.equal(e403.signin, true);
-  assert.equal(refusedAs("en", { status: 403 }).message, "Signing in again is done only on the Mac that runs Atrium. Nothing was started. On that Mac open http://127.0.0.1:4800/connect");
   const other = refusedAs("zh-TW", Object.assign(new Error("a sign-in to LINE is under way"), { status: 400 }));
-  assert.equal(other.message, "a sign-in to LINE is under way", "the hub's own reason, as it is");
+  assert.equal(other.message, "a sign-in to LINE is under way");
   assert.equal(other.signin, true);
   // The page puts it beside the button, the button there to press again.
-  const notes = new Map<string, object>([["c1", { bad: true, signin: true, text: e403.message }]]);
+  const notes = new Map<string, object>([["c1", { bad: true, signin: true, text: other.message }]]);
   const c = card("zh-TW", line$, { local: true, notes });
   const top = kidsOf(c)[1];
-  assert.equal(text(all(top).find((x) => cls(x, "signin-error"))!), e403.message);
+  assert.equal(text(all(top).find((x) => cls(x, "signin-error"))!), other.message);
   assert.equal(all(top).find((x) => cls(x, "signin-error"))!.attrs.role, "alert");
   assert.ok(!all(top).find((x) => x.tag === "button")!.attrs.disabled, "Sign in again can be pressed again");
   assert.ok(!all(c).some((x) => cls(x, "card-note")));
@@ -179,7 +162,6 @@ test("Connect page on this computer: a sign-in the hub refused (403) says why an
   // Both ways a sign-in is started go through it.
   assert.match(connect, /api\("\/api\/connections\/signin", \{ id: c\.id, fields: drafts\.get\(phoneKey\) \? \{ phone: drafts\.get\(phoneKey\) \} : \{\} \}\)\.catch\(signInRefused\)/);
   assert.match(connect, /\)\.catch\(signInRefused\), null\);\n  const fields/);
-  assert.match(connect, /throw Object\.assign\(new Error\(j\?\.error \|\| "the hub refused \(" \+ r\.status \+ "\)"\), \{ status: r\.status, why: j\?\.why, where: j\?\.where \}\)/);
   I18N.lang = "en";
 });
 
@@ -263,7 +245,7 @@ test("Connect page: any sign-in that failed says its reason under the heading, s
 });
 
 test("Connect page: while LINE signs in, its name box and Connect wait; the boxes' hints are short enough for 390 px", () => {
-  assert.match(connect, /x\.signIn\?\.now\?\.state === "running" \? null : D\.local && !full \? h\("div", \{ class: "row" \}, inputs,/);
+  assert.match(connect, /x\.signIn\?\.now\?\.state === "running" \? null : !full \? h\("div", \{ class: "row" \}, inputs,/);
   I18N.lang = "zh-TW";
   assert.equal(I18N.tr("Name (optional)"), "名稱（選填）");
   assert.equal(I18N.tr("Phone (first time only)"), "手機號碼（僅第一次）");
