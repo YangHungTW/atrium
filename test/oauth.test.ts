@@ -3,11 +3,11 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { bearerChallenge, OAuth, OAuthError, pkce } from "../src/hub/oauth.ts";
+import { bearerChallenge, callbackUrls, OAuth, OAuthError, pkce } from "../src/hub/oauth.ts";
 import { Secrets } from "../src/hub/secrets.ts";
 import { tlsServer, type TlsServer } from "./tls.ts";
 import { tmp } from "./repo.ts";
@@ -481,4 +481,136 @@ test("seen from elsewhere than this computer, a sign-in under way has no address
     o.connections.cancelSignIn({ source: "kind:mail" });
     o.close();
   }
+});
+
+// ---- the hub's own callback: begin, then finish (on this computer or through the NAS) ----
+
+const HERE_CB = "http://127.0.0.1:4800/oauth/callback", PUBLIC_CB = "https://office.example.com/oauth/callback";
+
+/** An OAuth that takes the hub's own callbacks, on a clock of the test's. */
+function halves(clock = { now: 1_000_000 }) {
+  const w = world(() => clock.now);
+  const oauth = new OAuth({ secrets: w.secrets, fetch: tls.fetch(DNS, w.log), log: w.log, now: () => clock.now, redirects: callbackUrls(4800, "office.example.com") });
+  return { ...w, oauth, clock };
+}
+
+/** The service's page as the browser is shown it: the user signs in, and comes back with a code (code-CANARY-<n>) and the state. */
+function signsIn(page: string): { code: string; state: string; redirect: string } {
+  const u = new URL(page);
+  const code = `code-CANARY-${as.challenges.size + 1}`;
+  as.challenges.set(code, u.searchParams.get("code_challenge")!);
+  return { code, state: u.searchParams.get("state")!, redirect: u.searchParams.get("redirect_uri")! };
+}
+
+const begun = (oauth: OAuth, redirect = PUBLIC_CB, id = "notion") => oauth.begin({ connectionId: id, url: "https://mcp.example.com/m/good", redirect, session: "session-CANARY", cookie: "cookie-CANARY" });
+
+test("callbackUrls: this computer's two names, and https at the first name of ATRIUM_HOSTS; none public without one", () => {
+  assert.deepEqual(callbackUrls(4800, "office.example.com"), ["http://127.0.0.1:4800/oauth/callback", "http://localhost:4800/oauth/callback", "https://office.example.com/oauth/callback"]);
+  assert.deepEqual(callbackUrls(4801, " 10.0.1.3:4801, mac.local:4801 ,Office.Example.com"), ["http://127.0.0.1:4801/oauth/callback", "http://localhost:4801/oauth/callback", "https://office.example.com/oauth/callback"], "addresses and .local are skipped, the name is lower case");
+  assert.deepEqual(callbackUrls(4800, undefined), ["http://127.0.0.1:4800/oauth/callback", "http://localhost:4800/oauth/callback"]);
+  assert.deepEqual(callbackUrls(4800, "[::1]:4800, 127.0.0.1, localhost"), ["http://127.0.0.1:4800/oauth/callback", "http://localhost:4800/oauth/callback"]);
+});
+
+test("begin and finish: S256 and a state of 256 bits in the page, the answer taken with the same session and cookie, the code exchanged with its verifier", async () => {
+  const w = halves(), tokens = as.tokens.length;
+  const { page } = await begun(w.oauth);
+  const u = new URL(page);
+  assert.equal(u.origin + u.pathname, "https://auth.example.com/good/authorize");
+  assert.equal(u.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(Buffer.from(u.searchParams.get("state")!, "base64url").length, 32, "a state of 256 bits");
+  assert.equal(u.searchParams.get("redirect_uri"), PUBLIC_CB);
+  assert.equal(as.tokens.length, tokens, "nothing is exchanged before the answer");
+  const back = signsIn(page);
+  const got = await w.oauth.finish({ ...back, session: "session-CANARY", cookie: "cookie-CANARY" });
+  assert.equal(got.connectionId, "notion");
+  assert.equal(got.issuer, "https://auth.example.com/good");
+  const exchange = as.tokens.at(-1)!;
+  assert.equal(exchange.grant_type, "authorization_code");
+  assert.match(exchange.code_verifier, /^[A-Za-z0-9_-]{43,}$/, "the token request carries the verifier");
+  assert.equal(exchange.redirect_uri, PUBLIC_CB);
+  assert.equal(exchange.code_verifier.length > 0 && !page.includes(exchange.code_verifier), true, "the verifier was never in the page");
+  assert.match(w.secrets.read("notion")!.accessToken, /^at-CANARY-/);
+});
+
+test("finish refuses, and exchanges nothing: the state again, after 5 minutes and a second, another cookie, another session, another callback", async () => {
+  const w = halves();
+  const answer = async (change: (b: { code: string; state: string; redirect: string; session: string; cookie: string }) => void, redirect = PUBLIC_CB) => {
+    const back = { ...signsIn((await begun(w.oauth, redirect)).page), session: "session-CANARY", cookie: "cookie-CANARY" };
+    change(back);
+    return back;
+  };
+  const refused = async (back: Parameters<OAuth["finish"]>[0], what: string) => {
+    const before = as.tokens.length;
+    await assert.rejects(w.oauth.finish(back), (e: any) => e instanceof OAuthError && !/CANARY/.test(e.message), what);
+    assert.equal(as.tokens.length, before, `${what}: nothing exchanged`);
+  };
+  // Taken once: a second answer with the same state is refused.
+  const once = await answer(() => {});
+  await w.oauth.finish(once);
+  await refused(once, "the state again");
+  // 5 minutes are given; a second more is too late (and the state is gone after that).
+  const late = await answer(() => { w.clock.now += 5 * 60_000 + 1000; });
+  await refused(late, "5 minutes and a second on");
+  const onTime = await answer(() => { w.clock.now += 5 * 60_000; });
+  await w.oauth.finish(onTime);
+  for (const [what, change] of [
+    ["another cookie", (b: any) => { b.cookie = "cookie-other"; }],
+    ["no cookie", (b: any) => { b.cookie = ""; }],
+    ["another session", (b: any) => { b.session = "session-other"; }],
+    ["another callback", (b: any) => { b.redirect = HERE_CB; }],
+    ["another state", (b: any) => { b.state = "state-made-up"; }],
+  ] as const) {
+    const back = await answer(change);
+    await refused(back, what);
+    // And it does not wait for a better try: the state was taken.
+    if (what !== "another state") await refused({ ...back, cookie: "cookie-CANARY", session: "session-CANARY", redirect: PUBLIC_CB }, `${what}, then right`);
+  }
+});
+
+test("begin refuses a redirect URI not of the office's own callbacks, before anything is asked of the service", async () => {
+  const w = halves(), requests = as.requests;
+  for (const redirect of ["https://evil.example/oauth/callback", "http://127.0.0.1:4801/oauth/callback", "https://office.example.com/callback", `${PUBLIC_CB}?x=1`, "http://office.example.com/oauth/callback"]) {
+    await assert.rejects(begun(w.oauth, redirect), /not one of the office's own callback addresses/, redirect);
+  }
+  const none = new OAuth({ secrets: w.secrets, fetch: tls.fetch(DNS, w.log), log: w.log });
+  await assert.rejects(begun(none, HERE_CB), /not one of the office's own callback addresses/, "an OAuth given no callbacks takes none");
+  assert.equal(as.requests, requests, "the service was asked nothing");
+});
+
+test("registering: once for an authorization server and a redirect URI, then that client again, also after a restart; kept 0600", async () => {
+  const w = halves(), regs = as.registrations.length;
+  const first = new URL((await begun(w.oauth)).page).searchParams.get("client_id");
+  const second = new URL((await begun(w.oauth, PUBLIC_CB, "notion-2")).page).searchParams.get("client_id");
+  assert.equal(as.registrations.length, regs + 1, "registered once");
+  assert.equal(second, first);
+  assert.deepEqual(as.registrations.at(-1).redirect_uris, [PUBLIC_CB]);
+  const restarted = new OAuth({ secrets: new Secrets(w.dir), fetch: tls.fetch(DNS, w.log), log: w.log, redirects: callbackUrls(4800, "office.example.com") });
+  assert.equal(new URL((await begun(restarted)).page).searchParams.get("client_id"), first, "kept across a restart");
+  assert.equal(as.registrations.length, regs + 1);
+  const here = new URL((await begun(w.oauth, HERE_CB)).page).searchParams.get("client_id");
+  assert.equal(as.registrations.length, regs + 2, "another redirect URI is registered for");
+  assert.notEqual(here, first);
+  const files = readdirSync(join(w.dir, "connections", ".clients"));
+  assert.equal(files.length, 2);
+  for (const f of files) assert.equal(statSync(join(w.dir, "connections", ".clients", f)).mode & 0o777, 0o600, f);
+  assert.equal(statSync(join(w.dir, "connections", ".clients")).mode & 0o777, 0o700);
+});
+
+test("what begin and finish say, resolve with and write to the log holds no token, code or state", async () => {
+  const w = halves();
+  const said: string[] = [];
+  const { page } = await begun(w.oauth);
+  const back = signsIn(page);
+  said.push(JSON.stringify(await w.oauth.finish({ ...back, session: "session-CANARY", cookie: "cookie-CANARY" })));
+  const again = signsIn((await begun(w.oauth)).page);
+  for (const wrong of [{ ...again, session: "session-CANARY", cookie: "nope" }, { ...back, session: "session-CANARY", cookie: "cookie-CANARY" }]) {
+    try { await w.oauth.finish(wrong); } catch (e: any) { said.push(e.message); }
+  }
+  const all = `${readFileSync(w.hubLog, "utf8")}\n${said.join("\n")}`;
+  assert.match(all, /sign-in begun at|signed in at|refused/, "the log says what was done");
+  const kept = w.secrets.read("notion")!;
+  for (const secret of [kept.accessToken, String(kept.refreshToken), back.code, back.state, again.code, again.state, "session-CANARY", "cookie-CANARY"]) {
+    assert.ok(secret && !all.includes(secret), `${secret.slice(0, 12)}… is not in the log or what was said`);
+  }
+  assert.doesNotMatch(all, /at-CANARY|rt-CANARY|code-CANARY/);
 });

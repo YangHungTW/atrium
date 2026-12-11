@@ -2,11 +2,12 @@
 // client it was registered as), kept apart from everything else the hub keeps: one file per
 // connection, <data>/connections/<connectionId>/oauth.json, that only the user's own account may
 // read (file 0600 in a folder 0700). Never in Connection.fields, the store or atrium.sqlite, so
-// that neither a page nor a copy of the database shows it. Not in the Keychain: asking it would
+// that neither a page nor a copy of the database shows it. The clients the hub registered as at
+// authorization servers are kept the same way, in <data>/connections/.clients/. Not in the Keychain: asking it would
 // put a system dialog on the user's screen.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { makePrivate } from "./perms.ts";
 
 /** The tokens of one connection, and what is needed to renew them. */
@@ -24,7 +25,12 @@ export interface OAuthSecret {
   [key: string]: unknown;
 }
 
+/** A client the hub registered as at an authorization server, for one redirect URI: used again for it. */
+export interface RegisteredClient { issuer: string; redirect: string; clientId: string; clientSecret?: string }
+
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** The folder of registered clients, beside the connections' (a name no connection id can have). */
+const CLIENTS = ".clients";
 
 export class Secrets {
   #dir: string;
@@ -68,15 +74,39 @@ export class Secrets {
    */
   write(connectionId: string, secret: OAuthSecret): void {
     if (!secret || typeof secret.accessToken !== "string" || !secret.accessToken) throw new Error("an OAuth secret needs its access token");
-    const file = this.path(connectionId), dir = this.#folder(connectionId);
-    const temp = join(dir, `.oauth.json.${randomBytes(6).toString("hex")}.tmp`);
+    this.#writeFile(this.#folder(connectionId), this.path(connectionId), secret);
+  }
+
+  /** Where the client registered at an authorization server for a redirect URI is kept: by the hash of both, in a folder of its own. */
+  #clientPath(issuer: string, redirect: string): string {
+    return join(this.#dir, CLIENTS, `${createHash("sha256").update(`${issuer}\n${redirect}`).digest("hex")}.json`);
+  }
+
+  /** The client the hub registered as at `issuer` for `redirect` (RFC 7591); undefined: none yet. */
+  readClient(issuer: string, redirect: string): RegisteredClient | undefined {
+    const file = this.#clientPath(issuer, redirect);
+    if (!existsSync(file)) return undefined;
+    if (!lstatSync(file).isFile()) throw new Error(`${file} is not a file`);
+    makePrivate(file);
+    const value = JSON.parse(readFileSync(file, "utf8"));
+    return value && typeof value.clientId === "string" && value.issuer === issuer && value.redirect === redirect ? value as RegisteredClient : undefined;
+  }
+
+  /** Keep a registered client (its secret too, when it was given one), 0600 like the tokens. */
+  writeClient(client: RegisteredClient): void {
+    this.#writeFile(this.#folder(CLIENTS), this.#clientPath(client.issuer, client.redirect), client);
+  }
+
+  /** A file written 0600 from the start and put in place by rename. */
+  #writeFile(dir: string, file: string, value: unknown): void {
+    const temp = join(dir, `.${basename(file)}.${randomBytes(6).toString("hex")}.tmp`);
     let fd: number | undefined;
     try {
       // "wx": made new here, never an existing file (or a link) written through.
       fd = openSync(temp, "wx", 0o600);
       // The mode given to open is narrowed by the umask, never widened: set exactly.
       chmodSync(temp, 0o600);
-      writeSync(fd, JSON.stringify(secret));
+      writeSync(fd, JSON.stringify(value));
       fsyncSync(fd);
       closeSync(fd);
       fd = undefined;

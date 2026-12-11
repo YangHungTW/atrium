@@ -30,7 +30,7 @@ import { Connections, SEES_IMAGES, readMcpFile, imagesAsFiles, impactOf, isImage
 import { previewFolder } from "./plugin-folder.ts";
 import { Plugins, digestOf } from "./plugins.ts";
 import { makePrivate, privateDataDir, privateGmail } from "./perms.ts";
-import { OAuth } from "./oauth.ts";
+import { callbackUrls, OAuth } from "./oauth.ts";
 import { Secrets } from "./secrets.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
 import type { Platform, Task } from "../core/types.ts";
@@ -1090,7 +1090,8 @@ function startMain(): void {
   const uploads = new Uploads({ dir: join(DATA_DIR, "uploads"), store, limits: uploadLimitsFromEnv() });
   // The user's accounts and services: started here, used by agents through the office.
   // A remote server signed in with OAuth: its token, kept 0600 under data/connections, as its Authorization.
-  const oauth = new OAuth({ secrets: new Secrets(DATA_DIR), log: (line) => console.log(line) });
+  // The hub's own callback: this computer's two names, and the public one from ATRIUM_HOSTS (no setting of its own).
+  const oauth = new OAuth({ secrets: new Secrets(DATA_DIR), log: (line) => console.log(line), redirects: callbackUrls(PORT, process.env.ATRIUM_HOSTS) });
   const connections = new Connections({ store, kinds: kinds(DATA_DIR), oauth, file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
 
   const hub = new Hub({

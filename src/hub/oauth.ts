@@ -7,9 +7,15 @@
 // issued for, and revoked on the server before they are forgotten here. Every request goes
 // through safeFetch: no metadata, registration or token endpoint inside this computer's network.
 // Nothing here writes a token, a code or a verifier to the log.
-import { createHash, randomBytes } from "node:crypto";
+//
+// The hub's own callback (/oauth/callback, on this computer or at its public name through the NAS)
+// signs in in two halves: begin() keeps what the answer must match (the state, once, for
+// SIGN_IN_MS; the verifier; the connection, the redirect URI, and the hashes of the session that
+// began it and of its atrium_oauth cookie) and gives the page to open; finish() takes the answer
+// only when all of it matches, and only then exchanges the code.
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { isIP, type AddressInfo } from "node:net";
 import { redactUrl, safeFetch as defaultFetch, staticUrlProblem, type SafeFetch } from "./safe-net.ts";
 import type { OAuthSecret, Secrets } from "./secrets.ts";
 
@@ -65,8 +71,68 @@ function wellKnown(url: URL, name: string): string {
 /** An error field of an OAuth answer, if it is one of the short codes the spec names: never its description, which may echo what was sent. */
 const errorCode = (body: any) => (typeof body?.error === "string" && /^[\w.-]{1,64}$/.test(body.error) ? body.error : undefined);
 
+/**
+ * The redirect URIs the hub's own callback may be given: this computer's two names for itself on
+ * `port`, and its public name, the first of ATRIUM_HOSTS (`hosts`) that is a name (not an address,
+ * not this computer's, not .local) as https://<name>/oauth/callback. None public when there is none.
+ */
+export function callbackUrls(port: number, hosts: string | undefined): string[] {
+  const local = [`http://127.0.0.1:${port}/oauth/callback`, `http://localhost:${port}/oauth/callback`];
+  for (const raw of (hosts ?? "").split(",")) {
+    const host = raw.trim().toLowerCase(), name = host.replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
+    if (!host || !/^[a-z0-9.-]+(:\d+)?$/.test(host) || isIP(name) || name === "localhost" || name.endsWith(".local") || !name.includes(".")) continue;
+    return [...local, `https://${host}/oauth/callback`];
+  }
+  return local;
+}
+
+/** How many begun sign-ins may wait at once (each for SIGN_IN_MS); past that the oldest is dropped. */
+const PENDING_MAX = 50;
+
+/** A sign-in begun at the hub's own callback, waiting for its answer: kept here only, never sent anywhere. */
+interface Pending {
+  connectionId: string;
+  redirect: string;
+  session: string;
+  cookie: string;
+  verifier: string;
+  found: Discovery;
+  client: { id: string; secret?: string };
+  at: number;
+}
+
+export interface BeginOptions {
+  connectionId: string;
+  /** The MCP server's URL, its 401's WWW-Authenticate, a client the user typed in, and the scopes to ask for when the server does not say. */
+  url: string;
+  challenge?: string;
+  clientId?: string;
+  clientSecret?: string;
+  scopes?: string[];
+  /** One of callbackUrls(): where the service sends the browser back. */
+  redirect: string;
+  /** The session that begins it, and the atrium_oauth cookie set with it: only their hashes are kept. */
+  session: string;
+  cookie: string;
+}
+
+export interface FinishOptions {
+  state: string;
+  code: string;
+  /** What the browser that came back holds: the session and the atrium_oauth cookie. */
+  session: string;
+  cookie: string;
+  /** The callback it came back to. */
+  redirect: string;
+}
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const sameHash = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
+
 export interface OAuthDeps {
   secrets: Secrets;
+  /** The redirect URIs begin() takes (callbackUrls()); none: the hub's own callback is not used. */
+  redirects?: string[];
   fetch?: SafeFetch;
   /** The hub's log: steps and addresses only. */
   log?: (line: string) => void;
@@ -96,6 +162,8 @@ export class OAuth {
   #deps: OAuthDeps;
   #fetch: SafeFetch;
   #renewing = new Map<string, Promise<OAuthSecret>>();
+  /** Sign-ins begun at the hub's own callback, by the hash of their state. */
+  #pending = new Map<string, Pending>();
 
   constructor(deps: OAuthDeps) {
     this.#deps = deps;
@@ -218,6 +286,75 @@ export class OAuth {
     } finally {
       waited.close();
     }
+  }
+
+  /**
+   * Begin signing a connection in at the hub's own callback: discovered, registered (once for this
+   * authorization server and redirect URI, then that client again), and kept until finish(). Gives
+   * the page to open in the browser. A redirect URI not of callbackUrls() is refused first.
+   */
+  async begin(opts: BeginOptions): Promise<{ page: string }> {
+    if (!(this.#deps.redirects ?? []).includes(opts.redirect)) throw new OAuthError("that is not one of the office's own callback addresses");
+    if (!opts.session || !opts.cookie) throw new OAuthError("a sign-in is begun by a session, with its cookie");
+    const found = await this.discover(opts.url, opts.challenge, opts.scopes);
+    const client = opts.clientId ? { id: opts.clientId, secret: opts.clientSecret } : await this.#clientFor(found, opts.redirect);
+    const { verifier, challenge } = pkce();
+    const state = b64url(randomBytes(32)), now = this.#now();
+    for (const [key, p] of this.#pending) if (now - p.at > SIGN_IN_MS) this.#pending.delete(key);
+    while (this.#pending.size >= PENDING_MAX) this.#pending.delete(this.#pending.keys().next().value!);
+    this.#pending.set(sha(state), { connectionId: opts.connectionId, redirect: opts.redirect, session: sha(opts.session), cookie: sha(opts.cookie), verifier, found, client, at: now });
+    const page = new URL(found.authorizationEndpoint);
+    for (const [k, v] of Object.entries({ response_type: "code", client_id: client.id, redirect_uri: opts.redirect, code_challenge: challenge, code_challenge_method: "S256", state, resource: found.resource, ...(found.scopes ? { scope: found.scopes.join(" ") } : {}) })) page.searchParams.set(k, v);
+    this.#log(`sign-in begun at ${redactUrl(found.issuer)} for ${redactUrl(opts.redirect)}`);
+    return { page: page.href };
+  }
+
+  /**
+   * Finish a sign-in begun with begin(): its state is taken once, within SIGN_IN_MS, and only by
+   * the same session and atrium_oauth cookie at the same callback. Anything else is refused before
+   * the code is exchanged. The tokens are kept with Secrets; what it resolves with holds none.
+   */
+  async finish(opts: FinishOptions): Promise<{ connectionId: string; issuer: string; scope?: string; expiresAt?: number }> {
+    const key = sha(String(opts.state ?? "")), p = this.#pending.get(key);
+    // Taken once, whatever comes of it: a state is never tried twice.
+    this.#pending.delete(key);
+    const refuse = (why: string): never => {
+      this.#log(`sign-in answer refused: ${why}`);
+      throw new OAuthError("this is not a sign-in the office began, or it ran out: begin it again");
+    };
+    if (!p) return refuse("no sign-in waits with that state");
+    if (this.#now() - p.at > SIGN_IN_MS) return refuse("it ran out");
+    if (!opts.cookie || !sameHash(sha(opts.cookie), p.cookie)) return refuse("not the browser that began it (cookie)");
+    if (!opts.session || !sameHash(sha(opts.session), p.session)) return refuse("not the session that began it");
+    if (opts.redirect !== p.redirect) return refuse("another callback");
+    if (!opts.code) return refuse("no code");
+    const t = await this.#token(p.found, p.client, { grant_type: "authorization_code", code: opts.code, redirect_uri: p.redirect, code_verifier: p.verifier });
+    if (typeof t.access_token !== "string" || !t.access_token) throw new OAuthError("the authorization server gave no access token");
+    const secret: OAuthSecret = {
+      accessToken: t.access_token,
+      refreshToken: typeof t.refresh_token === "string" ? t.refresh_token : undefined,
+      tokenType: typeof t.token_type === "string" ? t.token_type : "Bearer",
+      expiresAt: Number(t.expires_in) > 0 ? this.#now() + Number(t.expires_in) * 1000 : undefined,
+      scope: typeof t.scope === "string" ? t.scope : p.found.scopes?.join(" "),
+      clientId: p.client.id,
+      clientSecret: p.client.secret,
+      resource: p.found.resource,
+      issuer: p.found.issuer,
+      tokenEndpoint: p.found.tokenEndpoint,
+      revocationEndpoint: p.found.revocationEndpoint,
+    };
+    this.#deps.secrets.write(p.connectionId, secret);
+    this.#log(`signed in at ${redactUrl(p.found.issuer)}`);
+    return { connectionId: p.connectionId, issuer: p.found.issuer, scope: secret.scope, expiresAt: secret.expiresAt };
+  }
+
+  /** The client registered at this authorization server for this redirect URI: the one kept, or one registered now and kept. */
+  async #clientFor(found: Discovery, redirect: string): Promise<{ id: string; secret?: string }> {
+    const kept = this.#deps.secrets.readClient(found.issuer, redirect);
+    if (kept) return { id: kept.clientId, secret: kept.clientSecret };
+    const client = await this.#register(found, redirect);
+    this.#deps.secrets.writeClient({ issuer: found.issuer, redirect, clientId: client.id, ...(client.secret ? { clientSecret: client.secret } : {}) });
+    return client;
   }
 
   /** Register the hub as a public client of the authorization server (RFC 7591), for this sign-in's redirect. */
