@@ -65,6 +65,8 @@ test("from 127.0.0.1: a plugin folder's preview; a folder that is no plugin, or 
     const stdio = await h.post({ path: join(FIXTURES, "cursor-playwright") });
     assert.equal(stdio.status, 200);
     assert.match(stdio.body.preview.skipped[0].reason, /不執行/);
+    assert.deepEqual(stdio.body.preview.skills, [{ dir: "browse", path: "skills/browse/SKILL.md", name: "browse", description: "Drive a browser.", body: "Open the page and read it.", chars: 26, usable: true }], "the answer carries the skills, with their text");
+    assert.match(stdio.body.digest, /^[0-9a-f]{64}$/);
 
     const empty = tmp("atrium-not-a-plugin-");
     writeFileSync(join(empty, "README.md"), "hello");
@@ -134,6 +136,21 @@ test("a link in the folder to somewhere outside is listed as left out and never 
   assert.ok(!JSON.stringify(p).includes("CANARY"));
   // A link put in place of a file between listing and reading is not followed either.
   assert.throws(() => folderIo.read(join(root, "mcp.json"), 100_000), { code: "ELOOP" });
+});
+
+test("a folder's skills: only each SKILL.md is opened; a skill's scripts and notes are listed as left out, never read", () => {
+  const root = tmp("atrium-skill-plugin-");
+  mkdirSync(join(root, ".cursor-plugin"));
+  writeFileSync(join(root, ".cursor-plugin", "plugin.json"), JSON.stringify({ name: "kit" }));
+  mkdirSync(join(root, "skills", "drive", "scripts"), { recursive: true });
+  writeFileSync(join(root, "skills", "drive", "SKILL.md"), "---\nname: drive\ndescription: Files.\n---\nSearch first.");
+  writeFileSync(join(root, "skills", "drive", "scripts", "run.sh"), "CANARY");
+  writeFileSync(join(root, "skills", "drive", "notes.md"), "CANARY");
+  const { io, read } = recording();
+  const p = previewFolder(root, io);
+  assert.deepEqual(p.skills.map((s) => [s.name, s.body, s.usable]), [["drive", "Search first.", true]]);
+  assert.deepEqual(p.skipped, [{ part: "skills", name: "skills/drive/（2 個其他檔案）", reason: "只讀 SKILL.md 的文字；附帶的腳本和其他檔案不抓也不執行，skill 提到它們時可能不完整" }]);
+  assert.deepEqual(read, [join(root, ".cursor-plugin", "plugin.json"), join(root, "skills", "drive", "SKILL.md")]);
 });
 
 test("limits: over 200 files is refused; a file over 100 KB is left out unread; what git keeps (.git) is not counted", () => {

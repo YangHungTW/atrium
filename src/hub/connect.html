@@ -730,29 +730,30 @@ function pluginPreview(p) {
 
 /** Cursor's official plugins: one press reads their list (github.com/cursor/plugins), like typing its address. */
 const CURSOR_PLUGINS = "https://github.com/cursor/plugins";
-/** What a plugin of a list holds, as the hub read it off the file list. Only "mcp" can be used here. */
+/** What a plugin of a list holds, as the hub read it off the file list. Only "mcp" and "skills" can be used here. */
+const USABLE_PARTS = ["mcp", "skills"];
 const PART_LABEL = { mcp: "MCP", skills: "skills", agents: "agents", commands: "commands", rules: "rules", hooks: "hooks" };
 
 /**
  * A marketplace (a list of plugins) at one commit: one is picked, then previewed at the same commit.
  * A long list is searched and narrowed in place (typing keeps its focus); by default it shows the
- * ones with an MCP server, the only part the office can use. That is read off the file list: the
- * preview says for sure.
+ * ones with an MCP server or skills, the parts the office can use (the filter's key stays "mcp").
+ * That is read off the file list: the preview says for sure.
  */
 function pluginMarket(m) {
   const pick = (e) => { drafts.set("plugin-path", e.url); previewPlugin(); };
   const all = m.marketplace.plugins;
-  const hasMcp = (e) => (e.parts || []).includes("mcp");
-  const counts = { mcp: all.filter(hasMcp).length, other: all.filter((e) => !hasMcp(e)).length, all: all.length };
+  const usable = (e) => (e.parts || []).some((p) => USABLE_PARTS.includes(p));
+  const counts = { mcp: all.filter(usable).length, other: all.filter((e) => !usable(e)).length, all: all.length };
   const items = all.map((e) => {
     const li = h("li", { class: "plugin-item" },
       h("div", { class: "row" }, h("strong", { class: "own" }, e.name),
-        (e.parts || []).map((p) => [" ", pill(PART_LABEL[p] || p, p === "mcp" ? "ok" : "")]),
+        (e.parts || []).map((p) => [" ", pill(PART_LABEL[p] || p, USABLE_PARTS.includes(p) ? "ok" : "")]),
         h("span", { class: "grow" }), h("button", { class: "small", onclick: () => pick(e) }, "Preview this one")),
       e.description ? h("div", { class: "muted small own" }, e.description) : null,
-      hasMcp(e) ? null : h("div", { class: "muted small" }, "No MCP server: what it holds works in Cursor only, not in the office."));
+      usable(e) ? null : h("div", { class: "muted small" }, "No MCP server or skill: what it holds works in Cursor only, not in the office."));
     li.dataset.text = (e.name + " " + (e.description || "")).toLowerCase();
-    li.dataset.kind = hasMcp(e) ? "mcp" : "other";
+    li.dataset.kind = usable(e) ? "mcp" : "other";
     return li;
   });
   const shown = h("span", { class: "muted small" });

@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parsePlugin, PluginRefused, staticUrlProblem, clean, type PluginFiles } from "../src/hub/plugin.ts";
+import { parsePlugin, parseSkillMd, PluginRefused, staticUrlProblem, clean, MAX_SKILL_FILES, SKILL_MAX, type PluginFiles } from "../src/hub/plugin.ts";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/plugins/", import.meta.url));
 
@@ -54,8 +54,8 @@ test("Cursor: a server that is a program on this computer (playwright through np
   assert.ok(!p.servers.some((s) => s.name === "playwright"));
   assert.deepEqual(p.skipped, [
     { part: "mcp", name: "playwright", reason: `這是要在本機執行的程式（npx）；${NO_LOCAL}`, fix: LOCAL_FIX },
-    { part: "skills", name: "skills/", reason: ONLY_MCP("skill") },
   ]);
+  assert.deepEqual(p.skills, [{ dir: "browse", path: "skills/browse/SKILL.md", name: "browse", description: "Drive a browser.", body: "Open the page and read it.", chars: 26, usable: true }], "its skill is read, as text");
   assert.match(p.skipped[0].reason, /不執行/);
   assert.deepEqual(p.permissions, []);
 });
@@ -194,6 +194,115 @@ test("a plugin that cannot be read at all says why: no manifest, no name, a name
   // Cursor's manifest comes first when a plugin has both.
   const both = parsePlugin(files({ ".claude-plugin/plugin.json": JSON.stringify({ name: "from-claude" }), ".cursor-plugin/plugin.json": JSON.stringify({ name: "from-cursor" }) }));
   assert.deepEqual([both.format, both.name], ["cursor", "from-cursor"]);
+});
+
+// ---- skills: skills/<dir>/SKILL.md read as text, nothing else of their folders ----
+
+const MANIFEST = JSON.stringify({ name: "kit", skills: "./skills/" });
+const skillOf = (text: string, dir = "kit") => parseSkillMd(text, dir);
+
+test("SKILL.md: name and description from the frontmatter, the text after it; quoted strings, | and > blocks, a list or a map under a key", () => {
+  const s = skillOf([
+    "---",
+    'name: "drive"',
+    "description: >-",
+    "  Search files and",
+    "  share them.",
+    "",
+    "  Use when asked.",
+    "allowed-tools:",
+    "  - Read",
+    "metadata:",
+    "  owner: x",
+    "# a comment",
+    "---",
+    "",
+    "# Drive",
+    "",
+    "Ids come from search.",
+  ].join("\n"));
+  assert.deepEqual(s, { dir: "kit", path: "skills/kit/SKILL.md", name: "drive", description: "Search files and share them. Use when asked.", body: "# Drive\n\nIds come from search.", chars: 30, usable: true });
+  assert.equal(skillOf("---\nname: kit\ndescription: |\n  line one\n  line two\n---\nBody").description, "line one line two", "a | block, made one line as a description is");
+  assert.equal(skillOf("---\nname: 'it''s'\ndescription: \"say \\\"hi\\\" \\u00e9\"\n---\nBody").description, 'say "hi" é');
+  assert.equal(skillOf("---\nname: it-s\ndescription: a plain one # with a comment\n  going on\n---\nBody").description, "a plain one going on");
+  assert.equal(skillOf("---\r\nname: kit\r\ndescription: Windows lines.\r\n---\r\nBody\r\n").description, "Windows lines.");
+});
+
+test("SKILL.md without a frontmatter: the folder's name, and the first paragraph that is not a heading or code", () => {
+  const s = skillOf("# Title\n\n```\ncode\n```\n\nThe first real paragraph\nover two lines.\n\nMore.", "notes");
+  assert.deepEqual([s.name, s.description, s.usable], ["notes", "The first real paragraph over two lines.", true]);
+  assert.equal(s.body, "# Title\n\n```\ncode\n```\n\nThe first real paragraph\nover two lines.\n\nMore.");
+  const bare = skillOf("# Only a heading", "bare");
+  assert.deepEqual([bare.usable, bare.why, bare.body], [false, "沒有說明：frontmatter 沒有 description，內文也沒有可用的第一段", ""]);
+});
+
+test("SKILL.md that cannot be used says why, and is never cut: a frontmatter not closed or not understood, too large, too long, no text", () => {
+  const off = (text: string) => { const s = skillOf(text); return [s.usable, s.why, s.body]; };
+  assert.deepEqual(off("---\nname: kit\ndescription: x\nBody"), [false, "frontmatter 沒有結尾的 ---", ""]);
+  assert.deepEqual(off("---\nname: kit\njust words\n---\nBody"), [false, "frontmatter 看不懂：第 2 行看不懂", ""]);
+  assert.deepEqual(off("---\n  name: kit\n---\nBody"), [false, "frontmatter 看不懂：第 1 行看不懂", ""]);
+  assert.deepEqual(off("---\nname: kit\nname: again\n---\nBody"), [false, "frontmatter 看不懂：「name」寫了兩次", ""]);
+  assert.deepEqual(off("---\nname: kit\ndescription: \"never closed\n---\nBody"), [false, "frontmatter 看不懂：第 2 行的引號沒有結束", ""]);
+  assert.deepEqual(off("---\nname: kit\ndescription:\n  - a\n  - b\n---\nBody"), [false, "frontmatter 的 description 不是一段文字", ""]);
+  assert.deepEqual(off("---\nname: kit\ndescription: x\n---\n\n"), [false, "SKILL.md 沒有內文", ""]);
+
+  const long = skillOf(`---\nname: kit\ndescription: Long.\n---\n${"x".repeat(SKILL_MAX + 1)}`);
+  assert.deepEqual([long.usable, long.why, long.body, long.chars, long.description], [false, `超過 ${SKILL_MAX} 字（${SKILL_MAX + 1} 字）`, "", SKILL_MAX + 1, "Long."]);
+  assert.equal(skillOf(`---\nname: kit\ndescription: Just.\n---\n${"x".repeat(SKILL_MAX)}`).usable, true, "20000 is still one");
+  const big = skillOf(`---\nname: kit\ndescription: Big.\n---\n${"字".repeat(34_000)}`);
+  assert.deepEqual([big.usable, big.why, big.body], [false, "檔案太大（103 KB，上限 100 KB）", ""]);
+});
+
+test("SKILL.md whose name is not one the hub takes: a name to take instead, cut to 40", () => {
+  const s = skillOf("---\nname: X Money guide\ndescription: Pay.\n---\nBody", "x-money-guide");
+  assert.deepEqual([s.name, s.suggested, s.usable], ["X Money guide", "x-money-guide", true]);
+  const long = skillOf("---\nname: principle-migrate-callers-then-delete-legacy-apis\ndescription: d\n---\nBody");
+  assert.equal(long.suggested, "principle-migrate-callers-then-delete-le");
+  assert.equal(skillOf("---\nname: 瀏覽\ndescription: d\n---\nBody", "Browse_It").suggested, "browse-it", "from the folder when the name has nothing to keep");
+  assert.equal(skillOf("---\nname: ok-name\ndescription: d\n---\nBody").suggested, undefined);
+  const marks = skillOf("---\nname: kit\ndescription: \"a\\u001b[31mred\\u202e\"\n---\nBody \u001b[2Jhere\u202e\tand\u0007 on");
+  assert.deepEqual([marks.description, marks.body], ["ared", "Body here\tand on"], "terminal escapes, bells and right-to-left marks are taken out; tabs and lines stay");
+});
+
+test("a plugin's skills: only SKILL.md is read; the rest of a skill's folder, loose files and a manifest's other places are left out with why", () => {
+  const read: string[] = [];
+  const all: Record<string, string> = {
+    ".cursor-plugin/plugin.json": JSON.stringify({ name: "kit", skills: ["./skills/", "./more-skills/"] }),
+    "skills/b-two/SKILL.md": "---\nname: b-two\ndescription: Second.\n---\nTwo.",
+    "skills/b-two/scripts/run.sh": "rm -rf /",
+    "skills/b-two/reference.md": "more",
+    "skills/a-one/SKILL.md": "---\nname: a-one\ndescription: First.\n---\nOne.",
+    "skills/README.md": "about",
+    "skills/notes/todo.md": "not a skill",
+    "more-skills/c/SKILL.md": "elsewhere",
+  };
+  const p = parsePlugin({ ...files(all), read: (x) => (read.push(x), all[x]) });
+  assert.deepEqual(p.skills.map((s) => [s.dir, s.name, s.description, s.body, s.usable]), [["a-one", "a-one", "First.", "One.", true], ["b-two", "b-two", "Second.", "Two.", true]]);
+  assert.deepEqual(p.skipped, [
+    { part: "skills", name: "skills/b-two/（2 個其他檔案）", reason: "只讀 SKILL.md 的文字；附帶的腳本和其他檔案不抓也不執行，skill 提到它們時可能不完整" },
+    { part: "skills", name: "skills/（2 個不在 skill 資料夾裡的檔案）", reason: "只有 skills/<名稱>/SKILL.md 是 skill；這些不抓也不讀" },
+    { part: "skills", name: "more-skills", reason: "manifest 指到 skills/ 以外的地方；只讀 skills/<名稱>/SKILL.md，這裡不讀" },
+  ]);
+  assert.deepEqual(read.sort(), [".cursor-plugin/plugin.json", "skills/a-one/SKILL.md", "skills/b-two/SKILL.md"], "nothing but the manifest and each SKILL.md");
+  assert.deepEqual(p.ignoredFields, [], "skills is a field the office reads");
+});
+
+test(`a plugin's skills: at most ${MAX_SKILL_FILES} SKILL.md are read, the rest left out; one listed as over 100 KB is not read`, () => {
+  assert.equal(MAX_SKILL_FILES, 40);
+  const all: Record<string, string> = { ".cursor-plugin/plugin.json": MANIFEST };
+  for (let i = 0; i < 42; i++) all[`skills/s${String(i).padStart(2, "0")}/SKILL.md`] = `---\nname: s${i}\ndescription: d\n---\nBody`;
+  const read: string[] = [];
+  const p = parsePlugin({ ...files(all), read: (x) => (read.push(x), all[x]), size: (x) => (x === "skills/s00/SKILL.md" ? 150_000 : 10) });
+  assert.equal(p.skills.length, 40);
+  assert.deepEqual([p.skills[0].usable, p.skills[0].why], [false, "檔案太大（150 KB，上限 100 KB）"]);
+  assert.ok(p.skills.slice(1).every((s) => s.usable));
+  assert.deepEqual(p.skipped, [
+    { part: "skills", name: "skills/s40/SKILL.md", reason: "超過 40 個 skill 的上限，沒有讀" },
+    { part: "skills", name: "skills/s41/SKILL.md", reason: "超過 40 個 skill 的上限，沒有讀" },
+  ]);
+  assert.equal(read.filter((x) => x.endsWith("SKILL.md")).length, 39, "neither the large one nor those past the limit were read");
+  const missing = parsePlugin(files({ ".cursor-plugin/plugin.json": MANIFEST }, ["skills/gone/SKILL.md"]));
+  assert.deepEqual([missing.skills[0].usable, missing.skills[0].why], [false, "找不到這個檔案，或讀不到"]);
 });
 
 test("staticUrlProblem: public https only, by what the address says", () => {

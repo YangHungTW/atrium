@@ -61,6 +61,29 @@ export interface PluginPermission {
   scopes: string[];
 }
 
+/**
+ * A skill of the plugin, read from skills/<dir>/SKILL.md and nothing else: its name and
+ * description (from the frontmatter, or the folder's name and the first paragraph), and its text.
+ * A third party's words: data to show and to choose, never followed here.
+ */
+export interface PluginSkill {
+  /** Its folder under skills/. */
+  dir: string;
+  /** skills/<dir>/SKILL.md */
+  path: string;
+  name: string;
+  description: string;
+  /** The text after the frontmatter; "" when it cannot be used. */
+  body: string;
+  /** How long the text is, in characters (as the hub counts a skill). */
+  chars: number;
+  usable: boolean;
+  /** Why it cannot be used. */
+  why?: string;
+  /** A name the hub takes, when its own is not one (lowercase, digits and dashes, at most 40). */
+  suggested?: string;
+}
+
 export interface PluginPreview {
   format: "cursor" | "claude" | "agent-plugins";
   name: string;
@@ -69,6 +92,7 @@ export interface PluginPreview {
   description: string;
   homepage?: string;
   servers: RemotePlan[];
+  skills: PluginSkill[];
   skipped: PluginSkip[];
   /** Fields that would change what the plugin does elsewhere, and that the office does not follow. */
   ignoredFields: string[];
@@ -81,6 +105,14 @@ export class PluginRefused extends Error {}
 export const MAX_FILE_BYTES = 100_000;
 export const MAX_PATHS = 200;
 export const MAX_DEPTH = 32;
+/** At most this many SKILL.md are read for one plugin; the rest are said to be left out. */
+export const MAX_SKILL_FILES = 40;
+/** The most a skill holds, in characters: the hub's own limit. */
+export const SKILL_MAX = 20_000;
+/** A skill's name in the hub. */
+export const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** The only file of a skill that is read. */
+export const SKILL_FILE = /^skills\/([^/]+)\/SKILL\.md$/;
 
 const MANIFESTS = [
   [".cursor-plugin/plugin.json", "cursor"],
@@ -95,7 +127,6 @@ const PARTS: { part: string; at: string[]; fields: string[]; reason: string; fix
   { part: "rules", at: ["rules/"], fields: ["rules"], reason: "Cursor 的規則只在 Cursor 編輯器裡作用，Atrium 不會套用" },
   { part: "hooks", at: ["hooks/"], fields: ["hooks"], reason: `hooks 會在本機執行 plugin 的程式；${NO_LOCAL}` },
   { part: "scripts", at: ["scripts/", "bin/"], fields: [], reason: `這是 plugin 附的程式檔；${NO_LOCAL}` },
-  { part: "skills", at: ["skills/"], fields: ["skills"], reason: "這一版只接 plugin 的遠端 MCP；skill 不安裝，也不會加進同事的說明" },
   { part: "agents", at: ["agents/"], fields: ["agents"], reason: "這一版只接 plugin 的遠端 MCP；agent 不安裝，也不會加進同事的說明" },
   { part: "commands", at: ["commands/"], fields: ["commands"], reason: "這一版只接 plugin 的遠端 MCP；command 不安裝，也不會加進同事的說明" },
   { part: "lsp", at: [".lsp.json"], fields: ["lspServers"], reason: `語言伺服器要在本機執行；${NO_LOCAL}` },
@@ -244,6 +275,169 @@ interface Context {
   declared: (name: string) => { label?: string; description?: string; secret?: boolean; default?: string };
   skipped: PluginSkip[];
   ignored: string[];
+}
+
+/** What a skill folder's other files are, said once per skill: none of them is fetched. */
+const SKILL_EXTRAS = "只讀 SKILL.md 的文字；附帶的腳本和其他檔案不抓也不執行，skill 提到它們時可能不完整";
+
+/**
+ * Text of a plugin kept as it is written (lines, indents, Markdown), without what could make it
+ * look like something else: no terminal escapes, no control characters but line breaks and tabs,
+ * no marks that show text in another order than it is read.
+ */
+function cleanText(text: string): string {
+  return text
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")
+    .replace(/[؜‎‏‪-‮⁦-⁩]/g, "");
+}
+
+const KEY_LINE = /^([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:(?:[ \t]+(.*))?$/;
+const indented = (line: string) => /^[ \t]/.test(line);
+const blank = (line: string) => !line.trim();
+
+/** A quoted scalar from where it opens, over the lines it takes: its value and the line after it, or why not. */
+function quoted(first: string, rest: string[], at: number): { value: string; next: number } | { why: string } {
+  const q = first[0];
+  let text = first.slice(1), next = at;
+  for (;;) {
+    let out = "", i = 0;
+    for (; i < text.length; i++) {
+      const c = text[i];
+      if (q === "'" && c === "'") { if (text[i + 1] === "'") { out += "'"; i++; continue; } break; }
+      if (q === '"' && c === '"') break;
+      if (q === '"' && c === "\\") {
+        const e = text[++i];
+        const hex = e === "u" ? text.slice(i + 1, i + 5) : e === "x" ? text.slice(i + 1, i + 3) : "";
+        if (hex && /^[0-9a-fA-F]+$/.test(hex) && hex.length === (e === "u" ? 4 : 2)) { out += String.fromCharCode(parseInt(hex, 16)); i += hex.length; continue; }
+        out += ({ n: "\n", t: "\t", "\\": "\\", '"': '"', "/": "/", " ": " " } as Record<string, string>)[e] ?? e ?? "";
+        continue;
+      }
+      out += c;
+    }
+    if (i < text.length) {
+      if (!/^\s*(#.*)?$/.test(text.slice(i + 1))) return { why: `第 ${at + 1} 行引號後面還有字` };
+      return { value: out, next: next + 1 };
+    }
+    // Not closed on this line: a quoted scalar goes on over the lines indented under it.
+    const line = rest[next + 1];
+    if (line === undefined || !(indented(line) || blank(line))) return { why: `第 ${at + 1} 行的引號沒有結束` };
+    next++;
+    text = `${out} ${line.trim()}`.replace(/^ /, "");
+    if (blank(line)) text = `${out}\n`;
+  }
+}
+
+/**
+ * A frontmatter's fields, read as the small part of YAML a skill uses: `key: value`, quoted
+ * strings, `|` and `>` blocks, and a value on the lines indented under its key (a list or a map:
+ * kept as null, not text). Anything else is said not to be understood, with its line.
+ */
+export function frontmatter(lines: string[]): { fields: Map<string, string | null> } | { why: string } {
+  const fields = new Map<string, string | null>();
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    if (blank(line) || /^\s*#/.test(line)) { i++; continue; }
+    const m = KEY_LINE.exec(line.trimEnd());
+    if (!m || indented(line)) return { why: `第 ${i + 1} 行看不懂` };
+    const key = m[1], raw = (m[2] ?? "").trim();
+    if (fields.has(key)) return { why: `「${clean(key, 40)}」寫了兩次` };
+    // The lines under it: indented, or a list's "- " (blank lines between them belong to it).
+    const under = (from: number, list: boolean) => {
+      let j = from;
+      while (j < lines.length && (indented(lines[j]) || blank(lines[j]) || (list && /^- /.test(lines[j])))) j++;
+      while (j > from && blank(lines[j - 1])) j--;
+      return j;
+    };
+    if (!raw || raw.startsWith("#")) {
+      const end = under(i + 1, true);
+      fields.set(key, end > i + 1 ? null : "");
+      i = end;
+      continue;
+    }
+    const block = /^([|>])[+-]?[1-9]?[+-]?\s*(#.*)?$/.exec(raw);
+    if (block) {
+      const end = under(i + 1, false), body = lines.slice(i + 1, end);
+      const indent = Math.min(...body.filter((l) => !blank(l)).map((l) => /^[ \t]*/.exec(l)![0].length));
+      const text = body.map((l) => l.slice(Number.isFinite(indent) ? indent : 0));
+      fields.set(key, block[1] === "|" ? text.join("\n") : text.join("\n").replace(/([^\n])\n(?=[^\n])/g, "$1 "));
+      i = end;
+      continue;
+    }
+    if (raw[0] === '"' || raw[0] === "'") {
+      const q = quoted(raw, lines, i);
+      if ("why" in q) return q;
+      fields.set(key, q.value);
+      i = q.next;
+      continue;
+    }
+    // A plain value, to a comment; the lines indented under it go on with it.
+    const end = under(i + 1, false);
+    fields.set(key, [raw.replace(/\s+#.*$/, ""), ...lines.slice(i + 1, end).map((l) => l.trim())].filter(Boolean).join(" "));
+    i = end;
+  }
+  return { fields };
+}
+
+/** The first paragraph of Markdown that is not a heading or code. */
+function firstParagraph(body: string): string {
+  for (const para of body.split(/\n\s*\n/)) {
+    if (/^\s*(```|~~~)/.test(para)) continue;
+    const text = para.split("\n").filter((l) => !/^\s*#/.test(l)).join(" ");
+    if (text.trim()) return clean(text, 1000);
+  }
+  return "";
+}
+
+const slugOf = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "");
+
+/** A name the hub takes for one that is not: lowercase, digits and dashes, at most 40. */
+function suggestion(name: string, dir: string): { suggested?: string } {
+  return SKILL_NAME.test(name) ? {} : { suggested: slugOf(name) || slugOf(dir) || "skill" };
+}
+
+/**
+ * A skill from its SKILL.md: frontmatter (name, description) and text. With no frontmatter, the
+ * folder's name and the first paragraph. One that cannot be used (a frontmatter not understood,
+ * too large, too long, no text) says why, and is never cut to fit.
+ */
+export function parseSkillMd(text: string, dir: string): PluginSkill {
+  const base = { dir, path: `skills/${dir}/SKILL.md`, name: clean(dir, 80), description: "", body: "", chars: 0 };
+  const off = (why: string, more: Partial<PluginSkill> = {}): PluginSkill => {
+    const s = { ...base, ...more, body: "" };
+    return { ...s, usable: false, why, ...suggestion(s.name, dir) };
+  };
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes > MAX_FILE_BYTES) return off(`檔案太大（${Math.ceil(bytes / 1000)} KB，上限 100 KB）`);
+  const lines = text.replace(/^﻿/, "").replace(/\r\n?/g, "\n").split("\n");
+  let fields = new Map<string, string | null>(), start = 0;
+  if (lines[0].trimEnd() === "---") {
+    const end = lines.findIndex((l, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(l));
+    if (end < 0) return off("frontmatter 沒有結尾的 ---");
+    const front = frontmatter(lines.slice(1, end));
+    if ("why" in front) return off(`frontmatter 看不懂：${front.why}`);
+    fields = front.fields;
+    start = end + 1;
+  }
+  for (const key of ["name", "description"]) if (fields.get(key) === null) return off(`frontmatter 的 ${key} 不是一段文字`);
+  const body = cleanText(lines.slice(start).join("\n")).trim();
+  const name = clean(fields.get("name") ?? "", 80) || base.name;
+  const description = clean(fields.get("description") ?? "", 1000) || firstParagraph(body);
+  const found = { name, description, chars: body.length };
+  if (!body) return off("SKILL.md 沒有內文", found);
+  if (body.length > SKILL_MAX) return off(`超過 ${SKILL_MAX} 字（${body.length} 字）`, found);
+  if (!description) return off("沒有說明：frontmatter 沒有 description，內文也沒有可用的第一段", found);
+  return { ...base, ...found, body, usable: true, ...suggestion(name, dir) };
+}
+
+/** The skill in skills/<dir>/: its SKILL.md read, unless it is listed as too large (then not read at all). */
+function skillAt(files: PluginFiles, dir: string): PluginSkill {
+  const path = `skills/${dir}/SKILL.md`, known = files.size?.(path);
+  const unread = (why: string): PluginSkill => ({ ...parseSkillMd("", dir), why });
+  if (known !== undefined && known > MAX_FILE_BYTES) return unread(`檔案太大（${Math.ceil(known / 1000)} KB，上限 100 KB）`);
+  const text = files.read(path);
+  return text === undefined ? unread("找不到這個檔案，或讀不到") : parseSkillMd(text, dir);
 }
 
 /** One server of an MCP config, as a remote plan, or left out (said in `skipped`). */
@@ -401,8 +595,25 @@ export function parsePlugin(files: PluginFiles): PluginPreview {
     }
     if (at.length) skipped.push({ part: part.part, name: at.join("、"), reason: part.reason, ...(part.fix ? { fix: part.fix } : {}) });
   }
+  // Skills: skills/<dir>/SKILL.md, read as text, at most MAX_SKILL_FILES of them; nothing else of their folders.
+  const skills: PluginSkill[] = [];
+  const dirs = [...new Set([...present].map((p) => SKILL_FILE.exec(p)?.[1]).filter((d): d is string => Boolean(d)))].sort();
+  for (const [i, dir] of dirs.entries()) {
+    const path = `skills/${dir}/SKILL.md`;
+    if (i >= MAX_SKILL_FILES) { skipped.push({ part: "skills", name: path, reason: `超過 ${MAX_SKILL_FILES} 個 skill 的上限，沒有讀` }); continue; }
+    skills.push(skillAt(files, dir));
+    const others = [...present].filter((p) => p.startsWith(`skills/${dir}/`) && p !== path).length;
+    if (others) skipped.push({ part: "skills", name: `skills/${dir}/（${others} 個其他檔案）`, reason: SKILL_EXTRAS });
+  }
+  const loose = [...present].filter((p) => p.startsWith("skills/") && !dirs.some((d) => p.startsWith(`skills/${d}/`)));
+  if (loose.length) skipped.push({ part: "skills", name: loose.length === 1 ? clean(loose[0], 120) : `skills/（${loose.length} 個不在 skill 資料夾裡的檔案）`, reason: "只有 skills/<名稱>/SKILL.md 是 skill；這些不抓也不讀" });
+  for (const x of m.skills === undefined ? [] : Array.isArray(m.skills) ? m.skills : [m.skills]) {
+    const where = typeof x === "string" ? clean(x, 120).replace(/^(\.\/)+/, "").replace(/\/+$/, "") : "";
+    if (/^skills(\/[^/]+(\/SKILL\.md)?)?$/.test(where)) continue;
+    skipped.push({ part: "skills", name: where || `${manifestPath} 的 skills`, reason: "manifest 指到 skills/ 以外的地方；只讀 skills/<名稱>/SKILL.md，這裡不讀" });
+  }
   for (const l of files.links ?? []) skipped.push({ part: "link", name: clean(l, 120), reason: "這是符號連結或子模組，不跟隨也不讀" });
-  for (const key of Object.keys(m)) if (!DESCRIBING.has(key) && !PARTS.some((p) => p.fields.includes(key))) ignored.push(clean(key, 40));
+  for (const key of Object.keys(m)) if (!DESCRIBING.has(key) && key !== "skills" && !PARTS.some((p) => p.fields.includes(key))) ignored.push(clean(key, 40));
 
   const plans = [...servers.values()];
   const homepage = typeof m.homepage === "string" && /^https?:\/\//i.test(m.homepage) ? clean(m.homepage, 300) : undefined;
@@ -414,6 +625,7 @@ export function parsePlugin(files: PluginFiles): PluginPreview {
     description: clean(m.description, 1000),
     ...(homepage ? { homepage } : {}),
     servers: plans,
+    skills,
     skipped,
     ignoredFields: [...new Set(ignored)],
     permissions: plans.map((p) => {

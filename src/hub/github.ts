@@ -2,14 +2,14 @@
 // tag points to now is looked up once, and every file is then read at that commit's SHA, so
 // what is previewed is what is added. Only GitHub's own hosts are asked, through safeFetch
 // (public addresses only, redirects checked); no token, no git, nothing run.
-import { MAX_FILE_BYTES, PluginRefused, clean, parsePlugin, type PluginPreview } from "./plugin.ts";
+import { MAX_FILE_BYTES, MAX_SKILL_FILES, PluginRefused, SKILL_FILE, clean, parsePlugin, type PluginPreview } from "./plugin.ts";
 import { SafeNetError, safeFetch, type SafeFetch, type SafeResponse } from "./safe-net.ts";
 
 /** The only hosts asked, also after a redirect. */
 export const GITHUB_HOSTS = ["github.com", "api.github.com", "raw.githubusercontent.com"];
 /** A repository listed with more than this many entries is not read. */
 export const MAX_TREE_ENTRIES = 20000;
-/** At most this many files are read from the repository for one plugin. */
+/** At most this many files are read from the repository for one plugin, its skills' SKILL.md apart (MAX_SKILL_FILES). */
 const MAX_FETCHED = 20;
 const MAX_MARKETPLACE_PLUGINS = 500;
 export const SHA = /^[0-9a-f]{40}$/;
@@ -45,8 +45,8 @@ export interface MarketplaceEntry {
   url: string;
   /**
    * What its folder holds, read off the file list alone (nothing fetched): "mcp" (an mcp.json or
-   * .mcp.json, which the office may be able to use), and the parts it leaves out ("skills",
-   * "agents", "commands", "rules", "hooks"). A guess to sort a long list by: the preview decides.
+   * .mcp.json) and "skills", which the office may be able to use, and the parts it leaves out
+   * ("agents", "commands", "rules", "hooks"). A guess to sort a long list by: the preview decides.
    */
   parts: string[];
 }
@@ -221,7 +221,7 @@ export async function readGithubPlugin(raw: string, opts: { fetch?: SafeFetch } 
   // Read what the parser asks for, and only that: each pass fetches the files the one before
   // wanted, until it wants none it does not have.
   const got = new Map<string, string | undefined>();
-  let fetched = 0;
+  let fetched = 0, skillFiles = 0;
   for (;;) {
     const wanted = new Set<string>();
     let preview: PluginPreview | undefined, failed: unknown;
@@ -241,7 +241,9 @@ export async function readGithubPlugin(raw: string, opts: { fetch?: SafeFetch } 
       if (failed) throw failed;
       return { ...base, preview: preview! };
     }
-    if ((fetched += wanted.size) > MAX_FETCHED) throw new PluginRefused(`這個 plugin 要讀的檔案太多（上限 ${MAX_FETCHED} 個）`);
+    const skills = [...wanted].filter((p) => SKILL_FILE.test(p)).length;
+    if ((fetched += wanted.size - skills) > MAX_FETCHED) throw new PluginRefused(`這個 plugin 要讀的檔案太多（上限 ${MAX_FETCHED} 個）`);
+    if ((skillFiles += skills) > MAX_SKILL_FILES) throw new PluginRefused(`這個 plugin 要讀的 SKILL.md 太多（上限 ${MAX_SKILL_FILES} 個）`);
     for (const p of wanted) got.set(p, await rawFile(fetch, place, sha, `${head}${p}`));
   }
 }

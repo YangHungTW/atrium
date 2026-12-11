@@ -17,6 +17,7 @@ import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
 import { ahead, branchExists, clashes, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged, type GitResult } from "./git.ts";
 import { nothingToLand } from "./review.ts";
+import { SKILL_MAX } from "./plugin.ts";
 import { runCommand, type CommandResult } from "./gate.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, resolveProject, type Project } from "./projects.ts";
@@ -161,7 +162,6 @@ export function handoffWhyText(why: HandoffWhy): string {
     case "no-lead": return "nobody could be staffed in the other office to take it";
   }
 }
-const SKILL_MAX = 20_000;
 /** How long an agent that was told to stop gets to end its turn before the hub ends it itself. */
 const STOP_GRACE_MS = 60_000;
 /** How long work waits in the queue of someone whose terminal is gone before it fails. */
