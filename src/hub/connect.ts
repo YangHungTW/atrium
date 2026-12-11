@@ -17,7 +17,7 @@ import { GMAIL_DIR, GMAIL_FILES, makePrivate, privateSignIn } from "./perms.ts";
 import { McpHttp } from "./mcp-http.ts";
 import { redactUrl, staticUrlProblem, type SafeFetch } from "./safe-net.ts";
 import type { OAuth } from "./oauth.ts";
-import { directory, type DirectoryGroup } from "./directory.ts";
+import { directory, PRESETS, presetOf, type DirectoryGroup, type PresetId } from "./directory.ts";
 
 export interface Launch {
   /** A program to start (stdio); or, for a server of the hub's MCP file, `url` instead. */
@@ -180,6 +180,8 @@ export interface Connection {
   migrated?: number;
   /** A remote server's address and how it is spoken to; its headers are in `fields` (`header:<Name>`), never shown. */
   remote?: Remote;
+  /** Added from a server the hub knows by name (directory.ts PRESETS): what it is for is known. */
+  preset?: PresetId;
   /**
    * Tools a third party's server changed (what it says of one that was open) or added since the
    * user last chose: closed until the user looks at them again and saves the tools.
@@ -995,7 +997,7 @@ export class Connections {
     if (c.source.startsWith("file:")) return describeFile(this.#opts.file()[c.source.slice(5)]);
     // A remote server reached by its https address: nothing runs on the Mac for it.
     const auth: Auth = c.remote?.oauth ? "oauth" : Object.keys(c.fields).some((k) => k.startsWith("header:")) ? "token" : "none";
-    return { category: "other", auth, offsite: offsiteOf({ auth, runsHere: false, oauth: this.#opts.offsiteOAuth?.() }) };
+    return { category: (c.preset && PRESETS[c.preset]?.category) || "other", auth, offsite: offsiteOf({ auth, runsHere: false, oauth: this.#opts.offsiteOAuth?.() }) };
   }
 
   /** What signing a remote OAuth connection in at the hub's own callback needs: its server, the 401 it last said, and the scopes its plugin named. */
@@ -1085,6 +1087,8 @@ export class Connections {
       const transport = input.transport === "sse" ? "sse" : input.transport === undefined || input.transport === "" || input.transport === "http" ? "http" : String(input.transport) as "http";
       return this.#view(this.#find(await this.addRemote({ name: String(input.name ?? ""), url: String(input.url ?? ""), transport, headers })));
     }
+    const preset = presetOf(source);
+    if (preset) return this.#view(this.#find(await this.addPreset(preset, String(input.name ?? ""))));
     const entry = this.catalog.find((x) => x.source === source);
     if (!entry) throw new Error("that is not something this hub can connect");
     if (entry.blocked) throw new Error(entry.blocked.why);
@@ -1133,6 +1137,22 @@ export class Connections {
     delete c.recheck;
     this.#save();
     return c.id;
+  }
+
+  /**
+   * Connect a server the hub knows by name (Notion's own): a remote connection to its address,
+   * signed in with OAuth, as addRemote has it (open to nobody, every tool closed, what it says of
+   * its tools not believed). Named after it, or the first of name-2, name-3, … that is free.
+   */
+  async addPreset(id: PresetId, name = ""): Promise<string> {
+    const p = PRESETS[id];
+    const taken = (n: string) => this.#all.some((c) => c.name === n || c.source === `remote:${n}`);
+    let chosen = name.trim() ? slug(name) : id;
+    for (let n = 2; !name.trim() && taken(chosen); n++) chosen = `${id}-${n}`;
+    const made = await this.addRemote({ name: chosen, url: p.url, transport: "http", oauth: {} });
+    this.#find(made).preset = id;
+    this.#save();
+    return made;
   }
 
   /**

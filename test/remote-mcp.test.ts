@@ -6,7 +6,10 @@ import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { createHash } from "node:crypto";
 import { Connections, MAX_TOOLS, UNTRUSTED_END, UNTRUSTED_START, plainText } from "../src/hub/connect.ts";
+import { callbackUrls, OAuth } from "../src/hub/oauth.ts";
+import { Secrets } from "../src/hub/secrets.ts";
 import { Hub } from "../src/hub/hub.ts";
 import { Login, type OwnAddress } from "../src/hub/login.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
@@ -190,15 +193,17 @@ test("plainText: what a remote service says without escapes, controls, bidi or t
 });
 
 /** One request to the hub as it would come from `from`, without a network. */
-function ask(server: ReturnType<typeof createHubHttpServer>, q: { path: string; from: string; host: string; cookie?: string; body?: unknown }): Promise<{ status: number; json: any }> {
+function ask(server: ReturnType<typeof createHubHttpServer>, q: { path: string; from: string; host: string; cookie?: string; more?: string; body?: unknown }): Promise<{ status: number; json: any; headers: Record<string, string> }> {
   return new Promise((done) => {
     const body = q.body === undefined ? [] : [Buffer.from(JSON.stringify(q.body))];
-    const headers = { host: q.host, "content-type": "application/json", ...(q.cookie ? { cookie: `atrium_session=${q.cookie}` } : {}) };
+    const cookie = [q.cookie ? `atrium_session=${q.cookie}` : "", q.more ?? ""].filter(Boolean).join("; ");
+    const headers = { host: q.host, "content-type": "application/json", ...(cookie ? { cookie } : {}) };
     const req = Object.assign(Readable.from(body), { method: q.body === undefined ? "GET" : "POST", url: q.path, headers, socket: { remoteAddress: q.from } });
+    const sent: Record<string, string> = {};
     const res = {
       headersSent: false, statusCode: 200, setHeader() {},
-      writeHead(status: number) { this.statusCode = status; this.headersSent = true; return this; },
-      end(data?: string | Buffer) { let json: any; try { json = JSON.parse(String(data ?? "")); } catch { json = undefined; } done({ status: this.statusCode, json }); },
+      writeHead(status: number, more: Record<string, string> = {}) { this.statusCode = status; this.headersSent = true; for (const [k, v] of Object.entries(more)) sent[k.toLowerCase()] = String(v); return this; },
+      end(data?: string | Buffer) { let json: any; try { json = JSON.parse(String(data ?? "")); } catch { json = undefined; } done({ status: this.statusCode, json, headers: sent }); },
     };
     server.emit("request", req, res);
   });
@@ -283,4 +288,127 @@ test("why a remote call failed is its words too: a JSON-RPC error and the body o
     assert.equal(failed.some((t) => t.includes("‮")), false, "nor in what the run keeps of it");
     assert.equal(logged.some((l) => l.includes("‮")), false, "nor in the hub's log");
   } finally { c.close(); tls.close(); }
+});
+
+/**
+ * Notion's own server as the test has it: https://mcp.notion.com/mcp answers 401 until it is sent
+ * the token now issued, and names its authorization server (auth.example.com), which registers
+ * clients (DCR), takes codes with PKCE and renews with the refresh token.
+ */
+function notion(w: World) {
+  const as = { registered: [] as any[], grants: [] as Record<string, string>[], challenges: new Map<string, string>(), token: "", refresh: "", serial: 0 };
+  const mcp = handler(w);
+  const json = (res: ServerResponse, status: number, body: unknown, more: Record<string, string> = {}) => res.writeHead(status, { "content-type": "application/json", ...more }).end(JSON.stringify(body));
+  const issue = (res: ServerResponse) => { const n = ++as.serial; as.token = `at-CANARY-${n}`; as.refresh = `rt-CANARY-${n}`; json(res, 200, { access_token: as.token, refresh_token: as.refresh, token_type: "Bearer", expires_in: 3600 }); };
+  const serve = (req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url ?? "/", `https://${req.headers.host}`), host = req.headers.host;
+    if (host === "mcp.notion.com" && url.pathname === "/.well-known/oauth-protected-resource/mcp") return json(res, 200, { resource: "https://mcp.notion.com/mcp", authorization_servers: ["https://auth.example.com"] });
+    if (host === "mcp.notion.com" && url.pathname === "/mcp") {
+      if (!as.token || req.headers.authorization !== `Bearer ${as.token}`) {
+        w.calls.push(`refused ${req.headers.authorization ?? "-"}`);
+        req.resume();
+        return json(res, 401, { error: "unauthorized" }, { "www-authenticate": 'Bearer resource_metadata="https://mcp.notion.com/.well-known/oauth-protected-resource/mcp"' });
+      }
+      return mcp(req, res);
+    }
+    let text = "";
+    req.on("data", (c) => (text += c));
+    req.on("end", () => {
+      if (host === "auth.example.com" && url.pathname === "/.well-known/oauth-authorization-server") {
+        const base = "https://auth.example.com";
+        return json(res, 200, { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, registration_endpoint: `${base}/register`, code_challenge_methods_supported: ["S256"] });
+      }
+      if (host === "auth.example.com" && url.pathname === "/register") { const r = JSON.parse(text); as.registered.push(r); return json(res, 201, { client_id: `client-${as.registered.length}`, redirect_uris: r.redirect_uris }); }
+      if (host === "auth.example.com" && url.pathname === "/token") {
+        const f = Object.fromEntries(new URLSearchParams(text));
+        as.grants.push(f);
+        if (f.grant_type === "authorization_code") {
+          const challenge = as.challenges.get(f.code);
+          as.challenges.delete(f.code);
+          if (!challenge || createHash("sha256").update(f.code_verifier ?? "").digest("base64url") !== challenge) return json(res, 400, { error: "invalid_grant" });
+          return issue(res);
+        }
+        if (f.grant_type === "refresh_token" && f.refresh_token === as.refresh) return issue(res);
+        return json(res, 400, { error: "invalid_grant" });
+      }
+      res.writeHead(404).end();
+    });
+  };
+  return { as, serve };
+}
+
+test("Notion in one step: added on this computer only, open to nobody with every tool closed; signed in at the hub's callback (DCR, PKCE), its tools listed, its token renewed", async (t) => {
+  const w: World = { tools: TOOLS(), answer: "three items", listChanged: false, calls: [] };
+  const n = notion(w);
+  const dns = { "mcp.notion.com": "208.103.161.1", "auth.example.com": "93.184.216.34" };
+  const tls = await tlsServer(Object.keys(dns), n.serve);
+  const dir = tmp("atrium-notion-"), clock = { now: 1_800_000_000_000 }, lines: string[] = [];
+  const store = new Store(join(dir, "atrium.sqlite"));
+  const callbacks = callbackUrls(PORT, undefined);
+  const oauth = new OAuth({ secrets: new Secrets(dir), fetch: tls.fetch(dns), now: () => clock.now, redirects: callbacks, log: (l) => lines.push(l) });
+  const c = new Connections({ store, file: () => ({}), kinds: [], callMs: 5000, fetch: tls.fetch(dns), oauth, log: (l) => lines.push(l) });
+  const uploads = new Uploads({ dir: join(dir, "uploads"), store });
+  const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
+  const login = new Login(join(dir, "login.json"), () => clock.now);
+  login.setPassword("secret-pass-123");
+  login.setOpen(true);
+  const twoStep = bindTwoStep(login, () => clock.now);
+  const away = login.signIn("secret-pass-123", { code: twoStep.code() })!, here = login.signIn("secret-pass-123", { here: true })!;
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections: c, interfaces: () => OWN, oauth, callbacks, now: () => clock.now });
+  t.after(() => { c.close(); tls.close(); store.close(); });
+  const HERE = { from: "127.0.0.1", host: `127.0.0.1:${PORT}` };
+
+  // Added: from the NAS, signed in with two-step verification, refused; on this computer, a remote connection to Notion's address.
+  const far = await ask(server, { path: "/api/connections", from: NAS, host: `10.0.1.3:${PORT}`, cookie: away, body: { source: "preset:notion" } });
+  assert.equal(far.status, 403);
+  assert.equal(c.list.length, 0, "nothing was added from elsewhere");
+  const made = await ask(server, { ...HERE, path: "/api/connections", cookie: here, body: { source: "preset:notion" } });
+  assert.equal(made.status, 200, JSON.stringify(made.json));
+  const added = made.json.connections[0];
+  assert.deepEqual([added.name, added.source, added.preset, added.remote.url, added.remote.transport, added.category, added.auth], ["notion", "remote:notion", "notion", "https://mcp.notion.com/mcp", "http", "docs", "oauth"]);
+  assert.ok(added.remote.oauth, "signed in with OAuth");
+  assert.deepEqual([added.everyone, added.offices, added.tools], [false, [], []], "open to nobody, every tool closed");
+  assert.equal(added.signedIn, false);
+  assert.equal(added.authError?.kind, "missing", "not signed in yet: its card offers to");
+  assert.deepEqual(made.json.directory.flatMap((g: any) => g.entries).filter((e: any) => e.action === "preset:notion").map((e: any) => e.setup), ["one-click"]);
+  // Another one is named after it, not taken for the first.
+  assert.equal((await ask(server, { ...HERE, path: "/api/connections", cookie: here, body: { source: "preset:notion" } })).json.connections[1].name, "notion-2");
+  await c.remove(c.list[1].id);
+
+  // Signed in at the hub's own callback: a ticket, /oauth/start, Notion's page (a client registered on the fly, PKCE), /oauth/callback.
+  const ticket = await ask(server, { ...HERE, path: "/api/connections/oauth/ticket", cookie: here, body: { id: added.id } });
+  assert.equal(ticket.status, 200, JSON.stringify(ticket.json));
+  const start = new URL(ticket.json.start);
+  const started = await ask(server, { ...HERE, path: start.pathname + start.search });
+  assert.equal(started.status, 302);
+  const page = new URL(started.headers.location);
+  assert.equal(page.origin + page.pathname, "https://auth.example.com/authorize");
+  assert.deepEqual(n.as.registered.map((r) => r.redirect_uris), [[`http://127.0.0.1:${PORT}/oauth/callback`]], "a client registered for the hub's callback");
+  assert.equal(page.searchParams.get("client_id"), "client-1");
+  assert.equal(page.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(page.searchParams.get("redirect_uri"), `http://127.0.0.1:${PORT}/oauth/callback`);
+  n.as.challenges.set("code-CANARY-1", page.searchParams.get("code_challenge")!);
+  const cookie = /atrium_oauth=([^;]*)/.exec(started.headers["set-cookie"])![1];
+  const back = await ask(server, { ...HERE, path: `/oauth/callback?code=code-CANARY-1&state=${encodeURIComponent(page.searchParams.get("state")!)}`, more: `atrium_oauth=${cookie}` });
+  assert.equal(back.status, 302);
+  assert.equal(back.headers.location, "/connect");
+  assert.deepEqual(n.as.grants.map((g) => g.grant_type), ["authorization_code"]);
+  assert.match(n.as.grants[0].code_verifier, /^[\w-]{43,128}$/);
+  assert.equal(c.list[0].signedIn, true);
+
+  // Its tools listed with the token; still all closed, what it says of them (readOnlyHint) not believed.
+  const tested = await c.test(added.id);
+  assert.equal(tested.authError, undefined);
+  assert.deepEqual(tested.known.map((x) => x.name), ["list_items", "get_item", "delete_item"]);
+  assert.equal(tested.known.find((x) => x.name === "delete_item")!.reads, false, "readOnlyHint is not taken on trust");
+  assert.deepEqual([tested.tools, tested.offices, tested.everyone], [[], [], false]);
+  assert.ok(w.calls.includes("tools/list Bearer at-CANARY-1"), w.calls.join("\n"));
+
+  // An hour on, the token is renewed with the refresh token before it is sent, and the new one is used.
+  clock.now += 3600_000;
+  await c.test(added.id);
+  assert.deepEqual(n.as.grants.map((g) => g.grant_type), ["authorization_code", "refresh_token"]);
+  assert.equal(n.as.grants[1].refresh_token, "rt-CANARY-1");
+  assert.ok(w.calls.includes("tools/list Bearer at-CANARY-2"), w.calls.join("\n"));
+  assert.ok(!lines.join("\n").match(/CANARY/), "no token or code in the log");
 });

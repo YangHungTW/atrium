@@ -322,6 +322,15 @@ function signInAgain(c) {
   if (!x?.signIn) return null;
   const first = c.remote?.oauth && !c.signedIn ? "Sign in" : "Sign in again";
   const note = cardNotes.get(c.id), refused = note?.signin ? h("div", { class: "note bad small signin-error", role: "alert" }, note.text) : null;
+  // A remote server signed in with OAuth: at the hub's own callback, with a ticket (o2), here, or from elsewhere when the hub says it can be.
+  const viaTicket = () => act(c.id, () => api("/api/connections/oauth/ticket", { id: c.id }).then((r) => { location.assign(r.start); return new Promise(() => {}); }).catch(signInRefused), null);
+  if (c.remote?.oauth && (D.local || c.offsite === "ok")) {
+    return h("div", { class: "signin-top" },
+      h("div", { class: "row" },
+        h("button", { class: c.authError || !c.signedIn ? "small primary" : "small", disabled: busy === c.id, onclick: viaTicket }, busy === c.id ? "Working…" : first),
+        h("span", { class: "muted small" }, "The service's own page opens; once you allow it, you come back here.")),
+      refused);
+  }
   if (!D.local) {
     if (!c.authError && c.source !== "kind:line") return null;
     const tapped = () => { cardNotes.set(c.id, { bad: true, signin: true, text: tr("Nothing was sent: this page is not open on the Mac that runs Atrium. Open " + localAddress() + " on that Mac, then press Sign in again there.") }); render(); focusCardNote(c.id, ".signin-error"); };
@@ -580,6 +589,26 @@ function offer(x) {
  * A remote MCP server by its https address: a third party's, so every tool starts closed and
  * what it says of its own tools is not believed. Added on the Mac that runs Atrium only.
  */
+/** The old ways of connecting a service the hub now connects in one step (a preset): kept, under "Other ways to connect". */
+const OTHER_WAYS = new Set(["kind:notion"]);
+
+/**
+ * A service connected in one step (directory: one-click, preset:<id>): its own remote server,
+ * open to nobody with every tool closed; signed in on its own page afterwards (Sign in on its card).
+ */
+function presetOffer(e) {
+  const source = e.action, id = source.slice("preset:".length);
+  const mine = D.connections.filter((c) => c.preset === id).length;
+  const add = () => act(source, () => api("/api/connections", { source }).then((r) => { const made = r.connections.at(-1); if (made) shown.add(made.id); return r; }), "Connected, with every tool closed. Press Sign in on its card, then choose who may use it and which tools are open.");
+  return h("section", { class: "card preset-offer", "data-preset": id },
+    h("div", { class: "row" }, h("h2", {}, e.label), mine ? pill(tr(mine + " connected"), "ok") : null),
+    h("div", { class: "muted small" }, "Its own service, signed in on its own page: nothing to copy or paste. It starts open to no office, with every tool closed until you open it."),
+    h("ol", { class: "muted small" }, e.steps.map((s) => h("li", {}, s))),
+    D.local
+      ? h("div", { class: "row" }, h("button", { class: "primary", disabled: busy === source, onclick: add }, busy === source ? "Connecting…" : "Connect"))
+      : h("div", { class: "row" }, offButtons(["Connect"], "Connecting a service is done on the Mac that runs Atrium (" + (D?.computer || "") + "): on that Mac open " + localAddress())));
+}
+
 function remoteOffer() {
   const key = (f) => "r-" + f, val = (f) => drafts.get(key(f)) || "";
   const input = (f, label, type = "text") => {
@@ -1066,8 +1095,14 @@ function render() {
         h("h3", {}, "Connected"),
         D.connections.length ? D.connections.map(connection) : h("div", { class: "card muted" }, "Nothing is connected yet."),
         h("h3", { style: "margin-top:10px" }, "Can be connected"),
-        D.catalog.map(offer),
+        (D.directory || []).flatMap((g) => g.entries).filter((e) => e.action.startsWith("preset:") && e.setup === "one-click").map(presetOffer),
+        D.catalog.filter((x) => !OTHER_WAYS.has(x.source)).map(offer),
         remoteOffer(),
+        D.catalog.some((x) => OTHER_WAYS.has(x.source))
+          ? h("details", { class: "card other-ways" }, h("summary", {}, h("h2", {}, "Other ways to connect")),
+            h("div", { class: "muted small" }, "The older way of connecting these: a key copied from the service, with its connector run on this Mac."),
+            D.catalog.filter((x) => OTHER_WAYS.has(x.source)).map(offer))
+          : null,
         h("h3", { style: "margin-top:10px" }, "From a plugin"),
         fromPlugin(),
         installedPlugins(),

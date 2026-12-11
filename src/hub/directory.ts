@@ -26,6 +26,17 @@ export interface DirectoryEntry {
 
 export interface DirectoryGroup { category: Category; entries: DirectoryEntry[] }
 
+/**
+ * The remote servers the hub knows by name (POST /api/connections {source: "preset:<id>"}): their
+ * own https address, signed in with OAuth (the client registered on the fly, with PKCE), open to
+ * no office and with every tool closed until the user opens them.
+ */
+export const PRESETS = {
+  notion: { label: "Notion", url: "https://mcp.notion.com/mcp", category: "docs" as Category },
+} as const;
+export type PresetId = keyof typeof PRESETS;
+export const presetOf = (source: string): PresetId | undefined => (source.startsWith("preset:") && Object.hasOwn(PRESETS, source.slice(7)) ? (source.slice(7) as PresetId) : undefined);
+
 /** The order the groups are shown in, whatever is listed. */
 const ORDER: Category[] = ["mail", "calendar-files", "docs", "code", "chat", "other"];
 export const STEPS: [string, string, string] = ["Choose the service", "Allow access", "Choose the offices"];
