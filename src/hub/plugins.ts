@@ -9,9 +9,15 @@
 // user updates on this Mac. Updating closes every tool of a connection whose address, headers or
 // sign-in changed and asks for its values or sign-in again; a server the plugin no longer has is
 // disconnected, not removed. A plugin added at a commit SHA (not a branch or tag) is locked.
+//
+// Each skill ticked is kept in the plugin's record (its SKILL.md text, the commit it was read at,
+// its path), under a name no other skill has: a skill is never replaced. An office is given a
+// plugin's skills when the plugin's connection is open to it (a plugin of skills alone: when the
+// office is ticked on its card); agents are told they are a third party's text. An update takes a
+// changed skill only when ticked; removing a plugin takes its skills and its connections with it.
 import { createHash, randomBytes } from "node:crypto";
 import { SHA, readGithubPlugin, githubPlace } from "./github.ts";
-import { PluginRefused, clean, type PluginPreview, type PluginVariable, type RemotePlan } from "./plugin.ts";
+import { PluginRefused, SKILL_NAME, clean, type PluginPreview, type PluginSkill, type PluginVariable, type RemotePlan } from "./plugin.ts";
 import { previewFolder } from "./plugin-folder.ts";
 import type { SafeFetch } from "./safe-net.ts";
 
@@ -36,6 +42,29 @@ export interface InstalledServer {
   removed?: number;
 }
 
+/** A skill added from a plugin: its text as it was at `sha`, under the name it has in the office. */
+export interface InstalledSkill {
+  /** Its name in the office: the plugin's own, or the one the user gave it instead. */
+  name: string;
+  /** What the plugin calls it. */
+  origName: string;
+  /** skills/<dir>/SKILL.md in the plugin. */
+  path: string;
+  /** The commit (or a folder's digest) its text was read at: an update not taken for it keeps the old. */
+  sha: string;
+  description: string;
+  body: string;
+  addedAt: number;
+}
+
+/** A plugin's skill as agents and the skills page are given it: a third party's text, and where it came from. */
+export interface PluginSkillView {
+  name: string;
+  description: string;
+  body: string;
+  from: { plugin: string; pluginName: string; sha: string; path: string; url: string };
+}
+
 export interface InstalledPlugin {
   id: string;
   source: PluginSource;
@@ -46,6 +75,15 @@ export interface InstalledPlugin {
   servers: InstalledServer[];
   /** Every remote server the plugin had at `sha`, ticked or not: what an update adds is told from it. */
   offered?: string[];
+  /** The skills added from it. */
+  skills?: InstalledSkill[];
+  /** Every skill the plugin had at `sha` (its path), ticked or not. */
+  offeredSkills?: string[];
+  /**
+   * Who may use its skills when it has no connection (a plugin of skills alone): these offices,
+   * as ticked on its card; none at first. A plugin with connections goes by them instead.
+   */
+  offices?: string[];
   addedAt: number;
   checkedAt?: number;
   latestSha?: string;
@@ -68,6 +106,11 @@ export interface PluginDiff {
     /** Values to fill in now and not before. */
     variables?: string[];
   }[];
+  /**
+   * Its skills: new to it (`added`, by path), gone from it (`removed`, by name in the office) and
+   * changed (`changed`, by name). Only when there is one of them.
+   */
+  skills?: { added: string[]; removed: string[]; changed: string[] };
 }
 
 export interface PluginCheck {
@@ -81,6 +124,8 @@ export interface PluginCheck {
   diff?: PluginDiff;
   /** What each changed server asks to be filled in when updating: the values it had are not carried to what changed. */
   fill?: { server: string; variables: PluginVariable[] }[];
+  /** The newer text of each skill added or changed, for the user to read before taking it. */
+  skills?: PluginSkill[];
 }
 
 /** What a plugin is added from: a GitHub URL with the commit its preview was read at, or a folder on this Mac. */
@@ -91,7 +136,9 @@ export interface RemoteMaker {
   addRemote(input: { name: string; url: string; transport: "http" | "sse"; headers?: Record<string, string>; oauth?: { scopes?: string[] }; plugin?: { id: string; server: string } }): Promise<string>;
   replan(id: string, input: { url: string; transport: "http" | "sse"; headers?: Record<string, string>; oauth?: { scopes?: string[] } }): Promise<unknown>;
   disconnect(id: string): unknown;
-  remove(ref: string): void;
+  remove(ref: string): unknown;
+  /** The connections open to an office now (enabled, a tool open): whose plugin's skills it is given. */
+  for?(officeId: string): { remote?: { plugin?: { id: string } } }[];
 }
 
 interface Store {
@@ -153,6 +200,23 @@ function changeOf(server: string, was: ServerPlan, now: ServerPlan): PluginDiff[
   if (variables.length) c.variables = variables;
   return Object.keys(c).length > 1 ? c : undefined;
 }
+
+/** The skills ticked to add, as the page sends them: each by its path in the plugin and the name it is to have. */
+function skillPicks(given: unknown): { path: string; name: string }[] {
+  if (given === undefined) return [];
+  if (!Array.isArray(given)) throw new PluginRefused("skills 要是勾選的清單");
+  return given.map((x) => ({ path: String(x?.path ?? ""), name: String(x?.name ?? "").trim() }));
+}
+
+/** Where a skill's SKILL.md is, for the user to open: on GitHub at its commit, or in the folder. */
+function skillUrl(p: InstalledPlugin, s: InstalledSkill): string {
+  if (p.source.kind === "folder") return `${p.source.path.replace(/\/+$/, "")}/${s.path}`;
+  const { owner, repo, subdir } = p.source;
+  return `https://github.com/${owner}/${repo}/blob/${s.sha}/${[subdir, s.path].filter(Boolean).map((x) => x.split("/").map(encodeURIComponent).join("/")).join("/")}`;
+}
+
+/** It has a connection still (a server not removed by an update): its skills go where those go. */
+const connected = (p: InstalledPlugin) => p.servers.some((s) => !s.removed);
 
 export class Plugins {
   #store: Store;
@@ -239,7 +303,7 @@ export class Plugins {
    * the preview (`digest`); each server named becomes a remote connection with what the user
    * typed for its variables. All or nothing: a server that cannot be added takes back the others.
    */
-  async add(input: { from?: PluginFrom; digest?: string; servers?: unknown; fields?: Record<string, unknown> }): Promise<InstalledPlugin> {
+  async add(input: { from?: PluginFrom; digest?: string; servers?: unknown; skills?: unknown; fields?: Record<string, unknown>; taken?: string[] }): Promise<InstalledPlugin> {
     if (!input.from || typeof input.from !== "object") throw new PluginRefused("要說明從哪裡加入（GitHub 網址或資料夾）");
     const { preview, source, sha } = await this.#readAgain(input.from);
     if (digestOf(preview) !== String(input.digest ?? "")) throw new PluginRefused("預覽之後這個 plugin 的內容變了，請重新預覽再加入");
@@ -247,10 +311,12 @@ export class Plugins {
     if (this.list.some((p) => same(p.source) === same(source))) throw new PluginRefused(`「${preview.displayName}」已經加入過了`);
 
     const names = Array.isArray(input.servers) ? [...new Set(input.servers.map(String))] : [];
-    if (!names.length) throw new PluginRefused("請至少勾選一個要加入的遠端 MCP");
+    const picks = skillPicks(input.skills);
+    if (!names.length && !picks.length) throw new PluginRefused("請至少勾選一個要加入的遠端 MCP 或 skill");
     const chosen: RemotePlan[] = names.map((n) => preview.servers.find((s) => s.name === n) ?? (() => { throw new PluginRefused(`這個 plugin 沒有「${clean(n, 64)}」這個遠端 MCP`); })());
     const typed = typedOf(input.fields);
     const plans = chosen.map((s) => ({ server: s, ...this.#filled(s, typed) }));
+    const skills = this.#skillsTaken(preview, picks, sha, input.taken ?? []);
 
     const id = randomBytes(4).toString("hex");
     const made: InstalledServer[] = [];
@@ -268,10 +334,67 @@ export class Plugins {
       for (const m of made) { try { this.#connections.remove(m.connectionId); } catch {} }
       throw err;
     }
-    const record: InstalledPlugin = { id, source, sha, name: preview.name, displayName: preview.displayName, servers: made, offered: preview.servers.map((s) => s.name), addedAt: Date.now() };
+    const record: InstalledPlugin = {
+      id, source, sha, name: preview.name, displayName: preview.displayName, servers: made, offered: preview.servers.map((s) => s.name),
+      ...(skills.length ? { skills } : {}), offeredSkills: preview.skills.map((s) => s.path), addedAt: Date.now(),
+    };
     this.#store.set("plugins", [...this.list, record]);
-    this.#log(`[plugin ${preview.name}] added at ${sha.slice(0, 12)}: ${made.map((m) => `${m.name} (connection ${m.connectionId})`).join(", ")}`);
+    this.#log(`[plugin ${preview.name}] added at ${sha.slice(0, 12)}: ${[...made.map((m) => `${m.name} (connection ${m.connectionId})`), ...skills.map((k) => `skill ${k.name}`)].join(", ")}`);
     return record;
+  }
+
+  /** Every skill name a plugin added has in the office. */
+  get skillNames(): string[] {
+    return this.list.flatMap((p) => (p.skills ?? []).map((k) => k.name));
+  }
+
+  /**
+   * The skills ticked, as they will be kept: each one the preview has and can use, under a name
+   * the office takes and nobody has (`taken`: the hub's own skills; those of every plugin too).
+   * Refused as a whole, before anything is made: a skill is never replaced.
+   */
+  #skillsTaken(preview: PluginPreview, picks: { path: string; name: string }[], sha: string, taken: string[], also: string[] = this.skillNames): InstalledSkill[] {
+    const used = new Set([...taken, ...also]), at = Date.now(), out: InstalledSkill[] = [];
+    for (const pick of picks) {
+      const s = preview.skills.find((x) => x.path === pick.path);
+      if (!s) throw new PluginRefused(`這個 plugin 沒有「${clean(pick.path, 120)}」這個 skill`);
+      if (!s.usable) throw new PluginRefused(`skill「${s.name}」不能加入：${s.why ?? ""}`);
+      if (!SKILL_NAME.test(pick.name)) throw new PluginRefused(`skill 名稱「${clean(pick.name, 60)}」只能用小寫英文、數字和 -，最多 40 字`);
+      if (used.has(pick.name)) throw new PluginRefused(`已經有叫「${pick.name}」的 skill，請改名再加入（不會覆蓋原本的）`);
+      used.add(pick.name);
+      out.push({ name: pick.name, origName: s.name, path: s.path, sha, description: s.description, body: s.body, addedAt: at });
+    }
+    return out;
+  }
+
+  /** The skills of the plugins `officeId` may use (all of them, with none given): a third party's text, with where it came from. */
+  skills(officeId?: string): PluginSkillView[] {
+    const open = officeId === undefined ? undefined : new Set((this.#connections.for?.(officeId) ?? []).map((c) => c.remote?.plugin?.id).filter(Boolean));
+    return this.list.flatMap((p) => {
+      if (open && !(connected(p) ? open.has(p.id) : (p.offices ?? []).includes(officeId!))) return [];
+      return (p.skills ?? []).map((k) => ({ name: k.name, description: k.description, body: k.body, from: { plugin: p.id, pluginName: p.displayName || p.name, sha: k.sha, path: k.path, url: skillUrl(p, k) } }));
+    });
+  }
+
+  /** The offices a plugin of skills alone opens them to, as ticked on its card. One with connections goes by them. */
+  setOffices(id: string, offices: unknown): InstalledPlugin {
+    const p = this.#find(id);
+    if (connected(p)) throw new PluginRefused("這個 plugin 有連線：它的 skill 開放給能用那些連線的 office，請在連線上設定");
+    if (!Array.isArray(offices)) throw new PluginRefused("offices 要是 office 的清單");
+    const plugin = { ...p, offices: [...new Set(offices.map(String))] };
+    this.#keep(plugin);
+    return plugin;
+  }
+
+  /** Take a plugin away: its record, its skills, and the connections it made (an OAuth sign-in revoked with each). */
+  async remove(id: string): Promise<InstalledPlugin> {
+    const p = this.#find(id);
+    for (const s of p.servers) {
+      try { await this.#connections.remove(s.connectionId); } catch (err: any) { this.#log(`[plugin ${p.name}] connection ${s.connectionId}: ${String(err?.message ?? err).slice(0, 200)}`); }
+    }
+    this.#store.set("plugins", this.list.filter((x) => x.id !== p.id));
+    this.#log(`[plugin ${p.name}] removed, with ${p.servers.length} connection(s) and ${(p.skills ?? []).length} skill(s)`);
+    return p;
   }
 
   /** What each server of the plugin was at its commit: kept when it was added, read again at that commit otherwise. */
@@ -288,7 +411,9 @@ export class Plugins {
     const { plans, offered } = await this.#plansOf(p);
     const kept = p.servers.filter((s) => !s.removed);
     const has = new Set(now.servers.map((s) => s.name));
+    const skills = this.#skillDiff(p, now);
     return {
+      ...(skills ? { skills } : {}),
       added: now.servers.map((s) => s.name).filter((n) => !offered.includes(n) && !kept.some((s) => s.name === n)),
       removed: kept.map((s) => s.name).filter((n) => !has.has(n)),
       changed: kept.flatMap((s) => {
@@ -297,6 +422,21 @@ export class Plugins {
         return c ? [c] : [];
       }),
     };
+  }
+
+  /**
+   * How its skills differ: one the plugin did not have (by path), one it has no more (by name), and
+   * one whose text or description changed (by name). One it has now and cannot be used is left as it was.
+   */
+  #skillDiff(p: InstalledPlugin, now: PluginPreview): PluginDiff["skills"] {
+    const mine = p.skills ?? [], had = new Set([...(p.offeredSkills ?? []), ...mine.map((k) => k.path)]);
+    const at = (path: string) => now.skills.find((s) => s.path === path);
+    const d = {
+      added: now.skills.filter((s) => s.usable && !had.has(s.path)).map((s) => s.path),
+      removed: mine.filter((k) => !at(k.path)).map((k) => k.name),
+      changed: mine.filter((k) => { const s = at(k.path); return s?.usable && (s.body !== k.body || s.description !== k.description); }).map((k) => k.name),
+    };
+    return d.added.length || d.removed.length || d.changed.length ? d : undefined;
   }
 
   /** Where the plugin is now: the commit its ref points to (GitHub), or what the folder reads. */
@@ -328,7 +468,9 @@ export class Plugins {
     if (latest.sha === p.sha) return { id: p.id, sha: p.sha, locked: false, upToDate: true, latestSha: latest.sha, checkedAt };
     const diff = await this.#diff(p, latest.preview);
     const fill = diff.changed.map((c) => ({ server: c.server, variables: latest.preview.servers.find((s) => s.name === c.server)?.variables ?? [] })).filter((f) => f.variables.length);
-    return { id: p.id, sha: p.sha, locked: false, upToDate: false, latestSha: latest.sha, checkedAt, diff, fill };
+    const paths = new Set([...(diff.skills?.added ?? []), ...(p.skills ?? []).filter((k) => diff.skills?.changed.includes(k.name)).map((k) => k.path)]);
+    const skills = latest.preview.skills.filter((s) => paths.has(s.path));
+    return { id: p.id, sha: p.sha, locked: false, upToDate: false, latestSha: latest.sha, checkedAt, diff, fill, ...(skills.length ? { skills } : {}) };
   }
 
   /**
@@ -338,7 +480,7 @@ export class Plugins {
    * again. A server the plugin no longer has is disconnected, not removed; one new to the plugin
    * is not added here.
    */
-  async update(input: { id?: unknown; sha?: unknown; fields?: Record<string, unknown> }): Promise<{ plugin: InstalledPlugin; diff: PluginDiff; again: { server: string; connectionId: string; fill: string[]; signIn: boolean }[] }> {
+  async update(input: { id?: unknown; sha?: unknown; fields?: Record<string, unknown>; skills?: { accept?: unknown; add?: unknown }; taken?: string[] }): Promise<{ plugin: InstalledPlugin; diff: PluginDiff; again: { server: string; connectionId: string; fill: string[]; signIn: boolean }[] }> {
     const p = this.#find(String(input.id ?? ""));
     const sha = String(input.sha ?? "").toLowerCase();
     if (lockedAt(p)) throw new PluginRefused("這個 plugin 已鎖定在一個 commit，不會更新");
@@ -354,6 +496,15 @@ export class Plugins {
     }
     const diff = await this.#diff(p, now);
     const typed = typedOf(input.fields);
+    // Skills: a changed one taken only when ticked (the old text and commit stay otherwise), one
+    // new to the plugin added only when ticked, one gone from it removed with the update.
+    const accept = new Set(Array.isArray(input.skills?.accept) ? input.skills.accept.map(String) : []);
+    for (const name of accept) if (!diff.skills?.changed.includes(name)) throw new PluginRefused(`skill「${clean(name, 60)}」這次沒有變動，不能更新`);
+    const picks = skillPicks(input.skills?.add);
+    for (const x of picks) if (!diff.skills?.added.includes(x.path)) throw new PluginRefused(`「${clean(x.path, 120)}」不是這次新增的 skill`);
+    const others = this.list.filter((x) => x.id !== p.id).flatMap((x) => (x.skills ?? []).map((k) => k.name));
+    const kept = (p.skills ?? []).filter((k) => !diff.skills?.removed.includes(k.name));
+    const added = this.#skillsTaken(now, picks, sha, input.taken ?? [], [...others, ...kept.map((k) => k.name)]);
     // Everything is checked before anything is changed.
     const plans = diff.changed.map((c) => {
       const server = now.servers.find((s) => s.name === c.server)!;
@@ -376,9 +527,17 @@ export class Plugins {
       const is = now.servers.find((x) => x.name === s.name);
       return is ? { ...s, plan: planOf(is) } : s;
     });
-    const plugin: InstalledPlugin = { ...this.#find(p.id), sha, servers, offered: now.servers.map((s) => s.name), displayName: now.displayName, latestSha: sha, checkedAt: at };
+    const skills = [
+      ...kept.map((k) => {
+        const s = accept.has(k.name) ? now.skills.find((x) => x.path === k.path) : undefined;
+        return s ? { ...k, sha, description: s.description, body: s.body } : k;
+      }),
+      ...added,
+    ];
+    const plugin: InstalledPlugin = { ...this.#find(p.id), sha, servers, offered: now.servers.map((s) => s.name), skills, offeredSkills: now.skills.map((s) => s.path), displayName: now.displayName, latestSha: sha, checkedAt: at };
     this.#keep(plugin);
-    this.#log(`[plugin ${p.name}] updated from ${p.sha.slice(0, 12)} to ${sha.slice(0, 12)}: ${diff.changed.length} changed (tools closed), ${diff.removed.length} disconnected`);
+    this.#log(`[plugin ${p.name}] updated from ${p.sha.slice(0, 12)} to ${sha.slice(0, 12)}: ${diff.changed.length} changed (tools closed), ${diff.removed.length} disconnected` +
+      (diff.skills ? `; skills: ${accept.size} taken, ${added.length} added, ${diff.skills.removed.length} removed` : ""));
     return { plugin, diff, again };
   }
 }

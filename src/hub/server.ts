@@ -447,6 +447,17 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       ...boot, impact: restartImpact(),
     };
   };
+  /** Every skill name in use: the user's own and those added from plugins. A plugin's skill takes none of them. */
+  const skillsTaken = () => [...hub.skills.map((k) => k.name), ...(deps.plugins?.skillNames ?? [])];
+  /**
+   * The memory and the skills, for the skills page: the user's own, and those added from plugins
+   * (a third party's text) with where each came from and the offices that are given it now.
+   */
+  const memoryView = () => {
+    const offices = hub.offices.filter((o) => !o.group).map((o) => ({ name: o.name, has: new Set((deps.plugins?.skills(o.id) ?? []).map((k) => k.name)) }));
+    const pluginSkills = (deps.plugins?.skills() ?? []).map((k) => ({ ...k, offices: offices.filter((o) => o.has.has(k.name)).map((o) => o.name) }));
+    return { memory: hub.memory, skills: hub.skills, pluginSkills };
+  };
   const withoutUrl = <T extends { url?: string }>(now: T): T => { const { url: _, ...rest } = now; return rest as T; };
   const connectView = (req: IncomingMessage, local: boolean) => ({
     local,
@@ -531,7 +542,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       case "answer_question": return hub.answerQuestion(agentId, String(args.question_id ?? ""), String(args.text ?? ""));
       case "answer_user": return hub.answerUser(agentId, String(args.text ?? ""), args.quiet === true, { summary: args.summary, tags: args.tags, needs: args.needs, undone: args.undone });
       case "remember": return hub.remember(agentId, String(args.text ?? ""), args.scope ? String(args.scope) : undefined, args.replace === true);
-      case "read_skill": return hub.readSkill(String(args.name ?? ""));
+      case "read_skill": return hub.readSkill(String(args.name ?? ""), officeOf(agentId));
       case "save_skill": return hub.saveSkillBy(agentId, String(args.name ?? ""), String(args.description ?? ""), String(args.body ?? ""));
       case "create_post": return hub.createPost(agentId, String(args.name ?? ""), String(args.goal ?? ""), typeof args.office === "string" ? args.office : undefined);
       case "give_to_post": return hub.giveToPost(agentId, String(args.post ?? ""), String(args.request ?? ""));
@@ -774,7 +785,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         const before = Number(url.searchParams.get("before"));
         return json(res, 200, hub.handoffsView({ office: url.searchParams.get("office") || undefined, before: Number.isFinite(before) && before > 0 ? before : undefined, limit: Number(url.searchParams.get("limit")) || 30 }));
       }
-      if (req.method === "GET" && url.pathname === "/api/memory") return json(res, 200, { memory: hub.memory, skills: hub.skills });
+      if (req.method === "GET" && url.pathname === "/api/memory") return json(res, 200, memoryView());
       if (req.method === "GET" && url.pathname === "/api/state") {
         const s = hub.snapshot();
         return json(res, 200, {
@@ -834,9 +845,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       // Routines: an instruction a manager is given every day at a time.
       if (name === "read") return json(res, 200, { read: hub.markRead(body.ids), before: hub.readBefore });
       if (name === "routines" && id === "run") { hub.runRoutines(new Date(), String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
-      if (name === "memory") { hub.setMemory(String(body.scope ?? ""), String(body.text ?? "")); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
-      if (name === "skills" && id === "remove") { hub.removeSkill(String(body.name ?? "")); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
-      if (name === "skills") { hub.saveSkill({ name: body.name, description: body.description, body: body.body }); return json(res, 200, { memory: hub.memory, skills: hub.skills }); }
+      if (name === "memory") { hub.setMemory(String(body.scope ?? ""), String(body.text ?? "")); return json(res, 200, memoryView()); }
+      if (name === "skills" && id === "remove") { hub.removeSkill(String(body.name ?? "")); return json(res, 200, memoryView()); }
+      if (name === "skills") { hub.saveSkill({ name: body.name, description: body.description, body: body.body }); return json(res, 200, memoryView()); }
       if (name === "routines" && id === "remove") { hub.removeRoutine(String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
       if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, name: typeof body.name === "string" ? body.name : undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled, reminded: body.reminded === true }); return json(res, 200, { routines: hub.routines }); }
       // Offices: make or change one (no id: a new one), or close one.
@@ -844,17 +855,36 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       // with the user's own sign-in. From elsewhere, signed in: turned off and on, disconnected, and who uses it and which tools are open
       // made narrower; from this computer's own network also wider, and reconnected (noUpdate).
       // A plugin in a folder of this Mac, previewed: what it would add, what it leaves out and why (this computer only, see above).
-      if (name === "plugins" && id === "preview") { const preview = previewFolder(String(body.path ?? "")); return json(res, 200, { preview, digest: digestOf(preview) }); }
+      // With a preview, the skill names already in use (`taken`, not part of what adding checks): a skill of the plugin is renamed before it is ticked.
+      if (name === "plugins" && id === "preview") { const preview = previewFolder(String(body.path ?? "")); return json(res, 200, { preview, digest: digestOf(preview), taken: skillsTaken() }); }
       // An added plugin's newer version: looked for and told how it differs (check); taken only when the user presses update, on this Mac.
-      if (name === "plugins" && (id === "github-preview" || id === "add" || id === "check" || id === "update")) {
+      // Removing one takes its skills and the connections it made with it; who may use the skills of one without connections is ticked on its card.
+      if (name === "plugins" && ["github-preview", "add", "check", "update", "remove", "offices"].includes(id)) {
         if (!deps.plugins) return json(res, 400, { error: "no plugins configured" });
-        if (id === "github-preview") return json(res, 200, await deps.plugins.githubPreview(String(body.url ?? "")));
+        if (id === "github-preview") {
+          const got = await deps.plugins.githubPreview(String(body.url ?? ""));
+          return json(res, 200, "preview" in got ? { ...got, taken: skillsTaken() } : got);
+        }
         if (id === "check") return json(res, 200, await deps.plugins.check(String(body.id ?? "")));
         if (id === "update") {
-          const updated = await deps.plugins.update({ id: body.id, sha: body.sha, fields: body.fields });
+          const updated = await deps.plugins.update({ id: body.id, sha: body.sha, fields: body.fields, skills: body.skills, taken: hub.skills.map((k) => k.name) });
           return json(res, 200, { updated, ...connectView(req, local) });
         }
-        const added = await deps.plugins.add({ from: body.from, digest: body.digest, servers: body.servers, fields: body.fields });
+        if (id === "remove") {
+          const removed = await deps.plugins.remove(String(body.id ?? ""));
+          return json(res, 200, { removed: removed.id, ...connectView(req, local) });
+        }
+        if (id === "offices") {
+          const offices = Array.isArray(body.offices) ? body.offices.map(String) : body.offices;
+          if (Array.isArray(offices)) {
+            if (offices.some((o: string) => hub.offices.find((x) => x.id === o)?.group)) return json(res, 400, { error: "群組不能直接授權，請勾選底下的崗位" });
+            const unknown = offices.find((o: string) => !hub.offices.some((x) => x.id === o));
+            if (unknown !== undefined) return json(res, 400, { error: `沒有這個 office：${unknown}` });
+          }
+          const plugin = deps.plugins.setOffices(String(body.id ?? ""), offices);
+          return json(res, 200, { plugin, ...connectView(req, local) });
+        }
+        const added = await deps.plugins.add({ from: body.from, digest: body.digest, servers: body.servers, skills: body.skills, fields: body.fields, taken: hub.skills.map((k) => k.name) });
         return json(res, 200, { added, ...connectView(req, local) });
       }
       if (name === "connections") {
@@ -993,6 +1023,8 @@ function startMain(): void {
     store,
     uploads,
     connections: (officeId) => connections.briefing(officeId),
+    // The skills added from plugins: an office is given those of the plugins whose connections are open to it.
+    pluginSkills: (officeId) => plugins.skills(officeId),
     reach: (officeId) => connections.for(officeId).map((c) => c.name),
     authErrors: () => connections.authErrors,
     hubUrl,
