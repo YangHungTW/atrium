@@ -10,31 +10,8 @@
 <link rel="manifest" href="/m/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <title>Atrium</title>
+<link rel="stylesheet" href="/ui/theme.css">
 <style>
-:root {
-  color-scheme: dark;
-  --bg: #07090f; --card: #0d1220; --card2: #121a2e; --line: #1f2a48; --line2: #2a3760;
-  --text: #e8edf7; --muted: #8a9bbb; --dim: #6f7d99;
-  --work: #53e3f0; --work-bg: #0e3a44; --check: #4ee39a; --check-bg: #123a2a;
-  --wait: #ff5d73; --wait-bg: #3a1220; --wait-card: #1a0f17; --wait-line: #5a1f2c;
-  --plan: #a99bff; --plan-bg: #221d45;
-  --mono: ui-monospace, "SF Mono", Menlo, monospace;
-}
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --bg: #f3f5fa; --card: #ffffff; --card2: #f6f8fc; --line: #dde3ef; --line2: #c9d2e4;
-    --text: #141a2a; --muted: #5a6683; --dim: #8390ab;
-    --work: #0a8fa0; --work-bg: #dcf5f8; --check: #13824f; --check-bg: #ddf3e8;
-    --wait: #d62845; --wait-bg: #fde4e8; --wait-card: #fff5f6; --wait-line: #f3b5c0;
-    --plan: #5b47d6; --plan-bg: #ebe8fd;
-  }
-}
-* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif; }
-button, textarea, select, input { font: inherit; color: inherit; }
-button { cursor: pointer; }
-.mono { font-family: var(--mono); }
 header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   padding: max(10px, env(safe-area-inset-top)) 16px 10px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
 header h1 { font-size: 18px; font-weight: 600; margin: 0; flex: 1; }
@@ -42,54 +19,14 @@ header h1 { font-size: 18px; font-weight: 600; margin: 0; flex: 1; }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--work); margin-right: 5px; animation: blink 1.4s infinite; vertical-align: 1px; }
 .dot.off { background: var(--wait); }
 @keyframes blink { 50% { opacity: .25; } }
-.chip { font-size: 11.5px; padding: 2px 8px; border-radius: 20px; white-space: nowrap; font-family: var(--mono); }
-.c-work { background: var(--work-bg); color: var(--work); } .c-check { background: var(--check-bg); color: var(--check); }
-.c-wait { background: var(--wait-bg); color: var(--wait); } .c-plan { background: var(--plan-bg); color: var(--plan); }
-.c-dim { background: var(--card2); color: var(--muted); border: 1px solid var(--line); }
+main > .hud, main > section { margin-bottom: 12px; }
 main { padding: 12px 12px calc(84px + env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; }
 .banner { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: var(--wait-card); border: 1px solid var(--wait-line); color: var(--wait); font-size: 13.5px; }
 .banner a { color: inherit; font-weight: 600; }
-.office { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 12px; margin-bottom: 12px; }
-.office.waiting { border-color: var(--wait-line); }
-.ohead { display: flex; align-items: baseline; gap: 8px; }
-.ohead b { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ohead span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
-.bar { height: 3px; border-radius: 3px; background: var(--line); margin: 8px 0 4px; overflow: hidden; }
-.bar i { display: block; height: 100%; background: var(--work); border-radius: 3px; transition: width .6s; }
-.strip { display: flex; align-items: flex-end; gap: 2px; height: 18px; margin: 6px 0 2px; }
-.strip i { flex: 1; border-radius: 1px; background: var(--line); min-height: 1px; transition: height .4s; }
-.strip i.on { background: var(--work); }
-.lead { margin-top: 10px; }
-.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
-.grid.tree { padding-left: 12px; border-left: 1px solid var(--line2); }
-.p { position: relative; background: var(--card2); border: 1px solid var(--line); border-radius: 14px; padding: 10px; min-height: 96px; text-align: left; width: 100%; display: block; transition: transform .12s; }
-.p:active { transform: scale(.97); }
-.p.row { min-height: 0; display: flex; align-items: center; gap: 10px; padding: 8px 10px; }
-.p.s-waiting { background: var(--wait-card); border-color: var(--wait-line); grid-column: 1 / -1; min-height: 0; }
-.p.s-idle { opacity: .72; min-height: 0; grid-column: 1 / -1; }
-.av { position: relative; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 12.5px; font-weight: 600; flex: none;
-  background: var(--card); color: var(--dim); border: 1px solid var(--line2); }
-.row .av { width: 30px; height: 30px; font-size: 11.5px; }
-.av img { width: 100%; height: 100%; border-radius: 50%; background: #dde3ee; display: block; }
-.s-working .av img { background: #c9f1f6; } .s-working.check .av img { background: #cdf1dd; }
-.s-waiting .av img { background: #ffd3da; } .s-idle .av img { filter: grayscale(1); opacity: .8; }
-.av::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid currentColor; opacity: 0; }
-.s-working .av { color: var(--work); border-color: var(--work); background: var(--work-bg); }
-.s-working .av::after { animation: pulse 1.8s ease-out infinite; }
-.s-working.check .av { color: var(--check); border-color: var(--check); background: var(--check-bg); }
-.s-waiting .av { color: var(--wait); border-color: var(--wait); background: var(--wait-bg); }
-.s-waiting .av::after { animation: pulse 1s ease-out infinite; }
-@keyframes pulse { 0% { transform: scale(.9); opacity: .9; } 100% { transform: scale(1.5); opacity: 0; } }
-.who { font-weight: 600; font-size: 14.5px; margin-top: 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.row .who, .s-waiting .who { margin-top: 0; }
+.who { font-weight: 600; font-size: 14.5px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .act { font: 12px var(--mono); color: var(--muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.time { position: absolute; top: 10px; right: 10px; font: 11.5px var(--mono); color: var(--work); }
-.row .time, .s-waiting .time { position: static; margin-left: auto; }
-.s-waiting .time { color: var(--wait); }
-.s-idle .time { color: var(--dim); }
-.s-working.check .time { color: var(--check); }
-.quiet { width: 100%; text-align: left; background: transparent; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; color: var(--muted); font-size: 13.5px; display: flex; gap: 8px; margin-bottom: 12px; }
-.quiet span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quietbtn { width: 100%; text-align: left; background: transparent; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; color: var(--muted); font-size: 13.5px; display: flex; gap: 8px; margin-bottom: 12px; }
+.quietbtn span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .need { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 12px; margin-bottom: 12px; }
 .need.urgent { border-color: var(--wait-line); background: var(--wait-card); }
 .nhead { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
@@ -155,29 +92,18 @@ nav .badge { position: absolute; top: 0; left: 50%; margin-left: 6px; background
 <section class="sheet" id="sheet" aria-modal="true" role="dialog"></section>
 <div class="toast" id="toast"></div>
 
+<script src="/i18n.js"></script>
 <script type="module">
-import { buildBoard } from "/m/board-model.js";
-import { avatar } from "/vendor/dicebear/dicebear.js";
+import { buildBoard } from "/ui/board-model.js";
+import { h, typingIn } from "/ui/dom.js";
+import { face, tagClass, platformTitle } from "/ui/avatar.js";
+import { kindOf, answerLabel, needTitle, clock, DANGER, URGENT } from "/ui/needs.js";
+import { room, person, tick } from "/ui/kit.js";
 
 const EVERY = 3000, BEATS = 30;
-const KIND = { plan: ["計畫", "c-plan"], land: ["可以 land", "c-check"], question: ["問題", "c-wait"], waiting: ["等你", "c-wait"], stuck: ["卡住", "c-wait"], pr: ["PR", "c-plan"], setup: ["設定", "c-dim"], referral: ["轉交", "c-plan"], refused: ["被拒", "c-wait"] };
-const ANSWER = { approve: "核准", reject: "退回", land: "Land", "open pr": "開 PR", merge: "Merge", "rerun gate": "重跑 gate", "cancel plan": "取消 plan", "leave on branch": "留在分支" };
 const S = { tab: location.hash.slice(1) || "board", state: null, needs: [], error: null, signIn: false, quiet: false, open: new Set(), person: null, wrap: false, beats: new Map(), last: new Map(), busy: null, lastOk: 0 };
 const $ = (id) => document.getElementById(id);
 
-/** A DOM element; strings become text, never HTML. */
-function h(tag, props, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props ?? {})) {
-    if (v == null || v === false) continue;
-    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "class") el.className = v;
-    else if (k === "style") el.style.cssText = v;
-    else el.setAttribute(k, v === true ? "" : v);
-  }
-  for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
-  return el;
-}
 
 function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2200); }
 
@@ -218,40 +144,7 @@ function beat() {
 }
 
 const board = () => buildBoard({ state: S.state, needs: S.needs });
-/** A person's face: DiceBear Notionists from their seed, the same face every time (a blob: URL, as the page's policy allows no data:). */
-const faces = new Map();
-function face(m) {
-  const key = String(m.seed ?? m.id);
-  if (!faces.has(key)) faces.set(key, URL.createObjectURL(new Blob([avatar(key)], { type: "image/svg+xml" })));
-  return h("div", { class: "av" }, h("img", { src: faces.get(key), alt: "", draggable: "false" }));
-}
-const clock = (since) => { if (!since) return ""; const s = Math.max(0, Math.floor((Date.now() - since) / 1000)); const m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}` : `${m}:${String(s % 60).padStart(2, "0")}`; };
-const tagClass = (m) => m.state === "waiting" ? "c-wait" : m.tag.startsWith("檢查") ? "c-check" : m.tag === "lead" || m.tag === "前台" || !m.tag ? "c-dim" : m.state === "working" ? "c-work" : "c-dim";
-
-function personCard(m, row) {
-  const cls = ["p", `s-${m.state}`, m.tag.startsWith("檢查") ? "check" : "", row && m.state !== "waiting" ? "row" : ""].join(" ");
-  const time = m.state === "waiting" ? `等你 ${clock(m.since)}` : m.state === "working" ? clock(m.since) || "…" : m.state === "idle" ? "空閒" : m.state;
-  const who = h("div", { class: "who" }, m.name, m.tag ? h("span", { class: `chip ${tagClass(m)}` }, m.tag) : null);
-  const body = row || m.state === "waiting"
-    ? [face(m), h("div", { style: "flex:1;min-width:0" }, who, m.activity && m.state !== "idle" ? h("div", { class: "act" }, `› ${m.activity}`) : null, m.state === "waiting" ? h("div", { class: "act", style: "color:var(--wait)" }, "點開看他的畫面，或到「待辦」回答") : null), h("span", { class: "time", "data-since": m.since ?? "", "data-kind": m.state }, time)]
-    : [face(m), who, m.activity && m.state !== "idle" ? h("div", { class: "act" }, `› ${m.activity}`) : null, h("span", { class: "time", "data-since": m.since ?? "", "data-kind": m.state }, time)];
-  return h("button", { class: cls, style: row && m.state !== "waiting" ? "" : "", onclick: () => openPerson(m.id) }, body);
-}
-
-function officeCard(c) {
-  const isGroup = c.kind === "group";
-  const leads = isGroup ? [] : c.members.filter((m) => m.role === "manager");
-  const rest = isGroup ? c.members : c.members.filter((m) => m.role !== "manager");
-  const beats = S.beats.get(c.id) ?? [];
-  return h("section", { class: `office ${c.attention}` },
-    h("div", { class: "ohead" }, h("b", {}, c.name), c.plan ? h("span", {}, c.plan.title) : isGroup ? h("span", {}, (c.posts ?? []).join(" · ")) : null,
-      c.plan ? h("span", { class: "mono", style: "color:var(--work);max-width:none" }, `${c.plan.done}/${c.plan.total}`) : null),
-    c.plan ? h("div", { class: "bar" }, h("i", { style: `width:${c.plan.total ? Math.round((100 * c.plan.done) / c.plan.total) : 0}%` })) : null,
-    c.attention === "working" || c.attention === "waiting" ? h("div", { class: "strip", "aria-hidden": "true" }, beats.map((b) => h("i", { class: b > 0 ? "on" : "", style: `height:${b >= 1 ? Math.min(18, 6 + b * 6) : b > 0 ? 3 : 1}px` }))) : null,
-    leads.length ? h("div", { class: "lead" }, leads.map((m) => personCard(m, true))) : null,
-    rest.length ? h("div", { class: `grid${leads.length ? " tree" : ""}` }, rest.map((m) => personCard(m, m.state === "idle"))) : null,
-    !c.members.length ? h("div", { class: "act", style: "margin-top:8px" }, "還沒有人") : null);
-}
+const open = (m) => openPerson(m.id);
 
 function viewBoard() {
   const b = board();
@@ -259,18 +152,18 @@ function viewBoard() {
   const out = [];
   const waitingNeeds = S.needs.length;
   if (waitingNeeds) out.push(h("button", { class: "banner", style: "width:100%;text-align:left;display:flex", onclick: () => go("needs") }, h("span", { style: "flex:1" }, `${waitingNeeds} 件事等你決定`), "›"));
-  for (const m of b.desk) out.push(h("div", { style: "margin-bottom:12px" }, personCard(m, true)));
-  out.push(...b.offices.map(officeCard));
+  for (const m of b.desk) out.push(h("div", { style: "margin-bottom:12px" }, person(m, { onopen: open })));
+  out.push(...b.offices.map((c) => room(c, { beats: S.beats.get(c.id) ?? [], onopen: open })));
   if (!b.offices.length) out.push(h("div", { class: "empty" }, h("b", {}, "大家都很安靜"), "到「交辦」說一件事，office 就會動起來"));
   if (b.quiet.length) {
-    out.push(h("button", { class: "quiet", onclick: () => { S.quiet = !S.quiet; render(); } }, h("span", {}, `安靜：${b.quiet.map((c) => c.name).join(" · ")}`), h("span", {}, S.quiet ? "▾" : "▸")));
-    if (S.quiet) out.push(...b.quiet.map(officeCard));
+    out.push(h("button", { class: "quietbtn", onclick: () => { S.quiet = !S.quiet; render(); } }, h("span", {}, `安靜：${b.quiet.map((c) => c.name).join(" · ")}`), h("span", {}, S.quiet ? "▾" : "▸")));
+    if (S.quiet) out.push(...b.quiet.map((c) => room(c, { beats: S.beats.get(c.id) ?? [], onopen: open })));
   }
   return out;
 }
 
 function needCard(n) {
-  const [label, cls] = KIND[n.kind] ?? [n.kind, "c-dim"];
+  const [label, cls] = kindOf(n);
   const open = S.open.has(n.id);
   const text = n.body ? [n.around?.[0], n.body, n.around?.[1]].filter(Boolean).join("\n\n") : n.text;
   const area = h("textarea", { rows: 1, placeholder: n.kind === "plan" ? "退回的理由，或 gate: <指令>" : "用你自己的話回答", "data-need": n.id });
@@ -282,13 +175,13 @@ function needCard(n) {
     catch (e) { toast(e.message); }
     S.busy = null; await load();
   };
-  return h("article", { class: `need${["question", "waiting", "stuck"].includes(n.kind) ? " urgent" : ""}` },
+  return h("article", { class: `need${URGENT.has(n.kind) ? " urgent" : ""}` },
     h("div", { class: "nhead" }, h("span", { class: `chip ${cls}` }, label), h("span", {}, n.office || ""), n.since ? h("span", { class: "mono", style: "margin-left:auto" }, clock(n.since)) : null),
-    h("div", { class: "ntitle" }, n.title.replace(/^(Approve|Land) plan: /, "")),
+    h("div", { class: "ntitle" }, needTitle(n)),
     text ? h("div", { class: `ntext${open ? " open" : ""}` }, text) : null,
     text && (text.length > 160 || text.split("\n").length > 4) ? h("button", { class: "more", onclick: () => { open ? S.open.delete(n.id) : S.open.add(n.id); render(); } }, open ? "收起" : "看全部") : null,
     h("div", { class: "btns" },
-      (n.options ?? []).map((o, i) => h("button", { class: `btn${i === 0 ? " primary" : ""}${o === "reject" || o === "cancel plan" ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : ANSWER[o] ?? o)),
+      (n.options ?? []).map((o, i) => h("button", { class: `btn${i === 0 ? " primary" : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : answerLabel(o))),
       n.review ? h("a", { class: "btn", href: n.review, style: "display:grid;place-items:center;text-decoration:none" }, "Review") : null),
     h("div", { class: "reply" }, area, h("button", { class: "btn", onclick: () => area.value.trim() && send(area.value.trim()) }, "送出")));
 }
@@ -322,8 +215,7 @@ function render() {
   const badge = $("badge"); badge.hidden = !S.needs.length; badge.textContent = S.needs.length;
   for (const el of document.querySelectorAll("nav [data-tab]")) el.classList.toggle("on", el.dataset.tab === S.tab);
   // Do not redraw under someone typing.
-  const typing = document.activeElement && ["TEXTAREA", "INPUT", "SELECT"].includes(document.activeElement.tagName) && $("main").contains(document.activeElement);
-  if (typing && !S.busy) return;
+  if (typingIn($("main")) && !S.busy) return;
   const main = $("main"); main.replaceChildren();
   if (S.signIn) main.append(h("div", { class: "banner" }, "這個裝置還沒登入。", h("a", { href: "/login" }, "登入"), "後再回來。"));
   else if (S.error) main.append(h("div", { class: "banner" }, `${S.error}，稍後會自動重試。`));
@@ -365,9 +257,9 @@ function renderPerson() {
   scr.className = `screen${S.wrap ? " wrap" : ""}`;
   sheet.replaceChildren(
     h("div", { class: "grab", onclick: closePerson }),
-    h("div", { class: `shead p s-${m.state}`, style: "border-radius:0;background:none;border-width:0 0 1px;min-height:0;display:flex" },
+    h("div", { class: "shead" },
       face(m),
-      h("div", {}, h("div", { class: "who" }, m.name, m.tag ? h("span", { class: `chip ${tagClass(m)}` }, m.tag) : null), h("div", { class: "act" }, `${m.platform}${m.model ? ` · ${m.model}` : ""}${office ? ` · ${office.name}` : ""}`)),
+      h("div", {}, h("div", { class: "who" }, m.name, m.tag ? h("span", { class: `chip ${tagClass(m)}` }, m.tag) : null), h("div", { class: "act" }, `${platformTitle(m.platform, m.model)}${office ? ` · ${office.name}` : ""}`)),
       h("button", { class: "x", "aria-label": "關閉", onclick: closePerson }, "✕")),
     h("div", { class: "sbody" },
       m.task ? h("div", { class: "kv" }, "正在做 ", h("b", {}, m.task.title)) : h("div", { class: "kv" }, "目前沒有工作"),
@@ -387,10 +279,7 @@ for (const el of document.querySelectorAll("nav [data-tab]")) el.addEventListene
 
 // The clocks tick here, not on the hub.
 setInterval(() => {
-  for (const el of document.querySelectorAll(".time[data-since]")) {
-    const since = Number(el.dataset.since); if (!since) continue;
-    el.textContent = el.dataset.kind === "waiting" ? `等你 ${clock(since)}` : clock(since);
-  }
+  tick(document);
   const ago = S.lastOk ? Math.round((Date.now() - S.lastOk) / 1000) : null;
   $("clock").textContent = S.error ? "離線" : ago == null ? "連線中…" : ago < 6 ? "LIVE" : `${ago} 秒前`;
 }, 1000);

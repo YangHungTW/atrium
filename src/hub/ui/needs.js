@@ -1,0 +1,30 @@
+// What waits for the user, in words every screen shares: the kind of a card, the answers it
+// offers, and how long it has waited. GET /api/needs gives the cards; this only names things.
+
+import { tr } from "./i18n.js";
+
+/** A card's kind: its word and its chip's colour. */
+export const KIND = {
+  plan: ["Plan", "c-plan"], land: ["ready to land", "c-check"], question: ["Question", "c-wait"], waiting: ["Waiting for you", "c-wait"],
+  stuck: ["Stuck", "c-wait"], pr: ["PR", "c-plan"], setup: ["Setup", "c-dim"], referral: ["Referral", "c-plan"], refused: ["Refused", "c-wait"],
+};
+/** The answers a card offers, as the buttons say them. */
+export const ANSWER = { approve: "Approve", reject: "Reject", land: "Land", "open pr": "Open PR", merge: "Merge", "rerun gate": "Rerun gate", "cancel plan": "Cancel plan", "leave on branch": "Leave on branch" };
+/** Answers that undo or turn something down: drawn as danger. */
+export const DANGER = new Set(["reject", "cancel plan"]);
+/** Cards about someone stuck until the user answers: drawn red. */
+export const URGENT = new Set(["question", "waiting", "stuck"]);
+
+/** [word, chip class] for a card's kind. */
+export const kindOf = (n) => { const [label, cls] = KIND[n.kind] ?? [n.kind, "c-dim"]; return [tr(label), cls]; };
+/** A button's word for an answer. */
+export const answerLabel = (o) => tr(ANSWER[o] ?? o);
+/** A card's title without the hub's "Approve plan: " / "Land plan: " in front. */
+export const needTitle = (n) => String(n.title ?? "").replace(/^(Approve|Land) plan: /, "");
+
+/** How long since `since` (ms), as m:ss, or NhMM past an hour. Ticks on the page, not on the hub. */
+export function clock(since, now = Date.now()) {
+  if (!since) return "";
+  const s = Math.max(0, Math.floor((now - since) / 1000)), m = Math.floor(s / 60);
+  return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}` : `${m}:${String(s % 60).padStart(2, "0")}`;
+}

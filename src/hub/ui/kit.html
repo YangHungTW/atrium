@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Atrium · 介面元件</title>
+<link rel="stylesheet" href="/ui/theme.css">
+<style>
+body { padding: 0 0 40px; }
+header { padding: 18px 20px 12px; border-bottom: 1px solid var(--line); }
+header h1 { margin: 0; font-size: 20px; font-weight: 600; }
+header p { margin: 4px 0 0; color: var(--muted); font-size: 13.5px; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1100px) { .cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.theme { background: var(--bg); color: var(--text); padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.theme > h2 { margin: 0; font: 600 12px var(--mono); color: var(--muted); letter-spacing: .1em; text-transform: uppercase; }
+h3 { margin: 12px 0 0; font-size: 13.5px; font-weight: 600; color: var(--muted); }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); align-items: center; }
+.legend .pf { position: static; display: inline-grid; margin-right: 5px; vertical-align: -3px; }
+.lobby { display: flex; flex-direction: column; gap: 10px; }
+.lobby .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.item { border-top: 1px solid var(--line); padding: 12px 0 2px; display: grid; grid-template-columns: 140px 1fr; gap: 6px 16px; align-items: center; }
+.item .name { font-weight: 600; font-size: 13.5px; }
+.item .name code { display: block; font: 11px var(--mono); color: var(--dim); font-weight: 400; }
+.item .purpose { grid-column: 2; color: var(--muted); font-size: 12.5px; }
+.item .demo { grid-column: 2; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.demo .cap { display: flex; flex-direction: column; align-items: center; gap: 6px; font: 11px var(--mono); color: var(--dim); }
+@media (max-width: 600px) { .item { grid-template-columns: 1fr; } .item .purpose, .item .demo { grid-column: 1; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>介面元件</h1>
+  <p>新介面不畫家具：一間房就是裡面的人，加上狀態光環、計畫進度、心跳線、指示燈這些讀數。深色和淺色各一份（寬螢幕左右並排，窄螢幕上下排）。</p>
+</header>
+<div class="cols">
+  <section class="theme t-dark" id="dark"></section>
+  <section class="theme t-light" id="light"></section>
+</div>
+<script src="/i18n.js"></script>
+<script type="module">
+import { h } from "/ui/dom.js";
+import { face, PLATFORMS, platformTitle } from "/ui/avatar.js";
+import { room, person, standby, led, segments, ecg, bubble, tick } from "/ui/kit.js";
+
+const now = Date.now(), min = 60_000;
+const P = (name, state, extra = {}) => ({ id: name, seed: `kit-${name}`, name, state, platform: "claude", model: "claude-opus-5-5", tag: "", role: "worker", activity: "", ...extra });
+const plan = (title, statuses) => ({ id: title, title, status: "running", done: statuses.filter((s) => s === "done").length, total: statuses.length, items: statuses.map((status) => ({ status, taskId: null })) });
+const BEATS = [0, 0, 1, 0, 0, 0, 2, 0, 0, 1, 0, 0, 0, 0, 3, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0];
+
+const waitingRoom = {
+  id: "o1", name: "atrium", kind: "team", attention: "waiting",
+  plan: plan("新 UI 第 1 階段：共用設計系統", ["done", "done", "running", "planned", "planned"]),
+  members: [
+    P("Mateo", "working", { role: "manager", tag: "lead", since: now - 31 * min, activity: "讀 Tomas 的回報" }),
+    P("Tomas", "working", { tag: "開發 #3", since: now - 12 * min - 31_000, activity: "npm test (812/853)" }),
+    P("Yuna", "waiting", { tag: "開發 #4", platform: "pi", model: "openrouter/qwen3-coder", since: now - 134_000, activity: "要不要把 /m 導向 /app？" }),
+    P("Iris", "working", { tag: "檢查 #5", platform: "agy", model: "gemini-3-pro", since: now - 4 * min, activity: "截圖 1440 / 390，深淺色" }),
+  ],
+};
+const workingRoom = {
+  id: "o2", name: "pi-atrium", kind: "team", attention: "working",
+  plan: plan("provenflow S5b：引擎寫入介面", ["done", "running", "planned"]),
+  members: [P("Elif", "idle", { role: "manager", tag: "lead", since: now - 3 * min }), P("Leo", "working", { tag: "開發 #2", platform: "pi", model: "anthropic/claude-sonnet-5-5", since: now - 7 * min, activity: "flow/engine.ts" })],
+};
+const group = { id: "g", name: "助理", kind: "group", attention: "working", posts: ["信箱", "LINE", "市場"],
+  members: [P("Ren", "working", { tag: "值班 · LINE", since: now - 40_000, activity: "看 LINE 的新訊息" }), P("Otto", "idle", { tag: "值班 · 信箱", since: now - 6 * min })] };
+const quiet = { id: "q", name: "yxr-nas", kind: "team", attention: "quiet", members: [] };
+
+const item = (name, code, purpose, ...demo) => h("div", { class: "item" }, h("div", { class: "name" }, name, h("code", {}, code)), h("div", { class: "purpose" }, purpose), h("div", { class: "demo" }, demo));
+const cap = (el, word) => h("div", { class: "cap" }, el, word);
+
+function sheet() {
+  return [
+    h("h3", {}, "示意：有人等你的房間"),
+    room(waitingRoom, { beats: BEATS, fresh: true, now }),
+    h("h3", {}, "工作中的房間、值班群組、安靜的房間"),
+    room(workingRoom, { beats: BEATS.map((b, i) => (i % 3 ? 0 : b)), now }),
+    room(group, { beats: [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0], now }),
+    room(quiet, { quiet: true }),
+    h("h3", {}, "大廳：前台和待命的人"),
+    h("div", { class: "hud k-idle lobby" },
+      person(P("Ines", "working", { role: "desk", tag: "前台", model: "claude-sonnet-5-5", since: now - 20_000, activity: "判斷這件是哪個 office 的事" }), { now }),
+      h("div", { class: "row" }, h("span", { class: "ro" }, "待命"), standby(P("Mika", "idle", { since: now - 3 * min }), { now }), standby(P("Jun", "idle", { since: now - 8 * min }), { now }), standby(P("Vera", "idle", { since: now - 26 * min }), { now }))),
+    h("h3", {}, "每個元件"),
+    item("狀態光環", "face()", "頭像外圈：工作中是青色掃描弧、檢查是綠色、等你是紅色快脈衝、空閒是細虛線加灰階。",
+      ...[["working", "工作", ""], ["working", "檢查", "檢查 #2"], ["waiting", "等你", ""], ["idle", "空閒", ""]].map(([s, w, tag], i) => cap(face(P(`ring${i}`, s, { tag }), { size: 44 }), w))),
+    item("平台徽章", ".pf", "右下角：C＝Claude Code、G＝Antigravity、π＝Pi。滑鼠移上去看平台和 model，Pi 另外寫出 provider。",
+      h("div", { class: "legend" }, Object.entries({ claude: "claude-opus-5-5", agy: "gemini-3-pro", pi: "openrouter/qwen3-coder" }).map(([pf, model]) => h("span", { title: platformTitle(pf, model) }, h("span", { class: `pf pf-${pf}` }, PLATFORMS[pf].mark), platformTitle(pf, model))))),
+    item("等你泡泡", "bubble()", "浮在等你的人卡片上，計時每秒在頁面上跳，上下輕輕跳動。", bubble(now - 134_000)),
+    item("指示燈", "led()", "房間標題左邊：亮起來是房間的狀態色，有人等你時閃爍，安靜時不亮。", cap(led("work"), "工作"), cap(led("check"), "檢查"), cap(led("wait", true), "等你"), cap(led("idle"), "安靜")),
+    item("計畫進度", "segments()", "一格一個 item：完成綠、進行中青色閃、失敗紅、取消斜線、還沒開始暗。右邊是 done/total。",
+      h("div", { style: "width:220px" }, segments(plan("x", ["done", "done", "running", "failed", "cancelled", "planned"])))),
+    item("活動心跳", "ecg()", "每個 office 一條：有動作就跳，跳的高度是那一刻變動的多寡；安靜太久變灰色平線。",
+      h("div", { class: "k-work", style: "width:220px" }, ecg(BEATS)), h("div", { style: "width:220px" }, ecg(Array(30).fill(0)))),
+    item("游標", ".cursor", "工作中的人，正在做的事後面有一個閃爍的游標。", h("span", { class: "ro k-work", style: "font-size:12px;color:var(--muted)" }, "› npm test", h("span", { class: "cursor" }))),
+    item("待命與睡著", "standby()", "空閒的人在大廳待命；超過 10 分鐘變暗、顯示 z。", standby(P("A", "idle", { since: now - 2 * min }), { now }), standby(P("B", "idle", { since: now - 14 * min }), { now })),
+    item("進場與離場", ".enter / .leave", "新雇的人淡入、從模糊變清楚；被 let go 的人淡出。關掉動態時直接出現或消失。",
+      h("button", { class: "standby", type: "button", onclick: (e) => { const c = e.currentTarget.parentElement.querySelector(".node"); c.classList.remove("enter"); void c.offsetWidth; c.classList.add("enter"); } }, "重播"),
+      h("div", { style: "width:240px" }, person(P("New", "idle"), { now }))),
+  ];
+}
+
+for (const id of ["dark", "light"]) document.getElementById(id).append(h("h2", {}, id === "dark" ? "深色" : "淺色"), ...sheet());
+setInterval(() => tick(document), 1000);
+</script>
+</body>
+</html>

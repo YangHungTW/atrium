@@ -70,6 +70,11 @@ const OFFICE_PAGE = join(here, "office.html");
 const M_PAGE = join(here, "m.html");
 const BOARD_MODEL = join(here, "../../herdr-app/mods/atrium-board/model.js");
 const SCENE_SCRIPT = join(here, "office-scene.js");
+// What every new screen shares (theme.css, faces, indicators, words), a file by its plain name, and the
+// kit page that shows them all, to agree on the look. The board's model is the Herdr mod's own file.
+const UI_DIR = join(here, "ui");
+const UI_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
+const KIT_PAGE = join(UI_DIR, "kit.html");
 const LOGIN_PAGE = join(here, "login.html");
 // What lets a phone keep the office on its home screen as an app: the mark, in the sizes the
 // systems ask for, and the manifest. They say nothing about the office, so they need no session.
@@ -996,6 +1001,17 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (req.method === "GET" && url.pathname === "/m") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
         return void res.end(readFileSync(M_PAGE));
+      }
+      if (req.method === "GET" && url.pathname === "/ui/kit") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+        return void res.end(readFileSync(KIT_PAGE));
+      }
+      if (req.method === "GET" && url.pathname.startsWith("/ui/")) {
+        const name = /^\/ui\/([a-z0-9-]+)\.(js|css)$/.exec(url.pathname);
+        const file = name && (name[1] === "board-model" && name[2] === "js" ? BOARD_MODEL : join(UI_DIR, `${name[1]}.${name[2]}`));
+        if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "not found" });
+        res.writeHead(200, { "content-type": UI_TYPES[name![2]], "cache-control": "no-cache" });
+        return void res.end(readFileSync(file));
       }
       if (req.method === "GET" && url.pathname === "/m/board-model.js") {
         res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" });

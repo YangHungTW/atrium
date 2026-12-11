@@ -92,7 +92,8 @@ export function buildBoard({ state, needs = [], agents = [], terminals = [], spa
     const working = members.filter((m) => m.state === "working").length;
     return {
       id: office.id, name: office.name, kind: extra.kind ?? "team", project: office.projects?.[0] ?? null,
-      plan: plan ? { id: plan.id, title: plan.title, status: plan.status, done: (plan.items ?? []).filter((i) => i.status === "done").length, total: (plan.items ?? []).length } : null,
+      plan: plan ? { id: plan.id, title: plan.title, status: plan.status, done: (plan.items ?? []).filter((i) => i.status === "done").length, total: (plan.items ?? []).length,
+        items: (plan.items ?? []).map((i) => ({ status: i.status ?? null, taskId: i.taskId ?? null })) } : null,
       members, waiting, working, needs: needsOf(office.name),
       attention: waiting ? "waiting" : working || plan?.status === "running" || plan?.status === "gating" ? "working" : plan ? "plan" : "quiet",
     };

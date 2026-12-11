@@ -18,6 +18,10 @@ const I18N = (() => {
     "The hub does not answer: {0}": "hub 沒有回應：{0}",
     "The hub stopped answering ({0}). What is shown may be old.": "hub 停止回應（{0}）。畫面上的可能是舊資料。",
 
+    // ---- the new screens (src/hub/ui) ----
+    "Open PR": "開 PR", "Leave on branch": "留在分支", "Plan": "計畫", "Setup": "設定", "Referral": "轉交", "PR": "PR",
+    "Waiting for you": "等你", "provider": "provider", "model": "model",
+
     // ---- statuses ----
     "free": "有空", "working": "工作中", "waiting in its terminal": "在終端機裡等你", "starting": "啟動中", "offline": "離線", "error": "錯誤",
     "done": "完成", "running": "進行中", "failed": "失敗", "blocked": "卡住", "cancelled": "已取消", "planned": "已排定", "proposed": "待核准", "queued": "排隊中",

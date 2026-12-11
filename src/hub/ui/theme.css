@@ -1,0 +1,151 @@
+/* The look every Atrium screen shares: tokens, state and platform colours, motion.
+   Dark first; light follows the system, or .t-light / .t-dark on any element forces one.
+   The values are the same as tokens.js (test/ui-shared.test.ts checks). */
+:root, .t-dark {
+  color-scheme: dark;
+  --bg: #07090f; --card: #0d1220; --card2: #121a2e; --line: #1f2a48; --line2: #2a3760;
+  --text: #e8edf7; --muted: #8a9bbb; --dim: #6f7d99;
+  --work: #53e3f0; --work-bg: #0e3a44; --work-face: #c9f1f6;
+  --check: #4ee39a; --check-bg: #123a2a; --check-face: #cdf1dd;
+  --wait: #ff5d73; --wait-bg: #3a1220; --wait-card: #1a0f17; --wait-line: #5a1f2c; --wait-face: #ffd3da;
+  --plan: #a99bff; --plan-bg: #221d45;
+  --idle-face: #dde3ee;
+  --pf-claude: #e9b37a; --pf-agy: #7fb2ff; --pf-pi: #c7a6ff; --pf-codex: #b8c2d6;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f3f5fa; --card: #ffffff; --card2: #f6f8fc; --line: #dde3ef; --line2: #c9d2e4;
+    --text: #141a2a; --muted: #5a6683; --dim: #8390ab;
+    --work: #0a8fa0; --work-bg: #dcf5f8; --work-face: #c9f1f6;
+    --check: #13824f; --check-bg: #ddf3e8; --check-face: #cdf1dd;
+    --wait: #d62845; --wait-bg: #fde4e8; --wait-card: #fff5f6; --wait-line: #f3b5c0; --wait-face: #ffd3da;
+    --plan: #5b47d6; --plan-bg: #ebe8fd;
+    --idle-face: #dde3ee;
+    --pf-claude: #b8742f; --pf-agy: #2f6fd6; --pf-pi: #8a5fd6; --pf-codex: #5a6683;
+  }
+}
+.t-light {
+  color-scheme: light;
+  --bg: #f3f5fa; --card: #ffffff; --card2: #f6f8fc; --line: #dde3ef; --line2: #c9d2e4;
+  --text: #141a2a; --muted: #5a6683; --dim: #8390ab;
+  --work: #0a8fa0; --work-bg: #dcf5f8; --work-face: #c9f1f6;
+  --check: #13824f; --check-bg: #ddf3e8; --check-face: #cdf1dd;
+  --wait: #d62845; --wait-bg: #fde4e8; --wait-card: #fff5f6; --wait-line: #f3b5c0; --wait-face: #ffd3da;
+  --plan: #5b47d6; --plan-bg: #ebe8fd;
+  --idle-face: #dde3ee;
+  --pf-claude: #b8742f; --pf-agy: #2f6fd6; --pf-pi: #8a5fd6; --pf-codex: #5a6683;
+}
+.t-dark { color-scheme: dark; }
+:root { --mono: ui-monospace, "SF Mono", Menlo, monospace; --sans: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif; --tap: 44px; }
+
+/* ---- base ---- */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 var(--sans); }
+button, textarea, select, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.mono { font-family: var(--mono); }
+
+/* ---- chips: a state or a kind in a word ---- */
+.chip { font-size: 11.5px; padding: 2px 8px; border-radius: 20px; white-space: nowrap; font-family: var(--mono); }
+.c-work { background: var(--work-bg); color: var(--work); } .c-check { background: var(--check-bg); color: var(--check); }
+.c-wait { background: var(--wait-bg); color: var(--wait); } .c-plan { background: var(--plan-bg); color: var(--plan); }
+.c-dim { background: var(--card2); color: var(--muted); border: 1px solid var(--line); }
+
+/* ---- faces: a light round ground by state, a ring that breathes, the platform in the corner ---- */
+.av { position: relative; width: 38px; height: 38px; border-radius: 50%; flex: none; color: var(--dim); }
+.av img { width: 100%; height: 100%; border-radius: 50%; background: var(--idle-face); display: block; border: 1.5px solid var(--line2); }
+.av::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid currentColor; opacity: 0; pointer-events: none; }
+.av.s-working { color: var(--work); } .av.s-working img { background: var(--work-face); border-color: var(--work); }
+.av.s-working.check { color: var(--check); } .av.s-working.check img { background: var(--check-face); border-color: var(--check); }
+.av.s-waiting { color: var(--wait); } .av.s-waiting img { background: var(--wait-face); border-color: var(--wait); }
+.av.s-idle img, .av.s-offline img { filter: grayscale(1); opacity: .8; }
+.av.s-working::after { animation: breathe 1.8s ease-out infinite; }
+.av.s-waiting::after { animation: breathe 1s ease-out infinite; }
+.pf { position: absolute; right: -3px; bottom: -3px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center;
+  font: 700 9.5px/1 var(--mono); color: var(--bg); border: 1.5px solid var(--card); }
+.pf-claude { background: var(--pf-claude); } .pf-agy { background: var(--pf-agy); } .pf-pi { background: var(--pf-pi); } .pf-codex { background: var(--pf-codex); }
+
+/* ---- "等你 m:ss": the red bubble over someone who waits ---- */
+.bubble { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px 3px 7px; border-radius: 14px; background: var(--wait); color: #fff;
+  font: 600 12px/1.2 var(--mono); position: relative; animation: bob 1.6s ease-in-out infinite; white-space: nowrap; }
+.bubble::after { content: ""; position: absolute; left: 50%; bottom: -5px; margin-left: -5px; border: 5px solid transparent; border-bottom: 0; border-top-color: var(--wait); }
+.bubble svg { width: 14px; height: 14px; }
+
+/* ---- tones: the colour a person, a room or a readout takes (signals.js tone()) ---- */
+.k-work { --tone: var(--work); } .k-check { --tone: var(--check); } .k-wait { --tone: var(--wait); } .k-idle { --tone: var(--line2); }
+
+/* ---- the face's ring: a scanning arc while at work, a fast pulse while waiting, a thin dashed ring when free ---- */
+.av::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; pointer-events: none; }
+.av.s-working::before { background: conic-gradient(from 0deg, transparent 0 55%, currentColor 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1.5px)); mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1.5px));
+  animation: spin 1.8s linear infinite; }
+.av.s-working::after { animation: none; }
+.av.s-idle::before, .av.s-offline::before { border: 1px dashed var(--line2); }
+
+/* ---- a room: thin frame, dot grid, corner brackets in its tone ---- */
+.hud { position: relative; border: 1px solid var(--line); border-radius: 10px; padding: 12px;
+  background: var(--card) radial-gradient(color-mix(in srgb, var(--line2) 45%, transparent) 1px, transparent 1.2px) 0 0 / 14px 14px; }
+.hud::before, .hud::after { content: ""; position: absolute; width: 10px; height: 10px; border: 1.5px solid var(--tone, var(--line2)); pointer-events: none; }
+.hud::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; border-top-left-radius: 10px; }
+.hud::after { bottom: -1px; right: -1px; border-left: 0; border-top: 0; border-bottom-right-radius: 10px; }
+.hud.k-wait { border-color: var(--wait-line); }
+.hud-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.hud-name { font: 600 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.hud-plan { color: var(--muted); font-size: 12.5px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ro { font: 11px var(--mono); color: var(--dim); letter-spacing: .04em; white-space: nowrap; }
+.ro b { color: var(--tone, var(--text)); font-weight: 600; }
+.ro.new { color: var(--plan); }
+
+/* ---- a LED: lit in its tone, blinking while someone waits ---- */
+.led { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--tone, var(--line2)); box-shadow: 0 0 6px var(--tone, transparent); }
+.k-idle .led, .led.k-idle { box-shadow: none; }
+.led.blink, .k-wait .led { animation: blink 1s steps(2, jump-none) infinite; }
+
+/* ---- plan progress: a segment an item ---- */
+.segs { display: flex; gap: 3px; height: 4px; }
+.segs i { flex: 1; border-radius: 1px; background: var(--line); }
+.segs i.done { background: var(--check); opacity: .75; }
+.segs i.active { background: var(--work); animation: blink 1.6s ease-in-out infinite; }
+.segs i.fail { background: var(--wait); }
+.segs i.skip { background: repeating-linear-gradient(135deg, var(--line) 0 2px, transparent 2px 4px); }
+
+/* ---- the heartbeat: a thin line in the room's tone, flat and grey when nothing happens ---- */
+.ecg { display: block; width: 100%; height: 24px; overflow: visible; }
+.ecg path { fill: none; stroke: var(--tone, var(--work)); stroke-width: 1.25; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.ecg.flat path { stroke: var(--line2); }
+
+/* ---- a person ---- */
+.node { position: relative; display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center; text-align: left; width: 100%;
+  padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line); background: color-mix(in srgb, var(--card2) 85%, transparent); color: inherit; min-height: 44px; }
+.node .av { grid-row: span 2; }
+.node .nm { font-weight: 600; font-size: 14px; display: flex; gap: 6px; align-items: center; min-width: 0; }
+.node .nm > span:first-child { flex: none; }
+.node .nm .chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.node .act { grid-column: 2 / 4; font: 12px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node .ro { justify-self: end; }
+.node.k-wait { border-color: var(--wait-line); background: var(--wait-card); }
+.node .bubble { position: absolute; top: -13px; right: 10px; }
+.node.k-wait { margin-top: 8px; }
+.node.k-idle { opacity: .7; }
+.node.asleep { opacity: .45; }
+.cursor { display: inline-block; width: .55em; height: 1em; vertical-align: -2px; margin-left: 2px; background: var(--tone, var(--work)); animation: blink 1s steps(2, jump-none) infinite; }
+
+/* ---- the free, standing by in the lobby ---- */
+.standby { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px 4px 4px; border-radius: 20px; border: 1px solid var(--line); font-size: 13px; background: var(--card); }
+.standby.asleep { opacity: .5; }
+
+/* ---- someone hired comes in, someone let go fades out ---- */
+.enter { animation: materialize .5s ease-out both; }
+.leave { animation: materialize .4s ease-in reverse both; }
+
+/* ---- motion: only what means something, and none when asked for none ---- */
+@keyframes breathe { 0% { transform: scale(.9); opacity: .9; } 100% { transform: scale(1.5); opacity: 0; } }
+@keyframes blink { 50% { opacity: .25; } }
+@keyframes bob { 50% { transform: translateY(-3px); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes materialize { from { opacity: 0; filter: blur(3px); transform: translateY(6px); } }
+.move { transition: transform .5s ease-in-out; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

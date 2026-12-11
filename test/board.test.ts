@@ -72,7 +72,9 @@ test("board: offices as cards, lead first, tags from the plan", () => {
   assert.deepEqual(b.offices.map((c) => c.name), ["助理", "atrium"]);
   assert.deepEqual(b.quiet.map((c) => c.name).sort(), ["Main", "yxr-nas"]);
   const atrium = b.offices[1];
-  assert.deepEqual(atrium.plan, { id: "p1", title: "打字不中斷", status: "running", done: 1, total: 3 });
+  assert.deepEqual(atrium.plan, { id: "p1", title: "打字不中斷", status: "running", done: 1, total: 3,
+    // each item's state, for the plan's progress segments (src/hub/ui/signals.js planSegments)
+    items: [{ status: "running", taskId: null }, { status: "planned", taskId: null }, { status: "done", taskId: null }] });
   assert.deepEqual(atrium.members.map((m) => [m.name, m.tag, m.state]), [
     ["Nils", "lead", "working"],
     ["Mio", "開發 #1", "working"],
@@ -188,7 +190,7 @@ test("/m: the phone page, the board's model and its own home-screen manifest", a
     const page = await get(server, "/m");
     assert.equal(page.status, 200);
     assert.equal(page.headers["cache-control"], "no-store");
-    assert.match(page.body, /import \{ buildBoard \} from "\/m\/board-model\.js"/);
+    assert.match(page.body, /import \{ buildBoard \} from "\/ui\/board-model\.js"/);
     for (const api of ["/api/state", "/api/needs", "/api/needs/answer", "/api/instruct", "/api/say", "/api/screen/"]) assert.ok(page.body.includes(api), api);
     // what agents and others wrote is put in as text, never as HTML
     assert.doesNotMatch(page.body, /innerHTML/);
@@ -200,7 +202,7 @@ test("/m: the phone page, the board's model and its own home-screen manifest", a
     assert.deepEqual([manifest.start_url, manifest.scope, manifest.id], ["/m", "/m", "/m"]);
     assert.equal(JSON.parse((await get(server, "/manifest.webmanifest")).body).start_url, "/");
     // the avatars: DiceBear Notionists, served from vendor with its licenses, same face for the same seed
-    assert.match(page.body, /import \{ avatar \} from "\/vendor\/dicebear\/dicebear\.js"/);
+    assert.match(page.body, /import \{ face, tagClass, platformTitle \} from "\/ui\/avatar\.js"/);
     const dice = await get(server, "/vendor/dicebear/dicebear.js");
     assert.equal(dice.status, 200);
     assert.match(dice.headers["content-type"], /javascript/);
