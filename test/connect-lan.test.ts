@@ -561,3 +561,30 @@ test("the sign-in page: other computers type the app's code too; unbound, why an
   const why = /tr\("(Other computers cannot sign in yet:[^"]+)"\)/.exec(page)![1];
   for (const t of [...steps, why, "6-digit code from the app, or a backup code", "wrong password or code", TWO_STEP_FIRST]) assert.notEqual(I18N.tr(t), t, t);
 });
+
+test("the Connect page's data says, of every service and connection, its category, how it signs in and why it cannot be done from elsewhere; connecting and signing in from elsewhere are still refused", async () => {
+  const o = await office(proxiesOf("10.0.1.2"));
+  try {
+    for (const q of [{ from: "127.0.0.1", host: HERE }, { from: PHONE, cookie: o.session }, { from: TUNNEL, host: OUTSIDE_HOST, cookie: o.session }]) {
+      const r = await ask(o.server, { ...q, path: "/api/connections" });
+      assert.equal(r.status, 200, q.from);
+      assert.ok(r.json.catalog.length && r.json.connections.length);
+      for (const x of [...r.json.catalog, ...r.json.connections]) {
+        assert.ok(["mail", "calendar-files", "docs", "code", "chat", "other"].includes(x.category), `${q.from}: ${x.source} category`);
+        assert.ok(["oauth", "token", "phone", "none"].includes(x.auth), `${q.from}: ${x.source} auth`);
+        assert.ok(x.offsite === "ok" || (typeof x.offsite.why === "string" && typeof x.offsite.how === "string"), `${q.from}: ${x.source} offsite`);
+      }
+      // The test's service runs a program on the Mac: that is said, not "ok".
+      assert.match(r.json.connections[0].offsite.why, /runs a program on the Mac/);
+    }
+    // What it says changes nothing of who may do what: connecting and signing in from elsewhere are refused as before.
+    for (const path of ["/api/connections", "/api/connections/signin", "/api/connections/remote"]) {
+      for (const q of [{ from: PHONE, cookie: o.session }, { from: TUNNEL, host: OUTSIDE_HOST, cookie: o.session }]) {
+        const r = await ask(o.server, { ...q, path, body: { source: "kind:line", fields: { token: "x" } } });
+        assert.equal(r.status, 403, `${path} from ${q.from}`);
+        assert.equal(r.json.why, "local-only");
+      }
+    }
+    assert.equal(o.connections.list.length, 1, "nothing was added");
+  } finally { o.close(); }
+});

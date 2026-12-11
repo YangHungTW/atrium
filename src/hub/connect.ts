@@ -53,6 +53,9 @@ export interface Kind {
   name?: (fields: Record<string, string>) => string;
   /** Signing in to the service from the page, on the computer the office runs on. */
   signIn?: SignIn;
+  /** What it is for (default "other"), and how it signs in (default: told from `signIn` and its fields). */
+  category?: Category;
+  auth?: Auth;
   /**
    * A tool of its own that only reads, called when it is tested: listing its tools does not tell
    * whether it is signed in (LINE's connector lists them signed out too). Its error fails the test.
@@ -268,7 +271,43 @@ function fileBlocked(server: unknown): Blocked | undefined {
   return { why: "Its entry in the hub's MCP file has no command to start it.", fix: "Give it a command in data/mcp.json, or take it out." };
 }
 
-export interface CatalogEntry {
+/** What a service is for, for the page to sort it under. */
+export type Category = "mail" | "calendar-files" | "docs" | "code" | "chat" | "other";
+/** How it is signed in: a service's own page (OAuth), a key or token typed in, a phone number and a PIN, or nothing. */
+export type Auth = "oauth" | "token" | "phone" | "none";
+/**
+ * Whether connecting it and signing it in (again) can be done from another computer: "ok", or why
+ * not and what to do instead. (Named `offsite`, not `remote`: a connection's `remote` is already the
+ * remote server it reaches.)
+ */
+export type Offsite = "ok" | { why: string; how: string };
+/** What the page says of any service, so that it can be sorted and told apart: what it is for, how it signs in, and from where. */
+export interface Described { category: Category; auth: Auth; offsite: Offsite }
+
+const ON_THE_MAC = "On the Mac that runs Atrium, open the Connect page and do it there.";
+/**
+ * Why connecting a service and signing it in (again) cannot be done from another computer, and
+ * what to do. None can yet: LINE and what runs a program on the Mac never will, and signing in to
+ * the others from elsewhere is not built yet. Adding and removing a connection stay with the Mac too.
+ */
+export function offsiteOf(how: { auth: Auth; runsHere: boolean; file?: boolean }): Offsite {
+  if (how.auth === "phone") return { why: "LINE signs in with your phone number and a PIN typed on the phone, and its connector runs on the Mac: that is done on the Mac alone.", how: "On the Mac that runs Atrium, open the Connect page and sign in to LINE there, with your phone at hand." };
+  if (how.file) return { why: "It is set up in the hub's MCP file on the Mac, and is changed there alone.", how: "On the Mac that runs Atrium, change it in data/mcp.json." };
+  if (how.runsHere) return { why: "It runs a program on the Mac that runs Atrium, with your sign-in: connecting it and signing it in are done on that Mac alone.", how: ON_THE_MAC };
+  if (how.auth === "oauth") return { why: "Signing in from another computer is not ready yet: once you allow it, the service sends you back to the Mac itself (127.0.0.1), which a phone elsewhere cannot reach.", how: ON_THE_MAC };
+  return { why: "Adding a connection, typing its key and removing it are done on the Mac alone, so that whoever signs in from elsewhere cannot point the office at another service.", how: ON_THE_MAC };
+}
+
+/** How a kind signs in, when it does not say: on the page (OAuth), with a secret typed in, or not at all. */
+const authOf = (k: Kind): Auth => k.auth ?? (k.signIn ? "oauth" : k.fields.some((f) => f.secret) ? "token" : "none");
+/** A server of the hub's MCP file: what it runs on the Mac, or the remote one it reaches with headers of its own. */
+function describeFile(server: unknown): Described {
+  const s = (server ?? {}) as { command?: unknown; headers?: Record<string, unknown>; env?: Record<string, unknown> };
+  const auth: Auth = Object.keys(s.headers ?? {}).length || Object.keys(s.env ?? {}).length ? "token" : "none";
+  return { category: "other", auth, offsite: offsiteOf({ auth, runsHere: typeof s.command === "string", file: true }) };
+}
+
+export interface CatalogEntry extends Described {
   source: string;
   label: string;
   note: string;
@@ -287,7 +326,7 @@ export interface CatalogEntry {
  * What a page may see of a connection: everything but what signs it in. A remote one that signs
  * in with OAuth says whether it is signed in here, and how a sign-in to it goes.
  */
-export type ConnectionView = Omit<Connection, "fields"> & { label: string; filled: string[]; signedIn?: boolean; signInNow?: SignInState };
+export type ConnectionView = Omit<Connection, "fields"> & Described & { label: string; filled: string[]; signedIn?: boolean; signInNow?: SignInState };
 
 export interface Store {
   get(key: string): unknown;
@@ -331,6 +370,8 @@ export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fet
     {
       id: "gmail",
       label: "Gmail",
+      category: "mail",
+      auth: "oauth",
       note: "One connection per Google account. Sign in to another account here: Google's page opens in your browser, on this computer.",
       fields: [{ key: "dir", label: "Account", choices: gmail }],
       launch: (f) => ({ command: process.execPath, args: [entryOf("gmail", dataDir)], env: { GMAIL_MCP_CONFIG_DIR: f.dir } }),
@@ -349,6 +390,8 @@ export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fet
     {
       id: "line",
       label: "LINE",
+      category: "chat",
+      auth: "phone",
       note: "Your LINE account, through Yomi. LINE lets one computer be signed in at a time: signing in here signs out LINE on any other computer.",
       fields: [],
       available: () => existsSync(yomi),
@@ -576,6 +619,8 @@ export function plainKinds(dataDir: string): Kind[] {
   return [{
     id: "notion",
     label: "Notion",
+    category: "docs",
+    auth: "token",
     note: "Notion's own MCP server. In Notion: Settings, Connections, Develop or manage integrations, New integration; copy its secret, then share the pages it is to see with the integration.",
     fields: [{ key: "token", label: "Integration secret (ntn_…)", secret: true }],
     // The secret goes in its environment, never on its command line (which any program here can list).
@@ -900,7 +945,17 @@ export class Connections {
     // A remote server's address as the page shows it: what may sign in within it (user, password, a key in the query) is not.
     const remote = c.remote ? { ...c.remote, url: redactUrl(c.remote.url) } : undefined;
     const oauth = c.remote?.oauth ? { signedIn: this.#opts.oauth?.signedIn(c.id) ?? false, signInNow: this.#signing.get(c.source) } : {};
-    return { ...rest, ...(remote ? { remote } : {}), ...oauth, label: this.#label(c.source), filled: Object.keys(fields) };
+    return { ...rest, ...(remote ? { remote } : {}), ...oauth, ...this.#describe(c), label: this.#label(c.source), filled: Object.keys(fields) };
+  }
+
+  /** What a connection is for, how it signs in, and whether that can be done from another computer. */
+  #describe(c: Connection): Described {
+    const kind = this.#kindOf(c.source);
+    if (kind) { const auth = authOf(kind); return { category: kind.category ?? "other", auth, offsite: offsiteOf({ auth, runsHere: true }) }; }
+    if (c.source.startsWith("file:")) return describeFile(this.#opts.file()[c.source.slice(5)]);
+    // A remote server reached by its https address: nothing runs on the Mac for it.
+    const auth: Auth = c.remote?.oauth ? "oauth" : Object.keys(c.fields).some((k) => k.startsWith("header:")) ? "token" : "none";
+    return { category: "other", auth, offsite: offsiteOf({ auth, runsHere: false }) };
   }
 
   /** The sign-ins under way (their kind's label): a restart of the hub cuts them short. */
@@ -920,11 +975,12 @@ export class Connections {
       ...this.#kinds.map((k) => {
         const mine = of(`kind:${k.id}`), blocked = blockedOf(k);
         const fields = k.fields.map((f) => ({ key: f.key, label: f.label, secret: f.secret, choices: f.choices?.().map((c) => ({ ...c, connected: mine.some((m) => m.fields[f.key] === c.value) })) }));
-        return { source: `kind:${k.id}`, label: k.label, note: k.note, fields, connected: mine.length, once: !k.fields.length, signIn: k.signIn && { fields: k.signIn.fields, now: this.#signing.get(`kind:${k.id}`), device: k.signIn.device, phoneEnd: this.#hints.get(`kind:${k.id}`)?.phoneEnd }, ...(blocked ? { blocked } : {}) };
+        const auth = authOf(k);
+        return { source: `kind:${k.id}`, label: k.label, note: k.note, category: k.category ?? "other", auth, offsite: offsiteOf({ auth, runsHere: true }), fields, connected: mine.length, once: !k.fields.length, signIn: k.signIn && { fields: k.signIn.fields, now: this.#signing.get(`kind:${k.id}`), device: k.signIn.device, phoneEnd: this.#hints.get(`kind:${k.id}`)?.phoneEnd }, ...(blocked ? { blocked } : {}) };
       }),
       ...Object.entries(this.#opts.file()).map(([name, server]) => {
         const blocked = fileBlocked(server);
-        return { source: `file:${name}`, label: name, note: "Set up on this computer, in the hub's MCP file.", fields: [], connected: of(`file:${name}`).length, once: true, ...(blocked ? { blocked } : {}) };
+        return { source: `file:${name}`, label: name, note: "Set up on this computer, in the hub's MCP file.", ...describeFile(server), fields: [], connected: of(`file:${name}`).length, once: true, ...(blocked ? { blocked } : {}) };
       }),
     ];
   }

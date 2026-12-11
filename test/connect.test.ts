@@ -347,3 +347,60 @@ test("Gmail from the page: the user's own OAuth client, Google's page, the answe
   const bare = tmp("atrium-home-");
   await assert.rejects(kinds(tmp("atrium-data-"), bare, net).find((k) => k.id === "gmail")!.signIn!.start({ account: "x" }, { say() {}, open() {} }), /no Google OAuth client is set up/);
 });
+
+// ---- what the page (and the new one) is told of each service: what for, how it signs in, from where ----
+
+const CATEGORIES = ["mail", "calendar-files", "docs", "code", "chat", "other"], AUTHS = ["oauth", "token", "phone", "none"];
+/** Each of them, a valid value; `offsite` "ok", or why not and what to do, both said in Chinese too. */
+function described(x: { category?: unknown; auth?: unknown; offsite?: unknown }, what: string) {
+  assert.ok(CATEGORIES.includes(x.category as string), `${what}: category ${String(x.category)}`);
+  assert.ok(AUTHS.includes(x.auth as string), `${what}: auth ${String(x.auth)}`);
+  if (x.offsite === "ok") return;
+  const o = x.offsite as { why?: unknown; how?: unknown };
+  assert.deepEqual(Object.keys(o).sort(), ["how", "why"], `${what}: offsite`);
+  const I18N = new Function(`${readFileSync(join(import.meta.dirname, "../src/hub/i18n.js"), "utf8")}; return I18N;`)();
+  I18N.lang = "zh-TW";
+  for (const t of [o.why, o.how]) { assert.equal(typeof t, "string"); assert.notEqual(I18N.tr(t), t, `${what}: ${t} has its Chinese`); }
+}
+
+test("every service in the catalog and every connection says its category, how it signs in, and whether that can be done from another computer", () => {
+  const home = tmp("atrium-home-"), data = tmp("atrium-data-");
+  mkdirSync(join(home, ".gmail-mcp-family"));
+  writeFileSync(join(home, ".gmail-mcp-family", "token.json"), "{}");
+  const at = (id: string, source: string, fields: Record<string, string> = {}, more = {}) => ({ id, name: id, source, fields, everyone: false, offices: [], tools: [], enabled: true, known: [], createdAt: 1, ...more });
+  const kept = new Map<string, unknown>([["connections", [
+    at("gmail-family", "kind:gmail", { dir: join(home, ".gmail-mcp-family") }),
+    at("line", "kind:line"),
+    at("notion", "kind:notion", { token: "ntn_x" }),
+    at("local", "file:local"),
+    at("notes", "remote:notes", {}, { remote: { url: "https://mcp.example.com/m", transport: "http", oauth: {} } }),
+    at("keyed", "remote:keyed", { "header:Authorization": "Bearer x" }, { remote: { url: "https://mcp.example.com/k", transport: "http" } }),
+    at("open", "remote:open", {}, { remote: { url: "https://mcp.example.com/o", transport: "http" } }),
+  ]]]);
+  const store = { get: (k: string) => kept.get(k), set: (k: string, v: unknown) => void kept.set(k, structuredClone(v)) };
+  const file = () => ({ local: { command: process.execPath, args: ["x.mjs"] }, far: { url: "https://mcp.example.com/f", headers: { Authorization: "Bearer y" } } });
+  const c = new Connections({ store, file, kinds: kinds(data, home) });
+  for (const x of c.catalog) described(x, x.source);
+  for (const x of c.list) described(x, x.name);
+  const by = Object.fromEntries([...c.catalog.map((x) => [x.source, x]), ...c.list.map((x) => [x.name, x])]) as Record<string, any>;
+  // What each is.
+  assert.deepEqual([by["kind:gmail"].category, by["kind:gmail"].auth], ["mail", "oauth"]);
+  assert.deepEqual([by["kind:line"].category, by["kind:line"].auth], ["chat", "phone"]);
+  assert.deepEqual([by["kind:notion"].category, by["kind:notion"].auth], ["docs", "token"]);
+  assert.deepEqual([by["file:local"].auth, by["file:far"].auth], ["none", "token"]);
+  assert.deepEqual([by.notes.auth, by.keyed.auth, by.open.auth], ["oauth", "token", "none"]);
+  assert.deepEqual([by["gmail-family"].auth, by.line.auth, by.line.category], ["oauth", "phone", "chat"], "a connection says what its service does");
+  // LINE: why it is done on the Mac alone, and how.
+  for (const line of [by["kind:line"], by.line]) {
+    assert.match(line.offsite.why, /^LINE signs in with your phone number and a PIN/);
+    assert.match(line.offsite.how, /open the Connect page and sign in to LINE there/);
+  }
+  // Nothing can be connected or signed in to from elsewhere yet: each says so, and why.
+  for (const x of Object.values(by)) assert.notEqual(x.offsite, "ok", x.source);
+  assert.match(by["kind:gmail"].offsite.why, /runs a program on the Mac/);
+  assert.match(by.notes.offsite.why, /not ready yet/, "a remote server's OAuth: honestly not ready from elsewhere");
+  assert.match(by.keyed.offsite.why, /done on the Mac alone/);
+  assert.match(by["file:far"].offsite.why, /hub's MCP file/);
+  // A connection's remote server is still told as before, under `remote`.
+  assert.deepEqual(by.notes.remote, { url: "https://mcp.example.com/m", transport: "http", oauth: {} });
+});

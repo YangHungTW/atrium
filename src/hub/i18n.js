@@ -243,6 +243,14 @@ const I18N = (() => {
     "Two-step verification is off.": "兩步驟驗證已關閉。",
     "Two-step verification is not set up: other computers cannot sign in until it is": "還沒設定兩步驟驗證：設定之前其他電腦不能登入",
     "Two-step verification is not set up: other computers will need it to sign in": "還沒設定兩步驟驗證：其他電腦登入時需要它",
+    "On the Mac that runs Atrium, open the Connect page and do it there.": "到跑 Atrium 的那台 Mac 上打開「連線」頁，在那裡做。",
+    "LINE signs in with your phone number and a PIN typed on the phone, and its connector runs on the Mac: that is done on the Mac alone.": "LINE 要用手機號碼登入，並在手機上輸入 PIN，它的連接程式也跑在 Mac 上：只能在 Mac 上做。",
+    "On the Mac that runs Atrium, open the Connect page and sign in to LINE there, with your phone at hand.": "到跑 Atrium 的那台 Mac 上打開「連線」頁，手機放在旁邊，在那裡登入 LINE。",
+    "It is set up in the hub's MCP file on the Mac, and is changed there alone.": "它設定在 Mac 上 hub 的 MCP 檔裡，只能在那裡改。",
+    "On the Mac that runs Atrium, change it in data/mcp.json.": "到跑 Atrium 的那台 Mac 上，改 data/mcp.json。",
+    "It runs a program on the Mac that runs Atrium, with your sign-in: connecting it and signing it in are done on that Mac alone.": "它會帶著你的登入資料，在跑 Atrium 的那台 Mac 上執行程式：連線和登入都只能在那台 Mac 上做。",
+    "Signing in from another computer is not ready yet: once you allow it, the service sends you back to the Mac itself (127.0.0.1), which a phone elsewhere cannot reach.": "還不能從其他電腦登入：你按允許之後，服務會把你送回 Mac 本機（127.0.0.1），在外面的手機連不到。",
+    "Adding a connection, typing its key and removing it are done on the Mac alone, so that whoever signs in from elsewhere cannot point the office at another service.": "新增連線、輸入金鑰和移除連線都只能在 Mac 上做，這樣從其他地方登入的人就沒辦法把辦公室改接到別的服務。",
     "From another computer open ": "從另一台電腦打開 ", " or ": " 或 ", ". The connection is not encrypted: use it on a network you trust.": "。連線沒有加密：請只在你信任的網路上使用。",
 
     // ---- one office ----
