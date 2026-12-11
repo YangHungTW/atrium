@@ -609,6 +609,27 @@ function presetOffer(e) {
       : h("div", { class: "row" }, offButtons(["Connect"], "Connecting a service is done on the Mac that runs Atrium (" + (D?.computer || "") + "): on that Mac open " + localAddress())));
 }
 
+/**
+ * A service connected with a token the user brings (directory: needs-user, preset:<id>), typed on
+ * this computer alone: checked with the service before it is kept, never shown again.
+ */
+function tokenOffer(e) {
+  const source = e.action, id = source.slice("preset:".length), key = "p-" + id;
+  const mine = D.connections.filter((c) => c.preset === id).length;
+  const token = h("input", { class: "grow", type: "password", autocomplete: "off", "aria-label": "Fine-grained token (github_pat_…)", value: drafts.get(key) || "" });
+  token.placeholder = tr("Fine-grained token (github_pat_…)");
+  token.addEventListener("input", () => drafts.set(key, token.value));
+  const add = () => act(source, () => api("/api/connections", { source, fields: { token: drafts.get(key) || "" } }).then((r) => { drafts.delete(key); const made = r.connections.at(-1); if (made) shown.add(made.id); return r; }), "Connected, with every tool closed. Choose who may use it and which tools are open.");
+  return h("section", { class: "card token-offer", "data-preset": id },
+    h("div", { class: "row" }, h("h2", {}, e.label), mine ? pill(tr(mine + " connected"), "ok") : null),
+    e.needs ? h("div", { class: "muted small" }, h("b", {}, "You bring:"), " ", e.needs.what, " · ", e.needs.where) : null,
+    h("div", { class: "note warn small" }, "GitHub has no way to tell the office which permissions a fine-grained token has: give it read-only Contents and Metadata, nothing else. Classic tokens (ghp_…) are refused, as their access to repositories includes writing."),
+    h("div", { class: "muted small" }, "Only its read tools are offered (X-MCP-Readonly), and it starts open to no office, with every tool closed until you open it."),
+    D.local
+      ? h("div", { class: "row" }, token, h("button", { class: "primary", disabled: busy === source, onclick: add }, busy === source ? "Connecting…" : "Connect"))
+      : h("div", { class: "row" }, offButtons(["Connect"], "A token is typed only on the Mac that runs Atrium (" + (D?.computer || "") + "): on that Mac open " + localAddress())));
+}
+
 function remoteOffer() {
   const key = (f) => "r-" + f, val = (f) => drafts.get(key(f)) || "";
   const input = (f, label, type = "text") => {
@@ -1096,6 +1117,7 @@ function render() {
         D.connections.length ? D.connections.map(connection) : h("div", { class: "card muted" }, "Nothing is connected yet."),
         h("h3", { style: "margin-top:10px" }, "Can be connected"),
         (D.directory || []).flatMap((g) => g.entries).filter((e) => e.action.startsWith("preset:") && e.setup === "one-click").map(presetOffer),
+        (D.directory || []).flatMap((g) => g.entries).filter((e) => e.action === "preset:github" && e.setup === "needs-user").map(tokenOffer),
         D.catalog.filter((x) => !OTHER_WAYS.has(x.source)).map(offer),
         remoteOffer(),
         D.catalog.some((x) => OTHER_WAYS.has(x.source))

@@ -15,9 +15,9 @@ import { JsonRpcProcess } from "../adapters/jsonrpc.ts";
 import { ensureInstalled, entryOf } from "./connectors.ts";
 import { GMAIL_DIR, GMAIL_FILES, makePrivate, privateSignIn } from "./perms.ts";
 import { McpHttp } from "./mcp-http.ts";
-import { redactUrl, staticUrlProblem, type SafeFetch } from "./safe-net.ts";
+import { redactUrl, safeFetch, staticUrlProblem, type SafeFetch } from "./safe-net.ts";
 import type { OAuth } from "./oauth.ts";
-import { directory, PRESETS, presetOf, type DirectoryGroup, type PresetId } from "./directory.ts";
+import { checkGithubToken, directory, PRESETS, presetOf, type DirectoryGroup, type Preset, type PresetId } from "./directory.ts";
 
 export interface Launch {
   /** A program to start (stdio); or, for a server of the hub's MCP file, `url` instead. */
@@ -1088,7 +1088,7 @@ export class Connections {
       return this.#view(this.#find(await this.addRemote({ name: String(input.name ?? ""), url: String(input.url ?? ""), transport, headers })));
     }
     const preset = presetOf(source);
-    if (preset) return this.#view(this.#find(await this.addPreset(preset, String(input.name ?? ""))));
+    if (preset) return this.#view(this.#find(await this.addPreset(preset, String(input.name ?? ""), input.fields)));
     const entry = this.catalog.find((x) => x.source === source);
     if (!entry) throw new Error("that is not something this hub can connect");
     if (entry.blocked) throw new Error(entry.blocked.why);
@@ -1140,17 +1140,27 @@ export class Connections {
   }
 
   /**
-   * Connect a server the hub knows by name (Notion's own): a remote connection to its address,
-   * signed in with OAuth, as addRemote has it (open to nobody, every tool closed, what it says of
-   * its tools not believed). Named after it, or the first of name-2, name-3, … that is free.
+   * Connect a server the hub knows by name (Notion's, GitHub's own): a remote connection to its
+   * address as addRemote has it (open to nobody, every tool closed, what it says of its tools not
+   * believed), signed in with OAuth, or with the token typed in (`fields.token`), checked first and
+   * kept as its headers are. Named after it, or the first of name-2, name-3, … that is free.
    */
-  async addPreset(id: PresetId, name = ""): Promise<string> {
-    const p = PRESETS[id];
+  async addPreset(id: PresetId, name = "", fields?: Record<string, unknown>): Promise<string> {
+    const p: Preset = PRESETS[id];
     const taken = (n: string) => this.#all.some((c) => c.name === n || c.source === `remote:${n}`);
     let chosen = name.trim() ? slug(name) : id;
     for (let n = 2; !name.trim() && taken(chosen); n++) chosen = `${id}-${n}`;
-    const made = await this.addRemote({ name: chosen, url: p.url, transport: "http", oauth: {} });
-    this.#find(made).preset = id;
+    let signIn: { oauth: {} } | { headers: Record<string, string> } = { oauth: {} }, account: string | undefined;
+    if (p.token) {
+      const token = String(fields?.token ?? "").trim();
+      if (!token) throw new Error(`${p.label} needs: a token`);
+      ({ login: account } = await checkGithubToken(token, this.#opts.fetch ?? safeFetch));
+      signIn = { headers: { ...p.headers, Authorization: `Bearer ${token}` } };
+    }
+    const made = await this.addRemote({ name: chosen, url: p.url, transport: "http", ...signIn });
+    const c = this.#find(made);
+    c.preset = id;
+    if (account) c.account = account;
     this.#save();
     return made;
   }

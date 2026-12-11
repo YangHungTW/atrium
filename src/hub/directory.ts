@@ -3,6 +3,7 @@
 // be done from another computer, and the three steps of connecting it. Written out here, not
 // read from anything a connection holds: nothing in it is a secret.
 import { offsiteOf, type Auth, type Category, type Kind, type Offsite } from "./connect.ts";
+import type { SafeFetch } from "./safe-net.ts";
 
 /** How a service is set up: in one step, after the user brings something (needs), or not on this computer. */
 export type Setup = "one-click" | "needs-user" | "unavailable";
@@ -31,10 +32,47 @@ export interface DirectoryGroup { category: Category; entries: DirectoryEntry[] 
  * own https address, signed in with OAuth (the client registered on the fly, with PKCE), open to
  * no office and with every tool closed until the user opens them.
  */
+export interface Preset {
+  label: string;
+  url: string;
+  category: Category;
+  /** Signed in with a token the user types on this computer (checked first), sent with `headers` on every request; otherwise with OAuth. */
+  token?: "github";
+  headers?: Record<string, string>;
+}
 export const PRESETS = {
-  notion: { label: "Notion", url: "https://mcp.notion.com/mcp", category: "docs" as Category },
-} as const;
+  notion: { label: "Notion", url: "https://mcp.notion.com/mcp", category: "docs" },
+  // GitHub's own MCP server, its read tools alone (X-MCP-Readonly), with a fine-grained token that reads.
+  github: { label: "GitHub (read-only)", url: "https://api.githubcopilot.com/mcp/", category: "code", token: "github", headers: { "X-MCP-Readonly": "true" } },
+} satisfies Record<string, Preset>;
 export type PresetId = keyof typeof PRESETS;
+
+/** Where a GitHub token is checked before it is kept. */
+export const GITHUB_API = "https://api.github.com";
+/** What GitHub calls its tokens other than fine-grained ones: classic (ghp_, whose repo scope writes too), OAuth apps', apps', users' and refresh tokens. */
+const NOT_FINE_GRAINED = /^(ghp|gho|ghs|ghu|ghr)_/;
+
+/**
+ * A GitHub token, before it is kept: a fine-grained one (github_pat_…) alone, and one GitHub says
+ * is good (GET /user, 200). What it may do cannot be read back: GitHub has no API for a
+ * fine-grained token's permissions, so the page asks for read-only Contents and Metadata.
+ * Neither the token nor anything of it is in what is thrown.
+ */
+export async function checkGithubToken(token: string, fetch: SafeFetch, api = GITHUB_API): Promise<{ login?: string }> {
+  if (NOT_FINE_GRAINED.test(token)) throw new Error("That is a classic GitHub token (ghp_, gho_, ghs_…), whose access to repositories includes writing: it is not kept. Make a fine-grained token (github_pat_…) with read-only Contents and Metadata.");
+  if (!/^github_pat_[A-Za-z0-9_]{20,255}$/.test(token)) throw new Error("That is not a fine-grained GitHub token: those start with github_pat_.");
+  let r;
+  try {
+    r = await fetch(`${api}/user`, { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "atrium-hub" }, maxBytes: 256 * 1024, timeoutMs: 15_000 });
+  } catch (err: any) {
+    throw new Error(`GitHub could not be reached to check the token: ${String(err?.message ?? err).replaceAll(token, "…")}`);
+  }
+  if (r.status === 401) throw new Error("GitHub did not accept this token (401): it may be mistyped, expired or revoked.");
+  if (r.status !== 200) throw new Error(`GitHub did not confirm this token (${r.status}).`);
+  let login: unknown;
+  try { login = JSON.parse(r.body.toString("utf8"))?.login; } catch { login = undefined; }
+  return typeof login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(login) ? { login } : {};
+}
 export const presetOf = (source: string): PresetId | undefined => (source.startsWith("preset:") && Object.hasOwn(PRESETS, source.slice(7)) ? (source.slice(7) as PresetId) : undefined);
 
 /** The order the groups are shown in, whatever is listed. */
