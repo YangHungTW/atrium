@@ -83,6 +83,8 @@ h3 { font-size: 11px; margin: 0; color: var(--muted); font-weight: 600; text-tra
 .signin-warning { font-weight: 600; color: var(--bad); }
 .signin-now .countdown { font-variant-numeric: tabular-nums; }
 .why-off { flex: 1 1 220px; min-width: 0; }
+.dir-group { display: flex; flex-direction: column; gap: 12px; } .dir-head { margin: 4px 0 0; color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; }
+.entry-meta > * + * { margin-top: 6px; } .entry-meta ol.steps { margin: 0; padding-left: 22px; } .needs b, .only-mac b { margin-right: 0.2em; } .only-mac .why { overflow-wrap: anywhere; }
 .plugin-preview > * + * { margin-top: 12px; } .plugin-part h4 { margin: 0 0 6px; font-size: 14px; }
 .plugin-list { margin: 0; padding: 0; list-style: none; } .plugin-item { padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; }
 .plugin-item:first-child { border-top: 0; } .plugin-item > * + * { margin-top: 4px; } .plugin-item ul { margin: 4px 0 0; padding-left: 20px; }
@@ -327,18 +329,20 @@ function signInAgain(c) {
   if (c.remote?.oauth && (D.local || c.offsite === "ok")) {
     return h("div", { class: "signin-top" },
       h("div", { class: "row" },
-        h("button", { class: c.authError || !c.signedIn ? "small primary" : "small", disabled: busy === c.id, onclick: viaTicket }, busy === c.id ? "Working…" : first),
+        h("button", { class: c.authError || !c.signedIn ? "small primary authorize" : "small authorize", disabled: busy === c.id, onclick: viaTicket }, busy === c.id ? "Working…" : c.signedIn ? "Authorize again" : "Authorize"),
         h("span", { class: "muted small" }, "The service's own page opens; once you allow it, you come back here.")),
       refused);
   }
   if (!D.local) {
-    if (!c.authError && c.source !== "kind:line") return null;
+    // Why it cannot be signed in from here, and what to do: the hub's own words for this connection (offsite).
+    const said = c.offsite && typeof c.offsite === "object" ? onlyOnTheMac(c.offsite.why, c.offsite.how) : null;
+    if (!c.authError && c.source !== "kind:line") return said && h("div", { class: "signin-top" }, said);
     const tapped = () => { cardNotes.set(c.id, { bad: true, signin: true, text: tr("Nothing was sent: this page is not open on the Mac that runs Atrium. Open " + localAddress() + " on that Mac, then press Sign in again there.") }); render(); focusCardNote(c.id, ".signin-error"); };
     return h("div", { class: "signin-top" },
       h("div", { class: "row" },
         h("button", { class: "small off", "aria-disabled": "true", title: "Signing in is done only on the Mac that runs Atrium", onclick: tapped }, first),
         h("span", { class: "note warn small signin-here why-off" }, "Signing in again is done on the Mac that runs Atrium: on that Mac open " + localAddress())),
-      refused);
+      said, refused);
   }
   const now = x.signIn.now, running = now?.state === "running", phoneKey = "again-phone-" + c.id;
   // Another phone number, typed only when the one kept here is not the user's: sent only then (yomi --phone).
@@ -551,10 +555,11 @@ function connection(c) {
   return el;
 }
 
-function offer(x) {
+function offer(x, e) {
   // It cannot be connected on this computer: why, and what to do about it, instead of what to fill in.
   if (x.blocked) return h("section", { class: "card blocked" },
     h("div", { class: "row" }, h("h2", {}, x.label), x.connected ? pill(x.once ? "connected" : tr(x.connected + " connected"), "ok") : null, pill("cannot be used on this computer", "warn")),
+    e ? entryMeta(e) : null,
     h("div", { class: "muted small" }, x.note),
     h("div", { class: "why" }, h("b", {}, "Why:"), x.blocked.why),
     h("div", { class: "why" }, h("b", {}, "What to do:"), x.blocked.fix),
@@ -579,6 +584,7 @@ function offer(x) {
   return h("section", { class: "card" },
     h("div", { class: "row" }, h("h2", {}, x.label), x.connected ? pill(x.once ? "connected" : tr(x.connected + " connected"), "ok") : null,
       x.fields.some((f) => f.choices && !f.choices.length) ? pill("none found on this computer", "warn") : null),
+    e ? entryMeta(e) : null,
     h("div", { class: "muted small" }, x.note),
     signing(x),
     // While it signs in, connecting it by hand waits: what is connected comes of the sign-in.
@@ -592,6 +598,43 @@ function offer(x) {
 /** The old ways of connecting a service the hub now connects in one step (a preset): kept, under "Other ways to connect". */
 const OTHER_WAYS = new Set(["kind:notion"]);
 
+/** How each kind of sign-in is said on a directory card. */
+const AUTH_LABEL = { oauth: "Signs in on the service's own page", token: "A token you bring", none: "Nothing to type here" };
+/** The directory's groups, as they are headed. */
+const CATEGORY_LABEL = { mail: "Mail", "calendar-files": "Calendar and files", docs: "Documents", code: "Code", chat: "Chat", other: "Other" };
+
+/** What every directory card says first: how it signs in, the three steps, and what to bring (needs-user). */
+function entryMeta(e) {
+  return h("div", { class: "entry-meta" },
+    h("div", { class: "row" }, pill(AUTH_LABEL[e.auth] || e.auth), e.setup === "one-click" ? pill("one step", "ok") : e.setup === "needs-user" ? pill("needs something from you", "warn") : null),
+    h("ol", { class: "steps muted small" }, e.steps.map((step) => h("li", {}, step))),
+    e.needs ? h("div", { class: "needs small" }, h("b", {}, "You bring:"), e.needs.what, h("br"), h("b", {}, "Where:"), e.needs.where) : null);
+}
+
+/** Away from the Mac: why what is typed or uploaded here is not, and what to do, in place of the field. */
+function onlyOnTheMac(why, how) {
+  return h("div", { class: "note warn small only-mac" },
+    h("div", { class: "why" }, h("b", {}, "Why:"), why),
+    h("div", { class: "why" }, h("b", {}, "What to do:"), how));
+}
+
+/** One directory card: a preset, Google, or a kind of the hub's (its catalog card, with the directory's header). */
+function directoryCard(e) {
+  if (e.action === "preset:github") return tokenOffer(e);
+  if (e.action === "builtin:google") return googleOffer(e);
+  if (e.action.startsWith("preset:")) return presetOffer(e);
+  const x = D.catalog.find((y) => y.source === e.action);
+  if (x) return offer(x, e);
+  return h("section", { class: "card blocked" }, h("div", { class: "row" }, h("h2", {}, tr(e.label))), entryMeta(e));
+}
+
+/** The directory, by category: a heading and its cards for each. */
+function directoryOffers() {
+  return (D.directory || []).map((g) => h("div", { class: "dir-group", "data-category": g.category },
+    h("h4", { class: "dir-head" }, CATEGORY_LABEL[g.category] || g.category),
+    g.entries.map(directoryCard)));
+}
+
 /**
  * A service connected in one step (directory: one-click, preset:<id>): its own remote server,
  * open to nobody with every tool closed; signed in on its own page afterwards (Sign in on its card).
@@ -601,9 +644,9 @@ function presetOffer(e) {
   const mine = D.connections.filter((c) => c.preset === id).length;
   const add = () => act(source, () => api("/api/connections", { source }).then((r) => { const made = r.connections.at(-1); if (made) shown.add(made.id); return r; }), "Connected, with every tool closed. Press Sign in on its card, then choose who may use it and which tools are open.");
   return h("section", { class: "card preset-offer", "data-preset": id },
-    h("div", { class: "row" }, h("h2", {}, e.label), mine ? pill(tr(mine + " connected"), "ok") : null),
+    h("div", { class: "row" }, h("h2", {}, tr(e.label)), mine ? pill(tr(mine + " connected"), "ok") : null),
+    entryMeta(e),
     h("div", { class: "muted small" }, "Its own service, signed in on its own page: nothing to copy or paste. It starts open to no office, with every tool closed until you open it."),
-    h("ol", { class: "muted small" }, e.steps.map((s) => h("li", {}, s))),
     D.local
       ? h("div", { class: "row" }, h("button", { class: "primary", disabled: busy === source, onclick: add }, busy === source ? "Connecting…" : "Connect"))
       : h("div", { class: "row" }, offButtons(["Connect"], "Connecting a service is done on the Mac that runs Atrium (" + (D?.computer || "") + "): on that Mac open " + localAddress())));
@@ -621,13 +664,13 @@ function tokenOffer(e) {
   token.addEventListener("input", () => drafts.set(key, token.value));
   const add = () => act(source, () => api("/api/connections", { source, fields: { token: drafts.get(key) || "" } }).then((r) => { drafts.delete(key); const made = r.connections.at(-1); if (made) shown.add(made.id); return r; }), "Connected, with every tool closed. Choose who may use it and which tools are open.");
   return h("section", { class: "card token-offer", "data-preset": id },
-    h("div", { class: "row" }, h("h2", {}, e.label), mine ? pill(tr(mine + " connected"), "ok") : null),
-    e.needs ? h("div", { class: "muted small" }, h("b", {}, "You bring:"), " ", e.needs.what, " · ", e.needs.where) : null,
+    h("div", { class: "row" }, h("h2", {}, tr(e.label)), mine ? pill(tr(mine + " connected"), "ok") : null),
+    entryMeta(e),
     h("div", { class: "note warn small" }, "GitHub has no way to tell the office which permissions a fine-grained token has: give it read-only Contents and Metadata, nothing else. Classic tokens (ghp_…) are refused, as their access to repositories includes writing."),
     h("div", { class: "muted small" }, "Only its read tools are offered (X-MCP-Readonly), and it starts open to no office, with every tool closed until you open it."),
     D.local
       ? h("div", { class: "row" }, token, h("button", { class: "primary", disabled: busy === source, onclick: add }, busy === source ? "Connecting…" : "Connect"))
-      : h("div", { class: "row" }, offButtons(["Connect"], "A token is typed only on the Mac that runs Atrium (" + (D?.computer || "") + "): on that Mac open " + localAddress())));
+      : onlyOnTheMac("A token is typed only on the Mac that runs Atrium, so that it never crosses the network or reaches another computer.", "Type it on the Connect page of this Mac: on that Mac open " + localAddress()));
 }
 
 /**
@@ -644,13 +687,13 @@ function googleOffer(e) {
   });
   const add = () => act("builtin:google", () => api("/api/connections", { source: "builtin:google" }).then((r) => { const made = r.connections.at(-1); if (made) shown.add(made.id); return r; }), "Connected, with every tool closed. Press Sign in on its card, then choose who may use it and which tools are open.");
   return h("section", { class: "card google-offer" },
-    h("div", { class: "row" }, h("h2", {}, e.label), mine ? pill(tr(mine + " connected"), "ok") : null, kept ? pill("client uploaded", "ok") : null),
-    e.needs ? h("div", { class: "muted small" }, h("b", {}, "You bring:"), " ", e.needs.what, " · ", e.needs.where) : null,
+    h("div", { class: "row" }, h("h2", {}, tr(e.label)), mine ? pill(tr(mine + " connected"), "ok") : null, kept ? pill("client uploaded", "ok") : null),
+    entryMeta(e),
     h("div", { class: "muted small" }, "Answered by the office itself: it reads your calendars and Drive files (Google Docs as text, text files up to 1 MB), and asks Google for reading alone. Nothing is run on this Mac for it."),
     kept ? h("div", { class: "muted small own" }, tr("Client: ") + kept.clientId) : null,
     D.local
       ? h("div", { class: "row" }, file, h("button", { class: kept ? "primary" : "", disabled: !kept || busy === "builtin:google", title: kept ? "" : "Upload the client JSON first", onclick: add }, busy === "builtin:google" ? "Connecting…" : "Connect"))
-      : h("div", { class: "row" }, offButtons(["Upload", "Connect"], "The client JSON is uploaded only on the Mac that runs Atrium (" + (D?.computer || "") + "): on that Mac open " + localAddress())));
+      : onlyOnTheMac("The client JSON holds its secret: it is uploaded only on the Mac that runs Atrium, never from another computer.", "Upload it on the Connect page of this Mac: on that Mac open " + localAddress()));
 }
 
 function remoteOffer() {
@@ -1139,15 +1182,14 @@ function render() {
         h("h3", {}, "Connected"),
         D.connections.length ? D.connections.map(connection) : h("div", { class: "card muted" }, "Nothing is connected yet."),
         h("h3", { style: "margin-top:10px" }, "Can be connected"),
-        (D.directory || []).flatMap((g) => g.entries).filter((e) => e.action.startsWith("preset:") && e.setup === "one-click").map(presetOffer),
-        (D.directory || []).flatMap((g) => g.entries).filter((e) => e.action === "preset:github" && e.setup === "needs-user").map(tokenOffer),
-        (D.directory || []).flatMap((g) => g.entries).filter((e) => e.action === "builtin:google" && e.setup !== "unavailable").map(googleOffer),
-        D.catalog.filter((x) => !OTHER_WAYS.has(x.source)).map(offer),
+        directoryOffers(),
+        // What the directory does not list (the hub's MCP file, other services the hub knows), as before.
+        D.catalog.filter((x) => !OTHER_WAYS.has(x.source) && !(D.directory || []).some((g) => g.entries.some((e) => e.action === x.source))).map((x) => offer(x)),
         remoteOffer(),
         D.catalog.some((x) => OTHER_WAYS.has(x.source))
-          ? h("details", { class: "card other-ways" }, h("summary", {}, h("h2", {}, "Other ways to connect")),
+          ? h("details", { class: "card other-ways" }, h("summary", {}, h("h2", {}, tr("Other ways to connect"))),
             h("div", { class: "muted small" }, "The older way of connecting these: a key copied from the service, with its connector run on this Mac."),
-            D.catalog.filter((x) => OTHER_WAYS.has(x.source)).map(offer))
+            D.catalog.filter((x) => OTHER_WAYS.has(x.source)).map((x) => offer(x)))
           : null,
         h("h3", { style: "margin-top:10px" }, "From a plugin"),
         fromPlugin(),

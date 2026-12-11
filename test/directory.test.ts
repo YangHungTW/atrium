@@ -159,7 +159,7 @@ test("Notion's old way (an integration secret, its connector run on this Mac) is
   const page = readFileSync(fileURLToPath(new URL("../src/hub/connect.html", import.meta.url)), "utf8");
   assert.match(page, /const OTHER_WAYS = new Set\(\["kind:notion"\]\);/);
   assert.match(page, /"Other ways to connect"/);
-  assert.match(page, /D\.catalog\.filter\(\(x\) => !OTHER_WAYS\.has\(x\.source\)\)\.map\(offer\)/);
+  assert.match(page, /D\.catalog\.filter\(\(x\) => !OTHER_WAYS\.has\(x\.source\) && /, "the main list leaves the old way out");
   I18N.lang = "zh-TW";
   try { assert.equal(I18N.tr("Other ways to connect"), "其他方式"); } finally { I18N.lang = "en"; }
 });

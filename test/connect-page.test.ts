@@ -11,6 +11,7 @@ import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
 import { Connections, kinds as builtInKinds, type Kind } from "../src/hub/connect.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
+import { directory } from "../src/hub/directory.ts";
 import { previewFolder } from "../src/hub/plugin-folder.ts";
 import { tmp } from "./repo.ts";
 import { bindTwoStep } from "./two-step.ts";
@@ -287,7 +288,7 @@ function cardOf(lang: string, c: object, from: keyof typeof FROM, more: { confir
     return { tag, attrs: attrs ?? {}, kids: (kids.flat(Infinity).filter((k) => k != null && k !== false) as (Node | string)[]).map((k) => (typeof k === "string" && !own ? tr(k) : k)), addEventListener() {} };
   };
   const D = { ...FROM[from], lanUrls: [LAN], computer: "mac-mini", localUrl: LOCAL, offices: OFFICES, connections: [c], catalog: [], plugins: more.plugins };
-  const fns = ["whyNot", "whyNoReconnect", "whyOnlyThere", "whereText", "refusedText", "offButtons", "askFirst", "confirmBlock", "signInAgain", "connection"].map((n) => fnOf(page, n)).join("\n");
+  const fns = ["whyNot", "whyNoReconnect", "whyOnlyThere", "whereText", "refusedText", "offButtons", "onlyOnTheMac", "askFirst", "confirmBlock", "signInAgain", "connection"].map((n) => fnOf(page, n)).join("\n");
   const confirms = more.confirms ?? new Map();
   const make = new Function("D", "h", "tr", "pill", "act", "api", "ask", "queueUpdate", "cardNotes", "busy", "render", "drafts", "confirms",
     `const shown = new Set(), closed = new Set(), pendingUpdates = new Map();\nconst localAddress = () => D?.localUrl || "${LOCAL}";\nconst focusCardNote = () => {};\n${fns}\nreturn { card: () => connection(D.connections[0]), refusedText };`);
@@ -980,4 +981,118 @@ test("every text of a plugin's skills has its Chinese, on the connect page and t
   }
   assert.equal(I18N.tr("Remove the plugin docs-kit?"), "要移除 plugin docs-kit 嗎？");
   I18N.lang = "en";
+});
+
+// ---- the directory: cards by category, how each signs in, the three steps, and what is typed on the Mac alone ----
+
+/** The page's directory section, built by its own functions with a stand-in for `h`, from the hub's own directory. */
+function directoryOf(lang: string, from: keyof typeof FROM, more: { googleClient?: object | null; offsiteOk?: boolean } = {}) {
+  const page = hubFile("connect.html");
+  I18N.lang = lang;
+  const tr = (s: string) => I18N.tr(s);
+  const h = (tag: string, attrs: Record<string, unknown> | null, ...kids: unknown[]): Node => {
+    const own = String(attrs?.class ?? "").split(" ").includes("own") || tag === "code" || tag === "h2";
+    return { tag, attrs: attrs ?? {}, kids: (kids.flat(Infinity).filter((k) => k != null && k !== false) as (Node | string)[]).map((k) => (typeof k === "string" && !own ? tr(k) : k)), addEventListener() {} };
+  };
+  const kinds = [{ id: "gmail", label: "Gmail", category: "mail", auth: "oauth", note: "", fields: [], launch: () => ({}) }, { id: "line", label: "LINE", category: "chat", auth: "phone", note: "", fields: [], launch: () => ({}) }] as Kind[];
+  const groups = directory({ kinds, blocked: () => undefined, offsiteOAuth: () => (more.offsiteOk ? "ok" : { why: "x", how: "y" }) });
+  const catalog = [{ source: "kind:gmail", label: "Gmail", note: "One connection per Google account.", fields: [], connected: 0, once: false }, { source: "kind:line", label: "LINE", note: "Your LINE account.", fields: [], connected: 0, once: true }];
+  const D = { ...FROM[from], lanUrls: [LAN], computer: "mac-mini", localUrl: LOCAL, offices: OFFICES, connections: [], catalog, directory: groups, googleClient: more.googleClient ?? null };
+  const line = (name: string) => page.match(new RegExp(`^const ${name} = .*$`, "m"))?.[0] ?? assert.fail(`no ${name}`);
+  const code = [...["AUTH_LABEL", "CATEGORY_LABEL"].map(line), ...["offButtons", "entryMeta", "onlyOnTheMac", "presetOffer", "tokenOffer", "googleOffer", "signing", "offer", "directoryCard", "directoryOffers"].map((n) => fnOf(page, n))].join("\n");
+  const made = new Function("D", "h", "tr", "pill", "act", "api", "busy", "drafts", "shown",
+    `const localAddress = () => D.localUrl;\n${code}\nreturn directoryOffers();`)(D, h, tr, (t: string, k: string) => h("span", { class: "pill " + (k || "") }, t), () => {}, async () => ({}), null, new Map(), new Set()) as Node[];
+  I18N.lang = "en";
+  return made;
+}
+const cardNamed = (groups: Node[], label: string) => {
+  const zh = (() => { I18N.lang = "zh-TW"; const t = I18N.tr(label); I18N.lang = "en"; return t; })();
+  return groups.flatMap(all).find((n) => n.tag === "section" && n.kids.some((k) => typeof k !== "string" && cls(k, "row") && k.kids.some((x) => typeof x !== "string" && x.tag === "h2" && [label, zh].includes(text(x))))) ?? assert.fail(`no card ${label}`);
+};
+
+test("on the Mac: the directory's cards by category, Notion, GitHub and Google among them, each with how it signs in, the three steps and what to bring; the token field and the JSON upload are there", () => {
+  for (const lang of ["en", "zh-TW"] as const) {
+    const groups = directoryOf(lang, "mac");
+    assert.deepEqual(groups.map((g) => g.attrs["data-category"]), ["mail", "calendar-files", "docs", "code", "chat"]);
+    assert.deepEqual(groups.map((g) => text(g.kids[0] as Node)), lang === "en" ? ["Mail", "Calendar and files", "Documents", "Code", "Chat"] : ["郵件", "日曆和檔案", "文件", "程式碼", "聊天"]);
+    const notion = cardNamed(groups, "Notion"), github = cardNamed(groups, "GitHub (read-only)"), google = cardNamed(groups, "Google Calendar and Drive (read-only)");
+    for (const card of [notion, github, google, cardNamed(groups, "Gmail"), cardNamed(groups, "LINE")]) {
+      const steps = all(card).find((n) => n.tag === "ol" && cls(n, "steps"))!;
+      assert.deepEqual(steps.kids.map((k) => text(k as Node)), lang === "en" ? ["Choose the service", "Allow access", "Choose the offices"] : ["選服務", "授權", "指派辦公室"]);
+    }
+    if (lang === "zh-TW") {
+      assert.match(text(notion), /在服務自己的頁面授權.*一步完成/);
+      assert.match(text(github), /用你準備的 token.*需要你先準備.*你要準備：GitHub 的 fine-grained 唯讀 token在哪裡：這台 Mac 的連線頁/);
+      assert.match(text(google), /在服務自己的頁面授權.*你要準備：Google Cloud 的 OAuth 網頁應用程式用戶端（它的 JSON 檔）在哪裡：在這台 Mac 的連線頁上傳/);
+    }
+    assert.equal(all(github).filter((n) => n.tag === "input" && n.attrs.type === "password").length, 1, "the token field");
+    assert.equal(all(google).filter((n) => n.tag === "input" && n.attrs.type === "file").length, 1, "the JSON upload");
+    assert.ok(buttons(notion).some((b) => text(b) === (lang === "en" ? "Connect" : I18N.tr("Connect")) || b.attrs.class === "primary"));
+  }
+});
+
+test("from elsewhere (through the NAS): no token field and no JSON upload; beside them why, and that it is typed on the Connect page of this Mac", () => {
+  for (const from of ["outside", "lan"] as const) {
+    const zh = directoryOf("zh-TW", from), en = directoryOf("en", from);
+    for (const groups of [zh, en]) {
+      assert.equal(groups.flatMap(all).filter((n) => n.tag === "input" && (n.attrs.type === "password" || n.attrs.type === "file")).length, 0, "nothing to type or upload");
+    }
+    const github = cardNamed(zh, "GitHub (read-only)"), google = cardNamed(zh, "Google Calendar and Drive (read-only)");
+    assert.match(text(github), /原因：token 只能在執行 Atrium 的 Mac 上輸入/);
+    assert.match(text(github), /怎麼做：請在這台 Mac 的連線頁輸入：在那台 Mac 上打開 http:\/\/127\.0\.0\.1:4800\/connect/);
+    assert.match(text(google), /怎麼做：請在這台 Mac 的連線頁上傳：在那台 Mac 上打開 http:\/\/127\.0\.0\.1:4800\/connect/);
+    assert.match(text(cardNamed(en, "GitHub (read-only)")), /What to do:Type it on the Connect page of this Mac/);
+    // What to bring is still said, so that it can be got ready.
+    assert.match(text(github), /你要準備：GitHub 的 fine-grained 唯讀 token/);
+  }
+  // On a phone (390 wide): the reasons wrap, nothing has a width of its own, and the rows wrap.
+  const page = hubFile("connect.html");
+  assert.match(page, /\.only-mac \.why \{ overflow-wrap: anywhere; \}/);
+  assert.match(page, /\.row \{ display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; \}/);
+  assert.doesNotMatch(page.match(/\.dir-group[^\n]*\n\.entry-meta[^\n]*/)![0], /width:\s*\d/);
+});
+
+test("an OAuth connection that may be signed in from elsewhere has Authorize, or Authorize again, through a ticket; another says why and what to do", async () => {
+  const opened: string[] = [], asked: [string, unknown][] = [];
+  const NOTES = { ...MAIL, id: "c9", name: "notes", label: "notes", source: "remote:notes", remote: { url: "https://mcp.example.com/mcp", transport: "http", oauth: {} }, signedIn: false, offsite: "ok" };
+  const act = async (_what: string, fn: () => unknown) => { try { await fn(); } catch { /* said on the card */ } };
+  const api = async (path: string, body?: unknown) => { asked.push([path, body]); return { start: "https://office.example.com/oauth/start?t=abc" }; };
+  const location = { assign: (u: string) => opened.push(u) };
+  (globalThis as any).location = location;
+  try {
+    for (const [lang, signedIn, label] of [["zh-TW", false, "授權"], ["zh-TW", true, "重新授權"], ["en", false, "Authorize"], ["en", true, "Authorize again"]] as const) {
+      const card = cardOf(lang, { ...NOTES, signedIn }, "outside", { act, api }).card();
+      const b = button(card, label);
+      assert.ok(!cls(b, "off") && !b.attrs["aria-disabled"], `${label} can be pressed from elsewhere`);
+      await b.attrs.onclick();
+    }
+    assert.deepEqual(asked.map(([p]) => p), Array(4).fill("/api/connections/oauth/ticket"));
+    assert.deepEqual(asked.map(([, b]) => b), Array(4).fill({ id: "c9" }));
+    assert.deepEqual(opened, Array(4).fill("https://office.example.com/oauth/start?t=abc"));
+  } finally { delete (globalThis as any).location; }
+  // Not ok from elsewhere: no Authorize, the hub's why and how instead.
+  const off = { ...NOTES, offsite: { why: "Signing in from another computer needs the office open to other computers, with its password and two-step verification bound.", how: "On the Mac that runs Atrium, set the password, bind two-step verification and open the office to other computers; or sign in there." } };
+  const zh = cardOf("zh-TW", off, "outside").card();
+  assert.ok(!buttons(zh).some((b) => ["授權", "重新授權"].includes(text(b))));
+  assert.match(text(zh), /原因：要從其他電腦授權，辦公室必須先開放給其他電腦/);
+  assert.match(text(zh), /怎麼做：在執行 Atrium 的 Mac 上設定密碼/);
+  const line = cardOf("zh-TW", { ...MAIL, id: "c3", source: "kind:line", name: "line", label: "LINE", offsite: { why: "LINE signs in with your phone number and a PIN typed on the phone, and its connector runs on the Mac: that is done on the Mac alone.", how: "On the Mac that runs Atrium, open the Connect page and sign in to LINE there, with your phone at hand." } }, "outside").card();
+  assert.ok(!/LINE signs in with/.test(text(line)), "said in Chinese");
+});
+
+test("every new text of the directory, its notes away from the Mac and Authorize has its Chinese; what a service says is put as text", () => {
+  I18N.lang = "zh-TW";
+  try {
+    for (const s of ["Signs in on the service's own page", "A token you bring", "Nothing to type here", "one step", "needs something from you", "You bring:", "Where:", "Why:", "What to do:",
+      "Mail", "Calendar and files", "Documents", "Code", "Chat", "Other", "Authorize", "Authorize again", "Choose the service", "Allow access", "Choose the offices",
+      "A token is typed only on the Mac that runs Atrium, so that it never crosses the network or reaches another computer.",
+      "Type it on the Connect page of this Mac: on that Mac open http://127.0.0.1:4800/connect",
+      "The client JSON holds its secret: it is uploaded only on the Mac that runs Atrium, never from another computer.",
+      "Upload it on the Connect page of this Mac: on that Mac open http://127.0.0.1:4800/connect"]) {
+      assert.match(I18N.tr(s), /[一-鿿]/, s);
+    }
+  } finally { I18N.lang = "en"; }
+  // New code makes elements with h() (text nodes) alone: no markup, and the page's CSP is as it was.
+  const page = hubFile("connect.html");
+  for (const n of ["entryMeta", "onlyOnTheMac", "directoryCard", "directoryOffers"]) assert.doesNotMatch(fnOf(page, n), /innerHTML|outerHTML|insertAdjacentHTML|document\.write/, n);
 });
