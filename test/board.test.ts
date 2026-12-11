@@ -216,6 +216,19 @@ test("/app, settings: its own tab (the settings, platforms, connections, signing
   assert.match(page, /r\.status === 409 && j\.why === "busy"/);
   assert.match(page, /body: JSON\.stringify\(force \? \{ force: true \} : \{\}\)/);
   assert.match(page, /now\.bootId !== before/);
+  // a platform's details: its roles, how many at once, its model; the user's Chrome only after asking in place
+  assert.match(page, /function platformMore\(p, c\)/);
+  assert.match(page, /put\("model", model\.value\.trim\(\)/);
+  assert.match(page, /C\.sure = "chrome"/);
+  // the password (at least 10 characters), two-step verification bound again here with its QR code and backup codes, or turned off after asking
+  for (const api of ['"/api/login/set"', '"/api/login/two-step/start"', '"/api/login/two-step/finish"', '"/api/login/two-step/drop"']) assert.ok(page.includes(api), api);
+  assert.match(page, /pw\.value\.length < 10/);
+  assert.ok(page.includes('<script src="/vendor/qrcode/qrcodegen.js"></script>'));
+  assert.match(page, /qrSvg\(t\.uri, /);
+  assert.match(page, /C\.two = \{ backup: j\.backup \}/);
+  assert.match(page, /ask\("drop", /);
+  // letting other computers in is asked first; closing it is not
+  assert.match(page, /if \(!v\) return loginAct\("\/api\/login\/set", \{ open: false \}/);
   // the old full page stays one press away
   assert.match(page, /"舊版完整介面"/);
   assert.doesNotMatch(page, /\bconfirm\(/);

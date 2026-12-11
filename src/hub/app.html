@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/vendor/xterm/xterm.css">
 <script src="/vendor/xterm/xterm.js"></script>
 <script src="/vendor/xterm/addon-fit.js"></script>
+<script src="/vendor/qrcode/qrcodegen.js"></script>
 <link rel="apple-touch-icon" href="/icon-180.png">
 <title>Atrium</title>
 <link rel="stylesheet" href="/ui/theme.css">
@@ -134,6 +135,14 @@ textarea { resize: vertical; min-height: 40px; }
 .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--dim); transition: left .15s; }
 .sw.on { background: var(--check); border-color: var(--check); }
 .sw.on::after { left: 20px; background: var(--bg); }
+.setmore { grid-column: 1 / 3; display: flex; flex-direction: column; gap: 10px; padding: 10px 0 2px; }
+.setmore .line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.setmore .line > .grow { flex: 1 1 160px; min-width: 0; }
+.setmore input { flex: 1 1 200px; min-width: 0; min-height: 34px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 0 10px; font: 16px var(--mono); }
+.setmore code, .setmore pre { font: 12px var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; color: var(--text); }
+.setmore pre { border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
+.setmore .warn { color: var(--wait); }
+svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start; }
 .tag { font: 11px var(--mono); border: 1px solid var(--line2); border-radius: 6px; padding: 1px 6px; color: var(--muted); }
 .tag.ok { color: var(--check); border-color: var(--check); }
 .tag.bad { color: var(--wait); border-color: var(--wait-line); }
@@ -860,7 +869,7 @@ function pushCtl() {
 // ---- 設定: what the office runs with, its connections, signing in, push, and the hub itself ----
 // Each part is fetched when the tab is opened and after a change; what is not here yet (adding a
 // connection, plugins, a new password, two-step verification) is one press away on its own page.
-const C = { settings: null, conns: null, login: null, push: null, restart: null, sure: null, restarting: null, err: null };
+const C = { settings: null, conns: null, login: null, push: null, restart: null, sure: null, restarting: null, err: null, more: null, two: null };
 async function loadSettings(only) {
   const want = only ? [only] : ["settings", "conns", "login", "push", "restart"];
   const url = { settings: "/api/settings", conns: "/api/connections", login: "/api/login", push: "/api/push", restart: "/api/hub/restart" };
@@ -907,12 +916,15 @@ function viewSettings() {
     row("有事等你時在這台 Mac 上通知", null, sw(s.notify, set("notify"), "Mac 通知"))));
 
   out.push(grp("AI 平台", ...(C.settings.platforms ?? []).map((p) => {
-    const c = s.platforms?.[p.id] ?? {}, a = p.account;
+    const c = s.platforms?.[p.id] ?? {}, a = p.account, open = C.more === p.id;
     const state = p.unsupported ? h("span", { class: "tag" }, "這台不支援") : !a ? h("span", { class: "tag" }, "沒檢查過") : a.state === "in" ? h("span", { class: "tag ok" }, a.plan || "已登入") : h("span", { class: "tag bad" }, "沒登入");
     const roles = [["manager", "主管"], ["worker", "做事"], ["checker", "檢查"]].filter(([k]) => c[k]).map(([, l]) => l).join("・");
-    return row(p.label, c.enabled ? `${roles || "沒有角色"}・最多 ${c.maxConcurrent ?? "?"} 個${c.model ? `・${c.model}` : ""}` : (a?.state === "out" ? `在 terminal 執行 ${p.signIn}` : "關閉"),
-      [state, sw(!!c.enabled, (v) => setSetting({ platforms: { [p.id]: { enabled: v } } }, v ? `${p.label} 開了` : `${p.label} 關了`), `${p.label} 開關`)]);
-  }), row("角色、型號、各平台上限", null, h("a", { class: "btn sm", href: "/#settings" }, "完整設定"))));
+    const r = row(p.label, c.enabled ? `${roles || "沒有角色"}・最多 ${c.maxConcurrent ?? "?"} 個${c.model ? `・${c.model}` : ""}` : (a?.state === "out" ? `在 terminal 執行 ${p.signIn}` : "關閉"),
+      [state, h("button", { class: "btn sm", "aria-expanded": String(open), onclick: () => { C.more = open ? null : p.id; render(); } }, open ? "收起" : "細節"),
+        sw(!!c.enabled, (v) => setSetting({ platforms: { [p.id]: { enabled: v } } }, v ? `${p.label} 開了` : `${p.label} 關了`), `${p.label} 開關`)]);
+    if (open) r.append(platformMore(p, c));
+    return r;
+  })));
 
   const conns = C.conns?.connections ?? [], plugins = C.conns?.plugins ?? [], offices = new Map((C.conns?.offices ?? []).map((o) => [o.id, o.name]));
   out.push(grp("連線",
@@ -924,12 +936,7 @@ function viewSettings() {
     row("新增、測試、刪除連線、設定誰能用", null, h("a", { class: "btn sm primary", href: "/connect" }, "管理連線"))));
 
   const l = C.login;
-  if (l) out.push(grp("登入與安全",
-    row("密碼", null, h("span", { class: "tag" + (l.hasPassword ? " ok" : " bad") }, l.hasPassword ? "設好了" : "還沒設")),
-    row("兩步驟驗證", "從其他電腦登入時要輸入驗證 App 的代碼", h("span", { class: "tag" + (l.twoStep ? " ok" : " bad") }, l.twoStep ? "綁好了" : "還沒綁")),
-    row("讓其他電腦登入", (l.addresses ?? []).join("  "), h("span", { class: "tag" + (l.open ? " ok" : "") }, l.open ? "開著" : "關著")),
-    row("改密碼、重綁兩步驟驗證、備用碼", null, h("a", { class: "btn sm", href: "/#settings" }, "完整設定")),
-    l.remote ? row("這個裝置", null, h("button", { class: "btn sm danger", disabled: !!S.busy, onclick: signOut }, "登出")) : null));
+  if (l) out.push(grp("登入與安全", ...securityRows(l)));
 
   const pu = C.push;
   out.push(grp("推播",
@@ -949,6 +956,112 @@ function viewSettings() {
       C.sure === "force" ? `還有事在進行：${(C.forceWhy ?? []).join("、") || "見 office"}。重啟會打斷它們。` : C.sure === "restart" ? `程式更新要重啟才生效。agent 會留在各自的 terminal 繼續跑${busy.length ? `；現在 ${busy.join("、")}` : ""}。` : r && !r.can ? (r.why === "not-launchd" ? "這個 hub 不是由 launchd 啟動的，請在啟動它的地方重啟。" : r.why) : null)));
   out.push(grp("其他", row("舊版完整介面", "office 地圖、所有設定、交接、記憶", h("a", { class: "btn sm", href: "/" }, "打開"))));
   return [h("div", { class: "setview" }, ...out)];
+}
+
+
+/** One platform's details: which roles it takes, how many at once, its model, and (Claude Code) the user's Chrome. */
+function platformMore(p, c) {
+  const put = (k, v, said) => setSetting({ platforms: { [p.id]: { [k]: v } } }, said);
+  const mk = `model-${p.id}`, model = h("input", { id: mk, value: c.model || "", placeholder: p.id === "pi" ? "provider/model" : "空白：用 CLI 自己的預設", autocomplete: "off", spellcheck: "false", onkeydown: (e) => { if (e.key === "Enter") saveModel(); } });
+  const saveModel = () => put("model", model.value.trim(), "型號存好了");
+  const chromeAsk = C.sure === "chrome";
+  return h("div", { class: "setmore" },
+    ...[["manager", "當主管（拆計畫、分派）"], ["worker", "做事"], ["checker", "檢查別人的成果"]].map(([k, label]) =>
+      h("div", { class: "line" }, h("span", { class: "grow" }, label), sw(!!c[k], (v) => put(k, v), `${p.label} ${label}`))),
+    h("div", { class: "line" }, h("span", { class: "grow" }, "同時最多幾個"), stepper(c.maxConcurrent ?? 1, 1, 16, (v) => put("maxConcurrent", v), `${p.label} 同時最多幾個`)),
+    h("div", { class: "line" }, model, h("button", { class: "btn sm", disabled: !!S.busy, onclick: saveModel }, "存")),
+    p.id === "claude" ? h("div", { class: "line" },
+      h("span", { class: "grow" }, "新雇用的 agent 可以讀你的 Chrome（以你的登入身分）"),
+      chromeAsk ? [h("button", { class: "btn sm danger", onclick: () => { C.sure = null; put("chrome", true, "Chrome 開放了"); } }, "確定開放"), h("button", { class: "btn sm", onclick: () => { C.sure = null; render(); } }, "取消")]
+        : sw(!!c.chrome, (v) => { if (v) { C.sure = "chrome"; render(); } else put("chrome", false, "Chrome 關掉了"); }, "Claude Code 讀 Chrome")) : null,
+    chromeAsk ? h("div", { class: "line warn" }, "它們會不經詢問就讀分頁、打開網頁；在網頁上點擊、輸入才要先問你。") : null,
+    p.signIn && p.account?.state !== "in" ? h("div", { class: "line" }, h("span", { class: "grow" }, "登入：在這台 Mac 的 terminal 執行"), h("code", {}, p.signIn)) : null);
+}
+
+/** Signing in from elsewhere: the password, letting other computers in, and two-step verification (bound again here, its QR code drawn here). */
+function securityRows(l) {
+  const busy = !!S.busy, ask = (key, q, label, run, cls = "danger") => C.sure === key
+    ? [h("button", { class: `btn sm ${cls}`, disabled: busy, onclick: () => { C.sure = null; run(); } }, label), h("button", { class: "btn sm", onclick: () => { C.sure = null; render(); } }, "取消")]
+    : null;
+  const rows = [];
+
+  const pw = h("input", { id: "new-pw", type: "password", autocomplete: "new-password", placeholder: l.hasPassword ? "新密碼（至少 10 個字）" : "設一個密碼（至少 10 個字）", onkeydown: (e) => { if (e.key === "Enter") savePw(); } });
+  const savePw = () => {
+    if (pw.value.length < 10) return toast("至少 10 個字");
+    loginAct("/api/login/set", { password: pw.value }, l.hasPassword ? "密碼換好了：在其他地方登入的都被登出了" : "密碼設好了");
+  };
+  const pwRow = row("密碼", l.hasPassword ? "換了之後，在其他地方登入的都會被登出" : "還沒設：其他電腦不能登入", h("span", { class: "tag" + (l.hasPassword ? " ok" : " bad") }, l.hasPassword ? "設好了" : "還沒設"));
+  pwRow.append(h("div", { class: "setmore" }, h("div", { class: "line" }, pw, h("button", { class: "btn sm", disabled: busy, onclick: savePw }, l.hasPassword ? "換密碼" : "設密碼"))));
+  rows.push(pwRow);
+
+  // Two-step verification: being bound (the QR code, the key, the code typed back), just bound (the backup codes, once), or as it stands.
+  const t = C.two;
+  if (t?.backup) {
+    const r = row("兩步驟驗證綁好了", "備用碼：手機不見時，每一組可以代替 App 的代碼登入一次。只會顯示這一次，請收好。", null);
+    r.append(h("div", { class: "setmore" }, h("pre", {}, t.backup.join("\n")),
+      h("div", { class: "line" }, h("button", { class: "btn sm", onclick: () => copyText(t.backup.join("\n")) }, "複製"), h("button", { class: "btn sm primary", onclick: () => { C.two = null; render(); } }, "我收好了"))));
+    rows.push(r);
+  } else if (t?.secret) {
+    const code = h("input", { id: "two-code", inputmode: "numeric", autocomplete: "one-time-code", placeholder: "App 顯示的 6 位數", onkeydown: (e) => { if (e.key === "Enter") finish(); } });
+    const finish = async () => {
+      if (!code.value.trim()) return toast("輸入 App 顯示的代碼");
+      S.busy = "two";
+      try { const j = await api("/api/login/two-step/finish", { code: code.value.trim() }); C.two = { backup: j.backup }; toast("兩步驟驗證綁好了"); loadSettings("login"); }
+      catch (e) { toast(e.message); }
+      finally { S.busy = null; render(); }
+    };
+    const r = row("綁定兩步驟驗證", "用手機的驗證 App（1Password、Google Authenticator…）掃這個 QR code，或貼上金鑰或連結，再輸入它顯示的代碼。", null);
+    r.append(h("div", { class: "setmore" },
+      qrSvg(t.uri, "驗證 App 連結的 QR code"),
+      h("div", { class: "line" }, h("code", { class: "grow" }, t.secret), h("button", { class: "btn sm", onclick: () => copyText(t.secret) }, "複製金鑰")),
+      h("div", { class: "line" }, h("code", { class: "grow" }, t.uri), h("button", { class: "btn sm", onclick: () => copyText(t.uri) }, "複製連結")),
+      h("div", { class: "line" }, code, h("button", { class: "btn sm primary", disabled: busy, onclick: finish }, "確認"), h("button", { class: "btn sm", onclick: () => { C.two = null; render(); } }, "取消"))));
+    rows.push(r);
+  } else {
+    const begin = async () => {
+      if (!l.hasPassword) return toast("先設密碼");
+      S.busy = "two";
+      try { C.two = await api("/api/login/two-step/start", {}); }
+      catch (e) { toast(e.message); }
+      finally { S.busy = null; render(); }
+    };
+    rows.push(row("兩步驟驗證", l.twoStep ? "從其他電腦登入要密碼和驗證 App 的代碼" : "還沒綁：其他電腦要綁好才能登入",
+      ask("rebind", "", "確定重新綁定", begin, "primary") ?? ask("drop", "", "確定關閉", () => loginAct("/api/login/two-step/drop", {}, "兩步驟驗證關了")) ??
+      (l.twoStep ? [h("span", { class: "tag ok" }, "綁好了"), h("button", { class: "btn sm", disabled: busy, onclick: () => { C.sure = "rebind"; render(); } }, "重新綁定"), h("button", { class: "btn sm danger", disabled: busy, onclick: () => { C.sure = "drop"; render(); } }, "關閉")]
+        : [h("span", { class: "tag bad" }, "還沒綁"), h("button", { class: "btn sm primary", disabled: busy, onclick: begin }, "綁定")]),
+      C.sure === "rebind" ? "新的確認之後，App 裡舊的帳號和舊的備用碼就不能用了。" : C.sure === "drop" ? "關掉之後，其他電腦要等重新綁好才能登入，在其他地方登入的都會被登出。" : null));
+  }
+
+  rows.push(row("讓其他電腦登入", l.open ? (l.addresses ?? []).join("  ") : l.wanted ? "開了，但要綁好兩步驟驗證才能登入" : "只有這台 Mac 能用",
+    ask("open", "", "確定開放", () => loginAct("/api/login/set", { open: true }, "其他電腦可以用密碼和兩步驟驗證登入了"), "primary") ??
+      sw(!!l.wanted, (v) => { if (!v) return loginAct("/api/login/set", { open: false }, "只剩這台 Mac 能用了"); if (!l.hasPassword) return toast("先設密碼"); C.sure = "open"; render(); }, "讓其他電腦登入"),
+    C.sure === "open" ? "登入的人可以讓 agent 在這台電腦上執行指令。連線沒有加密時，只在你信任的網路上用。" : null));
+  if (l.remote) rows.push(row("這個裝置", null, h("button", { class: "btn sm danger", disabled: busy, onclick: signOut }, "登出")));
+  return rows;
+}
+
+async function loginAct(path, body, said) {
+  if (S.busy) return;
+  S.busy = "login";
+  try { C.login = { ...C.login, ...(await api(path, body)) }; toast(said); }
+  catch (e) { toast(e.message); }
+  finally { S.busy = null; render(); }
+}
+function copyText(text) { navigator.clipboard?.writeText(text).then(() => toast("複製了"), () => toast("選取後自己複製")); }
+
+/** A QR code of `text`, drawn here as an SVG (vendor/qrcode): black on white, so a camera reads it in either theme. Null: no generator. */
+function qrSvg(text, label) {
+  if (typeof qrcodegen === "undefined") return null;
+  const qr = qrcodegen.QrCode.encodeText(text, qrcodegen.QrCode.Ecc.MEDIUM), quiet = 4, n = qr.size + quiet * 2;
+  const svg = document.createElementNS(NS, "svg");
+  for (const [k, v] of Object.entries({ class: "qr", viewBox: `0 0 ${n} ${n}`, role: "img", "aria-label": label, "shape-rendering": "crispEdges" })) svg.setAttribute(k, v);
+  let d = "";
+  for (let y = 0; y < qr.size; y++) for (let x = 0; x < qr.size; x++) if (qr.getModule(x, y)) d += `M${x + quiet} ${y + quiet}h1v1h-1z`;
+  const bg = document.createElementNS(NS, "rect"), dots = document.createElementNS(NS, "path");
+  for (const [k, v] of Object.entries({ width: n, height: n, fill: "#fff" })) bg.setAttribute(k, v);
+  dots.setAttribute("d", d); dots.setAttribute("fill", "#000");
+  svg.append(bg, dots);
+  return svg;
 }
 
 /** A browser's name from its user agent, in a few words: "iPhone · Safari". */
