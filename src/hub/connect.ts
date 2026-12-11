@@ -17,6 +17,7 @@ import { GMAIL_DIR, GMAIL_FILES, makePrivate, privateSignIn } from "./perms.ts";
 import { McpHttp } from "./mcp-http.ts";
 import { redactUrl, safeFetch, staticUrlProblem, type SafeFetch } from "./safe-net.ts";
 import type { OAuth } from "./oauth.ts";
+import { GOOGLE, GOOGLE_SCOPES, type Google, type GoogleProvider, type GoogleServer } from "./google.ts";
 import { checkGithubToken, directory, PRESETS, presetOf, type DirectoryGroup, type Preset, type PresetId } from "./directory.ts";
 
 export interface Launch {
@@ -396,7 +397,12 @@ export interface ConnectOptions {
    * a public callback). None: not from another computer.
    */
   offsiteOAuth?: () => Offsite;
+  /** Google Calendar and Drive, read-only, answered by the hub itself (google.ts): its client, sign-in and server. */
+  google?: Pick<Google, "server" | "provider" | "setClient" | "view">;
 }
+
+/** Google Calendar and Drive, built into the hub (google.ts): signed in with OAuth, no program run, no remote server of a third party's. */
+const GOOGLE_SOURCE = "builtin:google";
 
 /**
  * The services the page knows how to start. `dataDir` is the hub's own folder: what a service
@@ -948,7 +954,8 @@ function checkName(name: string): void {
 }
 
 interface Running {
-  proc: JsonRpcProcess | McpHttp;
+  /** What answers it: a program, a remote server, or the hub itself (Google). */
+  proc: JsonRpcProcess | McpHttp | GoogleServer;
   ready: Promise<void>;
   timer?: NodeJS.Timeout;
 }
@@ -997,14 +1004,52 @@ export class Connections {
     if (c.source.startsWith("file:")) return describeFile(this.#opts.file()[c.source.slice(5)]);
     // A remote server reached by its https address: nothing runs on the Mac for it.
     const auth: Auth = c.remote?.oauth ? "oauth" : Object.keys(c.fields).some((k) => k.startsWith("header:")) ? "token" : "none";
-    return { category: (c.preset && PRESETS[c.preset]?.category) || "other", auth, offsite: offsiteOf({ auth, runsHere: false, oauth: this.#opts.offsiteOAuth?.() }) };
+    return { category: c.source === GOOGLE_SOURCE ? "calendar-files" : (c.preset && PRESETS[c.preset]?.category) || "other", auth, offsite: offsiteOf({ auth, runsHere: false, oauth: this.#opts.offsiteOAuth?.() }) };
   }
 
   /** What signing a remote OAuth connection in at the hub's own callback needs: its server, the 401 it last said, and the scopes its plugin named. */
-  oauthTarget(id: string): { id: string; url: string; challenge?: string; scopes?: string[] } {
+  oauthTarget(id: string): { id: string; url: string; challenge?: string; scopes?: string[]; provider?: GoogleProvider } {
     const c = this.#find(id);
     if (!c.remote?.oauth) throw new Error(`${c.name} is not signed in with OAuth`);
+    // Google's sign-in is written in the hub: its endpoints and the user's client, never discovered.
+    if (c.source === GOOGLE_SOURCE) {
+      if (!this.#opts.google) throw new Error("Google is not set up in this hub");
+      return { id: c.id, url: GOOGLE.api, provider: this.#opts.google.provider() };
+    }
     return { id: c.id, url: c.remote.url, challenge: this.#challenges.get(c.id), scopes: c.remote.oauth.scopes };
+  }
+
+  /** What the page is told of the Google client the user uploaded: its id and redirect URIs, never its secret; null: none yet. */
+  get googleClient(): { clientId: string; redirects: string[] } | null {
+    return this.#opts.google?.view ?? null;
+  }
+
+  /** Keep the Google Cloud client JSON uploaded on this computer (google.ts parseClient): what the page is told of it. */
+  setGoogleClient(json: unknown): { clientId: string; redirects: string[] } {
+    if (!this.#opts.google) throw new Error("Google is not set up in this hub");
+    return this.#opts.google.setClient(json);
+  }
+
+  /**
+   * Connect Google Calendar and Drive (read-only), answered by the hub itself: open to nobody,
+   * every tool closed, signed in afterwards on its card (at the hub's own callback). Needs the
+   * client JSON uploaded first.
+   */
+  async addGoogle(name = ""): Promise<string> {
+    if (!this.#opts.google?.view) throw new Error("Upload the Google Cloud client JSON on the Connect page of this Mac first.");
+    const taken = (n: string) => this.#all.some((c) => c.name === n);
+    let chosen = name.trim() ? slug(name) : "google";
+    for (let n = 2; !name.trim() && taken(chosen); n++) chosen = `google-${n}`;
+    checkName(chosen);
+    if (taken(chosen)) throw new Error(`there is already a connection "${chosen}"`);
+    const c: Connection = { id: randomBytes(4).toString("hex"), name: chosen, source: GOOGLE_SOURCE, fields: {}, everyone: false, offices: [], tools: [], enabled: true, known: [], createdAt: Date.now(), remote: { url: GOOGLE.api, transport: "http", oauth: { scopes: [...GOOGLE_SCOPES] } } };
+    this.#all.push(c);
+    await this.#look(c);
+    c.tools = [];
+    delete c.recheck;
+    if (!this.#opts.oauth?.signedIn(c.id)) c.authError = { kind: "missing", at: Date.now() };
+    this.#save();
+    return c.id;
   }
 
   /** Signed in at the hub's own callback: the error it showed is gone, and it is asked afresh what it offers when next used. */
@@ -1087,6 +1132,7 @@ export class Connections {
       const transport = input.transport === "sse" ? "sse" : input.transport === undefined || input.transport === "" || input.transport === "http" ? "http" : String(input.transport) as "http";
       return this.#view(this.#find(await this.addRemote({ name: String(input.name ?? ""), url: String(input.url ?? ""), transport, headers })));
     }
+    if (source === GOOGLE_SOURCE) return this.#view(this.#find(await this.addGoogle(String(input.name ?? ""))));
     const preset = presetOf(source);
     if (preset) return this.#view(this.#find(await this.addPreset(preset, String(input.name ?? ""), input.fields)));
     const entry = this.catalog.find((x) => x.source === source);
@@ -1206,6 +1252,7 @@ export class Connections {
    */
   signIn(input: { source?: string; id?: string; fields?: Record<string, unknown> }): void {
     const again = input.id ? this.#find(String(input.id)) : undefined;
+    if (again?.source === GOOGLE_SOURCE) throw new Error("Google is signed in at the office's own address: press Sign in on its card");
     const source = again?.source ?? String(input.source ?? "");
     const kind = again?.remote ? this.#remoteKind(again) : this.#kindOf(source);
     if (!kind?.signIn) throw new Error("that is not something signed in to from here");
@@ -1640,6 +1687,11 @@ export class Connections {
       run = this.#running.get(c.id);
       if (run && !run.proc.exited) { this.#idle(c.id, run); await run.ready; return run; }
     }
+    // Google, answered by the hub itself: nothing is started, nothing but Google is reached.
+    if (c.source === GOOGLE_SOURCE) {
+      if (!this.#opts.google) throw new Error("Google is not set up in this hub");
+      return this.#initialize(c, this.#opts.google.server(c.id));
+    }
     const remote = this.#remoteOf(c);
     if (remote) {
       // Reached through safeFetch alone: a public https address, checked again at every request and redirect.
@@ -1676,7 +1728,7 @@ export class Connections {
   }
 
   /** A server that was started (or is reached) initialized, and kept running until it is idle. */
-  async #initialize(c: Connection, proc: JsonRpcProcess | McpHttp): Promise<Running> {
+  async #initialize(c: Connection, proc: Running["proc"]): Promise<Running> {
     const ready = this.#within(proc.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "atrium", version: "0" } }), "it did not start", 60_000)
       .then(() => proc.notify("notifications/initialized"));
     const run: Running = { proc, ready };

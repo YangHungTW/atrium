@@ -97,6 +97,32 @@ export class Secrets {
     this.#writeFile(this.#folder(CLIENTS), this.#clientPath(client.issuer, client.redirect), client);
   }
 
+  /** Where a client the user brought for a service (its JSON from Google Cloud, say) is kept: beside the registered ones, by the service's name. */
+  #userClientPath(service: string): string {
+    if (!/^[a-z]{1,32}$/.test(service)) throw new Error(`"${service}" is not a service's name`);
+    return join(this.#dir, CLIENTS, `${service}.user.json`);
+  }
+
+  /** The client the user brought for `service`; undefined: none yet. One others could read is made 0600 first. */
+  readUserClient(service: string): Record<string, unknown> | undefined {
+    const file = this.#userClientPath(service);
+    if (!existsSync(file)) return undefined;
+    if (!lstatSync(file).isFile()) throw new Error(`${file} is not a file`);
+    makePrivate(file);
+    const value = JSON.parse(readFileSync(file, "utf8"));
+    return value && typeof value === "object" ? value : undefined;
+  }
+
+  /** Keep the client the user brought for `service` (its secret too), 0600 like the tokens. */
+  writeUserClient(service: string, client: Record<string, unknown>): void {
+    this.#writeFile(this.#folder(CLIENTS), this.#userClientPath(service), client);
+  }
+
+  /** The file a client the user brought is kept in (tests: its mode). */
+  userClientPath(service: string): string {
+    return this.#userClientPath(service);
+  }
+
   /** A file written 0600 from the start and put in place by rename. */
   #writeFile(dir: string, file: string, value: unknown): void {
     const temp = join(dir, `.${basename(file)}.${randomBytes(6).toString("hex")}.tmp`);

@@ -630,6 +630,29 @@ function tokenOffer(e) {
       : h("div", { class: "row" }, offButtons(["Connect"], "A token is typed only on the Mac that runs Atrium (" + (D?.computer || "") + "): on that Mac open " + localAddress())));
 }
 
+/**
+ * Google Calendar and Drive, read-only, answered by the hub itself: the user's own Google Cloud
+ * client ("Web application") uploaded here first, then connected, then signed in on its card.
+ */
+function googleOffer(e) {
+  const kept = D.googleClient, mine = D.connections.filter((c) => c.source === "builtin:google").length;
+  const file = h("input", { type: "file", accept: ".json,application/json", "aria-label": "Client JSON from Google Cloud" });
+  file.addEventListener("change", () => {
+    const f = file.files?.[0];
+    if (!f) return;
+    act("google-client", async () => api("/api/connections/google-client", { json: await f.text() }), "The client was kept on this Mac. Now connect Google, then sign in on its card.");
+  });
+  const add = () => act("builtin:google", () => api("/api/connections", { source: "builtin:google" }).then((r) => { const made = r.connections.at(-1); if (made) shown.add(made.id); return r; }), "Connected, with every tool closed. Press Sign in on its card, then choose who may use it and which tools are open.");
+  return h("section", { class: "card google-offer" },
+    h("div", { class: "row" }, h("h2", {}, e.label), mine ? pill(tr(mine + " connected"), "ok") : null, kept ? pill("client uploaded", "ok") : null),
+    e.needs ? h("div", { class: "muted small" }, h("b", {}, "You bring:"), " ", e.needs.what, " · ", e.needs.where) : null,
+    h("div", { class: "muted small" }, "Answered by the office itself: it reads your calendars and Drive files (Google Docs as text, text files up to 1 MB), and asks Google for reading alone. Nothing is run on this Mac for it."),
+    kept ? h("div", { class: "muted small own" }, tr("Client: ") + kept.clientId) : null,
+    D.local
+      ? h("div", { class: "row" }, file, h("button", { class: kept ? "primary" : "", disabled: !kept || busy === "builtin:google", title: kept ? "" : "Upload the client JSON first", onclick: add }, busy === "builtin:google" ? "Connecting…" : "Connect"))
+      : h("div", { class: "row" }, offButtons(["Upload", "Connect"], "The client JSON is uploaded only on the Mac that runs Atrium (" + (D?.computer || "") + "): on that Mac open " + localAddress())));
+}
+
 function remoteOffer() {
   const key = (f) => "r-" + f, val = (f) => drafts.get(key(f)) || "";
   const input = (f, label, type = "text") => {
@@ -1118,6 +1141,7 @@ function render() {
         h("h3", { style: "margin-top:10px" }, "Can be connected"),
         (D.directory || []).flatMap((g) => g.entries).filter((e) => e.action.startsWith("preset:") && e.setup === "one-click").map(presetOffer),
         (D.directory || []).flatMap((g) => g.entries).filter((e) => e.action === "preset:github" && e.setup === "needs-user").map(tokenOffer),
+        (D.directory || []).flatMap((g) => g.entries).filter((e) => e.action === "builtin:google" && e.setup !== "unavailable").map(googleOffer),
         D.catalog.filter((x) => !OTHER_WAYS.has(x.source)).map(offer),
         remoteOffer(),
         D.catalog.some((x) => OTHER_WAYS.has(x.source))

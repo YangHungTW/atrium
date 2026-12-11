@@ -35,6 +35,8 @@ export interface Discovery {
   registrationEndpoint?: string;
   revocationEndpoint?: string;
   scopes?: string[];
+  /** false: the authorization server is not sent `resource` (RFC 8707), which it does not know (Google). */
+  sendsResource?: false;
 }
 
 /** The sign-in may wait this long for the browser to come back. */
@@ -98,6 +100,8 @@ interface Pending {
   verifier: string;
   found: Discovery;
   client: { id: string; secret?: string };
+  /** A provider's own: what the token's scope must be exactly (else it is revoked at once). */
+  exactScopes?: string[];
   at: number;
 }
 
@@ -114,6 +118,12 @@ export interface BeginOptions {
   /** The session that begins it, and the atrium_oauth cookie set with it: only their hashes are kept. */
   session: string;
   cookie: string;
+  /**
+   * A service whose sign-in is written in the hub (Google): its endpoints and the user's client
+   * instead of discovering and registering, what else the page is asked, and the exact scopes the
+   * token must have.
+   */
+  provider?: { found: Discovery; client: { id: string; secret?: string }; params?: Record<string, string>; exactScopes?: string[] };
 }
 
 export interface FinishOptions {
@@ -296,15 +306,16 @@ export class OAuth {
   async begin(opts: BeginOptions): Promise<{ page: string }> {
     if (!(this.#deps.redirects ?? []).includes(opts.redirect)) throw new OAuthError("that is not one of the office's own callback addresses");
     if (!opts.session || !opts.cookie) throw new OAuthError("a sign-in is begun by a session, with its cookie");
-    const found = await this.discover(opts.url, opts.challenge, opts.scopes);
-    const client = opts.clientId ? { id: opts.clientId, secret: opts.clientSecret } : await this.#clientFor(found, opts.redirect);
+    const found = opts.provider?.found ?? await this.discover(opts.url, opts.challenge, opts.scopes);
+    const client = opts.provider?.client ?? (opts.clientId ? { id: opts.clientId, secret: opts.clientSecret } : await this.#clientFor(found, opts.redirect));
     const { verifier, challenge } = pkce();
     const state = b64url(randomBytes(32)), now = this.#now();
     for (const [key, p] of this.#pending) if (now - p.at > SIGN_IN_MS) this.#pending.delete(key);
     while (this.#pending.size >= PENDING_MAX) this.#pending.delete(this.#pending.keys().next().value!);
-    this.#pending.set(sha(state), { connectionId: opts.connectionId, redirect: opts.redirect, session: sha(opts.session), cookie: sha(opts.cookie), verifier, found, client, at: now });
+    this.#pending.set(sha(state), { connectionId: opts.connectionId, redirect: opts.redirect, session: sha(opts.session), cookie: sha(opts.cookie), verifier, found, client, exactScopes: opts.provider?.exactScopes, at: now });
     const page = new URL(found.authorizationEndpoint);
-    for (const [k, v] of Object.entries({ response_type: "code", client_id: client.id, redirect_uri: opts.redirect, code_challenge: challenge, code_challenge_method: "S256", state, resource: found.resource, ...(found.scopes ? { scope: found.scopes.join(" ") } : {}) })) page.searchParams.set(k, v);
+    const asked = { ...opts.provider?.params, response_type: "code", client_id: client.id, redirect_uri: opts.redirect, code_challenge: challenge, code_challenge_method: "S256", state, ...(found.sendsResource === false ? {} : { resource: found.resource }), ...(found.scopes ? { scope: found.scopes.join(" ") } : {}) };
+    for (const [k, v] of Object.entries(asked)) page.searchParams.set(k, v);
     this.#log(`sign-in begun at ${redactUrl(found.issuer)} for ${redactUrl(opts.redirect)}`);
     return { page: page.href };
   }
@@ -342,7 +353,17 @@ export class OAuth {
       issuer: p.found.issuer,
       tokenEndpoint: p.found.tokenEndpoint,
       revocationEndpoint: p.found.revocationEndpoint,
+      ...(p.found.sendsResource === false ? { sendsResource: false } : {}),
     };
+    if (p.exactScopes) {
+      // Allowed more (or less) than was asked: those tokens are revoked at once and never kept.
+      const granted = new Set(String(t.scope ?? "").split(/\s+/).filter(Boolean));
+      if (granted.size !== p.exactScopes.length || !p.exactScopes.every((x) => granted.has(x))) {
+        const { revoked } = await this.#revokeTokens(secret);
+        this.#log(`sign-in refused: the token's scope is not the one asked for; ${revoked ? "revoked at the service" : "revoking it was not confirmed"}`);
+        throw new OAuthError(`the service allowed other permissions than the office asked for (${p.exactScopes.join(", ")} alone): the sign-in was ${revoked ? "revoked" : "not kept (revoking it was not confirmed)"}; sign in again`);
+      }
+    }
     this.#deps.secrets.write(p.connectionId, secret);
     this.#log(`signed in at ${redactUrl(p.found.issuer)}`);
     return { connectionId: p.connectionId, issuer: p.found.issuer, scope: secret.scope, expiresAt: secret.expiresAt };
@@ -371,8 +392,8 @@ export class OAuth {
   }
 
   /** A token request (code or refresh), with the resource the token is for (RFC 8707). */
-  async #token(found: Pick<Discovery, "tokenEndpoint" | "resource">, client: { id: string; secret?: string }, form: Record<string, string>): Promise<any> {
-    const body = new URLSearchParams({ ...form, client_id: client.id, resource: found.resource, ...(client.secret ? { client_secret: client.secret } : {}) });
+  async #token(found: Pick<Discovery, "tokenEndpoint" | "resource" | "sendsResource">, client: { id: string; secret?: string }, form: Record<string, string>): Promise<any> {
+    const body = new URLSearchParams({ ...form, client_id: client.id, ...(found.sendsResource === false ? {} : { resource: found.resource }), ...(client.secret ? { client_secret: client.secret } : {}) });
     const r = await this.#json(found.tokenEndpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: body.toString() });
     if (r.status === 200 && r.body && typeof r.body === "object") return r.body;
     const code = errorCode(r.body);
@@ -461,7 +482,7 @@ export class OAuth {
       if (used !== undefined && s.accessToken !== used) return s;
       if (!s.refreshToken || typeof s.tokenEndpoint !== "string" || typeof s.resource !== "string" || !s.clientId) throw new OAuthError("token refresh failed: the sign-in cannot be renewed; sign in again", "expired");
       try {
-        const t = await this.#token({ tokenEndpoint: s.tokenEndpoint, resource: s.resource }, { id: s.clientId, secret: s.clientSecret }, { grant_type: "refresh_token", refresh_token: s.refreshToken });
+        const t = await this.#token({ tokenEndpoint: s.tokenEndpoint, resource: s.resource, sendsResource: s.sendsResource === false ? false : undefined }, { id: s.clientId, secret: s.clientSecret }, { grant_type: "refresh_token", refresh_token: s.refreshToken });
         if (typeof t.access_token !== "string" || !t.access_token) throw new OAuthError("token refresh failed: no access token came back");
         const next: OAuthSecret = {
           ...s,
@@ -493,20 +514,27 @@ export class OAuth {
     try {
       if (typeof s.revocationEndpoint !== "string") said = "the service offers no revocation: the sign-in was only forgotten on this computer";
       else {
-        const failed: string[] = [];
-        for (const [token, hint] of [[s.refreshToken, "refresh_token"], [s.accessToken, "access_token"]] as const) {
-          if (!token) continue;
-          const body = new URLSearchParams({ token, token_type_hint: hint, client_id: String(s.clientId ?? ""), ...(s.clientSecret ? { client_secret: s.clientSecret } : {}) });
-          const r = await this.#fetch(s.revocationEndpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: body.toString(), maxBytes: SMALL, timeoutMs: 30_000 }).catch((err) => ({ status: 0, err }));
-          if (r.status !== 200) failed.push(`${hint} (${r.status || "not reached"})`);
-        }
-        revoked = !failed.length;
-        said = revoked ? "revoked at the service and forgotten on this computer" : `the service did not confirm revoking ${failed.join(", ")}: the sign-in was forgotten on this computer`;
+        const done = await this.#revokeTokens(s);
+        revoked = done.revoked;
+        said = revoked ? "revoked at the service and forgotten on this computer" : `the service did not confirm revoking ${done.failed.join(", ")}: the sign-in was forgotten on this computer`;
       }
     } finally {
       this.#deps.secrets.remove(connectionId);
     }
     this.#log(said);
     return { revoked, said };
+  }
+
+  /** Ask the service to end these tokens (RFC 7009): the refresh token, then the access token. Says which it did not confirm. */
+  async #revokeTokens(s: OAuthSecret): Promise<{ revoked: boolean; failed: string[] }> {
+    if (typeof s.revocationEndpoint !== "string") return { revoked: false, failed: ["(no revocation endpoint)"] };
+    const failed: string[] = [];
+    for (const [token, hint] of [[s.refreshToken, "refresh_token"], [s.accessToken, "access_token"]] as const) {
+      if (!token) continue;
+      const body = new URLSearchParams({ token, token_type_hint: hint, client_id: String(s.clientId ?? ""), ...(s.clientSecret ? { client_secret: s.clientSecret } : {}) });
+      const r = await this.#fetch(s.revocationEndpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: body.toString(), maxBytes: SMALL, timeoutMs: 30_000 }).catch((err) => ({ status: 0, err }));
+      if (r.status !== 200) failed.push(`${hint} (${r.status || "not reached"})`);
+    }
+    return { revoked: !failed.length, failed };
   }
 }

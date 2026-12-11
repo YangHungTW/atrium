@@ -32,6 +32,8 @@ import { Plugins, digestOf } from "./plugins.ts";
 import { makePrivate, privateDataDir, privateGmail } from "./perms.ts";
 import { callbackUrls, OAuth, SIGN_IN_MS } from "./oauth.ts";
 import { Secrets } from "./secrets.ts";
+import { Google } from "./google.ts";
+import { safeFetch } from "./safe-net.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
 import type { Platform, Task } from "../core/types.ts";
 import { withStages } from "../core/stages.ts";
@@ -496,7 +498,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       const cookie = randomBytes(32).toString("base64url");
       let page: string;
       try {
-        ({ page } = await deps.oauth.begin({ connectionId: target.id, url: target.url, challenge: target.challenge, scopes: target.scopes, redirect: `${origin}/oauth/callback`, session: t.session, cookie }));
+        ({ page } = await deps.oauth.begin({ connectionId: target.id, url: target.url, challenge: target.challenge, scopes: target.scopes, provider: target.provider, redirect: `${origin}/oauth/callback`, session: t.session, cookie }));
       } catch (err: any) {
         return refuse(`the sign-in could not begin: ${err?.message ?? err}`, "The service's sign-in could not be begun. Look at the Connect page, then try again.");
       }
@@ -659,6 +661,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     catalog: (deps.connections?.catalog ?? []).map((x) => (local || !x.signIn?.now?.url ? x : { ...x, signIn: { ...x.signIn, now: withoutUrl(x.signIn.now) } })),
     // The services offered, by what they are for: how each is set up, signed in, and from where (directory.ts).
     directory: deps.connections?.directory ?? [],
+    // The Google client uploaded: its id and redirect URIs, never its secret.
+    googleClient: deps.connections?.googleClient ?? null,
     // Remote MCP servers connected by their https address: the page offers one more (local only).
     remotes: deps.connections?.remotes ?? 0,
     plugins: deps.plugins?.list ?? [],
@@ -1122,6 +1126,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           try { deps.connections.signIn(body); } catch (err: any) { console.error(`[sign-in] refused: ${err?.message ?? err}`); throw err; }
         }
         else if (id === "signin-cancel") deps.connections.cancelSignIn(body);
+        // The Google Cloud client JSON, uploaded on this computer alone (like every POST here): kept 0600, its secret never answered.
+        else if (id === "google-client") deps.connections.setGoogleClient(body.json);
         else if (id === "signin-renew") await deps.connections.renewSignIn(body);
         else if (id === "update") {
           const ref = String(body.id ?? ""), slug = ref.trim().toLowerCase().replace(/[\s_]+/g, "-");
@@ -1232,9 +1238,11 @@ function startMain(): void {
   // A remote server signed in with OAuth: its token, kept 0600 under data/connections, as its Authorization.
   // The hub's own callback: this computer's two names, and the public one from ATRIUM_HOSTS (no setting of its own).
   const CALLBACKS = callbackUrls(PORT, process.env.ATRIUM_HOSTS);
-  const oauth = new OAuth({ secrets: new Secrets(DATA_DIR), log: (line) => console.log(line), redirects: CALLBACKS });
+  const secrets = new Secrets(DATA_DIR);
+  const oauth = new OAuth({ secrets, log: (line) => console.log(line), redirects: CALLBACKS });
+  const google = new Google({ secrets, callbacks: CALLBACKS, fetch: safeFetch, oauth: { headers: (id, url) => oauth.headers(id, url), renew: (id, used) => oauth.renew(id, used) } });
   const PROXIES = proxiesOf(process.env.ATRIUM_PROXIES);
-  const connections = new Connections({ store, kinds: kinds(DATA_DIR), oauth, offsiteOAuth: () => offsiteOAuth({ open: login.open, proxies: PROXIES.size > 0, publicCallback: CALLBACKS.some((u) => u.startsWith("https://")) }), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
+  const connections = new Connections({ store, kinds: kinds(DATA_DIR), oauth, google, offsiteOAuth: () => offsiteOAuth({ open: login.open, proxies: PROXIES.size > 0, publicCallback: CALLBACKS.some((u) => u.startsWith("https://")) }), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
 
   const hub = new Hub({
     store,
