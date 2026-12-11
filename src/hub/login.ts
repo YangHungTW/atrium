@@ -52,10 +52,35 @@ type Side = "away" | "here";
 interface Tries { wrong: number; locks: number; until: number; last: number }
 
 /**
- * `sessions`: signed in by the password; `here`: this computer's browser, signed in by a one-time
- * code; `tries`: the wrong passwords, by account and then by side.
+ * How a session was signed in: from another computer by the password and two-step verification, on
+ * this computer by the password alone, or this computer's browser by a one-time code. Only "two-step"
+ * lets another computer in.
  */
-interface Kept { salt?: string; hash?: string; lan?: boolean; sessions?: Record<string, number>; here?: Record<string, number>; tries?: Record<string, Partial<Record<Side, Tries>>>; twoStep?: TwoStep }
+export type SessionVia = "two-step" | "here-password" | "here-code";
+/** A session as kept: until when it holds, and how it was signed in. */
+interface Session { until: number; via: SessionVia }
+
+/**
+ * `sessions`: signed in by the password (from another computer with two-step verification, or on
+ * this one); `here`: this computer's browser, signed in by a one-time code; `tries`: the wrong
+ * passwords, by account and then by side.
+ */
+interface Kept { salt?: string; hash?: string; lan?: boolean; sessions?: Record<string, Session>; here?: Record<string, Session>; tries?: Record<string, Partial<Record<Side, Tries>>>; twoStep?: TwoStep }
+
+/**
+ * Sessions as read from the file. One written before sessions said how they were signed in (only
+ * until when) is taken for the weakest it may have been in its table: the password alone on this
+ * computer, or a one-time code. Neither lets another computer in.
+ */
+function sessionsOf(kept: unknown, via: SessionVia): Record<string, Session> {
+  if (!kept || typeof kept !== "object") return {};
+  const out: Record<string, Session> = {};
+  for (const [key, v] of Object.entries(kept)) {
+    if (typeof v === "number") out[key] = { until: v, via };
+    else if (v && typeof v === "object" && typeof v.until === "number" && ["two-step", "here-password", "here-code"].includes(v.via)) out[key] = { until: v.until, via: v.via };
+  }
+  return out;
+}
 /**
  * Two-step verification once bound: the authenticator app's secret (base32), the steps whose code
  * was used (those that could still be taken, so that a code signs in once), and the hashes of the
@@ -122,12 +147,13 @@ export class Login {
     this.#file = file;
     this.#now = now;
     if (existsSync(file)) try { this.#kept = JSON.parse(readFileSync(file, "utf8")); } catch { this.#kept = {}; }
+    const old = JSON.stringify([this.#kept.sessions ?? {}, this.#kept.here ?? {}]);
+    this.#kept.sessions = sessionsOf(this.#kept.sessions, "here-password");
+    this.#kept.here = sessionsOf(this.#kept.here, "here-code");
     // Sessions given when the password's held 30 days hold a week from now at most; written down, so that restarting never lengthens them.
-    const cap = now() + AWAY_MS, sessions = Object.entries(this.#kept.sessions ?? {});
-    if (sessions.some(([, until]) => until > cap)) {
-      this.#kept.sessions = Object.fromEntries(sessions.map(([key, until]) => [key, Math.min(until, cap)]));
-      this.#save();
-    }
+    const cap = now() + AWAY_MS;
+    for (const s of Object.values(this.#kept.sessions)) s.until = Math.min(s.until, cap);
+    if (JSON.stringify([this.#kept.sessions, this.#kept.here]) !== old) this.#save();
   }
 
   get hasPassword(): boolean { return Boolean(this.#kept.salt && this.#kept.hash); }
@@ -237,7 +263,7 @@ export class Login {
     const right = Buffer.from(this.#kept.hash!, "hex"), given = scryptSync(String(password), Buffer.from(this.#kept.salt!, "hex"), 32);
     if (!timingSafeEqual(right, given) || (!opts.here && !this.#second(opts.code))) { this.#wrong(side); return undefined; }
     if (this.#kept.tries?.[ACCOUNT]?.[side]) delete this.#kept.tries[ACCOUNT][side];
-    return this.#issue("sessions");
+    return this.#issue("sessions", opts.here ? "here-password" : "two-step");
   }
 
   /** This side's wrong passwords as kept, unless a day went by without one (and it waits no more). */
@@ -260,10 +286,20 @@ export class Login {
     this.#save();
   }
 
-  /** Signed in from another computer: by the password, while the network is open. */
+  /**
+   * Signed in from another computer: by the password and two-step verification, while the network
+   * is open. A session of this computer (the password alone, or a one-time code) is none there.
+   */
   signedIn(token: string | undefined): boolean {
-    if (!token || !this.open) return false;
-    return (this.#kept.sessions?.[sha(token)] ?? 0) > this.#now();
+    if (!this.open) return false;
+    return this.passedTwoStep(token);
+  }
+
+  /** Whether the session still holds and was signed in with two-step verification: what acting from another computer needs. */
+  passedTwoStep(token: string | undefined): boolean {
+    if (!token) return false;
+    const s = this.#kept.sessions?.[sha(token)];
+    return s?.via === "two-step" && s.until > this.#now();
   }
 
   /**
@@ -282,20 +318,20 @@ export class Login {
     if (!code || !kept || kept.until <= this.#now()) return undefined;
     if (!timingSafeEqual(Buffer.from(sha(String(code)), "hex"), Buffer.from(kept.hash, "hex"))) return undefined;
     this.#code = undefined;
-    return this.#issue("here");
+    return this.#issue("here", "here-code");
   }
 
   /** Signed in on this computer: by a one-time code, or by the password (which here needs no open network). */
   signedInHere(token: string | undefined): boolean {
     if (!token) return false;
     const key = sha(token), now = this.#now();
-    return (this.#kept.here?.[key] ?? 0) > now || (this.hasPassword && (this.#kept.sessions?.[key] ?? 0) > now);
+    return (this.#kept.here?.[key]?.until ?? 0) > now || (this.hasPassword && (this.#kept.sessions?.[key]?.until ?? 0) > now);
   }
 
   /** Whether this computer's browser holds a session that still holds: if not, the hub hands it a code when it starts. */
   get someoneHere(): boolean {
     const now = this.#now();
-    return Object.values(this.#kept.here ?? {}).some((until) => until > now);
+    return Object.values(this.#kept.here ?? {}).some((s) => s.until > now);
   }
 
   /** Ends a session, of either kind. */
@@ -307,11 +343,11 @@ export class Login {
     this.#save();
   }
 
-  /** A new session of a kind: only its hash is kept, beside those that still hold. */
-  #issue(kind: "sessions" | "here"): string {
+  /** A new session of a kind, and how it was signed in: only its hash is kept, beside those that still hold. */
+  #issue(kind: "sessions" | "here", via: SessionVia): string {
     const token = randomBytes(32).toString("base64url"), now = this.#now();
-    const kept = Object.fromEntries(Object.entries(this.#kept[kind] ?? {}).filter(([, until]) => until > now));
-    kept[sha(token)] = now + (kind === "here" ? HERE_MS : AWAY_MS);
+    const kept = Object.fromEntries(Object.entries(this.#kept[kind] ?? {}).filter(([, s]) => s.until > now));
+    kept[sha(token)] = { until: now + (kind === "here" ? HERE_MS : AWAY_MS), via };
     this.#kept[kind] = kept;
     this.#save();
     return token;

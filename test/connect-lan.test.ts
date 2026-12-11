@@ -630,3 +630,25 @@ test("the MCP file as the hub reads it (mcp.json, PATH added to each command): a
     }
   } finally { connections.close(); store.close(); }
 });
+
+test("a session of this computer (the password alone, or a one-time code) is no session from another computer: through the NAS or on the network it answers 401", async () => {
+  const w = await office(new Set(["10.0.1.2"]));
+  try {
+    const byPassword = w.login.signIn("secret-pass-123", { here: true })!;
+    const byCode = w.login.useCode(w.login.newCode())!;
+    assert.equal(w.login.passedTwoStep(w.session), true, "the session signed in from elsewhere with the app's code");
+    const via = (from: string) => from === TUNNEL ? { "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" } : undefined;
+    for (const [from, host] of [[TUNNEL, OUTSIDE_HOST], [PHONE, LAN_HOST]] as const) {
+      for (const [what, token] of [["here-password", byPassword], ["here-code", byCode]] as const) {
+        for (const path of ["/api/state", "/api/connections"]) {
+          const r = await ask(w.server, { path, from, host, cookie: token, headers: via(from) });
+          assert.equal(r.status, 401, `${what} from ${from} ${path}`);
+        }
+        const update = await ask(w.server, { path: "/api/connections/update", from, host, cookie: token, headers: via(from), body: { id: w.line.id, offices: [] } });
+        assert.equal(update.status, 401, `${what} from ${from}: nothing is changed with it`);
+      }
+      // The session signed in with two-step verification goes on as before.
+      assert.equal((await ask(w.server, { path: "/api/state", from, host, cookie: w.session, headers: via(from) })).status, 200, `two-step from ${from}`);
+    }
+  } finally { w.close(); }
+});

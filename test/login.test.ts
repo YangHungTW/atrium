@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKUP_CODES, Login, cookieOf, isLoopback, totp, unbase32 } from "../src/hub/login.ts";
@@ -61,8 +61,8 @@ test("a session signed in by the password holds 7 days; this computer's browser,
   const { l, code } = opened(f, () => now);
   const away = l.signIn("correct horse", { code: code() })!, byPassword = l.signIn("correct horse", { here: true })!, byCode = l.useCode(l.newCode())!;
   const kept = JSON.parse(readFileSync(f, "utf8"));
-  assert.deepEqual(Object.values(kept.sessions), [now + 7 * DAY, now + 7 * DAY], "the hub keeps when each ends, not the cookie alone");
-  assert.deepEqual(Object.values(kept.here), [now + 30 * DAY]);
+  assert.deepEqual(Object.values(kept.sessions), [{ until: now + 7 * DAY, via: "two-step" }, { until: now + 7 * DAY, via: "here-password" }], "the hub keeps when each ends and how it was signed in, not the cookie alone");
+  assert.deepEqual(Object.values(kept.here), [{ until: now + 30 * DAY, via: "here-code" }]);
   now += 7 * DAY - 1;
   assert.equal(l.signedIn(away), true, "until 7 days on, it holds");
   now += 1 + 1000;
@@ -83,7 +83,7 @@ test("a session given when the password's held 30 days holds a week from the res
   const token = before.signIn("correct horse", { code: code() })!;
   // As a hub before this change wrote it: 30 days.
   const kept = JSON.parse(readFileSync(f, "utf8"));
-  for (const key of Object.keys(kept.sessions)) kept.sessions[key] = now + 30 * DAY;
+  for (const key of Object.keys(kept.sessions)) kept.sessions[key].until = now + 30 * DAY;
   writeFileSync(f, JSON.stringify(kept));
   now += DAY;
   assert.equal(new Login(f, () => now).signedIn(token), true);
@@ -91,6 +91,45 @@ test("a session given when the password's held 30 days holds a week from the res
   assert.equal(new Login(f, () => now).signedIn(token), true, "restarted again three days later");
   now += 4 * DAY + 1;
   assert.equal(new Login(f, () => now).signedIn(token), false, "a week after the first restart, it ends");
+  assert.equal(statSync(f).mode & 0o777, 0o600);
+});
+
+test("each session says how it was signed in: from another computer with two-step verification, on this one by the password or a code; only the first lets another computer in", () => {
+  const f = file();
+  const { l, code } = opened(f);
+  const away = l.signIn("correct horse", { code: code() })!, byPassword = l.signIn("correct horse", { here: true })!, byCode = l.useCode(l.newCode())!;
+  const kept = JSON.parse(readFileSync(f, "utf8"));
+  assert.deepEqual(Object.values(kept.sessions).map((s: any) => s.via), ["two-step", "here-password"]);
+  assert.deepEqual(Object.values(kept.here).map((s: any) => s.via), ["here-code"]);
+  assert.equal(l.signedIn(away), true);
+  assert.equal(l.passedTwoStep(away), true);
+  for (const [what, token] of [["the password on this computer", byPassword], ["a one-time code", byCode]] as const) {
+    assert.equal(l.signedIn(token), false, `${what}: no session for another computer`);
+    assert.equal(l.passedTwoStep(token), false, what);
+    assert.equal(l.signedInHere(token), true, `${what}: still one on this computer`);
+  }
+  assert.equal(l.passedTwoStep(undefined), false);
+  assert.equal(l.passedTwoStep("made-up"), false);
+  assert.equal(statSync(f).mode & 0o777, 0o600);
+});
+
+test("a session written before sessions said how (only until when) is read as the password on this computer, or a code: never let in from another computer, and the file stays 0600", () => {
+  const f = file();
+  let now = 1_000_000;
+  const { l, code } = opened(f, () => now);
+  const away = l.signIn("correct horse", { code: code() })!, byCode = l.useCode(l.newCode())!;
+  const kept = JSON.parse(readFileSync(f, "utf8"));
+  for (const table of ["sessions", "here"]) for (const key of Object.keys(kept[table])) kept[table][key] = kept[table][key].until;
+  writeFileSync(f, JSON.stringify(kept));
+  chmodSync(f, 0o644);
+  const again = new Login(f, () => now);
+  assert.equal(again.signedIn(away), false, "the old session is no session for another computer");
+  assert.equal(again.passedTwoStep(away), false);
+  assert.equal(again.signedInHere(away), true, "on this computer it still holds, as the password's would");
+  assert.equal(again.signedInHere(byCode), true);
+  const read = JSON.parse(readFileSync(f, "utf8"));
+  assert.deepEqual(Object.values(read.sessions).map((s: any) => s.via), ["here-password"], "written down as such");
+  assert.deepEqual(Object.values(read.here).map((s: any) => s.via), ["here-code"]);
   assert.equal(statSync(f).mode & 0o777, 0o600);
 });
 
