@@ -13,6 +13,7 @@ import { createHubHttpServer, createStaleChecker, latestSourceMtime, PAGE_CSP } 
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 class FakeAdapter implements AgentAdapter {
   platform: Platform;
@@ -356,6 +357,7 @@ test("remote auth, CSRF Origin, GET / CSP img-src blob:, and 1 MB JSON body cap"
   try {
     env.login.setPassword("secret-pass");
     env.login.setOpen(true);
+    const twoStep = bindTwoStep(env.login);
 
     // Unauthenticated remote requests -> 401
     assert.equal((await fetch(`${env.base}/api/uploads`, { method: "POST", headers: { "x-filename": "a.txt" }, body: "hi" })).status, 401);
@@ -373,7 +375,7 @@ test("remote auth, CSRF Origin, GET / CSP img-src blob:, and 1 MB JSON body cap"
     const signIn = await fetch(`${env.base}/api/login`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ password: "secret-pass" }),
+      body: JSON.stringify({ password: "secret-pass", code: twoStep.code() }),
     });
     assert.equal(signIn.status, 200);
     const cookie = (signIn.headers.get("set-cookie") ?? "").split(";")[0];

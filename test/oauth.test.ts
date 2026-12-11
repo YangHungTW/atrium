@@ -18,6 +18,7 @@ import { Login } from "../src/hub/login.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { Store } from "../src/hub/store.ts";
 import { Uploads } from "../src/hub/uploads.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 const DNS = { "mcp.example.com": "1.2.3.4", "auth.example.com": "5.6.7.8" };
 
@@ -334,7 +335,8 @@ async function office(extraKinds: Kind[] = []) {
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const session = login.signIn("secret-pass-123")!;
+  const twoStep = bindTwoStep(login);
+  const session = login.signIn("secret-pass-123", { code: twoStep.code() })!;
   const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN as any });
   as.access = "";
   const id = await connections.addRemote({ name: "notes", url: "https://mcp.example.com/m/good", transport: "http", oauth: { scopes: ["mcp:read"] } });

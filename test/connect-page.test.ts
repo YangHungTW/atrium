@@ -13,6 +13,7 @@ import { Connections, kinds as builtInKinds, type Kind } from "../src/hub/connec
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { previewFolder } from "../src/hub/plugin-folder.ts";
 import { tmp } from "./repo.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 const hubFile = (name: string) => readFileSync(fileURLToPath(new URL(`../src/hub/${name}`, import.meta.url)), "utf8");
 const I18N = new Function(`${hubFile("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
@@ -52,7 +53,8 @@ test("HTTP /api/connections exposes canUpdate, localUrl, group/within metadata a
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const token = login.signIn("secret-pass-123")!;
+  const twoStep = bindTwoStep(login);
+  const token = login.signIn("secret-pass-123", { code: twoStep.code() })!;
 
   let local = true;
   const hosts = new Set<string>();

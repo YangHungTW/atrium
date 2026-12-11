@@ -17,6 +17,7 @@ import { createHubHttpServer, launchdLabel, type Boot } from "../src/hub/server.
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 const PORT = 4800;
 const OWN: OwnAddress[] = [
@@ -81,7 +82,8 @@ function office(label: string | null = "com.example.atrium.hub", boot?: Boot) {
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const session = login.signIn("secret-pass-123")!;
+  const twoStep = bindTwoStep(login);
+  const session = login.signIn("secret-pass-123", { code: twoStep.code() })!;
   const stops: number[] = [];
   const server = createHubHttpServer({
     localAuth: "trust",

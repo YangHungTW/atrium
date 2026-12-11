@@ -21,6 +21,7 @@ import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { SafeFetch, SafeFetchOptions } from "../src/hub/safe-net.ts";
 import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 const NAS = "::ffff:10.0.1.2";
 const tick = () => new Promise((r) => setTimeout(r, 20));
@@ -99,7 +100,8 @@ async function office(opts: { localAuth?: "session" | "trust" } = {}) {
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const token = login.signIn("secret-pass-123")!;
+  const twoStep = bindTwoStep(login);
+  const token = login.signIn("secret-pass-123", { code: twoStep.code() })!;
   const at = { from: undefined as string | undefined };
   const hosts = new Set<string>();
   const server = createHubHttpServer({

@@ -88,6 +88,8 @@ const SKILLS_PAGE = join(here, "skills.html");
 const CONNECT_PAGE = join(here, "connect.html");
 const VENDOR = join(here, "vendor");
 const VENDOR_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
+/** What another computer is told while the network is opened but two-step verification is not bound yet. */
+export const TWO_STEP_FIRST = "two-step verification is not set up yet: on the Mac that runs Atrium, open the office, Settings, Other computers, and set it up";
 export const PAGE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' blob:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 export const MAX_JSON_BYTES = 1024 * 1024;
 const UPLOAD_IDLE_MS = 60_000;
@@ -386,8 +388,16 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   /** What a screen shows about being reached from elsewhere; the addresses only to this computer. `signedIn`: whether this request's session holds. */
   function loginView(local: boolean, signedIn: boolean) {
     const addresses = local ? [`${hostname().replace(/\.local$/, "")}.local`, ...Object.values(networkInterfaces()).flat().filter((n) => n && !n.internal && n.family === "IPv4").map((n) => n!.address)].map((h) => `http://${h}:${port}/`) : [];
-    return { remote: !local, hasPassword: login.hasPassword, open: login.open, addresses, signedIn };
+    return { remote: !local, hasPassword: login.hasPassword, open: login.open, wanted: login.wanted, twoStep: login.twoStep, addresses, signedIn };
   }
+
+  /** The sign-in page, as it is answered to this computer and to others alike. */
+  function loginPage(res: ServerResponse): void {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+    res.end(readFileSync(LOGIN_PAGE));
+  }
+  /** Who is let in, the password and two-step verification: set on this computer alone, never from another one. */
+  const setsLogin = (url: URL) => url.pathname === "/api/login/set" || url.pathname.startsWith("/api/login/two-step");
 
   /** The cookie of this computer's browser: one per port, since a browser keeps 127.0.0.1's cookies for every port alike (a test hub must not end the office's). */
   const hereCookie = (req: IncomingMessage) => `${HERE_COOKIE}_${req.socket.localPort ?? port}`;
@@ -621,25 +631,35 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if (!hosts.has(host)) return json(res, 403, { error: "this hub does not answer to that host (ATRIUM_HOSTS)" });
         if (origin !== undefined && !hosts.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
       } else {
-        // Another computer. It is let in only while the network is opened, a page of another
-        // site may not speak for it, and everything but signing in needs a session.
-        if (!login.open) return json(res, 403, { error: "this office is not open to other computers" });
+        // Another computer. It is let in only while the network is opened (with a password and
+        // two-step verification), a page of another site may not speak for it, and everything but
+        // signing in needs a session.
+        if (!login.open) {
+          if (!login.waitsForTwoStep) return json(res, 403, { error: "this office is not open to other computers" });
+          // Opened, with a password, but two-step verification is not bound yet: the sign-in page (and what it needs to show)
+          // says why and what to do; nothing else is answered, signing in neither.
+          if (req.method === "GET" && url.pathname === "/i18n.js") return void i18n(res);
+          if (req.method === "GET" && appFile(url.pathname, res)) return;
+          if (req.method === "GET" && url.pathname === "/login") return void loginPage(res);
+          if (req.method === "GET" && !url.pathname.startsWith("/api/")) { res.writeHead(302, { location: "/login", "cache-control": "no-store" }); return void res.end(); }
+          return json(res, 403, { error: TWO_STEP_FIRST, why: "two-step" });
+        }
         if (origin !== undefined && origin.replace(/^https?:\/\//i, "").toLowerCase() !== host) return json(res, 403, { error: "requests from other sites' pages are refused" });
         if (req.method === "GET" && url.pathname === "/i18n.js") return void i18n(res);
         if (req.method === "GET" && appFile(url.pathname, res)) return;
-        if (req.method === "GET" && url.pathname === "/login") {
-          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-          return void res.end(readFileSync(LOGIN_PAGE));
-        }
+        if (req.method === "GET" && url.pathname === "/login") return void loginPage(res);
         if (req.method === "POST" && url.pathname === "/api/login") {
           // Counted for the account from other computers, whatever address they come from (all of them the NAS's, from outside).
           const wait = login.mustWait();
           if (wait) return json(res, 429, { error: `too many wrong passwords: wait ${Math.ceil(wait / 60)} min` });
-          const token = login.signIn(String((await readJson(req)).password ?? ""));
-          if (!token) return json(res, 401, { error: "wrong password" });
+          const body = await readJson(req);
+          const token = login.signIn(String(body.password ?? ""), { code: typeof body.code === "string" ? body.code : undefined });
+          if (!token) return json(res, 401, { error: "wrong password or code" });
           res.setHeader("set-cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}${secure}`);
           return json(res, 200, { ok: true });
         }
+        // Not even asked for a session: the answer is the same signed in or not.
+        if (setsLogin(url)) return json(res, 403, onlyHere(req, url));
         if (!login.signedIn(session)) {
           if (req.method === "GET" && !url.pathname.startsWith("/api/")) { res.writeHead(302, { location: "/login", "cache-control": "no-store" }); return void res.end(); }
           return json(res, 401, { error: "sign in first" });
@@ -654,12 +674,11 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if ((pluginHere(req, url) || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname))) && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
         // A one-time code is handed to this computer's browser alone: asked for and used straight, not through a tunnel.
         if (req.method === "POST" && url.pathname.startsWith("/api/login/here") && viaProxy(req)) return json(res, 403, { error: "this computer's browser signs in on this computer itself", why: "proxy" });
+        // Who is let in, the password and two-step verification: not through a tunnel on this computer either.
+        if (req.method === "POST" && setsLogin(url) && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
         // On this computer too, what decides is the user's, in a browser signed in: not a program that happens to run here.
         if (localAuth === "session" && decides(req, url) && !signedHere(req)) return json(res, 401, { error: "sign in on this computer first: open the office here, or sign in with the password", why: "here" });
-        if (req.method === "GET" && url.pathname === "/login") {
-          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-          return void res.end(readFileSync(LOGIN_PAGE));
-        }
+        if (req.method === "GET" && url.pathname === "/login") return void loginPage(res);
         // This computer's browser opened with a one-time code: what is answered never holds the code.
         if (req.method === "POST" && url.pathname === "/api/login/here") {
           if (!deps.openHere) return json(res, 409, { error: "this hub cannot open a browser: sign in with the password", why: "no-browser" });
@@ -702,6 +721,17 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if (typeof body.open === "boolean") login.setOpen(body.open);
         json(res, 200, loginView(true, true));
         return void deps.relisten?.();
+      }
+      // Binding two-step verification, on this computer: a secret for the app, then its first code, which gives the backup codes once.
+      if (req.method === "POST" && url.pathname === "/api/login/two-step/start") return json(res, 200, login.startTwoStep(hostname().replace(/\.local$/, "")));
+      if (req.method === "POST" && url.pathname === "/api/login/two-step/finish") {
+        const backup = login.finishTwoStep(String((await readJson(req)).code ?? ""));
+        if (!backup) return json(res, 400, { error: "that is not the code the app shows now: check the phone's clock, or begin again", why: "code" });
+        return json(res, 200, { backup, ...loginView(true, true) });
+      }
+      if (req.method === "POST" && url.pathname === "/api/login/two-step/drop") {
+        login.dropTwoStep();
+        return json(res, 200, loginView(true, true));
       }
       // Uploaded attachments: raw-byte streaming upload, safe retrieval, and unattached deletion.
       // Placed after authentication and before readJson so binary bodies stream without buffering JSON.
@@ -1026,7 +1056,8 @@ function startMain(): void {
   const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, ...(process.env.ATRIUM_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)]);
   const login = new Login(join(DATA_DIR, "login.json"));
   /** Where the hub listens: every address once other computers are let in, else this computer alone. */
-  const listenOn = () => (login.open ? "::" : "127.0.0.1");
+  // Also while two-step verification is not bound yet: other computers are then told why, and nothing more.
+  const listenOn = () => (login.open || login.waitsForTwoStep ? "::" : "127.0.0.1");
   let listening = listenOn();
   const terminals = new Terminals();
 
@@ -1166,7 +1197,7 @@ function startMain(): void {
   }
 
   server.listen(PORT, listening, async () => {
-    console.log(`Atrium hub listening on ${hubUrl}${login.open ? " and to other computers, which sign in" : ""} (data: ${DATA_DIR}, projects: ${PROJECTS})`);
+    console.log(`Atrium hub listening on ${hubUrl}${login.open ? " and to other computers, which sign in" : login.waitsForTwoStep ? " and to other computers, told to wait for two-step verification to be set up on this computer" : ""} (data: ${DATA_DIR}, projects: ${PROJECTS})`);
     try { openHereAtStart(login, PORT, openHere); } catch (err: any) { console.error(`a browser on this computer could not be opened to sign in: ${err?.message ?? err}`); }
     void hub.refreshAccounts();
     setInterval(() => void hub.refreshAccounts(), ACCOUNTS_EVERY_MS).unref();

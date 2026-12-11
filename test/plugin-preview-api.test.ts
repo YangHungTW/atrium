@@ -14,6 +14,7 @@ import { Uploads } from "../src/hub/uploads.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { folderIo, previewFolder, type FolderIo } from "../src/hub/plugin-folder.ts";
 import { tmp } from "./repo.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/plugins/", import.meta.url));
 const NAS = "::ffff:10.0.1.2";
@@ -27,7 +28,8 @@ async function hubServer() {
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const token = login.signIn("secret-pass-123")!;
+  const twoStep = bindTwoStep(login);
+  const token = login.signIn("secret-pass-123", { code: twoStep.code() })!;
   const at = { from: undefined as string | undefined };
   const hosts = new Set<string>();
   const server = createHubHttpServer({

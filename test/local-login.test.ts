@@ -9,6 +9,7 @@ import { CODE_MS, Login } from "../src/hub/login.ts";
 import { createHubHttpServer, hereOpener, hereUrl, openHereAtStart } from "../src/hub/server.ts";
 import { Store } from "../src/hub/store.ts";
 import { Uploads } from "../src/hub/uploads.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 const file = () => join(mkdtempSync(join(tmpdir(), "atrium-local-login-")), "login.json");
 const DAY = 24 * 3600_000;
@@ -263,6 +264,7 @@ test("from outside, five wrong passwords answer 429, the right one too, while th
   const hub = new Hub({ store, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null" });
   const login = new Login(join(data, "login.json"));
   login.setPassword("correct horse"); login.setOpen(true);
+  const twoStep = bindTwoStep(login);
   const uploads = new Uploads({ dir: join(data, "uploads"), store });
   const hosts = new Set<string>();
   // One login, reached as another computer would (every request through the NAS) and as this one.
@@ -272,15 +274,15 @@ test("from outside, five wrong passwords answer 429, the right one too, while th
   const awayBase = await base(away), hereBase = await base(here);
   hosts.add(hereBase.slice("http://".length));
   t.after(() => new Promise<void>((r) => { let n = 2; const done = () => { if (--n === 0) { store.close(); r(); } }; for (const s of [away, here]) { s.close(done); s.closeAllConnections(); } }));
-  const signIn = (b: string, password: string) => fetch(`${b}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password }) });
+  const signIn = (b: string, password: string, code?: string) => fetch(`${b}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password, code }) });
 
-  for (let i = 0; i < 5; i++) assert.equal((await signIn(awayBase, "guess number " + i)).status, 401);
-  const refused = await signIn(awayBase, "correct horse");
+  for (let i = 0; i < 5; i++) assert.equal((await signIn(awayBase, "guess number " + i, twoStep.backup[i])).status, 401);
+  const refused = await signIn(awayBase, "correct horse", twoStep.code());
   assert.equal(refused.status, 429, "while it waits, the right password is refused as a wrong one would be");
   assert.equal((await refused.json() as any).error, "too many wrong passwords: wait 5 min");
   assert.equal(refused.headers.get("set-cookie"), null, "and no session is given");
   const signed = await signIn(hereBase, "correct horse");
   assert.equal(signed.status, 200, "this computer signs in all the same");
   assert.match(signed.headers.get("set-cookie") ?? "", /^atrium_session=/);
-  assert.equal((await signIn(awayBase, "correct horse")).status, 429, "signing in here does not end the wait outside");
+  assert.equal((await signIn(awayBase, "correct horse", twoStep.backup[5])).status, 429, "signing in here does not end the wait outside");
 });

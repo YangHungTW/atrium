@@ -15,6 +15,7 @@ import { Uploads } from "../src/hub/uploads.ts";
 import { Connections, kinds, type Kind, type SignInTo } from "../src/hub/connect.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { tmp } from "./repo.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 const PORT = 4800;
 const OWN: OwnAddress[] = [
@@ -71,7 +72,8 @@ function office(start: (input: Record<string, string>, to: SignInTo) => Promise<
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const session = login.signIn("secret-pass-123")!;
+  const twoStep = bindTwoStep(login);
+  const session = login.signIn("secret-pass-123", { code: twoStep.code() })!;
   const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "my-office.example"]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN, proxies: new Set(["10.0.1.2"]) });
   return { server, connections, session, close: () => { connections.close(); store.close(); } };
 }

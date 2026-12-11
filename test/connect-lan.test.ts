@@ -12,11 +12,12 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
-import { FORWARD_HEADERS, Login, noUpdateFromNetwork, onOwnNetwork, ownHosts, plainAddress, proxiesOf, type OwnAddress } from "../src/hub/login.ts";
+import { FORWARD_HEADERS, Login, noUpdateFromNetwork, onOwnNetwork, ownHosts, plainAddress, proxiesOf, totp, unbase32, type OwnAddress } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
 import { Connections, type Kind } from "../src/hub/connect.ts";
-import { createHubHttpServer } from "../src/hub/server.ts";
+import { TWO_STEP_FIRST, createHubHttpServer } from "../src/hub/server.ts";
 import { tmp } from "./repo.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 const hubFile = (name: string) => readFileSync(fileURLToPath(new URL(`../src/hub/${name}`, import.meta.url)), "utf8");
 const I18N = new Function(`${hubFile("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
@@ -79,12 +80,13 @@ async function office(proxies = new Set<string>()) {
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const session = login.signIn("secret-pass-123")!;
+  const twoStep = bindTwoStep(login);
+  const session = login.signIn("secret-pass-123", { code: twoStep.code() })!;
   // Whether a request is from this computer is told by its address as ever: only the list of this computer's addresses is the test's.
   const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "office.example"]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, interfaces: () => OWN, proxies });
   const grants = () => connections.list.find((c) => c.id === line.id)!.offices;
   const close = () => { connections.close(); store.close(); };
-  return { hub, server, connections, login, line, trading, session, grants, close };
+  return { hub, server, connections, login, line, trading, session, twoStep, grants, close };
 }
 
 test("an address is on this computer's own network when it shares a subnet with one of its addresses", () => {
@@ -450,7 +452,8 @@ test("the page says beside the boxes why they cannot be ticked wider and where t
 test("signing in from another computer gives a week's cookie, and one that travels over HTTPS only whenever it came through the NAS", async () => {
   const o = await office(proxiesOf("10.0.1.2"));
   try {
-    const signIn = (q: Omit<Ask, "path" | "body">) => ask(o.server, { ...q, path: "/api/login", body: { password: "secret-pass-123" } });
+    // Each sign-in with a backup code of its own: two-step verification is bound, and a code signs in once.
+    const signIn = (q: Omit<Ask, "path" | "body">) => ask(o.server, { ...q, path: "/api/login", body: { password: "secret-pass-123", code: o.twoStep.backup.pop() } });
     // Through the NAS, from outside: Secure although nothing says HTTPS (the NAS's address is enough).
     const outside = await signIn({ from: TUNNEL, host: OUTSIDE_HOST });
     assert.equal(outside.status, 200);
@@ -465,4 +468,96 @@ test("signing in from another computer gives a week's cookie, and one that trave
     const out = await ask(o.server, { path: "/api/login/out", body: {}, from: TUNNEL, host: OUTSIDE_HOST, cookie: o.session });
     assert.match(out.headers["set-cookie"], /^atrium_session=; HttpOnly; SameSite=Strict; Path=\/; Max-Age=0; Secure$/);
   } finally { o.close(); }
+});
+
+const HERE = `127.0.0.1:${PORT}`;
+
+test("two-step verification is bound on this computer alone: from another computer, signed in or not, binding, unbinding and the password answer 403", async () => {
+  const o = await office(proxiesOf("10.0.1.2"));
+  try {
+    for (const path of ["/api/login/two-step/start", "/api/login/two-step/finish", "/api/login/two-step/drop", "/api/login/set"]) {
+      for (const q of [{ from: PHONE, cookie: o.session }, { from: TUNNEL, host: OUTSIDE_HOST, cookie: o.session }, { from: PHONE }]) {
+        const r = await ask(o.server, { ...q, path, body: { code: "123456", password: "taken-over-123", open: false } });
+        assert.equal(r.status, 403, `${path} from ${q.from}${q.cookie ? ", signed in" : ""}`);
+        assert.equal(r.json.why, "local-only");
+      }
+    }
+    assert.equal(o.login.twoStep, true, "still bound");
+    assert.equal(o.login.wanted, true, "still open");
+    assert.ok(o.login.signIn("secret-pass-123", { here: true }), "the password is as it was");
+    // Through a tunnel or forwarder on this computer either: it would come in as loopback.
+    const tunnelled = await ask(o.server, { path: "/api/login/two-step/start", from: "127.0.0.1", host: HERE, headers: { "x-forwarded-for": "203.0.113.5" }, body: {} });
+    assert.equal(tunnelled.status, 403);
+    assert.equal(tunnelled.json.why, "proxy");
+
+    // On this computer: a secret, a wrong code refused, the right one binds and gives 10 backup codes, once.
+    const started = await ask(o.server, { path: "/api/login/two-step/start", from: "127.0.0.1", host: HERE, body: {} });
+    assert.equal(started.status, 200);
+    assert.match(started.json.uri, /^otpauth:\/\/totp\/Atrium%3A[^?]+\?secret=[A-Z2-7]{32}&issuer=Atrium/);
+    const key = unbase32(started.json.secret), now = totp(key, Date.now());
+    const wrong = await ask(o.server, { path: "/api/login/two-step/finish", from: "127.0.0.1", host: HERE, body: { code: now === "000000" ? "111111" : "000000" } });
+    assert.equal(wrong.status, 400);
+    const bound = await ask(o.server, { path: "/api/login/two-step/finish", from: "127.0.0.1", host: HERE, body: { code: now } });
+    assert.equal(bound.status, 200);
+    assert.equal(bound.json.backup.length, 10);
+    assert.equal(bound.json.twoStep, true);
+    assert.equal(o.login.signedIn(o.session), false, "who signed in before the new binding is signed out");
+
+    // From another computer now: the password alone is refused, with the app's code it signs in, and that code only once.
+    const signIn = (code?: string) => ask(o.server, { path: "/api/login", from: TUNNEL, host: OUTSIDE_HOST, body: { password: "secret-pass-123", code } });
+    const alone = await signIn();
+    assert.equal(alone.status, 401);
+    assert.equal(alone.json.error, "wrong password or code");
+    const code = totp(key, Date.now() + 30_000);
+    assert.equal((await signIn(code)).status, 200);
+    assert.equal((await signIn(code)).status, 401, "the same code a second time is refused");
+    assert.equal((await signIn(bound.json.backup[0])).status, 200, "a backup code signs in");
+    assert.equal((await signIn(bound.json.backup[0])).status, 401, "once");
+
+    // Unbinding is this computer's too.
+    assert.equal((await ask(o.server, { path: "/api/login/two-step/drop", from: "127.0.0.1", host: HERE, body: {} })).status, 200);
+    assert.equal(o.login.twoStep, false);
+  } finally { o.close(); }
+});
+
+test("opened with a password but two-step verification not bound: other computers cannot sign in at all, and the sign-in page says why and what to do", async () => {
+  const o = await office(proxiesOf("10.0.1.2"));
+  try {
+    o.login.dropTwoStep();
+    assert.equal(o.login.open, false);
+    for (const from of [TUNNEL, PHONE]) {
+      const signIn = await ask(o.server, { path: "/api/login", from, host: from === TUNNEL ? OUTSIDE_HOST : LAN_HOST, body: { password: "secret-pass-123", code: o.twoStep.backup[0] } });
+      assert.equal(signIn.status, 403, "not even the password and an old backup code");
+      assert.equal(signIn.json.why, "two-step");
+      assert.equal(signIn.json.error, TWO_STEP_FIRST);
+      assert.equal(signIn.headers["set-cookie"], undefined);
+    }
+    assert.equal((await ask(o.server, { path: "/api/state", from: TUNNEL, host: OUTSIDE_HOST, cookie: o.session })).status, 403, "nor does a session of before");
+    assert.equal((await ask(o.server, { path: "/api/login", from: TUNNEL, host: OUTSIDE_HOST })).json.why, "two-step", "what the page asks to know why");
+    // The page itself, and what it loads, are answered; any other page sends to it.
+    assert.equal((await ask(o.server, { path: "/login", from: TUNNEL, host: OUTSIDE_HOST })).status, 200);
+    assert.equal((await ask(o.server, { path: "/i18n.js", from: TUNNEL, host: OUTSIDE_HOST })).status, 200);
+    const page = await ask(o.server, { path: "/connect", from: TUNNEL, host: OUTSIDE_HOST });
+    assert.equal(page.status, 302);
+    assert.equal(page.headers.location, "/login");
+    // Closed to the network, nothing is answered at all, as before.
+    o.login.setOpen(false);
+    assert.equal((await ask(o.server, { path: "/login", from: TUNNEL, host: OUTSIDE_HOST })).status, 403);
+  } finally { o.close(); }
+});
+
+test("the sign-in page: other computers type the app's code too; unbound, why and the steps to take on the Mac, in both languages and on a phone", () => {
+  const page = readFileSync(fileURLToPath(new URL("../src/hub/login.html", import.meta.url)), "utf8");
+  assert.match(page, /<input id="code" type="text" inputmode="numeric" autocomplete="one-time-code"/);
+  assert.match(page, /if \(view\.remote && view\.why === "two-step"\) \{/);
+  const steps = [...page.matchAll(/<li>([^<]+)<\/li>/g)].map((m) => m[1]);
+  assert.equal(steps.length, 4);
+  assert.match(steps[0], /Mac that runs Atrium/);
+  // As wide as the page is, at most 360px: inside a 390px phone with its 16px margins, and long words wrap.
+  assert.match(page, /main \{ width: 100%; max-width: 360px;/);
+  assert.match(page, /#todo \{[^}]*overflow-wrap: anywhere;/);
+  const I18N = new Function(`${readFileSync(fileURLToPath(new URL("../src/hub/i18n.js", import.meta.url)), "utf8")}; return I18N;`)();
+  I18N.lang = "zh-TW";
+  const why = /tr\("(Other computers cannot sign in yet:[^"]+)"\)/.exec(page)![1];
+  for (const t of [...steps, why, "6-digit code from the app, or a backup code", "wrong password or code", TWO_STEP_FIRST]) assert.notEqual(I18N.tr(t), t, t);
 });

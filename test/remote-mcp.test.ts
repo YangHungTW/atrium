@@ -14,6 +14,7 @@ import { Store } from "../src/hub/store.ts";
 import { Uploads } from "../src/hub/uploads.ts";
 import { tmp } from "./repo.ts";
 import { tlsServer } from "./tls.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 const PORT = 4800;
 const OWN: OwnAddress[] = [
@@ -210,7 +211,8 @@ test("added only on this computer: from a NAS on the home network, signed in, it
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const session = login.signIn("secret-pass-123")!;
+  const twoStep = bindTwoStep(login);
+  const session = login.signIn("secret-pass-123", { code: twoStep.code() })!;
   const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections: x.c, interfaces: () => OWN });
   try {
     const body = { source: "remote", name: "items", url: "https://mcp.example.com/mcp", transport: "http" };

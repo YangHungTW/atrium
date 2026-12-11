@@ -13,6 +13,7 @@ import { createHubHttpServer } from "../src/hub/server.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 class Fake implements AgentAdapter {
   platform: Platform;
@@ -44,6 +45,7 @@ async function office(t: { after(fn: () => Promise<void>): void }, local: boolea
   const login = new Login(join(data, "login.json"));
   login.setPassword("secret-pass");
   login.setOpen(true);
+  const twoStep = bindTwoStep(login);
   const hosts = new Set<string>();
   const server = createHubHttpServer({ hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", isLocal: () => local });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
@@ -52,7 +54,7 @@ async function office(t: { after(fn: () => Promise<void>): void }, local: boolea
   t.after(() => new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); }));
   const get = (headers: Record<string, string> = {}) => fetch(`${base}/api/state`, { headers });
   const signIn = async () => {
-    const r = await fetch(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "secret-pass" }) });
+    const r = await fetch(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "secret-pass", code: twoStep.backup.pop() }) });
     assert.equal(r.status, 200);
     return (r.headers.get("set-cookie") ?? "").split(";")[0];
   };

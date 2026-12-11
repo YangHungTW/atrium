@@ -17,6 +17,7 @@ import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { tmp } from "./repo.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 /** A line of the hub's log about a sign-in, its time (HH:MM:SS, this computer's) taken out; one without it is left as it is, to fail. */
 const untimed = (l: string) => l.replace(/^(\[sign-in [^\]]+\]) \d\d:\d\d:\d\d /, "$1 ");
@@ -168,7 +169,8 @@ test("the Connect page's data on this Mac has the last 3 digits for the checks, 
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const session = login.signIn("secret-pass-123")!;
+  const twoStep = bindTwoStep(login);
+  const session = login.signIn("secret-pass-123", { code: twoStep.code() })!;
   const server = createHubHttpServer({ hub, login, uploads, hosts: new Set(["127.0.0.1:4800"]), hubUrl: "http://127.0.0.1:4800", port: 4800, connections, interfaces: () => [{ address: "10.0.1.3", netmask: "255.255.255.0", family: "IPv4", internal: false }] });
   try {
     const here = await ask(server, { path: "/api/connections", from: "127.0.0.1", host: "127.0.0.1:4800" });

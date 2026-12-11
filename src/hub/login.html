@@ -30,6 +30,9 @@ button:disabled { opacity: .6; }
 #said:empty { display: none; }
 #here { margin-bottom: 12px; }
 #or { margin: 4px 0 10px; }
+/* Why other computers cannot sign in yet, and what to do: as wide as the page, on a phone too. */
+#todo { margin: 0 0 6px; padding-left: 20px; font-size: 14px; overflow-wrap: anywhere; }
+#todo li { margin-bottom: 6px; }
 </style>
 </head>
 <body>
@@ -38,8 +41,15 @@ button:disabled { opacity: .6; }
   <p id="why">This office runs on another computer. Its password, please.</p>
   <button id="here" type="button" hidden>Confirm on this Mac</button>
   <p id="or" hidden>Or sign in with the office's password.</p>
+  <ol id="todo" hidden>
+    <li>Go to the Mac that runs Atrium and open the office there.</li>
+    <li>Open Settings, then Other computers, and choose Set up two-step verification.</li>
+    <li>Add it to an authenticator app on your phone (Google Authenticator, 1Password, …) and type the code it shows.</li>
+    <li>Come back here and sign in with the password and the app's code.</li>
+  </ol>
   <div id="by-password">
     <input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus>
+    <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code from the app, or a backup code" hidden>
     <button id="go">Sign in</button>
   </div>
   <div id="said" role="status"></div>
@@ -52,8 +62,10 @@ button:disabled { opacity: .6; }
 document.documentElement.lang = I18N.lang;
 const $ = (id) => document.getElementById(id), tr = (text) => I18N.tr(text);
 for (const id of ["why", "here", "or", "go"]) $(id).textContent = tr($(id).textContent);
+for (const li of $("todo").children) li.textContent = tr(li.textContent);
 $("pw").placeholder = tr("Password");
-const pw = $("pw"), go = $("go"), err = $("err"), said = $("said"), here = $("here");
+$("code").placeholder = tr("6-digit code from the app, or a backup code");
+const pw = $("pw"), code2 = $("code"), go = $("go"), err = $("err"), said = $("said"), here = $("here");
 // Where to go on once signed in: back to the page that sent the user here, on this site only.
 const next = ((n) => (/^\/(?![/\\])/.test(n) && !n.startsWith("/login") ? n : "/"))(new URLSearchParams(location.search).get("next") || "/");
 // A one-time code this Mac's browser was opened with: taken off the address at once, before it is used,
@@ -69,17 +81,21 @@ const say = (text, bad) => { (bad ? err : said).textContent = tr(text); (bad ? s
 
 async function signIn() {
   if (!pw.value) return;
+  // From another computer the app's code is asked too: without it, the password alone is not tried.
+  if (!code2.hidden && !code2.value.trim()) return code2.focus();
   go.disabled = true; err.textContent = "";
   try {
-    const r = await post("/api/login", { password: pw.value });
+    const r = await post("/api/login", code2.hidden ? { password: pw.value } : { password: pw.value, code: code2.value.trim() });
     if (r.ok) { location.replace(next); return; }
     say(r.d.error || "That did not work.", true);
-    pw.select();
+    if (code2.hidden) pw.select();
+    else { code2.value = ""; code2.focus(); }
   } catch { say("The office does not answer.", true); }
   go.disabled = false;
 }
 go.addEventListener("click", signIn);
-pw.addEventListener("keydown", (e) => { if (e.key === "Enter") signIn(); });
+pw.addEventListener("keydown", (e) => { if (e.key === "Enter") { if (code2.hidden || code2.value.trim()) signIn(); else code2.focus(); } });
+code2.addEventListener("keydown", (e) => { if (e.key === "Enter") signIn(); });
 
 /** Has this Mac's browser open a page that signs it in; this page goes on when that is done. */
 async function confirmHere() {
@@ -103,11 +119,18 @@ function watch() {
 }
 
 async function start() {
-  const view = await fetch("/api/login").then((r) => (r.ok ? r.json() : { remote: true })).catch(() => null);
+  const view = await fetch("/api/login").then(async (r) => (r.ok ? r.json() : { remote: true, why: (await r.json().catch(() => ({}))).why })).catch(() => null);
   document.querySelector("main").hidden = false;
   if (!view) return say("The office does not answer.", true);
-  // From another computer: the password, as ever.
-  if (view.remote) return;
+  // From another computer, before two-step verification is bound on the Mac: why it cannot sign in, and what to do.
+  if (view.remote && view.why === "two-step") {
+    $("why").textContent = tr("Other computers cannot sign in yet: two-step verification is not set up. It can only be set up on the Mac that runs Atrium, so that someone who learns the password cannot set it up for themselves.");
+    $("todo").hidden = false;
+    $("by-password").hidden = true;
+    return;
+  }
+  // From another computer: the password, and the code of the authenticator app.
+  if (view.remote) { $("why").textContent = tr("This office runs on another computer. Its password and the code of your authenticator app, please."); code2.hidden = false; return; }
   if (code) {
     say("Signing in on this Mac…");
     try {

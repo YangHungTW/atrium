@@ -21,6 +21,7 @@ import { previewFolder } from "../src/hub/plugin-folder.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import type { SafeFetch, SafeFetchOptions } from "../src/hub/safe-net.ts";
 import { tmp } from "./repo.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/plugins/", import.meta.url));
 const OLD = "0123456789abcdef0123456789abcdef01234567";
@@ -101,7 +102,8 @@ async function hubServer() {
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const token = login.signIn("secret-pass-123")!;
+  const twoStep = bindTwoStep(login);
+  const token = login.signIn("secret-pass-123", { code: twoStep.code() })!;
   // The hub's log: what the connections write, and anything said on the console.
   const log: string[] = [];
   for (const m of ["log", "error", "warn", "info"] as const) mock.method(console, m, (...a: unknown[]) => { log.push(a.map(String).join(" ")); });

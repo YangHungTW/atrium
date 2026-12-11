@@ -15,7 +15,11 @@
 // comes through the NAS with the same address, so counting by address let anyone out there lock
 // the user out, and a restart forgot it all. Other computers and this one are counted apart, so
 // that guessing from outside never locks this computer out.
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+//
+// Other computers sign in with the password and a second step: a 6-digit code of an
+// authenticator app (TOTP, RFC 6238), or one of ten backup codes. It is bound on this computer
+// alone, and until it is, other computers are not let in at all.
+import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { makePrivate } from "./perms.ts";
 
@@ -36,6 +40,11 @@ const FORGET_MS = 24 * 3600_000;
 const ACCOUNT = "owner";
 /** How long a one-time code for this computer's browser may wait to be used. */
 export const CODE_MS = 60_000;
+/** A code of the authenticator app: one each 30 seconds, of 6 digits; the one before and the one after are taken too (a clock a little off). */
+const STEP_MS = 30_000, DIGITS = 6, DRIFT = 1;
+/** How many backup codes are given when two-step verification is bound, and how long a binding begun may wait for its first code. */
+export const BACKUP_CODES = 10;
+const BIND_MS = 10 * 60_000;
 
 /** Where a password was sent from: another computer, or this one over loopback. Each is counted apart. */
 type Side = "away" | "here";
@@ -46,9 +55,59 @@ interface Tries { wrong: number; locks: number; until: number; last: number }
  * `sessions`: signed in by the password; `here`: this computer's browser, signed in by a one-time
  * code; `tries`: the wrong passwords, by account and then by side.
  */
-interface Kept { salt?: string; hash?: string; lan?: boolean; sessions?: Record<string, number>; here?: Record<string, number>; tries?: Record<string, Partial<Record<Side, Tries>>> }
+interface Kept { salt?: string; hash?: string; lan?: boolean; sessions?: Record<string, number>; here?: Record<string, number>; tries?: Record<string, Partial<Record<Side, Tries>>>; twoStep?: TwoStep }
+/**
+ * Two-step verification once bound: the authenticator app's secret (base32), the steps whose code
+ * was used (those that could still be taken, so that a code signs in once), and the hashes of the
+ * backup codes not used yet.
+ */
+interface TwoStep { secret: string; used: number[]; backup: string[] }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+/** Bytes as base32 (RFC 4648), without padding: how an authenticator app is given a secret. */
+export function base32(bytes: Buffer): string {
+  let bits = 0, value = 0, out = "";
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) { out += BASE32[(value >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  return bits ? out + BASE32[(value << (5 - bits)) & 31] : out;
+}
+
+/** Base32 (RFC 4648) back to bytes: a secret as an authenticator app is given it. */
+export function unbase32(text: string): Buffer {
+  let bits = 0, value = 0;
+  const out: number[] = [];
+  for (const ch of text.toUpperCase().replace(/=+$/, "")) {
+    const i = BASE32.indexOf(ch);
+    if (i < 0) throw new Error("not base32");
+    value = ((value << 5) | i) & 0xffff;
+    bits += 5;
+    if (bits >= 8) { out.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(out);
+}
+
+/** The code of a counter (HOTP, RFC 4226): the HMAC of it, cut down to `digits` digits. */
+function hotp(key: Buffer, counter: number, digits = DIGITS, algorithm = "sha1"): string {
+  const moving = Buffer.alloc(8);
+  moving.writeBigUInt64BE(BigInt(counter));
+  const mac = createHmac(algorithm, key).update(moving).digest();
+  const at = mac[mac.length - 1] & 0xf;
+  return String((mac.readUInt32BE(at) & 0x7fffffff) % 10 ** digits).padStart(digits, "0");
+}
+
+/** The code an authenticator app shows at a time (TOTP, RFC 6238): of the 30-second step it falls in. */
+export function totp(key: Buffer, at: number, opts: { digits?: number; algorithm?: "sha1" | "sha256" | "sha512" } = {}): string {
+  return hotp(key, Math.floor(at / STEP_MS), opts.digits, opts.algorithm);
+}
+
+/** A backup code as it is written (`xxxx-xxxx`), and as it is compared: lower case, without spaces or dashes. */
+const plainCode = (code: string) => String(code).replace(/[\s-]/g, "").toLowerCase();
+const sameText = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 export class Login {
   #file: string;
@@ -56,6 +115,8 @@ export class Login {
   #now: () => number;
   /** The one code that may sign this computer's browser in now: its hash, and until when. */
   #code?: { hash: string; until: number };
+  /** Two-step verification being bound: the secret shown, until when its first code is waited for. Never written down before it is confirmed. */
+  #binding?: { secret: Buffer; until: number };
 
   constructor(file: string, now: () => number = Date.now) {
     this.#file = file;
@@ -70,9 +131,74 @@ export class Login {
   }
 
   get hasPassword(): boolean { return Boolean(this.#kept.salt && this.#kept.hash); }
-  /** Whether other computers are let in: asked for, and there is a password to ask them for. */
-  get open(): boolean { return Boolean(this.#kept.lan) && this.hasPassword; }
+  /** Whether two-step verification is bound: what other computers sign in with besides the password. */
+  get twoStep(): boolean { return Boolean(this.#kept.twoStep); }
+  /** Whether other computers are let in: asked for, with a password and two-step verification to ask them for. */
+  get open(): boolean { return Boolean(this.#kept.lan) && this.hasPassword && this.twoStep; }
   get wanted(): boolean { return Boolean(this.#kept.lan); }
+  /** Asked for with a password, but not let in until two-step verification is bound: other computers are only told why. */
+  get waitsForTwoStep(): boolean { return Boolean(this.#kept.lan) && this.hasPassword && !this.twoStep; }
+
+  /**
+   * Begin binding two-step verification (on this computer): a new secret, for the authenticator
+   * app as base32 and as an otpauth URI. It is bound once a code of it is confirmed (finishTwoStep).
+   */
+  startTwoStep(label = "office"): { secret: string; uri: string } {
+    const secret = randomBytes(20);
+    this.#binding = { secret, until: this.#now() + BIND_MS };
+    const text = base32(secret), name = `Atrium:${label}`;
+    return { secret: text, uri: `otpauth://totp/${encodeURIComponent(name)}?${new URLSearchParams({ secret: text, issuer: "Atrium", algorithm: "SHA1", digits: String(DIGITS), period: String(STEP_MS / 1000) })}` };
+  }
+
+  /**
+   * Confirm the binding begun with a code of the app: bound then, with BACKUP_CODES backup codes
+   * returned (this once; only their hashes are kept). Everyone signed in from elsewhere is signed
+   * out: they signed in without it. Undefined: no binding under way, or not its code.
+   */
+  finishTwoStep(code: string): string[] | undefined {
+    const binding = this.#binding, now = this.#now();
+    if (!binding || binding.until <= now) return undefined;
+    const step = this.#taken(binding.secret, plainCode(code), []);
+    if (step === undefined) return undefined;
+    this.#binding = undefined;
+    const backup = Array.from({ length: BACKUP_CODES }, () => base32(randomBytes(5)).toLowerCase().replace(/^(.{4})/, "$1-"));
+    this.#kept.twoStep = { secret: base32(binding.secret), used: [step], backup: backup.map((c) => sha(plainCode(c))) };
+    this.#kept.sessions = {};
+    this.#save();
+    return backup;
+  }
+
+  /** Unbind two-step verification (on this computer): other computers are not let in until it is bound again, and are signed out. */
+  dropTwoStep(): void {
+    this.#binding = undefined;
+    delete this.#kept.twoStep;
+    this.#kept.sessions = {};
+    this.#save();
+  }
+
+  /** The step of the window around now whose code this is and that was not used yet; undefined: none. */
+  #taken(secret: Buffer, code: string, used: number[]): number | undefined {
+    if (!new RegExp(`^\\d{${DIGITS}}$`).test(code)) return undefined;
+    const now = Math.floor(this.#now() / STEP_MS);
+    for (let step = now - DRIFT; step <= now + DRIFT; step++) if (!used.includes(step) && sameText(hotp(secret, step), code)) return step;
+    return undefined;
+  }
+
+  /** Whether this is the second step: a code of the app not used before, or a backup code not used before. Either is then used up. */
+  #second(code: string | undefined): boolean {
+    const kept = this.#kept.twoStep;
+    if (!kept || !code) return false;
+    const given = plainCode(code), step = this.#taken(unbase32(kept.secret), given, kept.used);
+    if (step !== undefined) {
+      const now = Math.floor(this.#now() / STEP_MS);
+      kept.used = [...kept.used.filter((s) => s >= now - DRIFT), step];
+      return true;
+    }
+    const hash = sha(given), at = kept.backup.findIndex((h) => sameText(h, hash));
+    if (at < 0) return false;
+    kept.backup.splice(at, 1);
+    return true;
+  }
 
   /** A new password signs everyone out. */
   setPassword(password: string): void {
@@ -102,12 +228,14 @@ export class Login {
    * The session of whoever sent the right password, to keep in a cookie; undefined: it was wrong,
    * or this side waits (then even the right one is refused, so that waiting tells nothing of it).
    * `here`: it came over loopback, where the password signs in whether or not the network is open.
+   * From another computer the `code` of two-step verification is asked too: a wrong or missing one
+   * counts as a wrong password, and which of the two was wrong is not told.
    */
-  signIn(password: string, opts: { here?: boolean } = {}): string | undefined {
+  signIn(password: string, opts: { here?: boolean; code?: string } = {}): string | undefined {
     const side: Side = opts.here ? "here" : "away";
     if (!(opts.here ? this.hasPassword : this.open) || this.mustWait(opts)) return undefined;
     const right = Buffer.from(this.#kept.hash!, "hex"), given = scryptSync(String(password), Buffer.from(this.#kept.salt!, "hex"), 32);
-    if (!timingSafeEqual(right, given)) { this.#wrong(side); return undefined; }
+    if (!timingSafeEqual(right, given) || (!opts.here && !this.#second(opts.code))) { this.#wrong(side); return undefined; }
     if (this.#kept.tries?.[ACCOUNT]?.[side]) delete this.#kept.tries[ACCOUNT][side];
     return this.#issue("sessions");
   }

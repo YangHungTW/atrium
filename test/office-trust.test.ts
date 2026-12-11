@@ -16,6 +16,7 @@ import { mergeSettings, loadSettings } from "../src/hub/settings.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 class Fake implements AgentAdapter {
   platform: Platform;
@@ -65,7 +66,8 @@ async function office() {
   const login = new Login(join(dir, "login.json"));
   login.setPassword("secret-pass-123");
   login.setOpen(true);
-  const session = login.signIn("secret-pass-123")!;
+  const twoStep = bindTwoStep(login);
+  const session = login.signIn("secret-pass-123", { code: twoStep.code() })!;
   const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([HERE, `localhost:${PORT}`]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, interfaces: () => OWN, mcpPath: join(dir, "mcp.json") });
   const id = (name: string) => hub.offices.find((o) => o.name === name)!.id;
   return { hub, server, session, id, close: () => store.close() };

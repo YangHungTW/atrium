@@ -36,9 +36,11 @@ async function signInPage(address: string, routes: Record<string, Answer | (() =
     addEventListener(type: string, f: (e?: unknown) => unknown) { this.on[type] = f; }, focus() { this.focused = true; }, select() {} });
   // The page's own words, as written in it.
   const words = (id: string) => LOGIN.match(new RegExp(`id="${id}"[^>]*>([^<]*)<`))?.[1] ?? "";
-  const els: Record<string, ReturnType<typeof el>> = Object.fromEntries(["why", "here", "or", "by-password", "pw", "go", "said", "err"].map((id) => [id, el(id, words(id))]));
+  const els: Record<string, ReturnType<typeof el> & { children?: { textContent: string }[] }> = Object.fromEntries(["why", "here", "or", "by-password", "pw", "code", "go", "said", "err"].map((id) => [id, el(id, words(id))]));
   els.main = el("main"); els.main.hidden = true;
-  for (const id of ["here", "or"]) els[id].hidden = true;
+  // The steps to take on the Mac before other computers can sign in, as the page lists them.
+  els.todo = Object.assign(el("todo"), { children: [...LOGIN.matchAll(/<li>([^<]+)<\/li>/g)].map((m) => ({ textContent: m[1] })) });
+  for (const id of ["here", "or", "code", "todo"]) els[id].hidden = true;
   const location = { pathname: url.pathname, search: url.search, hash: url.hash, replace: (u: string) => { went.push(u); log.push(`go ${u}`); } };
   const history = { replaceState: (_s: unknown, _t: string, u: string) => { const n = new URL(u, "http://127.0.0.1:4801"); Object.assign(location, { pathname: n.pathname, search: n.search, hash: n.hash }); log.push(`address ${u}`); } };
   const document = { documentElement: {} as { lang?: string }, getElementById: (id: string) => els[id], querySelector: (s: string) => (s === "main" ? els.main : null) };
@@ -138,18 +140,50 @@ test("already signed in on this Mac: straight on", async () => {
   assert.deepEqual(p.went, ["/skills"]);
 });
 
-test("from another computer the sign-in page is as it was: the password, no button, nothing watched", async () => {
+test("from another computer: the password and the app's code, no button, nothing watched; both are sent", async () => {
   I18N.lang = "zh-TW";
-  const p = await signInPage("/login", { "GET /api/login": { status: 401, body: { error: "sign in first" } } });
+  const p = await signInPage("/login", { "GET /api/login": { status: 401, body: { error: "sign in first" } }, "POST /api/login": { status: 401, body: { error: "wrong password or code" } } });
   assert.equal(p.els.main.hidden, false);
-  assert.equal(p.els.why.textContent, "這間辦公室在另一台電腦上執行。請輸入它的密碼。");
+  assert.equal(p.els.why.textContent, "這個辦公室在另一台電腦上。請輸入密碼和驗證 App 上的代碼。");
   assert.equal(p.els.here.hidden, true);
   assert.equal(p.els.or.hidden, true);
   assert.equal(p.els["by-password"].hidden, false);
+  assert.equal(p.els.code.hidden, false);
+  assert.equal(p.els.todo.hidden, true);
   assert.equal(p.els.go.textContent, "登入");
   assert.equal(p.els.pw.placeholder, "密碼");
+  assert.equal(p.els.code.placeholder, "App 上的 6 位數代碼，或一組備用碼");
   assert.equal(p.timers.size, 0);
   assert.ok(!p.log.some((l) => l.startsWith("POST")));
+  // The password alone is not sent: the code is asked for first.
+  p.els.pw.value = "secret-pass-123";
+  await p.els.go.on.click();
+  assert.ok(!p.log.some((l) => l.startsWith("POST")));
+  assert.equal(p.els.code.focused, true);
+  p.els.code.value = " 123456 ";
+  await p.els.go.on.click();
+  await tick();
+  assert.ok(p.log.includes(`POST /api/login ${JSON.stringify({ password: "secret-pass-123", code: "123456" })}`), p.log.join("\n"));
+  assert.equal(p.els.err.textContent, "密碼或代碼不對");
+  assert.equal(p.els.code.value, "", "a code that did not sign in is cleared for the next one");
+  I18N.lang = "en";
+});
+
+test("from another computer before two-step verification is bound: why, and the steps to take on the Mac; nothing to type", async () => {
+  I18N.lang = "zh-TW";
+  const p = await signInPage("/login", { "GET /api/login": { status: 403, body: { error: "two-step verification is not set up yet", why: "two-step" } } });
+  assert.equal(p.els.main.hidden, false);
+  assert.match(p.els.why.textContent, /^其他電腦還不能登入：還沒設定兩步驟驗證。/);
+  assert.equal(p.els.todo.hidden, false);
+  assert.deepEqual(p.els.todo.children!.map((li) => li.textContent), [
+    "到跑 Atrium 的那台 Mac 前面，在那裡打開辦公室。",
+    "打開「設定」裡的「其他電腦」，按「設定兩步驟驗證」。",
+    "用手機上的驗證 App（Google Authenticator、1Password 等）加入，再輸入它顯示的代碼。",
+    "回到這裡，用密碼和 App 的代碼登入。",
+  ]);
+  assert.equal(p.els["by-password"].hidden, true);
+  assert.equal(p.els.here.hidden, true);
+  assert.equal(p.timers.size, 0);
   I18N.lang = "en";
 });
 

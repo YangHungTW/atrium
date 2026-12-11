@@ -3680,12 +3680,50 @@ function otherComputers() {
     h("h3", {}, "Other computers"),
     h("div", { class: "line" },
       h("span", { class: "grow" }, l.open ? "Computers on this network can open the office, with the password" : "Only this computer can open the office"),
-      toggle(l.open, async (v) => { if (v && !l.hasPassword) return toast("Set a password first.", true); if (!v || await ask("Let other computers on this network open the office, with the password? Whoever signs in can have agents run commands on this computer.")) set({ open: v }, v ? "Open to the network." : "Closed. Everyone elsewhere is signed out."); }, l.open ? "on" : "off")),
+      toggle(l.wanted, async (v) => { if (v && !l.hasPassword) return toast("Set a password first.", true); if (!v || await ask("Let other computers on this network open the office, with the password? Whoever signs in can have agents run commands on this computer.")) set({ open: v }, v ? "Open to the network." : "Closed. Everyone elsewhere is signed out."); }, l.wanted ? "on" : "off")),
     h("div", { class: "row" },
       field("login-pw", h("input", { class: "wide", type: "password", autocomplete: "new-password", placeholder: l.hasPassword ? "a new password (at least 10 characters)" : "choose a password (at least 10 characters)", onkeydown: (e) => { if (e.key === "Enter") save(); } })),
       h("button", { class: "small", onclick: save }, l.hasPassword ? "Change" : "Set")),
     l.open ? h("div", { class: "muted small" }, "From another computer open ", l.addresses.map((a, i) => [i ? " or " : "", h("code", {}, a)]), ". The connection is not encrypted: use it on a network you trust.") : null,
+    ...twoStepPart(l),
   ];
+}
+
+/** Two-step verification being bound: the secret and link for the app; once bound, the backup codes, shown this once. */
+let twoStepNow = null;
+/**
+ * Two-step verification, bound on this computer only: other computers sign in with the password
+ * and a code of an authenticator app (or a backup code), and are not let in until it is bound.
+ */
+function twoStepPart(l) {
+  const begin = () => act(async () => { twoStepNow = await api("/api/login/two-step/start", {}); clear("two-step-code"); });
+  if (twoStepNow?.backup) return [h("div", { class: "line", style: "display:block" },
+    h("strong", {}, "Two-step verification is on. Your backup codes:"),
+    h("div", { class: "muted small" }, "Each one signs in once in place of the app's code, if the phone is lost. Keep them somewhere safe: they are not shown again."),
+    h("pre", { class: "own" }, twoStepNow.backup.join("\n")),
+    h("div", { class: "row" },
+      h("button", { class: "small", onclick: () => copy(twoStepNow.backup.join("\n")) }, "Copy"),
+      h("button", { class: "small", onclick: () => { twoStepNow = null; painted = ""; paint(); } }, "I have kept them")))];
+  if (twoStepNow?.secret) {
+    const bindIt = () => { const code = typed("two-step-code"); if (!code) return toast("Type the code the app shows.", true); act(async () => { twoStepNow = { backup: (await api("/api/login/two-step/finish", { code })).backup }; clear("two-step-code"); }, "Two-step verification is on. Everyone signed in elsewhere is signed out."); };
+    return [h("div", { class: "line", style: "display:block" },
+      h("strong", {}, "Set up two-step verification"),
+      h("div", { class: "muted small" }, "In an authenticator app on your phone (Google Authenticator, 1Password, …), add an account with this key, or open this link on the phone:"),
+      h("div", { class: "row" }, h("code", { class: "grow", style: "overflow-wrap:anywhere" }, twoStepNow.secret), h("button", { class: "small", onclick: () => copy(twoStepNow.secret) }, "Copy the key")),
+      h("div", { class: "row" }, h("code", { class: "grow", style: "overflow-wrap:anywhere" }, twoStepNow.uri), h("button", { class: "small", onclick: () => copy(twoStepNow.uri) }, "Copy the link")),
+      h("div", { class: "muted small" }, "Then type the 6-digit code it shows:"),
+      h("div", { class: "row" },
+        field("two-step-code", h("input", { class: "wide", inputmode: "numeric", autocomplete: "one-time-code", placeholder: "6-digit code", onkeydown: (e) => { if (e.key === "Enter") bindIt(); } })),
+        h("button", { class: "small", onclick: bindIt }, "Confirm"),
+        h("button", { class: "small", onclick: () => { twoStepNow = null; clear("two-step-code"); painted = ""; paint(); } }, "Cancel")))];
+  }
+  if (l.twoStep) return [h("div", { class: "line" },
+    h("span", { class: "grow" }, "Two-step verification is on: other computers sign in with the password and the app's code"),
+    h("button", { class: "small", onclick: async () => { if (await ask("Set up two-step verification again? The app's old account and the old backup codes stop working once the new one is confirmed.")) begin(); } }, "Set up again"),
+    h("button", { class: "small danger", onclick: async () => { if (await ask("Turn two-step verification off? Other computers cannot sign in until it is set up again, and everyone signed in elsewhere is signed out.")) act(() => api("/api/login/two-step/drop", {}), "Two-step verification is off."); } }, "Turn off"))];
+  return [h("div", { class: "line" },
+    h("span", { class: "grow", style: l.wanted ? "color:var(--warn)" : null }, l.wanted ? "Two-step verification is not set up: other computers cannot sign in until it is" : "Two-step verification is not set up: other computers will need it to sign in"),
+    h("button", { class: "small", onclick: () => (l.hasPassword ? begin() : toast("Set a password first.", true)) }, "Set up two-step verification"))];
 }
 
 /** One office's own settings: which projects are its, how many of its workers at once, and closing it. */

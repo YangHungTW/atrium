@@ -3,9 +3,17 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Login, cookieOf, isLoopback } from "../src/hub/login.ts";
+import { BACKUP_CODES, Login, cookieOf, isLoopback, totp, unbase32 } from "../src/hub/login.ts";
+import { bindTwoStep } from "./two-step.ts";
 
 const file = () => join(mkdtempSync(join(tmpdir(), "atrium-login-")), "login.json");
+
+/** A login with a password, opened to the network, two-step verification bound: `code()` gives a code of the app not used yet. */
+function opened(f = file(), now: () => number = Date.now) {
+  const l = new Login(f, now);
+  l.setPassword("correct horse"); l.setOpen(true);
+  return { l, ...bindTwoStep(l, now) };
+}
 
 test("nobody is let in before there is a password and the network is opened", () => {
   const l = new Login(file());
@@ -16,16 +24,20 @@ test("nobody is let in before there is a password and the network is opened", ()
   assert.equal(l.open, false);
   assert.equal(l.signIn("correct horse"), undefined);
   l.setOpen(true);
+  assert.equal(l.open, false, "not before two-step verification is bound");
+  assert.equal(l.waitsForTwoStep, true);
+  assert.equal(l.signIn("correct horse", { code: "123456" }), undefined);
+  bindTwoStep(l);
   assert.equal(l.open, true);
+  assert.equal(l.waitsForTwoStep, false);
 });
 
 test("the right password opens a session that lasts, survives a restart and can be ended", () => {
   const f = file();
   let now = 1_000_000;
-  const l = new Login(f, () => now);
-  l.setPassword("correct horse"); l.setOpen(true);
+  const { l, code } = opened(f, () => now);
   assert.equal(l.signIn("wrong horse!!"), undefined);
-  const token = l.signIn("correct horse")!;
+  const token = l.signIn("correct horse", { code: code() })!;
   assert.ok(token);
   assert.equal(l.signedIn(token), true);
   assert.equal(l.signedIn("something else"), false);
@@ -46,9 +58,8 @@ const DAY = 24 * 3600_000;
 test("a session signed in by the password holds 7 days; this computer's browser, signed in by a code, 30", () => {
   const f = file();
   let now = 1_000_000;
-  const l = new Login(f, () => now);
-  l.setPassword("correct horse"); l.setOpen(true);
-  const away = l.signIn("correct horse")!, byPassword = l.signIn("correct horse", { here: true })!, byCode = l.useCode(l.newCode())!;
+  const { l, code } = opened(f, () => now);
+  const away = l.signIn("correct horse", { code: code() })!, byPassword = l.signIn("correct horse", { here: true })!, byCode = l.useCode(l.newCode())!;
   const kept = JSON.parse(readFileSync(f, "utf8"));
   assert.deepEqual(Object.values(kept.sessions), [now + 7 * DAY, now + 7 * DAY], "the hub keeps when each ends, not the cookie alone");
   assert.deepEqual(Object.values(kept.here), [now + 30 * DAY]);
@@ -68,9 +79,8 @@ test("a session signed in by the password holds 7 days; this computer's browser,
 test("a session given when the password's held 30 days holds a week from the restart at most, and restarting again never lengthens it", () => {
   const f = file();
   let now = 1_000_000;
-  const before = new Login(f, () => now);
-  before.setPassword("correct horse"); before.setOpen(true);
-  const token = before.signIn("correct horse")!;
+  const { l: before, code } = opened(f, () => now);
+  const token = before.signIn("correct horse", { code: code() })!;
   // As a hub before this change wrote it: 30 days.
   const kept = JSON.parse(readFileSync(f, "utf8"));
   for (const key of Object.keys(kept.sessions)) kept.sessions[key] = now + 30 * DAY;
@@ -85,12 +95,11 @@ test("a session given when the password's held 30 days holds a week from the res
 });
 
 test("a new password, or closing the network, signs everyone out", () => {
-  const l = new Login(file());
-  l.setPassword("correct horse"); l.setOpen(true);
-  const a = l.signIn("correct horse")!;
+  const { l, code } = opened(file());
+  const a = l.signIn("correct horse", { code: code() })!;
   l.setPassword("another horse");
   assert.equal(l.signedIn(a), false);
-  const b = l.signIn("another horse")!;
+  const b = l.signIn("another horse", { code: code() })!;
   l.setOpen(false);
   l.setOpen(true);
   assert.equal(l.signedIn(b), false);
@@ -100,25 +109,23 @@ const MIN = 60_000;
 
 test("wrong passwords are counted for the account, whatever address they come from: then even the right one waits", () => {
   let now = 1_000_000;
-  const l = new Login(file(), () => now);
-  l.setPassword("correct horse"); l.setOpen(true);
+  const { l, code } = opened(file(), () => now);
   // Every request from outside reaches the hub from the NAS: the same address or another, it is one count.
   for (let i = 0; i < 4; i++) assert.equal(l.signIn("guess number " + i), undefined);
   assert.equal(l.mustWait(), 0, "four in a row do not make it wait yet");
   assert.equal(l.signIn("guess number 4"), undefined);
   assert.equal(l.mustWait(), 5 * 60);
-  assert.equal(l.signIn("correct horse"), undefined, "while it waits, the right password is refused like a wrong one");
+  assert.equal(l.signIn("correct horse", { code: code() }), undefined, "while it waits, the right password is refused like a wrong one");
   assert.equal(l.mustWait(), 5 * 60, "and that does not make it wait longer");
   now += 5 * MIN;
   assert.equal(l.mustWait(), 0);
-  assert.ok(l.signIn("correct horse"));
+  assert.ok(l.signIn("correct horse", { code: code() }));
 });
 
 test("the wrong passwords are written to login.json under the account, readable by the user alone, and a restart keeps them", () => {
   const f = file();
   let now = 1_000_000;
-  const l = new Login(f, () => now);
-  l.setPassword("correct horse"); l.setOpen(true);
+  const { l, code } = opened(f, () => now);
   for (let i = 0; i < 3; i++) l.signIn("guess number " + i);
   const kept = JSON.parse(readFileSync(f, "utf8"));
   assert.deepEqual(Object.keys(kept.tries), ["owner"]);
@@ -131,19 +138,18 @@ test("the wrong passwords are written to login.json under the account, readable 
   again.signIn("guess number 3"); again.signIn("guess number 4");
   assert.equal(again.mustWait(), 5 * 60);
   assert.equal(new Login(f, () => now).mustWait(), 5 * 60, "a wait under way holds after a restart too");
-  assert.equal(new Login(f, () => now).signIn("correct horse"), undefined);
+  assert.equal(new Login(f, () => now).signIn("correct horse", { code: code() }), undefined);
 });
 
 test("each wait is twice the one before, up to an hour; the right password, or a quiet day, starts afresh", () => {
   let now = 1_000_000;
-  const l = new Login(file(), () => now);
-  l.setPassword("correct horse"); l.setOpen(true);
+  const { l, code } = opened(file(), () => now);
   const lockOut = () => { for (let i = 0; i < 5; i++) assert.equal(l.signIn("guess number " + i), undefined); return l.mustWait(); };
   const waits: number[] = [];
   for (let n = 0; n < 6; n++) { const w = lockOut(); waits.push(w / 60); now += w * 1000; }
   assert.deepEqual(waits, [5, 10, 20, 40, 60, 60]);
   // Signed in with the right password: the next wait is the first again.
-  assert.ok(l.signIn("correct horse"));
+  assert.ok(l.signIn("correct horse", { code: code() }));
   assert.equal(lockOut(), 5 * 60);
   now += 5 * MIN;
   assert.equal(lockOut(), 10 * 60);
@@ -157,8 +163,7 @@ test("each wait is twice the one before, up to an hour; the right password, or a
 
 test("other computers and this one are counted apart: guessing from outside never locks this computer out", () => {
   let now = 1_000_000;
-  const l = new Login(file(), () => now);
-  l.setPassword("correct horse"); l.setOpen(true);
+  const { l } = opened(file(), () => now);
   for (let i = 0; i < 5; i++) l.signIn("guess number " + i);
   assert.ok(l.mustWait() > 0);
   assert.equal(l.mustWait({ here: true }), 0);
@@ -176,12 +181,131 @@ test("loopback and cookies", () => {
 });
 
 test("closing the network signs out the other computers, not this computer's browser", () => {
-  const l = new Login(file());
-  l.setPassword("correct horse"); l.setOpen(true);
-  const away = l.signIn("correct horse")!;
+  const { l, code } = opened(file());
+  const away = l.signIn("correct horse", { code: code() })!;
   const here = l.useCode(l.newCode())!;
   l.setOpen(false);
   assert.equal(l.signedIn(away), false);
   assert.equal(l.signedInHere(away), false);
   assert.equal(l.signedInHere(here), true);
+});
+
+// ---- two-step verification ----------------------------------------------------------------
+
+test("TOTP gives RFC 6238's own test vectors (Appendix B), for SHA-1, SHA-256 and SHA-512", () => {
+  const seed = (n: number) => Buffer.from("1234567890".repeat(7).slice(0, n));
+  const vectors: [number, string, string, string][] = [
+    [59, "94287082", "46119246", "90693936"],
+    [1111111109, "07081804", "68084774", "25091201"],
+    [1111111111, "14050471", "67062674", "99943326"],
+    [1234567890, "89005924", "91819424", "93441116"],
+    [2000000000, "69279037", "90698825", "38618901"],
+    [20000000000, "65353130", "77737706", "47863826"],
+  ];
+  for (const [t, sha1, sha256, sha512] of vectors) {
+    assert.equal(totp(seed(20), t * 1000, { digits: 8 }), sha1, `SHA-1 at ${t}`);
+    assert.equal(totp(seed(32), t * 1000, { digits: 8, algorithm: "sha256" }), sha256, `SHA-256 at ${t}`);
+    assert.equal(totp(seed(64), t * 1000, { digits: 8, algorithm: "sha512" }), sha512, `SHA-512 at ${t}`);
+  }
+  // What the app shows: the last 6 digits of the same number.
+  assert.equal(totp(seed(20), 59_000), "287082");
+});
+
+test("binding: a secret for the app, bound only once a code of it is confirmed; the backup codes are given once and only their hashes kept", () => {
+  const f = file();
+  let now = 1_000_000_000;
+  const l = new Login(f, () => now);
+  l.setPassword("correct horse"); l.setOpen(true);
+  const { secret, uri } = l.startTwoStep("studio");
+  assert.match(secret, /^[A-Z2-7]{32}$/, "160 bits, as base32");
+  assert.equal(uri, `otpauth://totp/Atrium%3Astudio?secret=${secret}&issuer=Atrium&algorithm=SHA1&digits=6&period=30`);
+  assert.ok(!readFileSync(f, "utf8").includes(secret), "not written down before it is confirmed");
+  assert.equal(l.twoStep, false);
+  const key = unbase32(secret);
+  assert.equal(l.finishTwoStep(totp(key, now) === "000000" ? "111111" : "000000"), undefined, "a wrong code binds nothing");
+  assert.equal(l.twoStep, false);
+  const backup = l.finishTwoStep(totp(key, now))!;
+  assert.equal(backup.length, BACKUP_CODES);
+  assert.equal(BACKUP_CODES, 10);
+  for (const c of backup) assert.match(c, /^[a-z2-7]{4}-[a-z2-7]{4}$/);
+  assert.equal(new Set(backup).size, 10);
+  assert.equal(l.twoStep, true);
+  assert.equal(l.open, true);
+  const text = readFileSync(f, "utf8"), kept = JSON.parse(text).twoStep;
+  assert.equal(kept.secret, secret, "the secret is kept, in login.json");
+  assert.equal(kept.backup.length, 10);
+  for (const c of backup) assert.ok(!text.includes(c) && !text.includes(c.replace("-", "")), "a backup code is never written down, only its hash");
+  assert.equal(statSync(f).mode & 0o777, 0o600);
+  assert.equal(l.finishTwoStep(totp(key, now)), undefined, "a binding is confirmed once");
+  // A binding begun waits 10 minutes for its code.
+  const late = l.startTwoStep();
+  now += 10 * MIN;
+  assert.equal(l.finishTwoStep(totp(unbase32(late.secret), now)), undefined);
+  assert.equal(JSON.parse(readFileSync(f, "utf8")).twoStep.secret, secret, "and the one bound stays");
+});
+
+test("bound: from another computer the password alone is refused; with the app's code it signs in, once per code, within 30 seconds either way", () => {
+  const f = file();
+  let now = 1_000_000_000;
+  const { l, secret } = opened(f, () => now);
+  const key = unbase32(secret), at = (ms: number) => totp(key, ms);
+  now += 5 * MIN;
+  assert.equal(l.signIn("correct horse"), undefined, "the password alone is refused");
+  assert.equal(l.signIn("correct horse", { code: "" }), undefined);
+  const token = l.signIn("correct horse", { code: at(now) });
+  assert.ok(token);
+  assert.equal(l.signedIn(token), true);
+  assert.equal(l.signIn("correct horse", { code: at(now) }), undefined, "the same code a second time is refused");
+  assert.ok(l.signIn("correct horse", { code: at(now - 30_000) }), "the code of 30 seconds before is taken");
+  assert.ok(l.signIn("correct horse", { code: at(now + 30_000) }), "and the code of 30 seconds after");
+  assert.equal(l.signIn("correct horse", { code: at(now - 60_000) }), undefined, "60 seconds before is refused");
+  assert.equal(l.signIn("correct horse", { code: at(now + 60_000) }), undefined, "60 seconds after is refused");
+  // A right code with a wrong password is not used up by it.
+  now += MIN;
+  assert.equal(l.signIn("wrong horse!!", { code: at(now) }), undefined);
+  assert.ok(l.signIn("correct horse", { code: at(now) }));
+  // A restart keeps which codes were used.
+  assert.equal(new Login(f, () => now).signIn("correct horse", { code: at(now) }), undefined);
+  // Over loopback the password signs in as before, without a code.
+  assert.ok(l.signIn("correct horse", { here: true }));
+});
+
+test("backup codes: each signs in once in place of the app's code, however it is typed", () => {
+  const f = file();
+  const { l, backup } = opened(f);
+  const [first, second] = backup;
+  assert.ok(l.signIn("correct horse", { code: first }));
+  assert.equal(l.signIn("correct horse", { code: first }), undefined, "used once, it no longer signs in");
+  assert.equal(new Login(f).signIn("correct horse", { code: first }), undefined, "nor after a restart");
+  assert.ok(l.signIn("correct horse", { code: ` ${second.toUpperCase().replace("-", " ")} ` }), "spaces, a dash or capitals are all one");
+  assert.equal(JSON.parse(readFileSync(f, "utf8")).twoStep.backup.length, 8);
+  assert.equal(l.signIn("correct horse", { code: "abcd-efgh" }), undefined, "one that was never given is refused");
+});
+
+test("a wrong or missing code counts as a wrong password: five lock other computers out, even with the right password", () => {
+  let now = 1_000_000_000;
+  const { l, code, secret } = opened(file(), () => now);
+  const window = [-1, 0, 1].map((n) => totp(unbase32(secret), now + n * 30_000));
+  const wrong = ["000000", "111111", "222222", "333333"].find((c) => !window.includes(c))!;
+  for (let i = 0; i < 4; i++) assert.equal(l.signIn("correct horse", { code: wrong }), undefined);
+  assert.equal(l.signIn("correct horse"), undefined, "no code at all");
+  assert.equal(l.mustWait(), 5 * 60);
+  now += 5 * MIN;
+  assert.ok(l.signIn("correct horse", { code: code() }));
+});
+
+test("binding again or unbinding signs out everyone signed in from elsewhere; unbound, other computers are not let in", () => {
+  const { l, code } = opened();
+  const away = l.signIn("correct horse", { code: code() })!, here = l.useCode(l.newCode())!;
+  bindTwoStep(l);
+  assert.equal(l.signedIn(away), false, "a new binding signs out who signed in before it");
+  const again = bindTwoStep(l);
+  const next = l.signIn("correct horse", { code: again.code() })!;
+  l.dropTwoStep();
+  assert.equal(l.twoStep, false);
+  assert.equal(l.open, false);
+  assert.equal(l.waitsForTwoStep, true);
+  assert.equal(l.signedIn(next), false);
+  assert.equal(l.signIn("correct horse", { code: again.code() }), undefined);
+  assert.equal(l.signedInHere(here), true, "this computer's browser stays signed in");
 });
