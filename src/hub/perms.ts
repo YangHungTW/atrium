@@ -45,3 +45,31 @@ export function privateDatabase(path: string, log?: (line: string) => void): voi
 export function privateSignIn(dir: string, names: string[], log?: (line: string) => void): void {
   for (const name of names) makePrivate(join(dir, basename(name)), log);
 }
+
+/** The folders the Gmail connector keeps an account's sign-in in, in the home folder: ~/.gmail-mcp, ~/.gmail-mcp-work, … */
+export const GMAIL_DIR = /^\.gmail-mcp(-[a-z0-9-]+)?$/;
+/** What in such a folder holds a secret: the account's token, and the OAuth client it was signed in with. */
+export const GMAIL_FILES = ["token.json", "credentials.json"];
+
+/**
+ * Every Gmail account's folder in `home` made the user's alone (0700) and its sign-in files 0600:
+ * run when the hub starts, whether or not a connection of it is ever started. Only modes are
+ * changed: nothing is read, moved or removed. A link is left as it is.
+ */
+export function privateGmail(home: string, log?: (line: string) => void): void {
+  let names: string[];
+  try { names = readdirSync(home); } catch { return; }
+  for (const name of names.filter((n) => GMAIL_DIR.test(n))) {
+    const dir = join(home, name);
+    try {
+      const st = lstatSync(dir);
+      if (!st.isDirectory()) continue;
+      const mode = st.mode & 0o777;
+      if (mode !== 0o700) {
+        chmodSync(dir, 0o700);
+        log?.(`${dir} could be read by others (${mode.toString(8).padStart(4, "0")}): made 0700`);
+      }
+    } catch { continue; }
+    privateSignIn(dir, GMAIL_FILES, log);
+  }
+}

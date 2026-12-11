@@ -29,7 +29,7 @@ import { Terminals } from "./term.ts";
 import { Connections, SEES_IMAGES, imagesAsFiles, impactOf, isImageAnswer, kinds, widens, type Launch } from "./connect.ts";
 import { previewFolder } from "./plugin-folder.ts";
 import { Plugins, digestOf } from "./plugins.ts";
-import { makePrivate, privateDataDir } from "./perms.ts";
+import { makePrivate, privateDataDir, privateGmail } from "./perms.ts";
 import { OAuth } from "./oauth.ts";
 import { Secrets } from "./secrets.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
@@ -1049,6 +1049,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
 function startMain(): void {
   // The hub's folder holds what signs the user in everywhere: theirs alone (0700), and its database and MCP file 0600.
   privateDataDir(DATA_DIR, (line) => console.log(line));
+  // Gmail's sign-in files in the home folder, whether or not a connection of them is started this run.
+  privateGmail(homedir(), (line) => console.log(line));
   const hubUrl = `http://127.0.0.1:${PORT}`;
   // The names this hub answers to. A page in a browser can be made to call any address, so a
   // request that names another host, or comes from another site's page, is refused. To read the

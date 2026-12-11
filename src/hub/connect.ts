@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JsonRpcProcess } from "../adapters/jsonrpc.ts";
 import { ensureInstalled, entryOf } from "./connectors.ts";
-import { privateSignIn } from "./perms.ts";
+import { GMAIL_DIR, GMAIL_FILES, makePrivate, privateSignIn } from "./perms.ts";
 import { McpHttp } from "./mcp-http.ts";
 import { redactUrl, staticUrlProblem, type SafeFetch } from "./safe-net.ts";
 import type { OAuth } from "./oauth.ts";
@@ -41,6 +41,8 @@ export interface Kind {
   launch(fields: Record<string, string>): Launch;
   /** What is done before it is started: its connector installed from the lockfile (connectors.ts). */
   prepare?: (fields: Record<string, string>, log: (line: string) => void) => Promise<unknown>;
+  /** What is done once its program has ended, however it ended: what it may have written while it ran, looked at again. */
+  ended?: (fields: Record<string, string>, log: (line: string) => void) => void;
   /** Whether it can be connected on this computer at all (what it runs with is installed). `blocked` says why not. */
   available?: () => boolean;
   /** Why it cannot be connected on this computer, and what the user does about it; undefined: it can. */
@@ -323,7 +325,7 @@ export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fet
   const yomi = join(dataDir, "tools", "yomi", "node_modules", "@rikaidev", "yomi", "run.mjs");
   // A Gmail account is a folder of the Gmail connector's with a sign-in in it: ~/.gmail-mcp, ~/.gmail-mcp-work, …
   const gmail = () => {
-    try { return readdirSync(home).filter((d) => /^\.gmail-mcp(-[a-z0-9-]+)?$/.test(d) && existsSync(join(home, d, "token.json"))).sort().map((d) => ({ value: join(home, d), label: d.replace(/^\.gmail-mcp-?/, "") || "default" })); } catch { return []; }
+    try { return readdirSync(home).filter((d) => GMAIL_DIR.test(d) && existsSync(join(home, d, "token.json"))).sort().map((d) => ({ value: join(home, d), label: d.replace(/^\.gmail-mcp-?/, "") || "default" })); } catch { return []; }
   };
   return [
     {
@@ -333,7 +335,9 @@ export function kinds(dataDir: string, home = homedir(), net: typeof fetch = fet
       fields: [{ key: "dir", label: "Account", choices: gmail }],
       launch: (f) => ({ command: process.execPath, args: [entryOf("gmail", dataDir)], env: { GMAIL_MCP_CONFIG_DIR: f.dir } }),
       // The connector writes its sign-in again as others may read it: made the user's alone before every start.
-      prepare: async (f, log) => { privateSignIn(f.dir, ["token.json", "credentials.json"], log); await ensureInstalled("gmail", dataDir); },
+      prepare: async (f, log) => { privateSignIn(f.dir, GMAIL_FILES, log); await ensureInstalled("gmail", dataDir); },
+      // And after it ends: refreshing its token while it ran, it may have written it again as others may read it.
+      ended: (f, log) => privateSignIn(f.dir, GMAIL_FILES, log),
       identify: "gmail_get_profile",
       name: (f) => `gmail-${gmail().find((c) => c.value === f.dir)?.label ?? "account"}`,
       signIn: {
@@ -383,10 +387,12 @@ async function googleSignIn(home: string, account: string, to: { say(line: strin
   const dir = join(home, name ? `.gmail-mcp-${name}` : ".gmail-mcp"), file = join(dir, "credentials.json");
   if (!existsSync(file)) {
     // The same OAuth client serves every account of the user's.
-    const from = readdirSync(home).filter((d) => /^\.gmail-mcp(-[a-z0-9-]+)?$/.test(d)).map((d) => join(home, d, "credentials.json")).find((f) => existsSync(f));
+    const from = readdirSync(home).filter((d) => GMAIL_DIR.test(d)).map((d) => join(home, d, "credentials.json")).find((f) => existsSync(f));
     if (!from) throw new Error("no Google OAuth client is set up on this computer: create one in Google Cloud Console (Desktop app, Gmail API) and put its credentials.json in ~/.gmail-mcp/");
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // A copy takes the mode of what it was copied from, which may be readable by others.
     copyFileSync(from, file);
+    makePrivate(file);
   }
   const raw = JSON.parse(readFileSync(file, "utf8")), client = raw.installed ?? raw.web;
   if (!client?.client_id || !client?.client_secret) throw new Error("that credentials.json holds no OAuth client");
@@ -1506,7 +1512,10 @@ export class Connections {
       onNotification: (method) => { if (method === "notifications/tools/list_changed" && !builtIn(c.source)) void this.#relist(c); },
       onRequest: (_m, _p, _reply, fail) => fail("not supported"),
       onStderr: (line) => { if (ERROR_LINE.test(line)) this.#out(`[connection ${c.name}] ${redact(this.#scrub(c, line)).slice(0, 500)}`); },
-      onExit: () => { if (this.#running.get(c.id)?.proc === proc) this.#running.delete(c.id); },
+      onExit: () => {
+        if (this.#running.get(c.id)?.proc === proc) this.#running.delete(c.id);
+        try { this.#kindOf(c.source)?.ended?.(c.fields, (line) => this.#out(`[connection ${c.name}] ${line}`)); } catch (err: any) { this.#out(`[connection ${c.name}] after it ended: ${String(err?.message ?? err)}`); }
+      },
     });
     return this.#initialize(c, proc);
   }

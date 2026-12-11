@@ -3,14 +3,14 @@
 // done through a tunnel on this computer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Connections, kinds, type Kind } from "../src/hub/connect.ts";
 import { CONNECTORS_DIR, entryOf, lockHash } from "../src/hub/connectors.ts";
-import { privateDataDir } from "../src/hub/perms.ts";
+import { privateDataDir, privateGmail } from "../src/hub/perms.ts";
 import { Store } from "../src/hub/store.ts";
 import { Hub } from "../src/hub/hub.ts";
 import { Login } from "../src/hub/login.ts";
@@ -125,6 +125,75 @@ test("Gmail: its token.json made 0644 by the connector is made 0600 again when i
     assert.equal(await c.call("main", "gmail-family", "search", {}), "me@example.com");
     assert.equal(mode(join(account, "credentials.json")), "600");
     assert.match(lines.at(-1)!, /credentials\.json could be read by others \(0640\): made 0600$/);
+  } finally { c.close(); }
+});
+
+test("when the hub starts, every Gmail account's folder in the home folder is made 0700 and its token.json and credentials.json 0600; nothing else changes", () => {
+  const home = tmp("atrium-perm-gmail-home-"), elsewhere = tmp("atrium-perm-gmail-elsewhere-");
+  const what = (account: string, f: string) => JSON.stringify({ account, file: f, secret: `CANARY-${account}-${f}` });
+  for (const account of [".gmail-mcp", ".gmail-mcp-personal", ".gmail-mcp-work"]) {
+    const dir = join(home, account);
+    mkdirSync(dir);
+    chmodSync(dir, 0o755);
+    for (const f of ["token.json", "credentials.json"]) { writeFileSync(join(dir, f), what(account, f)); chmodSync(join(dir, f), 0o644); }
+  }
+  writeFileSync(join(home, ".gmail-mcp-work", "notes.txt"), "not a secret");
+  chmodSync(join(home, ".gmail-mcp-work", "notes.txt"), 0o644);
+  // What is not an account's folder is left alone: another folder, and a link to one elsewhere.
+  mkdirSync(join(home, ".gmailbackup"), { mode: 0o755 });
+  chmodSync(join(home, ".gmailbackup"), 0o755);
+  writeFileSync(join(elsewhere, "token.json"), "{}");
+  chmodSync(join(elsewhere, "token.json"), 0o644);
+  chmodSync(elsewhere, 0o755);
+  symlinkSync(elsewhere, join(home, ".gmail-mcp-linked"));
+  const lines: string[] = [];
+  privateGmail(home, (l) => lines.push(l));
+  for (const account of [".gmail-mcp", ".gmail-mcp-personal", ".gmail-mcp-work"]) {
+    assert.equal(mode(join(home, account)), "700", account);
+    for (const f of ["token.json", "credentials.json"]) {
+      assert.equal(mode(join(home, account, f)), "600", `${account}/${f}`);
+      assert.equal(readFileSync(join(home, account, f), "utf8"), what(account, f), "what it holds is as it was");
+    }
+  }
+  assert.equal(mode(join(home, ".gmail-mcp-work", "notes.txt")), "644");
+  assert.equal(mode(join(home, ".gmailbackup")), "755");
+  assert.equal(mode(elsewhere), "755", "a link is not followed");
+  assert.equal(mode(join(elsewhere, "token.json")), "644");
+  assert.deepEqual(readdirSync(join(home, ".gmail-mcp-work")).sort(), ["credentials.json", "notes.txt", "token.json"], "nothing moved or removed");
+  assert.equal(lines.length, 9, lines.join("\n"));
+  assert.ok(lines.every((l) => /could be read by others \(0(755|644)\): made 0(700|600)$/.test(l)), lines.join("\n"));
+  assert.doesNotMatch(lines.join("\n"), /CANARY/);
+  lines.length = 0;
+  privateGmail(home, (l) => lines.push(l));
+  assert.deepEqual(lines, [], "nothing to say the second time");
+  // A home folder without any, or not there at all, is nothing to do.
+  privateGmail(tmp("atrium-perm-gmail-empty-"));
+  privateGmail(join(home, "not-there"));
+});
+
+test("Gmail: what the connector made 0644 while it ran is made 0600 again once it has ended, and what it holds is as it was", async () => {
+  const home = tmp("atrium-perm-ended-home-"), data = tmp("atrium-perm-ended-data-"), account = join(home, ".gmail-mcp-family");
+  mkdirSync(account, { mode: 0o700 });
+  const token = JSON.stringify({ access_token: "ya29.CANARY-ended", refresh_token: "1//CANARY-ended" });
+  writeFileSync(join(account, "token.json"), token, { mode: 0o600 });
+  writeFileSync(join(account, "credentials.json"), JSON.stringify({ installed: { client_id: "x", client_secret: "CANARY-ended-client" } }), { mode: 0o600 });
+  // As the connector does when it refreshes its token: the file written again, readable by others.
+  installFake(data, "gmail", SERVER(`import { chmodSync } from "node:fs"; chmodSync(process.env.GMAIL_MCP_CONFIG_DIR + "/token.json", 0o644);`));
+  const lines: string[] = [], kept = new Map<string, unknown>();
+  const store = { get: (k: string) => kept.get(k), set: (k: string, v: unknown) => void kept.set(k, structuredClone(v)) };
+  const c = new Connections({ store, file: () => ({}), kinds: kinds(data, home), log: (l) => lines.push(l), callMs: 5000 });
+  try {
+    const added = await c.add({ source: "kind:gmail", fields: { dir: account } });
+    assert.equal(added.error, undefined);
+    assert.equal(mode(join(account, "token.json")), "644", "while it runs, it is as the connector left it");
+    c.close();
+    const until = Date.now() + 5000;
+    while (mode(join(account, "token.json")) !== "600" && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(mode(join(account, "token.json")), "600", "made 0600 once it ended");
+    assert.equal(mode(join(account, "credentials.json")), "600");
+    assert.equal(readFileSync(join(account, "token.json"), "utf8"), token);
+    assert.match(lines.at(-1)!, /^\[connection gmail-family\] .*\.gmail-mcp-family\/token\.json could be read by others \(0644\): made 0600$/);
+    assert.doesNotMatch(lines.join("\n"), /CANARY|ya29/);
   } finally { c.close(); }
 });
 
