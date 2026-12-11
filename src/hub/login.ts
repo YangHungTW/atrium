@@ -20,7 +20,12 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { makePrivate } from "./perms.ts";
 
 export const MIN_PASSWORD = 10;
-const SESSION_MS = 30 * 24 * 3600_000;
+/**
+ * How long a session holds. One signed in by the password is also what another computer holds
+ * (through the NAS, from outside), so it holds a week; this computer's browser, signed in by a
+ * one-time code that only this computer is handed, 30 days.
+ */
+const AWAY_MS = 7 * 24 * 3600_000, HERE_MS = 30 * 24 * 3600_000;
 /** Wrong passwords in a row before the account must wait, from one side. */
 const TRIES = 5;
 /** How long the first wait is; each one after it twice the one before, up to LOCK_MAX_MS. */
@@ -56,6 +61,12 @@ export class Login {
     this.#file = file;
     this.#now = now;
     if (existsSync(file)) try { this.#kept = JSON.parse(readFileSync(file, "utf8")); } catch { this.#kept = {}; }
+    // Sessions given when the password's held 30 days hold a week from now at most; written down, so that restarting never lengthens them.
+    const cap = now() + AWAY_MS, sessions = Object.entries(this.#kept.sessions ?? {});
+    if (sessions.some(([, until]) => until > cap)) {
+      this.#kept.sessions = Object.fromEntries(sessions.map(([key, until]) => [key, Math.min(until, cap)]));
+      this.#save();
+    }
   }
 
   get hasPassword(): boolean { return Boolean(this.#kept.salt && this.#kept.hash); }
@@ -172,7 +183,7 @@ export class Login {
   #issue(kind: "sessions" | "here"): string {
     const token = randomBytes(32).toString("base64url"), now = this.#now();
     const kept = Object.fromEntries(Object.entries(this.#kept[kind] ?? {}).filter(([, until]) => until > now));
-    kept[sha(token)] = now + SESSION_MS;
+    kept[sha(token)] = now + (kind === "here" ? HERE_MS : AWAY_MS);
     this.#kept[kind] = kept;
     this.#save();
     return token;
@@ -252,7 +263,8 @@ export function proxiesOf(text: string | undefined): Set<string> {
 export const SESSION_COOKIE = "atrium_session";
 /** The cookie of this computer's browser, signed in by a one-time code; its name ends with the hub's port (`atrium_here_4800`). */
 export const HERE_COOKIE = "atrium_here";
-export const SESSION_SECONDS = SESSION_MS / 1000;
+/** The cookies' Max-Age: of a session signed in by the password (a week), and of this computer's browser's (30 days). */
+export const SESSION_SECONDS = AWAY_MS / 1000, HERE_SECONDS = HERE_MS / 1000;
 
 export function cookieOf(header: string | undefined, name: string): string | undefined {
   for (const part of (header ?? "").split(";")) {

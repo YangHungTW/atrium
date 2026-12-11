@@ -446,3 +446,23 @@ test("the page says beside the boxes why they cannot be ticked wider and where t
   I18N.lang = "en";
   for (const text of texts) assert.equal(I18N.tr(text), text);
 });
+
+test("signing in from another computer gives a week's cookie, and one that travels over HTTPS only whenever it came through the NAS", async () => {
+  const o = await office(proxiesOf("10.0.1.2"));
+  try {
+    const signIn = (q: Omit<Ask, "path" | "body">) => ask(o.server, { ...q, path: "/api/login", body: { password: "secret-pass-123" } });
+    // Through the NAS, from outside: Secure although nothing says HTTPS (the NAS's address is enough).
+    const outside = await signIn({ from: TUNNEL, host: OUTSIDE_HOST });
+    assert.equal(outside.status, 200);
+    assert.match(outside.headers["set-cookie"], /^atrium_session=[\w-]+; HttpOnly; SameSite=Strict; Path=\/; Max-Age=604800; Secure$/);
+    // From an address of no proxy but with a forwarding header: Secure too, whatever the header says of the scheme.
+    const forwarded = await signIn({ from: PHONE, headers: { "x-forwarded-for": "203.0.113.5", "x-forwarded-proto": "http" } });
+    assert.match(forwarded.headers["set-cookie"], /Max-Age=604800; Secure$/);
+    // Straight from a phone on this network, over plain http: a week, and not Secure (it could not be sent back).
+    const lan = await signIn({ from: PHONE });
+    assert.match(lan.headers["set-cookie"], /^atrium_session=[\w-]+; HttpOnly; SameSite=Strict; Path=\/; Max-Age=604800$/);
+    // Signing out through the NAS clears it the same way.
+    const out = await ask(o.server, { path: "/api/login/out", body: {}, from: TUNNEL, host: OUTSIDE_HOST, cookie: o.session });
+    assert.match(out.headers["set-cookie"], /^atrium_session=; HttpOnly; SameSite=Strict; Path=\/; Max-Age=0; Secure$/);
+  } finally { o.close(); }
+});

@@ -24,7 +24,7 @@ import { HcAdapter } from "../adapters/hc.ts";
 import { agyHasOffice } from "../adapters/launch.ts";
 import { answerNeed, needs, pending, pendingView, Reminders, reminderText } from "./needs.ts";
 import { listReviews, reviewOf } from "./review.ts";
-import { FORWARD_HEADERS, HERE_COOKIE, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
+import { FORWARD_HEADERS, HERE_COOKIE, HERE_SECONDS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, plainAddress, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
 import { Terminals } from "./term.ts";
 import { Connections, SEES_IMAGES, imagesAsFiles, impactOf, isImageAnswer, kinds, widens, type Launch } from "./connect.ts";
 import { previewFolder } from "./plugin-folder.ts";
@@ -458,6 +458,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     const ports = new Set([port, req.socket.localPort]);
     return FORWARD_HEADERS.some((name) => req.headers[name] !== undefined) || ![...ports].some((p) => [`127.0.0.1:${p}`, `localhost:${p}`, `[::1]:${p}`].includes(host));
   };
+  /** Whether a request from another computer came through the NAS or another proxy: from an address of ATRIUM_PROXIES, or with a forwarding header. */
+  const throughProxy = (req: IncomingMessage): boolean =>
+    proxies.has(plainAddress(req.socket.remoteAddress)) || FORWARD_HEADERS.some((name) => req.headers[name] !== undefined);
   const noRestart = (req: IncomingMessage, local: boolean): NoRestart | undefined => {
     if (local) {
       if (viaProxy(req)) return "proxy";
@@ -610,8 +613,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     try {
       const local = checkLocal(req.socket.remoteAddress), host = String(req.headers.host ?? "").toLowerCase(), origin = req.headers.origin;
       const session = cookieOf(req.headers.cookie, SESSION_COOKIE);
-      // Reached through a tunnel that speaks HTTPS to the browser: the session then travels over HTTPS only.
-      const secure = req.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
+      // The session travels over HTTPS only: from another computer, whenever it came through the NAS
+      // (an address of ATRIUM_PROXIES, or a forwarding header), whatever the headers say of HTTPS;
+      // on this computer, when a tunnel says it speaks HTTPS to the browser.
+      const secure = (local ? req.headers["x-forwarded-proto"] === "https" : throughProxy(req)) ? "; Secure" : "";
       if (local) {
         if (!hosts.has(host)) return json(res, 403, { error: "this hub does not answer to that host (ATRIUM_HOSTS)" });
         if (origin !== undefined && !hosts.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
@@ -667,7 +672,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if (req.method === "POST" && url.pathname === "/api/login/here/use") {
           const token = login.useCode(String((await readJson(req)).code ?? ""));
           if (!token) return json(res, 401, { error: "that code does not sign in now: open the office here again", why: "code" });
-          res.setHeader("set-cookie", `${hereCookie(req)}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}`);
+          res.setHeader("set-cookie", `${hereCookie(req)}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${HERE_SECONDS}`);
           return json(res, 200, { ok: true });
         }
         // The password signs in here too, whether or not other computers are let in (a browser reaching this computer through an SSH tunnel).

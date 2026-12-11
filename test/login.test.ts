@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Login, cookieOf, isLoopback } from "../src/hub/login.ts";
@@ -39,6 +39,49 @@ test("the right password opens a session that lasts, survives a restart and can 
   now -= 31 * 24 * 3600_000;
   l.signOut(token);
   assert.equal(l.signedIn(token), false);
+});
+
+const DAY = 24 * 3600_000;
+
+test("a session signed in by the password holds 7 days; this computer's browser, signed in by a code, 30", () => {
+  const f = file();
+  let now = 1_000_000;
+  const l = new Login(f, () => now);
+  l.setPassword("correct horse"); l.setOpen(true);
+  const away = l.signIn("correct horse")!, byPassword = l.signIn("correct horse", { here: true })!, byCode = l.useCode(l.newCode())!;
+  const kept = JSON.parse(readFileSync(f, "utf8"));
+  assert.deepEqual(Object.values(kept.sessions), [now + 7 * DAY, now + 7 * DAY], "the hub keeps when each ends, not the cookie alone");
+  assert.deepEqual(Object.values(kept.here), [now + 30 * DAY]);
+  now += 7 * DAY - 1;
+  assert.equal(l.signedIn(away), true, "until 7 days on, it holds");
+  now += 1 + 1000;
+  assert.equal(l.signedIn(away), false, "7 days and a second on, it no longer does");
+  assert.equal(new Login(f, () => now).signedIn(away), false, "nor after a restart");
+  assert.equal(l.signedInHere(byPassword), false, "the password's session over loopback holds a week too: it is also what another computer would hold");
+  assert.equal(l.signedInHere(byCode), true, "this computer's browser is still signed in");
+  now = 1_000_000 + 30 * DAY - 1;
+  assert.equal(l.signedInHere(byCode), true, "until 30 days on");
+  now += 1;
+  assert.equal(l.signedInHere(byCode), false);
+});
+
+test("a session given when the password's held 30 days holds a week from the restart at most, and restarting again never lengthens it", () => {
+  const f = file();
+  let now = 1_000_000;
+  const before = new Login(f, () => now);
+  before.setPassword("correct horse"); before.setOpen(true);
+  const token = before.signIn("correct horse")!;
+  // As a hub before this change wrote it: 30 days.
+  const kept = JSON.parse(readFileSync(f, "utf8"));
+  for (const key of Object.keys(kept.sessions)) kept.sessions[key] = now + 30 * DAY;
+  writeFileSync(f, JSON.stringify(kept));
+  now += DAY;
+  assert.equal(new Login(f, () => now).signedIn(token), true);
+  now += 3 * DAY;
+  assert.equal(new Login(f, () => now).signedIn(token), true, "restarted again three days later");
+  now += 4 * DAY + 1;
+  assert.equal(new Login(f, () => now).signedIn(token), false, "a week after the first restart, it ends");
+  assert.equal(statSync(f).mode & 0o777, 0o600);
 });
 
 test("a new password, or closing the network, signs everyone out", () => {
