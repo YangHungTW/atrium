@@ -990,7 +990,8 @@ readPlace();
 const short = (path) => (root && path.startsWith(root + "/") ? path.slice(root.length + 1) : path);
 
 // The office's state is large, and from one asking to the next mostly the same: it is read as text, and
-// only made into things (and the page looked over for what to draw) when the text is another.
+// only made into things (and the page looked over for what to draw) when the text is another. The hub
+// tags it (ETag, no-cache): the browser asks with If-None-Match and, on 304, hands back the text it kept.
 let stateText = null, stateWas = null, stateNo = 0;
 async function stateNow() {
   const r = await fetch("/api/state");

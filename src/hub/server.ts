@@ -6,7 +6,7 @@
 // runtime under the Herdr app: it shows up in the app's window, and what needs the user is
 // shown by the Atrium mod (herdr-app/ in this repository).
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createReadStream, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -124,6 +124,45 @@ export async function readJson(req: IncomingMessage, maxBytes = MAX_JSON_BYTES):
 function json(res: ServerResponse, status: number, data: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(data ?? { ok: true }));
+}
+
+/**
+ * JSON a page asks for again and again (GET /api/state, every few seconds): its hash is a strong
+ * ETag, and a request that names that ETag in If-None-Match gets 304 with nothing in it. Only
+ * what has passed the sign-in reaches here, so an ETag never stands in for being signed in.
+ */
+function jsonTagged(req: IncomingMessage, res: ServerResponse, data: unknown): void {
+  const text = JSON.stringify(data), etag = `"${createHash("sha1").update(text).digest("base64url")}"`;
+  const headers = { etag, "cache-control": "private, no-cache" };
+  if (String(req.headers["if-none-match"] ?? "").split(",").some((t) => t.trim() === etag)) { res.writeHead(304, headers); return void res.end(); }
+  res.writeHead(200, { "content-type": "application/json", ...headers });
+  res.end(text);
+}
+
+/** How a task's body begins when it is the user's own words (office.html OWN): the one body a page shows. */
+const USER_WORDS = /^# (Instruction|Request) from the user\n/;
+type Snapshot = ReturnType<Hub["snapshot"]>;
+
+/**
+ * The office's state as the pages draw it (GET /api/state): what office.html, /m and the Herdr
+ * board read, and nothing more. Every task is there, done ones too, but a body only when it is
+ * the user's own words; a plan has its stages and, of its items, what the lists show. The rest
+ * (an item's body and verify run, a plan's gate run and history) is read on the review page,
+ * from /api/review/<id>; what waits on the user, from /api/needs.
+ */
+export function stateView(s: Snapshot): object {
+  return {
+    employees: s.employees,
+    tasks: s.tasks.map(({ body, cwd, meetingId, handoff, ...t }) => (USER_WORDS.test(body) ? { ...t, body } : t)),
+    questions: s.questions,
+    plans: s.plans.map((p) => {
+      const { id, title, proposedBy, forTask, officeId, pr, status, landed, createdAt, updatedAt, stages, stageIndex, waitingFor } = withStages(p);
+      const items = p.items.map(({ id, to, title, kind, status, taskId }) => ({ id, to, title, kind, status, taskId }));
+      return { id, title, proposedBy, forTask, officeId, pr, status, landed, createdAt, updatedAt, stages, stageIndex, waitingFor, items };
+    }),
+    // The Herdr board and /m make their cards of the offices.
+    offices: s.offices,
+  };
 }
 
 /**
@@ -787,11 +826,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       }
       if (req.method === "GET" && url.pathname === "/api/memory") return json(res, 200, memoryView());
       if (req.method === "GET" && url.pathname === "/api/state") {
-        const s = hub.snapshot();
-        return json(res, 200, {
-          ...s,
-          plans: s.plans.map(withStages),
-          pending: pendingView(hub),
+        return jsonTagged(req, res, {
+          ...stateView(hub.snapshot()),
           hub: {
             stale: checkStale(),
             ...boot,
