@@ -267,10 +267,10 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
     hub.resolvePlan(ref, a.approved, a.note, a.gate);
   } else if (need.kind === "land") {
     const t = text.trim().toLowerCase();
-    if (need.options.includes("rerun gate")) {
-      if (t !== "rerun gate") throw new Error(`answer "rerun gate" to run the gate on the branch as it is now; it can land once that passes`);
-      hub.rerunGate(ref);
-    } else if (t === "open pr" || t === "pr") hub.openPr(ref);
+    // The gate ran on an older commit: "land" (a panel that still offers it) gets the guard's reason, said and logged by landPlan.
+    if (need.options.includes("rerun gate") && t === "rerun gate") hub.rerunGate(ref);
+    else if (need.options.includes("rerun gate") && !LAND.includes(t)) throw new Error(`answer "rerun gate" to run the gate on the branch as it is now; it can land once that passes`);
+    else if (t === "open pr" || t === "pr") hub.openPr(ref);
     else if (LAND.includes(t)) hub.landPlan(ref);
     else throw new Error(`answer "land" to merge it here, "open pr" to send it out as a pull request, or dismiss it`);
   } else if (need.kind === "pr") {

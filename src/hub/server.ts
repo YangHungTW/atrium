@@ -649,7 +649,11 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         // A one-time code is handed to this computer's browser alone: asked for and used straight, not through a tunnel.
         if (req.method === "POST" && url.pathname.startsWith("/api/login/here") && viaProxy(req)) return json(res, 403, { error: "this computer's browser signs in on this computer itself", why: "proxy" });
         // On this computer too, what decides is the user's, in a browser signed in: not a program that happens to run here.
-        if (localAuth === "session" && decides(req, url) && !signedHere(req)) return json(res, 401, { error: "sign in on this computer first: open the office here, or sign in with the password", why: "here" });
+        if (localAuth === "session" && decides(req, url) && !signedHere(req)) {
+          // Logged, so that a press refused here (the Herdr panel has no sign-in) can be found later.
+          console.log(`refused ${req.method} ${url.pathname} from this computer: not signed in (why: here)`);
+          return json(res, 401, { error: "sign in on this computer first: open the office here, or sign in with the password", why: "here" });
+        }
         if (req.method === "GET" && url.pathname === "/login") {
           res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
           return void res.end(readFileSync(LOGIN_PAGE));

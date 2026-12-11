@@ -1594,14 +1594,23 @@ export class Hub {
   /** The user merges a finished plan's branch into the project's checkout. */
   landPlan(planId: string, by: Actor = "user"): void {
     const plan = this.#plans.get(planId);
-    if (!plan?.branch || !plan.repos?.length) throw new Error("this plan has no branch to land");
-    if (plan.status !== "done") throw new Error(`the plan is ${plan.status}; only a finished plan can be landed`);
-    if (plan.landed?.at) throw new Error("this plan is already landed");
-    if (plan.pr?.state === "open") throw new Error(`this plan is out as a pull request (${plan.pr.url}): merge it there`);
+    // A refusal goes back only to the page that pressed: it is written to the log too, so "I pressed it and it failed" can be looked into.
+    const refuse = (message: string, err: Error = new Error(message)): never => {
+      console.error(`land: plan ${planId.slice(0, 8)}${plan?.branch ? ` (${plan.branch})` : ""} refused: ${message.replace(/\s*\n\s*/g, " ")}`);
+      throw err;
+    };
+    if (!plan?.branch || !plan.repos?.length) refuse("this plan has no branch to land");
+    if (plan.status !== "done") refuse(`the plan is ${plan.status}; only a finished plan can be landed`);
+    if (plan.landed?.at) refuse("this plan is already landed");
+    if (plan.pr?.state === "open") refuse(`this plan is out as a pull request (${plan.pr!.url}): merge it there`);
     // A branch that is not there, or brings nothing, would be marked landed with the checkout unchanged.
     const empty = nothingToLand(plan);
-    if (empty) throw new Error(empty);
-    this.#guard(plan, "land", by, plan.repos.filter((root) => !plan.landed?.commits[root]));
+    if (empty) refuse(empty);
+    try {
+      this.#guard(plan, "land", by, plan.repos!.filter((root) => !plan.landed?.commits[root]));
+    } catch (e: any) {
+      refuse(e.message, e);
+    }
     plan.landed ??= { at: 0, commits: {} };
     try {
       for (const root of plan.repos) {
