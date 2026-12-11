@@ -224,7 +224,8 @@ test("an address named in ATRIUM_PROXIES is the tunnel's, whatever it sends", as
     // Another device of the same network is not it.
     assert.equal((await ask(w.server, { path: "/api/connections/update", from: PHONE, cookie: w.session, body: { id: w.line.id, offices: [w.trading.id] } })).status, 200);
   } finally { w.close(); }
-  assert.match(hubFile("server.ts"), /proxies: proxiesOf\(process\.env\.ATRIUM_PROXIES\)/);
+  assert.match(hubFile("server.ts"), /const PROXIES = proxiesOf\(process\.env\.ATRIUM_PROXIES\);/);
+  assert.match(hubFile("server.ts"), /createHubHttpServer\(\{[^\n]*proxies: PROXIES/);
 });
 
 test("from outside this computer's networks it may not", async () => {

@@ -89,6 +89,8 @@ function sessionsOf(kept: unknown, via: SessionVia): Record<string, Session> {
 interface TwoStep { secret: string; used: number[]; backup: string[] }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+/** What a session is kept by: the hash of its cookie, never the cookie. */
+export const sessionKey = (token: string) => sha(token);
 
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 /** Bytes as base32 (RFC 4648), without padding: how an authenticator app is given a secret. */
@@ -293,6 +295,17 @@ export class Login {
   signedIn(token: string | undefined): boolean {
     if (!this.open) return false;
     return this.passedTwoStep(token);
+  }
+
+  /**
+   * Whether the session of this hash (sessionKey) still holds: with two-step verification
+   * (`twoStep`, what another computer needs), or any of this computer's. What a sign-in begun by a
+   * session keeps instead of its cookie.
+   */
+  holds(key: string, twoStep: boolean): boolean {
+    const now = this.#now(), s = this.#kept.sessions?.[key];
+    if (twoStep) return this.open && s?.via === "two-step" && s.until > now;
+    return (this.#kept.here?.[key]?.until ?? 0) > now || (this.hasPassword && (s?.until ?? 0) > now);
   }
 
   /** Whether the session still holds and was signed in with two-step verification: what acting from another computer needs. */

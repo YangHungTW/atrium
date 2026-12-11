@@ -287,15 +287,29 @@ export interface Described { category: Category; auth: Auth; offsite: Offsite }
 const ON_THE_MAC = "On the Mac that runs Atrium, open the Connect page and do it there.";
 /**
  * Why connecting a service and signing it in (again) cannot be done from another computer, and
- * what to do. None can yet: LINE and what runs a program on the Mac never will, and signing in to
- * the others from elsewhere is not built yet. Adding and removing a connection stay with the Mac too.
+ * what to do; "ok" when it can. Only an existing remote server signed in with OAuth ever can, when
+ * the hub says so (`oauth`). LINE, what runs a program on the Mac, a key typed in, adding and
+ * removing a connection stay with the Mac.
  */
-export function offsiteOf(how: { auth: Auth; runsHere: boolean; file?: boolean }): Offsite {
+export function offsiteOf(how: { auth: Auth; runsHere: boolean; file?: boolean; oauth?: Offsite }): Offsite {
   if (how.auth === "phone") return { why: "LINE signs in with your phone number and a PIN typed on the phone, and its connector runs on the Mac: that is done on the Mac alone.", how: "On the Mac that runs Atrium, open the Connect page and sign in to LINE there, with your phone at hand." };
   if (how.file) return { why: "It is set up in the hub's MCP file on the Mac, and is changed there alone.", how: "On the Mac that runs Atrium, change it in data/mcp.json." };
   if (how.runsHere) return { why: "It runs a program on the Mac that runs Atrium, with your sign-in: connecting it and signing it in are done on that Mac alone.", how: ON_THE_MAC };
+  // An existing remote OAuth connection: what the hub says of signing in from elsewhere now (ConnectOptions.offsiteOAuth).
+  if (how.auth === "oauth" && how.oauth) return how.oauth;
   if (how.auth === "oauth") return { why: "Signing in from another computer is not ready yet: once you allow it, the service sends you back to the Mac itself (127.0.0.1), which a phone elsewhere cannot reach.", how: ON_THE_MAC };
   return { why: "Adding a connection, typing its key and removing it are done on the Mac alone, so that whoever signs in from elsewhere cannot point the office at another service.", how: ON_THE_MAC };
+}
+
+/**
+ * Whether an existing remote OAuth connection may be signed in (again) from another computer now:
+ * the office open to other computers (a password and two-step verification bound), the NAS named
+ * (ATRIUM_PROXIES), and a public callback (a name in ATRIUM_HOSTS). Otherwise what is missing.
+ */
+export function offsiteOAuth(now: { open: boolean; proxies: boolean; publicCallback: boolean }): Offsite {
+  if (!now.open) return { why: "Signing in from another computer needs the office open to other computers, with its password and two-step verification bound.", how: "On the Mac that runs Atrium, set the password, bind two-step verification and open the office to other computers; or sign in there." };
+  if (!now.proxies || !now.publicCallback) return { why: "Signing in from another computer goes through the NAS at the office's public address, and the hub does not know them (ATRIUM_PROXIES, ATRIUM_HOSTS).", how: "On the Mac that runs Atrium, sign in there; or name the NAS and the public address in the hub's settings." };
+  return "ok";
 }
 
 /** How a kind signs in, when it does not say: on the page (OAuth), with a secret typed in, or not at all. */
@@ -373,6 +387,12 @@ export interface ConnectOptions {
   fetch?: SafeFetch;
   /** Signing in to remote servers with OAuth: their tokens kept by it (Secrets, 0600), never here. */
   oauth?: Pick<OAuth, "signIn" | "headers" | "renew" | "revoke" | "signedIn">;
+  /**
+   * Whether an existing remote OAuth connection may be signed in (again) from another computer now:
+   * "ok", or why not and what to do (the network opened with two-step verification, the NAS named,
+   * a public callback). None: not from another computer.
+   */
+  offsiteOAuth?: () => Offsite;
 }
 
 /**
@@ -974,7 +994,24 @@ export class Connections {
     if (c.source.startsWith("file:")) return describeFile(this.#opts.file()[c.source.slice(5)]);
     // A remote server reached by its https address: nothing runs on the Mac for it.
     const auth: Auth = c.remote?.oauth ? "oauth" : Object.keys(c.fields).some((k) => k.startsWith("header:")) ? "token" : "none";
-    return { category: "other", auth, offsite: offsiteOf({ auth, runsHere: false }) };
+    return { category: "other", auth, offsite: offsiteOf({ auth, runsHere: false, oauth: this.#opts.offsiteOAuth?.() }) };
+  }
+
+  /** What signing a remote OAuth connection in at the hub's own callback needs: its server, the 401 it last said, and the scopes its plugin named. */
+  oauthTarget(id: string): { id: string; url: string; challenge?: string; scopes?: string[] } {
+    const c = this.#find(id);
+    if (!c.remote?.oauth) throw new Error(`${c.name} is not signed in with OAuth`);
+    return { id: c.id, url: c.remote.url, challenge: this.#challenges.get(c.id), scopes: c.remote.oauth.scopes };
+  }
+
+  /** Signed in at the hub's own callback: the error it showed is gone, and it is asked afresh what it offers when next used. */
+  oauthDone(id: string): ConnectionView {
+    const c = this.#find(id);
+    this.#stop(c.id);
+    delete c.authError;
+    this.#save();
+    this.#out(`[connection ${c.name}] signed in`);
+    return this.#view(c);
   }
 
   /** The sign-ins under way (their kind's label): a restart of the hub cuts them short. */

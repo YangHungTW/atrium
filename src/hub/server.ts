@@ -6,7 +6,7 @@
 // runtime under the Herdr app: it shows up in the app's window, and what needs the user is
 // shown by the Atrium mod (herdr-app/ in this repository).
 import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createReadStream, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -24,13 +24,13 @@ import { HcAdapter } from "../adapters/hc.ts";
 import { agyHasOffice } from "../adapters/launch.ts";
 import { answerNeed, needs, pending, pendingView, Reminders, reminderText } from "./needs.ts";
 import { listReviews, reviewOf } from "./review.ts";
-import { FORWARD_HEADERS, HERE_COOKIE, HERE_SECONDS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, isLoopback, noUpdateFromNetwork, ownHosts, plainAddress, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
+import { FORWARD_HEADERS, HERE_COOKIE, HERE_SECONDS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, sessionKey, isLoopback, noUpdateFromNetwork, ownHosts, plainAddress, proxiesOf, type NoUpdate, type OwnAddress } from "./login.ts";
 import { Terminals } from "./term.ts";
-import { Connections, SEES_IMAGES, readMcpFile, imagesAsFiles, impactOf, isImageAnswer, kinds, widens, type Launch } from "./connect.ts";
+import { Connections, SEES_IMAGES, offsiteOAuth, readMcpFile, imagesAsFiles, impactOf, isImageAnswer, kinds, widens, type Launch } from "./connect.ts";
 import { previewFolder } from "./plugin-folder.ts";
 import { Plugins, digestOf } from "./plugins.ts";
 import { makePrivate, privateDataDir, privateGmail } from "./perms.ts";
-import { callbackUrls, OAuth } from "./oauth.ts";
+import { callbackUrls, OAuth, SIGN_IN_MS } from "./oauth.ts";
 import { Secrets } from "./secrets.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
 import type { Platform, Task } from "../core/types.ts";
@@ -360,7 +360,18 @@ export interface HubHttpDeps {
   restart?: { label?: string; stop: () => Promise<void> | void };
   /** Where images a connection answered with are written for agents that cannot be shown them (default: beside the uploads). */
   imageDir?: string;
+  /** Signing a remote OAuth connection in at the hub's own callback (oauth.ts begin and finish). */
+  oauth?: Pick<OAuth, "begin" | "finish">;
+  /** The hub's own callbacks (callbackUrls): this computer's two names, and the public one through the NAS when there is one. */
+  callbacks?: string[];
+  /** The clock of the tickets and of sign-ins under way (tests). */
+  now?: () => number;
 }
+
+/** How long a ticket to /oauth/start may wait, and how many tickets and sign-ins may wait at once. */
+const TICKET_MS = 60_000, OAUTH_WAITING_MAX = 50;
+/** The cookie that ties the browser that began a sign-in to the one that comes back: on /oauth/callback alone. */
+const OAUTH_COOKIE = "atrium_oauth";
 
 export function createHubHttpServer(deps: HubHttpDeps): Server {
   const { hub, login, uploads, hosts, hubUrl } = deps;
@@ -389,6 +400,128 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   function loginView(local: boolean, signedIn: boolean) {
     const addresses = local ? [`${hostname().replace(/\.local$/, "")}.local`, ...Object.values(networkInterfaces()).flat().filter((n) => n && !n.internal && n.family === "IPv4").map((n) => n!.address)].map((h) => `http://${h}:${port}/`) : [];
     return { remote: !local, hasPassword: login.hasPassword, open: login.open, wanted: login.wanted, twoStep: login.twoStep, addresses, signedIn };
+  }
+
+  // ---- signing a remote OAuth connection in at the hub's own callback ----------------------------
+  // POST /api/connections/oauth/ticket gives a ticket (once, TICKET_MS) for the session that asks;
+  // GET /oauth/start?t= takes it on the origin the callback is on, sets atrium_oauth and sends the
+  // browser to the service; GET /oauth/callback takes the answer with that cookie and the state.
+  // From another computer only through the NAS, over https, at the public name, while the network
+  // is open, and (for the ticket) with a session signed in by two-step verification.
+  const now = deps.now ?? Date.now;
+  const callbacks = deps.callbacks ?? [];
+  const publicCallback = callbacks.find((u) => u.startsWith("https://"));
+  const publicHost = publicCallback ? new URL(publicCallback).host : undefined;
+  const tickets = new Map<string, { connectionId: string; session: string; away: boolean; origin: string; at: number }>();
+  const signingIn = new Map<string, { connectionId: string; session: string; away: boolean; origin: string; at: number }>();
+  const keep = <T extends { at: number }>(map: Map<string, T>, ms: number, key: string, value: T) => {
+    for (const [k, v] of map) if (now() - v.at > ms) map.delete(k);
+    while (map.size >= OAUTH_WAITING_MAX) map.delete(map.keys().next().value!);
+    map.set(key, value);
+  };
+  const take = <T extends { at: number }>(map: Map<string, T>, ms: number, key: string): T | undefined => {
+    const v = map.get(key);
+    map.delete(key);
+    return v && now() - v.at <= ms ? v : undefined;
+  };
+  /** Why a request from another computer may not sign a connection in: undefined when it came through the NAS, over https, at the public name, while the network is open. */
+  const notThroughNas = (req: IncomingMessage): string | undefined => {
+    if (!publicHost) return "there is no public callback (no name in ATRIUM_HOSTS)";
+    if (!proxies.has(plainAddress(req.socket.remoteAddress))) return "not through the NAS (ATRIUM_PROXIES)";
+    if (req.headers["x-forwarded-proto"] !== "https") return "not over https (X-Forwarded-Proto)";
+    if (String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "").toLowerCase() !== publicHost) return "not at the public name";
+    if (!login.open) return "the office is not open to other computers";
+    return undefined;
+  };
+  /** The origin this request's callback is on: this computer's own name for itself, or the public one. Undefined: none of the office's callbacks. */
+  const originOf = (req: IncomingMessage, local: boolean): string | undefined => {
+    const origin = local ? `http://${String(req.headers.host ?? "").toLowerCase()}` : `https://${publicHost}`;
+    return callbacks.includes(`${origin}/oauth/callback`) ? origin : undefined;
+  };
+  const oauthRefused = (req: IncomingMessage, url: URL, why: string) => console.log(`oauth: refused ${req.method} ${url.pathname} from ${fromHere(req) ? "this computer" : req.socket.remoteAddress}: ${why}`);
+  const fromHere = (req: IncomingMessage) => checkLocal(req.socket.remoteAddress);
+  /** A page of the sign-in's own: what happened in plain words, and the way back to the Connect page. */
+  const oauthPage = (res: ServerResponse, status: number, text: string, headers: Record<string, string | string[]> = {}) => {
+    res.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP, ...headers });
+    res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="font:16px system-ui;padding:40px">${text} <a href="/connect">Back to Connect</a></body>`);
+  };
+
+  /** POST /api/connections/oauth/ticket {id}: a ticket to /oauth/start for a remote OAuth connection that exists, for the session that asks. */
+  function oauthTicket(req: IncomingMessage, res: ServerResponse, url: URL, here: boolean, body: any): void {
+    const refuse = (status: number, why: string, error: string) => { oauthRefused(req, url, why); json(res, status, { error, why: status === 401 ? "signin" : "oauth" }); };
+    let session: string | undefined;
+    if (here) {
+      // On this computer: its browser's session or the password's, straight (not through a tunnel: refused before this).
+      const token = [cookieOf(req.headers.cookie, hereCookie(req)), cookieOf(req.headers.cookie, SESSION_COOKIE)].find((t) => t && login.holds(sessionKey(t), false));
+      if (!token) return refuse(401, "not signed in on this computer", "sign in on this computer first");
+      session = sessionKey(token);
+    } else {
+      const no = notThroughNas(req);
+      if (no) return refuse(403, no, "signing in from another computer is done through the office's public address, over https");
+      const token = cookieOf(req.headers.cookie, SESSION_COOKIE);
+      if (!token || !login.passedTwoStep(token)) return refuse(401, "the session was not signed in with two-step verification", "sign in with the password and the app's code first");
+      session = sessionKey(token);
+    }
+    const id = String(body?.id ?? "");
+    const c = deps.connections?.list.find((x) => x.id === id);
+    if (!c) return refuse(404, "no such connection", `there is no connection "${id.slice(0, 64)}"`);
+    if (c.auth !== "oauth" || !c.remote?.oauth) return refuse(400, `${c.name} does not sign in with OAuth`, `${c.name} does not sign in with OAuth here`);
+    if (!here && c.offsite !== "ok") return refuse(403, `${c.name} cannot be signed in from elsewhere now`, typeof c.offsite === "object" ? c.offsite.why : "not from another computer");
+    const origin = originOf(req, here);
+    if (!origin || !deps.oauth) return refuse(400, "not at one of the office's own callback addresses", "open the office at 127.0.0.1 or localhost, or at its public address, to sign in");
+    const ticket = randomBytes(32).toString("base64url");
+    keep(tickets, TICKET_MS, sessionKey(ticket), { connectionId: c.id, session, away: !here, origin, at: now() });
+    console.log(`oauth: ticket for ${c.name} (${here ? "this computer" : "through the NAS"})`);
+    json(res, 200, { start: `${origin}/oauth/start?t=${encodeURIComponent(ticket)}` });
+  }
+
+  /** GET /oauth/start and /oauth/callback, on this computer (`here`) or through the NAS. */
+  async function oauthRoute(req: IncomingMessage, res: ServerResponse, url: URL, here: boolean): Promise<void> {
+    const secure = here ? "" : "; Secure";
+    const refuse = (why: string, text = "This is not a sign-in the office began, or it ran out. Begin it again from the Connect page.") => { oauthRefused(req, url, why); oauthPage(res, 400, text); };
+    if (!here) {
+      const no = notThroughNas(req);
+      if (no) return refuse(no, "Signing in from another computer is done through the office's public address, over https.");
+    }
+    const origin = originOf(req, here);
+    if (!origin || !deps.oauth || !deps.connections) return refuse("not at one of the office's own callback addresses");
+    if (url.pathname === "/oauth/start") {
+      const t = take(tickets, TICKET_MS, sessionKey(url.searchParams.get("t") ?? ""));
+      if (!t) return refuse("no ticket waits with that value, or it ran out");
+      if (t.origin !== origin || t.away === here) return refuse("the ticket was given at another address");
+      if (!login.holds(t.session, t.away)) return refuse("the session that asked for it no longer holds");
+      let target;
+      try { target = deps.connections.oauthTarget(t.connectionId); } catch { return refuse("the connection is gone, or does not sign in with OAuth"); }
+      if (t.away && deps.connections.list.find((x) => x.id === t.connectionId)?.offsite !== "ok") return refuse("it cannot be signed in from elsewhere now");
+      const cookie = randomBytes(32).toString("base64url");
+      let page: string;
+      try {
+        ({ page } = await deps.oauth.begin({ connectionId: target.id, url: target.url, challenge: target.challenge, scopes: target.scopes, redirect: `${origin}/oauth/callback`, session: t.session, cookie }));
+      } catch (err: any) {
+        return refuse(`the sign-in could not begin: ${err?.message ?? err}`, "The service's sign-in could not be begun. Look at the Connect page, then try again.");
+      }
+      keep(signingIn, SIGN_IN_MS, sessionKey(cookie), { connectionId: target.id, session: t.session, away: t.away, origin, at: now() });
+      res.writeHead(302, { location: page, "cache-control": "no-store", "set-cookie": `${OAUTH_COOKIE}=${cookie}; Path=/oauth/callback; Max-Age=${SIGN_IN_MS / 1000}; HttpOnly; SameSite=Lax${secure}` });
+      return void res.end();
+    }
+    // The answer: taken once with the cookie of the browser that began it, then the state (oauth.ts finish).
+    const clear = `${OAUTH_COOKIE}=; Path=/oauth/callback; Max-Age=0; HttpOnly; SameSite=Lax${secure}`;
+    const cookie = cookieOf(req.headers.cookie, OAUTH_COOKIE) ?? "";
+    const f = cookie ? take(signingIn, SIGN_IN_MS, sessionKey(cookie)) : undefined;
+    if (!f) { oauthRefused(req, url, cookie ? "no sign-in waits for that cookie, or it ran out" : "no atrium_oauth cookie"); return oauthPage(res, 400, "This is not a sign-in the office began, or it ran out. Begin it again from the Connect page.", { "set-cookie": clear }); }
+    const no = (why: string) => { oauthRefused(req, url, why); oauthPage(res, 400, "This is not a sign-in the office began, or it ran out. Begin it again from the Connect page.", { "set-cookie": clear }); };
+    if (f.origin !== origin || f.away === here) return no("the answer came back to another address");
+    if (!login.holds(f.session, f.away)) return no("the session that began it no longer holds");
+    const said = url.searchParams.get("error");
+    if (said || !url.searchParams.get("code")) return no(`the service did not sign in${said && /^[\w.-]{1,64}$/.test(said) ? ` (${said})` : ""}`);
+    try {
+      const done = await deps.oauth.finish({ state: url.searchParams.get("state") ?? "", code: url.searchParams.get("code") ?? "", session: f.session, cookie, redirect: `${origin}/oauth/callback` });
+      deps.connections.oauthDone(done.connectionId);
+    } catch (err: any) {
+      return no(`the answer was not taken: ${err?.message ?? err}`);
+    }
+    res.writeHead(302, { location: "/connect", "cache-control": "no-store", "set-cookie": clear });
+    res.end();
   }
 
   /** The sign-in page, as it is answered to this computer and to others alike. */
@@ -635,6 +768,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         // Through a tunnel or proxy on this computer it is not this computer: nothing is answered, reading
         // and the pages neither. What reaches the hub from outside comes through the NAS, not over loopback.
         if (viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
+        if (req.method === "GET" && (url.pathname === "/oauth/start" || url.pathname === "/oauth/callback")) return void await oauthRoute(req, res, url, true);
       } else {
         // Another computer. It is let in only while the network is opened (with a password and
         // two-step verification), a page of another site may not speak for it, and everything but
@@ -650,6 +784,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           return json(res, 403, { error: TWO_STEP_FIRST, why: "two-step" });
         }
         if (origin !== undefined && origin.replace(/^https?:\/\//i, "").toLowerCase() !== host) return json(res, 403, { error: "requests from other sites' pages are refused" });
+        // Signing in at the hub's own callback: tied to a ticket, a cookie and the state, not to a session cookie (which the service's redirect does not carry).
+        if (req.method === "GET" && (url.pathname === "/oauth/start" || url.pathname === "/oauth/callback")) return void await oauthRoute(req, res, url, false);
         if (req.method === "GET" && url.pathname === "/i18n.js") return void i18n(res);
         if (req.method === "GET" && appFile(url.pathname, res)) return;
         if (req.method === "GET" && url.pathname === "/login") return void loginPage(res);
@@ -669,6 +805,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           if (req.method === "GET" && !url.pathname.startsWith("/api/")) { res.writeHead(302, { location: "/login", "cache-control": "no-store" }); return void res.end(); }
           return json(res, 401, { error: "sign in first" });
         }
+        if (req.method === "POST" && url.pathname === "/api/connections/oauth/ticket") return oauthTicket(req, res, url, false, await readJson(req));
         // What the agents on this computer use to talk to the office, what decides who is let in, and the user's connections:
         // of those, only who uses one may be set from elsewhere, and only from this computer's own network.
         if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || pluginHere(req, url) || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname))) return json(res, 403, onlyHere(req, url));
@@ -684,6 +821,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           return json(res, 401, { error: "sign in on this computer first: open the office here, or sign in with the password", why: "here" });
         }
         if (req.method === "GET" && url.pathname === "/login") return void loginPage(res);
+        if (req.method === "POST" && url.pathname === "/api/connections/oauth/ticket") return oauthTicket(req, res, url, true, await readJson(req));
         // This computer's browser opened with a one-time code: what is answered never holds the code.
         if (req.method === "POST" && url.pathname === "/api/login/here") {
           if (!deps.openHere) return json(res, 409, { error: "this hub cannot open a browser: sign in with the password", why: "no-browser" });
@@ -1091,8 +1229,10 @@ function startMain(): void {
   // The user's accounts and services: started here, used by agents through the office.
   // A remote server signed in with OAuth: its token, kept 0600 under data/connections, as its Authorization.
   // The hub's own callback: this computer's two names, and the public one from ATRIUM_HOSTS (no setting of its own).
-  const oauth = new OAuth({ secrets: new Secrets(DATA_DIR), log: (line) => console.log(line), redirects: callbackUrls(PORT, process.env.ATRIUM_HOSTS) });
-  const connections = new Connections({ store, kinds: kinds(DATA_DIR), oauth, file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
+  const CALLBACKS = callbackUrls(PORT, process.env.ATRIUM_HOSTS);
+  const oauth = new OAuth({ secrets: new Secrets(DATA_DIR), log: (line) => console.log(line), redirects: CALLBACKS });
+  const PROXIES = proxiesOf(process.env.ATRIUM_PROXIES);
+  const connections = new Connections({ store, kinds: kinds(DATA_DIR), oauth, offsiteOAuth: () => offsiteOAuth({ open: login.open, proxies: PROXIES.size > 0, publicCallback: CALLBACKS.some((u) => u.startsWith("https://")) }), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
 
   const hub = new Hub({
     store,
@@ -1149,7 +1289,7 @@ function startMain(): void {
 
   const plugins = new Plugins({ store, connections, signOut: (id) => oauth.revoke(id) });
   const openHere = hereOpener(process.env.ATRIUM_LOGIN_OPEN);
-  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: proxiesOf(process.env.ATRIUM_PROXIES), restart: { label: launchdLabel(), stop },
+  const server = createHubHttpServer({ hub, login, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: PROXIES, oauth, callbacks: CALLBACKS, restart: { label: launchdLabel(), stop },
     // A one-time code reaches this computer's browser only: in the URL it is opened at.
     openHere });
 
