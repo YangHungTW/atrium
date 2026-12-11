@@ -160,6 +160,24 @@ test("the agents' office tools, what only reads and the pages are as before", as
   assert.equal((await (await ask("GET", "/api/login")).json() as any).signedIn, false);
 });
 
+test("through a tunnel on this computer nothing is read either: the state, the connections, the sign-in and the pages answer 403 proxy; straight, and the panel and the agents, as before", async (t) => {
+  const { ask } = await serve(t);
+  const reads = ["/api/state", "/api/connections", "/api/login", "/", "/api/needs", "/login", "/i18n.js", "/oauth/callback?state=x&code=y"];
+  for (const via of [{ "x-forwarded-for": "203.0.113.9" }, { "cf-connecting-ip": "203.0.113.9" }, { "x-forwarded-proto": "https" }]) {
+    for (const path of reads) {
+      const r = await ask("GET", path, { headers: via });
+      assert.equal(r.status, 403, `${path} ${JSON.stringify(via)}`);
+      const body = await r.json() as any;
+      assert.equal(body.why, "proxy", path);
+      assert.ok(!("employees" in body) && !("tasks" in body) && !("needs" in body), `${path}: nothing of the office is in the answer`);
+    }
+  }
+  // Straight from this computer: as before. The Herdr panel reads /api/needs, an agent posts to /api/office/*.
+  for (const path of ["/api/state", "/api/connections", "/api/login", "/", "/api/needs"]) assert.equal((await ask("GET", path)).status, 200, path);
+  const tool = await ask("POST", "/api/office/read_skill", { body: { agentId: "nobody", args: { name: "nothing" } } });
+  assert.equal(tool.status, 200);
+});
+
 test("the agents' office tools are not used through a tunnel on this computer: 403 proxy, and the tool is never reached; straight, as before", async (t) => {
   const { hub, ask } = await serve(t);
   const reached: string[] = [];
@@ -265,7 +283,9 @@ test("the password does not sign in through a tunnel on this computer: 403 proxy
     const r = await ask("POST", "/api/settings", { body: { language: "en" }, cookie, headers: via });
     assert.equal(r.status, 403, JSON.stringify(via));
     assert.equal((await r.json() as any).why, "proxy");
-    assert.equal((await (await ask("GET", "/api/login", { cookie, headers: via })).json() as any).signedIn, false, "not signed in through it");
+    const seen = await ask("GET", "/api/login", { cookie, headers: via });
+    assert.equal(seen.status, 403, "not even asked whether it is signed in through it");
+    assert.equal((await seen.json() as any).why, "proxy");
   }
 });
 

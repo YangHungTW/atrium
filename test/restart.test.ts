@@ -111,7 +111,11 @@ test("who may restart the hub: this computer, or a device on its own network sig
     const w = office();
     const cookie = q.cookie ? w.session : undefined;
     const view = await ask(w.server, { path: "/api/hub/restart", from: q.from, host: q.host, cookie, headers: q.headers });
-    if (status !== 401) {
+    if (q.from === HERE && why === "proxy") {
+      // Through a tunnel on this computer nothing is read, the restart's view neither.
+      assert.equal(view.status, 403, what);
+      assert.equal(view.json.why, "proxy", what);
+    } else if (status !== 401) {
       assert.equal(view.status, 200, what);
       assert.equal(view.json.can, why === null, what);
       assert.equal(view.json.why, why, what);

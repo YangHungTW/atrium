@@ -157,11 +157,10 @@ test("GET /api/hub/restart includes lanUrls and computer name for actionable dis
     hosts: new Set(["127.0.0.1:4800", "office.example"]),
     hubUrl: "http://127.0.0.1:4800", port: 4800,
     interfaces: () => own, isLocal: () => true,
-    restart: { label: "com.example.atrium.hub", stop: () => {} },
   });
   try {
-    const res = await new Promise<{ status: number; json: any }>((done) => {
-      const req = Object.assign(Readable.from([]), { method: "GET", url: "/api/hub/restart", headers: { host: "office.example" }, socket: { remoteAddress: "127.0.0.1" } });
+    const view = (host: string) => new Promise<{ status: number; json: any }>((done) => {
+      const req = Object.assign(Readable.from([]), { method: "GET", url: "/api/hub/restart", headers: { host }, socket: { remoteAddress: "127.0.0.1" } });
       const r = {
         headersSent: false, statusCode: 200,
         setHeader() {},
@@ -170,11 +169,17 @@ test("GET /api/hub/restart includes lanUrls and computer name for actionable dis
       };
       server.emit("request", req, r);
     });
+    // Not started by launchd: it cannot restart itself, and the answer says where it runs.
+    const res = await view("127.0.0.1:4800");
     assert.equal(res.status, 200);
     assert.equal(res.json.can, false);
-    assert.equal(res.json.why, "proxy");
+    assert.equal(res.json.why, "not-launchd");
     assert.deepEqual(res.json.lanUrls, ["http://10.0.1.3:4800/"]);
     assert.ok(typeof res.json.computer === "string" && res.json.computer.length > 0);
+    // Through a tunnel on this computer (a public name over loopback) nothing is read, this neither.
+    const through = await view("office.example");
+    assert.equal(through.status, 403);
+    assert.equal(through.json.why, "proxy");
   } finally {
     store.close();
   }

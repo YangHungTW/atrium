@@ -632,6 +632,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (local) {
         if (!hosts.has(host)) return json(res, 403, { error: "this hub does not answer to that host (ATRIUM_HOSTS)" });
         if (origin !== undefined && !hosts.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
+        // Through a tunnel or proxy on this computer it is not this computer: nothing is answered, reading
+        // and the pages neither. What reaches the hub from outside comes through the NAS, not over loopback.
+        if (viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
       } else {
         // Another computer. It is let in only while the network is opened (with a password and
         // two-step verification), a page of another site may not speak for it, and everything but
@@ -671,19 +674,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if (url.pathname.startsWith("/api/office/") || url.pathname === "/api/login/set" || pluginHere(req, url) || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname))) return json(res, 403, onlyHere(req, url));
       }
       if (local) {
-        // Connecting, testing, signing in and dropping a connection are this computer's own: not
-        // through a tunnel on it either (one added later would otherwise reach them as loopback).
-        if ((pluginHere(req, url) || (req.method === "POST" && url.pathname.startsWith("/api/connections") && !FROM_AFAR.has(url.pathname))) && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
-        // A one-time code is handed to this computer's browser alone: asked for and used straight, not through a tunnel.
-        if (req.method === "POST" && url.pathname.startsWith("/api/login/here") && viaProxy(req)) return json(res, 403, { error: "this computer's browser signs in on this computer itself", why: "proxy" });
-        // Who is let in, the password and two-step verification: not through a tunnel on this computer either.
-        if (req.method === "POST" && setsLogin(url) && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
-        // The password signs in on this computer itself, not through a tunnel on it: from there it would sign in without
-        // two-step verification, and its wrong guesses would lock out this computer's own sign-in. Nothing is counted.
-        if (req.method === "POST" && url.pathname === "/api/login" && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
-        // What decides is not done through a tunnel on this computer, whatever session it holds (see signedHere);
-        // nor are the agents' office tools used through one: the agents call straight (ATRIUM_HUB_URL, 127.0.0.1, no forwarding header).
-        if ((decides(req, url) || url.pathname.startsWith("/api/office/")) && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
+        // Through a tunnel on this computer nothing gets this far (refused as proxy above): connecting, a one-time
+        // code, the password and who is let in, what decides and the agents' office tools (they call straight:
+        // ATRIUM_HUB_URL, 127.0.0.1, no forwarding header) are this computer's own.
         // On this computer too, what decides is the user's, in a browser signed in: not a program that happens to run here.
         if (localAuth === "session" && decides(req, url) && !signedHere(req)) {
           // Logged, so that a press refused here (the Herdr panel has no sign-in) can be found later.
