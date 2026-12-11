@@ -118,6 +118,25 @@ textarea { resize: vertical; min-height: 40px; }
 .planhead h2 { margin: 0; font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .planhead .meta { grid-column: 1 / 3; font: 12px var(--mono); color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .item .sum.fold { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+/* 設定: grouped rows, each a thing and how it stands, its control at the right. */
+.setview { display: flex; flex-direction: column; gap: 18px; max-width: 860px; }
+.setgrp { border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.setgrp > .sec { padding: 12px 14px 4px; }
+.setrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); }
+.setgrp > .sec + .setrow { border-top: 0; }
+.setrow .lbl { font-size: 14px; overflow-wrap: anywhere; }
+.setrow .sub { grid-column: 1 / 2; font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.setrow .ctl { grid-row: 1 / 3; grid-column: 2; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.setrow .why { grid-column: 1 / 3; font-size: 13px; color: var(--muted); }
+.stepper { display: inline-flex; align-items: center; gap: 6px; font: 600 13px var(--mono); }
+.stepper b { min-width: 34px; text-align: center; }
+.sw { width: 40px; height: 22px; border-radius: 11px; border: 1px solid var(--line2); background: var(--card2); position: relative; padding: 0; }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--dim); transition: left .15s; }
+.sw.on { background: var(--check); border-color: var(--check); }
+.sw.on::after { left: 20px; background: var(--bg); }
+.tag { font: 11px var(--mono); border: 1px solid var(--line2); border-radius: 6px; padding: 1px 6px; color: var(--muted); }
+.tag.ok { color: var(--check); border-color: var(--check); }
+.tag.bad { color: var(--wait); border-color: var(--wait-line); }
 .planview { padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; flex: 1; }
 .planview .sec { font: 600 11px var(--mono); color: var(--dim); letter-spacing: .06em; text-transform: uppercase; margin-top: 4px; }
 .item { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 9px 12px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; align-items: baseline; }
@@ -742,7 +761,7 @@ function paletteOptions() {
   const b = S.state ? board() : null;
   for (const m of b ? everyone(b) : []) if (has(m.name, m.task?.title)) out.push({ grp: "人", el: [face(m, { badge: false }), m.name, m.tag ? h("span", { class: `chip ${tagClass(m)}` }, m.tag) : null, h("span", { class: "ro" }, m.task?.title ?? "")], run: () => openPerson(m.id) });
   for (const p of (S.state?.plans ?? []).filter((x) => LIVE.has(x.status) || x.updatedAt > Date.now() - 14 * 864e5)) if (has(p.title)) out.push({ grp: "計畫", el: [p.title, h("span", { class: "ro" }, PLAN_ST[p.status] ?? p.status)], run: () => openPlan(p.id) });
-  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定 · 連線與 plugin", () => location.assign("/connect")], ["完整版", () => location.assign("/")]];
+  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["連線與 plugin", () => location.assign("/connect")], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
   for (const [label, run] of acts) if (has(label)) out.push({ grp: "動作", el: [label], run });
   return out.slice(0, 40);
 }
@@ -837,28 +856,151 @@ function pushCtl() {
   return h("div", { class: "pushctl" }, btn, menu);
 }
 
+
+// ---- 設定: what the office runs with, its connections, signing in, push, and the hub itself ----
+// Each part is fetched when the tab is opened and after a change; what is not here yet (adding a
+// connection, plugins, a new password, two-step verification) is one press away on its own page.
+const C = { settings: null, conns: null, login: null, push: null, restart: null, sure: null, restarting: null, err: null };
+async function loadSettings(only) {
+  const want = only ? [only] : ["settings", "conns", "login", "push", "restart"];
+  const url = { settings: "/api/settings", conns: "/api/connections", login: "/api/login", push: "/api/push", restart: "/api/hub/restart" };
+  try {
+    await Promise.all(want.map(async (k) => {
+      const r = await fetch(url[k]);
+      if (r.status === 401) { S.signIn = true; return; }
+      C[k] = r.ok ? await r.json() : (k === "restart" || k === "push" ? null : C[k]);
+    }));
+    C.err = null;
+  } catch { C.err = "連不到 hub"; }
+  render();
+}
+async function setSetting(body, said) {
+  if (S.busy) return;
+  S.busy = "settings";
+  try { C.settings = await api("/api/settings", body); if (said) toast(said); }
+  catch (e) { toast(e.message); }
+  finally { S.busy = null; render(); }
+}
+const sw = (on, set, label) => h("button", { class: "sw" + (on ? " on" : ""), role: "switch", "aria-checked": String(!!on), "aria-label": label, disabled: !!S.busy, onclick: () => set(!on) });
+function stepper(value, min, max, set, label) {
+  return h("span", { class: "stepper", role: "group", "aria-label": label },
+    h("button", { class: "btn sm", disabled: !!S.busy || value <= min, "aria-label": "減少", onclick: () => set(Math.max(min, value - (value > 60 ? 10 : 1))) }, "−"),
+    h("b", {}, String(value)),
+    h("button", { class: "btn sm", disabled: !!S.busy || value >= max, "aria-label": "增加", onclick: () => set(Math.min(max, value + (value >= 60 ? 10 : 1))) }, "+"));
+}
+const row = (label, sub, ctl, why) => h("div", { class: "setrow" }, h("div", { class: "lbl" }, label), sub ? h("div", { class: "sub" }, sub) : null, h("div", { class: "ctl" }, ...[ctl].flat().filter(Boolean)), why ? h("div", { class: "why" }, why) : null);
+const grp = (title, ...rows) => h("section", { class: "setgrp" }, h("div", { class: "sec" }, title), ...rows.flat().filter(Boolean));
+const ago = (t) => { if (!t) return ""; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "剛剛" : m < 60 ? `${m} 分鐘前` : m < 1440 ? `${Math.round(m / 60)} 小時前` : `${Math.round(m / 1440)} 天前`; };
+
+function viewSettings() {
+  const out = [];
+  if (C.err) out.push(h("div", { class: "banner" }, `${C.err}，稍後再試。`));
+  if (!C.settings) return [...out, h("div", { class: "ro" }, "讀取中…")];
+  const s = C.settings.settings, set = (k) => (v) => setSetting({ [k]: v });
+  out.push(grp("工作方式",
+    row("同時工作的 agent 數", "全部 office 加起來", stepper(s.maxConcurrent, 1, 32, set("maxConcurrent"), "同時工作的 agent 數")),
+    row("一件事做多久算逾時", "分鐘", stepper(s.taskTimeoutMin, 5, 720, set("taskTimeoutMin"), "逾時分鐘")),
+    row("agent 在 terminal 等多久才通知你", "分鐘", stepper(s.waitingAlertMin, 1, 120, set("waitingAlertMin"), "等待通知分鐘")),
+    row("檢查要由作者以外的人做", null, sw(s.independentChecks, set("independentChecks"), "檢查要由作者以外的人做")),
+    row("單一專案、有 gate 的計畫不用問你就開始", "land 仍然由你決定", sw(s.autoApprove, set("autoApprove"), "自動開始計畫")),
+    row("專案團隊閒多久就交接並解散", "分鐘，0 是永不", stepper(s.teamIdleMin, 0, 1440, set("teamIdleMin"), "團隊閒置分鐘")),
+    row("有事等你時在這台 Mac 上通知", null, sw(s.notify, set("notify"), "Mac 通知"))));
+
+  out.push(grp("AI 平台", ...(C.settings.platforms ?? []).map((p) => {
+    const c = s.platforms?.[p.id] ?? {}, a = p.account;
+    const state = p.unsupported ? h("span", { class: "tag" }, "這台不支援") : !a ? h("span", { class: "tag" }, "沒檢查過") : a.state === "in" ? h("span", { class: "tag ok" }, a.plan || "已登入") : h("span", { class: "tag bad" }, "沒登入");
+    const roles = [["manager", "主管"], ["worker", "做事"], ["checker", "檢查"]].filter(([k]) => c[k]).map(([, l]) => l).join("・");
+    return row(p.label, c.enabled ? `${roles || "沒有角色"}・最多 ${c.maxConcurrent ?? "?"} 個${c.model ? `・${c.model}` : ""}` : (a?.state === "out" ? `在 terminal 執行 ${p.signIn}` : "關閉"),
+      [state, sw(!!c.enabled, (v) => setSetting({ platforms: { [p.id]: { enabled: v } } }, v ? `${p.label} 開了` : `${p.label} 關了`), `${p.label} 開關`)]);
+  }), row("角色、型號、各平台上限", null, h("a", { class: "btn sm", href: "/#settings" }, "完整設定"))));
+
+  const conns = C.conns?.connections ?? [], plugins = C.conns?.plugins ?? [], offices = new Map((C.conns?.offices ?? []).map((o) => [o.id, o.name]));
+  out.push(grp("連線",
+    ...conns.map((c) => row(c.label || c.name,
+      `${c.everyone ? "所有 office" : (c.offices ?? []).map((id) => offices.get(id) ?? id).join("、") || "還沒給任何 office"}・${(c.tools ?? []).length} 個工具${c.checkedAt ? `・${ago(c.checkedAt)}檢查` : ""}`,
+      h("span", { class: "tag" + (c.enabled ? " ok" : "") }, c.enabled ? "開著" : "關著"))),
+    conns.length ? null : row("還沒有連線", "Notion、GitHub、Google、LINE、自己的 MCP server…", null),
+    row(`Plugin ${plugins.length ? `・${plugins.length} 個` : ""}`, "Cursor 官方 plugin、skills", h("a", { class: "btn sm", href: "/skills" }, "管理")),
+    row("新增、測試、刪除連線、設定誰能用", null, h("a", { class: "btn sm primary", href: "/connect" }, "管理連線"))));
+
+  const l = C.login;
+  if (l) out.push(grp("登入與安全",
+    row("密碼", null, h("span", { class: "tag" + (l.hasPassword ? " ok" : " bad") }, l.hasPassword ? "設好了" : "還沒設")),
+    row("兩步驟驗證", "從其他電腦登入時要輸入驗證 App 的代碼", h("span", { class: "tag" + (l.twoStep ? " ok" : " bad") }, l.twoStep ? "綁好了" : "還沒綁")),
+    row("讓其他電腦登入", (l.addresses ?? []).join("  "), h("span", { class: "tag" + (l.open ? " ok" : "") }, l.open ? "開著" : "關著")),
+    row("改密碼、重綁兩步驟驗證、備用碼", null, h("a", { class: "btn sm", href: "/#settings" }, "完整設定")),
+    l.remote ? row("這個裝置", null, h("button", { class: "btn sm danger", disabled: !!S.busy, onclick: signOut }, "登出")) : null));
+
+  const pu = C.push;
+  out.push(grp("推播",
+    row("手機推播", pu ? (pu.on ? `${(pu.subscriptions ?? []).length} 個裝置會收到` : "這個 hub 沒有開推播") : "讀不到", pushCtl()),
+    pu?.on && (pu.subscriptions ?? []).length ? (pu.subscriptions ?? []).map((x) => row(deviceName(x.agent) || x.service, x.at ? `${ago(x.at)}加入・${x.service}` : x.service, null)) : null));
+
+  const r = C.restart;
+  const restart = C.restarting ? [h("span", { class: "tag" }, C.restarting)]
+    : !r ? [h("span", { class: "tag" }, "讀不到")]
+    : !r.can ? [h("span", { class: "tag bad" }, "不能從這裡重啟")]
+    : C.sure === "restart" ? [h("button", { class: "btn sm danger", onclick: () => restartHub(false) }, "確定重啟"), h("button", { class: "btn sm", onclick: () => { C.sure = null; render(); } }, "取消")]
+    : C.sure === "force" ? [h("button", { class: "btn sm danger", onclick: () => restartHub(true) }, "還是重啟"), h("button", { class: "btn sm", onclick: () => { C.sure = null; render(); } }, "取消")]
+    : [h("button", { class: "btn sm danger", onclick: () => { C.sure = "restart"; render(); } }, "重啟 hub")];
+  const im = r?.impact, busy = im ? [im.running.length && `${im.running.length} 件在跑`, im.queued.length && `${im.queued.length} 件排隊`, im.gates.length && `${im.gates.length} 個 gate`, im.terminals && `${im.terminals} 個 terminal 連著`].filter(Boolean) : [];
+  out.push(grp("Hub",
+    row("重啟 hub", r ? `${r.computer}・pid ${r.pid}・${ago(r.startedAt)}啟動` : null, restart,
+      C.sure === "force" ? `還有事在進行：${(C.forceWhy ?? []).join("、") || "見 office"}。重啟會打斷它們。` : C.sure === "restart" ? `程式更新要重啟才生效。agent 會留在各自的 terminal 繼續跑${busy.length ? `；現在 ${busy.join("、")}` : ""}。` : r && !r.can ? (r.why === "not-launchd" ? "這個 hub 不是由 launchd 啟動的，請在啟動它的地方重啟。" : r.why) : null)));
+  out.push(grp("其他", row("舊版完整介面", "office 地圖、所有設定、交接、記憶", h("a", { class: "btn sm", href: "/" }, "打開"))));
+  return [h("div", { class: "setview" }, ...out)];
+}
+
+/** A browser's name from its user agent, in a few words: "iPhone · Safari". */
+function deviceName(ua) {
+  if (!ua) return "";
+  const os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Mac OS X/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : "";
+  const br = /Edg\//.test(ua) ? "Edge" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /FxiOS|Firefox\//.test(ua) ? "Firefox" : /Safari\//.test(ua) ? "Safari" : "";
+  return [os, br].filter(Boolean).join(" · ");
+}
+async function signOut() {
+  try { await api("/api/login/out", {}); location.href = "/login"; } catch (e) { toast(e.message); }
+}
+
+/** Restart: asked once in place; if the hub says work is still going, asked again with what it is; then watched until a new hub answers. */
+async function restartHub(force) {
+  C.sure = null; C.restarting = "重啟中…"; render();
+  const before = C.restart?.bootId;
+  try {
+    const r = await fetch("/api/hub/restart", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(force ? { force: true } : {}) });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 409 && j.why === "busy") { C.restarting = null; C.sure = "force"; C.forceWhy = (j.blocking ?? []).map((b) => b.title || b.name || b.kind || String(b)); return render(); }
+    if (!r.ok && r.status !== 202) throw new Error(j.error || `hub 回了 ${r.status}`);
+  } catch (e) { C.restarting = null; toast(e.message); return render(); }
+  for (let i = 0; i < 60; i++) {
+    await new Promise((ok) => setTimeout(ok, 1000));
+    const now = await fetch("/api/hub/restart").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (now && now.bootId && now.bootId !== before) { C.restart = now; C.restarting = null; toast("hub 重啟好了"); return load(); }
+  }
+  C.restarting = null; toast("hub 還沒回來，等一下再看看"); render();
+}
+
 // ---- navigation ----
 const TABS = [["board", "工作中"], ["needs", "待辦"], ["ask", "交辦"], ["plan", "計畫"]];
 function drawNav() {
   const badge = (k) => (k === "needs" && S.needs.length ? h("span", { class: "badge" }, String(S.needs.length)) : null);
   const tab = (k, label) => h("button", { class: S.tab === k ? "on" : "", "data-tab": k, onclick: () => go(k) }, icon(I[k]), label, badge(k));
-  // 設定 is the Connect page for now: connections and plugins.
   const away = (label, ic, href) => h("a", { href, title: label }, icon(I[ic]), label);
   $("nav").replaceChildren(h("div", { class: "mark", "aria-hidden": "true" }, "A"),
     ...TABS.slice(0, 3).map(([k, l]) => tab(k, l)),
     h("button", { class: S.focus?.kind === "chat" ? "on" : "", "data-tab": "chat", onclick: openChat }, icon(I.chat), "對話"), tab("plan", "計畫"),
-    h("div", { class: "spacer" }), h("button", { title: "指令面板（⌘K）", onclick: openPalette }, h("span", { class: "kbd" }, "⌘K")), away("設定", "gear", "/connect"));
-  $("tabbar").replaceChildren(...TABS.map(([k, l]) => tab(k, l)), away("完整版", "out", "/"));
+    h("div", { class: "spacer" }), h("button", { title: "指令面板（⌘K）", onclick: openPalette }, h("span", { class: "kbd" }, "⌘K")), h("button", { class: S.tab === "set" ? "on" : "", "data-tab": "set", onclick: () => go("set") }, icon(I.gear), "設定"));
+  $("tabbar").replaceChildren(...TABS.map(([k, l]) => tab(k, l)), h("button", { class: S.tab === "set" ? "on" : "", "data-tab": "set", onclick: () => go("set") }, icon(I.gear), "設定"));
 }
 
-function go(tab) { S.tab = tab; history.replaceState(null, "", `#${tab}`); $("floor").scrollTop = 0; render(); }
+function go(tab) { S.tab = tab; history.replaceState(null, "", `#${tab}`); $("floor").scrollTop = 0; if (tab === "set") loadSettings(); render(); }
 
 // ---- drawing: each part on its own, and never the one someone is typing in ----
 function render() {
   const b = S.state ? board() : null;
   drawNav();
   fillOffices();
-  const titles = { board: "工作中", needs: "待辦", ask: "交辦", plan: "計畫" };
+  const titles = { board: "工作中", needs: "待辦", ask: "交辦", plan: "計畫", set: "設定" };
   $("floorhead").replaceChildren(...[h("h2", {}, titles[S.tab] ?? "工作中"), h("span", { class: "live" }, liveDot()), ...counts(b), S.tab === "board" ? legend() : null].filter(Boolean));
   $("plive").replaceChildren(...liveDot()); $("pcounts").replaceChildren(...counts(b).filter(Boolean));
   $("righthead").replaceChildren(h("div", { class: "sec" }, "待辦", S.needs.length ? h("b", {}, String(S.needs.length)) : null), pushCtl());
@@ -869,7 +1011,7 @@ function render() {
     const top = floor.scrollTop;
     const notice = S.signIn ? h("div", { class: "banner" }, "這個裝置還沒登入。", h("a", { href: "/login" }, "登入"), "後再回來。")
       : S.error ? h("div", { class: "banner" }, `${S.error}，稍後會自動重試。`) : null;
-    const v = S.tab === "needs" ? viewNeeds() : S.tab === "plan" ? viewPlans() : S.tab === "ask" ? (wide.matches ? [h("div", { class: "ro" }, "交辦框在中間那欄的下方。")] : []) : viewBoard();
+    const v = S.tab === "needs" ? viewNeeds() : S.tab === "plan" ? viewPlans() : S.tab === "ask" ? (wide.matches ? [h("div", { class: "ro" }, "交辦框在中間那欄的下方。")] : []) : S.tab === "set" ? viewSettings() : viewBoard();
     floor.replaceChildren(...[notice, v].flat().filter(Boolean));
     if (S.tab === "ask" && !wide.matches) floor.prepend(composer.el);
     floor.scrollTop = top;
@@ -902,7 +1044,7 @@ $("scrim").addEventListener("click", closeFocus);
 addEventListener("click", (e) => { if (P.menu && !e.target.closest(".pushctl")) { P.menu = false; render(); } });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && S.focus && !wide.matches) closeFocus(); });
 for (const q of [wide, phone]) q.addEventListener("change", render);
-addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t && t !== S.tab) { S.tab = t; render(); } });
+addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t && t !== S.tab) { S.tab = t; if (t === "set") loadSettings(); render(); } });
 
 // The clocks tick here, not on the hub.
 setInterval(() => {
@@ -914,6 +1056,7 @@ setInterval(() => {
 render();
 load();
 listen();
+if (S.tab === "set") loadSettings();
 pushInit();
 // The heartbeat takes one sample every 3 s, whenever the state came: the line moves at one pace.
 setInterval(() => { if (S.state && !document.hidden) { beat(); if (S.tab === "board" && !typingIn($("floor"))) render(); } }, EVERY);

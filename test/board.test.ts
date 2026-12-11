@@ -202,6 +202,26 @@ test("/app, stage 3: a plan, the conversation and a live terminal open in the fo
   assert.doesNotMatch(page, /innerHTML/);
 });
 
+test("/app, settings: its own tab (the settings, platforms, connections, signing in, push, the hub), each change posted, a restart asked in place", () => {
+  const page = readFileSync(new URL("../src/hub/app.html", import.meta.url), "utf8");
+  for (const api of ['"/api/settings"', '"/api/connections"', '"/api/login"', '"/api/push"', '"/api/hub/restart"', '"/api/login/out"']) assert.ok(page.includes(api), api);
+  assert.match(page, /function viewSettings\(\)/);
+  assert.match(page, /S\.tab === "set" \? viewSettings\(\)/);
+  // the nav and the phone's tab bar open it here, not on another page
+  assert.match(page, /"data-tab": "set", onclick: \(\) => go\("set"\)/);
+  assert.doesNotMatch(page, /away\("設定"/);
+  // a setting is posted as it is changed; a platform by its own key
+  assert.match(page, /setSetting\(\{ platforms: \{ \[p\.id\]: \{ enabled: v \} \} \}/);
+  // a restart: asked once; if work would be stopped, asked again with what it is; then watched until a new hub answers
+  assert.match(page, /r\.status === 409 && j\.why === "busy"/);
+  assert.match(page, /body: JSON\.stringify\(force \? \{ force: true \} : \{\}\)/);
+  assert.match(page, /now\.bootId !== before/);
+  // the old full page stays one press away
+  assert.match(page, /"舊版完整介面"/);
+  assert.doesNotMatch(page, /\bconfirm\(/);
+  assert.doesNotMatch(page, /innerHTML/);
+});
+
 test("/app: the office as one page (/m leads there), the board's model and its home-screen manifest", async () => {
   const dir = tmp("atrium-m-");
   const store = new Store(join(dir, "atrium.sqlite"));
