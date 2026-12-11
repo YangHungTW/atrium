@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import type { Server } from "node:http";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { Hub } from "../src/hub/hub.ts";
@@ -178,6 +179,28 @@ function get(server: Server, path: string): Promise<{ status: number; headers: R
     server.emit("request", req, res);
   });
 }
+
+test("/app, stage 3: a plan, the conversation and a live terminal open in the focus area; ⌘K finds people, plans and actions", () => {
+  const page = readFileSync(new URL("../src/hub/app.html", import.meta.url), "utf8");
+  // a plan: its review, sending an item back, Land, the gate again, a pull request; asked in place, never confirm()
+  for (const api of ["/api/review/", "/api/revise", "/api/land", "/api/gate", "/api/pr", "/api/pr/merge"]) assert.ok(page.includes(api), api);
+  assert.doesNotMatch(page, /\bconfirm\(/);
+  assert.match(page, /function viewPlan\(f\)/);
+  // the plan rows open the plan here; with a modifier key, the full review page as before
+  assert.match(page, /e\.metaKey \|\| e\.ctrlKey \|\| e\.shiftKey\) return; e\.preventDefault\(\); openPlan\(p\.id\)/);
+  // the conversation: what the user asked the leads, and a reply to one of them
+  assert.match(page, /t\.createdBy === "user" && lead\(t\)/);
+  assert.match(page, /replyTo: \{ task: t\.id \}/);
+  // a live terminal: xterm from vendor, its events, keys and size posted back; read-only remains, and is the phone's first
+  for (const x of ['<script src="/vendor/xterm/xterm.js"></script>', '<link rel="stylesheet" href="/vendor/xterm/xterm.css">', "/api/term/in", "/api/term/size", "new EventSource(`/api/term/"]) assert.ok(page.includes(x), x);
+  assert.match(page, /live: canLive && !phone\.matches/);
+  // no retrying by itself: each try would put another viewer on the terminal
+  assert.match(page, /es\.onerror = over;/);
+  // ⌘K
+  assert.match(page, /\(e\.metaKey \|\| e\.ctrlKey\) && e\.key\.toLowerCase\(\) === "k"/);
+  for (const g of ['grp: "人"', 'grp: "計畫"', 'grp: "動作"']) assert.ok(page.includes(g), g);
+  assert.doesNotMatch(page, /innerHTML/);
+});
 
 test("/app: the office as one page (/m leads there), the board's model and its home-screen manifest", async () => {
   const dir = tmp("atrium-m-");

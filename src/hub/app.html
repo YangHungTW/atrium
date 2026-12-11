@@ -8,6 +8,9 @@
 <meta name="apple-mobile-web-app-title" content="Atrium">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="/m/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="stylesheet" href="/vendor/xterm/xterm.css">
+<script src="/vendor/xterm/xterm.js"></script>
+<script src="/vendor/xterm/addon-fit.js"></script>
 <link rel="apple-touch-icon" href="/icon-180.png">
 <title>Atrium</title>
 <link rel="stylesheet" href="/ui/theme.css">
@@ -110,6 +113,53 @@ textarea { resize: vertical; min-height: 40px; }
 .kbd { font: 11px var(--mono); color: var(--dim); border: 1px solid var(--line2); border-radius: 5px; padding: 1px 5px; }
 
 /* ---- plans ---- */
+/* A plan in the focus area: its items, what it changed, and what to do with it. */
+.planhead { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); flex: none; }
+.planhead h2 { margin: 0; font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.planhead .meta { grid-column: 1 / 3; font: 12px var(--mono); color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.item .sum.fold { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+.planview { padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; flex: 1; }
+.planview .sec { font: 600 11px var(--mono); color: var(--dim); letter-spacing: .06em; text-transform: uppercase; margin-top: 4px; }
+.item { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 9px 12px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; align-items: baseline; }
+.item .n { font: 12px var(--mono); color: var(--dim); }
+.item .tt { font-size: 14px; overflow-wrap: anywhere; }
+.item .ev { grid-column: 2 / 4; display: flex; gap: 10px; flex-wrap: wrap; font: 12px var(--mono); color: var(--muted); }
+.item .sum { grid-column: 2 / 4; font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.item .back { grid-column: 2 / 4; display: flex; gap: 8px; }
+.item .back textarea { flex: 1; min-height: 38px; }
+.files { display: flex; flex-direction: column; gap: 2px; font: 12px var(--mono); }
+.files > div { display: flex; gap: 10px; } .files .f { flex: 1; overflow-wrap: anywhere; } .files .a { color: var(--ok); } .files .d { color: var(--bad); }
+.planacts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px 18px; border-top: 1px solid var(--line); flex: none; }
+.planacts .why { font-size: 12px; color: var(--muted); flex-basis: 100%; }
+/* The conversation: what you asked the front desk and the leads, and what they answered. */
+.chat { padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; flex: 1; }
+.msg { display: flex; gap: 10px; align-items: flex-start; max-width: 92%; }
+.msg.me { align-self: flex-end; flex-direction: row-reverse; }
+.msg .bub { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.msg.me .bub { background: var(--card2); }
+.msg .bub .txt { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+.msg .av { width: 30px; height: 30px; flex: none; }
+.msg .reply { display: flex; gap: 8px; margin-top: 4px; } .msg .reply textarea { flex: 1; min-height: 38px; }
+.chatfilter { display: flex; gap: 6px; flex-wrap: wrap; }
+.chatfilter button { border: 1px solid var(--line); background: var(--card2); color: var(--muted); border-radius: 999px; font-size: 12px; padding: 3px 10px; min-height: 28px; }
+.chatfilter button.on { color: var(--text); border-color: var(--line2); }
+/* A person's terminal, live: xterm, with the keys a phone lacks under it. */
+.termhost { flex: 1; min-height: 0; margin: 10px 14px 0; border: 1px solid var(--line); border-radius: 8px; background: #0b0e12; padding: 6px; overflow: hidden; }
+.termhost .xterm { height: 100%; }
+.termkeys { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 14px 0; flex: none; }
+.termkeys button { font: 12px var(--mono); }
+/* ⌘K: people, plans and actions, found by typing. */
+.palscrim { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 60; }
+.palette { position: fixed; z-index: 61; top: 12vh; left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 24px)); max-height: 66vh; display: flex; flex-direction: column;
+  background: var(--card); border: 1px solid var(--line2); border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.4); overflow: hidden; }
+.palette[hidden], .palscrim[hidden] { display: none; }
+.palette input { border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--text); font-size: 16px; padding: 14px 16px; outline: none; }
+.palette .opts { overflow-y: auto; padding: 6px; }
+.palette .grp { font: 600 11px var(--mono); color: var(--dim); padding: 8px 10px 4px; }
+.palette .opt { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+.palette .opt.on { background: var(--card2); }
+.palette .opt .av { width: 26px; height: 26px; }
+.palette .opt .ro { margin-left: auto; }
 .planrow { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; text-decoration: none; color: inherit; }
 .planrow .top { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
 .planrow .top .ro { margin-left: auto; }
@@ -171,6 +221,8 @@ textarea { resize: vertical; min-height: 40px; }
 </div>
 <div class="scrim" id="scrim"></div>
 <div class="toast" id="toast"></div>
+<div class="palscrim" id="palscrim" hidden></div>
+<div class="palette" id="palette" role="dialog" aria-label="指令面板" hidden></div>
 
 <script src="/i18n.js"></script>
 <script type="module">
@@ -184,7 +236,7 @@ const EVERY = 3000, BEATS = 30, REPORTS = 30;
 const S = {
   tab: location.hash.slice(1) || "board", state: null, needs: [], reports: [], unread: 0, more: false, extra: [],
   error: null, signIn: false, quiet: false, open: new Set(), saying: new Set(), busy: null, lastOk: 0,
-  focus: null, // { kind: "person", id, screen } | { kind: "report", id }
+  focus: null, // { kind: "person", id, screen } | { kind: "report", id } | { kind: "plan", id, review, back }
   wrap: false, beats: new Map(), last: new Map(),
 };
 const $ = (id) => document.getElementById(id);
@@ -233,7 +285,7 @@ async function load(parts = ["state", "needs", "reports"]) {
     if (got.some(([, r]) => !r.ok)) throw new Error();
     for (const [k, r] of got) {
       const j = await r.json();
-      if (k === "state") S.state = j;
+      if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan(); }
       else if (k === "needs") S.needs = j.needs ?? [];
       else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; }
     }
@@ -403,14 +455,14 @@ function viewNeeds() {
 }
 
 // ---- plans: the live ones, then the latest; each opens its review ----
-const LIVE = new Set(["proposed", "approved", "running", "gating", "landing", "blocked"]);
+const LIVE = new Set(["proposed", "running", "gating", "blocked"]);
 function viewPlans() {
   const plans = [...(S.state?.plans ?? [])].sort((a, b) => (LIVE.has(b.status) - LIVE.has(a.status)) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, 30);
   if (!plans.length) return h("div", { class: "empty" }, h("b", {}, "還沒有計畫"), "lead 擬好計畫送你核准後，會出現在這裡");
   const officeName = (id) => (S.state.offices ?? []).find((o) => o.id === (id ?? "main"))?.name ?? "";
   return plans.map((p) => {
     const items = p.items ?? [], done = items.filter((i) => i.status === "done").length;
-    return h("a", { class: "planrow", href: `/review/${encodeURIComponent(p.id)}` },
+    return h("a", { class: "planrow", href: `/review/${encodeURIComponent(p.id)}`, onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openPlan(p.id); } },
       h("div", { class: "top" }, h("span", { class: `chip ${LIVE.has(p.status) ? "c-plan" : p.status === "landed" || p.status === "done" ? "c-check" : "c-dim"}` }, p.status), officeName(p.officeId), h("span", { class: "ro" }, h("b", {}, `${done}/${items.length}`))),
       h("div", { class: "t" }, p.title), items.length ? segments({ items: items.map((i) => ({ status: i.status, taskId: i.taskId })) }) : null);
   });
@@ -450,15 +502,79 @@ function placeComposer() {
 }
 
 // ---- the focus area: a person, or a report ----
-function openPerson(id) { S.focus = { kind: "person", id, screen: null }; render(); pollScreen(); }
+// A terminal can be watched live (xterm, GET /api/term/<id> as events) where the page has xterm and room for it; elsewhere, or when asked, the screen read every 2.5 s.
+const canLive = Boolean(window.Terminal && window.FitAddon && window.EventSource);
+function openPerson(id) { S.focus = { kind: "person", id, screen: null, live: canLive && !phone.matches }; render(); pollScreen(); }
+const T = { id: null, host: null, term: null, fit: null, es: null, stream: null, watch: null, state: "" };
+const b64 = (bytes) => { let x = ""; for (const b of bytes) x += String.fromCharCode(b); return btoa(x); };
+function closeTerm() {
+  if (!T.id) return;
+  T.es?.close(); T.watch?.disconnect();
+  try { T.term.dispose(); } catch {}
+  Object.assign(T, { id: null, host: null, term: null, fit: null, es: null, stream: null, watch: null, state: "" });
+}
+/** The live terminal's element for this person: the same one on every drawing, opened once it is on the page. */
+function termFor(id) {
+  if (T.id === id) return T.host;
+  closeTerm();
+  const host = h("div", { class: "termhost" });
+  const term = new Terminal({ fontSize: 13, fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', cursorBlink: true, scrollback: 5000, macOptionIsMeta: true, theme: { background: "#0b0e12" } });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  Object.assign(T, { id, host, term, fit, state: "connecting" });
+  // Keys: gathered for a moment, so that a paste is one message and not hundreds.
+  let pending = [], timer = null;
+  const flush = () => { timer = null; const bytes = pending; pending = []; if (T.stream && bytes.length) api("/api/term/in", { stream: T.stream, data: b64(bytes) }).catch(() => {}); };
+  T.keys = (bytes) => { pending.push(...bytes); timer ??= setTimeout(flush, 8); };
+  term.onData((d) => T.keys(new TextEncoder().encode(d)));
+  term.onBinary((d) => T.keys(Uint8Array.from(d, (c) => c.charCodeAt(0))));
+  term.onResize(({ cols, rows }) => { if (T.stream) api("/api/term/size", { stream: T.stream, cols, rows }).catch(() => {}); });
+  requestAnimationFrame(function mount() {
+    if (T.host !== host) return;
+    if (!host.isConnected) return requestAnimationFrame(mount);
+    term.open(host);
+    fit.fit();
+    T.watch = new ResizeObserver(() => { try { fit.fit(); } catch {} });
+    T.watch.observe(host);
+    const es = (T.es = new EventSource(`/api/term/${encodeURIComponent(id)}?${new URLSearchParams({ cols: term.cols, rows: term.rows })}`));
+    es.addEventListener("stream", (e) => { T.stream = e.data; T.state = "on"; term.reset(); drawTermState(); });
+    es.onmessage = (e) => term.write(Uint8Array.from(atob(e.data), (c) => c.charCodeAt(0)));
+    // No retrying by itself: each try would put another viewer on the terminal.
+    const over = () => { es.close(); if (T.es === es) { T.state = "ended"; T.stream = null; T.term.blur(); render(); } };
+    es.addEventListener("end", over);
+    es.onerror = over;
+    term.focus();
+  });
+  return host;
+}
+function drawTermState() { const el = $("termstate"); if (el) el.textContent = T.state === "on" ? "即時，可以直接打字" : T.state === "ended" ? "terminal 關了" : "連線中…"; }
+const TERM_KEYS = [["Esc", [27]], ["Tab", [9]], ["↑", [27, 91, 65]], ["↓", [27, 91, 66]], ["⏎", [13]], ["Ctrl+C", [3]]];
 function openReport(id) {
   S.focus = { kind: "report", id }; render();
   const r = allReports().find((x) => x.id === id);
   if (r && !r.read) markRead([id]);
 }
 function closeFocus() { S.focus = null; render(); }
+function openPlan(id) { S.focus = { kind: "plan", id, review: null, back: null, sure: null }; render(); fetchPlan(); }
+/** The plan's review (GET /api/review/<id>): its items, checks, what it changed, and whether it can land. */
+async function fetchPlan() {
+  const f = S.focus; if (f?.kind !== "plan") return;
+  try {
+    const r = await fetch(`/api/review/${encodeURIComponent(f.id)}`);
+    if (r.status === 401) { S.signIn = true; return render(); }
+    f.review = r.ok ? await r.json() : { error: (await r.json().catch(() => ({}))).error || `hub 回了 ${r.status}` };
+  } catch { f.review = { error: "連不到 hub" }; }
+  if (S.focus === f) render();
+}
+/** Something done to the plan, then its review again. */
+async function planAct(path, body, done) {
+  const f = S.focus; if (S.busy) return;
+  S.busy = path; render();
+  try { await api(path, body); toast(done); if (f) f.sure = null; } catch (e) { toast(e.message); }
+  S.busy = null; await fetchPlan(); render();
+}
 async function pollScreen() {
-  const f = S.focus; if (f?.kind !== "person") return;
+  const f = S.focus; if (f?.kind !== "person" || f.live) return;
   try { f.screen = await (await fetch(`/api/screen/${encodeURIComponent(f.id)}`)).json(); } catch { f.screen = { none: "讀不到 terminal" }; }
   if (S.focus === f) { drawScreen(); clearTimeout(pollScreen.t); pollScreen.t = setTimeout(pollScreen, 2500); }
 }
@@ -482,8 +598,9 @@ function viewPerson(f) {
   say.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); talk(); } });
   const stop = async () => { try { await api("/api/interrupt", { employeeId: m.id }); toast(`請 ${m.name} 停下來了`); } catch (e) { toast(e.message); } };
   const keep = $("screen");
-  const scr = keep ?? h("pre", { class: "screen", id: "screen", tabindex: "0", "aria-label": `${m.name} 的 terminal` }, "讀取中…");
-  scr.className = `screen${S.wrap ? " wrap" : ""}`;
+  const scr = f.live ? termFor(m.id) : keep ?? h("pre", { class: "screen", id: "screen", tabindex: "0", "aria-label": `${m.name} 的 terminal` }, "讀取中…");
+  if (!f.live) scr.className = `screen${S.wrap ? " wrap" : ""}`;
+  const mode = canLive ? h("button", { class: "btn sm", onclick: () => { f.live = !f.live; if (!f.live) { closeTerm(); pollScreen(); } render(); } }, f.live ? "改唯讀" : "即時") : null;
   const emp = (S.state?.employees ?? []).find((e) => e.id === m.id);
   return [
     h("div", { class: "who-head" }, face(m),
@@ -495,8 +612,12 @@ function viewPerson(f) {
         closeBtn()),
       h("div", { class: "meta", title: platformTitle(m.platform, m.model) }, `${platformTitle(m.platform, m.model)}${office ? ` · ${office.name}` : ""}`),
       h("div", { class: "meta" }, m.task ? `› ${m.task.title}` : "目前沒有工作", emp?.branch ? h("span", { style: "color:var(--dim)" }, ` · ${emp.branch}`) : null)),
-    h("div", { class: "tools" }, h("span", { class: "sp" }, "terminal（唯讀，每 2.5 秒更新）"), h("button", { class: "btn sm", onclick: () => { S.wrap = !S.wrap; render(); } }, S.wrap ? "原寬" : "折行")),
+    f.live
+      ? h("div", { class: "tools" }, h("span", { class: "sp", id: "termstate" }, T.state === "on" ? "即時，可以直接打字" : T.state === "ended" ? "terminal 關了" : "連線中…"),
+          T.state === "ended" ? h("button", { class: "btn sm", onclick: () => { closeTerm(); render(); } }, "重新連線") : null, mode)
+      : h("div", { class: "tools" }, h("span", { class: "sp" }, "terminal（唯讀，每 2.5 秒更新）"), h("button", { class: "btn sm", onclick: () => { S.wrap = !S.wrap; render(); } }, S.wrap ? "原寬" : "折行"), mode),
     scr,
+    f.live ? h("div", { class: "termkeys" }, TERM_KEYS.map(([label, bytes]) => h("button", { class: "btn sm", onmousedown: (e) => e.preventDefault(), onclick: () => { T.keys?.(bytes); T.term?.focus(); } }, label))) : null,
     h("div", { class: "sayrow" }, say, h("button", { class: "btn sm", onclick: talk }, "說")),
   ];
 }
@@ -513,11 +634,152 @@ function viewReport(f) {
   ];
 }
 
+const ITEM_ST = { done: ["c-check", "✔ 完成"], running: ["c-work", "● 進行中"], queued: ["c-dim", "排隊中"], planned: ["c-dim", "還沒開始"], failed: ["c-wait", "✖ 失敗"], blocked: ["c-wait", "● 卡住"], cancelled: ["c-dim", "取消"] };
+const PLAN_ST = { proposed: "等你核准", running: "進行中", gating: "跑 gate 中", done: "完成", blocked: "卡住", rejected: "退回", cancelled: "取消" };
+
+function viewPlan(f) {
+  const v = f.review;
+  if (!v) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "meta" }, "讀取計畫中…"), closeBtn())];
+  if (v.error) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "meta" }, v.error), closeBtn())];
+  const p = v.plan, items = v.items, done = items.filter((i) => i.status === "done").length, t = v.totals;
+  const live = LIVE.has(p.status);
+  const item = (i) => {
+    const [cls, label] = ITEM_ST[i.status] ?? ["c-dim", i.status];
+    const ev = [h("span", { class: `chip ${cls}` }, label), h("span", {}, i.to), i.kind === "check" ? h("span", {}, "檢查") : null,
+      i.proof?.command ? h("span", { class: "ok" }, "指令通過") : null, i.proof?.check ? h("span", { class: "ok" }, "檢查通過") : null,
+      ...i.checks.map((c) => h("span", {}, `${c.id} ${ITEM_ST[c.status]?.[1] ?? c.status}`))].filter(Boolean);
+    const backing = f.back === i.id;
+    const note = backing ? h("textarea", { rows: 2, placeholder: `要 ${i.to} 改什麼…`, id: "backnote" }) : null;
+    return h("div", { class: "item", "data-item": i.id },
+      h("span", { class: "n" }, `#${i.id}`), h("span", { class: "tt" }, i.title),
+      i.canRevise && !backing ? h("button", { class: "btn sm", onclick: () => { f.back = i.id; render(); $("backnote")?.focus(); } }, "退回") : h("span"),
+      h("div", { class: "ev" }, ev),
+      i.summary ? h("div", { class: `sum${f.openItems?.has(i.id) ? "" : " fold"}`, title: f.openItems?.has(i.id) ? "" : "點一下看全部", onclick: () => { (f.openItems ??= new Set()).has(i.id) ? f.openItems.delete(i.id) : f.openItems.add(i.id); render(); } }, i.summary) : null,
+      backing ? h("div", { class: "back" }, note,
+        h("button", { class: "btn sm primary", onclick: () => { const text = $("backnote").value.trim(); if (!text) return $("backnote").focus(); f.back = null; planAct("/api/revise", { planId: p.id, itemId: i.id, note: text }, `#${i.id} 退回給 ${i.to} 了`); } }, "送出"),
+        h("button", { class: "btn sm", onclick: () => { f.back = null; render(); } }, "取消")) : null);
+  };
+  const files = v.whole.flatMap((w) => w.files.map((x) => ({ ...x, repo: w.repo, clean: w.clean })));
+  // Pressed once it asks, in place; pressed again it does it: never a dialog of the browser's.
+  const sure = (key, label, question, run, cls = "") => f.sure === key
+    ? [h("span", { class: "why" }, question), h("button", { class: `btn primary ${cls}`, disabled: !!S.busy, onclick: run }, `確定${label}`), h("button", { class: "btn", onclick: () => { f.sure = null; render(); } }, "取消")]
+    : [h("button", { class: `btn ${cls}`, disabled: !!S.busy, onclick: () => { f.sure = key; render(); } }, label)];
+  const acts = [];
+  if (v.canLand) acts.push(...sure("land", "Land", `把 ${p.branch} 合併進你的 checkout？`, () => planAct("/api/land", { planId: p.id }, "Land 好了：成果已經在你的 checkout 裡"), "ok"));
+  if (v.canRegate) acts.push(h("button", { class: "btn", disabled: !!S.busy, onclick: () => planAct("/api/gate", { planId: p.id }, "gate 在跑了，通過後就能 land") }, "重跑 gate"));
+  if (p.pr?.url) acts.push(h("a", { class: "btn", href: p.pr.url, target: "_blank", rel: "noopener" }, "看 PR"), ...(p.pr.state === "open" ? sure("merge", "合併 PR", `在 GitHub 上合併 ${p.pr.url}？`, () => planAct("/api/pr/merge", { planId: p.id }, "已在 GitHub 上合併，pull 之後就會進到你的 checkout")) : []));
+  else if (p.branch && !p.landed?.at && (v.canLand || p.status === "done")) acts.push(...sure("pr", "開 PR", `把 ${p.branch} push 到 origin 並開 PR？這會離開你的電腦。`, () => planAct("/api/pr", { planId: p.id }, "已 push 並開了 PR，office 會接著追")));
+  acts.push(h("a", { class: "btn", href: `/review/${encodeURIComponent(p.id)}` }, "看完整改動"));
+  return [
+    h("div", { class: "planhead" }, h("h2", { title: p.title }, p.title), closeBtn(),
+      h("div", { class: "meta" }, h("span", { class: `chip ${live ? "c-plan" : p.landed?.at ? "c-check" : "c-dim"}` }, p.landed?.at ? "已 land" : PLAN_ST[p.status] ?? p.status),
+        h("span", {}, v.office ?? ""), h("span", {}, `${done}/${items.length}`), p.branch ? h("span", { style: "color:var(--dim)" }, p.branch) : null)),
+    h("div", { class: "planview" },
+      items.length ? segments({ items: items.map((i) => ({ status: i.status })) }) : null,
+      v.landBlocked ? h("div", { class: "banner" }, v.landBlocked) : null,
+      ...items.map(item),
+      files.length ? h("div", { class: "sec" }, `改了什麼 · ${t.files} 個檔案 +${t.add} −${t.del}${t.flagged ? ` · ${t.flagged} 個要留意` : ""}`) : null,
+      files.some((x) => !x.clean) ? h("div", { class: "banner" }, "跟你現在的 checkout 有衝突") : null,
+      files.length ? h("div", { class: "files" }, files.slice(0, 60).map((x) => h("div", {}, h("span", { class: "f" }, x.path, x.flags.length ? " ⚑" : ""), h("span", { class: "a" }, `+${x.add}`), h("span", { class: "d" }, `−${x.del}`)))) : null,
+      files.length > 60 ? h("div", { class: "ro" }, `還有 ${files.length - 60} 個檔案，在完整改動裡`) : null),
+    h("div", { class: "planacts" }, acts),
+  ];
+}
+
+// ---- the conversation: what you asked the front desk and the leads, and their answers ----
+function openChat() { S.focus = { kind: "chat", office: null, replying: null, shown: 30 }; render(); }
+function viewChat(f) {
+  const st = S.state; if (!st) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "meta" }, "讀取中…"), closeBtn())];
+  const emps = new Map(st.employees.map((e) => [e.id, e]));
+  const lead = (t) => (t.assigneeRole ? t.assigneeRole !== "worker" : emps.get(t.assigneeId)?.role !== "worker");
+  const officeOfT = (t) => emps.get(t.assigneeId)?.officeId ?? "main";
+  const all = st.tasks.filter((t) => t.createdBy === "user" && lead(t) && t.status !== "cancelled");
+  const offices = [...new Set(all.map(officeOfT))].map((id) => (st.offices ?? []).find((o) => o.id === id)).filter(Boolean);
+  const list = all.filter((t) => !f.office || officeOfT(t) === f.office).sort((a, b) => a.createdAt - b.createdAt);
+  const shown = list.slice(-f.shown);
+  const at = (ms) => new Date(ms).toLocaleString("zh-TW", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const msgs = [];
+  if (list.length > shown.length) msgs.push(h("button", { class: "btn sm", style: "align-self:center", onclick: () => { f.shown += 30; render(); } }, "更早的對話"));
+  for (const t of shown) {
+    const e = emps.get(t.assigneeId), name = e?.name ?? "（已離開）";
+    msgs.push(h("div", { class: "msg me" }, h("div", { class: "bub" }, h("span", { class: "ro" }, `你 → ${name} · ${at(t.createdAt)}`), h("div", { class: "txt" }, t.body || t.title))));
+    const going = t.status === "running" || t.status === "queued" || t.status === "assigned";
+    const answer = t.summary || (going ? null : t.status === "failed" ? "沒有做完" : null);
+    if (!answer && !going) continue;
+    const replying = f.replying === t.id;
+    const box = replying ? h("textarea", { rows: 2, id: "replybox", placeholder: `回 ${name}…` }) : null;
+    const send = async () => {
+      const text = $("replybox").value.trim(); if (!text) return $("replybox").focus();
+      try { await api("/api/instruct", { text, replyTo: { task: t.id } }); f.replying = null; toast(`回給 ${name} 了`); load(["state"]); } catch (err) { toast(err.message); }
+    };
+    const m = e ? everyone().find((x) => x.id === e.id) ?? { id: e.id, seed: e.seed ?? e.id, platform: e.platform, state: "idle" } : null;
+    msgs.push(h("div", { class: "msg" }, m ? face(m, { badge: false }) : h("span"),
+      h("div", { class: "bub" }, h("span", { class: "ro" }, `${name} · ${going ? "處理中…" : at(t.updatedAt)}`),
+        answer ? h("div", { class: "txt" }, answer) : null,
+        !going && !replying ? h("button", { class: "btn sm", style: "align-self:flex-start", onclick: () => { f.replying = t.id; render(); $("replybox")?.focus(); } }, "回覆") : null,
+        replying ? h("div", { class: "reply" }, box, h("button", { class: "btn sm primary", onclick: send }, "送出"), h("button", { class: "btn sm", onclick: () => { f.replying = null; render(); } }, "取消")) : null)));
+  }
+  if (!list.length) msgs.push(h("div", { class: "empty" }, h("b", {}, "還沒有對話"), "在交辦框說一件事，前台或 lead 的回覆會出現在這裡"));
+  const pick = (id, label) => h("button", { class: f.office === id ? "on" : "", onclick: () => { f.office = id; render(); } }, label);
+  return [
+    h("div", { class: "who-head" }, h("div", {}), h("div", { class: "nm" }, h("span", {}, "對話")), h("div", { class: "btns" }, closeBtn()),
+      offices.length > 1 ? h("div", { class: "meta" }, h("div", { class: "chatfilter" }, pick(null, "全部"), ...offices.map((o) => pick(o.id, o.name)))) : h("div", { class: "meta" }, "你和前台、各 lead")),
+    h("div", { class: "chat", id: "chatlist" }, msgs),
+  ];
+}
+
 function viewFocus() {
   const f = S.focus;
   if (!f) return [h("div", { class: "hint" }, h("div", {}, h("div", { style: "font-size:14px;color:var(--muted);margin-bottom:6px" }, "點平面圖上的人或右邊的回報"), "會在這裡打開"))];
-  return f.kind === "person" ? viewPerson(f) : viewReport(f);
+  return f.kind === "person" ? viewPerson(f) : f.kind === "plan" ? viewPlan(f) : f.kind === "chat" ? viewChat(f) : viewReport(f);
 }
+
+// ---- ⌘K: find a person, a plan or an action by typing ----
+const K = { open: false, q: "", at: 0 };
+function paletteOptions() {
+  const q = K.q.trim().toLowerCase(), has = (...t) => !q || t.some((x) => String(x ?? "").toLowerCase().includes(q));
+  const out = [];
+  const b = S.state ? board() : null;
+  for (const m of b ? everyone(b) : []) if (has(m.name, m.task?.title)) out.push({ grp: "人", el: [face(m, { badge: false }), m.name, m.tag ? h("span", { class: `chip ${tagClass(m)}` }, m.tag) : null, h("span", { class: "ro" }, m.task?.title ?? "")], run: () => openPerson(m.id) });
+  for (const p of (S.state?.plans ?? []).filter((x) => LIVE.has(x.status) || x.updatedAt > Date.now() - 14 * 864e5)) if (has(p.title)) out.push({ grp: "計畫", el: [p.title, h("span", { class: "ro" }, PLAN_ST[p.status] ?? p.status)], run: () => openPlan(p.id) });
+  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定 · 連線與 plugin", () => location.assign("/connect")], ["完整版", () => location.assign("/")]];
+  for (const [label, run] of acts) if (has(label)) out.push({ grp: "動作", el: [label], run });
+  return out.slice(0, 40);
+}
+function drawPalette() {
+  const pal = $("palette"), scrim = $("palscrim");
+  pal.hidden = scrim.hidden = !K.open;
+  if (!K.open) return;
+  const opts = paletteOptions();
+  K.at = Math.min(K.at, Math.max(0, opts.length - 1));
+  let input = pal.querySelector("input");
+  if (!input) {
+    input = h("input", { type: "text", placeholder: "找人、計畫或動作…", "aria-label": "指令面板", autocomplete: "off", spellcheck: "false" });
+    input.addEventListener("input", () => { K.q = input.value; K.at = 0; drawPalette(); });
+    input.addEventListener("keydown", (e) => {
+      const n = paletteOptions().length;
+      if (e.key === "ArrowDown") { e.preventDefault(); K.at = (K.at + 1) % Math.max(n, 1); drawPalette(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); K.at = (K.at - 1 + n) % Math.max(n, 1); drawPalette(); }
+      else if (e.key === "Enter") { e.preventDefault(); pickPalette(K.at); }
+      else if (e.key === "Escape") { e.preventDefault(); closePalette(); }
+    });
+    pal.replaceChildren(input, h("div", { class: "opts" }));
+  }
+  let grp = null;
+  const rows = [];
+  opts.forEach((o, i) => {
+    if (o.grp !== grp) { grp = o.grp; rows.push(h("div", { class: "grp" }, grp)); }
+    rows.push(h("div", { class: `opt${i === K.at ? " on" : ""}`, onmousemove: () => { if (K.at !== i) { K.at = i; drawPalette(); } }, onclick: () => pickPalette(i) }, ...o.el.filter(Boolean)));
+  });
+  if (!opts.length) rows.push(h("div", { class: "ro", style: "padding:10px" }, "沒有符合的"));
+  pal.querySelector(".opts").replaceChildren(...rows);
+  pal.querySelector(".opt.on")?.scrollIntoView({ block: "nearest" });
+}
+function openPalette() { K.open = true; K.q = ""; K.at = 0; $("palette").replaceChildren(); drawPalette(); $("palette").querySelector("input").focus(); }
+function closePalette() { K.open = false; drawPalette(); }
+function pickPalette(i) { const o = paletteOptions()[i]; closePalette(); o?.run(); }
+$("palscrim").addEventListener("click", closePalette);
+addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); K.open ? closePalette() : openPalette(); } });
 
 // ---- push: what waits on you reaches this device while no page is open (push.ts, /sw.js) ----
 const P = { state: "unknown", reg: null, sub: null, key: null, menu: false, busy: false };
@@ -580,11 +842,12 @@ const TABS = [["board", "工作中"], ["needs", "待辦"], ["ask", "交辦"], ["
 function drawNav() {
   const badge = (k) => (k === "needs" && S.needs.length ? h("span", { class: "badge" }, String(S.needs.length)) : null);
   const tab = (k, label) => h("button", { class: S.tab === k ? "on" : "", "data-tab": k, onclick: () => go(k) }, icon(I[k]), label, badge(k));
-  // 對話 and 設定 still live on the full office page; they move here in the next stages.
-  const away = (label, ic, href) => h("a", { href, title: `${label}（在完整版）` }, icon(I[ic]), label);
+  // 設定 is the Connect page for now: connections and plugins.
+  const away = (label, ic, href) => h("a", { href, title: label }, icon(I[ic]), label);
   $("nav").replaceChildren(h("div", { class: "mark", "aria-hidden": "true" }, "A"),
-    ...TABS.slice(0, 3).map(([k, l]) => tab(k, l)), away("對話", "chat", "/"), tab("plan", "計畫"),
-    h("div", { class: "spacer" }), away("設定", "gear", "/"));
+    ...TABS.slice(0, 3).map(([k, l]) => tab(k, l)),
+    h("button", { class: S.focus?.kind === "chat" ? "on" : "", "data-tab": "chat", onclick: openChat }, icon(I.chat), "對話"), tab("plan", "計畫"),
+    h("div", { class: "spacer" }), h("button", { title: "指令面板（⌘K）", onclick: openPalette }, h("span", { class: "kbd" }, "⌘K")), away("設定", "gear", "/connect"));
   $("tabbar").replaceChildren(...TABS.map(([k, l]) => tab(k, l)), away("完整版", "out", "/"));
 }
 
@@ -620,7 +883,16 @@ function render() {
   }
 
   const fb = $("focusbody");
-  if (!typingIn(fb)) { fb.replaceChildren(...viewFocus()); drawScreen(); }
+  if (!(S.focus?.kind === "person" && S.focus.live && S.focus.id === T.id)) closeTerm();
+  if (!typingIn(fb)) {
+    // The plan and the conversation scroll on their own: drawn again, each stays where it was (the conversation at its end if it was there).
+    const was = fb.querySelector(".planview, .chat"), top = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
+    const key = S.focus ? `${S.focus.kind}:${S.focus.id ?? S.focus.office ?? ""}` : "", same = fb.dataset.key === key;
+    fb.dataset.key = key;
+    fb.replaceChildren(...viewFocus()); drawScreen();
+    const now = fb.querySelector(".planview, .chat");
+    if (now) now.scrollTop = now.classList.contains("chat") && (atEnd || !same) ? now.scrollHeight : same ? top : 0;
+  }
   const opened = !!S.focus;
   $("focus").classList.toggle("open", opened);
   $("scrim").classList.toggle("open", opened && !wide.matches);
