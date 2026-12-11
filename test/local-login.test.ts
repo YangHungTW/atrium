@@ -115,7 +115,7 @@ async function serve(t: { after: (fn: () => Promise<void> | void) => void }) {
     headers: { ...(opts.body === undefined ? {} : { "content-type": "application/json" }), ...(opts.cookie ? { cookie: opts.cookie } : {}), ...(opts.headers ?? {}) },
     ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
   });
-  return { hub, login, port, opened, ask };
+  return { hub, login, port, opened, ask, data };
 }
 
 /** What decides, each as a page or a program on this computer would ask it. */
@@ -219,7 +219,38 @@ test("through a tunnel or proxy on this computer: connecting and a code are refu
   assert.equal(opened.length, 0);
   const cookie = `atrium_here_${port}=${login.useCode(login.newCode())}`;
   assert.equal((await ask("POST", "/api/settings", { body: { language: "zh-TW" }, cookie })).status, 200, "straight, it signs in");
-  assert.equal((await ask("POST", "/api/settings", { body: { language: "en" }, cookie, headers: via })).status, 401, "through a proxy, it does not");
+  const through = await ask("POST", "/api/settings", { body: { language: "en" }, cookie, headers: via });
+  assert.equal(through.status, 403, "through a proxy, it does not");
+  assert.equal((await through.json() as any).why, "proxy");
+});
+
+test("the password does not sign in through a tunnel on this computer: 403 proxy, no cookie, no wrong guess counted, and its session would not count either", async (t) => {
+  const { login, ask, data } = await serve(t);
+  login.setPassword("correct horse battery");
+  const here = () => JSON.parse(readFileSync(join(data, "login.json"), "utf8")).tries?.owner?.here;
+  for (const via of [{ "x-forwarded-for": "203.0.113.9" }, { "cf-connecting-ip": "203.0.113.9" }, { "x-forwarded-proto": "https" }]) {
+    for (const password of ["correct horse battery", "a wrong guess!!"]) {
+      const r = await ask("POST", "/api/login", { body: { password }, headers: via });
+      assert.equal(r.status, 403, JSON.stringify(via));
+      assert.equal((await r.json() as any).why, "proxy");
+      assert.equal(r.headers.get("set-cookie"), null, "no cookie");
+    }
+  }
+  assert.equal(here(), undefined, "no wrong guess was counted for this computer");
+  assert.equal(login.mustWait({ here: true }), 0);
+  // A password session made on this computer itself does not make a tunnel this computer.
+  const ok = await ask("POST", "/api/login", { body: { password: "correct horse battery" } });
+  assert.equal(ok.status, 200, "straight, the password signs in as before");
+  const cookie = /atrium_session=[^;]+/.exec(ok.headers.get("set-cookie") ?? "")?.[0] ?? assert.fail("a session cookie");
+  assert.match(ok.headers.get("set-cookie")!, /Max-Age=/);
+  assert.equal((await ask("POST", "/api/settings", { body: { language: "zh-TW" }, cookie })).status, 200, "straight, the session decides");
+  assert.equal((await (await ask("GET", "/api/login", { cookie })).json() as any).signedIn, true);
+  for (const via of [{ "x-forwarded-for": "203.0.113.9" }, { "cf-connecting-ip": "203.0.113.9" }, { "x-forwarded-proto": "https" }]) {
+    const r = await ask("POST", "/api/settings", { body: { language: "en" }, cookie, headers: via });
+    assert.equal(r.status, 403, JSON.stringify(via));
+    assert.equal((await r.json() as any).why, "proxy");
+    assert.equal((await (await ask("GET", "/api/login", { cookie, headers: via })).json() as any).signedIn, false, "not signed in through it");
+  }
 });
 
 // ---- when the hub starts: this computer's browser opened with a code (ATRIUM_LOGIN_OPEN) ----
@@ -285,4 +316,16 @@ test("from outside, five wrong passwords answer 429, the right one too, while th
   assert.equal(signed.status, 200, "this computer signs in all the same");
   assert.match(signed.headers.get("set-cookie") ?? "", /^atrium_session=/);
   assert.equal((await signIn(awayBase, "correct horse", twoStep.backup[5])).status, 429, "signing in here does not end the wait outside");
+});
+
+test("opened but two-step verification not bound yet: the switch is on and says it waits for two-step verification, not that only this computer can", () => {
+  const page = readFileSync(join(import.meta.dirname, "../src/hub/office.html"), "utf8");
+  const line = /h\("span", \{ class: "grow" \}, l\.open \? [^\n]*/.exec(page)?.[0] ?? assert.fail("the switch's words");
+  const said = (l: { open: boolean; wanted: boolean; hasPassword: boolean }) => new Function("l", `return (${line.replace(/^h\("span", \{ class: "grow" \}, /, "").replace(/\),$/, "")});`)(l) as string;
+  const waiting = said({ open: false, wanted: true, hasPassword: true });
+  assert.match(waiting, /two-step verification/);
+  assert.equal(said({ open: false, wanted: false, hasPassword: true }), "Only this computer can open the office");
+  assert.equal(said({ open: true, wanted: true, hasPassword: true }), "Computers on this network can open the office, with the password");
+  const i18n = readFileSync(join(import.meta.dirname, "../src/hub/i18n.js"), "utf8");
+  assert.ok(i18n.includes(`${JSON.stringify(waiting)}: "已開放，但要先在下面綁定兩步驟驗證，其他電腦才能登入"`), "said in Chinese too");
 });

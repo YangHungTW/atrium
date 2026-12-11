@@ -135,11 +135,11 @@ test("trusting is done on this computer: from the NAS or through a proxy it is 4
       assert.equal(r.status, 403);
       assert.equal(r.json.why, "local-only");
     }
-    // On this computer, but through a proxy (its headers, or another host): refused the same.
+    // On this computer, but through a proxy (its headers, or another host): refused too, as proxy, like everything that decides through one.
     for (const q of [{ headers: { "x-forwarded-for": "203.0.113.9" } }, { host: `localhost:${PORT}`, headers: { "x-forwarded-host": "office.example" } }]) {
       const r = await ask(server, { path: "/api/settings", from: "127.0.0.1", body: { officeTrust: [atrium, pi, nas] }, ...q });
       assert.equal(r.status, 403, JSON.stringify(q));
-      assert.equal(r.json.why, "local-only");
+      assert.equal(r.json.why, "proxy");
     }
     assert.equal(hub.settings.officeTrust, undefined, "nothing changed");
 

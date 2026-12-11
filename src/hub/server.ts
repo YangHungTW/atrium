@@ -406,7 +406,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
    * through a tunnel or proxy on it), or by the password's session, however it came.
    */
   const signedHere = (req: IncomingMessage): boolean =>
-    (!viaProxy(req) && login.signedInHere(cookieOf(req.headers.cookie, hereCookie(req)))) || login.signedInHere(cookieOf(req.headers.cookie, SESSION_COOKIE));
+    // Through a tunnel or proxy on this computer it is not this computer, whatever session it holds:
+    // it would otherwise be signed in with the password alone, without two-step verification.
+    !viaProxy(req) && (login.signedInHere(cookieOf(req.headers.cookie, hereCookie(req))) || login.signedInHere(cookieOf(req.headers.cookie, SESSION_COOKIE)));
   /**
    * Whether a request from this computer decides something, and so needs a session: every POST
    * and DELETE, an agent's terminal and an attachment. Not the agents' own office tools (they
@@ -676,6 +678,11 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if (req.method === "POST" && url.pathname.startsWith("/api/login/here") && viaProxy(req)) return json(res, 403, { error: "this computer's browser signs in on this computer itself", why: "proxy" });
         // Who is let in, the password and two-step verification: not through a tunnel on this computer either.
         if (req.method === "POST" && setsLogin(url) && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
+        // The password signs in on this computer itself, not through a tunnel on it: from there it would sign in without
+        // two-step verification, and its wrong guesses would lock out this computer's own sign-in. Nothing is counted.
+        if (req.method === "POST" && url.pathname === "/api/login" && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
+        // What decides is not done through a tunnel on this computer, whatever session it holds (see signedHere).
+        if (decides(req, url) && viaProxy(req)) return json(res, 403, { ...onlyHere(req, url), why: "proxy" });
         // On this computer too, what decides is the user's, in a browser signed in: not a program that happens to run here.
         if (localAuth === "session" && decides(req, url) && !signedHere(req)) return json(res, 401, { error: "sign in on this computer first: open the office here, or sign in with the password", why: "here" });
         if (req.method === "GET" && url.pathname === "/login") return void loginPage(res);

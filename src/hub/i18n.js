@@ -211,7 +211,7 @@ const I18N = (() => {
     "Other computers": "其他電腦",
     "You are signed in from another computer. Who is let in, and the password, are set on the computer the office runs on.": "你是從另一台電腦登入的。誰能進來、密碼是什麼，要在辦公室所在的那台電腦上設定。",
     "At least 10 characters.": "至少 10 個字元。", "Password changed. Everyone signed in elsewhere is signed out.": "密碼已變更。其他地方登入的人都已被登出。", "Password set.": "密碼已設定。",
-    "Computers on this network can open the office, with the password": "這個網路上的電腦可以用密碼打開辦公室", "Only this computer can open the office": "只有這台電腦能打開辦公室",
+    "Computers on this network can open the office, with the password": "這個網路上的電腦可以用密碼打開辦公室", "Only this computer can open the office": "只有這台電腦能打開辦公室", "Opened, but other computers can sign in only once two-step verification is bound below": "已開放，但要先在下面綁定兩步驟驗證，其他電腦才能登入",
     "Set a password first.": "先設定密碼。",
     "Let other computers on this network open the office, with the password? Whoever signs in can have agents run commands on this computer.": "讓這個網路上的其他電腦用密碼打開辦公室？登入的人可以讓 agent 在這台電腦上執行指令。",
     "Open to the network.": "已對網路開放。", "Closed. Everyone elsewhere is signed out.": "已關閉。其他地方的人都已被登出。",

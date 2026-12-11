@@ -3679,7 +3679,7 @@ function otherComputers() {
   return [
     h("h3", {}, "Other computers"),
     h("div", { class: "line" },
-      h("span", { class: "grow" }, l.open ? "Computers on this network can open the office, with the password" : "Only this computer can open the office"),
+      h("span", { class: "grow" }, l.open ? "Computers on this network can open the office, with the password" : l.wanted && l.hasPassword ? "Opened, but other computers can sign in only once two-step verification is bound below" : "Only this computer can open the office"),
       toggle(l.wanted, async (v) => { if (v && !l.hasPassword) return toast("Set a password first.", true); if (!v || await ask("Let other computers on this network open the office, with the password? Whoever signs in can have agents run commands on this computer.")) set({ open: v }, v ? "Open to the network." : "Closed. Everyone elsewhere is signed out."); }, l.wanted ? "on" : "off")),
     h("div", { class: "row" },
       field("login-pw", h("input", { class: "wide", type: "password", autocomplete: "new-password", placeholder: l.hasPassword ? "a new password (at least 10 characters)" : "choose a password (at least 10 characters)", onkeydown: (e) => { if (e.key === "Enter") save(); } })),

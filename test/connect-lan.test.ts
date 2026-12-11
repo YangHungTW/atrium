@@ -394,8 +394,11 @@ test("this computer itself does as before, signed in to nothing", async () => {
     assert.equal(r.status, 200);
     assert.equal(r.json.local, true);
     assert.deepEqual(w.grants(), [w.trading.id]);
-    // The headers of a tunnel change nothing for what comes in over loopback: that was so before.
-    assert.equal((await ask(w.server, { path: "/api/connections/update", from: "127.0.0.1", host, headers: { "x-forwarded-proto": "https" }, body: { id: w.line.id, offices: [] } })).status, 200);
+    // Through a tunnel on this computer (its headers) it is not this computer: deciding is refused as proxy, and nothing changes.
+    const tunnel = await ask(w.server, { path: "/api/connections/update", from: "127.0.0.1", host, headers: { "x-forwarded-proto": "https" }, body: { id: w.line.id, offices: [] } });
+    assert.equal(tunnel.status, 403);
+    assert.equal(tunnel.json.why, "proxy");
+    assert.deepEqual(w.grants(), [w.trading.id]);
     assert.equal((await ask(w.server, { path: "/api/connections/test", from: "127.0.0.1", host, body: { id: w.line.id } })).status, 200);
     assert.equal((await ask(w.server, { path: "/api/login/set", from: "127.0.0.1", host, body: {} })).status, 200);
     // A host that is not one of its names is refused as ever, also this computer's address on the network.
