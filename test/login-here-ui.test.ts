@@ -40,6 +40,8 @@ async function signInPage(address: string, routes: Record<string, Answer | (() =
   els.main = el("main"); els.main.hidden = true;
   // Setting up two-step verification: hidden until the hub says it must come first.
   for (const id of ["setup", "set-pw", "newpw", "set-pw-go", "bind", "uri", "secret", "copy-uri", "copy-secret", "bindcode", "bind-go", "backup", "codes", "copy-codes", "done"]) els[id] = el(id, words(id));
+  // Where the QR code of the link goes (none here: this stand-in page has no QR generator loaded).
+  els.qr = Object.assign(el("qr"), { kids: [] as unknown[], replaceChildren(...k: unknown[]) { this.kids = k; } });
   for (const id of ["here", "or", "code", "setup", "set-pw", "bind", "backup"]) els[id].hidden = true;
   const location = { pathname: url.pathname, search: url.search, hash: url.hash, replace: (u: string) => { went.push(u); log.push(`go ${u}`); } };
   const history = { replaceState: (_s: unknown, _t: string, u: string) => { const n = new URL(u, "http://127.0.0.1:4801"); Object.assign(location, { pathname: n.pathname, search: n.search, hash: n.hash }); log.push(`address ${u}`); } };

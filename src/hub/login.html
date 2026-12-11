@@ -35,6 +35,7 @@ button:disabled { opacity: .6; }
 #setup li { margin-bottom: 6px; }
 #setup code, #setup pre { display: block; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
 #setup button.quiet { background: transparent; color: var(--accent); margin-bottom: 12px; }
+#setup .qr { display: block; width: 220px; height: 220px; margin: 0 auto 12px; border-radius: 8px; }
 #setup .lbl { font-size: 13px; color: var(--muted); margin: 0 0 4px; }
 </style>
 </head>
@@ -51,9 +52,10 @@ button:disabled { opacity: .6; }
     </div>
     <div id="bind" hidden>
       <ol>
-        <li>In an authenticator app (1Password, Google Authenticator, …), add a one-time password with this link or this key.</li>
+        <li>In an authenticator app (1Password, Google Authenticator, …), add a one-time password: scan this code with the phone, or use the link or the key.</li>
         <li>Type the 6-digit code it shows.</li>
       </ol>
+      <div id="qr"></div>
       <p class="lbl">Link</p>
       <code id="uri"></code>
       <button id="copy-uri" class="quiet" type="button">Copy the link</button>
@@ -78,6 +80,7 @@ button:disabled { opacity: .6; }
   <div id="err" role="alert"></div>
 </main>
 <script src="/i18n.js"></script>
+<script src="/vendor/qrcode/qrcodegen.js"></script>
 <script>
 "use strict";
 // The page is written in English; each text is put in the language in use.
@@ -159,12 +162,32 @@ async function goOn(view) {
   bind();
 }
 
+/**
+ * A QR code of `text` as an SVG drawn here (vendor/qrcode, Nayuki's generator): black on white with
+ * its quiet zone, whatever the theme, so that a phone's camera reads it. Undefined: no generator.
+ */
+function qrSvg(text, label) {
+  if (typeof qrcodegen === "undefined") return undefined;
+  const qr = qrcodegen.QrCode.encodeText(text, qrcodegen.QrCode.Ecc.MEDIUM), quiet = 4, n = qr.size + quiet * 2;
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
+  for (const [k, v] of Object.entries({ class: "qr", viewBox: `0 0 ${n} ${n}`, role: "img", "aria-label": label, "shape-rendering": "crispEdges" })) svg.setAttribute(k, v);
+  let d = "";
+  for (let y = 0; y < qr.size; y++) for (let x = 0; x < qr.size; x++) if (qr.getModule(x, y)) d += `M${x + quiet} ${y + quiet}h1v1h-1z`;
+  const bg = document.createElementNS(NS, "rect"), dots = document.createElementNS(NS, "path");
+  for (const [k, v] of Object.entries({ width: n, height: n, fill: "#fff" })) bg.setAttribute(k, v);
+  dots.setAttribute("d", d); dots.setAttribute("fill", "#000");
+  svg.append(bg, dots);
+  return svg;
+}
+
 /** Begins binding: the secret for the app, then its first code; on the backup codes once that holds. */
 async function bind() {
   const r = await post("/api/login/two-step/start").catch(() => null);
   if (!r?.ok) return say(r?.d.error || "That did not work.", true);
   $("bind").hidden = false;
   $("uri").textContent = r.d.uri;
+  const qr = qrSvg(r.d.uri, tr("QR code of the link for the authenticator app"));
+  $("qr").replaceChildren(...(qr ? [qr] : []));
   $("secret").textContent = r.d.secret;
   const copied = (text) => navigator.clipboard?.writeText(text).then(() => say("Copied."), () => say("Select it and copy it.", true));
   $("copy-uri").onclick = () => copied(r.d.uri);

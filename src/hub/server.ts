@@ -82,8 +82,9 @@ const UI_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8",
 const UI_PAGES: Record<string, string> = { "/ui/kit": join(UI_DIR, "kit.html"), "/ui/mock": join(UI_DIR, "mock.html") };
 const LOGIN_PAGE = join(here, "login.html");
 // What lets a phone keep the office on its home screen as an app: the mark, in the sizes the
-// systems ask for, and the manifest. They say nothing about the office, so they need no session.
-const APP_FILES: Record<string, string> = { "/icon.svg": "image/svg+xml", "/icon-loading.svg": "image/svg+xml", "/icon-180.png": "image/png", "/icon-192.png": "image/png", "/icon-512.png": "image/png" };
+// systems ask for, and the manifest; and the QR code generator the sign-in page draws the
+// authenticator app's link with. They say nothing about the office, so they need no session.
+const APP_FILES: Record<string, string> = { "/icon.svg": "image/svg+xml", "/icon-loading.svg": "image/svg+xml", "/icon-180.png": "image/png", "/icon-192.png": "image/png", "/icon-512.png": "image/png", "/vendor/qrcode/qrcodegen.js": "text/javascript; charset=utf-8" };
 /** Where iOS looks for the home-screen picture by itself, whatever the page says. */
 const APP_ALIASES: Record<string, string> = { "/apple-touch-icon.png": "/icon-180.png", "/apple-touch-icon-precomposed.png": "/icon-180.png" };
 const MANIFEST = JSON.stringify({
@@ -937,6 +938,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       }
       if (req.method === "GET" && url.pathname.startsWith("/vendor/")) {
         // What the pages draw with: the terminal emulator (vendor/xterm) and the avatars (vendor/dicebear), a file by its plain name.
+        // (The QR codes, vendor/qrcode, are one of the files the sign-in page needs: served before signing in, with the icons.)
         const name = /^\/vendor\/(xterm|dicebear)\/([a-z-]+\.(js|css))$/.exec(url.pathname);
         const file = name && join(VENDOR, name[1], name[2]);
         if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "not found" });

@@ -588,6 +588,8 @@ dialog.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowr
 .loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12vh 16px; color: var(--muted); font-size: 13px; }
 .loading img { display: block; }
 .page > .loading { grid-column: 1 / -1; }
+/* The authenticator app's link as a QR code: black on white in either theme, so that a camera reads it. */
+svg.qr { display: block; width: 200px; height: 200px; margin: 10px 0; border-radius: 8px; }
 </style>
 <link rel="stylesheet" href="/vendor/xterm/xterm.css">
 </head>
@@ -598,6 +600,7 @@ dialog.look .name { overflow: hidden; text-overflow: ellipsis; white-space: nowr
 <div id="app"><div class="page"><div class="loading"><img src="/icon-loading.svg" width="84" height="84" alt=""><div>Loading…</div></div></div></div>
 <div id="toast"></div>
 <script src="/i18n.js"></script>
+<script src="/vendor/qrcode/qrcodegen.js"></script>
 <script src="/office-scene.js"></script>
 <script src="/vendor/xterm/xterm.js"></script>
 <script src="/vendor/xterm/addon-fit.js"></script>
@@ -3679,6 +3682,24 @@ function otherComputers() {
   ];
 }
 
+/**
+ * A QR code of `text` as an SVG drawn here (vendor/qrcode, Nayuki's generator): black on white with
+ * its quiet zone, whatever the theme, so that a phone's camera reads it. Undefined: no generator.
+ */
+function qrSvg(text, label) {
+  if (typeof qrcodegen === "undefined") return undefined;
+  const qr = qrcodegen.QrCode.encodeText(text, qrcodegen.QrCode.Ecc.MEDIUM), quiet = 4, n = qr.size + quiet * 2;
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
+  for (const [k, v] of Object.entries({ class: "qr", viewBox: `0 0 ${n} ${n}`, role: "img", "aria-label": label, "shape-rendering": "crispEdges" })) svg.setAttribute(k, v);
+  let d = "";
+  for (let y = 0; y < qr.size; y++) for (let x = 0; x < qr.size; x++) if (qr.getModule(x, y)) d += `M${x + quiet} ${y + quiet}h1v1h-1z`;
+  const bg = document.createElementNS(NS, "rect"), dots = document.createElementNS(NS, "path");
+  for (const [k, v] of Object.entries({ width: n, height: n, fill: "#fff" })) bg.setAttribute(k, v);
+  dots.setAttribute("d", d); dots.setAttribute("fill", "#000");
+  svg.append(bg, dots);
+  return svg;
+}
+
 /** Two-step verification being bound: the secret and link for the app; once bound, the backup codes, shown this once. */
 let twoStepNow = null;
 /**
@@ -3698,7 +3719,8 @@ function twoStepPart(l) {
     const bindIt = () => { const code = typed("two-step-code"); if (!code) return toast("Type the code the app shows.", true); act(async () => { twoStepNow = { backup: (await api("/api/login/two-step/finish", { code })).backup }; clear("two-step-code"); }, "Two-step verification is on. Everyone signed in elsewhere is signed out."); };
     return [h("div", { class: "line", style: "display:block" },
       h("strong", {}, "Set up two-step verification"),
-      h("div", { class: "muted small" }, "In an authenticator app on your phone (Google Authenticator, 1Password, …), add an account with this key, or open this link on the phone:"),
+      h("div", { class: "muted small" }, "In an authenticator app on your phone (Google Authenticator, 1Password, …), scan this code, or add an account with this key, or open this link on the phone:"),
+      qrSvg(twoStepNow.uri, tr("QR code of the link for the authenticator app")) || null,
       h("div", { class: "row" }, h("code", { class: "grow", style: "overflow-wrap:anywhere" }, twoStepNow.secret), h("button", { class: "small", onclick: () => copy(twoStepNow.secret) }, "Copy the key")),
       h("div", { class: "row" }, h("code", { class: "grow", style: "overflow-wrap:anywhere" }, twoStepNow.uri), h("button", { class: "small", onclick: () => copy(twoStepNow.uri) }, "Copy the link")),
       h("div", { class: "muted small" }, "Then type the 6-digit code it shows:"),

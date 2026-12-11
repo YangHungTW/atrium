@@ -1,0 +1,5 @@
+Atrium's QR codes (the authenticator app's link when two-step verification is set up): Nayuki's QR
+Code generator library, https://github.com/nayuki/QR-Code-generator, file
+typescript-javascript/qrcodegen.ts (sha256 239c01a99206650266402e8fe5dd34739e7d4e7190df215412fa0d3e2365afa2),
+its types stripped by node:module stripTypeScriptTypes (mode "transform"); nothing else changed.
+MIT (see LICENSE). It only computes: no network, no DOM, no eval.
