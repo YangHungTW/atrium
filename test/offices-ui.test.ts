@@ -80,6 +80,10 @@ test("/app has the offices: each change goes to the hub, closing and letting go 
   assert.match(UI, /confirmIn\(f, `fire:\$\{e\.id\}`, /);
   assert.doesNotMatch(UI, /innerHTML|insertAdjacentHTML|\bconfirm\(/);
   assert.match(APP, /out\.push\(\.\.\.O\.groups\(row, grp\)\)/);
+  // another front desk: the one there goes first (the hub has one at a time), once it was asked; what goes with them is said before
+  assert.match(UI, /f\.sure === "swap" \? [^\n]*run\(started, fire, hire\(p\)\)/);
+  assert.match(UI, /confirmIn\(f, "leave", /);
+  assert.match(UI, /asks\.length \? part\("還沒回答的提問"/);
   // the limits it shows are the hub's
   assert.match(UI, /NAME_MAX = 40, GOAL_MAX = 2000/);
   const hub = file("hub.ts");

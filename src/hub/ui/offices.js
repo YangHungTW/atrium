@@ -1,5 +1,5 @@
 // /app's offices, in the focus area: opened, given projects, told what they are for, their duties
-// (a duty: a lasting task held by one agent), who is there, and closed.
+// (a duty: a lasting task held by one agent), who is there, and closed; and who is at the front desk.
 import { h } from "./dom.js";
 import { tr } from "./i18n.js";
 import { st, note, bad, line, part, field, focusKit } from "./focus.js";
@@ -178,7 +178,34 @@ export function officesUi(page) {
       kind === "main" ? null : closing(f, o))];
   }
 
-  /** The settings' group: every office, a duty under the office it is in. */
+  // ---- the front desk ----
+  const openDesk = () => open({ kind: "desk" }, ["office"], ["office"]);
+  /** Whoever is there, and someone new in their place: one goes, then the other is hired, as the hub has one front desk at a time. */
+  function viewDesk(f) {
+    if (!C.office) return [head("前台"), body(f, note("讀取中…"))];
+    const desk = C.office.desk, on = C.office.managerPlatforms;
+    const work = desk ? (S.state?.tasks ?? []).filter((t) => t.assigneeId === desk.id && (t.status === "running" || t.status === "queued")) : [], asks = desk ? (S.state?.questions ?? []).filter((q) => q.employeeId === desk.id) : [];
+    /** Posts one after the other; what stopped it is said, and who is there is read again whatever came of it. */
+    const run = async (said, ...calls) => {
+      f.note = null;
+      let gone = false;
+      await busyDo("focus", async () => { for (const [path, sent] of calls) { await api(path, sent); gone ||= path === "/api/fire"; } }, { said, fail: (m) => { f.note = gone ? `${desk.name} 離開了，但沒找到新的前台：${tr(m)}` : tr(m); } });
+      await loadSettings("office");
+    };
+    const hire = (p) => ["/api/hire", { platform: p.id, role: "desk" }], fire = ["/api/fire", { id: desk?.id }], started = "新的前台正在 Mac 的 terminal 裡啟動";
+    const none = note("沒有平台可以當前台，到設定的「AI 平台」打開一個，並讓它當主管。");
+    return [head("前台", desk ? h("span", {}, desk.name) : null), body(f,
+      h("div", { class: "conn" }, note("你說要做什麼，不用說是哪個專案；前台會找到對的 office 交過去。")),
+      !desk ? part("現在沒有前台", on.length ? line(h("span", { class: "note" }, "找一位："), on.map((p) => btn(p.label, () => run(started, hire(p)), "primary"))) : none) : [
+        part("換一位新的", note(`${desk.name} 的對話會結束；記憶、例行工作和已經交出去的工作都會留著。`),
+          work.length ? bad(`${desk.name} 手上還有 ${work.length} 件事，換人會取消：${work.map((t) => t.title).join("、")}。`) : null,
+          !on.length ? none : f.sure === "swap" ? [bad("確定要換嗎？選新前台用的平台："), line(on.map((p) => btn(p.label, () => { f.sure = null; void run(started, fire, hire(p)); }, "danger")), btn("取消", () => askIn(f, null)))]
+            : line(btn("換人", () => askIn(f, "swap"), "primary"))),
+        asks.length ? part("還沒回答的提問", note("換人或讓人離開後，這些提問會消失。"), asks.map((q) => h("pre", {}, q.text))) : null,
+        part("不要前台", f.sure === "leave" ? bad(`${desk.name} 離開後，你要自己選把事情交給哪個 office。`) : null, line(confirmIn(f, "leave", "確定讓前台離開", () => run(`${desk.name} 離開了`, fire)) ?? btn("讓前台離開", () => askIn(f, "leave"), "danger")))])];
+  }
+
+  /** The settings' group: the front desk, and every office, a duty under the office it is in. */
   function groups(row, grp) {
     const offices = all(), top = offices.filter((o) => !offices.some((x) => x.id === o.within)), names = new Map((C.projects?.projects ?? []).map((p) => [p.path, p.name]));
     const sub = (o) => ({
@@ -186,8 +213,9 @@ export function officesUi(page) {
       projects: () => o.projects.map((q) => names.get(q) ?? q.split("/").pop()).join("、") || "還沒有專案",
     })[kindOf(o)]();
     const one = (o, up) => row(up ? `${up.name} · ${o.name}` : o.name, sub(o), [o.manager ? st(`${o.manager}${o.workers ? ` +${o.workers}` : ""}`, "ok") : null, btn("管理", () => openOffice(o.id))]);
-    return [grp("Office", C.office ? top.flatMap((o) => [one(o), ...offices.filter((x) => x.within === o.id).map((x) => one(x, o))]) : null,
+    const desk = C.office?.desk;
+    return [grp("Office", C.office ? row("前台", desk ? "聽你說要做什麼，再交給對的 office" : "還沒有：有了前台，交辦時不用選 office", [desk ? st(desk.name, "ok") : null, btn(desk ? "管理" : "找一位", openDesk)]) : null, C.office ? top.flatMap((o) => [one(o), ...offices.filter((x) => x.within === o.id).map((x) => one(x, o))]) : null,
       row("新增 office", "給一組專案，或一件長期要做的事", btn("新增", () => openNewOffice(), "primary")))];
   }
-  return { openOffice, openNewOffice, groups, views: { office: viewOffice, newoffice: viewNew } };
+  return { openOffice, openNewOffice, openDesk, groups, views: { desk: viewDesk, office: viewOffice, newoffice: viewNew } };
 }
