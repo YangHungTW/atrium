@@ -155,3 +155,9 @@ test("/app names each of its files with its version, so that a browser that kept
   // And when the program does not run all the same, the cover says so and offers a way on.
   assert.ok(page.indexOf("頁面沒有完整載入") < page.indexOf('type="module"'));
 });
+
+test("a sheet on a phone ends where the screen does, its title has the width, and a thing asked opens at itself", () => {
+  assert.match(APP, /\.focus \{ top: 56px; height: auto; width: 100%;/, ".col is 100% high: from 56px down it would end under the screen");
+  assert.doesNotMatch(APP, /class: "who-head" \}, h\("div", \{\}\)/, "an empty first column left the title the narrow one");
+  assert.match(APP, /onclick: \(\) => openAsked\(p\.t\.id\)/);
+});

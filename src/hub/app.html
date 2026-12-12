@@ -100,6 +100,8 @@ textarea { resize: vertical; min-height: 40px; }
 .who-head .nm { font-size: 17px; font-weight: 600; display: flex; gap: 8px; align-items: center; min-width: 0; }
 .who-head .meta { font: 12px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who-head .btns { grid-row: span 3; display: flex; gap: 8px; align-self: start; }
+/* Nobody's face at its left: what it says has the width, and the line under it all of it. */
+.who-head.plain { grid-template-columns: minmax(0, 1fr) auto; } .who-head.plain .btns { grid-row: auto; } .who-head.plain .nm ~ .meta { grid-column: 1 / 3; }
 .focus .x { display: none; }
 .screen { flex: 1; min-height: 120px; margin: 12px 14px 0; border-radius: 8px; border: 1px solid var(--line); background: #04060b; color: #c5d3c8; font: 11.5px/1.5 var(--mono); padding: 10px 12px; overflow: auto; white-space: pre; }
 .screen.wrap { white-space: pre-wrap; word-break: break-all; }
@@ -318,8 +320,8 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .tabbar .on { color: var(--text); }
   .tabbar svg.i { width: 21px; height: 21px; }
   .tabbar .badge { top: 0; right: auto; left: 50%; margin-left: 5px; }
-  .focus { top: 56px; width: 100%; border-radius: 18px 18px 0 0; transform: translateY(105%); padding-bottom: env(safe-area-inset-bottom); }
-  .who-head .btns .btn span { display: none; }
+  .focus { top: 56px; height: auto; width: 100%; border-radius: 18px 18px 0 0; transform: translateY(105%); padding-bottom: env(safe-area-inset-bottom); }
+  .who-head .btns .btn span { display: none; } .who-head.plain { padding: 10px 14px; gap: 8px 12px; } .chat { padding: 14px; } .msg { max-width: 100%; }
   .needs-grid { grid-template-columns: minmax(0, 1fr); }
   .btn { min-height: 44px; }
   .btn.sm { min-height: 40px; }
@@ -719,7 +721,7 @@ function viewAsked() {
   const list = S.state ? conversation(S.state, { shown: 5 }).pieces.filter((p) => p.kind === "asked").reverse() : [];
   const how = { running: ["處理中", ""], queued: ["排隊中", ""], assigned: ["排隊中", ""], failed: ["沒有做完", "bad"], done: ["回覆了", "ok"] };
   return list.length ? [h("div", { class: "sec", style: "margin-top:8px" }, "最近交辦"), h("div", {}, list.map((p) => { const [word, tone] = how[p.t.status] ?? [p.t.status, ""];
-    return h("button", { class: "asked", type: "button", onclick: openChat }, h("div", { class: "w" }, h("div", {}, p.text.split("\n")[0] || p.t.title), h("div", { class: "ro" }, `${p.name} · ${dayTime(p.at)}`)), h("span", { class: `st ${tone}` }, word)); }))] : [];
+    return h("button", { class: "asked", type: "button", onclick: () => openAsked(p.t.id) }, h("div", { class: "w" }, h("div", {}, p.text.split("\n")[0] || p.t.title), h("div", { class: "ro" }, `${p.name} · ${dayTime(p.at)}`)), h("span", { class: `st ${tone}` }, word)); }))] : [];
 }
 /** Wide: under the focus area. Otherwise: the 交辦 tab. */
 function placeComposer() {
@@ -824,7 +826,7 @@ const closeBtn = () => h("button", { class: "btn sm x", "aria-label": "關閉", 
 
 function viewPerson(f) {
   const b = board(), m = everyone(b).find((x) => x.id === f.id);
-  if (!m) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "meta" }, "這個人已經不在 office 了"), closeBtn())];
+  if (!m) return [h("div", { class: "who-head plain" }, h("div", { class: "meta" }, "這個人已經不在 office 了"), closeBtn())];
   const office = [...b.offices, ...b.quiet].find((c) => c.members.includes(m));
   const say = h("textarea", { rows: 1, placeholder: `對 ${m.name} 說…`, id: "say" });
   const talk = async () => {
@@ -864,7 +866,7 @@ async function dealtWith(r) {
 }
 function viewReport(f) {
   const r = allReports().find((x) => x.id === f.id);
-  if (!r) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "meta" }, "這則回報不在最近的清單裡了"), closeBtn())];
+  if (!r) return [h("div", { class: "who-head plain" }, h("div", { class: "meta" }, "這則回報不在最近的清單裡了"), closeBtn())];
   const bad = troubleOf(r);
   return [
     h("div", { class: "who-head" }, faceOf(r),
@@ -885,8 +887,8 @@ const PLAN_ST = { proposed: "等你核准", running: "進行中", gating: "跑 g
 
 function viewPlan(f) {
   const v = f.review;
-  if (!v) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "nm" }, "計畫"), closeBtn()), loading("讀取計畫中…")];
-  if (v.error) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "meta" }, v.error), closeBtn())];
+  if (!v) return [h("div", { class: "who-head plain" }, h("div", { class: "nm" }, "計畫"), closeBtn()), loading("讀取計畫中…")];
+  if (v.error) return [h("div", { class: "who-head plain" }, h("div", { class: "meta" }, v.error), closeBtn())];
   const p = v.plan, items = v.items, done = items.filter((i) => i.status === "done").length, t = v.totals;
   const live = LIVE.has(p.status);
   const item = (i) => {
@@ -933,14 +935,20 @@ function viewPlan(f) {
 }
 
 // ---- the conversation: what you asked the front desk and the leads, and their answers ----
+/** The conversation, at one thing that was asked: its answer stands under it. */
+function openAsked(id) {
+  openChat();
+  const list = $("chatlist"), at = list?.querySelector(`[data-asked="${CSS.escape(id)}"]`);
+  if (at) list.scrollTop += at.getBoundingClientRect().top - list.getBoundingClientRect().top - 12;
+}
 function openChat() { S.focus = { kind: "chat", office: null, shown: 30 }; render(); }
 const dayTime = (ms) => new Date(ms).toLocaleString("zh-TW", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 function viewChat(f) {
-  const st = S.state; if (!st) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "nm" }, "對話"), closeBtn()), loading()];
+  const st = S.state; if (!st) return [h("div", { class: "who-head plain" }, h("div", { class: "nm" }, "對話"), closeBtn()), loading()];
   const talk = conversation(st, f), here = new Map(everyone().map((m) => [m.id, m]));
   const faceFor = (t) => face(here.get(t.assigneeId) ?? { id: t.assigneeId, seed: st.faces?.[t.assigneeId] ?? t.assigneeId, state: "idle" }, { badge: false });
   const draw = {
-    asked: (p) => h("div", { class: "msg me" }, h("div", { class: "bub" }, h("span", { class: "ro" }, `你 → ${p.name} · ${dayTime(p.at)}`),
+    asked: (p) => h("div", { class: "msg me", "data-asked": p.t.id }, h("div", { class: "bub" }, h("span", { class: "ro" }, `你 → ${p.name} · ${dayTime(p.at)}`),
       p.t.replyTo?.excerpt ? h("div", { class: "quoted" }, p.t.replyTo.excerpt) : null, p.text ? h("div", { class: "txt" }, p.text) : null, sentFiles(p.t.attachments, toast))),
     passed: (p) => h("div", { class: "msg passed" }, `→ ${p.name}：${p.t.title}`),
     going: (p) => h("div", { class: "msg" }, faceFor(p.t), h("button", { class: "bub", type: "button", disabled: !here.has(p.t.assigneeId), onclick: () => openPerson(p.t.assigneeId) }, h("span", { class: "ro" }, `${p.name} · ${p.t.status === "running" ? "處理中…" : "排隊中"}`))),
@@ -953,7 +961,7 @@ function viewChat(f) {
   if (!msgs.length) msgs.push(h("div", { class: "empty" }, h("b", {}, "還沒有對話"), "在交辦框說一件事，前台或 lead 的回覆會出現在這裡"));
   const pick = (id, label) => h("button", { class: f.office === id ? "on" : "", onclick: () => { f.office = id; render(); } }, label);
   return [
-    h("div", { class: "who-head" }, h("div", {}), h("div", { class: "nm" }, h("span", {}, "對話")), h("div", { class: "btns" }, closeBtn()),
+    h("div", { class: "who-head plain" }, h("div", { class: "nm" }, h("span", {}, "對話")), h("div", { class: "btns" }, closeBtn()),
       talk.offices.length > 1 ? h("div", { class: "meta" }, h("div", { class: "chatfilter" }, pick(null, "全部"), ...talk.offices.map((o) => pick(o.id, o.name)))) : h("div", { class: "meta" }, "你和前台、各 lead")),
     h("div", { class: "chat", id: "chatlist" }, msgs),
   ];
