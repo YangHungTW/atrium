@@ -132,7 +132,7 @@ test("no box on a phone has text under 16px, which iOS would zoom in on; the han
 });
 
 test("/app can be loaded again from the page, with what was written kept", () => {
-  assert.equal(APP.match(/location\.reload\(\)/g)!.length, 3);
+  assert.equal(APP.match(/location\.reload\(\)/g)!.length, 4, "menu, commands, phone, and the cover when it is stuck");
   assert.match(APP, /addEventListener\("pagehide"/);
   assert.doesNotMatch(file("ui/md.js") + file("ui/files.js") + file("ui/talk.js"), /innerHTML|insertAdjacentHTML|\bconfirm\(/);
 });
@@ -140,6 +140,17 @@ test("/app can be loaded again from the page, with what was written kept", () =>
 test("/app wears the office's own mark, and draws it while something is read or the hub starts over", () => {
   assert.equal(APP.match(/src(: |=)"\/icon\.svg"/g)?.length, 2, "in the menu and at the top of a phone");
   assert.match(APP, /id="boot" role="status"><img src="\/icon-loading\.svg"/);
-  assert.match(APP, /toggle\("gone", !C\.restarting && !!\(S\.state \|\| S\.error \|\| S\.signIn\)\)/, "never over what went wrong, or the way to sign in");
+  assert.match(APP, /const gone = !C\.restarting && !!\(S\.state \|\| S\.error \|\| S\.signIn\)/, "never over what went wrong, or the way to sign in");
   assert.match(file("icon-loading.svg"), /prefers-reduced-motion: reduce/);
+});
+
+test("/app names each of its files with its version, so that a browser that kept an old one does not mix them", async () => {
+  const { appPage } = await import("../src/hub/server.ts"), page = appPage();
+  const { imports } = JSON.parse(/<script type="importmap" id="files">(.*?)<\/script>/.exec(page)![1]);
+  for (const [, f] of APP.matchAll(/from "(\/ui\/[a-z0-9-]+\.js)"/g)) assert.match(imports[f] ?? "", new RegExp(`^${f.replace(".", "\\.")}\\?v=[0-9a-f]{10}$`), f);
+  assert.ok(page.indexOf('type="importmap"') < page.indexOf('type="module"'), "read before the first module");
+  assert.match(page, /\/ui\/theme\.css\?v=[0-9a-f]{10}"/);
+  assert.match(page, /"\/i18n\.js\?v=[0-9a-f]{10}"/);
+  // And when the program does not run all the same, the cover says so and offers a way on.
+  assert.ok(page.indexOf("頁面沒有完整載入") < page.indexOf('type="module"'));
 });

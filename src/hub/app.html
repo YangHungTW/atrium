@@ -27,7 +27,7 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .mark { display: block; border-radius: 9px; } .nav .mark { width: 36px; height: 36px; margin-bottom: 12px; }
 /* The mark drawing itself, while something is read; over everything until the office is first there. */
 .loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 40px 16px; color: var(--muted); font-size: 13px; }
-.boot { position: fixed; inset: 0; z-index: 70; background: var(--bg); transition: opacity .25s; } .boot.gone { opacity: 0; pointer-events: none; }
+.boot { position: fixed; inset: 0; z-index: 70; background: var(--bg); transition: opacity .25s; } .boot.gone { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .25s, visibility 0s .25s; }
 @media (prefers-reduced-motion: reduce) { .boot { transition: none; } }
 .nav button, .nav a { width: 60px; min-height: 52px; border: 0; background: none; color: var(--dim); font-size: 11px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 8px; position: relative; text-decoration: none; }
 .nav .on { color: var(--text); background: var(--card2); }
@@ -343,7 +343,23 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 </style>
 </head>
 <body>
-<div class="boot loading" id="boot" role="status"><img src="/icon-loading.svg" alt="" width="96" height="96"><span id="bootsay">讀取中…</span></div>
+<div class="boot loading" id="boot" role="status"><img src="/icon-loading.svg" alt="" width="96" height="96"><span id="bootsay">讀取中…</span><button class="btn" id="bootagain" type="button" hidden>重新載入</button></div>
+<script>
+// On its own, so that it works when the page's program does not: the mark never stays up without a way on.
+(() => {
+  const boot = document.getElementById("boot"), again = document.getElementById("bootagain");
+  const stuck = (why) => { if (boot.classList.contains("gone")) return; document.getElementById("bootsay").textContent = why; again.hidden = false; };
+  addEventListener("error", (e) => { if (e.message || e.target?.tagName === "SCRIPT") stuck("頁面沒有完整載入，可能是瀏覽器還留著舊的檔案。"); }, true);
+  setTimeout(() => stuck("讀取比平常久，可以再等一下，或重新載入。"), 12000);
+  again.addEventListener("click", async () => {
+    again.disabled = true;
+    // Fetched past what the browser kept, both by plain address and by version.
+    const map = JSON.parse(document.getElementById("files")?.textContent || "{}").imports ?? {};
+    await Promise.allSettled([...Object.entries(map).flat(), "/i18n.js", "/ui/theme.css"].map((u) => fetch(u, { cache: "reload", signal: AbortSignal.timeout(8000) })));
+    location.reload();
+  });
+})();
+</script>
 <div class="app" id="app">
   <header class="phead"><img class="mark" src="/icon.svg" alt="" width="28" height="28"><h1>Atrium</h1><span class="live" id="plive"></span><span id="pcounts"></span><span id="ppush"></span><span id="pacts"></span></header>
   <aside class="nav" id="nav"></aside>
@@ -1666,6 +1682,11 @@ addEventListener("popstate", (e) => {
  * and the connection views (which read none of them) are left as they are.
  */
 function render(why) {
+  // The mark covers the page until the office is there, or what to do instead; and again while the hub starts over.
+  // First of all: a part that cannot be drawn must not leave the rest covered.
+  const gone = !C.restarting && !!(S.state || S.error || S.signIn);
+  if (C.restarting) { $("bootsay").textContent = "hub 重啟中，好了會自動回來…"; $("bootagain").hidden = true; }
+  $("boot").classList.toggle("gone", gone);
   const b = S.state ? board() : null;
   const dataOnly = why === "data";
   drawNav();
@@ -1713,9 +1734,6 @@ function render(why) {
   $("scrim").classList.toggle("open", opened && !wide.matches);
   placeComposer();
   keepPlace();
-  // The mark covers the page until the office is there, or what to do instead; and again while the hub starts over.
-  $("bootsay").textContent = C.restarting ? "hub 重啟中，好了會自動回來…" : "讀取中…";
-  $("boot").classList.toggle("gone", !C.restarting && !!(S.state || S.error || S.signIn));
 }
 $("scrim").addEventListener("click", closeFocus);
 addEventListener("click", (e) => { if (P.menu && !e.target.closest(".pushctl")) { P.menu = false; render(); } });

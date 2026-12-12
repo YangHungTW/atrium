@@ -84,6 +84,20 @@ const UI_DIR = join(here, "ui");
 const UI_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
 /** The new UI's own pages: the kit (every piece, to agree on the look) and the mock-ups of every screen. */
 const UI_PAGES: Record<string, string> = { "/ui/kit": join(UI_DIR, "kit.html"), "/ui/mock": join(UI_DIR, "mock.html") };
+/**
+ * /app with the version of each of its files in their addresses (?v=, from what is in them). A browser,
+ * or a proxy in front of the hub, may keep a script for hours whatever the hub says; a new page with an
+ * old script does not run at all. The import map also covers what the modules import from each other.
+ */
+export function appPage(): string {
+  const v = (file: string) => createHash("sha1").update(readFileSync(file)).digest("hex").slice(0, 10);
+  const imports: Record<string, string> = { "/ui/board-model.js": `/ui/board-model.js?v=${v(BOARD_MODEL)}` };
+  for (const f of readdirSync(UI_DIR)) if (/^[a-z0-9-]+\.js$/.test(f)) imports[`/ui/${f}`] = `/ui/${f}?v=${v(join(UI_DIR, f))}`;
+  return readFileSync(APP_PAGE, "utf8")
+    .replace('href="/ui/theme.css"', `href="/ui/theme.css?v=${v(join(UI_DIR, "theme.css"))}"`)
+    .replace('src="/i18n.js"', `src="/i18n.js?v=${v(join(here, "i18n.js"))}"`)
+    .replace("</head>", () => `<script type="importmap" id="files">${JSON.stringify({ imports })}</script>\n</head>`);
+}
 const LOGIN_PAGE = join(here, "login.html");
 // What lets a phone keep the office on its home screen as an app: the mark, in the sizes the
 // systems ask for, and the manifest; and the QR code generator and its drawing (/qr.js), which the
@@ -1035,7 +1049,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       // The office as one page, for every width; /m was its phone half and now leads there.
       if (req.method === "GET" && url.pathname === "/app") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-        return void res.end(readFileSync(APP_PAGE));
+        return void res.end(appPage());
       }
       // The service worker that shows pushes; at the root so that it may serve every page of the office.
       if (req.method === "GET" && url.pathname === "/sw.js") {
@@ -1055,7 +1069,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         const name = /^\/ui\/([a-z0-9-]+)\.(js|css)$/.exec(url.pathname);
         const file = name && (name[1] === "board-model" && name[2] === "js" ? BOARD_MODEL : join(UI_DIR, `${name[1]}.${name[2]}`));
         if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "not found" });
-        res.writeHead(200, { "content-type": UI_TYPES[name![2]], "cache-control": "no-cache" });
+        res.writeHead(200, { "content-type": UI_TYPES[name![2]], "cache-control": "no-store" });
         return void res.end(readFileSync(file));
       }
       if (req.method === "GET" && url.pathname === "/m/board-model.js") {
