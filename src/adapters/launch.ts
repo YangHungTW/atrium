@@ -66,7 +66,10 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     // The user's plugins stay off; the browser is Claude Code's own and comes with this alone.
     args.push(opts.chrome ? "--chrome" : "--no-chrome");
     // A manager's work goes through the office: no sub-agents of its own, which the office would neither see nor record.
-    if (opts.readOnly) args.push("--permission-mode", "plan", "--disallowedTools", "Agent,Task");
+    // Nor the two tools that stop its turn at a question in its terminal, where nobody looks: what
+    // it plans and asks goes through the office (submit_plan, ask_user). And a plan approved there
+    // is approved into auto mode (Claude Code's first choice), which would end its read-only mode.
+    if (opts.readOnly) args.push("--permission-mode", "plan", "--disallowedTools", "Agent,Task,ExitPlanMode,AskUserQuestion");
     // Whoever holds a post reads what strangers wrote (mail, messages, pages): what the user did
     // not allow it is refused, never left to the CLI's own judgement of what is safe. Refused and
     // not asked: it works while nobody is there, and a question would only hold it up.

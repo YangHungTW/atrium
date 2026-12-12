@@ -143,6 +143,10 @@ flag to the greeting CLI" and the manager works out which folder that is:
   path. A name that matches nothing, or more than one project, is refused with the
   candidates rather than guessed.
 
+A Claude Code manager (or front desk) is started without `ExitPlanMode` and `AskUserQuestion`:
+both stop its turn at a question in its terminal, and a plan approved there would take it out
+of read-only mode. Its plans and questions reach you through the office.
+
 The manager's read-only mode is the vendor's, not a sandbox of ours: it can read whatever
 your account can read under the folder it starts in, and what it reads goes to that vendor
 as model input, like any file an agent opens. Point `ATRIUM_PROJECTS` at a narrower

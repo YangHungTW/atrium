@@ -158,7 +158,7 @@ test("a claude manager starts in the HQ space, in plan mode, without the Herdr T
   assert.ok(run.args.includes("herdr.space=atrium-hq"));
   const argv = run.args.slice(run.args.indexOf("--") + 1);
   assert.equal(argv[0], "claude");
-  assert.deepEqual(argv.slice(-4), ["--permission-mode", "plan", "--disallowedTools", "Agent,Task"]);
+  assert.deepEqual(argv.slice(-4), ["--permission-mode", "plan", "--disallowedTools", "Agent,Task,ExitPlanMode,AskUserQuestion"], "nothing that waits in its terminal, or ends its read-only mode");
   const settings = JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1], "utf8"));
   assert.equal(settings.hooks, undefined);
   assert.ok(existsSync(argv[argv.indexOf("--mcp-config") + 1]));
