@@ -154,6 +154,8 @@ const PR_EVERY_MS = 60_000;
 const MAX_PR_FIXES = 3;
 /** How long one layer of memory may grow before whoever adds to it has to tidy it. */
 const MEMORY_MAX = 12_000;
+/** What is deleted only with the user's own yes, whoever asks: said to workers and to who leads them. */
+const HIGH_RISK = "anything outside the project folder, .git, databases and data folders, keys and .env files, and whatever git has no copy of and nothing can make again";
 /** The projects' teams whose leads hand work to each other directly until the user sets officeTrust. */
 export const DEFAULT_TRUST = ["atrium", "pi-atrium"];
 /** At most this many asks of one matter go straight between trusted teams; the rest of it goes through the user. */
@@ -3154,7 +3156,8 @@ Do not ask for it again unless something has changed.` });
         `- Report from a worker: decide whether follow-up work is needed (assign it) or the job is complete, and say so in one or two sentences.`,
         `- Question from a worker: answer with answer_question. Use ask_user only for decisions that are the user's.`,
         ...(this.#offices.size > 1 ? [`- Something that is for another office to do (list_offices shows them: other projects' teams, the user's posts such as the one that reads their mail): ask_office(office, request). Between two projects' teams the user trusts it goes straight to the other lead; otherwise the user reads it first and decides whether it is passed on. The other office does it and answers you with a new message. Write it complete for someone who knows nothing of your work. A request from another office says so at its top: answer it with reply_office(request, text), once; that answer goes to whoever asked, not to the user.`] : []),
-        `Permissions for risky actions are approved by the user, not by you.`,
+        `- A worker asks whether it may delete something (answer_question): you may say yes when it is inside the worker's own project folder, you know what it is and the work needs it gone; name the paths you agree to. High risk is the user's (ask_user), never yours: ${HIGH_RISK}.`,
+        `Other permissions for risky actions are approved by the user, not by you.`,
         ``,
         ...this.#replyBlock(t),
         t.body,
@@ -3175,6 +3178,8 @@ Do not ask for it again unless something has changed.` });
       t.body,
       ...this.#attachmentsBlock(t.attachments),
       ``,
+      `Deleting files: what this task made, and what a build makes again, you delete as you need. More than that inside your project folder (a whole folder of it, files the task does not name): call ask_manager with the exact paths and why, and stop; delete once the answer says yes. High risk needs the user's yes, which your manager gets: ${HIGH_RISK}.`,
+      `Write what you delete as full literal paths, one by one, not through a variable, a * or a cd before it: a removal whose target cannot be read from the command is held up for a person and then refused. When one is refused, do not try it another way: say so in your report.`,
       `When finished call report_done with a short summary. If you are blocked on a decision, call ask_manager and stop.`,
       `If this is a message from a colleague that needs no action from you, do not reply to it; just call report_done("acknowledged") and stop.`,
     ].join("\n");
