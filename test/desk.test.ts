@@ -153,6 +153,29 @@ test("a team whose result waits for the user is not let go", async () => {
   assert.equal(hub.snapshot().tasks.some((t) => t.title === "Handover"), false);
 });
 
+test("a finished plan keeps its team until it is landed, or the user put away the card that says there is nothing to land", async () => {
+  // As the hub finds them when it starts: a plan that is done, its branch gone or still there.
+  const asked = async (branch: "gone" | "there", away: boolean) => {
+    const root = tmp("atrium-projects-"), shop = join(root, "shop"), store = new Store(":memory:"), adapters: Fake[] = [];
+    mkdirSync(shop);
+    const git = (...args: string[]) => assert.ok(tryGit(shop, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]).ok, args.join(" "));
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "one");
+    if (branch === "there") { git("switch", "-q", "-c", "atrium/plan-p1"); git("commit", "-q", "--allow-empty", "-m", "two"); git("switch", "-q", "main"); }
+    store.set("offices", [{ id: "shop", name: "shop", projects: [shop], team: true }]);
+    store.savePlan({ id: "p1", title: "P", proposedBy: "x", officeId: "shop", status: "done", items: [], createdAt: 1, updatedAt: 1, branch: "atrium/plan-p1", repos: [shop], landed: { at: 0, commits: {} } } as any);
+    const hub = new Hub({ store, projectsRoot: root, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+    hub.updateSettings({ teamIdleMin: 10 });
+    await hub.hire({ platform: "claude", role: "manager", office: "shop" });
+    if (away) hub.dismiss("land:p1");
+    hub.sweep(Date.now() + 60 * 60_000);
+    return hub.snapshot().tasks.some((t) => t.title === "Handover");
+  };
+  assert.equal(await asked("gone", false), false, "the user has not seen it to yet");
+  assert.equal(await asked("gone", true), true);
+  assert.equal(await asked("there", true), false, "there is something to land: putting the card away loses no work");
+});
+
 // A reply to a message of the conversation goes to whoever has to read it now, worked out from the message itself.
 async function answered(hub: Hub, adapters: Fake[], who: string, task: string, text: string) {
   await tick();

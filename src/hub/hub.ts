@@ -2844,6 +2844,15 @@ Do not ask for it again unless something has changed.` });
     return "Kept for whoever leads this project next. End your turn.";
   }
 
+  /**
+   * Whether a finished plan's result still waits for the user. Not one whose branch holds nothing
+   * the checkout lacks (its work went in with another plan) and whose card the user put away: it
+   * can never be landed, and would keep its team for good.
+   */
+  #awaitsLanding(p: Plan): boolean {
+    return p.status === "done" && Boolean(p.branch) && !p.landed?.at && !(this.#dismissed.has(`land:${p.id}`) && nothingToLand(p));
+  }
+
   /** Let a project's team go once it has been quiet: first the lead writes the handover, then everyone leaves. */
   #teamsLeave(now: number): void {
     const idle = this.#settings.teamIdleMin * 60_000;
@@ -2855,7 +2864,7 @@ Do not ask for it again unless something has changed.` });
       const ids = new Set(people.map((e) => e.id)), lead = this.managerOf(o.id);
       const tasks = [...this.#tasks.values()].filter((t) => ids.has(t.assigneeId));
       // Work under way, or a result the user has not decided on: the team that made it stays.
-      const busy = [...this.#plans.values()].some((p) => this.#officeId(p) === o.id && (p.status === "proposed" || p.status === "running" || p.status === "gating" || p.status === "blocked" || (p.status === "done" && Boolean(p.branch) && !p.landed?.at)))
+      const busy = [...this.#plans.values()].some((p) => this.#officeId(p) === o.id && (p.status === "proposed" || p.status === "running" || p.status === "gating" || p.status === "blocked" || this.#awaitsLanding(p)))
         || tasks.some((t) => (t.status === "queued" || t.status === "running") && t.id !== o.leaving?.taskId)
         || [...this.#questions.values()].some((q) => ids.has(q.employeeId));
       if (o.leaving) {
