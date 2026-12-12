@@ -1420,10 +1420,14 @@ export class Hub {
       this.#desks.delete(id);
     }
     this.#adapters.delete(id);
+    const leaver = this.#employees.get(id);
     this.#employees.delete(id);
     this.#opts.store.deleteEmployee(id);
-    this.#said = this.#said.filter((s) => s.employeeId !== id);
-    this.#opts.store.forgetSaid(id);
+    // What they reported to the user stays, with who they were; the rest of what was said goes with them.
+    const kept = (s: Said): Said | undefined => (leaver && leaver.role !== "worker" && s.toUser && !s.fromUser
+      ? { ...s, by: { name: leaver.name, role: leaver.role, seed: leaver.seed, platform: leaver.platform, gender: leaver.gender, ...(leaver.officeId ? { officeId: leaver.officeId } : {}) } } : undefined);
+    this.#said = this.#said.flatMap((s) => (s.employeeId === id ? kept(s) ?? [] : s));
+    this.#opts.store.forgetSaid(id, kept);
     this.#forUser.delete(id);
     this.#turnStart.delete(id);
     this.#waitingSince.delete(id);

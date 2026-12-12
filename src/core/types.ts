@@ -195,6 +195,8 @@ export interface Said {
   toUser: boolean;
   /** The user's own words to this employee (Say…, or an answer to its question). */
   fromUser?: true;
+  /** Who said it, as they were when they left the office: their reports are still read after that. */
+  by?: Pick<Employee, "name" | "role" | "seed" | "platform" | "gender" | "officeId">;
 }
 
 /** A file uploaded by the user and attached to a request; kept under the hub's uploads folder, outside any project repository. */

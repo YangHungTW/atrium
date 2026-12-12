@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { reportsOf } from "../src/hub/reports.ts";
 import { Hub, type HubEvent } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
@@ -90,7 +91,7 @@ test("times only go up, long words are cut, and the oldest are dropped", async (
   assert.match(long, /cut here; 5000 more characters\)$/);
 });
 
-test("words outlive a restart, and go when their speaker is fired", async () => {
+test("words outlive a restart; a worker's go when it leaves, what a lead reported stays with who it was", async () => {
   const store = new Store(join(tmp(), "office.sqlite"));
   const first = makeHub(store);
   const m = await first.hub.hire({ platform: "codex", cwd: "/tmp", role: "manager" });
@@ -105,6 +106,13 @@ test("words outlive a restart, and go when their speaker is fired", async () => 
   await second.hub.fire(w.id);
   assert.deepEqual(said(second.hub).map((s) => s.employeeId), [m.id]);
   assert.deepEqual(store.listSaid().map((s) => s.employeeId), [m.id]);
+
+  await second.hub.say(m.id, "thanks");
+  await second.hub.fire(m.id);
+  const left = store.listSaid();
+  assert.deepEqual(left.map((s) => [s.text, s.by?.name, s.by?.role]), [["From the manager.", m.name, "manager"]], "the user's own words to them go");
+  assert.deepEqual(said(second.hub), left);
+  assert.deepEqual(reportsOf({ ...second.hub.snapshot(), read: [], readBefore: 0 }).reports.map((r) => [r.text, r.name]), [["From the manager.", m.name]]);
 });
 
 test("the store keeps only the newest rows", () => {

@@ -85,6 +85,7 @@ textarea { resize: vertical; min-height: 40px; }
 .report .who .ro { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .report .who .ro:last-child { margin-left: auto; flex: none; }
 .report .txt { grid-column: 3; font-size: 12.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.report .txt.do { color: var(--wait); }
 .report .tags, .rep-full .tags { grid-column: 3; display: flex; gap: 5px; flex-wrap: wrap; margin-top: 4px; }
 
 /* ---- the focus area ---- */
@@ -301,7 +302,7 @@ import { face, tagClass, platformTitle, PLATFORMS } from "/ui/avatar.js";
 import { kindOf, answerLabel, needTitle, clock, DANGER, URGENT } from "/ui/needs.js";
 import { room, person, segments, led, tick } from "/ui/kit.js";
 import { library } from "/ui/library.js";
-import { duties } from "/ui/duties.js";
+import { duties, lastSaid, AGAIN } from "/ui/duties.js";
 import { officesUi } from "/ui/offices.js";
 // /app is written in Chinese: what it shows of the hub's own English (a service's description, a
 // sign-in's steps, "3 min ago") is in Chinese too, whatever the office's language setting says.
@@ -481,17 +482,20 @@ function since(at) {
 }
 const tags = (r) => (r.tags?.length ? h("div", { class: "tags" }, r.tags.map((t) => h("span", { class: "tag" }, `#${t}`))) : null);
 /** Who said it, as a tag: the front desk, a post's holder (值班), or an office's lead. */
-const roleOf = (r) => (r.role === "desk" ? "前台" : (S.state?.offices ?? []).find((o) => o.id === r.officeId)?.standing ? "值班" : "lead");
+const roleOf = (r) => (r.role === "desk" ? "前台" : r.run ? "例行工作" : (S.state?.offices ?? []).find((o) => o.id === r.officeId)?.standing ? "值班" : "lead");
 function faceOf(r) {
   const m = everyone().find((x) => x.id === r.employeeId);
   return face(m ?? { id: r.employeeId, seed: r.seed, platform: r.platform, state: "idle" }, { badge: false });
 }
+/** What went wrong in a routine's run, in words: what it came to, why, and what to do; null: it did its work. */
+const troubleOf = (r) => (r.trouble ? lastSaid({ last: r.trouble, office: r.office }, (id) => PLATFORMS[id]?.name ?? id) : null);
 function reportRow(r) {
   const on = S.focus?.kind === "report" && S.focus.id === r.id;
   return h("button", { class: `report${on ? " on" : ""}`, type: "button", onclick: () => openReport(r.id) },
     h("span", { class: `dot${r.read ? " read" : ""}`, "aria-label": r.read ? "" : "未讀" }), faceOf(r),
     h("div", { class: "who" }, r.name, h("span", { class: "ro" }, r.role === "desk" ? "前台" : r.office ?? ""), h("span", { class: "ro" }, since(r.at))),
-    h("div", { class: "txt" }, r.text), tags(r));
+    h("div", { class: "txt" }, r.trouble ? h("span", { class: "st bad" }, tr(troubleOf(r).status)) : null, r.trouble ? " " : null, r.gist || (r.trouble ? tr(troubleOf(r).why) : "") || r.text || "結束了，沒有留下回報"),
+    r.owed ? h("div", { class: "txt do" }, `要你做：${r.needs}`) : null, tags(r));
 }
 function reportsList() {
   const list = allReports();
@@ -511,9 +515,10 @@ async function moreReports() {
 }
 async function markRead(ids) {
   if (!ids.length) return;
-  for (const r of allReports()) if (ids.includes(r.id)) r.read = true;
+  const marks = [];
+  for (const r of allReports()) if (ids.includes(r.id)) { r.read = true; marks.push(...(r.marks ?? [r.id])); }
   S.unread = Math.max(0, S.unread - ids.length); render();
-  try { await api("/api/read", { ids }); } catch {}
+  try { await api("/api/read", { ids: marks }); } catch {}
 }
 async function markAllRead() {
   const ids = allReports().filter((r) => !r.read).map((r) => r.id);
@@ -697,15 +702,25 @@ function viewPerson(f) {
   ];
 }
 
+/** What a report asks of the user is dealt with: said to the hub, so the office page has it too. */
+async function dealtWith(r) {
+  if (await busyDo("report", () => api("/api/read", { ids: [`did:${r.id}`] }), { said: "記下了：處理好了" })) { r.owed = false; render(); }
+}
 function viewReport(f) {
   const r = allReports().find((x) => x.id === f.id);
   if (!r) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "meta" }, "這則回報不在最近的清單裡了"), closeBtn())];
+  const bad = troubleOf(r);
   return [
     h("div", { class: "who-head" }, faceOf(r),
       h("div", { class: "nm" }, h("span", {}, r.name), h("span", { class: "chip c-dim" }, roleOf(r)), h("span", { class: "ro" }, since(r.at))),
-      h("div", { class: "btns" }, h("button", { class: "btn sm", onclick: () => openPerson(r.employeeId) }, icon(I.talk), h("span", {}, "找他")), closeBtn()),
+      h("div", { class: "btns" }, everyone().some((x) => x.id === r.employeeId) ? h("button", { class: "btn sm", onclick: () => openPerson(r.employeeId) }, icon(I.talk), h("span", {}, "找他")) : null, closeBtn()),
       h("div", { class: "meta" }, r.office ?? ""), h("div", { class: "meta" }, new Date(r.at).toLocaleString("zh-TW", { hour12: false }))),
-    h("div", { class: "rep-full" }, tags(r), h("div", { class: "body" }, r.text)),
+    h("div", { class: "rep-full" }, tags(r),
+      bad ? h("div", { class: "conn" }, h("h3", {}, h("span", { class: "st bad" }, tr(bad.status))), bad.why ? h("div", { class: "note bad" }, tr(bad.why)) : null,
+        bad.todo ? h("div", { class: "note" }, bad.todo === AGAIN ? "到設定的例行工作，可以按「立刻執行」再試一次。" : tr(bad.todo)) : null) : null,
+      r.needs ? h("div", { class: "conn" }, h("h3", {}, r.owed ? "要你做的事" : "處理好了"), h("div", { class: "note" }, r.needs),
+        r.owed ? h("div", { class: "line" }, h("button", { class: "btn sm primary", disabled: !!S.busy, onclick: () => dealtWith(r) }, "處理好了")) : null) : null,
+      h("div", { class: "body" }, r.text || (bad ? "" : "結束了，沒有留下回報。"))),
   ];
 }
 

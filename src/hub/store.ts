@@ -111,8 +111,13 @@ export class Store {
     this.#db.prepare("DELETE FROM said WHERE id <= ?").run(Number(lastInsertRowid) - keep);
   }
 
-  forgetSaid(employeeId: string): void {
-    this.#db.prepare("DELETE FROM said WHERE employeeId = ?").run(employeeId);
+  /** Drop what someone said, but for what `keep` gives back: that is kept in its place, as given. */
+  forgetSaid(employeeId: string, keep: (s: Said) => Said | undefined = () => undefined): void {
+    for (const { id, json } of this.#db.prepare("SELECT id, json FROM said WHERE employeeId = ?").all(employeeId) as { id: number; json: string }[]) {
+      const kept = keep(JSON.parse(json));
+      if (kept) this.#db.prepare("UPDATE said SET json = ? WHERE id = ?").run(JSON.stringify(kept), id);
+      else this.#db.prepare("DELETE FROM said WHERE id = ?").run(id);
+    }
   }
 
   /** Questions nobody has answered yet: an asker still waits for them after a restart. */
