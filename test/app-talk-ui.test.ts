@@ -160,4 +160,5 @@ test("a sheet on a phone ends where the screen does, its title has the width, an
   assert.match(APP, /\.focus \{ top: 56px; height: auto; width: 100%;/, ".col is 100% high: from 56px down it would end under the screen");
   assert.doesNotMatch(APP, /class: "who-head" \}, h\("div", \{\}\)/, "an empty first column left the title the narrow one");
   assert.match(APP, /onclick: \(\) => openAsked\(p\.t\.id\)/);
+  assert.match(APP, /\.msg \.bub > \.ro \{ white-space: normal; overflow-wrap: anywhere; \}/, "a long title above an answer wraps");
 });
