@@ -539,7 +539,7 @@ const OTHER_WAYS = new Set(["kind:notion"]);
 /** How each kind of sign-in is said on a directory card. */
 const AUTH_LABEL = { oauth: "Signs in on the service's own page", token: "A token you bring", none: "Nothing to type here" };
 /** The directory's groups, as they are headed. */
-const CATEGORY_LABEL = { mail: "Mail", "calendar-files": "Calendar and files", docs: "Documents", code: "Code", chat: "Chat", other: "Other" };
+const CATEGORY_LABEL = { mail: "Mail", "calendar-files": "Calendar and files", docs: "Documents", projects: "Projects and tasks", code: "Code", design: "Design", chat: "Chat", business: "Business", other: "Other" };
 
 /** What every directory card says first: how it signs in, the three steps, and what to bring (needs-user). */
 function entryMeta(e) {
@@ -584,6 +584,7 @@ function presetOffer(e) {
   return h("section", { class: "card preset-offer", "data-preset": id },
     h("div", { class: "row" }, h("h2", {}, tr(e.label)), mine ? pill(tr(mine + " connected"), "ok") : null),
     entryMeta(e),
+    e.about ? h("div", { class: "small" }, e.about) : null,
     h("div", { class: "muted small" }, "Its own service, signed in on its own page: nothing to copy or paste. It starts open to no office, with every tool closed until you open it."),
 h("div", { class: "row" }, h("button", { class: "primary", disabled: busy === source, onclick: add }, busy === source ? "Connecting…" : "Connect")));
 }

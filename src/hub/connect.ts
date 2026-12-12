@@ -276,7 +276,7 @@ function fileBlocked(server: unknown): Blocked | undefined {
 }
 
 /** What a service is for, for the page to sort it under. */
-export type Category = "mail" | "calendar-files" | "docs" | "code" | "chat" | "other";
+export type Category = "mail" | "calendar-files" | "docs" | "projects" | "code" | "design" | "chat" | "business" | "other";
 /** How it is signed in: a service's own page (OAuth), a key or token typed in, a phone number and a PIN, or nothing. */
 export type Auth = "oauth" | "token" | "phone" | "none";
 /**

@@ -8,11 +8,13 @@ import type { SafeFetch } from "./safe-net.ts";
 /** How a service is set up: in one step, after the user brings something (needs), or not on this computer. */
 export type Setup = "one-click" | "needs-user" | "unavailable";
 /** What connecting it starts: a remote server the hub knows (preset), a service built into the hub, or a kind. */
-export type DirectoryAction = "preset:notion" | "preset:github" | "builtin:google" | "kind:gmail" | "kind:line";
+export type DirectoryAction = `preset:${PresetId}` | "builtin:google" | "kind:gmail" | "kind:line";
 
 export interface DirectoryEntry {
   id: string;
   label: string;
+  /** What is in it, in a few words. */
+  about?: string;
   category: Category;
   /** How it is signed in, as the directory says it: on the service's page, with a token, or nothing to type here. */
   auth: "none" | "token" | "oauth";
@@ -36,14 +38,38 @@ export interface Preset {
   label: string;
   url: string;
   category: Category;
+  about?: string;
   /** Signed in with a token the user types on this computer (checked first), sent with `headers` on every request; otherwise with OAuth. */
   token?: "github";
   headers?: Record<string, string>;
 }
 export const PRESETS = {
-  notion: { label: "Notion", url: "https://mcp.notion.com/mcp", category: "docs" },
+  notion: { label: "Notion", url: "https://mcp.notion.com/mcp", category: "docs", about: "Pages and databases" },
   // GitHub's own MCP server, its read tools alone (X-MCP-Readonly), with a fine-grained token that reads.
   github: { label: "GitHub (read-only)", url: "https://api.githubcopilot.com/mcp/", category: "code", token: "github", headers: { "X-MCP-Readonly": "true" } },
+  // Each service's own server, at the address it publishes. All of them register the office by
+  // themselves (RFC 7591) and sign in with PKCE, tried on 2026-12-12: one that does neither (Slack,
+  // Asana, HubSpot, Box, and Figma, which refuses who it does not know) is not one click, and not here.
+  linear: { label: "Linear", url: "https://mcp.linear.app/mcp", category: "projects", about: "Issues, projects and cycles" },
+  atlassian: { label: "Atlassian (Jira and Confluence)", url: "https://mcp.atlassian.com/v1/mcp", category: "projects", about: "Jira issues and Confluence pages" },
+  clickup: { label: "ClickUp", url: "https://mcp.clickup.com/mcp", category: "projects", about: "Tasks, lists and docs" },
+  monday: { label: "monday.com", url: "https://mcp.monday.com/mcp", category: "projects", about: "Boards and items" },
+  todoist: { label: "Todoist", url: "https://ai.todoist.net/mcp", category: "projects", about: "Your tasks and projects" },
+  airtable: { label: "Airtable", url: "https://mcp.airtable.com/mcp", category: "projects", about: "Bases, tables and records" },
+  granola: { label: "Granola", url: "https://mcp.granola.ai/mcp", category: "docs", about: "Meeting notes" },
+  dropbox: { label: "Dropbox", url: "https://mcp.dropbox.com/mcp", category: "calendar-files", about: "Files and folders" },
+  gitlab: { label: "GitLab", url: "https://gitlab.com/api/v4/mcp", category: "code", about: "Projects, issues and merge requests on gitlab.com" },
+  sentry: { label: "Sentry", url: "https://mcp.sentry.dev/mcp", category: "code", about: "Errors and their traces" },
+  vercel: { label: "Vercel", url: "https://mcp.vercel.com", category: "code", about: "Projects, deployments and their logs" },
+  cloudflare: { label: "Cloudflare", url: "https://mcp.cloudflare.com/mcp", category: "code", about: "Workers, storage and DNS" },
+  supabase: { label: "Supabase", url: "https://mcp.supabase.com/mcp", category: "code", about: "Projects and their databases" },
+  canva: { label: "Canva", url: "https://mcp.canva.com/mcp", category: "design", about: "Designs and brand kits" },
+  miro: { label: "Miro", url: "https://mcp.miro.com", category: "design", about: "Boards" },
+  webflow: { label: "Webflow", url: "https://mcp.webflow.com/mcp", category: "design", about: "Sites, pages and their content" },
+  stripe: { label: "Stripe", url: "https://mcp.stripe.com", category: "business", about: "Payments, customers and invoices" },
+  paypal: { label: "PayPal", url: "https://mcp.paypal.com/mcp", category: "business", about: "Invoices, orders and transactions" },
+  intercom: { label: "Intercom", url: "https://mcp.intercom.com/mcp", category: "business", about: "Conversations and contacts" },
+  zapier: { label: "Zapier", url: "https://mcp.zapier.com/api/v1/connect", category: "business", about: "The actions you set up at Zapier, in other apps" },
 } satisfies Record<string, Preset>;
 export type PresetId = keyof typeof PRESETS;
 
@@ -76,7 +102,7 @@ export async function checkGithubToken(token: string, fetch: SafeFetch, api = GI
 export const presetOf = (source: string): PresetId | undefined => (source.startsWith("preset:") && Object.hasOwn(PRESETS, source.slice(7)) ? (source.slice(7) as PresetId) : undefined);
 
 /** The order the groups are shown in, whatever is listed. */
-const ORDER: Category[] = ["mail", "calendar-files", "docs", "code", "chat", "other"];
+const ORDER: Category[] = ["mail", "calendar-files", "docs", "projects", "code", "design", "chat", "business", "other"];
 export const STEPS: [string, string, string] = ["Choose the service", "Allow access", "Choose the offices"];
 
 /** What the directory needs of the hub: its kinds (whether Gmail and LINE can run here) and whether OAuth can be signed in from elsewhere now. */
@@ -96,7 +122,10 @@ export function directory(ctx: DirectoryContext): DirectoryGroup[] {
       needs: { what: "A Google Cloud OAuth client for a web application (its JSON file)", where: "Uploaded on the Connect page of this Mac" },
       steps: STEPS, action: "builtin:google",
     },
-    { id: "notion", label: "Notion", category: "docs", auth: "oauth", offsite: oauthOffsite(), setup: "one-click", steps: STEPS, action: "preset:notion" },
+    // Every remote server known by name that is signed in on its own page.
+    ...(Object.entries(PRESETS) as [PresetId, Preset][]).filter(([, p]) => !p.token).map(([id, p]): DirectoryEntry => ({
+      id, label: p.label, about: p.about, category: p.category, auth: "oauth", offsite: oauthOffsite(), setup: "one-click", steps: STEPS, action: `preset:${id}`,
+    })),
     {
       id: "github", label: "GitHub (read-only)", category: "code", auth: "token", offsite: offsiteOf({ auth: "token", runsHere: false }), setup: "needs-user",
       needs: { what: "A fine-grained, read-only GitHub token", where: "The Connect page of this Mac" },

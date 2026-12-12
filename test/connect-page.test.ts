@@ -950,8 +950,8 @@ const cardNamed = (groups: Node[], label: string) => {
 test("on the Mac: the directory's cards by category, Notion, GitHub and Google among them, each with how it signs in, the three steps and what to bring; the token field and the JSON upload are there", () => {
   for (const lang of ["en", "zh-TW"] as const) {
     const groups = directoryOf(lang, "mac");
-    assert.deepEqual(groups.map((g) => g.attrs["data-category"]), ["mail", "calendar-files", "docs", "code", "chat"]);
-    assert.deepEqual(groups.map((g) => text(g.kids[0] as Node)), lang === "en" ? ["Mail", "Calendar and files", "Documents", "Code", "Chat"] : ["郵件", "日曆和檔案", "文件", "程式碼", "聊天"]);
+    assert.deepEqual(groups.map((g) => g.attrs["data-category"]), ["mail", "calendar-files", "docs", "projects", "code", "design", "chat", "business"]);
+    assert.deepEqual(groups.map((g) => text(g.kids[0] as Node)), lang === "en" ? ["Mail", "Calendar and files", "Documents", "Projects and tasks", "Code", "Design", "Chat", "Business"] : ["郵件", "日曆和檔案", "文件", "專案和任務", "程式碼", "設計", "聊天", "商務"]);
     const notion = cardNamed(groups, "Notion"), github = cardNamed(groups, "GitHub (read-only)"), google = cardNamed(groups, "Google Calendar and Drive (read-only)");
     for (const card of [notion, github, google, cardNamed(groups, "Gmail"), cardNamed(groups, "LINE")]) {
       const steps = all(card).find((n) => n.tag === "ol" && cls(n, "steps"))!;

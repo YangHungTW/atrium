@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { Connections, kinds, offsiteOAuth, type Kind } from "../src/hub/connect.ts";
-import { directory, STEPS, type DirectoryEntry } from "../src/hub/directory.ts";
+import { directory, PRESETS, STEPS, type DirectoryEntry } from "../src/hub/directory.ts";
+import { staticUrlProblem } from "../src/hub/safe-net.ts";
 import { Hub } from "../src/hub/hub.ts";
 import { Login } from "../src/hub/login.ts";
 import { Secrets } from "../src/hub/secrets.ts";
@@ -70,15 +71,15 @@ test("GET /api/connections has the directory, by category in a fixed order, ever
   const r = await get(o.server, HERE);
   assert.equal(r.status, 200);
   const groups = r.json.directory;
-  assert.deepEqual(groups.map((g: any) => g.category), ["mail", "calendar-files", "docs", "code", "chat"]);
+  assert.deepEqual(groups.map((g: any) => g.category), ["mail", "calendar-files", "docs", "projects", "code", "design", "chat", "business"]);
   for (const g of groups) for (const e of g.entries) assert.equal(e.category, g.category, e.id);
   const all = entriesOf(groups);
-  assert.deepEqual(all.map((e) => e.id), ["gmail", "google", "notion", "github", "line"]);
+  assert.deepEqual(all.map((e) => e.id).sort(), ["gmail", "google", "line", ...Object.keys(PRESETS)].sort());
   for (const e of all) {
-    assert.deepEqual(Object.keys(e).sort(), ["action", "auth", "category", "id", "label", "offsite", "setup", "steps", ...(e.setup === "needs-user" ? ["needs"] : [])].sort(), e.id);
+    assert.deepEqual(Object.keys(e).sort(), ["action", "auth", "category", "id", "label", "offsite", "setup", "steps", ...(e.about ? ["about"] : []), ...(e.setup === "needs-user" ? ["needs"] : [])].sort(), e.id);
     assert.ok(["one-click", "needs-user", "unavailable"].includes(e.setup), e.id);
     assert.ok(["none", "token", "oauth"].includes(e.auth), e.id);
-    assert.ok(["preset:notion", "preset:github", "builtin:google", "kind:gmail", "kind:line"].includes(e.action), e.id);
+    assert.ok([...Object.keys(PRESETS).map((id) => `preset:${id}`), "builtin:google", "kind:gmail", "kind:line"].includes(e.action), e.id);
     assert.ok(e.offsite === "ok" || (typeof e.offsite.why === "string" && typeof e.offsite.how === "string"), e.id);
     assert.deepEqual(e.steps, STEPS);
     assert.equal(e.steps.length, 3);
@@ -120,12 +121,25 @@ test("Notion is one-click; GitHub and Google need the user first, with what and 
     assert.equal(I18N.tr(by.google.needs.where), "在這台 Mac 的連線頁上傳");
     assert.deepEqual(STEPS.map((s) => I18N.tr(s)), ["選服務", "授權", "指派辦公室"]);
     for (const e of Object.values(by) as DirectoryEntry[]) {
-      const texts = [...(e.needs ? [e.needs.what, e.needs.where] : []), ...(e.offsite === "ok" ? [] : [e.offsite.why, e.offsite.how]), ...(/[()]/.test(e.label) ? [e.label] : [])];
+      const texts = [...(e.about ? [e.about] : []), ...(e.needs ? [e.needs.what, e.needs.where] : []), ...(e.offsite === "ok" ? [] : [e.offsite.why, e.offsite.how]), ...(/[()]/.test(e.label) ? [e.label] : [])];
       for (const s of texts) assert.notEqual(I18N.tr(s), s, `${e.id}: ${s}`);
     }
     const off = directory({ kinds: [], blocked: () => undefined, offsiteOAuth: () => offsiteOAuth({ open: false, proxies: false, publicCallback: false }) }).flatMap((g) => g.entries);
     for (const e of off) if (e.offsite !== "ok") for (const s of [e.offsite.why, e.offsite.how]) assert.notEqual(I18N.tr(s), s, s);
   } finally { I18N.lang = "en"; }
+});
+
+test("every service of the list but GitHub is one click: its own public https address, OAuth, and what is in it", () => {
+  const entries = directory({ kinds: [], blocked: () => undefined }).flatMap((g) => g.entries);
+  const urls = Object.values(PRESETS).map((p) => p.url);
+  assert.equal(new Set(urls).size, urls.length);
+  for (const [id, p] of Object.entries(PRESETS)) {
+    assert.equal(staticUrlProblem(p.url), undefined, id);
+    if (id === "github") continue;
+    const e = entries.find((x) => x.action === `preset:${id}`)!;
+    assert.deepEqual([e.setup, e.auth, e.needs], ["one-click", "oauth", undefined], id);
+    assert.ok(e.about, id);
+  }
 });
 
 test("no secret is answered, here or from elsewhere; the old remote field is as it was", async (t) => {

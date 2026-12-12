@@ -148,6 +148,12 @@ textarea { resize: vertical; min-height: 40px; }
 .conn h3 { margin: 0; font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .conn .note { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .conn .note.bad { color: var(--wait); }
+.svcs { display: flex; flex-direction: column; gap: 12px; }
+.svcgrp { display: flex; flex-direction: column; }
+.svcgrp[hidden], .svc[hidden] { display: none; }
+.svc { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.svc .grow { flex: 1; min-width: 0; }
+.svc .st { margin-left: 8px; }
 .conn .line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .conn input:not([type=checkbox]), .conn select { flex: 1 1 200px; min-width: 0; min-height: 34px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 0 10px; font-size: 16px; }
 .conn input[type=file] { border: 0; padding: 0; }
@@ -1289,7 +1295,7 @@ function watchSignIn() {
   signWatch = setTimeout(async () => { await loadSettings("conns"); watchSignIn(); }, 2000);
 }
 
-const CATEGORY = { mail: "信件", "calendar-files": "行事曆與檔案", docs: "文件", code: "程式碼", chat: "聊天", other: "其他" };
+const CATEGORY = { mail: "信件", "calendar-files": "行事曆與檔案", docs: "文件", projects: "專案和任務", code: "程式碼", design: "設計", chat: "聊天", business: "商務", other: "其他" };
 const AUTH = { oauth: "在服務自己的頁面登入", token: "你提供 token", none: "不用輸入東西", phone: "用手機登入" };
 
 /** Adding a connection: the directory by category (each in one step, with a token, Google's client file, or the fields of a kind), and a remote MCP server by its https address. */
@@ -1310,12 +1316,6 @@ function viewAddConn(f) {
 
   const card = (e) => {
     const src = e.action;
-    if (src.startsWith("preset:") && src !== "preset:github") {
-      const n = D.connections.filter((c) => c.preset === src.slice(7)).length;
-      return h("div", { class: "conn" }, h("h3", {}, tr(e.label), count(n)), meta(e), away(e),
-        h("div", { class: "note" }, "在服務自己的頁面登入，不用複製貼上。連上時不給任何 office、工具全關，之後在這裡授權、選誰能用。"),
-        h("div", { class: "line" }, h("button", { class: "btn sm primary", disabled: busy, onclick: () => made({ source: src }, "連上了：接著授權，再選誰能用") }, "連線")));
-    }
     if (src === "preset:github") {
       const n = D.connections.filter((c) => c.preset === "github").length, tok = draftInput(`${src}:token`, { type: "password", placeholder: "Fine-grained token（github_pat_…）", "aria-label": "GitHub token" });
       return h("div", { class: "conn" }, h("h3", {}, tr(e.label), count(n)), meta(e), needs(e), away(e),
@@ -1355,6 +1355,36 @@ function viewAddConn(f) {
         h("button", { class: "btn sm primary", disabled: busy, onclick: () => made({ source: src, name: connDraft.get(`${src}:name`) ?? "", fields: Object.fromEntries(x.fields.map((g) => [g.key, connDraft.get(`${src}:${g.key}`) ?? ""])) }, "連上了：選誰能用") }, x.connected ? "再連一個" : "連線")));
   };
 
+  /** A service signed in on its own page: one press connects it and goes there; back here, who may use it and its tools are chosen. */
+  const oneClick = (e) => {
+    const n = D.connections.filter((c) => c.preset === e.id).length, off = !D.local && e.offsite !== "ok";
+    return h("div", { class: "svc", "data-find": `${e.label} ${e.about ?? ""} ${tr(e.about ?? "")}`.toLowerCase() },
+      h("div", { class: "grow" }, h("b", {}, tr(e.label)), count(n), h("div", { class: "note" }, off ? tr(e.offsite.why) : tr(e.about ?? ""))),
+      h("button", { class: "btn sm" + (n ? "" : " primary"), disabled: busy || off, "aria-label": `連線 ${e.label}`, onclick: () => connectOne(e) }, n ? "再連一個" : "連線"));
+  };
+  const connectOne = async (e) => {
+    const before = new Set((D.connections ?? []).map((c) => c.id)), r = await connAct("/api/connections", { source: e.action }, null), fresh = r?.connections?.find((c) => !before.has(c.id));
+    if (!fresh) return;
+    openConn(fresh.id);
+    // Its sign-in page, or why not: said on the connection's own view, where it can be tried again.
+    const t = await connAct("/api/connections/oauth/ticket", { id: fresh.id, back: "app" }, null);
+    if (t?.start) location.assign(t.start);
+  };
+  const isOneClick = (e) => e.action.startsWith("preset:") && e.setup === "one-click";
+  const groups = (D.directory ?? []).map((g) => ({ ...g, quick: g.entries.filter(isOneClick), own: g.entries.filter((e) => !isOneClick(e)) }));
+  const list = h("div", { class: "svcs" }, groups.filter((g) => g.quick.length).map((g) => h("div", { class: "svcgrp" }, h("div", { class: "sec" }, CATEGORY[g.category] ?? g.category), g.quick.map(oneClick))));
+  // Looked through where it stands: drawing the page again would take the cursor out of the box.
+  const none = h("div", { class: "note", hidden: true }, "清單裡沒有。有 https 網址的話，可以在下面用「自己的 MCP server」連。");
+  const look = () => {
+    const q = (connDraft.get("find") ?? "").trim().toLowerCase();
+    for (const x of list.querySelectorAll(".svc")) x.hidden = !x.dataset.find.includes(q);
+    for (const g of list.children) g.hidden = ![...g.querySelectorAll(".svc")].some((x) => !x.hidden);
+    none.hidden = [...list.children].some((g) => !g.hidden);
+  };
+  const find = draftInput("find", { type: "search", placeholder: "找服務", "aria-label": "找服務" });
+  find.addEventListener("input", look);
+  look();
+
   const r = (k) => `remote:${k}`;
   const transport = h("select", { "aria-label": "傳輸方式" }, [["http", "Streamable HTTP"], ["sse", "HTTP+SSE（舊）"]].map(([v, l]) => h("option", { value: v, selected: (connDraft.get(r("transport")) ?? "http") === v }, l)));
   transport.addEventListener("change", () => connDraft.set(r("transport"), transport.value));
@@ -1372,7 +1402,8 @@ function viewAddConn(f) {
     h("div", { class: "planhead" }, h("h2", {}, "新增連線"), closeBtn(), h("div", { class: "meta" }, h("span", {}, "連上之後：授權（如果要）、選誰能用、打開工具"))),
     h("div", { class: "planview" },
       f.note ? h("div", { class: "banner" }, f.note) : null,
-      ...(D.directory ?? []).flatMap((g) => [h("div", { class: "sec" }, CATEGORY[g.category] ?? g.category), ...g.entries.map(card)]),
+      h("div", { class: "conn" }, h("h3", {}, "點一下就能連"), h("div", { class: "note" }, "會打開服務自己的頁面讓你登入，允許後回到這裡。剛連上時沒有 office 能用、工具全關，由你打開。"), h("div", { class: "line" }, find), list, none),
+      ...groups.filter((g) => g.own.length).flatMap((g) => [h("div", { class: "sec" }, CATEGORY[g.category] ?? g.category), ...g.own.map(card)]),
       h("div", { class: "sec" }, "其他"), remote,
       h("div", { class: "conn" }, h("h3", {}, "從 plugin 加"), h("div", { class: "line" }, h("span", { class: "note" }, "GitHub 上的 plugin 或這台 Mac 的資料夾，先預覽再加。"), h("button", { class: "btn sm", onclick: L.openAddPlugin }, "加 plugin")))),
   ];
