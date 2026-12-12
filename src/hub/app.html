@@ -102,7 +102,6 @@ textarea { resize: vertical; min-height: 40px; }
 .sayrow { display: flex; gap: 8px; margin: 10px 14px 0; align-items: flex-end; flex: none; }
 .sayrow textarea { flex: 1; }
 .rep-full { padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; flex: 1; }
-.rep-full .body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; }
 .hint { flex: 1; display: grid; place-items: center; text-align: center; color: var(--dim); font-size: 13px; padding: 24px; }
 
 /* ---- the hand-off box: one node, moved between layouts, never redrawn ---- */
@@ -204,7 +203,33 @@ svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start
 .msg.me .bub { background: var(--card2); }
 .msg .bub .txt { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
 .msg .av { width: 30px; height: 30px; flex: none; }
-.msg .reply { display: flex; gap: 8px; margin-top: 4px; } .msg .reply textarea { flex: 1; min-height: 38px; }
+.msg .reply { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; border: 1px solid var(--line2); border-radius: 10px; padding: 8px; }
+.msg .reply .row { display: flex; align-items: center; gap: 8px; }
+.msg .bub { max-width: 100%; }
+.msg.passed { align-self: center; color: var(--dim); font-size: 12.5px; max-width: 100%; overflow-wrap: anywhere; }
+.msg .quoted { border-left: 2px solid var(--line2); padding-left: 8px; color: var(--muted); font-size: 12.5px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* What agents wrote, as they wrote it (ui/md.js). */
+.md { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; min-width: 0; }
+.md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+.md h3, .md h4, .md h5 { margin: 14px 0 4px; font-size: 1em; } .md h3 { font-size: 1.08em; }
+.md p { margin: 6px 0; } .md ul, .md ol { margin: 6px 0; padding-left: 22px; } .md li { margin: 3px 0; }
+.md a { color: var(--work); }
+.md code { font: .92em var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+.md pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 12.5px/1.5 var(--mono); overflow: auto; white-space: pre; margin: 6px 0; overscroll-behavior-x: contain; }
+.md .tablewrap { overflow-x: auto; margin: 6px 0; overscroll-behavior-x: contain; } .md table { border-collapse: collapse; font-size: .95em; }
+.md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; } .md th { background: var(--bg); }
+/* Files going along with a message, and those a message carried (ui/files.js). */
+.filetray, .sentfiles { display: flex; gap: 6px; flex-wrap: wrap; } .filetray[hidden] { display: none; }
+.filechip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 1px solid var(--line2); border-radius: 8px; background: var(--card2); color: var(--text); font-size: 12.5px; padding: 4px 4px 4px 8px; min-height: 36px; }
+.filechip.bad { border-color: var(--wait-line); color: var(--wait); }
+.filechip img { width: 28px; height: 28px; object-fit: cover; border-radius: 4px; }
+.filechip .k { font: 600 10px var(--mono); color: var(--muted); } .filechip .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; } .filechip small { color: var(--muted); white-space: nowrap; }
+.filechip button { border: 0; background: none; color: var(--muted); min-width: 32px; min-height: 32px; font-size: 16px; }
+.sentfiles .filechip { padding-right: 8px; }
+.sentfiles .pic { border: 1px solid var(--line); border-radius: 8px; padding: 0; background: none; overflow: hidden; cursor: zoom-in; } .sentfiles .pic img { display: block; max-width: 200px; max-height: 160px; }
+.clip { padding: 0 9px; } .dropping { outline: 2px dashed var(--work); outline-offset: 2px; }
+dialog.look { border: 1px solid var(--line2); border-radius: 12px; background: var(--card); color: var(--text); padding: 12px; max-width: 94vw; } dialog.look::backdrop { background: rgba(0,0,0,.6); }
+dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 auto 10px; } dialog.look .line { display: flex; gap: 8px; align-items: center; } dialog.look .ro { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chatfilter { display: flex; gap: 6px; flex-wrap: wrap; }
 .chatfilter button { border: 1px solid var(--line); background: var(--card2); color: var(--muted); border-radius: 999px; font-size: 12px; padding: 3px 10px; min-height: 28px; }
 .chatfilter button.on { color: var(--text); border-color: var(--line2); }
@@ -262,6 +287,7 @@ svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start
   .nav, .right { display: none; }
   .phead { display: flex; align-items: center; gap: 10px; padding: max(10px, env(safe-area-inset-top)) 16px 10px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 88%, transparent); }
   .phead h1 { margin: 0; font-size: 18px; flex: 1; }
+  #pacts { display: flex; gap: 6px; } #pacts .btn { min-height: 40px; padding: 0 10px; }
   .floor { border: 0; }
   .floor > .col-head { display: none; }
   .col-body { padding: 12px; }
@@ -281,7 +307,7 @@ svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start
 </head>
 <body>
 <div class="app" id="app">
-  <header class="phead"><h1>Atrium</h1><span class="live" id="plive"></span><span id="pcounts"></span><span id="ppush"></span></header>
+  <header class="phead"><h1>Atrium</h1><span class="live" id="plive"></span><span id="pcounts"></span><span id="ppush"></span><span id="pacts"></span></header>
   <aside class="nav" id="nav"></aside>
   <section class="col floor"><div class="col-head" id="floorhead"></div><div class="col-body" id="floor"></div></section>
   <section class="col focus" id="focus"><div id="focusbody" style="display:flex;flex-direction:column;flex:1;min-height:0"></div><div id="dock"></div></section>
@@ -304,6 +330,9 @@ import { room, person, segments, led, tick } from "/ui/kit.js";
 import { library } from "/ui/library.js";
 import { duties, lastSaid, AGAIN } from "/ui/duties.js";
 import { officesUi } from "/ui/offices.js";
+import { md, answer } from "/ui/md.js";
+import { conversation } from "/ui/talk.js";
+import { filesFor, sentFiles } from "/ui/files.js";
 // /app is written in Chinese: what it shows of the hub's own English (a service's description, a
 // sign-in's steps, "3 min ago") is in Chinese too, whatever the office's language setting says.
 if (typeof I18N !== "undefined") I18N.lang = "zh-TW";
@@ -336,6 +365,8 @@ const I = {
   talk: "M4 5h16v11H9l-5 4z",
   stop: "M7 7h10v10H7z",
   close: "M6 6l12 12M18 6L6 18",
+  reload: "M20 5v5h-5|M19.4 10A8 8 0 1 0 20 14",
+  clip: "M20 11.5l-8.2 8.2a5.3 5.3 0 0 1-7.5-7.5l8.3-8.3a3.6 3.6 0 0 1 5.1 5.1l-8.3 8.3a1.8 1.8 0 0 1-2.6-2.6l7.6-7.5",
   out: "M14 4h6v6|M20 4l-9 9|M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
   bell: "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z|M10 20.5a2.2 2.2 0 0 0 4 0",
   belloff: "M6 16V11a6 6 0 0 1 9.5-4.9|M18 11v5l1.5 2H8|M10 20.5a2.2 2.2 0 0 0 4 0|M4 4l16 16",
@@ -466,7 +497,7 @@ function needCard(n, { full = false } = {}) {
   return h("article", { class: `need${URGENT.has(n.kind) ? " urgent" : ""}` },
     h("div", { class: "top" }, h("span", { class: `chip ${cls}` }, label), h("span", { class: "office" }, n.office || ""), n.since ? h("span", { class: "ro" }, h("b", { class: "tick", "data-since": n.since }, clock(n.since))) : null),
     h("div", { class: "t" }, needTitle(n)),
-    text ? h("div", { class: `x${expanded || full ? " open" : ""}` }, text) : null,
+    text ? h("div", { class: `x${expanded || full ? " open" : ""}` }, n.body ? [n.around?.[0], md(n.body, { links: false }), n.around?.[1]] : text) : null,
     long && !full ? h("button", { class: "linkbtn", style: "align-self:flex-start", onclick: () => { expanded ? S.open.delete(n.id) : S.open.add(n.id); render(); } }, expanded ? "收起" : "看全部") : null,
     h("div", { class: "opts" },
       (n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" ? " ok" : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : answerLabel(o))),
@@ -548,31 +579,72 @@ function viewPlans() {
   });
 }
 
-// ---- the hand-off box: made once ----
-const composer = (() => {
-  const area = h("textarea", { rows: 2, placeholder: "說一件要做的事…", "aria-label": "交辦" });
-  const sel = h("select", { "aria-label": "交給誰" });
-  const btn = h("button", { class: "btn sm primary send", type: "button" }, icon(I.ask), "交辦");
+// ---- the boxes a message is written in: made once each, so drawing the page again loses nothing ----
+/**
+ * A box with its files: `post(text, attachmentIds)` sends it; both are emptied only once it is sent.
+ * `rest`: what else stands in its row, left of the button.
+ */
+function messageBox({ cls, placeholder, label, ic, rest = [], post }) {
+  const area = h("textarea", { rows: 2, placeholder, "aria-label": label });
+  const btn = h("button", { class: "btn sm primary", type: "button" }, ic ? icon(ic) : null, label);
+  const el = h("div", { class: cls });
+  let sending = false;
+  const files = filesFor({ box: el, area, rules: () => S.state?.hub?.uploads, say: toast, icon: icon(I.clip), changed: () => { btn.disabled = sending || files.busy(); } });
   const send = async () => {
-    const text = area.value.trim(); if (!text) { area.focus(); return; }
-    btn.disabled = true;
-    try { await api("/api/instruct", { text, office: sel.value || undefined }); area.value = ""; toast("交辦出去了"); if (S.tab === "ask") go("board"); await load(); }
-    catch (e) { toast(e.message); }
-    btn.disabled = false;
+    const text = area.value.trim(), ids = files.ids();
+    if (sending) return;
+    if (files.busy()) return toast("檔案還在傳，傳完再送出");
+    if (files.failed()) return toast("有檔案沒有傳上去：再傳一次，或先拿掉");
+    if (!text && !ids.length) return area.focus();
+    sending = btn.disabled = true;
+    try { await post(text, ids.length ? ids : undefined); area.value = ""; files.clear(); } catch (e) { toast(e.message); }
+    sending = btn.disabled = false;
+    render();
   };
   btn.addEventListener("click", send);
   area.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } });
-  const el = h("div", { class: "composer" }, area, h("div", { class: "row" }, sel, h("span", { class: "ro send" }, h("span", { class: "kbd" }, "⌘↵"), " 送出"), btn));
-  return { el, sel, area };
+  el.append(area, files.tray, h("div", { class: "row" }, files.button, ...rest, btn));
+  return { el, area, files };
+}
+const composer = (() => {
+  const sel = h("select", { "aria-label": "交給誰" });
+  const box = messageBox({
+    cls: "composer", placeholder: "說一件要做的事…", label: "交辦", ic: I.ask, rest: [sel, h("span", { class: "ro send" }, h("span", { class: "kbd" }, "⌘↵"), " 送出")],
+    post: async (text, attachmentIds) => { await api("/api/instruct", { text, office: sel.value || undefined, attachmentIds }); toast("交辦出去了"); if (S.tab === "ask") go("board"); load(); },
+  });
+  return { ...box, sel };
 })();
+/** The reply to one answer of the conversation: `to` is that answer's task. */
+const replier = {
+  to: null, name: "",
+  ...messageBox({
+    cls: "reply", placeholder: "回覆…", label: "送出", rest: [h("button", { class: "btn sm", type: "button", style: "margin-left:auto", onclick: () => { replier.to = null; render(); } }, "取消")],
+    post: async (text, attachmentIds) => { await api("/api/instruct", { text, replyTo: { task: replier.to }, attachmentIds }); toast(`回給 ${replier.name} 了`); replier.to = null; replier.area.blur(); load(["state"]); },
+  }),
+};
+// What was written and not sent, and the files already up, are still there after the page is loaded again.
+const DRAFTS = "atrium-app-drafts";
+addEventListener("pagehide", () => {
+  const all = { ask: composer.area.value, to: composer.sel.value, files: composer.files.kept(), reply: replier.area.value, replyTo: replier.to, replyName: replier.name, replyFiles: replier.files.kept() };
+  try { sessionStorage.setItem(DRAFTS, JSON.stringify(all)); } catch {}
+});
+let keptOffice = "";
+function restoreDrafts() {
+  let d = null;
+  try { d = JSON.parse(sessionStorage.getItem(DRAFTS) || "null"); sessionStorage.removeItem(DRAFTS); } catch {}
+  if (!d) return;
+  composer.area.value = d.ask ?? ""; keptOffice = d.to ?? ""; composer.files.restore(d.files);
+  replier.area.value = d.reply ?? ""; replier.files.restore(d.replyFiles); replier.to = d.replyTo ?? null; replier.name = d.replyName ?? "";
+}
 function fillOffices() {
   const offices = (S.state?.offices ?? []).filter((o) => !o.group && !o.standing && o.id !== "main");
   const want = ["", ...offices.map((o) => o.name)].join("\n");
   if (composer.sel.dataset.have === want) return;
-  const was = composer.sel.value;
+  const was = composer.sel.value || keptOffice;
   composer.sel.replaceChildren(h("option", { value: "" }, "交給前台（自動分派）"), offices.map((o) => h("option", { value: o.name }, o.name)));
   composer.sel.value = offices.some((o) => o.name === was) ? was : "";
   composer.sel.dataset.have = want;
+  if (offices.length) keptOffice = "";
 }
 /** Wide: under the focus area. Otherwise: the 交辦 tab. */
 function placeComposer() {
@@ -720,7 +792,7 @@ function viewReport(f) {
         bad.todo ? h("div", { class: "note" }, bad.todo === AGAIN ? "到設定的例行工作，可以按「立刻執行」再試一次。" : tr(bad.todo)) : null) : null,
       r.needs ? h("div", { class: "conn" }, h("h3", {}, r.owed ? "要你做的事" : "處理好了"), h("div", { class: "note" }, r.needs),
         r.owed ? h("div", { class: "line" }, h("button", { class: "btn sm primary", disabled: !!S.busy, onclick: () => dealtWith(r) }, "處理好了")) : null) : null,
-      h("div", { class: "body" }, r.text || (bad ? "" : "結束了，沒有留下回報。"))),
+      r.text ? answer(r.text) : bad ? null : h("div", { class: "ro" }, "結束了，沒有留下回報。")),
   ];
 }
 
@@ -777,45 +849,36 @@ function viewPlan(f) {
 }
 
 // ---- the conversation: what you asked the front desk and the leads, and their answers ----
-function openChat() { S.focus = { kind: "chat", office: null, replying: null, shown: 30 }; render(); }
+function openChat() { S.focus = { kind: "chat", office: null, shown: 30 }; render(); }
+const dayTime = (ms) => new Date(ms).toLocaleString("zh-TW", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 function viewChat(f) {
   const st = S.state; if (!st) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "meta" }, "讀取中…"), closeBtn())];
-  const emps = new Map(st.employees.map((e) => [e.id, e]));
-  const lead = (t) => (t.assigneeRole ? t.assigneeRole !== "worker" : emps.get(t.assigneeId)?.role !== "worker");
-  const officeOfT = (t) => emps.get(t.assigneeId)?.officeId ?? "main";
-  const all = st.tasks.filter((t) => t.createdBy === "user" && lead(t) && t.status !== "cancelled");
-  const offices = [...new Set(all.map(officeOfT))].map((id) => (st.offices ?? []).find((o) => o.id === id)).filter(Boolean);
-  const list = all.filter((t) => !f.office || officeOfT(t) === f.office).sort((a, b) => a.createdAt - b.createdAt);
-  const shown = list.slice(-f.shown);
-  const at = (ms) => new Date(ms).toLocaleString("zh-TW", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-  const msgs = [];
-  if (list.length > shown.length) msgs.push(h("button", { class: "btn sm", style: "align-self:center", onclick: () => { f.shown += 30; render(); } }, "更早的對話"));
-  for (const t of shown) {
-    const e = emps.get(t.assigneeId), name = e?.name ?? "（已離開）";
-    msgs.push(h("div", { class: "msg me" }, h("div", { class: "bub" }, h("span", { class: "ro" }, `你 → ${name} · ${at(t.createdAt)}`), h("div", { class: "txt" }, t.body || t.title))));
-    const going = t.status === "running" || t.status === "queued" || t.status === "assigned";
-    const answer = t.summary || (going ? null : t.status === "failed" ? "沒有做完" : null);
-    if (!answer && !going) continue;
-    const replying = f.replying === t.id;
-    const box = replying ? h("textarea", { rows: 2, id: "replybox", placeholder: `回 ${name}…` }) : null;
-    const send = async () => {
-      const text = $("replybox").value.trim(); if (!text) return $("replybox").focus();
-      try { await api("/api/instruct", { text, replyTo: { task: t.id } }); f.replying = null; toast(`回給 ${name} 了`); load(["state"]); } catch (err) { toast(err.message); }
-    };
-    const m = e ? everyone().find((x) => x.id === e.id) ?? { id: e.id, seed: e.seed ?? e.id, platform: e.platform, state: "idle" } : null;
-    msgs.push(h("div", { class: "msg" }, m ? face(m, { badge: false }) : h("span"),
-      h("div", { class: "bub" }, h("span", { class: "ro" }, `${name} · ${going ? "處理中…" : at(t.updatedAt)}`),
-        answer ? h("div", { class: "txt" }, answer) : null,
-        !going && !replying ? h("button", { class: "btn sm", style: "align-self:flex-start", onclick: () => { f.replying = t.id; render(); $("replybox")?.focus(); } }, "回覆") : null,
-        replying ? h("div", { class: "reply" }, box, h("button", { class: "btn sm primary", onclick: send }, "送出"), h("button", { class: "btn sm", onclick: () => { f.replying = null; render(); } }, "取消")) : null)));
-  }
-  if (!list.length) msgs.push(h("div", { class: "empty" }, h("b", {}, "還沒有對話"), "在交辦框說一件事，前台或 lead 的回覆會出現在這裡"));
+  const talk = conversation(st, f), here = new Map(everyone().map((m) => [m.id, m]));
+  const faceFor = (t) => face(here.get(t.assigneeId) ?? { id: t.assigneeId, seed: st.faces?.[t.assigneeId] ?? t.assigneeId, state: "idle" }, { badge: false });
+  const draw = {
+    asked: (p) => h("div", { class: "msg me" }, h("div", { class: "bub" }, h("span", { class: "ro" }, `你 → ${p.name} · ${dayTime(p.at)}`),
+      p.t.replyTo?.excerpt ? h("div", { class: "quoted" }, p.t.replyTo.excerpt) : null, p.text ? h("div", { class: "txt" }, p.text) : null, sentFiles(p.t.attachments, toast))),
+    passed: (p) => h("div", { class: "msg passed" }, `→ ${p.name}：${p.t.title}`),
+    going: (p) => h("div", { class: "msg" }, faceFor(p.t), h("button", { class: "bub", type: "button", disabled: !here.has(p.t.assigneeId), onclick: () => openPerson(p.t.assigneeId) }, h("span", { class: "ro" }, `${p.name} · ${p.t.status === "running" ? "處理中…" : "排隊中"}`))),
+    answer: (p) => h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub" }, h("span", { class: "ro" }, `${p.name} · ${dayTime(p.at)}${p.about ? ` · 後續：${p.about}` : ""}`),
+      p.t.summary ? answer(p.t.summary) : h("div", { class: "ro" }, p.t.status === "failed" ? "沒有做完" : "結束了，沒有留下回報"),
+      replier.to === p.t.id ? replier.el : h("button", { class: "btn sm", style: "align-self:flex-start", onclick: () => { replier.to = p.t.id; replier.name = p.name; render(); replier.area.focus(); replier.el.scrollIntoView({ block: "nearest" }); } }, "回覆"))),
+  };
+  const msgs = talk.pieces.map((p) => draw[p.kind](p));
+  if (talk.more) msgs.unshift(h("button", { class: "btn sm", style: "align-self:center", onclick: () => { f.shown += 30; render(); } }, "更早的對話"));
+  if (!msgs.length) msgs.push(h("div", { class: "empty" }, h("b", {}, "還沒有對話"), "在交辦框說一件事，前台或 lead 的回覆會出現在這裡"));
   const pick = (id, label) => h("button", { class: f.office === id ? "on" : "", onclick: () => { f.office = id; render(); } }, label);
   return [
     h("div", { class: "who-head" }, h("div", {}), h("div", { class: "nm" }, h("span", {}, "對話")), h("div", { class: "btns" }, closeBtn()),
-      offices.length > 1 ? h("div", { class: "meta" }, h("div", { class: "chatfilter" }, pick(null, "全部"), ...offices.map((o) => pick(o.id, o.name)))) : h("div", { class: "meta" }, "你和前台、各 lead")),
+      talk.offices.length > 1 ? h("div", { class: "meta" }, h("div", { class: "chatfilter" }, pick(null, "全部"), ...talk.offices.map((o) => pick(o.id, o.name)))) : h("div", { class: "meta" }, "你和前台、各 lead")),
     h("div", { class: "chat", id: "chatlist" }, msgs),
   ];
+}
+/** What a view read for long is drawn from: while it is the same, news of the office does not draw it again under whoever reads or marks its text. */
+function drawnFrom(f) {
+  if (f?.kind === "report") return JSON.stringify(allReports().find((x) => x.id === f.id));
+  if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
+  return null;
 }
 
 function viewFocus() {
@@ -838,7 +901,7 @@ function paletteOptions() {
   for (const p of C.conns?.plugins ?? []) if (has(p.displayName, p.name)) out.push({ grp: "Plugin", el: [p.displayName], run: () => L.openPlugin(p.id) });
   for (const r of C.routines?.routines ?? []) if (has(r.name, r.text, r.office)) out.push({ grp: "例行工作", el: [r.name || r.office, h("span", { class: "ro" }, r.text.split("\n")[0])], run: () => W.openRoutine(r.id) });
   for (const k of [...(C.memory?.skills ?? []), ...(C.memory?.pluginSkills ?? [])]) if (has(k.name, k.description)) out.push({ grp: "Skill", el: [k.name, h("span", { class: "ro" }, k.description)], run: () => L.openSkills(k.name) });
-  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["新增連線", openAddConn], ["Market", L.openAddPlugin], ["Skill", () => L.openSkills()], ["記憶", () => W.openMemory()], ["新增例行工作", () => W.openNewRoutine()], ["新增 office", () => O.openNewOffice()], ["前台", () => O.openDesk()], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
+  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["重新整理", () => location.reload()], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["新增連線", openAddConn], ["Market", L.openAddPlugin], ["Skill", () => L.openSkills()], ["記憶", () => W.openMemory()], ["新增例行工作", () => W.openNewRoutine()], ["新增 office", () => O.openNewOffice()], ["前台", () => O.openDesk()], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
   for (const [label, run] of acts) if (has(label)) out.push({ grp: "動作", el: [label], run });
   return out.slice(0, 40);
 }
@@ -1490,13 +1553,43 @@ function drawNav() {
   $("nav").replaceChildren(h("div", { class: "mark", "aria-hidden": "true" }, "A"),
     ...TABS.slice(0, 3).map(([k, l]) => tab(k, l)),
     h("button", { class: S.focus?.kind === "chat" ? "on" : "", "data-tab": "chat", onclick: openChat }, icon(I.chat), "對話"), tab("plan", "計畫"),
-    h("div", { class: "spacer" }), h("button", { title: "指令面板（⌘K）", onclick: openPalette }, h("span", { class: "kbd" }, "⌘K")), tab("set", "設定"));
+    h("div", { class: "spacer" }), h("button", { title: "重新整理", onclick: () => location.reload() }, icon(I.reload), "重整"), h("button", { title: "指令面板（⌘K）", onclick: openPalette }, h("span", { class: "kbd" }, "⌘K")), tab("set", "設定"));
+  $("pacts").replaceChildren(h("button", { class: "btn", "aria-label": "對話", onclick: openChat }, icon(I.chat)), h("button", { class: "btn", "aria-label": "重新整理", onclick: () => location.reload() }, icon(I.reload)));
   $("tabbar").replaceChildren(...TABS.map(([k, l]) => tab(k, l)), tab("set", "設定"));
 }
 
 /** Show a tab: the settings are read when theirs is opened. */
 function showTab(tab) { S.tab = tab; if (tab === "set") loadSettings(); render(); }
-function go(tab) { history.replaceState(null, "", `#${tab}`); $("floor").scrollTop = 0; showTab(tab); }
+function go(tab) { $("floor").scrollTop = 0; showTab(tab); }
+
+// ---- the browser's history: each tab shown and each view opened is a step, so "back" goes back ----
+const placeNow = () => ({ tab: S.tab, focus: S.focus ? Object.fromEntries(["kind", "id", "scope", "make", "home"].filter((k) => typeof S.focus[k] === "string").map((k) => [k, S.focus[k]])) : null });
+let goingBack = false;
+/** After each drawing: what is shown now becomes a step of its own, unless it is the one the history is at. */
+function keepPlace() {
+  if (goingBack) return;
+  const now = placeNow(), key = JSON.stringify(now), at = history.state?.place ? history.state : null, url = `#${S.tab}`;
+  if (!at) return history.replaceState({ place: now }, "", url);
+  if (JSON.stringify(at.place) === key) return;
+  // Closing a view goes back to where it was opened from, so that "back" does not open it again.
+  if (!now.focus && at.place.focus && at.before === key) { goingBack = true; return history.back(); }
+  history.pushState({ place: now, before: JSON.stringify(at.place) }, "", url);
+}
+/** Show a step of the history again: its tab, and the view that was open. */
+function showPlace({ tab, focus }) {
+  S.tab = tab; if (tab === "set") loadSettings();
+  if (focus?.kind === "person") return openPerson(focus.id);
+  if (focus?.kind === "report") return openReport(focus.id);
+  if (focus?.kind === "plan") return openPlan(focus.id);
+  if (focus?.kind === "chat") return openChat();
+  S.focus = focus ? { sure: null, note: null, ...focus } : null;
+  if (focus && tab !== "set") loadSettings();
+  render();
+}
+addEventListener("popstate", (e) => {
+  goingBack = false;
+  if (e.state?.place && JSON.stringify(e.state.place) !== JSON.stringify(placeNow())) showPlace(e.state.place);
+});
 
 // ---- drawing: each part on its own, and never the one someone is typing in ----
 /**
@@ -1534,7 +1627,9 @@ function render(why) {
 
   const fb = $("focusbody");
   if (!(S.focus?.kind === "person" && S.focus.live && S.focus.id === T.id)) closeTerm();
-  if (!typingIn(fb) && !(dataOnly && OWN_DATA.has(S.focus?.kind))) {
+  const from = drawnFrom(S.focus);
+  if (!typingIn(fb) && !(dataOnly && (OWN_DATA.has(S.focus?.kind) || (from && from === fb.drawnFrom)))) {
+    fb.drawnFrom = from;
     // The plan and the conversation scroll on their own: drawn again, each stays where it was (the conversation at its end if it was there).
     const was = fb.querySelector(".planview, .chat"), top = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
     const key = S.focus ? `${S.focus.kind}:${S.focus.id ?? S.focus.office ?? ""}` : "", same = fb.dataset.key === key;
@@ -1547,6 +1642,7 @@ function render(why) {
   $("focus").classList.toggle("open", opened);
   $("scrim").classList.toggle("open", opened && !wide.matches);
   placeComposer();
+  keepPlace();
 }
 $("scrim").addEventListener("click", closeFocus);
 addEventListener("click", (e) => { if (P.menu && !e.target.closest(".pushctl")) { P.menu = false; render(); } });
@@ -1562,7 +1658,9 @@ setInterval(() => {
   for (const el of document.querySelectorAll(".livetext")) el.textContent = S.error || S.signIn ? "離線" : ago == null ? "連線中…" : ago < 6 || live.open ? "LIVE" : `${ago} 秒前`;
 }, 1000);
 
-showTab(S.tab);
+restoreDrafts();
+// Loaded again: where the page was, the open view too.
+if (history.state?.place?.tab === S.tab) showPlace(history.state.place); else showTab(S.tab);
 load();
 listen();
 pushInit();

@@ -1,0 +1,129 @@
+// /app's conversation, Markdown, files along with a message, and its steps in the browser's history.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { conversation } from "../src/hub/ui/talk.js";
+import { unfit, nameOf, extOf } from "../src/hub/ui/files.js";
+import { stateView } from "../src/hub/server.ts";
+import { persona } from "../src/hub/persona.ts";
+
+const file = (name: string) => readFileSync(new URL(`../src/hub/${name}`, import.meta.url), "utf8");
+const APP = file("app.html"), OFFICE = file("office.html");
+
+// Elements enough for md.js: their tag, attributes and what is in them.
+class Node {
+  tag: string; attrs: Record<string, unknown> = {}; kids: unknown[] = [];
+  constructor(tag: string) { this.tag = tag; }
+  set className(v: string) { this.attrs.class = v; }
+  setAttribute(k: string, v: unknown) { this.attrs[k] = v; }
+  append(...k: unknown[]) { this.kids.push(...k); }
+}
+Object.assign(globalThis, { Node, document: { createElement: (t: string) => new Node(t) } });
+const { md, answer } = await import("../src/hub/ui/md.js");
+const html = (x: any): string => (typeof x === "string" ? x : `<${x.tag}${x.attrs.class ? `.${x.attrs.class}` : ""}${x.attrs.href ? ` ${x.attrs.href}` : ""}>${x.kids.map(html).join("")}</${x.tag}>`);
+
+const SAMPLES = [
+  "**重點**：看 `a.ts` 和 [PR](https://github.com/a/b/pull/1)\n第二行", "# 標題\n\n- 一\n- 二\n  - 細節\n    接著\n1. 甲\n2) 乙", "| 項目 | 數 |\n|---|---|\n| **a** | 1 |\n後面", "```js\nconst a = \"**x**\";\n```\n完",
+  "<img src=x onerror=alert(1)> [壞](javascript:alert(1))", "",
+];
+test("Markdown reads the same as on the office page, and nothing in it becomes markup", () => {
+  const fn = (name: string) => { const i = OFFICE.indexOf(`\nfunction ${name}(`); return OFFICE.slice(i, OFFICE.indexOf("\n", i + 1) + (name === "md" ? 0 : OFFICE.slice(OFFICE.indexOf("\n", i + 1)).indexOf("\n}\n") + 2)); };
+  const h = (tag: string, attrs: any, ...kids: any[]) => { const n = new Node(tag); Object.assign(n.attrs, attrs); n.append(...kids.flat(Infinity)); return n; };
+  const old = new Function("h", `let raw = 0;${fn("inline")}${fn("md")}${fn("written")}\nreturn md;`)(h);
+  for (const t of SAMPLES) for (const links of [true, false]) assert.equal(html(md(t, { links })), html(old(t, { links })), t);
+  assert.match(html(md(SAMPLES[0])), /<strong>重點<\/strong>/);
+  assert.doesNotMatch(html(md(SAMPLES[4])), /<a|<img\./);
+  assert.match(html(answer("(no report; last words)\n⏺ **x**")), /<pre>⏺ \*\*x\*\*<\/pre>/);
+});
+
+const OWN = "# Instruction from the user\n";
+const task = (id: string, x: object) => ({ id, title: id, createdBy: "user", status: "done", assigneeId: "kai", assigneeName: "Kai", assigneeRole: "manager", officeId: "shop", createdAt: 1, updatedAt: 2, summary: "好", ...x });
+const state = (tasks: object[], employees: object[] = []) => ({ tasks, employees, offices: [{ id: "main", name: "Main" }, { id: "shop", name: "店" }, { id: "line", name: "LINE" }, { id: "post", name: "值班", within: "line" }] });
+
+test("the conversation has the answer given later, after handed-on work came back, where it came", () => {
+  const c = conversation(state([
+    task("q1", { body: `${OWN}修登入`, createdAt: 1, updatedAt: 2, summary: "交給 Bo 了" }),
+    task("w", { createdBy: "kai", forTask: "q1", assigneeId: "bo", assigneeName: "Bo", assigneeRole: "worker", createdAt: 3, updatedAt: 8 }),
+    task("q2", { body: `${OWN}另一件`, createdAt: 5, updatedAt: 6 }),
+    task("back", { createdBy: "hub", forTask: "q1", createdAt: 8, updatedAt: 9, summary: "修好了" }),
+  ]));
+  assert.deepEqual(c.pieces.map((p) => p.key), ["asked:q1", "answer:q1", "passed:w", "asked:q2", "answer:q2", "answer:back"]);
+  assert.equal(c.pieces[0].text, "修登入", "without the hub's heading");
+  assert.equal(c.pieces[5].about, "q1");
+});
+
+test("who left keeps their name and office; a post's talk is with its group; who is at work stands last", () => {
+  const s = state([
+    task("a", { body: `${OWN}a` }),
+    task("b", { body: `${OWN}b`, officeId: "post", assigneeName: "Mika", status: "running", createdAt: 0 }),
+    task("c", { body: `${OWN}c`, officeId: undefined, assigneeName: "Ines", assigneeRole: "desk", createdAt: 4, updatedAt: 5 }),
+    task("gone", { body: `${OWN}x`, status: "cancelled" }),
+  ]);
+  const all = conversation(s);
+  assert.deepEqual(all.offices.map((o) => o.name).sort(), ["LINE", "Main", "店"]);
+  assert.equal(all.pieces.at(-1)!.key, "going:b");
+  assert.deepEqual(conversation(s, { office: "shop" }).pieces.map((p) => [p.key, p.name]), [["asked:a", "Kai"], ["answer:a", "Kai"]]);
+  const short = conversation(s, { shown: 1 });
+  assert.ok(short.more); assert.deepEqual(short.pieces.map((p) => p.t.id), ["c", "c"]);
+  assert.ok(!conversation(s).more);
+});
+
+test("an answer to an agent's question is the user's words alone; what was passed on is said so", () => {
+  const c = conversation(state([task("r", { body: `${OWN}用藍色`, summary: undefined, replyTo: { kind: "question" } }), task("p", { body: undefined, createdAt: 9, updatedAt: 10 })]));
+  assert.deepEqual(c.pieces.map((p) => p.key), ["asked:r", "passed:p", "answer:p"]);
+});
+
+test("the state carries the face of a lead who left, as they had it", () => {
+  const v = stateView({ employees: [{ id: "here" }], tasks: [task("a", { assigneeId: "gone", body: "" }), task("b", { assigneeId: "here", body: "" }), task("c", { assigneeId: "w", assigneeRole: "worker", body: "" })], questions: [], plans: [], offices: [] } as any) as any;
+  assert.deepEqual(v.faces, { gone: persona("gone").seed });
+});
+
+test("a file the hub would not take is refused before it is sent up, with why", () => {
+  const rules = { enabled: true, maxFileBytes: 1000, maxPerMessage: 2, extensions: ["png", "pdf", "jpg"] }, f = (name: string, size = 10, type = "") => ({ name, size, type }) as File;
+  assert.equal(unfit(f("A.PNG"), 0, rules), null);
+  assert.equal(nameOf(f("", 1, "image/jpeg")), "image.jpg");
+  assert.equal(extOf(".env"), "");
+  for (const [x, n] of [[f("a.exe"), 0], [f("a.pdf", 2000), 0], [f("a.pdf", 0), 0], [f("a.pdf"), 2]] as const) assert.match(unfit(x, n, rules)!, /[一-鿿]/);
+  assert.ok(unfit(f("a.pdf"), 0, undefined));
+});
+
+/** /app's own steps in the history, against a browser's history that works as one does. */
+function browser(hashTab = "board") {
+  const from = APP.indexOf("const placeNow = "), to = APP.indexOf("});", APP.indexOf('addEventListener("popstate"', from)) + 3;
+  const S: any = { tab: hashTab, focus: null };
+  let pop: (e: object) => void = () => {}, at = 0; const steps: any[] = [null];
+  const history = {
+    get state() { return steps[at]; }, replaceState(s: object) { steps[at] = structuredClone(s); },
+    pushState(s: object) { steps.splice(++at, 9999, structuredClone(s)); }, back() { if (at) { at--; pop({ state: steps[at] }); } }, forward() { at++; pop({ state: steps[at] }); },
+  };
+  const open = (kind: string) => (id?: string) => { S.focus = id ? { kind, id, review: {} } : { kind }; page.keepPlace(); };
+  const page = new Function("S", "history", "loadSettings", "render", "openPerson", "openReport", "openPlan", "openChat", "addEventListener", `${APP.slice(from, to)}\nreturn { keepPlace };`)(
+    S, history, () => {}, () => page.keepPlace(), open("person"), open("report"), open("plan"), open("chat"), (_: string, f: typeof pop) => { pop = f; });
+  page.keepPlace();
+  return { S, history, steps, at: () => at, shown: () => [S.tab, S.focus?.kind ?? null, S.focus?.id ?? null], go(tab: string) { S.tab = tab; page.keepPlace(); }, open: (kind: string, id?: string) => open(kind)(id), close() { S.focus = null; page.keepPlace(); }, draw: page.keepPlace };
+}
+
+test("back goes through the tabs and the views as they were opened; drawing again adds no step", () => {
+  const b = browser();
+  b.go("needs"); b.draw(); b.draw(); b.open("report", "r1"); b.open("person", "p1"); b.go("plan");
+  assert.equal(b.at(), 4);
+  b.history.back(); assert.deepEqual(b.shown(), ["needs", "person", "p1"]);
+  b.history.back(); assert.deepEqual(b.shown(), ["needs", "report", "r1"]);
+  b.history.back(); assert.deepEqual(b.shown(), ["needs", null, null]);
+  b.history.back(); assert.deepEqual(b.shown(), ["board", null, null]);
+  b.history.forward(); assert.deepEqual(b.shown(), ["needs", null, null]);
+});
+
+test("a view that was closed is not opened again by back", () => {
+  const b = browser();
+  b.go("needs"); b.open("report", "r1"); b.close();
+  assert.equal(b.at(), 1);
+  b.history.back(); assert.deepEqual(b.shown(), ["board", null, null]);
+  assert.ok(!JSON.stringify(b.steps).includes("review"), "only what names a view is kept, never what it holds");
+});
+
+test("/app can be loaded again from the page, with what was written kept", () => {
+  assert.equal(APP.match(/location\.reload\(\)/g)!.length, 3);
+  assert.match(APP, /addEventListener\("pagehide"/);
+  assert.doesNotMatch(file("ui/md.js") + file("ui/files.js") + file("ui/talk.js"), /innerHTML|insertAdjacentHTML|\bconfirm\(/);
+});

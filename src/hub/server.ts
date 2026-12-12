@@ -20,7 +20,7 @@ import { Store } from "./store.ts";
 import { defaultProjectsRoot } from "./projects.ts";
 import { loadPrices } from "./prices.ts";
 import { checkAccount, SIGN_IN } from "./accounts.ts";
-import { PLATFORM_LABEL } from "./persona.ts";
+import { PLATFORM_LABEL, persona } from "./persona.ts";
 import { ALL_PLATFORMS } from "./settings.ts";
 import { takeLock } from "./lock.ts";
 import { keyOf } from "./keys.ts";
@@ -177,7 +177,11 @@ type Snapshot = ReturnType<Hub["snapshot"]>;
  * from /api/review/<id>; what waits on the user, from /api/needs.
  */
 export function stateView(s: Snapshot): object {
+  // The faces of who left and is still in the conversation: worked out from the id, as when they were hired.
+  const here = new Set(s.employees.map((e) => e.id)), faces: Record<string, number> = {};
+  for (const t of s.tasks) if (t.assigneeId && t.assigneeRole !== "worker" && !here.has(t.assigneeId)) faces[t.assigneeId] ??= persona(t.assigneeId).seed;
   return {
+    faces,
     employees: s.employees,
     tasks: s.tasks.map(({ body, cwd, meetingId, handoff, ...t }) => (USER_WORDS.test(body) ? { ...t, body } : t)),
     questions: s.questions,
