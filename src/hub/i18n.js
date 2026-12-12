@@ -6,7 +6,7 @@
 const I18N = (() => {
   const ZH = {
     // ---- common ----
-    "Loading…": "載入中…", "Office": "辦公室", "Review": "審閱", "Sign out": "登出", "Send": "送出", "Save": "儲存", "Add": "新增",
+    "Loading…": "載入中…", "Office": "辦公室", "Review": "審閱", "Sign out": "登出", "New interface": "新介面", "Send": "送出", "Save": "儲存", "Add": "新增",
     "Drop": "移除", "Close": "關閉", "Stop": "停止", "Let go": "解僱", "Hire": "僱用", "Enter": "進入", "Dismiss": "略過", "Set": "設定", "Change": "變更",
     "Saved.": "已儲存。", "Sent.": "已送出。", "Dropped.": "已移除。", "Hired.": "已僱用。",
     "Theme: {0}": "主題：{0}", "Reload the page": "重新載入頁面", "auto": "自動", "light": "淺色", "dark": "深色",

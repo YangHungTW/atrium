@@ -257,7 +257,7 @@ test("/app, settings: its own tab (the settings, platforms, connections, signing
   // the hub's English is put through i18n.js
   assert.ok(page.includes('<script src="/i18n.js"></script>'));
   // the old full page stays one press away
-  assert.match(page, /"舊版完整介面"/);
+  assert.match(page, /"舊版介面"/);
   assert.doesNotMatch(page, /\bconfirm\(/);
   assert.doesNotMatch(page, /innerHTML/);
 });

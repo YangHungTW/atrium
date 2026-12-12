@@ -1144,7 +1144,7 @@ function viewSettings() {
   out.push(grp("Hub",
     row("重啟 hub", r ? `${r.computer}・pid ${r.pid}・${ago(r.startedAt)}啟動` : null, restart,
       C.sure === "force" ? `還有事在進行：${(C.forceWhy ?? []).join("、") || "見 office"}。重啟會打斷它們。` : C.sure === "restart" ? `程式更新要重啟才生效。agent 會留在各自的 terminal 繼續跑${busy.length ? `；現在 ${busy.join("、")}` : ""}。` : r && !r.can ? (r.why === "not-launchd" ? "這個 hub 不是由 launchd 啟動的，請在啟動它的地方重啟。" : r.why) : null)));
-  out.push(grp("其他", row("舊版完整介面", "office 地圖、所有設定、交接、記憶", h("a", { class: "btn sm", href: "/" }, "打開"))));
+  out.push(grp("其他", row("舊版介面", "office 地圖", h("a", { class: "btn sm", href: "/" }, "打開"))));
   return [h("div", { class: "setview" }, ...out)];
 }
 

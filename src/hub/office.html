@@ -77,6 +77,7 @@ header.top .grow { flex: 1 1 120px; min-width: 0; }
 .brand { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-weight: 700; font-size: 17px; letter-spacing: .2px; }
 .brand img { display: block; border-radius: 7px; }
 .narrow { display: none !important; }
+.newface { font-weight: 600; white-space: nowrap; text-decoration: none; color: var(--accent); border: 1px solid var(--accent); border-radius: 8px; padding: 5px 12px; }
 .burger { width: 40px; padding: 0; display: inline-flex; flex-direction: column; gap: 4px; align-items: center; justify-content: center; }
 /* Only where the browser's own way to reload is missing (see alone). */
 .reload { width: 40px; padding: 0; font-size: 20px; line-height: 1; flex: none; }
@@ -1135,6 +1136,7 @@ function head() {
     h("a", { class: "brand", href: "/" }, h("img", { src: "/icon.svg", alt: "", width: 28, height: 28 }), h("span", {}, "Atrium")),
     h("div", { class: "seg wide" }, office(), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("a", { href: "/connect" }, "Connect"), D ? setup() : null),
     h("div", { class: "grow" }),
+    h("a", { class: "newface wide", href: "/app" }, "New interface"),
     D ? pendingBadge("head", D.needs, "end wide") : null,
     apart() ? h("button", { class: "reload", title: "Reload the page", "aria-label": "Reload the page", onclick: reload }, "↻") : null,
     out ? h("button", { class: "wide", onclick: out }, "Sign out") : null,
@@ -1151,6 +1153,7 @@ function head() {
     h("button", { class: "burger narrow", "aria-label": "Menu", onclick: () => { menu = !menu; repaint(); } }, h("i", {}), h("i", {}), h("i", {})),
     menu ? h("div", { class: "menu narrow", style: "flex-direction:column" },
       office(), h("a", { href: "/review" }, "Review"), h("a", { href: "/skills" }, "Skills"), h("a", { href: "/connect" }, "Connect"), D ? setup() : null,
+      h("a", { href: "/app" }, "New interface"),
       h("hr", {}),
       D ? [h("div", { class: "menuhead", role: "presentation" }, "Layout"), layoutChoices(), h("hr", {})] : null,
       tongue ? h("button", { onclick: () => { menu = false; tongue(); } }, other) : null,

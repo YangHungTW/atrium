@@ -48,6 +48,8 @@ test("the header has a Settings tab beside the others, on a computer and in a ph
   const head = fn("head");
   assert.match(head, /h\("div", \{ class: "seg wide" \}, office\(\), h\("a", \{ href: "\/review" \}, "Review"\), h\("a", \{ href: "\/skills" \}, "Skills"\), h\("a", \{ href: "\/connect" \}, "Connect"\), D \? setup\(\) : null\)/);
   assert.match(head, /h\("div", \{ class: "menu narrow"[^\n]*\n\s*office\(\), h\("a", \{ href: "\/review" \}, "Review"\), h\("a", \{ href: "\/skills" \}, "Skills"\), h\("a", \{ href: "\/connect" \}, "Connect"\), D \? setup\(\) : null,/);
+  // and the way to /app, on both: h("a", …) so that it is a page of its own in the history
+  assert.equal(head.match(/href: "\/app" \}, "New interface"\)/g)?.length, 2);
   // The one shown is marked as the other tabs mark theirs; the other leads to it.
   assert.match(head, /const setup = \(\) => tune \? h\("span", \{ class: "on", "aria-current": "page" \}, "Settings"\) : h\("a", \{ href: hashOf\(inside, null, "settings"\), onclick: link\(toSettings\) \}, "Settings"\);/);
   assert.match(head, /const office = \(\) => tune \? h\("a", \{[^}]*onclick: link\(fromSettings\) \}, "Office"\) : h\("span", \{ class: "on" \}, "Office"\);/);
