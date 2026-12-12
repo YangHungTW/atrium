@@ -355,8 +355,10 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 (() => {
   const boot = document.getElementById("boot"), again = document.getElementById("bootagain");
   const stuck = (why) => { if (boot.classList.contains("gone")) return; document.getElementById("bootsay").textContent = why; again.hidden = false; };
-  addEventListener("error", (e) => { if (e.message || e.target?.tagName === "SCRIPT") stuck("頁面沒有完整載入，可能是瀏覽器還留著舊的檔案。"); }, true);
-  setTimeout(() => stuck("讀取比平常久，可以再等一下，或重新載入。"), 12000);
+  // By the page's "load" its program has run, or it never will. Other errors say nothing: a proxy in front
+  // of the hub may put a script of its own in the page, which the page's rules refuse.
+  addEventListener("load", () => { if (!boot.dataset.runs) stuck("頁面沒有完整載入，可能是瀏覽器還留著舊的檔案。"); });
+  setTimeout(() => stuck("讀取比平常久，可以再等一下，或重新載入。"), 20000);
   again.addEventListener("click", async () => {
     again.disabled = true;
     // Fetched past what the browser kept, both by plain address and by version.
@@ -1775,6 +1777,7 @@ setInterval(() => {
   asked = Date.now(); load();
 }, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+$("boot").dataset.runs = "1"; // the program got to its end (see the script beside #boot)
 </script>
 </body>
 </html>

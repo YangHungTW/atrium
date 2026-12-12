@@ -152,6 +152,9 @@ test("/app names each of its files with its version, so that a browser that kept
   assert.match(page, /\/ui\/theme\.css\?v=[0-9a-f]{10}"/);
   assert.match(page, /"\/i18n\.js\?v=[0-9a-f]{10}"/);
   assert.match(page, /\n\[hidden\] \{ display: none !important; \}/, "its button is out of sight until then: .btn has a display of its own");
+  assert.doesNotMatch(page, /addEventListener\("error"/, "somebody else's script that fails is no reason to say the page did not load");
+  assert.match(page, /addEventListener\("load", \(\) => \{ if \(!boot\.dataset\.runs\)/);
+  assert.ok(page.indexOf('dataset.runs = "1"') > page.indexOf("visibilitychange"), "set at the program's very end");
   // And when the program does not run all the same, the cover says so and offers a way on.
   assert.ok(page.indexOf("頁面沒有完整載入") < page.indexOf('type="module"'));
 });
