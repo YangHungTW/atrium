@@ -209,6 +209,14 @@ const I18N = (() => {
     "  · {0} · by {1}": "  · {0} · 作者 {1}", "Steps": "步驟", "Drop the skill {0}?": "移除 skill {0}？",
     "name, e.g. mail-triage": "名稱，例如 mail-triage", "one line: when to use it": "一句話：什麼時候用",
     "By the clock": "定時",
+    // Why the hub does not change or close an office.
+    "there is already an office called {0}": "已經有一間叫「{0}」的 office", "an office needs a name": "office 要有名稱",
+    "a post needs its goal: what it is to bring about for you, not a list of chores": "職務要有目標：它要為你達成什麼，不是雜務清單", "not a tool name: {0}": "這不是工具名稱：{0}", "not a folder: {0}": "這不是資料夾：{0}",
+    "{0} belongs to the office {1}": "{0} 已經屬於 {1}", "{0} of the office {1} works in {2}: fire them first, or leave the project where it is": "{1} 的 {0} 正在 {2} 工作：先讓他離開，或把專案留在原處",
+    "{0} still works in {1}: fire them before taking the project from {2}": "{0} 還在 {1} 工作：先讓他離開，才能把專案從 {2} 拿走", "{0} still works in {1}: fire everyone there first": "{0} 還在 {1}：先讓那裡的人都離開",
+    "workers at once must be a whole number from 0 (no limit) to 32": "同時工作的人數要是 0（不設上限）到 32 的整數",
+    "{0} has no projects yet: give it its projects first, then its manager": "{0} 還沒有專案：先給它專案，再找主管", "there is already a manager in {0}: {1}": "{0} 已經有主管了：{1}",
+    "{0} still has the duties {1}: close them or move them out first": "{0} 還有職務：{1}。先關掉，或移到別的地方", "the plan \"{0}\" of {1} is still under way": "{1} 的計畫「{0}」還在進行中",
     // What the hub says of a routine's time, or a memory, it cannot take.
     "write when as times of day (\"08:00\" or \"08:00, 17:30\") or an interval (\"every 30m\", \"every 2h 09:00-18:00\"), with \"weekdays\", \"weekends\" or days (\"mon-fri\", \"sat,sun\") when it is not every day": "請寫時刻（08:00 或 08:00, 17:30）或間隔（every 30m、every 2h 09:00-18:00）；不是每天的話，後面加 weekdays、weekends 或星期（mon-fri、sat,sun）",
     "\"{0}\" is not a time: {1}": "「{0}」不是時間：{1}", "a routine needs a time: {0}": "例行工作要有時間：{0}", "either times of day or an interval, not both: {0}": "時刻和間隔只能選一種：{0}",

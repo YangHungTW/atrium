@@ -1,4 +1,4 @@
-// What the focus area's views (library.js, duties.js) are made of: their head and body, notes,
+// What the focus area's views (library.js, duties.js, offices.js) are made of: their head and body, notes,
 // buttons, boxes that keep what is typed, and one way to post a change.
 import { h } from "./dom.js";
 import { tr } from "./i18n.js";
@@ -33,7 +33,7 @@ export function focusKit({ S, C, render, api, busyDo, loadSettings, closeBtn }) 
     act(path, sent, said, f = S.focus) {
       if (!S.busy) f.note = null;
       return busyDo("focus", () => api(path, sent), {
-        keep: (r) => { if (r.connections) C.conns = r; if (r.pluginSkills) C.memory = r; if (r.routines) C.routines = r; }, said,
+        keep: (r) => { if (r.connections) C.conns = r; if (r.pluginSkills) C.memory = r; if (r.routines) C.routines = r; if (r.managerPlatforms) C.office = r; }, said,
         fail: (m) => { f.note = tr(m); },
       });
     },

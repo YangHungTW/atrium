@@ -86,7 +86,8 @@ export function duties(page) {
 
   const openMemory = (scope = "global") => open({ kind: "memory", scope, clash: null }, ["memory", "conns"], ["memory"]);
   const openRoutine = (id) => { open({ kind: "routine", id }, ["routines", "conns"], ["routines"]); watch(); };
-  const openNewRoutine = () => openRoutine(null);
+  /** A new one, for `office` when it is asked from there. */
+  const openNewRoutine = (office) => { if (office) D.set("routine::office", office); openRoutine(null); };
 
   // ---- memory ----
   const textOf = (M, scope) => (scope === "global" ? M.global : M.offices[scope]) ?? "";
@@ -199,7 +200,7 @@ export function duties(page) {
       grp("例行工作",
         (all ?? []).map((r) => { const s = said(r); return row(r.name || r.text.split("\n")[0].slice(0, 30), `${officeName(r.officeId ?? "main")}・${whenZh(r)}`,
           [r.enabled ? st(tr(s.status), TONE[s.tone]) : null, btn("管理", () => openRoutine(r.id)), sw(r.enabled, (v) => busyDo("focus", () => api("/api/routines", { id: r.id, enabled: v }), { keep: (x) => { C.routines = x; } }), `${r.name || "例行工作"} 開關`)]); }),
-        row("新增例行工作", "每天早上、每半小時…交代一個 office 做一件事", btn("新增", openNewRoutine, "primary"))),
+        row("新增例行工作", "每天早上、每半小時…交代一個 office 做一件事", btn("新增", () => openNewRoutine(), "primary"))),
     ];
   }
   return { openMemory, openRoutine, openNewRoutine, groups, views: { memory: viewMemory, routine: viewRoutine } };

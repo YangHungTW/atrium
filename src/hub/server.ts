@@ -1204,7 +1204,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         else { rejectGroup(body.offices); await deps.connections.add(body); }
         return json(res, 200, connectView(local));
       }
-      if (name === "offices" && id === "remove") { deps.connections?.forget(String(body.id ?? "")); hub.removeOffice(String(body.id ?? "")); return json(res, 200, officeView()); }
+      if (name === "offices" && id === "remove") {
+        // Closed first: an office the hub refuses to close keeps its connections.
+        hub.removeOffice(String(body.id ?? "")); deps.connections?.forget(String(body.id ?? "")); return json(res, 200, officeView());
+      }
       if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, engine: body.engine, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null }); return json(res, 200, officeView()); }
       if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
       if (name === "office") {

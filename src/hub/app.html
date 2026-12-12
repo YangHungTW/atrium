@@ -296,6 +296,7 @@ import { kindOf, answerLabel, needTitle, clock, DANGER, URGENT } from "/ui/needs
 import { room, person, segments, led, tick } from "/ui/kit.js";
 import { library } from "/ui/library.js";
 import { duties } from "/ui/duties.js";
+import { officesUi } from "/ui/offices.js";
 // /app is written in Chinese: what it shows of the hub's own English (a service's description, a
 // sign-in's steps, "3 min ago") is in Chinese too, whatever the office's language setting says.
 if (typeof I18N !== "undefined") I18N.lang = "zh-TW";
@@ -811,11 +812,12 @@ function paletteOptions() {
   const b = S.state ? board() : null;
   for (const m of b ? everyone(b) : []) if (has(m.name, m.task?.title)) out.push({ grp: "人", el: [face(m, { badge: false }), m.name, m.tag ? h("span", { class: `chip ${tagClass(m)}` }, m.tag) : null, h("span", { class: "ro" }, m.task?.title ?? "")], run: () => openPerson(m.id) });
   for (const p of (S.state?.plans ?? []).filter((x) => LIVE.has(x.status) || x.updatedAt > Date.now() - 14 * 864e5)) if (has(p.title)) out.push({ grp: "計畫", el: [p.title, h("span", { class: "ro" }, PLAN_ST[p.status] ?? p.status)], run: () => openPlan(p.id) });
+  for (const o of C.office?.offices ?? []) if (has(o.name, o.goal)) out.push({ grp: "Office", el: [o.name, h("span", { class: "ro" }, (o.goal ?? "").split("\n")[0])], run: () => O.openOffice(o.id) });
   for (const c of C.conns?.connections ?? []) if (has(c.name, c.label)) out.push({ grp: "連線", el: [c.name, h("span", { class: "ro" }, c.label ?? "")], run: () => openConn(c.id) });
   for (const p of C.conns?.plugins ?? []) if (has(p.displayName, p.name)) out.push({ grp: "Plugin", el: [p.displayName], run: () => L.openPlugin(p.id) });
   for (const r of C.routines?.routines ?? []) if (has(r.name, r.text, r.office)) out.push({ grp: "例行工作", el: [r.name || r.office, h("span", { class: "ro" }, r.text.split("\n")[0])], run: () => W.openRoutine(r.id) });
   for (const k of [...(C.memory?.skills ?? []), ...(C.memory?.pluginSkills ?? [])]) if (has(k.name, k.description)) out.push({ grp: "Skill", el: [k.name, h("span", { class: "ro" }, k.description)], run: () => L.openSkills(k.name) });
-  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["新增連線", openAddConn], ["加 plugin", L.openAddPlugin], ["Skill", () => L.openSkills()], ["記憶", () => W.openMemory()], ["新增例行工作", W.openNewRoutine], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
+  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["新增連線", openAddConn], ["加 plugin", L.openAddPlugin], ["Skill", () => L.openSkills()], ["記憶", () => W.openMemory()], ["新增例行工作", () => W.openNewRoutine()], ["新增 office", () => O.openNewOffice()], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
   for (const [label, run] of acts) if (has(label)) out.push({ grp: "動作", el: [label], run });
   return out.slice(0, 40);
 }
@@ -913,18 +915,19 @@ function pushCtl() {
 
 // ---- 設定: what the office runs with, its connections, signing in, push, and the hub itself ----
 // Each part is fetched when the tab is opened, and kept from the answer of each change. The
-// skills and plugins are drawn by /ui/library.js, the memory and routines by /ui/duties.js.
-const C = { settings: null, conns: null, memory: null, routines: null, login: null, push: null, restart: null, sure: null, restarting: false, forceWhy: null, err: null, more: null, two: null };
+// skills and plugins are drawn by /ui/library.js, the memory and routines by /ui/duties.js, the offices by /ui/offices.js.
+const C = { settings: null, office: null, projects: null, conns: null, memory: null, routines: null, login: null, push: null, restart: null, sure: null, restarting: false, forceWhy: null, err: null, more: null, two: null };
 /** What may be missing (an answer other than 200 leaves it empty); the others keep what they had. */
 const MAY_LACK = new Set(["restart", "push"]);
 async function loadSettings(only) {
-  const want = only ? [only] : ["settings", "conns", "memory", "routines", "login", "push", "restart"];
-  const url = { settings: "/api/settings", conns: "/api/connections", memory: "/api/memory", routines: "/api/routines", login: "/api/login", push: "/api/push", restart: "/api/hub/restart" };
+  const want = only ? [only] : ["settings", "office", "conns", "memory", "routines", "login", "push", "restart"];
+  const url = { settings: "/api/settings", office: "/api/needs", projects: "/api/projects", conns: "/api/connections", memory: "/api/memory", routines: "/api/routines", login: "/api/login", push: "/api/push", restart: "/api/hub/restart" };
   try {
     await Promise.all(want.map(async (k) => {
       const r = await fetch(url[k]);
       if (r.status === 401) { S.signIn = true; return; }
-      C[k] = r.ok ? await r.json() : MAY_LACK.has(k) ? null : C[k];
+      const got = r.ok ? await r.json() : null;
+      C[k] = got ? (k === "office" ? got.office : got) : MAY_LACK.has(k) ? null : C[k];
     }));
     C.err = null;
   } catch { C.err = "連不到 hub"; }
@@ -980,6 +983,8 @@ function viewSettings() {
     if (open) r.append(platformMore(p, c));
     return r;
   })));
+
+  out.push(...O.groups(row, grp));
 
   const conns = C.conns?.connections ?? [], plugins = C.conns?.plugins ?? [], offices = new Map((C.conns?.offices ?? []).map((o) => [o.id, o.name]));
   out.push(grp("連線",
@@ -1108,8 +1113,8 @@ const connSub = (c, offices) => c.disconnected ? "中斷了：沒有 office 能�
 const connTag = (c) => c.disconnected ? h("span", { class: "st" }, "中斷了") : !c.enabled ? h("span", { class: "st" }, "關著")
   : c.authError ? h("span", { class: "st bad" }, "登出了") : c.error ? h("span", { class: "st bad" }, "啟動不了")
   : c.remote?.oauth && !c.signedIn ? h("span", { class: "st bad" }, "還沒授權") : h("span", { class: "st ok" }, "開著");
-const PAGE = { S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), openReport, go, sw, ago };
-const L = library(PAGE), W = duties(PAGE), OWN_VIEWS = { ...L.views, ...W.views };
+const PAGE = { S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), openReport, go, sw, stepper, ago, openMemory: (id) => W.openMemory(id), openRoutine: (id) => W.openRoutine(id), openNewRoutine: (id) => W.openNewRoutine(id) };
+const L = library(PAGE), W = duties(PAGE), O = officesUi(PAGE), OWN_VIEWS = { ...L.views, ...W.views, ...O.views };
 /** The focus views drawn from what the settings read, not from the office's state. */
 const OWN_DATA = new Set(["conn", "addconn", ...Object.keys(OWN_VIEWS)]);
 /** A connection's view in the focus area, the connections read first if they are not yet. */
