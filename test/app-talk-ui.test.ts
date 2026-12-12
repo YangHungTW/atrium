@@ -119,6 +119,9 @@ test("a view that was closed is not opened again by back", () => {
   b.go("needs"); b.open("report", "r1"); b.close();
   assert.equal(b.at(), 1);
   b.history.back(); assert.deepEqual(b.shown(), ["board", null, null]);
+  b.go("plan"); b.open("plan", "p1"); const at = b.at();
+  b.open("diff", "p1"); b.open("plan", "p1");
+  assert.equal(b.at(), at, "a plan's change closes to its plan, where it was opened");
   assert.ok(!JSON.stringify(b.steps).includes("review"), "only what names a view is kept, never what it holds");
 });
 

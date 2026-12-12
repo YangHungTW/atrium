@@ -66,7 +66,7 @@ test("/api/state holds what the pages read and not the rest: no user-less bodies
   const res = await get();
   assert.equal(res.status, 200);
   const text = await res.text(), state = JSON.parse(text);
-  assert.deepEqual(Object.keys(state).sort(), ["employees", "hub", "offices", "plans", "questions", "tasks"]);
+  assert.deepEqual(Object.keys(state).sort(), ["employees", "faces", "hub", "offices", "plans", "questions", "tasks"]);
   for (const gone of ["type", "permissions", "meetings", "spend", "accounts", "said", "pending"]) assert.ok(!(gone in state), gone);
 
   // Every person, every office and every task, done ones too, as many as the hub holds.

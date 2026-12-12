@@ -189,8 +189,8 @@ test("/app, stage 3: a plan, the conversation and a live terminal open in the fo
   // the plan rows open the plan here; with a modifier key, the full review page as before
   assert.match(page, /e\.metaKey \|\| e\.ctrlKey \|\| e\.shiftKey\) return; e\.preventDefault\(\); openPlan\(p\.id\)/);
   // the conversation: what the user asked the leads, and a reply to one of them
-  assert.match(page, /t\.createdBy === "user" && lead\(t\)/);
-  assert.match(page, /replyTo: \{ task: t\.id \}/);
+  assert.match(page, /conversation\(st, f\)/); // worked out in ui/talk.js: test/app-talk-ui.test.ts
+  assert.match(page, /replyTo: \{ task: replier\.to \}, attachmentIds/);
   // a live terminal: xterm from vendor, its events, keys and size posted back; read-only remains, and is the phone's first
   for (const x of ['<script src="/vendor/xterm/xterm.js"></script>', '<link rel="stylesheet" href="/vendor/xterm/xterm.css">', "/api/term/in", "/api/term/size", "new EventSource(`/api/term/"]) assert.ok(page.includes(x), x);
   assert.match(page, /live: canLive && !phone\.matches/);

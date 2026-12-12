@@ -50,7 +50,7 @@ test("/app has the skills and plugins: each change posted to the hub, removing a
   assert.match(APP, /memory: "\/api\/memory"/);
   for (const open of ["L.openSkills()", "L.openPlugin(p.id)", "L.openAddPlugin"]) assert.ok(APP.includes(open), open);
   // what is being read or ticked there is not drawn again when only the office's state changed
-  assert.match(APP, /dataOnly && OWN_DATA\.has\(S\.focus\?\.kind\)/);
+  assert.match(APP, /dataOnly && \(OWN_DATA\.has\(S\.focus\?\.kind\)/);
   // nothing sends the user off to the old pages for it
   assert.doesNotMatch(APP, /href: "\/(skills|connect)"|assign\("\/connect"\)/);
 });

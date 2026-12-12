@@ -665,6 +665,7 @@ const I18N = (() => {
     "Attachment expired": "附件已過期", "This file is no longer kept.": "這個附件已過期，無法取回。",
     // What the hub says when it does not take a file.
     "the connection was lost": "連線中斷", "the hub refused ({0})": "hub 拒絕了（{0}）", "file is empty": "檔案是空的", "file type \"{0}\" is not allowed": "不允許 {0} 類型的檔案",
+    "no manager hired": "這間還沒有主管可以接，先僱一位",
     "file exceeds the {0} limit": "檔案超過 {0} 的上限", "file content does not match .{0}": "檔案內容和副檔名 .{0} 不符", "uploads storage limit ({0}) is full": "上傳空間（{0}）已滿",
     "at most {#0} attachments per message": "每則訊息最多 {0} 個附件", "say what you want or attach a file": "請輸入內容或附上檔案",
     "missing X-Filename header": "缺少檔名", "attachment not found": "找不到這個附件",

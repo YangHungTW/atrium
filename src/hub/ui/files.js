@@ -99,6 +99,15 @@ export function filesFor({ box, area, rules, say, changed = () => {}, icon }) {
     failed: () => list.some((f) => f.state === "failed"),
     /** Sent: the hub has them with the message now. */
     clear() { list.forEach(free); list = []; draw(); },
+    /** Thought better of: the hub need not keep them either. */
+    discard() { for (const f of list) { if (f.state === "up") f.xhr.abort(); if (f.id) drop(f.id); free(f); } list = []; draw(); },
+    /** The hub no longer has one of them: what to say, null when `error` is about something else. */
+    lost(error) {
+      const f = list.find((x) => x.id && error === `attachment not found: ${x.id}`);
+      if (!f) return null;
+      Object.assign(f, { state: "failed", id: null, why: "hub 已經清掉了" }); draw();
+      return `「${f.name}」已經不在 hub 上了：${f.file ? "按 ↻ 再傳一次" : "拿掉後再附一次"}`;
+    },
     /** What is up already, as it is kept over a reload, and back. */
     kept: () => list.filter((f) => f.state === "done").map(({ id, name, size }) => ({ id, name, size })),
     restore(kept) { list = (kept ?? []).map((f) => ({ ...f, key: ++no, state: "done", url: null })); draw(); },

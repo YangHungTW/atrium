@@ -1077,7 +1077,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         const s = hub.snapshot(), plan = s.plans.find((p) => p.id === url.pathname.slice(12));
         return plan ? json(res, 200, { ...reviewOf(plan, s.employees, hub.offices.length > 1 ? hub.officeName(plan) : undefined), canPr: !hub.cannotPr(plan) }) : json(res, 404, { error: "no such plan" });
       }
-      if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub), office: officeView(), pending: pendingView(hub) });
+      if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub), office: officeView(), pending: pendingView(hub), reminders: hub.settings.reminders });
       if (req.method === "GET" && url.pathname === "/api/settings") return json(res, 200, settingsView());
       if (req.method === "GET" && url.pathname === "/api/record") return json(res, 200, { record: hub.record() });
       if (req.method === "GET" && url.pathname === "/api/routines") return json(res, 200, { routines: hub.routines });

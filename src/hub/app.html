@@ -218,6 +218,18 @@ svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start
 .md pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 12.5px/1.5 var(--mono); overflow: auto; white-space: pre; margin: 6px 0; overscroll-behavior-x: contain; }
 .md .tablewrap { overflow-x: auto; margin: 6px 0; overscroll-behavior-x: contain; } .md table { border-collapse: collapse; font-size: .95em; }
 .md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; } .md th { background: var(--bg); }
+/* A plan's change, line by line (ui/diff.js): the view takes the whole width beside the menu. */
+.app.reading { grid-template-columns: 72px 0 minmax(0, 1fr) 0; } .app.reading .floor, .app.reading .right, .app.reading #dock { display: none; } .app.reading .focus { grid-column: 3; } .app.reading .focus .x { display: inline-flex; }
+.plus { color: var(--check); font: 12px var(--mono); } .minus { color: var(--wait); font: 12px var(--mono); }
+.dfile { border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; } .dfile summary, .out summary { cursor: pointer; }
+.dfile summary { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 10px; font: 12.5px var(--mono); } .dfile summary .path { overflow-wrap: anywhere; flex: 1 1 200px; }
+.dfile .note { padding: 8px 10px; } .out summary { font-size: 12.5px; color: var(--muted); padding: 4px 0; } .out > pre { font: 12px/1.5 var(--mono); overflow: auto; max-height: 40vh; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 4px 0; }
+table.diff { width: 100%; border-collapse: collapse; table-layout: fixed; font: 12.5px/1.5 var(--mono); border-top: 1px solid var(--line); } table.diff col.ln { width: 48px; }
+table.diff td { padding: 0 8px; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; } table.diff td.ln { padding: 0; text-align: right; color: var(--dim); user-select: none; }
+table.diff td.ln button { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: right; padding: 0 6px; cursor: pointer; } table.diff td.ln button:hover, table.diff td.ln button:focus-visible { background: var(--work-bg); color: var(--text); }
+table.diff .add { background: var(--check-bg); } table.diff .del { background: var(--wait-bg); } table.diff .none { background: var(--card2); } table.diff .hunk td { background: var(--card2); color: var(--muted); padding: 2px 8px; } table.diff .comment td { padding: 8px; background: var(--card); }
+.conn code { overflow-wrap: anywhere; } .conn ul { margin: 4px 0; padding-left: 20px; font-size: 13px; }
+.banner.remind { display: flex; align-items: center; gap: 10px; } .banner.remind span { flex: 1; } .setrow input.short { width: 108px; min-height: 34px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 4px 8px; }
 /* Files going along with a message, and those a message carried (ui/files.js). */
 .filetray, .sentfiles { display: flex; gap: 6px; flex-wrap: wrap; } .filetray[hidden] { display: none; }
 .filechip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 1px solid var(--line2); border-radius: 8px; background: var(--card2); color: var(--text); font-size: 12.5px; padding: 4px 4px 4px 8px; min-height: 36px; }
@@ -274,6 +286,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .nav [data-tab="ask"] { display: flex; }
   .focus { position: fixed; top: 0; bottom: 0; right: 0; width: min(520px, 100%); z-index: 20; transform: translateX(105%); transition: transform .22s ease-out; box-shadow: -20px 0 40px rgba(0,0,0,.35); background: var(--card); }
   .focus.open { transform: none; }
+  .app.reading .focus { width: calc(100% - 72px); }
   .focus .x { display: inline-flex; }
   .scrim.open { display: block; position: fixed; inset: 0; z-index: 19; background: rgba(2, 4, 10, .5); }
 }
@@ -286,6 +299,8 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
   .nav, .right { display: none; }
   .phead { display: flex; align-items: center; gap: 10px; padding: max(10px, env(safe-area-inset-top)) 16px 10px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 88%, transparent); }
+  .app.reading { grid-template-columns: minmax(0, 1fr); } table.diff col.ln { width: 34px; } table.diff td.ln button { padding: 0 3px; font-size: 11px; }
+  .setrow input.short { font-size: 16px; }
   .phead h1 { margin: 0; font-size: 18px; flex: 1; }
   #pacts { display: flex; gap: 6px; } #pacts .btn { min-height: 40px; padding: 0 10px; }
   .floor { border: 0; }
@@ -332,6 +347,8 @@ import { duties, lastSaid, AGAIN } from "/ui/duties.js";
 import { officesUi } from "/ui/offices.js";
 import { md, answer } from "/ui/md.js";
 import { conversation } from "/ui/talk.js";
+import { diffUi } from "/ui/diff.js";
+import { logUi } from "/ui/log.js";
 import { filesFor, sentFiles } from "/ui/files.js";
 // /app is written in Chinese: what it shows of the hub's own English (a service's description, a
 // sign-in's steps, "3 min ago") is in Chinese too, whatever the office's language setting says.
@@ -392,8 +409,8 @@ async function load(parts = ["state", "needs", "reports"]) {
     if (got.some(([, r]) => !r.ok)) throw new Error();
     for (const [k, r] of got) {
       const j = await r.json();
-      if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan(); }
-      else if (k === "needs") S.needs = j.needs ?? [];
+      if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan(); planMoved(); }
+      else if (k === "needs") { S.needs = j.needs ?? []; S.pending = j.pending; S.reminders = j.reminders; }
       else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; }
     }
     S.error = null; S.signIn = false; S.lastOk = Date.now();
@@ -480,6 +497,11 @@ function viewBoard() {
 }
 
 // ---- to-dos: every answer a card offers, right on the card ----
+async function putAway(n) {
+  S.away = null;
+  try { await api("/api/needs/dismiss", { id: n.id }); S.needs = S.needs.filter((x) => x.id !== n.id); toast("收掉了"); } catch (e) { toast(e.message); }
+  load();
+}
 function needCard(n, { full = false } = {}) {
   const [label, cls] = kindOf(n);
   const expanded = S.open.has(n.id), saying = S.saying.has(n.id) || full;
@@ -501,7 +523,10 @@ function needCard(n, { full = false } = {}) {
     long && !full ? h("button", { class: "linkbtn", style: "align-self:flex-start", onclick: () => { expanded ? S.open.delete(n.id) : S.open.add(n.id); render(); } }, expanded ? "收起" : "看全部") : null,
     h("div", { class: "opts" },
       (n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" ? " ok" : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : answerLabel(o))),
-      n.review ? h("a", { class: "btn sm", href: n.review }, "Review") : null,
+      n.review ? h("a", { class: "btn sm", href: n.review, onclick: (e) => { const id = /^\/review\/([^/?#]+)/.exec(n.review)?.[1]; if (!id || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openDiff(decodeURIComponent(id)); } }, "看改動") : null,
+      // Put away without an answer: whoever asked is not told, so it is asked again first.
+      S.away === n.id ? [h("button", { class: "btn sm danger", disabled: !!S.busy, onclick: () => putAway(n) }, "不回答，收掉"), h("button", { class: "btn sm", onclick: () => { S.away = null; render(); } }, "取消")]
+        : h("button", { class: "linkbtn", title: "收掉這張卡片，不回答", onclick: () => { S.away = n.id; render(); } }, "忽略"),
       !saying ? h("button", { class: "linkbtn", style: "margin-left:auto", onclick: () => { S.saying.add(n.id); render(); document.querySelector(`[data-need="${CSS.escape(n.id)}"]`)?.focus(); } }, "用自己的話") : null),
     saying ? h("div", { class: "say" }, area, h("button", { class: "btn sm", onclick: () => area.value.trim() && send(area.value.trim()) }, "送出")) : null);
 }
@@ -597,7 +622,7 @@ function messageBox({ cls, placeholder, label, ic, rest = [], post }) {
     if (files.failed()) return toast("有檔案沒有傳上去：再傳一次，或先拿掉");
     if (!text && !ids.length) return area.focus();
     sending = btn.disabled = true;
-    try { await post(text, ids.length ? ids : undefined); area.value = ""; files.clear(); } catch (e) { toast(e.message); }
+    try { await post(text, ids.length ? ids : undefined); area.value = ""; files.clear(); } catch (e) { toast(files.lost(e.message) ?? tr(e.message)); }
     sending = btn.disabled = false;
     render();
   };
@@ -618,7 +643,7 @@ const composer = (() => {
 const replier = {
   to: null, name: "",
   ...messageBox({
-    cls: "reply", placeholder: "回覆…", label: "送出", rest: [h("button", { class: "btn sm", type: "button", style: "margin-left:auto", onclick: () => { replier.to = null; render(); } }, "取消")],
+    cls: "reply", placeholder: "回覆…", label: "送出", rest: [h("button", { class: "btn sm", type: "button", style: "margin-left:auto", onclick: () => { replier.to = null; replier.area.value = ""; replier.files.discard(); render(); } }, "取消")],
     post: async (text, attachmentIds) => { await api("/api/instruct", { text, replyTo: { task: replier.to }, attachmentIds }); toast(`回給 ${replier.name} 了`); replier.to = null; replier.area.blur(); load(["state"]); },
   }),
 };
@@ -634,6 +659,7 @@ function restoreDrafts() {
   try { d = JSON.parse(sessionStorage.getItem(DRAFTS) || "null"); sessionStorage.removeItem(DRAFTS); } catch {}
   if (!d) return;
   composer.area.value = d.ask ?? ""; keptOffice = d.to ?? ""; composer.files.restore(d.files);
+  if (!d.replyTo) return;
   replier.area.value = d.reply ?? ""; replier.files.restore(d.replyFiles); replier.to = d.replyTo ?? null; replier.name = d.replyName ?? "";
 }
 function fillOffices() {
@@ -706,11 +732,12 @@ function openReport(id) {
   const r = allReports().find((x) => x.id === id);
   if (r && !r.read) markRead([id]);
 }
-function closeFocus() { S.focus = null; render(); }
+/** Close what is open; a plan's change closes to its plan. */
+function closeFocus() { if (S.focus?.kind === "diff") return openPlan(S.focus.id); S.focus = null; render(); }
 function openPlan(id) { S.focus = { kind: "plan", id, review: null, back: null, sure: null }; render(); fetchPlan(); }
 /** The plan's review (GET /api/review/<id>): its items, checks, what it changed, and whether it can land. */
 async function fetchPlan() {
-  const f = S.focus; if (f?.kind !== "plan") return;
+  const f = S.focus; if (f?.kind !== "plan" && f?.kind !== "diff") return;
   try {
     const r = await fetch(`/api/review/${encodeURIComponent(f.id)}`);
     if (r.status === 401) { S.signIn = true; return render(); }
@@ -718,12 +745,20 @@ async function fetchPlan() {
   } catch { f.review = { error: "連不到 hub" }; }
   if (S.focus === f) render();
 }
-/** Something done to the plan, then its review again. */
+/** The change of a plan, line by line. What someone is reading stays as it is: that the plan moved on is said above it. */
+function openDiff(id) { S.focus = { kind: "diff", id, review: null }; render(); fetchPlan(); }
+function planMoved() {
+  const f = S.focus, p = f?.kind === "diff" && f.review?.plan && (S.state.plans ?? []).find((x) => x.id === f.id);
+  if (p && !S.busy && p.updatedAt !== f.review.plan.updatedAt) f.stale = true;
+}
+/** Something done to the plan, then its review again. Whether it was done. */
 async function planAct(path, body, done) {
   const f = S.focus; if (S.busy) return;
   S.busy = path; render();
-  try { await api(path, body); toast(done); if (f) f.sure = null; } catch (e) { toast(e.message); }
+  let ok = false;
+  try { await api(path, body); ok = true; toast(done); if (f) { f.sure = null; f.stale = false; } } catch (e) { toast(e.message); }
   S.busy = null; await fetchPlan(); render();
+  return ok;
 }
 async function pollScreen() {
   const f = S.focus; if (f?.kind !== "person" || f.live) return;
@@ -831,7 +866,7 @@ function viewPlan(f) {
   if (v.canRegate) acts.push(h("button", { class: "btn", disabled: !!S.busy, onclick: () => planAct("/api/gate", { planId: p.id }, "gate 在跑了，通過後就能 land") }, "重跑 gate"));
   if (p.pr?.url) acts.push(h("a", { class: "btn", href: p.pr.url, target: "_blank", rel: "noopener" }, "看 PR"), ...(p.pr.state === "open" ? sure("merge", "合併 PR", `在 GitHub 上合併 ${p.pr.url}？`, () => planAct("/api/pr/merge", { planId: p.id }, "已在 GitHub 上合併，pull 之後就會進到你的 checkout")) : []));
   else if (p.branch && !p.landed?.at && (v.canLand || p.status === "done")) acts.push(...sure("pr", "開 PR", `把 ${p.branch} push 到 origin 並開 PR？這會離開你的電腦。`, () => planAct("/api/pr", { planId: p.id }, "已 push 並開了 PR，office 會接著追")));
-  acts.push(h("a", { class: "btn", href: `/review/${encodeURIComponent(p.id)}` }, "看完整改動"));
+  acts.push(h("button", { class: "btn", onclick: () => openDiff(p.id) }, "看完整改動"));
   return [
     h("div", { class: "planhead" }, h("h2", { title: p.title }, p.title), closeBtn(),
       h("div", { class: "meta" }, h("span", { class: `chip ${live ? "c-plan" : p.landed?.at ? "c-check" : "c-dim"}` }, p.landed?.at ? "已 land" : PLAN_ST[p.status] ?? p.status),
@@ -876,6 +911,7 @@ function viewChat(f) {
 }
 /** What a view read for long is drawn from: while it is the same, news of the office does not draw it again under whoever reads or marks its text. */
 function drawnFrom(f) {
+  if (f?.kind === "diff") return JSON.stringify([!!f.stale, f.review?.plan?.updatedAt]);
   if (f?.kind === "report") return JSON.stringify(allReports().find((x) => x.id === f.id));
   if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
   return null;
@@ -885,7 +921,7 @@ function viewFocus() {
   const f = S.focus;
   if (!f) return [h("div", { class: "hint" }, h("div", {}, h("div", { style: "font-size:14px;color:var(--muted);margin-bottom:6px" }, "點平面圖上的人或右邊的回報"), "會在這裡打開"))];
   if (OWN_VIEWS[f.kind]) return OWN_VIEWS[f.kind](f).flat(Infinity).filter(Boolean);
-  return f.kind === "person" ? viewPerson(f) : f.kind === "plan" ? viewPlan(f) : f.kind === "chat" ? viewChat(f) : f.kind === "conn" ? viewConn(f) : f.kind === "addconn" ? viewAddConn(f) : f.kind === "vault" ? viewVault(f) : viewReport(f);
+  return f.kind === "person" ? viewPerson(f) : f.kind === "plan" ? viewPlan(f) : f.kind === "diff" ? D.view(f).flat(Infinity).filter(Boolean) : f.kind === "chat" ? viewChat(f) : f.kind === "conn" ? viewConn(f) : f.kind === "addconn" ? viewAddConn(f) : f.kind === "vault" ? viewVault(f) : viewReport(f);
 }
 
 // ---- ⌘K: find a person, a plan or an action by typing ----
@@ -901,7 +937,7 @@ function paletteOptions() {
   for (const p of C.conns?.plugins ?? []) if (has(p.displayName, p.name)) out.push({ grp: "Plugin", el: [p.displayName], run: () => L.openPlugin(p.id) });
   for (const r of C.routines?.routines ?? []) if (has(r.name, r.text, r.office)) out.push({ grp: "例行工作", el: [r.name || r.office, h("span", { class: "ro" }, r.text.split("\n")[0])], run: () => W.openRoutine(r.id) });
   for (const k of [...(C.memory?.skills ?? []), ...(C.memory?.pluginSkills ?? [])]) if (has(k.name, k.description)) out.push({ grp: "Skill", el: [k.name, h("span", { class: "ro" }, k.description)], run: () => L.openSkills(k.name) });
-  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["重新整理", () => location.reload()], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["新增連線", openAddConn], ["Market", L.openAddPlugin], ["Skill", () => L.openSkills()], ["記憶", () => W.openMemory()], ["新增例行工作", () => W.openNewRoutine()], ["新增 office", () => O.openNewOffice()], ["前台", () => O.openDesk()], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
+  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["重新整理", () => location.reload()], ["office 之間的交接", () => G.openHandoffs()], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["新增連線", openAddConn], ["Market", L.openAddPlugin], ["Skill", () => L.openSkills()], ["記憶", () => W.openMemory()], ["新增例行工作", () => W.openNewRoutine()], ["新增 office", () => O.openNewOffice()], ["前台", () => O.openDesk()], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
   for (const [label, run] of acts) if (has(label)) out.push({ grp: "動作", el: [label], run });
   return out.slice(0, 40);
 }
@@ -1004,8 +1040,8 @@ const C = { settings: null, office: null, projects: null, conns: null, memory: n
 /** What may be missing (an answer other than 200 leaves it empty); the others keep what they had. */
 const MAY_LACK = new Set(["restart", "push"]);
 async function loadSettings(only) {
-  const want = only ? [only] : ["settings", "office", "conns", "memory", "routines", "login", "push", "restart"];
-  const url = { settings: "/api/settings", office: "/api/needs", projects: "/api/projects", conns: "/api/connections", memory: "/api/memory", routines: "/api/routines", login: "/api/login", push: "/api/push", restart: "/api/hub/restart" };
+  const want = only ? [only] : ["settings", "office", "conns", "memory", "routines", "login", "push", "restart", "record"];
+  const url = { record: "/api/record", settings: "/api/settings", office: "/api/needs", projects: "/api/projects", conns: "/api/connections", memory: "/api/memory", routines: "/api/routines", login: "/api/login", push: "/api/push", restart: "/api/hub/restart" };
   try {
     await Promise.all(want.map(async (k) => {
       const r = await fetch(url[k]);
@@ -1088,6 +1124,7 @@ function viewSettings() {
     row("Skill", skills == null ? null : skills ? `${skills} 個：agent 做那類工作前會先讀` : "還沒有：把某種工作的做法寫下來，agent 會照著做", h("button", { class: "btn sm", onclick: () => L.openSkills() }, "管理"))));
 
   out.push(...W.groups(row, grp));
+  out.push(...G.reminders(row, grp), ...G.record(row, grp));
 
   const l = C.login;
   if (l) out.push(grp("登入與安全", ...securityRows(l)));
@@ -1199,7 +1236,7 @@ const connTag = (c) => c.disconnected ? h("span", { class: "st" }, "中斷了") 
   : c.authError ? h("span", { class: "st bad" }, "登出了") : c.error ? h("span", { class: "st bad" }, "啟動不了")
   : c.remote?.oauth && !c.signedIn ? h("span", { class: "st bad" }, "還沒授權") : h("span", { class: "st ok" }, "開著");
 const PAGE = { S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), openReport, go, sw, stepper, ago, openMemory: (id) => W.openMemory(id), openRoutine: (id) => W.openRoutine(id), openNewRoutine: (id) => W.openNewRoutine(id) };
-const L = library(PAGE), W = duties(PAGE), O = officesUi(PAGE), OWN_VIEWS = { ...L.views, ...W.views, ...O.views };
+const L = library(PAGE), W = duties(PAGE), O = officesUi(PAGE), G = logUi({ ...PAGE, setSetting, toast }), D = diffUi({ ...PAGE, planAct, reread: () => fetchPlan(), openPlan }), OWN_VIEWS = { ...L.views, ...W.views, ...O.views, ...G.views };
 /** The focus views drawn from what the settings read, not from the office's state. */
 const OWN_DATA = new Set(["conn", "addconn", "vault", ...Object.keys(OWN_VIEWS)]);
 /** A connection's view in the focus area, the connections read first if they are not yet. */
@@ -1572,7 +1609,7 @@ function keepPlace() {
   if (!at) return history.replaceState({ place: now }, "", url);
   if (JSON.stringify(at.place) === key) return;
   // Closing a view goes back to where it was opened from, so that "back" does not open it again.
-  if (!now.focus && at.place.focus && at.before === key) { goingBack = true; return history.back(); }
+  if ((!now.focus || at.place.focus?.kind === "diff") && at.place.focus && at.before === key) { goingBack = true; return history.back(); }
   history.pushState({ place: now, before: JSON.stringify(at.place) }, "", url);
 }
 /** Show a step of the history again: its tab, and the view that was open. */
@@ -1581,6 +1618,7 @@ function showPlace({ tab, focus }) {
   if (focus?.kind === "person") return openPerson(focus.id);
   if (focus?.kind === "report") return openReport(focus.id);
   if (focus?.kind === "plan") return openPlan(focus.id);
+  if (focus?.kind === "diff") return openDiff(focus.id);
   if (focus?.kind === "chat") return openChat();
   S.focus = focus ? { sure: null, note: null, ...focus } : null;
   if (focus && tab !== "set") loadSettings();
@@ -1613,7 +1651,7 @@ function render(why) {
     const notice = S.signIn ? h("div", { class: "banner" }, "這個裝置還沒登入。", h("a", { href: "/login?next=/app" }, "登入"), "後再回來。")
       : S.error ? h("div", { class: "banner" }, `${S.error}，稍後會自動重試。`) : null;
     const v = S.tab === "needs" ? viewNeeds() : S.tab === "plan" ? viewPlans() : S.tab === "ask" ? (wide.matches ? [h("div", { class: "ro" }, "交辦框在中間那欄的下方。")] : []) : S.tab === "set" ? viewSettings() : viewBoard();
-    floor.replaceChildren(...[notice, v].flat().filter(Boolean));
+    floor.replaceChildren(...[notice, G.banner(), v].flat().filter(Boolean));
     if (S.tab === "ask" && !wide.matches) floor.prepend(composer.el);
     floor.scrollTop = top;
   }
@@ -1640,6 +1678,7 @@ function render(why) {
   }
   const opened = !!S.focus;
   $("focus").classList.toggle("open", opened);
+  $("app").classList.toggle("reading", S.focus?.kind === "diff" && !phone.matches);
   $("scrim").classList.toggle("open", opened && !wide.matches);
   placeComposer();
   keepPlace();
