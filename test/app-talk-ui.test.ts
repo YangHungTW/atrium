@@ -151,6 +151,7 @@ test("/app names each of its files with its version, so that a browser that kept
   assert.ok(page.indexOf('type="importmap"') < page.indexOf('type="module"'), "read before the first module");
   assert.match(page, /\/ui\/theme\.css\?v=[0-9a-f]{10}"/);
   assert.match(page, /"\/i18n\.js\?v=[0-9a-f]{10}"/);
+  assert.match(page, /\n\[hidden\] \{ display: none !important; \}/, "its button is out of sight until then: .btn has a display of its own");
   // And when the program does not run all the same, the cover says so and offers a way on.
   assert.ok(page.indexOf("頁面沒有完整載入") < page.indexOf('type="module"'));
 });
