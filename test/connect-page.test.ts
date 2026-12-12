@@ -534,16 +534,16 @@ test("from a plugin, on the Mac: the preview in three parts under the warning th
   assert.equal(button.disabled, false);
 });
 
-test("a list of plugins: one with skills and no MCP server counts as usable here; one with neither is Cursor's only, and says so", () => {
+test("a list of plugins: one with skills and no MCP server counts as usable here; one with neither is not, and says so", () => {
   const entry = (name: string, parts: string[]) => ({ name, description: `${name} plugin`, subdir: name, url: `https://github.com/acme/plugins/tree/${"a".repeat(40)}/${name}`, parts });
   const marketplace = { owner: "acme", repo: "plugins", ref: "HEAD", subdir: "", sha: "a".repeat(40), marketplace: { name: "acme", skipped: [], plugins: [entry("drive", ["mcp", "skills"]), entry("teaching", ["skills"]), entry("lint", ["rules", "hooks"])] } };
   const card = pluginPage("zh-TW", "mac", { plugin: { marketplace } }).card;
   const els = elements(card);
-  assert.deepEqual(els.filter((e) => e.tagName === "BUTTON" && e.attrs["aria-pressed"]).map((e) => e.textContent), ["這裡能用（2）", "只在 Cursor 能用（1）", "全部（3）"]);
+  assert.deepEqual(els.filter((e) => e.tagName === "BUTTON" && e.attrs["aria-pressed"]).map((e) => e.textContent), ["這裡能用（2）", "這裡用不到（1）", "全部（3）"]);
   const items = els.filter((e) => e.classList.contains("plugin-item"));
   assert.deepEqual(items.map((li) => [li.dataset.kind, li.hidden]), [["mcp", false], ["mcp", false], ["other", true]], "the filter's key stays mcp; by default only the usable show");
-  assert.match(items[2].textContent, /沒有 MCP server，也沒有 skill：裡面的東西只在 Cursor 裡有用，辦公室用不到。/);
-  assert.doesNotMatch(items[1].textContent, /只在 Cursor/);
+  assert.match(items[2].textContent, /沒有 remote MCP server，也沒有 skill：辦公室用不到。/);
+  assert.doesNotMatch(items[1].textContent, /用不到/);
 });
 
 test("a plugin whose names and descriptions are markup: shown as text, and no element of it is made", () => {

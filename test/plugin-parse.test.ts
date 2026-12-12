@@ -157,14 +157,14 @@ test("a plugin of rules and hooks only: nothing connected, each part left out wi
   assert.deepEqual(read, [".cursor-plugin/plugin.json"], "only the manifest is read: not the rules, the hooks or the scripts");
 });
 
-test("limits: a file over 100 KB, over 200 paths, JSON deeper than 32, .. or an absolute path are refused, with why in Chinese", () => {
+test("limits: a file over 100 KB, over 5000 paths, JSON deeper than 32, .. or an absolute path are refused, with why in Chinese", () => {
   const manifest = JSON.stringify({ name: "big", mcpServers: "./mcp.json" });
   const big = parsePlugin(files({ ".cursor-plugin/plugin.json": manifest, "mcp.json": JSON.stringify({ mcpServers: {}, pad: "x".repeat(100_001) }) }));
   assert.deepEqual(big.skipped, [{ part: "mcp", name: "mcp.json", reason: "檔案太大（101 KB，上限 100 KB）" }]);
   assert.throws(() => parsePlugin(files({ ".cursor-plugin/plugin.json": JSON.stringify({ name: "big", pad: "x".repeat(100_001) }) })), (e: Error) => e instanceof PluginRefused && /上限 100 KB/.test(e.message));
 
-  const many = Array.from({ length: 200 }, (_, i) => `skills/s${i}/SKILL.md`);
-  assert.throws(() => parsePlugin(files({ ".cursor-plugin/plugin.json": manifest }, many)), /plugin 的檔案太多（201 個，上限 200 個）/);
+  const many = Array.from({ length: 5000 }, (_, i) => `skills/s${i}/SKILL.md`);
+  assert.throws(() => parsePlugin(files({ ".cursor-plugin/plugin.json": manifest }, many)), /plugin 的檔案太多（5001 個，上限 5000 個）/);
   assert.doesNotThrow(() => parsePlugin(files({ ".cursor-plugin/plugin.json": manifest }, many.slice(1))));
 
   const nest = (n: number) => "[".repeat(n) + "]".repeat(n);

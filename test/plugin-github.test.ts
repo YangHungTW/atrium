@@ -146,10 +146,10 @@ test("a marketplace: its plugins in this repository to choose from, each pinned 
     plugins: [
       { name: "attio", description: "CRM records.", subdir: "attio", url: `https://github.com/acme/plugins/tree/${SHA}/attio`, parts: ["mcp"] },
       { name: "x", description: "Post on X.", subdir: "third_party/x", url: `https://github.com/acme/plugins/tree/${SHA}/third_party/x`, parts: ["mcp"] },
+      { name: "github-object", description: "", subdir: "", url: "https://github.com/o/r", parts: [], repo: "o/r" },
     ],
     skipped: [
-      { name: "elsewhere", reason: "只支援同一個 repo 裡的相對路徑；這個 plugin 放在別的地方" },
-      { name: "github-object", reason: "只支援同一個 repo 裡的相對路徑；這個 plugin 放在別的地方" },
+      { name: "elsewhere", reason: "只支援 GitHub 上公開的 repo；這個 plugin 放在別的地方" },
       { name: "escape", reason: "路徑不能含 ..，也不能用絕對路徑" },
       { name: "missing", reason: "repo 裡找不到這個資料夾" },
     ],
@@ -248,4 +248,48 @@ test("a marketplace entry says what its folder holds, from the file list alone",
   // a sibling whose name starts the same is not this folder
   assert.deepEqual(partsOf(["ab/mcp.json"], "a"), []);
   assert.equal(CURSOR_PLUGINS, "https://github.com/cursor/plugins");
+});
+
+test("a marketplace's plugins in other repositories: read at the commit it names, on GitHub alone; a large list is read", async () => {
+  const other = "b".repeat(40), repo = repoOf({ "attio/": "cursor-attio" });
+  const plugins = [
+    { name: "whole", category: "security", source: { source: "url", url: "https://github.com/o/whole.git", sha: other } },
+    { name: "part", source: { source: "git-subdir", url: "https://github.com/o/mono.git", path: "plugins/a b", ref: "v1", sha: other } },
+    { name: "set", strict: false, skills: ["./one", "./two"], source: { source: "url", url: "https://github.com/o/set.git", sha: other } },
+    { name: "gitlab", source: { source: "url", url: "https://gitlab.com/o/r.git", sha: other } },
+    { name: "up", source: { source: "git-subdir", url: "https://github.com/o/mono.git", path: "../x", sha: other } },
+    { name: "run", source: { source: "command", command: "touch /tmp/x" } },
+  ];
+  repo.tree.push({ path: ".claude-plugin/marketplace.json", mode: "100644", type: "blob", size: 200_000 });
+  repo.files.set(".claude-plugin/marketplace.json", JSON.stringify({ name: "big", plugins }));
+  const gh = github(repo);
+  const { marketplace: m } = await readGithubPlugin("https://github.com/acme/plugins/tree/main", { fetch: gh.fetch }) as GithubMarketplace;
+  assert.deepEqual(m.plugins.map((p) => [p.name, p.url, p.repo, p.parts, p.category]), [
+    ["whole", `https://github.com/o/whole/tree/${other}`, "o/whole", [], "security"],
+    ["part", `https://github.com/o/mono/tree/${other}/plugins/a%20b`, "o/mono", [], undefined],
+    ["one", `https://github.com/o/set/tree/${other}/one`, "o/set", ["skills"], undefined],
+    ["two", `https://github.com/o/set/tree/${other}/two`, "o/set", ["skills"], undefined],
+  ]);
+  assert.deepEqual(m.skipped.map((s) => s.name), ["gitlab", "up", "run"]);
+  assert.ok(!gh.calls.some((c) => c.url.includes("/o/")), "no other repository is asked until one is previewed");
+});
+
+test("a collection of skills: each is chosen by itself, and read as a plugin of that one skill, its SKILL.md alone", async () => {
+  const text = "---\nname: pdf\ndescription: Read PDF files.\n---\nUse the script beside this.";
+  const repo = { ...repoOf({}), tree: [".claude-plugin/marketplace.json", "skills/pdf/SKILL.md", "skills/pdf/scripts/run.py", "README.md"].map((path) => ({ path, mode: "100644", type: "blob", size: 100 })) };
+  repo.files = new Map([["skills/pdf/SKILL.md", text], [".claude-plugin/marketplace.json", JSON.stringify({ name: "skills", plugins: [
+    { name: "docs", description: "Documents", source: "./", strict: false, skills: ["./skills/pdf", "./skills/gone"] },
+    { name: "itself", source: "./" },
+  ] })]]);
+  const gh = github(repo);
+  const { marketplace: m } = await readGithubPlugin("https://github.com/acme/plugins/tree/main", { fetch: gh.fetch }) as GithubMarketplace;
+  assert.deepEqual(m.plugins, [{ name: "pdf", description: "Documents", subdir: "skills/pdf", url: `https://github.com/acme/plugins/tree/${SHA}/skills/pdf`, parts: ["skills"] }]);
+  assert.deepEqual(m.skipped.map((s) => s.name), ["itself"]);
+  gh.calls.length = 0;
+  const { preview } = await readGithubPlugin(m.plugins[0].url, { fetch: gh.fetch }) as GithubPlugin;
+  assert.equal(preview.name, "pdf");
+  assert.deepEqual(preview.servers, []);
+  assert.deepEqual(preview.skills.map((s) => [s.path, s.name, s.description, s.usable, s.body]), [["skills/pdf/SKILL.md", "pdf", "Read PDF files.", true, "Use the script beside this."]]);
+  assert.ok(preview.skipped.some((s) => s.part === "skills" && s.name.includes("1 個其他檔案")));
+  assert.deepEqual(gh.calls.map((c) => c.url).filter((u) => u.startsWith("https://raw.")), [`${RAW}/skills/pdf/SKILL.md`]);
 });

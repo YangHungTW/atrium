@@ -153,7 +153,7 @@ test("a folder's skills: only each SKILL.md is opened; a skill's scripts and not
   assert.deepEqual(read, [join(root, ".cursor-plugin", "plugin.json"), join(root, "skills", "drive", "SKILL.md")]);
 });
 
-test("limits: over 200 files is refused; a file over 100 KB is left out unread; what git keeps (.git) is not counted", () => {
+test("limits: over 5000 files is refused; a file over 100 KB is left out unread; what git keeps (.git) is not counted", () => {
   const root = tmp("atrium-big-plugin-");
   mkdirSync(join(root, ".cursor-plugin"));
   writeFileSync(join(root, ".cursor-plugin", "plugin.json"), JSON.stringify({ name: "big" }));
@@ -166,6 +166,6 @@ test("limits: over 200 files is refused; a file over 100 KB is left out unread; 
   assert.deepEqual(read, [join(root, ".cursor-plugin", "plugin.json")], "the large file was not read");
 
   mkdirSync(join(root, "skills"));
-  for (let i = 0; i < 199; i++) writeFileSync(join(root, "skills", `s${i}.md`), "");
-  assert.throws(() => previewFolder(root), /plugin 的檔案太多（201 個，上限 200 個）/);
+  for (let i = 0; i < 4999; i++) writeFileSync(join(root, "skills", `s${i}.md`), "");
+  assert.throws(() => previewFolder(root), /plugin 的檔案太多（5001 個，上限 5000 個）/);
 });

@@ -103,7 +103,7 @@ export interface PluginPreview {
 export class PluginRefused extends Error {}
 
 export const MAX_FILE_BYTES = 100_000;
-export const MAX_PATHS = 200;
+export const MAX_PATHS = 5000;
 export const MAX_DEPTH = 32;
 /** At most this many SKILL.md are read for one plugin; the rest are said to be left out. */
 export const MAX_SKILL_FILES = 40;

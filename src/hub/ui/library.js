@@ -37,13 +37,19 @@ export function skillPicks(preview, taken, drafts) {
 }
 /** A GitHub address, rather than a folder on this Mac. */
 export const isGithub = (text) => /^(https?:\/\/)?(www\.)?github\.com\//i.test(text);
-/** What of a plugin the office can use: the rest works in Cursor only. */
+/** What of a plugin the office can use. One kept in another repository is known once previewed: it is shown with the usable. */
 const USABLE_PARTS = new Set(["mcp", "skills"]);
-export const usableHere = (entry) => (entry.parts ?? []).some((p) => USABLE_PARTS.has(p));
+export const usableHere = (entry) => !!entry.repo || (entry.parts ?? []).some((p) => USABLE_PARTS.has(p));
 /** Added at a commit, not a branch: it stays there and is not checked. */
 const locked = (p) => p.source.kind === "github" && /^[0-9a-f]{40}$/i.test(p.source.ref);
 
-const CURSOR_PLUGINS = "https://github.com/cursor/plugins";
+/** The lists the market offers, each read from GitHub when it is opened. */
+const MARKETS = [
+  ["Claude 官方 plugin", "三百多個：資料庫、監控、生產力、設計…", "https://github.com/anthropics/claude-plugins-official"],
+  ["Anthropic 的 skill", "寫文件、做設計、測網頁…一個一個挑", "https://github.com/anthropics/skills"],
+  ["Cursor 官方 plugin", "Cursor 收錄的服務和做法", "https://github.com/cursor/plugins"],
+];
+const CATEGORIES = { development: "開發", productivity: "生產力", database: "資料庫", monitoring: "監控", security: "資安", design: "設計", deployment: "部署", automation: "自動化", learning: "學習", testing: "測試", location: "地點", math: "數學", migration: "搬移" };
 const FORMATS = { cursor: "Cursor", claude: "Claude Code", "agent-plugins": "Agent Plugins" };
 const SIGN_IN = { oauth: "Signs in with OAuth in your browser", key: "Needs a key or token you type in", none: "No sign-in" };
 
@@ -126,7 +132,7 @@ export function library(page) {
     sift();
     return [head("Skill", h("span", {}, `${all.length} 個`)), body(f,
       note(tr("How you want a kind of work done, written down once. Every agent is told which exist and reads one before that kind of work. Agents write them when you say \"keep this as a skill\".")),
-      f.adding ? h("div", { class: "conn" }, h("h3", {}, tr("New skill")), skillForm(f, null)) : line(btn(tr("New skill"), () => { f.adding = true; render(); }, "primary")),
+      f.adding ? h("div", { class: "conn" }, h("h3", {}, tr("New skill")), skillForm(f, null)) : line(btn(tr("New skill"), () => { f.adding = true; render(); }, "primary"), btn("從 Market 挑", openAddPlugin)),
       all.length ? h("div", { class: "conn" }, line(find, shown)) : h("div", { class: "conn" }, note(tr("No skills yet. Add one here, or tell an agent \"keep this as a skill\" after it did something the way you want it done."))),
       ...all.map(([, el]) => el), all.length ? none : null)];
   }
@@ -146,24 +152,25 @@ export function library(page) {
   function market(f, m) {
     const all = m.marketplace.plugins;
     D.set("market", D.get("market") ?? "usable");
-    const items = all.map((e) => [e, h("div", { class: "conn" }, h("h3", {}, e.name, ...(e.parts ?? []).map((p) => st(p === "mcp" ? "MCP" : p, USABLE_PARTS.has(p) ? "ok" : ""))),
-      e.description ? note(e.description) : null, usableHere(e) ? null : note(tr("No MCP server or skill: what it holds works in Cursor only, not in the office.")),
-      line(btn(tr("Preview this one"), () => read(f, e.url, m))))]);
-    const shown = h("span", { class: "note" });
+    const items = all.map((e) => [e, h("div", { class: "svc" }, h("div", { class: "grow" }, h("b", {}, e.name), ...(e.parts ?? []).map((p) => st(p === "mcp" ? "MCP" : p, USABLE_PARTS.has(p) ? "ok" : "")),
+      e.description ? note(e.description) : null, e.repo ? note("在 ", h("code", {}, e.repo), "，預覽才知道裡面有什麼") : null, usableHere(e) ? null : note(tr("No MCP server or skill: nothing in it is of use to the office."))),
+      h("button", { class: "btn sm", "aria-label": `預覽 ${e.name}`, disabled: !!S.busy, onclick: () => read(f, e.url, m) }, "預覽"))]);
+    const shown = h("span", { class: "note" }), cats = [...new Set(all.map((e) => e.category).filter(Boolean))].sort();
     const sift = () => {
-      const q = (D.get("market-q") ?? "").trim().toLowerCase(), which = D.get("market");
+      const q = (D.get("market-q") ?? "").trim().toLowerCase(), which = D.get("market"), cat = cats.includes(D.get("market-cat")) ? D.get("market-cat") : "";
       let n = 0;
-      for (const [e, el] of items) { el.hidden = (!!q && !`${e.name} ${e.description ?? ""}`.toLowerCase().includes(q)) || (which !== "all" && usableHere(e) !== (which === "usable")); if (!el.hidden) n++; }
+      for (const [e, el] of items) { el.hidden = (!!q && !`${e.name} ${e.description ?? ""} ${e.repo ?? ""}`.toLowerCase().includes(q)) || (!!cat && e.category !== cat) || (which !== "all" && usableHere(e) !== (which === "usable")); if (!el.hidden) n++; }
       shown.textContent = tr(`${n} shown`);
     };
     const find = field(D, "market-q", { type: "search", placeholder: tr("Search by name or what it does"), "aria-label": tr("Search plugins") });
     find.addEventListener("input", sift);
     const usable = all.filter(usableHere).length;
     const which = h("select", { "aria-label": tr("Which plugins"), onchange: () => { D.set("market", which.value); sift(); } },
-      [["usable", `Usable here (${usable})`], ["other", `Cursor only (${all.length - usable})`], ["all", `All (${all.length})`]].map(([v, l]) => h("option", { value: v, selected: D.get("market") === v }, tr(l))));
+      [["usable", `Usable here (${usable})`], ["other", `Not usable here (${all.length - usable})`], ["all", `All (${all.length})`]].map(([v, l]) => h("option", { value: v, selected: D.get("market") === v }, tr(l))));
+    const kind = cats.length > 1 ? h("select", { "aria-label": "分類", onchange: () => { D.set("market-cat", kind.value); sift(); } },
+      [["", "所有分類"], ...cats.map((c) => [c, CATEGORIES[c] ?? c])].map(([v, l]) => h("option", { value: v, selected: (D.get("market-cat") ?? "") === v }, l))) : null;
     sift();
-    return [h("div", { class: "conn" }, h("h3", {}, m.marketplace.name), note(tr("Read at commit"), " ", commitLink(m, m.sha)), line(find, which, shown)),
-      ...items.map(([, el]) => el),
+    return [h("div", { class: "conn" }, h("h3", {}, m.marketplace.name), note(tr("Read at commit"), " ", commitLink(m, m.sha)), line(find, kind, which, shown), h("div", {}, ...items.map(([, el]) => el))),
       m.marketplace.skipped.length ? h("div", { class: "conn" }, ...m.marketplace.skipped.map((s) => note(h("code", {}, s.name), " ", s.reason))) : null];
   }
   function preview(f, got) {
@@ -225,11 +232,14 @@ export function library(page) {
   }
   function viewAddPlugin(f) {
     const path = field(D, "plugin-path", { placeholder: tr("GitHub address, or a plugin folder on this Mac"), "aria-label": tr("GitHub address, or a plugin folder on this Mac"), onkeydown: (e) => { if (e.key === "Enter" && !e.isComposing) read(f, path.value.trim()); } });
-    return [head("加 plugin"), body(f,
-      h("div", { class: "conn" }, bad(tr("Programs a plugin brings to run on this computer are never run: only its remote (https) MCP servers can be added.")),
+    return [head("Market", h("span", {}, "挑 plugin 和 skill，先看內容再加入")), body(f,
+      f.got || f.reading ? null : h("div", { class: "conn" }, h("h3", {}, "逛清單"), h("div", {}, ...MARKETS.map(([name, about, url]) => h("div", { class: "svc" }, h("div", { class: "grow" }, h("b", {}, name), note(about)),
+        h("button", { class: "btn sm primary", "aria-label": `打開 ${name}`, disabled: !!S.busy, onclick: () => { for (const k of ["market-q", "market-cat"]) D.delete(k); read(f, url); } }, "打開"))))),
+      f.reading ? h("div", { class: "conn" }, note("從 GitHub 讀取中…")) : null,
+      f.got?.marketplace ? line(btn("← 所有清單", () => { f.got = f.note = null; render(); })) : null,
+      f.got ? null : h("div", { class: "conn" }, h("h3", {}, "用網址或資料夾"), bad(tr("Programs a plugin brings to run on this computer are never run: only its remote (https) MCP servers can be added.")),
         note(tr("Shows what a plugin would add, what of it is left out and why, and what it would use; then you tick what to add. A GitHub plugin is read at one commit.")),
-        line(path, btn(tr(f.reading ? "Reading…" : "Preview"), () => read(f, path.value.trim()), "primary")),
-        line(btn(tr("Cursor's official plugins"), () => read(f, CURSOR_PLUGINS)))),
+        line(path, btn(tr(f.reading ? "Reading…" : "Preview"), () => read(f, path.value.trim()), "primary"))),
       f.list && !f.reading ? line(btn("← 回清單", () => { f.got = f.list; f.list = f.note = null; N.clear(); render(); })) : null,
       f.got?.marketplace ? market(f, f.got) : f.got?.preview ? preview(f, f.got) : null)];
   }

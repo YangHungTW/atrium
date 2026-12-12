@@ -12,6 +12,8 @@ export const MAX_TREE_ENTRIES = 20000;
 /** At most this many files are read from the repository for one plugin, its skills' SKILL.md apart (MAX_SKILL_FILES). */
 const MAX_FETCHED = 20;
 const MAX_MARKETPLACE_PLUGINS = 500;
+/** A marketplace file alone may be this large: Claude's official list is near 200 KB. */
+const MAX_MARKETPLACE_BYTES = 1024 * 1024;
 export const SHA = /^[0-9a-f]{40}$/;
 const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
 const RATE_LIMITED = "GitHub 匿名額度用完，約一小時後再試";
@@ -49,6 +51,10 @@ export interface MarketplaceEntry {
    * ("agents", "commands", "rules", "hooks"). A guess to sort a long list by: the preview decides.
    */
   parts: string[];
+  /** In another repository ("owner/repo"), which is not read until the plugin is previewed: `parts` is not known. */
+  repo?: string;
+  /** What the list files it under, as it says. */
+  category?: string;
 }
 
 /** The office's own address for Cursor's official plugins, offered on the page. */
@@ -159,31 +165,73 @@ async function pin(fetch: SafeFetch, place: GithubPlace): Promise<{ sha: string;
 }
 
 /** A file at the pinned commit, from raw.githubusercontent.com: its text, or undefined (not there, too large). */
-async function rawFile(fetch: SafeFetch, place: GithubPlace, sha: string, path: string): Promise<string | undefined> {
+async function rawFile(fetch: SafeFetch, place: GithubPlace, sha: string, path: string, max = MAX_FILE_BYTES): Promise<string | undefined> {
   const url = `https://raw.githubusercontent.com/${encodeURIComponent(place.owner)}/${encodeURIComponent(place.repo)}/${sha}/${path.split("/").map(encodeURIComponent).join("/")}`;
   let res: SafeResponse;
-  try { res = await ask(fetch, url, "*/*", MAX_FILE_BYTES); } catch (err) {
+  try { res = await ask(fetch, url, "*/*", max); } catch (err) {
     if (err instanceof PluginRefused && err.message === "GitHub 回的資料太大，已停止讀取") return undefined;
     throw err;
   }
   return res.status === 200 ? res.body.toString("utf8") : undefined;
 }
 
-/** A marketplace's plugins: those in the same repository, each with a URL that reads it at the same commit. */
+/** The URL that reads a folder of a repository at a commit (or a ref, or its default branch). */
+const treeUrl = (repo: string, at: string | undefined, subdir: string) =>
+  `https://github.com/${repo}${at ? `/tree/${encodeURIComponent(at)}${subdir ? `/${subdir.split("/").map(encodeURIComponent).join("/")}` : ""}` : ""}`;
+
+/** Where a plugin kept in another GitHub repository is (`url`, `git-subdir` and `github` sources), at the commit the list names; undefined for anything else. */
+function elsewhere(source: unknown): { repo: string; at?: string; subdir: string } | undefined {
+  const s = (source && typeof source === "object" ? source : {}) as Record<string, unknown>;
+  const raw = s.source === "github" ? `https://github.com/${s.repo}` : s.source === "url" || s.source === "git-subdir" ? String(s.url ?? "") : "";
+  const at = [s.sha, s.ref].find((x): x is string => typeof x === "string" && x !== "");
+  const subdir = folder(typeof s.path === "string" ? s.path : "");
+  if (!raw || subdir === undefined || (subdir && !at)) return undefined;
+  try {
+    const { owner, repo, ref, subdir: within } = githubPlace(raw);
+    if (ref || within) return undefined;
+    githubPlace(treeUrl(`${owner}/${repo}`, at, subdir));
+    return { repo: `${owner}/${repo}`, at, subdir };
+  } catch { return undefined; }
+}
+
+/**
+ * A marketplace's plugins, each with a URL that reads it: those in the same repository at the same
+ * commit, those in another one at the commit the list names. One that is only a list of skills
+ * (no manifest of its own) is given as those skills, each to be chosen by itself.
+ */
 function marketplaceOf(doc: unknown, place: GithubPlace, sha: string, tree: TreeEntry[]): GithubMarketplace["marketplace"] {
   const m = (doc && typeof doc === "object" ? doc : {}) as Record<string, any>;
   const plugins: MarketplaceEntry[] = [], skipped: { name: string; reason: string }[] = [];
   const paths = tree.filter((e) => e.type === "blob").map((e) => e.path);
   const root = typeof m.metadata?.pluginRoot === "string" ? m.metadata.pluginRoot : "";
   for (const p of (Array.isArray(m.plugins) ? m.plugins : []).slice(0, MAX_MARKETPLACE_PLUGINS)) {
-    const name = clean(p?.name, 64) || "（沒有名稱）";
-    if (typeof p?.source !== "string" || /^[a-z][a-z0-9+.-]*:/i.test(p.source)) { skipped.push({ name, reason: "只支援同一個 repo 裡的相對路徑；這個 plugin 放在別的地方" }); continue; }
+    const name = clean(p?.name, 64) || "（沒有名稱）", description = clean(p?.description, 500);
+    const category = typeof p?.category === "string" ? { category: clean(p.category, 40) } : {};
+    const skillDirs: string[] = (Array.isArray(p?.skills) ? p.skills : []).filter((x: unknown) => typeof x === "string").map(folder).filter(Boolean);
+    const far = elsewhere(p?.source);
+    if (far) {
+      const all = p.strict === false && far.at && skillDirs.length ? skillDirs : undefined;
+      if (!all) plugins.push({ name, description, subdir: far.subdir, url: treeUrl(far.repo, far.at, far.subdir), parts: [], repo: far.repo, ...category });
+      for (const dir of all ?? []) {
+        const at = [far.subdir, dir].filter(Boolean).join("/");
+        plugins.push({ name: clean(dir.split("/").at(-1), 64), description, subdir: at, url: treeUrl(far.repo, far.at, at), parts: ["skills"], repo: far.repo, ...category });
+      }
+      continue;
+    }
+    if (typeof p?.source !== "string" || /^[a-z][a-z0-9+.-]*:/i.test(p.source)) { skipped.push({ name, reason: "只支援 GitHub 上公開的 repo；這個 plugin 放在別的地方" }); continue; }
     const rel = folder(/^\.?\//.test(p.source) || !root ? p.source : `${root}/${p.source}`);
     const subdir = rel === undefined ? undefined : folder([place.subdir, rel].filter(Boolean).join("/"));
     if (subdir === undefined) { skipped.push({ name, reason: "路徑不能含 ..，也不能用絕對路徑" }); continue; }
     if (!tree.some((e) => e.path.startsWith(subdir ? `${subdir}/` : ""))) { skipped.push({ name, reason: "repo 裡找不到這個資料夾" }); continue; }
-    const url = `https://github.com/${place.owner}/${place.repo}/tree/${sha}${subdir ? `/${subdir.split("/").map(encodeURIComponent).join("/")}` : ""}`;
-    plugins.push({ name, description: clean(p?.description, 500), subdir, url, parts: partsOf(paths, subdir) });
+    const here = `${place.owner}/${place.repo}`, inIt = (d: string, f: string) => paths.includes(d ? `${d}/${f}` : f);
+    if (!MANIFEST_FILES.some((f) => inIt(subdir, f))) {
+      const dirs = skillDirs.map((d) => [subdir, d].filter(Boolean).join("/")).filter((d) => inIt(d, "SKILL.md"));
+      for (const d of dirs) plugins.push({ name: clean(d.split("/").at(-1), 64), description, subdir: d, url: treeUrl(here, sha, d), parts: ["skills"], ...category });
+      if (dirs.length) continue;
+      // Its folder is the list's own: reading it would give this list again.
+      if (subdir === place.subdir) { skipped.push({ name, reason: "它就是這份清單自己的資料夾，沒有 manifest 也沒有列出 skill" }); continue; }
+    }
+    plugins.push({ name, description, subdir, url: treeUrl(here, sha, subdir), parts: partsOf(paths, subdir), ...category });
   }
   return { name: clean(m.name, 80), plugins, skipped };
 }
@@ -210,29 +258,36 @@ export async function readGithubPlugin(raw: string, opts: { fetch?: SafeFetch } 
     const market = MARKETPLACES.find((f) => blobs.has(f));
     if (market) {
       const size = blobs.get(market);
-      const text = size !== undefined && size > MAX_FILE_BYTES ? undefined : await rawFile(fetch, place, sha, `${head}${market}`);
-      if (text === undefined) throw new PluginRefused(`${market} 讀不到或太大（上限 100 KB）`);
+      const text = size !== undefined && size > MAX_MARKETPLACE_BYTES ? undefined : await rawFile(fetch, place, sha, `${head}${market}`, MAX_MARKETPLACE_BYTES);
+      if (text === undefined) throw new PluginRefused(`${market} 讀不到或太大（上限 1 MB）`);
       let doc: unknown;
       try { doc = JSON.parse(text); } catch { throw new PluginRefused(`${market} 不是正確的 JSON`); }
       return { ...base, marketplace: marketplaceOf(doc, place, sha, tree) };
     }
   }
 
+  // A folder that is one skill (a SKILL.md and no manifest, as skill collections have them) is read
+  // as a plugin of that skill alone: its files are put where a plugin has them, its SKILL.md alone read.
+  const lone = blobs.has("SKILL.md") && !MANIFEST_FILES.some((f) => blobs.has(f));
+  const dir = `skills/${place.subdir.split("/").at(-1) || place.repo}/`, manifest = MANIFEST_FILES[1];
+  const files = lone ? new Map<string, number | undefined>([[manifest, 0], ...[...blobs].map(([p, n]): [string, number | undefined] => [dir + p, n])]) : blobs;
+  const real = (p: string) => (lone ? p.slice(dir.length) : p);
+
   // Read what the parser asks for, and only that: each pass fetches the files the one before
   // wanted, until it wants none it does not have.
-  const got = new Map<string, string | undefined>();
+  const got = new Map<string, string | undefined>(lone ? [[manifest, JSON.stringify({ name: place.subdir.split("/").at(-1) || place.repo })]] : []);
   let fetched = 0, skillFiles = 0;
   for (;;) {
     const wanted = new Set<string>();
     let preview: PluginPreview | undefined, failed: unknown;
     try {
       preview = parsePlugin({
-        paths: [...blobs.keys()],
-        links,
-        size: (p) => blobs.get(p),
+        paths: [...files.keys()],
+        links: lone ? links.map((p) => dir + p) : links,
+        size: (p) => files.get(p),
         read: (p) => {
           if (got.has(p)) return got.get(p);
-          if (blobs.has(p)) wanted.add(p);
+          if (files.has(p)) wanted.add(p);
           return undefined;
         },
       });
@@ -244,6 +299,6 @@ export async function readGithubPlugin(raw: string, opts: { fetch?: SafeFetch } 
     const skills = [...wanted].filter((p) => SKILL_FILE.test(p)).length;
     if ((fetched += wanted.size - skills) > MAX_FETCHED) throw new PluginRefused(`這個 plugin 要讀的檔案太多（上限 ${MAX_FETCHED} 個）`);
     if ((skillFiles += skills) > MAX_SKILL_FILES) throw new PluginRefused(`這個 plugin 要讀的 SKILL.md 太多（上限 ${MAX_SKILL_FILES} 個）`);
-    for (const p of wanted) got.set(p, await rawFile(fetch, place, sha, `${head}${p}`));
+    for (const p of wanted) got.set(p, await rawFile(fetch, place, sha, `${head}${real(p)}`));
   }
 }
