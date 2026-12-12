@@ -15,6 +15,7 @@
 // plugin's skills when the plugin's connection is open to it (a plugin of skills alone: when the
 // office is ticked on its card); agents are told they are a third party's text. An update takes a
 // changed skill only when ticked; removing a plugin takes its skills and its connections with it.
+import { referenceIn } from "./onepassword.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { SHA, readGithubPlugin, githubPlace } from "./github.ts";
 import { PluginRefused, SKILL_NAME, clean, type PluginPreview, type PluginSkill, type PluginVariable, type RemotePlan } from "./plugin.ts";
@@ -295,6 +296,10 @@ export class Plugins {
     }
     for (const name of varsIn(s.url)) if (!values[name]) throw new PluginRefused(`「${s.name}」需要填：${name}`);
     const headers = Object.fromEntries(Object.entries(s.headers).filter(([, v]) => varsIn(v).every((n) => values[n])).map(([k, v]) => [k, fill(v, values)]));
+    // A plugin may not ask for what is in the user's 1Password: only a reference the user typed, whole, is one.
+    for (const [k, v] of Object.entries(headers)) {
+      if (/op:\/\//i.test(v) && !Object.values(typed).includes(referenceIn(v)?.ref ?? "") && !Object.values(typed).includes(v)) throw new PluginRefused(`「${s.name}」的 header ${clean(k, 64)} 自己寫了 1Password 的位置，不是你填的，Atrium 不接受`);
+    }
     return { url: fill(s.url, values), headers };
   }
 

@@ -35,6 +35,7 @@ import { previewFolder } from "./plugin-folder.ts";
 import { Plugins, digestOf } from "./plugins.ts";
 import { makePrivate, privateDataDir, privateGmail } from "./perms.ts";
 import { callbackUrls, OAuth, SIGN_IN_MS } from "./oauth.ts";
+import { OnePassword } from "./onepassword.ts";
 import { Secrets } from "./secrets.ts";
 import { Google } from "./google.ts";
 import { safeFetch } from "./safe-net.ts";
@@ -679,6 +680,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     directory: deps.connections?.directory ?? [],
     // The Google client uploaded: its id and redirect URIs, never its secret.
     googleClient: deps.connections?.googleClient ?? null,
+    // 1Password: whether it is connected and the names of the vaults it sees, never its token.
+    onePassword: deps.connections?.onePassword ?? null,
     // Remote MCP servers connected by their https address: the page offers one more (local only).
     remotes: deps.connections?.remotes ?? 0,
     plugins: deps.plugins?.list ?? [],
@@ -1213,6 +1216,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         else if (id === "signin-cancel") deps.connections.cancelSignIn(body);
         // The Google Cloud client JSON, uploaded on this computer alone (like every POST here): kept 0600, its secret never answered.
         else if (id === "google-client") deps.connections.setGoogleClient(body.json);
+        else if (id === "onepassword" || id === "onepassword-forget") {
+          if (id === "onepassword") await deps.connections.connectOnePassword(body.token); else deps.connections.forgetOnePassword();
+        }
         else if (id === "signin-renew") await deps.connections.renewSignIn(body);
         else if (id === "update") {
           const ref = String(body.id ?? ""), slug = ref.trim().toLowerCase().replace(/[\s_]+/g, "-");
@@ -1328,10 +1334,11 @@ function startMain(): void {
   // The hub's own callback: this computer's two names, and the public one from ATRIUM_HOSTS (no setting of its own).
   const CALLBACKS = callbackUrls(PORT, process.env.ATRIUM_HOSTS);
   const secrets = new Secrets(DATA_DIR);
+  const onePassword = new OnePassword({ secrets });
   const oauth = new OAuth({ secrets, log: (line) => console.log(line), redirects: CALLBACKS });
   const google = new Google({ secrets, callbacks: CALLBACKS, fetch: safeFetch, oauth: { headers: (id, url) => oauth.headers(id, url), renew: (id, used) => oauth.renew(id, used) } });
   const PROXIES = proxiesOf(process.env.ATRIUM_PROXIES);
-  const connections = new Connections({ store, kinds: kinds(DATA_DIR), oauth, google, offsiteOAuth: () => offsiteOAuth({ open: login.open, proxies: PROXIES.size > 0, publicCallback: CALLBACKS.some((u) => u.startsWith("https://")) }), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
+  const connections = new Connections({ store, kinds: kinds(DATA_DIR), oauth, google, onePassword, offsiteOAuth: () => offsiteOAuth({ open: login.open, proxies: PROXIES.size > 0, publicCallback: CALLBACKS.some((u) => u.startsWith("https://")) }), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
 
   const hub = new Hub({
     store,

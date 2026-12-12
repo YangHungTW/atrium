@@ -807,7 +807,7 @@ function viewFocus() {
   const f = S.focus;
   if (!f) return [h("div", { class: "hint" }, h("div", {}, h("div", { style: "font-size:14px;color:var(--muted);margin-bottom:6px" }, "點平面圖上的人或右邊的回報"), "會在這裡打開"))];
   if (OWN_VIEWS[f.kind]) return OWN_VIEWS[f.kind](f).flat(Infinity).filter(Boolean);
-  return f.kind === "person" ? viewPerson(f) : f.kind === "plan" ? viewPlan(f) : f.kind === "chat" ? viewChat(f) : f.kind === "conn" ? viewConn(f) : f.kind === "addconn" ? viewAddConn(f) : viewReport(f);
+  return f.kind === "person" ? viewPerson(f) : f.kind === "plan" ? viewPlan(f) : f.kind === "chat" ? viewChat(f) : f.kind === "conn" ? viewConn(f) : f.kind === "addconn" ? viewAddConn(f) : f.kind === "vault" ? viewVault(f) : viewReport(f);
 }
 
 // ---- ⌘K: find a person, a plan or an action by typing ----
@@ -1000,7 +1000,8 @@ function viewSettings() {
       return r;
     }),
     conns.length ? null : row("還沒有連線", "Notion、GitHub、Google、Gmail、LINE、自己的 MCP server…", null),
-    row("新增連線", "從目錄挑一個服務，或接上自己的 MCP server（https）", h("button", { class: "btn sm primary", onclick: openAddConn }, "新增"))));
+    row("新增連線", "從目錄挑一個服務，或接上自己的 MCP server（https）", h("button", { class: "btn sm primary", onclick: openAddConn }, "新增")),
+    C.conns?.onePassword ? row("1Password", C.conns.onePassword.connected ? `看得到：${C.conns.onePassword.vaults.join("、")}` : "連線的密鑰放在 1Password，要用時才讀", h("button", { class: "btn sm", onclick: openVault }, C.conns.onePassword.connected ? "管理" : "設定")) : null));
 
   const M = C.memory, skills = M ? M.skills.length + M.pluginSkills.length : null;
   out.push(grp("Plugin 與 skill",
@@ -1122,11 +1123,12 @@ const connTag = (c) => c.disconnected ? h("span", { class: "st" }, "中斷了") 
 const PAGE = { S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), openReport, go, sw, stepper, ago, openMemory: (id) => W.openMemory(id), openRoutine: (id) => W.openRoutine(id), openNewRoutine: (id) => W.openNewRoutine(id) };
 const L = library(PAGE), W = duties(PAGE), O = officesUi(PAGE), OWN_VIEWS = { ...L.views, ...W.views, ...O.views };
 /** The focus views drawn from what the settings read, not from the office's state. */
-const OWN_DATA = new Set(["conn", "addconn", ...Object.keys(OWN_VIEWS)]);
+const OWN_DATA = new Set(["conn", "addconn", "vault", ...Object.keys(OWN_VIEWS)]);
 /** A connection's view in the focus area, the connections read first if they are not yet. */
 function openConnView(f) { S.focus = f; render(); (C.conns ? Promise.resolve() : loadSettings("conns")).then(watchSignIn); }
 const openConn = (id) => openConnView({ kind: "conn", id, sure: null, impact: null, note: null });
 const openAddConn = () => openConnView({ kind: "addconn", note: null });
+const openVault = () => openConnView({ kind: "vault", sure: null, note: null });
 
 /** A change to the connections: busy while it goes, the answer kept as the new list, said in a toast or under the card. */
 function connAct(path, body, said, f = S.focus) {
@@ -1173,10 +1175,10 @@ function viewConn(f) {
 
   return [
     h("div", { class: "planhead" }, h("h2", {}, c.name), closeBtn(),
-      h("div", { class: "meta" }, connTag(c), c.label && c.label !== c.name ? h("span", {}, c.label) : null, c.account ? h("span", {}, c.account) : null, c.checkedAt ? h("span", {}, `${ago(c.checkedAt)}檢查`) : null)),
+      h("div", { class: "meta" }, connTag(c), c.inVault ? h("span", { class: "st" }, "密鑰在 1Password") : null, c.label && c.label !== c.name ? h("span", {}, c.label) : null, c.account ? h("span", {}, c.account) : null, c.checkedAt ? h("span", {}, `${ago(c.checkedAt)}檢查`) : null)),
     h("div", { class: "planview" },
       f.note ? h("div", { class: "banner" }, f.note) : null,
-      c.error && !c.authError ? h("div", { class: "conn" }, h("div", { class: "note bad" }, c.error)) : null,
+      c.error && !c.authError ? h("div", { class: "conn" }, h("div", { class: "note bad" }, tr(c.error))) : null,
       c.remote ? h("div", { class: "conn" }, h("div", { class: "note" }, h("code", {}, c.remote.url), ` · ${c.remote.transport === "sse" ? "HTTP+SSE" : "Streamable HTTP"}`), c.remote.plugin ? h("div", { class: "note" }, "從 plugin 加進來的：每個工具一開始都關著。") : null) : null,
       signIn ? h("div", { class: "conn" }, h("h3", {}, "登入"), signIn) : null,
       h("div", { class: "conn" }, h("h3", {}, "誰能用"),
@@ -1297,6 +1299,32 @@ function watchSignIn() {
 
 const CATEGORY = { mail: "信件", "calendar-files": "行事曆與檔案", docs: "文件", projects: "專案和任務", code: "程式碼", design: "設計", chat: "聊天", business: "商務", other: "其他" };
 const AUTH = { oauth: "在服務自己的頁面登入", token: "你提供 token", none: "不用輸入東西", phone: "用手機登入" };
+
+/** 1Password: the service account the hub reads connections' secrets as, and how a connection points to one. */
+function viewVault(f) {
+  const V = C.conns?.onePassword, busy = !!S.busy;
+  if (!V) return [h("div", { class: "planhead" }, h("h2", {}, "1Password"), closeBtn()), h("div", { class: "planview" }, h("div", { class: "ro" }, C.conns ? "這個 hub 沒有 1Password。" : "讀取中…"))];
+  const used = (C.conns.connections ?? []).filter((c) => c.inVault);
+  const save = async () => { if (await connAct("/api/connections/onepassword", { token: connDraft.get("op:token") ?? "" }, "1Password 連上了")) { connDraft.delete("op:token"); render(); } };
+  return [
+    h("div", { class: "planhead" }, h("h2", {}, "1Password"), closeBtn(), h("div", { class: "meta" }, h("span", { class: V.connected ? "st ok" : "st" }, V.connected ? "連上了" : "還沒連"))),
+    h("div", { class: "planview" },
+      f.note ? h("div", { class: "banner" }, tr(f.note)) : null,
+      h("div", { class: "conn" }, h("h3", {}, "做什麼用"), h("div", { class: "note" }, "連線要的 token 留在 1Password，office 只記它的位置，啟動連線時才去讀。office 不會把它交給 agent。Service account 的 token 存在這台 Mac 上，只有你的帳號讀得到；agent 也用你的帳號執行，所以那個 vault 只放 office 需要的東西。")),
+      !V.installed ? h("div", { class: "conn" }, h("div", { class: "note bad" }, "這台 Mac 沒有安裝 1Password 的指令工具（op）。"), h("div", { class: "note" }, h("code", {}, "brew install 1password-cli"))) : null,
+      V.connected ? h("div", { class: "conn" }, h("h3", {}, "看得到的 vault"), h("div", { class: "note" }, V.vaults.join("、")),
+        h("div", { class: "line" }, f.sure === "forget" ? confirmIn(f, "forget", "確定移除", () => connAct("/api/connections/onepassword-forget", {}, "移除了"))
+          : h("button", { class: "btn sm danger", disabled: busy, onclick: () => askIn(f, "forget") }, "移除 token")),
+        f.sure === "forget" && used.length ? h("div", { class: "note bad" }, `這些連線會啟動不了：${used.map((c) => c.name).join("、")}`) : null) : null,
+      h("div", { class: "conn" }, h("h3", {}, V.connected ? "換一個 token" : "連上"),
+        h("ol", { class: "note" }, h("li", {}, "在 1Password 開一個新的 vault（例如 Atrium），只放 office 要用的 token。個人 vault 不能給 service account。"),
+          h("li", {}, "到 1Password 網頁的 Developer，建立一個 service account，只給那個 vault 的讀取權限。"), h("li", {}, "把它給你的 token（ops_ 開頭）貼在這裡。")),
+        h("div", { class: "line" }, draftInput("op:token", { type: "password", placeholder: "Service account token（ops_…）", "aria-label": "Service account token" }),
+          h("button", { class: "btn sm primary", disabled: busy || !V.installed, onclick: save }, busy ? "確認中…" : "連上"))),
+      V.connected ? h("div", { class: "conn" }, h("h3", {}, "怎麼用"), h("div", { class: "note" }, "新增連線要填 token 的地方，改貼它的位置就好。在 1Password 那個欄位的選單選 Copy Secret Reference，會得到像這樣的文字："),
+        h("div", { class: "note" }, h("code", {}, "op://Atrium/GitHub/token")), h("div", { class: "note" }, "Header 的值可以寫成 ", h("code", {}, "Bearer op://Atrium/GitHub/token"), "。在 1Password 換了 token，連線下次啟動就會用新的。")) : null),
+  ];
+}
 
 /** Adding a connection: the directory by category (each in one step, with a token, Google's client file, or the fields of a kind), and a remote MCP server by its https address. */
 function viewAddConn(f) {

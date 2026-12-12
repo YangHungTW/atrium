@@ -15,6 +15,7 @@ import { JsonRpcProcess } from "../adapters/jsonrpc.ts";
 import { ensureInstalled, entryOf } from "./connectors.ts";
 import { GMAIL_DIR, GMAIL_FILES, makePrivate, privateSignIn } from "./perms.ts";
 import { McpHttp } from "./mcp-http.ts";
+import { referenceIn, type OnePassword, type OnePasswordView } from "./onepassword.ts";
 import { redactUrl, safeFetch, staticUrlProblem, type SafeFetch } from "./safe-net.ts";
 import type { OAuth } from "./oauth.ts";
 import { GOOGLE, GOOGLE_SCOPES, type Google, type GoogleProvider, type GoogleServer } from "./google.ts";
@@ -243,6 +244,7 @@ function remotePlan(input: { url: string; transport: string; headers?: Record<st
   const url = String(input.url ?? "").trim();
   const why = staticUrlProblem(url);
   if (why) throw new Error(`${redactUrl(url) || "that address"} is not connected: ${why}`);
+  if (/op:\/\/|op%3a/i.test(url)) throw new Error("A 1Password reference cannot be part of an address: put it in a header.");
   if (input.transport !== "http" && input.transport !== "sse") throw new Error("a remote server is spoken to over \"http\" (Streamable HTTP) or \"sse\" (the older HTTP+SSE)");
   const fields: Record<string, string> = {};
   for (const [key, value] of Object.entries(input.headers ?? {})) {
@@ -363,7 +365,7 @@ export interface CatalogEntry extends Described {
  * What a page may see of a connection: everything but what signs it in. A remote one that signs
  * in with OAuth says whether it is signed in here, and how a sign-in to it goes.
  */
-export type ConnectionView = Omit<Connection, "fields"> & Described & { label: string; filled: string[]; signedIn?: boolean; signInNow?: SignInState };
+export type ConnectionView = Omit<Connection, "fields"> & Described & { label: string; filled: string[]; signedIn?: boolean; signInNow?: SignInState; /** Something that signs it in is read from 1Password. */ inVault?: boolean };
 
 export interface Store {
   get(key: string): unknown;
@@ -397,6 +399,8 @@ export interface ConnectOptions {
    * a public callback). None: not from another computer.
    */
   offsiteOAuth?: () => Offsite;
+  /** Reads what signs a connection in from 1Password, where a value is a reference (op://…) to it. */
+  onePassword?: OnePassword;
   /** Google Calendar and Drive, read-only, answered by the hub itself (google.ts): its client, sign-in and server. */
   google?: Pick<Google, "server" | "provider" | "setClient" | "view">;
 }
@@ -964,6 +968,8 @@ export class Connections {
   #opts: ConnectOptions;
   #all: Connection[];
   #running = new Map<string, Running>();
+  /** What was read from 1Password for each connection since the hub started: to blank it out of what the connection says. */
+  #read = new Map<string, string[]>();
   #kinds: Kind[];
   #signing = new Map<string, SignInState>();
   /** A sign-in under way: what stops it, how it is told ended on the page, when it has ended, and what it was started with (for a new PIN). */
@@ -994,7 +1000,7 @@ export class Connections {
     // A remote server's address as the page shows it: what may sign in within it (user, password, a key in the query) is not.
     const remote = c.remote ? { ...c.remote, url: redactUrl(c.remote.url) } : undefined;
     const oauth = c.remote?.oauth ? { signedIn: this.#opts.oauth?.signedIn(c.id) ?? false, signInNow: this.#signing.get(c.source) } : {};
-    return { ...rest, ...(remote ? { remote } : {}), ...oauth, ...this.#describe(c), label: this.#label(c.source), filled: Object.keys(fields) };
+    return { ...rest, ...(remote ? { remote } : {}), ...oauth, ...this.#describe(c), label: this.#label(c.source), filled: Object.keys(fields), ...(Object.values(fields).some((v) => referenceIn(v)) ? { inVault: true } : {}) };
   }
 
   /** What a connection is for, how it signs in, and whether that can be done from another computer. */
@@ -1099,7 +1105,39 @@ export class Connections {
     return this.#all.filter((c) => c.source.startsWith("remote:")).length;
   }
 
-  #launch(c: Connection): Launch {
+  /** 1Password as the page is told of it; null: not in this hub. */
+  get onePassword(): OnePasswordView | null {
+    return this.#opts.onePassword?.view ?? null;
+  }
+
+  /** Keep the service account token typed in (onepassword.ts), once 1Password says it is good. */
+  async connectOnePassword(token: unknown): Promise<void> {
+    if (!this.#opts.onePassword) throw new Error("1Password is not set up in this hub");
+    await this.#opts.onePassword.connect(token);
+  }
+
+  forgetOnePassword(): void {
+    this.#opts.onePassword?.forget();
+  }
+
+  /**
+   * What the connection was filled in with, its references to 1Password read now. The values are
+   * kept in memory alone while it may say them back (#scrub), never saved.
+   */
+  async #filledIn(c: Connection): Promise<Record<string, string>> {
+    const out: Record<string, string> = { ...c.fields }, read: string[] = [];
+    for (const [k, v] of Object.entries(c.fields)) {
+      const found = referenceIn(v);
+      if (!found) continue;
+      if (!this.#opts.onePassword) throw new Error("This value is in 1Password, which is not connected: connect it in Settings.");
+      out[k] = await this.#opts.onePassword.resolve(v);
+      read.push(out[k].slice(found.before.length));
+    }
+    if (read.length) this.#read.set(c.id, read);
+    return out;
+  }
+
+  #launch(c: Connection, fields = c.fields): Launch {
     const [how, ref] = [c.source.slice(0, c.source.indexOf(":")), c.source.slice(c.source.indexOf(":") + 1)];
     if (how === "file") {
       const found = this.#opts.file()[ref];
@@ -1109,7 +1147,7 @@ export class Connections {
     if (how === "remote") throw new Error("a remote server is not started");
     const kind = this.#kinds.find((k) => k.id === ref);
     if (!kind) throw new Error(`this hub does not know how to start "${ref}"`);
-    return kind.launch(c.fields);
+    return kind.launch(fields);
   }
 
   #find(ref: string): Connection {
@@ -1200,7 +1238,7 @@ export class Connections {
     if (p.token) {
       const token = String(fields?.token ?? "").trim();
       if (!token) throw new Error(`${p.label} needs: a token`);
-      ({ login: account } = await checkGithubToken(token, this.#opts.fetch ?? safeFetch));
+      ({ login: account } = await checkGithubToken(this.#opts.onePassword ? await this.#opts.onePassword.resolve(token) : token, this.#opts.fetch ?? safeFetch));
       signIn = { headers: { ...p.headers, Authorization: `Bearer ${token}` } };
     }
     const made = await this.addRemote({ name: chosen, url: p.url, transport: "http", ...signIn });
@@ -1237,8 +1275,8 @@ export class Connections {
   }
 
   /** Where a remote server is, how it is spoken to and its headers: a `remote:` connection, or a server of the hub's MCP file given by its address. */
-  #remoteOf(c: Connection): { url: string; transport: "http" | "sse"; headers: Record<string, string> } | undefined {
-    if (c.remote) return { url: c.remote.url, transport: c.remote.transport, headers: Object.fromEntries(Object.entries(c.fields).filter(([k]) => k.startsWith("header:")).map(([k, v]) => [k.slice(7), v])) };
+  #remoteOf(c: Connection, fields = c.fields): { url: string; transport: "http" | "sse"; headers: Record<string, string> } | undefined {
+    if (c.remote) return { url: c.remote.url, transport: c.remote.transport, headers: Object.fromEntries(Object.entries(fields).filter(([k]) => k.startsWith("header:")).map(([k, v]) => [k.slice(7), v])) };
     if (!c.source.startsWith("file:")) return undefined;
     const found = this.#opts.file()[c.source.slice(5)];
     if (!found?.url || found.command) return undefined;
@@ -1650,7 +1688,7 @@ export class Connections {
   /** A text with what the user filled in as a secret for this connection (a Notion integration secret, a remote server's headers) blanked out. */
   #scrub(c: Connection, text: string): string {
     const kind = this.#kindOf(c.source);
-    const secrets = [...(kind?.fields ?? []).filter((f) => f.secret).map((f) => c.fields[f.key]), ...Object.entries(c.fields).filter(([k]) => k.startsWith("header:")).map(([, v]) => v)].filter((v): v is string => typeof v === "string" && v.length >= 4);
+    const secrets = [...(this.#read.get(c.id) ?? []), ...(kind?.fields ?? []).filter((f) => f.secret).map((f) => c.fields[f.key]), ...Object.entries(c.fields).filter(([k]) => k.startsWith("header:")).map(([, v]) => v)].filter((v): v is string => typeof v === "string" && v.length >= 4);
     return secrets.reduce((t, v) => t.split(v).join("[redacted]"), text);
   }
 
@@ -1692,7 +1730,11 @@ export class Connections {
       if (!this.#opts.google) throw new Error("Google is not set up in this hub");
       return this.#initialize(c, this.#opts.google.server(c.id));
     }
-    const remote = this.#remoteOf(c);
+    const fields = await this.#filledIn(c);
+    // Another call may have started it while 1Password was asked.
+    run = this.#running.get(c.id);
+    if (run && !run.proc.exited) { this.#idle(c.id, run); await run.ready; return run; }
+    const remote = this.#remoteOf(c, fields);
     if (remote) {
       // Reached through safeFetch alone: a public https address, checked again at every request and redirect.
       const why = staticUrlProblem(remote.url);
@@ -1709,7 +1751,7 @@ export class Connections {
       });
       return this.#initialize(c, http);
     }
-    const launch = this.#launch(c);
+    const launch = this.#launch(c, fields);
     if (!launch.command) throw new Error(`there is nothing to start for ${c.name}`);
     if (launch.log) this.#out(`[connection ${c.name}] ${launch.log}`);
     // Only what a program needs to run at all, and what the connection itself was given: nothing else of the hub's.

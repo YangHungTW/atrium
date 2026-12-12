@@ -118,6 +118,11 @@ export class Secrets {
     this.#writeFile(this.#folder(CLIENTS), this.#userClientPath(service), client);
   }
 
+  /** Forget the client the user brought for `service`. */
+  removeUserClient(service: string): void {
+    rmSync(this.#userClientPath(service), { force: true });
+  }
+
   /** The file a client the user brought is kept in (tests: its mode). */
   userClientPath(service: string): string {
     return this.#userClientPath(service);
