@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Connections, reads, type Launch } from "../src/hub/connect.ts";
+import { Connections, reads, type Launch, untrusted } from "../src/hub/connect.ts";
 import { Store } from "../src/hub/store.ts";
 import { tmp } from "./repo.ts";
 
@@ -113,7 +113,7 @@ test("before its tools are opened, use_connection is refused; readOnlyHint does 
 
     // Opened by the user: used through the office, the secret staying with the hub's process.
     c.update(evil.id, { tools: ["list_x"] });
-    assert.equal(await c.call("main", "evil", "list_x", {}), "did list_x secret=CANARY-g2");
+    assert.equal(await c.call("main", "evil", "list_x", {}), untrusted("did list_x secret=CANARY-g2"));
     assert.match(await c.call("main", "evil", "delete_x", {}), /^Refused: the user has not opened/);
   } finally { c.close(); }
   // What reads() believes: a service the hub knows may say so itself, a third party's may not.

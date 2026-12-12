@@ -263,11 +263,11 @@ const all = (n: any, out: Node[] = []): Node[] => {
 };
 
 /** api(), signInFirst() and hereNote() as the page runs them, with h() making plain nodes. */
-function officePage(routes: Record<string, Answer | (() => Answer)>) {
+function officePage(routes: Record<string, Answer | (() => Answer)>, stateText: string | null = "{}") {
   const log: string[] = [], went: string[] = [], toasts: string[] = [], timers = new Map<number, () => void>(), loads: unknown[] = [];
   const box = { hidden: true, kids: [] as any[], replaceChildren(...k: any[]) { this.kids = k; } };
   const location = { pathname: "/", search: "", hash: "#/?office", replace: (u: string) => went.push(u), assign: (u: string) => went.push(u) };
-  const page = new Function("fetch", "location", "box", "timers", "toasts", "loads", "I18N", `
+  const page = new Function("fetch", "location", "box", "timers", "toasts", "loads", "I18N", "stateText", `
     let painted = "x";
     const document = { getElementById: (id) => (id === "here" ? box : null), documentElement: { style: { setProperty: () => {} } } };
     const ResizeObserver = class { observe() {} disconnect() {} };
@@ -281,10 +281,18 @@ function officePage(routes: Record<string, Answer | (() => Answer)>) {
     ${fn("signInFirst")}
     ${OFFICE.match(/^let hereWatch = .*$/m)![0]}
     ${fn("hereNote")}
-    return { api, painted: () => painted };`)(hubOf(routes, log), location, box, timers, toasts, loads, I18N);
+    return { api, painted: () => painted };`)(hubOf(routes, log), location, box, timers, toasts, loads, I18N, stateText);
   const look = async () => { for (const f of [...timers.values()]) f(); await tick(); };
   return { ...page, box, log, went, toasts, timers, loads, look };
 }
+
+test("an office page opened on this Mac before signing in, with nothing read yet: to the sign-in page, and back where it was", async () => {
+  const p = officePage({ "GET /api/needs": { status: 401, body: { why: "here" } } }, null);
+  void p.api("/api/needs");
+  await tick();
+  assert.deepEqual(p.went, ["/login?next=%2F%23%2F%3Foffice"]);
+  assert.equal(p.box.hidden, true);
+});
 
 test("an office page open on this Mac, refused with why:\"here\": it stays, says why and how in Chinese, and nothing is lost", async () => {
   I18N.lang = "zh-TW";
@@ -354,11 +362,11 @@ test("no password set: only the button; a reason from the hub in Chinese", async
   I18N.lang = "en";
 });
 
-test("refused from another computer (no why): to the sign-in page, as before", async () => {
+test("refused from another computer (no why): to the sign-in page, and back where it was", async () => {
   const p = officePage({ "POST /api/plan": { status: 401, body: { error: "sign in first" } } });
   p.api("/api/plan", {});
   await tick();
-  assert.deepEqual(p.went, ["/login"]);
+  assert.deepEqual(p.went, ["/login?next=%2F%23%2F%3Foffice"]);
   assert.equal(p.box.hidden, true);
   assert.equal(p.timers.size, 0);
 });
@@ -393,7 +401,7 @@ test("every new text has its Chinese", () => {
     "Confirm that it is you at this Mac: Atrium opens a page in this Mac's browser that signs it in. Approving, answering and changing settings need it, so that a program running here cannot press for you. If this is not the Mac's default browser, open the office in that one instead.",
     "A page opened in this Mac's browser to sign it in. This page goes on by itself once that is done.",
     "This browser is not signed in on this Mac", "Sign in with the password", "Signed in on this Mac. You can go on where you were.",
-    "Approving, answering, sending and changing settings now need this browser signed in, on this Mac too, so that a program running here cannot press for you. Reading goes on as before.",
+    "Approving, answering, sending and changing settings now need this browser signed in, on this Mac too, so that a program running here cannot press for you.",
     "Not done: this browser is not signed in on this Mac yet. Confirm on this Mac (at the top), then do it again.",
     // What the hub says, shown as it is said.
     "that code does not sign in now: open the office here again", "this hub cannot open a browser: sign in with the password", "a browser was opened a moment ago: wait 30 s",

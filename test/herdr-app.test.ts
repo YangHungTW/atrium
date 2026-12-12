@@ -174,6 +174,13 @@ test("Atrium mod: any other refusal is said as before, and the buttons stay", as
   }
 });
 
+test("Atrium mod: refused for not being signed in, it says where to look, never that nothing waits", async () => {
+  const p = panel({ "GET /api/needs": HERE });
+  p.mod.refresh(p.cx);
+  await p.settle();
+  assert.match(p.mod.error, /signed in only/);
+});
+
 test("Atrium mod: no key or code is asked for, kept or sent; only JSON goes out", async () => {
   for (const word of [/cookie/i, /here=/, /\/api\/login/, /localStorage|sessionStorage|writeFile|keychain/i, /\.headers\.get|getSetCookie/, /token/i, /password/i]) assert.doesNotMatch(MOD, word, String(word));
   const p = panel({ "POST /api/needs/answer": HERE });

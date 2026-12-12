@@ -158,6 +158,8 @@ const I18N = (() => {
     "signed in": "已登入", "not signed in": "未登入", "not checked": "未檢查",
     "model: provider/model": "模型：provider/model", "model (empty: the CLI's own)": "模型（留空：用 CLI 自己的預設）",
     "Read my Chrome": "讀我的 Chrome",
+    "May read my Chrome": "可以讀我的 Chrome",
+    "Let whoever holds this post read your Chrome, signed in as you are? It reads what strangers write, and would open pages and read them without asking. Holds for whoever is hired next.": "讓負責這個職務的 agent 讀你的 Chrome（以你的登入身分）？它會讀到陌生人寫的內容，而且打開網頁、讀網頁都不會先問你。下次找來的人才生效。",
     "Let newly hired Claude Code agents read your Chrome, signed in as you are? They read tabs and open pages without asking; clicking and typing on a page they must ask for in their terminal.": "讓之後僱用的 Claude Code agent 以你的登入身分讀你的 Chrome？它們讀分頁、開網頁不會先問；在網頁上點擊和打字則必須在終端機裡徵求你同意。",
     "On for whoever is hired from now on.": "已開啟，對之後僱用的人生效。", "Off for whoever is hired from now on.": "已關閉，對之後僱用的人生效。",
     "Offices": "辦公室",
@@ -685,8 +687,8 @@ const I18N = (() => {
     "A page opened in this Mac's browser to sign it in. This page goes on by itself once that is done.": "已在這台 Mac 的瀏覽器開了一個登入頁面。那邊登入完成後，這一頁會自己繼續。",
     "Signing in on this Mac…": "正在這台 Mac 上登入…", "Signed in on this Mac.": "已在這台 Mac 上登入。",
     "This browser is not signed in on this Mac": "這個瀏覽器還沒在這台 Mac 上登入",
-    "Approving, answering, sending and changing settings now need this browser signed in, on this Mac too, so that a program running here cannot press for you. Reading goes on as before.":
-      "現在核准、回答、送出和改設定，即使在這台 Mac 上也要先登入，這樣在這台電腦上跑的程式就不能代替你按。瀏覽照常。",
+    "Approving, answering, sending and changing settings now need this browser signed in, on this Mac too, so that a program running here cannot press for you.":
+      "現在核准、回答、送出和改設定，即使在這台 Mac 上也要先登入，這樣在這台電腦上跑的程式就不能代替你按。",
     "Sign in with the password": "用密碼登入",
     "Not done: this browser is not signed in on this Mac yet. Confirm on this Mac (at the top), then do it again.": "沒有做成：這個瀏覽器還沒在這台 Mac 上登入。請按上方的「在這台 Mac 上確認」，再做一次。",
     "Signed in on this Mac. You can go on where you were.": "已在這台 Mac 上登入，可以從剛才的地方繼續。",

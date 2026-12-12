@@ -136,7 +136,7 @@ test("GET /api/hub/restart includes the computer name for its guidance; through 
   const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
   const login = new Login(join(dir, "login.json"));
   const server: Server = createHubHttpServer({
-    hub, login, uploads,
+    localAuth: "trust", hub, login, uploads,
     hosts: new Set(["127.0.0.1:4800", "office.example"]),
     hubUrl: "http://127.0.0.1:4800", port: 4800,
     isLocal: () => true,

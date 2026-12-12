@@ -11,7 +11,7 @@ import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
-import { Connections, type Kind } from "../src/hub/connect.ts";
+import { Connections, type Kind, untrusted } from "../src/hub/connect.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions, Task } from "../src/core/types.ts";
@@ -63,7 +63,7 @@ async function office(mode: "ok" | "isError" | "throw" = "ok", errText?: string)
   const hub = new Hub({ store, uploads, reach: (id) => connections.for(id).map((c) => c.name), projectsRoot: tmp("atrium-projects-"), postsRoot: tmp("atrium-posts-"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
   hub.updateSettings({ taskTimeoutMin: 0 });
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ hub, login: new Login(join(data, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", connections, isLocal: () => true });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login: new Login(join(data, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", connections, isLocal: () => true });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(base.slice(7));
@@ -121,7 +121,7 @@ test("a routine's run in which a connection was shut to the post is not done, ho
     w.connections.update(line.id, { offices: [other.id, post.id] });
     holder = await round(10, 0);
     assert.match(await w.tool("connections", holder.id), /# line \(Chat\)/);
-    assert.equal(await w.tool("use_connection", holder.id, { connection: "line", tool: "get_unread_digest" }), "nothing unread");
+    assert.equal(await w.tool("use_connection", holder.id, { connection: "line", tool: "get_unread_digest" }), untrusted("nothing unread"));
     await w.tool("answer_user", holder.id, { text: "Nothing new.", quiet: true, needs: "Look anyway." });
     await end();
     all = await runs();

@@ -67,7 +67,7 @@ test("/api/state gives every plan its stages, the one it is at and the next that
   await hub.hire({ platform: "claude", cwd: join(root, "shop"), name: "Mika" });
   hub.submitPlan(m.id, "Cart", [{ id: "w1", to: "Mika", title: "Cart button", body: "x", accept: ["ok"] }], "npm test");
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ hub, login: new Login(join(data, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", isLocal: () => true });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login: new Login(join(data, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", isLocal: () => true });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(base.slice(7));

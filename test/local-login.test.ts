@@ -150,17 +150,20 @@ test("from this computer without a session, what decides is refused with why \"h
   assert.equal(r.status, 401);
 });
 
-test("the agents' office tools, what only reads and the pages are as before", async (t) => {
-  const { ask } = await serve(t);
-  for (const path of ["/", "/login", "/api/state", "/api/needs", "/api/settings", "/api/record", "/api/handoffs", "/api/login", "/i18n.js"]) {
-    assert.equal((await ask("GET", path)).status, 200, path);
+test("not signed in here: the pages are served, and nothing the office knows is read", async (t) => {
+  const { login, port, ask } = await serve(t);
+  for (const path of ["/", "/app", "/login", "/api/login", "/i18n.js"]) assert.equal((await ask("GET", path)).status, 200, path);
+  const cookie = `atrium_here_${port}=${login.useCode(login.newCode())}`;
+  for (const path of ["/api/state", "/api/needs", "/api/settings", "/api/memory", "/api/record", "/api/handoffs", "/api/reports", "/api/routines", "/api/review", "/api/projects"]) {
+    for (const method of ["GET", "HEAD"]) assert.equal((await ask(method, path)).status, 401, `${method} ${path}`);
+    assert.equal((await (await ask("GET", path)).json() as any).why, "here", path);
+    assert.equal((await ask("GET", path, { cookie })).status, 200, `${path}, signed in`);
   }
-  const tool = await ask("POST", "/api/office/read_skill", { body: { agentId: "nobody", args: { name: "nothing" } } });
-  assert.equal(tool.status, 200);
+  for (const path of ["/api/live", "/api/screen/nope"]) assert.equal((await ask("GET", path)).status, 401, path);
   assert.equal((await (await ask("GET", "/api/login")).json() as any).signedIn, false);
 });
 
-test("through a tunnel on this computer nothing is read either: the state, the connections, the sign-in and the pages answer 403 proxy; straight, and the panel and the agents, as before", async (t) => {
+test("through a tunnel on this computer nothing is read either: the state, the connections, the sign-in and the pages answer 403 proxy", async (t) => {
   const { ask } = await serve(t);
   const reads = ["/api/state", "/api/connections", "/api/login", "/", "/api/needs", "/login", "/i18n.js", "/oauth/callback?state=x&code=y"];
   for (const via of [{ "x-forwarded-for": "203.0.113.9" }, { "cf-connecting-ip": "203.0.113.9" }, { "x-forwarded-proto": "https" }]) {
@@ -172,13 +175,9 @@ test("through a tunnel on this computer nothing is read either: the state, the c
       assert.ok(!("employees" in body) && !("tasks" in body) && !("needs" in body), `${path}: nothing of the office is in the answer`);
     }
   }
-  // Straight from this computer: as before. The Herdr panel reads /api/needs, an agent posts to /api/office/*.
-  for (const path of ["/api/state", "/api/connections", "/api/login", "/", "/api/needs"]) assert.equal((await ask("GET", path)).status, 200, path);
-  const tool = await ask("POST", "/api/office/read_skill", { body: { agentId: "nobody", args: { name: "nothing" } } });
-  assert.equal(tool.status, 200);
 });
 
-test("the agents' office tools are not used through a tunnel on this computer: 403 proxy, and the tool is never reached; straight, as before", async (t) => {
+test("the agents' office tools are not used through a tunnel on this computer: 403 proxy, and the tool is never reached", async (t) => {
   const { hub, ask } = await serve(t);
   const reached: string[] = [];
   t.mock.method(hub, "listColleagues", (id: string) => { reached.push(id); return []; });
@@ -188,10 +187,9 @@ test("the agents' office tools are not used through a tunnel on this computer: 4
     assert.equal((await r.json() as any).why, "proxy");
   }
   assert.deepEqual(reached, [], "the tool was never reached");
-  // How an agent calls it (office-mcp.ts: ATRIUM_HUB_URL, 127.0.0.1, content-type only): as before.
-  const straight = await ask("POST", "/api/office/list_colleagues", { body: { agentId: "somebody", args: {} } });
-  assert.equal(straight.status, 200);
-  assert.deepEqual(reached, ["somebody"]);
+  // Nor straight, for who is not of the office (the agents' own keys: keys.test.ts).
+  assert.equal((await ask("POST", "/api/office/list_colleagues", { body: { agentId: "somebody", args: {} } })).status, 401);
+  assert.deepEqual(reached, []);
 });
 
 test("a one-time code opens this computer's browser and signs it in; then what decides goes through", async (t) => {

@@ -13,6 +13,12 @@ import { props, theme, agents, terminals, spaces, run, setAgentOrder, checking, 
 import { buildBoard } from "./model.js";
 
 const EVERY = 2000;
+const SIGNED_IN_ONLY = "The office is read signed in only: open it in this Mac's browser.";
+const read = async (url) => {
+  const r = await fetch(url);
+  if (r.status === 401) throw new Error(SIGNED_IN_ONLY);
+  return r.json();
+};
 const BEATS = 36; // samples on a card's strip: 72 s
 const MONO = "Menlo";
 
@@ -36,14 +42,14 @@ export default class Board extends View {
     cx.spawn(async (cx) => {
       try {
         const [state, needs] = await Promise.all([
-          fetch(`${this.hub}/api/state`).then((r) => r.json()),
-          fetch(`${this.hub}/api/needs`).then((r) => r.json()),
+          read(`${this.hub}/api/state`),
+          read(`${this.hub}/api/needs`),
         ]);
         this.state = state;
         this.needs = needs.needs ?? [];
         this.error = null;
       } catch (e) {
-        this.error = `No Atrium hub at ${this.hub}`;
+        this.error = e?.message === SIGNED_IN_ONLY ? SIGNED_IN_ONLY : `No Atrium hub at ${this.hub}`;
       }
       this.sample();
       cx.notify();

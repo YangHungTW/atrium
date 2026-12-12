@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
-import { Connections, impactOf, kinds, reads, widens, type Kind, type Launch } from "../src/hub/connect.ts";
+import { Connections, impactOf, kinds, reads, widens, type Kind, type Launch, untrusted } from "../src/hub/connect.ts";
 import { tmp } from "./repo.ts";
 
 /** A small MCP server: it reads mail, could send it, and says which secret it was started with. */
@@ -72,15 +72,15 @@ test("a connection: started by the hub with what the user filled in, only its re
     assert.doesNotMatch(c.describe("post1"), /mail_send/);
     assert.match(c.describe("main"), /No connection is open to your office/);
 
-    assert.equal(await c.call("post1", "work-mail", "mail_search", { query: "invoice" }), "found: invoice");
-    assert.equal(await c.call("post1", "work-mail", "whoami", {}), "token=s3cret home=none", "it gets its own secret and nothing of the hub's");
+    assert.equal(await c.call("post1", "work-mail", "mail_search", { query: "invoice" }), untrusted("found: invoice"));
+    assert.equal(await c.call("post1", "work-mail", "whoami", {}), untrusted("token=s3cret home=none"), "it gets its own secret and nothing of the hub's");
     assert.match(await c.call("post1", "work-mail", "mail_send", { to: "a@b" }), /^Refused: the user has not opened "mail_send"/);
     assert.match(await c.call("post1", "work-mail", "mail_delete", {}), /^Refused: work-mail has no tool "mail_delete"/);
     assert.match(await c.call("main", "work-mail", "mail_search", { query: "x" }), /^Refused: no connection "work-mail" is open to your office/);
 
     // The user opens sending, and opens it to everyone; a tool it does not have cannot be opened.
     assert.deepEqual(c.update(mail.id, { tools: ["mail_search", "mail_send", "rm_rf"], everyone: true }).tools, ["mail_search", "mail_send"]);
-    assert.equal(await c.call("main", "work-mail", "mail_send", { to: "a@b" }), "sent");
+    assert.equal(await c.call("main", "work-mail", "mail_send", { to: "a@b" }), untrusted("sent"));
     c.update(mail.id, { enabled: false });
     assert.match(await c.call("main", "work-mail", "mail_search", { query: "x" }), /^Refused/);
     assert.deepEqual(c.briefing("main"), []);
@@ -90,7 +90,7 @@ test("a connection: started by the hub with what the user filled in, only its re
     c.close();
     const again = w.make();
     try {
-      assert.equal(await again.call("main", "work-mail", "whoami", {}), "token=s3cret home=none");
+      assert.equal(await again.call("main", "work-mail", "whoami", {}), untrusted("token=s3cret home=none"));
       again.forget("post1");
       assert.deepEqual(again.list[0].offices, []);
       again.remove(mail.id);
@@ -103,7 +103,7 @@ test("disconnected: nobody may use it, what signs it in is kept, and reconnectin
   const w = world(), c = w.make();
   try {
     const mail = await c.add({ source: "kind:fake", name: "mail", fields: { token: "s3cret" }, offices: ["post1", "post2"] });
-    assert.equal(await c.call("post1", "mail", "mail_search", { query: "a" }), "found: a");
+    assert.equal(await c.call("post1", "mail", "mail_search", { query: "a" }), untrusted("found: a"));
 
     const off = c.disconnect(mail.id);
     assert.deepEqual([off.everyone, off.offices, off.enabled], [false, [], false]);
@@ -125,7 +125,7 @@ test("disconnected: nobody may use it, what signs it in is kept, and reconnectin
     c.forget("post2");
     const back = c.reconnect(mail.id);
     assert.deepEqual([back.everyone, back.offices, back.enabled, back.disconnected], [false, ["post1"], true, undefined]);
-    assert.equal(await c.call("post1", "mail", "whoami", {}), "token=s3cret home=none", "no new sign-in");
+    assert.equal(await c.call("post1", "mail", "whoami", {}), untrusted("token=s3cret home=none"), "no new sign-in");
     assert.throws(() => c.reconnect(mail.id), /mail is not disconnected/);
 
     // Open to everyone before, open to everyone again.
@@ -201,7 +201,7 @@ test("a connection that does not start is kept, with why, and can be tried again
     assert.equal(local.error, undefined);
     // A server of the hub's MCP file opens no tool by itself: the user opens it.
     c.update(local.id, { tools: ["mail_search"] });
-    assert.equal(await c.call("main", "local", "mail_search", { query: "a" }), "found: a");
+    assert.equal(await c.call("main", "local", "mail_search", { query: "a" }), untrusted("found: a"));
   } finally { c.close(); }
 });
 

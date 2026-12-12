@@ -60,8 +60,8 @@ this computer's browser is signed in when the hub starts (see
 alone; for a test hub).
 
 The hub binds to localhost only. On this computer too, what decides (approving, landing,
-merging, the settings, a terminal) needs your browser signed in; the agents' office tools do
-not. One hub runs per data folder: a second one started on the same folder is refused and
+merging, the settings, a terminal) and reading the office need your browser signed in; an agent uses
+its office tools with a key of its own. One hub runs per data folder: a second one is refused and
 names the first.
 
 ## How it works
@@ -88,7 +88,7 @@ Herdr app ── Atrium panel ──HTTP──▶  hub (src/hub)  ──hc──
   plan to land, a worker's question, an agent stuck at a question in its terminal): open a row
   to read it, answer with a button or in your own words (`gate: <command>`, a reason for
   sending a plan back, a reply). "settings" switches to the [settings](#settings). It reads
-  `GET /api/needs` and `/api/settings` and posts to `/api/needs/answer`, `/api/needs/dismiss`
+  `GET /api/needs` and `/api/settings` (refused without a sign-in: it then says so) and posts to `/api/needs/answer`, `/api/needs/dismiss`
   and `/api/settings`; it reaches nothing else.
 
 ## The manager
@@ -460,9 +460,18 @@ takes the page's size. It is drawn with xterm.js (`src/hub/vendor/xterm`, MIT), 
 ### Signing in on this computer
 
 What decides (an approval, an answer, landing, merging, the settings, the password, a
-terminal, an attachment, a restart) is yours, also on the Mac the hub runs on: a program there
-(an agent's shell with `curl`) is refused with `401` and `why: "here"`. What only reads, the
-pages, and the agents' own office tools are as before.
+terminal, an attachment, a restart) is yours, also on the Mac the hub runs on, and so is what
+the office knows (its state, memory, reports): a program there (an agent's shell with `curl`)
+is refused with `401` and `why: "here"`. Open without signing in are the pages themselves,
+which hold nothing of it. No program is an exception: the Herdr panel has no sign-in, so it
+says to open the office in the browser.
+
+An agent has no browser; its office tools are taken with the key it was started with instead, in
+`office.key` (`0600`) beside its launch files (`src/hub/keys.ts`). An id is not enough, since
+it is no secret. An agent started before there were keys has none: let it go and hire again.
+
+This ends taking another's place with an id. It is no wall between agents that may run any
+program: they run as you, and can read your files.
 
 - **The first time**: when the hub starts and no browser here is signed in, it opens your
   default browser at `http://127.0.0.1:4800/login#here=…`. That page signs it in and goes on to
@@ -489,12 +498,13 @@ The hub listens on this computer only. From another device there are two ways.
   only this computer's own browser is given a code.
 - **The network it is on, with a password**: in the page's Settings, under *Other computers*,
   choose a password (10 characters or more) and turn the switch on. The hub then listens on
-  every address; another computer opens `http://<the-mac>.local:4800/` and signs in. A session
-  lasts 30 days; five wrong passwords from one address make it wait five minutes; a new
+  every address, and answers other computers over HTTPS only: through a reverse proxy that
+  speaks it (`ATRIUM_PROXIES` for its address, `ATRIUM_HOSTS` for the name). Opened at plain
+  `http://<the-mac>.local:4800/`, a page is sent to that name and anything else is refused. A
+  session lasts 7 days; five wrong passwords from one address make it wait five minutes; a new
   password, or turning the switch off, signs everyone out. The password and the switch can be
   changed on the hub's own computer only, and the agents' office tools answer to it alone.
-  The connection is plain HTTP: the password crosses the network unencrypted, so this is for
-  a network you trust, not for the internet. Kept in `data/login.json` (a salted hash).
+  Kept in `data/login.json` (a salted hash).
 
 ## Following through
 

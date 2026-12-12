@@ -12,7 +12,7 @@ import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
-import { Connections, authErrorOf, redact, type Kind } from "../src/hub/connect.ts";
+import { Connections, authErrorOf, redact, type Kind, untrusted } from "../src/hub/connect.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
@@ -124,7 +124,7 @@ test("a tool's sign-in error is kept on the connection with when, an ordinary er
     await c.call("post", "line", "get_messages", {});
     assert.equal(c.list[0].authError?.kind, "revoked");
     line.set("ok");
-    assert.equal(await c.call("post", "line", "list_conversations", { limit: 5 }), "[]");
+    assert.equal(await c.call("post", "line", "list_conversations", { limit: 5 }), untrusted("[]"));
     assert.equal(c.list[0].authError, undefined);
     assert.equal((kept.get("connections") as any[])[0].authError, undefined);
     assert.deepEqual(c.authErrors, {});
@@ -190,7 +190,7 @@ test("/api/routines: a routine on a signed-out connection is logged_out with the
   const hub = new Hub({ store, uploads, reach: (id) => conns.for(id).map((c) => c.name), authErrors: () => conns.authErrors, projectsRoot: tmp("atrium-projects-"), postsRoot: tmp("atrium-posts-"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
   hub.updateSettings({ taskTimeoutMin: 0 });
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ hub, login: new Login(join(data, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", connections: conns, isLocal: () => true });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login: new Login(join(data, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", connections: conns, isLocal: () => true });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(base.slice(7));
@@ -225,7 +225,7 @@ test("/api/routines: a routine on a signed-out connection is logged_out with the
 
     // Signed in again: the next run reads, and the routine is quiet again.
     line.set("ok");
-    assert.equal(await round(11, 30), "[]");
+    assert.equal(await round(11, 30), untrusted("[]"));
     assert.equal((await last()).kind, "quiet");
     assert.equal((await last()).authError, undefined);
 

@@ -114,6 +114,13 @@ export function officesUi(page) {
         line(saveBtn, undo)),
     ];
   }
+  /** Whether who holds this duty may read the user's Chrome: off unless turned on here, and only while the platform's setting lets Claude Code agents at all. */
+  function browser(f, o) {
+    const allowed = !!C.settings?.settings?.platforms?.claude?.chrome, put = (v) => changed({ id: o.id, chrome: v }, v ? "這個職務可以讀你的 Chrome 了，下次找來的人開始" : "關掉了，下次找來的人開始", f);
+    return part("你的 Chrome", line(confirmIn(f, "chrome", "確定開放", () => put(true), "danger") ?? sw(!!o.chrome, (v) => (v ? askIn(f, "chrome") : put(false)), "讓這個職務讀我的 Chrome"), h("span", { class: "note" }, "讓這個職務讀我的 Chrome（以你的登入身分）")),
+      f.sure === "chrome" ? bad("這個職務會讀到陌生人寫的內容。打開後，它能不經詢問就打開網頁、讀你登入中的網站。") : null,
+      o.chrome && C.settings && !allowed ? note("設定裡的 Claude Code 還沒有開放讀 Chrome，所以目前沒有作用。") : null);
+  }
   function projects(f, o) {
     if (!C.projects) return part("專案", note("讀取中…"));
     const rows = projectRows(C.projects.projects, all(), o.id), give = (p, on) => changed({ id: o.id, projects: on ? [...o.projects, p.path] : o.projects.filter((q) => q !== p.path) }, on ? `${p.name} 給 ${o.name} 了` : `${p.name} 回到 Main 了`, f);
@@ -172,6 +179,7 @@ export function officesUi(page) {
       kind === "projects" ? projects(f, o) : null,
       kind === "group" ? dutiesOf(o) : people(f, o),
       kind === "main" ? null : words(f, o),
+      kind === "duty" ? browser(f, o) : null,
       move ? part("放在哪裡", line(move)) : null,
       kind === "projects" ? team(f, o) : null,
       kind === "group" ? null : has(o),

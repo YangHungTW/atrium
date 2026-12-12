@@ -47,7 +47,7 @@ async function office(t: { after(fn: () => Promise<void>): void }, local: boolea
   login.setOpen(true);
   const twoStep = bindTwoStep(login);
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", isLocal: () => local });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", isLocal: () => local });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(base.slice(7));

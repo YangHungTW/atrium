@@ -273,7 +273,7 @@ function ask(server: ReturnType<typeof createHubHttpServer>, path: string, body?
 test("the office tools and the log the page reads: ask_office and reply_office through the hub's door, GET /api/handoffs newest first, a page at a time", async () => {
   const o = await office();
   const dir = tmp("atrium-handoff-http-"), store = new Store(":memory:");
-  const server = createHubHttpServer({ hub: o.hub, login: new Login(join(dir, "login.json")), uploads: new Uploads({ dir: join(dir, "uploads"), store }), hosts: new Set(["127.0.0.1:4801"]), hubUrl: "http://127.0.0.1:4801", port: 4801, mcpPath: join(dir, "mcp.json") });
+  const server = createHubHttpServer({ localAuth: "trust", hub: o.hub, login: new Login(join(dir, "login.json")), uploads: new Uploads({ dir: join(dir, "uploads"), store }), hosts: new Set(["127.0.0.1:4801"]), hubUrl: "http://127.0.0.1:4801", port: 4801, mcpPath: join(dir, "mcp.json") });
   const yuna = o.lead("atrium"), elif = o.lead("pi-atrium");
   const tool = async (name: string, agentId: string, args: object) => (await ask(server, `/api/office/${name}`, { agentId, args })).json.result as string;
   assert.match(await tool("ask_office", yuna.id, { office: "pi-atrium", request: "token=abc123def456ghi789jkl012mno345pqr ok?" }), /^Passed on to pi-atrium directly/);

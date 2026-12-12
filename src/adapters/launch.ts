@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import type { Platform, StartOptions } from "../core/types.ts";
+import { writeKey } from "../hub/keys.ts";
 
 /** Terminal names are `[a-z][a-z0-9_-]{0,31}`: the employee's name plus a piece of its id keeps them unique. */
 export function terminalName(name: string, id: string): string {
@@ -33,11 +34,17 @@ function repositoryOf(dir: string): string {
  */
 export const CHROME_READS = ["tabs_context_mcp", "list_connected_browsers", "select_browser", "tabs_create_mcp", "navigate", "read_page", "get_page_text", "find"].map((t) => `mcp__claude-in-chrome__${t}`);
 
+/** Who the office bridge is and where its hub is. Its key is named by its file, never given here: command lines are readable by every account. */
+function bridgeEnv(dir: string, { office }: StartOptions): Record<string, string> {
+  return { ATRIUM_HUB_URL: office.hubUrl, ATRIUM_AGENT_ID: office.agentId, ATRIUM_ROLE: office.role, ...(office.key ? { ATRIUM_KEY_FILE: join(dir, "office.key") } : {}) };
+}
+
 export function vendorArgs(platform: Platform, dir: string, opts: StartOptions): string[] {
-  const env = { ATRIUM_HUB_URL: opts.office.hubUrl, ATRIUM_AGENT_ID: opts.office.agentId, ATRIUM_ROLE: opts.office.role };
+  const env = bridgeEnv(dir, opts);
   const canonical = (d: string) => { try { return realpathSync(d); } catch { return resolve(d); } };
   const readDirs = [...new Set((opts.readDirs ?? []).filter(Boolean).map(canonical))];
   mkdirSync(dir, { recursive: true });
+  if (opts.office.key) writeKey(join(dir, "office.key"), opts.office.key);
   if (platform === "claude") {
     const mcp = join(dir, "mcp.json"), settings = join(dir, "settings.json");
     // Absolute path rules in Claude Code use a double leading slash: Read(//path/**).
@@ -137,8 +144,8 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
  * office in its arguments. A terminal does not inherit the hub's environment, so these are
  * set on its command line.
  */
-export function launchEnv(platform: Platform, opts: StartOptions): Record<string, string> {
-  return platform === "agy" ? { ATRIUM_HUB_URL: opts.office.hubUrl, ATRIUM_AGENT_ID: opts.office.agentId, ATRIUM_ROLE: opts.office.role } : {};
+export function launchEnv(platform: Platform, dir: string, opts: StartOptions): Record<string, string> {
+  return platform === "agy" ? bridgeEnv(dir, opts) : {};
 }
 
 /** Where Antigravity keeps the MCP servers of every agy on this computer. */

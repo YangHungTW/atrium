@@ -661,12 +661,13 @@ async function api(path, body) {
 }
 
 /**
- * Not signed in. From another computer: to the sign-in page. On this Mac (`why: "here"`), only
- * what decides is refused: the page stays, says why and how to sign in, and goes on by itself.
+ * Not signed in. From another computer, or before anything was read: to the sign-in page. On this
+ * Mac (`why: "here"`) a page already open stays, with what is being written in it, says why and how to sign in, and goes on by itself.
  */
 async function signInFirst(r) {
   const j = await r.json().catch(() => ({}));
-  if (j.why !== "here") { location.replace("/login"); return new Promise(() => {}); }
+  // Nothing was read yet: there is no page to keep, and what there is to see needs the sign-in too.
+  if (j.why !== "here" || stateText === null) { location.replace("/login?next=" + encodeURIComponent(location.pathname + location.search + location.hash)); return new Promise(() => {}); }
   hereNote();
   throw new Error("Not done: this browser is not signed in on this Mac yet. Confirm on this Mac (at the top), then do it again.");
 }
@@ -702,7 +703,7 @@ async function hereNote() {
   if (!hereWatch) return;
   box.replaceChildren(h("div", { class: "note warn", role: "alert" },
     h("strong", {}, "This browser is not signed in on this Mac"),
-    h("div", {}, "Approving, answering, sending and changing settings now need this browser signed in, on this Mac too, so that a program running here cannot press for you. Reading goes on as before."),
+    h("div", {}, "Approving, answering, sending and changing settings now need this browser signed in, on this Mac too, so that a program running here cannot press for you."),
     h("div", { class: "row" },
       h("button", { class: "primary", onclick: confirm }, "Confirm on this Mac"),
       view.hasPassword ? h("button", { onclick: () => location.assign("/login?next=" + back) }, "Sign in with the password") : null),
@@ -999,7 +1000,7 @@ const short = (path) => (root && path.startsWith(root + "/") ? path.slice(root.l
 let stateText = null, stateWas = null, stateNo = 0;
 async function stateNow() {
   const r = await fetch("/api/state");
-  if (r.status === 401) { location.replace("/login"); return new Promise(() => {}); } // from another computer, not signed in
+  if (r.status === 401) return signInFirst(r);
   const text = await r.text();
   if (r.ok && text === stateText) return stateWas;
   let j = null;
@@ -3739,6 +3740,7 @@ function officeSetup(o) {
     main || o.standing || o.group ? null : h("div", { class: "row small", style: "margin-top:6px" }, h("span", { class: "grow muted" }, "Its workers at once (0: no limit of its own)"), stepper(o.maxConcurrent || 0, 0, 16, (v) => act(() => api("/api/offices", { id: o.id, maxConcurrent: v })))),
     main ? null : kept(key + "-goal", o.group ? "For everyone here" : "Goal", o.group ? "What every duty of this office is told before its own goal: who you are to them, how you want to be written to." : o.standing ? "What this post is to bring about for you: the result, not a list of chores. Whoever holds it is told this first." : "What this office is for, in your words. Its lead plans by it.", o.goal || "", 3, (text) => api("/api/offices", { id: o.id, goal: text })),
     o.standing ? kept(key + "-allow", "May use without asking", "One per line, as Claude Code names tools: WebSearch, WebFetch, mcp__gmail-personal__gmail_search, Bash(curl -s http://127.0.0.1:3000/*). Everything else is refused, and its answer says what it could not do. Holds for whoever is hired next.", (o.allow || []).join("\n"), 4, (text) => api("/api/offices", { id: o.id, allow: text.split("\n").map((x) => x.trim()).filter(Boolean) })) : null,
+    o.standing ? h("div", { class: "row small", style: "margin-top:6px" }, h("span", { class: "grow" }, "May read my Chrome"), toggle(!!o.chrome, async (v) => { if (!v || await ask("Let whoever holds this post read your Chrome, signed in as you are? It reads what strangers write, and would open pages and read them without asking. Holds for whoever is hired next.")) act(() => api("/api/offices", { id: o.id, chrome: v }), "Saved."); else draw(); })) : null,
     o.standing ? h("div", { class: "muted small", style: "margin-top:6px" }, "Its MCP servers are connections: open them to this post on the Connect page.") : null,
     o.group ? null : kept(key + "-memory", "Memory", "What " + o.name + " has learned about its own work. Whoever leads it adds to this; whoever leads it next is given it.", D.memory.offices[o.id] || "", 5, (text) => api("/api/memory", { scope: o.id, text })));
 }

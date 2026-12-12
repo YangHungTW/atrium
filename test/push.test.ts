@@ -182,7 +182,8 @@ test("push: the hub serves the service worker and /api/push; subscribing and tes
   const swText = await sw.text();
   assert.match(swText, /showNotification/);
   assert.doesNotMatch(swText, /innerHTML|importScripts|fetch\(/, "the worker shows text and fetches nothing");
-  const info = await (await fetch(at("/api/push"))).json();
+  assert.equal((await fetch(at("/api/push"))).status, 401, "the browsers subscribed are read signed in");
+  const info = await (await fetch(at("/api/push"), { headers: { cookie } })).json();
   assert.deepEqual(info, { on: true, publicKey: push.publicKey, subscriptions: [] });
 
   const phone = browser("https://web.push.apple.com/phone");
@@ -207,5 +208,5 @@ test("push: the hub serves the service worker and /api/push; subscribing and tes
   const offPort = (off.address() as AddressInfo).port;
   hosts.add(`127.0.0.1:${offPort}`);
   t.after(() => new Promise<void>((r) => { off.close(() => r()); off.closeAllConnections(); }));
-  assert.deepEqual(await (await fetch(`http://127.0.0.1:${offPort}/api/push`)).json(), { on: false });
+  assert.deepEqual(await (await fetch(`http://127.0.0.1:${offPort}/api/push`, { headers: { cookie } })).json(), { on: false });
 });

@@ -131,7 +131,7 @@ test("GET /review and GET /review/<id> serve the updated review page with no-sto
   const uploads = new Uploads({ dir: join(dir, "uploads"), store });
   const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
   const login = new Login(join(dir, "login.json"));
-  const server = createHubHttpServer({ hub, login, uploads, hosts: new Set(["127.0.0.1:4800"]), hubUrl: "http://127.0.0.1:4800", port: 4800 });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set(["127.0.0.1:4800"]), hubUrl: "http://127.0.0.1:4800", port: 4800 });
   try {
     for (const path of ["/review", "/review/plan-123"]) {
       const r = await getHtml(server, path);

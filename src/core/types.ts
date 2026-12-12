@@ -75,6 +75,8 @@ export interface OfficeMcpConfig {
   agentId: string;
   /** Decides which office tools the bridge exposes. "post": the one who holds a lasting duty and does it alone. */
   role: Role | "post";
+  /** What proves to the hub that a call of an office tool is this agent's (hub/keys.ts). */
+  key?: string;
 }
 
 export interface StartOptions {
@@ -421,6 +423,8 @@ export interface Office {
    * while nobody is there to ask.
    */
   allow?: string[];
+  /** Standing only: its holder may read the user's browser, when the settings let Claude Code agents at all. Off unless the user turns it on: a post reads what strangers wrote. */
+  chrome?: boolean;
   /**
    * Standing only, from before connections: the names of the hub's MCP file (postServers) this
    * post's holder was started with. Read once, when the file is moved to connections (each

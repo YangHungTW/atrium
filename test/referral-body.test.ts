@@ -79,7 +79,7 @@ async function office() {
   await tick();
   for (const p of ["atrium", "pi-atrium", "yxr-nas"]) { hub.answerUser(lead(p).id, "looked"); adapter(lead(p)).finish(); }
   await tick();
-  const server = createHubHttpServer({ hub, login: new Login(join(dir, "login.json")), uploads: new Uploads({ dir: join(dir, "uploads"), store }), hosts: new Set(["127.0.0.1:4801"]), hubUrl: "http://127.0.0.1:4801", port: 4801, mcpPath: join(dir, "mcp.json") });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login: new Login(join(dir, "login.json")), uploads: new Uploads({ dir: join(dir, "uploads"), store }), hosts: new Set(["127.0.0.1:4801"]), hubUrl: "http://127.0.0.1:4801", port: 4801, mcpPath: join(dir, "mcp.json") });
   return { hub, lead, adapter, server };
 }
 

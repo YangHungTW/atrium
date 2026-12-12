@@ -421,8 +421,8 @@ test("claude: no agent is offered the auto-mode setup, and every role keeps its 
 test("agy: who it is travels in its environment; its settings hold for the run; the manager can neither write nor run", () => {
   const dir = tmp("atrium-agy-");
   const opts = (role: "worker" | "manager"): StartOptions => ({ cwd: dir, model: "gemini-x", readOnly: role === "manager", office: { script: "/x/office-mcp.ts", hubUrl: "http://127.0.0.1:4800", agentId: "abc", role } });
-  assert.deepEqual(launchEnv("agy", opts("worker")), { ATRIUM_HUB_URL: "http://127.0.0.1:4800", ATRIUM_AGENT_ID: "abc", ATRIUM_ROLE: "worker" });
-  assert.deepEqual(launchEnv("claude", opts("worker")), {}, "the others are told in their arguments");
+  assert.deepEqual(launchEnv("agy", dir, opts("worker")), { ATRIUM_HUB_URL: "http://127.0.0.1:4800", ATRIUM_AGENT_ID: "abc", ATRIUM_ROLE: "worker" });
+  assert.deepEqual(launchEnv("claude", dir, opts("worker")), {}, "the others are told in their arguments");
   const worker = vendorArgs("agy", join(dir, "w"), opts("worker"));
   assert.deepEqual([worker[0], ...worker.slice(2)], ["--settings", "--mode", "auto", "--model", "gemini-x"]);
   assert.deepEqual(JSON.parse(worker[1]), { permissions: { allow: ["mcp(office/*)"] }, trustedWorkspaces: [dir] });

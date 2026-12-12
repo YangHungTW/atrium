@@ -8,7 +8,7 @@ import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Connections, kinds, type Kind } from "../src/hub/connect.ts";
+import { Connections, kinds, type Kind, untrusted } from "../src/hub/connect.ts";
 import { CONNECTORS_DIR, entryOf, lockHash } from "../src/hub/connectors.ts";
 import { privateDataDir, privateGmail } from "../src/hub/perms.ts";
 import { Store } from "../src/hub/store.ts";
@@ -122,7 +122,7 @@ test("Gmail: its token.json made 0644 by the connector is made 0600 again when i
     c.close();
     assert.equal(await c.call("main", "gmail-family", "search", {}), "Refused: no connection \"gmail-family\" is open to your office. connections() lists what is.");
     c.update(added.id, { everyone: true, tools: ["search"] });
-    assert.equal(await c.call("main", "gmail-family", "search", {}), "me@example.com");
+    assert.equal(await c.call("main", "gmail-family", "search", {}), untrusted("me@example.com"));
     assert.equal(mode(join(account, "credentials.json")), "600");
     assert.match(lines.at(-1)!, /credentials\.json could be read by others \(0640\): made 0600$/);
   } finally { c.close(); }

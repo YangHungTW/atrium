@@ -1443,7 +1443,7 @@ function render(why) {
   const floor = $("floor");
   if ((!typingIn(floor) || S.busy) && !(dataOnly && S.tab === "set")) {
     const top = floor.scrollTop;
-    const notice = S.signIn ? h("div", { class: "banner" }, "這個裝置還沒登入。", h("a", { href: "/login" }, "登入"), "後再回來。")
+    const notice = S.signIn ? h("div", { class: "banner" }, "這個裝置還沒登入。", h("a", { href: "/login?next=/app" }, "登入"), "後再回來。")
       : S.error ? h("div", { class: "banner" }, `${S.error}，稍後會自動重試。`) : null;
     const v = S.tab === "needs" ? viewNeeds() : S.tab === "plan" ? viewPlans() : S.tab === "ask" ? (wide.matches ? [h("div", { class: "ro" }, "交辦框在中間那欄的下方。")] : []) : S.tab === "set" ? viewSettings() : viewBoard();
     floor.replaceChildren(...[notice, v].flat().filter(Boolean));

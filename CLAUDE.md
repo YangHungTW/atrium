@@ -11,7 +11,8 @@ Hub code (`src/hub/*.ts`) and changes to the launchd plist need a restart.
 - Never run `launchctl bootout` (or `kill` the hub) on its own: while the hub is down the user
   cannot open the office to approve the next command, and the work is stuck until someone at
   this computer starts it again.
-- Restart only when no other task is running or queued (`curl -s http://127.0.0.1:4800/api/state`).
+- Restart only when no other task is running or queued. The hub tells that to a signed-in browser
+  only (no program is an exception): ask the user, who sees it in the office.
 - Your terminal survives the restart; office tools fail for a few seconds while it comes back.
 
 ## Checks

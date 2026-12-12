@@ -13,7 +13,7 @@ import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { Connections, MAX_IMAGE, SHRINK_EDGE, SHRINK_TO, TALL_MOST, TALL_OVERLAP, TALL_PART, TALL_WIDTH, UNTRUSTED_END, UNTRUSTED_START, type Kind } from "../src/hub/connect.ts";
+import { Connections, MAX_IMAGE, SHRINK_EDGE, SHRINK_TO, TALL_MOST, TALL_OVERLAP, TALL_PART, TALL_WIDTH, UNTRUSTED_END, UNTRUSTED_START, type Kind, untrusted } from "../src/hub/connect.ts";
 import { Hub } from "../src/hub/hub.ts";
 import { Login } from "../src/hub/login.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
@@ -97,7 +97,7 @@ async function world() {
   const conns = new Connections({ store, file: () => ({}), kinds: [kind], callMs: 5000, fetch: tls.fetch(DNS), log: () => {} });
   const hub = new Hub({ store, uploads, projectsRoot: tmp("atrium-projects-"), postsRoot: tmp("atrium-posts-"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => new Fake(p) });
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ hub, login: new Login(join(data, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", connections: conns, isLocal: () => true });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login: new Login(join(data, "login.json")), uploads, hosts, hubUrl: "http://127.0.0.1:0", connections: conns, isLocal: () => true });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(base.slice(7));
@@ -181,7 +181,7 @@ test("what is not passed on as an image is said with why: another type, one over
     x.line.set([{ type: "text", text: "a large photo" }, { type: "image", data: Buffer.alloc(6 * 1024 * 1024, 1).toString("base64"), mimeType: "image/png" }]);
     const large = await x.use(agent.id, "line", "get_message_image");
     assert.deepEqual(large.map((p) => p.type), ["text"], "no image block");
-    assert.equal(large[0].text, "a large photo\n[image not passed on: 6.0 MB is more than the 5.0 MB one image may be]");
+    assert.equal(large[0].text, untrusted("a large photo\n[image not passed on: 6.0 MB is more than the 5.0 MB one image may be]"));
 
     // Five photos just under 5 MB each: four make it (under 20 MB together), the fifth is said in words.
     // (A tool that is not one of LINE's picture tools, so that they are passed on as they are, not made smaller.)
@@ -194,7 +194,7 @@ test("what is not passed on as an image is said with why: another type, one over
 
     // Not base64 at all, on LINE (kind:line): said too, and nothing else is.
     x.line.set([{ type: "image", data: "not base64!", mimeType: "image/png" }]);
-    assert.match(String(await x.conns.call("main", "line", "get_message_image", {})), /^\[image not passed on: its data is not base64\]$/);
+    assert.match(String(await x.conns.call("main", "line", "get_message_image", {})), /^\[image not passed on: its data is not base64\]$/m);
   } finally { await x.close(); }
 });
 

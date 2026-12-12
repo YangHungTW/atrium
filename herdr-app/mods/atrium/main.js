@@ -37,6 +37,13 @@ function cardText(need) {
 function signInHere(status, answer) { return status === 401 && answer?.why === "here"; }
 const HERE_WHY = "On this Mac too, deciding needs a browser signed in to the office, so that a program running here cannot press for you. This panel has no sign-in: decide it on the office page.";
 /** The office page in the browser: `office` for what waits for you, `settings` for the settings. */
+/** The panel has no sign-in: refused for that, it says where to look instead of showing that nothing waits. */
+const SIGNED_IN_ONLY = "The office is read signed in only: open it in this Mac's browser.";
+const read = async (url) => {
+  const r = await fetch(url);
+  if (r.status === 401) throw new Error(SIGNED_IN_ONLY);
+  return r.json();
+};
 const officePage = (hub, where) => `${hub}/#/?${where}`;
 
 const KIND = { plan: "PLAN", land: "LAND", question: "ASKS", waiting: "WAITS", stuck: "STUCK", pr: "PR", setup: "SET UP", referral: "PASS ON", refused: "REFUSED" };
@@ -87,12 +94,12 @@ export default class Atrium extends View {
     cx.spawn(async (cx) => {
       let needs, office = null, error = null;
       try {
-        const j = await (await fetch(`${this.hub}/api/needs`)).json();
+        const j = await read(`${this.hub}/api/needs`);
         needs = j.needs ?? [];
         office = j.office ?? null;
-      } catch {
+      } catch (e) {
         needs = [];
-        error = `No Atrium hub at ${this.hub}`;
+        error = e?.message === SIGNED_IN_ONLY ? SIGNED_IN_ONLY : `No Atrium hub at ${this.hub}`;
       }
       const before = JSON.stringify([this.needs, this.error, this.office]);
       if (!error) {
@@ -112,7 +119,7 @@ export default class Atrium extends View {
   loadSettings(cx) {
     cx.spawn(async (cx) => {
       try {
-        this.take(await (await fetch(`${this.hub}/api/settings`)).json());
+        this.take(await read(`${this.hub}/api/settings`));
       } catch (e) {
         this.settingsError = `the hub did not answer: ${e?.message ?? e}`;
       }

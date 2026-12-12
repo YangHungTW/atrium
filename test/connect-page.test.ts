@@ -9,7 +9,7 @@ import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
-import { Connections, kinds as builtInKinds, type Kind } from "../src/hub/connect.ts";
+import { Connections, kinds as builtInKinds, type Kind, untrusted } from "../src/hub/connect.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { directory } from "../src/hub/directory.ts";
 import { previewFolder } from "../src/hub/plugin-folder.ts";
@@ -117,7 +117,7 @@ test("HTTP /api/connections exposes group/within metadata, nothing of where it m
     const after = await withPost.json() as any;
     assert.equal("canUpdate" in after, false);
     assert.deepEqual(after.connections[0].offices, [linePost.id]);
-    assert.equal(await connections.call(linePost.id, "line", "list_conversations", {}), "ok:list_conversations");
+    assert.equal(await connections.call(linePost.id, "line", "list_conversations", {}), untrusted("ok:list_conversations"));
   } finally {
     connections.close();
     await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });

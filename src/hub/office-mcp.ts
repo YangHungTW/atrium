@@ -1,14 +1,17 @@
 // Office MCP bridge: a stdio MCP server that every agent gets, forwarding the
 // office tools to the hub over HTTP. One process per agent; stateless.
-// Env: ATRIUM_HUB_URL, ATRIUM_AGENT_ID, ATRIUM_ROLE (worker | manager | desk | post).
+// Env: ATRIUM_HUB_URL, ATRIUM_AGENT_ID, ATRIUM_ROLE (worker | manager | desk | post), and
+// ATRIUM_KEY_FILE: the file with the key that proves to the hub which agent this is.
 // Antigravity takes MCP servers only from its global configuration, so there this bridge is
 // registered once for every agy on the computer and learns who it is from the environment of
 // the agy that started it. Started by an agy that is not of the office (no agent id), it
 // offers no tools at all.
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const HUB = process.env.ATRIUM_HUB_URL ?? "http://127.0.0.1:4800";
 const AGENT = process.env.ATRIUM_AGENT_ID ?? "";
+const KEY = (() => { try { return readFileSync(process.env.ATRIUM_KEY_FILE ?? "", "utf8").trim(); } catch { return ""; } })();
 const ROLE = ["manager", "desk", "post"].includes(process.env.ATRIUM_ROLE ?? "") ? process.env.ATRIUM_ROLE : "worker";
 // While the hub is down (a restart takes a few seconds), a call is tried again every second, for
 // at most this long (ATRIUM_HUB_WAIT_MS, default a minute), so that a report is not lost.
@@ -251,7 +254,7 @@ async function toHub(path: string, body: unknown): Promise<Response> {
   const end = Date.now() + HUB_WAIT_MS;
   for (;;) {
     try {
-      return await fetch(`${HUB}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      return await fetch(`${HUB}${path}`, { method: "POST", headers: { "content-type": "application/json", ...(KEY ? { authorization: `Bearer ${KEY}` } : {}) }, body: JSON.stringify(body) });
     } catch (e: any) {
       if (!unreached(e) || Date.now() + HUB_RETRY_MS > end) throw e;
       await new Promise((r) => setTimeout(r, HUB_RETRY_MS));

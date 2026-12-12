@@ -19,6 +19,7 @@ import { ahead, branchExists, clashes, commitAll, ensureWorktree, git, headOf, i
 import { gateOutdated, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import type { PluginSkillView } from "./plugins.ts";
+import { Keys } from "./keys.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
 import { runCommand, type CommandResult } from "./gate.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
@@ -290,8 +291,12 @@ export class Hub {
   /** Needs the user put aside; kept so that they stay aside after a restart. */
   #dismissed: Set<string>;
 
+  /** What agents prove to the hub who they are with. */
+  readonly keys: Keys;
+
   constructor(opts: HubOptions) {
     this.#opts = opts;
+    this.keys = new Keys(opts.store);
     for (const t of opts.store.listTasks()) this.#tasks.set(t.id, t);
     for (const p of opts.store.listPlans()) this.#plans.set(p.id, p);
     for (const s of opts.store.listSpend()) this.#spend.set(s.employeeId, s);
@@ -539,7 +544,7 @@ export class Hub {
    * own). Throws, changing nothing, when a project is another office's or people of another
    * office work in it.
    */
-  saveOffice(input: { id?: string; name?: string; engine?: string | null; projects?: string[]; maxConcurrent?: number | null; goal?: string | null; standing?: boolean; allow?: string[]; servers?: string[]; group?: boolean; within?: string | null }): Office {
+  saveOffice(input: { id?: string; name?: string; engine?: string | null; projects?: string[]; maxConcurrent?: number | null; goal?: string | null; standing?: boolean; allow?: string[]; chrome?: boolean; servers?: string[]; group?: boolean; within?: string | null }): Office {
     const was = input.id ? this.#offices.get(input.id) : undefined;
     if (input.id && !was) throw new Error(`no office ${input.id}`);
     const next: Office = was ? structuredClone(was) : { id: randomUUID().slice(0, 8), name: "", projects: [] };
@@ -579,6 +584,11 @@ export class Hub {
       const bad = allow.find((x) => x.length > 200 || !/^[A-Za-z_][\w .:*()/~=,@-]*$/.test(x));
       if (bad) throw new Error(`not a tool name: ${bad}`);
       next.allow = allow.length ? allow.slice(0, 80) : undefined;
+    }
+    if (input.chrome !== undefined) {
+      if (!next.standing) throw new Error("only a post is let into the browser by itself: for the others it is a setting of the platform");
+      if (typeof input.chrome !== "boolean") throw new Error("chrome must be true or false");
+      next.chrome = input.chrome || undefined;
     }
     // A post's own MCP servers are connections now, opened to it on the Connect page: none is named here.
     if (input.servers !== undefined && (!Array.isArray(input.servers) || input.servers.some((x) => String(x).trim()))) throw new Error("崗位不再自帶 MCP server：請到連線頁授權");
@@ -1449,12 +1459,13 @@ export class Hub {
         readOnly: employee.role !== "worker" && !post,
         allow: post ? [`Edit(/${own}/**)`, `Write(/${own}/**)`, ...(post.allow ?? [])] : undefined,
         readDirs: this.#opts.uploads ? [this.#opts.uploads.dir] : undefined,
-        chrome: Boolean(this.#settings.platforms[employee.platform].chrome),
+        // A post reads what strangers wrote: the user's browser, signed in as they are, only where they said so for this post.
+        chrome: Boolean(this.#settings.platforms[employee.platform].chrome && (!post || post.chrome)),
         name: employee.name,
         label: employee.role === "desk" ? `Front desk · ${employee.name}` : post ? `${post.name} · ${employee.name}` : employee.role === "manager" ? `${this.#hq(employee)} · ${employee.name}` : `${employee.name} · ${employee.cwd.split(sep).pop()}`,
         // Each office's manager has its own space; workers sit in their project's.
         space: employee.role === "desk" ? "Front desk" : post ? post.name : employee.role === "manager" ? this.#hq(employee) : employee.cwd.split(sep).pop(),
-        office: { script: this.#opts.officeScript, hubUrl: this.#opts.hubUrl, agentId: employee.id, role: post ? "post" : employee.role },
+        office: { script: this.#opts.officeScript, hubUrl: this.#opts.hubUrl, agentId: employee.id, role: post ? "post" : employee.role, key: this.keys.agent(employee.id) },
       });
     } catch (e: any) {
       this.#setStatus(employee.id, "error", e.message);

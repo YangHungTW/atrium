@@ -23,6 +23,7 @@ import { checkAccount, SIGN_IN } from "./accounts.ts";
 import { PLATFORM_LABEL } from "./persona.ts";
 import { ALL_PLATFORMS } from "./settings.ts";
 import { takeLock } from "./lock.ts";
+import { keyOf } from "./keys.ts";
 import { HcAdapter } from "../adapters/hc.ts";
 import { agyHasOffice } from "../adapters/launch.ts";
 import { answerNeed, needs, pending, pendingView, Reminders, reminderText } from "./needs.ts";
@@ -112,7 +113,7 @@ const VENDOR = join(here, "vendor");
 const VENDOR_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
 /** What is told while two-step verification must be bound before anything else. */
 export const TWO_STEP_SETUP = "set up two-step verification first: sign in, and the sign-in page sets it up";
-export const PAGE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' blob:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
+export const PAGE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' blob:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 export const MAX_JSON_BYTES = 1024 * 1024;
 const UPLOAD_IDLE_MS = 60_000;
 /** How often a page may have this computer's browser opened with a one-time code. */
@@ -369,6 +370,8 @@ export interface HubHttpDeps {
    * password (the default); "trust", none, as before there were sessions here (tests of other things).
    */
   localAuth?: "session" | "trust";
+  /** Other computers are answered only over HTTPS, through the proxy in front of the hub (the hub as it is run; tests of other things leave it out). */
+  httpsOnly?: boolean;
   /** Opens this computer's browser at a URL: how a one-time code reaches it (POST /api/login/here). */
   openHere?: (url: string) => void;
   /** Web Push to the browsers that subscribed; absent, /api/push says it is off. */
@@ -605,6 +608,21 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     return true;
   };
 
+  /**
+   * Whether a request from this computer needs a session: what decides, and what the office knows
+   * (its state, memory, reports). Open without one: the pages themselves, which hold nothing of
+   * it, and whether one is signed in. No program is an exception, the Herdr panel neither.
+   */
+  const needsSession = (req: IncomingMessage, url: URL): boolean =>
+    decides(req, url) || ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/api/") && url.pathname !== "/api/login");
+  /**
+   * Whether what comes from another computer was encrypted on the way: the hub itself speaks plain
+   * HTTP, so only what came through the proxy (the one named in ATRIUM_PROXIES, where one is)
+   * over HTTPS was. Without this the password and the session would cross the network readable.
+   */
+  const encrypted = (req: IncomingMessage): boolean =>
+    (proxies.size ? proxies.has(plainAddress(req.socket.remoteAddress)) && req.headers["x-forwarded-proto"] !== "http" : req.headers["x-forwarded-proto"] === "https");
+
   /** What is told to what may only come from this computer itself: the agents' own office tools, and nothing through a tunnel on it. */
   const onlyHere = () => ({ error: "only on the computer the office runs on", why: "local-only" });
   const officeOf = (agentId: string) => hub.snapshot().employees.find((e) => e.id === agentId)?.officeId ?? "main";
@@ -773,6 +791,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         // Another computer. It is let in only while the network is opened (with a password and
         // two-step verification), a page of another site may not speak for it, and everything but
         // signing in needs a session.
+        if (deps.httpsOnly && (login.open || login.waitsForTwoStep) && !encrypted(req)) {
+          if (publicHost && req.method === "GET" && !url.pathname.startsWith("/api/")) { res.writeHead(302, { location: `https://${publicHost}${url.pathname}`, "cache-control": "no-store" }); return void res.end(); }
+          return json(res, 403, { error: `this office is reached over HTTPS only${publicHost ? `: https://${publicHost}` : ""}`, why: "https" });
+        }
         if (!login.open) {
           if (!login.waitsForTwoStep) return json(res, 403, { error: "this office is not open to other computers" });
           // Opened, with a password, but two-step verification is not bound yet: the password alone signs in,
@@ -830,9 +852,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         // code, the password and who is let in, what decides and the agents' office tools (they call straight:
         // ATRIUM_HUB_URL, 127.0.0.1, no forwarding header) are this computer's own.
         // On this computer too, what decides is the user's, in a browser signed in: not a program that happens to run here.
-        if (localAuth === "session" && decides(req, url) && !signedHere(req)) {
+        if (localAuth === "session" && needsSession(req, url) && !signedHere(req)) {
           // Logged, so that a press refused here (the Herdr panel has no sign-in) can be found later.
-          console.log(`refused ${req.method} ${url.pathname} from this computer: not signed in (why: here)`);
+          // Reading is not: a page left open asks every few seconds.
+          if (decides(req, url)) console.log(`refused ${req.method} ${url.pathname} from this computer: not signed in (why: here)`);
           return json(res, 401, { error: "sign in on this computer first: open the office here, or sign in with the password", why: "here" });
         }
         if (req.method === "GET" && url.pathname === "/login") return void loginPage(res);
@@ -1208,9 +1231,14 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         // Closed first: an office the hub refuses to close keeps its connections.
         hub.removeOffice(String(body.id ?? "")); deps.connections?.forget(String(body.id ?? "")); return json(res, 200, officeView());
       }
-      if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, engine: body.engine, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null }); return json(res, 200, officeView()); }
+      if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, engine: body.engine, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, chrome: body.chrome, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null }); return json(res, 200, officeView()); }
       if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
       if (name === "office") {
+        // Whose call it is, by the key that agent was started with: an id alone is known to all of them.
+        if (localAuth === "session" && !(hub.snapshot().employees.some((e) => e.id === body.agentId) && hub.keys.isAgent(String(body.agentId), keyOf(req.headers.authorization)))) {
+          console.log(`refused office tool ${id} for ${String(body.agentId).slice(0, 8)}: not with that agent's key`);
+          return json(res, 401, { error: "Refused: the hub could not tell which agent this is. An agent started before agents had keys has none: say so to the user in your terminal; they let you go and hire again.", why: "key" });
+        }
         const result = await officeTool(id, body);
         if (!isImageAnswer(result)) return json(res, 200, { result });
         // Images a connection answered with: as MCP image blocks to an agent that is shown them, as files (0600, under data/) to one that is not.
@@ -1363,7 +1391,7 @@ function startMain(): void {
   // Web Push: its key and the browsers that subscribed are kept in the store. ATRIUM_PUSH_SUBJECT: the
   // mailto: or https: the push services may write to about the hub's requests (a generic one if unset).
   const push = new Push({ store, subject: process.env.ATRIUM_PUSH_SUBJECT || undefined });
-  const server = createHubHttpServer({ hub, login, twoStepFirst: true, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: PROXIES, oauth, callbacks: CALLBACKS, restart: { label: launchdLabel(), stop }, push,
+  const server = createHubHttpServer({ hub, login, twoStepFirst: true, httpsOnly: true, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: PROXIES, oauth, callbacks: CALLBACKS, restart: { label: launchdLabel(), stop }, push,
     // A one-time code reaches this computer's browser only: in the URL it is opened at.
     openHere });
 

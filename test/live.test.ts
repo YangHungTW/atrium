@@ -84,7 +84,7 @@ test("live: the hub serves GET /api/live as a stream that a change in the office
   const uploads = new Uploads({ dir: join(dir, "uploads"), store });
   const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
   const login = new Login(join(dir, "login.json"));
-  const server = createHubHttpServer({ hub, login, uploads, hosts: new Set(["127.0.0.1:4800"]), hubUrl: "http://127.0.0.1:4800", port: 4800, boot: { bootId: "b-9", pid: 1, startedAt: 1 } });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set(["127.0.0.1:4800"]), hubUrl: "http://127.0.0.1:4800", port: 4800, boot: { bootId: "b-9", pid: 1, startedAt: 1 } });
   try {
     const req = Object.assign(Readable.from([]), { method: "GET", url: "/api/live", headers: { host: "127.0.0.1:4800" }, socket: { remoteAddress: "127.0.0.1" } });
     const got = { status: 0, text: "" };
