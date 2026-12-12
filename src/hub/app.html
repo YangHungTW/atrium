@@ -106,8 +106,10 @@ textarea { resize: vertical; min-height: 40px; }
 .screen { flex: 1; min-height: 120px; margin: 12px 14px 0; border-radius: 8px; border: 1px solid var(--line); background: #04060b; color: #c5d3c8; font: 11.5px/1.5 var(--mono); padding: 10px 12px; overflow: auto; white-space: pre; }
 /* The same, made to be read (ui/screen.js): what it says in the page's own letters, the rest smaller. */
 .screen.read { white-space: normal; background: var(--card); color: var(--text); font: 14px/1.6 var(--font, inherit); font-family: inherit; display: flex; flex-direction: column; gap: 10px; }
-.sc { white-space: pre-wrap; overflow-wrap: anywhere; flex: none; } .sc.you { align-self: flex-end; max-width: 88%; background: var(--card2); border: 1px solid var(--line2); border-radius: 12px; padding: 7px 11px; max-height: 12em; overflow-y: auto; }
-.sc.said { border-left: 2px solid var(--work); padding-left: 10px; } .sc.tool { font: 11.5px/1.5 var(--mono); color: var(--muted); max-height: 9em; overflow-y: auto; border-left: 2px solid var(--line2); padding-left: 10px; }
+.sc { white-space: pre-wrap; overflow-wrap: anywhere; flex: none; } .sc.you { align-self: flex-end; max-width: 88%; background: var(--card2); border: 1px solid var(--line2); border-radius: 12px; padding: 7px 11px; }
+.sc.said { border-left: 2px solid var(--work); padding-left: 10px; } .sc.tool { font: 11.5px/1.5 var(--mono); color: var(--muted); border-left: 2px solid var(--line2); padding-left: 10px; }
+.sc.way > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; min-height: 32px; display: flex; align-items: center; gap: 6px; list-style: none; } .sc.way > summary::-webkit-details-marker { display: none; } .sc.way > summary::before { content: "▸"; } .sc.way[open] > summary::before { content: "▾"; } .sc.way > .sc { margin-top: 8px; }
+.sc.told { white-space: normal; border: 1px solid var(--line2); border-radius: 12px; background: var(--card2); padding: 10px 12px; } .sc.told > .ro { margin-bottom: 4px; }
 .sc.note { font: 11.5px/1.5 var(--mono); color: var(--dim); } .sc.text { color: var(--muted); font-size: 13px; }
 .tools { display: flex; gap: 8px; align-items: center; margin: 10px 14px 0; font-size: 12px; color: var(--dim); flex: none; }
 .tools .sp { flex: 1; }
@@ -412,7 +414,7 @@ const S = {
   tab: location.hash.slice(1) || "board", state: null, needs: [], reports: [], unread: 0, more: false, extra: [],
   error: null, signIn: false, quiet: false, open: new Set(), saying: new Set(), busy: null, lastOk: 0,
   focus: null, // { kind: "person", id, screen } | { kind: "report", id } | { kind: "plan", id, review, back }
-  raw: false, beats: new Map(), last: new Map(),
+  raw: false, steps: false, beats: new Map(), last: new Map(),
 };
 const $ = (id) => document.getElementById(id);
 const wide = matchMedia("(min-width: 1280px)"), phone = matchMedia("(max-width: 760px)");
@@ -830,10 +832,16 @@ async function pollScreen() {
 function drawScreen() {
   const el = $("screen"), f = S.focus; if (!el || f?.kind !== "person") return;
   const s = f.screen, atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
-  const text = !s ? "讀取中…" : s.none ?? s.text ?? "", key = `${!!S.raw}\n${text}`;
+  const text = !s ? "讀取中…" : s.none ?? s.text ?? "", emp = (S.state?.employees ?? []).find((e) => e.id === f.id);
+  // What it answered went to the user through a tool, and is not on its screen: said here, as it was written.
+  const told = S.raw || !emp || emp.currentTaskId ? null : (S.state.tasks ?? []).filter((t) => t.assigneeId === f.id && t.status === "done" && t.summary && !t.summary.startsWith("(no report")).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  const key = `${!!S.raw}\n${told?.id ?? ""}${told?.updatedAt ?? ""}\n${text}`, first = el.drawn === undefined;
   if (el.drawn === key) return; // the same: a text being marked or read stays as it is
   el.drawn = key;
-  if (S.raw || !s?.text) el.textContent = text; else el.replaceChildren(...screenNodes(text));
+  if (S.raw || !s?.text) el.textContent = text; else el.replaceChildren(...screenNodes(text, { platform: emp?.platform, working: !!emp?.currentTaskId, steps: S.steps, onsteps: (on) => { S.steps = on; } }), ...(told ? [h("div", { class: "sc told" }, h("div", { class: "ro" }, `回報給你的 · ${dayTime(told.updatedAt)}`), answer(told.summary))] : []));
+  // Opened: at the last thing that was asked, with what came of it under it.
+  const ask = first && !S.raw ? [...el.querySelectorAll(".sc.you")].at(-1) : null;
+  if (ask) { el.scrollTop += ask.getBoundingClientRect().top - el.getBoundingClientRect().top - 12; return; }
   if (atEnd) el.scrollTop = el.scrollHeight;
 }
 const closeBtn = () => h("button", { class: "btn sm x", "aria-label": "關閉", onclick: closeFocus }, icon(I.close));
