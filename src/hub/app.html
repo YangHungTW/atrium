@@ -24,7 +24,11 @@ body { overflow: hidden; }
 svg.i { width: 18px; height: 18px; flex: none; }
 .app { display: grid; grid-template-columns: 72px minmax(0, 1fr) minmax(420px, 520px) 340px; height: 100%; }
 .nav { border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 14px 0; gap: 6px; background: var(--card); }
-.nav .mark { width: 30px; height: 30px; border-radius: 8px; border: 1.5px solid var(--work); display: grid; place-items: center; font: 700 14px var(--mono); color: var(--work); margin-bottom: 14px; }
+.mark { display: block; border-radius: 9px; } .nav .mark { width: 36px; height: 36px; margin-bottom: 12px; }
+/* The mark drawing itself, while something is read; over everything until the office is first there. */
+.loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 40px 16px; color: var(--muted); font-size: 13px; }
+.boot { position: fixed; inset: 0; z-index: 70; background: var(--bg); transition: opacity .25s; } .boot.gone { opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .boot { transition: none; } }
 .nav button, .nav a { width: 60px; min-height: 52px; border: 0; background: none; color: var(--dim); font-size: 11px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 8px; position: relative; text-decoration: none; }
 .nav .on { color: var(--text); background: var(--card2); }
 .nav .on::before { content: ""; position: absolute; left: -6px; top: 12px; bottom: 12px; width: 2px; background: var(--work); border-radius: 2px; }
@@ -339,8 +343,9 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 </style>
 </head>
 <body>
+<div class="boot loading" id="boot" role="status"><img src="/icon-loading.svg" alt="" width="96" height="96"><span id="bootsay">讀取中…</span></div>
 <div class="app" id="app">
-  <header class="phead"><h1>Atrium</h1><span class="live" id="plive"></span><span id="pcounts"></span><span id="ppush"></span><span id="pacts"></span></header>
+  <header class="phead"><img class="mark" src="/icon.svg" alt="" width="28" height="28"><h1>Atrium</h1><span class="live" id="plive"></span><span id="pcounts"></span><span id="ppush"></span><span id="pacts"></span></header>
   <aside class="nav" id="nav"></aside>
   <section class="col floor"><div class="col-head" id="floorhead"></div><div class="col-body" id="floor"></div></section>
   <section class="col focus" id="focus"><div id="focusbody" style="display:flex;flex-direction:column;flex:1;min-height:0"></div><div id="dock"></div></section>
@@ -365,6 +370,7 @@ import { duties, lastSaid, AGAIN } from "/ui/duties.js";
 import { officesUi } from "/ui/offices.js";
 import { md, answer } from "/ui/md.js";
 import { conversation } from "/ui/talk.js";
+import { loading } from "/ui/focus.js";
 import { diffUi } from "/ui/diff.js";
 import { logUi } from "/ui/log.js";
 import { filesFor, sentFiles } from "/ui/files.js";
@@ -499,7 +505,7 @@ function liveDot() {
 }
 
 function viewBoard() {
-  if (!S.state) return h("div", { class: "empty" }, h("b", {}, "連線中"), "正在讀取 office 的狀態");
+  if (!S.state) return S.error || S.signIn ? [] : loading("正在讀取 office 的狀態");
   const b = board(), now = Date.now(), open = (m) => openPerson(m.id);
   const fresh = new Set(allReports().filter((r) => !r.read && r.officeId).map((r) => roomOfOffice(r.officeId)));
   const out = [];
@@ -861,7 +867,7 @@ const PLAN_ST = { proposed: "等你核准", running: "進行中", gating: "跑 g
 
 function viewPlan(f) {
   const v = f.review;
-  if (!v) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "meta" }, "讀取計畫中…"), closeBtn())];
+  if (!v) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "nm" }, "計畫"), closeBtn()), loading("讀取計畫中…")];
   if (v.error) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "meta" }, v.error), closeBtn())];
   const p = v.plan, items = v.items, done = items.filter((i) => i.status === "done").length, t = v.totals;
   const live = LIVE.has(p.status);
@@ -912,7 +918,7 @@ function viewPlan(f) {
 function openChat() { S.focus = { kind: "chat", office: null, shown: 30 }; render(); }
 const dayTime = (ms) => new Date(ms).toLocaleString("zh-TW", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 function viewChat(f) {
-  const st = S.state; if (!st) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "meta" }, "讀取中…"), closeBtn())];
+  const st = S.state; if (!st) return [h("div", { class: "who-head" }, h("div", {}), h("div", { class: "nm" }, "對話"), closeBtn()), loading()];
   const talk = conversation(st, f), here = new Map(everyone().map((m) => [m.id, m]));
   const faceFor = (t) => face(here.get(t.assigneeId) ?? { id: t.assigneeId, seed: st.faces?.[t.assigneeId] ?? t.assigneeId, state: "idle" }, { badge: false });
   const draw = {
@@ -1107,7 +1113,7 @@ const ago = (t) => { if (!t) return ""; const m = Math.round((Date.now() - t) / 
 function viewSettings() {
   const out = [];
   if (C.err) out.push(h("div", { class: "banner" }, `${C.err}，稍後再試。`));
-  if (!C.settings) return [...out, h("div", { class: "ro" }, "讀取中…")];
+  if (!C.settings) return [...out, C.err ? null : loading()].filter(Boolean);
   const s = C.settings.settings, set = (k) => (v) => setSetting({ [k]: v });
   out.push(grp("工作方式",
     row("同時工作的 agent 數", "全部 office 加起來", stepper(s.maxConcurrent, 1, 32, set("maxConcurrent"), "同時工作的 agent 數")),
@@ -1469,7 +1475,7 @@ function viewVault(f) {
 /** Adding a connection: the directory by category (each in one step, with a token, Google's client file, or the fields of a kind), and a remote MCP server by its https address. */
 function viewAddConn(f) {
   const D = C.conns;
-  if (!D) return [h("div", { class: "planhead" }, h("h2", {}, "新增連線"), closeBtn()), h("div", { class: "planview" }, h("div", { class: "ro" }, "讀取中…"))];
+  if (!D) return [h("div", { class: "planhead" }, h("h2", {}, "新增連線"), closeBtn()), h("div", { class: "planview" }, loading())];
   const busy = !!S.busy;
   const made = async (body, said) => {
     const before = new Set((D.connections ?? []).map((c) => c.id));
@@ -1612,7 +1618,7 @@ function drawNav() {
   const badge = (k) => (k === "needs" && S.needs.length ? h("span", { class: "badge" }, String(S.needs.length)) : null);
   const tab = (k, label) => h("button", { class: S.tab === k ? "on" : "", "data-tab": k, onclick: () => go(k) }, icon(I[k]), label, badge(k));
   const away = (label, ic, href) => h("a", { href, title: label }, icon(I[ic]), label);
-  $("nav").replaceChildren(h("div", { class: "mark", "aria-hidden": "true" }, "A"),
+  $("nav").replaceChildren(h("img", { class: "mark", src: "/icon.svg", alt: "Atrium" }),
     ...TABS.slice(0, 3).map(([k, l]) => tab(k, l)),
     h("button", { class: S.focus?.kind === "chat" ? "on" : "", "data-tab": "chat", onclick: openChat }, icon(I.chat), "對話"), tab("plan", "計畫"),
     h("div", { class: "spacer" }), h("button", { title: "重新整理", onclick: () => location.reload() }, icon(I.reload), "重整"), h("button", { title: "指令面板（⌘K）", onclick: openPalette }, h("span", { class: "kbd" }, "⌘K")), tab("set", "設定"));
@@ -1707,6 +1713,9 @@ function render(why) {
   $("scrim").classList.toggle("open", opened && !wide.matches);
   placeComposer();
   keepPlace();
+  // The mark covers the page until the office is there, or what to do instead; and again while the hub starts over.
+  $("bootsay").textContent = C.restarting ? "hub 重啟中，好了會自動回來…" : "讀取中…";
+  $("boot").classList.toggle("gone", !C.restarting && !!(S.state || S.error || S.signIn));
 }
 $("scrim").addEventListener("click", closeFocus);
 addEventListener("click", (e) => { if (P.menu && !e.target.closest(".pushctl")) { P.menu = false; render(); } });

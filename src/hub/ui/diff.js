@@ -4,7 +4,7 @@
 
 import { h } from "./dom.js";
 import { md } from "./md.js";
-import { st } from "./focus.js";
+import { st, loading } from "./focus.js";
 
 const read = (key, other) => { try { return JSON.parse(localStorage.getItem(key)) || other; } catch { return other; } };
 const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} };
@@ -122,7 +122,7 @@ export function diffUi({ S, render, planAct, reread, closeBtn, openPlan }) {
   function view(f) {
     f.files ??= new Map(); f.notes ??= new Map(); f.by ??= "items";
     const v = f.review, top = (title, ...meta) => h("div", { class: "planhead" }, h("h2", {}, title), closeBtn(), h("div", { class: "meta" }, ...meta));
-    if (!v) return [top("讀取改動中…")];
+    if (!v) return [top("完整改動"), loading("讀取改動中…")];
     if (v.error) return [top(v.error)];
     const p = v.plan, t = v.totals, landed = !!p.landed?.at, g = p.gateRun, prefs = read(PREFS, {});
     const pick = (on, label, run) => h("button", { class: on ? "on" : "", "aria-pressed": String(on), onclick: run }, label);

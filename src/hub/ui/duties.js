@@ -3,7 +3,7 @@
 // last run went, run now, off, dropped).
 import { h } from "./dom.js";
 import { tr } from "./i18n.js";
-import { st, note, bad, line, part, field, focusKit } from "./focus.js";
+import { st, note, bad, line, part, field, focusKit, loading } from "./focus.js";
 
 // ---- what is said, without the page ----
 const DAY = ["日", "一", "二", "三", "四", "五", "六"];
@@ -93,7 +93,7 @@ export function duties(page) {
   const textOf = (M, scope) => (scope === "global" ? M.global : M.offices[scope]) ?? "";
   function viewMemory(f) {
     const M = C.memory?.memory;
-    if (!M) return [head("記憶"), body(f, note("讀取中…"))];
+    if (!M) return [head("記憶"), body(f, loading())];
     const key = `memory:${f.scope}`, from = `${key}:from`, now = textOf(M, f.scope), forget = () => { D.delete(key); D.delete(from); f.clash = null; };
     const which = h("select", { "aria-label": "哪一份記憶", disabled: !!S.busy, onchange: () => { f.scope = which.value; f.clash = f.note = null; which.blur(); render(); } },
       [["global", "共用記憶：每個 agent 都會拿到"], ...offices().map((o) => [o.id, officeName(o.id)])].map(([v, l]) => h("option", { value: v, selected: v === f.scope }, v !== "global" && textOf(M, v) ? `${l}（${textOf(M, v).length} 字）` : l)));
@@ -179,7 +179,7 @@ export function duties(page) {
         line(...r.lacks.connections.map((n) => C.conns?.connections.find((c) => c.name === n)).filter(Boolean).map((c) => btn(`打開 ${c.name}`, () => openConn(c.id))), btn("知道了", () => act("/api/routines", { id: r.id, reminded: true }, null)))] : null);
   }
   function viewRoutine(f) {
-    if (!C.routines || !C.conns) return [head("例行工作"), body(f, note("讀取中…"))];
+    if (!C.routines || !C.conns) return [head("例行工作"), body(f, loading())];
     if (!f.id) return [head("新增例行工作"), body(f, note("定時交代給 office 的事，就像你自己打字一樣。每次到時間，那個 office 會有人來做。"), form(f, null))];
     const r = C.routines.routines.find((x) => x.id === f.id);
     if (!r) return [head("這個例行工作不見了")];

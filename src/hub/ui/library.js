@@ -5,7 +5,7 @@
 // words are put on the page as written, never looked up and never markup.
 import { h } from "./dom.js";
 import { tr } from "./i18n.js";
-import { st, note, bad, line, part, field, focusKit } from "./focus.js";
+import { st, note, bad, line, part, field, focusKit, loading } from "./focus.js";
 
 // ---- what is decided, without the page ----
 /** A skill's name in the office: lowercase, digits and dashes, at most 40 (as the hub takes it). */
@@ -117,7 +117,7 @@ export function library(page) {
   }
   function viewSkills(f) {
     const M = C.memory;
-    if (!M) return [head("Skill"), body(f, note("讀取中…"))];
+    if (!M) return [head("Skill"), body(f, loading())];
     const all = [...M.skills.map((k) => [k, ownSkill(f, k)]), ...M.pluginSkills.map((k) => [k, theirSkill(k)])];
     const shown = h("span", { class: "note" }), none = note(tr("Nothing matches."));
     // Found in place: the list is not drawn again while someone types.

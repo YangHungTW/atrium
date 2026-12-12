@@ -2,7 +2,7 @@
 // (a duty: a lasting task held by one agent), who is there, and closed; and who is at the front desk.
 import { h } from "./dom.js";
 import { tr } from "./i18n.js";
-import { st, note, bad, line, part, field, focusKit } from "./focus.js";
+import { st, note, bad, line, part, field, focusKit, loading } from "./focus.js";
 
 // ---- what is said, without the page ----
 /** What an office is: settled when it is made. */
@@ -51,7 +51,7 @@ export function officesUi(page) {
 
   // ---- a new one ----
   function viewNew(f) {
-    if (!C.office) return [head("新增 office"), body(f, note("讀取中…"))];
+    if (!C.office) return [head("新增 office"), body(f, loading())];
     const homes = all().filter((o) => o.group), duty = f.make === "duty";
     const kind = h("select", { "aria-label": "哪一種", disabled: !!S.busy, onchange: () => { f.make = kind.value; f.note = null; kind.blur(); render(); } },
       ["projects", "duty", "group"].map((k) => h("option", { value: k, selected: k === f.make }, KIND[k])));
@@ -168,7 +168,7 @@ export function officesUi(page) {
       line((why ? null : confirmIn(f, "close", "確定關閉", close)) ?? btn("關閉 office", () => askIn(f, "close"), "danger", !!why)));
   }
   function viewOffice(f) {
-    if (!C.office) return [head("Office"), body(f, note("讀取中…"))];
+    if (!C.office) return [head("Office"), body(f, loading())];
     const o = all().find((x) => x.id === f.id);
     if (!o) return [head("這間 office 不見了")];
     const kind = kindOf(o), homes = all().filter((x) => x.group), home = homes.find((x) => x.id === o.within);
@@ -190,7 +190,7 @@ export function officesUi(page) {
   const openDesk = () => open({ kind: "desk" }, ["office"], ["office"]);
   /** Whoever is there, and someone new in their place: one goes, then the other is hired, as the hub has one front desk at a time. */
   function viewDesk(f) {
-    if (!C.office) return [head("前台"), body(f, note("讀取中…"))];
+    if (!C.office) return [head("前台"), body(f, loading())];
     const desk = C.office.desk, on = C.office.managerPlatforms;
     const work = desk ? (S.state?.tasks ?? []).filter((t) => t.assigneeId === desk.id && (t.status === "running" || t.status === "queued")) : [], asks = desk ? (S.state?.questions ?? []).filter((q) => q.employeeId === desk.id) : [];
     /** Posts one after the other; what stopped it is said, and who is there is read again whatever came of it. */

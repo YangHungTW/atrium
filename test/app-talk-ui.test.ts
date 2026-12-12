@@ -136,3 +136,10 @@ test("/app can be loaded again from the page, with what was written kept", () =>
   assert.match(APP, /addEventListener\("pagehide"/);
   assert.doesNotMatch(file("ui/md.js") + file("ui/files.js") + file("ui/talk.js"), /innerHTML|insertAdjacentHTML|\bconfirm\(/);
 });
+
+test("/app wears the office's own mark, and draws it while something is read or the hub starts over", () => {
+  assert.equal(APP.match(/src(: |=)"\/icon\.svg"/g)?.length, 2, "in the menu and at the top of a phone");
+  assert.match(APP, /id="boot" role="status"><img src="\/icon-loading\.svg"/);
+  assert.match(APP, /toggle\("gone", !C\.restarting && !!\(S\.state \|\| S\.error \|\| S\.signIn\)\)/, "never over what went wrong, or the way to sign in");
+  assert.match(file("icon-loading.svg"), /prefers-reduced-motion: reduce/);
+});

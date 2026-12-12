@@ -4,6 +4,8 @@ import { h } from "./dom.js";
 import { tr } from "./i18n.js";
 
 export const st = (text, kind = "") => h("span", { class: `st ${kind}` }, text);
+/** While something is read: the mark, drawing itself (icon-loading.svg), and what is read. */
+export const loading = (text = "讀取中…") => h("div", { class: "loading", role: "status" }, h("img", { src: "/icon-loading.svg", alt: "", width: "64", height: "64" }), h("span", {}, text));
 export const note = (...kids) => h("div", { class: "note" }, ...kids);
 export const bad = (...kids) => h("div", { class: "note bad" }, ...kids);
 export const line = (...kids) => h("div", { class: "line" }, ...kids);

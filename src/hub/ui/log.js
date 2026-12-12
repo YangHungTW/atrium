@@ -3,7 +3,7 @@
 
 import { h } from "./dom.js";
 import { md } from "./md.js";
-import { st } from "./focus.js";
+import { st, loading } from "./focus.js";
 
 const HOW = {
   "direct delivered": ["直接交到了", "ok"], "direct failed": ["沒有送到", "bad"], "card waiting": ["等你放行", "bad"],
@@ -56,7 +56,7 @@ export function logUi({ S, C, render, api, sw, stepper, setSetting, closeBtn, to
       h("div", { class: "planview" },
         f.err ? h("div", { class: "banner" }, f.err) : null,
         f.thread ? h("div", { class: "line" }, h("span", { class: "note" }, "只看這一件事"), h("button", { class: "btn sm", onclick: () => { f.thread = null; render(); } }, "看全部")) : null,
-        !f.list ? (f.err ? null : h("div", { class: "note" }, "讀取中…")) : list.length ? list.map((x) => {
+        !f.list ? (f.err ? null : loading()) : list.length ? list.map((x) => {
           const [how, tone] = HOW[`${x.via} ${x.status}`] ?? [`${x.via} ${x.status}`, ""];
           return h("section", { class: "conn" },
             h("h3", {}, `${x.fromOffice}（${x.fromName}）→ ${x.toOffice}${x.toName ? `（${x.toName}）` : ""}`),
