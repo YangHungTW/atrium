@@ -89,7 +89,7 @@ type Speaker = Pick<Employee, "name" | "role" | "seed" | "platform" | "gender" |
 
 const ended = (t: PublicTask) => t.status === "done" || t.status === "failed";
 /** A turn that ended without a report leaves the end of its screen as its summary: that is not read out. */
-const noReport = (text: string | undefined) => !text?.trim() || /^\(no report/.test(text) || looksLikeScreen(text);
+export const noReport = (text: string | undefined) => !text?.trim() || /^\(no report/.test(text) || looksLikeScreen(text);
 
 /** What a routine's run came to, when it did not do its work, in the terms of Routine.last: the page says it in words. */
 function trouble(t: PublicTask, offices: Map<string, Office>): ReportLine["trouble"] {

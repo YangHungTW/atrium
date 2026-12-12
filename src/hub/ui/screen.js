@@ -85,6 +85,12 @@ export function readable(screen, platform = "") {
   return pieces.map((p) => (p.kind === "tool" ? { ...p, text: cut(p.text, 6, true) } : p.kind === "you" ? { ...p, text: cut(p.text, 12) } : p));
 }
 
+/** What they are doing now, in a few lines: the last of what its program says it did since it was last spoken to. */
+export function doingNow(screen, platform, max = 3) {
+  const pieces = readable(screen, platform), from = pieces.findLastIndex((p) => p.kind === "you");
+  return pieces.slice(from + 1).filter((p) => p.kind !== "status").flatMap((p) => p.text.split("\n")).map((l) => l.trim()).filter(Boolean).slice(-max);
+}
+
 /**
  * The pieces, drawn. What it did on the way (tools, its program's notes) is one line to open, `steps`
  * being whether the reader has them open; while it is at work the last of them are in sight.
