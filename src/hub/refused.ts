@@ -75,3 +75,14 @@ export function rulesFor(r: Pick<Refused, "tool" | "input">): { rules: string[];
   }
   return { rules: [...programs].map((p) => `Bash(${p} *)`), shaped: SHAPED.test(single), show: command };
 }
+
+/** Whether a refused shell command only looked at files in `folder`: the holder's file tools read those without asking, so there is nothing for the user to allow. */
+export function ownReading(r: Pick<Refused, "tool" | "input">, folder: string): boolean {
+  if (r.tool !== "Bash" || rulesFor(r).rules.length) return false;
+  const command = String(r.input.command ?? "");
+  // Writing, a command inside a command, a variable or a way up: not judged here, the user sees it.
+  if (/[<>`$~]|\.\.|\b(cd|which)\b/.test(command.replace(/\s2>(&1|\/dev\/null)/g, ""))) return false;
+  // Every absolute path in it, in quotes or not, is in the folder.
+  const root = folder.replace(/\/+$/, "");
+  return [...command.matchAll(/(?:^|[\s"'=:,(|;&])(\/[^\s"';|&)]*)/g)].every(([, p]) => p === root || p.startsWith(`${root}/`));
+}

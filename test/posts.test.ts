@@ -281,6 +281,11 @@ test("what a post's holder was refused waits for the user, who allows it for the
   assert.deepEqual(rulesFor({ tool: "mcp__gmail__gmail_create_draft", input: {} }).rules, ["mcp__gmail__gmail_create_draft"]);
   assert.deepEqual(rulesFor({ tool: "Bash", input: { command: "curl -s 'https://a.example/x?a=1;b=2' | python3 -I -c \"import sys\ntry:\n  print(1)\nexcept Exception as e: print(e)\"" } }).rules, ["Bash(curl *)", "Bash(python3 *)"], "a script in quotes is an argument");
 
+  // Looking at the post's own notes with the shell is nothing for the user to decide; anywhere else is.
+  const { ownReading } = await import("../src/hub/refused.ts"), own = (command: string) => ownReading({ tool: "Bash", input: { command } }, "/x/posts/ab12");
+  for (const c of ['grep -n -o "^- 2026-12-1[0-9].\\{0,40\\}" /x/posts/ab12/line.md', "tail -5 line.md | cut -c1-80", "cat '/x/posts/ab12/line.md' 2>/dev/null"]) assert.ok(own(c), c);
+  for (const c of ["cat /x/posts/ab123/line.md", "cat /x/posts/ab12/../cd34/line.md", "cat ~/.ssh/id_rsa", "cat $HOME/x", "grep x --file=/etc/passwd", "cat \"/etc/passwd\"", "cat line.md > /x/posts/ab12/b", "curl -s https://a.example", "cat line.md && cat </etc/passwd"]) assert.ok(!own(c), c);
+
   // Claude Code's own record of a session is where a refusal is read from.
   const home = tmp("atrium-home-"), cwd = "/x/posts/ab12", dir = join(home, ".claude", "projects", "-x-posts-ab12");
   mkdirSync(dir, { recursive: true });
@@ -313,7 +318,7 @@ test("what a post's holder was refused waits for the user, who allows it for the
   const holder = hub.managerOf(market.id)!, a = adapters[1];
   assert.match(a.prompts[0], /a loop \(for, while\), a branch or a command inside a command is refused whatever is allowed\. Do not work around a refusal/);
   const quote = "for s in a b; do curl -s \"https://q.example/$s\" | python3 -c 'x'; done";
-  refused = [{ tool: "Bash", input: { command: quote }, at: 1 }, { tool: "Bash", input: { command: "ls && for f in *; do cat \"$f\"; done" }, at: 2 }, { tool: "Bash", input: { command: "curl -s https://q.example/c | python3 -c 'y'" }, at: 3 }];
+  refused = [{ tool: "Bash", input: { command: quote }, at: 1 }, { tool: "Bash", input: { command: "ls && for f in *; do cat \"$f\"; done" }, at: 2 }, { tool: "Bash", input: { command: "curl -s https://q.example/c | python3 -c 'y'" }, at: 3 }, { tool: "Bash", input: { command: `grep x ${holder.cwd}/notes.md` }, at: 4 }];
   hub.answerUser(holder.id, "Up.");
   a.finish();
   await tick();
@@ -324,6 +329,10 @@ test("what a post's holder was refused waits for the user, who allows it for the
   assert.match(card.text, /Careful: python3 runs whatever code it is handed, so allowing it allows every command/);
   assert.deepEqual(hub.offices.find((o) => o.id === market.id)!.allow, ["WebFetch"], "seeing it allows nothing");
   assert.equal(new Hub({ ...opts, createAdapter: (p: any) => new Fake(p) }).refusals.length, 1, "it is kept across a restart");
+  const was = store.get<any[]>("refusals")!;
+  store.set("refusals", [...was, { ...was[0], id: "own", show: `grep -c x ${holder.cwd}/notes.md`, rules: [] }]);
+  assert.deepEqual(new Hub({ ...opts, createAdapter: (p: any) => new Fake(p) }).refusals.map((r) => r.id), [was[0].id], "one kept from before, about its own notes, is gone");
+  store.set("refusals", was);
 
   // The user may allow something narrower than what was proposed; a rule that is no tool name is refused.
   await assert.rejects(answerNeed(hub, card.id, "rm -rf; x"), /not a tool name/);

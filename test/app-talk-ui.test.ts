@@ -125,6 +125,12 @@ test("a view that was closed is not opened again by back", () => {
   assert.ok(!JSON.stringify(b.steps).includes("review"), "only what names a view is kept, never what it holds");
 });
 
+test("no box on a phone has text under 16px, which iOS would zoom in on; the hand-off box has its own layout there", () => {
+  assert.match(APP, /@media \(pointer: coarse\), \(max-width: 760px\) \{\n  textarea, select, input[^{]*\{ font-size: 16px !important; \}/);
+  assert.match(APP, /\.floor \.composer \.row \{ display: contents; \}/);
+  assert.doesNotMatch(APP, /user-scalable=no|maximum-scale/, "zooming stays the user's to do");
+});
+
 test("/app can be loaded again from the page, with what was written kept", () => {
   assert.equal(APP.match(/location\.reload\(\)/g)!.length, 3);
   assert.match(APP, /addEventListener\("pagehide"/);

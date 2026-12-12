@@ -7,7 +7,7 @@ import { join, resolve, sep } from "node:path";
 import type {
   Account, AgentAdapter, AgentEvent, Attachment, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, PublicAttachment, PublicPlan, PublicTask, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, RoutineLast, NotGiven, Skill, Referral, Refusal, Report, ReplyTo, Handoff, HandoffWhy } from "../core/types.ts";
 import { UploadError, type Uploads } from "./uploads.ts";
-import { refusedIn, rulesFor, type Refused } from "./refused.ts";
+import { ownReading, refusedIn, rulesFor, type Refused } from "./refused.ts";
 import { due, nextRun, parseWhen, whenText } from "./routines.ts";
 import { modelMatches, spent } from "./quota.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
@@ -327,7 +327,7 @@ export class Hub {
     this.#referrals = opts.store.get<Referral[]>("referrals") ?? [];
     this.#handoffs = opts.store.get<Handoff[]>("handoffs") ?? [];
     this.#answered = opts.store.get<Answered[]>("answered") ?? [];
-    this.#refusals = opts.store.get<Refusal[]>("refusals") ?? [];
+    this.#refusals = (opts.store.get<Refusal[]>("refusals") ?? []).filter((r) => !(opts.postsRoot && ownReading({ tool: r.tool, input: { command: r.show } }, join(opts.postsRoot, r.officeId))));
     this.#mergeAsks = opts.store.get<MergeAsk[]>("mergeAsks") ?? [];
     for (const o of opts.store.get<Office[]>("offices") ?? []) if (o?.id && o.id !== MAIN_OFFICE) this.#offices.set(o.id, o);
     this.#offices.set(MAIN_OFFICE, { id: MAIN_OFFICE, name: opts.store.get<Office[]>("offices")?.find((o) => o?.id === MAIN_OFFICE)?.name ?? "Main", projects: [] });
@@ -2425,6 +2425,7 @@ export class Hub {
       const missing = rules.filter((x) => !(o.allow ?? []).includes(x));
       if (rules.length && !missing.length) continue;
       if (!rules.length && shaped) continue; // only reads, in a loop: nothing to allow
+      if (ownReading(f, e.cwd)) continue; // its own notes, which its file tools read without asking
       const key = missing.join("\n") || show;
       const old = list.find((x) => x.officeId === o.id && (x.rules.join("\n") || x.show) === key);
       if (old) Object.assign(old, { count: old.count + 1, at: f.at, by: e.name, show: show.slice(0, 1500), shaped });
