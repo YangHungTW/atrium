@@ -5,6 +5,7 @@
 // words are put on the page as written, never looked up and never markup.
 import { h } from "./dom.js";
 import { tr } from "./i18n.js";
+import { st, note, bad, line, part, field, focusKit } from "./focus.js";
 
 // ---- what is decided, without the page ----
 /** A skill's name in the office: lowercase, digits and dashes, at most 40 (as the hub takes it). */
@@ -47,11 +48,6 @@ const FORMATS = { cursor: "Cursor", claude: "Claude Code", "agent-plugins": "Age
 const SIGN_IN = { oauth: "Signs in with OAuth in your browser", key: "Needs a key or token you type in", none: "No sign-in" };
 
 // ---- small pieces ----
-const st = (text, kind = "") => h("span", { class: `st ${kind}` }, text);
-const note = (...kids) => h("div", { class: "note" }, ...kids);
-const bad = (...kids) => h("div", { class: "note bad" }, ...kids);
-const line = (...kids) => h("div", { class: "line" }, ...kids);
-const part = (title, ...kids) => h("div", { class: "conn" }, h("h3", {}, title), ...kids);
 const codes = (xs) => xs.map((x, i) => [i ? ", " : "", h("code", {}, x)]);
 const skillText = (label, body) => h("details", {}, h("summary", {}, label), h("pre", {}, body));
 const commitLink = (at, sha) => h("a", { href: `https://github.com/${encodeURIComponent(at.owner)}/${encodeURIComponent(at.repo)}/commit/${encodeURIComponent(sha)}`, target: "_blank", rel: "noopener noreferrer" }, h("code", {}, sha.slice(0, 7)));
@@ -60,43 +56,21 @@ const commitLink = (at, sha) => h("a", { href: `https://github.com/${encodeURICo
  * The views, over what the page has: its state `S` and what it keeps of the hub `C` (conns, memory),
  * and its own ways to draw, ask in place, and post one change at a time.
  */
-export function library({ S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn, ago }) {
+export function library(page) {
+  const { S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeFocus, openConn, ago } = page;
+  const { btn, head, body, open, act } = focusKit(page);
   /** What was typed or ticked and not sent: `D` in the forms, `N` in a preview (emptied with each new one, so a key typed for one plugin never goes to another). */
   const D = new Map(), N = new Map();
   const unfolded = new Set(), checks = new Map();
 
-  const field = (map, key, attrs = {}, tag = "input") => {
-    const el = h(tag, { autocomplete: "off", spellcheck: "false", ...attrs });
-    el.value = map.get(key) ?? "";
-    el.addEventListener("input", () => map.set(key, el.value));
-    return el;
-  };
-  const btn = (label, onclick, cls = "", off = false) => h("button", { class: `btn sm ${cls}`, disabled: !!S.busy || off, onclick }, label);
-  const head = (title, ...meta) => h("div", { class: "planhead" }, h("h2", {}, title), closeBtn(), h("div", { class: "meta" }, ...meta));
-  const body = (f, ...kids) => h("div", { class: "planview" }, f.note ? h("div", { class: "banner" }, f.note) : null, ...kids);
   /** One value a plugin's server asks for: a secret in a password field. */
   const valueRow = (map, key, v) => h("div", { class: "line" }, h("code", {}, v.name), v.secret ? st(tr("secret"), "bad") : null,
     field(map, key, { type: v.secret ? "password" : "text", placeholder: v.label || v.name, "aria-label": v.label || v.name }), v.description ? note(v.description) : null);
 
-  function open(f) {
-    S.focus = { sure: null, note: null, ...f };
-    render();
-    // Which offices are given a plugin's skill follows its connections: read again each time the skills are opened.
-    if (!C.conns) loadSettings("conns");
-    if (!C.memory || f.kind === "skills") loadSettings("memory");
-  }
-  const openSkills = (name) => { if (name) unfolded.add(name); open({ kind: "skills", editing: null, adding: false, find: name ?? "" }); };
-  const openPlugin = (id) => open({ kind: "plugin", id });
-  const openAddPlugin = () => open({ kind: "addplugin", reading: false, got: null });
-
-  /** One change posted: what the hub answers with is kept; a refusal is said at the top of the view. */
-  function act(path, sent, said, f = S.focus) {
-    if (!S.busy) f.note = null;
-    return busyDo("library", () => api(path, sent), {
-      keep: (r) => { if (r.connections) C.conns = r; if (r.pluginSkills) C.memory = r; }, said,
-      fail: (m) => { f.note = tr(m); },
-    });
-  }
+  // Which offices are given a plugin's skill follows its connections: read again each time the skills are opened.
+  const openSkills = (name) => { if (name) unfolded.add(name); open({ kind: "skills", editing: null, adding: false, find: name ?? "" }, ["conns", "memory"], ["memory"]); };
+  const openPlugin = (id) => open({ kind: "plugin", id }, ["conns", "memory"]);
+  const openAddPlugin = () => open({ kind: "addplugin", reading: false, got: null }, ["conns", "memory"]);
 
   // ---- skills ----
   function skillForm(f, k) {

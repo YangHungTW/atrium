@@ -209,6 +209,11 @@ const I18N = (() => {
     "  · {0} · by {1}": "  · {0} · 作者 {1}", "Steps": "步驟", "Drop the skill {0}?": "移除 skill {0}？",
     "name, e.g. mail-triage": "名稱，例如 mail-triage", "one line: when to use it": "一句話：什麼時候用",
     "By the clock": "定時",
+    // What the hub says of a routine's time, or a memory, it cannot take.
+    "write when as times of day (\"08:00\" or \"08:00, 17:30\") or an interval (\"every 30m\", \"every 2h 09:00-18:00\"), with \"weekdays\", \"weekends\" or days (\"mon-fri\", \"sat,sun\") when it is not every day": "請寫時刻（08:00 或 08:00, 17:30）或間隔（every 30m、every 2h 09:00-18:00）；不是每天的話，後面加 weekdays、weekends 或星期（mon-fri、sat,sun）",
+    "\"{0}\" is not a time: {1}": "「{0}」不是時間：{1}", "a routine needs a time: {0}": "例行工作要有時間：{0}", "either times of day or an interval, not both: {0}": "時刻和間隔只能選一種：{0}",
+    "\"{0}\" goes with an interval: {1}": "「{0}」要搭配間隔：{1}", "an interval is from 5 minutes to 24 hours": "間隔要在 5 分鐘到 24 小時之間", "a routine needs what is to be done": "例行工作要寫清楚要做什麼",
+    "a memory holds at most {#0} characters; this is {#1}": "一份記憶最多 {0} 字，現在有 {1} 字",
     "What an office is told again and again, as if you had typed it: at times of day (08:00, 17:30 weekdays) or every so often (every 30m 09:00-18:00). A post or a project's team is staffed for it each time.": "定時交代給辦公室的事，就像你自己打字一樣：可以指定時間（08:00, 17:30 weekdays），或每隔一段時間（every 30m 09:00-18:00）。每次都會為職位或專案團隊配好人手。",
     "Give it to its office now": "現在就交給它的辦公室", "Given to {0}.": "已交給 {0}。", "Run now": "立刻執行",
     "when": "時間", "office": "辦公室", "what is to be done each time": "每次要做什麼",

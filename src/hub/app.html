@@ -245,6 +245,10 @@ svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start
   .focus .x { display: inline-flex; }
   .scrim.open { display: block; position: fixed; inset: 0; z-index: 19; background: rgba(2, 4, 10, .5); }
 }
+/* The browser's own arrow of a select sits against its right edge, whatever the padding: one of ours, 12px in. */
+.app select { appearance: none; -webkit-appearance: none; padding-right: 32px; text-overflow: ellipsis; background-repeat: no-repeat; background-size: 5px 5px; background-position: right 17px center, right 12px center;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%); }
+
 /* Phone: one column, tabs at the bottom, the focus area a sheet from below. */
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
@@ -291,6 +295,7 @@ import { face, tagClass, platformTitle, PLATFORMS } from "/ui/avatar.js";
 import { kindOf, answerLabel, needTitle, clock, DANGER, URGENT } from "/ui/needs.js";
 import { room, person, segments, led, tick } from "/ui/kit.js";
 import { library } from "/ui/library.js";
+import { duties } from "/ui/duties.js";
 // /app is written in Chinese: what it shows of the hub's own English (a service's description, a
 // sign-in's steps, "3 min ago") is in Chinese too, whatever the office's language setting says.
 if (typeof I18N !== "undefined") I18N.lang = "zh-TW";
@@ -794,7 +799,7 @@ function viewChat(f) {
 function viewFocus() {
   const f = S.focus;
   if (!f) return [h("div", { class: "hint" }, h("div", {}, h("div", { style: "font-size:14px;color:var(--muted);margin-bottom:6px" }, "點平面圖上的人或右邊的回報"), "會在這裡打開"))];
-  if (L.views[f.kind]) return L.views[f.kind](f).flat(Infinity).filter(Boolean);
+  if (OWN_VIEWS[f.kind]) return OWN_VIEWS[f.kind](f).flat(Infinity).filter(Boolean);
   return f.kind === "person" ? viewPerson(f) : f.kind === "plan" ? viewPlan(f) : f.kind === "chat" ? viewChat(f) : f.kind === "conn" ? viewConn(f) : f.kind === "addconn" ? viewAddConn(f) : viewReport(f);
 }
 
@@ -808,8 +813,9 @@ function paletteOptions() {
   for (const p of (S.state?.plans ?? []).filter((x) => LIVE.has(x.status) || x.updatedAt > Date.now() - 14 * 864e5)) if (has(p.title)) out.push({ grp: "計畫", el: [p.title, h("span", { class: "ro" }, PLAN_ST[p.status] ?? p.status)], run: () => openPlan(p.id) });
   for (const c of C.conns?.connections ?? []) if (has(c.name, c.label)) out.push({ grp: "連線", el: [c.name, h("span", { class: "ro" }, c.label ?? "")], run: () => openConn(c.id) });
   for (const p of C.conns?.plugins ?? []) if (has(p.displayName, p.name)) out.push({ grp: "Plugin", el: [p.displayName], run: () => L.openPlugin(p.id) });
+  for (const r of C.routines?.routines ?? []) if (has(r.name, r.text, r.office)) out.push({ grp: "例行工作", el: [r.name || r.office, h("span", { class: "ro" }, r.text.split("\n")[0])], run: () => W.openRoutine(r.id) });
   for (const k of [...(C.memory?.skills ?? []), ...(C.memory?.pluginSkills ?? [])]) if (has(k.name, k.description)) out.push({ grp: "Skill", el: [k.name, h("span", { class: "ro" }, k.description)], run: () => L.openSkills(k.name) });
-  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["新增連線", openAddConn], ["加 plugin", L.openAddPlugin], ["Skill", () => L.openSkills()], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
+  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["新增連線", openAddConn], ["加 plugin", L.openAddPlugin], ["Skill", () => L.openSkills()], ["記憶", () => W.openMemory()], ["新增例行工作", W.openNewRoutine], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
   for (const [label, run] of acts) if (has(label)) out.push({ grp: "動作", el: [label], run });
   return out.slice(0, 40);
 }
@@ -907,13 +913,13 @@ function pushCtl() {
 
 // ---- 設定: what the office runs with, its connections, signing in, push, and the hub itself ----
 // Each part is fetched when the tab is opened, and kept from the answer of each change. The
-// skills and plugins are drawn by /ui/library.js.
-const C = { settings: null, conns: null, memory: null, login: null, push: null, restart: null, sure: null, restarting: false, forceWhy: null, err: null, more: null, two: null };
+// skills and plugins are drawn by /ui/library.js, the memory and routines by /ui/duties.js.
+const C = { settings: null, conns: null, memory: null, routines: null, login: null, push: null, restart: null, sure: null, restarting: false, forceWhy: null, err: null, more: null, two: null };
 /** What may be missing (an answer other than 200 leaves it empty); the others keep what they had. */
 const MAY_LACK = new Set(["restart", "push"]);
 async function loadSettings(only) {
-  const want = only ? [only] : ["settings", "conns", "memory", "login", "push", "restart"];
-  const url = { settings: "/api/settings", conns: "/api/connections", memory: "/api/memory", login: "/api/login", push: "/api/push", restart: "/api/hub/restart" };
+  const want = only ? [only] : ["settings", "conns", "memory", "routines", "login", "push", "restart"];
+  const url = { settings: "/api/settings", conns: "/api/connections", memory: "/api/memory", routines: "/api/routines", login: "/api/login", push: "/api/push", restart: "/api/hub/restart" };
   try {
     await Promise.all(want.map(async (k) => {
       const r = await fetch(url[k]);
@@ -990,6 +996,8 @@ function viewSettings() {
     plugins.map((p) => row(p.displayName, [p.servers.length && `${p.servers.length} 條連線`, p.skills?.length && `${p.skills.length} 個 skill`].filter(Boolean).join("・") || null, h("button", { class: "btn sm", onclick: () => L.openPlugin(p.id) }, "管理"))),
     row("加 plugin", "Cursor 官方 plugin、GitHub 網址或這台 Mac 的資料夾", h("button", { class: "btn sm primary", onclick: L.openAddPlugin }, "加入")),
     row("Skill", skills == null ? null : skills ? `${skills} 個：agent 做那類工作前會先讀` : "還沒有：把某種工作的做法寫下來，agent 會照著做", h("button", { class: "btn sm", onclick: () => L.openSkills() }, "管理"))));
+
+  out.push(...W.groups(row, grp));
 
   const l = C.login;
   if (l) out.push(grp("登入與安全", ...securityRows(l)));
@@ -1100,9 +1108,10 @@ const connSub = (c, offices) => c.disconnected ? "中斷了：沒有 office 能�
 const connTag = (c) => c.disconnected ? h("span", { class: "st" }, "中斷了") : !c.enabled ? h("span", { class: "st" }, "關著")
   : c.authError ? h("span", { class: "st bad" }, "登出了") : c.error ? h("span", { class: "st bad" }, "啟動不了")
   : c.remote?.oauth && !c.signedIn ? h("span", { class: "st bad" }, "還沒授權") : h("span", { class: "st ok" }, "開著");
-const L = library({ S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), ago });
+const PAGE = { S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), openReport, go, sw, ago };
+const L = library(PAGE), W = duties(PAGE), OWN_VIEWS = { ...L.views, ...W.views };
 /** The focus views drawn from what the settings read, not from the office's state. */
-const OWN_DATA = new Set(["conn", "addconn", ...Object.keys(L.views)]);
+const OWN_DATA = new Set(["conn", "addconn", ...Object.keys(OWN_VIEWS)]);
 /** A connection's view in the focus area, the connections read first if they are not yet. */
 function openConnView(f) { S.focus = f; render(); (C.conns ? Promise.resolve() : loadSettings("conns")).then(watchSignIn); }
 const openConn = (id) => openConnView({ kind: "conn", id, sure: null, impact: null, note: null });
