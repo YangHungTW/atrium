@@ -104,7 +104,11 @@ textarea { resize: vertical; min-height: 40px; }
 .who-head.plain { grid-template-columns: minmax(0, 1fr) auto; } .who-head.plain .btns { grid-row: auto; } .who-head.plain .nm ~ .meta { grid-column: 1 / 3; }
 .focus .x { display: none; }
 .screen { flex: 1; min-height: 120px; margin: 12px 14px 0; border-radius: 8px; border: 1px solid var(--line); background: #04060b; color: #c5d3c8; font: 11.5px/1.5 var(--mono); padding: 10px 12px; overflow: auto; white-space: pre; }
-.screen.wrap { white-space: pre-wrap; word-break: break-all; }
+/* The same, made to be read (ui/screen.js): what it says in the page's own letters, the rest smaller. */
+.screen.read { white-space: normal; background: var(--card); color: var(--text); font: 14px/1.6 var(--font, inherit); font-family: inherit; display: flex; flex-direction: column; gap: 10px; }
+.sc { white-space: pre-wrap; overflow-wrap: anywhere; flex: none; } .sc.you { align-self: flex-end; max-width: 88%; background: var(--card2); border: 1px solid var(--line2); border-radius: 12px; padding: 7px 11px; max-height: 12em; overflow-y: auto; }
+.sc.said { border-left: 2px solid var(--work); padding-left: 10px; } .sc.tool { font: 11.5px/1.5 var(--mono); color: var(--muted); max-height: 9em; overflow-y: auto; border-left: 2px solid var(--line2); padding-left: 10px; }
+.sc.note { font: 11.5px/1.5 var(--mono); color: var(--dim); } .sc.text { color: var(--muted); font-size: 13px; }
 .tools { display: flex; gap: 8px; align-items: center; margin: 10px 14px 0; font-size: 12px; color: var(--dim); flex: none; }
 .tools .sp { flex: 1; }
 .sayrow { display: flex; gap: 8px; margin: 10px 14px 0; align-items: flex-end; flex: none; }
@@ -323,7 +327,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .tabbar svg.i { width: 21px; height: 21px; }
   .tabbar .badge { top: 0; right: auto; left: 50%; margin-left: 5px; }
   .focus { top: 56px; height: auto; width: 100%; border-radius: 18px 18px 0 0; transform: translateY(105%); padding-bottom: env(safe-area-inset-bottom); }
-  .who-head .btns .btn span { display: none; } .who-head.plain { padding: 10px 14px; gap: 8px 12px; } .chat { padding: 14px; } .msg { max-width: 100%; }
+  .who-head .btns .btn span { display: none; } .who-head.plain { padding: 10px 14px; gap: 8px 12px; } .chat { padding: 14px; } .msg { max-width: 100%; } .sayrow { margin-bottom: 12px; }
   .needs-grid { grid-template-columns: minmax(0, 1fr); }
   .btn { min-height: 44px; }
   .btn.sm { min-height: 40px; }
@@ -339,7 +343,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   #ppush .pushctl > button span { display: none; }
   .phead { gap: 8px; } .phead h1 { min-width: 0; }
 }
-@media (max-width: 350px) { .phead .livetext { display: none; } }
+@media (max-width: 480px) { .phead .livetext { display: none; } #pcounts { display: flex; gap: 6px; } } /* the dot still says it */
 /* Under a finger: iOS zooms the page in on a box whose text is smaller than 16px, and leaves it so. */
 @media (pointer: coarse), (max-width: 760px) {
   textarea, select, input:not([type=checkbox]):not([type=radio]) { font-size: 16px !important; }
@@ -397,6 +401,7 @@ import { conversation } from "/ui/talk.js";
 import { loading } from "/ui/focus.js";
 import { diffUi } from "/ui/diff.js";
 import { logUi } from "/ui/log.js";
+import { screenNodes } from "/ui/screen.js";
 import { filesFor, sentFiles } from "/ui/files.js";
 // /app is written in Chinese: what it shows of the hub's own English (a service's description, a
 // sign-in's steps, "3 min ago") is in Chinese too, whatever the office's language setting says.
@@ -407,7 +412,7 @@ const S = {
   tab: location.hash.slice(1) || "board", state: null, needs: [], reports: [], unread: 0, more: false, extra: [],
   error: null, signIn: false, quiet: false, open: new Set(), saying: new Set(), busy: null, lastOk: 0,
   focus: null, // { kind: "person", id, screen } | { kind: "report", id } | { kind: "plan", id, review, back }
-  wrap: false, beats: new Map(), last: new Map(),
+  raw: false, beats: new Map(), last: new Map(),
 };
 const $ = (id) => document.getElementById(id);
 const wide = matchMedia("(min-width: 1280px)"), phone = matchMedia("(max-width: 760px)");
@@ -534,9 +539,11 @@ function viewBoard() {
   const fresh = new Set(allReports().filter((r) => !r.read && r.officeId).map((r) => roomOfOffice(r.officeId)));
   const out = [];
   if (phone.matches && S.needs.length) out.push(h("button", { class: "banner", style: "text-align:left;display:flex;min-height:44px;align-items:center", onclick: () => go("needs") }, h("span", { style: "flex:1" }, `${S.needs.length} 件事等你決定`), "›"));
-  if (b.desk.length) out.push(h("div", { class: "hud k-idle", style: "padding:8px" }, b.desk.map((m) => person(m, { now, onopen: open }))));
+  // The front desk is no office: its own state lights it, and while it is at work the floor is not quiet.
+  const desk = ["waiting", "working"].find((x) => b.desk.some((m) => m.state === x));
+  if (b.desk.length) out.push(h("div", { class: `hud k-${{ waiting: "wait", working: "work" }[desk] ?? "idle"}`, style: "padding:8px" }, b.desk.map((m) => person(m, { now, onopen: open }))));
   out.push(...b.offices.map((c) => room(c, { beats: S.beats.get(c.id) ?? [], fresh: fresh.has(c.id), now, onopen: open })));
-  if (!b.offices.length) out.push(h("div", { class: "empty" }, h("b", {}, "大家都很安靜"), "在交辦框說一件事，office 就會動起來"));
+  if (!b.offices.length && !desk) out.push(h("div", { class: "empty" }, h("b", {}, "大家都很安靜"), "在交辦框說一件事，office 就會動起來"));
   if (b.quiet.length) {
     out.push(h("button", { class: "quietbtn", "aria-expanded": String(S.quiet), onclick: () => { S.quiet = !S.quiet; render(); } }, h("span", {}, `安靜：${b.quiet.map((c) => c.name).join(" · ")}`), h("span", {}, S.quiet ? "收起" : "展開")));
     if (S.quiet) out.push(...b.quiet.map((c) => room(c, { beats: S.beats.get(c.id) ?? [], fresh: fresh.has(c.id), now, onopen: open })));
@@ -823,7 +830,10 @@ async function pollScreen() {
 function drawScreen() {
   const el = $("screen"), f = S.focus; if (!el || f?.kind !== "person") return;
   const s = f.screen, atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
-  el.textContent = !s ? "讀取中…" : s.none ?? s.text ?? "";
+  const text = !s ? "讀取中…" : s.none ?? s.text ?? "", key = `${!!S.raw}\n${text}`;
+  if (el.drawn === key) return; // the same: a text being marked or read stays as it is
+  el.drawn = key;
+  if (S.raw || !s?.text) el.textContent = text; else el.replaceChildren(...screenNodes(text));
   if (atEnd) el.scrollTop = el.scrollHeight;
 }
 const closeBtn = () => h("button", { class: "btn sm x", "aria-label": "關閉", onclick: closeFocus }, icon(I.close));
@@ -841,7 +851,7 @@ function viewPerson(f) {
   const stop = async () => { try { await api("/api/interrupt", { employeeId: m.id }); toast(`請 ${m.name} 停下來了`); } catch (e) { toast(e.message); } };
   const keep = $("screen");
   const scr = f.live ? termFor(m.id) : keep ?? h("pre", { class: "screen", id: "screen", tabindex: "0", "aria-label": `${m.name} 的 terminal` }, "讀取中…");
-  if (!f.live) scr.className = `screen${S.wrap ? " wrap" : ""}`;
+  if (!f.live) scr.className = `screen${S.raw ? "" : " read"}`;
   const mode = canLive ? h("button", { class: "btn sm", onclick: () => { f.live = !f.live; if (!f.live) { closeTerm(); pollScreen(); } render(); } }, f.live ? "改唯讀" : "即時") : null;
   const emp = (S.state?.employees ?? []).find((e) => e.id === m.id);
   return [
@@ -857,7 +867,7 @@ function viewPerson(f) {
     f.live
       ? h("div", { class: "tools" }, h("span", { class: "sp", id: "termstate" }, T.state === "on" ? "即時，可以直接打字" : T.state === "ended" ? "terminal 關了" : "連線中…"),
           T.state === "ended" ? h("button", { class: "btn sm", onclick: () => { closeTerm(); render(); } }, "重新連線") : null, mode)
-      : h("div", { class: "tools" }, h("span", { class: "sp" }, "terminal（唯讀，每 2.5 秒更新）"), h("button", { class: "btn sm", onclick: () => { S.wrap = !S.wrap; render(); } }, S.wrap ? "原寬" : "折行"), mode),
+      : h("div", { class: "tools" }, h("span", { class: "sp" }, S.raw ? "terminal 原樣（唯讀）" : "terminal（唯讀，整理過）"), h("button", { class: "btn sm", onclick: () => { S.raw = !S.raw; render(); } }, S.raw ? "好讀" : "原樣"), mode),
     scr,
     f.live ? h("div", { class: "termkeys" }, TERM_KEYS.map(([label, bytes]) => h("button", { class: "btn sm", onmousedown: (e) => e.preventDefault(), onclick: () => { T.keys?.(bytes); T.term?.focus(); } }, label))) : null,
     h("div", { class: "sayrow" }, say, h("button", { class: "btn sm", onclick: talk }, "說")),
@@ -1738,7 +1748,7 @@ function render(why) {
     const was = fb.querySelector(".planview, .chat"), top = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
     const key = S.focus ? `${S.focus.kind}:${S.focus.id ?? S.focus.office ?? ""}` : "", same = fb.dataset.key === key;
     fb.dataset.key = key;
-    fb.replaceChildren(...viewFocus()); drawScreen();
+    fb.replaceChildren(...viewFocus().flat(Infinity).filter((x) => x != null && x !== false)); // null would be written out as a word drawScreen();
     const now = fb.querySelector(".planview, .chat");
     if (now) now.scrollTop = now.classList.contains("chat") && (atEnd || !same) ? now.scrollHeight : same ? top : 0;
   }
