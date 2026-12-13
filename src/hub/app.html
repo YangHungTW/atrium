@@ -44,6 +44,8 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .col-head { display: flex; align-items: center; gap: 10px; padding: 12px 18px 10px; border-bottom: 1px solid var(--line); min-height: 52px; flex: none; }
 .col-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .col-body { padding: 14px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+/* Narrower than wide, the front desk is a tab: its conversation fills the floor and scrolls on its own, the hand-off box under it (#floordock). */
+.col-body.talk { padding: 0; gap: 0; overflow: hidden; } .col-body.talk > .chathead { padding: 10px 14px; border-bottom: 1px solid var(--line); flex: none; } .col-body.talk > .chat { flex: 1; min-height: 0; } #floordock { flex: none; } #floordock:empty { display: none; }
 .floor { border-right: 1px solid var(--line); }
 .focus { border-right: 1px solid var(--line); background: color-mix(in srgb, var(--card) 50%, var(--bg)); }
 .right { background: var(--card); }
@@ -402,14 +404,6 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .needs-grid { grid-template-columns: minmax(0, 1fr); }
   .btn { min-height: 44px; }
   .btn.sm { min-height: 40px; }
-  /* Handing something over, on a screen of its own: to whom, what, the files, then one wide button. */
-  .floor .composer { margin: 0; padding: 14px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; }
-  .floor .composer .row { display: contents; } .floor .composer .ro.send { display: none; }
-  .floor .composer > textarea, .floor .composer .filetray, .floor .composer .to { grid-column: 1 / 3; }
-  .floor .composer .to { order: -1; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
-  .floor .composer .to span { display: inline; flex: none; color: var(--muted); font-size: 14px; } .floor .composer select { flex: 1; min-width: 0; min-height: 44px; }
-  .floor .composer > textarea { min-height: 132px; max-height: 38vh; field-sizing: content; line-height: 1.5; }
-  .floor .composer .row > .btn { min-height: 48px; justify-content: center; font-size: 15px; } .floor .composer .clip { width: 52px; }
   .filechip { max-width: 100%; } .filechip button { min-width: 40px; min-height: 40px; }
   #ppush .pushctl > button span { display: none; }
   .phead { gap: 8px; } .phead h1 { min-width: 0; }
@@ -444,7 +438,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 <div class="app" id="app">
   <header class="phead"><img class="mark" src="/icon.svg" alt="" width="28" height="28"><h1>Atrium</h1><span class="live" id="plive"></span><span id="pcounts"></span><span id="ppush"></span><span id="pacts"></span></header>
   <aside class="nav" id="nav"></aside>
-  <section class="col floor"><div class="col-head" id="floorhead"></div><div class="col-body" id="floor"></div></section>
+  <section class="col floor"><div class="col-head" id="floorhead"></div><div class="col-body" id="floor"></div><div id="floordock"></div></section>
   <section class="col focus" id="focus"><div id="focusbody" style="display:flex;flex-direction:column;flex:1;min-height:0"></div><div id="dock"></div></section>
   <aside class="col right"><div class="col-head" id="righthead"></div><div class="col-body" id="right" style="gap:10px"></div></aside>
   <nav class="tabbar" id="tabbar"></nav>
@@ -482,6 +476,7 @@ const EVERY = 3000, BEATS = 30, REPORTS = 30;
 const S = {
   tab: location.hash.slice(1).split("/")[0] || "board", state: null, needs: [], reports: [], unread: 0, more: false, extra: [],
   error: null, signIn: false, quiet: false, open: new Set(), saying: new Set(), busy: null, lastOk: 0,
+  chat: { office: null, shown: 30 }, // the front desk's tab, narrower than wide: which office's talk, and how much of it
   focus: null, // { kind: "person", id, screen } | { kind: "report", id } | { kind: "plan", id, review, back }
   raw: false, steps: false, beats: new Map(), last: new Map(),
 };
@@ -809,9 +804,9 @@ function fillOffices() {
   composer.sel.dataset.have = want;
   if (offices.length) keptOffice = "";
 }
-/** Wide: under the focus area. Otherwise: under the conversation with the front desk. */
+/** Wide: under the focus area. Otherwise: under the front desk's tab. Moved, never made again: what is typed and the files stay. */
 function placeComposer() {
-  const home = wide.matches || S.focus?.kind === "chat" ? $("dock") : null;
+  const home = wide.matches ? $("dock") : S.tab === "chat" ? $("floordock") : null;
   if (home && composer.el.parentElement !== home) home.append(composer.el);
   else if (!home && composer.el.isConnected) composer.el.remove();
 }
@@ -1072,10 +1067,15 @@ function viewPlan(f) {
 }
 
 // ---- the conversation: what you asked the front desk and the leads, and their answers ----
-function openChat() { S.focus = { kind: "chat", office: null, shown: 30 }; render(); }
+/**
+ * The conversation with the front desk: wide, the middle, which rests on it once nothing else is open there;
+ * narrower, its tab (what was open over the page closes). Kept for every way in that was there before it was a tab.
+ */
+function openChat() { S.focus = null; if (wide.matches) render(); else go("chat"); }
 const dayTime = (ms) => new Date(ms).toLocaleString("zh-TW", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-function viewChat(f) {
-  const st = S.state; if (!st) return [h("div", { class: "who-head plain" }, h("div", { class: "nm" }, "前台"), closeBtn()), loading()];
+/** `onFloor`: drawn as the tab (narrower than wide): the tab bar names it and there is nothing to close. */
+function viewChat(f, onFloor = false) {
+  const st = S.state; if (!st) return [onFloor ? null : h("div", { class: "who-head plain" }, h("div", { class: "nm" }, "前台"), closeBtn()), loading()];
   const talk = conversation(st, f), here = new Map(everyone().map((m) => [m.id, m]));
   const faceFor = (t) => face(here.get(t.assigneeId) ?? { id: t.assigneeId, seed: st.faces?.[t.assigneeId] ?? t.assigneeId, state: "idle" }, { badge: false });
   const draw = {
@@ -1113,9 +1113,10 @@ function viewChat(f) {
   if (talk.more) msgs.unshift(h("button", { class: "btn sm", style: "align-self:center", onclick: () => { f.shown += 30; render(); } }, "更早的對話"));
   if (!msgs.length) msgs.push(h("div", { class: "empty" }, h("b", {}, "還沒有對話"), "在下面的框說一件要做的事，前台和各 lead 的回覆會出現在這裡"));
   const pick = (id, label) => h("button", { class: f.office === id ? "on" : "", onclick: () => { f.office = id; render(); } }, label);
+  const filter = talk.offices.length > 1 ? h("div", { class: "chatfilter" }, pick(null, "全部"), ...talk.offices.map((o) => pick(o.id, o.name))) : null;
   return [
-    h("div", { class: "who-head plain" }, h("div", { class: "nm" }, h("span", {}, "前台")), h("div", { class: "btns" }, closeBtn()),
-      talk.offices.length > 1 ? h("div", { class: "meta" }, h("div", { class: "chatfilter" }, pick(null, "全部"), ...talk.offices.map((o) => pick(o.id, o.name)))) : h("div", { class: "meta" }, "你和前台、各 lead")),
+    onFloor ? (filter ? h("div", { class: "chathead" }, filter) : null)
+      : h("div", { class: "who-head plain" }, h("div", { class: "nm" }, h("span", {}, "前台")), h("div", { class: "btns" }, closeBtn()), filter ? h("div", { class: "meta" }, filter) : h("div", { class: "meta" }, "你和前台、各 lead")),
     h("div", { class: "chat", id: "chatlist" }, msgs),
   ];
 }
@@ -1814,15 +1815,14 @@ const TABS = [["board", "工作中"], ["needs", "待辦"], ["chat", "前台"], [
 function drawNav() {
   const count = (k) => (k === "needs" ? S.needs.length : k === "reports" ? allReports().filter((r) => r.owed).length || S.unread : 0);
   const badge = (k) => (count(k) ? h("span", { class: "badge" }, String(count(k))) : null);
-  const tab = (k, label) => k === "chat"
-    ? h("button", { class: S.focus?.kind === "chat" ? "on" : "", "data-tab": k, onclick: openChat }, icon(I.chat), label)
-    : h("button", { class: S.tab === k && (S.focus?.kind !== "chat" || S.focus.rest) ? "on" : "", "data-tab": k, onclick: () => go(k) }, icon(I[k]), label, badge(k));
+  const tab = (k, label) => h("button", { class: S.tab === k ? "on" : "", "data-tab": k, onclick: () => go(k) }, icon(I[k]), label, badge(k));
   const away = (label, ic, href) => h("a", { href, title: label }, icon(I[ic]), label);
   $("nav").replaceChildren(h("img", { class: "mark", src: "/icon.svg", alt: "Atrium" }),
     // Wide, 待辦 is the right column and the front desk the middle: the bar names only what is not on the screen already.
     ...(wide.matches ? [tab("board", "工作中"), tab("plan", "計畫"), tab("docs", "文件")] : [tab("board", "工作中"), tab("needs", "待辦"), tab("chat", "前台"), tab("plan", "計畫"), tab("docs", "文件")]),
     h("div", { class: "spacer" }), h("button", { title: "重新整理", onclick: () => location.reload() }, icon(I.reload), "重整"), h("button", { title: "指令面板（⌘K）", onclick: openPalette }, h("span", { class: "kbd" }, "⌘K")), tab("set", "設定"));
-  $("pacts").replaceChildren(h("button", { class: "btn", "aria-label": "對話", onclick: openChat }, icon(I.chat)), h("button", { class: "btn", "aria-label": "重新整理", onclick: () => location.reload() }, icon(I.reload)));
+  // The front desk is a tab at the bottom: the top row has no second way to it.
+  $("pacts").replaceChildren(h("button", { class: "btn", "aria-label": "重新整理", onclick: () => location.reload() }, icon(I.reload)));
   $("tabbar").replaceChildren(...TABS.map(([k, l]) => tab(k, l)), tab("set", "設定"));
 }
 
@@ -1873,7 +1873,8 @@ function render(why) {
   // (`rest`: not a step of the history, and not closed). On a narrower one that goes again.
   if (!S.focus && wide.matches) S.focus = { kind: "chat", office: null, shown: 30, rest: true };
   else if (S.focus?.rest && !wide.matches) S.focus = null;
-  if (wide.matches && (S.tab === "needs" || S.tab === "reports")) S.tab = "board"; // both are in the right column there
+  // Wide, these are on the screen already: 待辦 and 回報 in the right column, the front desk in the middle (never twice).
+  if (wide.matches && (S.tab === "needs" || S.tab === "reports" || S.tab === "chat")) S.tab = "board";
   // The mark covers the page until the office is there, or what to do instead; and again while the hub starts over.
   // First of all: a part that cannot be drawn must not leave the rest covered.
   const gone = !C.restarting && !!(S.state || S.error || S.signIn);
@@ -1883,21 +1884,30 @@ function render(why) {
   const dataOnly = why === "data";
   drawNav();
   fillOffices();
-  const titles = { board: "工作中", needs: "待辦", reports: "回報", plan: "計畫", docs: "文件", set: "設定" };
+  const titles = { board: "工作中", needs: "待辦", reports: "回報", plan: "計畫", docs: "文件", set: "設定", chat: "前台" };
   $("floorhead").replaceChildren(...[h("h2", {}, titles[S.tab] ?? "工作中"), h("span", { class: "live" }, liveDot()), ...counts(b), S.tab === "board" ? legend() : null].filter(Boolean));
   $("plive").replaceChildren(...liveDot()); $("pcounts").replaceChildren(...counts(b).filter(Boolean));
   const owedN = allReports().filter((r) => r.owed).length;
   $("righthead").replaceChildren(h("div", { class: "sec" }, "等你的事"), pushCtl());
   $("ppush").replaceChildren(pushCtl());
 
-  const floor = $("floor");
-  if ((!typingIn(floor) || S.busy) && !(dataOnly && S.tab === "set")) {
+  const floor = $("floor"), talking = S.tab === "chat";
+  // The front desk's tab: drawn again only when what it shows changed, as in the middle.
+  const talkFrom = talking ? drawnFrom({ kind: "chat", ...S.chat }) : null;
+  floor.classList.toggle("talk", talking);
+  if ((!typingIn(floor) || S.busy) && !(dataOnly && S.tab === "set") && !(dataOnly && talking && talkFrom && talkFrom === floor.drawnFrom)) {
     const top = floor.scrollTop;
+    // The conversation scrolls on its own: drawn again, it stays where it was, at its end if it was there (or newly opened).
+    const was = floor.querySelector("#chatlist"), wasTop = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
+    const key = talking ? `chat:${S.chat.office ?? ""}` : "", same = floor.dataset.key === key;
+    floor.dataset.key = key; floor.drawnFrom = talkFrom;
     const notice = S.signIn ? h("div", { class: "banner" }, "這個裝置還沒登入。", h("a", { href: "/login?next=/app" }, "登入"), "後再回來。")
       : S.error ? h("div", { class: "banner" }, `${S.error}，稍後會自動重試。`) : null;
-    const v = S.tab === "needs" ? viewNeeds() : S.tab === "plan" ? viewPlans() : S.tab === "reports" ? reportsList() : S.tab === "docs" ? DOCS.view() : S.tab === "set" ? viewSettings() : viewBoard();
+    const v = talking ? viewChat(S.chat, true) : S.tab === "needs" ? viewNeeds() : S.tab === "plan" ? viewPlans() : S.tab === "reports" ? reportsList() : S.tab === "docs" ? DOCS.view() : S.tab === "set" ? viewSettings() : viewBoard();
     floor.replaceChildren(...[notice, G.banner(), v].flat().filter(Boolean));
     floor.scrollTop = top;
+    const now = floor.querySelector("#chatlist");
+    if (now) now.scrollTop = atEnd || !same ? now.scrollHeight : wasTop;
   }
 
   const right = $("right");
@@ -1953,9 +1963,9 @@ restoreDrafts();
 // An address that names a plan (#plan/<id>, where /review/<id> leads) opens it.
 const planAsked = planInHash();
 if (planAsked) { S.tab = "plan"; openPlan(planAsked); }
-// The 交辦 tab is the conversation with the front desk now: an old address of it opens that.
-if (S.tab === "ask") { S.tab = "board"; openChat(); }
-else if (history.state?.place?.tab === S.tab) showPlace(history.state.place); else showTab(S.tab);
+// The 交辦 tab is the front desk's tab now: an old address of it opens that (wide: the middle, where it is).
+if (S.tab === "ask") S.tab = "chat";
+if (history.state?.place?.tab === S.tab) showPlace(history.state.place); else showTab(S.tab);
 load();
 listen();
 pushInit();

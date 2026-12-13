@@ -123,7 +123,8 @@ test("a view that was closed is not opened again by back", () => {
 
 test("no box on a phone has text under 16px, which iOS would zoom in on; the hand-off box has its own layout there", () => {
   assert.match(APP, /@media \(pointer: coarse\), \(max-width: 760px\) \{\n  textarea, select, input[^{]*\{ font-size: 16px !important; \}/);
-  assert.match(APP, /\.floor \.composer \.row \{ display: contents; \}/);
+  // The hand-off box is the same under the front desk's tab as in the wide middle: no screen of its own any more.
+  assert.doesNotMatch(APP, /\.floor \.composer/);
   assert.doesNotMatch(APP, /user-scalable=no|maximum-scale/, "zooming stays the user's to do");
 });
 
@@ -164,9 +165,10 @@ test("a sheet on a phone ends where the screen does, and its title has the width
 test("the phone's tabs: the front desk is a conversation with the box to hand work over under it; the reports a tab of their own", () => {
   assert.match(APP, /const TABS = \[\["board", "工作中"\], \["needs", "待辦"\], \["chat", "前台"\], \["reports", "回報"\], \["plan", "計畫"\], \["docs", "文件"\]\];/);
   assert.match(APP, /S\.tab === "reports" \? reportsList\(\)/);
-  assert.match(APP, /const home = wide\.matches \|\| S\.focus\?\.kind === "chat" \? \$\("dock"\) : null;/);
+  assert.match(APP, /const home = wide\.matches \? \$\("dock"\) : S\.tab === "chat" \? \$\("floordock"\) : null;/);
   assert.match(APP, /k === "reports" \? allReports\(\)\.filter\(\(r\) => r\.owed\)\.length \|\| S\.unread/, "those waiting for a reply counted on their tab, else the unread");
-  assert.match(APP, /if \(S\.tab === "ask"\) \{ S\.tab = "board"; openChat\(\); \}/, "an old #ask opens the conversation");
+  assert.match(APP, /if \(S\.tab === "ask"\) S\.tab = "chat";\nif \(history\.state/, "an old #ask opens the front desk's tab");
+  assert.match(APP, /if \(t === "ask"\) return openChat\(\);/, "also when the address changes to it");
   assert.doesNotMatch(APP, /viewAsked|"ask", "交辦"/);
 });
 
@@ -199,4 +201,73 @@ test("an open question to the user is in the conversation, its answers as button
 test("a choice a terminal waits on is in the conversation too: its answers as buttons, no words of one's own", () => {
   assert.match(APP, /S\.needs\.filter\(\(n\) => n\.kind === "waiting" && n\.options\?\.length/);
   assert.match(APP, /p\.terminal \? null : h\("div", \{ class: "say" \}/);
+});
+
+/** A function of /app's own, run against what it needs: `name` is found by its first line. */
+function fn(head: string, args: string[], ...values: unknown[]) {
+  const from = APP.indexOf(head), to = APP.indexOf("\n}\n", from) + 2;
+  assert.ok(from > 0, head);
+  return new Function(...args, `${APP.slice(from, to)}\nreturn ${/function (\w+)/.exec(head)![1]};`)(...values);
+}
+
+test("narrower than wide, the front desk is a tab of the floor: no sheet, no scrim, no close; its tab is lit", () => {
+  // The tab goes where every tab goes, and is lit as every tab is.
+  assert.match(APP, /const tab = \(k, label\) => h\("button", \{ class: S\.tab === k \? "on" : "", "data-tab": k, onclick: \(\) => go\(k\) \}/);
+  assert.doesNotMatch(APP, /onclick: openChat \}/, "nothing opens it as a sheet");
+  assert.doesNotMatch(APP, /"aria-label": "對話", onclick: openChat/, "and the top row has no second way to it");
+  // On the floor, with the hand-off box right under it.
+  assert.match(APP, /const v = talking \? viewChat\(S\.chat, true\) :/);
+  assert.match(APP, /<div class="col-body" id="floor"><\/div><div id="floordock"><\/div><\/section>/);
+  assert.match(APP, /onFloor \? \(filter \? h\("div", \{ class: "chathead" \}, filter\) : null\)/, "no title and no close button there: the tab says it");
+  assert.match(APP, /\.col-body\.talk \{ padding: 0; gap: 0; overflow: hidden; \}/, "the conversation scrolls on its own");
+  // openChat (⌘K, an old #ask, an old step of the history) closes what is over the page and shows the tab; wide, the middle.
+  const calls: string[] = [], S: any = { focus: { kind: "person", id: "p1" } }, wide = { matches: false };
+  const openChat = fn("function openChat()", ["S", "wide", "render", "go"], S, wide, () => calls.push("render"), (t: string) => calls.push(`go:${t}`));
+  openChat();
+  assert.deepEqual([S.focus, calls], [null, ["go:chat"]]);
+  wide.matches = true; S.focus = { kind: "plan", id: "x" }; calls.length = 0;
+  openChat();
+  assert.deepEqual([S.focus, calls], [null, ["render"]], "wide: the middle rests on the conversation once nothing else is there");
+});
+
+test("the hand-off box is one node, moved: wide under the middle, narrower under the front desk's tab, elsewhere out of the page", () => {
+  const node = (name: string) => ({ name, kids: [] as any[], append(el: any) { el.parentElement?.kids.splice(el.parentElement.kids.indexOf(el), 1); this.kids.push(el); el.parentElement = this; } });
+  const dock = node("dock"), floordock = node("floordock");
+  const el: any = { draft: "half a sentence", files: ["a.png"], parentElement: null, get isConnected() { return !!this.parentElement; }, remove() { this.parentElement.kids.splice(this.parentElement.kids.indexOf(this), 1); this.parentElement = null; } };
+  const S: any = { tab: "chat" }, wide = { matches: false };
+  const place = fn("function placeComposer()", ["S", "wide", "$", "composer"], S, wide, (id: string) => ({ dock, floordock })[id], { el });
+  place(); assert.equal(el.parentElement, floordock);
+  S.tab = "board"; place(); assert.equal(el.parentElement, null, "on another tab it is not on the page");
+  S.tab = "chat"; place(); assert.equal(el.parentElement, floordock);
+  assert.deepEqual([el.draft, el.files], ["half a sentence", ["a.png"]], "what was typed and the files are the node's own: never made again");
+  wide.matches = true; place(); assert.equal(el.parentElement, dock);
+  assert.deepEqual([dock.kids.length, floordock.kids.length], [1, 0]);
+});
+
+test("wide, the front desk stays the middle; a tab of it turns back to the floor, so it is never there twice", () => {
+  assert.match(APP, /if \(wide\.matches && \(S\.tab === "needs" \|\| S\.tab === "reports" \|\| S\.tab === "chat"\)\) S\.tab = "board";/);
+  assert.match(APP, /for \(const q of \[wide, phone\]\) q\.addEventListener\("change", render\);/, "checked again whenever the window crosses the width");
+  assert.match(APP, /\.\.\.\(wide\.matches \? \[tab\("board", "工作中"\), tab\("plan", "計畫"\), tab\("docs", "文件"\)\] :/, "and its tab is not in the wide bar");
+});
+
+test("the front desk's tab drawn again keeps the caret and where the conversation was; at its end, the new answer is shown", () => {
+  assert.match(APP, /if \(\(!typingIn\(floor\) \|\| S\.busy\) && !\(dataOnly && S\.tab === "set"\) && !\(dataOnly && talking && talkFrom && talkFrom === floor\.drawnFrom\)\)/,
+    "never under a box being typed in, and not at all when nothing it shows changed");
+  assert.match(APP, /const talkFrom = talking \? drawnFrom\(\{ kind: "chat", \.\.\.S\.chat \}\) : null;/);
+  assert.match(APP, /atEnd = !was \|\| was\.scrollTop \+ was\.clientHeight >= was\.scrollHeight - 8;\n    const key = talking/);
+  assert.match(APP, /if \(now\) now\.scrollTop = atEnd \|\| !same \? now\.scrollHeight : wasTop;/);
+  assert.match(APP, /chat: \{ office: null, shown: 30 \}/, "which office's talk, and how much of it, stay across tabs");
+});
+
+test("from the front desk's tab, a person or a report opens over it and closes back to it; back and forth goes through it", () => {
+  const b = browser("chat");
+  b.open("person", "p1");
+  assert.deepEqual(b.shown(), ["chat", "person", "p1"]);
+  b.close();
+  assert.deepEqual(b.shown(), ["chat", null, null], "closed: the front desk's tab again");
+  b.go("plan"); b.history.back();
+  assert.deepEqual(b.shown(), ["chat", null, null]);
+  assert.equal(b.steps[b.at()].place.tab, "chat");
+  // A step of the history from before (the conversation as a view) opens the tab.
+  assert.match(APP, /if \(focus\?\.kind === "chat"\) return openChat\(\);/);
 });
