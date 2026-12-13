@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { homedir, hostname, networkInterfaces } from "node:os";
 import { DEFAULT_TRUST, Hub } from "./hub.ts";
 import { Store } from "./store.ts";
-import { defaultProjectsRoot } from "./projects.ts";
+import { defaultProjectsRoot, ProjectError } from "./projects.ts";
 import { loadPrices } from "./prices.ts";
 import { checkAccount, SIGN_IN } from "./accounts.ts";
 import { modelsOf } from "./models.ts";
@@ -1137,7 +1137,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         hub.docs.seen(root, path);
         return json(res, 200, { url: `/doc/${docKeys.open(folder)}/${path.split("/").map(encodeURIComponent).join("/")}`, comments: hub.docs.comments(root, path), share: hub.docs.shareOf(root, path) ?? null });
       }
-      if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });
+      // The projects, and whether GitHub can be used from here (gh asked at most once a minute).
+      if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects(), github: await hub.githubStatus() });
+      // The user's repositories on GitHub, each with the project here that holds it; or why GitHub cannot be used (its status).
+      if (req.method === "GET" && url.pathname === "/api/projects/github") return json(res, 200, await hub.githubRepos());
       if (req.method !== "POST") return json(res, 404, { error: "not found" });
       const body = await readJson(req);
       const [, api, name, id] = url.pathname.split("/");
@@ -1257,6 +1260,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         else { rejectGroup(body.offices); await deps.connections.add(body); }
         return json(res, 200, connectView(local));
       }
+      // A project cloned from GitHub or made new, right under the projects root: decided only by a signed-in browser (decides), never an agent's tool.
+      if (name === "projects" && id === "clone") return json(res, 200, await hub.cloneProject({ repo: body.repo, dirName: body.dirName, officeId: body.officeId }));
+      if (name === "projects" && id === "create") return json(res, 200, await hub.makeProject({ name: body.name, github: body.github, officeId: body.officeId }));
       if (name === "offices" && id === "remove") {
         // Closed first: an office the hub refuses to close keeps its connections.
         hub.removeOffice(String(body.id ?? "")); deps.connections?.forget(String(body.id ?? "")); return json(res, 200, officeView());
@@ -1308,9 +1314,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       return json(res, 404, { error: "unknown command" });
     } catch (e: any) {
       if (!res.headersSent) {
-        const status = e instanceof UploadError ? e.status : 400;
+        const status = e instanceof UploadError || e instanceof ProjectError ? e.status : 400;
         if (status === 408 || status === 413) res.setHeader("connection", "close");
-        json(res, status, { error: e.message });
+        json(res, status, { error: e.message, ...(e instanceof ProjectError ? { why: e.why } : {}) });
       }
     }
   });

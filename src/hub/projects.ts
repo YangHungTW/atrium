@@ -1,6 +1,6 @@
 // Finding the user's projects under one root folder, so that neither the user nor the
 // manager has to type a path: "the atrium project" is enough to hire someone there.
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -78,4 +78,43 @@ export function resolveProject(projects: Project[], root: string, input: string)
   if ((under === root || under.startsWith(root + sep)) && isDir(under)) return under;
   const close = projects.filter((p) => p.name.toLowerCase().includes(want) || want.includes(basename(p.path).toLowerCase())).slice(0, 8);
   throw new Error(`no project called "${raw}" under ${root}.${close.length ? ` Close: ${close.map((p) => p.name).join(", ")}.` : ""}`);
+}
+
+/** A project made or cloned here is a folder right under the root, named like this (also what the front desk's create_project takes). */
+export const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** One part of a GitHub repository's owner/name: letters, digits, dot, dash, underscore; not ".", "..", nor starting with a dash (it would read as an option). */
+const REPO_PART = /^(?!-)(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
+
+/** An error the hub answers with its own status (409: something is in the way) and a `why` the page can tell apart. */
+export class ProjectError extends Error {
+  readonly status: number;
+  readonly why: string;
+  constructor(status: number, why: string, message: string) {
+    super(message);
+    this.status = status;
+    this.why = why;
+  }
+}
+
+/** `owner/name` of a GitHub repository, given exactly so: no address, no other host, no third part. */
+export function parseRepo(input: unknown): { owner: string; name: string } {
+  const parts = String(input ?? "").trim().split("/");
+  if (parts.length !== 2 || !parts.every((p) => REPO_PART.test(p))) throw new ProjectError(400, "repo", "a repository is given as owner/name: letters, digits, dot, dash and underscore, neither part starting with a dash");
+  return { owner: parts[0], name: parts[1] };
+}
+
+/** `owner/name` (in lower case) of a GitHub remote's URL, in any of the forms git writes it; undefined for another host. */
+export function githubRepoOf(url: string): string | undefined {
+  const m = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com(?::\d+)?\/|git@github\.com:)([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(url.trim());
+  return m ? `${m[1]}/${m[2]}`.toLowerCase() : undefined;
+}
+
+/** Whether `path` is a folder that, once its links are followed, lies strictly inside `root` (followed too). */
+export function folderInside(root: string, path: string): boolean {
+  try {
+    const real = realpathSync(path);
+    return statSync(real).isDirectory() && real.startsWith(realpathSync(root) + sep);
+  } catch {
+    return false;
+  }
 }
