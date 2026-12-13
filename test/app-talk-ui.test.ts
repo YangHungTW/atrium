@@ -379,3 +379,9 @@ test("typing on a phone, the keyboard up: no header, no 現況, the box its word
   assert.match(APP, /\.kb-open \.composer \.filetray \{ display: none; \}/);
   assert.match(APP, /\.kb-open \.composer textarea \{ min-height: 22px; max-height: 66px; \}/);
 });
+
+test("replying to what the desk passed on names the lead it goes to, and the toast says who got it", () => {
+  assert.match(APP, /lead \? `回覆 \$\{lead\}` : "回覆"/);
+  assert.match(APP, /p\.t\.report\?\.relayOf \? \(st\.tasks \?\? \[\]\)\.find\(\(x\) => x\.id === p\.t\.report\.relayOf\)\?\.assigneeName : undefined/);
+  assert.match(APP, /toast\(`回給 \$\{t\?\.assigneeName \?\? replier\.name\} 了`\)/);
+});

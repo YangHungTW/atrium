@@ -493,6 +493,8 @@ export interface PlanEvent {
  */
 /** What goes on the card of a report, beside the answer itself. Everything in it is optional. */
 export interface Report {
+  /** On the front desk's relay: the team's answer it passes on (a reply to it goes to that team). */
+  relayOf?: string;
   /** The routine it was made for, and that routine's name then. */
   routineId?: string;
   from?: string;

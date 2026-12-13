@@ -359,6 +359,13 @@ test("what a team the front desk gave work to answers goes back to the desk, whi
   const fake = (id: string) => adapters.find((a) => a.started?.office.agentId === id)!;
   fake(lead.id).finish(); await tick();
   await answered(hub, adapters, desk.id, relay.id, "The cart is fixed; land it from 待辦.");
+  // The user replies to what the desk passed on: it goes to the team that answered, quoting the lead's words, not round the desk again.
+  assert.equal(hub.snapshot().tasks.find((t) => t.id === relay.id)!.report?.relayOf, theirs.id);
+  const back = await hub.instructReply("which id was stale?", { task: relay.id });
+  assert.equal(back.assigneeId, lead.id);
+  assert.equal(back.replyTo?.id, theirs.id);
+  assert.match(back.replyTo?.excerpt ?? "", /Fixed: the cart kept a stale id/);
+  await tick(); fake(lead.id).finish(); await tick();
   // The desk gone (its CLI ended) when the answer comes: it goes to the user as it is.
   const more = hub.instruct("and the wishlist"); await tick();
   await hub.giveToTeam(desk.id, "shop", "the wishlist too");

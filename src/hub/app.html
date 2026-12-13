@@ -847,7 +847,7 @@ const replier = {
   to: null, name: "",
   ...messageBox({
     cls: "reply", placeholder: "回覆…", label: "送出", rest: [h("button", { class: "btn sm", type: "button", style: "margin-left:auto", onclick: () => { replier.to = null; replier.area.value = ""; replier.files.discard(); render(); } }, "取消")],
-    post: async (text, attachmentIds) => { await api("/api/instruct", { text, replyTo: { task: replier.to }, attachmentIds }); toast(`回給 ${replier.name} 了`); replier.to = null; replier.area.blur(); load(["state"]); },
+    post: async (text, attachmentIds) => { const t = await api("/api/instruct", { text, replyTo: { task: replier.to }, attachmentIds }); toast(`回給 ${t?.assigneeName ?? replier.name} 了`); replier.to = null; replier.area.blur(); load(["state"]); },
   }),
 };
 // What was written and not sent, and the files already up, are still there after the page is loaded again.
@@ -1172,7 +1172,9 @@ function viewChat(f, onFloor = false) {
     answer: (p) => h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub" }, h("span", { class: "ro" }, `${p.name} · ${dayTime(p.at)}${p.about ? ` · 後續：${p.about}` : ""}`),
       p.t.summary ? answer(p.t.summary) : h("div", { class: "ro" }, p.t.status === "failed" ? "沒有做完" : "結束了，沒有留下回報"),
       p.t.report?.docs?.length ? h("div", { class: "doccards" }, ...p.t.report.docs.map(DOCS.card)) : null,
-      replier.to === p.t.id ? replier.el : h("button", { class: "btn sm", style: "align-self:flex-start", onclick: () => { replier.to = p.t.id; replier.name = p.name; render(); replier.area.focus(); replier.el.scrollIntoView({ block: "nearest" }); } }, "回覆"))),
+      replier.to === p.t.id ? replier.el : ((lead) => h("button", { class: "btn sm", style: "align-self:flex-start", onclick: () => { replier.to = p.t.id; replier.name = lead ?? p.name; render(); replier.area.focus(); replier.el.scrollIntoView({ block: "nearest" }); } }, lead ? `回覆 ${lead}` : "回覆"))(
+        // The desk passing on a team's answer: the reply goes to the lead who gave it (the hub sends it there).
+        p.t.report?.relayOf ? (st.tasks ?? []).find((x) => x.id === p.t.report.relayOf)?.assigneeName : undefined))),
   };
   const msgs = talk.pieces.map((p) => draw[p.kind](p));
   // A choice someone's CLI waits on in their terminal (read off its screen): answered here, its key pressed there.

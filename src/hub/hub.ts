@@ -2005,8 +2005,12 @@ export class Hub {
       const said = part !== undefined ? partOf(q.text, part) : undefined;
       return { to, replyTo: { kind: "question", id: q.id, ...(part !== undefined ? { part } : {}), ...(q.officeId ? { officeId: q.officeId } : {}), from: q.from, at: q.createdAt, excerpt: excerptOf(said ?? q.text), text: quoteText(q.text) } };
     }
-    const t = this.#tasks.get(String(quote.task ?? ""));
+    let t = this.#tasks.get(String(quote.task ?? ""));
     if (!t) throw new Error(`no message ${quote.task ?? ""} to reply to`);
+    // The front desk passing on a team's answer: a reply to it is a reply to that answer, to the team
+    // that gave it (while its office is open), and not one more round through the desk.
+    const relayed = this.#relayedBy(t);
+    if (relayed && this.#offices.has(relayed.officeId ?? MAIN_OFFICE)) t = relayed;
     // A task is a request and, once it has ended, its answer: the answer is what is quoted when there is one.
     const answered = Boolean(t.summary) && t.status !== "queued" && t.status !== "running";
     const desk = (t.assigneeRole ?? this.#employees.get(t.assigneeId)?.role) === "desk";
@@ -2025,6 +2029,19 @@ export class Hub {
         ...(answered ? { about: (t.createdBy === "hub" && root ? root : t).title } : {}),
       },
     };
+  }
+
+  /**
+   * The team's answer a front desk's relay passes on: named on the relay, or (a relay from before it
+   * was) the answer relayed for the same request nearest in time to the relay (its turn may end later).
+   */
+  #relayedBy(t: Task): Task | undefined {
+    if ((t.assigneeRole ?? this.#employees.get(t.assigneeId)?.role) !== "desk" || t.createdBy !== "hub") return undefined;
+    if (t.report?.relayOf) return this.#tasks.get(t.report.relayOf);
+    if (!t.forTask || !/^Answer from /.test(t.title)) return undefined;
+    return [...this.#tasks.values()]
+      .filter((x) => x.report?.relayed && (this.#via.get(x.id) ?? (x.forTask ? this.#via.get(x.forTask) : undefined)) === t.forTask)
+      .sort((a, b) => Math.abs(a.updatedAt - t.createdAt) - Math.abs(b.updatedAt - t.createdAt))[0];
   }
 
   /** Uploads given to a task; an error when this hub takes none. */
@@ -3352,7 +3369,8 @@ Do not ask for it again unless something has changed.` });
       this.#note({ employeeId, text: text.trim(), taskId: task!.id, toUser: false });
       return `The front desk (${relayed}) has it and tells the user. End your turn.`;
     }
-    if (task) this.#updateTask(task, { summary: text.trim(), quiet: (quiet && !manual) || undefined, report: said ? report : undefined });
+    // Nothing said for a card: the desk's relay still names the team's answer it passed on.
+    if (task) this.#updateTask(task, { summary: text.trim(), quiet: (quiet && !manual) || undefined, report: said ? report : task.report?.relayOf ? { relayOf: task.report.relayOf } : undefined });
     this.#note({ employeeId, text: text.trim(), taskId: task?.id, toUser: true });
     return "The user has it. End your turn.";
   }
@@ -3479,7 +3497,7 @@ Do not ask for it again unless something has changed.` });
     if (!asked || !desk || !request || desk.status === "offline" || desk.status === "error") return undefined;
     const office = this.officeName(from), docs = task.report?.docs;
     const relay = this.assign({
-      assigneeId: desk.id, title: `Answer from ${office}: ${request.title}`.slice(0, 120), createdBy: "hub", forTask: asked, ...(docs?.length ? { report: { docs } } : {}),
+      assigneeId: desk.id, title: `Answer from ${office}: ${request.title}`.slice(0, 120), createdBy: "hub", forTask: asked, report: { relayOf: task.id, ...(docs?.length ? { docs } : {}) },
       body: [
         `# Answer from ${office} (${from.name})`,
         `To the user's request "${request.title}", which you gave ${office}. ${from.name} answers:`,
