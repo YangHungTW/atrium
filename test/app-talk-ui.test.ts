@@ -407,10 +407,9 @@ test("deleting a worker's branch from its card is asked once more, in place", as
   assert.equal(ANSWER.judge, "Ask the team");
 });
 
-test("a card's answer on its way: only the button pressed shows …, the others are only disabled", () => {
-  assert.match(APP, /S\.busy = n\.id; S\.busyWith = answer; render\(\);/);
-  assert.match(APP, /S\.busy === n\.id && S\.busyWith === o \? "…" : o === "delete branch"/);
-  assert.match(APP, /S\.busy === n\.id && S\.busyWith === o \? "…" : o\)/);
+test("a card's answer on its way: its buttons are disabled and keep their words (no …)", () => {
+  assert.doesNotMatch(APP, /S\.busy === n\.id[^\n]*\? "…"/);
+  assert.match(APP, /class: "btn sm choice", disabled: S\.busy === n\.id, onclick: \(\) => send\(o\) \}, o\)/);
 });
 
 test("the conversation has no row of offices: a project's line in 現況 shows only its conversation, pressed again all of it", () => {
