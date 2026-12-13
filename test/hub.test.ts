@@ -1149,3 +1149,21 @@ test("a left worker's branch: the team judges it without changing anything, then
   assert.ok(!needs(hub).some((n: any) => n.kind === "branch"));
   assert.ok(git(root, ["cat-file", "-t", tip]).trim() === "commit", "the commit is still there to make the branch again");
 });
+
+test("deleting a left worker's branch still checked out in a worktree nobody uses: the worktree goes when it is clean, else nothing is deleted", async () => {
+  const { hub, root, a, mika } = await makeOffice();
+  hub.assign({ assigneeId: a.id, title: "Try a font" });
+  writeFileSync(join(a.worktree!, "FONT.md"), "serif\n");
+  hub.reportDone(a.id, "done"); mika.finish();
+  const branch = a.branch!;
+  await hub.fire(a.id);
+  const stray = tmp("atrium-stray-");
+  git(root, ["worktree", "add", "-q", join(stray, "w"), branch]);
+  writeFileSync(join(stray, "w", "NOTE.md"), "mine\n");
+  assert.throws(() => hub.deleteBranch(root, branch), /checked out in .* uncommitted changes: nothing was deleted/);
+  assert.ok(git(root, ["branch", "--list", branch]).trim(), "still there");
+  git(join(stray, "w"), ["clean", "-fdq"]);
+  hub.deleteBranch(root, branch);
+  assert.ok(!git(root, ["branch", "--list", branch]).trim());
+  assert.ok(!existsSync(join(stray, "w")));
+});

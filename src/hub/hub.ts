@@ -1944,9 +1944,17 @@ export class Hub {
     const b = this.#waitingBranch(root, branch);
     if (b.employeeId) throw new Error(`${b.name} still works on ${branch}: it can be deleted once they have left`);
     const tip = headOf(root, `refs/heads/${branch}`);
+    // Still checked out in a worktree no one here uses (left by a hub that stopped): taken away when
+    // nothing in it is uncommitted, so the branch can go; with changes in it, the user is told where.
+    const wt = tryGit(root, ["worktree", "list", "--porcelain"]).out.split("\n\n").map((x) => ({ path: /^worktree (.+)$/m.exec(x)?.[1], branch: /^branch refs\/heads\/(.+)$/m.exec(x)?.[1] })).find((x) => x.branch === branch);
+    if (wt?.path) {
+      if (tryGit(wt.path, ["status", "--porcelain"]).out.trim()) throw new Error(`${branch} is checked out in ${wt.path}, which has uncommitted changes: nothing was deleted`);
+      git(root, ["worktree", "remove", wt.path]);
+    }
+    git(root, ["branch", "-D", branch]);
+    // Kept only once it is gone: a refused delete leaves nothing to undo.
     const kept = this.#opts.store.get<{ root: string; branch: string; tip: string; at: number }[]>("deletedBranches") ?? [];
     this.#opts.store.set("deletedBranches", [...kept, { root, branch, tip, at: Date.now() }].slice(-50));
-    git(root, ["branch", "-D", branch]);
     console.error(`branch: deleted ${branch} in ${root} at ${tip} (git branch ${branch} ${tip} makes it again)`);
     this.#branchesMoved();
   }
