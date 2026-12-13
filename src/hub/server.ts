@@ -22,6 +22,7 @@ import { defaultProjectsRoot } from "./projects.ts";
 import { loadPrices } from "./prices.ts";
 import { checkAccount, SIGN_IN } from "./accounts.ts";
 import { modelsOf } from "./models.ts";
+import { DOC_CSP, DocKeys, findDocs, type Doc } from "./docs.ts";
 import { PLATFORM_LABEL, persona } from "./persona.ts";
 import { ALL_PLATFORMS } from "./settings.ts";
 import { takeLock } from "./lock.ts";
@@ -125,7 +126,7 @@ const VENDOR = join(here, "vendor");
 const VENDOR_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
 /** What is told while two-step verification must be bound before anything else. */
 export const TWO_STEP_SETUP = "set up two-step verification first: sign in, and the sign-in page sets it up";
-export const PAGE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' blob:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+export const PAGE_CSP = "default-src 'none'; frame-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' blob:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 export const MAX_JSON_BYTES = 1024 * 1024;
 const UPLOAD_IDLE_MS = 60_000;
 /** How often a page may have this computer's browser opened with a one-time code. */
@@ -779,6 +780,25 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     }
   }
 
+  // The user's documents (docs.ts): found again at most once a minute, unless asked for afresh.
+  const docKeys = new DocKeys();
+  let docs: { at: number; list: Doc[]; roots: Map<string, string> } | undefined;
+  const docRoots = () => new Map([...hub.listProjects().map((p) => [p.name, p.path] as const), ...hub.postFolders.map((f) => [`職務：${f.name}`, f.path] as const)]);
+  const docList = (fresh: boolean) => {
+    if (!docs || fresh || Date.now() - docs.at > 60_000) { const roots = docRoots(); docs = { at: Date.now(), roots, list: findDocs([...roots].map(([name, path]) => ({ name, path }))) }; }
+    return docs;
+  };
+  /** A document's own file, by the key in its address: no session is asked for (a sandboxed page sends none). */
+  function docFile(res: ServerResponse, url: URL): boolean {
+    const m = /^\/doc\/([\w-]{20,40})\/(.+)$/.exec(url.pathname);
+    if (!m) return false;
+    const f = docKeys.file(m[1], m[2]);
+    if (!f) { json(res, 404, { error: "not found" }); return true; }
+    res.writeHead(200, { "content-type": f.type, "content-security-policy": DOC_CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "private, max-age=30" });
+    createReadStream(f.path).on("error", () => res.destroy()).pipe(res);
+    return true;
+  }
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", hubUrl);
     try {
@@ -790,6 +810,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       const secure = (local ? req.headers["x-forwarded-proto"] === "https" : throughProxy(req)) ? "; Secure" : "";
       if (local) {
         if (!hosts.has(host)) return json(res, 403, { error: "this hub does not answer to that host (ATRIUM_HOSTS)" });
+        // A document's scripts come from no origin (its sandbox): their requests say "Origin: null".
+        if (req.method === "GET" && !viaProxy(req) && docFile(res, url)) return;
         if (origin !== undefined && !hosts.has(origin.replace(/^https?:\/\//i, "").toLowerCase())) return json(res, 403, { error: "requests from other sites' pages are refused" });
         // Through a tunnel or proxy on this computer it is not this computer: nothing is answered, reading
         // and the pages neither. What reaches the hub from outside comes through the NAS, not over loopback.
@@ -846,6 +868,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           res.setHeader("set-cookie", `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}${secure}`);
           return json(res, 200, { ok: true });
         }
+        if (req.method === "GET" && docFile(res, url)) return;
         if (!login.signedIn(session)) {
           if (req.method === "GET" && !url.pathname.startsWith("/api/")) { res.writeHead(302, { location: "/login", "cache-control": "no-store" }); return void res.end(); }
           return json(res, 401, { error: "sign in first" });
@@ -1111,6 +1134,12 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       }
       // Asked of the CLIs themselves, a platform at a time: one that is slow or missing leaves only its own list empty.
       if (req.method === "GET" && url.pathname === "/api/models") return json(res, 200, Object.fromEntries(await Promise.all(ALL_PLATFORMS.filter((p) => !UNSUPPORTED[p]).map(async (p) => [p, await (deps.models ?? modelsOf)(p)]))));
+      if (req.method === "GET" && url.pathname === "/api/docs") { const d = docList(url.searchParams.has("fresh")); return json(res, 200, { docs: d.list, at: d.at }); }
+      if (req.method === "GET" && url.pathname === "/api/docs/open") {
+        const project = url.searchParams.get("project") ?? "", path = url.searchParams.get("path") ?? "", d = docList(false), root = d.roots.get(project);
+        if (!root || !d.list.some((x) => x.project === project && x.path === path)) return json(res, 404, { error: "no such document: look again" });
+        return json(res, 200, { url: `/doc/${docKeys.open(root)}/${path.split("/").map(encodeURIComponent).join("/")}` });
+      }
       if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });
       if (req.method !== "POST") return json(res, 404, { error: "not found" });
       const body = await readJson(req);

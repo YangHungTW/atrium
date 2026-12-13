@@ -582,6 +582,14 @@ their terminal ends and starts again on the other model in the same conversation
 work in hand, or with `now` at once, their task then taken up where it stopped. The platform
 cannot change that way: a conversation does not move between vendors.
 
+
+`GET /api/docs` lists the HTML documents in the projects and the posts' folders (flows, wireframes,
+prototypes, research): what git keeps or does not ignore (submodules too), without built, vendored or
+served pages; each with its kind, guessed from its path and title. `GET /api/docs/open?project=&path=`
+gives an address `/doc/<key>/<path>` for one: the key opens that project's documents and the files
+they load (pages, styles, scripts, pictures, fonts; no hidden file, no source) for a day. They are
+served with a CSP `sandbox` (no allow-same-origin): the page runs its scripts but holds no origin of
+the hub's and sends no session. /app shows them under 文件, by project or by kind.
 ## Accounts
 
 Every five minutes the hub asks each enabled CLI whether it is signed in (`claude auth

@@ -154,6 +154,14 @@ textarea { resize: vertical; min-height: 40px; }
 .who-head .meta .lnk { flex: none; margin-left: 8px; padding: 4px 6px; border: 0; background: none; color: var(--work); font: inherit; cursor: pointer; }
 select.pick { width: auto; min-width: 8em; min-height: 36px; }
 .modelof { flex: none; min-width: 5em; } .setmore select { flex: 1 1 200px; min-width: 0; min-height: 40px; } .who-head .pmodel { grid-column: 1 / -1; flex: 1 1 100%; margin-top: 6px; }
+/* Documents: the list by project or kind, and one shown in its sandbox. */
+.dochead { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; } .dochead .segs { display: flex; gap: 4px; flex: none; } .dochead .btn.on { background: var(--card2); border-color: var(--work); color: var(--text); }
+.docfind { flex: 1; min-width: 0; min-height: 34px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 0 10px; font: inherit; }
+.docgrp { border: 1px solid var(--line); border-radius: 12px; background: var(--card); margin-bottom: 10px; overflow: hidden; }
+.docgrp-h { display: flex; gap: 8px; align-items: center; width: 100%; padding: 11px 14px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; } .docgrp-h .nm { flex: 1; font-weight: 600; min-width: 0; overflow-wrap: anywhere; } .docgrp-h .n { font: 12px var(--mono); color: var(--muted); } .docgrp-h .go { color: var(--dim); }
+.docrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; align-items: center; width: 100%; padding: 10px 14px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.docrow:hover, .docrow.on { background: var(--card2); } .docrow .t { font-size: 14px; overflow-wrap: anywhere; } .docrow .p { grid-column: 1 / 3; font: 11.5px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.docframe { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
 /* The offices: a frame each, and in it what belongs to it, hung on a line from its name. */
 .offs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; padding: 10px 14px 14px; border-top: 1px solid var(--line); align-items: start; }
 .offbox { border: 1px solid var(--line2); border-radius: 10px; background: var(--bg); overflow: hidden; }
@@ -345,7 +353,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .floor { border: 0; }
   .floor > .col-head { display: none; }
   .col-body { padding: 12px; }
-  .tabbar { display: grid; grid-template-columns: repeat(6, 1fr); border-top: 1px solid var(--line); padding: 6px 0 max(8px, env(safe-area-inset-bottom)); background: var(--card); }
+  .tabbar { display: grid; grid-template-columns: repeat(7, 1fr); border-top: 1px solid var(--line); padding: 6px 0 max(8px, env(safe-area-inset-bottom)); background: var(--card); }
   .tabbar button, .tabbar a { background: none; border: 0; color: var(--dim); font-size: 10.5px; display: flex; flex-direction: column; align-items: center; gap: 3px; position: relative; min-height: 44px; text-decoration: none; justify-content: center; }
   .tabbar .on { color: var(--text); }
   .tabbar svg.i { width: 21px; height: 21px; }
@@ -419,6 +427,7 @@ import { library } from "/ui/library.js";
 import { duties, lastSaid, AGAIN } from "/ui/duties.js";
 import { officesUi } from "/ui/offices.js";
 import { modelsUi } from "/ui/models.js";
+import { docsUi } from "/ui/docs.js";
 import { md, answer } from "/ui/md.js";
 import { conversation } from "/ui/talk.js";
 import { loading } from "/ui/focus.js";
@@ -454,6 +463,7 @@ const I = {
   ask: "M4 12l16-8-6 16-2-7z",
   reports: "M5 4h14v16H5z|M8 8h8M8 12h8M8 16h5",
   chat: "M4 5h16v11H9l-5 4z|M8 9.5h8M8 12.5h5",
+  docs: "M7 3h7l5 5v13H7z|M14 3v5h5|M10 13h6M10 16.5h6",
   plan: "M5 4h14v16H5z|M8.5 9l1.5 1.5L13 7.5|M8.5 15l1.5 1.5L13 13.5|M15 9.5h1M15 15.5h1",
   set: "M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z|M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3a1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8a1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
   talk: "M4 5h16v11H9l-5 4z",
@@ -1040,6 +1050,8 @@ function drawnFrom(f) {
   if (f?.kind === "diff") return JSON.stringify([!!f.stale, f.review?.plan?.updatedAt]);
   // A person: what stands above their words. The words, and their terminal, are drawn on their own.
   if (f?.kind === "person" && S.state) { const m = everyone().find((x) => x.id === f.id); return JSON.stringify([f.id, f.talk, f.live, m && [m.name, m.tag, m.state, m.since, m.task?.id, m.task?.title, m.model], ((e) => e && [e.branch, e.model, e.nextModel, e.currentTaskId])((S.state.employees ?? []).find((e) => e.id === f.id)), f.model && [!!C.models, !!C.settings, S.busy, MODELS.typing()]]); }
+  // A document: drawn again only when it is another one or asked to load again, so it never starts over under its reader.
+  if (f?.kind === "doc") return JSON.stringify([f.id, f.url, f.err, f.n, (S.docs?.list ?? []).some((d) => `${d.project}\n${d.path}` === f.id)]);
   if (f?.kind === "report") return JSON.stringify(allReports().find((x) => x.id === f.id));
   if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
   return null;
@@ -1049,7 +1061,7 @@ function viewFocus() {
   const f = S.focus;
   if (!f) return [h("div", { class: "hint" }, h("div", {}, h("div", { style: "font-size:14px;color:var(--muted);margin-bottom:6px" }, "點平面圖上的人或右邊的回報"), "會在這裡打開"))];
   if (OWN_VIEWS[f.kind]) return OWN_VIEWS[f.kind](f).flat(Infinity).filter(Boolean);
-  return f.kind === "person" ? viewPerson(f) : f.kind === "plan" ? viewPlan(f) : f.kind === "diff" ? D.view(f).flat(Infinity).filter(Boolean) : f.kind === "chat" ? viewChat(f) : f.kind === "conn" ? viewConn(f) : f.kind === "addconn" ? viewAddConn(f) : f.kind === "vault" ? viewVault(f) : viewReport(f);
+  return f.kind === "person" ? viewPerson(f) : f.kind === "plan" ? viewPlan(f) : f.kind === "diff" ? D.view(f).flat(Infinity).filter(Boolean) : f.kind === "chat" ? viewChat(f) : f.kind === "doc" ? DOCS.viewDoc(f) : f.kind === "conn" ? viewConn(f) : f.kind === "addconn" ? viewAddConn(f) : f.kind === "vault" ? viewVault(f) : viewReport(f);
 }
 
 // ---- ⌘K: find a person, a plan or an action by typing ----
@@ -1374,6 +1386,7 @@ const connTag = (c) => c.disconnected ? h("span", { class: "st" }, "中斷了") 
   : c.authError ? h("span", { class: "st bad" }, "登出了") : c.error ? h("span", { class: "st bad" }, "啟動不了")
   : c.remote?.oauth && !c.signedIn ? h("span", { class: "st bad" }, "還沒授權") : h("span", { class: "st ok" }, "開著");
 const MODELS = modelsUi({ S, C, render, api, busyDo, toast, loadSettings });
+const DOCS = docsUi({ S, C, render, closeBtn, toast, icon, I });
 const PAGE = { models: MODELS, S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), openReport, go, sw, stepper, ago, openMemory: (id) => W.openMemory(id), openRoutine: (id) => W.openRoutine(id), openNewRoutine: (id) => W.openNewRoutine(id) };
 const L = library(PAGE), W = duties(PAGE), O = officesUi(PAGE), G = logUi({ ...PAGE, setSetting, toast }), D = diffUi({ ...PAGE, planAct, reread: () => fetchPlan(), openPlan }), OWN_VIEWS = { ...L.views, ...W.views, ...O.views, ...G.views };
 /** The focus views drawn from what the settings read, not from the office's state. */
@@ -1722,7 +1735,7 @@ async function restartHub(force) {
 
 // ---- navigation ----
 // The phone's tabs: the front desk is a conversation (the box to hand work over is under it), and the reports a list of their own.
-const TABS = [["board", "工作中"], ["needs", "待辦"], ["chat", "前台"], ["reports", "回報"], ["plan", "計畫"]];
+const TABS = [["board", "工作中"], ["needs", "待辦"], ["chat", "前台"], ["reports", "回報"], ["plan", "計畫"], ["docs", "文件"]];
 function drawNav() {
   const count = (k) => (k === "needs" ? S.needs.length : k === "reports" ? S.unread : 0);
   const badge = (k) => (count(k) ? h("span", { class: "badge" }, String(count(k))) : null);
@@ -1731,7 +1744,7 @@ function drawNav() {
     : h("button", { class: S.tab === k && S.focus?.kind !== "chat" ? "on" : "", "data-tab": k, onclick: () => go(k) }, icon(I[k]), label, badge(k));
   const away = (label, ic, href) => h("a", { href, title: label }, icon(I[ic]), label);
   $("nav").replaceChildren(h("img", { class: "mark", src: "/icon.svg", alt: "Atrium" }),
-    tab("board", "工作中"), tab("needs", "待辦"), tab("chat", "前台"), tab("plan", "計畫"),
+    tab("board", "工作中"), tab("needs", "待辦"), tab("chat", "前台"), tab("plan", "計畫"), tab("docs", "文件"),
     h("div", { class: "spacer" }), h("button", { title: "重新整理", onclick: () => location.reload() }, icon(I.reload), "重整"), h("button", { title: "指令面板（⌘K）", onclick: openPalette }, h("span", { class: "kbd" }, "⌘K")), tab("set", "設定"));
   $("pacts").replaceChildren(h("button", { class: "btn", "aria-label": "對話", onclick: openChat }, icon(I.chat)), h("button", { class: "btn", "aria-label": "重新整理", onclick: () => location.reload() }, icon(I.reload)));
   $("tabbar").replaceChildren(...TABS.map(([k, l]) => tab(k, l)), tab("set", "設定"));
@@ -1744,7 +1757,7 @@ function planInHash() { const m = /^#plan\/(.+)$/.exec(location.hash); try { ret
 function go(tab) { $("floor").scrollTop = 0; showTab(tab); }
 
 // ---- the browser's history: each tab shown and each view opened is a step, so "back" goes back ----
-const placeNow = () => ({ tab: S.tab, focus: S.focus ? Object.fromEntries(["kind", "id", "scope", "make", "home"].filter((k) => typeof S.focus[k] === "string").map((k) => [k, S.focus[k]])) : null });
+const placeNow = () => ({ tab: S.tab, focus: S.focus ? Object.fromEntries(["kind", "id", "scope", "make", "home", "project", "path"].filter((k) => typeof S.focus[k] === "string").map((k) => [k, S.focus[k]])) : null });
 let goingBack = false;
 /** After each drawing: what is shown now becomes a step of its own, unless it is the one the history is at. */
 function keepPlace() {
@@ -1764,6 +1777,7 @@ function showPlace({ tab, focus }) {
   if (focus?.kind === "plan") return openPlan(focus.id);
   if (focus?.kind === "diff") return openDiff(focus.id);
   if (focus?.kind === "chat") return openChat();
+  if (focus?.kind === "doc") return DOCS.openDoc({ project: focus.project, path: focus.path });
   S.focus = focus ? { sure: null, note: null, ...focus } : null;
   if (focus && tab !== "set") loadSettings();
   render();
@@ -1788,7 +1802,7 @@ function render(why) {
   const dataOnly = why === "data";
   drawNav();
   fillOffices();
-  const titles = { board: "工作中", needs: "待辦", reports: "回報", plan: "計畫", set: "設定" };
+  const titles = { board: "工作中", needs: "待辦", reports: "回報", plan: "計畫", docs: "文件", set: "設定" };
   $("floorhead").replaceChildren(...[h("h2", {}, titles[S.tab] ?? "工作中"), h("span", { class: "live" }, liveDot()), ...counts(b), S.tab === "board" ? legend() : null].filter(Boolean));
   $("plive").replaceChildren(...liveDot()); $("pcounts").replaceChildren(...counts(b).filter(Boolean));
   $("righthead").replaceChildren(h("div", { class: "sec" }, "待辦", S.needs.length ? h("b", {}, String(S.needs.length)) : null), pushCtl());
@@ -1799,7 +1813,7 @@ function render(why) {
     const top = floor.scrollTop;
     const notice = S.signIn ? h("div", { class: "banner" }, "這個裝置還沒登入。", h("a", { href: "/login?next=/app" }, "登入"), "後再回來。")
       : S.error ? h("div", { class: "banner" }, `${S.error}，稍後會自動重試。`) : null;
-    const v = S.tab === "needs" ? viewNeeds() : S.tab === "plan" ? viewPlans() : S.tab === "reports" ? reportsList() : S.tab === "set" ? viewSettings() : viewBoard();
+    const v = S.tab === "needs" ? viewNeeds() : S.tab === "plan" ? viewPlans() : S.tab === "reports" ? reportsList() : S.tab === "docs" ? DOCS.view() : S.tab === "set" ? viewSettings() : viewBoard();
     floor.replaceChildren(...[notice, G.banner(), v].flat().filter(Boolean));
     floor.scrollTop = top;
   }
@@ -1814,7 +1828,7 @@ function render(why) {
   const fb = $("focusbody");
   if (!(S.focus?.kind === "person" && S.focus.live && !S.focus.talk && S.focus.id === T.id)) closeTerm();
   const from = drawnFrom(S.focus);
-  if (!typingIn(fb) && !(dataOnly && (OWN_DATA.has(S.focus?.kind) || (from && from === fb.drawnFrom)))) {
+  if (!typingIn(fb) && !(dataOnly && (OWN_DATA.has(S.focus?.kind) || (from && from === fb.drawnFrom))) && !(S.focus?.kind === "doc" && from === fb.drawnFrom)) {
     fb.drawnFrom = from;
     // The plan and the conversation scroll on their own: drawn again, each stays where it was (the conversation at its end if it was there).
     const was = fb.querySelector(".planview, .chat, #screen"), top = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
@@ -1829,7 +1843,7 @@ function render(why) {
   }
   const opened = !!S.focus;
   $("focus").classList.toggle("open", opened);
-  $("app").classList.toggle("reading", S.focus?.kind === "diff" && !phone.matches);
+  $("app").classList.toggle("reading", (S.focus?.kind === "diff" || S.focus?.kind === "doc") && !phone.matches);
   $("scrim").classList.toggle("open", opened && !wide.matches);
   placeComposer();
   keepPlace();

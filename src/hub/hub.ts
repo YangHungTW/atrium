@@ -2062,6 +2062,12 @@ export class Hub {
   }
 
   /** The projects under the root plus any folder a worker sits in elsewhere, each with who is there. */
+  /** The posts' own folders, where their holders work: by the post's name. */
+  get postFolders(): { name: string; path: string }[] {
+    const root = this.#opts.postsRoot;
+    return root ? [...this.#offices.values()].filter((o) => o.standing).map((o) => ({ name: o.name, path: join(root, o.id) })).filter((f) => statSync(f.path, { throwIfNoEntry: false })?.isDirectory()) : [];
+  }
+
   listProjects(): Array<Project & { workers: string[] }> {
     const root = this.#opts.projectsRoot;
     const projects = root ? findProjects(root) : [];
