@@ -179,3 +179,11 @@ test("an answer the front desk passed on is a line that opens to the original; t
   assert.deepEqual(c.pieces.map((p) => p.key), ["asked:q", "answer:q", "passed:lead", "relayed:lead", "answer:back"]);
   assert.match(APP, /relayed: \(p\) => h\("details", \{ class: "msg passed relayed" \}, h\("summary", \{\}, `\$\{p\.name\} 回報了，前台整理給你 · 看原文`\)/);
 });
+
+test("wide: the bar names only what is not on the screen; the middle rests on the conversation with the front desk", () => {
+  assert.match(APP, /\.\.\.\(wide\.matches \? \[tab\("board", "工作中"\), tab\("plan", "計畫"\), tab\("docs", "文件"\)\] :/);
+  assert.match(APP, /if \(!S\.focus && wide\.matches\) S\.focus = \{ kind: "chat", office: null, shown: 30, rest: true \};/);
+  assert.match(APP, /const closeBtn = \(\) => \(S\.focus\?\.rest \? null :/, "the resting conversation is not closed");
+  assert.match(APP, /focus: S\.focus && !S\.focus\.rest \?/, "nor is it a step of the history");
+  assert.match(APP, /\.focus \.x \{ display: inline-flex; \}/, "what else opens there closes, back to it");
+});

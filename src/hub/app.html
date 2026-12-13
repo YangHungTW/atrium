@@ -110,7 +110,8 @@ textarea { resize: vertical; min-height: 40px; }
 .who-head .btns { grid-row: span 3; display: flex; gap: 8px; align-self: start; }
 /* Nobody's face at its left: what it says has the width, and the line under it all of it. */
 .who-head.plain { grid-template-columns: minmax(0, 1fr) auto; } .who-head.plain .btns { grid-row: auto; } .who-head.plain .nm ~ .meta { grid-column: 1 / 3; }
-.focus .x { display: none; }
+/* Closing what is open in the middle brings back the conversation with the front desk (wide) or the floor (narrower). */
+.focus .x { display: inline-flex; }
 .screen { flex: 1; min-height: 120px; margin: 12px 14px 0; border-radius: 8px; border: 1px solid var(--line); background: #04060b; color: #c5d3c8; font: 11.5px/1.5 var(--mono); padding: 10px 12px; overflow: auto; white-space: pre; }
 /* What they are at now, under the conversation with them. */
 .msg.now .bub { border-style: dashed; border-color: var(--tone); } .msg.now b { color: var(--tone); }
@@ -928,7 +929,7 @@ function drawScreen() {
   if (ask) { el.scrollTop += ask.getBoundingClientRect().top - el.getBoundingClientRect().top - 12; return; }
   if (atEnd) el.scrollTop = el.scrollHeight;
 }
-const closeBtn = () => h("button", { class: "btn sm x", "aria-label": "關閉", onclick: closeFocus }, icon(I.close));
+const closeBtn = () => (S.focus?.rest ? null : h("button", { class: "btn sm x", "aria-label": "關閉", onclick: closeFocus }, icon(I.close)));
 
 function viewPerson(f) {
   const b = board(), m = everyone(b).find((x) => x.id === f.id);
@@ -1774,10 +1775,11 @@ function drawNav() {
   const badge = (k) => (count(k) ? h("span", { class: "badge" }, String(count(k))) : null);
   const tab = (k, label) => k === "chat"
     ? h("button", { class: S.focus?.kind === "chat" ? "on" : "", "data-tab": k, onclick: openChat }, icon(I.chat), label)
-    : h("button", { class: S.tab === k && S.focus?.kind !== "chat" ? "on" : "", "data-tab": k, onclick: () => go(k) }, icon(I[k]), label, badge(k));
+    : h("button", { class: S.tab === k && (S.focus?.kind !== "chat" || S.focus.rest) ? "on" : "", "data-tab": k, onclick: () => go(k) }, icon(I[k]), label, badge(k));
   const away = (label, ic, href) => h("a", { href, title: label }, icon(I[ic]), label);
   $("nav").replaceChildren(h("img", { class: "mark", src: "/icon.svg", alt: "Atrium" }),
-    tab("board", "工作中"), tab("needs", "待辦"), tab("chat", "前台"), tab("plan", "計畫"), tab("docs", "文件"),
+    // Wide, 待辦 is the right column and the front desk the middle: the bar names only what is not on the screen already.
+    ...(wide.matches ? [tab("board", "工作中"), tab("plan", "計畫"), tab("docs", "文件")] : [tab("board", "工作中"), tab("needs", "待辦"), tab("chat", "前台"), tab("plan", "計畫"), tab("docs", "文件")]),
     h("div", { class: "spacer" }), h("button", { title: "重新整理", onclick: () => location.reload() }, icon(I.reload), "重整"), h("button", { title: "指令面板（⌘K）", onclick: openPalette }, h("span", { class: "kbd" }, "⌘K")), tab("set", "設定"));
   $("pacts").replaceChildren(h("button", { class: "btn", "aria-label": "對話", onclick: openChat }, icon(I.chat)), h("button", { class: "btn", "aria-label": "重新整理", onclick: () => location.reload() }, icon(I.reload)));
   $("tabbar").replaceChildren(...TABS.map(([k, l]) => tab(k, l)), tab("set", "設定"));
@@ -1790,7 +1792,7 @@ function planInHash() { const m = /^#plan\/(.+)$/.exec(location.hash); try { ret
 function go(tab) { $("floor").scrollTop = 0; showTab(tab); }
 
 // ---- the browser's history: each tab shown and each view opened is a step, so "back" goes back ----
-const placeNow = () => ({ tab: S.tab, focus: S.focus ? Object.fromEntries(["kind", "id", "scope", "make", "home", "project", "path"].filter((k) => typeof S.focus[k] === "string").map((k) => [k, S.focus[k]])) : null });
+const placeNow = () => ({ tab: S.tab, focus: S.focus && !S.focus.rest ? Object.fromEntries(["kind", "id", "scope", "make", "home", "project", "path"].filter((k) => typeof S.focus[k] === "string").map((k) => [k, S.focus[k]])) : null });
 let goingBack = false;
 /** After each drawing: what is shown now becomes a step of its own, unless it is the one the history is at. */
 function keepPlace() {
@@ -1826,6 +1828,11 @@ addEventListener("popstate", (e) => {
  * and the connection views (which read none of them) are left as they are.
  */
 function render(why) {
+  // On a wide screen the middle is never empty: with nothing else open, it is the conversation with the front desk
+  // (`rest`: not a step of the history, and not closed). On a narrower one that goes again.
+  if (!S.focus && wide.matches) S.focus = { kind: "chat", office: null, shown: 30, rest: true };
+  else if (S.focus?.rest && !wide.matches) S.focus = null;
+  if (wide.matches && (S.tab === "needs" || S.tab === "reports")) S.tab = "board"; // both are in the right column there
   // The mark covers the page until the office is there, or what to do instead; and again while the hub starts over.
   // First of all: a part that cannot be drawn must not leave the rest covered.
   const gone = !C.restarting && !!(S.state || S.error || S.signIn);
