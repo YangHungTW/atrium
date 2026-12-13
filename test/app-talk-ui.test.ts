@@ -356,3 +356,19 @@ test("the conversation read further up stays where it is when the keyboard opens
   p.scrollList(p.list.scrollHeight - p.list.clientHeight); p.blur(); p.keyboard(844);
   assert.equal(p.list.scrollTop, p.list.scrollHeight - p.list.clientHeight, "back at its end: it stays there when the keyboard closes");
 });
+
+test("the conversation starts with where every project stands, from the office's own state; a question's answers stand one to a row on its card", () => {
+  assert.match(APP, /nowStrip\(\),\n    h\("div", \{ class: "chat", id: "chatlist" \}, msgs\)/);
+  assert.match(APP, /const PLAN_NOW = \{ proposed: "計畫等你核准", gating: "跑關卡（測試）中", blocked: "計畫卡住了" \};/);
+  assert.match(APP, /stacked = n\.kind === "question" \|\| n\.kind === "waiting"/);
+  assert.match(APP, /\.composer:focus-within textarea \{ max-height: 84px;/, "typing keeps the box small, the conversation in sight");
+});
+
+test("on a phone the keyboard goes away with a tap outside the box or a drag of the conversation", () => {
+  assert.match(APP, /doc\.addEventListener\("pointerdown", \(e\) => \{ const el = typing\(\); if \(el && small\(\) && !takes\(e\.target\)\) el\.blur\(\); \}, true\);/);
+  assert.match(APP, /letGoOfBox\(document, /);
+});
+
+test("the shade behind an open sheet is inside the fixed .app, under the sheet, not over it", () => {
+  assert.match(APP, /<div class="app" id="app">\n  <!--[^\n]*-->\n  <div class="scrim" id="scrim"><\/div>/);
+});

@@ -80,13 +80,26 @@ export function buildBoard({ state, needs = [], agents = [], terminals = [], spa
     return "開發 · 臨時";
   };
 
+  /**
+   * Free in their terminal, while the office works on what they handed in: the plan's gate (for its
+   * lead), their item's verify command, or their turn's work being checked and integrated. Not idle.
+   */
+  const checkingOf = (p, plan) => {
+    if (p.state !== "idle") return null;
+    if (p.role === "manager" && plan?.gateRun?.status === "running") return { what: `跑關卡：${plan.gateRun.command}`, since: plan.gateRun.startedAt ?? null };
+    const item = p.item ? plan?.items?.[p.item - 1] : undefined;
+    if (item?.verifyRun?.status === "running") return { what: "跑驗收指令", since: item.verifyRun.at ?? null };
+    if (p.task?.status === "running") return { what: "檢查、整合交出的工作", since: p.task.updatedAt ?? null };
+    return null;
+  };
+
   const officeIdOf = (e) => e.officeId ?? (e.role === "desk" ? null : "main");
   const desk = employees.filter((e) => e.role === "desk").map((e) => ({ ...person(e), tag: "前台" }));
   const needsOf = (name) => needs.filter((n) => !n.office || n.office === name).length;
 
   const card = (office, members, extra = {}) => {
     const plan = plans.find((p) => (p.officeId ?? "main") === office.id) ?? null;
-    for (const m of members) m.tag = tag(m, plan);
+    for (const m of members) { m.tag = tag(m, plan); m.checking = checkingOf(m, plan); if (m.checking) m.activity = m.checking.what; }
     members.sort((a, b) => (a.role === "manager" ? -1 : b.role === "manager" ? 1 : 0) || RANK[a.state] - RANK[b.state] || (a.item ?? 99) - (b.item ?? 99) || a.name.localeCompare(b.name));
     const waiting = members.filter((m) => m.state === "waiting").length;
     const working = members.filter((m) => m.state === "working").length;

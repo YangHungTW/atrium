@@ -62,3 +62,25 @@ test("choices: a waiting agent's choice is a card at once, its answers as button
   assert.equal(needs(hub).filter((n) => n.kind === "waiting").length, 0, "answered, gone");
   assert.equal(e.name, "Kai");
 });
+
+test("choices: a menu picked with the arrow keys, no numbers: each answer is so many steps from the cursor, then Enter", () => {
+  const screen = [
+    "Which model should the gate use?",
+    "",
+    "  ○ npm test",
+    "      the whole suite (about 100 s)",
+    "❯ ● npm run test:fast",
+    "      only what changed",
+    "  ○ none",
+    "",
+    "↑/↓ to select · Enter to confirm",
+  ].join("\n");
+  const c = choiceOf(screen)!;
+  assert.equal(c.question, "Which model should the gate use?");
+  assert.deepEqual(c.choices.map((x) => [x.label, x.key]), [["npm test", "up enter"], ["npm run test:fast", "enter"], ["none", "down enter"]]);
+});
+
+test("choices: an input box with words above it is no menu", () => {
+  assert.equal(choiceOf("⏺ Done.\n  the tests pass\n❯ next please\n  ? for shortcuts"), undefined);
+  assert.equal(choiceOf("❯ only one"), undefined);
+});

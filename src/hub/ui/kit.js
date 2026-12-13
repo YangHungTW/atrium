@@ -42,6 +42,8 @@ export const bubble = (since) => h("span", { class: "bubble" }, hand(), h("span"
 function readout(m, now) {
   if (m.state === "waiting") return bubble(m.since);
   if (m.state === "working") return h("span", { class: "ro" }, h("b", { class: "tick", "data-since": m.since ?? "" }, clock(m.since, now) || "…"));
+  // The office runs the tests on what they handed in: not idle, though their terminal is.
+  if (m.checking) return h("span", { class: "ro checking" }, "測試中 ", h("b", { class: "tick", "data-since": m.checking.since ?? "" }, clock(m.checking.since, now) || "…"));
   const r = restOf(m, now);
   return h("span", { class: "ro" }, r.minutes == null ? "待命" : r.asleep ? `z  ${r.minutes}m` : `待命 ${r.minutes}m`);
 }

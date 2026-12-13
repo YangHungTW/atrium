@@ -348,9 +348,10 @@ export class HcAdapter implements AgentAdapter {
 
   /** A key pressed in the terminal: the user's pick of a choice the CLI shows (read off its screen by the hub). */
   async press(key: string): Promise<void> {
-    if (!/^(\d|enter|esc|y|n)$/.test(key)) throw new Error(`not a key the office presses: ${key}`);
+    const keys = key.split(" ").filter(Boolean);
+    if (!keys.length || keys.length > 10 || keys.some((k) => !/^(\d|enter|esc|up|down|y|n)$/.test(k))) throw new Error(`not keys the office presses: ${key}`);
     this.#events.emit({ type: "log", message: `${this.#name}: pressing ${key} for the user` });
-    await this.#cli(["keys", this.#name, key], 15_000);
+    await this.#cli(["keys", this.#name, ...keys], 15_000);
   }
 
   /** Fired: the agent's terminal is ended and removed (its tab in the app closes with it). */

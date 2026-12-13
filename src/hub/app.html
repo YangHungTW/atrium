@@ -101,6 +101,8 @@ textarea { resize: vertical; min-height: 40px; }
 .rsec { display: flex; flex-direction: column; gap: 10px; } .rsec + .rsec { border-top: 1px solid var(--line2); padding-top: 14px; margin-top: 4px; } .rsec > .sec:first-child { font-size: 12px; color: var(--text); }
 .bub.ask { border-color: var(--wait-line); } .choices { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; } .btn.choice { justify-content: flex-start; text-align: left; min-height: 40px; white-space: normal; border-color: var(--work); }
 .bub.ask .say { display: flex; gap: 6px; align-items: flex-end; margin-top: 4px; } .bub.ask .say textarea { flex: 1; min-width: 0; min-height: 38px; resize: vertical; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 8px 10px; font: inherit; }
+.nowstrip { flex: none; margin: 8px 14px 0; border: 1px solid var(--line2); border-radius: 10px; background: var(--card); padding: 0 12px; font-size: 13px; } .nowstrip summary { cursor: pointer; padding: 8px 0; font-weight: 600; } .nowstrip summary .dim { font-weight: 400; color: var(--muted); }
+.nowline { display: grid; grid-template-columns: minmax(4em, auto) minmax(0, 1fr); gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); } .nowline b { font-weight: 600; } .nowline span { color: var(--muted); overflow-wrap: anywhere; } .nowline.waits span { color: var(--wait); }
 .owed { border: 1px solid var(--wait-line); background: var(--wait-card); border-radius: 12px; padding: 4px 8px 8px; margin: 8px 0 10px; } .owed-h { font: 600 12px var(--mono); color: var(--wait); padding: 6px 4px; display: flex; gap: 8px; align-items: center; letter-spacing: .06em; }
 .owed-h b { background: var(--wait); color: var(--bg); border-radius: 999px; padding: 0 7px; font-size: 11px; } .owedrow { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; } .owedrow + .owedrow { border-top: 1px solid var(--wait-line); padding-top: 4px; } .owedrow .report { border-bottom: 0; } .owedrow > .btn { align-self: flex-end; }
 .conn.owed { border-color: var(--wait-line); background: var(--wait-card); } .conn.owed h3 { color: var(--wait); }
@@ -410,6 +412,12 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .btn { min-height: 44px; }
   .btn.sm { min-height: 40px; }
   .filechip { max-width: 100%; } .filechip button { min-width: 40px; min-height: 40px; }
+  /* Typing (the keyboard is up): the box keeps to a few lines and its files to one row, so the conversation above stays readable. */
+  .composer .ro.send { display: none; }
+  .composer:focus-within textarea { max-height: 84px; overflow-y: auto; }
+  .composer:focus-within .filetray { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .composer:focus-within .filechip { flex: none; max-width: 60%; min-height: 32px; } .composer:focus-within .filechip small { display: none; } .composer:focus-within .filechip button { min-height: 32px; }
+  body:has(.composer:focus-within) .banner.remind { display: none; }
   #ppush .pushctl > button span { display: none; }
   .phead { gap: 8px; } .phead h1 { min-width: 0; }
 }
@@ -441,6 +449,8 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 })();
 </script>
 <div class="app" id="app">
+  <!-- inside .app: .app is fixed (its own stacking layer), so a shade outside it would cover the sheet too -->
+  <div class="scrim" id="scrim"></div>
   <header class="phead"><img class="mark" src="/icon.svg" alt="" width="28" height="28"><h1>Atrium</h1><span class="live" id="plive"></span><span id="pcounts"></span><span id="ppush"></span><span id="pacts"></span></header>
   <aside class="nav" id="nav"></aside>
   <section class="col floor"><div class="col-head" id="floorhead"></div><div class="col-body" id="floor"></div><div id="floordock"></div></section>
@@ -448,7 +458,6 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   <aside class="col right"><div class="col-head" id="righthead"></div><div class="col-body" id="right" style="gap:10px"></div></aside>
   <nav class="tabbar" id="tabbar"></nav>
 </div>
-<div class="scrim" id="scrim"></div>
 <div class="toast" id="toast"></div>
 <div class="palscrim" id="palscrim" hidden></div>
 <div class="palette" id="palette" role="dialog" aria-label="指令面板" hidden></div>
@@ -522,6 +531,18 @@ function trackViewport(win, doc, small) {
   return { sync };
 }
 trackViewport(window, document, () => phone.matches || matchMedia("(pointer: coarse)").matches);
+/**
+ * The keyboard put away as in a messaging app: a tap anywhere but a box or a button, or a drag of the
+ * conversation, takes the focus off the box being typed in. The page holds still (trackViewport),
+ * so iOS would not put the keyboard away by itself, and the tab bar waits under it.
+ */
+function letGoOfBox(doc, small) {
+  const typing = () => { const el = doc.activeElement; return el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type !== "checkbox" && el.type !== "radio")) ? el : null; };
+  const takes = (t) => t?.closest?.("textarea, input, select, button, a, label, [contenteditable], .composer");
+  doc.addEventListener("pointerdown", (e) => { const el = typing(); if (el && small() && !takes(e.target)) el.blur(); }, true);
+  doc.addEventListener("touchmove", (e) => { const el = typing(); if (el && small() && e.target?.closest?.("#chatlist, .floor, .col-body")) el.blur(); }, { capture: true, passive: true });
+}
+letGoOfBox(document, () => phone.matches || matchMedia("(pointer: coarse)").matches);
 
 // ---- icons: line drawings of our own, in the colour of their text ----
 const NS = "http://www.w3.org/2000/svg";
@@ -679,14 +700,16 @@ function needCard(n, { full = false } = {}) {
     catch (e) { toast(e.message); }
     S.busy = null; await load();
   };
-  const long = text && (text.length > 140 || text.split("\n").length > 3);
+  const long = text && (text.length > 140 || text.split("\n").length > 3), stacked = n.kind === "question" || n.kind === "waiting";
   return h("article", { class: `need${URGENT.has(n.kind) ? " urgent" : ""}` },
     h("div", { class: "top" }, h("span", { class: `chip ${cls}` }, label), h("span", { class: "office" }, n.office || ""), n.since ? h("span", { class: "ro" }, h("b", { class: "tick", "data-since": n.since }, clock(n.since))) : null),
     h("div", { class: "t" }, needTitle(n)),
     text ? h("div", { class: `x${expanded || full ? " open" : ""}` }, n.body ? [n.around?.[0], md(n.body, { links: false }), n.around?.[1]] : text) : null,
     long && !full ? h("button", { class: "linkbtn", style: "align-self:flex-start", onclick: () => { expanded ? S.open.delete(n.id) : S.open.add(n.id); render(); } }, expanded ? "收起" : "看全部") : null,
+    // The answers to someone's question (or to a choice in their terminal) are sentences: one to a row.
+    stacked && n.options?.length ? h("div", { class: "choices" }, n.options.map((o) => h("button", { class: "btn sm choice", disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : o))) : null,
     h("div", { class: "opts" },
-      (n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" ? " ok" : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : answerLabel(o))),
+      (stacked ? [] : n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" ? " ok" : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : answerLabel(o))),
       n.doc ? h("button", { class: "btn sm", onclick: () => DOCS.openDoc(n.doc) }, icon(I.docs), "打開文件") : null,
       n.review ? h("a", { class: "btn sm", href: n.review, onclick: (e) => { const id = /^\/review\/([^/?#]+)/.exec(n.review)?.[1]; if (!id || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openDiff(decodeURIComponent(id)); } }, "看改動") : null,
       // Put away without an answer: whoever asked is not told, so it is asked again first.
@@ -1157,8 +1180,35 @@ function viewChat(f, onFloor = false) {
   return [
     onFloor ? (filter ? h("div", { class: "chathead" }, filter) : null)
       : h("div", { class: "who-head plain" }, h("div", { class: "nm" }, h("span", {}, "前台")), h("div", { class: "btns" }, closeBtn()), filter ? h("div", { class: "meta" }, filter) : h("div", { class: "meta" }, "你和前台、各 lead")),
+    nowStrip(),
     h("div", { class: "chat", id: "chatlist" }, msgs),
   ];
+}
+const PLAN_NOW = { proposed: "計畫等你核准", gating: "跑關卡（測試）中", blocked: "計畫卡住了" };
+/**
+ * Where every project stands, in a line each, from the office's own state (not from anyone's
+ * words): its plan, who works and who is being tested, and what waits on the user there.
+ */
+function nowLines() {
+  if (!S.state) return [];
+  const b = board();
+  return [...b.offices, ...b.quiet].flatMap((c) => {
+    const bits = [];
+    if (c.plan) bits.push(PLAN_NOW[c.plan.status] ?? `計畫 ${c.plan.done}/${c.plan.total} 項完成`);
+    const working = c.members.filter((m) => m.state === "working").map((m) => m.name), testing = c.members.filter((m) => m.checking).map((m) => m.name);
+    if (working.length) bits.push(`${working.join("、")} 在做`);
+    if (testing.length && c.plan?.status !== "gating") bits.push(`${testing.join("、")} 的工作在測試`);
+    const mine = S.needs.filter((n) => n.office === c.name), land = mine.filter((n) => n.kind === "land" || n.kind === "pr").length;
+    if (land) bits.push("做完了，等你合併");
+    if (mine.length - land) bits.push(`${mine.length - land} 件等你`);
+    return bits.length ? [{ name: c.name, text: bits.join(" · "), waits: mine.length > 0 }] : [];
+  });
+}
+function nowStrip() {
+  const lines = nowLines();
+  return h("details", { class: "nowstrip", open: S.nowOpen ?? true, ontoggle: (e) => { S.nowOpen = e.target.open; } },
+    h("summary", {}, "現況", h("span", { class: "dim" }, lines.length ? ` · ${lines.length} 個地方有事` : " · 沒有進行中的工作")),
+    ...lines.map((l) => h("div", { class: `nowline${l.waits ? " waits" : ""}` }, h("b", {}, l.name), h("span", {}, l.text))));
 }
 /** What a view read for long is drawn from: while it is the same, news of the office does not draw it again under whoever reads or marks its text. */
 function drawnFrom(f) {
@@ -1169,7 +1219,7 @@ function drawnFrom(f) {
   // What was said of it and its tags are drawn with it (a page in its frame loads again then).
   if (f?.kind === "doc") { const d = (S.docs?.list ?? []).find((x) => `${x.root ?? x.project}\n${x.path}` === f.id); return JSON.stringify([f.id, f.url, f.err, f.n, f.text !== undefined, f.comments?.length, f.sending, !!d, d?.userTags]); }
   if (f?.kind === "report") return JSON.stringify(allReports().find((x) => x.id === f.id));
-  if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, S.busy, S.needs.filter((n) => n.kind === "waiting").map((n) => [n.id, n.options]), conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
+  if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, S.busy, nowLines(), S.needs.filter((n) => n.kind === "waiting").map((n) => [n.id, n.options]), conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
   return null;
 }
 

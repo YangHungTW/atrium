@@ -308,3 +308,22 @@ test("/app: the office as one page (/m leads there), the board's model and its h
     store.close();
   }
 });
+
+test("board: free in its terminal while the office tests what it handed in is not idle: the gate for the lead, a verify or the check of a turn for a worker", () => {
+  const state = {
+    offices: [{ id: "o1", name: "atrium", projects: ["/p"], team: true }],
+    employees: [
+      { id: "l", name: "Ida", role: "manager", officeId: "o1", status: "idle", platform: "claude" },
+      { id: "w", name: "Tom", role: "worker", officeId: "o1", status: "idle", platform: "claude", currentTaskId: "t1" },
+      { id: "v", name: "Ivy", role: "worker", officeId: "o1", status: "idle", platform: "claude", currentTaskId: "t2" },
+    ],
+    tasks: [{ id: "t1", status: "running", updatedAt: 10, planId: "p1", itemId: "a", title: "x" }, { id: "t2", status: "running", updatedAt: 20, planId: "p1", itemId: "b", title: "y" }],
+    plans: [{ id: "p1", officeId: "o1", title: "P", status: "gating", updatedAt: 1, gateRun: { status: "running", command: "npm test", startedAt: 30, results: [] },
+      items: [{ id: "a", status: "done" }, { id: "b", status: "running", verifyRun: { status: "running", at: 40 } }] }],
+  };
+  const b = buildBoard({ state, now: 100 });
+  const m = Object.fromEntries(b.offices[0].members.map((x) => [x.name, x.checking]));
+  assert.deepEqual(m.Ida, { what: "跑關卡：npm test", since: 30 });
+  assert.deepEqual(m.Tom, { what: "檢查、整合交出的工作", since: 10 });
+  assert.deepEqual(m.Ivy, { what: "跑驗收指令", since: 40 });
+});
