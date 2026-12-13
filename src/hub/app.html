@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#07090f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Atrium">
@@ -24,10 +24,10 @@ try { const t = localStorage.getItem("atrium-theme"); if (t === "light" || t ===
 <style>
 /* /app: the office as one page. Wide: nav | floor | focus | right. Narrower: the focus area slides
    over from the right. Phone: one column, tabs at the bottom, the focus area a sheet. */
-html, body { height: 100%; }
-body { overflow: hidden; }
+/* The page is held to what can be seen (trackViewport: --vvh, --vv-top): an open keyboard neither covers the hand-off box nor pushes the page away from it. */
+html, body { height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; }
 svg.i { width: 18px; height: 18px; flex: none; }
-.app { display: grid; grid-template-columns: 72px minmax(0, 1fr) minmax(420px, 520px) 340px; height: 100%; }
+.app { display: grid; grid-template-columns: 72px minmax(0, 1fr) minmax(420px, 520px) 340px; position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); }
 .nav { border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 14px 0; gap: 6px; background: var(--card); }
 .mark { display: block; border-radius: 9px; } .nav .mark { width: 36px; height: 36px; margin-bottom: 12px; }
 /* The mark drawing itself, while something is read; over everything until the office is first there. */
@@ -282,7 +282,7 @@ svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start
 .planacts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px 18px; border-top: 1px solid var(--line); flex: none; }
 .planacts .why { font-size: 12px; color: var(--muted); flex-basis: 100%; }
 /* The conversation: what you asked the front desk and the leads, and what they answered. */
-.chat { padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; flex: 1; }
+.chat { padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; flex: 1; min-height: 0; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .msg { display: flex; gap: 10px; align-items: flex-start; max-width: 92%; }
 .msg.me { align-self: flex-end; flex-direction: row-reverse; }
 .msg .bub { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -372,7 +372,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 /* Narrower: the focus area slides over the floor from the right; the hand-off box has a tab of its own. */
 @media (max-width: 1279px) {
   .app { grid-template-columns: 72px minmax(0, 1fr) 320px; }
-  .focus { position: fixed; top: 0; bottom: 0; right: 0; width: min(520px, 100%); z-index: 20; transform: translateX(105%); transition: transform .22s ease-out; box-shadow: -20px 0 40px rgba(0,0,0,.35); background: var(--card); }
+  .focus { position: fixed; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); right: 0; width: min(520px, 100%); z-index: 20; transform: translateX(105%); transition: transform .22s ease-out; box-shadow: -20px 0 40px rgba(0,0,0,.35); background: var(--card); }
   .focus.open { transform: none; }
   .app.reading .focus { width: calc(100% - 72px); }
   .focus .x { display: inline-flex; }
@@ -399,7 +399,11 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .tabbar .on { color: var(--text); }
   .tabbar svg.i { width: 21px; height: 21px; }
   .tabbar .badge { top: 0; right: auto; left: 50%; margin-left: 5px; }
-  .focus { top: 56px; height: auto; width: 100%; border-radius: 18px 18px 0 0; transform: translateY(105%); padding-bottom: env(safe-area-inset-bottom); }
+  .focus { top: calc(var(--vv-top, 0px) + 56px); height: calc(var(--vvh, 100dvh) - 56px); width: 100%; border-radius: 18px 18px 0 0; transform: translateY(105%); padding-bottom: env(safe-area-inset-bottom); }
+  /* The hand-off box stays small, so that an open keyboard leaves the conversation room. */
+  .composer textarea { min-height: 40px; max-height: min(24dvh, 110px); overflow-y: auto; }
+  /* The keyboard open: no tab bar, nothing under the box: it sits on the keyboard's edge (closed, both come back). */
+  .kb-open .tabbar { display: none; } .kb-open .composer { margin-bottom: 8px; } .kb-open #floordock, .kb-open .focus { padding-bottom: 0; }
   .who-head .btns .btn span { display: none; } .who-head.plain { padding: 10px 14px; gap: 8px 12px; } .chat { padding: 14px; } .msg { max-width: 100%; } .sayrow { margin-bottom: 12px; }
   .needs-grid { grid-template-columns: minmax(0, 1fr); }
   .btn { min-height: 44px; }
@@ -482,6 +486,41 @@ const S = {
 };
 const $ = (id) => document.getElementById(id);
 const wide = matchMedia("(min-width: 1280px)"), phone = matchMedia("(max-width: 760px)");
+
+/**
+ * The page held to the part of the screen that can be seen (visualViewport): --vvh its height and
+ * --vv-top where it starts, which .app and a phone's sheet are placed by. On a phone with a box
+ * being typed in and the view clearly shorter than the screen, the keyboard is open: .kb-open (no tab
+ * bar). The conversation (#chatlist) at its end when the view changes stays at its end, so that the
+ * newest answer is never under the box. iOS scrolls the window itself towards a box: taken back.
+ */
+function trackViewport(win, doc, small) {
+  const vv = win.visualViewport, root = doc.documentElement;
+  if (!vv) return null;
+  const typing = () => { const el = doc.activeElement; return !!el && (el.tagName === "TEXTAREA" || el.isContentEditable || (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|reset|range|file|color|image)$/.test(el.type))); };
+  const endOf = (el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+  // The height with no keyboard: Android (resizes-content) makes the window itself shorter with the keyboard, iOS only the view.
+  let full = Math.max(win.innerHeight, vv.height), height = -1, atEnd = true;
+  doc.addEventListener("scroll", (e) => { if (e.target?.id === "chatlist") atEnd = endOf(e.target); }, true);
+  const sync = () => {
+    if (!typing()) full = Math.max(win.innerHeight, vv.height);
+    if (small() && win.scrollY > 0) win.scrollTo(0, 0);
+    root.style.setProperty("--vvh", `${Math.round(vv.height)}px`);
+    root.style.setProperty("--vv-top", `${Math.round(vv.offsetTop)}px`);
+    root.classList.toggle("kb-open", small() && typing() && full - vv.height > 120);
+    const list = doc.getElementById("chatlist");
+    if (list && atEnd && vv.height !== height) list.scrollTop = list.scrollHeight;
+    height = vv.height;
+  };
+  for (const e of ["resize", "scroll"]) vv.addEventListener(e, sync);
+  win.addEventListener("resize", sync);
+  doc.addEventListener("focusin", sync);
+  // Where the focus goes next is known only once this has passed.
+  doc.addEventListener("focusout", () => win.setTimeout(sync, 0));
+  sync();
+  return { sync };
+}
+trackViewport(window, document, () => phone.matches || matchMedia("(pointer: coarse)").matches);
 
 // ---- icons: line drawings of our own, in the colour of their text ----
 const NS = "http://www.w3.org/2000/svg";

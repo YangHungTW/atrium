@@ -157,7 +157,7 @@ test("/app names each of its files with its version, so that a browser that kept
 });
 
 test("a sheet on a phone ends where the screen does, and its title has the width", () => {
-  assert.match(APP, /\.focus \{ top: 56px; height: auto; width: 100%;/, ".col is 100% high: from 56px down it would end under the screen");
+  assert.match(APP, /\.focus \{ top: calc\(var\(--vv-top, 0px\) \+ 56px\); height: calc\(var\(--vvh, 100dvh\) - 56px\); width: 100%;/, "from 56px down to the end of what can be seen, the keyboard's edge when it is open");
   assert.doesNotMatch(APP, /class: "who-head" \}, h\("div", \{\}\)/, "an empty first column left the title the narrow one");
   assert.match(APP, /\.msg \.bub > \.ro \{ white-space: normal; overflow-wrap: anywhere; \}/, "a long title above an answer wraps");
 });
@@ -270,4 +270,89 @@ test("from the front desk's tab, a person or a report opens over it and closes b
   assert.equal(b.steps[b.at()].place.tab, "chat");
   // A step of the history from before (the conversation as a view) opens the tab.
   assert.match(APP, /if \(focus\?\.kind === "chat"\) return openChat\(\);/);
+});
+
+test("the page is held to what can be seen: zoom stays, the shell follows the visual viewport, the conversation scrolls alone", () => {
+  assert.match(APP, /<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">/);
+  assert.doesNotMatch(APP, /user-scalable=no|maximum-scale/);
+  assert.match(APP, /html, body \{ height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; \}/);
+  assert.match(APP, /\.app \{[^}]*position: fixed; left: 0; right: 0; top: var\(--vv-top, 0px\); height: var\(--vvh, 100dvh\); \}/);
+  assert.match(APP, /  \.focus \{ position: fixed; top: var\(--vv-top, 0px\); height: var\(--vvh, 100dvh\);/, "the sheet beside the floor too");
+  // The front desk's tab: the filter stays, the conversation is the one thing that scrolls, the box stays at the bottom.
+  assert.match(APP, /\.col-body\.talk \{ padding: 0; gap: 0; overflow: hidden; \} \.col-body\.talk > \.chathead \{[^}]*flex: none; \} \.col-body\.talk > \.chat \{ flex: 1; min-height: 0; \} #floordock \{ flex: none; \}/);
+  assert.match(APP, /\.chat \{[^}]*overflow-y: auto; flex: 1; min-height: 0; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; \}/);
+  // A small box, and nothing of the old screen of its own.
+  assert.match(APP, /  \.composer textarea \{ min-height: 40px; max-height: min\(24dvh, 110px\); overflow-y: auto; \}/);
+  assert.doesNotMatch(APP, /38vh|min-height: 132px/);
+  // The keyboard open: no tab bar and nothing under the box; closed, the tab bar keeps the safe area.
+  assert.match(APP, /\.kb-open \.tabbar \{ display: none; \}/);
+  assert.match(APP, /\.kb-open #floordock, \.kb-open \.focus \{ padding-bottom: 0; \}/);
+  assert.match(APP, /\.tabbar \{[^}]*padding: 6px 0 max\(8px, env\(safe-area-inset-bottom\)\);/);
+  assert.match(APP, /trackViewport\(window, document, \(\) => phone\.matches \|\| matchMedia\("\(pointer: coarse\)"\)\.matches\);/);
+});
+
+/** A phone as trackViewport sees it: a window, its visual viewport, the page with a box and the conversation. */
+function phoneScreen() {
+  const on = (map: Record<string, Function[]>) => (e: string, f: Function) => { (map[e] ??= []).push(f); };
+  const fire = (map: Record<string, Function[]>, e: string, arg: object = {}) => { for (const f of map[e] ?? []) f(arg); };
+  const vvL: Record<string, Function[]> = {}, winL: Record<string, Function[]> = {}, docL: Record<string, Function[]> = {};
+  const vv = { height: 844, offsetTop: 0, addEventListener: on(vvL) };
+  const win: any = { innerHeight: 844, scrollY: 0, visualViewport: vv, addEventListener: on(winL), scrollTo(_x: number, y: number) { this.scrollY = y; }, setTimeout: (f: Function) => f() };
+  const vars: Record<string, string> = {}, classes = new Set<string>();
+  // The conversation: 2000px of it, in what is left above the box (the view less 200px of the rest).
+  let top = 0;
+  const list: any = { id: "chatlist", scrollHeight: 2000, get clientHeight() { return vv.height - 200; },
+    get scrollTop() { return top; }, set scrollTop(v: number) { top = Math.max(0, Math.min(v, this.scrollHeight - this.clientHeight)); } }; // as a browser holds it
+  list.scrollTop = list.scrollHeight;
+  const box = { tagName: "TEXTAREA" }, body = { tagName: "BODY" };
+  const doc: any = {
+    activeElement: body, addEventListener: on(docL), getElementById: (id: string) => (id === "chatlist" ? list : null),
+    documentElement: { style: { setProperty: (k: string, v: string) => { vars[k] = v; } }, classList: { toggle: (c: string, yes: boolean) => (yes ? classes.add(c) : classes.delete(c)) } },
+  };
+  const small = { matches: true };
+  const t = fn("function trackViewport(", [])(win, doc, () => small.matches);
+  return {
+    vv, win, doc, vars, classes, list, small, track: t,
+    focus() { doc.activeElement = box; fire(docL, "focusin"); }, blur() { doc.activeElement = body; fire(docL, "focusout"); },
+    keyboard(h: number, top = 0, androidToo = false) { vv.height = h; vv.offsetTop = top; if (androidToo) win.innerHeight = h; fire(vvL, "resize"); fire(winL, "resize"); },
+    scrollList(to: number) { list.scrollTop = to; fire(docL, "scroll", { target: list }); },
+  };
+}
+
+test("an open keyboard (iOS: 844 to 480, the view moved down) makes the page that high, there; closed, it comes back", () => {
+  const p = phoneScreen();
+  assert.equal(typeof p.track.sync, "function", "it runs where there is a visual viewport");
+  assert.deepEqual([p.vars["--vvh"], p.vars["--vv-top"], p.classes.has("kb-open")], ["844px", "0px", false]);
+  p.focus(); p.win.scrollY = 120; p.keyboard(480, 64);
+  assert.deepEqual([p.vars["--vvh"], p.vars["--vv-top"]], ["480px", "64px"]);
+  assert.equal(p.classes.has("kb-open"), true, "a box typed in and the view 364px shorter: the keyboard");
+  assert.equal(p.win.scrollY, 0, "the window iOS scrolled is taken back");
+  assert.equal(p.list.scrollTop, p.list.scrollHeight - p.list.clientHeight, "at its end before, at its end now: the newest answer is above the box");
+  p.blur(); p.keyboard(844, 0);
+  assert.deepEqual([p.vars["--vvh"], p.vars["--vv-top"], p.classes.has("kb-open")], ["844px", "0px", false], "closed: the tab bar and its safe area again");
+});
+
+test("the keyboard is told apart: Android shortens the window too; a box not typed in, a small change or a wide screen is no keyboard", () => {
+  const a = phoneScreen();
+  a.focus(); a.keyboard(500, 0, true);
+  assert.equal(a.classes.has("kb-open"), true, "measured against the height without the keyboard, not the shortened window");
+  a.blur();
+  assert.equal(a.classes.has("kb-open"), false, "focus gone: closed at once, whatever the view says yet");
+  const b = phoneScreen();
+  b.keyboard(480);
+  assert.equal(b.classes.has("kb-open"), false, "nothing typed in: a shorter view is a bar of the browser, not a keyboard");
+  b.keyboard(844); b.focus(); b.keyboard(760);
+  assert.equal(b.classes.has("kb-open"), false, "84px is the browser's bars coming and going");
+  const c = phoneScreen();
+  c.small.matches = false; c.focus(); c.keyboard(480);
+  assert.equal(c.classes.has("kb-open"), false, "no tab bar to hide on a wide screen");
+});
+
+test("the conversation read further up stays where it is when the keyboard opens", () => {
+  const p = phoneScreen();
+  p.scrollList(300);
+  p.focus(); p.keyboard(480, 40);
+  assert.equal(p.list.scrollTop, 300);
+  p.scrollList(p.list.scrollHeight - p.list.clientHeight); p.blur(); p.keyboard(844);
+  assert.equal(p.list.scrollTop, p.list.scrollHeight - p.list.clientHeight, "back at its end: it stays there when the keyboard closes");
 });
