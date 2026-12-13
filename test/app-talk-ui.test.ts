@@ -391,3 +391,9 @@ test("a report marked replied stays so, though a list asked for before the mark 
   assert.match(APP, /S\.dealt\.set\(r\.id, \{ owed: false, at: Date\.now\(\) \}\)/);
   assert.match(APP, /S\.dealt\.set\(r\.id, \{ owed: true, at: Date\.now\(\) \}\)/);
 });
+
+test("a worker's branch: 可以合併 when it can land, 有衝突 when it offers none", async () => {
+  const { kindOf } = await import("../src/hub/ui/needs.js");
+  assert.equal(kindOf({ kind: "branch", options: ["land"] })[1], "c-check");
+  assert.deepEqual(kindOf({ kind: "branch", options: [] }), ["Conflicts", "c-wait"]);
+});

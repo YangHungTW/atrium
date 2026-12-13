@@ -7,6 +7,7 @@ import { tr } from "./i18n.js";
 export const KIND = {
   plan: ["Plan", "c-plan"], land: ["ready to land", "c-check"], question: ["Question", "c-wait"], waiting: ["Waiting for you", "c-wait"],
   stuck: ["Stuck", "c-wait"], pr: ["PR", "c-plan"], setup: ["Setup", "c-dim"], referral: ["Referral", "c-plan"], refused: ["Refused", "c-wait"], doc: ["Document", "c-plan"],
+  branch: ["ready to land", "c-check"],
 };
 /** The answers a card offers, as the buttons say them. */
 export const ANSWER = { seen: "Seen", approve: "Approve", reject: "Reject", land: "Land", "open pr": "Open PR", merge: "Merge", "rerun gate": "Rerun gate", "cancel plan": "Cancel plan", "leave on branch": "Leave on branch" };
@@ -16,7 +17,8 @@ export const DANGER = new Set(["reject", "cancel plan"]);
 export const URGENT = new Set(["question", "waiting", "stuck"]);
 
 /** [word, chip class] for a card's kind. */
-export const kindOf = (n) => { const [label, cls] = KIND[n.kind] ?? [n.kind, "c-dim"]; return [tr(label), cls]; };
+// A worker's branch that clashes with the checkout offers no land: it is not "ready to land".
+export const kindOf = (n) => { const [label, cls] = n.kind === "branch" && !n.options?.length ? ["Conflicts", "c-wait"] : KIND[n.kind] ?? [n.kind, "c-dim"]; return [tr(label), cls]; };
 /** A button's word for an answer. */
 export const answerLabel = (o) => tr(ANSWER[o] ?? o);
 /** A card's title without the hub's "Approve plan: " / "Land plan: " in front. */

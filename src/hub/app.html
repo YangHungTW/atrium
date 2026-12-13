@@ -717,7 +717,7 @@ function needCard(n, { full = false } = {}) {
     // The answers to someone's question (or to a choice in their terminal) are sentences: one to a row.
     stacked && n.options?.length ? h("div", { class: "choices" }, n.options.map((o) => h("button", { class: "btn sm choice", disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : o))) : null,
     h("div", { class: "opts" },
-      (stacked ? [] : n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" ? " ok" : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : answerLabel(o))),
+      (stacked ? [] : n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" || n.kind === "branch" ? " ok" : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : answerLabel(o))),
       n.doc ? h("button", { class: "btn sm", onclick: () => DOCS.openDoc(n.doc) }, icon(I.docs), "打開文件") : null,
       n.review ? h("a", { class: "btn sm", href: n.review, onclick: (e) => { const id = /^\/review\/([^/?#]+)/.exec(n.review)?.[1]; if (!id || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openDiff(decodeURIComponent(id)); } }, "看改動") : null,
       // Put away without an answer: whoever asked is not told, so it is asked again first.
@@ -1217,7 +1217,7 @@ function nowLines() {
     const working = c.members.filter((m) => m.state === "working").map((m) => m.name), testing = c.members.filter((m) => m.checking).map((m) => m.name);
     if (working.length) bits.push(`${working.join("、")} 在做`);
     if (testing.length && c.plan?.status !== "gating") bits.push(`${testing.join("、")} 的工作在測試`);
-    const mine = S.needs.filter((n) => n.office === c.name), land = mine.filter((n) => n.kind === "land" || n.kind === "pr").length;
+    const mine = S.needs.filter((n) => n.office === c.name), land = mine.filter((n) => n.kind === "land" || n.kind === "branch" || n.kind === "pr").length;
     if (land) bits.push("做完了，等你合併");
     if (mine.length - land) bits.push(`${mine.length - land} 件等你`);
     return bits.length ? [{ name: c.name, text: bits.join(" · "), waits: mine.length > 0 }] : [];

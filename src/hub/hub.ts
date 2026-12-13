@@ -62,8 +62,32 @@ export type HubEvent =
   | { type: "settings"; settings: Settings }
   | { type: "referrals"; referrals: Referral[] }
   | { type: "handoffs" }
+  | { type: "branches" }
   | { type: "refusals"; refusals: Refusal[] }
   | { type: "snapshot"; employees: Employee[]; tasks: PublicTask[]; permissions: PendingPermission[]; questions: Question[]; meetings: Meeting[]; plans: PublicPlan[]; offices: (Office & { manager: string | null; workers: number })[]; spend: Spend[]; accounts: Account[]; said: Said[] };
+
+/**
+ * A worker's own branch (work outside plans) that holds commits the project's checkout does not
+ * have: the user lands it from 待辦. The worker may have left: their branch stays, and so does this.
+ */
+export interface DeskBranch {
+  root: string;
+  branch: string;
+  /** Commits it has that the checkout does not. */
+  ahead: number;
+  /** Whose: the worker by name (read off the branch when they have left). */
+  name: string;
+  employeeId?: string;
+  /** The worker is at a task now: their work is not finished. */
+  working: boolean;
+  /** The office it belongs to, by id. */
+  officeId: string;
+  /** Its commits' subjects, newest first (some), and the files it changes (some). */
+  subjects: string[];
+  files: string[];
+  /** Files it clashes with the checkout in: it cannot land as it is (most often old work the project has moved past). */
+  clash: string[];
+}
 
 /** What an agent reading a plugin's skill is told first: whose it is, at which commit, and what it is not. */
 function pluginNote(k: PluginSkillView): string {
@@ -1556,6 +1580,7 @@ export class Hub {
       removeWorktree(desk.root, desk.path);
       if (e?.branch && ahead(desk.root, "HEAD", e.branch) === 0) tryGit(desk.root, ["branch", "-D", e.branch]);
       this.#desks.delete(id);
+      this.#branchesMoved();
     }
     this.#adapters.delete(id);
     const leaver = this.#employees.get(id);
@@ -1768,6 +1793,7 @@ export class Hub {
     if (!item || !plan?.branch || !item.branch) {
       commitAll(desk.path, `${task.title}\n\nAtrium task by ${who}`);
       e.unlanded = ahead(desk.root, "HEAD", e.branch!);
+      if (e.unlanded) this.#branchesMoved();
       return {};
     }
     const left = (item.conflicts ?? []).filter((f) => {
@@ -1812,6 +1838,64 @@ export class Hub {
       throw new Error(`could not land ${branch} in ${root}: ${said.slice(0, 500)}`);
     }
     return headOf(root);
+  }
+
+  #branches?: { at: number; list: DeskBranch[] };
+  /**
+   * The workers' own branches with work to land, in every repository the office knows (its
+   * projects, its workers' worktrees). Read again at most every 20 s, and at once after a turn, a
+   * land or someone leaving.
+   */
+  get deskBranches(): DeskBranch[] {
+    if (this.#branches && Date.now() - this.#branches.at < 20_000) return this.#branches.list;
+    const roots = new Set<string>([...this.#desks.values()].map((d) => d.root));
+    for (const o of this.#offices.values()) for (const p of o.projects) { const r = repoOf(p); if (r) roots.add(r.root); }
+    const list: DeskBranch[] = [];
+    for (const root of roots) {
+      const refs = tryGit(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads/atrium/desk-*", "refs/heads/atrium/leftover-*"]);
+      if (!refs.ok) continue;
+      for (const branch of refs.out.split("\n").filter(Boolean)) {
+        let n = 0;
+        try { n = ahead(root, "HEAD", branch); } catch { continue; }
+        if (!n) continue;
+        const e = [...this.#employees.values()].find((x) => x.branch === branch && this.#desks.get(x.id)?.root === root);
+        const who = /^atrium\/(?:desk|leftover)-(.+)-[0-9a-f]{8}$/.exec(branch)?.[1] ?? branch;
+        list.push({
+          root, branch, ahead: n, name: e?.name ?? who.charAt(0).toUpperCase() + who.slice(1), ...(e ? { employeeId: e.id } : {}),
+          working: Boolean(e?.currentTaskId), officeId: e?.officeId ?? this.#officeOfDir(root),
+          subjects: tryGit(root, ["log", "--format=%s", "-n", "8", `HEAD..${branch}`]).out.split("\n").filter(Boolean),
+          files: tryGit(root, ["diff", "--name-only", `HEAD...${branch}`]).out.split("\n").filter(Boolean).slice(0, 30),
+          clash: (() => { try { return clashes(root, "HEAD", branch); } catch { return []; } })(),
+        });
+      }
+    }
+    this.#branches = { at: Date.now(), list };
+    return list;
+  }
+  #branchesMoved(): void {
+    this.#branches = undefined;
+    this.#events.emit({ type: "branches" });
+  }
+
+  /**
+   * The user lands a worker's own branch from 待辦: merged into the project's checkout as landPlan
+   * does (refused, with nothing changed, when it clashes). A branch whose worker left is deleted
+   * once it is in; a worker still here starts their next task from the checkout.
+   */
+  landBranch(root: string, branch: string): void {
+    this.#branches = undefined;
+    const b = this.deskBranches.find((x) => x.root === root && x.branch === branch);
+    if (!b) throw new Error(`${branch} has nothing to land in ${root}`);
+    if (b.working) throw new Error(`${b.name} is working on it; land it when the task has ended`);
+    try {
+      const tip = headOf(root, `refs/heads/${branch}`);
+      const at = this.#land(root, branch, `Land ${b.name}'s work (${branch})`);
+      if (!tryGit(root, ["merge-base", "--is-ancestor", tip, at]).ok) throw new Error(`landing ${branch} did not bring its last commit ${tip.slice(0, 7)} into ${root}`);
+      if (!b.employeeId) tryGit(root, ["branch", "-d", branch]);
+    } finally {
+      this.#refreshUnlanded();
+      this.#branchesMoved();
+    }
   }
 
   #refreshUnlanded(): void {

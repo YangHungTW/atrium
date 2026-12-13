@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { branchExists, git, headOf } from "../src/hub/git.ts";
 import { makeRepo, tmp } from "./repo.ts";
+import { answerNeed, needs } from "../src/hub/needs.ts";
 
 /** Scripted adapter: records prompts, lets the test drive events by hand. */
 class FakeAdapter implements AgentAdapter {
@@ -1072,4 +1073,44 @@ test("firing an employee withdraws the permissions it was waiting on", async () 
   assert.equal(hub.snapshot().permissions.length, 0);
   assert.ok(events.some((ev) => ev.type === "permission_resolved" && ev.id === "p1" && ev.decision === "deny"));
   assert.throws(() => hub.answer("p1", "allow"), /unknown permission/);
+});
+
+test("a worker's own branch with work to land is a card in 待辦, even after the worker left; landing it merges it and the card goes", async () => {
+  const { hub, root, a, mika } = await makeOffice();
+  hub.assign({ assigneeId: a.id, title: "Add a changelog" });
+  writeFileSync(join(a.worktree!, "CHANGELOG.md"), "# Changes\n");
+  hub.reportDone(a.id, "added");
+  // At work, it is not finished: no card yet.
+  assert.ok(!needs(hub).some((n) => n.kind === "branch"));
+  mika.finish();
+  const card = needs(hub).find((n) => n.kind === "branch")!;
+  assert.equal(card.title, "Land Mika's work: Add a changelog");
+  assert.deepEqual(card.options, ["land"]);
+  assert.match(card.text, /CHANGELOG\.md/);
+  const branch = a.branch!;
+  // The worker leaves: the branch stays, and so does the card, read off the branch.
+  await hub.fire(a.id);
+  const kept = needs(hub).find((n) => n.kind === "branch")!;
+  assert.equal(kept.id, card.id);
+  assert.equal(kept.title, "Land Mika's work: Add a changelog");
+  await assert.rejects(answerNeed(hub, kept.id, "maybe"), /answer "land"/);
+  await answerNeed(hub, kept.id, "land");
+  assert.equal(readFileSync(join(root, "CHANGELOG.md"), "utf8"), "# Changes\n");
+  assert.ok(!git(root, ["branch", "--list", branch]).trim(), "a left worker's branch is deleted once it is in");
+  assert.ok(!needs(hub).some((n) => n.kind === "branch"));
+  assert.throws(() => hub.landBranch(root, branch), /has nothing to land/);
+});
+
+test("a worker's branch that clashes with the checkout is a card that says so and offers no land", async () => {
+  const { hub, root, a, mika } = await makeOffice();
+  hub.assign({ assigneeId: a.id, title: "Reword the readme" });
+  writeFileSync(join(a.worktree!, "README.md"), "theirs\n");
+  hub.reportDone(a.id, "done"); mika.finish();
+  writeFileSync(join(root, "README.md"), "mine\n");
+  git(root, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "mine"]);
+  assert.throws(() => hub.landBranch(root, a.branch!), /conflicts with what your checkout has now, in README\.md/);
+  const card = needs(hub).find((n) => n.kind === "branch")!;
+  assert.equal(card.title, "Cannot land Mika's work: Reword the readme");
+  assert.deepEqual(card.options, []);
+  assert.match(card.text, /clashes with what .* has now, in README\.md/);
 });
