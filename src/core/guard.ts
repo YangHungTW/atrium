@@ -1,16 +1,14 @@
 // The framework's gate before anything leaves the office's hands: landing a plan in the user's
-// checkout, opening a pull request (a push), and merging one. Whatever engine runs the flow, its
-// "done" is only its word: the hub checks for itself that it ran the gate on exactly the commit
-// that would go out and that it passed, that a review, when there is one, passed, that every
-// repository is one of the office's projects, and that the user is the one asking. An engine
-// that wants something merged gets a card for the user, never the merge (mergeRequested).
+// checkout, opening a pull request (a push), and merging one. A lead's "done" is only its word:
+// the hub checks for itself that it ran the gate on exactly the commit that would go out and that
+// it passed, that every repository is one of the office's projects, and that the user is the one asking.
 import type { GateRun } from "./types.ts";
 
 /** What the user is told, in either language the page speaks. */
 export interface Reason { en: string; zh: string }
 
 /** Who asks for the action: only the user's own press lands, pushes or merges. */
-export type Actor = "user" | "engine" | "agent";
+export type Actor = "user" | "agent";
 
 export type GuardAction = "land" | "open_pr" | "merge_pr";
 
@@ -24,8 +22,6 @@ export interface GuardFacts {
   gateRun?: Pick<GateRun, "status" | "results">;
   /** Each repository the action takes out: the commit that would go out, and what the gate ran on there. */
   repos: { root: string; commit: string | null; gated: string[]; inOffice: boolean }[];
-  /** The review's conclusion (REVIEW.md), when the engine gave one. */
-  review?: { verdict: string; summary?: string };
 }
 
 export type GuardVerdict = { ok: true } | { ok: false; reasons: Reason[] };
@@ -44,7 +40,7 @@ export function check(f: GuardFacts): GuardVerdict {
   if (f.by !== "user") {
     reasons.push({
       en: `Only you can ask for ${what.en}: the ${f.by} asked for it, and that is not enough.`,
-      zh: `只有你按下才能${what.zh}；這次是${f.by === "engine" ? "引擎" : "agent"}要求的，不算數。`,
+      zh: `只有你按下才能${what.zh}；這次是 agent 要求的，不算數。`,
     });
   }
   if (f.gate?.trim()) {
@@ -56,8 +52,8 @@ export function check(f: GuardFacts): GuardVerdict {
       });
     } else if (run.status !== "passed") {
       reasons.push({
-        en: `The gate (\`${f.gate}\`) ${run.status === "failed" ? "failed" : `is ${run.status}`} on this result, so it is not done, whatever the engine says.`,
-        zh: `關卡（\`${f.gate}\`）在這個結果上${run.status === "failed" ? "沒有通過" : run.status === "running" ? "還在跑" : "被取消了"}，所以還沒完成，不管引擎怎麼說。`,
+        en: `The gate (\`${f.gate}\`) ${run.status === "failed" ? "failed" : `is ${run.status}`} on this result, so it is not done, whatever the lead says.`,
+        zh: `關卡（\`${f.gate}\`）在這個結果上${run.status === "failed" ? "沒有通過" : run.status === "running" ? "還在跑" : "被取消了"}，所以還沒完成，不管主管怎麼說。`,
       });
     } else {
       for (const r of f.repos) {
@@ -71,13 +67,6 @@ export function check(f: GuardFacts): GuardVerdict {
         });
       }
     }
-  }
-  if (f.review && f.review.verdict.trim().toLowerCase() !== "pass") {
-    const said = f.review.summary?.trim() ? `: ${f.review.summary.trim().slice(0, 300)}` : "";
-    reasons.push({
-      en: `The review (REVIEW.md) says ${f.review.verdict}${said}. Only a review that passes lets it go out.`,
-      zh: `審查（REVIEW.md）的結論是 ${f.review.verdict}${said ? `：${f.review.summary!.trim().slice(0, 300)}` : ""}。審查通過才能送出去。`,
-    });
   }
   for (const r of f.repos) {
     if (r.inOffice) continue;
@@ -99,38 +88,4 @@ export class GuardError extends Error {
       : `Not ${what.en}:\n${reasons.map((r) => `- ${r.en}`).join("\n")}`);
     this.reasons = reasons;
   }
-}
-
-/** An engine asks for a merge: all it gets is this card for the user, who merges or does not. */
-export interface MergeAsk {
-  project: string;
-  id: string;
-  env: string;
-  url?: string;
-  /** The event's seq, so the same ask is one card however often it is read. */
-  seq: number;
-  at: number;
-  office: string;
-  /** The plan it is, when the hub has one by that id. */
-  planId?: string;
-}
-
-/** The card's title and text for a merge an engine asks for. */
-export function mergeAskCard(a: MergeAsk, zh = false): { title: string; text: string } {
-  const where = `${a.project}/${a.id}`;
-  return zh ? {
-    title: `引擎要求合併：${where}（${a.env}）`,
-    text: [
-      `Atrium：${a.office} 的引擎認為 ${where} 在 ${a.env} 可以合併了${a.url ? `（${a.url}）` : ""}。`,
-      ``,
-      `引擎不會自己合併。${a.planId ? `回答 "merge" 由辦公室合併：合併前會先確認辦公室自己跑的關卡在這個 commit 上通過、審查是 pass，而且這是這間辦公室的專案。` : `這個需求沒有對應的計畫，請到審閱頁或 PR 上看過再自己決定。`}`,
-    ].join("\n"),
-  } : {
-    title: `The engine asks to merge: ${where} (${a.env})`,
-    text: [
-      `Atrium: the engine of ${a.office} says ${where} is ready to merge in ${a.env}${a.url ? ` (${a.url})` : ""}.`,
-      ``,
-      `The engine merges nothing itself. ${a.planId ? `Answer "merge" to have the office merge it: first it checks that its own gate passed on that commit, that the review passed and that the project is this office's.` : `No plan of the office goes by that id: look at it on the review page or the pull request and decide yourself.`}`,
-    ].join("\n"),
-  };
 }

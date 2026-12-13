@@ -3,7 +3,7 @@
 // and asks the hub for everything else: the employees, the tasks, the store, running a gate's
 // command, and every git and gh action. Nothing here pushes, merges or lands.
 import type { Attachment, Employee, GateRun, Plan, PlanEvent, PlanItem, Task } from "../core/types.ts";
-import { STAGE_KINDS, type Engine, type EngineInfo, type Framework } from "../core/engine.ts";
+import type { Framework } from "../core/engine.ts";
 import { PLATFORM_LABEL } from "../hub/persona.ts";
 
 export const TERMINAL: ReadonlySet<PlanItem["status"]> = new Set(["done", "failed", "blocked", "cancelled"]);
@@ -30,12 +30,7 @@ export interface BuiltinHost extends Pick<Framework, "gate"> {
   cancelQueued(plan: Plan): void;
 }
 
-/** A method of the engine interface the built-in engine has no use for (yet). */
-export class Unsupported extends Error {
-  constructor(what: string) { super(`the built-in engine does not support ${what}`); }
-}
-
-export class BuiltinEngine implements Engine {
+export class BuiltinEngine {
   #host: BuiltinHost;
   /** Gate commands that are running, by plan id. */
   #gates = new Map<string, AbortController>();
@@ -43,21 +38,6 @@ export class BuiltinEngine implements Engine {
   constructor(host: BuiltinHost) {
     this.#host = host;
   }
-
-  // ---- the engine interface ------------------------------------------------
-  // The hub calls the flow below directly; of the interface only `info` means anything yet.
-
-  async info(): Promise<EngineInfo> {
-    return { protocol: 1, engine: "builtin", version: "1", commit: null, protocols: [1], capabilities: [], stageKinds: [...STAGE_KINDS] };
-  }
-  async status(): Promise<never> { throw new Unsupported("status"); }
-  async board(): Promise<never> { throw new Unsupported("board"); }
-  async get(): Promise<never> { throw new Unsupported("get"); }
-  async *events(): AsyncIterable<never> { throw new Unsupported("events"); }
-  async dispatch(): Promise<never> { throw new Unsupported("dispatch"); }
-  async decide(): Promise<never> { throw new Unsupported("decide"); }
-  async answer(): Promise<never> { throw new Unsupported("answer"); }
-  async report(): Promise<never> { throw new Unsupported("report"); }
 
   /** The plans whose gate command is running now. */
   get gates(): string[] {

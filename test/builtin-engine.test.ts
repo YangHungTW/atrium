@@ -4,8 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { BuiltinEngine, Unsupported, itemBody, type BuiltinHost } from "../src/engines/builtin.ts";
-import { STAGE_KINDS } from "../src/core/engine.ts";
+import { BuiltinEngine, itemBody, type BuiltinHost } from "../src/engines/builtin.ts";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import type { Employee, Plan, PlanItem } from "../src/core/types.ts";
@@ -59,18 +58,6 @@ test("the flow is in src/engines/builtin.ts; git and gh stay in the hub", () => 
   assert.match(hub, /^ {2}#schedule\(plan: Plan\): void \{\n {4}this\.#flow\(plan\)\.schedule\(plan\);\n {2}\}$/m, "the hub only hands scheduling to the engine");
   for (const name of ["landPlan(", "openPr(", "#pushPr(", "mergePr(", "followPrs(", "landDesk(", "#integrate("]) assert.ok(hub.includes(`  ${name}`), `${name} stays in the hub`);
   assert.doesNotMatch(builtin, /from "\.\.\/hub\/(git|gate)\.ts"|from "node:child_process"|tryGit|scratchWorktree|runCommand|#gh\(/, "the engine runs no git, gh or command itself");
-});
-
-test("info names the built-in engine and the seven stage kinds; what it has no use for is refused", async () => {
-  const { engine } = host();
-  const info = await engine.info();
-  assert.equal(info.engine, "builtin");
-  assert.equal(info.protocol, 1);
-  assert.deepEqual(info.stageKinds, [...STAGE_KINDS]);
-  for (const call of [() => engine.status(), () => engine.board(), () => engine.get(), () => engine.dispatch(), () => engine.decide(), () => engine.answer(), () => engine.report()]) {
-    await assert.rejects(call(), Unsupported);
-  }
-  await assert.rejects(async () => { for await (const _ of engine.events()) { /* none */ } }, /does not support events/);
 });
 
 test("schedule assigns what is ready, up to the cap; a failure blocks what rests on it; the manager hears once", () => {
@@ -205,15 +192,3 @@ test("itemBody gives a check the criteria of everything it rests on", () => {
   assert.match(body, /body of c$/);
 });
 
-test("an office that names no engine runs on the built-in one; one that names another is not run on it", () => {
-  const store = new Store(":memory:");
-  store.set("offices", [{ id: "pi", name: "Pi office", projects: [], engine: "pi-atrium" }]);
-  store.savePlan(plan([item("a", { to: "Nobody" })], { id: "main-plan", status: "proposed" }));
-  store.savePlan(plan([item("a", { to: "Nobody" })], { id: "pi-plan", status: "proposed", officeId: "pi" }));
-  const hub = new Hub({ store, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: () => { throw new Error("no agents here"); } });
-  hub.resolvePlan("main-plan", true);
-  const main = store.listPlans().find((p) => p.id === "main-plan")!;
-  assert.equal(main.items[0].status, "failed", "the built-in engine scheduled it");
-  assert.equal(main.status, "blocked");
-  assert.throws(() => hub.resolvePlan("pi-plan", true), /engine "pi-atrium"/);
-});

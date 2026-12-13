@@ -456,12 +456,6 @@ export interface Office {
   within?: string;
   /** The team is being let go: its lead was asked for the handover (that task) at this time. */
   leaving?: { at: number; taskId: string; noted?: boolean };
-  /**
-   * The engine whose flow the office runs (src/core/engine.ts): "builtin", the hub's own, when
-   * absent; otherwise an engine named in the hub's settings and run as a command
-   * (docs/engine-protocol.md).
-   */
-  engine?: string;
 }
 
 export interface PullRequest {
@@ -652,11 +646,6 @@ export interface Plan {
   branch?: string;
   repos?: string[];
   landed?: { at: number; commits: Record<string, string> };
-  /**
-   * The review's conclusion (REVIEW.md) as the office's engine gave it with the prepared pull
-   * request. Only "pass" lets the plan be landed, opened as a pull request or merged.
-   */
-  review?: { verdict: string; summary: string; at: number };
   createdAt: number;
   updatedAt: number;
 }

@@ -361,8 +361,6 @@ const I18N = (() => {
     "Memory": "記憶",
     "What {0} has learned about its own work. Whoever leads it adds to this; whoever leads it next is given it.": "{0} 對自己的工作學到的事。負責的人會往這裡加；下一位負責的人會拿到。",
     "This office": "這間辦公室",
-    "Flow engine": "流程引擎", "Built-in": "內建",
-    "Not open yet: it opens once pi-atrium has finished its engine mode. Until then this office runs on the built-in engine.": "還不能選：等 pi-atrium 完成引擎模式後開放。在那之前，這間辦公室用內建引擎。",
     "Stage {#0}/{#1}: {2}": "第 {0}/{1} 階：{2}", "Next for you: {0}": "下一個等你的：{0}", "yours": "等你",
     "Approve the plan": "核准計畫", "Gate": "關卡", "Land or open a pull request": "合併或開 PR",
 

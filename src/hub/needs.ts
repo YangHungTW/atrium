@@ -4,7 +4,6 @@
 // kept here: the list is read off the hub.
 import { handoffWhyText, type Hub } from "./hub.ts";
 import type { HandoffWhy, Plan, ReminderSettings } from "../core/types.ts";
-import { mergeAskCard } from "../core/guard.ts";
 import { gateOutdated, nothingToLand } from "./review.ts";
 
 export interface Need {
@@ -70,13 +69,6 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
     if (p.status !== "blocked") continue;
     const gate = p.gateRun?.status === "failed";
     out.push({ id: `stuck:${p.id}:${p.updatedAt}`, kind: "stuck", title: zh ? `卡住：${p.title}` : `Stuck: ${p.title}`, text: stuckCard(p, zh), options: gate ? ["rerun gate", "cancel plan"] : ["cancel plan"], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
-  }
-  // A merge an office's engine asks for: the card is all it gets; merging is the user's answer, and the guard's.
-  for (const a of hub.mergeAsks) {
-    const p = a.planId ? s.plans.find((x) => x.id === a.planId) : undefined;
-    if (p && (p.landed?.at || (p.pr && p.pr.state !== "open"))) continue; // gone out, or closed, since
-    const card = mergeAskCard(a, zh);
-    out.push({ id: p ? `pr:${p.id}:asked:${a.seq}` : `pr:asked:${a.seq}`, kind: "pr", ...card, options: p?.pr?.state === "open" ? ["merge"] : [], ...(p ? { review: `/review/${p.id}` } : {}), office: a.office, since: a.at });
   }
   for (const q of s.questions) {
     if (q.forManager) continue; // the manager answers it
