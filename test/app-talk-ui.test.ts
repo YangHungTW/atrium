@@ -218,7 +218,7 @@ test("narrower than wide, the front desk is a tab of the floor: no sheet, no scr
   // On the floor, with the hand-off box right under it.
   assert.match(APP, /const v = talking \? viewChat\(S\.chat, true\) :/);
   assert.match(APP, /<div class="col-body" id="floor"><\/div><div id="floordock"><\/div><\/section>/);
-  assert.match(APP, /onFloor \? \(filter \? h\("div", \{ class: "chathead" \}, filter\) : null\)/, "no title and no close button there: the tab says it");
+  assert.match(APP, /onFloor \? null\n/, "no title and no close button there: the tab says it");
   assert.match(APP, /\.col-body\.talk \{ padding: 0; gap: 0; overflow: hidden; \}/, "the conversation scrolls on its own");
   // openChat (⌘K, an old #ask, an old step of the history) closes what is over the page and shows the tab; wide, the middle.
   const calls: string[] = [], S: any = { focus: { kind: "person", id: "p1" } }, wide = { matches: false };
@@ -358,7 +358,7 @@ test("the conversation read further up stays where it is when the keyboard opens
 });
 
 test("the conversation starts with where every project stands, from the office's own state; a question's answers stand one to a row on its card", () => {
-  assert.match(APP, /nowStrip\(\),\n    h\("div", \{ class: "chat", id: "chatlist" \}, msgs\)/);
+  assert.match(APP, /nowStrip\(f\),\n    h\("div", \{ class: "chat", id: "chatlist" \}, msgs\)/);
   assert.match(APP, /const PLAN_NOW = \{ proposed: "計畫等你核准", gating: "跑關卡（測試）中", blocked: "計畫卡住了" \};/);
   assert.match(APP, /stacked = n\.kind === "question" \|\| n\.kind === "waiting"/);
   assert.match(APP, /\.composer:focus-within textarea \{ max-height: 84px;/, "typing keeps the box small, the conversation in sight");
@@ -411,4 +411,10 @@ test("a card's answer on its way: only the button pressed shows …, the others 
   assert.match(APP, /S\.busy = n\.id; S\.busyWith = answer; render\(\);/);
   assert.match(APP, /S\.busy === n\.id && S\.busyWith === o \? "…" : o === "delete branch"/);
   assert.match(APP, /S\.busy === n\.id && S\.busyWith === o \? "…" : o\)/);
+});
+
+test("the conversation has no row of offices: a project's line in 現況 shows only its conversation, pressed again all of it", () => {
+  assert.doesNotMatch(APP, /class: "chatfilter"/);
+  assert.match(APP, /const pick = \(id\) => \{ f\.office = f\.office === id \? null : id; render\(\); \};/);
+  assert.match(APP, /只看 \$\{only\} 的對話/);
 });

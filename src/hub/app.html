@@ -102,6 +102,7 @@ textarea { resize: vertical; min-height: 40px; }
 .bub.ask { border-color: var(--wait-line); } .choices { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; } .btn.choice { justify-content: flex-start; text-align: left; min-height: 40px; white-space: normal; border-color: var(--work); }
 .bub.ask .say { display: flex; gap: 6px; align-items: flex-end; margin-top: 4px; } .bub.ask .say textarea { flex: 1; min-width: 0; min-height: 38px; resize: vertical; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 8px 10px; font: inherit; }
 .nowstrip { flex: none; margin: 8px 14px 0; border: 1px solid var(--line2); border-radius: 10px; background: var(--card); padding: 0 12px; font-size: 13px; } .nowstrip summary { cursor: pointer; padding: 8px 0; font-weight: 600; } .nowstrip summary .dim { font-weight: 400; color: var(--muted); }
+.nowline { width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); color: inherit; font: inherit; cursor: pointer; } .nowline.on b { color: var(--accent, #5eead4); } .nowstrip summary .linkbtn { margin-left: 8px; }
 .nowline { display: grid; grid-template-columns: minmax(4em, auto) minmax(0, 1fr); gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); } .nowline b { font-weight: 600; } .nowline span { color: var(--muted); overflow-wrap: anywhere; } .nowline.waits span { color: var(--wait); }
 .owed { border: 1px solid var(--wait-line); background: var(--wait-card); border-radius: 12px; padding: 4px 8px 8px; margin: 8px 0 10px; } .owed-h { font: 600 12px var(--mono); color: var(--wait); padding: 6px 4px; display: flex; gap: 8px; align-items: center; letter-spacing: .06em; }
 .owed-h b { background: var(--wait); color: var(--bg); border-radius: 999px; padding: 0 7px; font-size: 11px; } .owedrow { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; } .owedrow + .owedrow { border-top: 1px solid var(--wait-line); padding-top: 4px; } .owedrow .report { border-bottom: 0; } .owedrow > .btn { align-self: flex-end; }
@@ -1197,12 +1198,11 @@ function viewChat(f, onFloor = false) {
   }
   if (talk.more) msgs.unshift(h("button", { class: "btn sm", style: "align-self:center", onclick: () => { f.shown += 30; render(); } }, "更早的對話"));
   if (!msgs.length) msgs.push(h("div", { class: "empty" }, h("b", {}, "還沒有對話"), "在下面的框說一件要做的事，前台和各 lead 的回覆會出現在這裡"));
-  const pick = (id, label) => h("button", { class: f.office === id ? "on" : "", onclick: () => { f.office = id; render(); } }, label);
-  const filter = talk.offices.length > 1 ? h("div", { class: "chatfilter" }, pick(null, "全部"), ...talk.offices.map((o) => pick(o.id, o.name))) : null;
+  // One project's conversation only: picked from 現況 (a project's line), not from a row of its own.
   return [
-    onFloor ? (filter ? h("div", { class: "chathead" }, filter) : null)
-      : h("div", { class: "who-head plain" }, h("div", { class: "nm" }, h("span", {}, "前台")), h("div", { class: "btns" }, closeBtn()), filter ? h("div", { class: "meta" }, filter) : h("div", { class: "meta" }, "你和前台、各 lead")),
-    nowStrip(),
+    onFloor ? null
+      : h("div", { class: "who-head plain" }, h("div", { class: "nm" }, h("span", {}, "前台")), h("div", { class: "btns" }, closeBtn()), h("div", { class: "meta" }, "你和前台、各 lead")),
+    nowStrip(f),
     h("div", { class: "chat", id: "chatlist" }, msgs),
   ];
 }
@@ -1223,14 +1223,17 @@ function nowLines() {
     const mine = S.needs.filter((n) => n.office === c.name), land = mine.filter((n) => n.kind === "land" || n.kind === "branch" || n.kind === "pr").length;
     if (land) bits.push("做完了，等你合併");
     if (mine.length - land) bits.push(`${mine.length - land} 件等你`);
-    return bits.length ? [{ name: c.name, text: bits.join(" · "), waits: mine.length > 0 }] : [];
+    return bits.length ? [{ id: c.id, name: c.name, text: bits.join(" · "), waits: mine.length > 0 }] : [];
   });
 }
-function nowStrip() {
-  const lines = nowLines();
+/** 現況: a line a project; pressing one shows only its conversation, pressing it (or 看全部) again all of it. */
+function nowStrip(f) {
+  const lines = nowLines(), only = f.office ? (S.state?.offices ?? []).find((o) => o.id === f.office)?.name ?? null : null;
+  const pick = (id) => { f.office = f.office === id ? null : id; render(); };
   return h("details", { class: "nowstrip", open: S.nowOpen ?? true, ontoggle: (e) => { S.nowOpen = e.target.open; } },
-    h("summary", {}, "現況", h("span", { class: "dim" }, lines.length ? ` · ${lines.length} 個地方有事` : " · 沒有進行中的工作")),
-    ...lines.map((l) => h("div", { class: `nowline${l.waits ? " waits" : ""}` }, h("b", {}, l.name), h("span", {}, l.text))));
+    h("summary", {}, "現況", only ? [h("span", { class: "dim" }, ` · 只看 ${only} 的對話`), h("button", { class: "linkbtn", type: "button", onclick: (e) => { e.preventDefault(); pick(null); } }, "看全部")]
+      : h("span", { class: "dim" }, lines.length ? ` · ${lines.length} 個地方有事` : " · 沒有進行中的工作")),
+    ...lines.map((l) => h("button", { type: "button", class: `nowline${l.waits ? " waits" : ""}${f.office === l.id ? " on" : ""}`, title: f.office === l.id ? "看全部的對話" : `只看 ${l.name} 的對話`, onclick: () => pick(l.id) }, h("b", {}, l.name), h("span", {}, l.text))));
 }
 /** What a view read for long is drawn from: while it is the same, news of the office does not draw it again under whoever reads or marks its text. */
 function drawnFrom(f) {
