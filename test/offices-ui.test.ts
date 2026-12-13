@@ -186,7 +186,7 @@ test("projects: GitHub not installed, not signed in, or unsure is said with the 
   assert.match(APP, /code\.cmd, pre\.cmd \{[^}]*overflow-wrap: anywhere/);
   assert.match(APP, /\.prow \.nm \{[^}]*overflow-wrap: anywhere/);
   assert.match(APP, /\.srcmode button \{[^}]*min-height: 44px/);
-  assert.match(APP, /\.src \.btn, \.src \.srcfind \{ min-height: 44px; \}/);
+  assert.match(APP, /\.src \.btn, \.src \.btn\.sm, \.src \.srcfind \{ min-height: 44px; \}/);
   assert.match(APP, /\.prow \{[^}]*min-height: 44px/);
 });
 
@@ -221,4 +221,17 @@ test("projects: a new one's name is checked as it is typed; GitHub with it is of
   assert.match(SRC, /ready \? null : status \? ghCard\(status\) : null/, "why, and what to do, next to it");
   assert.match(SRC, /"建立並指派"/);
   assert.match(SRC, /box\.addEventListener\("input", check\)/);
+});
+
+test("projects: on a phone its small buttons (重新掃描, 重新檢查, 重新整理) stay 44px high, whatever .btn.sm says there", () => {
+  // The rule that makes .btn.sm 40px on a phone, and the one of the picker: the picker's must weigh more, as order would not save it.
+  const weight = (sel: string) => [(sel.match(/#/g) ?? []).length, (sel.match(/[.:[]/g) ?? []).length, (sel.replace(/[.#:[][\w-]+/g, "").match(/[a-z]+/g) ?? []).length];
+  const phone = APP.slice(APP.indexOf("@media (max-width: 760px) {\n  .app {"));
+  assert.match(phone, /\n  \.btn\.sm \{ min-height: 40px; \}/, "the phone's rule this guards against");
+  const ours = /([^\n{}]*\.src \.btn\.sm[^{]*)\{ min-height: 44px; \}/.exec(APP);
+  assert.ok(ours, ".src .btn.sm is given 44px");
+  const sel = ours![1].split(",").map((x) => x.trim()).find((x) => x === ".src .btn.sm")!;
+  assert.ok(weight(sel).join() > weight(".btn.sm").join(), `${sel} ${weight(sel)} outweighs .btn.sm ${weight(".btn.sm")}`);
+  assert.doesNotMatch(phone, /\.src \.btn[^{]*\{[^}]*min-height: (?!44px)\d+px/, "and nothing on a phone makes them lower");
+  for (const label of ["重新掃描", "重新檢查", "重新整理"]) assert.match(SRC, new RegExp(`btn\\([^)]*"${label}"`), label);
 });

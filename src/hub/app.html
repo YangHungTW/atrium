@@ -234,7 +234,8 @@ select.pick { width: auto; min-width: 8em; min-height: 36px; }
 .src { display: flex; flex-direction: column; gap: 10px; min-width: 0; } .src h3 { margin: 0; font-size: 14px; }
 .srcmode { display: flex; gap: 6px; } .srcmode button { flex: 1 1 0; min-width: 0; min-height: 44px; border: 1px solid var(--line2); border-radius: 8px; background: var(--card2); color: var(--muted); font-size: 13.5px; padding: 0 8px; }
 .srcmode button.on { color: var(--text); border-color: var(--work); background: var(--bg); font-weight: 600; }
-.src .btn, .src .srcfind { min-height: 44px; } .src .srcfind { flex: 1 1 12em; min-width: 0; width: auto; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 0 10px; font-size: 14px; }
+/* .btn.sm too: a phone makes it 40px high (.btn.sm, 0,2,0, later); 0,3,0 here keeps it a finger high. */
+.src .btn, .src .btn.sm, .src .srcfind { min-height: 44px; } .src .srcfind { flex: 1 1 12em; min-width: 0; width: auto; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 0 10px; font-size: 14px; }
 .src .line > input:not([type=checkbox]) { flex: 1 1 12em; min-width: 0; min-height: 44px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 0 10px; font-size: 14px; }
 .prows { display: flex; flex-direction: column; max-height: 420px; overflow-y: auto; border-top: 1px solid var(--line); }
 .prow { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; min-height: 44px; padding: 6px 2px; border-bottom: 1px solid var(--line); font-size: 13.5px; cursor: pointer; min-width: 0; }
