@@ -366,3 +366,15 @@ test("what a team the front desk gave work to answers goes back to the desk, whi
   fake(desk.id).events.emit({ type: "status", status: "offline" }); await tick();
   assert.match(hub.answerUser(lead.id, "Wishlist done."), /The user has it/);
 });
+
+test("a question may come with answers to tap: kept with it, on its card, and passed on to the lead with a worker's", async () => {
+  const { hub } = company();
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  hub.askManager(desk.id, "Which project?", ["shop", "blog", " shop ", ""]);
+  const q = hub.snapshot().questions.at(-1)!;
+  assert.deepEqual(q.options, ["shop", "blog"], "said once, none empty");
+  const { needs } = await import("../src/hub/needs.ts");
+  assert.deepEqual(needs(hub).find((n) => n.id === `question:${q.id}`)!.options, ["shop", "blog"]);
+  hub.askManager(desk.id, "Open?", ["only one"]);
+  assert.equal(hub.snapshot().questions.at(-1)!.options, undefined, "one is no choice");
+});

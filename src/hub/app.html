@@ -97,6 +97,8 @@ textarea { resize: vertical; min-height: 40px; }
 .report .txt { grid-column: 3; font-size: 12.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .report .txt.do { color: var(--wait); }
 .rsec { display: flex; flex-direction: column; gap: 10px; } .rsec + .rsec { border-top: 1px solid var(--line2); padding-top: 14px; margin-top: 4px; } .rsec > .sec:first-child { font-size: 12px; color: var(--text); }
+.bub.ask { border-color: var(--wait-line); } .choices { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; } .btn.choice { justify-content: flex-start; text-align: left; min-height: 40px; white-space: normal; border-color: var(--work); }
+.bub.ask .say { display: flex; gap: 6px; align-items: flex-end; margin-top: 4px; } .bub.ask .say textarea { flex: 1; min-width: 0; min-height: 38px; resize: vertical; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 8px 10px; font: inherit; }
 .owed { border: 1px solid var(--wait-line); background: var(--wait-card); border-radius: 12px; padding: 4px 8px 8px; margin: 8px 0 10px; } .owed-h { font: 600 12px var(--mono); color: var(--wait); padding: 6px 4px; display: flex; gap: 8px; align-items: center; letter-spacing: .06em; }
 .owed-h b { background: var(--wait); color: var(--bg); border-radius: 999px; padding: 0 7px; font-size: 11px; } .owedrow { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; } .owedrow + .owedrow { border-top: 1px solid var(--wait-line); padding-top: 4px; } .owedrow .report { border-bottom: 0; } .owedrow > .btn { align-self: flex-end; }
 .conn.owed { border-color: var(--wait-line); background: var(--wait-card); } .conn.owed h3 { color: var(--wait); }
@@ -1064,6 +1066,20 @@ function viewChat(f) {
     asked: (p) => h("div", { class: "msg me", "data-asked": p.t.id }, h("div", { class: "bub" }, h("span", { class: "ro" }, `你 → ${p.name} · ${dayTime(p.at)}`),
       p.t.replyTo?.excerpt ? h("div", { class: "quoted" }, p.t.replyTo.excerpt) : null, p.text ? h("div", { class: "txt" }, p.text) : null, sentFiles(p.t.attachments, toast))),
     passed: (p) => h("div", { class: "msg passed" }, `→ ${p.name}：${p.t.title}`),
+    // An agent's question to the user: its answers as buttons, or the user's own words.
+    question: (p) => {
+      const say = h("textarea", { rows: 1, placeholder: p.q.options?.length ? "或用自己的話回答" : "你的回答", "aria-label": "回答" });
+      const send = async (text) => {
+        if (!text.trim() || S.busy) return;
+        S.busy = p.key; render();
+        try { await api("/api/needs/answer", { id: p.need ?? `question:${p.q.id}`, text: text.trim() }); toast(p.terminal ? `已在 ${p.name} 的終端機選了「${text.trim()}」` : `已回覆 ${p.name}`); } catch (e) { toast(e.message); }
+        S.busy = null; await load();
+      };
+      return h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub ask" }, h("span", { class: "ro" }, `${p.name} ${p.terminal ? "在終端機裡等你選" : "問你"} · ${dayTime(p.at)}`), p.terminal ? h("div", { class: "txt" }, p.q.text) : md(p.q.text),
+        p.q.options?.length ? h("div", { class: "choices" }, ...p.q.options.map((o) => h("button", { class: "btn sm choice", disabled: !!S.busy, onclick: () => send(o) }, o))) : null,
+        // A terminal takes only one of its own answers.
+        p.terminal ? null : h("div", { class: "say" }, say, h("button", { class: "btn sm", disabled: !!S.busy, onclick: () => send(say.value) }, "送出"))));
+    },
     relayed: (p) => h("details", { class: "msg passed relayed" }, h("summary", {}, `${p.name} 回報了，前台整理給你 · 看原文`), h("div", { class: "bub" }, answer(p.t.summary ?? ""))),
     going: (p) => h("div", { class: "msg" }, faceFor(p.t), h("button", { class: "bub", type: "button", disabled: !here.has(p.t.assigneeId), onclick: () => openPerson(p.t.assigneeId) }, h("span", { class: "ro" }, `${p.name} · ${p.t.status === "running" ? "處理中…" : "排隊中"}`))),
     answer: (p) => h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub" }, h("span", { class: "ro" }, `${p.name} · ${dayTime(p.at)}${p.about ? ` · 後續：${p.about}` : ""}`),
@@ -1072,6 +1088,12 @@ function viewChat(f) {
       replier.to === p.t.id ? replier.el : h("button", { class: "btn sm", style: "align-self:flex-start", onclick: () => { replier.to = p.t.id; replier.name = p.name; render(); replier.area.focus(); replier.el.scrollIntoView({ block: "nearest" }); } }, "回覆"))),
   };
   const msgs = talk.pieces.map((p) => draw[p.kind](p));
+  // A choice someone's CLI waits on in their terminal (read off its screen): answered here, its key pressed there.
+  const officeName = f.office ? (st.offices ?? []).find((o) => o.id === f.office)?.name : null;
+  for (const n of S.needs.filter((n) => n.kind === "waiting" && n.options?.length && (!officeName || n.office === officeName))) {
+    const who = /^waiting:([^:]+):/.exec(n.id)?.[1], m = here.get(who);
+    msgs.push(draw.question({ key: n.id, need: n.id, q: { id: n.id, text: n.text, options: n.options }, t: { id: n.id, assigneeId: who }, at: n.since, name: m?.name ?? n.title, terminal: true }));
+  }
   if (talk.more) msgs.unshift(h("button", { class: "btn sm", style: "align-self:center", onclick: () => { f.shown += 30; render(); } }, "更早的對話"));
   if (!msgs.length) msgs.push(h("div", { class: "empty" }, h("b", {}, "還沒有對話"), "在下面的框說一件要做的事，前台和各 lead 的回覆會出現在這裡"));
   const pick = (id, label) => h("button", { class: f.office === id ? "on" : "", onclick: () => { f.office = id; render(); } }, label);
@@ -1090,7 +1112,7 @@ function drawnFrom(f) {
   // What was said of it and its tags are drawn with it (a page in its frame loads again then).
   if (f?.kind === "doc") { const d = (S.docs?.list ?? []).find((x) => `${x.root ?? x.project}\n${x.path}` === f.id); return JSON.stringify([f.id, f.url, f.err, f.n, f.text !== undefined, f.comments?.length, f.sending, !!d, d?.userTags]); }
   if (f?.kind === "report") return JSON.stringify(allReports().find((x) => x.id === f.id));
-  if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
+  if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, S.busy, S.needs.filter((n) => n.kind === "waiting").map((n) => [n.id, n.options]), conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
   return null;
 }
 

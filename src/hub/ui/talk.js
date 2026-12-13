@@ -10,7 +10,8 @@ const going = (t) => t.status === "running" || t.status === "queued" || t.status
 /**
  * The conversation with everyone, or with one office (`office`, its id): the latest `shown` requests.
  * `offices`: those there is a conversation with, for choosing one. `more`: there are earlier requests.
- * A piece is { key, kind: "asked" | "passed" | "answer" | "relayed" | "going", t (its task), at, name, officeId, about? }.
+ * A piece is { key, kind: "asked" | "passed" | "answer" | "relayed" | "going" | "question", t (its task), at, name, officeId, about? };
+ * a question still open (asked of the user, not of a lead) also has `q`, and its `t` names only who asks.
  */
 export function conversation(state, { office = null, shown = 30 } = {}) {
   const emps = new Map((state.employees ?? []).map((e) => [e.id, e])), rooms = new Map((state.offices ?? []).map((o) => [o.id, o]));
@@ -40,6 +41,14 @@ export function conversation(state, { office = null, shown = 30 } = {}) {
       if (worker(f)) { add("passed", f, f.createdAt); if (going(f)) add("going", f, Infinity); }
       else if (f.createdBy === "hub") reply(f, t.title);
     }
+  }
+  // What an agent asks the user and nobody has answered yet: in the conversation, with its answers as buttons.
+  for (const q of state.questions ?? []) {
+    const e = emps.get(q.employeeId);
+    if (q.forManager || !e) continue;
+    const officeId = rooms.get(e.officeId ?? "main")?.within ?? e.officeId ?? "main";
+    if (office && officeId !== office) continue;
+    pieces.push({ key: `question:${q.id}`, kind: "question", q, t: { id: q.id, assigneeId: e.id }, at: q.createdAt, name: e.name, officeId });
   }
   return { offices, more: list.length > shown, pieces: pieces.map((p, i) => [p, i]).sort((a, b) => (a[0].at === b[0].at ? a[1] - b[1] : a[0].at - b[0].at)).map(([p]) => p) };
 }

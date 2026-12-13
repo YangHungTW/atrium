@@ -187,3 +187,16 @@ test("wide: the bar names only what is not on the screen; the middle rests on th
   assert.match(APP, /focus: S\.focus && !S\.focus\.rest \?/, "nor is it a step of the history");
   assert.match(APP, /\.focus \.x \{ display: inline-flex; \}/, "what else opens there closes, back to it");
 });
+
+test("an open question to the user is in the conversation, its answers as buttons that answer it", () => {
+  const st = { employees: [{ id: "d", name: "Dana", role: "desk", officeId: "main" }], offices: [{ id: "main", name: "Main" }], tasks: [],
+    questions: [{ id: "q1", employeeId: "d", text: "Which?", options: ["A", "B"], createdAt: 5 }, { id: "q2", employeeId: "d", text: "lead only", forManager: true, createdAt: 6 }] };
+  const c = conversation(st as any);
+  assert.deepEqual(c.pieces.map((p: any) => [p.kind, p.q?.options]), [["question", ["A", "B"]]]);
+  assert.match(APP, /api\("\/api\/needs\/answer", \{ id: p\.need \?\? `question:\$\{p\.q\.id\}`, text: text\.trim\(\) \}\)/);
+});
+
+test("a choice a terminal waits on is in the conversation too: its answers as buttons, no words of one's own", () => {
+  assert.match(APP, /S\.needs\.filter\(\(n\) => n\.kind === "waiting" && n\.options\?\.length/);
+  assert.match(APP, /p\.terminal \? null : h\("div", \{ class: "say" \}/);
+});

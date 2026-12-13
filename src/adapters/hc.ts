@@ -346,6 +346,13 @@ export class HcAdapter implements AgentAdapter {
   /** Permission prompts are answered in the terminal, by the user. */
   answer(): void {}
 
+  /** A key pressed in the terminal: the user's pick of a choice the CLI shows (read off its screen by the hub). */
+  async press(key: string): Promise<void> {
+    if (!/^(\d|enter|esc|y|n)$/.test(key)) throw new Error(`not a key the office presses: ${key}`);
+    this.#events.emit({ type: "log", message: `${this.#name}: pressing ${key} for the user` });
+    await this.#cli(["keys", this.#name, key], 15_000);
+  }
+
   /** Fired: the agent's terminal is ended and removed (its tab in the app closes with it). */
   async stop(): Promise<void> {
     this.detach();

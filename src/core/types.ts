@@ -120,6 +120,8 @@ export interface AgentAdapter {
   resumeTurn?(tag?: string): void;
   /** What the agent's terminal shows now, with some of what scrolled off above it, as text; absent: it has no terminal. */
   screen?(history?: number): Promise<string>;
+  /** Press a key in the agent's terminal ("1", "enter"): how a choice its CLI waits on is answered from the office page. */
+  press?(key: string): Promise<void>;
   /** The command, and what to add to its environment, that puts a terminal on the agent's own (keys go in, its screen comes out). */
   attach?(): { argv: string[]; env: Record<string, string> };
   /** The terminal's name where it runs (in herdr-core), to find it there. */
@@ -817,6 +819,8 @@ export interface Question {
   text: string;
   /** Routed to the manager agent; the user may still answer it. */
   forManager?: boolean;
+  /** Answers offered as buttons (2 to 5, short); any other words are an answer too. */
+  options?: string[];
   createdAt: number;
 }
 

@@ -752,7 +752,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       case "send_message": return hub.sendMessage(agentId, String(args.to ?? ""), String(args.text ?? ""));
       case "share_doc": return hub.shareDoc(agentId, String(args.path ?? ""), { note: args.note ? String(args.note) : undefined, review: args.review === true });
       case "report_done": return hub.reportDone(agentId, String(args.summary ?? ""), args.verdict ? String(args.verdict) : undefined);
-      case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""));
+      case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""), args.options);
       case "assign_task": return hub.assignTask(agentId, String(args.to ?? ""), String(args.title ?? ""), String(args.body ?? ""));
       case "answer_question": return hub.answerQuestion(agentId, String(args.question_id ?? ""), String(args.text ?? ""));
       case "answer_user": return hub.answerUser(agentId, String(args.text ?? ""), args.quiet === true, { summary: args.summary, tags: args.tags, needs: args.needs, undone: args.undone });
@@ -765,7 +765,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       case "list_routines": return hub.routinesFor(agentId);
       case "set_routine": return hub.setRoutine(agentId, String(args.office ?? ""), String(args.when ?? ""), String(args.text ?? ""), typeof args.name === "string" ? args.name : undefined);
       case "remove_routine": return hub.dropRoutine(agentId, String(args.id ?? ""));
-      case "ask_user": return hub.askManager(agentId, String(args.question ?? ""));
+      case "ask_user": return hub.askManager(agentId, String(args.question ?? ""), args.options);
       case "convene_meeting": return hub.conveneMeeting(agentId, String(args.topic ?? ""), String(args.brief ?? ""));
       case "propose": return hub.propose(agentId, String(args.text ?? ""));
       case "submit_plan": return hub.submitPlan(agentId, String(args.title ?? ""), Array.isArray(args.items) ? args.items : [], args.gate ? String(args.gate) : undefined);

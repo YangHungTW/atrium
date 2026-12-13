@@ -75,7 +75,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
   for (const q of s.questions) {
     if (q.forManager) continue; // the manager answers it
     const asker = s.employees.find((e) => e.id === q.employeeId);
-    out.push({ id: `question:${q.id}`, kind: "question", title: zh ? `${asker?.name ?? "有位 agent"} 提問` : `${asker?.name ?? "an agent"} asks`, text: q.text, options: [], office: hub.officeName(asker), since: q.createdAt });
+    out.push({ id: `question:${q.id}`, kind: "question", title: zh ? `${asker?.name ?? "有位 agent"} 提問` : `${asker?.name ?? "an agent"} asks`, text: q.text, options: q.options ?? [], office: hub.officeName(asker), since: q.createdAt });
   }
   // What one office asks of (or answers to) another and may not hand straight over: it goes nowhere until the user has read it.
   for (const r of hub.referrals) {
@@ -136,13 +136,19 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
       options: r.rules.length ? ["allow"] : [], office: o.name, since: r.at,
     });
   }
-  // The hub cannot answer a question on an agent's screen; it can only say that someone is stuck there.
+  // Someone stuck at a question in their terminal: a choice read off their screen is answered from here (its key pressed there); anything else only in the terminal.
   for (const w of hub.waiting(now)) {
     const task = s.tasks.find((t) => t.id === w.employee.currentTaskId);
     out.push({
       id: `waiting:${w.employee.id}:${w.since}`, kind: "waiting", title: zh ? `${w.employee.name} 在終端機裡等你` : `${w.employee.name} waits in its terminal`,
+      ...(w.choice ? {
+        title: zh ? `${w.employee.name} 在等你選` : `${w.employee.name} waits for your pick`,
+        text: [w.choice.question || (zh ? "它的終端機上有一個選擇在等你。" : "A choice waits for you in its terminal."), task ? (zh ? `（正在做「${task.title}」）` : `(on "${task.title}")`) : ""].filter(Boolean).join("\n"),
+        options: w.choice.choices.map((c) => c.label), office: hub.officeName(w.employee), since: w.since,
+      } : {
       text: zh ? `${w.employee.name} 已經在終端機裡等了 ${Math.max(1, Math.round((now - w.since) / 60_000))} 分鐘${task ? `，正在做「${task.title}」` : ""}。這是只有你能在那裡回答的問題（權限、選擇）：打開它的終端機回答。在那之前它的工作不會往下走。` : `${w.employee.name} has been waiting for an answer in its terminal for ${Math.max(1, Math.round((now - w.since) / 60_000))} min${task ? `, on "${task.title}"` : ""}. It is a question only you can answer there (a permission, a choice): open its tab and answer it. Nothing else of its work moves until then.`,
       options: [], office: hub.officeName(w.employee), since: w.since,
+      }),
     });
   }
   // A manager whose office has no projects can hire nobody and plan nothing, and would not say so by itself.
@@ -294,7 +300,8 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
   } else if (need.kind === "setup") {
     throw new Error("give the office its projects in its settings: there is nothing to answer here");
   } else if (need.kind === "waiting") {
-    throw new Error("answer it in the agent's own terminal: the office does not type into a question there");
+    if (!need.options.length) throw new Error("answer it in the agent's own terminal: the office read no choice off its screen");
+    await hub.pressChoice(ref.slice(0, ref.lastIndexOf(":")), text);
   } else {
     await hub.reply(ref, text, "user");
   }

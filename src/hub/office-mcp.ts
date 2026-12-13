@@ -22,6 +22,7 @@ const str = { type: "string" };
 const LIST_COLLEAGUES = { name: "list_colleagues", description: "List the other agents in this office, their platform, role, status and project.", inputSchema: { type: "object", properties: {} } };
 
 const READ_SKILL = { name: "read_skill", description: "Read one of the office's skills (how the user wants a kind of work done) before doing that kind of work. Your briefing lists them.", inputSchema: { type: "object", properties: { name: str }, required: ["name"] } };
+const OPTIONS = { type: "array", items: { type: "string" }, description: "When the answer is one of a few: 2 to 5 short answers (a few words each) shown as buttons the user taps. They can still answer in their own words. Leave out for an open question." };
 const SHARE_DOC = {
   name: "share_doc",
   description: "Show the user a document you wrote (a design, a flow, research; .html, .md, .pdf or a picture): it appears under 文件 and with your answer, and what the user says about it comes back to you. Write it in the user's documents folder as the skill write-doc says.",
@@ -83,7 +84,7 @@ const WORKER_TOOLS = [
   {
     name: "ask_manager",
     description: "Ask the manager a question when you are blocked on a decision. The answer arrives later as a new message.",
-    inputSchema: { type: "object", properties: { question: str }, required: ["question"] },
+    inputSchema: { type: "object", properties: { question: str, options: OPTIONS }, required: ["question"] },
   },
   {
     name: "propose",
@@ -191,7 +192,7 @@ const MANAGER_TOOLS = [
   {
     name: "ask_user",
     description: "Ask the human owner a question only they can answer. The answer arrives later as a new message.",
-    inputSchema: { type: "object", properties: { question: str }, required: ["question"] },
+    inputSchema: { type: "object", properties: { question: str, options: OPTIONS }, required: ["question"] },
   },
 ];
 

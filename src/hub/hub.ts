@@ -27,6 +27,7 @@ import { runCommand, type CommandResult } from "./gate.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, resolveProject, type Project } from "./projects.ts";
 import { DocShelf, typeOf } from "./docs.ts";
+import { choiceOf, type ScreenChoice } from "./choices.ts";
 import { BuiltinEngine, GATE_ID, TERMINAL, tail } from "../engines/builtin.ts";
 import { check, GuardError, type Actor, type GuardAction } from "../core/guard.ts";
 import { redact } from "./connect.ts";
@@ -231,6 +232,12 @@ export function partOf(text: string, n: number): string | undefined {
   return lines.slice(at, end < 0 ? undefined : end).join("\n").trim();
 }
 
+/** The answers an agent offers with a question: 2 to 5, each short and said once; else none. */
+export function optionsOf(v: unknown): string[] | undefined {
+  const list = [...new Set((Array.isArray(v) ? v : []).map((x) => String(x ?? "").replace(/\s+/g, " ").trim().slice(0, 60)).filter(Boolean))].slice(0, 5);
+  return list.length >= 2 ? list : undefined;
+}
+
 export class Hub {
   #opts: HubOptions;
   #events = emitter<HubEvent>();
@@ -296,6 +303,8 @@ export class Hub {
   #turnStart = new Map<string, number>();
   /** Since when an employee has been waiting in its terminal for the user. */
   #waitingSince = new Map<string, number>();
+  /** The choice an agent's CLI shows while it waits, read off its screen, to be answered from the office page. */
+  #choices = new Map<string, ScreenChoice>();
   /** Tasks the hub told to stop (they ran out of time), by task id, and when. */
   #stopping = new Map<string, number>();
   /** Verify commands that are running, by task id. */
@@ -1257,12 +1266,38 @@ export class Hub {
   }
 
   /** Who has been waiting in its terminal for the user for longer than the settings allow, and since when. */
-  waiting(now = Date.now()): { employee: Employee; since: number }[] {
+  /**
+   * Who waits in their terminal for the user: after a while, or at once when what they wait on is
+   * a choice the office read off their screen (then with it, to be answered from the page).
+   */
+  waiting(now = Date.now()): { employee: Employee; since: number; choice?: ScreenChoice }[] {
     const after = this.#settings.waitingAlertMin * 60_000;
     return [...this.#waitingSince].flatMap(([id, since]) => {
-      const e = this.#employees.get(id);
-      return e && now - since >= after ? [{ employee: e, since }] : [];
+      const e = this.#employees.get(id), choice = this.#choices.get(id);
+      return e && (choice || now - since >= after) ? [{ employee: e, since, ...(choice ? { choice } : {}) }] : [];
     });
+  }
+
+  /** Look at a waiting agent's screen for a choice its CLI shows; told to the pages when one is found or gone. */
+  async #readChoice(id: string): Promise<void> {
+    const adapter = this.#adapters.get(id);
+    if (!adapter?.screen || !adapter.press || !this.#waitingSince.has(id)) return;
+    const choice = choiceOf(await adapter.screen(0).catch(() => ""));
+    const had = JSON.stringify(this.#choices.get(id));
+    if (choice && this.#waitingSince.has(id)) this.#choices.set(id, choice); else this.#choices.delete(id);
+    if (JSON.stringify(this.#choices.get(id)) !== had) this.#events.emit({ type: "settings", settings: this.settings });
+  }
+
+  /** The user's pick of the choice an agent waits on: its key, pressed in the agent's terminal. */
+  async pressChoice(employeeId: string, label: string): Promise<void> {
+    this.#mustEmployee(employeeId);
+    const choice = this.#choices.get(employeeId), adapter = this.#adapters.get(employeeId);
+    const pick = choice?.choices.find((c) => c.label === label.trim() || c.key === label.trim());
+    if (!choice || !adapter?.press) throw new Error("it no longer waits on that choice: look at its terminal");
+    if (!pick) throw new Error(`answer one of: ${choice.choices.map((c) => c.label).join(" / ")}`);
+    this.#choices.delete(employeeId);
+    await adapter.press(pick.key);
+    setTimeout(() => void this.#readChoice(employeeId), 1500); // a second question may follow
   }
 
   on(listener: (e: HubEvent) => void) {
@@ -3121,23 +3156,24 @@ Do not ask for it again unless something has changed.` });
   }
 
   /** A worker's question goes to the manager agent if there is one, otherwise to the user. */
-  askManager(employeeId: string, question: string): string {
+  askManager(employeeId: string, question: string, options?: unknown): string {
     const from = this.#mustEmployee(employeeId);
     const m = this.managerOf(from.officeId);
+    const offered = optionsOf(options);
     if (!m || from.role !== "worker" || m.status === "error" || m.status === "offline") {
-      this.#ask(employeeId, question);
+      this.#ask(employeeId, question, false, offered);
       return "The user has been asked; you will receive the answer as a new message. Finish your reply and stop.";
     }
-    const q = this.#ask(employeeId, question, true);
+    const q = this.#ask(employeeId, question, true, offered);
     this.assign({
       assigneeId: m.id, title: `Question from ${from.name}`, createdBy: from.id,
-      body: `# Question from ${from.name} (${PLATFORM_LABEL[from.platform]})\nquestion_id: ${q.id}\n\n${question}\n\nAnswer with answer_question, or ask_user if only the user can decide.`,
+      body: `# Question from ${from.name} (${PLATFORM_LABEL[from.platform]})\nquestion_id: ${q.id}\n\n${question}${offered ? `\n\nThe answers ${from.name} offers: ${offered.map((o) => `"${o}"`).join(", ")}` : ""}\n\nAnswer with answer_question, or ask_user (with the options, when they still fit) if only the user can decide.`,
     });
     return `${m.name} (the manager) has been asked; you will receive the answer as a new message. Finish your reply and stop.`;
   }
 
-  #ask(employeeId: string, text: string, forManager = false): Question {
-    const q: Question = { id: randomUUID(), employeeId, text, forManager, createdAt: Date.now() };
+  #ask(employeeId: string, text: string, forManager = false, options?: string[]): Question {
+    const q: Question = { id: randomUUID(), employeeId, text, forManager, ...(options ? { options } : {}), createdAt: Date.now() };
     this.#questions.set(q.id, q);
     this.#opts.store.saveQuestion(q);
     this.#events.emit({ type: "question", question: q });
@@ -3526,9 +3562,13 @@ Do not ask for it again unless something has changed.` });
       // Time spent waiting for the user in the terminal is the user's, not the task's.
       const since = this.#waitingSince.get(employeeId);
       // A CLI that never gets past starting is at a question of its own (trust this folder?) that the terminal cannot tell from loading.
-      if (event.status === "waiting" || event.status === "starting") { if (since === undefined) this.#waitingSince.set(employeeId, Date.now()); }
-      else if (since !== undefined) {
+      if (event.status === "waiting" || event.status === "starting") {
+        if (since === undefined) this.#waitingSince.set(employeeId, Date.now());
+        // A menu takes a moment to be drawn; a CLI starting may come to its question later.
+        for (const ms of [800, 5000]) setTimeout(() => void this.#readChoice(employeeId), ms).unref?.();
+      } else if (since !== undefined) {
         this.#waitingSince.delete(employeeId);
+        this.#choices.delete(employeeId);
         const start = this.#turnStart.get(employeeId);
         if (start !== undefined) this.#turnStart.set(employeeId, start + Date.now() - since);
       }
