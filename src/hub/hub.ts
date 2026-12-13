@@ -246,6 +246,8 @@ export class Hub {
   #refusals: Refusal[] = [];
   /** The last thing each employee said during its current task; the fallback summary when it ends without report_done. */
   #lastText = new Map<string, string>();
+  /** A worker's report on its way to its manager, by the task that carries it: who reported, and what, for when the manager never answers it. */
+  #relays = new Map<string, { worker: string; summary?: string; status: string }>();
   /** What was said in words, oldest first: the newest SAID_KEEP of the whole office, also in the store. */
   #said: Said[] = [];
   /** Workers whose words are for the user to read: the user gave them their work or spoke to them. */
@@ -3094,10 +3096,28 @@ Do not ask for it again unless something has changed.` });
     const worker = this.#employees.get(task.assigneeId);
     const m = worker && this.managerOf(worker.officeId);
     if (!m || task.createdBy !== m.id || !worker || task.planId) return; // plan items report as one message when the plan ends
-    this.assign({
+    const relay = this.assign({
       assigneeId: m.id, title: `Report from ${worker.name}: ${task.title}`, createdBy: "hub", forTask: task.forTask ?? null, attachments: task.attachments,
       body: `# Report from ${worker.name} (${PLATFORM_LABEL[worker.platform]})\nTask "${task.title}" ended with status: ${task.status}.\n${task.summary ? `Summary: ${task.summary}` : "No summary was given."}${worker.branch && worker.unlanded ? `\nThe changes are on ${worker.name}'s branch ${worker.branch} (${worker.unlanded} commit(s) not in the user's checkout; read them with git -C ${worker.cwd} diff HEAD...${worker.branch}). The user lands them (POST /api/land with this worker's id); tell them so.` : ""}${this.#owed(task.forTask)}`,
     });
+    this.#relays.set(relay.id, { worker: worker.name, summary: task.summary, status: task.status });
+  }
+
+  /**
+   * A worker's report the manager did not take (its turn failed: the prompt never went in, it
+   * stopped, it was given up on) while the user waits for it: the user hears so, with what the
+   * worker reported, rather than nothing.
+   */
+  #relayLost(lead: Employee, task: Task): void {
+    const r = this.#relays.get(task.id);
+    if (!r || task.status === "running" || task.status === "queued") return;
+    this.#relays.delete(task.id);
+    if (task.status !== "failed" || !task.forTask) return;
+    const zh = this.settings.language === "zh-TW";
+    const said = r.summary?.trim() || (zh ? "（沒有寫摘要）" : "(no summary was given)");
+    this.#note({ employeeId: lead.id, taskId: task.forTask, toUser: true, text: zh
+      ? `${lead.name} 沒有收到 ${r.worker} 的回報，所以沒有整理給你。以下是 ${r.worker} 的原話（狀態：${r.status}）：\n\n${said}`
+      : `${lead.name} did not get ${r.worker}'s report, so it was not summed up for you. What ${r.worker} reported (${r.status}):\n\n${said}` });
   }
 
   // ---- internals --------------------------------------------------------
@@ -3145,6 +3165,7 @@ Do not ask for it again unless something has changed.` });
       // Dropped because the task ended meanwhile, or the employee is on other work by now: nothing of this task's to undo.
       if (err?.name === "PromptDropped" || e.currentTaskId !== next.id || this.#swapping.has(employeeId) || this.#adapters.get(employeeId) !== adapter) return;
       this.#updateTask(next, { status: "failed", summary: err.message });
+      this.#relayLost(e, next);
       e.currentTaskId = undefined;
       this.#turnStart.delete(employeeId);
       this.#setStatus(employeeId, "error", err.message);
@@ -3479,6 +3500,7 @@ Do not ask for it again unless something has changed.` });
       const meeting = this.#meetings.get(task.meetingId);
       if (meeting?.status === "collecting") this.#closeMeetingIfDone(meeting);
     } else if (task) this.#reportToManager(task);
+    if (task) this.#relayLost(e, task);
     this.#pumpAll();
   }
 

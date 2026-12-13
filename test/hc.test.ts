@@ -63,11 +63,12 @@ if (cmd === "run") {
   else { t.status.state = "working"; t.busy = 2; t.last = rest[1]; t.hold = Boolean(t.holdOn && rest[1].includes(t.holdOn)); save(); out({ sent: true, turn: t.turn ?? 0 }); }
 } else if (cmd === "read") {
   const t = st.terminals[rest.at(-1)];
-  process.stdout.write("  # Rules\\n  be brief\\n" + (t && t.last && !t.held ? "  " + t.last + "\\n" : "") + "\\n● Called 2 MCP tools (office/list_projects)\\n" + ((t && t.replies && Object.entries(t.replies).find(([k]) => String(t.last ?? "").includes(k)) || [0, "• Did the work."])[1]) + "\\n\\n────────\\n› " + (t && t.held ? t.held : "Ask Codex to do anything") + "\\n────────\\n? for shortcuts\\n");
+  process.stdout.write("  # Rules\\n  be brief\\n" + (t && t.survey ? "How's the CLI experience so far? [1] Good [2] Fine [0] Skip\\n" : "") + (t && t.last && !t.held ? "  " + t.last + "\\n" : "") + "\\n● Called 2 MCP tools (office/list_projects)\\n" + ((t && t.replies && Object.entries(t.replies).find(([k]) => String(t.last ?? "").includes(k)) || [0, "• Did the work."])[1]) + "\\n\\n────────\\n› " + (t && t.held ? t.held : "Ask Codex to do anything") + "\\n────────\\n? for shortcuts\\n");
 }
 else if (cmd === "keys") {
   const t = st.terminals[rest[0]];
   if (t && t.held && rest[1] === "enter") { t.held = undefined; t.status.state = "working"; t.busy = 2; }
+  if (t && t.survey && rest[1] === "0") t.survey = false;
   save(); out({});
 }
 else if (cmd === "kill") { const t = st.terminals[rest[0]]; if (t) { t.state = "finished"; t.status = null; } save(); out({}); }
@@ -218,6 +219,41 @@ test("an agent that reads a prompt for a while before it shows work is not taken
   assert.equal(events.filter((e) => e.type === "done").length, 1);
   assert.equal((events.find((e) => e.type === "text") as { text: string }).text, "• Did the work.", "no rules, no prompt, no tool notes, no frame");
   assert.equal(h.calls().filter((c) => c.args[0] === "send").length, 1, "the prompt was on the screen: not sent twice");
+  a.detach();
+});
+
+test("prompts that end alike: one not taken is still sent again, and a turn it never worked on fails without the last turn's words", async () => {
+  const dir = tmp(), h = fakeHc(dir);
+  const a = new HcAdapter("agy", { app: false, bin: h.bin, dir, pollMs: 20, resendMs: 150, quietMs: 600 });
+  const events: AgentEvent[] = [];
+  a.on((e) => events.push(e));
+  await a.start(options("/work/demo"));
+  const LANG = "Language: the user reads Traditional Chinese";
+  await a.prompt(`# Instruction from the user\nPull it\n\n${LANG}`);
+  await until(() => events.some((e) => e.type === "done"));
+  const first = events.length;
+  h.set("kai-fa6592", { deaf: 9 }); // the old prompt, ending the same way, stays on the screen
+  await a.prompt(`# Report from Sora (Antigravity)\nDone.\n\n${LANG}`);
+  await until(() => events.slice(first).some((e) => e.type === "done"), 10_000);
+  const after = events.slice(first);
+  assert.equal(h.calls().filter((c) => c.args[0] === "send").length, 3, "sent again once");
+  assert.equal((after.find((e) => e.type === "done") as { stopReason: string }).stopReason, "failed");
+  assert.ok(!after.some((e) => e.type === "text"), "no words of the turn before");
+  assert.ok(after.some((e) => e.type === "log" && /never took the prompt/.test(e.message)));
+  a.detach();
+});
+
+test("Antigravity's survey on the screen is put away (0) before a prompt goes in", async () => {
+  const dir = tmp(), h = fakeHc(dir);
+  const a = new HcAdapter("agy", { app: false, bin: h.bin, dir, pollMs: 20 });
+  const events: AgentEvent[] = [];
+  a.on((e) => events.push(e));
+  await a.start(options("/work/demo"));
+  h.set("kai-fa6592", { survey: true });
+  await a.prompt("# Instruction from the user\nHi");
+  const calls = h.calls(), keys = calls.findIndex((c) => c.args[0] === "keys" && c.args[2] === "0"), send = calls.findIndex((c) => c.args[0] === "send");
+  assert.ok(keys >= 0 && keys < send, "0 first, then the prompt");
+  assert.equal(h.state().terminals["kai-fa6592"].survey, false);
   a.detach();
 });
 

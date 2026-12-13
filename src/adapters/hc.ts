@@ -61,8 +61,19 @@ const CHROME = [
   /\? for shortcuts|esc to interrupt|bypass permissions|shift\+tab to cycle/i,
   /^\s*[●○]\s+(Thought|Explored|Called|Ran|Read|Edited|Searched|Listed|Wrote)\b/,
 ];
-/** The piece of a prompt to look for on a screen: the start of its last line (a long line is wrapped). */
-const markOf = (text: string) => (text.split("\n").map((l) => l.trim()).filter(Boolean).at(-1) ?? "").slice(0, 24);
+/**
+ * The piece of a prompt to look for on a screen: the start of its first line (a long line is
+ * wrapped). Not its last: the hub ends every prompt with the same lines (the language the user
+ * reads), so a last line would be found in any prompt the agent was ever given.
+ */
+export const markOf = (text: string) => (text.split("\n").map((l) => l.trim()).find(Boolean) ?? "").slice(0, 40);
+/** The start of a prompt's last line, where it ends on a screen. */
+const lastLineOf = (text: string) => (text.split("\n").map((l) => l.trim()).filter(Boolean).at(-1) ?? "").slice(0, 24);
+/** A question of the agent's own on its screen that takes a typed prompt as its answer, and the key that puts it away. */
+const ASIDES: { re: RegExp; key: string }[] = [
+  // Antigravity's survey: "How's the CLI experience so far? [1] Good … [0] Skip".
+  { re: /How's the CLI experience so far\?[\s\S]*\[0\]\s*Skip/i, key: "0" },
+];
 
 /** A line of the agent's input box with something in it (`> text`, `❯ [Pasted text #3 +40 lines]`): what it holds. */
 const INPUT_LINE = /^\s*[│┃|]?\s*[>❯›]\s+(\S.*?)\s*[│┃|]?\s*$/;
@@ -251,6 +262,8 @@ export class HcAdapter implements AgentAdapter {
       if (Date.now() > busyEnd) throw new Error(`${this.#name} is still busy with its turn before`);
       await wait();
     }
+    // A survey of the agent's own would take the prompt as its answer: put away first.
+    await this.#putAside().catch(() => {});
     // hc refuses to type into a question on the agent's screen (the text would answer it):
     // wait until the user has answered in Herdr.
     const end = Date.now() + (this.#opts.readyMs ?? 10 * 60_000);
@@ -294,6 +307,16 @@ export class HcAdapter implements AgentAdapter {
       await this.#pressEnter();
       turn.at = Date.now();
     }
+  }
+
+  /** A survey or notice of the agent's own on its screen (ASIDES), answered with the key that puts it away. */
+  async #putAside(): Promise<void> {
+    const screen = (await this.#screen(0)).slice(-20).join("\n");
+    const aside = ASIDES.find((a) => a.re.test(screen));
+    if (!aside) return;
+    this.#events.emit({ type: "log", message: `${this.#name} shows a question of its own; answering ${aside.key} to put it away` });
+    await this.#cli(["keys", this.#name, aside.key], 15_000);
+    await new Promise((r) => setTimeout(r, Math.min(this.#opts.pollMs ?? 1500, 1000)));
   }
 
   /** The prompt left in the agent's input box, submitted. */
@@ -413,6 +436,14 @@ export class HcAdapter implements AgentAdapter {
       }
       if (turn && status === "idle" && (worked || quiet > (this.#opts.quietMs ?? 300_000))) {
         this.#turn = undefined;
+        // Given up on without the agent ever working: it never took the prompt. Its screen holds
+        // only what it said before, which is no answer to this one; the turn failed.
+        if (!worked) {
+          this.#events.emit({ type: "log", message: `${this.#name} never took the prompt; giving the turn up` });
+          this.#emitStatus(status);
+          this.#events.emit({ type: "done", stopReason: "failed", ...forOf(turn) });
+          return;
+        }
         const last = await this.#lastWords(turn.text).catch(() => "");
         if (last) this.#events.emit({ type: "text", text: last, ...forOf(turn) });
         this.#emitStatus(status);
@@ -438,7 +469,10 @@ export class HcAdapter implements AgentAdapter {
   async #lastWords(prompt?: string): Promise<string> {
     const all = await this.#screen(240);
     // What came after the prompt is the answer; without the prompt in sight, the end of the screen.
-    const mark = prompt ? markOf(prompt) : "", at = mark ? all.findLastIndex((l) => l.includes(mark)) : -1;
+    // Found by its first line, which is its own; it ends at its last line, the first after that (the same lines end every prompt).
+    const mark = prompt ? markOf(prompt) : "", start = mark ? all.findLastIndex((l) => l.includes(mark)) : -1;
+    const tail = prompt ? lastLineOf(prompt) : "", end = start >= 0 && tail ? all.findIndex((l, i) => i >= start && l.includes(tail)) : -1;
+    const at = end >= 0 ? end : start;
     const lines = (at >= 0 ? all.slice(at + 1) : all.slice(-30)).filter((l) => !CHROME.some((re) => re.test(l)));
     return lines.slice(-60).join("\n").trim();
   }

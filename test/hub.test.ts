@@ -209,6 +209,30 @@ test("instruct goes to the manager, who delegates with assign_task and gets a re
   assert.equal(hub.snapshot().tasks.filter((t) => t.title.startsWith("Report from")).length, 1);
 });
 
+test("a worker's report the manager never takes, while the user waits: the user hears so, with what the worker reported", async () => {
+  const { hub, adapters } = makeHub();
+  const m = await hub.hire({ platform: "agy", cwd: "/tmp", role: "manager", name: "Yusuf" });
+  const w = await hub.hire({ platform: "agy", cwd: "/tmp", name: "Sora" });
+  const [mgr, worker] = adapters, said: any[] = [];
+  hub.on((e: any) => { if (e.type === "said") said.push(e.said); });
+  const instruction = hub.instruct("Pull pi-atrium and sum up the flow");
+  assert.match(hub.assignTask(m.id, "Sora", "Pull and sum up", "pull, then sum up"), /Assigned/);
+  mgr.finish();
+  hub.reportDone(w.id, "pulled to 91bb877; the flow has six stages");
+  worker.finish();
+  const report = hub.snapshot().tasks.find((t) => t.title.startsWith("Report from Sora"))!;
+  assert.equal(report.status, "running");
+  mgr.finish("failed"); // its prompt never went in: the adapter gave the turn up
+  assert.equal(hub.snapshot().tasks.find((t) => t.id === report.id)!.status, "failed");
+  const told = said.filter((x) => x.toUser && x.taskId === instruction.id).at(-1);
+  assert.match(told.text, /Yusuf did not get Sora's report/);
+  assert.match(told.text, /pulled to 91bb877; the flow has six stages/);
+  // A report the manager answers says nothing more.
+  const before = said.length;
+  hub.assignTask(m.id, "Sora", "Again", "again"); worker.finish(); mgr.finish();
+  assert.ok(!said.slice(before).some((x) => /did not get/.test(x.text)));
+});
+
 test("a worker's ask_manager is routed to the manager agent, who answers with answer_question", async () => {
   const { hub, adapters, events } = makeHub();
   const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
