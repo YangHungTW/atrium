@@ -1898,6 +1898,42 @@ export class Hub {
     }
   }
 
+  /** Branches given to a team to resolve (`<root>\n<branch>` → the request's task), so 解衝突 is pressed once. */
+  #resolving = new Map<string, string>();
+  /** The request a clashing branch was given to a team with, while it is under way. */
+  resolvingOf(root: string, branch: string): Task | undefined {
+    const t = this.#tasks.get(this.#resolving.get(`${root}\n${branch}`) ?? "");
+    return t && (t.status === "queued" || t.status === "running") ? t : undefined;
+  }
+
+  /**
+   * The user pressed 解衝突 on a worker's branch that clashes with the checkout: its office's lead
+   * (or the front desk, when the office has no lead) is asked to have a worker merge it into what the
+   * project has now and resolve the clash. The result is that worker's branch, landed from 待辦 as any.
+   */
+  resolveBranch(root: string, branch: string): Task {
+    this.#branches = undefined;
+    const b = this.deskBranches.find((x) => x.root === root && x.branch === branch);
+    if (!b) throw new Error(`${branch} has nothing to land in ${root}`);
+    if (!b.clash.length) throw new Error(`${branch} does not clash with the checkout: land it instead`);
+    const under = this.resolvingOf(root, branch);
+    if (under) throw new Error(`${branch} is being resolved already (${under.assigneeName ?? "a team"} has it)`);
+    const office = this.#offices.get(b.officeId);
+    const text = [
+      `The user pressed 解衝突 (resolve the conflicts) in 待辦 for work ${b.name} did outside a plan.`,
+      `Branch ${branch} in ${root} has ${b.ahead} commit(s) the checkout does not have, and clashes with what the checkout has now in: ${b.clash.join(", ")}.`,
+      ...b.subjects.map((s) => `- ${s}`),
+      ``,
+      `Have a worker bring it in: in their own worktree (the branch is in the same repository) run \`git merge --no-ff --no-commit ${branch}\`, resolve the conflicts so that what the branch set out to do and what the checkout has since both hold, and run the project's checks. The hub commits the turn, the merge with it; the worker's branch then waits in 待辦 for the user to land, and ${branch} is in it.`,
+      `If the work is no longer wanted (the project already does it another way, or it is out of date), do not merge it: tell the user so, and that they can dismiss the card.`,
+    ].join("\n");
+    const lead = office && this.managerOf(office.id);
+    const t = this.instruct(text, lead ? office!.name : undefined);
+    this.#resolving.set(`${root}\n${branch}`, t.id);
+    this.#branchesMoved();
+    return t;
+  }
+
   #refreshUnlanded(): void {
     for (const [id, desk] of this.#desks) {
       const e = this.#employees.get(id);

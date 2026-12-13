@@ -169,13 +169,22 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
     const head = b.subjects[0] ?? b.branch;
     // Clashing with the checkout: a land would only be refused, so the card says so and offers none.
     if (b.clash.length) {
+      const under = hub.resolvingOf(b.root, b.branch);
+      if (under) {
+        out.push({
+          id: `branch:${b.root}\n${b.branch}`, kind: "branch", branch: { root: b.root, branch: b.branch }, office, options: [],
+          title: zh ? `解衝突中：${b.name} 的工作` : `Resolving: ${b.name}'s work`,
+          text: zh ? `${under.assigneeName ?? "團隊"} 正在把分支 ${b.branch} 合進現在的內容、解決衝突（${b.clash.join("、")}）。好了之後會出現一張可以合併的卡。` : `${under.assigneeName ?? "The team"} is merging ${b.branch} into what the project has now and resolving the conflicts (${b.clash.join(", ")}). A card to land it comes when it is done.`,
+        });
+        continue;
+      }
       out.push({
-        id: `branch:${b.root}\n${b.branch}`, kind: "branch", branch: { root: b.root, branch: b.branch }, office, options: [],
+        id: `branch:${b.root}\n${b.branch}`, kind: "branch", branch: { root: b.root, branch: b.branch }, office, options: ["resolve"],
         title: zh ? `合併不了 ${b.name} 的工作：${head}` : `Cannot land ${b.name}'s work: ${head}`,
         text: clip([
           zh ? `${b.name} 在計畫之外做的工作（分支 ${b.branch}，${b.ahead} 個 commit）和 ${b.root} 現在的內容衝突，衝突的檔案：${b.clash.join("、")}。` : `Work ${b.name} did outside a plan (branch ${b.branch}, ${b.ahead} commit(s)) clashes with what ${b.root} has now, in ${b.clash.join(", ")}.`,
           "", ...b.subjects.map((s) => `• ${s}`),
-          "", zh ? "多半是專案已經往前走了的舊工作。還要的話，請那個團隊照現在的內容重做；不要的話，略過這張卡（分支留著，不會刪）。" : "Most often old work the project has moved past. If it is still wanted, ask its team to redo it on what the project has now; if not, dismiss this card (the branch stays).",
+          "", zh ? "多半是專案已經往前走了的舊工作。還要的話，按「解衝突」交給那個團隊：他們把它合進現在的內容、解決衝突，好了之後會出現一張可以合併的卡。不要的話，略過這張卡（分支留著，不會刪）。" : `Most often old work the project has moved past. If it is still wanted, answer "resolve": its team merges it into what the project has now and resolves the conflicts, and a card to land it comes when that is done. If not, dismiss this card (the branch stays).`,
         ].join("\n")),
       });
       continue;
@@ -326,8 +335,10 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
     const t = text.trim();
     hub.allowRefused(ref, /^(allow|允許|放行|yes|ok|好)$/i.test(t) ? undefined : t.split("\n"));
   } else if (need.kind === "branch") {
-    if (!LAND.includes(text.trim().toLowerCase())) throw new Error(`answer "land" to merge it into the checkout, or dismiss it`);
-    hub.landBranch(need.branch!.root, need.branch!.branch);
+    const t = text.trim().toLowerCase();
+    if (need.options.includes("resolve") && /^(resolve|解衝突)$/.test(t)) hub.resolveBranch(need.branch!.root, need.branch!.branch);
+    else if (need.options.includes("land") && LAND.includes(t)) hub.landBranch(need.branch!.root, need.branch!.branch);
+    else throw new Error(need.options.includes("resolve") ? `answer "resolve" to have its team resolve the conflicts, or dismiss it` : need.options.length ? `answer "land" to merge it into the checkout, or dismiss it` : "its team is on it: a card to land it comes when that is done");
   } else if (need.kind === "doc") {
     const { root, path } = need.doc!, t = text.trim();
     if (!/^(seen|看過|看完|ok|好)$/i.test(t)) hub.commentDoc(root, path, t);

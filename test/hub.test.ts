@@ -1111,6 +1111,16 @@ test("a worker's branch that clashes with the checkout is a card that says so an
   assert.throws(() => hub.landBranch(root, a.branch!), /conflicts with what your checkout has now, in README\.md/);
   const card = needs(hub).find((n) => n.kind === "branch")!;
   assert.equal(card.title, "Cannot land Mika's work: Reword the readme");
-  assert.deepEqual(card.options, []);
+  assert.deepEqual(card.options, ["resolve"]);
   assert.match(card.text, /clashes with what .* has now, in README\.md/);
+  // 解衝突: the office's lead is asked to have it merged into what the project has now; pressed once.
+  await answerNeed(hub, card.id, "resolve");
+  const asked = hub.snapshot().tasks.at(-1)!;
+  assert.equal(asked.assigneeId, hub.managerOf(a.officeId ?? "main")!.id);
+  assert.match(asked.body, new RegExp(`git merge --no-ff --no-commit ${a.branch!.replace(/\//g, "\\/")}`));
+  assert.match(asked.body, /README\.md/);
+  const busy = needs(hub).find((n) => n.kind === "branch")!;
+  assert.equal(busy.title, "Resolving: Mika's work");
+  assert.deepEqual(busy.options, []);
+  assert.throws(() => hub.resolveBranch(root, a.branch!), /being resolved already/);
 });
