@@ -1085,7 +1085,7 @@ test("a worker's own branch with work to land is a card in 待辦, even after th
   mika.finish();
   const card = needs(hub).find((n) => n.kind === "branch")!;
   assert.equal(card.title, "Land Mika's work: Add a changelog");
-  assert.deepEqual(card.options, ["land"]);
+  assert.deepEqual(card.options, ["land", "judge"], "still here: not deleted from a card");
   assert.match(card.text, /CHANGELOG\.md/);
   const branch = a.branch!;
   // The worker leaves: the branch stays, and so does the card, read off the branch.
@@ -1111,7 +1111,7 @@ test("a worker's branch that clashes with the checkout is a card that says so an
   assert.throws(() => hub.landBranch(root, a.branch!), /conflicts with what your checkout has now, in README\.md/);
   const card = needs(hub).find((n) => n.kind === "branch")!;
   assert.equal(card.title, "Cannot land Mika's work: Reword the readme");
-  assert.deepEqual(card.options, ["resolve"]);
+  assert.deepEqual(card.options, ["resolve", "judge"], "the worker is still here: their branch is not deleted from a card");
   assert.match(card.text, /clashes with what .* has now, in README\.md/);
   // 解衝突: the office's lead is asked to have it merged into what the project has now; pressed once.
   await answerNeed(hub, card.id, "resolve");
@@ -1122,5 +1122,30 @@ test("a worker's branch that clashes with the checkout is a card that says so an
   const busy = needs(hub).find((n) => n.kind === "branch")!;
   assert.equal(busy.title, "Resolving: Mika's work");
   assert.deepEqual(busy.options, []);
-  assert.throws(() => hub.resolveBranch(root, a.branch!), /being resolved already/);
+  assert.throws(() => hub.resolveBranch(root, a.branch!), /with its team already/);
+});
+
+test("a left worker's branch: the team judges it without changing anything, then the user deletes it, and where it pointed is kept", async () => {
+  const { hub, root, a, mika, mgr, store } = await makeOffice() as any;
+  hub.assign({ assigneeId: a.id, title: "Try a theme" });
+  writeFileSync(join(a.worktree!, "THEME.md"), "dark\n");
+  hub.reportDone(a.id, "done"); mika.finish();
+  const branch = a.branch!, tip = git(root, ["rev-parse", branch]).trim();
+  await hub.fire(a.id);
+  const card = needs(hub).find((n: any) => n.kind === "branch")!;
+  assert.deepEqual(card.options, ["land", "judge", "delete branch"]);
+  await answerNeed(hub, card.id, "judge");
+  const asked = hub.snapshot().tasks.at(-1)!;
+  assert.match(asked.body, /judge work Mika did outside a plan[\s\S]*Change nothing/);
+  const busy = needs(hub).find((n: any) => n.kind === "branch")!;
+  assert.equal(busy.title, "Being judged: Mika's work");
+  assert.deepEqual(busy.options, []);
+  await assert.rejects(answerNeed(hub, busy.id, "delete branch"), /its team has it/);
+  await new Promise((r) => setTimeout(r, 20)); mgr.finish(); await new Promise((r) => setTimeout(r, 20));
+  const back = needs(hub).find((n: any) => n.kind === "branch")!;
+  assert.deepEqual(back.options, ["land", "judge", "delete branch"], "judged: the buttons are back");
+  await answerNeed(hub, back.id, "delete branch");
+  assert.ok(!git(root, ["branch", "--list", branch]).trim());
+  assert.ok(!needs(hub).some((n: any) => n.kind === "branch"));
+  assert.ok(git(root, ["cat-file", "-t", tip]).trim() === "commit", "the commit is still there to make the branch again");
 });

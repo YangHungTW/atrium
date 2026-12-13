@@ -10,9 +10,9 @@ export const KIND = {
   branch: ["ready to land", "c-check"],
 };
 /** The answers a card offers, as the buttons say them. */
-export const ANSWER = { seen: "Seen", approve: "Approve", reject: "Reject", land: "Land", resolve: "Resolve conflicts", "open pr": "Open PR", merge: "Merge", "rerun gate": "Rerun gate", "cancel plan": "Cancel plan", "leave on branch": "Leave on branch" };
+export const ANSWER = { seen: "Seen", approve: "Approve", reject: "Reject", land: "Land", resolve: "Resolve conflicts", judge: "Ask the team", "delete branch": "Delete branch", "open pr": "Open PR", merge: "Merge", "rerun gate": "Rerun gate", "cancel plan": "Cancel plan", "leave on branch": "Leave on branch" };
 /** Answers that undo or turn something down: drawn as danger. */
-export const DANGER = new Set(["reject", "cancel plan"]);
+export const DANGER = new Set(["reject", "cancel plan", "delete branch"]);
 /** Cards about someone stuck until the user answers: drawn red. */
 export const URGENT = new Set(["question", "waiting", "stuck"]);
 

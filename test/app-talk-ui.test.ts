@@ -398,3 +398,11 @@ test("a worker's branch: 可以合併 when it can land, 有衝突 when it offers
   assert.deepEqual(kindOf({ kind: "branch", options: ["resolve"] }), ["Conflicts", "c-wait"]);
   assert.deepEqual(kindOf({ kind: "branch", options: [] }), ["Conflicts", "c-wait"]);
 });
+
+test("deleting a worker's branch from its card is asked once more, in place", async () => {
+  assert.match(APP, /if \(answer === "delete branch" && S\.sureDel !== n\.id\) \{ S\.sureDel = n\.id; render\(\); return; \}/);
+  assert.match(APP, /o === "delete branch" && S\.sureDel === n\.id \? tr\("Delete it for good\?"\)/);
+  const { DANGER, ANSWER } = await import("../src/hub/ui/needs.js");
+  assert.ok(DANGER.has("delete branch"));
+  assert.equal(ANSWER.judge, "Ask the team");
+});

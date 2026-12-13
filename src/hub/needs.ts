@@ -167,24 +167,28 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
     if (b.working) continue;
     const office = hub.offices.find((o) => o.id === b.officeId)?.name ?? "";
     const head = b.subjects[0] ?? b.branch;
+    // With its team (to resolve, or to judge): no button until they are done, so it is asked once.
+    const under = hub.resolvingOf(b.root, b.branch);
+    if (under) {
+      const who = under.task.assigneeName ?? (zh ? "團隊" : "The team");
+      out.push({
+        id: `branch:${b.root}\n${b.branch}`, kind: "branch", branch: { root: b.root, branch: b.branch }, office, options: [],
+        title: under.kind === "resolve" ? (zh ? `解衝突中：${b.name} 的工作` : `Resolving: ${b.name}'s work`) : (zh ? `團隊判斷中：${b.name} 的工作` : `Being judged: ${b.name}'s work`),
+        text: under.kind === "resolve"
+          ? (zh ? `${who} 正在把分支 ${b.branch} 合進現在的內容、解決衝突（${b.clash.join("、")}）。好了之後會出現一張可以合併的卡。` : `${who} is merging ${b.branch} into what the project has now and resolving the conflicts (${b.clash.join(", ")}). A card to land it comes when it is done.`)
+          : (zh ? `${who} 正在看分支 ${b.branch} 還需不需要，會回覆你建議合併還是刪除。看完之後這張卡會回到可以按的樣子。` : `${who} is looking at whether ${b.branch} is still wanted and will tell you whether to land it or delete it. Then this card has its buttons again.`),
+      });
+      continue;
+    }
     // Clashing with the checkout: a land would only be refused, so the card says so and offers none.
     if (b.clash.length) {
-      const under = hub.resolvingOf(b.root, b.branch);
-      if (under) {
-        out.push({
-          id: `branch:${b.root}\n${b.branch}`, kind: "branch", branch: { root: b.root, branch: b.branch }, office, options: [],
-          title: zh ? `解衝突中：${b.name} 的工作` : `Resolving: ${b.name}'s work`,
-          text: zh ? `${under.assigneeName ?? "團隊"} 正在把分支 ${b.branch} 合進現在的內容、解決衝突（${b.clash.join("、")}）。好了之後會出現一張可以合併的卡。` : `${under.assigneeName ?? "The team"} is merging ${b.branch} into what the project has now and resolving the conflicts (${b.clash.join(", ")}). A card to land it comes when it is done.`,
-        });
-        continue;
-      }
       out.push({
-        id: `branch:${b.root}\n${b.branch}`, kind: "branch", branch: { root: b.root, branch: b.branch }, office, options: ["resolve"],
+        id: `branch:${b.root}\n${b.branch}`, kind: "branch", branch: { root: b.root, branch: b.branch }, office, options: ["resolve", "judge", ...(b.employeeId ? [] : ["delete branch"])],
         title: zh ? `合併不了 ${b.name} 的工作：${head}` : `Cannot land ${b.name}'s work: ${head}`,
         text: clip([
           zh ? `${b.name} 在計畫之外做的工作（分支 ${b.branch}，${b.ahead} 個 commit）和 ${b.root} 現在的內容衝突，衝突的檔案：${b.clash.join("、")}。` : `Work ${b.name} did outside a plan (branch ${b.branch}, ${b.ahead} commit(s)) clashes with what ${b.root} has now, in ${b.clash.join(", ")}.`,
           "", ...b.subjects.map((s) => `• ${s}`),
-          "", zh ? "多半是專案已經往前走了的舊工作。還要的話，按「解衝突」交給那個團隊：他們把它合進現在的內容、解決衝突，好了之後會出現一張可以合併的卡。不要的話，略過這張卡（分支留著，不會刪）。" : `Most often old work the project has moved past. If it is still wanted, answer "resolve": its team merges it into what the project has now and resolves the conflicts, and a card to land it comes when that is done. If not, dismiss this card (the branch stays).`,
+          "", zh ? "多半是專案已經往前走了的舊工作。還要的話，按「解衝突」交給那個團隊：他們把它合進現在的內容、解決衝突，好了之後會出現一張可以合併的卡。不確定的話按「請團隊判斷」，他們看過後告訴你還要不要。不要了就按「刪除分支」（會先問你一次；hub 記下它指到哪裡，要的話還能救回來）。" : `Most often old work the project has moved past. If it is still wanted, answer "resolve": its team merges it into what the project has now and resolves the conflicts, and a card to land it comes when that is done. Not sure: "judge", and its team tells you whether it is still wanted. Not wanted: "delete branch" (where it pointed is kept, so it can be made again).`,
         ].join("\n")),
       });
       continue;
@@ -198,7 +202,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
         ...(b.files.length ? ["", zh ? `改到的檔案：${b.files.join("、")}` : `Files: ${b.files.join(", ")}`] : []),
         "", zh ? "按「合併」把它合併進你的 checkout（和你現在的內容衝突時不會動任何東西，會告訴你哪些檔案）。不會 push。" : `Answer "land" to merge it into your checkout (refused, with nothing changed, if it clashes with what the checkout has). Nothing is pushed.`,
       ].join("\n")),
-      options: ["land"],
+      options: ["land", "judge", ...(b.employeeId ? [] : ["delete branch"])],
     });
   }
   // Documents an agent asked the user to look at before the work goes on.
@@ -335,10 +339,13 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
     const t = text.trim();
     hub.allowRefused(ref, /^(allow|允許|放行|yes|ok|好)$/i.test(t) ? undefined : t.split("\n"));
   } else if (need.kind === "branch") {
-    const t = text.trim().toLowerCase();
-    if (need.options.includes("resolve") && /^(resolve|解衝突)$/.test(t)) hub.resolveBranch(need.branch!.root, need.branch!.branch);
-    else if (need.options.includes("land") && LAND.includes(t)) hub.landBranch(need.branch!.root, need.branch!.branch);
-    else throw new Error(need.options.includes("resolve") ? `answer "resolve" to have its team resolve the conflicts, or dismiss it` : need.options.length ? `answer "land" to merge it into the checkout, or dismiss it` : "its team is on it: a card to land it comes when that is done");
+    const t = text.trim().toLowerCase(), { root, branch } = need.branch!, has = (o: string) => need.options.includes(o);
+    if (has("resolve") && /^(resolve|解衝突)$/.test(t)) hub.resolveBranch(root, branch);
+    else if (has("judge") && /^(judge|判斷|請團隊判斷)$/.test(t)) hub.judgeBranch(root, branch);
+    else if (has("delete branch") && /^(delete branch|delete|刪除|刪除分支)$/.test(t)) hub.deleteBranch(root, branch);
+    else if (has("land") && LAND.includes(t)) hub.landBranch(root, branch);
+    else if (!need.options.length) throw new Error("its team has it: the card has its buttons again when they are done");
+    else throw new Error(`answer ${need.options.map((o) => `"${o}"`).join(", ")}, or dismiss it`);
   } else if (need.kind === "doc") {
     const { root, path } = need.doc!, t = text.trim();
     if (!/^(seen|看過|看完|ok|好)$/i.test(t)) hub.commentDoc(root, path, t);

@@ -1898,12 +1898,57 @@ export class Hub {
     }
   }
 
-  /** Branches given to a team to resolve (`<root>\n<branch>` → the request's task), so 解衝突 is pressed once. */
-  #resolving = new Map<string, string>();
-  /** The request a clashing branch was given to a team with, while it is under way. */
-  resolvingOf(root: string, branch: string): Task | undefined {
-    const t = this.#tasks.get(this.#resolving.get(`${root}\n${branch}`) ?? "");
-    return t && (t.status === "queued" || t.status === "running") ? t : undefined;
+  /** Branches given to a team (`<root>\n<branch>` → the request, and what for), so a button is pressed once. */
+  #resolving = new Map<string, { taskId: string; kind: "resolve" | "judge" }>();
+  /** The request a branch was given to its team with (to resolve, or to judge), while it is under way. */
+  resolvingOf(root: string, branch: string): { task: Task; kind: "resolve" | "judge" } | undefined {
+    const r = this.#resolving.get(`${root}\n${branch}`), t = r && this.#tasks.get(r.taskId);
+    return t && (t.status === "queued" || t.status === "running") ? { task: t, kind: r!.kind } : undefined;
+  }
+  #askTeam(b: DeskBranch, kind: "resolve" | "judge", text: string): Task {
+    const office = this.#offices.get(b.officeId), lead = office && this.managerOf(office.id);
+    const t = this.instruct(text, lead ? office!.name : undefined);
+    this.#resolving.set(`${b.root}\n${b.branch}`, { taskId: t.id, kind });
+    this.#branchesMoved();
+    return t;
+  }
+  #waitingBranch(root: string, branch: string): DeskBranch {
+    this.#branches = undefined;
+    const b = this.deskBranches.find((x) => x.root === root && x.branch === branch);
+    if (!b) throw new Error(`${branch} has nothing to land in ${root}`);
+    const under = this.resolvingOf(root, branch);
+    if (under) throw new Error(`${branch} is with its team already (${under.task.assigneeName ?? "a team"} has it)`);
+    return b;
+  }
+
+  /**
+   * The user asks the team to judge a worker's branch: still wanted (and then resolved and landed),
+   * or past and safe to delete. Nothing is changed; the answer comes to the user as any.
+   */
+  judgeBranch(root: string, branch: string): Task {
+    const b = this.#waitingBranch(root, branch);
+    return this.#askTeam(b, "judge", [
+      `The user asks you to judge work ${b.name} did outside a plan, which waits in 待辦 and has not been landed.`,
+      `Branch ${branch} in ${root}: ${b.ahead} commit(s) the checkout does not have${b.clash.length ? `, clashing with what the checkout has now in: ${b.clash.join(", ")}` : ""}.`,
+      ...b.subjects.map((s) => `- ${s}`),
+      ``,
+      `Look at what it changes (\`git log -p HEAD..${branch}\` in ${root}) against what the project has now, and tell the user in a few lines: is it still wanted, or does the project already do it (another way), or is it out of date? Then what you advise: land it${b.clash.length ? " (after 解衝突)" : ""}, or delete the branch. Change nothing: no merge, no deleting; the user decides with the buttons on its card.`,
+    ].join("\n"));
+  }
+
+  /**
+   * The user deletes a worker's branch from 待辦 (its work is not wanted). Where it pointed is kept
+   * (the store's "deletedBranches", the last 50), so it can be made again with git branch.
+   */
+  deleteBranch(root: string, branch: string): void {
+    const b = this.#waitingBranch(root, branch);
+    if (b.employeeId) throw new Error(`${b.name} still works on ${branch}: it can be deleted once they have left`);
+    const tip = headOf(root, `refs/heads/${branch}`);
+    const kept = this.#opts.store.get<{ root: string; branch: string; tip: string; at: number }[]>("deletedBranches") ?? [];
+    this.#opts.store.set("deletedBranches", [...kept, { root, branch, tip, at: Date.now() }].slice(-50));
+    git(root, ["branch", "-D", branch]);
+    console.error(`branch: deleted ${branch} in ${root} at ${tip} (git branch ${branch} ${tip} makes it again)`);
+    this.#branchesMoved();
   }
 
   /**
@@ -1912,26 +1957,16 @@ export class Hub {
    * project has now and resolve the clash. The result is that worker's branch, landed from 待辦 as any.
    */
   resolveBranch(root: string, branch: string): Task {
-    this.#branches = undefined;
-    const b = this.deskBranches.find((x) => x.root === root && x.branch === branch);
-    if (!b) throw new Error(`${branch} has nothing to land in ${root}`);
+    const b = this.#waitingBranch(root, branch);
     if (!b.clash.length) throw new Error(`${branch} does not clash with the checkout: land it instead`);
-    const under = this.resolvingOf(root, branch);
-    if (under) throw new Error(`${branch} is being resolved already (${under.assigneeName ?? "a team"} has it)`);
-    const office = this.#offices.get(b.officeId);
-    const text = [
+    return this.#askTeam(b, "resolve", [
       `The user pressed 解衝突 (resolve the conflicts) in 待辦 for work ${b.name} did outside a plan.`,
       `Branch ${branch} in ${root} has ${b.ahead} commit(s) the checkout does not have, and clashes with what the checkout has now in: ${b.clash.join(", ")}.`,
       ...b.subjects.map((s) => `- ${s}`),
       ``,
       `Have a worker bring it in: in their own worktree (the branch is in the same repository) run \`git merge --no-ff --no-commit ${branch}\`, resolve the conflicts so that what the branch set out to do and what the checkout has since both hold, and run the project's checks. The hub commits the turn, the merge with it; the worker's branch then waits in 待辦 for the user to land, and ${branch} is in it.`,
-      `If the work is no longer wanted (the project already does it another way, or it is out of date), do not merge it: tell the user so, and that they can dismiss the card.`,
-    ].join("\n");
-    const lead = office && this.managerOf(office.id);
-    const t = this.instruct(text, lead ? office!.name : undefined);
-    this.#resolving.set(`${root}\n${branch}`, t.id);
-    this.#branchesMoved();
-    return t;
+      `If the work is no longer wanted (the project already does it another way, or it is out of date), do not merge it: tell the user so, and that they can delete the branch from its card.`,
+    ].join("\n"));
   }
 
   #refreshUnlanded(): void {
