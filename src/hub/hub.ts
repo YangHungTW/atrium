@@ -248,6 +248,8 @@ export class Hub {
   #lastText = new Map<string, string>();
   /** A worker's report on its way to its manager, by the task that carries it: who reported, and what, for when the manager never answers it. */
   #relays = new Map<string, { worker: string; summary?: string; status: string }>();
+  /** Work the front desk gave a team or a post, by its task: the user's request to the desk it came from. Their answers go back to the desk, which tells the user. */
+  #via = new Map<string, string>();
   /** What was said in words, oldest first: the newest SAID_KEEP of the whole office, also in the store. */
   #said: Said[] = [];
   /** Workers whose words are for the user to read: the user gave them their work or spoke to them. */
@@ -333,6 +335,7 @@ export class Hub {
     this.#referrals = opts.store.get<Referral[]>("referrals") ?? [];
     this.#handoffs = opts.store.get<Handoff[]>("handoffs") ?? [];
     this.#answered = opts.store.get<Answered[]>("answered") ?? [];
+    this.#via = new Map(Object.entries(opts.store.get<Record<string, string>>("deskVia") ?? {}));
     this.#refusals = (opts.store.get<Refusal[]>("refusals") ?? []).filter((r) => !(opts.postsRoot && ownReading({ tool: r.tool, input: { command: r.show } }, join(opts.postsRoot, r.officeId))));
     for (const o of opts.store.get<Office[]>("offices") ?? []) if (o?.id && o.id !== MAIN_OFFICE) this.#offices.set(o.id, o);
     const main = opts.store.get<Office[]>("offices")?.find((o) => o?.id === MAIN_OFFICE);
@@ -2817,15 +2820,15 @@ Do not ask for it again unless something has changed.` });
         // People of the main office already work there: it is theirs.
         const m = this.managerOf(MAIN_OFFICE);
         if (!m) return `Cannot make a team for ${path}: ${err.message}. Tell the user.`;
-        this.instruct(request, MAIN_OFFICE, true, undefined, inherited);
-        return `${path} is already worked on in ${office.name}; the request went to its manager ${m.name}, who answers the user. Tell the user with answer_user who has it, then end your turn.`;
+        this.#keepVia(this.instruct(request, MAIN_OFFICE, true, undefined, inherited), fromId);
+        return `${path} is already worked on in ${office.name}; the request went to its manager ${m.name}, whose answers come back to you to tell the user. Tell the user with answer_user who has it, then end your turn.`;
       }
     }
     const { lead, hired, why } = await this.#lead(office);
     if (!lead) return `Nobody could be hired to lead ${office.name}: ${why}. Tell the user with answer_user.`;
     this.#stays(office);
-    this.instruct(request, office.id, true, undefined, inherited);
-    return `Given to the team of ${office.name}: its lead ${lead.name}${hired ? " was hired for it" : ""} plans it, staffs it and answers the user; the user is told when something waits on them. Your part is done: tell the user with answer_user, in a sentence or two, which project it is and who has it, then end your turn.`;
+    this.#keepVia(this.instruct(request, office.id, true, undefined, inherited), fromId);
+    return `Given to the team of ${office.name}: its lead ${lead.name}${hired ? " was hired for it" : ""} plans it and staffs it; what it answers comes back to you, and you tell the user. The user is told when something waits on them. Your part is done: tell the user with answer_user, in a sentence or two, which project it is and who has it, then end your turn.`;
   }
 
   /** The team office of a project, made now when the project has none. Throws when people of the main office already work there. */
@@ -2875,8 +2878,8 @@ Do not ask for it again unless something has changed.` });
     if (!office?.standing) return `No post "${post}". list_projects shows the posts; create_post makes one.`;
     const { lead, hired, why } = await this.#lead(office);
     if (!lead) return `Nobody could be hired for ${office.name}: ${why}. Tell the user with answer_user.`;
-    this.assign({ assigneeId: lead.id, title: request.trim().split("\n")[0].slice(0, 80), body: `# Request from the user (through the front desk)\n${request.trim()}`, attachments: this.#attachmentsOf(fromId) });
-    return `Given to the post ${office.name}: ${lead.name}${hired ? " was hired for it and" : ""} does it and answers the user. Your part is done: tell the user with answer_user in a sentence who has it, then end your turn.`;
+    this.#keepVia(this.assign({ assigneeId: lead.id, title: request.trim().split("\n")[0].slice(0, 80), body: `# Request from the user (through the front desk)\n${request.trim()}`, attachments: this.#attachmentsOf(fromId) }), fromId);
+    return `Given to the post ${office.name}: ${lead.name}${hired ? " was hired for it and" : ""} does it; its answer comes back to you, and you tell the user. Your part is done: tell the user with answer_user in a sentence who has it, then end your turn.`;
   }
 
   /** Front desk only: what an office is there for, in the user's words. */
@@ -3045,6 +3048,13 @@ Do not ask for it again unless something has changed.` });
     const manual = Boolean(task?.report?.manual);
     const report: Report = { ...task?.report, summary: line(card.summary, 200), tags: tags.length ? [...new Set(tags)].slice(0, 4) : undefined, needs: quiet && !undone ? undefined : line(card.needs, 200), ...(undone ? { undone } : {}), ...(manual && quiet ? { quietly: true } : {}) };
     const said = Boolean(report.routineId || report.from || report.summary || report.tags || report.needs || report.undone);
+    // Work the front desk gave: the desk tells the user, in its words, what came of the request it took.
+    const relayed = !quiet && task && e.role !== "desk" ? this.#toDesk(e, task, text.trim()) : undefined;
+    if (relayed) {
+      this.#updateTask(task!, { summary: text.trim(), report: { ...report, relayed: true } });
+      this.#note({ employeeId, text: text.trim(), taskId: task!.id, toUser: false });
+      return `The front desk (${relayed}) has it and tells the user. End your turn.`;
+    }
     if (task) this.#updateTask(task, { summary: text.trim(), quiet: (quiet && !manual) || undefined, report: said ? report : undefined });
     this.#note({ employeeId, text: text.trim(), taskId: task?.id, toUser: true });
     return "The user has it. End your turn.";
@@ -3094,6 +3104,42 @@ Do not ask for it again unless something has changed.` });
   #byName(name: string, within?: { officeId?: string }): Employee | undefined {
     const e = [...this.#employees.values()].find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
     return e && within && this.#officeId(e) !== this.#officeId(within) ? undefined : e;
+  }
+
+  /** Remember that the front desk gave this work, while answering the user's request it is on. */
+  #keepVia(t: Task, deskId: string): void {
+    const asked = this.#employees.get(deskId)?.currentTaskId;
+    if (!asked) return;
+    this.#via.set(t.id, asked);
+    // The newest few hundred: an old request's work has long been answered.
+    const all = [...this.#via].slice(-500);
+    this.#via = new Map(all);
+    this.#opts.store.set("deskVia", Object.fromEntries(all));
+  }
+
+  /**
+   * An answer to work the front desk gave (or to a report on it, which follows from it): handed to
+   * the desk as a message, which tells the user. Returns the desk's name, or undefined when the
+   * answer goes to the user as it is (no such work, or no desk there to take it).
+   */
+  #toDesk(from: Employee, task: Task, text: string): string | undefined {
+    const asked = this.#via.get(task.id) ?? (task.forTask ? this.#via.get(task.forTask) : undefined);
+    const desk = this.desk, request = asked ? this.#tasks.get(asked) : undefined;
+    if (!asked || !desk || !request || desk.status === "offline" || desk.status === "error") return undefined;
+    const office = this.officeName(from);
+    const relay = this.assign({
+      assigneeId: desk.id, title: `Answer from ${office}: ${request.title}`.slice(0, 120), createdBy: "hub", forTask: asked,
+      body: [
+        `# Answer from ${office} (${from.name})`,
+        `To the user's request "${request.title}", which you gave ${office}. ${from.name} answers:`,
+        ``,
+        text,
+        ``,
+        `Tell the user with answer_user, in your own words and short: what came of it, what waits on them (a decision, an approval: say it is in 待辦 when it is a card there), and where to look. When it is only progress, a sentence or two. Do not do the work again, and do not give it back unless the user asks.`,
+      ].join("\n"),
+    });
+    this.#relays.set(relay.id, { worker: from.name, summary: text, status: "done" });
+    return desk.name;
   }
 
   /** Tell the manager that a task it delegated has finished. */
@@ -3192,7 +3238,7 @@ Do not ask for it again unless something has changed.` });
       const root = this.#opts.projectsRoot;
       return [
         `You are ${e.name}, the front desk of Atrium (the program that runs teams of coding agents on the user's projects), running on ${PLATFORM_LABEL[e.platform]} in read-only mode. The user tells you what they want, often spoken and loosely put, and names no team. Your whole job: understand the request, find the project it belongs to, and give it to that project's team. You do not plan, analyse code, design or solve anything yourself, and never through sub-agents of your own.`,
-        `Every project has its own team: a lead who plans, hires workers, lets them discuss, has the result verified and reports to the user. A team is made and staffed when you give it its first request, and let go when it has been quiet.`,
+        `Every project has its own team: a lead who plans, hires workers, lets them discuss, has the result verified and reports back to you: you tell the user (a message "# Answer from …" brings it). A team is made and staffed when you give it its first request, and let go when it has been quiet.`,
         `Besides projects there are posts: lasting duties of the user's that are no software (reading the mail, watching the news, keeping a list). A post has a goal, a memory of its own and one holder who does the work alone; like a team it is staffed when work comes.`,
         ...this.#memoryFor(e),
         ...this.#skillsFor(e.officeId ?? MAIN_OFFICE),

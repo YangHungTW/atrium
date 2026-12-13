@@ -506,6 +506,8 @@ export interface Report {
    * which is not "nothing new", however quietly it ended.
    */
   undone?: string;
+  /** Given to the front desk, which told the user in its own words: the answer itself is kept here, not shown as the answer. */
+  relayed?: boolean;
   /** The hub's own note of that: the connection that is not open to the office (or has no tools opened: `noTools`), or none when nothing is open to it at all. */
   refused?: { connection?: string; noTools?: boolean };
   /**

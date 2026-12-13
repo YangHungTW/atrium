@@ -10,7 +10,7 @@ const going = (t) => t.status === "running" || t.status === "queued" || t.status
 /**
  * The conversation with everyone, or with one office (`office`, its id): the latest `shown` requests.
  * `offices`: those there is a conversation with, for choosing one. `more`: there are earlier requests.
- * A piece is { key, kind: "asked" | "passed" | "answer" | "going", t (its task), at, name, officeId, about? }.
+ * A piece is { key, kind: "asked" | "passed" | "answer" | "relayed" | "going", t (its task), at, name, officeId, about? }.
  */
 export function conversation(state, { office = null, shown = 30 } = {}) {
   const emps = new Map((state.employees ?? []).map((e) => [e.id, e])), rooms = new Map((state.offices ?? []).map((o) => [o.id, o]));
@@ -30,7 +30,8 @@ export function conversation(state, { office = null, shown = 30 } = {}) {
   const pieces = [];
   const add = (kind, t, at, more) => pieces.push({ key: `${kind}:${t.id}`, kind, t, at, name: nameOf(t), officeId: officeOf(t), ...more });
   // Who is at work stands at the end, whenever they began.
-  const reply = (t, about) => (going(t) ? add("going", t, Infinity) : add("answer", t, t.updatedAt, about ? { about } : undefined));
+  // An answer the front desk passed on in its own words is a line here: the desk's words are the answer.
+  const reply = (t, about) => (going(t) ? add("going", t, Infinity) : add(t.report?.relayed ? "relayed" : "answer", t, t.updatedAt, about ? { about } : undefined));
   for (const t of list.slice(-shown)) {
     if (OWN.test(t.body ?? "")) add("asked", t, t.createdAt, { text: t.body.replace(OWN, "") }); else add("passed", t, t.createdAt);
     // The user's answer to an agent's question is kept as done with no report: nobody answers it.

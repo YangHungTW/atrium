@@ -169,3 +169,13 @@ test("the phone's tabs: the front desk is a conversation with the box to hand wo
   assert.match(APP, /if \(S\.tab === "ask"\) \{ S\.tab = "board"; openChat\(\); \}/, "an old #ask opens the conversation");
   assert.doesNotMatch(APP, /viewAsked|"ask", "交辦"/);
 });
+
+test("an answer the front desk passed on is a line that opens to the original; the desk's words are the answer", () => {
+  const c = conversation(state([
+    task("q", { body: "# Request from the user\n購物車掉東西", assigneeRole: "desk", assigneeName: "Dana", officeId: "main", createdAt: 1, updatedAt: 2, summary: "交給店的團隊了" }),
+    task("lead", { body: "# Request from the user (through the front desk)\n購物車掉東西", createdAt: 2, updatedAt: 7, summary: "修好了，原因是…", report: { relayed: true } }),
+    task("back", { createdBy: "hub", forTask: "q", assigneeRole: "desk", assigneeName: "Dana", officeId: "main", createdAt: 7, updatedAt: 8, summary: "店的團隊修好了，到待辦合併。" }),
+  ]));
+  assert.deepEqual(c.pieces.map((p) => p.key), ["asked:q", "answer:q", "passed:lead", "relayed:lead", "answer:back"]);
+  assert.match(APP, /relayed: \(p\) => h\("details", \{ class: "msg passed relayed" \}, h\("summary", \{\}, `\$\{p\.name\} 回報了，前台整理給你 · 看原文`\)/);
+});

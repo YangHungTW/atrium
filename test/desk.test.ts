@@ -179,7 +179,7 @@ test("a finished plan keeps its team until it is landed, or the user put away th
 // A reply to a message of the conversation goes to whoever has to read it now, worked out from the message itself.
 async function answered(hub: Hub, adapters: Fake[], who: string, task: string, text: string) {
   await tick();
-  assert.match(hub.answerUser(who, text), /The user has it/);
+  assert.match(hub.answerUser(who, text), /The user has it|The front desk \(\w+\) has it and tells the user/);
   adapters.find((a) => a.started?.office.agentId === who)!.finish();
   await tick();
   const t = hub.snapshot().tasks.find((x) => x.id === task)!;
@@ -336,4 +336,33 @@ test("whoever gets a reply reads what it answers before the user's words: desk, 
   await tick();
   assert.match(adapterOf(m.id).prompts.at(-1)!, /# Replying to\nThe user is replying to their own message of 2026-12-08 12:03:\n> make the logo bigger\nRead the user's message below as their reply to that\.\n\n# Instruction from the user\nand bold/);
   assert.equal(own.body, "# Instruction from the user\nand bold");
+});
+
+test("what a team the front desk gave work to answers goes back to the desk, which tells the user; without the desk, to the user as it is", async () => {
+  const { hub, adapters } = company();
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  const asked = hub.instruct("the shop's cart loses items");
+  await tick();
+  assert.match(await hub.giveToTeam(desk.id, "shop", "the shop's cart loses items"), /comes back to you, and you tell the user/);
+  await answered(hub, adapters, desk.id, asked.id, "The shop's team has it.");
+  const lead = hub.managerOf(hub.offices.find((o) => o.name === "shop")!.id)!;
+  const theirs = hub.snapshot().tasks.find((t) => t.assigneeId === lead.id)!;
+  await tick();
+  assert.match(hub.answerUser(lead.id, "Fixed: the cart kept a stale id. Land it from 待辦."), /^The front desk \(Dana\) has it/);
+  const kept = hub.snapshot().tasks.find((t) => t.id === theirs.id)!;
+  assert.equal(kept.report?.relayed, true);
+  assert.equal(kept.summary, "Fixed: the cart kept a stale id. Land it from 待辦.");
+  const relay = hub.snapshot().tasks.find((t) => t.assigneeId === desk.id && t.title.startsWith("Answer from shop"))!;
+  assert.equal(relay.forTask, asked.id, "a follow-up of the user's request to the desk: the desk's answer is shown under it");
+  assert.match(relay.body, /^# Answer from shop \(\w+\)\nTo the user's request "the shop's cart loses items"/);
+  assert.match(relay.body, /Fixed: the cart kept a stale id/);
+  const fake = (id: string) => adapters.find((a) => a.started?.office.agentId === id)!;
+  fake(lead.id).finish(); await tick();
+  await answered(hub, adapters, desk.id, relay.id, "The cart is fixed; land it from 待辦.");
+  // The desk gone (its CLI ended) when the answer comes: it goes to the user as it is.
+  const more = hub.instruct("and the wishlist"); await tick();
+  await hub.giveToTeam(desk.id, "shop", "the wishlist too");
+  await answered(hub, adapters, desk.id, more.id, "Given to the shop's team.");
+  fake(desk.id).events.emit({ type: "status", status: "offline" }); await tick();
+  assert.match(hub.answerUser(lead.id, "Wishlist done."), /The user has it/);
 });
