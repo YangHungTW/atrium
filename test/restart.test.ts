@@ -226,3 +226,10 @@ test("the hub never runs the restart script or launchctl itself; it ends and lau
   assert.match(src, /async function stop\(\)[\s\S]*?terminals\.closeAll\(\);[\s\S]*?connections\.close\(\);[\s\S]*?await hub\.shutdown\(\);[\s\S]*?server\.close\(\);[\s\S]*?unlock\(\);[\s\S]*?process\.exit\(0\);/);
   assert.match(src, /restart: \{ label: launchdLabel\(\), stop \}/);
 });
+
+test("restart-hub.sh takes the hub to be up when it answers at all ('/' sends the browser on to /app), and waits a minute for it", () => {
+  const sh = readFileSync(new URL("../scripts/restart-hub.sh", import.meta.url), "utf8");
+  assert.match(sh, /case "\$\(curl [^)]*"\$hub\/"\)" in 2\?\?\|3\?\?\)/);
+  assert.match(sh, /while \[ \$i -lt 120 \]; do/, "120 tries of half a second");
+  assert.doesNotMatch(sh, /= "200" \]/);
+});
