@@ -998,6 +998,13 @@ export class Hub {
     return this.#read;
   }
 
+  /** Take back that something to do was dealt with ("did:" + task id): it is marked as waiting on the user again. */
+  markUndone(ids: unknown): string[] {
+    const drop = new Set((Array.isArray(ids) ? ids : []).filter((x): x is string => typeof x === "string" && x.startsWith("did:")));
+    if (drop.size && this.#read.some((x) => drop.has(x))) { this.#read = this.#read.filter((x) => !drop.has(x)); this.#opts.store.set("read", this.#read); }
+    return this.#read;
+  }
+
   /** Notes that are no longer kept: what they were about stays read, and so does everything that ended before it. */
   #dropRead(ids: string[]): void {
     const latest = Math.max(this.#readBefore, ...ids.map((id) => this.#tasks.get(id.replace(/^did:/, ""))?.updatedAt ?? 0));

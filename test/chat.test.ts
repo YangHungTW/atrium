@@ -98,3 +98,9 @@ test("a reply keeps what it quotes: saved and read back the same, and a database
   const cols = (new DatabaseSync(old).prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name);
   assert.ok(cols.includes("replyTo"));
 });
+
+test("what was dealt with can be taken back: did:<id> only, and nothing else read is unread", () => {
+  const hub = new Hub({ store: new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: () => { throw new Error("none"); } });
+  hub.markRead(["did:t1", "t1", "said:5"]);
+  assert.deepEqual(hub.markUndone(["did:t1", "t1", "said:5"]), ["t1", "said:5"]);
+});

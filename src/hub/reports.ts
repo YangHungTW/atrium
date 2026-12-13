@@ -112,7 +112,7 @@ function trouble(t: PublicTask, offices: Map<string, Office>): ReportLine["troub
  * that failed or was never given to anyone. A run and the words said in it are one report, the
  * run's; one that ended quietly (nothing new) is none, nor are its words. Whoever left is still named.
  */
-export function reportsOf(input: ReportsInput, opts: { before?: number; limit?: number } = {}): { reports: ReportLine[]; more: boolean; unread: number } {
+export function reportsOf(input: ReportsInput, opts: { before?: number; limit?: number; words?: boolean } = {}): { reports: ReportLine[]; more: boolean; unread: number } {
   const limit = Math.min(Math.max(Math.floor(Number(opts.limit) || LIMIT), 1), LIMIT_MAX);
   const people = new Map<string, Speaker>(input.employees.map((e) => [e.id, e])), byId = new Map(input.tasks.map((t) => [t.id, t])), read = new Set(input.read);
   const offices = new Map(input.offices.map((o) => [o.id, o]));
@@ -139,12 +139,15 @@ export function reportsOf(input: ReportsInput, opts: { before?: number; limit?: 
       ...(o ? { office: o.name, officeId: o.id } : {}), text, ...(taskId ? { taskId } : {}), tags, read: wasRead, marks,
     };
   };
-  const all: Entry[] = said.map((s) => {
+  // What the leads, the posts and the front desk answered is in the conversation with the front desk;
+  // the reports are what the routines brought back.
+  const all: Entry[] = [];
+  if (opts.words) all.push(...said.map((s) => {
     const wasRead = isRead(s), t = s.taskId ? byId.get(s.taskId) : undefined;
     // The last word of an ended task is its answer on the office page: reading one reads the other.
     const marks = [`said:${s.at}`, ...(t && ended(t) && lastOf.get(t.id) === s.at ? [t.id] : [])];
     return { at: s.at, read: wasRead, line: () => { const e = people.get(s.employeeId)!; return lineOf(`said:${s.at}`, s.at, s.employeeId, e, s.text, s.taskId, tagsOf(s, e, input, byId), wasRead, marks); } };
-  });
+  }));
   for (const t of input.tasks) {
     if (!isRun(t) || t.quiet) continue;
     const told = (ofRun.get(t.id) ?? []).sort((a, b) => a.at - b.at);

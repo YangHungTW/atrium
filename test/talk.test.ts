@@ -112,7 +112,7 @@ test("words outlive a restart; a worker's go when it leaves, what a lead reporte
   const left = store.listSaid();
   assert.deepEqual(left.map((s) => [s.text, s.by?.name, s.by?.role]), [["From the manager.", m.name, "manager"]], "the user's own words to them go");
   assert.deepEqual(said(second.hub), left);
-  assert.deepEqual(reportsOf({ ...second.hub.snapshot(), read: [], readBefore: 0 }).reports.map((r) => [r.text, r.name]), [["From the manager.", m.name]]);
+  assert.deepEqual(reportsOf({ ...second.hub.snapshot(), read: [], readBefore: 0 }, { words: true }).reports.map((r) => [r.text, r.name]), [["From the manager.", m.name]]);
 });
 
 test("the store keeps only the newest rows", () => {

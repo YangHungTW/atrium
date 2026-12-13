@@ -165,7 +165,7 @@ test("the phone's tabs: the front desk is a conversation with the box to hand wo
   assert.match(APP, /const TABS = \[\["board", "工作中"\], \["needs", "待辦"\], \["chat", "前台"\], \["reports", "回報"\], \["plan", "計畫"\], \["docs", "文件"\]\];/);
   assert.match(APP, /S\.tab === "reports" \? reportsList\(\)/);
   assert.match(APP, /const home = wide\.matches \|\| S\.focus\?\.kind === "chat" \? \$\("dock"\) : null;/);
-  assert.match(APP, /k === "reports" \? S\.unread/, "unread reports counted on their tab");
+  assert.match(APP, /k === "reports" \? allReports\(\)\.filter\(\(r\) => r\.owed\)\.length \|\| S\.unread/, "those waiting for a reply counted on their tab, else the unread");
   assert.match(APP, /if \(S\.tab === "ask"\) \{ S\.tab = "board"; openChat\(\); \}/, "an old #ask opens the conversation");
   assert.doesNotMatch(APP, /viewAsked|"ask", "交辦"/);
 });

@@ -35,7 +35,7 @@ function input(more: Partial<ReportsInput> = {}): ReportsInput {
 }
 
 test("reports: the words of leads, posts and the desk to the user, newest first; never a worker's, the user's, or what was not meant for the user", () => {
-  const { reports, more, unread } = reportsOf(input());
+  const { reports, more, unread } = reportsOf(input(), { words: true });
   assert.deepEqual(reports.map((r) => r.text), ["about the question", "交給 atrium 了", "605 還沒填", "plan is up"]);
   assert.equal(more, false);
   assert.equal(unread, 4);
@@ -48,36 +48,36 @@ test("reports: the words of leads, posts and the desk to the user, newest first;
 });
 
 test("reports: pages by `before`, and `limit` stays within 1..100", () => {
-  const first = reportsOf(input(), { limit: 2 });
+  const first = reportsOf(input(), { words: true, limit: 2 });
   assert.deepEqual(first.reports.map((r) => r.at), [150, 140]);
   assert.equal(first.more, true);
-  const next = reportsOf(input(), { limit: 2, before: 140 });
+  const next = reportsOf(input(), { words: true, limit: 2, before: 140 });
   assert.deepEqual(next.reports.map((r) => r.at), [130, 100]);
   assert.equal(next.more, false);
-  assert.equal(reportsOf(input(), { limit: 0 }).reports.length, 4);
-  assert.equal(reportsOf(input(), { limit: 1e9 }).reports.length, 4);
+  assert.equal(reportsOf(input(), { words: true, limit: 0 }).reports.length, 4);
+  assert.equal(reportsOf(input(), { words: true, limit: 1e9 }).reports.length, 4);
 });
 
 test("reports: read by its id (POST /api/read) or by being older than readBefore", () => {
-  const { reports, unread } = reportsOf(input({ read: ["said:140"], readBefore: 100 }));
+  const { reports, unread } = reportsOf(input({ read: ["said:140"], readBefore: 100 }), { words: true });
   assert.deepEqual(reports.map((r) => [r.at, r.read]), [[150, false], [140, true], [130, false], [100, true]]);
   assert.equal(unread, 2);
 });
 
 test("reports: tags are the office, the routine, then the plan or else the request; the desk carries no office; none with one office", () => {
-  const by = (at: number) => reportsOf(input()).reports.find((r) => r.at === at)!.tags;
+  const by = (at: number) => reportsOf(input(), { words: true }).reports.find((r) => r.at === at)!.tags;
   assert.deepEqual(by(100), ["atrium", "新 UI 第 2 階段：桌機頁 /app"].map((t) => (t.length > 24 ? `${t.slice(0, 23)}…` : t)));
   assert.deepEqual(by(130), ["LINE", "看 LINE"]);
   assert.deepEqual(by(140), []);
   assert.deepEqual(by(150), ["atrium", "a question with a very …"]);
-  const alone = reportsOf(input({ offices: [office("main", "main")] as never, employees: [person("lead", "manager")] as never, said: [{ employeeId: "lead", text: "x", at: 1, toUser: true, taskId: "ask" }] as never }));
+  const alone = reportsOf(input({ offices: [office("main", "main")] as never, employees: [person("lead", "manager")] as never, said: [{ employeeId: "lead", text: "x", at: 1, toUser: true, taskId: "ask" }] as never }), { words: true });
   assert.deepEqual(alone.reports.find((r) => r.at === 1)!.tags, ["a question with a very …"]);
-  for (const r of reportsOf(input()).reports) for (const t of r.tags) assert.ok(t.length <= 24, t);
+  for (const r of reportsOf(input(), { words: true }).reports) for (const t of r.tags) assert.ok(t.length <= 24, t);
 });
 
 test("reports: a loop of forTask does not hang", () => {
   const loop = input({ tasks: [{ id: "a", title: "A", createdBy: "user", forTask: "b" }, { id: "b", title: "B", createdBy: "user", forTask: "a" }] as never, said: [{ employeeId: "lead", text: "x", at: 1, toUser: true, taskId: "a" }] as never });
-  assert.equal(reportsOf(loop).reports.length, 1);
+  assert.equal(reportsOf(loop, { words: true }).reports.length, 1);
 });
 
 test("reports: a scrape of the agent's terminal is no report, though it stays kept", () => {
@@ -86,8 +86,8 @@ test("reports: a scrape of the agent's terminal is no report, though it stays ke
   assert.equal(looksLikeScreen("  ⎿  Received 1.2MB (200 OK)"), true);
   for (const fine of ["## 結論\n\n**台股今天收 36,814**", "LINE 從上次確認之後沒有新訊息。", "I ran ⏺ in my head"]) assert.equal(looksLikeScreen(fine), false, fine);
   const withScreen = input({ said: [...input().said, { employeeId: "lead", text: screen, at: 170, toUser: true }] as never });
-  assert.ok(!reportsOf(withScreen).reports.some((r) => r.at === 170));
-  assert.equal(reportsOf(withScreen).unread, 4);
+  assert.ok(!reportsOf(withScreen, { words: true }).reports.some((r) => r.at === 170));
+  assert.equal(reportsOf(withScreen, { words: true }).unread, 4);
 });
 
 const run = (id: string, at: number, more: object = {}, report: object = {}) => ({ id, title: "Routine: x", createdBy: "routine", status: "done", assigneeId: "gone", assigneeName: "Yusuf", assigneeRole: "manager", officeId: "line", createdAt: at - 1, updatedAt: at, summary: `found ${id}`, ...more, report: { routineId: "r1", from: "看 LINE", ...report } });
@@ -119,9 +119,24 @@ test("reports: the words of a quiet run are not reports either; a run whose word
 });
 
 test("reports: reading an answer on either page reads it on the other: the last word of an ended task carries the task", () => {
-  const by = (more = {}) => Object.fromEntries(reportsOf(input(more)).reports.map((r) => [r.at, r]));
+  const by = (more = {}) => Object.fromEntries(reportsOf(input(more), { words: true }).reports.map((r) => [r.at, r]));
   assert.deepEqual(by()[150].marks, ["said:150", "ask"]);
   assert.deepEqual(by()[100].marks, ["said:100"], "its task is still at work");
   assert.equal(by({ read: ["ask"] })[150].read, true);
   assert.equal(by({ read: ["rt"] })[130].read, true);
+});
+
+
+test("reports: by default only what the routines brought back; the answers to requests are in the conversation", () => {
+  const { reports } = reportsOf(input());
+  assert.ok(reports.every((r) => r.run), "no words of a lead or the desk");
+})
+
+test("reports: /app puts those that ask something first, as 待回覆, each marked replied and back again", async () => {
+  const { readFileSync } = await import("node:fs");
+  const app = readFileSync(new URL("../src/hub/app.html", import.meta.url), "utf8");
+  assert.match(app, /h\("div", \{ class: "owed-h" \}, "待回覆"/);
+  assert.match(app, /"✓ 標示已回覆"/);
+  assert.match(app, /api\("\/api\/read\/undo", \{ ids: \[`did:\$\{r\.id\}`\] \}\)/);
+  assert.match(app, /h\("section", \{ class: "rsec" \}, h\("div", \{ class: "sec" \}, "待辦"/, "待辦 and 回報 are two parts of the right column");
 });

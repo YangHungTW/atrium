@@ -96,6 +96,10 @@ textarea { resize: vertical; min-height: 40px; }
 .report .who .ro:last-child { margin-left: auto; flex: none; }
 .report .txt { grid-column: 3; font-size: 12.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .report .txt.do { color: var(--wait); }
+.rsec { display: flex; flex-direction: column; gap: 10px; } .rsec + .rsec { border-top: 1px solid var(--line2); padding-top: 14px; margin-top: 4px; } .rsec > .sec:first-child { font-size: 12px; color: var(--text); }
+.owed { border: 1px solid var(--wait-line); background: var(--wait-card); border-radius: 12px; padding: 4px 8px 8px; margin: 8px 0 10px; } .owed-h { font: 600 12px var(--mono); color: var(--wait); padding: 6px 4px; display: flex; gap: 8px; align-items: center; letter-spacing: .06em; }
+.owed-h b { background: var(--wait); color: var(--bg); border-radius: 999px; padding: 0 7px; font-size: 11px; } .owedrow { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; } .owedrow + .owedrow { border-top: 1px solid var(--wait-line); padding-top: 4px; } .owedrow .report { border-bottom: 0; } .owedrow > .btn { align-self: flex-end; }
+.conn.owed { border-color: var(--wait-line); background: var(--wait-card); } .conn.owed h3 { color: var(--wait); }
 .report .tags, .rep-full .tags { grid-column: 3; display: flex; gap: 5px; flex-wrap: wrap; margin-top: 4px; }
 
 /* ---- the focus area ---- */
@@ -656,12 +660,20 @@ function reportRow(r) {
     h("div", { class: "txt" }, r.trouble ? h("span", { class: "st bad" }, tr(troubleOf(r).status)) : null, r.trouble ? " " : null, r.gist || (r.trouble ? tr(troubleOf(r).why) : "") || r.text || "結束了，沒有留下回報"),
     r.owed ? h("div", { class: "txt do" }, `要你做：${r.needs}`) : null, tags(r));
 }
+/**
+ * The routines' reports. Those that ask something of the user stand first, marked 待回覆, each to be
+ * marked replied (and back again from the report); then the rest, newest first.
+ */
 function reportsList() {
-  const list = allReports();
+  const list = allReports(), owed = list.filter((r) => r.owed), rest = list.filter((r) => !r.owed);
   const out = [h("div", { class: "sec", style: "margin-top:6px" }, "回報", S.unread ? h("span", { class: "new" }, `${S.unread} 新`) : null,
     S.unread ? h("button", { class: "linkbtn", onclick: markAllRead }, "全部已讀") : null)];
-  if (!list.length) out.push(h("div", { class: "ro", style: "padding:8px 4px" }, "還沒有回報"));
-  out.push(...list.map(reportRow));
+  if (owed.length) out.push(h("section", { class: "owed", "aria-label": "待回覆" },
+    h("div", { class: "owed-h" }, "待回覆", h("b", {}, String(owed.length))),
+    ...owed.map((r) => h("div", { class: "owedrow" }, reportRow(r),
+      h("button", { class: "btn sm", disabled: S.busy === "report", onclick: () => dealtWith(r) }, "✓ 標示已回覆")))));
+  if (!list.length) out.push(h("div", { class: "ro", style: "padding:8px 4px" }, "還沒有回報。例行工作跑完的結果會出現在這裡。"));
+  out.push(...rest.map(reportRow));
   if (S.more) out.push(h("button", { class: "linkbtn", style: "align-self:center", onclick: moreReports }, "更早的回報"));
   return out;
 }
@@ -959,7 +971,11 @@ function viewPerson(f) {
 
 /** What a report asks of the user is dealt with: said to the hub, so the office page has it too. */
 async function dealtWith(r) {
-  if (await busyDo("report", () => api("/api/read", { ids: [`did:${r.id}`] }), { said: "記下了：處理好了" })) { r.owed = false; render(); }
+  if (await busyDo("report", () => api("/api/read", { ids: [`did:${r.id}`, ...(r.marks ?? [])] }), { said: "標示為已回覆" })) { r.owed = false; if (!r.read) { r.read = true; S.unread = Math.max(0, S.unread - 1); } render(); }
+}
+/** Not dealt with after all: back to 待回覆. */
+async function notDealtWith(r) {
+  if (await busyDo("report", () => api("/api/read/undo", { ids: [`did:${r.id}`] }), { said: "改回待回覆" })) { r.owed = true; render(); }
 }
 function viewReport(f) {
   const r = allReports().find((x) => x.id === f.id);
@@ -973,8 +989,9 @@ function viewReport(f) {
     h("div", { class: "rep-full" }, tags(r),
       bad ? h("div", { class: "conn" }, h("h3", {}, h("span", { class: "st bad" }, tr(bad.status))), bad.why ? h("div", { class: "note bad" }, tr(bad.why)) : null,
         bad.todo ? h("div", { class: "note" }, bad.todo === AGAIN ? "到設定的例行工作，可以按「立刻執行」再試一次。" : tr(bad.todo)) : null) : null,
-      r.needs ? h("div", { class: "conn" }, h("h3", {}, r.owed ? "要你做的事" : "處理好了"), h("div", { class: "note" }, r.needs),
-        r.owed ? h("div", { class: "line" }, h("button", { class: "btn sm primary", disabled: !!S.busy, onclick: () => dealtWith(r) }, "處理好了")) : null) : null,
+      r.needs ? h("div", { class: `conn${r.owed ? " owed" : ""}` }, h("h3", {}, r.owed ? "待回覆" : "已回覆"), h("div", { class: "note" }, r.needs),
+        h("div", { class: "line" }, r.owed ? h("button", { class: "btn sm primary", disabled: !!S.busy, onclick: () => dealtWith(r) }, "✓ 標示已回覆")
+          : h("button", { class: "btn sm", disabled: !!S.busy, onclick: () => notDealtWith(r) }, "改回待回覆"))) : null,
       r.text ? answer(r.text) : bad ? null : h("div", { class: "ro" }, "結束了，沒有留下回報。"),
       r.docs?.length ? h("div", { class: "doccards" }, ...r.docs.map(DOCS.card)) : null),
   ];
@@ -1753,7 +1770,7 @@ async function restartHub(force) {
 // The phone's tabs: the front desk is a conversation (the box to hand work over is under it), and the reports a list of their own.
 const TABS = [["board", "工作中"], ["needs", "待辦"], ["chat", "前台"], ["reports", "回報"], ["plan", "計畫"], ["docs", "文件"]];
 function drawNav() {
-  const count = (k) => (k === "needs" ? S.needs.length : k === "reports" ? S.unread : 0);
+  const count = (k) => (k === "needs" ? S.needs.length : k === "reports" ? allReports().filter((r) => r.owed).length || S.unread : 0);
   const badge = (k) => (count(k) ? h("span", { class: "badge" }, String(count(k))) : null);
   const tab = (k, label) => k === "chat"
     ? h("button", { class: S.focus?.kind === "chat" ? "on" : "", "data-tab": k, onclick: openChat }, icon(I.chat), label)
@@ -1821,7 +1838,8 @@ function render(why) {
   const titles = { board: "工作中", needs: "待辦", reports: "回報", plan: "計畫", docs: "文件", set: "設定" };
   $("floorhead").replaceChildren(...[h("h2", {}, titles[S.tab] ?? "工作中"), h("span", { class: "live" }, liveDot()), ...counts(b), S.tab === "board" ? legend() : null].filter(Boolean));
   $("plive").replaceChildren(...liveDot()); $("pcounts").replaceChildren(...counts(b).filter(Boolean));
-  $("righthead").replaceChildren(h("div", { class: "sec" }, "待辦", S.needs.length ? h("b", {}, String(S.needs.length)) : null), pushCtl());
+  const owedN = allReports().filter((r) => r.owed).length;
+  $("righthead").replaceChildren(h("div", { class: "sec" }, "等你的事", S.needs.length + owedN ? h("b", {}, String(S.needs.length + owedN)) : null), pushCtl());
   $("ppush").replaceChildren(pushCtl());
 
   const floor = $("floor");
@@ -1837,7 +1855,11 @@ function render(why) {
   const right = $("right");
   if (!typingIn(right) || S.busy) {
     const top = right.scrollTop;
-    right.replaceChildren(...(S.needs.length ? S.needs.map((n) => needCard(n)) : [h("div", { class: "ro", style: "padding:4px" }, "沒有等你的事")]), ...reportsList());
+    // Two parts: what waits on a decision of the user's (待辦), and what the routines brought back (回報).
+    right.replaceChildren(
+      h("section", { class: "rsec" }, h("div", { class: "sec" }, "待辦", S.needs.length ? h("b", {}, String(S.needs.length)) : null),
+        ...(S.needs.length ? S.needs.map((n) => needCard(n)) : [h("div", { class: "ro", style: "padding:4px" }, "沒有要你決定的事")])),
+      h("section", { class: "rsec" }, ...reportsList()));
     right.scrollTop = top;
   }
 

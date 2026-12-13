@@ -1179,6 +1179,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         return json(res, 200, settingsView());
       }
       // Routines: an instruction a manager is given every day at a time.
+      if (name === "read" && id === "undo") return json(res, 200, { read: hub.markUndone(body.ids), before: hub.readBefore });
       if (name === "read") return json(res, 200, { read: hub.markRead(body.ids), before: hub.readBefore });
       if (name === "routines" && id === "run") { hub.runRoutines(new Date(), String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
       if (name === "memory") { hub.setMemory(String(body.scope ?? ""), String(body.text ?? "")); return json(res, 200, memoryView()); }
