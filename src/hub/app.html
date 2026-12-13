@@ -160,14 +160,18 @@ textarea { resize: vertical; min-height: 40px; }
 select.pick { width: auto; min-width: 8em; min-height: 36px; }
 .modelof { flex: none; min-width: 5em; } .setmore select { flex: 1 1 200px; min-width: 0; min-height: 40px; } .who-head .pmodel { grid-column: 1 / -1; flex: 1 1 100%; margin-top: 6px; }
 /* Documents: the list by project or kind, and one shown in its sandbox. */
-.dochead { flex: none; display: flex; gap: 8px; align-items: center; margin-bottom: 10px; } .dochead .segs { display: flex; gap: 4px; flex: none; } .dochead .btn.on { background: var(--card2); border-color: var(--work); color: var(--text); }
+.dochead { flex: none; display: flex; gap: 8px; align-items: center; margin-bottom: 10px; } .dochead .docsort { display: flex; gap: 4px; flex: none; } .dochead .btn.on { background: var(--card2); border-color: var(--work); color: var(--text); }
 .docfind { flex: 1; min-width: 0; min-height: 34px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 0 10px; font: inherit; }
 .docgrp { flex: none; border: 1px solid var(--line); border-radius: 12px; background: var(--card); margin-bottom: 10px; overflow: hidden; }
 .docgrp-h { display: flex; gap: 8px; align-items: center; width: 100%; padding: 11px 14px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; } .docgrp-h .nm { flex: 1; font-weight: 600; min-width: 0; overflow-wrap: anywhere; } .docgrp-h .n { font: 12px var(--mono); color: var(--muted); } .docgrp-h .go { color: var(--dim); }
 .docrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; align-items: center; width: 100%; padding: 10px 14px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .docrow:hover, .docrow.on { background: var(--card2); } .docrow .t { font-size: 14px; overflow-wrap: anywhere; } .docrow .p { grid-column: 1 / 3; font: 11.5px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .docframe { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
-.docrow .chips { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; } .dot.wait { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--wait); margin-right: 6px; vertical-align: middle; }
+/* A row: its name, where it is and when, then its marks, each on a line of its own and all to the left. */
+.docrow { grid-template-columns: minmax(0, 1fr); gap: 4px; } .docrow .p { grid-column: auto; } .docrow .chips { display: flex; gap: 4px; flex-wrap: wrap; } .docrow .chips .chip { font-size: 11px; padding: 1px 7px; }
+/* The head: the two ways to sort, the search and looking again, all of one height. */
+.dochead { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; } .dochead .btn, .dochead .docfind { height: 38px; min-height: 38px; padding-top: 0; padding-bottom: 0; } .dochead .btn { display: inline-flex; align-items: center; }
+@media (max-width: 760px) { .dochead { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "find again" "sort sort"; } .dochead .docsort { grid-area: sort; } .dochead .docfind { grid-area: find; } .dochead > .btn { grid-area: again; } } .dot.wait { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--wait); margin-right: 6px; vertical-align: middle; }
 .tagbar { flex: none; display: flex; gap: 6px; flex-wrap: wrap; margin: -2px 0 10px; } .tagchip { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
 .tagchip.on { border-color: var(--work); color: var(--text); background: var(--card2); } .tagchip.type { font-family: var(--mono); font-size: 11.5px; } .tagchip.wait { border-color: var(--wait); color: var(--wait); } .tagchip.wait.on { background: var(--wait); color: var(--bg); }
 .tagchip.mine { color: var(--text); cursor: default; } .tagchip.mine button { border: 0; background: none; color: var(--dim); font: inherit; padding: 0 0 0 2px; cursor: pointer; min-width: 20px; min-height: 24px; }
@@ -702,7 +706,6 @@ function viewNeeds() {
   const out = [];
   if (!S.needs.length) out.push(h("div", { class: "empty" }, h("b", {}, "沒有等你的事"), "有計畫要核准、要 land 或有人問問題時，會出現在這裡"));
   else out.push(h("div", { class: "needs-grid" }, S.needs.map((n) => needCard(n))));
-  if (phone.matches) out.push(...reportsList());
   return out;
 }
 
@@ -1846,7 +1849,7 @@ function render(why) {
   $("floorhead").replaceChildren(...[h("h2", {}, titles[S.tab] ?? "工作中"), h("span", { class: "live" }, liveDot()), ...counts(b), S.tab === "board" ? legend() : null].filter(Boolean));
   $("plive").replaceChildren(...liveDot()); $("pcounts").replaceChildren(...counts(b).filter(Boolean));
   const owedN = allReports().filter((r) => r.owed).length;
-  $("righthead").replaceChildren(h("div", { class: "sec" }, "等你的事", S.needs.length + owedN ? h("b", {}, String(S.needs.length + owedN)) : null), pushCtl());
+  $("righthead").replaceChildren(h("div", { class: "sec" }, "等你的事"), pushCtl());
   $("ppush").replaceChildren(pushCtl());
 
   const floor = $("floor");

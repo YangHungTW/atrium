@@ -81,9 +81,9 @@ export function docsUi({ S, render, closeBtn, toast, icon, I, api }) {
 
   function view() {
     if (!D.list && !D.loading && !D.err) void load();
-    const box = h("input", { type: "search", class: "docfind", placeholder: "找文件：名稱、路徑、標籤", value: D.words, "aria-label": "找文件", oninput: (e) => { D.words = e.target.value; render(); } });
+    const box = h("input", { type: "search", class: "docfind", placeholder: "找文件", value: D.words, "aria-label": "找文件", oninput: (e) => { D.words = e.target.value; render(); } });
     const seg = (k, label) => h("button", { class: `btn sm${D.by === k ? " on" : ""}`, "aria-pressed": String(D.by === k), onclick: () => { D.by = k; render(); } }, label);
-    const head = h("div", { class: "dochead" }, h("div", { class: "segs", role: "group", "aria-label": "分類方式" }, seg("project", "依專案"), seg("kind", "依類型")), box,
+    const head = h("div", { class: "dochead" }, h("div", { class: "docsort", role: "group", "aria-label": "分類方式" }, seg("project", "依專案"), seg("kind", "依類型")), box,
       h("button", { class: "btn sm", disabled: D.loading, onclick: () => load(true), "aria-label": "重新找一次" }, icon(I.reload)));
     if (D.err) return [head, h("div", { class: "banner" }, `讀不到文件：${D.err}`)];
     if (!D.list) return [head, h("div", { class: "empty" }, "正在找文件…")];
@@ -102,8 +102,8 @@ export function docsUi({ S, render, closeBtn, toast, icon, I, api }) {
           h("span", { class: "nm" }, g.name), h("span", { class: "n" }, String(g.docs.length)), h("span", { class: "go", "aria-hidden": "true" }, shut ? "▸" : "▾")),
         shut ? null : g.docs.map((d) => h("button", { class: `docrow${S.focus?.kind === "doc" && S.focus.id === keyOf(d) ? " on" : ""}`, onclick: () => openDoc(d) },
           h("span", { class: "t" }, waits(d) ? h("span", { class: "dot wait", "aria-label": "等你看" }) : null, nameOf(d)),
-          h("span", { class: "chips" }, d.own ? h("span", { class: "chip c-dim" }, "私人") : null, (d.type ?? "html") !== "html" ? h("span", { class: "chip c-dim" }, TYPES[d.type]) : null, h("span", { class: "chip c-dim" }, D.by === "kind" ? d.project : KINDS[d.kind])),
-          h("span", { class: "p" }, [d.path, day(d.at), d.share ? `${d.share.byName} 分享` : "", d.comments ? `${d.comments} 則意見` : "", ...tagsOf(d).map((t) => `#${t}`)].filter(Boolean).join(" · ")))));
+          h("span", { class: "p" }, [d.path, day(d.at), d.share ? `${d.share.byName} 分享` : "", d.comments ? `${d.comments} 則意見` : "", ...tagsOf(d).map((t) => `#${t}`)].filter(Boolean).join(" · ")),
+          h("span", { class: "chips" }, d.own ? h("span", { class: "chip c-dim" }, "私人") : null, (d.type ?? "html") !== "html" ? h("span", { class: "chip c-dim" }, TYPES[d.type]) : null, D.by === "kind" ? h("span", { class: "chip c-dim" }, d.project) : d.kind !== "other" ? h("span", { class: "chip c-dim" }, KINDS[d.kind]) : null))));
     })];
   }
 
