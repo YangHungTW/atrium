@@ -711,7 +711,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     return {
       custom: hub.settings.officeTrust !== undefined, perThread: 6, perHour: 10,
       offices: hub.offices.map((o) => {
-        const kind = o.standing ? "post" : o.group ? "group" : o.team ? "team" : "office";
+        const kind = o.standing ? "post" : o.group ? "group" : hub.trustable(o) ? "team" : "office";
         return { id: o.id, name: o.name, kind, trustable: kind === "team", trusted: hub.trusted(o.id), ...(kind === "team" ? {} : { why: kind }) };
       }),
     };
@@ -719,7 +719,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   /** The offices that would be trusted after `officeTrust` (null: the default) and are not now. */
   const newlyTrusted = (officeTrust: unknown): string[] => {
     const before = hub.offices.filter((o) => hub.trusted(o.id)).map((o) => o.id);
-    const after = officeTrust === null ? hub.offices.filter((o) => o.team && !o.standing && !o.group && DEFAULT_TRUST.includes(o.name.toLowerCase())).map((o) => o.id) : Array.isArray(officeTrust) ? officeTrust.map(String) : [];
+    const after = officeTrust === null ? hub.offices.filter((o) => hub.trustable(o) && DEFAULT_TRUST.includes(o.name.toLowerCase())).map((o) => o.id) : Array.isArray(officeTrust) ? officeTrust.map(String) : [];
     return after.filter((id) => !before.includes(id));
   };
 

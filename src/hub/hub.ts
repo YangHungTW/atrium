@@ -362,11 +362,11 @@ export class Hub {
   /** Change some settings; they hold from the next thing the hub decides. Throws, changing nothing, on a value that makes no sense. */
   updateSettings(patch: unknown): Settings {
     const next = mergeSettings(this.#settings, patch);
-    // Only a project's team may be trusted: a post reads outside content, a group or an office of no project is no team.
+    // Only an office of projects may be trusted: a post reads outside content, a group does no work, an office of no project writes no code.
     for (const id of next.officeTrust ?? []) {
       const o = this.#offices.get(id);
       if (!o) throw new Error(`officeTrust: no office ${id}`);
-      if (!o.team || o.standing || o.group) throw new Error(`only a project's team can be trusted: ${o.name} is ${o.standing ? "a post" : o.group ? "a group" : "an office of no project's team"}`);
+      if (!this.trustable(o)) throw new Error(`only an office of projects can be trusted: ${o.name} is ${o.standing ? "a post" : o.group ? "a group" : "an office of no project"}`);
     }
     this.#settings = next;
     this.#opts.store.set("settings", this.#settings);
@@ -377,12 +377,17 @@ export class Hub {
 
   /**
    * Whether an office's lead may hand work to another trusted office's lead without the user
-   * passing it on: one the user ticked (officeTrust), or by default a team named in DEFAULT_TRUST;
-   * either way only while it is a project's team.
+   * passing it on: one the user ticked (officeTrust), or by default one named in DEFAULT_TRUST;
+   * either way only while it is an office of projects (the front desk's team of one, or one the user made).
    */
+  /** Whether an office may be trusted at all: one with projects, neither a post, a group, nor the main office. */
+  trustable(o: Office): boolean {
+    return !o.standing && !o.group && o.id !== MAIN_OFFICE && (Boolean(o.team) || o.projects.length > 0);
+  }
+
   trusted(officeId: string): boolean {
     const o = this.#offices.get(officeId);
-    if (!o?.team || o.standing || o.group) return false;
+    if (!o || !this.trustable(o)) return false;
     const list = this.#settings.officeTrust;
     return list ? list.includes(o.id) : DEFAULT_TRUST.includes(o.name.toLowerCase());
   }

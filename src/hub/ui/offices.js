@@ -133,7 +133,7 @@ export function officesUi(page) {
   const TRUST_WHY = {
     post: "職務會讀信、LINE 或網頁，轉來的內容可能夾帶別人的指示，所以它的請求一律先變成卡片給你看。要把它的請求交給某個團隊，核准那張卡片。",
     group: "這是放職務的 office，自己不做事。裡面的職務各自列出，也一樣不能打開。",
-    office: "只有前台替專案開的團隊能直接交辦；這間是在設定裡開的 office。",
+    office: "這間 office 還沒有專案，不寫程式。先在上面給它專案，就能打開。",
   };
   /** For an office that cannot hand work on directly: why, in its own part. */
   function trustWhy(o) {

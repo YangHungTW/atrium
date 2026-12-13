@@ -98,13 +98,13 @@ test("a post or a group cannot be trusted: the mail and LINE posts are refused, 
   const { hub, server, id, close } = await office();
   try {
     for (const name of ["信箱", "LINE", "市場"]) {
-      assert.throws(() => hub.updateSettings({ officeTrust: [id("atrium"), id(name)] }), new RegExp(`only a project's team can be trusted: ${name} is a post`));
+      assert.throws(() => hub.updateSettings({ officeTrust: [id("atrium"), id(name)] }), new RegExp(`only an office of projects can be trusted: ${name} is a post`));
       const r = await ask(server, { path: "/api/settings", from: "127.0.0.1", body: { officeTrust: [id(name)] } });
       assert.equal(r.status, 400, name);
-      assert.match(r.json.error, /only a project's team can be trusted/);
+      assert.match(r.json.error, /only an office of projects can be trusted/);
     }
     assert.throws(() => hub.updateSettings({ officeTrust: [id("助理")] }), /助理 is a group/);
-    assert.throws(() => hub.updateSettings({ officeTrust: ["main"] }), /Main is an office of no project's team/);
+    assert.throws(() => hub.updateSettings({ officeTrust: ["main"] }), /Main is an office of no project/);
     assert.throws(() => hub.updateSettings({ officeTrust: ["gone"] }), /no office gone/);
     assert.equal(hub.settings.officeTrust, undefined, "nothing was kept");
     assert.equal(hub.trusted(id("信箱")), false);
@@ -163,4 +163,14 @@ test("a ticked office stays trusted only while it is a project's team; the defau
     hub.saveOffice({ id: id("Atrium-Old"), name: "ATRIUM" });
     assert.equal(hub.trusted(id("ATRIUM")), true, "the name is matched without case");
   } finally { close(); }
+});
+
+test("an office of projects the user made can be trusted too; one with no project cannot", () => {
+  const store = new Store(":memory:"), root = tmp("atrium-own-trust-");
+  for (const p of ["shop", "blog"]) mkdirSync(join(root, p), { recursive: true });
+  const hub = new Hub({ store, projectsRoot: root, postsRoot: join(root, ".posts"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: () => { throw new Error("no agents here"); } } as any);
+  const shop = hub.saveOffice({ name: "shop", projects: ["shop"] }), blog = hub.saveOffice({ name: "blog", projects: ["blog"] }), empty = hub.saveOffice({ name: "empty" });
+  hub.updateSettings({ officeTrust: [shop.id, blog.id] });
+  assert.deepEqual([hub.trusted(shop.id), hub.trusted(blog.id)], [true, true]);
+  assert.throws(() => hub.updateSettings({ officeTrust: [empty.id] }), /empty is an office of no project/);
 });
