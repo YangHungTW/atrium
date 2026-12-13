@@ -162,7 +162,7 @@ test("a sheet on a phone ends where the screen does, and its title has the width
 });
 
 test("the phone's tabs: the front desk is a conversation with the box to hand work over under it; the reports a tab of their own", () => {
-  assert.match(APP, /const TABS = \[\["board", "工作中"\], \["needs", "待辦"\], \["chat", "前台"\], \["reports", "回報"\], \["plan", "計畫"\]\];/);
+  assert.match(APP, /const TABS = \[\["board", "工作中"\], \["needs", "待辦"\], \["chat", "前台"\], \["reports", "回報"\], \["plan", "計畫"\], \["docs", "文件"\]\];/);
   assert.match(APP, /S\.tab === "reports" \? reportsList\(\)/);
   assert.match(APP, /const home = wide\.matches \|\| S\.focus\?\.kind === "chat" \? \$\("dock"\) : null;/);
   assert.match(APP, /k === "reports" \? S\.unread/, "unread reports counted on their tab");

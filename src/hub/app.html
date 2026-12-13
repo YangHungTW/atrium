@@ -155,13 +155,25 @@ textarea { resize: vertical; min-height: 40px; }
 select.pick { width: auto; min-width: 8em; min-height: 36px; }
 .modelof { flex: none; min-width: 5em; } .setmore select { flex: 1 1 200px; min-width: 0; min-height: 40px; } .who-head .pmodel { grid-column: 1 / -1; flex: 1 1 100%; margin-top: 6px; }
 /* Documents: the list by project or kind, and one shown in its sandbox. */
-.dochead { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; } .dochead .segs { display: flex; gap: 4px; flex: none; } .dochead .btn.on { background: var(--card2); border-color: var(--work); color: var(--text); }
+.dochead { flex: none; display: flex; gap: 8px; align-items: center; margin-bottom: 10px; } .dochead .segs { display: flex; gap: 4px; flex: none; } .dochead .btn.on { background: var(--card2); border-color: var(--work); color: var(--text); }
 .docfind { flex: 1; min-width: 0; min-height: 34px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 0 10px; font: inherit; }
-.docgrp { border: 1px solid var(--line); border-radius: 12px; background: var(--card); margin-bottom: 10px; overflow: hidden; }
+.docgrp { flex: none; border: 1px solid var(--line); border-radius: 12px; background: var(--card); margin-bottom: 10px; overflow: hidden; }
 .docgrp-h { display: flex; gap: 8px; align-items: center; width: 100%; padding: 11px 14px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; } .docgrp-h .nm { flex: 1; font-weight: 600; min-width: 0; overflow-wrap: anywhere; } .docgrp-h .n { font: 12px var(--mono); color: var(--muted); } .docgrp-h .go { color: var(--dim); }
 .docrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; align-items: center; width: 100%; padding: 10px 14px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .docrow:hover, .docrow.on { background: var(--card2); } .docrow .t { font-size: 14px; overflow-wrap: anywhere; } .docrow .p { grid-column: 1 / 3; font: 11.5px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .docframe { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
+.docrow .chips { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; } .dot.wait { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--wait); margin-right: 6px; vertical-align: middle; }
+.tagbar { flex: none; display: flex; gap: 6px; flex-wrap: wrap; margin: -2px 0 10px; } .tagchip { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.tagchip.on { border-color: var(--work); color: var(--text); background: var(--card2); } .tagchip.type { font-family: var(--mono); font-size: 11.5px; } .tagchip.wait { border-color: var(--wait); color: var(--wait); } .tagchip.wait.on { background: var(--wait); color: var(--bg); }
+.tagchip.mine { color: var(--text); cursor: default; } .tagchip.mine button { border: 0; background: none; color: var(--dim); font: inherit; padding: 0 0 0 2px; cursor: pointer; min-width: 20px; min-height: 24px; }
+.docmd { flex: 1; min-height: 0; overflow: auto; padding: 18px 22px; } .docmd .md { max-width: 760px; margin: 0 auto; }
+.docimg { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 14px; } .docimg img { max-width: 100%; height: auto; background: #fff; border-radius: 6px; }
+.doctalk { flex: none; max-height: 45%; overflow: auto; border-top: 1px solid var(--line); background: var(--card); padding: 0 14px; } .doctalk summary { cursor: pointer; padding: 11px 0; font-weight: 600; list-style-position: inside; } .doctalk summary .dim { font-weight: 400; color: var(--muted); font-size: 12.5px; }
+.doctags { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; } .tagadd { width: 7em; min-height: 28px; border: 1px dashed var(--line2); border-radius: 999px; background: none; color: var(--text); padding: 0 10px; font: inherit; font-size: 12.5px; }
+.doccmt { border-top: 1px solid var(--line); padding: 8px 0; font-size: 13.5px; overflow-wrap: anywhere; } .doccmt .who { font: 11.5px var(--mono); color: var(--muted); margin-bottom: 3px; } .doccmt blockquote { margin: 4px 0; padding-left: 8px; border-left: 2px solid var(--line2); color: var(--muted); }
+.docsay { display: flex; gap: 8px; align-items: flex-end; padding: 8px 0 12px; } .docsay textarea { flex: 1; min-width: 0; min-height: 40px; resize: vertical; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 8px 10px; font: inherit; }
+.doccards { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; } .doccard { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; align-items: center; text-align: left; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg); color: var(--text); font: inherit; cursor: pointer; }
+.doccard:hover { border-color: var(--work); } .doccard svg { grid-row: 1 / 3; color: var(--work); } .doccard .t { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; } .doccard .p { font: 11.5px var(--mono); color: var(--muted); }
 /* The offices: a frame each, and in it what belongs to it, hung on a line from its name. */
 .offs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; padding: 10px 14px 14px; border-top: 1px solid var(--line); align-items: start; }
 .offbox { border: 1px solid var(--line2); border-radius: 10px; background: var(--bg); overflow: hidden; }
@@ -613,6 +625,7 @@ function needCard(n, { full = false } = {}) {
     long && !full ? h("button", { class: "linkbtn", style: "align-self:flex-start", onclick: () => { expanded ? S.open.delete(n.id) : S.open.add(n.id); render(); } }, expanded ? "收起" : "看全部") : null,
     h("div", { class: "opts" },
       (n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" ? " ok" : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : answerLabel(o))),
+      n.doc ? h("button", { class: "btn sm", onclick: () => DOCS.openDoc(n.doc) }, icon(I.docs), "打開文件") : null,
       n.review ? h("a", { class: "btn sm", href: n.review, onclick: (e) => { const id = /^\/review\/([^/?#]+)/.exec(n.review)?.[1]; if (!id || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openDiff(decodeURIComponent(id)); } }, "看改動") : null,
       // Put away without an answer: whoever asked is not told, so it is asked again first.
       S.away === n.id ? [h("button", { class: "btn sm danger", disabled: !!S.busy, onclick: () => putAway(n) }, "不回答，收掉"), h("button", { class: "btn sm", onclick: () => { S.away = null; render(); } }, "取消")]
@@ -962,7 +975,8 @@ function viewReport(f) {
         bad.todo ? h("div", { class: "note" }, bad.todo === AGAIN ? "到設定的例行工作，可以按「立刻執行」再試一次。" : tr(bad.todo)) : null) : null,
       r.needs ? h("div", { class: "conn" }, h("h3", {}, r.owed ? "要你做的事" : "處理好了"), h("div", { class: "note" }, r.needs),
         r.owed ? h("div", { class: "line" }, h("button", { class: "btn sm primary", disabled: !!S.busy, onclick: () => dealtWith(r) }, "處理好了")) : null) : null,
-      r.text ? answer(r.text) : bad ? null : h("div", { class: "ro" }, "結束了，沒有留下回報。")),
+      r.text ? answer(r.text) : bad ? null : h("div", { class: "ro" }, "結束了，沒有留下回報。"),
+      r.docs?.length ? h("div", { class: "doccards" }, ...r.docs.map(DOCS.card)) : null),
   ];
 }
 
@@ -1033,6 +1047,7 @@ function viewChat(f) {
     going: (p) => h("div", { class: "msg" }, faceFor(p.t), h("button", { class: "bub", type: "button", disabled: !here.has(p.t.assigneeId), onclick: () => openPerson(p.t.assigneeId) }, h("span", { class: "ro" }, `${p.name} · ${p.t.status === "running" ? "處理中…" : "排隊中"}`))),
     answer: (p) => h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub" }, h("span", { class: "ro" }, `${p.name} · ${dayTime(p.at)}${p.about ? ` · 後續：${p.about}` : ""}`),
       p.t.summary ? answer(p.t.summary) : h("div", { class: "ro" }, p.t.status === "failed" ? "沒有做完" : "結束了，沒有留下回報"),
+      p.t.report?.docs?.length ? h("div", { class: "doccards" }, ...p.t.report.docs.map(DOCS.card)) : null,
       replier.to === p.t.id ? replier.el : h("button", { class: "btn sm", style: "align-self:flex-start", onclick: () => { replier.to = p.t.id; replier.name = p.name; render(); replier.area.focus(); replier.el.scrollIntoView({ block: "nearest" }); } }, "回覆"))),
   };
   const msgs = talk.pieces.map((p) => draw[p.kind](p));
@@ -1051,7 +1066,8 @@ function drawnFrom(f) {
   // A person: what stands above their words. The words, and their terminal, are drawn on their own.
   if (f?.kind === "person" && S.state) { const m = everyone().find((x) => x.id === f.id); return JSON.stringify([f.id, f.talk, f.live, m && [m.name, m.tag, m.state, m.since, m.task?.id, m.task?.title, m.model], ((e) => e && [e.branch, e.model, e.nextModel, e.currentTaskId])((S.state.employees ?? []).find((e) => e.id === f.id)), f.model && [!!C.models, !!C.settings, S.busy, MODELS.typing()]]); }
   // A document: drawn again only when it is another one or asked to load again, so it never starts over under its reader.
-  if (f?.kind === "doc") return JSON.stringify([f.id, f.url, f.err, f.n, (S.docs?.list ?? []).some((d) => `${d.project}\n${d.path}` === f.id)]);
+  // What was said of it and its tags are drawn with it (a page in its frame loads again then).
+  if (f?.kind === "doc") { const d = (S.docs?.list ?? []).find((x) => `${x.root ?? x.project}\n${x.path}` === f.id); return JSON.stringify([f.id, f.url, f.err, f.n, f.text !== undefined, f.comments?.length, f.sending, !!d, d?.userTags]); }
   if (f?.kind === "report") return JSON.stringify(allReports().find((x) => x.id === f.id));
   if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
   return null;
@@ -1386,7 +1402,7 @@ const connTag = (c) => c.disconnected ? h("span", { class: "st" }, "中斷了") 
   : c.authError ? h("span", { class: "st bad" }, "登出了") : c.error ? h("span", { class: "st bad" }, "啟動不了")
   : c.remote?.oauth && !c.signedIn ? h("span", { class: "st bad" }, "還沒授權") : h("span", { class: "st ok" }, "開著");
 const MODELS = modelsUi({ S, C, render, api, busyDo, toast, loadSettings });
-const DOCS = docsUi({ S, C, render, closeBtn, toast, icon, I });
+const DOCS = docsUi({ S, render, closeBtn, toast, icon, I, api });
 const PAGE = { models: MODELS, S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), openReport, go, sw, stepper, ago, openMemory: (id) => W.openMemory(id), openRoutine: (id) => W.openRoutine(id), openNewRoutine: (id) => W.openNewRoutine(id) };
 const L = library(PAGE), W = duties(PAGE), O = officesUi(PAGE), G = logUi({ ...PAGE, setSetting, toast }), D = diffUi({ ...PAGE, planAct, reread: () => fetchPlan(), openPlan }), OWN_VIEWS = { ...L.views, ...W.views, ...O.views, ...G.views };
 /** The focus views drawn from what the settings read, not from the office's state. */
@@ -1777,7 +1793,7 @@ function showPlace({ tab, focus }) {
   if (focus?.kind === "plan") return openPlan(focus.id);
   if (focus?.kind === "diff") return openDiff(focus.id);
   if (focus?.kind === "chat") return openChat();
-  if (focus?.kind === "doc") return DOCS.openDoc({ project: focus.project, path: focus.path });
+  if (focus?.kind === "doc") return DOCS.openDoc({ root: focus.root ?? focus.project, path: focus.path });
   S.focus = focus ? { sure: null, note: null, ...focus } : null;
   if (focus && tab !== "set") loadSettings();
   render();

@@ -32,6 +32,8 @@ export interface ReportLine {
   gist?: string;
   needs?: string;
   owed?: boolean;
+  /** Documents shared with it (share_doc): shown as cards to open. */
+  docs?: { root: string; path: string }[];
   trouble?: Pick<RoutineLast, "kind" | "officeLabel" | "notGiven" | "spent" | "refused" | "undone" | "connError">;
 }
 
@@ -130,8 +132,9 @@ export function reportsOf(input: ReportsInput, opts: { before?: number; limit?: 
   type Entry = { at: number; read: boolean; line: () => ReportLine };
   const lineOf = (id: string, at: number, employeeId: string, e: Speaker, text: string, taskId: string | undefined, tags: string[], wasRead: boolean, marks: string[]): ReportLine => {
     // The front desk sits in the lobby, in no office.
-    const o = e.role === "desk" ? undefined : offices.get(e.officeId ?? "main");
+    const o = e.role === "desk" ? undefined : offices.get(e.officeId ?? "main"), docs = taskId ? byId.get(taskId)?.report?.docs : undefined;
     return {
+      ...(docs?.length ? { docs } : {}),
       id, at, employeeId, name: e.name, role: e.role, seed: e.seed, platform: e.platform, gender: e.gender,
       ...(o ? { office: o.name, officeId: o.id } : {}), text, ...(taskId ? { taskId } : {}), tags, read: wasRead, marks,
     };

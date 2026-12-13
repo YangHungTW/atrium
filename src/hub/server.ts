@@ -22,7 +22,7 @@ import { defaultProjectsRoot } from "./projects.ts";
 import { loadPrices } from "./prices.ts";
 import { checkAccount, SIGN_IN } from "./accounts.ts";
 import { modelsOf } from "./models.ts";
-import { DOC_CSP, DocKeys, findDocs, type Doc } from "./docs.ts";
+import { cspOf, DocKeys } from "./docs.ts";
 import { PLATFORM_LABEL, persona } from "./persona.ts";
 import { ALL_PLATFORMS } from "./settings.ts";
 import { takeLock } from "./lock.ts";
@@ -750,6 +750,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       case "hand_over": return hub.handOver(agentId, String(args.notes ?? ""));
       case "hire_worker": return hub.hireWorker(agentId, String(args.platform ?? ""), String(args.project ?? ""), args.name ? String(args.name) : undefined, args.reason ? String(args.reason) : undefined);
       case "send_message": return hub.sendMessage(agentId, String(args.to ?? ""), String(args.text ?? ""));
+      case "share_doc": return hub.shareDoc(agentId, String(args.path ?? ""), { note: args.note ? String(args.note) : undefined, review: args.review === true });
       case "report_done": return hub.reportDone(agentId, String(args.summary ?? ""), args.verdict ? String(args.verdict) : undefined);
       case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""));
       case "assign_task": return hub.assignTask(agentId, String(args.to ?? ""), String(args.title ?? ""), String(args.body ?? ""));
@@ -780,21 +781,15 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     }
   }
 
-  // The user's documents (docs.ts): found again at most once a minute, unless asked for afresh.
+  // The user's documents (hub.docs): found again at most once a minute, unless asked for afresh.
   const docKeys = new DocKeys();
-  let docs: { at: number; list: Doc[]; roots: Map<string, string> } | undefined;
-  const docRoots = () => new Map([...hub.listProjects().map((p) => [p.name, p.path] as const), ...hub.postFolders.map((f) => [`職務：${f.name}`, f.path] as const)]);
-  const docList = (fresh: boolean) => {
-    if (!docs || fresh || Date.now() - docs.at > 60_000) { const roots = docRoots(); docs = { at: Date.now(), roots, list: findDocs([...roots].map(([name, path]) => ({ name, path }))) }; }
-    return docs;
-  };
   /** A document's own file, by the key in its address: no session is asked for (a sandboxed page sends none). */
   function docFile(res: ServerResponse, url: URL): boolean {
     const m = /^\/doc\/([\w-]{20,40})\/(.+)$/.exec(url.pathname);
     if (!m) return false;
     const f = docKeys.file(m[1], m[2]);
     if (!f) { json(res, 404, { error: "not found" }); return true; }
-    res.writeHead(200, { "content-type": f.type, "content-security-policy": DOC_CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "private, max-age=30" });
+    res.writeHead(200, { "content-type": f.type, "content-security-policy": cspOf(f.type), "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "private, max-age=30" });
     createReadStream(f.path).on("error", () => res.destroy()).pipe(res);
     return true;
   }
@@ -1134,17 +1129,26 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       }
       // Asked of the CLIs themselves, a platform at a time: one that is slow or missing leaves only its own list empty.
       if (req.method === "GET" && url.pathname === "/api/models") return json(res, 200, Object.fromEntries(await Promise.all(ALL_PLATFORMS.filter((p) => !UNSUPPORTED[p]).map(async (p) => [p, await (deps.models ?? modelsOf)(p)]))));
-      if (req.method === "GET" && url.pathname === "/api/docs") { const d = docList(url.searchParams.has("fresh")); return json(res, 200, { docs: d.list, at: d.at }); }
+      if (req.method === "GET" && url.pathname === "/api/docs") { const list = hub.docs.list(url.searchParams.has("fresh")); return json(res, 200, { docs: list, at: hub.docs.at, own: hub.docs.ownDir ?? null }); }
+      // Opening one gives an address for it (a key to its folder for a day), what was said about it, and counts as looked at.
       if (req.method === "GET" && url.pathname === "/api/docs/open") {
-        const project = url.searchParams.get("project") ?? "", path = url.searchParams.get("path") ?? "", d = docList(false), root = d.roots.get(project);
-        if (!root || !d.list.some((x) => x.project === project && x.path === path)) return json(res, 404, { error: "no such document: look again" });
-        return json(res, 200, { url: `/doc/${docKeys.open(root)}/${path.split("/").map(encodeURIComponent).join("/")}` });
+        const root = url.searchParams.get("root") ?? "", path = url.searchParams.get("path") ?? "", folder = hub.docs.folderOf(root, path);
+        if (!folder) return json(res, 404, { error: "no such document: look again" });
+        hub.docs.seen(root, path);
+        return json(res, 200, { url: `/doc/${docKeys.open(folder)}/${path.split("/").map(encodeURIComponent).join("/")}`, comments: hub.docs.comments(root, path), share: hub.docs.shareOf(root, path) ?? null });
       }
       if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });
       if (req.method !== "POST") return json(res, 404, { error: "not found" });
       const body = await readJson(req);
       const [, api, name, id] = url.pathname.split("/");
       if (api !== "api") return json(res, 404, { error: "not found" });
+
+      if (name === "docs" && id === "tags") return json(res, 200, { tags: hub.docs.setTags(String(body.root ?? ""), String(body.path ?? ""), body.tags) });
+      if (name === "docs" && id === "comment") {
+        const root = String(body.root ?? ""), path = String(body.path ?? "");
+        const t = hub.commentDoc(root, path, String(body.text ?? ""), body.quote ? String(body.quote) : undefined);
+        return json(res, 200, { task: t.id, comments: hub.docs.comments(root, path) });
+      }
 
       if (name === "push") {
         const push = deps.push;
@@ -1378,6 +1382,8 @@ function startMain(): void {
     gateTimeoutMs: Number(process.env.ATRIUM_GATE_TIMEOUT) > 0 ? Number(process.env.ATRIUM_GATE_TIMEOUT) * 1000 : undefined,
     projectsRoot: PROJECTS,
     postsRoot: join(DATA_DIR, "posts"),
+    // The user's own documents, committed nowhere: ATRIUM_DOCS, else ~/Atrium/docs.
+    docsRoot: process.env.ATRIUM_DOCS ? resolve(process.env.ATRIUM_DOCS.replace(/^~(?=\/|$)/, homedir())) : join(homedir(), "Atrium", "docs"),
     // API prices for the vendors that report tokens but no money; a file of your own overrides the built-in list.
     prices: loadPrices(process.env.ATRIUM_PRICES ? resolve(process.env.ATRIUM_PRICES.replace(/^~(?=\/|$)/, homedir())) : undefined),
     // The manager hires by itself; this is how large it may let the office grow.

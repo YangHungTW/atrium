@@ -3,7 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import type {
   Account, AgentAdapter, AgentEvent, Attachment, Choice, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, PublicAttachment, PublicPlan, PublicTask, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, RoutineLast, NotGiven, Skill, Referral, Refusal, Report, ReplyTo, Handoff, HandoffWhy } from "../core/types.ts";
 import { UploadError, type Uploads } from "./uploads.ts";
@@ -25,6 +26,7 @@ import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
 import { runCommand, type CommandResult } from "./gate.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, resolveProject, type Project } from "./projects.ts";
+import { DocShelf, typeOf } from "./docs.ts";
 import { BuiltinEngine, GATE_ID, TERMINAL, tail } from "../engines/builtin.ts";
 import { check, GuardError, type Actor, type GuardAction } from "../core/guard.ts";
 import { redact } from "./connect.ts";
@@ -102,6 +104,8 @@ export interface HubOptions {
   projectsRoot?: string;
   /** Where the posts (offices that hold a lasting duty and no project) keep their own folders, one each. Absent: no posts. */
   postsRoot?: string;
+  /** The user's own documents folder (~/Atrium/docs): documents committed nowhere, a folder per project. */
+  docsRoot?: string;
   /** What an agent of this office is told about the user's accounts and services it may use through the office. */
   connections?: (officeId: string) => string[];
   /**
@@ -302,8 +306,13 @@ export class Hub {
   /** What agents prove to the hub who they are with. */
   readonly keys: Keys;
 
+  /** The user's documents: where they are looked for, their tags, who shared them, what was said about them. */
+  readonly docs: DocShelf;
+
   constructor(opts: HubOptions) {
     this.#opts = opts;
+    if (opts.docsRoot) try { mkdirSync(opts.docsRoot, { recursive: true }); } catch {}
+    this.docs = new DocShelf({ store: opts.store, ownDir: opts.docsRoot, roots: () => [...this.listProjects().map((p) => ({ name: p.name, path: p.path })), ...this.postFolders.map((f) => ({ name: `職務：${f.name}`, path: f.path }))] });
     this.keys = new Keys(opts.store);
     for (const t of opts.store.listTasks()) this.#tasks.set(t.id, t);
     for (const p of opts.store.listPlans()) this.#plans.set(p.id, p);
@@ -332,6 +341,8 @@ export class Hub {
     }
     this.#memory = opts.store.get<Record<string, string>>("memory") ?? {};
     this.#skills = opts.store.get<Skill[]>("skills") ?? [];
+    // The office's own documents folder comes with the skill to write into it.
+    if (opts.docsRoot) this.#seedSkills();
     this.#referrals = opts.store.get<Referral[]>("referrals") ?? [];
     this.#handoffs = opts.store.get<Handoff[]>("handoffs") ?? [];
     this.#answered = opts.store.get<Answered[]>("answered") ?? [];
@@ -474,6 +485,26 @@ export class Hub {
   // ---- skills ------------------------------------------------------------
   // How the user wants a kind of work done, written down once. Every agent of every vendor is
   // told which exist and reads one through the office before doing that kind of work.
+
+  /**
+   * The skills the office comes with, given once: from then on they are the user's like any other,
+   * to change or to remove (a removed one is not given again).
+   */
+  #seedSkills(): void {
+    const given = new Set(this.#opts.store.get<string[]>("skillsGiven") ?? []);
+    let changed = false;
+    for (const [name, description] of [["write-doc", "Writing a document for the user (a design, a flow, a wireframe, research): where it goes, its head, phone-first layout, diagrams, then share_doc."]] as const) {
+      if (given.has(name)) continue;
+      given.add(name);
+      if (this.#skills.some((k) => k.name === name)) continue;
+      const body = readFileSync(new URL(`./skills/${name}.md`, import.meta.url), "utf8").replaceAll("{{DOCS}}/<project>/", `${this.#opts.docsRoot}/<project>/`);
+      this.#skills = [...this.#skills, { name, description, body, by: "Atrium", at: Date.now() }].sort((a, b) => a.name.localeCompare(b.name));
+      changed = true;
+    }
+    if (!changed && given.size === (this.#opts.store.get<string[]>("skillsGiven") ?? []).length) return;
+    this.#opts.store.set("skillsGiven", [...given]);
+    if (changed) this.#opts.store.set("skills", this.#skills);
+  }
 
   get skills(): Skill[] {
     return this.#skills.map((k) => ({ ...k }));
@@ -3053,7 +3084,7 @@ Do not ask for it again unless something has changed.` });
     // Run by hand: the user pressed the button and waits for it, so a quiet answer is still shown, marked as such; it still asks nothing of them.
     const manual = Boolean(task?.report?.manual);
     const report: Report = { ...task?.report, summary: line(card.summary, 200), tags: tags.length ? [...new Set(tags)].slice(0, 4) : undefined, needs: quiet && !undone ? undefined : line(card.needs, 200), ...(undone ? { undone } : {}), ...(manual && quiet ? { quietly: true } : {}) };
-    const said = Boolean(report.routineId || report.from || report.summary || report.tags || report.needs || report.undone);
+    const said = Boolean(report.routineId || report.from || report.summary || report.tags || report.needs || report.undone || report.docs?.length);
     // Work the front desk gave: the desk tells the user, in its words, what came of the request it took.
     const relayed = !quiet && task && e.role !== "desk" ? this.#toDesk(e, task, text.trim()) : undefined;
     if (relayed) {
@@ -3112,6 +3143,59 @@ Do not ask for it again unless something has changed.` });
     return e && within && this.#officeId(e) !== this.#officeId(within) ? undefined : e;
   }
 
+  /**
+   * An agent shows the user a document it wrote: kept as theirs (what the user says of it goes to
+   * them), put with their answer to the request they are on, and, when the user has to look at it
+   * first, waiting in 待辦.
+   */
+  shareDoc(agentId: string, file: string, opts: { note?: string; review?: boolean } = {}): string {
+    const e = this.#mustEmployee(agentId);
+    const where = file.trim().replace(/^~(?=\/)/, homedir());
+    if (!where) return "Give the document's path.";
+    let real: string;
+    try { real = realpathSync(isAbsolute(where) ? where : join(e.worktree ?? e.cwd, where)); } catch { return `No file at ${where}.`; }
+    if (!typeOf(real)) return "Only a page (.html), Markdown (.md), a PDF or a picture can be shared.";
+    const at = this.docs.locate(real);
+    const own = this.#opts.docsRoot;
+    if (!at) return `${real} is in no place the office shows documents from. Write it in ${own ? `${own}/<project>/` : "a project's docs/ folder"} and share it again.`;
+    this.docs.share(at.root, at.path, { by: e.id, byName: e.name, officeId: this.#officeId(e), at: Date.now(), ...(opts.note?.trim() ? { note: opts.note.trim().slice(0, 200) } : {}), ...(e.currentTaskId ? { taskId: e.currentTaskId } : {}), ...(opts.review ? { review: true } : {}) });
+    if (!this.docs.folderOf(at.root, at.path)) return `${at.path} was not found among the documents (a worktree's files are not shown until they are landed). Write it in ${own ? `${own}/<project>/` : "the project's docs/ folder"} and share it again.`;
+    const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
+    if (task) {
+      const docs = [...(task.report?.docs ?? []).filter((d) => !(d.root === at.root && d.path === at.path)), { root: at.root, path: at.path }].slice(-10);
+      this.#updateTask(task, { report: { ...task.report, docs } });
+    }
+    if (opts.review) this.#events.emit({ type: "settings", settings: this.settings }); // the cards are read again
+    return `Shared ${at.path}${opts.review ? "; it waits for the user in 待辦" : ""}. The user sees it under 文件 and with your answer; what they say about it comes to you as a message. Say in your answer what it is.`;
+  }
+
+  /**
+   * The user's word on a document: to whoever shared it (when they are still here), else to the
+   * lead of its office, else the front desk. They decide whether it needs anyone above them.
+   */
+  commentDoc(root: string, path: string, text: string, quote?: string): Task {
+    const clean = String(text ?? "").trim();
+    if (!clean) throw new Error("say what you think of it");
+    if (!this.docs.folderOf(root, path)) throw new Error("no such document: look again");
+    const share = this.docs.shareOf(root, path);
+    const author = share ? this.#employees.get(share.by) : undefined;
+    const to = author ?? (share ? this.managerOf(share.officeId) : undefined) ?? this.desk ?? this.manager;
+    if (!to) throw new Error("nobody is here to take it: hire the front desk first");
+    const q = String(quote ?? "").trim().slice(0, 1500);
+    const t = this.assign({
+      assigneeId: to.id, title: `About ${path.split("/").pop()}: ${clean.split("\n")[0]}`.slice(0, 100), createdBy: "user",
+      body: [
+        `# The user on the document ${path} (${root.replace(/^~/, "")})${author ? ", which you shared" : share ? `, which ${share.byName} shared` : ""}`,
+        q ? `About this part:\n> ${q.replace(/\n/g, "\n> ")}\n` : "",
+        clean,
+        ``,
+        `Change the document where it calls for it (the same file), and share_doc it again. Answer the user with answer_user only when there is something for them to read or decide; when it is a decision above you, take it to whoever decides.`,
+      ].filter((x) => x !== "").join("\n"),
+    });
+    this.docs.comment(root, path, { at: Date.now(), text: clean, ...(q ? { quote: q } : {}), taskId: t.id, to: to.name });
+    return t;
+  }
+
   /** Remember that the front desk gave this work, while answering the user's request it is on. */
   #keepVia(t: Task, deskId: string): void {
     const asked = this.#employees.get(deskId)?.currentTaskId;
@@ -3132,14 +3216,15 @@ Do not ask for it again unless something has changed.` });
     const asked = this.#via.get(task.id) ?? (task.forTask ? this.#via.get(task.forTask) : undefined);
     const desk = this.desk, request = asked ? this.#tasks.get(asked) : undefined;
     if (!asked || !desk || !request || desk.status === "offline" || desk.status === "error") return undefined;
-    const office = this.officeName(from);
+    const office = this.officeName(from), docs = task.report?.docs;
     const relay = this.assign({
-      assigneeId: desk.id, title: `Answer from ${office}: ${request.title}`.slice(0, 120), createdBy: "hub", forTask: asked,
+      assigneeId: desk.id, title: `Answer from ${office}: ${request.title}`.slice(0, 120), createdBy: "hub", forTask: asked, ...(docs?.length ? { report: { docs } } : {}),
       body: [
         `# Answer from ${office} (${from.name})`,
         `To the user's request "${request.title}", which you gave ${office}. ${from.name} answers:`,
         ``,
         text,
+        ...(docs?.length ? [``, `Documents ${from.name} shared (the user sees them as cards with your answer): ${docs.map((d) => d.path).join(", ")}`] : []),
         ``,
         `Tell the user with answer_user, in your own words and short: what came of it, what waits on them (a decision, an approval: say it is in 待辦 when it is a card there), and where to look. When it is only progress, a sentence or two. Do not do the work again, and do not give it back unless the user asks.`,
       ].join("\n"),

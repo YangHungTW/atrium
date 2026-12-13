@@ -9,7 +9,7 @@ import { gateOutdated, nothingToLand } from "./review.ts";
 export interface Need {
   /** `plan:<id>`, `land:<id>`, `question:<id>` or `waiting:<employee id>:<since>`. */
   id: string;
-  kind: "plan" | "land" | "question" | "waiting" | "stuck" | "pr" | "setup" | "referral" | "refused";
+  kind: "plan" | "land" | "question" | "waiting" | "stuck" | "pr" | "setup" | "referral" | "refused" | "doc";
   /** One line for a list. */
   title: string;
   /** All of it, for the user to decide on. */
@@ -33,6 +33,8 @@ export interface Need {
    */
   body?: string;
   around?: [string, string];
+  /** A document shared for the user to look at (`doc:<root>\n<path>`): where it is, to open it. */
+  doc?: { root: string; path: string };
 }
 
 export function needs(hub: Hub, now = Date.now()): Need[] {
@@ -151,6 +153,11 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
       text: zh ? `${o.manager} 負責 ${o.name}，但這間辦公室沒有專案：主管只能在自己辦公室的專案裡僱人、派工和規劃，所以你交代 ${o.manager} 的事都沒辦法做。把專案指給 ${o.name}（進辦公室，在「這間辦公室」裡設定），或是關掉它，改用有那些專案的辦公室。` : `${o.manager} manages ${o.name}, but the office has no projects: a manager hires, assigns and plans only in its own office's projects, so nothing you tell ${o.manager} can be worked on. Give ${o.name} its projects (inside the office, "This office"), or close it and use the office that has them.`,
       options: [], office: o.name,
     });
+  }
+  // Documents an agent asked the user to look at before the work goes on.
+  for (const d of hub.docs.toReview) {
+    const name = d.path.split("/").pop()!, office = hub.offices.find((o) => o.id === d.share.officeId)?.name ?? "";
+    out.push({ id: `doc:${d.root}\n${d.path}`, kind: "doc", title: zh ? `看文件：${name}` : `Look at: ${name}`, text: [zh ? `${d.share.byName} 請你看這份文件。` : `${d.share.byName} asks you to look at this document.`, d.share.note ?? ""].filter(Boolean).join("\n"), options: ["seen"], office, since: d.share.at, doc: { root: d.root, path: d.path } });
   }
   return out.filter((n) => !dismissed.has(n.id));
 }
@@ -280,6 +287,10 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
   } else if (need.kind === "refused") {
     const t = text.trim();
     hub.allowRefused(ref, /^(allow|允許|放行|yes|ok|好)$/i.test(t) ? undefined : t.split("\n"));
+  } else if (need.kind === "doc") {
+    const { root, path } = need.doc!, t = text.trim();
+    if (!/^(seen|看過|看完|ok|好)$/i.test(t)) hub.commentDoc(root, path, t);
+    hub.docs.seen(root, path);
   } else if (need.kind === "setup") {
     throw new Error("give the office its projects in its settings: there is nothing to answer here");
   } else if (need.kind === "waiting") {

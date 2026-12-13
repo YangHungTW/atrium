@@ -583,13 +583,25 @@ work in hand, or with `now` at once, their task then taken up where it stopped. 
 cannot change that way: a conversation does not move between vendors.
 
 
-`GET /api/docs` lists the HTML documents in the projects and the posts' folders (flows, wireframes,
-prototypes, research): what git keeps or does not ignore (submodules too), without built, vendored or
-served pages; each with its kind, guessed from its path and title. `GET /api/docs/open?project=&path=`
-gives an address `/doc/<key>/<path>` for one: the key opens that project's documents and the files
-they load (pages, styles, scripts, pictures, fonts; no hidden file, no source) for a day. They are
-served with a CSP `sandbox` (no allow-same-origin): the page runs its scripts but holds no origin of
-the hub's and sends no session. /app shows them under 文件, by project or by kind.
+`GET /api/docs` lists the user's documents (flows, wireframes, prototypes, research) as pages,
+Markdown, PDFs and pictures: in the projects and the posts' folders (pages anywhere git keeps or does
+not ignore, submodules too, without built, vendored or served pages; the rest only in a folder for
+documents such as docs/), and in the user's own folder `~/Atrium/docs` (`ATRIUM_DOCS`), committed
+nowhere, a folder per project. Each has its kind and tags, from `<meta name="atrium:kind">` and
+`atrium:tags` (or front matter in Markdown), else guessed from its path and title; the user adds tags
+of their own (`POST /api/docs/tags`). `GET /api/docs/open?root=&path=` gives an address
+`/doc/<key>/<path>` for one: the key opens that folder's documents and the files they load (no hidden
+file, no source) for a day. Pages and pictures are served with a CSP `sandbox` (no
+allow-same-origin): they run their scripts but hold no origin of the hub's and send no session; a PDF
+comes without it, for the browser's reader, and loads nothing else.
+
+An agent shows the user a document with the office tool `share_doc(path, note, review)`: it appears
+as a card with its answer, and with `review` it waits in 待辦 until opened. What the user says about a
+document (`POST /api/docs/comment`) goes as a task to the agent who shared it (else its office's lead,
+else the front desk), which decides whether it needs anyone above it. The office comes with the skill
+`write-doc` (the user's language, one self-contained HTML file, phone-first layout, diagrams), given
+once; the user may change or remove it. /app shows the documents under 文件, by project or by kind,
+narrowed by tags and type.
 ## Accounts
 
 Every five minutes the hub asks each enabled CLI whether it is signed in (`claude auth

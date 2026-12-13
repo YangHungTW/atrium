@@ -19,7 +19,7 @@ const I18N = (() => {
     "The hub stopped answering ({0}). What is shown may be old.": "hub 停止回應（{0}）。畫面上的可能是舊資料。",
 
     // ---- the new screens (src/hub/ui) ----
-    "Open PR": "開 PR", "Leave on branch": "留在分支", "Plan": "計畫", "Setup": "設定", "Referral": "轉交", "PR": "PR",
+    "Open PR": "開 PR", "Leave on branch": "留在分支", "Plan": "計畫", "Setup": "設定", "Referral": "轉交", "PR": "PR", "Document": "文件", "Seen": "看過了",
     "Waiting for you": "等你", "provider": "provider", "model": "model",
 
     // ---- statuses ----

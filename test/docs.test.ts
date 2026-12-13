@@ -6,7 +6,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
-import { DocKeys, findDocs, kindOf, mayBeDoc } from "../src/hub/docs.ts";
+import { DocKeys, findDocs, headOf, kindOf, mayBeDoc, ownRoots } from "../src/hub/docs.ts";
+import { answerNeed, needs } from "../src/hub/needs.ts";
+import { emitter } from "../src/adapters/jsonrpc.ts";
+import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
 import { Hub } from "../src/hub/hub.ts";
 import { Login } from "../src/hub/login.ts";
 import { createHubHttpServer, PAGE_CSP } from "../src/hub/server.ts";
@@ -30,7 +33,7 @@ test("docs: a kind by the words of its path or title", () => {
 
 test("docs: an app's own pages are none (built, vendored, served, in its source, hidden)", () => {
   for (const ok of ["docs/flow.html", "prototype.html", "design/wireframes/a.htm"]) assert.ok(mayBeDoc(ok), ok);
-  for (const no of ["node_modules/x/a.html", "public/404.html", ".next/server/a.html", "dist/index.html", "src/page.html", ".venv/lib/a.html", "docs/a.md", "frontend/build/x.html"]) assert.ok(!mayBeDoc(no), no);
+  for (const no of ["node_modules/x/a.html", "public/404.html", ".next/server/a.html", "dist/index.html", "src/page.html", ".venv/lib/a.html", "README.md", "assets/logo.png", "docs/README.md", "docs/images/shot.png", "src/docs/a.pdf", "frontend/build/x.html"]) assert.ok(!mayBeDoc(no), no);
 });
 
 test("docs: found in a project, whether git keeps it or not, without what git ignores or an app's entry page", () => {
@@ -84,14 +87,14 @@ test("docs over HTTP: the list needs a session; a document's files need only its
   hosts.add(base.slice(7));
   try {
     assert.equal((await fetch(`${base}/api/docs`)).status, 401);
-    assert.equal((await fetch(`${base}/api/docs/open?project=shop&path=docs/flow.html`)).status, 401);
+    assert.equal((await fetch(`${base}/api/docs/open?root=shop&path=docs/flow.html`)).status, 401);
     await login.setPassword("test-password-1");
     const signed = await fetch(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ password: "test-password-1" }) });
     const cookie = String(signed.headers.get("set-cookie")).split(";")[0];
     const list = await (await fetch(`${base}/api/docs`, { headers: { cookie } })).json();
     assert.deepEqual(list.docs.map((d: any) => [d.project, d.path, d.kind]), [["shop", "docs/flow.html", "flow"]]);
-    assert.equal((await fetch(`${base}/api/docs/open?project=shop&path=.env`, { headers: { cookie } })).status, 404, "only a document found");
-    const { url } = await (await fetch(`${base}/api/docs/open?project=shop&path=docs/flow.html`, { headers: { cookie } })).json();
+    assert.equal((await fetch(`${base}/api/docs/open?root=shop&path=.env`, { headers: { cookie } })).status, 404, "only a document found");
+    const { url } = await (await fetch(`${base}/api/docs/open?root=shop&path=docs/flow.html`, { headers: { cookie } })).json();
     const page = await fetch(base + url, { headers: { origin: "null" } });
     assert.equal(page.status, 200);
     assert.match(await page.text(), /<title>Flow/);
@@ -110,4 +113,73 @@ test("docs: /app has a tab for them, and a document is drawn in a sandboxed fram
   assert.match(app, /f\.kind === "doc" \? DOCS\.viewDoc\(f\)/);
   const sb = /sandbox: "([^"]+)"/.exec(ui)![1];
   assert.ok(sb.includes("allow-scripts") && !sb.includes("allow-same-origin"));
+});
+
+test("docs: Markdown, PDFs and pictures too, in a project's folder for documents, or anywhere in the user's own", () => {
+  for (const yes of ["docs/plan.md", "design/flow.pdf", "docs/wire/cart.png", "research/x.markdown", "文件/流程.svg"]) assert.ok(mayBeDoc(yes), yes);
+  for (const no of ["notes.md", "docs/CHANGELOG.md", "docs/assets/a.png", "logo.png"]) assert.ok(!mayBeDoc(no), no);
+  assert.ok(mayBeDoc("anything/notes.md", true) && mayBeDoc("a.png", true), "the user's own folder holds documents only");
+  const own = tmp("atrium-own-docs-");
+  put(join(own, "shop/cart.md"), "---\ntitle: 購物車流程\ntags: [結帳, 手機]\nkind: flow\n---\n# ignored\n");
+  put(join(own, "loose.pdf"), "%PDF"); put(join(own, "shop/sub/x.png"), "png");
+  const roots = ownRoots(own);
+  assert.deepEqual(roots.map((r) => [r.name, r.loose ?? false]), [["shop", false], ["（未分類）", true]]);
+  const docs = findDocs(roots);
+  const cart = docs.find((d) => d.path === "cart.md")!;
+  assert.deepEqual([cart.root, cart.project, cart.title, cart.kind, cart.type, cart.tags, cart.own], ["~shop", "shop", "購物車流程", "flow", "md", ["結帳", "手機"], true]);
+  assert.deepEqual(docs.filter((d) => d.root === "~（未分類）").map((d) => d.path), ["loose.pdf"], "a loose root takes only its loose files");
+  assert.ok(docs.some((d) => d.path === "sub/x.png" && d.type === "image"));
+});
+
+test("docs: a page says its title, tags and kind in its head", () => {
+  assert.deepEqual(headOf('<title>結帳 &amp; 付款</title><meta name="atrium:tags" content="結帳, 手機"><meta name="atrium:kind" content="wireframe">', "html"), { title: "結帳 & 付款", tags: ["結帳", "手機"], kind: "wireframe" });
+  assert.deepEqual(headOf('<meta content="a,b" name="keywords"><title>X</title>', "html"), { title: "X", tags: ["a", "b"], kind: undefined });
+  assert.deepEqual(headOf("# 標題\n\ntext", "md"), { title: "標題", tags: [], kind: undefined });
+});
+
+class Fake implements AgentAdapter {
+  platform: Platform; events = emitter<AgentEvent>(); prompts: string[] = [];
+  constructor(platform: Platform) { this.platform = platform; }
+  on(l: (e: AgentEvent) => void) { return this.events.on(l); }
+  async start(_o: StartOptions) { this.events.emit({ type: "status", status: "idle" }); }
+  async prompt(text: string) { this.prompts.push(text); this.events.emit({ type: "status", status: "working" }); }
+  async interrupt() {} answer() {} async stop() { this.events.emit({ type: "status", status: "offline" }); }
+}
+
+test("docs: an agent shares what it wrote; it waits in 待辦 when asked to be looked at, and what the user says of it goes to that agent", async () => {
+  const root = tmp("atrium-share-"), own = join(root, "own"), projects = join(root, "p");
+  mkdirSync(join(projects, "shop"), { recursive: true });
+  const adapters: Fake[] = [];
+  const hub = new Hub({ store: new Store(":memory:"), projectsRoot: projects, docsRoot: own, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  const t = hub.instruct("draw the checkout flow");
+  await new Promise((r) => setTimeout(r, 20));
+  put(join(own, "shop/checkout.html"), "<title>結帳流程</title>");
+  put(join(root, "elsewhere.md"), "# x");
+  assert.match(hub.shareDoc(desk.id, "/etc/hosts"), /Only a page/);
+  assert.match(hub.shareDoc(desk.id, join(root, "elsewhere.md")), /in no place the office shows documents from[\s\S]*own\/<project>/);
+  assert.match(hub.shareDoc(desk.id, join(own, "shop/checkout.html"), { note: "第一版", review: true }), /Shared checkout\.html; it waits for the user in 待辦/);
+  assert.deepEqual(hub.snapshot().tasks.find((x) => x.id === t.id)!.report?.docs, [{ root: "~shop", path: "checkout.html" }]);
+  const listed = hub.docs.list().find((d) => d.path === "checkout.html")!;
+  assert.equal(listed.share?.byName, "Dana");
+
+  const need = needs(hub).find((n) => n.kind === "doc")!;
+  assert.deepEqual([need.title, need.doc], ["Look at: checkout.html", { root: "~shop", path: "checkout.html" }]);
+  await answerNeed(hub, need.id, "付款那步要先選發票");
+  assert.equal(needs(hub).filter((n) => n.kind === "doc").length, 0, "answered is looked at");
+  const about = hub.snapshot().tasks.find((x) => x.title.startsWith("About checkout.html"))!;
+  assert.equal(about.assigneeId, desk.id, "to the one who wrote it");
+  assert.match(about.body!, /which you shared[\s\S]*付款那步要先選發票[\s\S]*share_doc it again/);
+  assert.deepEqual(hub.docs.comments("~shop", "checkout.html").map((c) => [c.text, c.to]), [["付款那步要先選發票", "Dana"]]);
+  assert.throws(() => hub.commentDoc("~shop", "nope.html", "x"), /no such document/);
+});
+
+test("docs: the office comes with the skill write-doc (once: changed or removed, it stays so)", () => {
+  const store = new Store(":memory:"), own = join(tmp("atrium-skill-"), "docs");
+  const make = () => new Hub({ store, docsRoot: own, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: () => { throw new Error("none"); } });
+  const hub = make(), k = hub.skills.find((x) => x.name === "write-doc")!;
+  assert.equal(k.by, "Atrium");
+  assert.ok(k.body.includes(`${own}/<project>/`) && /viewport/.test(k.body) && /390 px/.test(k.body) && /share_doc/.test(k.body));
+  hub.removeSkill("write-doc");
+  assert.ok(!make().skills.some((x) => x.name === "write-doc"), "not given again");
 });

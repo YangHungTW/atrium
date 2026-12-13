@@ -6,10 +6,10 @@ import { tr } from "./i18n.js";
 /** A card's kind: its word and its chip's colour. */
 export const KIND = {
   plan: ["Plan", "c-plan"], land: ["ready to land", "c-check"], question: ["Question", "c-wait"], waiting: ["Waiting for you", "c-wait"],
-  stuck: ["Stuck", "c-wait"], pr: ["PR", "c-plan"], setup: ["Setup", "c-dim"], referral: ["Referral", "c-plan"], refused: ["Refused", "c-wait"],
+  stuck: ["Stuck", "c-wait"], pr: ["PR", "c-plan"], setup: ["Setup", "c-dim"], referral: ["Referral", "c-plan"], refused: ["Refused", "c-wait"], doc: ["Document", "c-plan"],
 };
 /** The answers a card offers, as the buttons say them. */
-export const ANSWER = { approve: "Approve", reject: "Reject", land: "Land", "open pr": "Open PR", merge: "Merge", "rerun gate": "Rerun gate", "cancel plan": "Cancel plan", "leave on branch": "Leave on branch" };
+export const ANSWER = { seen: "Seen", approve: "Approve", reject: "Reject", land: "Land", "open pr": "Open PR", merge: "Merge", "rerun gate": "Rerun gate", "cancel plan": "Cancel plan", "leave on branch": "Leave on branch" };
 /** Answers that undo or turn something down: drawn as danger. */
 export const DANGER = new Set(["reject", "cancel plan"]);
 /** Cards about someone stuck until the user answers: drawn red. */

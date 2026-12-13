@@ -22,6 +22,15 @@ const str = { type: "string" };
 const LIST_COLLEAGUES = { name: "list_colleagues", description: "List the other agents in this office, their platform, role, status and project.", inputSchema: { type: "object", properties: {} } };
 
 const READ_SKILL = { name: "read_skill", description: "Read one of the office's skills (how the user wants a kind of work done) before doing that kind of work. Your briefing lists them.", inputSchema: { type: "object", properties: { name: str }, required: ["name"] } };
+const SHARE_DOC = {
+  name: "share_doc",
+  description: "Show the user a document you wrote (a design, a flow, research; .html, .md, .pdf or a picture): it appears under 文件 and with your answer, and what the user says about it comes back to you. Write it in the user's documents folder as the skill write-doc says.",
+  inputSchema: { type: "object", properties: {
+    path: { type: "string", description: "The file: absolute, or from your working folder." },
+    note: { type: "string", description: "One line on what it is, for the user." },
+    review: { type: "boolean", description: "true when the user has to look at it before the work goes on: it waits for them in 待辦." },
+  }, required: ["path"] },
+};
 const SAVE_SKILL = {
   name: "save_skill",
   description: "Keep a way of doing a kind of work that the user settled, so that everyone does it the same way next time. Replaces the skill of that name.",
@@ -56,6 +65,7 @@ const USE_CONNECTION = {
 };
 
 const WORKER_TOOLS = [
+  SHARE_DOC,
   CONNECTIONS,
   USE_CONNECTION,
   LIST_COLLEAGUES,
@@ -83,6 +93,7 @@ const WORKER_TOOLS = [
 ];
 
 const MANAGER_TOOLS = [
+  SHARE_DOC,
   LIST_OFFICES,
   ASK_OFFICE,
   REPLY_OFFICE,
@@ -186,6 +197,7 @@ const MANAGER_TOOLS = [
 
 const ANSWER_USER = MANAGER_TOOLS.find((t) => t.name === "answer_user")!, ASK_USER = MANAGER_TOOLS.find((t) => t.name === "ask_user")!;
 const DESK_TOOLS = [
+  SHARE_DOC,
   CONNECTIONS,
   USE_CONNECTION,
   {
@@ -232,7 +244,7 @@ const DESK_TOOLS = [
   ASK_USER,
 ];
 // Whoever holds a post does the work alone: it answers, asks, remembers.
-const POST_TOOLS = [ANSWER_USER, ASK_USER, REMEMBER, READ_SKILL, SAVE_SKILL, LIST_OFFICES, ASK_OFFICE, REPLY_OFFICE, CONNECTIONS, USE_CONNECTION];
+const POST_TOOLS = [SHARE_DOC, ANSWER_USER, ASK_USER, REMEMBER, READ_SKILL, SAVE_SKILL, LIST_OFFICES, ASK_OFFICE, REPLY_OFFICE, CONNECTIONS, USE_CONNECTION];
 
 const TOOLS = !AGENT ? [] : ROLE === "desk" ? DESK_TOOLS : ROLE === "post" ? POST_TOOLS : ROLE === "manager" ? MANAGER_TOOLS : WORKER_TOOLS;
 
