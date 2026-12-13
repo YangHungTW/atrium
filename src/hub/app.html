@@ -6,7 +6,8 @@
 <meta name="theme-color" content="#07090f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Atrium">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<!-- Not black-translucent: the page would start under the status bar, where iOS lays a blur of its own that reaches down over the top row (seen to 96pt), and no style of ours can take it away. -->
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="manifest" href="/m/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="stylesheet" href="/vendor/xterm/xterm.css">
 <script src="/vendor/xterm/xterm.js"></script>
