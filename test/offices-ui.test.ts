@@ -96,3 +96,8 @@ test("deleting an office is called that, and is offered at the top of its view",
   assert.match(UI, /kind === "main" \? null : btn\("刪除"/, "not for the main one, which holds what no other has");
   assert.doesNotMatch(UI, /"關閉 office"|"確定關閉"/);
 });
+
+test("settings: a duty stands in the frame of the office it belongs to", () => {
+  assert.match(UI, /class: "offbox"[^\n]*face\(o\), o\.group \? h\("div", \{ class: "offkids" \}, kids\.map\(\(k\) => face\(k, o\)\)/);
+  assert.match(UI, /（在 \$\{up\.name\} 底下）/, "and is said to who does not see it");
+});

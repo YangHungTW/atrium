@@ -227,9 +227,20 @@ export function officesUi(page) {
       main: () => "沒有分配的專案", group: () => `${offices.filter((x) => x.within === o.id).length} 個職務`, duty: () => (o.goal ?? "").split("\n")[0].slice(0, 60),
       projects: () => o.projects.map((q) => names.get(q) ?? q.split("/").pop()).join("、") || "還沒有專案",
     })[kindOf(o)]();
-    const one = (o, up) => row(up ? `${up.name} · ${o.name}` : o.name, sub(o), [o.manager ? st(`${o.manager}${o.workers ? ` +${o.workers}` : ""}`, "ok") : null, btn("管理", () => openOffice(o.id))]);
+    const holder = (o) => (o.manager ? st(`${o.manager}${o.workers ? ` +${o.workers}` : ""}`, "ok") : null);
+    const face = (o, up) => h("button", { type: "button", class: "offrow", "aria-label": `管理 ${o.name}${up ? `（在 ${up.name} 底下）` : ""}`, onclick: () => openOffice(o.id) },
+      h("span", { class: "nm" }, o.name, up || o.group || kindOf(o) === "main" ? null : h("span", { class: `chip ${kindOf(o) === "projects" ? "c-dim" : "c-plan"}` }, kindOf(o) === "projects" ? "專案" : "職務")), holder(o), h("span", { class: "go", "aria-hidden": "true" }, "›"),
+      sub(o) ? h("span", { class: "sub" }, sub(o)) : null);
+    // What is in an office stands in its frame: that a duty belongs to it is seen, not read.
+    const box = (o) => {
+      const kids = offices.filter((x) => x.within === o.id);
+      return h("div", { class: "offbox", role: "group", "aria-label": o.name }, face(o), o.group ? h("div", { class: "offkids" }, kids.map((k) => face(k, o)),
+        h("button", { type: "button", class: "offrow add", onclick: () => openNewOffice("duty", o.id) }, `＋ 在 ${o.name} 新增職務`)) : null);
+    };
+    // Those with duties first, then the duties on their own, the projects', and Main, which holds the rest.
+    const RANK = { group: 0, duty: 1, projects: 2, main: 3 }, ordered = [...top].sort((x, y) => RANK[kindOf(x)] - RANK[kindOf(y)]);
     const desk = C.office?.desk;
-    return [grp("Office", C.office ? row("前台", desk ? "聽你說要做什麼，再交給對的 office" : "還沒有：有了前台，交辦時不用選 office", [desk ? st(desk.name, "ok") : null, btn(desk ? "管理" : "找一位", openDesk)]) : null, C.office ? top.flatMap((o) => [one(o), ...offices.filter((x) => x.within === o.id).map((x) => one(x, o))]) : null,
+    return [grp("Office", C.office ? row("前台", desk ? "聽你說要做什麼，再交給對的 office" : "還沒有：有了前台，交辦時不用選 office", [desk ? st(desk.name, "ok") : null, btn(desk ? "管理" : "找一位", openDesk)]) : null, C.office ? h("div", { class: "offs" }, ordered.map(box)) : null,
       row("新增 office", "給一組專案，或一件長期要做的事", btn("新增", () => openNewOffice(), "primary")))];
   }
   return { openOffice, openNewOffice, openDesk, groups, views: { desk: viewDesk, office: viewOffice, newoffice: viewNew } };

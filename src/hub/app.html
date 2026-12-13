@@ -146,6 +146,18 @@ textarea { resize: vertical; min-height: 40px; }
 .setrow .lbl { font-size: 14px; overflow-wrap: anywhere; }
 .setrow .sub { grid-column: 1 / 2; font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 .setrow .ctl { grid-row: 1 / 3; grid-column: 2; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+/* The offices: a frame each, and in it what belongs to it, hung on a line from its name. */
+.offs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; padding: 10px 14px 14px; border-top: 1px solid var(--line); align-items: start; }
+.offbox { border: 1px solid var(--line2); border-radius: 10px; background: var(--bg); overflow: hidden; }
+.offrow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 8px; align-items: center; width: 100%; min-height: 48px; padding: 8px 12px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.offrow:hover { background: var(--card2); } .offrow:focus-visible { outline: 2px solid var(--work); outline-offset: -2px; }
+.offrow .nm { grid-column: 1; display: flex; gap: 8px; align-items: center; font-size: 14.5px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; } .offrow .st { grid-column: 2; } .offrow .go { grid-column: 3; color: var(--dim); font-size: 18px; line-height: 1; }
+.offrow .sub { grid-column: 1 / 4; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.offkids { position: relative; margin: 0 10px 10px 18px; display: flex; flex-direction: column; gap: 6px; }
+.offkids .offrow { position: relative; margin-left: 14px; width: calc(100% - 14px); border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.offkids .offrow::before { content: ""; position: absolute; left: -15px; top: -8px; width: 14px; height: calc(50% + 8px); border: solid var(--line2); border-width: 0 0 1.5px 1.5px; border-bottom-left-radius: 8px; pointer-events: none; }
+.offkids .offrow:not(:last-child)::after { content: ""; position: absolute; left: -15px; top: 0; bottom: -8px; border-left: 1.5px solid var(--line2); pointer-events: none; }
+.offkids .offrow.add { display: block; min-height: 40px; border-style: dashed; background: none; color: var(--muted); font-size: 13px; }
 .setrow .why { grid-column: 1 / 3; font-size: 13px; color: var(--muted); }
 .stepper { display: inline-flex; align-items: center; gap: 6px; font: 600 13px var(--mono); }
 .stepper b { min-width: 34px; text-align: center; }
