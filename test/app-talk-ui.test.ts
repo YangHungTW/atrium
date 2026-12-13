@@ -155,9 +155,17 @@ test("/app names each of its files with its version, so that a browser that kept
   assert.ok(page.indexOf("頁面沒有完整載入") < page.indexOf('type="module"'));
 });
 
-test("a sheet on a phone ends where the screen does, its title has the width, and a thing asked opens at itself", () => {
+test("a sheet on a phone ends where the screen does, and its title has the width", () => {
   assert.match(APP, /\.focus \{ top: 56px; height: auto; width: 100%;/, ".col is 100% high: from 56px down it would end under the screen");
   assert.doesNotMatch(APP, /class: "who-head" \}, h\("div", \{\}\)/, "an empty first column left the title the narrow one");
-  assert.match(APP, /onclick: \(\) => openAsked\(p\.t\.id\)/);
   assert.match(APP, /\.msg \.bub > \.ro \{ white-space: normal; overflow-wrap: anywhere; \}/, "a long title above an answer wraps");
+});
+
+test("the phone's tabs: the front desk is a conversation with the box to hand work over under it; the reports a tab of their own", () => {
+  assert.match(APP, /const TABS = \[\["board", "工作中"\], \["needs", "待辦"\], \["chat", "前台"\], \["reports", "回報"\], \["plan", "計畫"\]\];/);
+  assert.match(APP, /S\.tab === "reports" \? reportsList\(\)/);
+  assert.match(APP, /const home = wide\.matches \|\| S\.focus\?\.kind === "chat" \? \$\("dock"\) : null;/);
+  assert.match(APP, /k === "reports" \? S\.unread/, "unread reports counted on their tab");
+  assert.match(APP, /if \(S\.tab === "ask"\) \{ S\.tab = "board"; openChat\(\); \}/, "an old #ask opens the conversation");
+  assert.doesNotMatch(APP, /viewAsked|"ask", "交辦"/);
 });

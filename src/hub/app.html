@@ -40,7 +40,6 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .nav svg.i { width: 21px; height: 21px; }
 .nav .badge, .tabbar .badge { position: absolute; top: 4px; right: 10px; background: var(--wait); color: #fff; font: 600 10px var(--mono); border-radius: 8px; padding: 0 5px; }
 .nav .spacer { flex: 1; }
-.nav [data-tab="ask"] { display: none; }
 .col { min-width: 0; height: 100%; overflow: hidden; display: flex; flex-direction: column; }
 .col-head { display: flex; align-items: center; gap: 10px; padding: 12px 18px 10px; border-bottom: 1px solid var(--line); min-height: 52px; flex: none; }
 .col-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
@@ -323,7 +322,6 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 /* Narrower: the focus area slides over the floor from the right; the hand-off box has a tab of its own. */
 @media (max-width: 1279px) {
   .app { grid-template-columns: 72px minmax(0, 1fr) 320px; }
-  .nav [data-tab="ask"] { display: flex; }
   .focus { position: fixed; top: 0; bottom: 0; right: 0; width: min(520px, 100%); z-index: 20; transform: translateX(105%); transition: transform .22s ease-out; box-shadow: -20px 0 40px rgba(0,0,0,.35); background: var(--card); }
   .focus.open { transform: none; }
   .app.reading .focus { width: calc(100% - 72px); }
@@ -346,7 +344,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .floor { border: 0; }
   .floor > .col-head { display: none; }
   .col-body { padding: 12px; }
-  .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--line); padding: 6px 0 max(8px, env(safe-area-inset-bottom)); background: var(--card); }
+  .tabbar { display: grid; grid-template-columns: repeat(6, 1fr); border-top: 1px solid var(--line); padding: 6px 0 max(8px, env(safe-area-inset-bottom)); background: var(--card); }
   .tabbar button, .tabbar a { background: none; border: 0; color: var(--dim); font-size: 10.5px; display: flex; flex-direction: column; align-items: center; gap: 3px; position: relative; min-height: 44px; text-decoration: none; justify-content: center; }
   .tabbar .on { color: var(--text); }
   .tabbar svg.i { width: 21px; height: 21px; }
@@ -373,8 +371,6 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 @media (pointer: coarse), (max-width: 760px) {
   textarea, select, input:not([type=checkbox]):not([type=radio]) { font-size: 16px !important; }
 }
-.asked { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 8px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; }
-.asked .w { flex: 1; min-width: 0; } .asked .w > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; } .asked .w > .ro { font-size: 12px; } .asked .st { flex: none; }
 </style>
 </head>
 <body>
@@ -455,6 +451,7 @@ const I = {
   board: "M4 5h7v6H4z|M13 5h7v4h-7z|M13 11h7v8h-7z|M4 13h7v6H4z",
   needs: "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z|M10 20.5a2.2 2.2 0 0 0 4 0",
   ask: "M4 12l16-8-6 16-2-7z",
+  reports: "M5 4h14v16H5z|M8 8h8M8 12h8M8 16h5",
   chat: "M4 5h16v11H9l-5 4z|M8 9.5h8M8 12.5h5",
   plan: "M5 4h14v16H5z|M8.5 9l1.5 1.5L13 7.5|M8.5 15l1.5 1.5L13 13.5|M15 9.5h1M15 15.5h1",
   set: "M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z|M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3a1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8a1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
@@ -717,7 +714,7 @@ const composer = (() => {
   const sel = h("select", { "aria-label": "交給誰" });
   const box = messageBox({
     cls: "composer", placeholder: "說一件要做的事…", label: "交辦", ic: I.ask, rest: [h("label", { class: "to" }, h("span", {}, "交給"), sel), h("span", { class: "ro send" }, h("span", { class: "kbd" }, "⌘↵"), " 送出")],
-    post: async (text, attachmentIds) => { await api("/api/instruct", { text, office: sel.value || undefined, attachmentIds }); toast("交辦出去了"); if (S.tab === "ask") go("board"); load(); },
+    post: async (text, attachmentIds) => { await api("/api/instruct", { text, office: sel.value || undefined, attachmentIds }); toast("交辦出去了"); load(); },
   });
   return { ...box, sel };
 })();
@@ -754,16 +751,9 @@ function fillOffices() {
   composer.sel.dataset.have = want;
   if (offices.length) keptOffice = "";
 }
-/** Under the box: what was handed over last, and how far each is; pressing one opens the conversation. */
-function viewAsked() {
-  const list = S.state ? conversation(S.state, { shown: 5 }).pieces.filter((p) => p.kind === "asked").reverse() : [];
-  const how = { running: ["處理中", ""], queued: ["排隊中", ""], assigned: ["排隊中", ""], failed: ["沒有做完", "bad"], done: ["回覆了", "ok"] };
-  return list.length ? [h("div", { class: "sec", style: "margin-top:8px" }, "最近交辦"), h("div", {}, list.map((p) => { const [word, tone] = how[p.t.status] ?? [p.t.status, ""];
-    return h("button", { class: "asked", type: "button", onclick: () => openAsked(p.t.id) }, h("div", { class: "w" }, h("div", {}, p.text.split("\n")[0] || p.t.title), h("div", { class: "ro" }, `${p.name} · ${dayTime(p.at)}`)), h("span", { class: `st ${tone}` }, word)); }))] : [];
-}
-/** Wide: under the focus area. Otherwise: the 交辦 tab. */
+/** Wide: under the focus area. Otherwise: under the conversation with the front desk. */
 function placeComposer() {
-  const home = wide.matches ? $("dock") : S.tab === "ask" ? $("floor") : null;
+  const home = wide.matches || S.focus?.kind === "chat" ? $("dock") : null;
   if (home && composer.el.parentElement !== home) home.append(composer.el);
   else if (!home && composer.el.isConnected) composer.el.remove();
 }
@@ -1018,16 +1008,10 @@ function viewPlan(f) {
 }
 
 // ---- the conversation: what you asked the front desk and the leads, and their answers ----
-/** The conversation, at one thing that was asked: its answer stands under it. */
-function openAsked(id) {
-  openChat();
-  const list = $("chatlist"), at = list?.querySelector(`[data-asked="${CSS.escape(id)}"]`);
-  if (at) list.scrollTop += at.getBoundingClientRect().top - list.getBoundingClientRect().top - 12;
-}
 function openChat() { S.focus = { kind: "chat", office: null, shown: 30 }; render(); }
 const dayTime = (ms) => new Date(ms).toLocaleString("zh-TW", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 function viewChat(f) {
-  const st = S.state; if (!st) return [h("div", { class: "who-head plain" }, h("div", { class: "nm" }, "對話"), closeBtn()), loading()];
+  const st = S.state; if (!st) return [h("div", { class: "who-head plain" }, h("div", { class: "nm" }, "前台"), closeBtn()), loading()];
   const talk = conversation(st, f), here = new Map(everyone().map((m) => [m.id, m]));
   const faceFor = (t) => face(here.get(t.assigneeId) ?? { id: t.assigneeId, seed: st.faces?.[t.assigneeId] ?? t.assigneeId, state: "idle" }, { badge: false });
   const draw = {
@@ -1041,10 +1025,10 @@ function viewChat(f) {
   };
   const msgs = talk.pieces.map((p) => draw[p.kind](p));
   if (talk.more) msgs.unshift(h("button", { class: "btn sm", style: "align-self:center", onclick: () => { f.shown += 30; render(); } }, "更早的對話"));
-  if (!msgs.length) msgs.push(h("div", { class: "empty" }, h("b", {}, "還沒有對話"), "在交辦框說一件事，前台或 lead 的回覆會出現在這裡"));
+  if (!msgs.length) msgs.push(h("div", { class: "empty" }, h("b", {}, "還沒有對話"), "在下面的框說一件要做的事，前台和各 lead 的回覆會出現在這裡"));
   const pick = (id, label) => h("button", { class: f.office === id ? "on" : "", onclick: () => { f.office = id; render(); } }, label);
   return [
-    h("div", { class: "who-head plain" }, h("div", { class: "nm" }, h("span", {}, "對話")), h("div", { class: "btns" }, closeBtn()),
+    h("div", { class: "who-head plain" }, h("div", { class: "nm" }, h("span", {}, "前台")), h("div", { class: "btns" }, closeBtn()),
       talk.offices.length > 1 ? h("div", { class: "meta" }, h("div", { class: "chatfilter" }, pick(null, "全部"), ...talk.offices.map((o) => pick(o.id, o.name)))) : h("div", { class: "meta" }, "你和前台、各 lead")),
     h("div", { class: "chat", id: "chatlist" }, msgs),
   ];
@@ -1079,7 +1063,7 @@ function paletteOptions() {
   for (const p of C.conns?.plugins ?? []) if (has(p.displayName, p.name)) out.push({ grp: "Plugin", el: [p.displayName], run: () => L.openPlugin(p.id) });
   for (const r of C.routines?.routines ?? []) if (has(r.name, r.text, r.office)) out.push({ grp: "例行工作", el: [r.name || r.office, h("span", { class: "ro" }, r.text.split("\n")[0])], run: () => W.openRoutine(r.id) });
   for (const k of [...(C.memory?.skills ?? []), ...(C.memory?.pluginSkills ?? [])]) if (has(k.name, k.description)) out.push({ grp: "Skill", el: [k.name, h("span", { class: "ro" }, k.description)], run: () => L.openSkills(k.name) });
-  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["重新整理", () => location.reload()], ["office 之間的交接", () => G.openHandoffs()], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) go("ask"); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["新增連線", openAddConn], ["Market", L.openAddPlugin], ["Skill", () => L.openSkills()], ["記憶", () => W.openMemory()], ["新增例行工作", () => W.openNewRoutine()], ["新增 office", () => O.openNewOffice()], ["前台", () => O.openDesk()], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
+  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["重新整理", () => location.reload()], ["office 之間的交接", () => G.openHandoffs()], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) openChat(); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["新增連線", openAddConn], ["Market", L.openAddPlugin], ["Skill", () => L.openSkills()], ["記憶", () => W.openMemory()], ["新增例行工作", () => W.openNewRoutine()], ["新增 office", () => O.openNewOffice()], ["前台", () => O.openDesk()], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
   for (const [label, run] of acts) if (has(label)) out.push({ grp: "動作", el: [label], run });
   return out.slice(0, 40);
 }
@@ -1735,14 +1719,17 @@ async function restartHub(force) {
 }
 
 // ---- navigation ----
-const TABS = [["board", "工作中"], ["needs", "待辦"], ["ask", "交辦"], ["plan", "計畫"]];
+// The phone's tabs: the front desk is a conversation (the box to hand work over is under it), and the reports a list of their own.
+const TABS = [["board", "工作中"], ["needs", "待辦"], ["chat", "前台"], ["reports", "回報"], ["plan", "計畫"]];
 function drawNav() {
-  const badge = (k) => (k === "needs" && S.needs.length ? h("span", { class: "badge" }, String(S.needs.length)) : null);
-  const tab = (k, label) => h("button", { class: S.tab === k ? "on" : "", "data-tab": k, onclick: () => go(k) }, icon(I[k]), label, badge(k));
+  const count = (k) => (k === "needs" ? S.needs.length : k === "reports" ? S.unread : 0);
+  const badge = (k) => (count(k) ? h("span", { class: "badge" }, String(count(k))) : null);
+  const tab = (k, label) => k === "chat"
+    ? h("button", { class: S.focus?.kind === "chat" ? "on" : "", "data-tab": k, onclick: openChat }, icon(I.chat), label)
+    : h("button", { class: S.tab === k && S.focus?.kind !== "chat" ? "on" : "", "data-tab": k, onclick: () => go(k) }, icon(I[k]), label, badge(k));
   const away = (label, ic, href) => h("a", { href, title: label }, icon(I[ic]), label);
   $("nav").replaceChildren(h("img", { class: "mark", src: "/icon.svg", alt: "Atrium" }),
-    ...TABS.slice(0, 3).map(([k, l]) => tab(k, l)),
-    h("button", { class: S.focus?.kind === "chat" ? "on" : "", "data-tab": "chat", onclick: openChat }, icon(I.chat), "對話"), tab("plan", "計畫"),
+    tab("board", "工作中"), tab("needs", "待辦"), tab("chat", "前台"), tab("plan", "計畫"),
     h("div", { class: "spacer" }), h("button", { title: "重新整理", onclick: () => location.reload() }, icon(I.reload), "重整"), h("button", { title: "指令面板（⌘K）", onclick: openPalette }, h("span", { class: "kbd" }, "⌘K")), tab("set", "設定"));
   $("pacts").replaceChildren(h("button", { class: "btn", "aria-label": "對話", onclick: openChat }, icon(I.chat)), h("button", { class: "btn", "aria-label": "重新整理", onclick: () => location.reload() }, icon(I.reload)));
   $("tabbar").replaceChildren(...TABS.map(([k, l]) => tab(k, l)), tab("set", "設定"));
@@ -1799,7 +1786,7 @@ function render(why) {
   const dataOnly = why === "data";
   drawNav();
   fillOffices();
-  const titles = { board: "工作中", needs: "待辦", ask: "交辦", plan: "計畫", set: "設定" };
+  const titles = { board: "工作中", needs: "待辦", reports: "回報", plan: "計畫", set: "設定" };
   $("floorhead").replaceChildren(...[h("h2", {}, titles[S.tab] ?? "工作中"), h("span", { class: "live" }, liveDot()), ...counts(b), S.tab === "board" ? legend() : null].filter(Boolean));
   $("plive").replaceChildren(...liveDot()); $("pcounts").replaceChildren(...counts(b).filter(Boolean));
   $("righthead").replaceChildren(h("div", { class: "sec" }, "待辦", S.needs.length ? h("b", {}, String(S.needs.length)) : null), pushCtl());
@@ -1810,9 +1797,8 @@ function render(why) {
     const top = floor.scrollTop;
     const notice = S.signIn ? h("div", { class: "banner" }, "這個裝置還沒登入。", h("a", { href: "/login?next=/app" }, "登入"), "後再回來。")
       : S.error ? h("div", { class: "banner" }, `${S.error}，稍後會自動重試。`) : null;
-    const v = S.tab === "needs" ? viewNeeds() : S.tab === "plan" ? viewPlans() : S.tab === "ask" ? (wide.matches ? [h("div", { class: "ro" }, "交辦框在中間那欄的下方。")] : viewAsked()) : S.tab === "set" ? viewSettings() : viewBoard();
+    const v = S.tab === "needs" ? viewNeeds() : S.tab === "plan" ? viewPlans() : S.tab === "reports" ? reportsList() : S.tab === "set" ? viewSettings() : viewBoard();
     floor.replaceChildren(...[notice, G.banner(), v].flat().filter(Boolean));
-    if (S.tab === "ask" && !wide.matches) floor.prepend(composer.el);
     floor.scrollTop = top;
   }
 
@@ -1850,7 +1836,7 @@ $("scrim").addEventListener("click", closeFocus);
 addEventListener("click", (e) => { if (P.menu && !e.target.closest(".pushctl")) { P.menu = false; render(); } });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && S.focus && !wide.matches) closeFocus(); });
 for (const q of [wide, phone]) q.addEventListener("change", render);
-addEventListener("hashchange", () => { const p = planInHash(); if (p) { S.tab = "plan"; return openPlan(p); } const t = location.hash.slice(1); if (t && t !== S.tab) showTab(t); });
+addEventListener("hashchange", () => { const p = planInHash(); if (p) { S.tab = "plan"; return openPlan(p); } const t = location.hash.slice(1); if (t === "ask") return openChat(); if (t && t !== S.tab) showTab(t); });
 
 // The clocks tick here, not on the hub.
 setInterval(() => {
@@ -1865,6 +1851,8 @@ restoreDrafts();
 // An address that names a plan (#plan/<id>, where /review/<id> leads) opens it.
 const planAsked = planInHash();
 if (planAsked) { S.tab = "plan"; openPlan(planAsked); }
+// The 交辦 tab is the conversation with the front desk now: an old address of it opens that.
+if (S.tab === "ask") { S.tab = "board"; openChat(); }
 else if (history.state?.place?.tab === S.tab) showPlace(history.state.place); else showTab(S.tab);
 load();
 listen();
