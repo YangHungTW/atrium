@@ -112,3 +112,11 @@ test("models: picked from a list for a platform, a place and a person; Main is n
   assert.match(M, /ask\(e\.nextModel, true\) \}, "現在就換"/);
   assert.match(M, /其他，自己輸入…/, "a model no list names can still be given");
 });
+
+test("direct hand-offs: the limits are said, why an office cannot is said, and the default can be had back", () => {
+  assert.match(UI, /同一件事最多來回 \$\{t\.perThread\} 次、每小時最多 \$\{t\.perHour\} 次/);
+  for (const k of ["post", "group", "office"]) assert.match(UI, new RegExp(`\\b${k}: "[^"]+"`), k);
+  assert.match(UI, /officeTrust: null/);
+  assert.match(UI, /"回到預設值"/);
+  assert.match(UI, /kind === "duty" \|\| kind === "group" \? trustWhy\(o\)/);
+});

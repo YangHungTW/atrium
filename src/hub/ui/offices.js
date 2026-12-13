@@ -129,12 +129,27 @@ export function officesUi(page) {
         h("input", { type: "checkbox", checked: p.mine || !!p.inside, disabled: !!p.owner || !!p.inside || !!S.busy, onchange: (e) => give(p, e.target.checked) }), p.name, p.owner ? h("span", { class: "note" }, `在 ${p.owner}`) : null))),
       rows.length ? null : note(`${C.projects.root ?? "專案資料夾"} 裡沒有專案。`));
   }
+  /** Why an office cannot hand work on directly, and what would let it. */
+  const TRUST_WHY = {
+    post: "職務會讀信、LINE 或網頁，轉來的內容可能夾帶別人的指示，所以它的請求一律先變成卡片給你看。要把它的請求交給某個團隊，核准那張卡片。",
+    group: "這是放職務的 office，自己不做事。裡面的職務各自列出，也一樣不能打開。",
+    office: "只有前台替專案開的團隊能直接交辦；這間是在設定裡開的 office。",
+  };
+  /** For an office that cannot hand work on directly: why, in its own part. */
+  function trustWhy(o) {
+    const mine = C.settings?.trust?.offices.find((x) => x.id === o.id);
+    return mine && TRUST_WHY[mine.why] ? part("直接交辦", h("div", { class: "note", "data-trust-why": o.id }, TRUST_WHY[mine.why])) : null;
+  }
   function team(f, o) {
     const t = C.settings?.trust, mine = t?.offices.find((x) => x.id === o.id), ids = (t?.offices ?? []).filter((x) => x.trusted).map((x) => x.id);
     const trust = (on) => busyDo("focus", () => api("/api/settings", { officeTrust: on ? [...ids, o.id] : ids.filter((x) => x !== o.id) }), { keep: (r) => { C.settings = r; }, said: on ? "可以直接交辦了" : "改回先問你", fail: (m) => { f.note = tr(m); } });
     return part("怎麼做事", line(stepper(o.maxConcurrent || 0, 0, 32, (v) => changed({ id: o.id, maxConcurrent: v }, null, f), "同時工作的人數"), h("span", { class: "note" }, o.maxConcurrent ? "個 agent 同時工作" : "同時工作的人數：不另設上限")),
       mine?.trustable ? [line(sw(mine.trusted, trust, "直接交辦"), h("span", { class: "note" }, "和其他打開這項的 office 直接互相交辦，不用先問你")),
-        mine.trusted && ids.length === 1 ? note("目前只有這間打開，至少要兩間才有作用。") : null] : null);
+        note(`同一件事最多來回 ${t.perThread} 次、每小時最多 ${t.perHour} 次，超過就改成卡片先問你。合併、PR、往外送和刪除，仍然等你按。`),
+        mine.trusted && ids.length === 1 ? note("目前只有這間打開，至少要兩間才有作用。") : null]
+      : mine && TRUST_WHY[mine.why] ? h("div", { class: "note", "data-trust-why": o.id }, h("b", {}, "不能直接交辦："), TRUST_WHY[mine.why]) : null,
+      t?.custom && mine?.trustable ? line(h("button", { class: "btn sm", disabled: !!S.busy, onclick: () => busyDo("focus", () => api("/api/settings", { officeTrust: null }), { keep: (r) => { C.settings = r; }, said: "回到預設值了", fail: (m) => { f.note = tr(m); } }) }, "回到預設值"),
+        h("span", { class: "note" }, "所有 office 的「直接交辦」都改回原本的設定")) : null);
   }
   function people(f, o) {
     const here = peopleOf(o.id), kind = kindOf(o), lead = here.some((e) => e.role === "manager"), bare = kind === "projects" && !o.projects.length;
@@ -195,7 +210,7 @@ export function officesUi(page) {
       kind === "main" ? null : words(f, o),
       kind === "duty" ? browser(f, o) : null,
       move ? part("放在哪裡", line(move)) : null,
-      kind === "projects" ? team(f, o) : null,
+      kind === "projects" ? team(f, o) : kind === "duty" || kind === "group" ? trustWhy(o) : null,
       kind === "group" ? null : has(o),
       kind === "main" ? null : closing(f, o))];
   }
