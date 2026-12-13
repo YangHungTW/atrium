@@ -385,3 +385,9 @@ test("replying to what the desk passed on names the lead it goes to, and the toa
   assert.match(APP, /p\.t\.report\?\.relayOf \? \(st\.tasks \?\? \[\]\)\.find\(\(x\) => x\.id === p\.t\.report\.relayOf\)\?\.assigneeName : undefined/);
   assert.match(APP, /toast\(`回給 \$\{t\?\.assigneeName \?\? replier\.name\} 了`\)/);
 });
+
+test("a report marked replied stays so, though a list asked for before the mark comes back after it", () => {
+  assert.match(APP, /S\.more = !!j\.more; keepDealt\(\); \}/);
+  assert.match(APP, /S\.dealt\.set\(r\.id, \{ owed: false, at: Date\.now\(\) \}\)/);
+  assert.match(APP, /S\.dealt\.set\(r\.id, \{ owed: true, at: Date\.now\(\) \}\)/);
+});

@@ -148,7 +148,8 @@ export async function readJson(req: IncomingMessage, maxBytes = MAX_JSON_BYTES):
 }
 
 function json(res: ServerResponse, status: number, data: unknown): void {
-  res.writeHead(status, { "content-type": "application/json" });
+  // Never kept by a browser: a phone's Safari would otherwise show a list from before what was just done.
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
   res.end(JSON.stringify(data ?? { ok: true }));
 }
 

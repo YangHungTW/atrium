@@ -496,7 +496,7 @@ if (typeof I18N !== "undefined") I18N.lang = "zh-TW";
 
 const EVERY = 3000, BEATS = 30, REPORTS = 30;
 const S = {
-  tab: location.hash.slice(1).split("/")[0] || "board", state: null, needs: [], reports: [], unread: 0, more: false, extra: [],
+  tab: location.hash.slice(1).split("/")[0] || "board", state: null, needs: [], reports: [], unread: 0, more: false, extra: [], dealt: new Map(),
   error: null, signIn: false, quiet: false, open: new Set(), saying: new Set(), busy: null, lastOk: 0,
   chat: { office: null, shown: 30 }, // the front desk's tab, narrower than wide: which office's talk, and how much of it
   focus: null, // { kind: "person", id, screen } | { kind: "report", id } | { kind: "plan", id, review, back }
@@ -601,7 +601,7 @@ async function load(parts = ["state", "needs", "reports"]) {
       const j = await r.json();
       if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan(); planMoved(); }
       else if (k === "needs") { S.needs = j.needs ?? []; S.pending = j.pending; S.reminders = j.reminders; }
-      else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; }
+      else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; keepDealt(); }
     }
     S.error = null; S.signIn = false; S.lastOk = Date.now();
   } catch { S.error = "連不到 hub"; }
@@ -1058,12 +1058,21 @@ function viewPerson(f) {
 }
 
 /** What a report asks of the user is dealt with: said to the hub, so the office page has it too. */
+/**
+ * Marked replied (or back) a moment ago: so it stays, though a list asked for before the mark (a
+ * slow phone, a busy office) comes back after it, still saying 待回覆. A minute is enough for it to pass.
+ */
+function keepDealt() {
+  const now = Date.now();
+  for (const [id, d] of S.dealt) if (now - d.at > 60_000) S.dealt.delete(id);
+  for (const r of allReports()) { const d = S.dealt.get(r.id); if (d && r.needs) r.owed = d.owed; }
+}
 async function dealtWith(r) {
-  if (await busyDo("report", () => api("/api/read", { ids: [`did:${r.id}`, ...(r.marks ?? [])] }), { said: "標示為已回覆" })) { r.owed = false; if (!r.read) { r.read = true; S.unread = Math.max(0, S.unread - 1); } render(); }
+  if (await busyDo("report", () => api("/api/read", { ids: [`did:${r.id}`, ...(r.marks ?? [])] }), { said: "標示為已回覆" })) { S.dealt.set(r.id, { owed: false, at: Date.now() }); r.owed = false; if (!r.read) { r.read = true; S.unread = Math.max(0, S.unread - 1); } render(); }
 }
 /** Not dealt with after all: back to 待回覆. */
 async function notDealtWith(r) {
-  if (await busyDo("report", () => api("/api/read/undo", { ids: [`did:${r.id}`] }), { said: "改回待回覆" })) { r.owed = true; render(); }
+  if (await busyDo("report", () => api("/api/read/undo", { ids: [`did:${r.id}`] }), { said: "改回待回覆" })) { S.dealt.set(r.id, { owed: true, at: Date.now() }); r.owed = true; render(); }
 }
 function viewReport(f) {
   const r = allReports().find((x) => x.id === f.id);
