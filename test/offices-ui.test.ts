@@ -90,3 +90,9 @@ test("/app has the offices: each change goes to the hub, closing and letting go 
   assert.match(hub, /String\(input\.name \?\? ""\)\.trim\(\)\.slice\(0, 40\)/);
   assert.match(hub, /next\.goal = [^\n]*slice\(0, 2000\)/);
 });
+
+test("deleting an office is called that, and is offered at the top of its view", () => {
+  assert.match(UI, /btn\("刪除", \(\) => toDelete\(f, o\), "danger"\)/);
+  assert.match(UI, /kind === "main" \? null : btn\("刪除"/, "not for the main one, which holds what no other has");
+  assert.doesNotMatch(UI, /"關閉 office"|"確定關閉"/);
+});

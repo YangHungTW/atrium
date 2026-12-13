@@ -27,7 +27,7 @@ export function projectRows(projects, offices, id) {
 export function keepsOpen(o, offices, people) {
   const kids = offices.filter((x) => x.within === o.id);
   if (people.length) return `${people.map((e) => e.name).join("、")} 還在這裡，先讓他們離開。`;
-  if (kids.length) return `這裡還有職務：${kids.map((k) => k.name).join("、")}。先關掉，或移到別的地方。`;
+  if (kids.length) return `這裡還有職務：${kids.map((k) => k.name).join("、")}。先刪除，或移到別的地方。`;
   return null;
 }
 
@@ -158,14 +158,19 @@ export function officesUi(page) {
   function closing(f, o) {
     const why = keepsOpen(o, all(), peopleOf(o.id)), runs = routinesOf(o.id), duty = kindOf(o) === "duty";
     const close = async () => {
-      if (!(await changed({ id: o.id }, `${o.name} 關了`, f, "/api/offices/remove"))) return;
+      if (!(await changed({ id: o.id }, `${o.name} 刪除了`, f, "/api/offices/remove"))) return void document.querySelector("#focusbody .planview")?.scrollTo({ top: 0 }); // why not stands at the top
       for (const k of ["memory", "routines", "settings"]) void loadSettings(k);
       if (S.focus === f) closeFocus();
     };
-    return part("關閉", why ? note(why) : null, f.sure === "close" ? bad([
-      duty ? `關閉職務 ${o.name}？它的目標、可用的工具和學到的東西都會刪除，之後這件事就沒有人做了。` : `關閉 ${o.name}？${kindOf(o) === "projects" ? "它的專案會回到 Main，" : ""}它的目標和記憶會刪除。`,
+    return part("刪除", why ? note(why) : null, f.sure === "close" ? bad([
+      duty ? `刪除職務 ${o.name}？它的目標、可用的工具和學到的東西都會刪除，之後這件事就沒有人做了。` : `刪除 ${o.name}？${kindOf(o) === "projects" ? "它的專案會回到 Main，檔案不會動；" : ""}它的目標和記憶會刪除。`,
       runs.length ? tr(`Its routines are deleted with it and will no longer run: ${runs.map((r) => r.name || r.when).join("、")}.`) : "", tr("This cannot be undone.")].join("")) : null,
-      line((why ? null : confirmIn(f, "close", "確定關閉", close)) ?? btn("關閉 office", () => askIn(f, "close"), "danger", !!why)));
+      line((why ? null : confirmIn(f, "close", "確定刪除", close)) ?? btn(duty ? "刪除職務" : "刪除 office", () => askIn(f, "close"), "danger", !!why)));
+  }
+  /** From the top of the view to the part that deletes it: asked at once, or why it cannot be yet. */
+  function toDelete(f, o) {
+    if (!keepsOpen(o, all(), peopleOf(o.id))) askIn(f, "close");
+    document.querySelector("#focusbody .planview > :last-child")?.scrollIntoView({ block: "end" });
   }
   function viewOffice(f) {
     if (!C.office) return [head("Office"), body(f, loading())];
@@ -174,8 +179,10 @@ export function officesUi(page) {
     const kind = kindOf(o), homes = all().filter((x) => x.group), home = homes.find((x) => x.id === o.within);
     const move = kind === "duty" && homes.length ? h("select", { "aria-label": "放在哪裡", disabled: !!S.busy, onchange: () => { const to = move.value; move.blur(); void changed({ id: o.id, within: to || null }, "移好了", f); } },
       [["", "獨立一間"], ...homes.map((x) => [x.id, `放在 ${x.name}`])].map(([v, l]) => h("option", { value: v, selected: v === (o.within ?? "") }, l))) : null;
-    return [head(o.name, h("span", {}, KIND[kind]), home ? btn(`在 ${home.name}`, () => openOffice(home.id)) : null), body(f,
-      kind === "main" ? h("div", { class: "conn" }, note("沒有分配給其他 office 的專案都在這裡。Main 不能改專案，也不能關閉。")) : null,
+    return [head(o.name, h("span", {}, KIND[kind]), home ? btn(`在 ${home.name}`, () => openOffice(home.id)) : null,
+      // Said at the top too: the part that does it stands at the end, below all there is to set.
+      kind === "main" ? null : btn("刪除", () => toDelete(f, o), "danger")), body(f,
+      kind === "main" ? h("div", { class: "conn" }, note("沒有分配給其他 office 的專案都在這裡。Main 不能改專案，也不能刪除。")) : null,
       kind === "projects" ? projects(f, o) : null,
       kind === "group" ? dutiesOf(o) : people(f, o),
       kind === "main" ? null : words(f, o),
