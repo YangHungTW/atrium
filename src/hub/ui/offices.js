@@ -3,6 +3,7 @@
 import { h } from "./dom.js";
 import { tr } from "./i18n.js";
 import { st, note, bad, line, part, field, focusKit, loading } from "./focus.js";
+import { projectSources } from "./projects.js";
 
 // ---- what is said, without the page ----
 /** What an office is: settled when it is made. */
@@ -17,7 +18,7 @@ const within = (path, around) => path === around || path.startsWith(`${around}/`
 export function projectRows(projects, offices, id) {
   const me = offices.find((o) => o.id === id), own = me?.projects ?? [], known = new Set(projects.map((p) => p.path));
   return [...own.filter((q) => !known.has(q)).map((q) => ({ name: q, path: q })), ...projects].map((p) => ({
-    name: p.name, path: p.path, mine: own.includes(p.path),
+    name: p.name, path: p.path, git: p.git ?? null, mine: own.includes(p.path),
     inside: own.find((q) => q !== p.path && within(p.path, q)) ?? null,
     owner: offices.find((o) => o.id !== id && o.projects.some((q) => within(p.path, q) || within(q, p.path)))?.name ?? null,
   }));
@@ -44,10 +45,12 @@ export function officesUi(page) {
   const all = () => C.office?.offices ?? [];
   const peopleOf = (id) => (S.state?.employees ?? []).filter((e) => e.role !== "desk" && (e.officeId ?? "main") === id);
   const routinesOf = (id) => (C.routines?.routines ?? []).filter((r) => (r.officeId ?? "main") === id);
-  const openOffice = (id) => open({ kind: "office", id, clash: null }, ["office", "projects", "conns", "routines", "settings", "models"], ["office", "projects"]);
-  const openNewOffice = (make = "projects", home = "") => open({ kind: "newoffice", make, home }, ["office"], ["office"]);
+  /** `src`: which way its projects come from is shown first (現有資料夾, GitHub, 建立新專案). */
+  const openOffice = (id, src) => open({ kind: "office", id, clash: null, ...(src ? { src } : {}) }, ["office", "projects", "conns", "routines", "settings", "models"], ["office", "projects"]);
+  const openNewOffice = (make = "projects", home = "") => open({ kind: "newoffice", make, home }, ["office", "projects"], ["office", "projects"]);
   /** What other views know the offices by is read again once one changed. */
   const changed = async (sent, said, f, path = "/api/offices") => { const r = await act(path, sent, said, f); if (r) void loadSettings("conns"); return r; };
+  const P = projectSources(page, { btn, D, changed, openOffice });
 
   // ---- a new one ----
   function viewNew(f) {
@@ -63,15 +66,18 @@ export function officesUi(page) {
       if (!n) { f.note = tr("Give the office a name."); return render(); }
       if (duty && !g) { f.note = "職務要有目標：它要為你達成什麼。"; return render(); }
       const before = new Set(all().map((o) => o.id));
-      const r = await changed({ name: n, goal: g || undefined, standing: duty, group: f.make === "group", ...(duty && f.home ? { within: f.home } : {}) }, `${n} 開好了`, f);
+      const given = f.make === "projects" ? f.pick ?? [] : [];
+      const r = await changed({ name: n, goal: g || undefined, standing: duty, group: f.make === "group", ...(duty && f.home ? { within: f.home } : {}), ...(given.length ? { projects: given } : {}) }, `${n} 開好了`, f);
       if (!r) return;
       D.delete("new:name"); D.delete("new:goal");
       const made = r.offices.find((o) => !before.has(o.id));
-      if (made && S.focus === f) openOffice(made.id);
+      // Opened where its projects are to come from: GitHub or a new one is done there, now that it is.
+      if (made && S.focus === f) openOffice(made.id, f.make === "projects" ? f.src : undefined);
     };
     return [head("新增 office"), body(f, h("div", { class: "conn" }, line(kind, home),
-      note({ projects: "有自己的主管和一組專案。開好之後再給它專案。", duty: "長期要做、但不屬於專案的事，例如看信、看新聞。由一個 agent 負責，有事才找人來，做完就離開。", group: "把相關的職務放在一起，例如信件和訊息。它自己沒有專案，裡面每個職務各由一個 agent 負責。" }[f.make]),
-      line(name), goal, line(btn("開 office", make, "primary"))))];
+      note({ projects: "有自己的主管和一組專案。", duty: "長期要做、但不屬於專案的事，例如看信、看新聞。由一個 agent 負責，有事才找人來，做完就離開。", group: "把相關的職務放在一起，例如信件和訊息。它自己沒有專案，裡面每個職務各由一個 agent 負責。" }[f.make]),
+      line(name), goal, f.make === "projects" ? (C.projects ? P.pickNew(f, projectRows(C.projects.projects, all(), null)) : note("讀取專案中…")) : null,
+      line(btn("開 office", make, "primary"))))];
   }
 
   // ---- one office ----
@@ -123,11 +129,7 @@ export function officesUi(page) {
   }
   function projects(f, o) {
     if (!C.projects) return part("專案", note("讀取中…"));
-    const rows = projectRows(C.projects.projects, all(), o.id), give = (p, on) => changed({ id: o.id, projects: on ? [...o.projects, p.path] : o.projects.filter((q) => q !== p.path) }, on ? `${p.name} 給 ${o.name} 了` : `${p.name} 不在 ${o.name} 了`, f);
-    return part("專案", note("一個專案只屬於一間 office。還沒有 office 的專案，交辦時會自動開一間。"),
-      line(rows.map((p) => h("label", { class: "pick" + (p.owner || p.inside ? " off" : "") },
-        h("input", { type: "checkbox", checked: p.mine || !!p.inside, disabled: !!p.owner || !!p.inside || !!S.busy, onchange: (e) => give(p, e.target.checked) }), p.name, p.owner ? h("span", { class: "note" }, `在 ${p.owner}`) : null))),
-      rows.length ? null : note(`${C.projects.root ?? "專案資料夾"} 裡沒有專案。`));
+    return P.pick(f, o, projectRows(C.projects.projects, all(), o.id));
   }
   /** Why an office cannot hand work on directly, and what would let it. */
   const TRUST_WHY = {
