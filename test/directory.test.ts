@@ -157,23 +157,3 @@ test("no secret is answered, here or from elsewhere; the old remote field is as 
     assert.deepEqual(r.json.connections.find((c: any) => c.id === "keyed").remote, { url: "https://mcp.example.com/k", transport: "http" });
   }
 });
-
-test("Notion's old way (an integration secret, its connector run on this Mac) is still there, under Other ways; the directory offers the one-step preset", () => {
-  const data = tmp("atrium-directory-kinds-");
-  const old = kinds(data, data).find((k) => k.id === "notion")!;
-  assert.ok(old, "kind:notion is still a kind");
-  assert.deepEqual(old.fields.map((f) => [f.key, f.secret]), [["token", true]]);
-  const c = new Connections({ store: new Store(":memory:"), file: () => ({}), kinds: kinds(data, data) });
-  try {
-    assert.ok(c.catalog.some((x) => x.source === "kind:notion"), "still offered in the catalog");
-    const actions = c.directory.flatMap((g) => g.entries).map((e) => e.action);
-    assert.ok(actions.includes("preset:notion"));
-    assert.ok(!actions.some((a) => a === "kind:notion"), "the old way is not in the directory");
-  } finally { c.close(); }
-  const page = readFileSync(fileURLToPath(new URL("../src/hub/connect.html", import.meta.url)), "utf8");
-  assert.match(page, /const OTHER_WAYS = new Set\(\["kind:notion"\]\);/);
-  assert.match(page, /"Other ways to connect"/);
-  assert.match(page, /D\.catalog\.filter\(\(x\) => !OTHER_WAYS\.has\(x\.source\) && /, "the main list leaves the old way out");
-  I18N.lang = "zh-TW";
-  try { assert.equal(I18N.tr("Other ways to connect"), "其他方式"); } finally { I18N.lang = "en"; }
-});

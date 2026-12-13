@@ -113,7 +113,7 @@ test("Atrium mod: an answer refused with why \"here\" is not tried again; the bu
   const detail = textOf(p.mod.render());
   assert.match(detail, /On this Mac too, deciding needs a browser signed in to the office, so that a program running here cannot press for you\. This panel has no sign-in: decide it on the office page\./);
   go.click!({}, p.cx);
-  assert.deepEqual(p.opened, [`${HUB}/#/?office`]);
+  assert.deepEqual(p.opened, [`${HUB}/app#needs`]);
 
   // A land card opened: no "leave on branch" either.
   p.mod.open = "land:p2";
@@ -148,7 +148,7 @@ test("Atrium mod: the settings and hiring refused with why \"here\" lead to thei
   const go = p.find("op-settings-office")!;
   assert.equal(textOf(go), "decide on the office page");
   go.click!({}, p.cx);
-  assert.deepEqual(p.opened, [`${HUB}/#/?settings`]);
+  assert.deepEqual(p.opened, [`${HUB}/app#set`]);
 
   const q = panel({ "POST /api/hire": HERE });
   q.mod.office = { offices: [{ id: "o1", name: "atrium", manager: null, workers: 0, projects: [] }], managerPlatforms: [{ id: "claude", label: "Claude" }] };
@@ -157,7 +157,7 @@ test("Atrium mod: the settings and hiring refused with why \"here\" lead to thei
   await q.settle();
   assert.ok(!q.ids().includes("op-hire-o1-claude"));
   q.find("op-hire-o1-office")!.click!({}, q.cx);
-  assert.deepEqual(q.opened, [`${HUB}/#/?office`]);
+  assert.deepEqual(q.opened, [`${HUB}/app#set`]);
 });
 
 test("Atrium mod: any other refusal is said as before, and the buttons stay", async () => {

@@ -41,13 +41,12 @@ test("i18n: what the pages show with a name or a number in it has a Chinese text
   I18N.lang = "en";
 });
 
-test("i18n: every page loads the translations, and asks before acting in the language in use", () => {
-  for (const page of ["office.html", "review.html", "login.html"]) assert.match(file(page), /<script src="\/i18n\.js"><\/script>/, page);
-  // Asked in the page itself (a popup of its own, in its language), never with the browser's dialogs.
-  for (const page of ["office.html", "review.html", "connect.html", "skills.html"]) {
-    assert.doesNotMatch(file(page), /\b(confirm|alert|prompt)\(/, `${page}: no browser dialogs`);
-    assert.match(file(page), /const ask = \(text\) => I18N\.ask\(text\);/, page);
-    assert.doesNotMatch(file(page).replace("const ask = (text) => I18N.ask(text);", ""), /(?<!await )\bask\(/, `${page}: the answer is waited for`);
+test("i18n: every page loads the translations, and asks nothing with the browser's dialogs", () => {
+  for (const page of ["app.html", "login.html"]) {
+    assert.match(file(page), /<script src="\/i18n\.js(\?v=[\w]+)?"><\/script>/, page);
+    // (login.html has a confirm() of its own, which binds the code: not the browser's.)
+    const own = /(function|const|let) confirm\b/.test(file(page));
+    assert.doesNotMatch(file(page), own ? /\b(alert|prompt)\(|window\.confirm\(/ : /\b(confirm|alert|prompt)\(/, `${page}: no browser dialogs`);
   }
   assert.match(file("i18n.js"), /api\.ask = /);
 });
@@ -66,31 +65,17 @@ test("needs: a card is written in the language asked for, and is answered with t
   assert.match(planCard(plan, (to) => to, true), /要核准計畫「登入頁」嗎？[\s\S]*回答 "approve"/);
 });
 
-test("skills: the page of their own is served with the others and written in both languages", () => {
-  assert.match(file("skills.html"), /<script src="\/i18n\.js"><\/script>/);
-  assert.match(file("server.ts"), /url\.pathname === "\/skills"/);
-  for (const page of ["office.html", "review.html"]) assert.match(file(page), /href: "\/skills"/, page);
-  I18N.lang = "zh-TW";
-  for (const text of ["New skill", "Nothing matches.", "2 of 5 shown", "Find a skill: by name, or by anything in it"]) assert.notEqual(I18N.tr(text), text, text);
-  I18N.lang = "en";
-});
-
-test("connections: the page is served with the others; from another computer, signed in, everything but the agents' own office tools is let through", () => {
-  assert.match(file("connect.html"), /<script src="\/i18n\.js"><\/script>/);
-  assert.match(file("server.ts"), /url\.pathname === "\/connect"/);
+test("connections: from another computer, signed in, everything but the agents' own office tools is let through", () => {
   assert.match(file("server.ts"), /if \(url\.pathname\.startsWith\("\/api\/office\/"\)\) return json\(res, 403, onlyHere\(\)\);/);
   for (const gone of ["FROM_AFAR", "canUpdateConnections", "noUpdate(", "widens("]) assert.ok(!file("server.ts").includes(gone), gone);
-  for (const page of ["office.html", "review.html", "skills.html"]) assert.match(file(page), /href: "\/connect"/, page);
-  I18N.lang = "zh-TW";
-  for (const text of ["Connect", "3 of 19 tools open", "2 offices", "Open gmail_send on mail? It can change things in that account, and whoever may use this connection may then use it without asking you.", "Disconnect mail?", "Delete mail and what signs it in? It cannot be reconnected afterwards."]) assert.notEqual(I18N.tr(text), text, text);
-  I18N.lang = "en";
 });
 
 test("the script of every page parses", () => {
   // The pages are served from disk as they are: one stray brace and a page stays on "Loading…".
-  for (const page of ["office", "review", "skills", "connect", "login"]) {
+  // (/app's modules are imported, and checked by the tests that import them; its plain scripts are here.)
+  for (const page of ["app", "login"]) {
     const html = readFileSync(new URL(`../src/hub/${page}.html`, import.meta.url), "utf8");
-    const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    const scripts = [...html.matchAll(/<script(?![^>]*\b(src=|type="(module|importmap)"))[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[3]);
     assert.ok(scripts.length, `${page} has a script`);
     for (const s of scripts) assert.doesNotThrow(() => new Function(s), `${page}.html`);
   }

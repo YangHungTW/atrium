@@ -287,15 +287,6 @@ test("this computer itself does as before, signed in to nothing", async () => {
   } finally { w.close(); }
 });
 
-test("the Connect page draws nothing off as only for the Mac: no reasons why not, no places to go instead", () => {
-  const html = hubFile("connect.html");
-  for (const gone of ["D.canUpdate", "whyNot(", "whyNoReconnect(", "whyOnlyThere(", "places(", "offButtons(", "whyPluginHere(", "localAddress("]) assert.ok(!html.includes(gone), gone);
-  // Testing and deleting are on every card.
-  assert.match(html, /h\("button", \{ class: "small", disabled: busy === c\.id, onclick: \(\) => act\(c\.id, \(\) => api\("\/api\/connections\/test"/);
-  // It wraps: an address is long for a phone.
-  assert.match(html, /\.note \{[^}]*overflow-wrap: anywhere/);
-});
-
 test("signing in from another computer gives a week's cookie, and one that travels over HTTPS only whenever it came through the NAS", async () => {
   const o = await office(proxiesOf("10.0.1.2"));
   try {
@@ -424,7 +415,7 @@ test("the office's own hub (twoStepFirst): until two-step verification is bound,
   try {
     const here = login.useCode(login.newCode())!;
     const q = (path: string, body?: unknown) => ask(server, { path, from: "127.0.0.1", host: HERE, headers: { cookie: `atrium_here_${PORT}=${here}` }, body });
-    for (const path of ["/", "/app", "/connect", "/skills", "/review", "/review/p1"]) {
+    for (const path of ["/", "/app", "/review/p1"]) {
       const r = await q(path);
       assert.deepEqual([r.status, r.headers.location], [302, `/login?next=${encodeURIComponent(path)}`], path);
     }
@@ -440,7 +431,7 @@ test("the office's own hub (twoStepFirst): until two-step verification is bound,
     assert.equal(started.status, 200);
     assert.equal((await q("/api/login/two-step/finish", { code: totp(unbase32(started.json.secret), Date.now()) })).status, 200);
     assert.equal((await q("/api/login")).json.setup, false);
-    assert.equal((await q("/")).status, 200);
+    assert.equal((await q("/app")).status, 200);
     assert.notEqual((await q("/api/instruct", { text: "hi" })).status, 403, "deciding is let through now");
   } finally { store.close(); }
   // Only the office's own hub asks for it.

@@ -320,13 +320,3 @@ test("a quiet routine run is not announced on this Mac, nor waits on the user; a
     assert.equal(announced(told), true);
   } finally { await w.close(); }
 });
-
-test("the page: a quiet run is not among the unread reports", () => {
-  const page = readFileSync(fileURLToPath(new URL("../src/hub/office.html", import.meta.url)), "utf8");
-  const fn = (name: string) => page.match(new RegExp(`^function ${name}\\([\\s\\S]*?^\\}$`, "m"))?.[0] ?? "";
-  const ended = page.split("\n").find((l) => l.startsWith("const ended = ")) ?? "";
-  const run = (id: string, more: object) => ({ id, status: "done", createdBy: "routine", updatedAt: Date.now(), summary: "…", report: { routineId: "r1" }, ...more });
-  const unread = new Function("D", "found", "known", "readIds", `${ended}\n${fn("isRead")}\n${fn("unreadReports")}; return unreadReports();`)(
-    { readBefore: 0 }, () => [run("q", { quiet: true }), run("r", {})], () => {}, new Set()) as { id: string }[];
-  assert.deepEqual(unread.map((t) => t.id), ["r"]);
-});

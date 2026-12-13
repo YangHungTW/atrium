@@ -8,7 +8,6 @@ import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import { needs } from "../src/hub/needs.ts";
-import { listReviews } from "../src/hub/review.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
 
@@ -148,7 +147,7 @@ test("offices: a manager sees, hires, assigns and plans only inside its own", as
   const plans = hub.snapshot().plans;
   assert.deepEqual(plans.map((p) => [p.title, p.officeId]), [["Tools plan", tools.id], ["Shop plan", undefined]]);
   for (const p of plans) hub.resolvePlan(p.id, true);
-  assert.deepEqual(listReviews(plans, (p) => hub.officeName(p)).map((p) => p.office).sort(), ["Main", "Tools"]);
+  assert.deepEqual(plans.map((p) => hub.officeName(p)).sort(), ["Main", "Tools"]);
 
   // A worker's question goes to its own office's manager; the plan's result too.
   const junA = adapters[adapters.length - 1], boA = adapters[1], ariaA = adapters[0];

@@ -8,7 +8,7 @@ import { stateView } from "../src/hub/server.ts";
 import { persona } from "../src/hub/persona.ts";
 
 const file = (name: string) => readFileSync(new URL(`../src/hub/${name}`, import.meta.url), "utf8");
-const APP = file("app.html"), OFFICE = file("office.html");
+const APP = file("app.html");
 
 // Elements enough for md.js: their tag, attributes and what is in them.
 class Node {
@@ -26,11 +26,7 @@ const SAMPLES = [
   "**重點**：看 `a.ts` 和 [PR](https://github.com/a/b/pull/1)\n第二行", "# 標題\n\n- 一\n- 二\n  - 細節\n    接著\n1. 甲\n2) 乙", "| 項目 | 數 |\n|---|---|\n| **a** | 1 |\n後面", "```js\nconst a = \"**x**\";\n```\n完",
   "<img src=x onerror=alert(1)> [壞](javascript:alert(1))", "",
 ];
-test("Markdown reads the same as on the office page, and nothing in it becomes markup", () => {
-  const fn = (name: string) => { const i = OFFICE.indexOf(`\nfunction ${name}(`); return OFFICE.slice(i, OFFICE.indexOf("\n", i + 1) + (name === "md" ? 0 : OFFICE.slice(OFFICE.indexOf("\n", i + 1)).indexOf("\n}\n") + 2)); };
-  const h = (tag: string, attrs: any, ...kids: any[]) => { const n = new Node(tag); Object.assign(n.attrs, attrs); n.append(...kids.flat(Infinity)); return n; };
-  const old = new Function("h", `let raw = 0;${fn("inline")}${fn("md")}${fn("written")}\nreturn md;`)(h);
-  for (const t of SAMPLES) for (const links of [true, false]) assert.equal(html(md(t, { links })), html(old(t, { links })), t);
+test("Markdown: nothing in it becomes markup", () => {
   assert.match(html(md(SAMPLES[0])), /<strong>重點<\/strong>/);
   assert.doesNotMatch(html(md(SAMPLES[4])), /<a|<img\./);
   assert.match(html(answer("(no report; last words)\n⏺ **x**")), /<pre>⏺ \*\*x\*\*<\/pre>/);

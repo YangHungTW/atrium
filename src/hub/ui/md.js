@@ -1,6 +1,6 @@
 // What agents write, as they wrote it: Markdown, of which only what an answer needs is read
 // (headings, lists, tables, code, bold, links). Every piece becomes text in an element of its own:
-// nothing is parsed as HTML. The office page (office.html) reads it by the same rules.
+// nothing is parsed as HTML.
 
 import { h } from "./dom.js";
 

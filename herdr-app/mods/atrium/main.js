@@ -44,7 +44,8 @@ const read = async (url) => {
   if (r.status === 401) throw new Error(SIGNED_IN_ONLY);
   return r.json();
 };
-const officePage = (hub, where) => `${hub}/#/?${where}`;
+/** The office page, at one of its tabs: "needs" (what waits), "set" (the settings, the offices, hiring). */
+const officePage = (hub, tab) => `${hub}/app#${tab}`;
 
 const KIND = { plan: "PLAN", land: "LAND", question: "ASKS", waiting: "WAITS", stuck: "STUCK", pr: "PR", setup: "SET UP", referral: "PASS ON", refused: "REFUSED" };
 const PLATFORMS = ["claude", "codex", "agy", "pi"];
@@ -295,8 +296,8 @@ export default class Atrium extends View {
       // A request from another office is read whole on the office page too (folded there, with "Show the whole request").
       .when(Boolean(need.body), (el) => el.child(h_flex().gap(6).items_center()
         .child(div().text_size(11).text_color(t.dim).child(cardText(need).cut ? "Cut short here: read all of it on the office page." : "Also on the office page, with its lists as lists."))
-        .child(button(`op-${need.id}-open`, "open in browser", false, (_e, cx) => cx.open_url(`${this.hub}/#/?office`)))))
-      .when(this.here, (el) => el.child(elsewhere(`op-${need.id}-office`, "office"))
+        .child(button(`op-${need.id}-open`, "open in browser", false, (_e, cx) => cx.open_url(officePage(this.hub, "needs"))))))
+      .when(this.here, (el) => el.child(elsewhere(`op-${need.id}-office`, "needs"))
         .when(Boolean(need.review), (el) => el.child(h_flex().child(button(`op-${need.id}-review`, "review", false, (_e, cx) => cx.open_url(`${this.hub}${need.review}`))))))
       .when(!this.here, (el) => el.child(h_flex().gap(6).flex_wrap().items_center()
         .children(need.options.map((o, i) => button(`op-${need.id}-${o}`, this.busy === need.id ? "…" : o, i === 0, (_e, cx) => {
@@ -323,7 +324,7 @@ export default class Atrium extends View {
       .child(div().text_size(12).text_color(t.muted).child(this.office.managerPlatforms.length
         ? `${many ? `${o.name} has no manager yet` : "No manager yet"}. Hire one; you then talk to it in its tab, in the space ${where(o)}.`
         : `${many ? `${o.name} has no manager yet` : "No manager yet"}, and the settings allow no platform as manager.`))
-      .child(this.here ? elsewhere(`op-hire-${o.id}-office`, "office")
+      .child(this.here ? elsewhere(`op-hire-${o.id}-office`, "set")
         : h_flex().gap(6).flex_wrap().children(this.office.managerPlatforms.map((p, i) => button(`op-hire-${o.id}-${p.id}`, this.busy === "hire" ? "…" : p.label, i === 0, (_e, cx) => this.hire(p.id, o.id, cx)))))
       .when(this.failed?.id === "hire", (el) => el.child(div().text_size(11.5).text_color(t.blocked ?? t.accent).child(this.failed.message))));
 
@@ -372,7 +373,7 @@ export default class Atrium extends View {
       if (!this.settings) return [div().px(4).text_size(11.5).text_color(t.dim).child(this.settingsError ?? "asking the hub…")];
       const s = this.settings.settings;
       return [
-        ...(this.here ? [v_flex().p(8).rounded(8).bg(t.raised).border_1().border_color(t.border).child(elsewhere("op-settings-office", "settings"))] : []),
+        ...(this.here ? [v_flex().p(8).rounded(8).bg(t.raised).border_1().border_color(t.border).child(elsewhere("op-settings-office", "set"))] : []),
         ...this.settings.platforms.map(platformRow),
         v_flex().gap(6).p(8).rounded(8).bg(t.raised).border_1().border_color(t.border)
           .child(div().text_size(12.5).font_medium().child("Everyone together"))

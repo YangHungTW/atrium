@@ -163,51 +163,14 @@ test("a plan that lands leaves its last commit in the checkout, and the landing 
   assert.equal(readFileSync(join(root, "README.md"), "utf8"), "# Demo by Mika\n");
 });
 
-test("the reason Land cannot be pressed is beside it on the review page, on a phone too", () => {
-  const page = file("review.html");
-  assert.match(page, /!landed && review\.landBlocked \? h\("p", \{ class: "land-why", role: "note" \}, review\.landBlocked\) : null/);
-  const rule = page.match(/^\.land-why \{([^}]*)\}/m)?.[1] ?? "";
-  assert.match(rule, /flex: 1 0 100%/, "a line of its own under the buttons");
-  assert.match(rule, /overflow-wrap: anywhere/, "a long branch name or path wraps on a narrow screen");
+test("the reason Land cannot be pressed is beside it in the plan's view and the change's", () => {
+  for (const [name, page] of [["app.html", file("app.html")], ["ui/diff.js", file("ui/diff.js")]]) assert.match(page, /v\.landBlocked \? h\("div", \{ class: "banner" \}, v\.landBlocked\) : null/, name);
 });
 
-test("the refusal is read in the user's language, and stays on the page long enough to be read", () => {
+test("the refusal is read in the user's language", () => {
   const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
   const said = "could not land atrium/plan-b074b626: it conflicts with what your checkout has now, in src/hub/office.html, README.md. Nothing was changed. The branch has to take in the checkout first: ask the manager to bring it up to date, then land again.";
   I18N.lang = "zh-TW";
   assert.equal(I18N.tr(said), "無法合併 atrium/plan-b074b626：它和你工作目錄目前的內容有衝突，衝突的檔案是 src/hub/office.html, README.md。什麼都沒有改動。這個分支要先併入工作目錄目前的內容：請主管把它更新到最新，再合併一次。");
   assert.equal(I18N.tr("could not land atrium/plan-x in /repo: error: Your local changes would be overwritten"), "無法把 atrium/plan-x 合併進 /repo：error: Your local changes would be overwritten");
-
-  const page = file("office.html");
-  const lasts = new Function(`${page.match(/^function lasts\([^\n]*$/m)?.[0] ?? ""}; return lasts;`)() as (text: string) => number;
-  assert.equal(lasts("Write the answer first."), 7000);
-  assert.ok(lasts(said) > 20000, "a long refusal is not gone in seven seconds");
-  assert.equal(lasts("x".repeat(5000)), 30000);
-  assert.match(page, /toastTimer = setTimeout\(\(\) => box\.replaceChildren\(\), bad \? lasts\(text\) : 2800\)/);
-});
-
-test("the toast is as wide as the screen lets it be, and keeps off the box to write in", () => {
-  const page = file("office.html");
-  const rule = (selector: string) => page.match(new RegExp(`^${selector.replace(/[.#>]/g, "\\$&")} \\{([^}]*)\\}`, "m"))?.[1] ?? "";
-  // Hung at the middle by its left edge, a place has half the screen to be wide in: 195px of a 390px phone.
-  const place = rule("#toast");
-  assert.doesNotMatch(place, /left:\s*50%|translateX/);
-  assert.match(place, /left: 0; right: 0;/);
-  assert.match(place, /display: flex; justify-content: center; padding: 0 4vw;/, "4% of the screen is left on either side");
-  assert.match(place, /pointer-events: none/, "what is beside the note can still be pressed");
-  const note = rule("#toast > div");
-  assert.match(note, /max-width: 560px/);
-  assert.match(note, /pointer-events: auto; cursor: pointer/, "the note can be clicked away, and looks it");
-  // High, under the header: on a phone always, elsewhere when low would cover the box to write in.
-  assert.match(rule("#toast.high"), /bottom: auto; top: calc\(var\(--top, 56px\) \+ 8px\)/);
-  assert.match(page, /@media \(pointer: coarse\) and \(max-height: 500px\), \(max-width: 700px\) \{ #toast \{ bottom: auto; top: calc\(var\(--top, 56px\) \+ 8px\); \} \}/);
-
-  const covers = new Function(`${page.match(/^function covers\([^\n]*$/m)?.[0] ?? ""}; return covers;`)() as (a: object, b: object) => boolean;
-  const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
-  assert.equal(covers(box(98, 604, 293, 826), box(12, 794, 378, 838)), true, "as it was found: the note lay on the box to write in");
-  assert.equal(covers(box(16, 64, 374, 180), box(12, 794, 378, 838)), false);
-  assert.equal(covers(box(0, 0, 10, 10), box(10, 0, 20, 10)), false, "side by side is not on it");
-  assert.match(page, /box\.classList\.toggle\("high", \[\.\.\.document\.querySelectorAll\("\.composer, \.tray, \.quote, \.jump button"\)\]\.some\(/);
-  assert.match(page, /settleChat\(place\);\n  dodge\(\);/, "after every repaint, as the page may have changed under the note");
-  assert.match(page, /new ResizeObserver\(dodge\)\.observe\(document\.getElementById\("app"\)\)/, "and when the page changes its size without one: a box that grows");
 });

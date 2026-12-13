@@ -256,8 +256,13 @@ test("/app, settings: its own tab (the settings, platforms, connections, signing
   assert.match(page, /I18N\.lang = "zh-TW"/);
   // the hub's English is put through i18n.js
   assert.ok(page.includes('<script src="/i18n.js"></script>'));
-  // the old full page stays one press away
-  assert.match(page, /"舊版介面"/);
+  // the old pages are gone: nothing leads to them
+  assert.doesNotMatch(page, /"舊版介面"|href: "\/"[,} ]/);
+  // the look and the agents' language are chosen here: the theme on this device (before anything is drawn), the language posted
+  assert.match(page, /row\("主題", "這個裝置自己記得"/);
+  assert.match(page, /\["", "跟著系統"\], \["light", "淺色"\], \["dark", "深色"\]/);
+  assert.match(page, /setSetting\(\{ language: e\.target\.value \}/);
+  assert.ok(page.indexOf('localStorage.getItem("atrium-theme")') < page.indexOf("<style>"), "the theme is set before the styles draw");
   assert.doesNotMatch(page, /\bconfirm\(/);
   assert.doesNotMatch(page, /innerHTML/);
 });

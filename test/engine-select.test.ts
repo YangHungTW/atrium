@@ -15,7 +15,6 @@ import { createHubHttpServer } from "../src/hub/server.ts";
 import { tmp } from "./repo.ts";
 
 const file = (name: string) => readFileSync(fileURLToPath(new URL(`../src/hub/${name}`, import.meta.url)), "utf8");
-const page = file("office.html");
 const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
 const WHY = "Not open yet: it opens once pi-atrium has finished its engine mode. Until then this office runs on the built-in engine.";
 
@@ -63,19 +62,6 @@ test("POST /api/offices refuses another engine with the reason, and takes the bu
   } finally {
     await new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); });
   }
-});
-
-test("the office's settings show the engine: built-in in use, pi-atrium not open with why beside it, on a phone too", () => {
-  const row = page.match(/^function engineRow\(o\) \{[\s\S]*?^\}$/m)?.[0] ?? assert.fail("engineRow is in office.html");
-  assert.match(row, /h\("span", \{ class: "muted" \}, "Flow engine"\)/);
-  assert.match(row, /"aria-pressed": String\(builtin\)[^\n]*engine: "builtin"[^\n]*"Built-in"\)/);
-  assert.match(row, /h\("button", \{ class: "small", disabled: true, "aria-disabled": "true", "aria-describedby": "engine-why-" \+ o\.id \}, "pi-atrium"\)/);
-  assert.ok(row.includes(`h("span", { class: "muted why", id: "engine-why-" + o.id }, "${WHY}")`), "the reason and what is to come, as text beside it, not a tooltip");
-  // In every office with projects (the main one too); a post or an office of duties runs no plans.
-  assert.match(page, /o\.standing \|\| o\.group \? null : engineRow\(o\),\n {4}main \|\| o\.standing \|\| o\.group \? null : h\("div", \{ class: "row small", style: "margin-top:6px" \}, h\("span", \{ class: "grow muted" \}, "Its workers at once/);
-  // The row wraps: the reason takes the next line on a narrow screen rather than being cut.
-  assert.match(page, /\.engine \.why \{ flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; \}/);
-  assert.doesNotMatch(page, /\.engine[^{]*\{[^}]*display: none/);
 });
 
 test("the engine's words are in both languages", () => {

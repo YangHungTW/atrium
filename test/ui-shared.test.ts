@@ -31,7 +31,7 @@ function block(css: string, selector: string): Record<string, string> {
 test("ui tokens: theme.css says what tokens.js says, in dark, light and the forced themes", () => {
   const css = file("theme.css");
   const media = css.slice(css.indexOf("@media (prefers-color-scheme: light)"));
-  assert.deepEqual(block(css, ":root, .t-dark"), TOKENS.dark);
+  assert.deepEqual(block(css, ":root, html.t-dark, .t-dark"), TOKENS.dark);
   assert.deepEqual(block(media, "  :root"), TOKENS.light);
   assert.deepEqual(block(css, ".t-light"), TOKENS.light);
   assert.deepEqual(Object.keys(TOKENS.dark).sort(), Object.keys(TOKENS.light).sort());

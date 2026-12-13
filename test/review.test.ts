@@ -8,7 +8,7 @@ import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import { needs } from "../src/hub/needs.ts";
-import { flagsOf, listReviews, parseDiff, reviewOf } from "../src/hub/review.ts";
+import { flagsOf, parseDiff, reviewOf } from "../src/hub/review.ts";
 import { git } from "../src/hub/git.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
 import { makeRepo, tmp } from "./repo.ts";
@@ -116,7 +116,6 @@ test("review: each item's own changes beside its proof, and the whole of what La
   assert.deepEqual(r.whole.map((w) => [w.repo, w.clean, w.files.map((f) => f.path).sort()]), [[root, true, ["README.md", "src/greet.js", "test/greet.test.js"]]]);
   assert.deepEqual(r.totals, { files: 3, add: 4, del: 0, flagged: 1, unproven: 1 });
   assert.equal(needs(hub).find((n) => n.kind === "land")?.review, `/review/${plan.id}`);
-  assert.deepEqual(listReviews(hub.snapshot().plans).map((p) => [p.id, p.status, p.landed]), [[plan.id, "done", false]]);
 
   // The checkout moves so that the plan no longer merges: the review says so before Land refuses.
   writeFileSync(join(root, "README.md"), "# Other\n");

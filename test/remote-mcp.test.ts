@@ -379,7 +379,7 @@ test("Notion in one step: added from anywhere signed in, open to nobody with eve
   const cookie = /atrium_oauth=([^;]*)/.exec(started.headers["set-cookie"])![1];
   const back = await ask(server, { ...HERE, path: `/oauth/callback?code=code-CANARY-1&state=${encodeURIComponent(page.searchParams.get("state")!)}`, more: `atrium_oauth=${cookie}` });
   assert.equal(back.status, 302);
-  assert.equal(back.headers.location, "/connect");
+  assert.equal(back.headers.location, "/app#set");
   assert.deepEqual(n.as.grants.map((g) => g.grant_type), ["authorization_code"]);
   assert.match(n.as.grants[0].code_verifier, /^[\w-]{43,128}$/);
   assert.equal(c.list[0].signedIn, true);

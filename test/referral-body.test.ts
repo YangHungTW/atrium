@@ -146,121 +146,14 @@ test("a request too long to go whole is refused with why, not cut: nothing is pa
 
 // ---- the card on the page -------------------------------------------------------------
 
-const page = readFileSync(fileURLToPath(new URL("../src/hub/office.html", import.meta.url)), "utf8");
-const fn = (name: string) => page.match(new RegExp(`^function ${name}\\([\\s\\S]*?^}$`, "m"))?.[0] ?? assert.fail(`${name} is in the page`);
-const I18N = new Function(`${readFileSync(fileURLToPath(new URL("../src/hub/i18n.js", import.meta.url)), "utf8")}; return I18N;`)() as { lang: string; tr(s: string): string };
-
 type Node = { tag: string; attrs: Record<string, any>; kids: any[] };
-const textOf = (n: any): string => (n == null ? "" : typeof n === "string" ? n : Array.isArray(n) ? n.map(textOf).join("") : n.text ?? textOf(n.kids));
 const all = (n: any, out: Node[] = []): Node[] => {
   if (Array.isArray(n)) n.forEach((x) => all(x, out));
   else if (n && typeof n === "object" && n.kids) { out.push(n); all(n.kids, out); }
   return out;
 };
 
-/** The page's card for a request, with h() making plain nodes that can be appended to, as the page's DOM can. */
-function cardOf(n: object) {
-  return new Function("n", `
-    let painted = "x", paints = 0, raw = 0;
-    const paint = () => { paints++; };
-    const node = (tag, attrs, kids) => ({ tag, attrs: attrs || {}, kids, append(...more) { this.kids.push(...more.flat(Infinity).filter((k) => k != null && k !== false)); } });
-    const h = (tag, attrs, ...kids) => node(tag, attrs, kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
-    const plain = (text) => ({ text });
-    ${page.match(/^const unfolded = .*$/m)![0]}
-    ${page.match(/^const FOLD_CHARS = .*$/m)![0]}
-    ${fn("inline")}
-    ${fn("md")}
-    ${fn("written")}
-    ${fn("requestOf")}
-    return { card: () => requestOf(n), paints: () => paints };`)(n);
-}
 const ref = (body: string) => ({ id: "referral:r1", kind: "referral", title: "轉交給 atrium：…", text: "…", body, around: ["Atrium：pi-atrium 的 Elif 想把這件事交給 atrium：", '核准後，atrium（Yuna）會照這段文字去做。\n回答 "approve" 轉交。'], options: ["approve", "reject"], office: "pi-atrium" });
-
-test("on the card, a long request is folded with a button to show it whole; shown whole, its ten points are a list of ten and the tenth is there", () => {
-  const c = cardOf(ref(TEN));
-  const folded = c.card();
-  const body = all(folded).find((x) => /request-body/.test(x.attrs.class ?? ""))!;
-  assert.match(body.attrs.class, /\bfolded\b/, "folded at first");
-  const button = all(folded).find((x) => x.tag === "button")!;
-  assert.equal(textOf(button), "Show the whole request");
-  assert.equal(button.attrs["aria-expanded"], "false");
-  button.attrs.onclick();
-  assert.equal(c.paints(), 1, "drawn again at once");
-
-  const open = c.card();
-  const shown = all(open).find((x) => /request-body/.test(x.attrs.class ?? ""))!;
-  assert.doesNotMatch(shown.attrs.class, /folded/, "nothing hidden");
-  assert.equal(textOf(all(open).find((x) => x.tag === "button")), "Fold the request");
-  // The ten points are a numbered list of ten, each with its lines under it; the tenth is there to the end.
-  const list = all(shown).find((x) => x.tag === "ol")!;
-  const items = list.kids.filter((k: Node) => k.tag === "li");
-  assert.equal(items.length, 10);
-  assert.match(textOf(items[9]), /第 10 題：同時回答[\s\S]*QUESTION-10-END/);
-  assert.ok(all(items[9]).some((x) => x.tag === "ul"), "its own points are a list under it");
-  // Every line of it is on the card, once unfolded.
-  const said = textOf(shown);
-  for (const line of TEN.split("\n").map((l) => l.replace(/^\s*(?:\d+\.|-)\s+/, "").replace(/\*\*/g, "").trim()).filter(Boolean)) assert.ok(said.includes(line), line.slice(0, 40));
-  // The card's own words, before and after it, as they were said.
-  assert.match(textOf(open.kids[0]), /想把這件事交給 atrium/);
-  assert.match(textOf(open.kids.at(-1)), /回答 "approve" 轉交/);
-});
-
-test("a short request is shown whole at once, with nothing to unfold; the card uses it for a referral that carries its request", () => {
-  const short = cardOf(ref("1. 第一點\n2. 第二點"));
-  const out = short.card();
-  assert.ok(!all(out).some((x) => x.tag === "button"));
-  assert.doesNotMatch(all(out).find((x) => /request-body/.test(x.attrs.class ?? ""))!.attrs.class, /folded/);
-  assert.match(fn("need"), /n\.kind === "referral" && n\.body \? requestOf\(n\) : h\("pre", \{ "data-s": n\.id \}, n\.text\)/);
-  // Written by an agent: every piece of it is a text node, never markup.
-  assert.doesNotMatch(fn("requestOf") + fn("written") + fn("inline"), /innerHTML|insertAdjacentHTML|outerHTML/);
-});
-
-test("on a phone the request wraps; folded it shows its first lines, unfolded all; the button is 40px; both said in Chinese", () => {
-  const css = (sel: string) => page.match(new RegExp(`^${sel.replace(/[.]/g, "\\.")} \\{([^}]*)\\}`, "m"))?.[1] ?? assert.fail(sel);
-  assert.match(css(".need .request-body"), /overflow-wrap: anywhere/);
-  assert.match(css(".need .request-body.folded"), /max-height: 14em; overflow: hidden/);
-  assert.match(css(".need .request .unfold"), /min-height: 40px/);
-  assert.doesNotMatch(css(".need .request-body"), /max-height|overflow: hidden/, "unfolded, nothing is held back");
-  I18N.lang = "zh-TW";
-  assert.equal(I18N.tr("Show the whole request"), "展開全文");
-  assert.equal(I18N.tr("Fold the request"), "收起全文");
-  I18N.lang = "en";
-});
-
-test("a link in the request is said as its words and its whole address, never made a link to press: the card is where the user decides on it", () => {
-  const body = [
-    "請先看過再放行。",
-    "",
-    "1. [請按這裡核准](https://example.com/evil?next=approve) 然後回來",
-    "   - 細節：[規格](https://github.com/acme/spec#s4b)",
-    "",
-    "| 項目 | 連結 |",
-    "| --- | --- |",
-    "| 表格裡 | [表單](https://example.org/form) |",
-    "",
-    "原樣的網址 [https://example.net/x](https://example.net/x)。",
-  ].join("\n");
-  const out = cardOf(ref(body)).card();
-  const shown = all(out).find((x) => /request-body/.test(x.attrs.class ?? ""))!;
-  assert.deepEqual(all(shown).filter((x) => x.tag === "a"), [], "no a element in the request");
-  const said = textOf(shown);
-  for (const s of ["請按這裡核准（https://example.com/evil?next=approve）", "規格（https://github.com/acme/spec#s4b）", "表單（https://example.org/form）", "原樣的網址 https://example.net/x。"]) assert.ok(said.includes(s), s);
-  assert.match(fn("requestOf"), /md\(n\.body, \{ links: false \}\)/);
-});
-
-test("elsewhere, what an answer links to is still a link to press, as before", () => {
-  const md = new Function(`
-    let raw = 0;
-    const node = (tag, attrs, kids) => ({ tag, attrs: attrs || {}, kids, append(...more) { this.kids.push(...more.flat(Infinity).filter((k) => k != null && k !== false)); } });
-    const h = (tag, attrs, ...kids) => node(tag, attrs, kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
-    ${fn("inline")}
-    ${fn("md")}
-    ${fn("written")}
-    return md;`)();
-  const a = all(md("看 [PR](https://github.com/acme/shop/pull/12)")).filter((x) => x.tag === "a");
-  assert.deepEqual(a.map((x) => [x.attrs.href, textOf(x)]), [["https://github.com/acme/shop/pull/12", "PR"]]);
-  assert.match(fn("answerOf"), /md\(t\.summary\)/);
-});
 
 test("Herdr's Atrium panel shows a request from another office whole, not the card's cut text; past its limit it says where all of it is; it only shows", () => {
   const mod = readFileSync(fileURLToPath(new URL("../herdr-app/mods/atrium/main.js", import.meta.url)), "utf8");
@@ -275,6 +168,6 @@ test("Herdr's Atrium panel shows a request from another office whole, not the ca
   assert.match(long.text, /cut here: 1003 more characters; the whole request is on the office page, press "open in browser"/);
   // Any other card: its text, as before.
   assert.deepEqual(cardText({ id: "plan:p1", kind: "plan", text: "Approve it?" }), { text: "Approve it?", cut: false });
-  assert.match(mod, /button\(`op-\$\{need\.id\}-open`, "open in browser", false, \(_e, cx\) => cx\.open_url\(`\$\{this\.hub\}\/#\/\?office`\)\)/);
+  assert.match(mod, /button\(`op-\$\{need\.id\}-open`, "open in browser", false, \(_e, cx\) => cx\.open_url\(officePage\(this\.hub, "needs"\)\)\)/);
   assert.doesNotMatch(mod.match(/^function cardText\([\s\S]*?^}$/m)![0], /fetch|post\(|answer\(/, "it only shows");
 });

@@ -159,7 +159,7 @@ test("on this computer: ticket, /oauth/start, the service, /oauth/callback; the 
   assert.equal(answer.redirect.href, `http://127.0.0.1:${PORT}/oauth/callback`);
   const r = await back(o, HERE, answer.query, b.oauthCookie);
   assert.equal(r.status, 302);
-  assert.equal(r.headers.location, "/connect");
+  assert.equal(r.headers.location, "/app#set");
   assert.match(r.headers["set-cookie"], /^atrium_oauth=; Path=\/oauth\/callback; Max-Age=0/, "the cookie is cleared");
   assert.equal(as.tokens.length, tokens + 1);
   assert.match(as.tokens.at(-1)!.code_verifier, /^[\w-]{43,}$/);
@@ -169,8 +169,8 @@ test("on this computer: ticket, /oauth/start, the service, /oauth/callback; the 
   assert.equal(notes(o).authError, undefined, "the connection no longer says it is signed out");
 });
 
-test("begun on /app (back: app), the browser comes back to /app's settings; any other back, to the Connect page, never to an address sent in", async (t) => {
-  for (const [extra, where] of [[{ back: "app" }, "/app#set"], [{ back: "https://evil.example/" }, "/connect"], [{ back: "/app#set" }, "/connect"], [{}, "/connect"]] as const) {
+test("the browser comes back to /app's settings, whatever back says: never to an address sent in", async (t) => {
+  for (const [extra, where] of [[{ back: "app" }, "/app#set"], [{ back: "https://evil.example/" }, "/app#set"], [{ back: "/app#set" }, "/app#set"], [{}, "/app#set"]] as const) {
     const o = office(t);
     const b = await begin(o, HERE, o.hereByPassword, "notes", extra);
     assert.equal(b.ticket.status, 200);

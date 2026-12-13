@@ -138,11 +138,6 @@ export interface Review {
   totals: { files: number; add: number; del: number; flagged: number; unproven: number };
 }
 
-export function listReviews(plans: (Plan | PublicPlan)[], officeName?: (p: Plan | PublicPlan) => string): { id: string; title: string; status: Plan["status"]; landed: boolean; items: number; updatedAt: number; office?: string }[] {
-  return plans.filter((p) => p.status !== "proposed").sort((a, b) => b.updatedAt - a.updatedAt)
-    .map((p) => ({ id: p.id, title: p.title, status: p.status, landed: Boolean(p.landed?.at), items: p.items.length, updatedAt: p.updatedAt, office: officeName?.(p) }));
-}
-
 /**
  * Why there is nothing of this plan to land, if so: its branch is missing in a repository it has
  * not landed in yet, or holds no commit that the checkout there does not have. Landing it would

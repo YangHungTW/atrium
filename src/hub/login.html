@@ -95,7 +95,7 @@ $("pw").placeholder = tr("Password");
 $("code").placeholder = tr("6-digit code from the app, or a backup code");
 const pw = $("pw"), code2 = $("code"), go = $("go"), err = $("err"), said = $("said"), here = $("here");
 // Where to go on once signed in: back to the page that sent the user here, on this site only.
-const next = ((n) => (/^\/(?![/\\])/.test(n) && !n.startsWith("/login") ? n : "/"))(new URLSearchParams(location.search).get("next") || "/");
+const next = ((n) => (/^\/(?![/\\])/.test(n) && !n.startsWith("/login") ? n : "/app"))(new URLSearchParams(location.search).get("next") || "/app");
 // A one-time code this Mac's browser was opened with: taken off the address at once, before it is used,
 // so that it is neither in the address bar nor in the history.
 const code = new URLSearchParams(location.hash.slice(1)).get("here");

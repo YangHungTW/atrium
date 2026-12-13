@@ -1,7 +1,8 @@
 /* The look every Atrium screen shares: tokens, state and platform colours, motion.
    Dark first; light follows the system, or .t-light / .t-dark on any element forces one.
    The values are the same as tokens.js (test/ui-shared.test.ts checks). */
-:root, .t-dark {
+/* html.t-dark outweighs :root inside the light media query below: the chosen theme beats the system one. */
+:root, html.t-dark, .t-dark {
   color-scheme: dark;
   --bg: #07090f; --card: #0d1220; --card2: #121a2e; --line: #1f2a48; --line2: #2a3760;
   --text: #e8edf7; --muted: #8a9bbb; --dim: #6f7d99;

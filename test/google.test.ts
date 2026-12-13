@@ -235,7 +235,7 @@ test("with a fake Google: signed in (offline, consent, PKCE, the two scopes), ev
   assert.deepEqual(p.scope.split(" ").sort(), [...GOOGLE_SCOPES].sort());
   assert.equal(p.resource, undefined, "Google is not sent RFC 8707's resource");
   assert.equal(back.status, 302, back.body);
-  assert.equal(back.headers.location, "/connect");
+  assert.equal(back.headers.location, "/app#set");
   const first = o.f.grants[0];
   assert.deepEqual([first.grant_type, first.client_id, first.redirect_uri], ["authorization_code", CLIENT_ID, `http://127.0.0.1:${PORT}/oauth/callback`]);
   assert.match(first.code_verifier, /^[\w-]{43,128}$/);

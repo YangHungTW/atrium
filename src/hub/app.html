@@ -17,6 +17,10 @@
 <link rel="apple-touch-icon" href="/icon-180.png">
 <title>Atrium</title>
 <link rel="stylesheet" href="/ui/theme.css">
+<script>
+// The theme chosen in the settings (atrium-theme: light or dark; none follows the system), before anything is drawn.
+try { const t = localStorage.getItem("atrium-theme"); if (t === "light" || t === "dark") { document.documentElement.classList.add(`t-${t}`); if (t === "light") document.querySelector('meta[name="theme-color"]').content = "#f3f5fa"; } } catch {}
+</script>
 <style>
 /* /app: the office as one page. Wide: nav | floor | focus | right. Narrower: the focus area slides
    over from the right. Phone: one column, tabs at the bottom, the focus area a sheet. */
@@ -149,6 +153,7 @@ textarea { resize: vertical; min-height: 40px; }
 .setrow .ctl { grid-row: 1 / 3; grid-column: 2; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .who-head .runs { display: flex; align-items: center; } .who-head .runs > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .who-head .meta .lnk { flex: none; margin-left: 8px; padding: 4px 6px; border: 0; background: none; color: var(--work); font: inherit; cursor: pointer; }
+select.pick { width: auto; min-width: 8em; min-height: 36px; }
 .modelof { flex: none; min-width: 5em; } .setmore select { flex: 1 1 200px; min-width: 0; min-height: 40px; } .who-head .pmodel { grid-column: 1 / -1; flex: 1 1 100%; margin-top: 6px; }
 /* The offices: a frame each, and in it what belongs to it, hung on a line from its name. */
 .offs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; padding: 10px 14px 14px; border-top: 1px solid var(--line); align-items: start; }
@@ -430,7 +435,7 @@ if (typeof I18N !== "undefined") I18N.lang = "zh-TW";
 
 const EVERY = 3000, BEATS = 30, REPORTS = 30;
 const S = {
-  tab: location.hash.slice(1) || "board", state: null, needs: [], reports: [], unread: 0, more: false, extra: [],
+  tab: location.hash.slice(1).split("/")[0] || "board", state: null, needs: [], reports: [], unread: 0, more: false, extra: [],
   error: null, signIn: false, quiet: false, open: new Set(), saying: new Set(), busy: null, lastOk: 0,
   focus: null, // { kind: "person", id, screen } | { kind: "report", id } | { kind: "plan", id, review, back }
   raw: false, steps: false, beats: new Map(), last: new Map(),
@@ -675,7 +680,7 @@ function viewPlans() {
   const officeName = (id) => (S.state.offices ?? []).find((o) => o.id === (id ?? "main"))?.name ?? "";
   return plans.map((p) => {
     const items = p.items ?? [], done = items.filter((i) => i.status === "done").length;
-    return h("a", { class: "planrow", href: `/review/${encodeURIComponent(p.id)}`, onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openPlan(p.id); } },
+    return h("a", { class: "planrow", href: `/app#plan/${encodeURIComponent(p.id)}`, onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openPlan(p.id); } },
       h("div", { class: "top" }, h("span", { class: `chip ${LIVE.has(p.status) ? "c-plan" : p.status === "landed" || p.status === "done" ? "c-check" : "c-dim"}` }, p.status), officeName(p.officeId), h("span", { class: "ro" }, h("b", {}, `${done}/${items.length}`))),
       h("div", { class: "t" }, p.title), items.length ? segments({ items: items.map((i) => ({ status: i.status, taskId: i.taskId })) }) : null);
   });
@@ -1204,6 +1209,15 @@ const confirmIn = (holder, key, label, run, cls = "danger") => holder.sure === k
     h("button", { class: "btn sm", onclick: (e) => { e.preventDefault(); holder.sure = null; render(); } }, "取消")]
   : null;
 const askIn = (holder, key) => { holder.sure = key; render(); };
+/** The theme of this device: "" follows the system; "light" or "dark" is kept in localStorage. */
+function themeNow() { try { const t = localStorage.getItem("atrium-theme"); return t === "light" || t === "dark" ? t : ""; } catch { return ""; } }
+function setTheme(t) {
+  try { t ? localStorage.setItem("atrium-theme", t) : localStorage.removeItem("atrium-theme"); } catch {}
+  const root = document.documentElement; root.classList.remove("t-light", "t-dark"); if (t) root.classList.add(`t-${t}`);
+  const light = t ? t === "light" : matchMedia("(prefers-color-scheme: light)").matches;
+  document.querySelector('meta[name="theme-color"]').content = light ? "#f3f5fa" : "#07090f";
+  toast(t ? (t === "light" ? "換成淺色了" : "換成深色了") : "跟著系統");
+}
 const setSetting = (body, said) => busyDo("settings", () => api("/api/settings", body), { keep: (r) => (C.settings = r), said });
 const sw = (on, set, label) => h("button", { class: "sw" + (on ? " on" : ""), role: "switch", "aria-checked": String(!!on), "aria-label": label, disabled: !!S.busy, onclick: () => set(!on) });
 function stepper(value, min, max, set, label) {
@@ -1221,6 +1235,9 @@ function viewSettings() {
   if (C.err) out.push(h("div", { class: "banner" }, `${C.err}，稍後再試。`));
   if (!C.settings) return [...out, C.err ? null : loading()].filter(Boolean);
   const s = C.settings.settings, set = (k) => (v) => setSetting({ [k]: v });
+  out.push(grp("外觀與語言",
+    row("主題", "這個裝置自己記得", h("select", { class: "pick", "aria-label": "主題", onchange: (e) => setTheme(e.target.value) }, ...[["", "跟著系統"], ["light", "淺色"], ["dark", "深色"]].map(([v, l]) => h("option", { value: v, selected: themeNow() === v }, l)))),
+    row("agent 回覆和通知的語言", "這個畫面一直是中文", h("select", { class: "pick", "aria-label": "agent 回覆和通知的語言", disabled: !!S.busy, onchange: (e) => setSetting({ language: e.target.value }, "語言改好了") }, ...[["zh-TW", "繁體中文"], ["en", "English"]].map(([v, l]) => h("option", { value: v, selected: s.language === v }, l))))));
   out.push(grp("工作方式",
     row("同時工作的 agent 數", "全部 office 加起來", stepper(s.maxConcurrent, 1, 32, set("maxConcurrent"), "同時工作的 agent 數")),
     row("一件事做多久算逾時", "分鐘", stepper(s.taskTimeoutMin, 5, 720, set("taskTimeoutMin"), "逾時分鐘")),
@@ -1281,7 +1298,6 @@ function viewSettings() {
   out.push(grp("Hub",
     row("重啟 hub", r ? `${r.computer}・pid ${r.pid}・${ago(r.startedAt)}啟動` : null, restart,
       C.sure === "force" ? `還有事在進行：${(C.forceWhy ?? []).join("、") || "見 office"}。重啟會打斷它們。` : C.sure === "restart" ? `程式更新要重啟才生效。agent 會留在各自的 terminal 繼續跑${busy.length ? `；現在 ${busy.join("、")}` : ""}。` : r && !r.can ? (r.why === "not-launchd" ? "這個 hub 不是由 launchd 啟動的，請在啟動它的地方重啟。" : r.why) : null)));
-  out.push(grp("其他", row("舊版介面", "office 地圖", h("a", { class: "btn sm", href: "/" }, "打開"))));
   return [h("div", { class: "setview" }, ...out)];
 }
 
@@ -1734,6 +1750,8 @@ function drawNav() {
 
 /** Show a tab: the settings are read when theirs is opened. */
 function showTab(tab) { S.tab = tab; if (tab === "set") loadSettings(); render(); }
+/** The plan an address names: #plan/<id>. */
+function planInHash() { const m = /^#plan\/(.+)$/.exec(location.hash); try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; } }
 function go(tab) { $("floor").scrollTop = 0; showTab(tab); }
 
 // ---- the browser's history: each tab shown and each view opened is a step, so "back" goes back ----
@@ -1832,7 +1850,7 @@ $("scrim").addEventListener("click", closeFocus);
 addEventListener("click", (e) => { if (P.menu && !e.target.closest(".pushctl")) { P.menu = false; render(); } });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && S.focus && !wide.matches) closeFocus(); });
 for (const q of [wide, phone]) q.addEventListener("change", render);
-addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t && t !== S.tab) showTab(t); });
+addEventListener("hashchange", () => { const p = planInHash(); if (p) { S.tab = "plan"; return openPlan(p); } const t = location.hash.slice(1); if (t && t !== S.tab) showTab(t); });
 
 // The clocks tick here, not on the hub.
 setInterval(() => {
@@ -1844,7 +1862,10 @@ setInterval(() => {
 
 restoreDrafts();
 // Loaded again: where the page was, the open view too.
-if (history.state?.place?.tab === S.tab) showPlace(history.state.place); else showTab(S.tab);
+// An address that names a plan (#plan/<id>, where /review/<id> leads) opens it.
+const planAsked = planInHash();
+if (planAsked) { S.tab = "plan"; openPlan(planAsked); }
+else if (history.state?.place?.tab === S.tab) showPlace(history.state.place); else showTab(S.tab);
 load();
 listen();
 pushInit();

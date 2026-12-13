@@ -14,7 +14,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createReadStream, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { homedir, hostname, networkInterfaces } from "node:os";
 import { DEFAULT_TRUST, Hub } from "./hub.ts";
 import { Store } from "./store.ts";
@@ -29,7 +29,7 @@ import { keyOf } from "./keys.ts";
 import { HcAdapter } from "../adapters/hc.ts";
 import { agyHasOffice } from "../adapters/launch.ts";
 import { answerNeed, needs, pending, pendingView, Reminders, reminderText } from "./needs.ts";
-import { listReviews, reviewOf } from "./review.ts";
+import { reviewOf } from "./review.ts";
 import { FORWARD_HEADERS, HERE_COOKIE, HERE_SECONDS, Login, SESSION_COOKIE, SESSION_SECONDS, cookieOf, sessionKey, isLoopback, plainAddress, proxiesOf } from "./login.ts";
 import { Terminals } from "./term.ts";
 import { Connections, SEES_IMAGES, offsiteOAuth, readMcpFile, imagesAsFiles, impactOf, isImageAnswer, kinds, type Launch } from "./connect.ts";
@@ -49,7 +49,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = resolve(here, "..");
 const STALE_CHECK_EVERY_MS = 30_000;
 /** Where a sign-in sends the browser back to: the page it began on (only these two). */
-type Back = "/app#set" | "/connect";
+type Back = "/app#set";
 const PORT = Number(process.env.ATRIUM_PORT ?? 4800);
 const DATA_DIR = resolve(process.env.ATRIUM_DATA ?? join(here, "../../data"));
 // Whether to ask the vendors' CLIs if they are signed in and what their limits are, and how often.
@@ -72,14 +72,11 @@ const UNSUPPORTED: Partial<Record<Platform, string>> = {
   },
 };
 
-const REVIEW_PAGE = join(here, "review.html");
-const OFFICE_PAGE = join(here, "office.html");
 // The office on a phone (/m): the board as cards, what waits for you, and a request box. It draws the
 // board with the Herdr board mod's own model.js, so both say the same about who does what.
 const APP_PAGE = join(here, "app.html");
 const SW_FILE = join(here, "sw.js");
 const BOARD_MODEL = join(here, "../../herdr-app/mods/atrium-board/model.js");
-const SCENE_SCRIPT = join(here, "office-scene.js");
 // What every new screen shares (theme.css, faces, indicators, words), a file by its plain name, and the
 // kit page that shows them all, to agree on the look. The board's model is the Herdr mod's own file.
 const UI_DIR = join(here, "ui");
@@ -124,8 +121,6 @@ function appFile(path: string, res: ServerResponse): boolean {
   return true;
 }
 const I18N_SCRIPT = join(here, "i18n.js");
-const SKILLS_PAGE = join(here, "skills.html");
-const CONNECT_PAGE = join(here, "connect.html");
 const VENDOR = join(here, "vendor");
 const VENDOR_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
 /** What is told while two-step verification must be bound before anything else. */
@@ -135,18 +130,6 @@ export const MAX_JSON_BYTES = 1024 * 1024;
 const UPLOAD_IDLE_MS = 60_000;
 /** How often a page may have this computer's browser opened with a one-time code. */
 const HERE_EVERY_MS = 30_000;
-
-// The office as a picture is drawn from the sprites of the Office mod installed in the Herdr
-// app on this computer (github.com/DustyPolk/herdr-office): the hub hands them to its own
-// page from where they are installed; none of it is kept in this repository. No mod, no picture.
-const OFFICE_MOD = join(process.env.HERDR_APP_HOME || join(homedir(), ".config/herdr-app"), "mods/office");
-let sprites: Promise<unknown> | undefined;
-/** The mod's list of sprites (sizes, animations, the cast), or null when it is not installed. */
-function officeSprites(): Promise<unknown> {
-  return (sprites ??= import(pathToFileURL(join(OFFICE_MOD, "sprites.js")).href)
-    .then((m) => (m.SIZE && m.ANIM && Array.isArray(m.CAST) ? { SIZE: m.SIZE, ANIM: m.ANIM, CAST: m.CAST, LIVE: m.LIVE ?? [] } : null))
-    .catch(() => null));
-}
 
 export async function readJson(req: IncomingMessage, maxBytes = MAX_JSON_BYTES): Promise<any> {
   const len = Number(req.headers["content-length"]);
@@ -181,12 +164,12 @@ function jsonTagged(req: IncomingMessage, res: ServerResponse, data: unknown): v
   res.end(text);
 }
 
-/** How a task's body begins when it is the user's own words (office.html OWN): the one body a page shows. */
+/** How a task's body begins when it is the user's own words : the one body a page shows. */
 const USER_WORDS = /^# (Instruction|Request) from the user\n/;
 type Snapshot = ReturnType<Hub["snapshot"]>;
 
 /**
- * The office's state as the pages draw it (GET /api/state): what office.html, /m and the Herdr
+ * The office's state as the pages draw it (GET /api/state): what /app and the Herdr
  * board read, and nothing more. Every task is there, done ones too, but a body only when it is
  * the user's own words; a plan has its stages and, of its items, what the lists show. The rest
  * (an item's body and verify run, a plan's gate run and history) is read on the review page,
@@ -459,7 +442,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   /** What may be asked before two-step verification is bound, where it must be first: signing in and out, the password, and binding it. */
   const setsUp = (url: URL) => url.pathname === "/api/login" || url.pathname.startsWith("/api/login/");
   /** The pages, which are sent to the sign-in page (to bind two-step verification) while it must come first. */
-  const PAGES = new Set(["/", "/app", "/m", "/connect", "/skills", "/review"]);
+  const PAGES = new Set(["/", "/app", "/m"]);
 
   // ---- signing a remote OAuth connection in at the hub's own callback ----------------------------
   // POST /api/connections/oauth/ticket gives a ticket (once, TICKET_MS) for the session that asks;
@@ -501,10 +484,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   };
   const oauthRefused = (req: IncomingMessage, url: URL, why: string) => console.log(`oauth: refused ${req.method} ${url.pathname} from ${fromHere(req) ? "this computer" : req.socket.remoteAddress}: ${why}`);
   const fromHere = (req: IncomingMessage) => checkLocal(req.socket.remoteAddress);
-  /** A page of the sign-in's own: what happened in plain words, and the way back to the page it began on (the Connect page when that is not known). */
-  const oauthPage = (res: ServerResponse, status: number, text: string, headers: Record<string, string | string[]> = {}, back: Back = "/connect") => {
+  /** A page of the sign-in's own: what happened in plain words, and the way back to the page it began on (/app's settings). */
+  const oauthPage = (res: ServerResponse, status: number, text: string, headers: Record<string, string | string[]> = {}, back: Back = "/app#set") => {
     res.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP, ...headers });
-    res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="font:16px system-ui;padding:40px">${text} <a href="${back}">${back === "/connect" ? "Back to Connect" : "Back to Atrium"}</a></body>`);
+    res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="font:16px system-ui;padding:40px">${text} <a href="${back}">Back to Atrium</a></body>`);
   };
 
   /** POST /api/connections/oauth/ticket {id}: a ticket to /oauth/start for a remote OAuth connection that exists, for the session that asks. */
@@ -531,8 +514,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     const origin = originOf(req, here);
     if (!origin || !deps.oauth) return refuse(400, "not at one of the office's own callback addresses", "open the office at 127.0.0.1 or localhost, or at its public address, to sign in");
     const ticket = randomBytes(32).toString("base64url");
-    // Where the browser comes back to once signed in: the Connect page, or /app's settings when it began there (one fixed place, never an address sent in).
-    const back: Back = body?.back === "app" ? "/app#set" : "/connect";
+    // Where the browser comes back to once signed in: /app's settings (one fixed place, never an address sent in).
+    const back: Back = "/app#set";
     keep(tickets, TICKET_MS, sessionKey(ticket), { connectionId: c.id, session, away: !here, origin, at: now(), back });
     console.log(`oauth: ticket for ${c.name} (${here ? "this computer" : "through the NAS"})`);
     json(res, 200, { start: `${origin}/oauth/start?t=${encodeURIComponent(ticket)}` });
@@ -979,17 +962,19 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         const removed = uploads.removeUnattached(uploadId);
         return removed ? json(res, 200, { ok: true }) : json(res, 404, { error: "attachment not found" });
       }
-      // The office in a browser: what the Herdr app's panel does, for a tablet, a phone or another computer.
+      // The office in a browser is /app, for every width; the old pages lead there.
       if (req.method === "GET" && url.pathname === "/") {
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-        return void res.end(readFileSync(OFFICE_PAGE));
+        res.writeHead(302, { location: "/app", "cache-control": "no-store" });
+        return void res.end();
+      }
+      // A plan's review (the address the cards and the Herdr app give): /app opens it.
+      if (req.method === "GET" && url.pathname.startsWith("/review/")) {
+        const id = url.pathname.slice(8);
+        res.writeHead(302, { location: id && !id.includes("/") ? `/app#plan/${id}` : "/app#plan", "cache-control": "no-store" });
+        return void res.end();
       }
       if (req.method === "GET" && url.pathname === "/i18n.js") return void i18n(res);
       if (req.method === "GET" && appFile(url.pathname, res)) return;
-      if (req.method === "GET" && url.pathname === "/office-scene.js") {
-        res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
-        return void res.end(readFileSync(SCENE_SCRIPT));
-      }
       if (req.method === "GET" && url.pathname.startsWith("/vendor/")) {
         // What the pages draw with: the terminal emulator (vendor/xterm) and the avatars (vendor/dicebear), a file by its plain name.
         // (The QR codes, vendor/qrcode, are one of the files the sign-in page needs: served before signing in, with the icons.)
@@ -1030,20 +1015,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         return jsonTagged(req, res, turnsWith(s, id));
       }
       if (req.method === "GET" && url.pathname.startsWith("/api/screen/")) return json(res, 200, await hub.screenOf(decodeURIComponent(url.pathname.slice(12))));
-      if (req.method === "GET" && url.pathname === "/api/scene") return json(res, 200, { sprites: await officeSprites() });
-      if (req.method === "GET" && url.pathname.startsWith("/office-assets/")) {
-        // One file of the mod's assets folder, by its plain name: nothing else on the disk.
-        const name = /^\/office-assets\/([a-z0-9-]+\.(png|webp))$/.exec(url.pathname);
-        const file = name && join(OFFICE_MOD, "assets", name[1]);
-        if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "no such picture" });
-        res.writeHead(200, { "content-type": name![2] === "png" ? "image/png" : "image/webp", "cache-control": "max-age=86400" });
-        return void res.end(readFileSync(file));
-      }
       // The user's accounts and services: what is connected, who may use it, and which of its tools are open.
-      if (req.method === "GET" && url.pathname === "/connect") {
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-        return void res.end(readFileSync(CONNECT_PAGE));
-      }
       // Who would lose a connection: its offices and their routines, with when each last read through it. Names and times, never what signs it in.
       if (req.method === "GET" && url.pathname === "/api/connections/impact") {
         const ref = url.searchParams.get("id") ?? "", c = deps.connections?.list.find((x) => x.id === ref || x.name === ref);
@@ -1085,17 +1057,6 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" });
         return void res.end(readFileSync(BOARD_MODEL));
       }
-      // The skills, on a page of their own.
-      if (req.method === "GET" && url.pathname === "/skills") {
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-        return void res.end(readFileSync(SKILLS_PAGE));
-      }
-      // The review page: what a plan produced and the proof for it, to read before landing.
-      if (req.method === "GET" && (url.pathname === "/review" || url.pathname.startsWith("/review/"))) {
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-        return void res.end(readFileSync(REVIEW_PAGE));
-      }
-      if (req.method === "GET" && url.pathname === "/api/review") return json(res, 200, { record: hub.record(), plans: listReviews(hub.snapshot().plans, hub.offices.length > 1 ? (p) => hub.officeName(p) : undefined) });
       if (req.method === "GET" && url.pathname.startsWith("/api/review/")) {
         const s = hub.snapshot(), plan = s.plans.find((p) => p.id === url.pathname.slice(12));
         return plan ? json(res, 200, { ...reviewOf(plan, s.employees, hub.offices.length > 1 ? hub.officeName(plan) : undefined), canPr: !hub.cannotPr(plan) }) : json(res, 404, { error: "no such plan" });

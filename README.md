@@ -399,8 +399,8 @@ Over HTTP: `POST /api/offices` (`{name, projects, maxConcurrent}`, with `id` to 
 ## Review before landing
 
 A finished plan asks to be landed. Before answering, press **review** on that row in the panel
-(or open `http://127.0.0.1:4800/review`): the hub serves one page per plan, read off the plan
-and git.
+(or open the plan under 計畫 in `http://127.0.0.1:4800/app`; `/review/<id>` leads there): the
+office shows one view per plan, read off the plan and git.
 
 - **Proof first.** For every item: its acceptance criteria, the command the office ran on it
   and how that ended (with the output), who checked it and what they found, and the worker's
@@ -418,14 +418,14 @@ and git.
   again, and so does the gate. Comments are kept in the browser until they are sent.
 - **Land** is on the page too, and stays yours.
 
-Unified or side by side; light or dark follows the system, or choose with the Theme button; it fits a phone. The
+Unified or side by side; light or dark follows the system, or choose it in the settings (外觀與語言); it fits a phone. The
 hub listens on this computer only: to read the page from another device, put a private tunnel
 in front of it and name the tunnel's host in `ATRIUM_HOSTS` (comma-separated). The hub
 refuses requests that name any other host or come from another site's page.
 
 ## The office in a browser
 
-The hub's own address (`http://127.0.0.1:4800/`) is the office as a web page, for a tablet, a
+The hub's own address (`http://127.0.0.1:4800/app`; `/` leads there) is the office as a web page, for a tablet, a
 phone or another computer: what the Herdr app's panel does, without the Herdr app.
 
 - Tell a manager what to do (per office when there are several), or hire one.
@@ -437,22 +437,8 @@ phone or another computer: what the Herdr app's panel does, without the Herdr ap
 - The settings: limits, which platform may manage, work and check and on which model,
   offices and their projects, and the daily routines.
 
-At the top is the office as a picture, the scene of the Herdr app's Office layout drawn for
-a browser: everyone hired is a coworker with a desk. Working: typing, code on the screen.
-Waiting for you: hand up, red screen. Just finished: cheering in confetti for a minute and a
-half. Free: at the water cooler, and after ten minutes asleep on the couch. Someone newly
-hired walks in at the door. Tap a person for what they are working on; their row under
-"People" is marked. The windows follow the time of day and the lights go down at night. On a
-narrow screen the room shrinks, then scrolls sideways.
-
-The picture is drawn from the sprites of the Office mod installed in the Herdr app on the
-hub's computer (`~/.config/herdr-app/mods/office`, or under `HERDR_APP_HOME`); the hub hands
-them to its page from there and keeps none of them in this repository. Without that mod the
-page has everything but the picture. It leaves out what the Herdr scene knows and the hub
-does not: sub-agents as interns, the pizza, weather and seasons.
-
-It reads the hub every three seconds; what you are typing stays. The review pages are one
-tap away (`Review`). Tap someone and their terminal is there too, live: the page is put on
+It reads the hub every three seconds; what you are typing stays. The plans are one tap away
+(計畫). Tap someone and their terminal is there too, live: the page is put on
 it as `hc attach` puts a terminal on it, so what is typed goes to the agent key by key and it
 takes the page's size. It is drawn with xterm.js (`src/hub/vendor/xterm`, MIT), and needs
 `python3` on the hub's computer for the pseudo-terminal (`src/hub/pty.py`).
@@ -520,7 +506,7 @@ command of the office that failed, a check that said FAIL, a failed gate, a conf
 you sent back, a problem a pull request showed. The review page lists them ("Found on the
 way"). From them:
 
-- `/review` and `GET /api/record` show how the plans went, for all and per office: how many
+- `GET /api/record` (shown in /app's settings) shows how the plans went, for all and per office: how many
   landed, how many were right the first time, how many you had to send back. This is the
   record that trusting the office more (landing without you) would have to rest on; landing
   stays yours until you decide otherwise.

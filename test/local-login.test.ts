@@ -112,6 +112,7 @@ async function serve(t: { after: (fn: () => Promise<void> | void) => void }) {
   t.after(() => new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); }));
   const ask = (method: string, path: string, opts: { body?: unknown; cookie?: string; headers?: Record<string, string> } = {}) => fetch(base + path, {
     method,
+    redirect: "manual",
     headers: { ...(opts.body === undefined ? {} : { "content-type": "application/json" }), ...(opts.cookie ? { cookie: opts.cookie } : {}), ...(opts.headers ?? {}) },
     ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
   });
@@ -152,9 +153,13 @@ test("from this computer without a session, what decides is refused with why \"h
 
 test("not signed in here: the pages are served, and nothing the office knows is read", async (t) => {
   const { login, port, ask } = await serve(t);
-  for (const path of ["/", "/app", "/login", "/api/login", "/i18n.js"]) assert.equal((await ask("GET", path)).status, 200, path);
+  for (const path of ["/app", "/login", "/api/login", "/i18n.js"]) assert.equal((await ask("GET", path)).status, 200, path);
+  for (const [path, to] of [["/", "/app"], ["/review/p1", "/app#plan/p1"]]) {
+    const r = await ask("GET", path);
+    assert.deepEqual([r.status, r.headers.get("location")], [302, to], path);
+  }
   const cookie = `atrium_here_${port}=${login.useCode(login.newCode())}`;
-  for (const path of ["/api/state", "/api/needs", "/api/settings", "/api/memory", "/api/record", "/api/handoffs", "/api/reports", "/api/routines", "/api/review", "/api/projects"]) {
+  for (const path of ["/api/state", "/api/needs", "/api/settings", "/api/memory", "/api/record", "/api/handoffs", "/api/reports", "/api/routines", "/api/projects"]) {
     for (const method of ["GET", "HEAD"]) assert.equal((await ask(method, path)).status, 401, `${method} ${path}`);
     assert.equal((await (await ask("GET", path)).json() as any).why, "here", path);
     assert.equal((await ask("GET", path, { cookie })).status, 200, `${path}, signed in`);
@@ -353,13 +358,10 @@ test("from outside, five wrong passwords answer 429, the right one too, while th
 });
 
 test("opened but two-step verification not bound yet: the switch is on and says it waits for two-step verification, not that only this computer can", () => {
-  const page = readFileSync(join(import.meta.dirname, "../src/hub/office.html"), "utf8");
-  const line = /h\("span", \{ class: "grow" \}, l\.open \? [^\n]*/.exec(page)?.[0] ?? assert.fail("the switch's words");
-  const said = (l: { open: boolean; wanted: boolean; hasPassword: boolean }) => new Function("l", `return (${line.replace(/^h\("span", \{ class: "grow" \}, /, "").replace(/\),$/, "")});`)(l) as string;
-  const waiting = said({ open: false, wanted: true, hasPassword: true });
-  assert.match(waiting, /two-step verification/);
-  assert.equal(said({ open: false, wanted: false, hasPassword: true }), "Only this computer can open the office");
-  assert.equal(said({ open: true, wanted: true, hasPassword: true }), "Computers on this network can open the office, with the password");
-  const i18n = readFileSync(join(import.meta.dirname, "../src/hub/i18n.js"), "utf8");
-  assert.ok(i18n.includes(`${JSON.stringify(waiting)}: "已開放，但要先在下面綁定兩步驟驗證，其他電腦才能登入"`), "said in Chinese too");
+  const page = readFileSync(join(import.meta.dirname, "../src/hub/app.html"), "utf8");
+  const line = /row\("讓其他電腦登入", (l\.open \? [^\n]*?"只有這台 Mac 能用"),/.exec(page)?.[1] ?? assert.fail("the switch's words");
+  const said = (l: { open: boolean; wanted: boolean; addresses?: string[] }) => new Function("l", `return (${line});`)(l) as string;
+  assert.match(said({ open: false, wanted: true }), /兩步驟驗證/);
+  assert.equal(said({ open: false, wanted: false }), "只有這台 Mac 能用");
+  assert.equal(said({ open: true, wanted: true, addresses: ["mac.local"] }), "mac.local");
 });

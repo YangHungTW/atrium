@@ -54,7 +54,7 @@ function svgOf(text: string) {
   return { svg, made };
 }
 
-test("one drawing for every page (/qr.js): black squares on a white ground with its quiet zone; the sign-in page, the office and /app load it after the generator", () => {
+test("one drawing for every page (/qr.js): black squares on a white ground with its quiet zone; the sign-in page and /app load it after the generator", () => {
   const uri = "otpauth://totp/Atrium%3Amac?secret=JBSWY3DPEHPK3PXP&issuer=Atrium";
   const qr = qrcodegen.QrCode.encodeText(uri, qrcodegen.QrCode.Ecc.MEDIUM), dark = Array.from({ length: qr.size * qr.size }, (_, i) => qr.getModule(i % qr.size, Math.floor(i / qr.size))).filter(Boolean).length;
   const { svg, made } = svgOf(uri);
@@ -67,7 +67,7 @@ test("one drawing for every page (/qr.js): black squares on a white ground with 
   assert.equal((dots.attrs.d.match(/M/g) ?? []).length, dark);
   assert.equal(made.length, 3);
   assert.doesNotMatch(file("qr.js"), /innerHTML|insertAdjacentHTML/);
-  for (const page of ["login.html", "office.html", "app.html"]) {
+  for (const page of ["login.html", "app.html"]) {
     const markup = file(page);
     assert.ok(markup.includes('<script src="/vendor/qrcode/qrcodegen.js"></script>\n<script src="/qr.js"></script>'), page);
     assert.doesNotMatch(markup, /function qrSvg\(/, `${page} draws with /qr.js, not a copy of its own`);

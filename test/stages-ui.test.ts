@@ -18,7 +18,6 @@ import type { AgentAdapter, AgentEvent, Plan, PlanItem, Platform, StartOptions }
 import { tmp } from "./repo.ts";
 
 const file = (name: string) => readFileSync(fileURLToPath(new URL(`../src/hub/${name}`, import.meta.url)), "utf8");
-const page = file("office.html");
 const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
 
 const item = (id: string, status: PlanItem["status"] = "planned", kind: PlanItem["kind"] = "work"): PlanItem =>
@@ -84,55 +83,6 @@ test("/api/state gives every plan its stages, the one it is at and the next that
   } finally {
     await new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); });
   }
-});
-
-/** The page's own stageLine, drawn with an h() that translates what it is given, as the page's does. */
-function drawn(p: object, lang: "en" | "zh-TW") {
-  I18N.lang = lang;
-  const fn = page.match(/^function stageLine\(p\) \{[\s\S]*?^\}$/m)?.[0] ?? assert.fail("stageLine is in office.html");
-  type Node = { attrs: Record<string, string>; kids: (Node | string)[] };
-  const h = (_tag: string, attrs: Record<string, string>, ...kids: unknown[]): Node =>
-    ({ attrs, kids: kids.flat().filter((k) => k !== null && k !== undefined).map((k) => (typeof k === "string" ? I18N.tr(k) : k as Node)) });
-  const node = new Function("h", "tr", `${fn}; return stageLine;`)(h, I18N.tr)(p) as Node | null;
-  const text = (n: Node | string): string => (typeof n === "string" ? n : n.kids.map(text).join(""));
-  const part = (cls: string) => node?.kids.find((k) => typeof k !== "string" && k.attrs.class === cls);
-  I18N.lang = "en";
-  return { node, now: part("stage-now") && text(part("stage-now")!), you: part("stage-you") && text(part("stage-you")!) };
-}
-
-test("the card's line, in English and in Chinese: the stage now and the next one that is yours, nothing else", () => {
-  const running = { ...stageView(plan("running", [item("a", "done"), item("b", "running")])) };
-  running.stages[2].name = "Cart button";
-  assert.deepEqual([drawn(running, "en").now, drawn(running, "en").you], ["Stage 3/5: Cart button", "Next for you: Land or open a pull request"]);
-  assert.deepEqual([drawn(running, "zh-TW").now, drawn(running, "zh-TW").you], ["第 3/5 階：Cart button", "下一個等你的：合併或開 PR"]);
-  const gating = stageView(plan("gating", [item("a", "done")]));
-  assert.equal(drawn(gating, "zh-TW").now, "第 3/4 階：關卡");
-  // When the stage now is the user's, it says so and names no other.
-  const proposed = stageView(plan("proposed", [item("a")]));
-  assert.deepEqual([drawn(proposed, "en").now, drawn(proposed, "en").you], ["Stage 1/4: Approve the plan · yours", undefined]);
-  assert.deepEqual([drawn(proposed, "zh-TW").now, drawn(proposed, "zh-TW").you], ["第 1/4 階：核准計畫 · 等你", undefined]);
-  // Landed, cancelled, or a plan from a hub that gives no stages: no line.
-  assert.equal(drawn(stageView(plan("done", [item("a", "done")], { landed: { at: 1, commits: {} } })), "en").node, null);
-  assert.equal(drawn(stageView(plan("cancelled", [item("a", "cancelled")])), "en").node, null);
-  assert.equal(drawn({ id: "x" }, "en").node, null);
-});
-
-test("the line is on the plan's cards and adds to them; on a phone it is the one line 'Stage n/m: …'", () => {
-  const work = page.match(/^function work\(\) \{[\s\S]*?^\}$/m)?.[0] ?? "";
-  assert.match(work, /p\.pr \? pill\("PR " [^\n]*\),\n {6}stageLine\(p\),\n {6}p\.items\.map\(/, "in Work, between the plan's title and its items");
-  const need = page.match(/^function need\(n\) \{[\s\S]*?^\}$/m)?.[0] ?? "";
-  assert.match(need, /stageLine\(D\.state\.plans\.find\(\(p\) => p\.id === \/\^\(\?:plan\|land\|stuck\|pr\):\(\[\^:\]\+\)\/\.exec\(n\.id\)\?\.\[1\]\)\),/);
-  // What the cards said and offered is all still there.
-  for (const kept of [
-    `h("pre", { "data-s": n.id }, n.text)`,
-    `n.options.map((o, i) => h("button", { class: i === 0 ? "primary" : o.startsWith("cancel") ? "danger" : "", onclick: () => press(o) }, o[0].toUpperCase() + o.slice(1)))`,
-    `n.review ? h("a", { href: n.review, class: "seg" }, h("span", {}, "Review the result")) : null`,
-    `"Dismiss")`,
-  ]) assert.ok(need.includes(kept), kept);
-  for (const kept of [`pill(p.status === "done" ? "ready to land" : p.status`, `h("a", { style: "flex:1 1 200px;font-weight:600", href: "/review/" + p.id }, p.title)`, `h("span", { class: "muted" }, i.to + " · " + tr(i.status))`]) assert.ok(work.includes(kept), kept);
-  // A phone: only the stage now, wrapped rather than cut.
-  assert.ok(page.includes("@media (pointer: coarse) and (max-height: 500px), (max-width: 700px) { .stage .stage-you { display: none; } }"));
-  assert.match(page, /\.stage > span \{ min-width: 0; overflow-wrap: anywhere; \}/);
 });
 
 test("the stage words are in both languages", () => {

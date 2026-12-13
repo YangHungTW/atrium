@@ -7,8 +7,7 @@ import { whenZh, lastSaid, at } from "../src/hub/ui/duties.js";
 import { parseWhen } from "../src/hub/routines.ts";
 
 const file = (name: string) => readFileSync(new URL(`../src/hub/${name}`, import.meta.url), "utf8");
-const OFFICE = file("office.html"), DUTIES = file("ui/duties.js"), APP = file("app.html");
-const fnOf = (name: string) => { const i = OFFICE.indexOf(`\nfunction ${name}(`); assert.ok(i >= 0, name); return OFFICE.slice(i, OFFICE.indexOf("\n}\n", i) + 2); };
+const DUTIES = file("ui/duties.js"), APP = file("app.html");
 const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
 I18N.lang = "zh-TW";
 
@@ -26,8 +25,7 @@ test("when a routine runs, in Chinese", () => {
   for (const e of examples) assert.doesNotThrow(() => parseWhen(e), e);
 });
 
-test("each kind of last run is said as the office page says it, and all of it is in i18n.js", () => {
-  const office = new Function("clock", "label", `${["spentText", "whyUndone", "signedOut", "lastSaid"].map(fnOf).join("\n")}\nreturn lastSaid;`)((ms: number) => at(ms), (id: string) => id) as (r: object) => Record<string, unknown>;
+test("each kind of last run is said, and all of it is in i18n.js", () => {
   const lasts = [
     undefined, { kind: "none" }, { kind: "running" }, { kind: "quiet", read: { line: 3, x: 0 } }, { kind: "quiet" }, { kind: "quiet_unread" }, { kind: "reported", taskId: "t1" },
     { kind: "refused", refused: { connection: "line" } }, { kind: "refused", refused: { connection: "line", noTools: true } }, { kind: "refused", refused: {} },
@@ -40,7 +38,7 @@ test("each kind of last run is said as the office page says it, and all of it is
   const plain = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== "" && v !== false));
   for (const last of lasts) {
     const r = { office: "LINE", last: last && { officeLabel: "助理 · LINE", ...last } }, mine = plain(lastSaid(r));
-    assert.deepEqual(mine, plain(office(r)), JSON.stringify(last));
+    assert.ok(mine.status, JSON.stringify(last));
     for (const k of ["status", "why", "todo"]) if (mine[k]) assert.match(I18N.tr(String(mine[k])), /[一-鿿]/, String(mine[k]));
   }
 });

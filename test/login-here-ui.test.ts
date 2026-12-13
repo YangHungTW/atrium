@@ -134,7 +134,7 @@ test("with a password set, it may be typed on this Mac too; a browser opened a m
   p.els.pw.value = "a long password";
   await p.els.go.on.click(); await tick();
   assert.ok(p.log.includes('POST /api/login {"password":"a long password"}'));
-  assert.deepEqual(p.went, ["/"]);
+  assert.deepEqual(p.went, ["/app"]);
   I18N.lang = "en";
 });
 
@@ -235,7 +235,7 @@ test("on this Mac, signed in with two-step verification still to set up and no p
 test("where the page goes on to is a page of this site only", async () => {
   for (const next of ["//evil.example/x", "/\\evil.example", "https://evil.example/", "javascript:alert(1)", "/login?next=/", "review"]) {
     const p = await signInPage(`/login?next=${encodeURIComponent(next)}`, { "GET /api/login": { status: 200, body: { remote: false, hasPassword: false, signedIn: true } } });
-    assert.deepEqual(p.went, ["/"], next);
+    assert.deepEqual(p.went, ["/app"], next);
   }
 });
 
@@ -250,148 +250,6 @@ test("the sign-in page keeps its markup plain: the reason, the button and the pa
 });
 
 // ---- an office page already open ---------------------------------------------------------
-
-const OFFICE = file("office.html");
-const fn = (name: string) => OFFICE.match(new RegExp(`^(?:async )?function ${name}\\([\\s\\S]*?^}$`, "m"))?.[0] ?? assert.fail(`${name} is in the page`);
-
-type Node = { tag: string; attrs: Record<string, any>; kids: any[]; textContent?: string; disabled?: boolean };
-const textOf = (n: any): string => (n == null || n === false ? "" : typeof n === "string" ? n : Array.isArray(n) ? n.map(textOf).join("") : (n.textContent ?? "") + textOf(n.kids));
-const all = (n: any, out: Node[] = []): Node[] => {
-  if (Array.isArray(n)) n.forEach((x) => all(x, out));
-  else if (n && typeof n === "object" && n.tag) { out.push(n); all(n.kids, out); }
-  return out;
-};
-
-/** api(), signInFirst() and hereNote() as the page runs them, with h() making plain nodes. */
-function officePage(routes: Record<string, Answer | (() => Answer)>, stateText: string | null = "{}") {
-  const log: string[] = [], went: string[] = [], toasts: string[] = [], timers = new Map<number, () => void>(), loads: unknown[] = [];
-  const box = { hidden: true, kids: [] as any[], replaceChildren(...k: any[]) { this.kids = k; } };
-  const location = { pathname: "/", search: "", hash: "#/?office", replace: (u: string) => went.push(u), assign: (u: string) => went.push(u) };
-  const page = new Function("fetch", "location", "box", "timers", "toasts", "loads", "I18N", "stateText", `
-    let painted = "x";
-    const document = { getElementById: (id) => (id === "here" ? box : null), documentElement: { style: { setProperty: () => {} } } };
-    const ResizeObserver = class { observe() {} disconnect() {} };
-    const tr = (t) => I18N.tr(t);
-    const h = (tag, attrs, ...kids) => ({ tag, attrs: attrs || {}, kids: kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false).map((k) => (typeof k === "string" ? tr(k) : k)) });
-    let n = 1;
-    const setInterval = (f) => { timers.set(n, f); return n++; };
-    const clearInterval = (id) => timers.delete(id);
-    const toast = (t) => toasts.push(tr(t)), load = (now) => loads.push(now);
-    ${fn("api")}
-    ${fn("signInFirst")}
-    ${OFFICE.match(/^let hereWatch = .*$/m)![0]}
-    ${fn("hereNote")}
-    return { api, painted: () => painted };`)(hubOf(routes, log), location, box, timers, toasts, loads, I18N, stateText);
-  const look = async () => { for (const f of [...timers.values()]) f(); await tick(); };
-  return { ...page, box, log, went, toasts, timers, loads, look };
-}
-
-test("an office page opened on this Mac before signing in, with nothing read yet: to the sign-in page, and back where it was", async () => {
-  const p = officePage({ "GET /api/needs": { status: 401, body: { why: "here" } } }, null);
-  void p.api("/api/needs");
-  await tick();
-  assert.deepEqual(p.went, ["/login?next=%2F%23%2F%3Foffice"]);
-  assert.equal(p.box.hidden, true);
-});
-
-test("an office page open on this Mac, refused with why:\"here\": it stays, says why and how in Chinese, and nothing is lost", async () => {
-  I18N.lang = "zh-TW";
-  let signedIn = false;
-  const p = officePage({
-    "POST /api/needs/answer": { status: 401, body: { error: "sign in on this computer first: open the office here, or sign in with the password", why: "here" } },
-    "GET /api/login": () => ({ status: 200, body: { remote: false, hasPassword: true, signedIn } }),
-    "POST /api/login/here": { status: 202, body: { ok: true } },
-  });
-  await assert.rejects(p.api("/api/needs/answer", { id: "n1", answer: "approve" }), { message: "Not done: this browser is not signed in on this Mac yet. Confirm on this Mac (at the top), then do it again." });
-  assert.equal(I18N.tr("Not done: this browser is not signed in on this Mac yet. Confirm on this Mac (at the top), then do it again."), "沒有做成：這個瀏覽器還沒在這台 Mac 上登入。請按上方的「在這台 Mac 上確認」，再做一次。", "the toast says it in Chinese");
-  await tick();
-  assert.deepEqual(p.went, [], "not sent away to the sign-in page");
-  assert.equal(p.box.hidden, false);
-  const note = p.box.kids[0] as Node;
-  assert.equal(note.attrs.class, "note warn");
-  assert.equal(note.attrs.role, "alert");
-  assert.equal(textOf(note.kids[0]), "這個瀏覽器還沒在這台 Mac 上登入");
-  assert.match(textOf(note.kids[1]), /^現在核准、回答、送出和改設定，即使在這台 Mac 上也要先登入，這樣在這台電腦上跑的程式就不能代替你按。/);
-  const buttons = all(note).filter((n) => n.tag === "button");
-  assert.deepEqual(buttons.map(textOf), ["在這台 Mac 上確認", "用密碼登入"]);
-  assert.equal(buttons[0].attrs.class, "primary");
-
-  // Refused again meanwhile: one note, one watch.
-  await assert.rejects(p.api("/api/needs/answer", {}));
-  await tick();
-  assert.equal(p.timers.size, 1);
-
-  // The button has this Mac's browser opened with a code; the password, the sign-in page that comes back here.
-  const pressed = { disabled: false };
-  await buttons[0].attrs.onclick({ currentTarget: pressed }); await tick();
-  assert.ok(p.log.includes("POST /api/login/here"));
-  assert.equal(textOf(note.kids[3]), "已在這台 Mac 的瀏覽器開了一個登入頁面。那邊登入完成後，這一頁會自己繼續。");
-  assert.equal(pressed.disabled, false);
-  buttons[1].attrs.onclick();
-  assert.deepEqual(p.went, ["/login?next=%2F%23%2F%3Foffice"]);
-
-  // Signed in (by that page, in the same browser): the note goes and the office is read again, without reloading.
-  p.went.length = 0;
-  await p.look();
-  assert.equal(p.box.hidden, false, "not yet");
-  signedIn = true;
-  await p.look();
-  assert.equal(p.box.hidden, true);
-  assert.deepEqual(p.box.kids, []);
-  assert.equal(p.timers.size, 0);
-  assert.deepEqual(p.toasts, ["已在這台 Mac 上登入，可以從剛才的地方繼續。"]);
-  assert.deepEqual(p.loads, [true]);
-  assert.equal(p.painted(), "", "painted anew");
-  assert.deepEqual(p.went, []);
-  I18N.lang = "en";
-});
-
-test("no password set: only the button; a reason from the hub in Chinese", async () => {
-  I18N.lang = "zh-TW";
-  const p = officePage({
-    "POST /api/settings": { status: 401, body: { why: "here" } },
-    "GET /api/login": { status: 200, body: { remote: false, hasPassword: false, signedIn: false } },
-    "POST /api/login/here": { status: 429, body: { error: "a browser was opened a moment ago: wait 12 s", why: "wait" } },
-  });
-  await assert.rejects(p.api("/api/settings", { language: "en" }));
-  await tick();
-  const note = p.box.kids[0] as Node, buttons = all(note).filter((n) => n.tag === "button");
-  assert.deepEqual(buttons.map(textOf), ["在這台 Mac 上確認"]);
-  await buttons[0].attrs.onclick({ currentTarget: {} }); await tick();
-  assert.equal(textOf(note.kids[3]), "剛剛已經開過瀏覽器：請等 12 秒");
-  I18N.lang = "en";
-});
-
-test("refused from another computer (no why): to the sign-in page, and back where it was", async () => {
-  const p = officePage({ "POST /api/plan": { status: 401, body: { error: "sign in first" } } });
-  p.api("/api/plan", {});
-  await tick();
-  assert.deepEqual(p.went, ["/login?next=%2F%23%2F%3Foffice"]);
-  assert.equal(p.box.hidden, true);
-  assert.equal(p.timers.size, 0);
-});
-
-test("the note stands under the top line, also on a phone, and every way the page is refused goes through it", () => {
-  assert.match(OFFICE, /<div id="top"><\/div>\n<div id="here" hidden><\/div>\n/);
-  const css = (sel: string) => OFFICE.match(new RegExp(`^${sel.replace(/[.#]/g, "\\$&")} \\{([^}]*)\\}`, "m"))?.[1] ?? assert.fail(sel);
-  assert.match(css("#here"), /position: sticky; top: var\(--top, 56px\);/);
-  assert.match(css("#here .row"), /flex-wrap: wrap/);
-  assert.match(css("#here button"), /min-height: 44px/);
-  assert.doesNotMatch(OFFICE, /#here[^{]*\{[^}]*(white-space: nowrap|display: none)/);
-  // A toast at the top (a phone) stands under the note, not on its reason.
-  assert.match(OFFICE, /#here:not\(\[hidden\]\) ~ #toast \{ top: calc\(var\(--top, 56px\) \+ var\(--here, 0px\) \+ 8px\); \}/);
-  assert.match(fn("hereNote"), /setProperty\("--here", box\.offsetHeight \+ "px"\)/);
-  // A file sent up, a file shown, a restart: refused here, the note; from elsewhere, the sign-in page.
-  assert.match(fn("fetchFile"), /if \(r\.status === 401\) return signInFirst\(r\);/);
-  assert.match(fn("postRestart"), /if \(r\.status === 401\) return signInFirst\(r\);/);
-  assert.match(OFFICE, /if \(why !== "here"\) return void location\.replace\("\/login"\);\n\s+hereNote\(\);\n\s+return failed\("Not done: this browser is not signed in on this Mac yet/);
-});
-
-test("the review, Connect and skills pages go to the sign-in page, which comes back to them once signed in", () => {
-  for (const page of ["review.html", "connect.html", "skills.html"]) {
-    assert.match(file(page), /if \(r\.status === 401\) \{ location\.replace\("\/login\?next=" \+ encodeURIComponent\(location\.pathname \+ location\.search \+ location\.hash\)\); return new Promise\(\(\) => \{\}\); \}/, page);
-  }
-});
 
 test("every new text has its Chinese", () => {
   I18N.lang = "zh-TW";
@@ -408,6 +266,5 @@ test("every new text has its Chinese", () => {
     "this computer's browser signs in on this computer itself", "sign in on this computer first: open the office here, or sign in with the password", "no password is set", "too many wrong passwords: wait 5 min",
   ];
   for (const t of texts) assert.notEqual(I18N.tr(t), t, t);
-  for (const t of texts.slice(0, 12)) assert.ok(LOGIN.includes(t) || OFFICE.includes(t), `${t} is on a page`);
   I18N.lang = "en";
 });

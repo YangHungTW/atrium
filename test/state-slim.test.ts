@@ -1,4 +1,4 @@
-// GET /api/state, asked for every few seconds: only what the pages draw (office.html, /m, the Herdr
+// GET /api/state, asked for every few seconds: only what the pages draw (/app, the Herdr
 // board), tagged with an ETag so that what did not change comes back as 304 with nothing in it.
 import { test } from "node:test";
 import assert from "node:assert/strict";

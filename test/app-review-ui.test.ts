@@ -8,16 +8,15 @@ import { whyWaited, countsOf, reminderText } from "../src/hub/ui/log.js";
 import { flagsOf } from "../src/hub/review.ts";
 
 const file = (name: string) => readFileSync(new URL(`../src/hub/${name}`, import.meta.url), "utf8");
-const APP = file("app.html"), DIFF = file("ui/diff.js"), LOG = file("ui/log.js"), REVIEW = file("review.html");
+const APP = file("app.html"), DIFF = file("ui/diff.js"), LOG = file("ui/log.js");
 
-test("removed lines stand beside the added ones that follow, and a line's name is the /review page's", () => {
+test("removed lines stand beside the added ones that follow, and a line's name is the one comments are kept under", () => {
   const L = (t: string, o?: number, n?: number) => ({ t, o, n, s: "" }), [a, b, c, d, e] = [L(" ", 1, 1), L("-", 2), L("-", 3), L("+", undefined, 2), L(" ", 4, 3)];
   assert.deepEqual(paired([a, b, c, d, e]), [[a, a], [b, d], [c, undefined], [e, e]]);
   assert.equal(keyOf("t1", "a.ts", b), "t1|a.ts|old|2");
   assert.equal(keyOf("t1", "a.ts", a), "t1|a.ts|new|1");
-  // comments begun on one page are there on the other
-  assert.match(REVIEW, /\[item\?\.id, file\.path, l\.t === "-" \? "old" : "new", l\.t === "-" \? l\.o : l\.n\]\.join\("\|"\)/);
-  for (const page of [DIFF, REVIEW]) for (const key of ["atrium-review-prefs", "atrium-review-"]) assert.ok(page.includes(key), key);
+  // comments kept in the browser stay under the same keys as before
+  for (const key of ["atrium-review-prefs", "atrium-review-"]) assert.ok(DIFF.includes(key), key);
 });
 
 test("what goes back to the worker names each line and its code", () => {
