@@ -101,3 +101,14 @@ test("settings: a duty stands in the frame of the office it belongs to", () => {
   assert.match(UI, /class: "offbox"[^\n]*face\(o\), o\.group \? h\("div", \{ class: "offkids" \}, kids\.map\(\(k\) => face\(k, o\)\)/);
   assert.match(UI, /（在 \$\{up\.name\} 底下）/, "and is said to who does not see it");
 });
+
+test("models: picked from a list for a platform, a place and a person; Main is not shown as an office", () => {
+  const M = readFileSync(new URL("../src/hub/ui/models.js", import.meta.url), "utf8");
+  assert.match(APP, /MODELS\.ofPlatform\(p, c, put\)/);
+  assert.match(APP, /models: "\/api\/models"/);
+  assert.match(APP, /b\.quiet\.filter\(\(c\) => c\.id !== "main" \|\| c\.members\.length\)/);
+  assert.match(UI, /M\.ofPlace\(o, "lead"/);
+  assert.match(UI, /o\.id !== "main" \|\| peopleOf\("main"\)\.length/);
+  assert.match(M, /ask\(e\.nextModel, true\) \}, "現在就換"/);
+  assert.match(M, /其他，自己輸入…/, "a model no list names can still be given");
+});

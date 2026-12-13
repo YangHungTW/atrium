@@ -146,6 +146,9 @@ textarea { resize: vertical; min-height: 40px; }
 .setrow .lbl { font-size: 14px; overflow-wrap: anywhere; }
 .setrow .sub { grid-column: 1 / 2; font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 .setrow .ctl { grid-row: 1 / 3; grid-column: 2; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.who-head .runs { display: flex; align-items: center; } .who-head .runs > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.who-head .meta .lnk { flex: none; margin-left: 8px; padding: 4px 6px; border: 0; background: none; color: var(--work); font: inherit; cursor: pointer; }
+.modelof { flex: none; min-width: 5em; } .setmore select { flex: 1 1 200px; min-width: 0; min-height: 40px; } .who-head .pmodel { grid-column: 1 / -1; flex: 1 1 100%; margin-top: 6px; }
 /* The offices: a frame each, and in it what belongs to it, hung on a line from its name. */
 .offs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; padding: 10px 14px 14px; border-top: 1px solid var(--line); align-items: start; }
 .offbox { border: 1px solid var(--line2); border-radius: 10px; background: var(--bg); overflow: hidden; }
@@ -412,6 +415,7 @@ import { room, person, segments, led, tick } from "/ui/kit.js";
 import { library } from "/ui/library.js";
 import { duties, lastSaid, AGAIN } from "/ui/duties.js";
 import { officesUi } from "/ui/offices.js";
+import { modelsUi } from "/ui/models.js";
 import { md, answer } from "/ui/md.js";
 import { conversation } from "/ui/talk.js";
 import { loading } from "/ui/focus.js";
@@ -524,7 +528,8 @@ function beat() {
   }
 }
 
-const board = () => buildBoard({ state: S.state, needs: S.needs });
+/** Main is the hub's own fallback and no office of the user's: on the floor only while someone works there. */
+const board = () => { const b = buildBoard({ state: S.state, needs: S.needs }); return { ...b, quiet: b.quiet.filter((c) => c.id !== "main" || c.members.length) }; };
 const everyone = (b = board()) => [...b.desk, ...b.offices.flatMap((c) => c.members), ...b.quiet.flatMap((c) => c.members)];
 const allReports = () => [...S.reports, ...S.extra.filter((x) => !S.reports.some((r) => r.id === x.id))];
 /** The room a report belongs in: a post's report lights its group's room. */
@@ -918,7 +923,9 @@ function viewPerson(f) {
         h("button", { class: "btn sm", onclick: () => $("say")?.focus() }, icon(I.talk), h("span", {}, "說話")),
         m.state === "working" ? h("button", { class: "btn sm danger", onclick: stop }, icon(I.stop), h("span", {}, "停止")) : null,
         closeBtn()),
-      h("div", { class: "meta", title: platformTitle(m.platform, m.model) }, `${platformTitle(m.platform, m.model)}${office ? ` · ${office.name}` : ""}`),
+      h("div", { class: "meta runs", title: platformTitle(m.platform, m.model) }, h("span", {}, `${platformTitle(m.platform, m.model)}${office ? ` · ${office.name}` : ""}`),
+        emp ? h("button", { class: "lnk", "aria-expanded": String(!!f.model), onclick: () => { f.model = !f.model; if (f.model) { MODELS.need(); if (!C.settings) void loadSettings("settings"); } render(); } }, f.model ? "收起" : "換模型") : null),
+      f.model && emp ? h("div", { class: "conn pmodel" }, MODELS.ofPerson(emp)) : null,
       h("div", { class: "meta" }, m.task ? `› ${m.task.title}` : "目前沒有工作", emp?.branch ? h("span", { style: "color:var(--dim)" }, ` · ${emp.branch}`) : null)),
     f.talk ? h("div", { class: "tools" }, h("span", { class: "sp" }, "你們的往來"), h("button", { class: "btn sm", onclick: () => showScreen(f) }, "看 terminal"))
       : f.live ? h("div", { class: "tools" }, h("span", { class: "sp", id: "termstate" }, T.state === "on" ? "即時，可以直接打字" : T.state === "ended" ? "terminal 關了" : "連線中…"),
@@ -1040,7 +1047,7 @@ function viewChat(f) {
 function drawnFrom(f) {
   if (f?.kind === "diff") return JSON.stringify([!!f.stale, f.review?.plan?.updatedAt]);
   // A person: what stands above their words. The words, and their terminal, are drawn on their own.
-  if (f?.kind === "person" && S.state) { const m = everyone().find((x) => x.id === f.id); return JSON.stringify([f.id, f.talk, f.live, m && [m.name, m.tag, m.state, m.since, m.task?.id, m.task?.title, m.model], (S.state.employees ?? []).find((e) => e.id === f.id)?.branch]); }
+  if (f?.kind === "person" && S.state) { const m = everyone().find((x) => x.id === f.id); return JSON.stringify([f.id, f.talk, f.live, m && [m.name, m.tag, m.state, m.since, m.task?.id, m.task?.title, m.model], ((e) => e && [e.branch, e.model, e.nextModel, e.currentTaskId])((S.state.employees ?? []).find((e) => e.id === f.id)), f.model && [!!C.models, !!C.settings, S.busy, MODELS.typing()]]); }
   if (f?.kind === "report") return JSON.stringify(allReports().find((x) => x.id === f.id));
   if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
   return null;
@@ -1170,7 +1177,7 @@ const C = { settings: null, office: null, projects: null, conns: null, memory: n
 const MAY_LACK = new Set(["restart", "push"]);
 async function loadSettings(only) {
   const want = only ? [only] : ["settings", "office", "conns", "memory", "routines", "login", "push", "restart", "record"];
-  const url = { record: "/api/record", settings: "/api/settings", office: "/api/needs", projects: "/api/projects", conns: "/api/connections", memory: "/api/memory", routines: "/api/routines", login: "/api/login", push: "/api/push", restart: "/api/hub/restart" };
+  const url = { record: "/api/record", settings: "/api/settings", office: "/api/needs", projects: "/api/projects", models: "/api/models", conns: "/api/connections", memory: "/api/memory", routines: "/api/routines", login: "/api/login", push: "/api/push", restart: "/api/hub/restart" };
   try {
     await Promise.all(want.map(async (k) => {
       const r = await fetch(url[k]);
@@ -1226,8 +1233,8 @@ function viewSettings() {
     const c = s.platforms?.[p.id] ?? {}, a = p.account, open = C.more === p.id;
     const state = p.unsupported ? h("span", { class: "st" }, "這台不支援") : !a ? h("span", { class: "st" }, "沒檢查過") : a.state === "in" ? h("span", { class: "st ok" }, a.plan || "已登入") : h("span", { class: "st bad" }, "沒登入");
     const roles = [["manager", "主管"], ["worker", "做事"], ["checker", "檢查"]].filter(([k]) => c[k]).map(([, l]) => l).join("・");
-    const r = row(p.label, c.enabled ? `${roles || "沒有角色"}・最多 ${c.maxConcurrent ?? "?"} 個${c.model ? `・${c.model}` : ""}` : (a?.state === "out" ? `在 terminal 執行 ${p.signIn}` : "關閉"),
-      [state, h("button", { class: "btn sm", "aria-expanded": String(open), onclick: () => { C.more = open ? null : p.id; render(); } }, open ? "收起" : "細節"),
+    const r = row(p.label, c.enabled ? `${roles || "沒有角色"}・最多 ${c.maxConcurrent ?? "?"} 個${c.model ? `・${MODELS.nameOf(p.id, c.model)}` : ""}` : (a?.state === "out" ? `在 terminal 執行 ${p.signIn}` : "關閉"),
+      [state, h("button", { class: "btn sm", "aria-expanded": String(open), onclick: () => { C.more = open ? null : p.id; if (!open) MODELS.need(); render(); } }, open ? "收起" : "細節"),
         sw(!!c.enabled, (v) => setSetting({ platforms: { [p.id]: { enabled: v } } }, v ? `${p.label} 開了` : `${p.label} 關了`), `${p.label} 開關`)]);
     if (open) r.append(platformMore(p, c));
     return r;
@@ -1235,7 +1242,7 @@ function viewSettings() {
 
   out.push(...O.groups(row, grp));
 
-  const conns = C.conns?.connections ?? [], plugins = C.conns?.plugins ?? [], offices = new Map((C.conns?.offices ?? []).map((o) => [o.id, o.name]));
+  const conns = C.conns?.connections ?? [], plugins = C.conns?.plugins ?? [], offices = new Map((C.conns?.offices ?? []).map((o) => [o.id, o.id === "main" ? "前台" : o.name]));
   out.push(grp("連線",
     ...conns.map((c) => {
       const r = row(c.label && c.label !== c.name ? `${c.name} · ${c.label}` : c.name, connSub(c, offices), [connTag(c), h("button", { class: "btn sm", onclick: (e) => { e.stopPropagation(); openConn(c.id); } }, "管理")]);
@@ -1281,14 +1288,13 @@ function viewSettings() {
 /** One platform's details: which roles it takes, how many at once, its model, and (Claude Code) the user's Chrome. */
 function platformMore(p, c) {
   const put = (k, v, said) => setSetting({ platforms: { [p.id]: { [k]: v } } }, said);
-  const mk = `model-${p.id}`, model = h("input", { id: mk, value: c.model || "", placeholder: p.id === "pi" ? "provider/model" : "空白：用 CLI 自己的預設", autocomplete: "off", spellcheck: "false", onkeydown: (e) => { if (e.key === "Enter") saveModel(); } });
-  const saveModel = () => put("model", model.value.trim(), "型號存好了");
   const chromeAsk = C.sure === "chrome";
   return h("div", { class: "setmore" },
     ...[["manager", "當主管（拆計畫、分派）"], ["worker", "做事"], ["checker", "檢查別人的成果"]].map(([k, label]) =>
       h("div", { class: "line" }, h("span", { class: "grow" }, label), sw(!!c[k], (v) => put(k, v), `${p.label} ${label}`))),
     h("div", { class: "line" }, h("span", { class: "grow" }, "同時最多幾個"), stepper(c.maxConcurrent ?? 1, 1, 16, (v) => put("maxConcurrent", v), `${p.label} 同時最多幾個`)),
-    h("div", { class: "line" }, model, h("button", { class: "btn sm", disabled: !!S.busy, onclick: saveModel }, "存")),
+    h("div", { class: "line" }, h("span", { class: "note modelof" }, "模型"), MODELS.ofPlatform(p, c, put)),
+    C.models && !C.models[p.id]?.length ? h("div", { class: "note" }, `${p.label} 現在列不出模型${p.account?.state === "in" ? "" : "，登入後再看"}；也可以自己輸入。`) : null,
     p.id === "claude" ? h("div", { class: "line" },
       h("span", { class: "grow" }, "新雇用的 agent 可以讀你的 Chrome（以你的登入身分）"),
       confirmIn(C, "chrome", "確定開放", () => put("chrome", true, "Chrome 開放了"))
@@ -1364,7 +1370,8 @@ const connSub = (c, offices) => c.disconnected ? "中斷了：沒有 office 能�
 const connTag = (c) => c.disconnected ? h("span", { class: "st" }, "中斷了") : !c.enabled ? h("span", { class: "st" }, "關著")
   : c.authError ? h("span", { class: "st bad" }, "登出了") : c.error ? h("span", { class: "st bad" }, "啟動不了")
   : c.remote?.oauth && !c.signedIn ? h("span", { class: "st bad" }, "還沒授權") : h("span", { class: "st ok" }, "開著");
-const PAGE = { S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), openReport, go, sw, stepper, ago, openMemory: (id) => W.openMemory(id), openRoutine: (id) => W.openRoutine(id), openNewRoutine: (id) => W.openNewRoutine(id) };
+const MODELS = modelsUi({ S, C, render, api, busyDo, toast, loadSettings });
+const PAGE = { models: MODELS, S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), openReport, go, sw, stepper, ago, openMemory: (id) => W.openMemory(id), openRoutine: (id) => W.openRoutine(id), openNewRoutine: (id) => W.openNewRoutine(id) };
 const L = library(PAGE), W = duties(PAGE), O = officesUi(PAGE), G = logUi({ ...PAGE, setSetting, toast }), D = diffUi({ ...PAGE, planAct, reread: () => fetchPlan(), openPlan }), OWN_VIEWS = { ...L.views, ...W.views, ...O.views, ...G.views };
 /** The focus views drawn from what the settings read, not from the office's state. */
 const OWN_DATA = new Set(["conn", "addconn", "vault", ...Object.keys(OWN_VIEWS)]);
@@ -1385,7 +1392,7 @@ function viewConn(f) {
   if (!c) return [h("div", { class: "planhead" }, h("h2", {}, D ? "這條連線不見了" : "讀取中…"), closeBtn())];
   const gone = !!c.disconnected, busy = !!S.busy, offices = D.offices ?? [];
   const byId = new Map(offices.map((o) => [o.id, o])), groupIds = new Set(offices.filter((o) => o.group).map((o) => o.id));
-  const labelOf = (o) => { const up = o.within ? byId.get(o.within) : null; return up ? `${up.name} · ${o.name}` : o.name; };
+  const labelOf = (o) => { const up = o.within ? byId.get(o.within) : null; return o.id === "main" ? "前台" : up ? `${up.name} · ${o.name}` : o.name; };
   const flip = (list, x, on) => (on ? [...new Set([...list, x])] : list.filter((y) => y !== x));
   const update = (patch, said) => connAct("/api/connections/update", { id: c.id, ...patch }, said);
   const ask = (key, label, run, cls) => confirmIn(f, key, label, run, cls);

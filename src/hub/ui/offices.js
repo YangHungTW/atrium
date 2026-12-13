@@ -36,7 +36,7 @@ const NAME_MAX = 40, GOAL_MAX = 2000;
 const lines = (text) => text.split("\n").map((x) => x.trim()).filter(Boolean);
 
 export function officesUi(page) {
-  const { S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeFocus, openConn, openMemory, openRoutine, openNewRoutine, sw, stepper } = page;
+  const { S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeFocus, openConn, openMemory, openRoutine, openNewRoutine, sw, stepper, models: M } = page;
   const { btn, head, body, open, act } = focusKit(page);
   /** What was typed and not saved, by box. */
   const D = new Map();
@@ -44,7 +44,7 @@ export function officesUi(page) {
   const all = () => C.office?.offices ?? [];
   const peopleOf = (id) => (S.state?.employees ?? []).filter((e) => e.role !== "desk" && (e.officeId ?? "main") === id);
   const routinesOf = (id) => (C.routines?.routines ?? []).filter((r) => (r.officeId ?? "main") === id);
-  const openOffice = (id) => open({ kind: "office", id, clash: null }, ["office", "projects", "conns", "routines", "settings"], ["office", "projects"]);
+  const openOffice = (id) => open({ kind: "office", id, clash: null }, ["office", "projects", "conns", "routines", "settings", "models"], ["office", "projects"]);
   const openNewOffice = (make = "projects", home = "") => open({ kind: "newoffice", make, home }, ["office"], ["office"]);
   /** What other views know the offices by is read again once one changed. */
   const changed = async (sent, said, f, path = "/api/offices") => { const r = await act(path, sent, said, f); if (r) void loadSettings("conns"); return r; };
@@ -123,8 +123,8 @@ export function officesUi(page) {
   }
   function projects(f, o) {
     if (!C.projects) return part("專案", note("讀取中…"));
-    const rows = projectRows(C.projects.projects, all(), o.id), give = (p, on) => changed({ id: o.id, projects: on ? [...o.projects, p.path] : o.projects.filter((q) => q !== p.path) }, on ? `${p.name} 給 ${o.name} 了` : `${p.name} 回到 Main 了`, f);
-    return part("專案", note("一個專案只屬於一間 office；沒有分配的都歸 Main。"),
+    const rows = projectRows(C.projects.projects, all(), o.id), give = (p, on) => changed({ id: o.id, projects: on ? [...o.projects, p.path] : o.projects.filter((q) => q !== p.path) }, on ? `${p.name} 給 ${o.name} 了` : `${p.name} 不在 ${o.name} 了`, f);
+    return part("專案", note("一個專案只屬於一間 office。還沒有 office 的專案，交辦時會自動開一間。"),
       line(rows.map((p) => h("label", { class: "pick" + (p.owner || p.inside ? " off" : "") },
         h("input", { type: "checkbox", checked: p.mine || !!p.inside, disabled: !!p.owner || !!p.inside || !!S.busy, onchange: (e) => give(p, e.target.checked) }), p.name, p.owner ? h("span", { class: "note" }, `在 ${p.owner}`) : null))),
       rows.length ? null : note(`${C.projects.root ?? "專案資料夾"} 裡沒有專案。`));
@@ -140,9 +140,15 @@ export function officesUi(page) {
     const here = peopleOf(o.id), kind = kindOf(o), lead = here.some((e) => e.role === "manager"), bare = kind === "projects" && !o.projects.length;
     const say = (path, sent, said) => busyDo("focus", () => api(path, sent), { said, fail: (m) => { f.note = tr(m); } }).then((r) => { if (r) void loadSettings("office"); });
     return part("在這裡的人", here.map((e) => [f.sure === `fire:${e.id}` ? bad(tr(`Let ${e.name} go? Its terminal ends; committed work stays on its branch.`)) : null,
-        line(h("b", {}, e.name), h("span", { class: "note" }, e.role === "manager" ? (kind === "duty" ? "負責人" : "主管") : "做事的人"), confirmIn(f, `fire:${e.id}`, "確定讓他離開", () => say("/api/fire", { id: e.id }, `${e.name} 離開了`)) ?? btn("讓他離開", () => askIn(f, `fire:${e.id}`)))]),
+        line(h("b", {}, e.name), h("span", { class: "note" }, e.role === "manager" ? (kind === "duty" ? "負責人" : "主管") : "做事的人"), confirmIn(f, `fire:${e.id}`, "確定讓他離開", () => say("/api/fire", { id: e.id }, `${e.name} 離開了`)) ?? btn("讓他離開", () => askIn(f, `fire:${e.id}`))), M.ofPerson(e, f)]),
       here.length ? null : note(bare ? "先給它專案，才能找主管。" : o.team || kind === "duty" ? "現在沒有人。有工作時會自動找人來。" : "現在沒有人。這間要你先找主管，才能接工作。"),
       lead || bare ? null : line(C.office.managerPlatforms.length ? [h("span", { class: "note" }, kind === "duty" ? "現在就找負責人：" : "現在就找主管："), C.office.managerPlatforms.map((p) => btn(p.label, () => say("/api/hire", { platform: p.id, role: "manager", office: o.id }, "找到人了，正在 Mac 的 terminal 裡啟動")))] : note("沒有平台可以當主管，到設定的「AI 平台」打開一個。")));
+  }
+  /** Whom the next ones are to be: a platform and its model for each place here. */
+  function places(f, o) {
+    const set = (sent, said) => changed(sent, said, f), duty = kindOf(o) === "duty";
+    return part("用哪個模型", M.ofPlace(o, "lead", duty ? "負責人" : "主管", set), duty ? null : M.ofPlace(o, "staff", "做事的人", set),
+      note("同一個平台的人在這裡時，會做完手上的工作再換過去；換平台要等下一位。"));
   }
   function dutiesOf(o) {
     const kids = all().filter((x) => x.within === o.id);
@@ -163,7 +169,7 @@ export function officesUi(page) {
       if (S.focus === f) closeFocus();
     };
     return part("刪除", why ? note(why) : null, f.sure === "close" ? bad([
-      duty ? `刪除職務 ${o.name}？它的目標、可用的工具和學到的東西都會刪除，之後這件事就沒有人做了。` : `刪除 ${o.name}？${kindOf(o) === "projects" ? "它的專案會回到 Main，檔案不會動；" : ""}它的目標和記憶會刪除。`,
+      duty ? `刪除職務 ${o.name}？它的目標、可用的工具和學到的東西都會刪除，之後這件事就沒有人做了。` : `刪除 ${o.name}？${kindOf(o) === "projects" ? "專案的檔案不會動，之後有需要會再開新的 office；" : ""}它的目標和記憶會刪除。`,
       runs.length ? tr(`Its routines are deleted with it and will no longer run: ${runs.map((r) => r.name || r.when).join("、")}.`) : "", tr("This cannot be undone.")].join("")) : null,
       line((why ? null : confirmIn(f, "close", "確定刪除", close)) ?? btn(duty ? "刪除職務" : "刪除 office", () => askIn(f, "close"), "danger", !!why)));
   }
@@ -182,9 +188,10 @@ export function officesUi(page) {
     return [head(o.name, h("span", {}, KIND[kind]), home ? btn(`在 ${home.name}`, () => openOffice(home.id)) : null,
       // Said at the top too: the part that does it stands at the end, below all there is to set.
       kind === "main" ? null : btn("刪除", () => toDelete(f, o), "danger")), body(f,
-      kind === "main" ? h("div", { class: "conn" }, note("沒有分配給其他 office 的專案都在這裡。Main 不能改專案，也不能刪除。")) : null,
+      kind === "main" ? h("div", { class: "conn" }, note("還沒有自己 office 的專案在這裡做。這間由 hub 留著備用，不能刪除。")) : null,
       kind === "projects" ? projects(f, o) : null,
       kind === "group" ? dutiesOf(o) : people(f, o),
+      kind === "group" || kind === "main" ? null : places(f, o),
       kind === "main" ? null : words(f, o),
       kind === "duty" ? browser(f, o) : null,
       move ? part("放在哪裡", line(move)) : null,
@@ -194,7 +201,7 @@ export function officesUi(page) {
   }
 
   // ---- the front desk ----
-  const openDesk = () => open({ kind: "desk" }, ["office"], ["office"]);
+  const openDesk = () => open({ kind: "desk" }, ["office", "settings", "models"], ["office"]);
   /** Whoever is there, and someone new in their place: one goes, then the other is hired, as the hub has one front desk at a time. */
   function viewDesk(f) {
     if (!C.office) return [head("前台"), body(f, loading())];
@@ -209,8 +216,11 @@ export function officesUi(page) {
     };
     const hire = (p) => ["/api/hire", { platform: p.id, role: "desk" }], fire = ["/api/fire", { id: desk?.id }], started = "新的前台正在 Mac 的 terminal 裡啟動";
     const none = note("沒有平台可以當前台，到設定的「AI 平台」打開一個，並讓它當主管。");
+    const main = all().find((o) => o.id === "main"), who = desk && (S.state?.employees ?? []).find((e) => e.id === desk.id);
     return [head("前台", desk ? h("span", {}, desk.name) : null), body(f,
       h("div", { class: "conn" }, note("你說要做什麼，不用說是哪個專案；前台會找到對的 office 交過去。")),
+      main ? part("用哪個模型", M.ofPlace(main, "lead", "前台", (sent, said) => changed(sent, said, f)), M.ofPerson(who, f),
+        note("換同一個平台的模型，對話會接著；換平台要按下面的「換人」。")) : null,
       !desk ? part("現在沒有前台", on.length ? line(h("span", { class: "note" }, "找一位："), on.map((p) => btn(p.label, () => run(started, hire(p)), "primary"))) : none) : [
         part("換一位新的", note(`${desk.name} 的對話會結束；記憶、例行工作和已經交出去的工作都會留著。`),
           work.length ? bad(`${desk.name} 手上還有 ${work.length} 件事，換人會取消：${work.map((t) => t.title).join("、")}。`) : null,
@@ -222,9 +232,10 @@ export function officesUi(page) {
 
   /** The settings' group: the front desk, and every office, a duty under the office it is in. */
   function groups(row, grp) {
-    const offices = all(), top = offices.filter((o) => !offices.some((x) => x.id === o.within)), names = new Map((C.projects?.projects ?? []).map((p) => [p.path, p.name]));
+    // Main is the hub's own fallback: shown only while someone works there.
+    const offices = all(), top = offices.filter((o) => !offices.some((x) => x.id === o.within) && (o.id !== "main" || peopleOf("main").length)), names = new Map((C.projects?.projects ?? []).map((p) => [p.path, p.name]));
     const sub = (o) => ({
-      main: () => "沒有分配的專案", group: () => `${offices.filter((x) => x.within === o.id).length} 個職務`, duty: () => (o.goal ?? "").split("\n")[0].slice(0, 60),
+      main: () => "還沒有自己 office 的專案", group: () => `${offices.filter((x) => x.within === o.id).length} 個職務`, duty: () => (o.goal ?? "").split("\n")[0].slice(0, 60),
       projects: () => o.projects.map((q) => names.get(q) ?? q.split("/").pop()).join("、") || "還沒有專案",
     })[kindOf(o)]();
     const holder = (o) => (o.manager ? st(`${o.manager}${o.workers ? ` +${o.workers}` : ""}`, "ok") : null);

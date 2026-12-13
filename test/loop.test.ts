@@ -337,7 +337,7 @@ test("pi: the office tools come from an extension written for the run; the manag
   const dir = tmp("atrium-pi-");
   const opts = (role: "worker" | "manager"): StartOptions => ({ cwd: "/tmp", model: "anthropic/claude-haiku-5-5", readOnly: role === "manager", office: { script: "/x/office-mcp.ts", hubUrl: "http://127.0.0.1:4800", agentId: "abc", role } });
   const worker = vendorArgs("pi", join(dir, "w"), opts("worker"));
-  assert.deepEqual(worker, ["-e", join(dir, "w", "office.ts"), "--model", "anthropic/claude-haiku-5-5"]);
+  assert.deepEqual(worker.slice(0, 5), ["-e", join(dir, "w", "office.ts"), "--model", "anthropic/claude-haiku-5-5", "--session-id"]);
   const ext = readFileSync(join(dir, "w", "office.ts"), "utf8");
   assert.match(ext, /^export default function \(pi\) \{\n  pi\.registerMcpServer\("office", \{"command":/);
   assert.match(ext, /"ATRIUM_AGENT_ID":"abc","ATRIUM_ROLE":"worker"/);

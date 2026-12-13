@@ -588,6 +588,14 @@ and `POST /api/settings` with only what changes, e.g.
 A change applies to what the hub decides next: someone already hired keeps their role and
 model, and a turn that is running is not stopped by a lowered limit.
 
+`GET /api/models` lists the models each platform's CLI offers. A place can have a platform and
+model of its own: `POST /api/offices` with `{"id", "lead": {"platform", "model"}}` (the manager,
+a post's holder; on `main`, the front desk) or `"staff"` (a project office's workers); `null`
+takes it back. Someone who is there is moved with `POST /api/model` `{"id", "model", "now"}`:
+their terminal ends and starts again on the other model in the same conversation, after their
+work in hand, or with `now` at once, their task then taken up where it stopped. The platform
+cannot change that way: a conversation does not move between vendors.
+
 ## Accounts
 
 Every five minutes the hub asks each enabled CLI whether it is signed in (`claude auth

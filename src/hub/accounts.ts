@@ -55,10 +55,10 @@ export async function checkAccount(platform: Platform, model?: string): Promise<
 }
 
 /** Run a CLI to its end. A non-zero exit is an answer here, not an error; not finding the CLI is. */
-function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<{ code: number | null; stdout: string; stderr: string }> {
+export function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const ms = timeoutMs();
-    execFile(resolveCommand(command), args, { env, cwd: tmpdir(), timeout: ms, maxBuffer: 1 << 20 }, (err: any, stdout, stderr) => {
+    execFile(resolveCommand(command), args, { env, cwd: tmpdir(), timeout: ms, maxBuffer: 8 << 20 }, (err: any, stdout, stderr) => {
       if (err && typeof err.code !== "number") return reject(err.killed ? new Error(`${command} ${args.join(" ")} did not answer in ${ms / 1000}s`) : err);
       resolve({ code: err ? err.code : 0, stdout, stderr });
     });

@@ -21,6 +21,7 @@ import { Store } from "./store.ts";
 import { defaultProjectsRoot } from "./projects.ts";
 import { loadPrices } from "./prices.ts";
 import { checkAccount, SIGN_IN } from "./accounts.ts";
+import { modelsOf } from "./models.ts";
 import { PLATFORM_LABEL, persona } from "./persona.ts";
 import { ALL_PLATFORMS } from "./settings.ts";
 import { takeLock } from "./lock.ts";
@@ -410,6 +411,8 @@ export interface HubHttpDeps {
   restart?: { label?: string; stop: () => Promise<void> | void };
   /** Where images a connection answered with are written for agents that cannot be shown them (default: beside the uploads). */
   imageDir?: string;
+  /** The models a platform offers (default: asked of its CLI). */
+  models?: typeof modelsOf;
   /** Signing a remote OAuth connection in at the hub's own callback (oauth.ts begin and finish). */
   oauth?: Pick<OAuth, "begin" | "finish">;
   /** The hub's own callbacks (callbackUrls): this computer's two names, and the public one through the NAS when there is one. */
@@ -1145,6 +1148,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         });
         return;
       }
+      // Asked of the CLIs themselves, a platform at a time: one that is slow or missing leaves only its own list empty.
+      if (req.method === "GET" && url.pathname === "/api/models") return json(res, 200, Object.fromEntries(await Promise.all(ALL_PLATFORMS.filter((p) => !UNSUPPORTED[p]).map(async (p) => [p, await (deps.models ?? modelsOf)(p)]))));
       if (req.method === "GET" && url.pathname === "/api/projects") return json(res, 200, { root: hub.projectsRoot, projects: hub.listProjects() });
       if (req.method !== "POST") return json(res, 404, { error: "not found" });
       const body = await readJson(req);
@@ -1261,7 +1266,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         // Closed first: an office the hub refuses to close keeps its connections.
         hub.removeOffice(String(body.id ?? "")); deps.connections?.forget(String(body.id ?? "")); return json(res, 200, officeView());
       }
-      if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, engine: body.engine, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, chrome: body.chrome, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null }); return json(res, 200, officeView()); }
+      if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, engine: body.engine, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, chrome: body.chrome, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null, lead: body.lead, staff: body.staff }); return json(res, 200, officeView()); }
       if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
       if (name === "office") {
         // Whose call it is, by the key that agent was started with: an id alone is known to all of them.
@@ -1269,12 +1274,14 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
           console.log(`refused office tool ${id} for ${String(body.agentId).slice(0, 8)}: not with that agent's key`);
           return json(res, 401, { error: "Refused: the hub could not tell which agent this is. An agent started before agents had keys has none: say so to the user in your terminal; they let you go and hire again.", why: "key" });
         }
+        hub.heardSession(String(body.agentId), body.session);
         const result = await officeTool(id, body);
         if (!isImageAnswer(result)) return json(res, 200, { result });
         // Images a connection answered with: as MCP image blocks to an agent that is shown them, as files (0600, under data/) to one that is not.
         const platform = hub.snapshot().employees.find((e) => e.id === body.agentId)?.platform;
         return json(res, 200, platform && SEES_IMAGES.includes(platform) ? { content: result.content } : { result: imagesAsFiles(result, deps.imageDir ?? join(dirname(uploads.dir), "connection-images")) });
       }
+      if (name === "model") { hub.setModel(String(body.id ?? ""), body.model, body.now === true); return json(res, 200, { ok: true }); }
       if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role, office: typeof body.office === "string" ? body.office : undefined }));
       if (name === "instruct") {
         if (body.attachmentIds !== undefined && (!Array.isArray(body.attachmentIds) || !body.attachmentIds.every((x: unknown) => typeof x === "string"))) {

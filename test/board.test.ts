@@ -218,7 +218,7 @@ test("/app, settings: its own tab (the settings, platforms, connections, signing
   assert.match(page, /now\.bootId !== before/);
   // a platform's details: its roles, how many at once, its model; the user's Chrome only after asking in place
   assert.match(page, /function platformMore\(p, c\)/);
-  assert.match(page, /put\("model", model\.value\.trim\(\)/);
+  assert.match(page, /MODELS\.ofPlatform\(p, c, put\)/);
   assert.match(page, /askIn\(C, "chrome"\)/);
   // the password (at least 10 characters), two-step verification bound again here with its QR code and backup codes, or turned off after asking
   for (const api of ['"/api/login/set"', '"/api/login/two-step/start"', '"/api/login/two-step/finish"', '"/api/login/two-step/drop"']) assert.ok(page.includes(api), api);

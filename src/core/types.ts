@@ -82,6 +82,8 @@ export interface OfficeMcpConfig {
 export interface StartOptions {
   cwd: string;
   model?: string;
+  /** Go on with this conversation (Employee.session) in place of a new one. */
+  resume?: string;
   office: OfficeMcpConfig;
   /** When true the agent may read but not change anything (manager mode). */
   readOnly?: boolean;
@@ -159,6 +161,10 @@ export interface Employee {
   seed: number;
   cwd: string;
   model?: string;
+  /** The model it goes on with once its work in hand is done; "": its platform's own default. Absent: none is waiting. */
+  nextModel?: string;
+  /** Its conversation, as its CLI names it: heard with its office tools. With it, it can be started again on another model and still know what was said. */
+  session?: string;
   status: AgentStatus;
   /** The office this employee belongs to; absent: the main office. */
   officeId?: string;
@@ -413,6 +419,10 @@ export interface Office {
    * list of chores. The front desk sends work by it; whoever works there is told it first.
    */
   goal?: string;
+  /** Whom the user wants leading it (its manager, a post's holder; the main office's: the front desk). Absent: the first platform that may. */
+  lead?: Choice;
+  /** Whom the user wants working in it, whatever its manager asks for. Absent: the manager chooses the platform. */
+  staff?: Choice;
   /**
    * A post: a lasting duty that is no project (reading the mail, watching the news). One
    * agent holds it and does the work itself, in a folder of the post's own; like a team it is
@@ -650,6 +660,9 @@ export interface Plan {
   createdAt: number;
   updatedAt: number;
 }
+
+/** Who is to be hired for a place in the office: on which platform, and with which model (absent: that platform's default). */
+export interface Choice { platform: Platform; model?: string }
 
 /** What one vendor's CLI may be used for in the office. Changed while the office runs. */
 export interface PlatformSettings {

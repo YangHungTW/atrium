@@ -5,10 +5,11 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFile
 import { execFileSync } from "node:child_process";
 import { join, resolve, sep } from "node:path";
 import type {
-  Account, AgentAdapter, AgentEvent, Attachment, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, PublicAttachment, PublicPlan, PublicTask, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, RoutineLast, NotGiven, Skill, Referral, Refusal, Report, ReplyTo, Handoff, HandoffWhy } from "../core/types.ts";
+  Account, AgentAdapter, AgentEvent, Attachment, Choice, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, PublicAttachment, PublicPlan, PublicTask, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, RoutineLast, NotGiven, Skill, Referral, Refusal, Report, ReplyTo, Handoff, HandoffWhy } from "../core/types.ts";
 import { UploadError, type Uploads } from "./uploads.ts";
 import { ownReading, refusedIn, rulesFor, type Refused } from "./refused.ts";
 import { due, nextRun, parseWhen, whenText } from "./routines.ts";
+import { checkModel } from "./models.ts";
 import { modelMatches, spent } from "./quota.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
@@ -266,6 +267,13 @@ export class Hub {
   #settings: Settings;
   #offices = new Map<string, Office>();
   #routines: Routine[] = [];
+  /** Whose terminal is being started again on another model; what the old one still says is not heard. */
+  #swapping = new Set<string>();
+  /** Who was said something by the user and has not ended the turn it starts. */
+  #saying = new Set<string>();
+  /** The task each was last given, its prompt gone in; and the task to go on with once started again. */
+  #given = new Map<string, string>();
+  #goOn = new Map<string, string>();
   /** The platforms (or specific models on them) whose usage was seen to be used up at the end of a turn, and until when. */
   #spent = new Map<string, { platform: Platform; model?: string; until: number }>();
   /** What the user has read or dealt with (task ids; "did:" + id for what was to be done): the same on every screen they use. */
@@ -330,7 +338,8 @@ export class Hub {
     this.#refusals = (opts.store.get<Refusal[]>("refusals") ?? []).filter((r) => !(opts.postsRoot && ownReading({ tool: r.tool, input: { command: r.show } }, join(opts.postsRoot, r.officeId))));
     this.#mergeAsks = opts.store.get<MergeAsk[]>("mergeAsks") ?? [];
     for (const o of opts.store.get<Office[]>("offices") ?? []) if (o?.id && o.id !== MAIN_OFFICE) this.#offices.set(o.id, o);
-    this.#offices.set(MAIN_OFFICE, { id: MAIN_OFFICE, name: opts.store.get<Office[]>("offices")?.find((o) => o?.id === MAIN_OFFICE)?.name ?? "Main", projects: [] });
+    const main = opts.store.get<Office[]>("offices")?.find((o) => o?.id === MAIN_OFFICE);
+    this.#offices.set(MAIN_OFFICE, { id: MAIN_OFFICE, name: main?.name ?? "Main", projects: [], ...(main?.lead ? { lead: main.lead } : {}) });
     this.#dismissed = new Set(opts.store.get<string[]>("dismissed") ?? []);
     this.#builtin = new BuiltinEngine({
       maxInFlight: opts.maxInFlight ?? 4,
@@ -533,6 +542,23 @@ export class Hub {
     }));
   }
 
+  #checkPick(p: Choice): Choice {
+    if (!PLATFORM_LABEL[p?.platform]) throw new Error(`unknown platform: ${String(p?.platform).slice(0, 40)}`);
+    const model = checkModel(p.model);
+    return { platform: p.platform, ...(model ? { model } : {}) };
+  }
+
+  /** The platforms to look for a lead on, in order: the one the user chose for the place first. */
+  #leadPlatforms(o: Office): Platform[] {
+    return o.lead ? [o.lead.platform, ...ALL_PLATFORMS.filter((p) => p !== o.lead!.platform)] : [...ALL_PLATFORMS];
+  }
+
+  /** The model someone hired on `platform` for a place starts with: the one chosen for the place, else the platform's. */
+  #modelFor(o: Office, role: Role, platform: Platform): string | undefined {
+    const pick = role === "worker" ? o.staff : o.lead;
+    return (pick?.platform === platform ? pick.model : undefined) ?? this.#settings.platforms[platform].model;
+  }
+
   /** The name of an employee's or a plan's office. */
   officeName(of: { officeId?: string } | undefined): string {
     return this.#offices.get(of?.officeId ?? MAIN_OFFICE)?.name ?? this.#offices.get(MAIN_OFFICE)!.name;
@@ -544,7 +570,7 @@ export class Hub {
    * own). Throws, changing nothing, when a project is another office's or people of another
    * office work in it.
    */
-  saveOffice(input: { id?: string; name?: string; engine?: string | null; projects?: string[]; maxConcurrent?: number | null; goal?: string | null; standing?: boolean; allow?: string[]; chrome?: boolean; servers?: string[]; group?: boolean; within?: string | null }): Office {
+  saveOffice(input: { id?: string; name?: string; engine?: string | null; projects?: string[]; maxConcurrent?: number | null; goal?: string | null; standing?: boolean; allow?: string[]; chrome?: boolean; servers?: string[]; group?: boolean; within?: string | null; lead?: Choice | null; staff?: Choice | null }): Office {
     const was = input.id ? this.#offices.get(input.id) : undefined;
     if (input.id && !was) throw new Error(`no office ${input.id}`);
     const next: Office = was ? structuredClone(was) : { id: randomUUID().slice(0, 8), name: "", projects: [] };
@@ -620,8 +646,19 @@ export class Hub {
       if (!Number.isInteger(n) || n < 0 || n > 32) throw new Error("workers at once must be a whole number from 0 (no limit) to 32");
       next.maxConcurrent = n || undefined;
     }
+    for (const k of ["lead", "staff"] as const) {
+      if (input[k] === undefined) continue;
+      if (input[k] && (next.group || (k === "staff" && (next.standing || next.id === MAIN_OFFICE)))) throw new Error(`${next.name} has nobody to choose that for`);
+      next[k] = input[k] ? this.#checkPick(input[k]) : undefined;
+    }
     this.#offices.set(next.id, next);
     this.#storeOffices();
+    // Who already holds the place goes over to the model too, when it can with all it knows; else the next one starts with it.
+    for (const e of [...this.#employees.values()]) {
+      const k = e.role === "worker" ? "staff" : "lead", pick = next[k];
+      if (input[k] === undefined || !pick || this.#officeId(e) !== next.id || pick.platform !== e.platform || (next.id === MAIN_OFFICE && e.role !== "desk")) continue;
+      try { this.setModel(e.id, pick.model); } catch {}
+    }
     this.#pumpAll();
     return next;
   }
@@ -1074,8 +1111,8 @@ export class Hub {
       const keep = () => { Object.assign(r, next); this.#opts.store.set("routines", this.#routines); };
       // Left out while the platform (or the specific model on it) it would run on has used up its usage: it is not marked as run, so it is given when that starts over.
       // Not when the user says "now", and not when the hub was told to leave this alone (`skipSpent`).
-      const on = m?.platform ?? ALL_PLATFORMS.find((p) => !this.#opts.unsupported?.[p] && !this.#notAllowed(p, "manager") && !this.#whyNot(p, true));
-      const model = on ? (m?.model ?? (m ? this.#spend.get(m.id)?.model : undefined) ?? this.#settings.platforms[on].model) : undefined;
+      const on = m?.platform ?? this.#leadPlatforms(o).find((p) => !this.#opts.unsupported?.[p] && !this.#notAllowed(p, "manager") && !this.#whyNot(p, true));
+      const model = on ? (m?.model ?? (m ? this.#spend.get(m.id)?.model : undefined) ?? this.#modelFor(o, "manager", on)) : undefined;
       const hit = on && !only && this.#opts.skipSpent !== false ? this.#spentFor(on, model, now.getTime()) : undefined;
       if (hit) {
         if (r.skipped?.platform !== on || r.skipped.until !== hit.until || r.skipped.model !== hit.model) {
@@ -1172,7 +1209,7 @@ export class Hub {
     const have = this.managerOf(office.id);
     if (have) return { lead: have };
     const why: string[] = [];
-    for (const platform of ALL_PLATFORMS) {
+    for (const platform of this.#leadPlatforms(office)) {
       if (this.#opts.unsupported?.[platform] || this.#notAllowed(platform, "manager")) continue;
       try { return { lead: await this.hire({ platform, role: "manager", office: office.id }), hired: true }; } catch (err: any) { why.push(err.message); }
     }
@@ -1296,7 +1333,7 @@ export class Hub {
     for (const e of this.#opts.store.listEmployees()) {
       const running = this.#opts.turnsSurviveRestart ? [...this.#tasks.values()].find((t) => t.assigneeId === e.id && t.status === "running") : undefined;
       await this.#spawn({ ...e, officeId: e.officeId ?? undefined, status: "starting", currentTaskId: running?.id });
-      if (running) { this.#adapters.get(e.id)?.resumeTurn?.(running.id); resumed.add(running.id); this.#turnStart.set(e.id, Date.now()); }
+      if (running) { this.#adapters.get(e.id)?.resumeTurn?.(running.id); resumed.add(running.id); this.#given.set(e.id, running.id); this.#turnStart.set(e.id, Date.now()); }
     }
     for (const t of this.#tasks.values()) {
       if (t.status !== "running" || resumed.has(t.id)) continue;
@@ -1391,7 +1428,7 @@ export class Hub {
     const taken = new Set([...this.#employees.values()].map((e) => e.name));
     const p = persona(id, taken);
     const employee: Employee = {
-      id, platform: input.platform, role, cwd, officeId: office.id === MAIN_OFFICE ? undefined : office.id, model: input.model || this.#settings.platforms[input.platform].model,
+      id, platform: input.platform, role, cwd, officeId: office.id === MAIN_OFFICE ? undefined : office.id, model: checkModel(input.model) ?? this.#modelFor(office, role, input.platform),
       name: input.name?.trim() || p.name, gender: p.gender, seed: p.seed,
       status: "starting", createdAt: Date.now(),
     };
@@ -1431,6 +1468,7 @@ export class Hub {
     this.#forUser.delete(id);
     this.#turnStart.delete(id);
     this.#waitingSince.delete(id);
+    for (const m of [this.#saying, this.#given, this.#goOn]) m.delete(id);
     for (const q of [...this.#questions.values()]) {
       if (q.employeeId !== id) continue; // nobody is left to hear the answer
       this.#closeQuestion(q);
@@ -1450,13 +1488,24 @@ export class Hub {
     const adapter = this.#opts.createAdapter(employee.platform);
     this.#employees.set(employee.id, employee);
     this.#adapters.set(employee.id, adapter);
-    adapter.on((event) => this.#onAgentEvent(employee.id, event));
+    this.#hear(employee.id, adapter);
     const deskError = this.#openDesk(employee);
-    const post = this.#postOf(employee), own = employee.cwd;
     this.#events.emit({ type: "employee", employee });
     if (deskError) this.#events.emit({ type: "agent", employeeId: employee.id, event: { type: "log", message: `no worktree, working in the project directory: ${deskError}` } });
+    await this.#launch(employee, adapter);
+  }
+
+  /** What an agent's terminal says, while it is the one this employee runs in. */
+  #hear(id: string, adapter: AgentAdapter): void {
+    adapter.on((event) => { if (this.#adapters.get(id) === adapter && !this.#swapping.has(id)) this.#onAgentEvent(id, event); });
+  }
+
+  /** Start its agent: a new conversation, or (`resume`) the one it had. */
+  async #launch(employee: Employee, adapter: AgentAdapter, resume?: string): Promise<void> {
+    const post = this.#postOf(employee), own = employee.cwd;
     try {
       await adapter.start({
+        resume,
         cwd: employee.worktree ?? employee.cwd,
         model: employee.model,
         // Whoever holds a post does its work themselves, in the post's own folder; the rest is asked for or allowed by the user.
@@ -1474,6 +1523,71 @@ export class Hub {
     } catch (e: any) {
       this.#setStatus(employee.id, "error", e.message);
     }
+  }
+
+  // ---- another model ----------------------------------------------------
+  // A vendor's CLI takes its model when it starts. Changing it ends the agent's terminal and
+  // starts it again in the same conversation, so it still knows everything it was told and did.
+  // That is done between two pieces of work, or at once when the user says so: the turn then
+  // stops where it is and is taken up again.
+
+  /** The conversation an agent is in, as its office tools say it. */
+  heardSession(id: string, session: unknown): void {
+    const e = this.#employees.get(id);
+    if (!e || typeof session !== "string" || session === e.session || !/^[A-Za-z0-9][\w-]{7,79}$/.test(session)) return;
+    e.session = session;
+    this.#opts.store.saveEmployee(e);
+  }
+
+  /** Put an employee on another model of its platform (none: the platform's default), after its work in hand or (`now`) at once. */
+  setModel(id: string, model: unknown, now = false): Employee {
+    const e = this.#mustEmployee(id), want = checkModel(model) ?? this.#settings.platforms[e.platform].model ?? "";
+    if (this.#swapping.has(id)) throw new Error(`${e.name} is changing models right now: try again in a moment`);
+    const keep = () => { this.#opts.store.saveEmployee(e); this.#events.emit({ type: "employee", employee: e }); };
+    if (want === (e.model ?? "")) { e.nextModel = undefined; keep(); return e; }
+    // Without its conversation it would start again knowing nothing: only who has done nothing yet may.
+    if (!e.session && [...this.#tasks.values()].some((t) => t.assigneeId === id && t.status !== "queued")) throw new Error(`${e.name} would forget everything on another model: it has not said yet which conversation it is in. After its next piece of work it can`);
+    if (now && this.#saying.has(id)) throw new Error(`${e.name} has yet to answer what you said: the model changes after that`);
+    e.nextModel = want;
+    keep();
+    const working = e.currentTaskId && !this.#verifies.has(e.currentTaskId);
+    if ((now && working) || (e.status === "error" && !e.currentTaskId)) void this.#swap(e);
+    else this.#pump(id);
+    return e;
+  }
+
+  /** End its terminal and start it on `nextModel` in the same conversation; what it was at, it goes on with. */
+  async #swap(e: Employee): Promise<void> {
+    const id = e.id, old = this.#adapters.get(id), task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
+    if (this.#swapping.has(id)) return;
+    this.#swapping.add(id);
+    e.model = e.nextModel || undefined;
+    e.nextModel = undefined;
+    this.#opts.store.saveEmployee(e);
+    this.#setStatus(id, "starting", `changing to ${e.model ?? `${PLATFORM_LABEL[e.platform]}'s default model`}`);
+    await old?.stop().catch(() => {});
+    this.#swapping.delete(id);
+    if (this.#employees.get(id) !== e) return; // let go meanwhile
+    const adapter = this.#opts.createAdapter(e.platform);
+    this.#adapters.set(id, adapter);
+    this.#hear(id, adapter);
+    if (task) this.#goOn.set(id, task.id);
+    await this.#launch(e, adapter, e.session);
+    if (e.status === "error" && task && e.currentTaskId === task.id) {
+      this.#goOn.delete(id);
+      e.currentTaskId = undefined;
+      this.#closeTurn(e, task, true, "the agent did not start again on its new model");
+    }
+  }
+
+  /** Started again in the middle of a task: told to go on with it, or given it when it never got there. */
+  #takeUp(e: Employee): void {
+    const task = this.#tasks.get(this.#goOn.get(e.id) ?? "");
+    this.#goOn.delete(e.id);
+    if (!task || e.currentTaskId !== task.id) return this.#pump(e.id);
+    this.#hand(e, task, this.#given.get(e.id) === task.id && e.session
+      ? `# Go on\nThe user changed the model you run on, which cut your turn short; this is the same conversation. Go on with "${task.title}" from where it stopped: look first at what your last step really did, then finish it and report as you were told.`
+      : this.#composePrompt(e, task));
   }
 
   // ---- worktrees --------------------------------------------------------
@@ -1945,7 +2059,10 @@ export class Hub {
     this.#note({ employeeId, text: shown.trim(), toUser: false, fromUser: true });
     // An agent that is working gets it when its turn ends: whoever said it does not wait that long.
     // Tagged as said, not a task's: the end of its turn does not end the task that waits behind it.
+    if (this.#swapping.has(employeeId)) throw new Error(`${this.#mustEmployee(employeeId).name} is changing models right now: try again in a moment`);
     const sent = this.#adapters.get(employeeId)!.prompt(prompt, SAID_TAG);
+    this.#saying.add(employeeId);
+    sent.catch(() => this.#saying.delete(employeeId));
     const held = await Promise.race([sent.then(() => false), new Promise<boolean>((r) => setTimeout(() => r(true), TELL_WAIT_MS).unref())]);
     if (held) sent.catch((err: Error) => this.#events.emit({ type: "agent", employeeId, event: { type: "log", message: `could not send what was said: ${err.message}` } }));
   }
@@ -2185,8 +2302,11 @@ export class Hub {
     if (from.role !== "manager") return "Only the manager can hire.";
     const root = this.#opts.projectsRoot;
     if (!root) return "No projects folder is configured; ask_user to hire the worker.";
-    const pf = PLATFORMS[platform.trim().toLowerCase()];
-    if (!pf) return `Unknown platform "${platform}": use ${ALL_PLATFORMS.join(", ")}.`;
+    const asked = PLATFORMS[platform.trim().toLowerCase()];
+    if (!asked) return `Unknown platform "${platform}": use ${ALL_PLATFORMS.join(", ")}.`;
+    // Whom the user chose for this office's work comes before whom its manager asks for, while they can be hired.
+    const chosen = this.#offices.get(this.#officeId(from))?.staff?.platform;
+    const pf = chosen && !this.#opts.unsupported?.[chosen] && !this.#notAllowed(chosen, "worker") && !(await this.#cannotStart(chosen, true)) ? chosen : asked;
     const no = this.#opts.unsupported?.[pf] ?? this.#notAllowed(pf, "worker");
     if (no) return `Cannot hire on ${PLATFORM_LABEL[pf]}: ${no} Hire on ${ALL_PLATFORMS.filter((p) => !this.#opts.unsupported?.[p] && !this.#notAllowed(p, "worker")).join(" or ") || "no platform; tell the user with ask_user"} instead.`;
     let cwd: string;
@@ -2218,7 +2338,7 @@ export class Hub {
     }
     this.#events.emit({ type: "agent", employeeId: e.id, event: { type: "log", message: `hired by ${from.name}${reason?.trim() ? `: ${reason.trim()}` : ""}` } });
     if (e.status === "error") return `Hired ${e.name} (${PLATFORM_LABEL[pf]}) in ${cwd}, but the agent did not start, so do not assign to them. Tell the user, or hire on another platform.`;
-    return `Hired ${e.name} (${PLATFORM_LABEL[pf]}) in ${cwd}. They are on the team now: assign to them by name in this same turn.`;
+    return `Hired ${e.name} (${PLATFORM_LABEL[pf]}) in ${cwd}. ${pf === asked ? "" : `The user chose ${PLATFORM_LABEL[pf]} for this office's work, so not ${PLATFORM_LABEL[asked]}. `}They are on the team now: assign to them by name in this same turn.`;
   }
 
   /** Whether an employee has a task queued or running. */
@@ -3038,7 +3158,9 @@ Do not ask for it again unless something has changed.` });
 
   #pump(employeeId: string): void {
     const e = this.#employees.get(employeeId);
-    if (!e || e.status !== "idle" || e.currentTaskId) return;
+    if (!e || e.status !== "idle" || e.currentTaskId || this.#swapping.has(employeeId)) return;
+    // Between two pieces of work, and with nothing the user said still on its way: the time to change models.
+    if (e.nextModel !== undefined && !this.#saying.has(employeeId)) return void this.#swap(e);
     const next = [...this.#tasks.values()].find((t) => t.assigneeId === employeeId && t.status === "queued");
     if (!next) return;
     if (e.role === "worker") {
@@ -3063,12 +3185,19 @@ Do not ask for it again unless something has changed.` });
     if (next.createdBy === "user") this.#forUser.add(employeeId); else this.#forUser.delete(employeeId);
     this.#updateTask(next, { status: "running" });
     this.#events.emit({ type: "employee", employee: e });
-    void this.#adapters.get(employeeId)!.prompt(this.#composePrompt(e, next), next.id).then(() => {
+    this.#hand(e, next, this.#composePrompt(e, next));
+  }
+
+  /** Send an agent the prompt of the task it is on. */
+  #hand(e: Employee, next: Task, prompt: string): void {
+    const employeeId = e.id, adapter = this.#adapters.get(employeeId)!;
+    void adapter.prompt(prompt, next.id).then(() => {
+      if (this.#adapters.get(employeeId) === adapter) this.#given.set(employeeId, next.id);
       // An adapter may hold the prompt until the agent is free: the task's time runs from when it went in.
       if (e.currentTaskId === next.id && this.#turnStart.has(employeeId)) this.#turnStart.set(employeeId, Date.now());
     }, (err) => {
       // Dropped because the task ended meanwhile, or the employee is on other work by now: nothing of this task's to undo.
-      if (err?.name === "PromptDropped" || e.currentTaskId !== next.id) return;
+      if (err?.name === "PromptDropped" || e.currentTaskId !== next.id || this.#swapping.has(employeeId) || this.#adapters.get(employeeId) !== adapter) return;
       this.#updateTask(next, { status: "failed", summary: err.message });
       e.currentTaskId = undefined;
       this.#turnStart.delete(employeeId);
@@ -3288,7 +3417,7 @@ Do not ask for it again unless something has changed.` });
         if (start !== undefined) this.#turnStart.set(employeeId, start + Date.now() - since);
       }
       this.#setStatus(employeeId, event.status);
-      if (event.status === "idle") this.#pump(employeeId);
+      if (event.status === "idle") { if (this.#goOn.has(employeeId)) this.#takeUp(e); else this.#pump(employeeId); }
     } else if (event.type === "permission") {
       const p: PendingPermission = { id: event.requestId, employeeId, title: event.title, detail: event.detail, createdAt: Date.now() };
       this.#permissions.set(p.id, p);
@@ -3306,6 +3435,7 @@ Do not ask for it again unless something has changed.` });
       this.#lastText.set(employeeId, text);
       this.#note({ employeeId, text, taskId: e.currentTaskId, toUser: e.role !== "worker" || this.#forUser.has(employeeId) });
     } else if (event.type === "done") {
+      if (event.for === undefined || event.for === SAID_TAG) this.#saying.delete(employeeId);
       // The end of a turn that is not the task's (something the user said, queued before the task's
       // prompt went in) does not end the task: its own turn has not even started.
       if (event.for !== undefined && e.currentTaskId && event.for !== e.currentTaskId) return;

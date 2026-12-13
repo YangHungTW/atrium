@@ -1,5 +1,6 @@
 // How a vendor's own interactive CLI is started in a terminal: its name there, and the
 // arguments that give it the office tools and, for the manager, read-only mode.
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -40,7 +41,9 @@ function bridgeEnv(dir: string, { office }: StartOptions): Record<string, string
 }
 
 export function vendorArgs(platform: Platform, dir: string, opts: StartOptions): string[] {
-  const env = bridgeEnv(dir, opts);
+  // These two are told the conversation's id; the other two choose one and tell the bridge with every call.
+  const session = platform === "claude" || platform === "pi" ? opts.resume ?? randomUUID() : undefined;
+  const env = { ...bridgeEnv(dir, opts), ...(session ? { ATRIUM_SESSION: session } : {}) };
   const canonical = (d: string) => { try { return realpathSync(d); } catch { return resolve(d); } };
   const readDirs = [...new Set((opts.readDirs ?? []).filter(Boolean).map(canonical))];
   mkdirSync(dir, { recursive: true });
@@ -82,7 +85,7 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     // not asked: it works while nobody is there, and a question would only hold it up.
     else if (opts.allow) args.push("--permission-mode", "dontAsk", "--disallowedTools", "Agent,Task");
     if (opts.model) args.push("--model", opts.model);
-    return args;
+    return [opts.resume ? "--resume" : "--session-id", session!, ...args];
   }
   if (platform === "codex") {
     const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(",")}}`;
@@ -102,7 +105,7 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
       "-s", opts.readOnly ? "read-only" : "workspace-write",
     ];
     if (opts.model) args.push("-m", opts.model);
-    return args;
+    return opts.resume ? ["resume", ...args, opts.resume] : args;
   }
   if (platform === "pi") {
     // Pi reads MCP servers from files in the project or the home folder; an extension loaded for
@@ -115,6 +118,7 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     const args = ["-e", ext];
     if (opts.readOnly) args.push("--tools", "read,grep,find,ls,mcp__office__*");
     if (opts.model) args.push("--model", opts.model);
+    args.push("--session-id", session!); // gone on with when there is one of that id
     return args;
   }
   // Antigravity takes MCP servers only from its global configuration: the office bridge is
@@ -136,6 +140,7 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
   const args = ["--settings", JSON.stringify(settings)];
   if (!opts.readOnly) args.push("--mode", "auto");
   if (opts.model) args.push("--model", opts.model);
+  if (opts.resume) args.push("--conversation", opts.resume);
   return args;
 }
 

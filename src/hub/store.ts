@@ -42,6 +42,7 @@ export class Store {
     const cols = this.#db.prepare("PRAGMA table_info(employees)").all() as { name: string }[];
     if (!cols.some((c) => c.name === "role")) this.#db.exec("ALTER TABLE employees ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'");
     if (!cols.some((c) => c.name === "officeId")) this.#db.exec("ALTER TABLE employees ADD COLUMN officeId TEXT");
+    for (const c of ["session", "nextModel"]) if (!cols.some((x) => x.name === c)) this.#db.exec(`ALTER TABLE employees ADD COLUMN ${c} TEXT`);
     const tcols = this.#db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
     if (!tcols.some((c) => c.name === "planId")) this.#db.exec("ALTER TABLE tasks ADD COLUMN planId TEXT; ALTER TABLE tasks ADD COLUMN itemId TEXT");
     // Who a task was given to outlives them: an answer is still read after its team has left.
@@ -49,16 +50,17 @@ export class Store {
   }
 
   listEmployees(): Omit<Employee, "status">[] {
-    return this.#db.prepare("SELECT * FROM employees ORDER BY createdAt").all() as any;
+    // What is not set is absent, not null: a null `nextModel` would read as a model waiting.
+    return this.#db.prepare("SELECT * FROM employees ORDER BY createdAt").all().map((r) => strip(r as object)) as any;
   }
 
   saveEmployee(e: Employee): void {
     this.#db
       .prepare(
-        `INSERT OR REPLACE INTO employees (id, name, platform, role, gender, seed, cwd, model, createdAt, officeId)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO employees (id, name, platform, role, gender, seed, cwd, model, createdAt, officeId, session, nextModel)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(e.id, e.name, e.platform, e.role, e.gender, e.seed, e.cwd, e.model ?? null, e.createdAt, e.officeId ?? null);
+      .run(e.id, e.name, e.platform, e.role, e.gender, e.seed, e.cwd, e.model ?? null, e.createdAt, e.officeId ?? null, e.session ?? null, e.nextModel ?? null);
   }
 
   deleteEmployee(id: string): void {

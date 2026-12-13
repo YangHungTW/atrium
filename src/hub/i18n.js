@@ -106,6 +106,10 @@ const I18N = (() => {
     "Tell {0} what to do": "交代 {0} 要做什麼",
     "What you want done, in your own words. {0} finds the project, plans it, and asks you to approve the plan.": "用你自己的話寫想做的事。{0} 會找到專案、擬定計畫，再請你核准。",
     "The plan comes back below for your approval before anyone changes anything.": "任何人動手之前，計畫會先出現在下面等你核准。",
+    "{0} would forget everything on another model: it has not said yet which conversation it is in. After its next piece of work it can": "現在換模型，{0} 會忘掉前面的對話。等 {0} 再做完一件事就可以換了。",
+    "{0} has yet to answer what you said: the model changes after that": "{0} 還沒回答你說的話，回答完才能換模型。",
+    "{0} is changing models right now: try again in a moment": "{0} 正在換模型，等一下再試。",
+    "not a model's name": "這不是模型的名稱。",
     "{0} has no manager yet. Hire one on:": "{0} 還沒有主管。用哪個平台僱用：", "The office has no manager yet. Hire one on:": "辦公室還沒有主管。用哪個平台僱用：",
     "no platform is allowed to manage (see the settings)": "沒有任何平台被允許當主管（見設定）",
 

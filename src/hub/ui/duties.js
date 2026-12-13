@@ -79,7 +79,7 @@ export function duties(page) {
 
   const offices = () => (C.conns?.offices ?? []).filter((o) => !o.group);
   /** An office's name, a duty's with the office of posts it is in: "助理 · LINE". */
-  const officeName = (id) => { const all = C.conns?.offices ?? [], o = all.find((x) => x.id === id), up = o?.within && all.find((x) => x.id === o.within); return up ? `${up.name} · ${o.name}` : o?.name ?? id; };
+  const officeName = (id) => { const all = C.conns?.offices ?? [], o = all.find((x) => x.id === id), up = o?.within && all.find((x) => x.id === o.within); return up ? `${up.name} · ${o.name}` : id === "main" ? "前台" : o?.name ?? id; };
   const platformLabel = (id) => C.settings?.platforms?.find((p) => p.id === id)?.label ?? id;
   const TONE = { ok: "ok", bad: "bad", warn: "bad" };
   const said = (r) => lastSaid(r, platformLabel);
@@ -141,9 +141,9 @@ export function duties(page) {
     given = { id: r.id, was, until: Date.now() + 120_000 }; render(); watch();
   };
   function form(f, r) {
-    const k = (x) => `routine:${r?.id ?? ""}:${x}`, first = { name: r?.name ?? "", at: r?.when ?? "", text: r?.text ?? "", office: r ? r.officeId ?? "main" : offices()[0]?.id ?? "main" };
+    const k = (x) => `routine:${r?.id ?? ""}:${x}`, first = { name: r?.name ?? "", at: r?.when ?? "", text: r?.text ?? "", office: r ? r.officeId ?? "main" : offices().find((o) => o.id !== "main")?.id ?? "main" };
     const name = field(D, k("name"), { placeholder: "名稱（可不填）", "aria-label": "名稱", maxlength: String(NAME_MAX) }, "input", first.name);
-    const office = field(D, k("office"), { "aria-label": "交給哪個 office" }, "select", first.office, offices().map((o) => h("option", { value: o.id }, officeName(o.id))));
+    const office = field(D, k("office"), { "aria-label": "交給哪個 office" }, "select", first.office, offices().filter((o) => o.id !== "main" || first.office === "main").map((o) => h("option", { value: o.id }, officeName(o.id))));
     const when = field(D, k("at"), { placeholder: "08:00, 17:30 weekdays", "aria-label": "什麼時候" }, "input", first.at);
     const text = field(D, k("text"), { rows: "6", maxlength: String(TEXT_MAX), placeholder: tr("what is to be done each time"), "aria-label": tr("what is to be done each time") }, "textarea", first.text);
     const boxes = { name, office, at: when, text }, changed = () => Object.keys(boxes).filter((x) => boxes[x].value.trim() !== first[x]);
