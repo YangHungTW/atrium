@@ -406,6 +406,14 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   /* The hand-off box stays small, so that an open keyboard leaves the conversation room. */
   .composer textarea { min-height: 40px; max-height: min(24dvh, 110px); overflow-y: auto; }
   /* The keyboard open: no tab bar, nothing under the box: it sits on the keyboard's edge (closed, both come back). */
+  /* Typing, the keyboard taking half the screen: the conversation gets what is left. No header, no 現況,
+     the box its words (three lines) and one row of buttons; files put on wait under a dot on the clip. */
+  .kb-open .phead, .kb-open .nowstrip, .kb-open .chathead { display: none; }
+  .kb-open .composer { margin: 6px 10px 6px; padding: 8px 10px; gap: 6px; }
+  .kb-open .composer textarea { min-height: 22px; max-height: 66px; }
+  .kb-open .composer .filetray { display: none; }
+  .kb-open .composer .row .btn, .kb-open .composer .row select { min-height: 36px; }
+  .kb-open .composer:has(.filechip) .clip { position: relative; } .kb-open .composer:has(.filechip) .clip::after { content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent, #5eead4); }
   .kb-open .tabbar { display: none; } .kb-open .composer { margin-bottom: 8px; } .kb-open #floordock, .kb-open .focus { padding-bottom: 0; }
   .who-head .btns .btn span { display: none; } .who-head.plain { padding: 10px 14px; gap: 8px 12px; } .chat { padding: 14px; } .msg { max-width: 100%; } .sayrow { margin-bottom: 12px; }
   .needs-grid { grid-template-columns: minmax(0, 1fr); }
@@ -532,15 +540,15 @@ function trackViewport(win, doc, small) {
 }
 trackViewport(window, document, () => phone.matches || matchMedia("(pointer: coarse)").matches);
 /**
- * The keyboard put away as in a messaging app: a tap anywhere but a box or a button, or a drag of the
- * conversation, takes the focus off the box being typed in. The page holds still (trackViewport),
+ * The keyboard put away as in a messaging app: a tap anywhere but a box or a button takes the focus off
+ * the box being typed in; scrolling the conversation does not. The page holds still (trackViewport),
  * so iOS would not put the keyboard away by itself, and the tab bar waits under it.
  */
 function letGoOfBox(doc, small) {
   const typing = () => { const el = doc.activeElement; return el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type !== "checkbox" && el.type !== "radio")) ? el : null; };
   const takes = (t) => t?.closest?.("textarea, input, select, button, a, label, [contenteditable], .composer");
-  doc.addEventListener("pointerdown", (e) => { const el = typing(); if (el && small() && !takes(e.target)) el.blur(); }, true);
-  doc.addEventListener("touchmove", (e) => { const el = typing(); if (el && small() && e.target?.closest?.("#chatlist, .floor, .col-body")) el.blur(); }, { capture: true, passive: true });
+  // A click, not a touch: a finger that drags the conversation to read it keeps the keyboard up (a drag is no click).
+  doc.addEventListener("click", (e) => { const el = typing(); if (el && small() && !takes(e.target)) el.blur(); }, true);
 }
 letGoOfBox(document, () => phone.matches || matchMedia("(pointer: coarse)").matches);
 

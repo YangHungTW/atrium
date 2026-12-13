@@ -364,11 +364,18 @@ test("the conversation starts with where every project stands, from the office's
   assert.match(APP, /\.composer:focus-within textarea \{ max-height: 84px;/, "typing keeps the box small, the conversation in sight");
 });
 
-test("on a phone the keyboard goes away with a tap outside the box or a drag of the conversation", () => {
-  assert.match(APP, /doc\.addEventListener\("pointerdown", \(e\) => \{ const el = typing\(\); if \(el && small\(\) && !takes\(e\.target\)\) el\.blur\(\); \}, true\);/);
+test("on a phone the keyboard goes away with a tap outside the box, and stays while the conversation is scrolled", () => {
+  assert.match(APP, /doc\.addEventListener\("click", \(e\) => \{ const el = typing\(\); if \(el && small\(\) && !takes\(e\.target\)\) el\.blur\(\); \}, true\);/);
+  assert.doesNotMatch(APP, /addEventListener\("touchmove"/);
   assert.match(APP, /letGoOfBox\(document, /);
 });
 
 test("the shade behind an open sheet is inside the fixed .app, under the sheet, not over it", () => {
   assert.match(APP, /<div class="app" id="app">\n  <!--[^\n]*-->\n  <div class="scrim" id="scrim"><\/div>/);
+});
+
+test("typing on a phone, the keyboard up: no header, no 現況, the box its words and one row, so the conversation gets the rest", () => {
+  assert.match(APP, /\.kb-open \.phead, \.kb-open \.nowstrip, \.kb-open \.chathead \{ display: none; \}/);
+  assert.match(APP, /\.kb-open \.composer \.filetray \{ display: none; \}/);
+  assert.match(APP, /\.kb-open \.composer textarea \{ min-height: 22px; max-height: 66px; \}/);
 });
