@@ -406,3 +406,9 @@ test("deleting a worker's branch from its card is asked once more, in place", as
   assert.ok(DANGER.has("delete branch"));
   assert.equal(ANSWER.judge, "Ask the team");
 });
+
+test("a card's answer on its way: only the button pressed shows …, the others are only disabled", () => {
+  assert.match(APP, /S\.busy = n\.id; S\.busyWith = answer; render\(\);/);
+  assert.match(APP, /S\.busy === n\.id && S\.busyWith === o \? "…" : o === "delete branch"/);
+  assert.match(APP, /S\.busy === n\.id && S\.busyWith === o \? "…" : o\)/);
+});

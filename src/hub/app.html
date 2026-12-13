@@ -706,10 +706,10 @@ function needCard(n, { full = false } = {}) {
     if (answer === "delete branch" && S.sureDel !== n.id) { S.sureDel = n.id; render(); return; }
     S.sureDel = null;
     if (answer === "reject" && !area.value.trim()) { S.saying.add(n.id); render(); document.querySelector(`[data-need="${CSS.escape(n.id)}"]`)?.focus(); toast("退回要寫理由"); return; }
-    S.busy = n.id; render();
+    S.busy = n.id; S.busyWith = answer; render();
     try { await api("/api/needs/answer", { id: n.id, text: answer === "reject" ? area.value.trim() : answer }); S.saying.delete(n.id); toast("送出了"); }
     catch (e) { toast(e.message); }
-    S.busy = null; await load();
+    S.busy = null; S.busyWith = null; await load();
   };
   const long = text && (text.length > 140 || text.split("\n").length > 3), stacked = n.kind === "question" || n.kind === "waiting";
   return h("article", { class: `need${URGENT.has(n.kind) ? " urgent" : ""}` },
@@ -718,9 +718,9 @@ function needCard(n, { full = false } = {}) {
     text ? h("div", { class: `x${expanded || full ? " open" : ""}` }, n.body ? [n.around?.[0], md(n.body, { links: false }), n.around?.[1]] : text) : null,
     long && !full ? h("button", { class: "linkbtn", style: "align-self:flex-start", onclick: () => { expanded ? S.open.delete(n.id) : S.open.add(n.id); render(); } }, expanded ? "收起" : "看全部") : null,
     // The answers to someone's question (or to a choice in their terminal) are sentences: one to a row.
-    stacked && n.options?.length ? h("div", { class: "choices" }, n.options.map((o) => h("button", { class: "btn sm choice", disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : o))) : null,
+    stacked && n.options?.length ? h("div", { class: "choices" }, n.options.map((o) => h("button", { class: "btn sm choice", disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id && S.busyWith === o ? "…" : o))) : null,
     h("div", { class: "opts" },
-      (stacked ? [] : n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" || n.kind === "branch" ? " ok" : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id ? "…" : o === "delete branch" && S.sureDel === n.id ? tr("Delete it for good?") : answerLabel(o))),
+      (stacked ? [] : n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" || n.kind === "branch" ? " ok" : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, S.busy === n.id && S.busyWith === o ? "…" : o === "delete branch" && S.sureDel === n.id ? tr("Delete it for good?") : answerLabel(o))),
       n.doc ? h("button", { class: "btn sm", onclick: () => DOCS.openDoc(n.doc) }, icon(I.docs), "打開文件") : null,
       n.review ? h("a", { class: "btn sm", href: n.review, onclick: (e) => { const id = /^\/review\/([^/?#]+)/.exec(n.review)?.[1]; if (!id || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openDiff(decodeURIComponent(id)); } }, "看改動") : null,
       // Put away without an answer: whoever asked is not told, so it is asked again first.
