@@ -2,7 +2,7 @@
 // comments put on lines, which go back to the worker with the item. The data is GET /api/review/<id>.
 // The comments are kept in this browser until sent, in the same place as the /review page keeps them.
 
-import { h } from "./dom.js";
+import { h, enterToSend } from "./dom.js";
 import { md } from "./md.js";
 import { st, loading } from "./focus.js";
 
@@ -105,6 +105,8 @@ export function diffUi({ S, render, planAct, reread, closeBtn, openPlan }) {
       const left = commentsOf(f.id); for (const [k] of own) delete left[k];
       keep(`atrium-review-${f.id}`, left); f.notes.delete(i.id); render();
     };
+    // A note of several lines: Enter starts a new one, Cmd/Ctrl+Enter sends it back.
+    enterToSend(note, send, { multiline: true });
     const n = mine(f.id, i.id).length, proved = i.proof.command || i.proof.check;
     return h("section", { class: "conn", id: `item-${i.id}` },
       h("h3", {}, `#${i.id} ${i.title}`, i.kind !== "work" ? st("檢查") : i.status !== "done" ? st(ITEM[i.status] ?? i.status, i.status === "failed" ? "bad" : "") : st(proved ? "有證明" : "只有做的人自己說好了", proved ? "ok" : "bad")),
