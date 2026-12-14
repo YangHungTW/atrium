@@ -248,7 +248,7 @@ test("over loopback the password signs in too, also with the network closed", as
 test("through a tunnel or proxy on this computer: connecting and a code are refused as proxy, and the browser's cookie is no session", async (t) => {
   const { login, port, opened, ask } = await serve(t);
   const via = { "x-forwarded-for": "203.0.113.9" };
-  for (const [path, body] of [["/api/connections", { source: "kind:nope" }], ["/api/plugins/preview", { path: "/tmp" }], ["/api/login/here", {}], ["/api/login/here/use", { code: "x" }]] as const) {
+  for (const [path, body] of [["/api/connections", { source: "kind:nope" }], ["/api/market/preview", { path: "/tmp" }], ["/api/login/here", {}], ["/api/login/here/use", { code: "x" }]] as const) {
     const r = await ask("POST", path, { body, headers: via });
     assert.equal(r.status, 403, path);
     assert.equal((await r.json() as any).why, "proxy", path);

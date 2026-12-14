@@ -146,8 +146,6 @@ export interface Remote {
   transport: "http" | "sse";
   /** It signs in with OAuth (P4): what to ask for when the server does not say. */
   oauth?: { scopes?: string[] };
-  /** Added from a plugin: which, and which of its servers. */
-  plugin?: { id: string; server: string };
 }
 
 export interface Connection {
@@ -1018,7 +1016,7 @@ export class Connections {
     return { category: c.source === GOOGLE_SOURCE ? "calendar-files" : preset?.category || "other", auth, offsite: macOnly ? MAC_ONLY : offsiteOf({ auth, runsHere: false, oauth: this.#opts.offsiteOAuth?.() }) };
   }
 
-  /** What signing a remote OAuth connection in at the hub's own callback needs: its server, the 401 it last said, and the scopes its plugin named. */
+  /** What signing a remote OAuth connection in at the hub's own callback needs: its server, the 401 it last said, and the scopes its Market entry named. */
   oauthTarget(id: string): { id: string; url: string; challenge?: string; scopes?: string[]; provider?: GoogleProvider } {
     const c = this.#find(id);
     if (!c.remote?.oauth) throw new Error(`${c.name} is not signed in with OAuth`);
@@ -1239,13 +1237,12 @@ export class Connections {
    * is refused with why; one refused when it is reached (its name leads into this network) is
    * kept with why on the connection. Its headers are kept with what signs it in, never shown.
    */
-  async addRemote(input: { name: string; url: string; transport: "http" | "sse"; headers?: Record<string, string>; oauth?: { scopes?: string[] }; plugin?: { id: string; server: string } }): Promise<string> {
+  async addRemote(input: { name: string; url: string; transport: "http" | "sse"; headers?: Record<string, string>; oauth?: { scopes?: string[] } }): Promise<string> {
     const name = slug(String(input.name ?? ""));
     checkName(name);
     if (this.#all.some((c) => c.name === name || c.source === `remote:${name}`)) throw new Error(`there is already a connection "${name}"`);
     const { url, fields, oauth } = remotePlan(input);
-    const plugin = input.plugin ? { id: String(input.plugin.id), server: String(input.plugin.server) } : undefined;
-    const remote: Remote = { url, transport: input.transport, ...oauth, ...(plugin ? { plugin } : {}) };
+    const remote: Remote = { url, transport: input.transport, ...oauth };
     const c: Connection = { id: randomBytes(4).toString("hex"), name, source: `remote:${name}`, fields, everyone: false, offices: [], tools: [], enabled: true, known: [], createdAt: Date.now(), remote };
     this.#all.push(c);
     await this.#look(c);
@@ -1281,31 +1278,6 @@ export class Connections {
     return made;
   }
 
-  /**
-   * A remote connection pointed somewhere else (a plugin updated: its address, headers or what it
-   * signs in with changed). Every tool is closed again and the headers it had are dropped, so that
-   * nothing signed for the old address is sent to the new one; `headers` are the ones the user
-   * filled in again. Who may use it is kept. Refused as addRemote refuses.
-   */
-  async replan(id: string, input: { url: string; transport: "http" | "sse"; headers?: Record<string, string>; oauth?: { scopes?: string[] } }): Promise<ConnectionView> {
-    const c = this.#find(id);
-    if (!c.remote) throw new Error(`${c.name} is not a remote connection`);
-    const { url, fields, oauth } = remotePlan(input);
-    this.#stop(c.id);
-    c.remote = { url, transport: input.transport, ...oauth, ...(c.remote.plugin ? { plugin: c.remote.plugin } : {}) };
-    c.fields = fields;
-    c.tools = [];
-    c.known = [];
-    delete c.recheck;
-    delete c.authError;
-    delete c.account;
-    await this.#look(c);
-    c.tools = [];
-    delete c.recheck;
-    this.#save();
-    return this.#view(c);
-  }
-
   /** Where a remote server is, how it is spoken to and its headers: a `remote:` connection, or a server of the hub's MCP file given by its address. */
   #remoteOf(c: Connection, fields = c.fields): { url: string; transport: "http" | "sse"; headers: Record<string, string> } | undefined {
     if (c.remote) return { url: c.remote.url, transport: c.remote.transport, headers: Object.fromEntries(Object.entries(fields).filter(([k]) => k.startsWith("header:")).map(([k, v]) => [k.slice(7), v])) };
@@ -1338,7 +1310,7 @@ export class Connections {
 
   /**
    * Signing in to a remote server, as a kind would: with OAuth, in the user's browser on this
-   * computer, asking for what its plugin named when the server does not say. The tokens are
+   * computer, asking for what its Market entry named when the server does not say. The tokens are
    * kept by OAuth alone; signed in, it is asked afresh what it offers.
    */
   #remoteKind(c: Connection): Kind | undefined {

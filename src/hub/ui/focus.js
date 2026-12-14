@@ -35,7 +35,7 @@ export function focusKit({ S, C, render, api, busyDo, loadSettings, closeBtn }) 
     act(path, sent, said, f = S.focus) {
       if (!S.busy) f.note = null;
       return busyDo("focus", () => api(path, sent), {
-        keep: (r) => { if (r.connections) C.conns = r; if (r.pluginSkills) C.memory = r; if (r.routines) C.routines = r; if (r.managerPlatforms) C.office = r; }, said,
+        keep: (r) => { if (r.connections) C.conns = r; if (Array.isArray(r.skills) && "memory" in r) C.memory = { memory: r.memory, skills: r.skills }; if (r.routines) C.routines = r; if (r.managerPlatforms) C.office = r; }, said,
         fail: (m) => { f.note = tr(m); },
       });
     },

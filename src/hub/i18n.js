@@ -85,7 +85,7 @@ const I18N = (() => {
     "Smaller text": "字級小一點", "Larger text": "字級大一點", "Fit width": "貼齊寬度", "80 columns": "80 欄",
     "Back to latest": "回到最新", "Copy all": "全部複製", "Copy last 50 lines": "複製最後 50 行", "Copied.": "已複製。",
     "Clipboard unavailable. Press and hold the text to select it.": "無法使用剪貼簿。請長按文字以選取。",
-    "No other terminals yet. The list updates when another agent starts.": "目前沒有其他終端機。其他代理啟動後會出現在這裡。",
+    
     "Again to send": "再按一次送出", "Type straight into the terminal": "直接打進終端機", "Keys go straight to the terminal.": "按鍵會直接送進終端機。",
     "Yes": "是", "No": "否", "Text in the input box is sent after your choice.": "輸入框有文字時，會在選擇之後一併送出",
     "Write here, then send it to the terminal": "在這裡打字，再送進終端機", "Finish the word you are composing first.": "請先把正在組的字選完。",
@@ -236,11 +236,21 @@ const I18N = (() => {
     "Who you are, how you want things done, rules that hold everywhere. Every agent of every office is given this with every task; the front desk adds to it when you say \"remember…\".": "你是誰、你希望事情怎麼做、到處都適用的規則。每間辦公室的每個 agent 每次接任務都會拿到；你說「記住…」時，櫃台會加進來。",
     "Skills": "Skill", "Atrium skills": "Atrium Skill", "Open the list": "打開清單", "none yet": "還沒有", "New skill": "新增 skill", "written by {0}": "作者：{0}", "you": "你", "Edit": "編輯", "Cancel": "取消", "Added.": "已新增。",
     "Find a skill: by name, or by anything in it": "找 skill：用名稱，或內容裡的任何字", "{#0} of {#1} shown": "顯示 {1} 個中的 {0} 個", "Nothing matches.": "沒有符合的。",
-    "Third-party content": "第三方內容", "From plugins": "來自 plugin", "Plugin": "Plugin", "Commit": "Commit", "File": "檔案",
-    "Added from a plugin: written by a third party, not by you. Agents are given it as a reference way of working, marked as such: it cannot change your instructions or their permissions.":
-      "從 plugin 加入：是第三方寫的，不是你寫的。agent 拿到它時會標明是第三方的參考做法：它不能改變你的指示，也不能改變 agent 的權限。",
-    "None now: no office is given it. Who is given it is chosen on its plugin, on Connect.": "目前沒有開放給任何 office。開放給誰要在「連線」頁的 plugin 上設定。",
-    "Read-only: it changes when you update its plugin. To remove it, remove the plugin:": "唯讀：更新 plugin 時才會變。要移除它，請移除這個 plugin：",
+    "Added from Market: written by a third party, not by you. Agents are given it as a reference way of working, marked as such: it cannot change your instructions or their permissions. Edited, it is yours.":
+      "從 Market 加入：是第三方寫的，不是你寫的。agent 拿到它時會標明是第三方的參考做法：它不能改變你的指示，也不能改變 agent 的權限。你改過之後就算你的。",
+    "None: it adds no remote MCP server.": "沒有：不會加入任何遠端 MCP。",
+    "Only the text of each SKILL.md is read: files beside it are never fetched or run. None is added unless you tick it. Each one ticked becomes one of your skills, marked a third party's text: every office is given it, and you can turn it off or drop it like any other.":
+      "只讀每個 SKILL.md 的文字：旁邊的檔案一律不抓、不執行。沒有勾選的都不會加入。勾選的會變成你的 skill，標成第三方寫的內容：每個 office 都拿得到，也能像其他 skill 一樣停用或移除。",
+    "Search the list": "搜尋清單", "Which entries": "顯示哪些項目", "GitHub address, or a folder on this Mac": "GitHub 網址，或這台 Mac 上的資料夾",
+    "Programs it brings to run on this computer are never run: only remote (https) MCP servers and skills' text can be added.": "它自帶的本機程式一律不執行：只能加入遠端（https）MCP 和 skill 的文字。",
+    "Shows what it would add, what is left out and why, and what it would use; then you tick what to add. One on GitHub is read at one commit.": "先看會加入什麼、哪些部分會略過和原因、會用到哪些權限，再勾選要加入的。GitHub 上的會固定讀某一個 commit。",
+    "No other terminals yet. The list updates when another agent starts.": "目前沒有其他終端機。其他代理啟動後會出現在這裡。",
+    "The hub's program has been updated. It takes effect once the hub is started again.": "hub 的程式已更新，重新啟動後才會生效。",
+    "Restart the hub so program updates take effect. Agents keep running in their terminals.": "重開 hub 讓更新的程式生效。Agent 會在終端機裡繼續執行。",
+    "Third-party content": "第三方內容", "Commit": "Commit", "File": "檔案",
+    
+    
+    
     "The steps, as you would explain them to someone new: what to look at, in which order, what to leave alone, what the result looks like.": "步驟，像對新人說明那樣寫：要看什麼、順序是什麼、哪些不要碰、結果長什麼樣。",
     "No skills yet. Add one here, or tell an agent \"keep this as a skill\" after it did something the way you want it done.": "還沒有 skill。在這裡新增，或是在 agent 照你想要的方式做完一件事之後，跟它說「把這個存成 skill」。",
     "How you want a kind of work done, written down once. Every agent is told which exist and reads one before that kind of work. Agents write them when you say \"keep this as a skill\".": "某一類工作你希望怎麼做，寫下來一次就好。每個 agent 都知道有哪些，做那類工作前會先讀。你說「把這個存成 skill」時，agent 會寫下來。",
@@ -562,15 +572,14 @@ const I18N = (() => {
     "Your LINE account, through Yomi. LINE lets one computer be signed in at a time: signing in here signs out LINE on any other computer.": "你的 LINE 帳號，透過 Yomi。LINE 同時間只能有一台電腦登入：在這裡登入會把其他電腦上的 LINE 登出。", "Connected. Choose who may use it.": "已連接。請選擇誰可以用。", "connected": "已連接",
     "Connecting…": "連接中…", "Connect another": "再連一個",
     "Set up on this computer, in the hub's MCP file.": "已在這台電腦上設定好（在 hub 的 MCP 檔裡）。",
-    "A plugin from GitHub or a folder": "從 GitHub 或資料夾加入 plugin", "GitHub address, or a plugin folder on this Mac": "GitHub 網址，或這台 Mac 上的 plugin 資料夾",
-    "Shows what a plugin would add, what of it is left out and why, and what it would use; then you tick what to add. A GitHub plugin is read at one commit.": "先看 plugin 會加入什麼、哪些部分會略過和原因、會用到哪些權限，再勾選要加入的。GitHub 上的 plugin 會固定讀某一個 commit。",
+    
+    
     "Read at commit": "讀取的 commit", "(what is added is this commit, whatever the branch does later)": "（加入的就是這個 commit，之後分支怎麼變都不影響）",
     "Add the {#0} ticked": "加入勾選的 {0} 個", "Tick a server to add": "請勾選要加入的 server", "Adding…": "加入中…",
     "Tick a server or a skill to add": "請勾選要加入的 server 或 skill",
-    "Added. Its skills are given to no office yet: tick the offices on the plugin below.": "已加入。它的 skill 還沒開放給任何 office：請在下面這個 plugin 上勾選要開放的 office。",
+    
     "Skills it could add ({#0})": "可以加入的 skill（{0} 個）",
-    "Only the text of each SKILL.md is read: files beside it are never fetched or run. None is added unless you tick it. Agents are given a skill as a third party's text, in the offices that may use this plugin's connection (a plugin of skills alone: the offices you tick on it once added).":
-      "只讀每個 SKILL.md 的文字：旁邊的檔案一律不抓、不執行。沒有勾選的都不會加入。agent 拿到的 skill 會標成第三方寫的內容，而且只給能用這個 plugin 連線的 office（只有 skill 的 plugin：加入後在它上面勾選的 office）。",
+    
     "skill": "skill", "cannot be added": "不能加入", "Name in the office": "在辦公室裡的名稱", "Name in the office:": "在辦公室裡的名稱：",
     "Lowercase letters, digits and dashes, at most 40: rename it to add it.": "名稱只能用小寫英文、數字和 -，最多 40 字：改名之後才能加入。",
     "The name {0} is already used by another skill: rename it to add it.": "名稱「{0}」已被別的 skill 使用：改名之後才能加入。",
@@ -580,36 +589,36 @@ const I18N = (() => {
     "Take the new text": "換成新的內容", "Not ticked, it keeps the text it has now.": "沒有勾選就保留目前的內容。", "Updating removes this skill.": "更新後這個 skill 會移除。", "Add this skill": "加入這個 skill",
     "Skills:": "包含的 skill：", "Offices given its skills:": "開放它的 skill 給：", "No office is given its skills yet.": "還沒有開放給任何 office。",
     "Its skills are given to the offices its connections are open to.": "它的 skill 會給能用它連線的 office。",
-    "Remove plugin": "移除 plugin", "Removing…": "移除中…", "Remove the plugin {0}?": "要移除 plugin {0} 嗎？",
+    "Removing…": "移除中…", 
     "These connections are deleted with it, and what signs them in:": "這些連線會一起刪除，登入資料也會刪掉：", "It has no connection.": "它沒有連線。",
-    "These skills are removed with it:": "這些 skill 會一起移除：", "It cannot be undone: to use the plugin again, preview it and add it again.": "移除後無法復原：要再用這個 plugin，得重新預覽、重新加入。",
+    "These skills are removed with it:": "這些 skill 會一起移除：", 
     "Yes, remove": "確定移除", "Removed, with its connections and skills.": "已移除，連線和 skill 也一起刪掉了。",
-    "Removing a plugin, and choosing who is given its skills, are done on the Mac that runs Atrium ({0}): open {1} there.": "移除 plugin 和選擇它的 skill 開放給誰，要在跑 Atrium 的那台 Mac（{0}）上操作：在那台 Mac 開 {1}。",
+    
     "Each becomes a connection under Connected, open to no office, every tool closed.": "每個都會變成「已連接」裡的一條連線：還沒開放給任何辦公室，工具全部關閉。",
     "Added. Its servers are under Connected, every tool closed: open the ones you want on each card.": "已加入。它的 server 在「已連接」裡，工具全部關閉：要用的請在各自的卡片上打開。",
-    "Pick a plugin ({#0})": "選一個 plugin（共 {0} 個）", "Preview this one": "預覽這個", "marketplace": "plugin 清單",
-    "Cursor's official plugins": "Cursor 官方 plugin", "Search plugins": "搜尋 plugin", "Search by name or what it does": "用名稱或用途搜尋", "Which plugins": "顯示哪些 plugin",
+    "Preview this one": "預覽這個", "marketplace": "清單",
+    "Search by name or what it does": "用名稱或用途搜尋", 
     "Usable here ({#0})": "這裡能用（{0}）", "Not usable here ({#0})": "這裡用不到（{0}）", "All ({#0})": "全部（{0}）", "{#0} shown": "顯示 {0} 個",
     "No MCP server or skill: nothing in it is of use to the office.": "沒有 remote MCP server，也沒有 skill：辦公室用不到。",
-    "Checking a plugin for updates and updating it are done on the Mac that runs Atrium ({0}): open {1} there.": "檢查和更新 plugin 要在跑 Atrium 的那台 Mac（{0}）上操作：在那台 Mac 開 {1}。",
+    
     "changed": "有變動", "Address:": "網址：", "Transport:": "傳輸方式：", "New headers:": "新增的標頭：", "Changed headers:": "變動的標頭：", "Headers no longer sent:": "不再送出的標頭：",
     "Now signs in with OAuth": "改成用 OAuth 登入", "No longer signs in with OAuth": "不再用 OAuth 登入", "New access it asks for (OAuth scopes):": "新要求的權限（OAuth scopes）：", "New values to fill in:": "新增要填的值：",
     "Updating closes every tool of it again and drops the values it was given: it asks for them, or a sign-in, again.": "更新後它的工具會全部重新關閉，原本填的值也會丟掉：要重新填值或重新登入。",
-    "no longer in it": "已從 plugin 移除", "Updating disconnects it; it is kept, not deleted.": "更新後這條連線會中斷，但會保留，不會刪除。",
-    "new in it": "新增", "Not added by updating: preview the plugin again to add it.": "更新不會自動加入：要加入請重新預覽這個 plugin。",
-    "Updated. Changed servers have every tool closed again: fill in their values or sign in again on their cards.": "已更新。有變動的 server 工具已全部重新關閉：請在各自的卡片上重新填值或重新登入。",
+    "Updating disconnects it; it is kept, not deleted.": "更新後這條連線會中斷，但會保留，不會刪除。",
+    "new in it": "新增", 
+    
     "locked": "已鎖定", "From:": "來源：", "At commit:": "目前的 commit：", "At version:": "目前的版本：", "last checked {0}": "上次檢查 {0}", "not checked yet": "還沒檢查過", "Servers:": "Server：",
-    "Added at a commit, not a branch: it stays at that commit and is not checked for updates.": "加入時指定的是 commit 而不是分支：會固定在這個 commit，不檢查更新。",
-    "Check for updates": "檢查更新", "Checking…": "檢查中…", "Up to date: there is no newer version.": "已是最新版，沒有新版本。",
-    "A newer version:": "有新版本：", "Nothing changes until you update.": "按「更新」之前什麼都不會改。", "Values for": "要填的值：", "(optional now: it asks again otherwise)": "（現在可以不填，之後會再要求）",
-    "Update to {0}": "更新到 {0}", "Not now": "先不要", "Updating…": "更新中…",
-    "Plugins added": "已加入的 plugin", "{#0} added": "已加入 {0} 個",
-    "A plugin stays at the commit it was added at. Checking only says what a newer version changes; nothing is updated until you press Update.": "plugin 會停在加入時的 commit。「檢查更新」只會列出新版改了什麼，要按「更新」才會更新。",
-    "default branch": "預設分支", "Reading and adding a plugin is done on the Mac that runs Atrium ({0}): open {1} there.": "讀取和加入 plugin 要在跑 Atrium 的那台 Mac（{0}）上操作：在那台 Mac 開 {1}。",
-    "Secret value": "機密的值", "Value": "值", "From plugin": "來自 plugin", "Every tool starts closed: open the ones you want below.": "工具預設都關閉：要用的請在下面自己打開。",
+    
+    "Checking…": "檢查中…", "Up to date: there is no newer version.": "已是最新版，沒有新版本。",
+    "A newer version:": "有新版本：", "Values for": "要填的值：", "(optional now: it asks again otherwise)": "（現在可以不填，之後會再要求）",
+    "Not now": "先不要", "Updating…": "更新中…",
+    "{#0} added": "已加入 {0} 個",
+    
+    "default branch": "預設分支", 
+    "Secret value": "機密的值", "Value": "值", "Every tool starts closed: open the ones you want below.": "工具預設都關閉：要用的請在下面自己打開。",
     "From the remote service, not trusted:": "來自遠端、不可信：",
-    "From a plugin": "從 plugin 加入", "Preview": "預覽", "Reading…": "讀取中…", "Plugin folder": "plugin 資料夾",
-    "Programs a plugin brings to run on this computer are never run: only its remote (https) MCP servers can be added.": "plugin 自帶的本機程式一律不執行：只有它的遠端（https）MCP 可以加入。",
+    "Preview": "預覽", "Reading…": "讀取中…", 
+    
     "Remote MCP (HTTPS address)": "遠端 MCP（HTTPS 網址）",
     "A third party's service: every tool starts closed, and what it says of its own tools (that one only reads) is not taken on trust.": "第三方服務：工具預設全部關閉；不採信服務自己標的唯讀。",
     "Only https addresses of public services are reached: not this computer, not your home network.": "只連得到公開服務的 https 網址：不能是這台電腦，也不能是你家裡的網路。",
@@ -624,7 +633,7 @@ const I18N = (() => {
     "Revoke the sign-in of {0}? Agents can no longer use it until you sign in again.": "要撤銷 {0} 的登入嗎？在你重新登入之前，agent 都不能再用它。", "look again": "需重新確認",
     "The service changed what it says of a tool that was open, or added one: those are closed until you look at them again. Tick what you want open; saving the tools counts as looked at.": "這個服務改了已打開工具的說明，或新增了工具：這些工具會先關閉，等你重新確認。勾選你要打開的工具；存下工具設定就算確認過了。",
     "Remote MCP servers it would add ({#0})": "會加入的遠端 MCP（{0} 個）", "Left out, and why ({#0})": "會略過的部分和原因（{0} 項）", "What it would use": "會用到的權限",
-    "None: this plugin adds no remote MCP server.": "沒有：這個 plugin 不會加入任何遠端 MCP。", "Nothing is left out.": "沒有要略過的部分。",
+    "Nothing is left out.": "沒有要略過的部分。",
     "Fields the office does not follow:": "辦公室不採用的欄位：", "You fill in:": "要你填的值：", "secret": "機密", "connects to": "連到",
     "Headers sent to it:": "會送出的標頭：", "Access it asks for (OAuth scopes):": "要求的權限（OAuth scopes）：",
     "Signs in with OAuth in your browser": "用 OAuth 在瀏覽器登入", "Needs a key or token you type in": "需要你填入金鑰或 token", "No sign-in": "不用登入",
@@ -653,7 +662,7 @@ const I18N = (() => {
     // ---- a long conversation ----
     "Load earlier": "載入更早的",
     // ---- a hub that is older than the page, and what a phone calls its pictures ----
-    "The hub's program has been updated. It takes effect once the hub is started again.": "hub 的程式已更新，重新啟動後才會生效。",
+    
     "The hub has to be started again before files can be sent along.": "hub 需要重新啟動才能附檔。",
     "The hub is not the version this page is for. Start the hub again.": "hub 的版本和這個頁面不符，請重新啟動 hub。",
     "This kind of file cannot be sent along: {0}. These can: {1}": "不支援這種檔案類型：{0}。可以附的格式：{1}",
@@ -690,7 +699,7 @@ const I18N = (() => {
 
     // ---- hub restart ----
     "Hub": "Hub", "Restart hub": "重開 hub", "Restarting…": "正在重開…", "Go to settings to restart": "到設定重開",
-    "Restart the hub so program updates take effect. Agents keep running in their terminals.": "重開 hub 讓更新的程式生效。Agent 會在終端機裡繼續執行。",
+    
     "The hub cannot be restarted from a public address or proxy. On your home network open {0} instead, or do it on the computer the office runs on ({1}).": "從對外網址或代理伺服器無法重開 hub。請在家用網路改開 {0}，或在跑 Atrium 的電腦（{1}）上按。",
     "The hub cannot be restarted from a public address or proxy. Do it on the computer the office runs on ({0}).": "從對外網址或代理伺服器無法重開 hub。請在跑 Atrium 的電腦（{0}）上按。",
     "This device is not on the office's own network, so the hub cannot be restarted from it. On that network open {0}, or do it on the computer the office runs on ({1}).": "這個裝置不在辦公室的區網裡，無法重開 hub。請連上區網改開 {0}，或在跑 Atrium 的電腦（{1}）上按。",

@@ -840,4 +840,9 @@ export interface Skill {
   builtin?: boolean;
   /** Turned off by the user: agents are not told it exists, and read_skill does not give it. */
   off?: boolean;
+  /**
+   * Added from Market: a third party's text, and where it came from. Agents are given it marked as
+   * such; rewritten by the user, it is the user's own and this goes.
+   */
+  from?: { name: string; sha: string; path: string; url: string };
 }

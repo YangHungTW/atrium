@@ -39,16 +39,17 @@ test("a GitHub address is told from a folder; only a plugin with an MCP server o
   assert.ok(!usableHere({}));
 });
 
-test("/app has the skills and plugins: each change posted to the hub, removing asked in place, third-party words as text", () => {
-  for (const api of ["/api/skills", "/api/skills/remove", "/api/plugins/github-preview", "/api/plugins/preview", "/api/plugins/add", "/api/plugins/check", "/api/plugins/update", "/api/plugins/remove", "/api/plugins/offices"]) assert.ok(LIB.includes(`"${api}"`), api);
-  assert.match(LIB, /confirmIn\(f, "remove", /);
+test("/app has the skills and Market: each change posted to the hub, dropping asked in place, third-party words as text; no plugin is kept or managed", () => {
+  for (const api of ["/api/skills", "/api/skills/remove", "/api/market/github-preview", "/api/market/preview", "/api/market/add"]) assert.ok(LIB.includes(`"${api}"`), api);
+  assert.doesNotMatch(LIB + APP, /\/api\/plugins|openPlugin|pluginSkills|C\.conns\?\.plugins/);
+  assert.doesNotMatch(LIB, /cursor\/plugins/, "Cursor's list is not offered");
   assert.match(LIB, /confirmIn\(f, `drop:\$\{k\.name\}`/);
   assert.doesNotMatch(LIB, /innerHTML|insertAdjacentHTML|\bconfirm\(/);
-  // a key typed for one plugin is gone once another is read
+  // a key typed for one entry is gone once another is read
   assert.match(LIB, /async function read\([^)]*\) \{[\s\S]{0,300}N\.clear\(\)/);
   assert.match(APP, /import \{ library \} from "\/ui\/library\.js"/);
   assert.match(APP, /memory: "\/api\/memory"/);
-  for (const open of ["L.openSkills()", "L.openPlugin(p.id)", "L.openAddPlugin"]) assert.ok(APP.includes(open), open);
+  for (const open of ["L.openSkills()", "L.openMarket"]) assert.ok(APP.includes(open), open);
   // what is being read or ticked there is not drawn again when only the office's state changed
   assert.match(APP, /dataOnly && \(OWN_DATA\.has\(S\.focus\?\.kind\)/);
   // nothing sends the user off to the old pages for it
@@ -60,7 +61,7 @@ test("the fixed English the views put through tr is in i18n.js", () => {
   I18N.lang = "zh-TW";
   const said = [...LIB.matchAll(/\btr\("((?:[^"\\]|\\.)+)"\)/g)].map((m) => JSON.parse(`"${m[1]}"`) as string);
   assert.ok(said.length > 40, String(said.length));
-  assert.deepEqual(said.filter((t) => I18N.tr(t) === t && !/^Plugin$/.test(t)), []);
+  assert.deepEqual(said.filter((t) => I18N.tr(t) === t && true), []);
 });
 
 test("a skill or connection the office comes with is turned off on the page, never removed there", () => {

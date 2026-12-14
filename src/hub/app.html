@@ -1293,10 +1293,9 @@ function paletteOptions() {
   for (const p of (S.state?.plans ?? []).filter((x) => LIVE.has(x.status) || x.updatedAt > Date.now() - 14 * 864e5)) if (has(p.title)) out.push({ grp: "計畫", el: [p.title, h("span", { class: "ro" }, PLAN_ST[p.status] ?? p.status)], run: () => openPlan(p.id) });
   for (const o of C.office?.offices ?? []) if (has(o.name, o.goal)) out.push({ grp: "Office", el: [o.name, h("span", { class: "ro" }, (o.goal ?? "").split("\n")[0])], run: () => O.openOffice(o.id) });
   for (const c of C.conns?.connections ?? []) if (has(c.name, c.label)) out.push({ grp: "連線", el: [c.name, h("span", { class: "ro" }, c.label ?? "")], run: () => openConn(c.id) });
-  for (const p of C.conns?.plugins ?? []) if (has(p.displayName, p.name)) out.push({ grp: "Plugin", el: [p.displayName], run: () => L.openPlugin(p.id) });
   for (const r of C.routines?.routines ?? []) if (has(r.name, r.text, r.office)) out.push({ grp: "例行工作", el: [r.name || r.office, h("span", { class: "ro" }, r.text.split("\n")[0])], run: () => W.openRoutine(r.id) });
-  for (const k of [...(C.memory?.skills ?? []), ...(C.memory?.pluginSkills ?? [])]) if (has(k.name, k.description)) out.push({ grp: "Skill", el: [k.name, h("span", { class: "ro" }, k.description)], run: () => L.openSkills(k.name) });
-  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["重新整理", () => location.reload()], ["office 之間的交接", () => G.openHandoffs()], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) openChat(); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["新增連線", openAddConn], ["Market", L.openAddPlugin], ["Skill", () => L.openSkills()], ["記憶", () => W.openMemory()], ["新增例行工作", () => W.openNewRoutine()], ["新增 office", () => O.openNewOffice()], ["前台", () => O.openDesk()], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
+  for (const k of (C.memory?.skills ?? [])) if (has(k.name, k.description)) out.push({ grp: "Skill", el: [k.name, h("span", { class: "ro" }, k.description)], run: () => L.openSkills(k.name) });
+  const acts = [["工作中", () => go("board")], ["待辦", () => go("needs")], ["重新整理", () => location.reload()], ["office 之間的交接", () => G.openHandoffs()], ["計畫", () => go("plan")], ["對話", openChat], ["交辦…", () => { if (!wide.matches) openChat(); setTimeout(() => composer.el.querySelector("textarea")?.focus(), 0); }], ["設定", () => go("set")], ["新增連線", openAddConn], ["Market", L.openMarket], ["Skill", () => L.openSkills()], ["記憶", () => W.openMemory()], ["新增例行工作", () => W.openNewRoutine()], ["新增 office", () => O.openNewOffice()], ["前台", () => O.openDesk()], ["重啟 hub", () => { go("set"); C.sure = "restart"; }], ["完整版", () => location.assign("/")]];
   for (const [label, run] of acts) if (has(label)) out.push({ grp: "動作", el: [label], run });
   return out.slice(0, 40);
 }
@@ -1394,7 +1393,7 @@ function pushCtl() {
 
 // ---- 設定: what the office runs with, its connections, signing in, push, and the hub itself ----
 // Each part is fetched when the tab is opened, and kept from the answer of each change. The
-// skills and plugins are drawn by /ui/library.js, the memory and routines by /ui/duties.js, the offices by /ui/offices.js.
+// skills and Market are drawn by /ui/library.js, the memory and routines by /ui/duties.js, the offices by /ui/offices.js.
 const C = { settings: null, office: null, projects: null, conns: null, memory: null, routines: null, login: null, push: null, restart: null, sure: null, restarting: false, forceWhy: null, err: null, more: null, two: null };
 /** What may be missing (an answer other than 200 leaves it empty); the others keep what they had. */
 const MAY_LACK = new Set(["restart", "push"]);
@@ -1479,7 +1478,7 @@ function viewSettings() {
 
   out.push(...O.groups(row, grp));
 
-  const conns = C.conns?.connections ?? [], plugins = C.conns?.plugins ?? [], offices = new Map((C.conns?.offices ?? []).map((o) => [o.id, o.id === "main" ? "前台" : o.name]));
+  const conns = C.conns?.connections ?? [], offices = new Map((C.conns?.offices ?? []).map((o) => [o.id, o.id === "main" ? "前台" : o.name]));
   out.push(grp("連線",
     ...conns.map((c) => {
       const r = row(c.label && c.label !== c.name ? `${c.name} · ${c.label}` : c.name, connSub(c, offices), [connTag(c), h("button", { class: "btn sm", onclick: (e) => { e.stopPropagation(); openConn(c.id); } }, "管理")]);
@@ -1490,10 +1489,9 @@ function viewSettings() {
     row("新增連線", "從目錄挑一個服務，或接上自己的 MCP server（https）", h("button", { class: "btn sm primary", onclick: openAddConn }, "新增")),
     C.conns?.onePassword ? row("1Password", C.conns.onePassword.connected ? `看得到：${C.conns.onePassword.vaults.join("、")}` : "連線的密鑰放在 1Password，要用時才讀", h("button", { class: "btn sm", onclick: openVault }, C.conns.onePassword.connected ? "管理" : "設定")) : null));
 
-  const M = C.memory, skills = M ? M.skills.length + M.pluginSkills.length : null;
-  out.push(grp("Plugin 與 skill",
-    plugins.map((p) => row(p.displayName, [p.servers.length && `${p.servers.length} 條連線`, p.skills?.length && `${p.skills.length} 個 skill`].filter(Boolean).join("・") || null, h("button", { class: "btn sm", onclick: () => L.openPlugin(p.id) }, "管理"))),
-    row("Market", "從官方清單挑 plugin 和 skill，或用 GitHub 網址、這台 Mac 的資料夾", h("button", { class: "btn sm primary", onclick: L.openAddPlugin }, "逛一逛")),
+  const M = C.memory, skills = M ? M.skills.length : null;
+  out.push(grp("Skill 與 Market",
+    row("Market", "從官方清單挑 MCP 和 skill，或用 GitHub 網址、這台 Mac 的資料夾：加進來的就是一般的連線和 skill", h("button", { class: "btn sm primary", onclick: L.openMarket }, "逛一逛")),
     row("Skill", skills == null ? null : skills ? `${skills} 個：agent 做那類工作前會先讀` : "還沒有：把某種工作的做法寫下來，agent 會照著做", h("button", { class: "btn sm", onclick: () => L.openSkills() }, "管理"))));
 
   out.push(...W.groups(row, grp));
@@ -1609,7 +1607,7 @@ const connTag = (c) => c.disconnected ? h("span", { class: "st" }, "中斷了") 
 const MODELS = modelsUi({ S, C, render, api, busyDo, toast, loadSettings });
 const DOCS = docsUi({ S, render, closeBtn, toast, icon, I, api });
 const PAGE = { models: MODELS, S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), openReport, go, sw, stepper, ago, openMemory: (id) => W.openMemory(id), openRoutine: (id) => W.openRoutine(id), openNewRoutine: (id) => W.openNewRoutine(id) };
-const L = library(PAGE), W = duties(PAGE), O = officesUi({ ...PAGE, toast }), G = logUi({ ...PAGE, setSetting, toast }), D = diffUi({ ...PAGE, planAct, reread: () => fetchPlan(), openPlan }), OWN_VIEWS = { ...L.views, ...W.views, ...O.views, ...G.views };
+const L = library({ ...PAGE, toast }), W = duties(PAGE), O = officesUi({ ...PAGE, toast }), G = logUi({ ...PAGE, setSetting, toast }), D = diffUi({ ...PAGE, planAct, reread: () => fetchPlan(), openPlan }), OWN_VIEWS = { ...L.views, ...W.views, ...O.views, ...G.views };
 /** The focus views drawn from what the settings read, not from the office's state. */
 const OWN_DATA = new Set(["conn", "addconn", "vault", ...Object.keys(OWN_VIEWS)]);
 /** A connection's view in the focus area, the connections read first if they are not yet. */
@@ -1668,7 +1666,7 @@ function viewConn(f) {
     h("div", { class: "planview" },
       f.note ? h("div", { class: "banner" }, f.note) : null,
       c.error && !c.authError ? h("div", { class: "conn" }, h("div", { class: "note bad" }, tr(c.error))) : null,
-      c.remote ? h("div", { class: "conn" }, h("div", { class: "note" }, h("code", {}, c.remote.url), ` · ${c.remote.transport === "sse" ? "HTTP+SSE" : "Streamable HTTP"}`), c.remote.plugin ? h("div", { class: "note" }, "從 plugin 加進來的：每個工具一開始都關著。") : null) : null,
+      c.remote ? h("div", { class: "conn" }, h("div", { class: "note" }, h("code", {}, c.remote.url), ` · ${c.remote.transport === "sse" ? "HTTP+SSE" : "Streamable HTTP"}`)) : null,
       signIn ? h("div", { class: "conn" }, h("h3", {}, "登入"), signIn) : null,
       h("div", { class: "conn" }, h("h3", {}, "誰能用"),
         gone ? h("div", { class: "note" }, "中斷了：沒有 office 能用。重新連線會還給原本的 office。") : null,
@@ -1928,7 +1926,7 @@ function viewAddConn(f) {
       h("div", { class: "conn" }, h("h3", {}, "點一下就能連"), h("div", { class: "note" }, "會打開服務自己的頁面讓你登入，允許後回到這裡。剛連上時沒有 office 能用、工具全關，由你打開。"), h("div", { class: "line" }, find), list, none),
       ...groups.filter((g) => g.own.length).flatMap((g) => [h("div", { class: "sec" }, CATEGORY[g.category] ?? g.category), ...g.own.map(card)]),
       h("div", { class: "sec" }, "其他"), remote,
-      h("div", { class: "conn" }, h("h3", {}, "從 Market 找"), h("div", { class: "line" }, h("span", { class: "note" }, "很多 plugin 也帶著服務的連線，先預覽再加。"), h("button", { class: "btn sm", onclick: L.openAddPlugin }, "逛一逛")))),
+      h("div", { class: "conn" }, h("h3", {}, "從 Market 找"), h("div", { class: "line" }, h("span", { class: "note" }, "官方清單裡很多項目帶著服務的 MCP，先預覽再加。"), h("button", { class: "btn sm", onclick: L.openMarket }, "逛一逛")))),
   ];
 }
 

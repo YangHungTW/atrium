@@ -44,7 +44,7 @@ async function hubServer() {
   // node:http rather than fetch: fetch does not send a Host of the test's choosing.
   const post = (body: unknown, headers: Record<string, string> = {}) => new Promise<{ status: number; body: any }>((done, fail) => {
     const data = JSON.stringify(body);
-    const req = request({ host: "127.0.0.1", port, path: "/api/plugins/preview", method: "POST", headers: { host: `127.0.0.1:${port}`, "content-type": "application/json", "content-length": Buffer.byteLength(data), ...headers } }, (res) => {
+    const req = request({ host: "127.0.0.1", port, path: "/api/market/preview", method: "POST", headers: { host: `127.0.0.1:${port}`, "content-type": "application/json", "content-length": Buffer.byteLength(data), ...headers } }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => done({ status: res.statusCode ?? 0, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));

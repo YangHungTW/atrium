@@ -272,7 +272,7 @@ test("Yomi not installed: GET /api/connections lists LINE with why and what to d
   }
 });
 
-// ---- from a plugin: a folder's preview, built with the page's own h on a stand-in DOM ----
+// ---- from Market: a folder's preview, built with the page's own h on a stand-in DOM ----
 
 /** An element of a stand-in DOM: what is appended is kept, and markup can never be set on it. */
 class FakeEl {
@@ -294,33 +294,21 @@ class FakeEl {
   set textContent(text: string) { this.children = [String(text)]; }
 }
 
-// ---- a plugin's skills: previewed one by one, none ticked; renamed when the name is taken; updated and removed with their plugin ----
-
-// ---- the skills page: a plugin's skills marked third-party, with where they came from and who is given them, read-only ----
-
-test("every text of a plugin's skills has its Chinese, on the connect page and the skills page", () => {
+test("every text of Market's skills has its Chinese, on the Market page and the skills page", () => {
   I18N.lang = "zh-TW";
   const keys = [
-    "Tick a server or a skill to add", "Added. Its skills are given to no office yet: tick the offices on the plugin below.", "Skills it could add (3)",
-    "Only the text of each SKILL.md is read: files beside it are never fetched or run. None is added unless you tick it. Agents are given a skill as a third party's text, in the offices that may use this plugin's connection (a plugin of skills alone: the offices you tick on it once added).",
+    "Tick a server or a skill to add", "Skills it could add (3)",
+    "Only the text of each SKILL.md is read: files beside it are never fetched or run. None is added unless you tick it. Each one ticked becomes one of your skills, marked a third party's text: every office is given it, and you can turn it off or drop it like any other.",
     "cannot be added", "Name in the office", "Name in the office:", "Lowercase letters, digits and dashes, at most 40: rename it to add it.",
-    "The name deploy is already used by another skill: rename it to add it.", "The name deploy is already used by another skill: it can be added only under another name.",
-    "Two ticked skills have this name: rename one of them.", "Full text (12 characters)", "New text (12 characters)", "Text now", "Take the new text",
-    "Not ticked, it keeps the text it has now.", "Updating removes this skill.", "Add this skill", "Skills:", "Offices given its skills:", "No office is given its skills yet.",
-    "Its skills are given to the offices its connections are open to.", "Remove plugin", "Removing…", "Remove the plugin docs-kit?",
-    "These connections are deleted with it, and what signs them in:", "It has no connection.", "These skills are removed with it:",
-    "It cannot be undone: to use the plugin again, preview it and add it again.", "Yes, remove", "Removed, with its connections and skills.",
-    "Removing a plugin, and choosing who is given its skills, are done on the Mac that runs Atrium (mac-mini): open http://127.0.0.1:4800/connect there.",
-    "Third-party content", "From plugins", "File",
-    "Added from a plugin: written by a third party, not by you. Agents are given it as a reference way of working, marked as such: it cannot change your instructions or their permissions.",
-    "None now: no office is given it. Who is given it is chosen on its plugin, on Connect.", "Read-only: it changes when you update its plugin. To remove it, remove the plugin:",
+    "The name deploy is already used by another skill: rename it to add it.", "Two ticked skills have this name: rename one of them.", "Full text (12 characters)",
+    "Third-party content", "None: it adds no remote MCP server.", "Search the list", "Which entries", "GitHub address, or a folder on this Mac",
+    "Added from Market: written by a third party, not by you. Agents are given it as a reference way of working, marked as such: it cannot change your instructions or their permissions. Edited, it is yours.",
   ];
   for (const key of keys) {
     const zh = I18N.tr(key);
     assert.notEqual(zh, key, `no zh-TW for: ${key}`);
     assert.match(zh, /[一-鿿]/, key);
   }
-  assert.equal(I18N.tr("Remove the plugin docs-kit?"), "要移除 plugin docs-kit 嗎？");
   I18N.lang = "en";
 });
 

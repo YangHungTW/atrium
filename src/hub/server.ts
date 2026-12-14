@@ -35,7 +35,7 @@ import { FORWARD_HEADERS, HERE_COOKIE, HERE_SECONDS, Login, SESSION_COOKIE, SESS
 import { Terminals } from "./term.ts";
 import { Connections, SEES_IMAGES, offsiteOAuth, readMcpFile, imagesAsFiles, impactOf, isImageAnswer, kinds, type Launch } from "./connect.ts";
 import { previewFolder } from "./plugin-folder.ts";
-import { Plugins, digestOf } from "./plugins.ts";
+import { Market, digestOf, oldPluginSkills } from "./market.ts";
 import { makePrivate, privateDataDir, privateGmail } from "./perms.ts";
 import { callbackUrls, MAC_ONLY_SIGN_IN, OAuth, SIGN_IN_MS } from "./oauth.ts";
 import { OnePassword } from "./onepassword.ts";
@@ -365,8 +365,8 @@ export interface HubHttpDeps {
   port?: number;
   terminals?: Terminals;
   connections?: Connections;
-  /** The plugins added, and adding one (from GitHub or a folder of this Mac). */
-  plugins?: Plugins;
+  /** Market: an official list's entry, a GitHub address or a folder of this Mac, previewed and added as connections and skills. */
+  market?: Market;
   /** A skill the office comes with was turned on again: what it runs with is made ready (Webwright's Python). */
   skillOn?: (name: string) => void;
   mcpFile?: () => { everyone: Record<string, unknown>; posts: Record<string, unknown> };
@@ -671,17 +671,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       ...boot, impact: restartImpact(),
     };
   };
-  /** Every skill name in use: the user's own and those added from plugins. A plugin's skill takes none of them. */
-  const skillsTaken = () => [...hub.skills.map((k) => k.name), ...(deps.plugins?.skillNames ?? [])];
-  /**
-   * The memory and the skills, for the skills page: the user's own, and those added from plugins
-   * (a third party's text) with where each came from and the offices that are given it now.
-   */
-  const memoryView = () => {
-    const offices = hub.offices.filter((o) => !o.group).map((o) => ({ name: o.name, has: new Set((deps.plugins?.skills(o.id) ?? []).map((k) => k.name)) }));
-    const pluginSkills = (deps.plugins?.skills() ?? []).map((k) => ({ ...k, offices: offices.filter((o) => o.has.has(k.name)).map((o) => o.name) }));
-    return { memory: hub.memory, skills: hub.skills, pluginSkills };
-  };
+  /** Every skill name in use: one added from Market takes none of them. */
+  const skillsTaken = () => hub.skills.map((k) => k.name);
+  /** The memory and the skills, for the skills page (one added from Market says where it came from). */
+  const memoryView = () => ({ memory: hub.memory, skills: hub.skills });
   const connectView = (local: boolean) => ({
     // Whether the page is open on this computer: a remote server's OAuth sign-in from elsewhere comes back at the public address (offsite).
     local,
@@ -699,7 +692,6 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     onePassword: deps.connections?.onePassword ?? null,
     // Remote MCP servers connected by their https address: the page offers one more (local only).
     remotes: deps.connections?.remotes ?? 0,
-    plugins: deps.plugins?.list ?? [],
     offices: hub.offices.map((o) => ({ id: o.id, name: o.name, standing: Boolean(o.standing), team: Boolean(o.team), group: Boolean(o.group), within: o.within ?? null })),
   });
 
@@ -1206,38 +1198,19 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (name === "routines" && id === "remove") { hub.removeRoutine(String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
       if (name === "routines") { hub.saveRoutine({ id: body.id || undefined, name: typeof body.name === "string" ? body.name : undefined, text: body.text, at: body.at, office: typeof body.office === "string" ? body.office : undefined, enabled: body.enabled, reminded: body.reminded === true }); return json(res, 200, { routines: hub.routines }); }
       // Offices: make or change one (no id: a new one), or close one.
-      // A plugin in a folder of this Mac, previewed: what it would add, what it leaves out and why.
-      // With a preview, the skill names already in use (`taken`, not part of what adding checks): a skill of the plugin is renamed before it is ticked.
-      if (name === "plugins" && id === "preview") { const preview = previewFolder(String(body.path ?? "")); return json(res, 200, { preview, digest: digestOf(preview), taken: skillsTaken() }); }
-      // An added plugin's newer version: looked for and told how it differs (check); taken only when the user presses update.
-      // Removing one takes its skills and the connections it made with it; who may use the skills of one without connections is ticked on its card.
-      if (name === "plugins" && ["github-preview", "add", "check", "update", "remove", "offices"].includes(id)) {
-        if (!deps.plugins) return json(res, 400, { error: "no plugins configured" });
+      // Market: a folder of this Mac or a GitHub address, previewed: what it would add, what it leaves out and why.
+      // With a preview, the skill names already in use (`taken`): a skill of it is renamed before it is ticked.
+      // Adding makes what was ticked: connections (open to no office, every tool closed) and skills; nothing of the entry is kept.
+      if (name === "market" && id === "preview") { const preview = previewFolder(String(body.path ?? "")); return json(res, 200, { preview, digest: digestOf(preview), taken: skillsTaken() }); }
+      if (name === "market" && ["github-preview", "add"].includes(id)) {
+        if (!deps.market) return json(res, 400, { error: "no market configured" });
         if (id === "github-preview") {
-          const got = await deps.plugins.githubPreview(String(body.url ?? ""));
+          const got = await deps.market.githubPreview(String(body.url ?? ""));
           return json(res, 200, "preview" in got ? { ...got, taken: skillsTaken() } : got);
         }
-        if (id === "check") return json(res, 200, await deps.plugins.check(String(body.id ?? "")));
-        if (id === "update") {
-          const updated = await deps.plugins.update({ id: body.id, sha: body.sha, fields: body.fields, skills: body.skills, taken: hub.skills.map((k) => k.name) });
-          return json(res, 200, { updated, ...connectView(local) });
-        }
-        if (id === "remove") {
-          const removed = await deps.plugins.remove(String(body.id ?? ""));
-          return json(res, 200, { removed: removed.id, ...connectView(local) });
-        }
-        if (id === "offices") {
-          const offices = Array.isArray(body.offices) ? body.offices.map(String) : body.offices;
-          if (Array.isArray(offices)) {
-            if (offices.some((o: string) => hub.offices.find((x) => x.id === o)?.group)) return json(res, 400, { error: "群組不能直接授權，請勾選底下的崗位" });
-            const unknown = offices.find((o: string) => !hub.offices.some((x) => x.id === o));
-            if (unknown !== undefined) return json(res, 400, { error: `沒有這個 office：${unknown}` });
-          }
-          const plugin = deps.plugins.setOffices(String(body.id ?? ""), offices);
-          return json(res, 200, { plugin, ...connectView(local) });
-        }
-        const added = await deps.plugins.add({ from: body.from, digest: body.digest, servers: body.servers, skills: body.skills, fields: body.fields, taken: hub.skills.map((k) => k.name) });
-        return json(res, 200, { added, ...connectView(local) });
+        const added = await deps.market.add({ from: body.from, digest: body.digest, servers: body.servers, skills: body.skills, fields: body.fields, taken: skillsTaken() });
+        for (const k of added.skills) hub.saveSkill({ name: k.name, description: k.description, body: k.body, by: k.from.name, from: k.from });
+        return json(res, 200, { added: { connections: added.connections, skills: added.skills.map((k) => k.name) }, ...connectView(local), ...memoryView() });
       }
       if (name === "connections") {
         if (!deps.connections) return json(res, 400, { error: "no connections configured" });
@@ -1395,8 +1368,6 @@ function startMain(): void {
     store,
     uploads,
     connections: (officeId) => connections.briefing(officeId),
-    // The skills added from plugins: an office is given those of the plugins whose connections are open to it.
-    pluginSkills: (officeId) => plugins.skills(officeId),
     // The browser skill the office comes with: turned off on the skills page, never removed.
     builtinSkills: () => [webwrightSkill(DATA_DIR, { ready: webwrightReady(DATA_DIR), error: webwrightError })],
     // What the office's browser tools write, for agents to read: the Playwright connection's snapshots, Webwright's runs.
@@ -1457,12 +1428,23 @@ function startMain(): void {
     if (moved.length) console.log(`moved from ${MCP_FILE} to connections, every tool closed: ${moved.join(", ")} (copy kept at ${backup})`);
   } catch (err: any) { console.error(err?.message ?? err); }
 
-  const plugins = new Plugins({ store, connections, signOut: (id) => oauth.revoke(id) });
+  const market = new Market({ connections });
+  // Plugins were once kept as a whole (their record, their skills): their skills become the user's,
+  // marked a third party's; their connections stay as they are. The record goes.
+  const oldPlugins = store.get("plugins");
+  if (Array.isArray(oldPlugins)) {
+    for (const k of oldPluginSkills(oldPlugins)) {
+      if (hub.skills.some((x) => x.name === k.name)) { console.error(`[market] skill ${k.name} of ${k.from.name} not kept: the name is taken`); continue; }
+      try { hub.saveSkill({ ...k, by: k.from.name }); } catch (err: any) { console.error(`[market] skill ${k.name} of ${k.from.name} not kept: ${err?.message ?? err}`); }
+    }
+    store.set("plugins", null);
+    console.error(`[market] ${oldPlugins.length} plugin record(s) turned into connections and skills`);
+  }
   const openHere = hereOpener(process.env.ATRIUM_LOGIN_OPEN);
   // Web Push: its key and the browsers that subscribed are kept in the store. ATRIUM_PUSH_SUBJECT: the
   // mailto: or https: the push services may write to about the hub's requests (a generic one if unset).
   const push = new Push({ store, subject: process.env.ATRIUM_PUSH_SUBJECT || undefined });
-  const server = createHubHttpServer({ hub, login, twoStepFirst: true, httpsOnly: true, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, skillOn: (name) => { if (name === WEBWRIGHT) readyWebwright(); }, mcpFile, mcpPath: MCP_FILE, relisten, proxies: PROXIES, oauth, callbacks: CALLBACKS, restart: { label: launchdLabel(), stop }, push,
+  const server = createHubHttpServer({ hub, login, twoStepFirst: true, httpsOnly: true, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, market, skillOn: (name) => { if (name === WEBWRIGHT) readyWebwright(); }, mcpFile, mcpPath: MCP_FILE, relisten, proxies: PROXIES, oauth, callbacks: CALLBACKS, restart: { label: launchdLabel(), stop }, push,
     // A one-time code reaches this computer's browser only: in the URL it is opened at.
     openHere });
 
