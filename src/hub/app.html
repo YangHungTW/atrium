@@ -647,9 +647,9 @@ function listen() {
   const es = new EventSource("/api/live");
   es.addEventListener("hello", (e) => {
     const { bootId } = JSON.parse(e.data || "{}");
-    const again = live.boot && live.boot !== bootId;
+    const reconnect = live.boot !== null, again = live.boot && live.boot !== bootId;
     live.open = true; live.boot = bootId;
-    load(); // what happened while it was away
+    if (reconnect) load(); // what happened while it was away (startup already called load())
     if (again) S.beats.clear();
   });
   let want = new Set(), timer = null;

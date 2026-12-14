@@ -99,9 +99,9 @@ const clashCache = new Map<string, string[]>();
  * so polling `/api/needs` or `/api/review` does not re-run `git merge-tree` while refs have not moved.
  */
 export function cachedClashes(root: string, target: string, source: string): string[] {
-  const t = tryGit(root, ["rev-parse", "--verify", "-q", `${target}^{commit}`]).out;
-  const s = tryGit(root, ["rev-parse", "--verify", "-q", `${source}^{commit}`]).out;
-  if (!t || !s) return clashes(root, target, source);
+  const r = tryGit(root, ["rev-parse", `${target}^{commit}`, `${source}^{commit}`]);
+  const [t, s] = r.ok ? r.out.split("\n") : [];
+  if (!t || !s || !/^[0-9a-f]{40,64}$/.test(t) || !/^[0-9a-f]{40,64}$/.test(s)) return clashes(root, target, source);
   const key = `${root}\n${t}\n${s}`;
   const hit = clashCache.get(key);
   if (hit !== undefined) {

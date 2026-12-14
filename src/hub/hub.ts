@@ -2259,7 +2259,6 @@ export class Hub {
     if (!plan.branch) return [];
     const out: { repo: string; files: string[] }[] = [];
     for (const repo of (plan.repos ?? []).filter((r) => !plan.landed?.commits[r])) {
-      if (!branchExists(repo, plan.branch)) continue;
       try {
         const files = cachedClashes(repo, "HEAD", plan.branch);
         if (files.length) out.push({ repo, files });

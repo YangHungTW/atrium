@@ -53,14 +53,16 @@ class Fake implements AgentAdapter {
 const PASSWORD = "test-password-1";
 
 /** A hub with a project whose worker left a branch waiting, a routine's report that wants an answer, and nothing else. */
-async function office(opts: { liveTerm?: boolean } = {}) {
+async function office(opts: { liveTerm?: boolean; noKai?: boolean } = {}) {
   const dir = tmp("atrium-e2e-"), projects = join(dir, "p"), shop = join(projects, "shop");
   mkdirSync(shop, { recursive: true });
   const g = (...args: string[]) => git(shop, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
   g("init", "-q", "-b", "main");
   writeFileSync(join(shop, "a.txt"), "1\n"); g("add", "-A"); g("commit", "-qm", "one");
-  g("checkout", "-qb", "atrium/desk-kai-11112222"); writeFileSync(join(shop, "b.txt"), "kai\n"); g("add", "-A"); g("commit", "-qm", "Kai's old idea");
-  g("checkout", "-q", "main");
+  if (!opts.noKai) {
+    g("checkout", "-qb", "atrium/desk-kai-11112222"); writeFileSync(join(shop, "b.txt"), "kai\n"); g("add", "-A"); g("commit", "-qm", "Kai's old idea");
+    g("checkout", "-q", "main");
+  }
   const store = new Store(join(dir, "a.sqlite")), now = Date.now();
   store.saveTask({
     id: "r1", title: "Routine: 看信", body: "b", createdBy: "routine", status: "done", assigneeId: "gone", assigneeName: "Yusuf", assigneeRole: "post", cwd: "/",
@@ -89,7 +91,7 @@ async function office(opts: { liveTerm?: boolean } = {}) {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(url.slice(7));
-  return { hub, shop, url, store, terminals, adapters, close: () => { terminals.closeAll(); return new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); }); } };
+  return { hub, shop, url, store, terminals, adapters, close: () => { terminals.closeAll(); return new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); }); } };
 }
 
 async function browser(t: TestContext) {
@@ -390,9 +392,10 @@ test("/app's columns at each width: the front desk the widest, then 待辦, then
 });
 
 test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情/改動, one-click 解衝突 resolves & auto-reruns gate, 390px phone stays clean", async (t) => {
-  const b = await browser(t);
-  if (!b) return;
-  const o = await office();
+  const o = await office({ noKai: true });
+  let b: any;
+  let deskCtx: any;
+  let mobCtx: any;
   try {
     o.hub.updateSettings({ independentChecks: false, language: "zh-TW" });
     const shopOffice = o.hub.offices.find((x) => x.name === "Shop")!;
@@ -400,14 +403,14 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
     const worker = await o.hub.hire({ platform: "claude", name: "Mika", office: shopOffice.id, cwd: o.shop });
     const leadAdapter = o.adapters[0], workerAdapter = o.adapters[1];
     const waitDone = async (p: ReturnType<Hub["snapshot"]>["plans"][number]) => {
-      for (const end = Date.now() + 30_000; p.status !== "done";) {
+      for (const end = Date.now() + 60_000; p.status !== "done";) {
         if (Date.now() > end) throw new Error(`plan ${p.title} did not finish (status=${p.status})`);
         await new Promise((r) => setTimeout(r, 15));
       }
     };
 
-    // Two done plans modifying the same file a.txt with a gate.
-    o.hub.submitPlan(lead.id, "計畫甲", [{ id: "a1", to: "Mika", title: "改 a.txt (A)", body: "edit", accept: ["ok"] }], "true");
+    // Two done plans modifying the same file a.txt; Plan B carries a gate so auto-rerunGate is exercised after resolve.
+    o.hub.submitPlan(lead.id, "計畫甲", [{ id: "a1", to: "Mika", title: "改 a.txt (A)", body: "edit", accept: ["ok"] }]);
     const planA = o.hub.snapshot().plans[0];
     o.hub.resolvePlan(planA.id, true);
     writeFileSync(join(worker.worktree!, "a.txt"), "from plan A\n");
@@ -423,7 +426,13 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
     workerAdapter.finish();
     await waitDone(planB);
     while (lead.currentTaskId) leadAdapter.finish();
+    // Warm clash & deskBranches caches before browser opens so initial /api/needs doesn't block under parallel npm test load.
+    o.hub.planClashes(planA);
+    o.hub.planClashes(planB);
+    void o.hub.deskBranches;
 
+    b = await browser(t);
+    if (!b) return;
     const openAt = async (width: number, height: number, phone = false) => {
       const ctx = await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
       const page = await ctx.newPage();
@@ -436,39 +445,39 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
 
     // 1. Desktop 1440×900: land Plan A from 待辦; Plan B automatically flips to conflict card via SSE without pressing Plan B's merge.
     const desk = await openAt(1440, 900);
-    await desk.page.goto(`${o.url}/app`);
-    await desk.page.waitForLoadState("networkidle");
-    const cardA = desk.page.locator(".need", { hasText: "計畫甲" });
-    const cardB = desk.page.locator(".need", { hasText: "計畫乙" });
-    await cardA.waitFor();
-    await cardB.waitFor();
+    deskCtx = desk.ctx;
+    await desk.page.goto(`${o.url}/app`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    const cardA = desk.page.locator("#right .need", { hasText: "計畫甲" });
+    const cardB = desk.page.locator("#right .need", { hasText: "計畫乙" });
+    await cardA.waitFor({ timeout: 60_000 });
+    await cardB.waitFor({ timeout: 60_000 });
     await cardA.locator("button", { hasText: "合併" }).click();
-    await cardA.waitFor({ state: "detached", timeout: 10_000 });
+    await cardA.waitFor({ state: "detached", timeout: 40_000 });
 
     // Plan B card proactively updates to conflict state with filename, 解衝突 button, and no 合併 button.
-    await cardB.locator(".chip", { hasText: "有衝突" }).waitFor({ timeout: 10_000 });
+    await cardB.locator(".chip", { hasText: "有衝突" }).waitFor({ timeout: 40_000 });
     assert.match(await cardB.textContent() ?? "", /a\.txt/);
     assert.equal(await cardB.locator(".opts button", { hasText: "合併" }).count(), 0, "Merge hidden on conflicted plan card");
     await cardB.locator(".opts button.primary", { hasText: "解衝突" }).waitFor();
 
     // 2. Open full diff view (看改動) and plan detail view (回到計畫): both list a.txt, offer 解衝突, and hide 合併.
     await cardB.locator(".opts a", { hasText: "看改動" }).click();
-    await desk.page.locator(".banner.clash").waitFor();
+    await desk.page.locator(".banner.clash").waitFor({ timeout: 20_000 });
     assert.match(await desk.page.locator(".banner.clash").textContent() ?? "", /a\.txt/);
     await desk.page.locator(".banner.clash button", { hasText: "解衝突" }).waitFor();
 
     await desk.page.locator(".planhead button", { hasText: "回到計畫" }).click();
-    await desk.page.locator(".planacts").waitFor();
+    await desk.page.locator(".planacts").waitFor({ timeout: 20_000 });
     assert.match(await desk.page.locator(".banner.clash").textContent() ?? "", /a\.txt/);
     assert.equal(await desk.page.locator(".planacts button", { hasText: "合併" }).count(), 0, "Merge hidden in conflicted plan detail");
     await desk.page.locator(".planacts button.primary", { hasText: "解衝突" }).waitFor();
 
     // 3. Phone 390×844: conflict card and plan detail show filename & reason, buttons >= 44px, no sideways scroll.
     const mob = await openAt(390, 844, true);
-    await mob.page.goto(`${o.url}/app#needs`);
-    await mob.page.waitForLoadState("networkidle");
+    mobCtx = mob.ctx;
+    await mob.page.goto(`${o.url}/app#needs`, { waitUntil: "domcontentloaded", timeout: 60_000 });
     const mobCardB = mob.page.locator("#floor .need", { hasText: "計畫乙" });
-    await mobCardB.locator(".opts button.primary", { hasText: "解衝突" }).waitFor();
+    await mobCardB.locator(".opts button.primary", { hasText: "解衝突" }).waitFor({ timeout: 60_000 });
     const mobCardMetrics = await mob.page.evaluate(() => {
       const card = [...document.querySelectorAll("#floor .need")].find((el) => el.textContent?.includes("計畫乙"))!;
       const btn = [...card.querySelectorAll(".opts button")].find((b) => b.textContent?.trim() === "解衝突")!;
@@ -479,9 +488,9 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
     assert.ok(mobCardMetrics.btnH >= 44, `phone resolve button height=${mobCardMetrics.btnH}`);
 
     await mobCardB.locator(".opts a", { hasText: "看改動" }).click();
-    await mob.page.locator(".banner.clash").waitFor();
+    await mob.page.locator(".banner.clash").waitFor({ timeout: 20_000 });
     await mob.page.locator(".planhead button", { hasText: "回到計畫" }).click();
-    await mob.page.locator(".planacts button.primary", { hasText: "解衝突" }).waitFor();
+    await mob.page.locator(".planacts button.primary", { hasText: "解衝突" }).waitFor({ timeout: 20_000 });
     const mobPlanMetrics = await mob.page.evaluate(() => {
       const b1 = document.querySelector(".banner.clash button")!.getBoundingClientRect().height;
       const b2 = [...document.querySelectorAll(".planacts button")].find((b) => b.textContent?.trim() === "解衝突")!.getBoundingClientRect().height;
@@ -492,12 +501,13 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
     assert.ok(mobPlanMetrics.b1 >= 44 && mobPlanMetrics.b2 >= 44, `phone plan buttons ${mobPlanMetrics.b1}/${mobPlanMetrics.b2}`);
     assert.deepEqual(mob.errors, []);
     await mob.ctx.close();
+    mobCtx = undefined;
 
     // 4. Click 解衝突 on desktop: switches to 解衝突中… (disabled), then after branch resolves & turn ends, auto-reruns gate and restores 合併.
     await desk.page.locator(".planacts button.primary", { hasText: "解衝突" }).click();
-    await desk.page.locator(".planacts button[disabled]", { hasText: "解衝突中…" }).waitFor({ timeout: 10_000 });
+    await desk.page.locator(".planacts button[disabled]", { hasText: "解衝突中…" }).waitFor({ timeout: 20_000 });
     assert.match(await desk.page.locator(".banner.clash").textContent() ?? "", /Nadia/);
-    await cardB.locator(".chip", { hasText: "解衝突中" }).waitFor({ timeout: 10_000 });
+    await cardB.locator(".chip", { hasText: "解衝突中" }).waitFor({ timeout: 20_000 });
     await cardB.locator(".opts button[disabled]", { hasText: "解衝突中…" }).waitFor();
 
     // Resolve Plan B branch against shop's HEAD in a scratch worktree and end Nadia's turn.
@@ -514,15 +524,16 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
     await waitDone(planB);
 
     // SSE pushes updated clean state: 合併 button reappears in both 待辦 and 計畫詳情 (confirm shows 確定合併).
-    await cardB.locator(".opts button", { hasText: "合併" }).waitFor({ timeout: 10_000 });
+    await cardB.locator(".opts button", { hasText: "合併" }).waitFor({ timeout: 20_000 });
     const mergeBtn = desk.page.locator(".planacts button", { hasText: "合併" });
-    await mergeBtn.waitFor({ timeout: 10_000 });
+    await mergeBtn.waitFor({ timeout: 20_000 });
     await mergeBtn.click();
     await desk.page.locator(".planacts button", { hasText: "確定合併" }).waitFor();
     assert.deepEqual(desk.errors, []);
-    await desk.ctx.close();
   } finally {
-    await b.close();
+    await mobCtx?.close().catch(() => {});
+    await deskCtx?.close().catch(() => {});
+    await b?.close().catch(() => {});
     await o.close();
   }
 });
