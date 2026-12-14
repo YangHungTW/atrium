@@ -836,4 +836,8 @@ export interface Skill {
   body: string;
   by: string;
   at: number;
+  /** One the office comes with (builtin-tools.ts): kept in no store, never removed or rewritten, only turned off. */
+  builtin?: boolean;
+  /** Turned off by the user: agents are not told it exists, and read_skill does not give it. */
+  off?: boolean;
 }

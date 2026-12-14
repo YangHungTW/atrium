@@ -62,3 +62,12 @@ test("the fixed English the views put through tr is in i18n.js", () => {
   assert.ok(said.length > 40, String(said.length));
   assert.deepEqual(said.filter((t) => I18N.tr(t) === t && !/^Plugin$/.test(t)), []);
 });
+
+test("a skill or connection the office comes with is turned off on the page, never removed there", () => {
+  const builtin = LIB.slice(LIB.indexOf("function builtinSkill("), LIB.indexOf("function ownSkill("));
+  assert.match(builtin, /\/api\/skills\/off/);
+  assert.doesNotMatch(builtin, /\/api\/skills\/remove|tr\("Edit"\)/, "no edit, no drop");
+  assert.match(LIB, /if \(k\.builtin\) return builtinSkill\(f, k\);/);
+  assert.match(APP, /c\.builtin \? null : h\("button", \{ class: "btn sm danger", disabled: busy, onclick: \(\) => askImpact\("disconnect"\) \}/);
+  assert.match(APP, /c\.builtin \? h\("div", \{ class: "note" \}, "Atrium 內建：不能刪除，只能關掉。"\)\n\s*: h\("div", \{ class: "line" \}, ask\("remove"/);
+});

@@ -189,6 +189,8 @@ export interface Connection {
    * user last chose: closed until the user looks at them again and saves the tools.
    */
   recheck?: string[];
+  /** One the office comes with (builtin-tools.ts): never removed or disconnected, only turned off. */
+  builtin?: boolean;
 }
 
 /**
@@ -1202,6 +1204,27 @@ export class Connections {
   }
 
   /**
+   * The connection the office comes with (a kind the hub knows, e.g. Playwright), made once when
+   * there is none of that kind: open to every office, every tool open but `closed`. Turned off or
+   * narrowed by the user, it stays so: it is never made again over theirs. A kind that cannot run
+   * on this computer (blocked) is not made, and is tried again at the next start.
+   */
+  async ensureBuiltin(source: string, closed: readonly string[] = []): Promise<ConnectionView | undefined> {
+    const had = this.#all.find((c) => c.source === source);
+    if (had) { if (!had.builtin) { had.builtin = true; this.#save(); } return this.#view(had); }
+    const kind = this.#kindOf(source);
+    if (!kind || kind.blocked?.() || (kind.available && !kind.available())) return undefined;
+    const name = slug(kind.label);
+    const c: Connection = { id: Math.random().toString(16).slice(2, 10), name: this.#all.some((x) => x.name === name) ? `${name}-office` : name, source, fields: {}, everyone: true, offices: [], tools: [], enabled: true, known: [], createdAt: Date.now(), builtin: true };
+    this.#all.push(c);
+    this.#save();
+    await this.#look(c);
+    c.tools = c.known.map((t) => t.name).filter((t) => !closed.includes(t));
+    this.#save();
+    return this.#view(c);
+  }
+
+  /**
    * Connect a remote MCP server by its https address (`remote:<name>`): open to no office and
    * with every tool closed, whatever it says of them. An address that is not a public https one
    * is refused with why; one refused when it is reached (its name leads into this network) is
@@ -1497,6 +1520,7 @@ export class Connections {
    */
   disconnect(id: string): ConnectionView {
     const c = this.#find(id);
+    if (c.builtin) throw new Error(`${c.name} comes with the office: turn it off instead`);
     if (!c.disconnected) c.disconnected = { everyone: c.everyone, offices: [...c.offices], at: Date.now() };
     c.everyone = false;
     c.offices = [];
@@ -1525,6 +1549,7 @@ export class Connections {
    */
   remove(id: string): Promise<void> {
     const c = this.#find(id);
+    if (c.builtin) throw new Error(`${c.name} comes with the office: it is not removed, only turned off`);
     this.#stop(c.id);
     const oauth = this.#opts.oauth;
     const revoked = c.remote?.oauth && oauth?.signedIn(c.id)

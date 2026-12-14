@@ -132,6 +132,37 @@ test("skills: written once, listed in every briefing, read through the office", 
   assert.deepEqual(hub.skills, []);
 });
 
+test("a skill the office comes with: listed and read like any, never rewritten or removed, only turned off", async () => {
+  const root = tmp("atrium-projects-");
+  mkdirSync(join(root, "shop"), { recursive: true });
+  const adapters: Fake[] = [], store = new Store(":memory:");
+  const builtin = { name: "webwright", description: "Scripted browser work.", body: "Use the browser.", by: "Microsoft (Webwright)", at: 0, builtin: true };
+  const hub = new Hub({ store, projectsRoot: root, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", builtinSkills: () => [builtin], readDirs: ["/tmp/runs"], createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  hub.saveSkill({ name: "mail-triage", description: "Sort the inbox.", body: "Skip newsletters." });
+  assert.deepEqual(hub.skills.map((k) => [k.name, !!k.builtin, !!k.off]), [["webwright", true, false], ["mail-triage", false, false]]);
+  assert.equal(hub.readSkill("webwright"), "# webwright\nScripted browser work.\n\nUse the browser.");
+  assert.throws(() => hub.removeSkill("webwright"), /comes with the office: it is not removed, only turned off/);
+  assert.throws(() => hub.saveSkill({ name: "webwright", description: "Mine.", body: "x" }), /comes with the office: it is not rewritten/);
+  assert.equal(store.get("skills") instanceof Array && (store.get("skills") as any[]).some((k) => k.name === "webwright"), false, "kept in no store: a newer hub brings its newer text");
+
+  const w = await hub.hire({ platform: "claude", cwd: "shop", name: "Wim" });
+  assert.ok(adapters[0].started?.readDirs?.includes("/tmp/runs"), "agents may read what the office's tools write");
+  hub.setSkillOff("webwright", true);
+  hub.setSkillOff("mail-triage", true);
+  assert.deepEqual(hub.skills.map((k) => [k.name, !!k.off]), [["webwright", true], ["mail-triage", true]]);
+  assert.match(hub.readSkill("webwright"), /turned off by the user/);
+  assert.match(hub.readSkill("mail-triage"), /turned off by the user/);
+  hub.setSkillOff("mail-triage", false);
+  hub.assign({ assigneeId: w.id, title: "look" });
+  await tick();
+  assert.match(adapters[0].prompts[0], /- mail-triage: Sort the inbox\./);
+  assert.doesNotMatch(adapters[0].prompts[0], /webwright/, "a skill turned off is told to nobody");
+  assert.throws(() => hub.setSkillOff("nope", true), /no skill nope/);
+  // Turned off, it stays so after the hub starts again.
+  const again = new Hub({ store, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", builtinSkills: () => [builtin], createAdapter: (p) => new Fake(p) });
+  assert.equal(again.skills.find((k) => k.name === "webwright")?.off, true);
+});
+
 test("a post: a goal and no project; its holder is hired when work comes, works alone in the post's folder, and leaves when it is quiet", async () => {
   const { hub, adapters, posts } = company();
   const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });

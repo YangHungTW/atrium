@@ -19,6 +19,7 @@ export interface Connector {
 export const CONNECTORS: Record<string, Connector> = {
   notion: { pkg: "@notionhq/notion-mcp-server", bin: "bin/cli.mjs" },
   gmail: { pkg: "@dev-hitesh-gupta/gmail-mcp-server", bin: "dist/index.js" },
+  playwright: { pkg: "@playwright/mcp", bin: "cli.js" },
 };
 
 /** Where each connector's package.json and package-lock.json are kept: in this repository. */

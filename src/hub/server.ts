@@ -12,7 +12,7 @@ import { Push, checkSubscription, pushNew } from "./push.ts";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { createReadStream, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir, hostname, networkInterfaces } from "node:os";
@@ -45,6 +45,7 @@ import { safeFetch } from "./safe-net.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
 import type { Platform, Task } from "../core/types.ts";
 import { withStages } from "../core/stages.ts";
+import { PLAYWRIGHT_CLOSED, PLAYWRIGHT_SOURCE, WEBWRIGHT, ensureWebwright, playwrightKind, playwrightOut, webwrightReady, webwrightRuns, webwrightSkill } from "./builtin-tools.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = resolve(here, "..");
@@ -366,6 +367,8 @@ export interface HubHttpDeps {
   connections?: Connections;
   /** The plugins added, and adding one (from GitHub or a folder of this Mac). */
   plugins?: Plugins;
+  /** A skill the office comes with was turned on again: what it runs with is made ready (Webwright's Python). */
+  skillOn?: (name: string) => void;
   mcpFile?: () => { everyone: Record<string, unknown>; posts: Record<string, unknown> };
   mcpPath?: string;
   relisten?: () => void;
@@ -1187,6 +1190,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (name === "read") return json(res, 200, { read: hub.markRead(body.ids), before: hub.readBefore });
       if (name === "routines" && id === "run") { hub.runRoutines(new Date(), String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
       if (name === "memory") { hub.setMemory(String(body.scope ?? ""), String(body.text ?? "")); return json(res, 200, memoryView()); }
+      if (name === "skills" && id === "off") { hub.setSkillOff(String(body.name ?? ""), body.off === true); if (body.off !== true) deps.skillOn?.(String(body.name ?? "")); return json(res, 200, memoryView()); }
       if (name === "skills" && id === "remove") { hub.removeSkill(String(body.name ?? "")); return json(res, 200, memoryView()); }
       if (name === "skills") { hub.saveSkill({ name: body.name, description: body.description, body: body.body }); return json(res, 200, memoryView()); }
       if (name === "routines" && id === "remove") { hub.removeRoutine(String(body.id ?? "")); return json(res, 200, { routines: hub.routines }); }
@@ -1371,14 +1375,21 @@ function startMain(): void {
   const oauth = new OAuth({ secrets, log: (line) => console.log(line), redirects: CALLBACKS });
   const google = new Google({ secrets, callbacks: CALLBACKS, fetch: safeFetch, oauth: { headers: (id, url) => oauth.headers(id, url), renew: (id, used) => oauth.renew(id, used) } });
   const PROXIES = proxiesOf(process.env.ATRIUM_PROXIES);
-  const connections = new Connections({ store, kinds: kinds(DATA_DIR), oauth, google, onePassword, offsiteOAuth: () => offsiteOAuth({ open: login.open, proxies: PROXIES.size > 0, publicCallback: CALLBACKS.some((u) => u.startsWith("https://")) }), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
+  const connections = new Connections({ store, kinds: [...kinds(DATA_DIR), playwrightKind(DATA_DIR)], oauth, google, onePassword, offsiteOAuth: () => offsiteOAuth({ open: login.open, proxies: PROXIES.size > 0, publicCallback: CALLBACKS.some((u) => u.startsWith("https://")) }), file: () => { const f = mcpFile(); return { ...f.everyone, ...f.posts } as Record<string, Launch>; }, isGroup: (id) => Boolean(hub.offices.find((o) => o.id === id)?.group) });
 
+  // Why installing Webwright's Python failed, while it has not been installed since.
+  let webwrightError: string | undefined;
+  for (const d of [playwrightOut(DATA_DIR), webwrightRuns(DATA_DIR)]) mkdirSync(d, { recursive: true });
   const hub = new Hub({
     store,
     uploads,
     connections: (officeId) => connections.briefing(officeId),
     // The skills added from plugins: an office is given those of the plugins whose connections are open to it.
     pluginSkills: (officeId) => plugins.skills(officeId),
+    // The browser skill the office comes with: turned off on the skills page, never removed.
+    builtinSkills: () => [webwrightSkill(DATA_DIR, { ready: webwrightReady(DATA_DIR), error: webwrightError })],
+    // What the office's browser tools write, for agents to read: the Playwright connection's snapshots, Webwright's runs.
+    readDirs: [playwrightOut(DATA_DIR), webwrightRuns(DATA_DIR)],
     reach: (officeId) => connections.for(officeId).map((c) => c.name),
     authErrors: () => connections.authErrors,
     hubUrl,
@@ -1403,6 +1414,13 @@ function startMain(): void {
     turnsSurviveRestart: true,
     unsupported: UNSUPPORTED,
   });
+
+  // The browser tools the office comes with, made ready in the background: the Playwright
+  // connection is made once (then the user's, to turn off), Webwright's Python installed unless
+  // its skill is turned off. Neither holds up the hub, and either is tried again at the next start.
+  void connections.ensureBuiltin(PLAYWRIGHT_SOURCE, PLAYWRIGHT_CLOSED).catch((err) => console.log(`[playwright] not set up: ${err?.message ?? err}`));
+  const readyWebwright = () => void ensureWebwright(DATA_DIR, { log: (line) => console.log(line) }).then(() => { webwrightError = undefined; }, (err) => { webwrightError = String(err?.message ?? err).slice(0, 300); console.log(`[webwright] not installed: ${webwrightError}`); });
+  if (!hub.skills.find((k) => k.name === WEBWRIGHT)?.off) readyWebwright();
 
   /** Letting other computers in, or no longer: listen where that now calls for, without stopping the office. */
   function relisten(): void {
@@ -1433,7 +1451,7 @@ function startMain(): void {
   // Web Push: its key and the browsers that subscribed are kept in the store. ATRIUM_PUSH_SUBJECT: the
   // mailto: or https: the push services may write to about the hub's requests (a generic one if unset).
   const push = new Push({ store, subject: process.env.ATRIUM_PUSH_SUBJECT || undefined });
-  const server = createHubHttpServer({ hub, login, twoStepFirst: true, httpsOnly: true, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, mcpFile, mcpPath: MCP_FILE, relisten, proxies: PROXIES, oauth, callbacks: CALLBACKS, restart: { label: launchdLabel(), stop }, push,
+  const server = createHubHttpServer({ hub, login, twoStepFirst: true, httpsOnly: true, uploads, hosts: HOSTS, hubUrl, port: PORT, terminals, connections, plugins, skillOn: (name) => { if (name === WEBWRIGHT) readyWebwright(); }, mcpFile, mcpPath: MCP_FILE, relisten, proxies: PROXIES, oauth, callbacks: CALLBACKS, restart: { label: launchdLabel(), stop }, push,
     // A one-time code reaches this computer's browser only: in the URL it is opened at.
     openHere });
 

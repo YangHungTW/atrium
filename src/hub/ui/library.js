@@ -99,12 +99,20 @@ export function library(page) {
     el.addEventListener("toggle", () => (el.open ? unfolded.add(key) : unfolded.delete(key)));
     return el;
   }
+  // A skill the office comes with: read-only, never removed, only turned off (agents are then not told of it).
+  function builtinSkill(f, k) {
+    const flip = (off) => act("/api/skills/off", { name: k.name, off }, off ? "停用了" : "啟用了", f);
+    return fold(k.name, [h("b", {}, k.name), st("內建"), k.off ? st("停用", "bad") : null, note(k.description)],
+      note(`${k.by}・Atrium 內建：不能刪除，只能停用。停用後 agent 不會知道有這個 skill。`), h("pre", {}, k.body),
+      line(k.off ? btn("啟用", () => flip(false), "primary") : btn("停用", () => flip(true))));
+  }
   function ownSkill(f, k) {
+    if (k.builtin) return builtinSkill(f, k);
     if (f.editing === k.name) return h("div", { class: "conn" }, h("h3", {}, k.name), skillForm(f, k));
-    return fold(k.name, [h("b", {}, k.name), note(k.description)],
+    return fold(k.name, [h("b", {}, k.name), k.off ? st("停用", "bad") : null, note(k.description)],
       note(`${tr(`written by ${k.by}`)}・${ago(k.at)}`), h("pre", {}, k.body),
       line(confirmIn(f, `drop:${k.name}`, `確定移除 ${k.name}`, () => act("/api/skills/remove", { name: k.name }, "移除了", f))
-        ?? [btn(tr("Edit"), () => { f.editing = k.name; render(); }), btn(tr("Drop"), () => askIn(f, `drop:${k.name}`), "danger")]));
+        ?? [btn(tr("Edit"), () => { f.editing = k.name; render(); }), btn(k.off ? "啟用" : "停用", () => act("/api/skills/off", { name: k.name, off: !k.off }, k.off ? "啟用了" : "停用了", f)), btn(tr("Drop"), () => askIn(f, `drop:${k.name}`), "danger")]));
   }
   function theirSkill(k) {
     const from = k.from, path = h("code", {}, from.path);
