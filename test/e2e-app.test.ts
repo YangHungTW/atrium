@@ -282,3 +282,107 @@ test("live terminal at 1440, 1024 and 390: xterm stays inside .termhost when foc
     await o.close();
   }
 });
+
+test("/app's columns at each width: the front desk the widest, then 待辦, then 工作中; nothing slides sideways", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  try {
+    // A lead with a long name: on the narrow 工作中 column its name, its chip and its time share one row.
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    await o.hub.hire({ platform: "claude", role: "manager", name: "Bartholomew-Maximilian Featherstonehaugh", office: shop.id, cwd: o.shop });
+    const at = async (width: number, height: number, phone = false) => {
+      const page = await (await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) })).newPage();
+      const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
+      assert.equal(r.status(), 200, await r.text());
+      return page;
+    };
+    const open = async (page: any, hash: string) => { await page.goto(`${o.url}/app${hash}`); await page.waitForLoadState("networkidle"); await page.locator("#floorhead h2").waitFor({ state: "attached" }); }; // a phone hides the head, not the page
+    // The columns' widths, which tab the page says it shows, and whatever is wider than its box (the page or a column).
+    const measure = (page: any) => page.evaluate(() => {
+      const w = (s: string) => document.querySelector(s)!.getBoundingClientRect().width;
+      const over = [document.documentElement, ...document.querySelectorAll(".floor, .focus, .right, .col-body")]
+        .filter((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1).map((e) => e === document.documentElement ? "page" : e.className);
+      return { tab: document.getElementById("app")!.dataset.tab, floor: w(".floor"), focus: w(".focus"), right: w(".right"), over };
+    });
+
+    for (const [width, height, floor, focus, right] of [[1280, 800, 280, 568, 360], [1440, 900, 288, 677, 403], [1920, 1080, 340, 988, 520]]) {
+      await t.test(`${width}×${height}, 工作中: 前臺 ${focus} > 待辦 ${right} > 工作中 ${floor}`, async () => {
+        const page = await at(width, height);
+        await open(page, "#board");
+        const m = await measure(page);
+        assert.equal(m.tab, "board");
+        assert.ok(m.focus > m.right && m.right > m.floor, JSON.stringify(m));
+        for (const [k, want] of [["floor", floor], ["focus", focus], ["right", right]] as const) assert.ok(Math.abs(m[k] - want) <= 2, `${k}: ${m[k]}, not ${want}`);
+        assert.ok(m.floor >= 278, "工作中 keeps room for its cards");
+        assert.deepEqual(m.over, [], "nothing wider than its box");
+        if (width < 1920) {
+          // The person's card: the name (all of it, the chip too) ends before the time on its right begins.
+          const quiet = page.locator(".quietbtn");
+          if (await quiet.count()) await quiet.first().click();
+          await page.locator(".node", { hasText: "Bartholomew" }).waitFor();
+          const cards = await page.evaluate(() => [...document.querySelectorAll(".floor .node")].map((n) => {
+            const nm = n.querySelector(".nm")!, ro = n.querySelector(":scope > .ro"), chip = nm.querySelector(".chip");
+            const right = Math.max(nm.getBoundingClientRect().right, ...[...nm.querySelectorAll("*")].map((e) => e.getBoundingClientRect().right));
+            return { name: n.textContent, right, ro: ro?.getBoundingClientRect().left ?? null, chip: chip?.getBoundingClientRect().width ?? null, nmScroll: nm.scrollWidth - nm.clientWidth };
+          }));
+          const lead = cards.find((c) => c.name!.includes("Bartholomew"))!;
+          assert.ok(lead.ro !== null && lead.chip! > 20, `the lead shows its chip and its time: ${JSON.stringify(lead)}`);
+          for (const c of cards) if (c.ro !== null) assert.ok(c.right <= c.ro + 0.5, `${width}px: the name runs over the time by ${c.right - c.ro}px: ${JSON.stringify(c)}`);
+        }
+        await page.context().close();
+      });
+    }
+
+    await t.test("1440×900: another tab gives the floor its width back, and 工作中 takes the narrow one again", async () => {
+      const page = await at(1440, 900);
+      await open(page, "#board");
+      const board = await measure(page);
+      for (const tab of ["plan", "docs", "set"]) {
+        await page.locator(`#nav button[data-tab="${tab}"]`).click();
+        await page.waitForFunction((k: string) => document.getElementById("app")!.dataset.tab === k, tab);
+        const m = await measure(page);
+        assert.ok(m.floor >= 500 && m.floor > board.floor + 150, `${tab}: the floor ${m.floor}`);
+        assert.ok(Math.abs(m.focus - 520) <= 2 && Math.abs(m.right - 340) <= 2, `${tab}: ${JSON.stringify(m)}`);
+        assert.deepEqual(m.over, [], `${tab}: nothing wider than its box`);
+      }
+      await page.locator('#nav button[data-tab="board"]').click();
+      await page.waitForFunction(() => document.getElementById("app")!.dataset.tab === "board");
+      const back = await measure(page);
+      assert.ok(back.focus > back.right && back.right > back.floor, JSON.stringify(back));
+      assert.ok(Math.abs(back.floor - board.floor) <= 2, "the same as before");
+      await page.context().close();
+    });
+
+    await t.test("1024×768: the floor and 待辦 side by side, the front desk a tab in the bar and its sheet out of sight", async () => {
+      const page = await at(1024, 768);
+      await open(page, "#board");
+      const m = await measure(page);
+      assert.ok(await page.locator('#nav button[data-tab="chat"]').isVisible(), "前台 in the bar");
+      assert.ok(Math.abs(m.right - 320) <= 2 && Math.abs(m.floor - (1024 - 72 - 320)) <= 2, JSON.stringify(m));
+      const sheet = await page.evaluate(() => ({ open: document.getElementById("focus")!.classList.contains("open"), left: document.getElementById("focus")!.getBoundingClientRect().left }));
+      assert.ok(!sheet.open && sheet.left >= 1024, `the sheet waits off the right edge: ${JSON.stringify(sheet)}`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
+      await page.context().close();
+    });
+
+    await t.test("390×844: one column, no sideways scroll, every tab at the bottom 44px or more", async () => {
+      const page = await at(390, 844, true);
+      await open(page, "#board");
+      const m = await page.evaluate(() => ({
+        scroll: document.documentElement.scrollWidth,
+        floor: document.querySelector(".floor")!.getBoundingClientRect().width,
+        hidden: [".nav", ".right"].map((s) => getComputedStyle(document.querySelector(s)!).display),
+        tabs: [...document.querySelectorAll("#tabbar button, #tabbar a")].map((e) => e.getBoundingClientRect().height),
+      }));
+      assert.ok(m.scroll <= 390, `scrollWidth ${m.scroll}`);
+      assert.equal(Math.round(m.floor), 390, "the floor is the screen's width");
+      assert.deepEqual(m.hidden, ["none", "none"]);
+      assert.ok(m.tabs.length >= 7 && m.tabs.every((x: number) => x >= 44), `tab heights ${m.tabs}`);
+      await page.context().close();
+    });
+  } finally {
+    await b.close();
+    await o.close();
+  }
+});

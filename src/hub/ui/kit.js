@@ -92,7 +92,7 @@ export function room(card, { beats = [], fresh = false, now = Date.now(), onopen
     plan ? h("div", { style: "margin-top:9px" }, segments(plan)) : null,
     h("div", { style: "margin:8px 0 4px" }, ecg(beats.length ? beats : [0])),
     leads.length ? h("div", { style: "margin-top:6px" }, leads.map((m) => person(m, { now, onopen }))) : null,
-    rest.length ? h("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;margin-top:8px" }, rest.map((m) => person(m, { now, onopen }))) : null,
+    rest.length ? h("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:8px;margin-top:8px" }, rest.map((m) => person(m, { now, onopen }))) : null,
     !card.members.length ? h("div", { class: "ro", style: "margin-top:6px" }, "還沒有人") : null);
 }
 

@@ -445,3 +445,35 @@ test("live terminal: no bare .focus rule clashes with xterm's own .focus; tappin
   for (const [k, code] of [["1", 49], ["2", 50], ["3", 51]] as const) assert.ok(APP.includes(`["${k}", [${code}]]`), `key ${k} in TERM_KEYS`);
   assert.match(css, /@media \(max-width: 760px\)[\s\S]*\.termkeys \.btn\.sm \{ min-height: 44px;/, "phone key buttons stay 44px high");
 });
+
+test("wide, the front desk has the most room, 待辦 the next, 工作中 the least; other tabs get the floor back", () => {
+  const cols = "72px clamp(280px, 20%, 340px) minmax(0, 1fr) clamp(360px, 28%, 520px)";
+  assert.ok(APP.includes(`.app { display: grid; grid-template-columns: ${cols}; position: fixed;`), "工作中 | 前臺 | 待辦, in that order");
+  // What the columns come to at the usual widths (clamp's % is of the whole page, the front desk takes what is left).
+  const clamp = (min: number, pct: number, max: number, w: number) => Math.min(max, Math.max(min, (w * pct) / 100));
+  for (const w of [1280, 1440, 1920]) {
+    const board = clamp(280, 20, 340, w), needs = clamp(360, 28, 520, w), desk = w - 72 - board - needs;
+    assert.ok(desk > needs && needs > board, `${w}px: 前臺 ${desk} > 待辦 ${needs} > 工作中 ${board}`);
+  }
+  // render() names the tab; at 1280 and up a tab other than 工作中 (or the front desk's) has the wide floor, reading its own.
+  assert.match(APP, /\$\("app"\)\.dataset\.tab = S\.tab;/);
+  const wide = APP.slice(APP.indexOf("@media (min-width: 1280px) {"), APP.indexOf("@media (max-width: 1279px) {"));
+  assert.match(wide, /  \.app:not\(\.reading\):not\(\[data-tab="board"\]\):not\(\[data-tab="chat"\]\) \{ grid-template-columns: 72px minmax\(0, 1fr\) minmax\(420px, 520px\) 340px; \}/);
+  assert.match(APP, /\.app\.reading \{ grid-template-columns: 72px 0 minmax\(0, 1fr\) 0; \}/);
+  // A narrow floor: its head wraps, the cards fit, a long name ends in "…"; the conversation keeps its own padding.
+  assert.match(wide, /  \.floor > \.col-head \{ flex-wrap: wrap; padding: 10px 14px; gap: 6px 10px; \}/);
+  assert.match(wide, /  \.floor > \.col-body:not\(\.talk\) \{ padding: 12px 14px; \}/);
+  assert.doesNotMatch(APP, /\.floor \.composer/);
+  assert.match(APP, /\.msg \{ display: flex; gap: 10px; align-items: flex-start; max-width: min\(92%, 760px\); \}/);
+  assert.match(file("ui/kit.js"), /grid-template-columns:repeat\(auto-fill,minmax\(min\(100%,240px\),1fr\)\)/);
+  assert.match(file("ui/theme.css"), /\.node \{[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto;/);
+  assert.match(file("ui/theme.css"), /\.hud-name \{[^}]*min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/);
+  // A person's card: a long name ends in "…" and its chip keeps its size, inside the name's box, so the time beside it stays clear.
+  assert.match(file("ui/theme.css"), /\.node \.nm \{[^}]*min-width: 0; overflow: hidden; \}/);
+  assert.match(file("ui/theme.css"), /\.node \.nm > span:first-child \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/);
+  assert.match(file("ui/theme.css"), /\.node \.nm \.chip \{ flex: none; \}/);
+  // Narrower and on a phone, nothing changed.
+  assert.match(APP, /@media \(max-width: 1279px\) \{\n  \.app \{ grid-template-columns: 72px minmax\(0, 1fr\) 320px; \}/);
+  assert.match(APP, /@media \(max-width: 760px\) \{\n  \.app \{ grid-template-columns: minmax\(0, 1fr\); grid-template-rows: auto minmax\(0, 1fr\) auto; \}/);
+  assert.match(APP, / \.chat \{ padding: 14px; \} \.msg \{ max-width: 100%; \}/, "a phone's conversation is the screen's width");
+});
