@@ -16,6 +16,7 @@ import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
+import { Terminals } from "../src/hub/term.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
@@ -37,19 +38,21 @@ function playwright(): any {
 class Fake implements AgentAdapter {
   platform: Platform;
   events = emitter<AgentEvent>();
-  constructor(platform: Platform) { this.platform = platform; }
+  #attach?: () => { argv: string[]; env: Record<string, string> };
+  constructor(platform: Platform, attach?: () => { argv: string[]; env: Record<string, string> }) { this.platform = platform; this.#attach = attach; }
   on(l: (e: AgentEvent) => void) { return this.events.on(l); }
   async start() { this.events.emit({ type: "status", status: "idle" }); }
   async prompt() {}
   async interrupt() {}
   answer() {}
+  attach() { return this.#attach?.(); }
   async stop() {}
 }
 
 const PASSWORD = "test-password-1";
 
 /** A hub with a project whose worker left a branch waiting, a routine's report that wants an answer, and nothing else. */
-async function office() {
+async function office(opts: { liveTerm?: boolean } = {}) {
   const dir = tmp("atrium-e2e-"), projects = join(dir, "p"), shop = join(projects, "shop");
   mkdirSync(shop, { recursive: true });
   const g = (...args: string[]) => git(shop, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
@@ -62,19 +65,29 @@ async function office() {
     id: "r1", title: "Routine: 看信", body: "b", createdBy: "routine", status: "done", assigneeId: "gone", assigneeName: "Yusuf", assigneeRole: "post", cwd: "/",
     createdAt: now - 60_000, updatedAt: now - 50_000, summary: "三封新信", report: { routineId: "r1", from: "信箱", summary: "房東問續約", tags: ["信箱"], needs: "回覆房東續約日期" },
   } as any);
+  if (opts.liveTerm) {
+    store.saveEmployee({
+      id: "e-menu", name: "Menu", role: "desk", gender: "female", seed: "menu", platform: "claude",
+      status: "idle", cwd: shop, officeId: "main", createdAt: now - 60_000, updatedAt: now - 60_000,
+    });
+  }
+  const menuAttach = opts.liveTerm
+    ? () => ({ argv: ["/bin/sh", "-c", 'printf "Choose an option:\\r\\n  1. Option A\\r\\n  2. Option B\\r\\n  3. Option C\\r\\n> "; exec cat'], env: {} })
+    : undefined;
   const uploads = new Uploads({ dir: join(dir, "up"), store });
-  const hub = new Hub({ store, uploads, projectsRoot: projects, postsRoot: join(dir, "posts"), docsRoot: join(dir, "docs"), hubUrl: "http://x", officeScript: "/dev/null", createAdapter: (p) => new Fake(p) });
+  const terminals = new Terminals();
+  const hub = new Hub({ store, uploads, projectsRoot: projects, postsRoot: join(dir, "posts"), docsRoot: join(dir, "docs"), hubUrl: "http://x", officeScript: "/dev/null", createAdapter: (p) => new Fake(p, menuAttach) });
   await hub.restore();
   hub.saveOffice({ name: "Shop", projects: ["shop"] });
   hub.updateSettings({ language: "zh-TW" });
   const login = new Login(join(dir, "login.json"));
   login.setPassword(PASSWORD);
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0 });
+  const server = createHubHttpServer({ hub, login, uploads, terminals, hosts, hubUrl: "http://127.0.0.1:0", port: 0 });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(url.slice(7));
-  return { hub, shop, url, store, close: () => new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); }) };
+  return { hub, shop, url, store, terminals, close: () => { terminals.closeAll(); return new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); }); } };
 }
 
 async function browser(t: TestContext) {
@@ -166,6 +179,104 @@ test("/app in a real browser: what is pressed is done, and still so after the pa
     });
 
     assert.deepEqual(errors, [], "no error on the page along the way");
+  } finally {
+    await b.close();
+    await o.close();
+  }
+});
+
+test("live terminal at 1440, 1024 and 390: xterm stays inside .termhost when focused, shows the 1/2/3 menu, keys send bytes, and tapping focuses it", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ liveTerm: true });
+  try {
+    for (const [width, height, phone] of [[1440, 900, false], [1024, 768, false], [390, 844, true]] as const) {
+      await t.test(`${width}×${height}${phone ? " (phone)" : ""}`, async () => {
+        const ctx = await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+        const page = await ctx.newPage();
+        const errors: string[] = [];
+        const sent: string[] = [];
+        page.on("pageerror", (e: Error) => errors.push(e.message));
+        page.on("request", (req: any) => {
+          if (req.method() === "POST" && req.url().endsWith("/api/term/in")) {
+            try { sent.push(Buffer.from(JSON.parse(req.postData() || "{}").data || "", "base64").toString("binary")); } catch {}
+          }
+        });
+        try {
+          const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
+          assert.equal(r.status(), 200, await r.text());
+          await page.goto(`${o.url}/app#board`, { waitUntil: "domcontentloaded" });
+          await page.waitForFunction(() => document.getElementById("boot")?.classList.contains("gone"), undefined, { timeout: 10_000 });
+          await page.locator('.node[data-id="e-menu"]').click();
+          if (phone) {
+            await page.getByRole("button", { name: "看 terminal" }).click();
+            await page.getByRole("button", { name: "即時" }).click();
+          }
+          await page.waitForFunction(() => document.getElementById("termstate")?.textContent === "即時，可以直接打字", undefined, { timeout: 10_000 });
+          await page.waitForFunction(() => (document.querySelector(".termhost .xterm-rows")?.textContent ?? "").includes("2. Option B"), undefined, { timeout: 10_000 });
+          // Wait for the drawer/sheet slide-in transition (.col.focus.open, 220ms) to finish before checking viewport bounds.
+          await page.waitForFunction(() => {
+            const r = document.getElementById("focus")!.getBoundingClientRect();
+            return r.left >= -1 && r.right <= window.innerWidth + 1 && r.top >= -1 && r.bottom <= window.innerHeight + 1;
+          }, undefined, { timeout: 5_000 });
+
+          const geom = () => page.evaluate(() => {
+            const host = document.querySelector(".termhost")!.getBoundingClientRect();
+            const scr = document.querySelector(".termhost .xterm-screen")!.getBoundingClientRect();
+            const xterm = document.querySelector(".termhost .terminal.xterm")!;
+            const rows = document.querySelectorAll(".termhost .xterm-rows > div").length;
+            const text = document.querySelector(".termhost .xterm-rows")?.textContent ?? "";
+            const keyHeights = [...document.querySelectorAll(".termkeys button")].map((e) => e.getBoundingClientRect().height);
+            return {
+              focused: xterm.classList.contains("focus"),
+              host: { left: host.left, right: host.right, top: host.top, bottom: host.bottom, width: host.width, height: host.height },
+              scr: { left: scr.left, right: scr.right, top: scr.top, bottom: scr.bottom, width: scr.width, height: scr.height },
+              rows, text, keyHeights,
+              scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
+            };
+          });
+
+          const g = await geom();
+          assert.ok(g.focused, "xterm itself has .focus class (which previously collided with side-panel .focus)");
+          assert.ok(g.scr.width > 0 && g.scr.height > 0, `xterm screen size: ${JSON.stringify(g.scr)}`);
+          assert.ok(g.scr.left >= g.host.left - 1 && g.scr.right <= g.host.right + 1 && g.scr.top >= g.host.top - 1 && g.scr.bottom <= g.host.bottom + 1,
+            `xterm screen must sit inside .termhost: scr=${JSON.stringify(g.scr)} host=${JSON.stringify(g.host)}`);
+          assert.ok(g.scr.left >= 0 && g.scr.right <= width + 1 && g.scr.top >= 0 && g.scr.bottom <= height + 1,
+            `xterm screen must sit inside viewport: ${JSON.stringify(g.scr)}`);
+          assert.ok(g.rows >= 10, `expected >= 10 visible terminal rows, got ${g.rows}`);
+          for (const opt of ["1. Option A", "2. Option B", "3. Option C"]) assert.ok(g.text.includes(opt), `missing "${opt}"`);
+          if (phone) assert.ok(g.keyHeights.length >= 9 && g.keyHeights.every((h: number) => h >= 44), `phone key heights: ${g.keyHeights}`);
+          assert.ok(g.scrollWidth <= g.innerWidth, `horizontal overflow: ${g.scrollWidth} > ${g.innerWidth}`);
+
+          // Pressing keys in .termkeys sends the expected escape / digit / enter bytes to /api/term/in.
+          for (const [label, want] of [["↓", "\x1b[B"], ["2", "2"], ["⏎", "\r"]] as const) {
+            const before = sent.length;
+            await Promise.all([
+              page.waitForResponse((res: any) => res.url().endsWith("/api/term/in") && res.status() === 200),
+              page.locator(".termkeys button", { hasText: new RegExp(`^${label}$`) }).click(),
+            ]);
+            assert.equal(sent.slice(before).join(""), want, `key ${label} bytes`);
+          }
+
+          // Blurring then clicking .termhost restores focus to .xterm-helper-textarea and keeps xterm visible.
+          await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+          await page.locator(".termhost").click();
+          const afterClick = await page.evaluate(() => ({
+            active: document.activeElement?.className ?? "",
+            scrollWidth: document.documentElement.scrollWidth,
+            innerWidth: window.innerWidth,
+          }));
+          assert.match(afterClick.active, /xterm-helper-textarea/, `expected xterm textarea focus, got "${afterClick.active}"`);
+          assert.ok(afterClick.scrollWidth <= afterClick.innerWidth, "no horizontal overflow after focusing terminal");
+          const g2 = await geom();
+          assert.ok(g2.scr.left >= g2.host.left - 1 && g2.scr.right <= g2.host.right + 1 && g2.scr.top >= g2.host.top - 1 && g2.scr.bottom <= g2.host.bottom + 1,
+            "xterm stays inside .termhost after click focus");
+          assert.deepEqual(errors, [], "no pageerror");
+        } finally {
+          await ctx.close();
+        }
+      });
+    }
   } finally {
     await b.close();
     await o.close();

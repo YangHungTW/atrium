@@ -157,7 +157,7 @@ test("/app names each of its files with its version, so that a browser that kept
 });
 
 test("a sheet on a phone ends where the screen does, and its title has the width", () => {
-  assert.match(APP, /\.focus \{ top: calc\(var\(--vv-top, 0px\) \+ 56px\); height: calc\(var\(--vvh, 100dvh\) - 56px\); width: 100%;/, "from 56px down to the end of what can be seen, the keyboard's edge when it is open");
+  assert.match(APP, /\.col\.focus \{ top: calc\(var\(--vv-top, 0px\) \+ 56px\); height: calc\(var\(--vvh, 100dvh\) - 56px\); width: 100%;/, "from 56px down to the end of what can be seen, the keyboard's edge when it is open");
   assert.doesNotMatch(APP, /class: "who-head" \}, h\("div", \{\}\)/, "an empty first column left the title the narrow one");
   assert.match(APP, /\.msg \.bub > \.ro \{ white-space: normal; overflow-wrap: anywhere; \}/, "a long title above an answer wraps");
 });
@@ -187,7 +187,7 @@ test("wide: the bar names only what is not on the screen; the middle rests on th
   assert.match(APP, /if \(!S\.focus && wide\.matches\) S\.focus = \{ kind: "chat", office: null, shown: 30, rest: true \};/);
   assert.match(APP, /const closeBtn = \(\) => \(S\.focus\?\.rest \? null :/, "the resting conversation is not closed");
   assert.match(APP, /focus: S\.focus && !S\.focus\.rest \?/, "nor is it a step of the history");
-  assert.match(APP, /\.focus \.x \{ display: inline-flex; \}/, "what else opens there closes, back to it");
+  assert.match(APP, /\.col\.focus \.x \{ display: inline-flex; \}/, "what else opens there closes, back to it");
 });
 
 test("an open question to the user is in the conversation, its answers as buttons that answer it", () => {
@@ -277,7 +277,7 @@ test("the page is held to what can be seen: zoom stays, the shell follows the vi
   assert.doesNotMatch(APP, /user-scalable=no|maximum-scale/);
   assert.match(APP, /html, body \{ height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; \}/);
   assert.match(APP, /\.app \{[^}]*position: fixed; left: 0; right: 0; top: var\(--vv-top, 0px\); height: var\(--vvh, 100dvh\); \}/);
-  assert.match(APP, /  \.focus \{ position: fixed; top: var\(--vv-top, 0px\); height: var\(--vvh, 100dvh\);/, "the sheet beside the floor too");
+  assert.match(APP, /  \.col\.focus \{ position: fixed; top: var\(--vv-top, 0px\); height: var\(--vvh, 100dvh\);/, "the sheet beside the floor too");
   // The front desk's tab: the filter stays, the conversation is the one thing that scrolls, the box stays at the bottom.
   assert.match(APP, /\.col-body\.talk \{ padding: 0; gap: 0; overflow: hidden; \} \.col-body\.talk > \.chathead \{[^}]*flex: none; \} \.col-body\.talk > \.chat \{ flex: 1; min-height: 0; \} #floordock \{ flex: none; \}/);
   assert.match(APP, /\.chat \{[^}]*overflow-y: auto; flex: 1; min-height: 0; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; \}/);
@@ -286,7 +286,7 @@ test("the page is held to what can be seen: zoom stays, the shell follows the vi
   assert.doesNotMatch(APP, /38vh|min-height: 132px/);
   // The keyboard open: no tab bar and nothing under the box; closed, the tab bar keeps the safe area.
   assert.match(APP, /\.kb-open \.tabbar \{ display: none; \}/);
-  assert.match(APP, /\.kb-open #floordock, \.kb-open \.focus \{ padding-bottom: 0; \}/);
+  assert.match(APP, /\.kb-open #floordock, \.kb-open \.col\.focus \{ padding-bottom: 0; \}/);
   assert.match(APP, /\.tabbar \{[^}]*padding: 6px 0 max\(8px, env\(safe-area-inset-bottom\)\);/);
   assert.match(APP, /trackViewport\(window, document, \(\) => phone\.matches \|\| matchMedia\("\(pointer: coarse\)"\)\.matches\);/);
 });
@@ -434,4 +434,14 @@ test("what is signed in on the Mac alone opens there in one press; Google offers
   assert.match(APP, /!D\.local && c\.offsite !== "ok" \? onTheMac\(D\) : null/, "on a connection's sign-in");
   assert.match(APP, /const away = \(e\) => \(!D\.local && e\.offsite[^\n]*onTheMac\(D\)\)/, "on the directory's cards");
   assert.match(APP, /connAct\("\/api\/connections\/google-client", \{ from: g\.path \}/);
+});
+
+test("live terminal: no bare .focus rule clashes with xterm's own .focus; tapping focuses it; 1/2/3 keys fit a phone", () => {
+  const css = APP.slice(APP.indexOf("<style>"), APP.indexOf("</style>")).replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(css, /(?<!\.col)\.focus\b/, "xterm puts .focus on .terminal.xterm: every rule for the side panel must qualify .col.focus");
+  assert.match(css, /\.termhost \{[^}]*min-height: 220px;/, "enough room for an interactive choice menu");
+  assert.match(APP, /h\("div", \{ class: "termhost", onclick: \(\) => term\.focus\(\) \}\)/, "tapping the terminal focuses xterm");
+  assert.match(APP, /\.composer, \.termhost"\)/, "tapping the terminal on a phone does not blur it first");
+  for (const [k, code] of [["1", 49], ["2", 50], ["3", 51]] as const) assert.ok(APP.includes(`["${k}", [${code}]]`), `key ${k} in TERM_KEYS`);
+  assert.match(css, /@media \(max-width: 760px\)[\s\S]*\.termkeys \.btn\.sm \{ min-height: 44px;/, "phone key buttons stay 44px high");
 });
