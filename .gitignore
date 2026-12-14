@@ -2,3 +2,4 @@ data/
 data-demo/
 node_modules/
 .DS_Store
+gpui-kit.d.ts
