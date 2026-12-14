@@ -70,7 +70,7 @@ function office(start: (input: Record<string, string>, to: SignInTo) => Promise<
   login.setOpen(true);
   const twoStep = bindTwoStep(login);
   const session = login.signIn("secret-pass-123", { code: twoStep.code() })!;
-  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "my-office.example"]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, proxies: new Set(["10.0.1.2"]) });
+  const server = createHubHttpServer({ localAuth: "trust", hub, login, uploads, hosts: new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "office.example"]), hubUrl: `http://127.0.0.1:${PORT}`, port: PORT, connections, proxies: new Set(["10.0.1.2"]) });
   return { server, connections, session, close: () => { connections.close(); store.close(); } };
 }
 
@@ -79,7 +79,7 @@ test("Sign in again from this Mac, the home network or outside (through the NAS)
   const w = office(() => { started++; return new Promise(() => {}); });
   try {
     const body = { source: "kind:line" };
-    const { out: wan, log } = await logged(() => ask(w.server, { path: "/api/connections/signin", from: NAS, host: "my-office.example", cookie: w.session, body, headers: { "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", "x-forwarded-host": "my-office.example" } }));
+    const { out: wan, log } = await logged(() => ask(w.server, { path: "/api/connections/signin", from: NAS, host: "office.example", cookie: w.session, body, headers: { "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", "x-forwarded-host": "office.example" } }));
     assert.equal(wan.status, 200, JSON.stringify(wan.json));
     await until(() => started === 1);
     assert.equal(wan.json.catalog[0].signIn.now.state, "running", "the page is told at once that it is under way");

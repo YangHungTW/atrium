@@ -174,12 +174,17 @@ test("docs: an agent shares what it wrote; it waits in 待辦 when asked to be l
   assert.throws(() => hub.commentDoc("~shop", "nope.html", "x"), /no such document/);
 });
 
-test("docs: the office comes with the skill write-doc (once: changed or removed, it stays so)", () => {
+test("docs: the office comes with the skill write-doc, never removed or rewritten, only turned off; an older hub's copy of it gives way", () => {
   const store = new Store(":memory:"), own = join(tmp("atrium-skill-"), "docs");
+  // What an older hub gave into the store once, and the user's own skill beside it.
+  store.set("skills", [{ name: "write-doc", description: "old", body: "old text", by: "Atrium", at: 1 }, { name: "mine", description: "Mine.", body: "x", by: "you", at: 2 }]);
   const make = () => new Hub({ store, docsRoot: own, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: () => { throw new Error("none"); } });
   const hub = make(), k = hub.skills.find((x) => x.name === "write-doc")!;
   assert.equal(k.by, "Atrium");
+  assert.equal(k.builtin, true);
   assert.ok(k.body.includes(`${own}/<project>/`) && /viewport/.test(k.body) && /390 px/.test(k.body) && /share_doc/.test(k.body));
-  hub.removeSkill("write-doc");
-  assert.ok(!make().skills.some((x) => x.name === "write-doc"), "not given again");
+  assert.deepEqual((store.get("skills") as any[]).map((x) => x.name), ["mine"], "the old copy is dropped from the store");
+  assert.throws(() => hub.removeSkill("write-doc"), /only turned off/);
+  hub.setSkillOff("write-doc", true);
+  assert.equal(make().skills.find((x) => x.name === "write-doc")?.off, true);
 });

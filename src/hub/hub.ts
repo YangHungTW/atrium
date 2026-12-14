@@ -403,8 +403,7 @@ export class Hub {
     }
     this.#memory = opts.store.get<Record<string, string>>("memory") ?? {};
     this.#skills = opts.store.get<Skill[]>("skills") ?? [];
-    // The office's own documents folder comes with the skill to write into it.
-    if (opts.docsRoot) this.#seedSkills();
+    this.#dropSeeded();
     this.#referrals = opts.store.get<Referral[]>("referrals") ?? [];
     this.#handoffs = opts.store.get<Handoff[]>("handoffs") ?? [];
     this.#answered = opts.store.get<Answered[]>("answered") ?? [];
@@ -549,23 +548,31 @@ export class Hub {
   // told which exist and reads one through the office before doing that kind of work.
 
   /**
-   * The skills the office comes with, given once: from then on they are the user's like any other,
-   * to change or to remove (a removed one is not given again).
+   * The skills the office comes with: write-doc (when it has a documents folder) and what the hub
+   * is given (builtinSkills). Kept in no store, so a newer hub brings their newer text; never
+   * removed or rewritten, only turned off. A user's own skill of the same name comes first.
    */
-  #seedSkills(): void {
-    const given = new Set(this.#opts.store.get<string[]>("skillsGiven") ?? []);
-    let changed = false;
-    for (const [name, description] of [["write-doc", "Writing a document for the user (a design, a flow, a wireframe, research): where it goes, its head, phone-first layout, diagrams, then share_doc."]] as const) {
-      if (given.has(name)) continue;
-      given.add(name);
-      if (this.#skills.some((k) => k.name === name)) continue;
-      const body = readFileSync(new URL(`./skills/${name}.md`, import.meta.url), "utf8").replaceAll("{{DOCS}}/<project>/", `${this.#opts.docsRoot}/<project>/`);
-      this.#skills = [...this.#skills, { name, description, body, by: "Atrium", at: Date.now() }].sort((a, b) => a.name.localeCompare(b.name));
-      changed = true;
-    }
-    if (!changed && given.size === (this.#opts.store.get<string[]>("skillsGiven") ?? []).length) return;
-    this.#opts.store.set("skillsGiven", [...given]);
-    if (changed) this.#opts.store.set("skills", this.#skills);
+  #writeDoc?: string;
+  #builtins(): Skill[] {
+    const docs = this.#opts.docsRoot;
+    const writeDoc: Skill[] = docs ? [{
+      name: "write-doc",
+      description: "Writing a document for the user (a design, a flow, a wireframe, research): where it goes, its head, phone-first layout, diagrams, then share_doc.",
+      body: (this.#writeDoc ??= readFileSync(new URL("./skills/write-doc.md", import.meta.url), "utf8").replaceAll("{{DOCS}}/<project>/", `${docs}/<project>/`)),
+      by: "Atrium",
+      at: 0,
+      builtin: true,
+    }] : [];
+    return [...writeDoc, ...(this.#opts.builtinSkills?.() ?? [])];
+  }
+
+  /** A copy of a skill the office comes with, given into the store by an older hub and never changed there: dropped, the skill itself takes its place. */
+  #dropSeeded(): void {
+    const names = new Set(this.#builtins().map((k) => k.name));
+    const kept = this.#skills.filter((k) => !(names.has(k.name) && k.by === "Atrium"));
+    if (kept.length === this.#skills.length) return;
+    this.#skills = kept;
+    this.#opts.store.set("skills", kept);
   }
 
   /** The skills turned off, by name: told to no agent and given by no read_skill until turned on again. */
@@ -576,7 +583,7 @@ export class Hub {
   /** The user's skills and those the office comes with, each marked when turned off. */
   get skills(): Skill[] {
     const off = this.#skillsOff, mine = new Set(this.#skills.map((k) => k.name));
-    const builtin = (this.#opts.builtinSkills?.() ?? []).filter((k) => !mine.has(k.name));
+    const builtin = (this.#builtins() ?? []).filter((k) => !mine.has(k.name));
     return [...builtin, ...this.#skills].map((k) => ({ ...k, ...(off.has(k.name) ? { off: true } : {}) }));
   }
 
@@ -601,7 +608,7 @@ export class Hub {
     if (!description) throw new Error("a skill needs one line saying when to use it");
     if (!body) throw new Error("a skill needs its steps");
     if (body.length > SKILL_MAX) throw new Error(`a skill holds at most ${SKILL_MAX} characters; this is ${body.length}`);
-    if (this.#opts.builtinSkills?.().some((k) => k.name === name)) throw new Error(`"${name}" comes with the office: it is not rewritten; give yours another name`);
+    if (this.#builtins().some((k) => k.name === name)) throw new Error(`"${name}" comes with the office: it is not rewritten; give yours another name`);
     const theirs = this.#opts.pluginSkills?.().find((k) => k.name === name);
     if (theirs) throw new Error(`"${name}" is a skill added from the plugin ${theirs.from.pluginName}: it is not replaced; give yours another name`);
     const skill: Skill = { name, description, body, by: input.by ?? "you", at: Date.now() };
@@ -611,7 +618,7 @@ export class Hub {
   }
 
   removeSkill(name: string): void {
-    if (this.#opts.builtinSkills?.().some((k) => k.name === name) && !this.#skills.some((k) => k.name === name)) throw new Error(`${name} comes with the office: it is not removed, only turned off`);
+    if (this.#builtins().some((k) => k.name === name) && !this.#skills.some((k) => k.name === name)) throw new Error(`${name} comes with the office: it is not removed, only turned off`);
     if (!this.#skills.some((k) => k.name === name)) throw new Error(`no skill ${name}`);
     this.#skills = this.#skills.filter((k) => k.name !== name);
     this.#opts.store.set("skills", this.#skills);

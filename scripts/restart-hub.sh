@@ -5,10 +5,16 @@
 # this one command happens while the hub is still up, where the user can answer it.
 #
 #   scripts/restart-hub.sh            restart now
-#   ATRIUM_LAUNCHD_LABEL=…            the launchd label (default com.example.atrium.hub)
+#   ATRIUM_LAUNCHD_LABEL=…            the launchd label (default: the one *.atrium.hub.plist in ~/Library/LaunchAgents)
 #   ATRIUM_HUB=http://127.0.0.1:4800  where the hub answers
 set -u
-label="${ATRIUM_LAUNCHD_LABEL:-com.example.atrium.hub}"
+label="${ATRIUM_LAUNCHD_LABEL:-}"
+if [ -z "$label" ]; then
+  # Each computer names its own (com.<who>.atrium.hub): the one plist of that kind there is taken.
+  set -- "$HOME"/Library/LaunchAgents/*.atrium.hub.plist
+  [ $# -eq 1 ] && [ -f "$1" ] || { echo "no single *.atrium.hub.plist in ~/Library/LaunchAgents: name it with ATRIUM_LAUNCHD_LABEL"; exit 1; }
+  label="$(basename "$1" .plist)"
+fi
 hub="${ATRIUM_HUB:-http://127.0.0.1:4800}"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 domain="gui/$(id -u)"

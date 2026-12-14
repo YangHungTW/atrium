@@ -1,6 +1,6 @@
 # Atrium
 
-The hub you may be working under runs from this checkout (launchd label `com.example.atrium.hub`).
+The hub you may be working under runs from this checkout (launchd label `com.<you>.atrium.hub`, the one `*.atrium.hub.plist` in `~/Library/LaunchAgents`).
 Pages (`src/hub/*.html`, `i18n.js`) are read from disk on every request: a change is live at once.
 Hub code (`src/hub/*.ts`) and changes to the launchd plist need a restart.
 
