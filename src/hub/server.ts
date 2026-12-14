@@ -37,7 +37,7 @@ import { Connections, SEES_IMAGES, offsiteOAuth, readMcpFile, imagesAsFiles, imp
 import { previewFolder } from "./plugin-folder.ts";
 import { Plugins, digestOf } from "./plugins.ts";
 import { makePrivate, privateDataDir, privateGmail } from "./perms.ts";
-import { callbackUrls, OAuth, SIGN_IN_MS } from "./oauth.ts";
+import { callbackUrls, MAC_ONLY_SIGN_IN, OAuth, SIGN_IN_MS } from "./oauth.ts";
 import { OnePassword } from "./onepassword.ts";
 import { Secrets } from "./secrets.ts";
 import { Google } from "./google.ts";
@@ -549,7 +549,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       try {
         ({ page } = await deps.oauth.begin({ connectionId: target.id, url: target.url, challenge: target.challenge, scopes: target.scopes, provider: target.provider, redirect: `${origin}/oauth/callback`, session: t.session, cookie }));
       } catch (err: any) {
-        return refuse(`the sign-in could not begin: ${err?.message ?? err}`, "The service's sign-in could not be begun. Look at the Connect page, then try again.");
+        const macOnly = String(err?.message ?? "").startsWith(MAC_ONLY_SIGN_IN);
+        return refuse(`the sign-in could not begin: ${err?.message ?? err}`, macOnly ? "這個服務只能在跑 Atrium 的那台 Mac 上登入：到那台 Mac 打開「連線」頁再登入。 This service signs in on the Mac that runs Atrium alone: open the Connect page on that Mac and sign in there." : "The service's sign-in could not be begun. Look at the Connect page, then try again.");
       }
       keep(signingIn, SIGN_IN_MS, sessionKey(cookie), { connectionId: target.id, session: t.session, away: t.away, origin, at: now(), back: t.back });
       res.writeHead(302, { location: page, "cache-control": "no-store", "set-cookie": `${OAUTH_COOKIE}=${cookie}; Path=/oauth/callback; Max-Age=${SIGN_IN_MS / 1000}; HttpOnly; SameSite=Lax${secure}` });

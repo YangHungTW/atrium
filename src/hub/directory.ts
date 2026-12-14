@@ -42,6 +42,8 @@ export interface Preset {
   /** Signed in with a token the user types on this computer (checked first), sent with `headers` on every request; otherwise with OAuth. */
   token?: "github";
   headers?: Record<string, string>;
+  /** Its sign-in comes back to the Mac alone (localhost): a redirect to the office's public address is refused at registration. */
+  macOnly?: true;
 }
 export const PRESETS = {
   notion: { label: "Notion", url: "https://mcp.notion.com/mcp", category: "docs", about: "Pages and databases" },
@@ -57,10 +59,11 @@ export const PRESETS = {
   todoist: { label: "Todoist", url: "https://ai.todoist.net/mcp", category: "projects", about: "Your tasks and projects" },
   airtable: { label: "Airtable", url: "https://mcp.airtable.com/mcp", category: "projects", about: "Bases, tables and records" },
   granola: { label: "Granola", url: "https://mcp.granola.ai/mcp", category: "docs", about: "Meeting notes" },
-  dropbox: { label: "Dropbox", url: "https://mcp.dropbox.com/mcp", category: "calendar-files", about: "Files and folders" },
+  // Dropbox and Vercel register a client only for a redirect back to this Mac (localhost), tried on 2026-12-14: signed in on the Mac alone.
+  dropbox: { label: "Dropbox", url: "https://mcp.dropbox.com/mcp", category: "calendar-files", about: "Files and folders", macOnly: true },
   gitlab: { label: "GitLab", url: "https://gitlab.com/api/v4/mcp", category: "code", about: "Projects, issues and merge requests on gitlab.com" },
   sentry: { label: "Sentry", url: "https://mcp.sentry.dev/mcp", category: "code", about: "Errors and their traces" },
-  vercel: { label: "Vercel", url: "https://mcp.vercel.com", category: "code", about: "Projects, deployments and their logs" },
+  vercel: { label: "Vercel", url: "https://mcp.vercel.com", category: "code", about: "Projects, deployments and their logs", macOnly: true },
   cloudflare: { label: "Cloudflare", url: "https://mcp.cloudflare.com/mcp", category: "code", about: "Workers, storage and DNS" },
   supabase: { label: "Supabase", url: "https://mcp.supabase.com/mcp", category: "code", about: "Projects and their databases" },
   canva: { label: "Canva", url: "https://mcp.canva.com/mcp", category: "design", about: "Designs and brand kits" },
@@ -106,6 +109,9 @@ const ORDER: Category[] = ["mail", "calendar-files", "docs", "projects", "code",
 export const STEPS: [string, string, string] = ["Choose the service", "Allow access", "Choose the offices"];
 
 /** What the directory needs of the hub: its kinds (whether Gmail and LINE can run here) and whether OAuth can be signed in from elsewhere now. */
+/** Why a service whose sign-in comes back to the Mac alone is signed in there. */
+export const MAC_ONLY: Offsite = { why: "This service sends its sign-in back to the Mac that runs Atrium alone (localhost), never to the office's public address.", how: "On the Mac that runs Atrium, open the Connect page and do it there." };
+
 export interface DirectoryContext { kinds: readonly Kind[]; blocked: (k: Kind) => unknown; offsiteOAuth?: () => Offsite }
 
 export function directory(ctx: DirectoryContext): DirectoryGroup[] {
@@ -124,7 +130,7 @@ export function directory(ctx: DirectoryContext): DirectoryGroup[] {
     },
     // Every remote server known by name that is signed in on its own page.
     ...(Object.entries(PRESETS) as [PresetId, Preset][]).filter(([, p]) => !p.token).map(([id, p]): DirectoryEntry => ({
-      id, label: p.label, about: p.about, category: p.category, auth: "oauth", offsite: oauthOffsite(), setup: "one-click", steps: STEPS, action: `preset:${id}`,
+      id, label: p.label, about: p.about, category: p.category, auth: "oauth", offsite: "macOnly" in p ? MAC_ONLY : oauthOffsite(), setup: "one-click", steps: STEPS, action: `preset:${id}`,
     })),
     {
       id: "github", label: "GitHub (read-only)", category: "code", auth: "token", offsite: offsiteOf({ auth: "token", runsHere: false }), setup: "needs-user",

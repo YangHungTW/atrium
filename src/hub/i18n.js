@@ -314,6 +314,7 @@ const I18N = (() => {
     "Two-step verification is not set up: other computers cannot sign in until it is": "還沒設定兩步驟驗證：設定之前其他電腦不能登入",
     "Two-step verification is not set up: other computers will need it to sign in": "還沒設定兩步驟驗證：其他電腦登入時需要它",
     "On the Mac that runs Atrium, open the Connect page and do it there.": "到跑 Atrium 的那台 Mac 上打開「連線」頁，在那裡做。",
+    "This service sends its sign-in back to the Mac that runs Atrium alone (localhost), never to the office's public address.": "這個服務登入完只肯回到跑 Atrium 的那台 Mac（localhost），不接受辦公室的公開網址。",
     "LINE signs in with your phone number and a PIN typed on the phone, and its connector runs on the Mac: that is done on the Mac alone.": "LINE 要用手機號碼登入，並在手機上輸入 PIN，它的連接程式也跑在 Mac 上：只能在 Mac 上做。",
     "On the Mac that runs Atrium, open the Connect page and sign in to LINE there, with your phone at hand.": "到跑 Atrium 的那台 Mac 上打開「連線」頁，手機放在旁邊，在那裡登入 LINE。",
     "It is set up in the hub's MCP file on the Mac, and is changed there alone.": "它設定在 Mac 上 hub 的 MCP 檔裡，只能在那裡改。",

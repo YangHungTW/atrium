@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, statSync, writeF
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { bearerChallenge, callbackUrls, OAuth, OAuthError, pkce } from "../src/hub/oauth.ts";
+import { bearerChallenge, callbackUrls, MAC_ONLY_SIGN_IN, OAuth, OAuthError, pkce } from "../src/hub/oauth.ts";
 import { Secrets } from "../src/hub/secrets.ts";
 import { tlsServer, type TlsServer } from "./tls.ts";
 import { tmp } from "./repo.ts";
@@ -89,6 +89,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (host === "auth.example.com" && ep && req.method === "POST") {
     if (ep[2] === "register") {
       const body = JSON.parse(text);
+      // Like Vercel: a client only for a redirect back to this Mac.
+      if (ep[1] === "localonly" && !String(body.redirect_uris?.[0]).startsWith("http://127.0.0.1")) return json(400, { error: "invalid_redirect_uri", error_description: "The provided redirect URIs are not approved for use by this authorization server." });
       as.registrations.push(body);
       return json(201, { client_id: `client-${as.registrations.length}`, redirect_uris: body.redirect_uris });
     }
@@ -606,4 +608,12 @@ test("what begin and finish say, resolve with and write to the log holds no toke
     assert.ok(secret && !all.includes(secret), `${secret.slice(0, 12)}… is not in the log or what was said`);
   }
   assert.doesNotMatch(all, /at-CANARY|rt-CANARY|code-CANARY/);
+});
+
+test("a service that lets a sign-in come back to the Mac alone (Vercel): refused from the public address with why, begun on the Mac", async () => {
+  const w = halves();
+  const at = (redirect: string) => w.oauth.begin({ connectionId: "vercel", url: "https://mcp.example.com/m/localonly", redirect, session: "session-CANARY", cookie: "cookie-CANARY" });
+  await assert.rejects(at(PUBLIC_CB), (err: any) => err.message.startsWith(MAC_ONLY_SIGN_IN) && /400 invalid_redirect_uri/.test(err.message));
+  const { page } = await at(HERE_CB);
+  assert.equal(new URL(page).searchParams.get("redirect_uri"), HERE_CB);
 });

@@ -20,6 +20,9 @@ import { redactUrl, safeFetch as defaultFetch, staticUrlProblem, type SafeFetch 
 import type { OAuthSecret, Secrets } from "./secrets.ts";
 
 /** Why signing in or renewing did not work: `expired` means the user must sign in again. */
+/** What a service that lets a sign-in come back to the Mac alone is refused with. */
+export const MAC_ONLY_SIGN_IN = "this service lets a sign-in come back only to the Mac that runs Atrium (localhost), not to the office's public address";
+
 export class OAuthError extends Error {
   readonly why: "expired" | "timeout" | "cancelled" | "error";
   constructor(message: string, why: OAuthError["why"] = "error") { super(message); this.why = why; }
@@ -386,6 +389,9 @@ export class OAuth {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ client_name: "Atrium", redirect_uris: [redirect], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" }),
     });
+    // Some services (Vercel, Dropbox) register a client only for a redirect back to the Mac itself.
+    const local = /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(redirect);
+    if (!local && ["invalid_redirect_uri", "registration_not_supported"].includes(errorCode(r.body) ?? "")) throw new OAuthError(`${MAC_ONLY_SIGN_IN} (${r.status} ${errorCode(r.body)})`);
     if (r.status < 200 || r.status >= 300 || typeof r.body?.client_id !== "string") throw new OAuthError(`the authorization server did not register the office (${r.status}${errorCode(r.body) ? ` ${errorCode(r.body)}` : ""})`);
     this.#log(`registered as a client at ${redactUrl(found.issuer)}`);
     return { id: r.body.client_id, secret: typeof r.body.client_secret === "string" ? r.body.client_secret : undefined };

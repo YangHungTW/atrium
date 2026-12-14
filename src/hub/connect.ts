@@ -19,7 +19,7 @@ import { referenceIn, type OnePassword, type OnePasswordView } from "./onepasswo
 import { redactUrl, safeFetch, staticUrlProblem, type SafeFetch } from "./safe-net.ts";
 import type { OAuth } from "./oauth.ts";
 import { GOOGLE, GOOGLE_SCOPES, type Google, type GoogleProvider, type GoogleServer } from "./google.ts";
-import { checkGithubToken, directory, PRESETS, presetOf, type DirectoryGroup, type Preset, type PresetId } from "./directory.ts";
+import { checkGithubToken, directory, MAC_ONLY, PRESETS, presetOf, type DirectoryGroup, type Preset, type PresetId } from "./directory.ts";
 
 export interface Launch {
   /** A program to start (stdio); or, for a server of the hub's MCP file, `url` instead. */
@@ -1012,7 +1012,8 @@ export class Connections {
     if (c.source.startsWith("file:")) return describeFile(this.#opts.file()[c.source.slice(5)]);
     // A remote server reached by its https address: nothing runs on the Mac for it.
     const auth: Auth = c.remote?.oauth ? "oauth" : Object.keys(c.fields).some((k) => k.startsWith("header:")) ? "token" : "none";
-    return { category: c.source === GOOGLE_SOURCE ? "calendar-files" : (c.preset && PRESETS[c.preset]?.category) || "other", auth, offsite: offsiteOf({ auth, runsHere: false, oauth: this.#opts.offsiteOAuth?.() }) };
+    const preset = c.preset ? PRESETS[c.preset] : undefined;
+    return { category: c.source === GOOGLE_SOURCE ? "calendar-files" : preset?.category || "other", auth, offsite: preset && "macOnly" in preset ? MAC_ONLY : offsiteOf({ auth, runsHere: false, oauth: this.#opts.offsiteOAuth?.() }) };
   }
 
   /** What signing a remote OAuth connection in at the hub's own callback needs: its server, the 401 it last said, and the scopes its plugin named. */

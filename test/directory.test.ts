@@ -111,6 +111,8 @@ test("Notion is one-click; GitHub and Google need the user first, with what and 
   // Never from elsewhere: LINE, Gmail (a program on the Mac), a token. Notion and Google as an OAuth connection is now.
   for (const id of ["line", "gmail", "github"]) assert.notEqual(by[id].offsite, "ok", id);
   assert.equal(by.notion.offsite, "ok");
+  // Vercel and Dropbox send a sign-in back to the Mac alone: said before anyone tries it from a phone.
+  for (const id of ["vercel", "dropbox"]) assert.match((by[id].offsite as any).why, /back to the Mac that runs Atrium alone \(localhost\)/, id);
   assert.notEqual(entriesOf((await get(office(t, { proxies: false }).server, HERE)).json.directory).find((e) => e.id === "notion")!.offsite, "ok");
   // Every text of it has its Chinese: labels, steps, what and where, why and how.
   I18N.lang = "zh-TW";
