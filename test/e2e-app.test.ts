@@ -1,0 +1,173 @@
+// /app used in a real browser against a real hub (fake agents, throwaway data): what the source-
+// reading tests cannot see. Each flow is done as a person does it, then the page is loaded again
+// and the result must still be there, so "the button did nothing" and "it came back after a
+// reload" are caught. The browser is the office's own Playwright (data/tools/playwright of this
+// install, found through git even from a worktree) driving Chrome, or its own Chromium; with
+// neither on this computer the file is skipped and says so (ATRIUM_E2E=require makes that a failure).
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Hub } from "../src/hub/hub.ts";
+import { Store } from "../src/hub/store.ts";
+import { Login } from "../src/hub/login.ts";
+import { Uploads } from "../src/hub/uploads.ts";
+import { createHubHttpServer } from "../src/hub/server.ts";
+import { emitter } from "../src/adapters/jsonrpc.ts";
+import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
+import { git } from "../src/hub/git.ts";
+import { tmp } from "./repo.ts";
+
+/** playwright-core of this install: the office's own copy, in the checkout this worktree belongs to. */
+function playwright(): any {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const tries = [process.env.ATRIUM_PLAYWRIGHT, join(here, "..", "data", "tools", "playwright", "node_modules", "playwright-core")];
+  try {
+    const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: here, encoding: "utf8" }).trim();
+    tries.push(join(dirname(common), "data", "tools", "playwright", "node_modules", "playwright-core"));
+  } catch {}
+  for (const p of tries) if (p && existsSync(join(p, "package.json"))) return createRequire(join(p, "package.json"))(resolve(p));
+  return undefined;
+}
+
+class Fake implements AgentAdapter {
+  platform: Platform;
+  events = emitter<AgentEvent>();
+  constructor(platform: Platform) { this.platform = platform; }
+  on(l: (e: AgentEvent) => void) { return this.events.on(l); }
+  async start() { this.events.emit({ type: "status", status: "idle" }); }
+  async prompt() {}
+  async interrupt() {}
+  answer() {}
+  async stop() {}
+}
+
+const PASSWORD = "test-password-1";
+
+/** A hub with a project whose worker left a branch waiting, a routine's report that wants an answer, and nothing else. */
+async function office() {
+  const dir = tmp("atrium-e2e-"), projects = join(dir, "p"), shop = join(projects, "shop");
+  mkdirSync(shop, { recursive: true });
+  const g = (...args: string[]) => git(shop, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+  g("init", "-q", "-b", "main");
+  writeFileSync(join(shop, "a.txt"), "1\n"); g("add", "-A"); g("commit", "-qm", "one");
+  g("checkout", "-qb", "atrium/desk-kai-11112222"); writeFileSync(join(shop, "b.txt"), "kai\n"); g("add", "-A"); g("commit", "-qm", "Kai's old idea");
+  g("checkout", "-q", "main");
+  const store = new Store(join(dir, "a.sqlite")), now = Date.now();
+  store.saveTask({
+    id: "r1", title: "Routine: 看信", body: "b", createdBy: "routine", status: "done", assigneeId: "gone", assigneeName: "Yusuf", assigneeRole: "post", cwd: "/",
+    createdAt: now - 60_000, updatedAt: now - 50_000, summary: "三封新信", report: { routineId: "r1", from: "信箱", summary: "房東問續約", tags: ["信箱"], needs: "回覆房東續約日期" },
+  } as any);
+  const uploads = new Uploads({ dir: join(dir, "up"), store });
+  const hub = new Hub({ store, uploads, projectsRoot: projects, postsRoot: join(dir, "posts"), docsRoot: join(dir, "docs"), hubUrl: "http://x", officeScript: "/dev/null", createAdapter: (p) => new Fake(p) });
+  await hub.restore();
+  hub.saveOffice({ name: "Shop", projects: ["shop"] });
+  hub.updateSettings({ language: "zh-TW" });
+  const login = new Login(join(dir, "login.json"));
+  login.setPassword(PASSWORD);
+  const hosts = new Set<string>();
+  const server = createHubHttpServer({ hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0 });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  hosts.add(url.slice(7));
+  return { hub, shop, url, store, close: () => new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); }) };
+}
+
+async function browser(t: TestContext) {
+  const pw = playwright();
+  if (!pw) {
+    if (process.env.ATRIUM_E2E === "require") throw new Error("no Playwright for the browser tests (data/tools/playwright): start the hub once, or set ATRIUM_PLAYWRIGHT");
+    t.skip("no Playwright on this computer (data/tools/playwright): the browser tests did not run");
+    return undefined;
+  }
+  try { return await pw.chromium.launch({ channel: "chrome" }); }
+  catch { return await pw.chromium.launch(); }
+}
+
+test("/app in a real browser: what is pressed is done, and still so after the page is loaded again", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  try {
+    const page = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e: Error) => errors.push(e.message));
+    const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
+    assert.equal(r.status(), 200, await r.text());
+    const open = async (hash: string) => { await page.goto(`${o.url}/app${hash}`); await page.waitForLoadState("networkidle"); };
+
+    await t.test("it loads with no error on the page", async () => {
+      await open("");
+      await page.locator("article.need").first().waitFor();
+      assert.deepEqual(errors, []);
+    });
+
+    await t.test("待辦: a left worker's branch is deleted after the second press, and stays gone", async () => {
+      await open("#needs");
+      const card = page.locator("article.need", { hasText: "Kai" }).first();
+      await card.waitFor();
+      await card.locator("button", { hasText: "刪除分支" }).click();
+      await card.locator("button.danger").first().click(); // "delete it for good?"
+      await page.locator("article.need", { hasText: "Kai" }).waitFor({ state: "detached", timeout: 10_000 });
+      await open("#needs");
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator("article.need", { hasText: "Kai" }).count(), 0, "gone after a reload");
+      assert.equal(git(o.shop, ["branch", "--list", "atrium/desk-kai-*"]).trim(), "", "and in git");
+    });
+
+    await t.test("回報: a report that wanted an answer, marked answered, stays answered", async () => {
+      await open("#reports");
+      const owed = page.locator(".owedrow:visible");
+      await owed.first().waitFor();
+      await owed.first().locator("> .btn").click();
+      await page.waitForFunction(() => !document.querySelector(".owedrow"), undefined, { timeout: 10_000 }).catch(() => {});
+      await open("#reports");
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator(".owedrow:visible").count(), 0, "not owed after a reload");
+      assert.ok(JSON.stringify(o.store.get("read") ?? []).includes("did:r1"), "kept by the hub");
+    });
+
+    await t.test("設定: a skill written on the page is kept, and turned off it stays off", async () => {
+      await open("#set");
+      await page.locator(".setrow", { has: page.locator(".lbl", { hasText: /^Skill$/ }) }).getByRole("button", { name: "管理" }).click();
+      await page.getByRole("button", { name: /新增 skill|New skill/ }).click();
+      await page.getByLabel("名稱，例如 mail-triage", { exact: true }).fill("e2e-skill");
+      await page.getByLabel("一句話：什麼時候用", { exact: true }).fill("When testing the page.");
+      await page.getByLabel("步驟", { exact: true }).fill("Press things, then reload.");
+      await page.getByLabel("步驟", { exact: true }).locator("xpath=..").getByRole("button", { name: /^(Add|新增)$/ }).click();
+      await page.waitForTimeout(800);
+      assert.ok(o.hub.skills.some((k) => k.name === "e2e-skill"), "the hub has it");
+      await open("#set");
+      await page.locator(".setrow", { has: page.locator(".lbl", { hasText: /^Skill$/ }) }).getByRole("button", { name: "管理" }).click();
+      const it = page.locator("details", { hasText: "e2e-skill" }).first();
+      await it.locator("summary").click();
+      await it.getByRole("button", { name: "停用" }).click();
+      await page.waitForTimeout(800);
+      await open("#set");
+      await page.locator(".setrow", { has: page.locator(".lbl", { hasText: /^Skill$/ }) }).getByRole("button", { name: "管理" }).click();
+      await page.locator("details", { hasText: "e2e-skill" }).first().waitFor();
+      assert.match(await page.locator("details", { hasText: "e2e-skill" }).first().locator("summary").innerText(), /停用/, "off after a reload");
+      assert.equal(o.hub.skills.find((k) => k.name === "e2e-skill")?.off, true);
+    });
+
+    await t.test("設定: who reviews work outside plans is Claude at first, and a platform chosen stays chosen", async () => {
+      await open("#set");
+      const pick = page.getByLabel("計畫外的工作由誰審查", { exact: true });
+      assert.equal(await pick.inputValue(), "claude");
+      await pick.selectOption("codex");
+      await page.waitForTimeout(800);
+      await open("#set");
+      assert.equal(await page.getByLabel("計畫外的工作由誰審查", { exact: true }).inputValue(), "codex", "after a reload");
+      assert.equal(o.hub.settings.reviewer.platform, "codex");
+    });
+
+    assert.deepEqual(errors, [], "no error on the page along the way");
+  } finally {
+    await b.close();
+    await o.close();
+  }
+});

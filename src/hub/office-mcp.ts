@@ -78,8 +78,8 @@ const WORKER_TOOLS = [
   },
   {
     name: "report_done",
-    description: "Report that the current task is finished, with a short summary. For a check item also give the verdict: without a pass the check counts as failed.",
-    inputSchema: { type: "object", properties: { summary: str, verdict: { type: "string", enum: ["pass", "fail"], description: "Check items only: whether every acceptance criterion holds." } }, required: ["summary"] },
+    description: "Report that the current task is finished, with a short summary. For a check item (or a review) also give the verdict: without a pass the check counts as failed. Work that changes a page or an app: give the screenshots you took of it in the browser.",
+    inputSchema: { type: "object", properties: { summary: str, verdict: { type: "string", enum: ["pass", "fail"], description: "Check items and reviews only: whether every acceptance criterion holds." }, screenshots: { type: "array", items: str, maxItems: 5, description: "Paths of screenshots (png, jpg) you took of the result in the browser, in the session you checked it in." } }, required: ["summary"] },
   },
   {
     name: "ask_manager",

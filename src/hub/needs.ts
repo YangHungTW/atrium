@@ -5,6 +5,30 @@
 import { handoffWhyText, type Hub } from "./hub.ts";
 import type { HandoffWhy, Plan, ReminderSettings } from "../core/types.ts";
 import { gateOutdated, nothingToLand } from "./review.ts";
+import { testNote, testsWeakened } from "./verify.ts";
+import type { DeskBranch } from "./hub.ts";
+
+/** What the office proved of a branch, in a few lines for its card: the check (with its output when it failed), the tests, the review. */
+function proofLines(b: DeskBranch, zh: boolean): string[] {
+  const out: string[] = [], c = b.check, r = b.review;
+  const last = (s: string | undefined, n: number) => (s ?? "").trim().split("\n").slice(-n).join("\n");
+  if (b.checkCommand === null) out.push(zh ? "檢查：這個專案還沒有檢查指令，office 沒有跑任何東西。回覆「檢查指令：<指令>」設定（例如 npm test）。" : `Check: this project has no check command yet; the office ran nothing. Answer "check: <command>" to set one (npm test, say).`);
+  else if (!c) out.push(zh ? `檢查：\`${b.checkCommand}\` 排隊中，office 會自己跑。` : `Check: \`${b.checkCommand}\` is queued; the office runs it itself.`);
+  else if (c.status === "running") out.push(zh ? `檢查：office 正在跑 \`${c.command}\`…` : `Check: the office is running \`${c.command}\`…`);
+  else {
+    const how = c.timedOut ? (zh ? "超過時間被停掉" : "killed at the time limit") : `exit ${c.exitCode}`;
+    out.push(zh ? `檢查：office 在 ${c.commit.slice(0, 7)} 上跑了 \`${c.command}\` → ${c.status === "passed" ? "✓ 通過" : `✗ 沒過（${how}）`}` : `Check: the office ran \`${c.command}\` on ${c.commit.slice(0, 7)} → ${c.status === "passed" ? "✓ passed" : `✗ failed (${how})`}`);
+    out.push("```", last(c.output, c.status === "passed" ? 4 : 15), "```");
+  }
+  const t = b.tests && testNote(b.tests, zh);
+  if (t) out.push(t);
+  if (b.wantsReview) {
+    if (!r) out.push(zh ? `審查：改了 ${b.lines} 行${b.tests && testsWeakened(b.tests) ? "、動到測試" : ""}，檢查過了之後會請一個新的 agent 審查。` : `Review: ${b.lines} lines${b.tests && testsWeakened(b.tests) ? " and the tests touched" : ""}; a fresh agent reviews it once the check passes.`);
+    else if (r.status === "running") out.push(zh ? `審查：${r.reviewer ?? "審查的 agent"} 正在審查（${r.platform}）。` : `Review: ${r.reviewer ?? "a reviewer"} is reviewing it (${r.platform}).`);
+    else out.push(zh ? `審查（${r.reviewer ?? r.platform}）：${r.status === "passed" ? "✓ " : r.status === "failed" ? "✗ " : "沒有結果："}${(r.summary ?? "").slice(0, 1500)}` : `Review (${r.reviewer ?? r.platform}): ${r.status === "passed" ? "✓ " : r.status === "failed" ? "✗ " : "no verdict: "}${(r.summary ?? "").slice(0, 1500)}`);
+  }
+  return out;
+}
 
 export interface Need {
   /** `plan:<id>`, `land:<id>`, `question:<id>` or `waiting:<employee id>:<since>`. */
@@ -193,16 +217,23 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
       });
       continue;
     }
+    // What the office proved of it decides the buttons: landing what is not proven is the user's call, asked plainly.
+    const unproven = hub.unproven(b), failed = b.check?.status === "failed" || b.review?.status === "failed";
+    const proof = proofLines(b, zh);
     out.push({
       id: `branch:${b.root}\n${b.branch}`, kind: "branch", branch: { root: b.root, branch: b.branch }, office,
-      title: zh ? `合併 ${b.name} 的工作：${head}` : `Land ${b.name}'s work: ${head}`,
+      title: unproven ? (failed ? (zh ? `沒通過：${b.name} 的工作：${head}` : `Not passed: ${b.name}'s work: ${head}`) : (zh ? `驗證中：${b.name} 的工作：${head}` : `Being verified: ${b.name}'s work: ${head}`)) : (zh ? `合併 ${b.name} 的工作：${head}` : `Land ${b.name}'s work: ${head}`),
       text: clip([
         zh ? `${b.name} 在計畫之外做的工作，在分支 ${b.branch}，有 ${b.ahead} 個 commit 還不在 ${b.root} 裡。` : `Work ${b.name} did outside a plan, on the branch ${b.branch}: ${b.ahead} commit(s) ${b.root} does not have yet.`,
         "", ...b.subjects.map((s) => `• ${s}`),
         ...(b.files.length ? ["", zh ? `改到的檔案：${b.files.join("、")}` : `Files: ${b.files.join(", ")}`] : []),
-        "", zh ? "按「合併」把它合併進你的 checkout（和你現在的內容衝突時不會動任何東西，會告訴你哪些檔案）。不會 push。" : `Answer "land" to merge it into your checkout (refused, with nothing changed, if it clashes with what the checkout has). Nothing is pushed.`,
+        ...(proof.length ? ["", ...proof] : []),
+        "", unproven
+          ? (failed ? (zh ? "按「退回」把上面的結果交給做的人修，修好會再檢查一次。確定要的話也可以「仍要合併」。" : `Answer "send back" to give the above to whoever did it to fix; it is checked again after. Or "land anyway".`)
+            : (zh ? "office 驗證完會更新這張卡。不想等的話可以「仍要合併」。" : `This card changes when the office has verified it. Or "land anyway" without waiting.`))
+          : (zh ? "按「合併」把它合併進你的 checkout（和你現在的內容衝突時不會動任何東西，會告訴你哪些檔案）。不會 push。" : `Answer "land" to merge it into your checkout (refused, with nothing changed, if it clashes with what the checkout has). Nothing is pushed.`),
       ].join("\n")),
-      options: ["land", "judge", ...(b.employeeId ? [] : ["delete branch"])],
+      options: [...(unproven ? [...(failed ? ["send back"] : []), "land anyway"] : ["land"]), ...(b.check && b.check.status !== "running" ? ["recheck"] : []), "judge", ...(b.employeeId ? [] : ["delete branch"])],
     });
   }
   // Documents an agent asked the user to look at before the work goes on.
@@ -344,6 +375,10 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
     else if (has("judge") && /^(judge|判斷|請團隊判斷)$/.test(t)) hub.judgeBranch(root, branch);
     else if (has("delete branch") && /^(delete branch|delete|刪除|刪除分支)$/.test(t)) hub.deleteBranch(root, branch);
     else if (has("land") && LAND.includes(t)) hub.landBranch(root, branch);
+    else if (has("land anyway") && /^(land anyway|仍要合併)$/.test(t)) hub.landBranch(root, branch, true);
+    else if (has("send back") && /^(send back|退回)$/.test(t)) hub.sendBackBranch(root, branch);
+    else if (has("recheck") && /^(recheck|重新檢查)$/.test(t)) hub.recheckBranch(root, branch);
+    else if (/^(check|檢查指令)\s*[:：]/i.test(text.trim())) hub.setCheckCommand(root, text.trim().replace(/^(check|檢查指令)\s*[:：]\s*/i, ""));
     else if (!need.options.length) throw new Error("its team has it: the card has its buttons again when they are done");
     else throw new Error(`answer ${need.options.map((o) => `"${o}"`).join(", ")}, or dismiss it`);
   } else if (need.kind === "doc") {

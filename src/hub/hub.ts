@@ -1,7 +1,7 @@
 // The office hub: owns employees, tasks, queues, permissions and questions.
 // The UI and the office MCP bridge only talk to this class; it alone talks to adapters.
-import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFile, execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -23,6 +23,7 @@ import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
 import { runCommand, type CommandResult } from "./gate.ts";
+import { testChanges, testNote, testsWeakened, type BranchCheck, type BranchReview, type TestChanges } from "./verify.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, folderInside, githubRepoOf, parseRepo, PROJECT_NAME, ProjectError, resolveProject, type Project } from "./projects.ts";
 import { DocShelf, typeOf } from "./docs.ts";
@@ -86,6 +87,18 @@ export interface DeskBranch {
   files: string[];
   /** Files it clashes with the checkout in: it cannot land as it is (most often old work the project has moved past). */
   clash: string[];
+  /** Its last commit: what is checked, reviewed and landed. */
+  tip?: string;
+  /** Lines it changes (added and deleted), and what it does to the tests (verify.ts). */
+  lines?: number;
+  tests?: TestChanges;
+  /** The project's check command (none: the project has none yet), and its run on this commit. */
+  checkCommand?: string | null;
+  check?: BranchCheck;
+  /** The reviewer's verdict on this commit, or that it is under way. */
+  review?: BranchReview;
+  /** Whether a reviewer is to look at it (big enough, or the tests weakened) and is to be waited for. */
+  wantsReview?: boolean;
 }
 
 /** What an agent reading a skill added from Market is told first: whose it is, at which commit, and what it is not. */
@@ -132,6 +145,12 @@ export interface HubOptions {
   worktreeRoot?: string;
   /** How long a plan's gate command may run before it is killed and counts as failed (default 10 minutes). */
   gateTimeoutMs?: number;
+  /**
+   * Whether work done outside plans is checked by the hub before it is landed (verify.ts): the
+   * project's check command run on each waiting branch, and a reviewer hired for the bigger ones.
+   * Off unless asked for (the server asks), so that a test's branches run nothing.
+   */
+  verifyBranches?: boolean;
   /**
    * Whether a routine is left out while the platform it would run on has used up its usage,
    * until the time the platform said that starts over (default: it is). False: routines are
@@ -1549,9 +1568,10 @@ export class Hub {
   }
 
   /** Hiring itself. Everything it checks is checked without waiting, so two hires at once cannot both pass. */
-  async #hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role; office?: string }): Promise<Employee> {
+  async #hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role; office?: string; at?: string; officeId?: string; reviews?: Employee["reviews"] }): Promise<Employee> {
     const role = input.role ?? "worker";
     const root = this.#opts.projectsRoot, given = input.cwd?.trim();
+    if (input.at) return this.#hireAt(input as typeof input & { at: string });
     if (!given && !(role !== "worker" && root)) throw new Error(role !== "worker" ? `a ${role === "desk" ? "front desk" : "manager"} needs a folder to start in (no projects root is set)` : "which project? give its name or path");
     let cwd = given && role !== "desk" ? this.#projectPath(given) : root!;
     if (role === "desk" && this.desk) throw new Error(`there is already a front desk: ${this.desk.name}`);
@@ -1590,6 +1610,20 @@ export class Hub {
         body: `# Briefing\nThis is your briefing; there is no work yet. From now on the user talks to you directly in this terminal, and messages from the office (reports, plan results, questions) arrive here too, each starting with a "# " heading. Reply with one line: ready.`,
       });
     }
+    return employee;
+  }
+
+  /** A worker the hub hires for itself in a folder of its own (a reviewer in a throwaway checkout): no worktree, no briefing. */
+  async #hireAt(input: { platform: Platform; at: string; officeId?: string; reviews?: Employee["reviews"]; name?: string }): Promise<Employee> {
+    const id = randomUUID(), office = (input.officeId && this.#offices.get(input.officeId)) || this.#offices.get(MAIN_OFFICE)!;
+    const p = persona(id, new Set([...this.#employees.values()].map((e) => e.name)));
+    const employee: Employee = {
+      id, platform: input.platform, role: "worker", cwd: input.at, officeId: office.id === MAIN_OFFICE ? undefined : office.id,
+      model: this.#modelFor(office, "worker", input.platform), name: input.name?.trim() || p.name, gender: p.gender, seed: p.seed,
+      status: "starting", createdAt: Date.now(), ...(input.reviews ? { reviews: input.reviews } : {}),
+    };
+    this.#opts.store.saveEmployee(employee);
+    await this.#spawn(employee);
     return employee;
   }
 
@@ -1749,7 +1783,7 @@ export class Hub {
   /** Give a worker its worktree. Returns why not, when the project is a repository but it failed. */
   #openDesk(e: Employee): string | undefined {
     e.worktree = e.branch = e.unlanded = undefined;
-    if (!this.#opts.worktreeRoot || e.role !== "worker") return;
+    if (!this.#opts.worktreeRoot || e.role !== "worker" || e.reviews) return;
     const repo = repoOf(e.cwd);
     if (!repo) return;
     const tag = `${safeRef(e.name)}-${e.id.slice(0, 8)}`;
@@ -1890,15 +1924,212 @@ export class Hub {
           subjects: tryGit(root, ["log", "--format=%s", "-n", "8", `HEAD..${branch}`]).out.split("\n").filter(Boolean),
           files: tryGit(root, ["diff", "--name-only", `HEAD...${branch}`]).out.split("\n").filter(Boolean).slice(0, 30),
           clash: (() => { try { return clashes(root, "HEAD", branch); } catch { return []; } })(),
+          ...this.#verifyOf(root, branch),
         });
       }
     }
     this.#branches = { at: Date.now(), list };
+    if (this.#opts.verifyBranches) queueMicrotask(() => this.#pumpVerify(list));
     return list;
   }
+
+  // ---- verifying work done outside plans (verify.ts) ---------------------
+  // A waiting branch is checked by the hub itself before it is landed: the project's check
+  // command run in a throwaway checkout of its last commit, and, for a bigger change or one that
+  // weakens the tests, a fresh reviewer that is given what was asked, the difference and the
+  // check's output (never the worker's own account). One check and one review run at a time.
+
+  get #checks(): Record<string, BranchCheck> { return this.#opts.store.get<Record<string, BranchCheck>>("branchChecks") ?? {}; }
+  get #reviews(): Record<string, BranchReview> { return this.#opts.store.get<Record<string, BranchReview>>("branchReviews") ?? {}; }
+  #keepVerify(which: "branchChecks" | "branchReviews", key: string, v: BranchCheck | BranchReview | undefined): void {
+    const all: Record<string, unknown> = { ...(which === "branchChecks" ? this.#checks : this.#reviews) };
+    if (v) all[key] = v; else delete all[key];
+    this.#opts.store.set(which, Object.fromEntries(Object.entries(all).slice(-100)));
+  }
+  #checkingBranch?: string;
+  #verifyQueued = false;
+  #reviewingBranch?: string;
+
+  /** The check command of a repository: the one the user set for it, or the gate of its latest plan. */
+  checkCommandOf(root: string): string | null {
+    const set = this.#opts.store.get<Record<string, string>>("checkCommands")?.[root];
+    if (set !== undefined) return set.trim() || null;
+    const plans = [...this.#plans.values(), ...this.#opts.store.listPlans()].filter((p) => p.gate?.trim() && (p.repos ?? []).includes(root));
+    return plans.sort((a, b) => b.createdAt - a.createdAt)[0]?.gate?.trim() ?? null;
+  }
+
+  /** The user sets a repository's check command (empty: none). Its waiting branches are checked again with it. */
+  setCheckCommand(root: string, command: string): void {
+    const all = { ...(this.#opts.store.get<Record<string, string>>("checkCommands") ?? {}) };
+    all[root] = command.trim().slice(0, 500);
+    this.#opts.store.set("checkCommands", all);
+    for (const k of Object.keys(this.#checks)) if (k.startsWith(`${root}\n`) && k !== this.#checkingBranch) this.#keepVerify("branchChecks", k, undefined);
+    this.#branchesMoved();
+  }
+
+  /** What is known of a branch's verifying: its last commit, size, tests, check and review. */
+  #verifyOf(root: string, branch: string): Partial<DeskBranch> {
+    const tip = tryGit(root, ["rev-parse", "-q", "--verify", `refs/heads/${branch}^{commit}`]).out.trim();
+    if (!tip) return {};
+    const key = `${root}\n${branch}`, { tests, lines } = testChanges(root, branch);
+    const check = this.#checks[key], review = this.#reviews[key];
+    const r = this.#settings.reviewer ?? { platform: "off", minLines: 0 };
+    const wantsReview = Boolean(this.#opts.verifyBranches) && r.platform !== "off" && (lines >= r.minLines || testsWeakened(tests));
+    return {
+      tip, lines, tests, checkCommand: this.checkCommandOf(root), wantsReview,
+      ...(check?.commit === tip ? { check } : {}), ...(review?.commit === tip ? { review } : {}),
+    };
+  }
+
+  /** Start what is due: a check for a branch whose last commit has none, then a review for one whose check passed. */
+  #pumpVerify(list: DeskBranch[]): void {
+    const due = list.filter((b) => !b.working && !b.clash.length && b.tip && !this.resolvingOf(b.root, b.branch));
+    if (!this.#checkingBranch) {
+      const b = due.find((x) => x.checkCommand && (!x.check || (x.check.status === "running" && this.#checkingBranch !== `${x.root}\n${x.branch}`)));
+      if (b) void this.#runCheck(b);
+    }
+    if (!this.#reviewingBranch) {
+      const b = due.find((x) => x.wantsReview && !x.review && (!x.checkCommand || x.check?.status === "passed"));
+      if (b) void this.#startReview(b).catch((err) => console.error(`[review] ${b.branch}: ${err?.message ?? err}`));
+    }
+  }
+
+  async #runCheck(b: DeskBranch): Promise<void> {
+    const key = `${b.root}\n${b.branch}`, command = b.checkCommand!, root = this.#opts.worktreeRoot;
+    if (!root) return;
+    this.#checkingBranch = key;
+    const started: BranchCheck = { commit: b.tip!, command, status: "running", startedAt: Date.now() };
+    this.#keepVerify("branchChecks", key, started);
+    this.#branchesMoved();
+    const path = join(root, `check-${createHash("sha1").update(key).digest("hex").slice(0, 10)}`);
+    let done: BranchCheck;
+    try {
+      const commit = scratchWorktree(b.root, path, b.tip!);
+      const r = await runCommand(command, path, { timeoutMs: this.#opts.gateTimeoutMs ?? 600_000 });
+      done = { ...started, commit, status: r.exitCode === 0 ? "passed" : "failed", exitCode: r.exitCode, timedOut: r.timedOut, output: r.output.slice(-6000), endedAt: Date.now() };
+    } catch (err: any) {
+      done = { ...started, status: "failed", exitCode: null, output: `could not run it: ${err?.message ?? err}`, endedAt: Date.now() };
+    } finally {
+      removeWorktree(b.root, path);
+      this.#checkingBranch = undefined;
+    }
+    console.error(`[check] ${b.branch} at ${done.commit.slice(0, 7)}: ${command} → ${done.status}${done.timedOut ? " (time limit)" : ` (exit ${done.exitCode})`}`);
+    this.#keepVerify("branchChecks", key, done);
+    this.#branchesMoved();
+  }
+
+  /** The user checks a branch again (the command or the project changed): its run is forgotten and comes again. */
+  recheckBranch(root: string, branch: string): void {
+    const key = `${root}\n${branch}`;
+    if (this.#checkingBranch === key) throw new Error(`${branch} is being checked now`);
+    this.#keepVerify("branchChecks", key, undefined);
+    this.#keepVerify("branchReviews", key, undefined);
+    this.#branchesMoved();
+  }
+
+  /** Hire a fresh reviewer for a branch, in a throwaway checkout of its last commit, and give it the review. */
+  async #startReview(b: DeskBranch): Promise<void> {
+    const key = `${b.root}\n${b.branch}`, root = this.#opts.worktreeRoot;
+    const platform = this.#settings.reviewer.platform;
+    if (!root || platform === "off") return;
+    this.#reviewingBranch = key;
+    const base: BranchReview = { commit: b.tip!, status: "running", platform, at: Date.now() };
+    try {
+      const p = this.#settings.platforms[platform];
+      const no = this.#opts.unsupported?.[platform] ?? (!p.enabled ? `${PLATFORM_LABEL[platform]} is switched off in the office's settings` : !p.checker ? `${PLATFORM_LABEL[platform]} is not to be used for checks (the office's settings)` : await this.#cannotStart(platform, false));
+      if (no) throw new Error(no);
+      const path = join(root, `review-${createHash("sha1").update(key).digest("hex").slice(0, 10)}`);
+      scratchWorktree(b.root, path, b.tip!);
+      const mergeBase = tryGit(b.root, ["merge-base", "HEAD", b.tip!]).out.trim() || "HEAD";
+      const office = this.#offices.get(b.officeId);
+      const e = await this.#hire({ platform, at: path, officeId: office?.id, reviews: { root: b.root, branch: b.branch, commit: b.tip!, path } });
+      const t = this.assign({ assigneeId: e.id, title: `Review ${b.name}'s work: ${b.subjects[0] ?? b.branch}`, createdBy: "hub", body: this.#reviewBrief(b, mergeBase) });
+      this.#keepVerify("branchReviews", key, { ...base, reviewer: e.name, taskId: t.id });
+      console.error(`[review] ${b.branch} at ${b.tip!.slice(0, 7)}: ${e.name} (${PLATFORM_LABEL[platform]}) reviews it`);
+    } catch (err: any) {
+      this.#reviewingBranch = undefined;
+      this.#keepVerify("branchReviews", key, { ...base, status: "error", summary: `no reviewer: ${err?.message ?? err}` });
+      console.error(`[review] ${b.branch}: no reviewer: ${err?.message ?? err}`);
+    }
+    this.#branchesMoved();
+  }
+
+  /** What the reviewer is given: what was asked, how to see the difference, the check's output, and how strictly to judge. Never the worker's account. */
+  #reviewBrief(b: DeskBranch, base: string): string {
+    const asked = [...this.#tasks.values()]
+      .filter((t) => (b.employeeId ? t.assigneeId === b.employeeId : t.assigneeName === b.name) && b.subjects.includes(t.title))
+      .slice(-5).map((t) => `## ${t.title}\n${(t.body ?? "").slice(0, 3000)}`);
+    const c = b.check, tests = b.tests ? testNote(b.tests, false) : "";
+    return [
+      `# Review before it is landed`,
+      `You are the reviewer of work ${b.name} did outside a plan, on the branch ${b.branch} (${b.ahead} commit(s), ${b.lines ?? "?"} lines changed). You did not write it. The user lands it only on your verdict, so judge it strictly: approving flawed work is the failure to avoid, not being too harsh.`,
+      `Your folder is a throwaway checkout of exactly its last commit (${b.tip}). Read and run what you like there; do not change files, commit or fix anything: you judge, the worker fixes.`,
+      ``, `## What was asked`, asked.length ? asked.join("\n\n") : `(The request is not on record. The commits say:)\n${b.subjects.map((s) => `- ${s}`).join("\n")}`,
+      ``, `## The change`, `\`git diff ${base} HEAD\` (and \`git log -p ${base}..HEAD\`) in your folder.`,
+      tests ? `${tests}` : `It does not touch the tests.`,
+      ``, `## What the office already ran`, c ? `\`${c.command}\` → ${c.status}${c.timedOut ? " (killed at the time limit)" : ` (exit ${c.exitCode})`}\nLast lines:\n\`\`\`\n${(c.output ?? "").slice(-1500)}\n\`\`\`` : `Nothing: the project has no check command. Find how it is tested and run that yourself.`,
+      ``, `## Pass only if every one holds`,
+      `1. It does what was asked, all of it, and nothing was left out or only pretended (stubs, TODOs, hard-coded answers, code that special-cases what the tests use).`,
+      `2. No test was deleted, skipped or loosened to make it pass; new behaviour is tested by tests that would fail without the change.`,
+      `3. You ran the project's tests yourself in your folder and they pass.`,
+      `4. If it changes what a person sees or does (a page, a button, a message), you used it: start it from your folder (on a free port, with throwaway data, never the user's), open it in the browser through the office's browser tools, do the thing, reload, and check that the result is still there. Say what you did and what you saw.`,
+      `5. Nothing unrelated changed, nothing secret was added, nothing is left half done.`,
+      ``, `Call report_done with verdict "PASS" or "FAIL" and a summary that starts with that word: what you checked and how, and for a FAIL each problem with the file and what to do. The summary goes to the user and to the worker as it is.`,
+    ].join("\n");
+  }
+
+  /** A reviewer's task ended: its verdict kept, the reviewer let go and its checkout taken away. */
+  #reviewEnded(e: Employee, task: Task): void {
+    const r = e.reviews!, key = `${r.root}\n${r.branch}`, kept = this.#reviews[key];
+    if (kept?.taskId === task.id) {
+      const v = /^\s*\**\s*(PASS|FAIL)\b/i.exec(task.summary ?? "")?.[1]?.toUpperCase();
+      const status: BranchReview["status"] = task.status !== "done" ? "error" : v === "PASS" ? "passed" : v === "FAIL" ? "failed" : "error";
+      this.#keepVerify("branchReviews", key, { ...kept, status, summary: (task.summary ?? (status === "error" ? `the review ${task.status}` : "")).slice(0, 4000) });
+      console.error(`[review] ${r.branch}: ${e.name} says ${status}`);
+    }
+    if (this.#reviewingBranch === key) this.#reviewingBranch = undefined;
+    setTimeout(() => { void this.fire(e.id).catch(() => {}).finally(() => { removeWorktree(r.root, r.path); this.#branchesMoved(); }); }, 0);
+  }
+
+  /** The user sends a branch back to be fixed: what the check or the reviewer said goes to its worker (or its team, when the worker left). */
+  sendBackBranch(root: string, branch: string): Task {
+    const b = this.#waitingBranch(root, branch);
+    const c = b.check, r = b.review;
+    const why = [
+      ...(c && c.status === "failed" ? [`The office ran \`${c.command}\` on it and it ${c.timedOut ? "was killed at the time limit" : `exited ${c.exitCode}`}. Last lines:\n\`\`\`\n${(c.output ?? "").slice(-2500)}\n\`\`\``] : []),
+      ...(r && r.status === "failed" ? [`The reviewer (${r.reviewer ?? "a fresh agent"}) said:\n${r.summary ?? ""}`] : []),
+    ];
+    if (!why.length) throw new Error(`${branch} has nothing to fix: its check and review did not fail`);
+    const text = [
+      `The user sent back your work on ${branch} (in 待辦, not landed):`, ``, ...why, ``,
+      `Fix the code so that it does what was asked and the check passes. Never delete, skip or loosen a test to make it pass; if a test itself is wrong, say why in your report. When done, report_done: the office checks it again.`,
+    ].join("\n");
+    const e = b.employeeId ? this.#employees.get(b.employeeId) : undefined;
+    const t = e ? this.assign({ assigneeId: e.id, title: `Fix: ${b.subjects[0] ?? branch}`, createdBy: "user", body: text }) : this.#askTeam(b, "resolve", `${text}\n\n${b.name} has left: have a worker merge ${branch} into their worktree (git merge --no-ff ${branch}), fix it there, and report.`);
+    this.#keepVerify("branchReviews", `${root}\n${branch}`, undefined);
+    this.#branchesMoved();
+    return t;
+  }
+  /** Why a branch is not proven ready (its check or review not passed), or nothing when it is or nothing is asked of it. */
+  unproven(b: DeskBranch): string | undefined {
+    if (!this.#opts.verifyBranches) return undefined;
+    if (b.checkCommand) {
+      if (!b.check) return "its check has not run yet";
+      if (b.check.status === "running") return "its check is running";
+      if (b.check.status === "failed") return `its check failed (${b.check.command})`;
+    }
+    if (b.wantsReview) {
+      if (!b.review || b.review.status === "running") return "its review is not done";
+      if (b.review.status === "failed") return "the reviewer said FAIL";
+    }
+    return undefined;
+  }
+
   #branchesMoved(): void {
     this.#branches = undefined;
     this.#events.emit({ type: "branches" });
+    // What waits is read again, and what is due to be checked or reviewed is started (deskBranches).
+    if (this.#opts.verifyBranches && !this.#verifyQueued) { this.#verifyQueued = true; setTimeout(() => { this.#verifyQueued = false; void this.deskBranches; }, 0); }
   }
 
   /**
@@ -1906,11 +2137,14 @@ export class Hub {
    * does (refused, with nothing changed, when it clashes). A branch whose worker left is deleted
    * once it is in; a worker still here starts their next task from the checkout.
    */
-  landBranch(root: string, branch: string): void {
+  landBranch(root: string, branch: string, anyway = false): void {
     this.#branches = undefined;
     const b = this.deskBranches.find((x) => x.root === root && x.branch === branch);
     if (!b) throw new Error(`${branch} has nothing to land in ${root}`);
     if (b.working) throw new Error(`${b.name} is working on it; land it when the task has ended`);
+    const unproven = this.unproven(b);
+    if (unproven && !anyway) throw new Error(`${branch} is not proven yet: ${unproven}. Land it anyway, or send it back`);
+    if (unproven) console.error(`land: ${branch} landed by the user although ${unproven}`);
     try {
       const tip = headOf(root, `refs/heads/${branch}`);
       const at = this.#land(root, branch, `Land ${b.name}'s work (${branch})`);
@@ -3562,12 +3796,34 @@ Do not ask for it again unless something has changed.` });
     return "The user has it. End your turn.";
   }
 
+  /**
+   * Screenshots a worker gives with report_done (what it saw in the browser): copied into the
+   * uploads and attached to its current task, where the user and the reviewer see them. At most 5
+   * pictures of this computer; what is not one is said, not kept.
+   */
+  async keepScreenshots(employeeId: string, paths: unknown): Promise<string> {
+    const e = this.#mustEmployee(employeeId), task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined, up = this.#opts.uploads;
+    const list = (Array.isArray(paths) ? paths : []).map(String).filter(Boolean).slice(0, 5);
+    if (!list.length || !task || !up) return "";
+    const kept: Attachment[] = [], refused: string[] = [];
+    for (const p of list) {
+      const abs = resolve(e.worktree ?? e.cwd, p);
+      try {
+        if (!/\.(png|jpe?g|webp|gif)$/i.test(abs) || !statSync(abs).isFile()) throw new Error("not a picture");
+        const rec = await up.saveStream(createReadStream(abs), basename(abs));
+        kept.push(...up.claim([rec.id], task.id));
+      } catch (err: any) { refused.push(`${p} (${err?.message ?? err})`); }
+    }
+    if (kept.length) this.#updateTask(task, { attachments: [...(task.attachments ?? []), ...kept] });
+    return [kept.length ? `${kept.length} screenshot(s) attached to the task.` : "", refused.length ? `Not attached: ${refused.join(", ")}.` : ""].filter(Boolean).join(" ");
+  }
+
   reportDone(employeeId: string, summary: string, verdict?: string): string {
     const e = this.#mustEmployee(employeeId);
     const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
     // A check's verdict travels as the first word of the summary, so it is still there when the turn ends.
     const v = /^(pass|fail)/i.exec(verdict?.trim() ?? "")?.[1].toUpperCase();
-    if (v && task && this.#itemOf(task)?.kind === "check") summary = `${v}: ${summary.replace(VERDICT, "").replace(/^[\s:,.—-]+/, "")}`.replace(/: $/, "");
+    if (v && task && (this.#itemOf(task)?.kind === "check" || e.reviews)) summary = `${v}: ${summary.replace(VERDICT, "").replace(/^[\s:,.—-]+/, "")}`.replace(/: $/, "");
     if (task && (this.#desks.has(e.id) || this.#itemOf(task)?.verify)) {
       // In a worktree the task is done only once the turn has ended and its work is integrated;
       // with a verify command, only once the office has run it.
@@ -3606,6 +3862,8 @@ Do not ask for it again unless something has changed.` });
   /** Someone by name; with `within`, only in that one's office: agents address their own office. */
   #byName(name: string, within?: { officeId?: string }): Employee | undefined {
     const e = [...this.#employees.values()].find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
+    // A reviewer the hub hired is nobody's to give work to: it reviews one branch and leaves.
+    if (e?.reviews && within) return undefined;
     return e && within && this.#officeId(e) !== this.#officeId(within) ? undefined : e;
   }
 
@@ -3909,6 +4167,8 @@ Do not ask for it again unless something has changed.` });
       ``,
       `Deleting files: what this task made, and what a build makes again, you delete as you need. More than that inside your project folder (a whole folder of it, files the task does not name): call ask_manager with the exact paths and why, and stop; delete once the answer says yes. High risk needs the user's yes, which your manager gets: ${HIGH_RISK}.`,
       `Write what you delete as full literal paths, one by one, not through a variable, a * or a cd before it: a removal whose target cannot be read from the command is held up for a person and then refused. When one is refused, do not try it another way: say so in your report.`,
+      // What is done is proven, not said: the office runs the project's check on what is left, and looks at the tests.
+      ...(e.reviews ? [] : [`Before report_done, prove it: run the project's tests on what you changed. Never delete, skip or loosen a test to make it pass (the office runs the check itself and flags a test taken out); if a test is wrong, say why. If your work changes what a person sees or does in a page or an app, start it (a free port, throwaway data, never the user's), use it in the browser through the office's browser tools, reload and check that the result is still there, take a screenshot in that same session, look at it yourself, and give it to report_done(screenshots).`]),
       `When finished call report_done with a short summary. If you are blocked on a decision, call ask_manager and stop.`,
       `If this is a message from a colleague that needs no action from you, do not reply to it; just call report_done("acknowledged") and stop.`,
     ].join("\n");
@@ -4205,6 +4465,8 @@ Do not ask for it again unless something has changed.` });
 
   #updateTask(task: Task, patch: Partial<Task>, skipSchedule = false): void {
     Object.assign(task, patch, { updatedAt: Date.now() });
+    const reviewer = task.assigneeId ? this.#employees.get(task.assigneeId) : undefined;
+    if (reviewer?.reviews && TERMINAL.has(task.status as PlanItem["status"])) this.#reviewEnded(reviewer, task);
     // An ended task's prompt that still waits in its agent's queue is not sent later.
     if (TERMINAL.has(task.status as PlanItem["status"]) && task.assigneeId) this.#adapters.get(task.assigneeId)?.drop?.(task.id);
     this.#opts.store.saveTask(task);

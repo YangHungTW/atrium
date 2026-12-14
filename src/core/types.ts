@@ -180,6 +180,8 @@ export interface Employee {
    * checkout does not have yet.
    */
   worktree?: string;
+  /** Hired by the hub to review a branch: it works in a throwaway checkout of it, and leaves once it has said. */
+  reviews?: { root: string; branch: string; commit: string; path: string };
   branch?: string;
   unlanded?: number;
   createdAt: number;
@@ -688,6 +690,12 @@ export interface Settings {
   waitingAlertMin: number;
   /** A check item may not be given to someone who wrote the work it checks. */
   independentChecks: boolean;
+  /**
+   * Who reviews work done outside a plan before it is landed: a fresh agent of this platform
+   * ("off": nobody), for a branch whose check passed and that changes at least `minLines` lines
+   * (or weakens the tests, whatever its size).
+   */
+  reviewer: { platform: Platform | "off"; minLines: number };
   /** A plan inside one project that has a gate starts without the user's approval; any other still waits for it. */
   autoApprove: boolean;
   /** A project's team with nothing to do for this many minutes hands over and is let go. 0: never. */

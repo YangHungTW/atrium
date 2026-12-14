@@ -14,6 +14,7 @@ export function defaultSettings(): Settings {
     taskTimeoutMin: 60,
     waitingAlertMin: 3,
     independentChecks: true,
+    reviewer: { platform: "claude", minLines: 80 },
     autoApprove: false,
     teamIdleMin: 20,
     notify: true,
@@ -84,6 +85,17 @@ export function mergeSettings(current: Settings, patch: any): Settings {
     else if (k === "taskTimeoutMin") next.taskTimeoutMin = int(v, k, 0, 24 * 60);
     else if (k === "waitingAlertMin") next.waitingAlertMin = int(v, k, 0, 24 * 60);
     else if (k === "independentChecks") next.independentChecks = bool(v, k);
+    else if (k === "reviewer") {
+      if (v === null || typeof v !== "object" || Array.isArray(v)) throw new Error("reviewer must be { platform, minLines }");
+      next.reviewer = { ...(next.reviewer ?? defaultSettings().reviewer) };
+      for (const [f, x] of Object.entries(v as object)) {
+        if (f === "platform") {
+          if (x !== "off" && !ALL_PLATFORMS.includes(x as Platform)) throw new Error(`reviewer.platform must be off or one of ${ALL_PLATFORMS.join(", ")}`);
+          next.reviewer.platform = x as Platform | "off";
+        } else if (f === "minLines") next.reviewer.minLines = int(x, "reviewer.minLines", 0, 100_000);
+        else throw new Error(`unknown setting: reviewer.${f}`);
+      }
+    }
     else if (k === "autoApprove") next.autoApprove = bool(v, k);
     else if (k === "notify") next.notify = bool(v, k);
     else if (k === "language") { if (v !== "en" && v !== "zh-TW") throw new Error("language must be en or zh-TW"); next.language = v; }

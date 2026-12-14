@@ -741,7 +741,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     if (shut !== undefined) hub.refused(agentId, shut, deps.connections?.noTools(oid, connection));
   };
 
-  function officeTool(tool: string, body: { agentId: string; args: any }): unknown {
+  async function officeTool(tool: string, body: { agentId: string; args: any }): Promise<unknown> {
     const { agentId, args } = body;
     switch (tool) {
       case "list_colleagues": return hub.listColleagues(agentId);
@@ -752,7 +752,12 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       case "hire_worker": return hub.hireWorker(agentId, String(args.platform ?? ""), String(args.project ?? ""), args.name ? String(args.name) : undefined, args.reason ? String(args.reason) : undefined);
       case "send_message": return hub.sendMessage(agentId, String(args.to ?? ""), String(args.text ?? ""));
       case "share_doc": return hub.shareDoc(agentId, String(args.path ?? ""), { note: args.note ? String(args.note) : undefined, review: args.review === true });
-      case "report_done": return hub.reportDone(agentId, String(args.summary ?? ""), args.verdict ? String(args.verdict) : undefined);
+      case "report_done": {
+        // Screenshots first: they go on the task the report closes.
+        const shots = args.screenshots ? await hub.keepScreenshots(agentId, args.screenshots) : "";
+        const said = hub.reportDone(agentId, String(args.summary ?? ""), args.verdict ? String(args.verdict) : undefined);
+        return shots ? `${shots} ${said}` : said;
+      }
       case "ask_manager": return hub.askManager(agentId, String(args.question ?? ""), args.options);
       case "assign_task": return hub.assignTask(agentId, String(args.to ?? ""), String(args.title ?? ""), String(args.body ?? ""));
       case "answer_question": return hub.answerQuestion(agentId, String(args.question_id ?? ""), String(args.text ?? ""));
@@ -1379,6 +1384,8 @@ function startMain(): void {
     // ATRIUM_HC_SESSION names an hc session of its own, apart from the user's core.
     createAdapter: (platform: Platform) => new HcAdapter(platform, { session: process.env.ATRIUM_HC_SESSION || undefined, dir: join(DATA_DIR, "hc") }),
     worktreeRoot: process.env.ATRIUM_WORKTREES === "0" ? undefined : join(DATA_DIR, "worktrees"),
+    // Work done outside plans is checked by the hub and, when big, reviewed, before it is landed (verify.ts).
+    verifyBranches: process.env.ATRIUM_VERIFY !== "0",
     // Seconds a gate or verify command may run before it is killed and counts as failed.
     gateTimeoutMs: Number(process.env.ATRIUM_GATE_TIMEOUT) > 0 ? Number(process.env.ATRIUM_GATE_TIMEOUT) * 1000 : undefined,
     projectsRoot: PROJECTS,

@@ -10,15 +10,19 @@ export const KIND = {
   branch: ["ready to land", "c-check"],
 };
 /** The answers a card offers, as the buttons say them. */
-export const ANSWER = { seen: "Seen", approve: "Approve", reject: "Reject", land: "Land", resolve: "Resolve conflicts", judge: "Ask the team", "delete branch": "Delete branch", "open pr": "Open PR", merge: "Merge", "rerun gate": "Rerun gate", "cancel plan": "Cancel plan", "leave on branch": "Leave on branch" };
+export const ANSWER = { seen: "Seen", approve: "Approve", reject: "Reject", land: "Land", resolve: "Resolve conflicts", judge: "Ask the team", "delete branch": "Delete branch", "land anyway": "Land anyway", "send back": "Send back", recheck: "Check again", "open pr": "Open PR", merge: "Merge", "rerun gate": "Rerun gate", "cancel plan": "Cancel plan", "leave on branch": "Leave on branch" };
 /** Answers that undo or turn something down: drawn as danger. */
 export const DANGER = new Set(["reject", "cancel plan", "delete branch"]);
 /** Cards about someone stuck until the user answers: drawn red. */
 export const URGENT = new Set(["question", "waiting", "stuck"]);
 
 /** [word, chip class] for a card's kind. */
-// A worker's branch that clashes with the checkout offers no land: it is not "ready to land".
-export const kindOf = (n) => { const [label, cls] = n.kind === "branch" && !n.options?.includes("land") ? ["Conflicts", "c-wait"] : KIND[n.kind] ?? [n.kind, "c-dim"]; return [tr(label), cls]; };
+// A worker's branch offers land only once the office proved it: clashing, failed, or still being verified otherwise.
+export const kindOf = (n) => {
+  const [label, cls] = n.kind !== "branch" || n.options?.includes("land") ? KIND[n.kind] ?? [n.kind, "c-dim"]
+    : n.options?.includes("send back") ? ["Not passed", "c-wait"] : n.options?.includes("land anyway") ? ["Being verified", "c-dim"] : ["Conflicts", "c-wait"];
+  return [tr(label), cls];
+};
 /** A button's word for an answer. */
 export const answerLabel = (o) => tr(ANSWER[o] ?? o);
 /** A card's title without the hub's "Approve plan: " / "Land plan: " in front. */

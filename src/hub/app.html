@@ -737,7 +737,7 @@ function needCard(n, { full = false } = {}) {
     // The answers to someone's question (or to a choice in their terminal) are sentences: one to a row.
     stacked && n.options?.length ? h("div", { class: "choices" }, n.options.map((o) => h("button", { class: "btn sm choice", disabled: S.busy === n.id, onclick: () => send(o) }, o))) : null,
     h("div", { class: "opts" },
-      (stacked ? [] : n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" || n.kind === "branch" ? " ok" : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, o === "delete branch" && S.sureDel === n.id ? tr("Delete it for good?") : answerLabel(o))),
+      (stacked ? [] : n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" || n.kind === "branch" ? (o === "land" ? " ok" : o === "send back" ? " primary" : "") : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, o === "delete branch" && S.sureDel === n.id ? tr("Delete it for good?") : answerLabel(o))),
       n.doc ? h("button", { class: "btn sm", onclick: () => DOCS.openDoc(n.doc) }, icon(I.docs), "打開文件") : null,
       n.review ? h("a", { class: "btn sm", href: n.review, onclick: (e) => { const id = /^\/review\/([^/?#]+)/.exec(n.review)?.[1]; if (!id || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openDiff(decodeURIComponent(id)); } }, "看改動") : null,
       // Put away without an answer: whoever asked is not told, so it is asked again first.
@@ -1461,6 +1461,10 @@ function viewSettings() {
     row("一件事做多久算逾時", "分鐘", stepper(s.taskTimeoutMin, 5, 720, set("taskTimeoutMin"), "逾時分鐘")),
     row("agent 在 terminal 等多久才通知你", "分鐘", stepper(s.waitingAlertMin, 1, 120, set("waitingAlertMin"), "等待通知分鐘")),
     row("檢查要由作者以外的人做", null, sw(s.independentChecks, set("independentChecks"), "檢查要由作者以外的人做")),
+    // Work done outside plans: the office runs the project's check itself, and a fresh agent reviews the bigger changes before you land them.
+    row("計畫外的工作由誰審查", "檢查通過、改動夠大或動到測試時，請一個新的 agent 審查後才建議合併", h("select", { class: "pick", "aria-label": "計畫外的工作由誰審查", disabled: !!S.busy, onchange: (e) => setSetting({ reviewer: { platform: e.target.value } }, "審查設定改好了") },
+      ...[["claude", "Claude"], ["codex", "Codex"], ["agy", "Antigravity"], ["pi", "Pi"], ["off", "不審查"]].map(([v, l]) => h("option", { value: v, selected: (s.reviewer?.platform ?? "claude") === v }, l)))),
+    (s.reviewer?.platform ?? "claude") === "off" ? null : row("改動幾行以上才審查", "動到測試的不論大小都審", stepper(s.reviewer?.minLines ?? 80, 0, 5000, (v) => setSetting({ reviewer: { minLines: v } }), "審查門檻行數")),
     row("單一專案、有 gate 的計畫不用問你就開始", "land 仍然由你決定", sw(s.autoApprove, set("autoApprove"), "自動開始計畫")),
     row("專案團隊閒多久就交接並解散", "分鐘，0 是永不", stepper(s.teamIdleMin, 0, 1440, set("teamIdleMin"), "團隊閒置分鐘")),
     row("有事等你時在這台 Mac 上通知", null, sw(s.notify, set("notify"), "Mac 通知"))));
