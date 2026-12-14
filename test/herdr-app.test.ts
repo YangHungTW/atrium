@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-ignore: a plain module, shared with the installer
-import { withAtrium } from "../herdr-app/layout.mjs";
+import { withAtrium, withBoard } from "../herdr-app/layout.mjs";
 
 test("the office layout gets Atrium beside the office, which keeps its height; nothing else changes", () => {
   const office = { id: "office", type: "block", size: { px: 250 }, min: 170, max: 520, content: { mod: "office" } };
@@ -24,8 +24,67 @@ test("the office layout gets Atrium beside the office, which keeps its height; n
   assert.deepEqual(layout.children[1].children[1], office, "the given layout is left as it was");
 });
 
-test("a layout without the office mod is refused", () => {
-  assert.throws(() => withAtrium({ id: "root", type: "block", content: { mod: "tabs" } }, { hub: "x", width: 1 }), /no block showing the "office" mod/);
+test("a layout with no list of spaces, office picture or work area is refused", () => {
+  assert.throws(() => withAtrium({ id: "root", type: "block", content: { mod: "tabs" } }, { hub: "x", width: 1 }), /no list of spaces, office picture or work area/);
+});
+
+/** Herdr's own `main` layout, as shipped (trimmed): the list of spaces is a part of the `sheet-side` mod. */
+const MAIN = () => ({ id: "root", type: "row", preview: "main.svg", children: [
+  { id: "sidebar", type: "column", size: { px: 268 }, children: [
+    { id: "sidebar-top", type: "block", size: { px: 46 }, content: { mod: "sheet-side", props: { part: "top" } } },
+    { id: "sidebar-lists", type: "column", children: [
+      { id: "spaces", type: "block", size: { weight: 1 }, min: 90, content: { mod: "sheet-side", props: { part: "spaces" } } },
+      { id: "agents", type: "block", size: { weight: 1 }, min: 90, content: { mod: "sheet-side", props: { part: "agents" } } },
+    ] },
+  ] },
+  { id: "work", type: "column", children: [
+    { id: "tabs", type: "block", size: { px: 46 }, content: { mod: "sheet-tabs" } },
+    { id: "work-body", type: "row", children: [
+      { id: "main", type: "block", content: { tab: "active" } },
+      { id: "panel", type: "column", size: { px: 368 }, hidden: true, children: [{ id: "files", type: "block", content: { mod: "files" } }] },
+    ] },
+  ] },
+] });
+
+test("without the office layout: Herdr's main gets Atrium under its list of spaces, nothing else changes", () => {
+  const layout = MAIN();
+  const out = withAtrium(layout, { hub: "http://127.0.0.1:4800", width: 340 });
+  assert.deepEqual(out.children[0].children[1].children.map((c: any) => c.id), ["spaces", "atrium", "agents"]);
+  assert.deepEqual(out.children[0].children[1].children[1], { id: "atrium", type: "block", content: { mod: "atrium", props: { hub: "http://127.0.0.1:4800" } }, size: { weight: 1 }, min: 140 });
+  assert.deepEqual(out.children[1], layout.children[1], "the work area is not touched");
+  assert.deepEqual(layout, MAIN(), "the given layout is left as it was");
+});
+
+test("a layout with neither a list of spaces nor an office picture gets Atrium to the right of the work area", () => {
+  const main = { id: "main", type: "block", content: { tab: "active" } };
+  const out = withAtrium({ id: "root", type: "column", children: [{ id: "tabs", type: "block", content: { mod: "terminals-bar" } }, main] }, { hub: "h", width: 300 });
+  assert.deepEqual(out.children[1], { id: "main-row", type: "row", children: [
+    { ...main, size: { weight: 1 } },
+    { id: "atrium", type: "block", size: { px: 300 }, min: 220, max: 640, content: { mod: "atrium", props: { hub: "h" } } },
+  ] });
+});
+
+test("the board layout can be made from Herdr's main too: the board where the spaces were, the needs under it", () => {
+  const out = withBoard(MAIN(), { hub: "h" });
+  const lists = out.children[0].children[1].children;
+  assert.deepEqual(lists.map((c: any) => [c.id, c.hidden ?? false]), [["board", false], ["spaces", true], ["atrium", false], ["agents", false]]);
+  assert.equal(out.preview, undefined);
+});
+
+test("the installer, with no office layout installed, starts from Herdr's main and writes atrium-office", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-app-"));
+  mkdirSync(join(home, "layouts"));
+  writeFileSync(join(home, "layouts", "main.json"), JSON.stringify(MAIN()));
+  const run = (...args: string[]) => spawnSync(process.execPath, [fileURLToPath(new URL("../herdr-app/install.mjs", import.meta.url)), ...args], { env: { ...process.env, HERDR_APP_HOME: home }, encoding: "utf8" });
+  const ok = run();
+  assert.equal(ok.status, 0, ok.stderr);
+  const made = JSON.parse(readFileSync(join(home, "layouts", "atrium-office.json"), "utf8"));
+  assert.deepEqual(made.children[0].children[1].children.map((c: any) => c.id), ["spaces", "atrium", "agents"]);
+  assert.ok(existsSync(join(home, "mods", "atrium", "main.js")), "the mod is copied");
+  const missing = run("--base", "office");
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /No layout "office".*Layouts here: (atrium-office, main|main, atrium-office)/);
+  rmSync(home, { recursive: true, force: true });
 });
 
 test("with a list of spaces in a column, Atrium goes under it and the office keeps its full width", () => {
@@ -46,7 +105,10 @@ test("with a list of spaces in a column, Atrium goes under it and the office kee
 
 // ---- the Atrium mod: what decides is refused here (401, why "here") --------------------------
 
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const MOD = readFileSync(fileURLToPath(new URL("../herdr-app/mods/atrium/main.js", import.meta.url)), "utf8");

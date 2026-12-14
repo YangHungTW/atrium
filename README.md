@@ -33,11 +33,15 @@ npm test
 ```
 
 The installer copies the mod to `~/.config/herdr-app/mods/atrium` and writes the layout
-`atrium-office`: your installed `office` layout
-([Office for Herdr](https://github.com/DustyPolk/herdr-office)) with the panel under the list
-of spaces, so the office keeps its full width (`--hub` and `--base` change the hub address and
-the layout it starts from; a layout without a list of spaces gets the panel to the right of
-the office, `--width` wide). Run it again after updating Atrium.
+`atrium-office`: a layout you already have with the panel under its list of spaces. It starts
+from the `office` layout of [Office for Herdr](https://github.com/DustyPolk/herdr-office) when
+that is installed (optional: it adds the picture of the office), and from Herdr's own `main`
+otherwise. `--hub` and `--base` change the hub address and the layout it starts from; a layout
+without a list of spaces gets the panel to the right of the office picture or of the work area,
+`--width` wide. Run it again after updating Atrium.
+
+`npm start` and `npm test` first check that Node is new enough: an older one cannot run the
+`.ts` files (`ERR_UNKNOWN_FILE_EXTENSION`).
 
 Environment variables: `ATRIUM_PORT` (default 4800), `ATRIUM_DATA` (default `./data`),
 `ATRIUM_PROJECTS` (the folder your projects live in; default: the first that exists of

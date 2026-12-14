@@ -1,13 +1,20 @@
+/** The list of spaces: the `spaces` mod (DustyPolk's office), or a part of the sidebar mod that
+ * shows it (Herdr's own `main` layout: `sheet-side` with `part: "spaces"`). */
+export const isSpaces = (node) => node?.type === "block" && (node.content?.mod === "spaces" || node.content?.props?.part === "spaces");
+
 /**
  * The layout with Atrium in it. It goes under the list of spaces when the layout has one:
  * that column is always in view and mostly empty, and the office keeps its full width (beside
  * it, the office's desks were cut off as soon as there were more than two). A layout without
- * such a list gets it to the right of the office instead, `width` wide.
+ * such a list gets it to the right of the office picture, or, without one either (Herdr's
+ * `terminals`), to the right of the work area, `width` wide.
  */
 export function withAtrium(layout, { hub, width }) {
   const block = (extra) => ({ id: "atrium", type: "block", content: { mod: "atrium", props: { hub } }, ...extra });
-  const has = (node, mod) => node?.content?.mod === mod || (Array.isArray(node?.children) && node.children.some((c) => has(c, mod)));
-  if (!has(layout, "office")) throw new Error(`the layout has no block showing the "office" mod`);
+  const find = (node, ok) => (ok(node) ? node : Array.isArray(node?.children) ? node.children.map((c) => find(c, ok)).find(Boolean) : undefined);
+  const office = (node) => node?.type === "block" && node.content?.mod === "office";
+  const work = (node) => node?.type === "block" && node.content?.tab === "active";
+  const beside = find(layout, office) ? office : work;
   let done = false;
   const map = (node, change) => {
     if (!node || typeof node !== "object") return node;
@@ -16,7 +23,7 @@ export function withAtrium(layout, { hub, width }) {
   };
   // Under the spaces: the column that holds the list is shared, half each.
   const out = map(layout, (node) => {
-    const at = node.type === "column" && Array.isArray(node.children) ? node.children.findIndex((c) => c.type === "block" && c.content?.mod === "spaces") : -1;
+    const at = node.type === "column" && Array.isArray(node.children) ? node.children.findIndex(isSpaces) : -1;
     if (at < 0) return node;
     done = true;
     const children = [...node.children];
@@ -24,15 +31,17 @@ export function withAtrium(layout, { hub, width }) {
     return { ...node, children };
   });
   if (done) return out;
-  return map(layout, (node) => {
-    if (node.type !== "block" || node.content?.mod !== "office") return node;
+  const next = map(layout, (node) => {
+    if (!beside(node)) return node;
     done = true;
     const { size, min, max, hidden, ...office } = node;
     return {
-      id: "office-row", type: "row", ...(size ? { size } : {}), ...(min ? { min } : {}), ...(max ? { max } : {}), ...(hidden ? { hidden } : {}),
+      id: `${node.id ?? "office"}-row`, type: "row", ...(size ? { size } : {}), ...(min ? { min } : {}), ...(max ? { max } : {}), ...(hidden ? { hidden } : {}),
       children: [{ ...office, size: { weight: 1 } }, block({ size: { px: width }, min: 220, max: 640 })],
     };
   });
+  if (!done) throw new Error(`the layout has no list of spaces, office picture or work area to put Atrium beside`);
+  return next;
 }
 
 /**
@@ -59,9 +68,9 @@ export function withBoard(layout, { hub, width = 340 }) {
   });
 
   let column = null;
-  walk(out, (node) => { if (!column && Array.isArray(node.children) && node.children.some((c) => isMod(c, "spaces"))) column = node; });
-  if (!column) throw new Error(`the layout has no block showing the "spaces" mod`);
-  const at = column.children.findIndex((c) => isMod(c, "spaces"));
+  walk(out, (node) => { if (!column && Array.isArray(node.children) && node.children.some(isSpaces)) column = node; });
+  if (!column) throw new Error(`the layout has no list of spaces`);
+  const at = column.children.findIndex(isSpaces);
   column.children[at] = { ...column.children[at], hidden: true };
   column.children.splice(at, 0, block("board", "atrium-board", { size: { weight: 1 }, min: 200 }));
 
