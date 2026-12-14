@@ -620,23 +620,36 @@ async function api(path, body) {
   return j;
 }
 
-/** Fetch the parts of the page that changed (all of them by default); each sends its ETag, so an unchanged one is a 304. */
+/** Fetch the parts of the page that changed (all of them by default); coalesced so slow polls never stack and starve the hub. */
+let loadingParts = null, queuedParts = null, nextLoad = null;
 async function load(parts = ["state", "needs", "reports"]) {
+  if (loadingParts) {
+    queuedParts ??= new Set();
+    for (const k of parts) queuedParts.add(k);
+    return (nextLoad ??= loadingParts.then(() => {
+      const next = queuedParts; queuedParts = null; nextLoad = null;
+      return next ? load([...next]) : undefined;
+    }));
+  }
   const want = new Set(parts);
-  try {
-    const ask = { state: "/api/state", needs: "/api/needs", reports: `/api/reports?limit=${REPORTS}` };
-    const got = await Promise.all([...want].map(async (k) => [k, await fetch(ask[k])]));
-    if (got.some(([, r]) => r.status === 401)) { S.signIn = true; return render(); }
-    if (got.some(([, r]) => !r.ok)) throw new Error();
-    for (const [k, r] of got) {
-      const j = await r.json();
-      if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan(); planMoved(); }
-      else if (k === "needs") { S.needs = j.needs ?? []; S.pending = j.pending; S.reminders = j.reminders; }
-      else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; keepDealt(); }
-    }
-    S.error = null; S.signIn = false; S.lastOk = Date.now();
-  } catch { S.error = "連不到 hub"; }
-  render("data");
+  const run = (async () => {
+    try {
+      const ask = { state: "/api/state", needs: "/api/needs", reports: `/api/reports?limit=${REPORTS}` };
+      const got = await Promise.all([...want].map(async (k) => [k, await fetch(ask[k])]));
+      if (got.some(([, r]) => r.status === 401)) { S.signIn = true; return render(); }
+      if (got.some(([, r]) => !r.ok)) throw new Error();
+      for (const [k, r] of got) {
+        const j = await r.json();
+        if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan(); planMoved(); }
+        else if (k === "needs") { S.needs = j.needs ?? []; S.pending = j.pending; S.reminders = j.reminders; }
+        else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; keepDealt(); }
+      }
+      S.error = null; S.signIn = false; S.lastOk = Date.now();
+    } catch { S.error = "連不到 hub"; }
+    render("data");
+  })().finally(() => { if (loadingParts === run) loadingParts = null; });
+  loadingParts = run;
+  return run;
 }
 
 // Told of changes as they happen (GET /api/live): only what changed is fetched. While it is open the
@@ -649,7 +662,7 @@ function listen() {
     const { bootId } = JSON.parse(e.data || "{}");
     const reconnect = live.boot !== null, again = live.boot && live.boot !== bootId;
     live.open = true; live.boot = bootId;
-    if (reconnect) load(); // what happened while it was away (startup already called load())
+    if (reconnect || (!S.lastOk && !loadingParts)) load(); // catch up after reconnect or a failed initial load
     if (again) S.beats.clear();
   });
   let want = new Set(), timer = null;
@@ -2159,7 +2172,7 @@ pushInit();
 setInterval(() => { if (S.state && !document.hidden) { beat(); if (S.tab === "board" && !typingIn($("floor"))) render("data"); } }, EVERY);
 let asked = Date.now();
 setInterval(() => {
-  if (document.hidden || Date.now() - asked < (live.open ? 30_000 : EVERY)) return;
+  if (document.hidden || loadingParts || Date.now() - asked < (live.open ? 30_000 : EVERY)) return;
   asked = Date.now(); load();
 }, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });

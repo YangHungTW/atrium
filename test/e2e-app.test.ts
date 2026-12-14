@@ -4,7 +4,7 @@
 // reload" are caught. The browser is the office's own Playwright (data/tools/playwright of this
 // install, found through git even from a worktree) driving Chrome, or its own Chromium; with
 // neither on this computer the file is skipped and says so (ATRIUM_E2E=require makes that a failure).
-import { test, type TestContext } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
@@ -94,6 +94,9 @@ async function office(opts: { liveTerm?: boolean; noKai?: boolean } = {}) {
   return { hub, shop, url, store, terminals, adapters, close: () => { terminals.closeAll(); return new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); }); } };
 }
 
+let sharedChrome: Promise<any> | undefined;
+after(async () => { if (sharedChrome) await (await sharedChrome).close().catch(() => {}); });
+
 async function browser(t: TestContext) {
   const pw = playwright();
   if (!pw) {
@@ -101,16 +104,18 @@ async function browser(t: TestContext) {
     t.skip("no Playwright on this computer (data/tools/playwright): the browser tests did not run");
     return undefined;
   }
-  try { return await pw.chromium.launch({ channel: "chrome" }); }
-  catch { return await pw.chromium.launch(); }
+  sharedChrome ??= pw.chromium.launch({ channel: "chrome" }).catch(() => pw.chromium.launch());
+  return await sharedChrome;
 }
 
 test("/app in a real browser: what is pressed is done, and still so after the page is loaded again", async (t) => {
   const b = await browser(t);
   if (!b) return;
   const o = await office();
+  let ctx: any;
   try {
-    const page = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
     const errors: string[] = [];
     page.on("pageerror", (e: Error) => errors.push(e.message));
     const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
@@ -184,7 +189,7 @@ test("/app in a real browser: what is pressed is done, and still so after the pa
 
     assert.deepEqual(errors, [], "no error on the page along the way");
   } finally {
-    await b.close();
+    await ctx?.close().catch(() => {});
     await o.close();
   }
 });
@@ -282,7 +287,6 @@ test("live terminal at 1440, 1024 and 390: xterm stays inside .termhost when foc
       });
     }
   } finally {
-    await b.close();
     await o.close();
   }
 });
@@ -386,14 +390,12 @@ test("/app's columns at each width: the front desk the widest, then 待辦, then
       await page.context().close();
     });
   } finally {
-    await b.close();
     await o.close();
   }
 });
 
 test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情/改動, one-click 解衝突 resolves & auto-reruns gate, 390px phone stays clean", async (t) => {
   const o = await office({ noKai: true });
-  let b: any;
   let deskCtx: any;
   let mobCtx: any;
   try {
@@ -431,7 +433,7 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
     o.hub.planClashes(planB);
     void o.hub.deskBranches;
 
-    b = await browser(t);
+    const b = await browser(t);
     if (!b) return;
     const openAt = async (width: number, height: number, phone = false) => {
       const ctx = await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
@@ -449,7 +451,19 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
     await desk.page.goto(`${o.url}/app`, { waitUntil: "domcontentloaded", timeout: 60_000 });
     const cardA = desk.page.locator("#right .need", { hasText: "計畫甲" });
     const cardB = desk.page.locator("#right .need", { hasText: "計畫乙" });
-    await cardA.waitFor({ timeout: 60_000 });
+    try {
+      await cardA.waitFor({ timeout: 60_000 });
+    } catch (err) {
+      const diag = await desk.page.evaluate(() => ({
+        boot: document.getElementById("boot")?.textContent,
+        bootRuns: document.getElementById("boot")?.dataset.runs,
+        right: document.getElementById("right")?.textContent?.slice(0, 400),
+        floor: document.getElementById("floor")?.textContent?.slice(0, 300),
+      })).catch((e: any) => String(e));
+      const nr = await desk.page.request.get(`${o.url}/api/needs`).then(async (r: any) => ({ status: r.status(), body: (await r.text()).slice(0, 400) })).catch((e: any) => String(e));
+      console.error("[conflict diag]", JSON.stringify({ diag, nr, errors: desk.errors }));
+      throw err;
+    }
     await cardB.waitFor({ timeout: 60_000 });
     await cardA.locator("button", { hasText: "合併" }).click();
     await cardA.waitFor({ state: "detached", timeout: 40_000 });
@@ -533,7 +547,6 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
   } finally {
     await mobCtx?.close().catch(() => {});
     await deskCtx?.close().catch(() => {});
-    await b?.close().catch(() => {});
     await o.close();
   }
 });
