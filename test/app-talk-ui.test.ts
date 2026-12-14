@@ -397,6 +397,9 @@ test("a worker's branch: 可以合併 when it can land, 有衝突 when it offers
   assert.equal(kindOf({ kind: "branch", options: ["land"] })[1], "c-check");
   assert.deepEqual(kindOf({ kind: "branch", options: ["resolve"] }), ["Conflicts", "c-wait"]);
   assert.deepEqual(kindOf({ kind: "branch", options: [] }), ["Conflicts", "c-wait"]);
+  assert.deepEqual(kindOf({ kind: "branch", options: [], title: "解衝突中：Mika 的工作" }), ["Resolving conflicts", "c-plan"]);
+  assert.deepEqual(kindOf({ kind: "land", options: ["resolve"] }), ["Conflicts", "c-wait"]);
+  assert.deepEqual(kindOf({ kind: "land", options: [], title: "解衝突中：計畫乙" }), ["Resolving conflicts", "c-plan"]);
 });
 
 test("deleting a worker's branch from its card is asked once more, in place", async () => {

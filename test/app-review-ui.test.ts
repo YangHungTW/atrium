@@ -50,3 +50,24 @@ test("/app reads a plan's change itself; a to-do is put away only when pressed t
   assert.match(APP, /"\/api\/needs\/dismiss"/);
   assert.doesNotMatch(DIFF + LOG, /innerHTML|insertAdjacentHTML|\bconfirm\(/);
 });
+
+test("conflict UI and zh-TW labels: plan detail and diff views list conflict files, call /api/resolve, hide Land, and keep 44px phone buttons", () => {
+  const I18N = file("i18n.js");
+  assert.match(I18N, /"Resolving conflicts": "解衝突中"/);
+  // Plan detail (app.html) and diff view (ui/diff.js) both render conflict banner with file list, one-click 解衝突 (/api/resolve), and resolving state.
+  for (const [name, src] of [["app.html", APP], ["ui/diff.js", DIFF]]) {
+    assert.match(src, /planAct\("\/api\/resolve", \{ planId: p\.id \}/, `${name} calls /api/resolve`);
+    assert.match(src, /class: "banner clash"/, `${name} renders conflict banner`);
+    assert.match(src, /衝突檔案：\$\{conflictFiles\.join\("、"\)\}/, `${name} lists conflict filenames`);
+    assert.match(src, /"解衝突中…"/, `${name} shows resolving state`);
+    assert.match(src, /"解衝突"/, `${name} offers one-click resolve button`);
+  }
+  // Plan detail zh-TW labels unified: 合併 / 確定合併 / 重跑關卡
+  assert.match(APP, /sure\("land", "合併"/);
+  assert.match(APP, /`確定\$\{label\}`/);
+  assert.match(APP, /"重跑關卡"/);
+  assert.doesNotMatch(APP, /sure\("land", "Land"/);
+  assert.doesNotMatch(APP, /"重跑 gate"/);
+  // Phone 44px touch targets for need card, banner, and planacts buttons.
+  assert.match(APP, /@media \(max-width: 760px\)[\s\S]*\.need \.opts \.btn\.sm, \.banner \.btn\.sm, \.planacts \.btn \{ min-height: 44px; \}/);
+});

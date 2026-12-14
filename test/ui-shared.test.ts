@@ -67,6 +67,11 @@ test("ui signals: a person's tone, the plan as segments, the heartbeat line, res
 
 test("ui words: kinds, answers and clocks every screen shares", () => {
   assert.deepEqual(kindOf({ kind: "plan" }), ["Plan", "c-plan"]);
+  assert.deepEqual(kindOf({ kind: "land", options: ["land"] }), ["ready to land", "c-check"]);
+  assert.deepEqual(kindOf({ kind: "land", options: ["resolve"] }), ["Conflicts", "c-wait"]);
+  assert.deepEqual(kindOf({ kind: "land", options: [], title: "解衝突中：計畫乙" }), ["Resolving conflicts", "c-plan"]);
+  assert.deepEqual(kindOf({ kind: "land", options: [], title: "Resolving: Plan B" }), ["Resolving conflicts", "c-plan"]);
+  assert.deepEqual(kindOf({ kind: "land", options: ["rerun gate"] }), ["Rerun gate", "c-wait"]);
   assert.deepEqual(kindOf({ kind: "something-new" }), ["something-new", "c-dim"]);
   assert.equal(answerLabel("open pr"), "Open PR");
   assert.equal(answerLabel("whatever"), "whatever");

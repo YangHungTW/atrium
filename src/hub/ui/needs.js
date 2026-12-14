@@ -17,10 +17,25 @@ export const DANGER = new Set(["reject", "cancel plan", "delete branch"]);
 export const URGENT = new Set(["question", "waiting", "stuck"]);
 
 /** [word, chip class] for a card's kind. */
-// A worker's branch offers land only once the office proved it: clashing, failed, or still being verified otherwise.
+// A worker's branch or finished plan offers land only when clean and verified: conflicts, resolving, or rerun gate otherwise.
 export const kindOf = (n) => {
-  const [label, cls] = n.kind !== "branch" || n.options?.includes("land") ? KIND[n.kind] ?? [n.kind, "c-dim"]
-    : n.options?.includes("send back") ? ["Not passed", "c-wait"] : n.options?.includes("land anyway") ? ["Being verified", "c-dim"] : ["Conflicts", "c-wait"];
+  if (n.kind === "branch") {
+    const [label, cls] = n.options?.includes("land") ? KIND.branch
+      : n.options?.includes("send back") ? ["Not passed", "c-wait"]
+      : n.options?.includes("land anyway") ? ["Being verified", "c-dim"]
+      : /^(Resolving:|解衝突中：)/.test(n.title ?? "") ? ["Resolving conflicts", "c-plan"]
+      : ["Conflicts", "c-wait"];
+    return [tr(label), cls];
+  }
+  if (n.kind === "land") {
+    const [label, cls] = n.options?.includes("land") ? KIND.land
+      : n.options?.includes("resolve") ? ["Conflicts", "c-wait"]
+      : /^(Resolving:|解衝突中：)/.test(n.title ?? "") ? ["Resolving conflicts", "c-plan"]
+      : n.options?.includes("rerun gate") ? ["Rerun gate", "c-wait"]
+      : KIND.land;
+    return [tr(label), cls];
+  }
+  const [label, cls] = KIND[n.kind] ?? [n.kind, "c-dim"];
   return [tr(label), cls];
 };
 /** A button's word for an answer. */

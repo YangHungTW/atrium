@@ -19,7 +19,7 @@ const I18N = (() => {
     "The hub stopped answering ({0}). What is shown may be old.": "hub 停止回應（{0}）。畫面上的可能是舊資料。",
 
     // ---- the new screens (src/hub/ui) ----
-    "Land anyway": "仍要合併", "Send back": "退回", "Check again": "重新檢查", "Not passed": "沒通過", "Being verified": "驗證中", "Open PR": "開 PR", "Leave on branch": "留在分支", "Plan": "計畫", "Setup": "設定", "Referral": "轉交", "PR": "PR", "Document": "文件", "Conflicts": "有衝突", "Resolve conflicts": "解衝突", "Ask the team": "請團隊判斷", "Delete branch": "刪除分支", "Delete it for good?": "確定刪除？", "Seen": "看過了",
+    "Land anyway": "仍要合併", "Send back": "退回", "Check again": "重新檢查", "Not passed": "沒通過", "Being verified": "驗證中", "Open PR": "開 PR", "Leave on branch": "留在分支", "Plan": "計畫", "Setup": "設定", "Referral": "轉交", "PR": "PR", "Document": "文件", "Conflicts": "有衝突", "Resolving conflicts": "解衝突中", "Resolve conflicts": "解衝突", "Ask the team": "請團隊判斷", "Delete branch": "刪除分支", "Delete it for good?": "確定刪除？", "Seen": "看過了",
     "Waiting for you": "等你", "provider": "provider", "model": "model",
 
     // ---- statuses ----
