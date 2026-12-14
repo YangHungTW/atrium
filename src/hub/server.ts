@@ -1086,7 +1086,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       }
       if (req.method === "GET" && url.pathname.startsWith("/api/review/")) {
         const s = hub.snapshot(), plan = s.plans.find((p) => p.id === url.pathname.slice(12));
-        return plan ? json(res, 200, { ...reviewOf(plan, s.employees, hub.offices.length > 1 ? hub.officeName(plan) : undefined), canPr: !hub.cannotPr(plan) }) : json(res, 404, { error: "no such plan" });
+        const resv = plan ? hub.resolvingPlanOf(plan.id) : null;
+        return plan ? json(res, 200, { ...reviewOf(plan, s.employees, hub.offices.length > 1 ? hub.officeName(plan) : undefined, { resolving: resv ? { by: resv.by, taskId: resv.task.id } : null, zh: hub.settings.language === "zh-TW" }), canPr: !hub.cannotPr(plan) }) : json(res, 404, { error: "no such plan" });
       }
       if (req.method === "GET" && url.pathname === "/api/needs") return json(res, 200, { needs: needs(hub), office: officeView(), pending: pendingView(hub), reminders: hub.settings.reminders });
       if (req.method === "GET" && url.pathname === "/api/settings") return json(res, 200, settingsView());
@@ -1303,6 +1304,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (name === "revise") return json(res, 200, hub.reviseItem(String(body.planId ?? ""), String(body.itemId ?? ""), String(body.note ?? "")));
       if (name === "pr" && id === "merge") return json(res, 200, hub.mergePr(String(body.planId ?? "")));
       if (name === "pr") return json(res, 200, hub.openPr(String(body.planId ?? "")));
+      if (name === "resolve") return json(res, 200, { ok: true, task: hub.resolvePlanConflict(String(body.planId ?? "")).id });
       if (name === "land") return json(res, 200, body.planId ? hub.landPlan(body.planId) : hub.landDesk(body.employeeId));
       return json(res, 404, { error: "unknown command" });
     } catch (e: any) {

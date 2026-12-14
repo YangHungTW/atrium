@@ -3,7 +3,7 @@
 // verdict of whoever checked it) next to exactly what the item changed, and the whole
 // difference that Land would merge. Read off the plan and git; nothing is kept here.
 import type { Employee, Plan, PlanItem, PublicPlan } from "../core/types.ts";
-import { ahead, branchExists, repoOf, tryGit } from "./git.ts";
+import { ahead, branchExists, cachedClashes, repoOf, tryGit } from "./git.ts";
 
 export interface DiffLine { t: " " | "+" | "-"; o?: number; n?: number; s: string }
 export interface DiffFile {
@@ -129,12 +129,18 @@ export interface Review {
   office?: string;
   items: ReviewItem[];
   /** Per repository, everything Land would merge (or did merge). `clean` false: it conflicts with the checkout as it is now. */
-  whole: { repo: string; clean: boolean; files: DiffFile[] }[];
+  whole: { repo: string; clean: boolean; conflicts: string[]; files: DiffFile[] }[];
   canLand: boolean;
-  /** Why the finished plan cannot be landed although nothing else stops it: there is nothing of it to land, or its gate ran on an older commit. */
+  /** Why the finished plan cannot be landed although nothing else stops it: there is nothing of it to land, conflicts with the checkout, resolving conflicts, or its gate ran on an older commit. */
   landBlocked?: string;
   /** The gate passed, but the branch moved since: running it again (POST /api/gate) is the way to Land. */
   canRegate: boolean;
+  /** Per-repository conflicting files against the current checkout, when the plan waits to land. */
+  conflicts?: { repo: string; files: string[] }[];
+  /** Active conflict resolution task on this plan, when one is running. */
+  resolving?: { by: string; taskId: string } | null;
+  /** True when one-click conflict resolution (POST /api/resolve) can be triggered. */
+  canResolve?: boolean;
   totals: { files: number; add: number; del: number; flagged: number; unproven: number };
 }
 
@@ -178,7 +184,7 @@ export function gateOutdated(plan: Pick<Plan, "branch" | "repos" | "landed" | "g
   return undefined;
 }
 
-export function reviewOf(plan: Plan | PublicPlan, employees: Employee[] = [], office?: string): Review {
+export function reviewOf(plan: Plan | PublicPlan, employees: Employee[] = [], office?: string, opts?: { resolving?: { by: string; taskId: string } | null; zh?: boolean }): Review {
   const repos = plan.repos ?? [];
   const stopped = plan.status === "done" || plan.status === "blocked";
   const landed = Boolean(plan.landed?.at);
@@ -217,16 +223,31 @@ export function reviewOf(plan: Plan | PublicPlan, employees: Employee[] = [], of
       // A merge commit shows what it brought in; a fast-forward leaves nothing to compare with.
       const merge = tryGit(repo, ["rev-parse", "--verify", "-q", `${at}^2`]).ok;
       const files = merge ? diffOf(repo, [`${at}^1`, at]) : undefined;
-      if (files) whole.push({ repo, clean: true, files });
+      if (files) whole.push({ repo, clean: true, conflicts: [], files });
     } else if (plan.branch && branchExists(repo, plan.branch)) {
       const files = diffOf(repo, [`HEAD...${plan.branch}`]);
-      if (files) whole.push({ repo, clean: tryGit(repo, ["merge-tree", "--write-tree", "--no-messages", "HEAD", plan.branch]).ok, files });
+      const clashes = (() => { try { return cachedClashes(repo, "HEAD", plan.branch); } catch { return []; } })();
+      if (files) whole.push({ repo, clean: clashes.length === 0, conflicts: clashes, files });
     }
   }
 
   const waits = plan.status === "done" && !landed && plan.pr?.state !== "open";
-  const outdated = waits && !nothingToLand(plan) ? gateOutdated(plan) : undefined;
-  const blocked = waits ? nothingToLand(plan) ?? outdated : undefined;
+  const zh = Boolean(opts?.zh);
+  const empty = waits ? nothingToLand(plan, zh) : undefined;
+  const resolving = waits ? (opts?.resolving ?? null) : null;
+  const conflicts = waits && !empty ? whole.filter((w) => w.conflicts.length).map((w) => ({ repo: w.repo, files: w.conflicts })) : [];
+  const clashMsg = conflicts.length
+    ? (zh
+      ? `與目前 checkout 有衝突（${conflicts.map((c) => c.files.join("、")).join("；")}），請先解衝突後再合併。`
+      : `conflicts with what your checkout has now (${conflicts.map((c) => c.files.join(", ")).join("; ")}): resolve the conflicts before landing.`)
+    : undefined;
+  const resolvingMsg = resolving
+    ? (zh
+      ? `${resolving.by} 正在解決衝突${conflicts.length ? `（${conflicts.flatMap((c) => c.files).join("、")}）` : ""}，完成後會自動重跑關卡或回到可合併狀態。`
+      : `${resolving.by} is resolving conflicts${conflicts.length ? ` (${conflicts.flatMap((c) => c.files).join(", ")})` : ""}; once done it will rerun the gate or return to landable.`)
+    : undefined;
+  const outdated = waits && !empty && !resolving && !conflicts.length ? gateOutdated(plan, zh) : undefined;
+  const blocked = waits ? empty ?? resolvingMsg ?? clashMsg ?? outdated : undefined;
   const all = whole.length ? whole.flatMap((w) => w.files) : items.flatMap((i) => i.rounds.flatMap((r) => r.files));
   return {
     plan: { id: plan.id, title: plan.title, status: plan.status, branch: plan.branch, gate: plan.gate, gateRun: plan.gateRun, landed: plan.landed, updatedAt: plan.updatedAt, pr: plan.pr, history: plan.history },
@@ -236,6 +257,9 @@ export function reviewOf(plan: Plan | PublicPlan, employees: Employee[] = [], of
     canLand: plan.status === "done" && Boolean(plan.branch) && repos.length > 0 && !landed && plan.pr?.state !== "open" && !blocked,
     ...(blocked ? { landBlocked: blocked } : {}),
     canRegate: Boolean(outdated),
+    ...(conflicts.length ? { conflicts } : {}),
+    ...(resolving ? { resolving } : {}),
+    canResolve: Boolean(waits && !empty && conflicts.length > 0 && !resolving),
     totals: {
       files: all.length,
       add: all.reduce((s, f) => s + f.add, 0),
