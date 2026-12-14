@@ -123,9 +123,10 @@ button { cursor: pointer; }
 .node { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; text-align: left; width: 100%;
   padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line); background: color-mix(in srgb, var(--card2) 85%, transparent); color: inherit; min-height: 44px; }
 .node .av { grid-row: span 2; }
-.node .nm { font-weight: 600; font-size: 14px; display: flex; gap: 6px; align-items: center; min-width: 0; }
-.node .nm > span:first-child { flex: none; }
-.node .nm .chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A narrow 工作中 column: a long name ends in "…", its chip keeps its size, and neither runs over the time on the right. */
+.node .nm { font-weight: 600; font-size: 14px; display: flex; gap: 6px; align-items: center; min-width: 0; overflow: hidden; }
+.node .nm > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node .nm .chip { flex: none; }
 .node .act { grid-column: 2 / 4; font: 12px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .node .ro { justify-self: end; }
 .node.k-wait { border-color: var(--wait-line); background: var(--wait-card); }

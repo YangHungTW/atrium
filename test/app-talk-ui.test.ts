@@ -458,6 +458,10 @@ test("wide, the front desk has the most room, 待辦 the next, 工作中 the lea
   assert.match(file("ui/kit.js"), /grid-template-columns:repeat\(auto-fill,minmax\(min\(100%,240px\),1fr\)\)/);
   assert.match(file("ui/theme.css"), /\.node \{[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto;/);
   assert.match(file("ui/theme.css"), /\.hud-name \{[^}]*min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/);
+  // A person's card: a long name ends in "…" and its chip keeps its size, inside the name's box, so the time beside it stays clear.
+  assert.match(file("ui/theme.css"), /\.node \.nm \{[^}]*min-width: 0; overflow: hidden; \}/);
+  assert.match(file("ui/theme.css"), /\.node \.nm > span:first-child \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/);
+  assert.match(file("ui/theme.css"), /\.node \.nm \.chip \{ flex: none; \}/);
   // Narrower and on a phone, nothing changed.
   assert.match(APP, /@media \(max-width: 1279px\) \{\n  \.app \{ grid-template-columns: 72px minmax\(0, 1fr\) 320px; \}/);
   assert.match(APP, /@media \(max-width: 760px\) \{\n  \.app \{ grid-template-columns: minmax\(0, 1fr\); grid-template-rows: auto minmax\(0, 1fr\) auto; \}/);

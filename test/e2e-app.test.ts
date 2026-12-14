@@ -177,6 +177,9 @@ test("/app's columns at each width: the front desk the widest, then 待辦, then
   if (!b) return;
   const o = await office();
   try {
+    // A lead with a long name: on the narrow 工作中 column its name, its chip and its time share one row.
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    await o.hub.hire({ platform: "claude", role: "manager", name: "Bartholomew-Maximilian Featherstonehaugh", office: shop.id, cwd: o.shop });
     const at = async (width: number, height: number, phone = false) => {
       const page = await (await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) })).newPage();
       const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
@@ -202,6 +205,20 @@ test("/app's columns at each width: the front desk the widest, then 待辦, then
         for (const [k, want] of [["floor", floor], ["focus", focus], ["right", right]] as const) assert.ok(Math.abs(m[k] - want) <= 2, `${k}: ${m[k]}, not ${want}`);
         assert.ok(m.floor >= 278, "工作中 keeps room for its cards");
         assert.deepEqual(m.over, [], "nothing wider than its box");
+        if (width < 1920) {
+          // The person's card: the name (all of it, the chip too) ends before the time on its right begins.
+          const quiet = page.locator(".quietbtn");
+          if (await quiet.count()) await quiet.first().click();
+          await page.locator(".node", { hasText: "Bartholomew" }).waitFor();
+          const cards = await page.evaluate(() => [...document.querySelectorAll(".floor .node")].map((n) => {
+            const nm = n.querySelector(".nm")!, ro = n.querySelector(":scope > .ro"), chip = nm.querySelector(".chip");
+            const right = Math.max(nm.getBoundingClientRect().right, ...[...nm.querySelectorAll("*")].map((e) => e.getBoundingClientRect().right));
+            return { name: n.textContent, right, ro: ro?.getBoundingClientRect().left ?? null, chip: chip?.getBoundingClientRect().width ?? null, nmScroll: nm.scrollWidth - nm.clientWidth };
+          }));
+          const lead = cards.find((c) => c.name!.includes("Bartholomew"))!;
+          assert.ok(lead.ro !== null && lead.chip! > 20, `the lead shows its chip and its time: ${JSON.stringify(lead)}`);
+          for (const c of cards) if (c.ro !== null) assert.ok(c.right <= c.ro + 0.5, `${width}px: the name runs over the time by ${c.right - c.ro}px: ${JSON.stringify(c)}`);
+        }
         await page.context().close();
       });
     }
