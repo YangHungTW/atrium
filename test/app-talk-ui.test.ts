@@ -477,3 +477,46 @@ test("wide, the front desk has the most room, 待辦 the next, 工作中 the lea
   assert.match(APP, /@media \(max-width: 760px\) \{\n  \.app \{ grid-template-columns: minmax\(0, 1fr\); grid-template-rows: auto minmax\(0, 1fr\) auto; \}/);
   assert.match(APP, / \.chat \{ padding: 14px; \} \.msg \{ max-width: 100%; \}/, "a phone's conversation is the screen's width");
 });
+
+test("the Google card: a button to upload the client JSON or a box to paste it, checked here first, answered in the card in Chinese; the redirect URI to add is shown", () => {
+  const at = APP.indexOf('if (src === "builtin:google") {'), card = APP.slice(at, APP.indexOf("const x = D.catalog?.find", at));
+  assert.ok(at > 0);
+  // A hidden file field behind a button (the browser's own says "Choose File"), taking .json however a Mac or a phone names it.
+  assert.match(card, /h\("input", \{ type: "file", accept: "\.json,application\/json,text\/plain", hidden: true/);
+  assert.match(card, /file\.value = "";/, "the same file can be chosen again");
+  assert.match(card, /onclick: \(\) => file\.click\(\) \}, "上傳 client JSON"\)/);
+  assert.match(card, /const paste = h\("textarea", \{ rows: 4, [^\n]*"aria-label": "貼上 JSON"/);
+  assert.match(card, /onclick: \(\) => giveGoogle\(f, paste\.value\) \}, "儲存 JSON"\)/);
+  // What came back is said in the card, not only at the top of the page.
+  assert.match(card, /said \? h\("div", \{ class: `note gsaid\$\{said\.bad \? " bad" : " ok"\}`/);
+  assert.doesNotMatch(card, /connAct\("\/api\/connections\/google-client", \{ json/, "not through f.note, the banner at the top");
+  const give = APP.slice(APP.indexOf("async function giveGoogle(f, text) {"), APP.indexOf("/** Adding a connection: the directory by category"));
+  assert.match(give, /try \{ JSON\.parse\(text\); \} catch \{ return say\(true, /, "not JSON: said here, the hub not asked");
+  assert.match(give, /tr\(why \?\? "沒有存下來"\)/, "the hub's words, in Chinese");
+  assert.match(give, /here \? `\$\{tr\(why\)\}：/, "refused off the Mac: why, and where to do it");
+  assert.match(give, /scrollIntoView\(\{ block: "nearest" \}\)/);
+  // The redirect URIs, and the 需要你準備東西 mark gone once a client is kept.
+  assert.match(card, /const uris = kept\?\.redirects\?\.length \? kept\.redirects : D\.localUrl \? \[`\$\{D\.localUrl\}\/oauth\/callback`\] : \[\];/);
+  assert.match(card, /Web 類型的 client 要在 Google Cloud 加入上面的重新導向 URI；桌面（Desktop）類型免設。/);
+  assert.match(card, /meta\(kept \? \{ \.\.\.e, setup: null \} : e\)/);
+  assert.match(card, /disabled: busy \|\| !kept, onclick: \(\) => made\(\{ source: src \}/, "連線 once a client is kept");
+  // A finger high on a phone, long addresses and errors wrapped.
+  const phoneCss = APP.slice(APP.indexOf("@media (max-width: 760px)"));
+  assert.match(phoneCss, /\.gclient \.btn, \.gclient \.btn\.sm \{ min-height: 44px; \}/);
+  assert.match(APP, /\.gclient \.gsaid \{[^}]*overflow-wrap: anywhere;/);
+});
+
+test("i18n: every refusal of the Google client JSON (google.ts parseClient) and the only-here 403 is in Chinese; the old \"desktop is refused\" is gone", () => {
+  const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
+  I18N.lang = "zh-TW";
+  const g = file("google.ts"), body = g.slice(g.indexOf("export function parseClient("), g.indexOf("/** A Google client already on this Mac"));
+  const said = [...body.matchAll(/throw new Error\(("(?:[^"\\]|\\.)*"|`[^`]*`)\)/g)].map((m) => m[1].startsWith('"') ? JSON.parse(m[1]) : m[1].slice(1, -1).replace(/\$\{[^}]*\}/g, "http://127.0.0.1:4800/oauth/callback"));
+  assert.equal(said.length, 9, said.join("\n"));
+  for (const en of [...new Set(said), "only on the computer the office runs on", "Google is not set up in this hub", "That is not a Google client found on this Mac."]) {
+    const zh = I18N.tr(en);
+    assert.notEqual(zh, en, en);
+    assert.match(zh, /[一-鿿]/, en);
+  }
+  assert.match(I18N.tr("None of its redirect URIs is the office's callback. Add http://127.0.0.1:4800/oauth/callback in Google Cloud, then download the JSON again."), /加入 http:\/\/127\.0\.0\.1:4800\/oauth\/callback，/);
+  assert.doesNotMatch(file("i18n.js"), /That is a desktop \(\\"installed\\"\) client/);
+});

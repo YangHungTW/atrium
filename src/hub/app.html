@@ -230,6 +230,10 @@ select.pick { width: auto; min-width: 8em; min-height: 36px; }
 .conn .line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .conn input:not([type=checkbox]), .conn select { flex: 1 1 200px; min-width: 0; min-height: 34px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 0 10px; font-size: 16px; }
 .conn input[type=file] { border: 0; padding: 0; }
+.gclient textarea { width: 100%; box-sizing: border-box; min-height: 88px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 8px 10px; font: 13px/1.5 var(--mono); resize: vertical; overflow-wrap: anywhere; }
+.gclient .guris code { display: block; margin: 2px 0; }
+.gclient .gsaid { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line2); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; overflow-wrap: anywhere; }
+.gclient .gsaid.bad { border-color: var(--wait-line); background: var(--wait-card); }
 .pick { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; border: 1px solid var(--line2); border-radius: 8px; padding: 4px 9px; cursor: pointer; }
 .pick input { margin: 0; }
 .pick.off { opacity: .5; }
@@ -431,6 +435,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .btn.sm { min-height: 40px; }
   .termkeys { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .termkeys .btn.sm { min-height: 44px; min-width: 44px; flex: none; }
+  .gclient .btn, .gclient .btn.sm { min-height: 44px; } .gclient textarea { font-size: 16px; }
   .filechip { max-width: 100%; } .filechip button { min-width: 40px; min-height: 40px; }
   /* Typing (the keyboard is up): the box keeps to a few lines and its files to one row, so the conversation above stays readable. */
   .composer .ro.send { display: none; }
@@ -1830,6 +1835,29 @@ function viewVault(f) {
   ];
 }
 
+/**
+ * The Google client JSON, chosen or pasted on the add-connection view (`f`): not JSON at all is said at
+ * once, without asking the hub; what the hub answers (kept, or why not) is said in the Google card
+ * itself, in Chinese, where the user is looking (not at the top of a long page).
+ */
+async function giveGoogle(f, text) {
+  const say = (bad, words, here = false) => {
+    f.google = { bad, text: words, here }; render();
+    requestAnimationFrame(() => document.querySelector(".gclient .gsaid")?.scrollIntoView({ block: "nearest" }));
+  };
+  if (!String(text ?? "").trim()) return say(true, "先選一個 JSON 檔，或貼上 client JSON 的內容。");
+  try { JSON.parse(text); } catch { return say(true, "這不是 JSON：請用 Google Cloud 下載的 OAuth client JSON（client_secret_….json），整份不要改。"); }
+  let why = null;
+  const r = await busyDo("conn", () => api("/api/connections/google-client", { json: text }), { keep: (r) => { if (r?.connections) C.conns = r; }, fail: (m) => { why = m; } });
+  if (!r) {
+    // Kept only from the Mac that runs Atrium (or signed in from elsewhere): through a tunnel it is refused, and said how to do it instead.
+    const here = why === "only on the computer the office runs on";
+    return say(true, here ? `${tr(why)}：client JSON 裡有密鑰，要在執行 Atrium 的那台 Mac 上打開設定頁再上傳，或改用經過兩步驟驗證的外部登入。` : tr(why ?? "沒有存下來"), here);
+  }
+  connDraft.delete("google:paste");
+  say(false, `client 存好了（${r.googleClient?.clientId ?? ""}）：接著按「連線」，再授權。`);
+}
+
 /** Adding a connection: the directory by category (each in one step, with a token, Google's client file, or the fields of a kind), and a remote MCP server by its https address. */
 function viewAddConn(f) {
   const D = C.conns;
@@ -1856,16 +1884,29 @@ function viewAddConn(f) {
     }
     if (src === "builtin:google") {
       const kept = D.googleClient, n = D.connections.filter((c) => c.source === "builtin:google").length;
-      const file = h("input", { type: "file", accept: ".json,application/json", "aria-label": "Google Cloud 的 client JSON" });
-      file.addEventListener("change", async () => { const x = file.files?.[0]; if (x) await connAct("/api/connections/google-client", { json: await x.text() }, "client 存好了：接著按連線，再授權"); });
+      // The client JSON from a file (a button: the browser's own file field says nothing in Chinese) or pasted (a phone seldom finds a .json).
+      const file = h("input", { type: "file", accept: ".json,application/json,text/plain", hidden: true, "aria-label": "Google Cloud 的 client JSON" });
+      file.addEventListener("change", async () => { const x = file.files?.[0]; file.value = ""; if (x) await giveGoogle(f, await x.text()); }); // emptied: the same file can be chosen again
+      const paste = h("textarea", { rows: 4, placeholder: '貼上 client JSON 的內容：{"web": …} 或 {"installed": …}', "aria-label": "貼上 JSON", spellcheck: "false" });
+      paste.value = connDraft.get("google:paste") ?? "";
+      paste.addEventListener("input", () => connDraft.set("google:paste", paste.value));
       // A client already on this Mac (Gmail's connector's): used again in one press, nothing applied for.
       const found = (D.googleFound ?? []).map((g) => h("button", { class: `btn sm ${kept ? "" : "primary"}`, disabled: busy, onclick: () => connAct("/api/connections/google-client", { from: g.path }, "沿用了：接著按連線，再授權") }, `沿用 Gmail 的 Google client（${g.projectId ?? g.label}）`));
-      return h("div", { class: "conn" }, h("h3", {}, tr(e.label), count(n), kept ? h("span", { class: "st ok" }, kept.desktop ? "client 設好了（只能在這台 Mac 上授權）" : "client 上傳了") : null), meta(e), kept ? null : needs(e), away(e),
+      // What to add in Google Cloud: the redirect URIs kept, or this Mac's own callback before any is.
+      const uris = kept?.redirects?.length ? kept.redirects : D.localUrl ? [`${D.localUrl}/oauth/callback`] : [];
+      const said = f.google;
+      return h("div", { class: "conn gclient" }, h("h3", {}, tr(e.label), count(n), kept ? h("span", { class: "st ok" }, kept.desktop ? "client 設好了（只能在這台 Mac 上授權）" : "client 上傳了") : null), meta(kept ? { ...e, setup: null } : e), kept ? null : needs(e), away(e),
         h("div", { class: "note" }, "由 office 自己回答（每個 agent 都能用）：讀你的行事曆和 Drive 檔案，只向 Google 要讀取權限。需要一個 Google Cloud 的 OAuth client：沿用 Gmail 連線那份，或上傳一份 JSON（Web application 或桌面應用程式都可以）。"),
-        kept ? h("div", { class: "note" }, h("code", {}, kept.clientId)) : null,
+        uris.length ? h("div", { class: "note guris" }, "重新導向 URI：", ...uris.map((u) => h("code", {}, u)), h("div", {}, "Web 類型的 client 要在 Google Cloud 加入上面的重新導向 URI；桌面（Desktop）類型免設。")) : null,
+        kept ? h("div", { class: "note" }, "client_id：", h("code", {}, kept.clientId)) : null,
         kept?.desktop ? h("div", { class: "note" }, "桌面 client 授權完只會回到這台 Mac（127.0.0.1），所以授權要在這台 Mac 上做。那個 Google Cloud 專案也要打開 Google Calendar API 和 Google Drive API。") : null,
         found.length && !kept ? h("div", { class: "line" }, ...found) : null,
-        h("div", { class: "line" }, file, h("button", { class: `btn sm ${kept ? "primary" : ""}`, disabled: busy || !kept, onclick: () => made({ source: src }, "連上了：接著授權，再選誰能用") }, "連線")));
+        h("div", { class: "line" }, file,
+          h("button", { class: `btn sm ${kept ? "" : "primary"}`, type: "button", disabled: busy, onclick: () => file.click() }, "上傳 client JSON"),
+          h("button", { class: `btn sm ${kept ? "primary" : ""}`, disabled: busy || !kept, onclick: () => made({ source: src }, "連上了：接著授權，再選誰能用") }, "連線")),
+        paste,
+        h("div", { class: "line" }, h("button", { class: "btn sm", type: "button", disabled: busy, onclick: () => giveGoogle(f, paste.value) }, "儲存 JSON")),
+        said ? h("div", { class: `note gsaid${said.bad ? " bad" : " ok"}`, role: said.bad ? "alert" : "status" }, said.text, said.here ? onTheMac(D) : null) : null);
     }
     const x = D.catalog?.find((y) => y.source === src);
     if (!x) return h("div", { class: "conn" }, h("h3", {}, tr(e.label)), meta(e), h("div", { class: "note" }, "這台不能用。"));

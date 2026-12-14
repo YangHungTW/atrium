@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,11 @@ import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
 import { Terminals } from "../src/hub/term.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
+import { Secrets } from "../src/hub/secrets.ts";
+import { OAuth, callbackUrls } from "../src/hub/oauth.ts";
+import { Google } from "../src/hub/google.ts";
+import { Connections } from "../src/hub/connect.ts";
+import { createServer } from "node:net";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
 import { git } from "../src/hub/git.ts";
@@ -52,7 +57,7 @@ class Fake implements AgentAdapter {
 const PASSWORD = "test-password-1";
 
 /** A hub with a project whose worker left a branch waiting, a routine's report that wants an answer, and nothing else. */
-async function office(opts: { liveTerm?: boolean } = {}) {
+async function office(opts: { liveTerm?: boolean; google?: boolean } = {}) {
   const dir = tmp("atrium-e2e-"), projects = join(dir, "p"), shop = join(projects, "shop");
   mkdirSync(shop, { recursive: true });
   const g = (...args: string[]) => git(shop, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
@@ -83,11 +88,20 @@ async function office(opts: { liveTerm?: boolean } = {}) {
   const login = new Login(join(dir, "login.json"));
   login.setPassword(PASSWORD);
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ hub, login, uploads, terminals, hosts, hubUrl: "http://127.0.0.1:0", port: 0 });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  // Google's card needs the hub's own callback, so its port is known before: a free one, asked of the system.
+  const port = opts.google ? await new Promise<number>((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => r(p)); }); }) : 0;
+  let connections: Connections | undefined;
+  if (opts.google) {
+    const secrets = new Secrets(join(dir, "data")), callbacks = callbackUrls(port, undefined);
+    const oauth = new OAuth({ secrets, redirects: callbacks, log: () => {} });
+    const google = new Google({ secrets, callbacks, fetch: (async () => { throw new Error("no network in a test"); }) as any, oauth: { headers: (id, url) => oauth.headers(id, url), renew: (id, used) => oauth.renew(id, used) } });
+    connections = new Connections({ store, file: () => ({}), kinds: [], callMs: 5000, oauth, google, log: () => {} });
+  }
+  const server = createHubHttpServer({ hub, login, uploads, terminals, hosts, hubUrl: `http://127.0.0.1:${port}`, port, connections, callbacks: opts.google ? callbackUrls(port, undefined) : undefined });
+  await new Promise<void>((r) => server.listen(port, "127.0.0.1", () => r()));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(url.slice(7));
-  return { hub, shop, url, store, terminals, close: () => { terminals.closeAll(); return new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); }); } };
+  return { hub, shop, url, store, terminals, dir, close: () => { terminals.closeAll(); connections?.close(); return new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); }); } };
 }
 
 async function browser(t: TestContext) {
@@ -381,6 +395,105 @@ test("/app's columns at each width: the front desk the widest, then 待辦, then
       assert.ok(m.tabs.length >= 7 && m.tabs.every((x: number) => x >= 44), `tab heights ${m.tabs}`);
       await page.context().close();
     });
+  } finally {
+    await b.close();
+    await o.close();
+  }
+});
+
+test("Google's card: the client JSON uploaded by a button or pasted; what is wrong said in the card, in Chinese, in sight; kept after a reload", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ google: true });
+  const files = join(o.dir, "json");
+  mkdirSync(files, { recursive: true });
+  const web = (uris: string[]) => JSON.stringify({ web: { client_id: "1234567890-abc.apps.googleusercontent.com", project_id: "demo", client_secret: "GOCSPX-abcdefghijkl", redirect_uris: uris } });
+  const port = new URL(o.url).port, callback = `http://127.0.0.1:${port}/oauth/callback`;
+  writeFileSync(join(files, "broken.json"), "{ this is not JSON");
+  writeFileSync(join(files, "no-redirect.json"), web([]));
+  writeFileSync(join(files, "client_secret.json"), web([callback]));
+  try {
+    for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+      await t.test(`${width}×${height}`, async () => {
+        const ctx = await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+        const page = await ctx.newPage();
+        const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
+        assert.equal(r.status(), 200, await r.text());
+        const errors: string[] = [];
+        page.on("pageerror", (e: Error) => errors.push(e.message));
+        // Nothing kept from the size before: each starts with no client.
+        const kept = join(o.dir, "data", "connections", ".clients", "google.user.json");
+        if (existsSync(kept)) rmSync(kept);
+        const openCard = async () => {
+          await page.goto(`${o.url}/app#set`); await page.waitForLoadState("networkidle");
+          const card = page.locator(".conn.gclient");
+          // Loaded again, a phone opens the view it was on (the add-connection sheet) by itself.
+          if (!(await card.isVisible())) await page.locator(".setrow", { has: page.locator(".lbl", { hasText: "新增連線" }) }).locator("button").click();
+          await card.waitFor();
+          await card.locator("button", { hasText: "上傳 client JSON" }).scrollIntoViewIfNeeded();
+          return card;
+        };
+        const card = await openCard();
+        const said = card.locator(".gsaid");
+        const inSight = async () => {
+          await page.waitForTimeout(200);
+          const box = await said.boundingBox();
+          const view = page.viewportSize()!;
+          assert.ok(box && box.y >= 0 && box.y + box.height <= view.height, `the answer in sight (${JSON.stringify(box)})`);
+        };
+        assert.match(await card.innerText(), /需要你準備東西/);
+        assert.ok((await card.innerText()).includes(callback), "the redirect URI to add, before any client");
+        assert.match(await card.innerText(), /桌面（Desktop）類型免設/);
+        assert.equal(await card.locator("button", { hasText: /^連線$/ }).isDisabled(), true);
+        assert.equal(await card.locator("input[type=file]").isHidden(), true, "the browser's own file field is not shown");
+        // Not JSON: said in the card at once (the hub not asked), in Chinese.
+        let asked = 0;
+        page.on("request", (q: any) => { if (q.url().endsWith("/api/connections/google-client")) asked++; });
+        await card.locator("input[type=file]").setInputFiles(join(files, "broken.json"));
+        await said.waitFor();
+        assert.match(await said.innerText(), /這不是 JSON/);
+        assert.equal(asked, 0, "not sent");
+        await inSight();
+        // A web client without the office's callback: the hub refuses, the card says why in Chinese.
+        await card.locator("input[type=file]").setInputFiles(join(files, "no-redirect.json"));
+        await page.waitForFunction(() => /重新導向 URI/.test(document.querySelector(".gclient .gsaid")?.textContent ?? ""), undefined, { timeout: 10_000 });
+        assert.equal(asked, 1);
+        assert.match(await said.innerText(), /這份 client JSON 沒有重新導向 URI/);
+        assert.doesNotMatch(await said.innerText(), /[A-Za-z]{4,} [a-z]{3,} [a-z]{3,}/, "no English sentence");
+        await inSight();
+        // The right one, from a file: kept; 連線 can be pressed, 需要你準備東西 gone.
+        await card.locator("input[type=file]").setInputFiles(join(files, "client_secret.json"));
+        await page.waitForFunction(() => /client 存好了/.test(document.querySelector(".gclient .gsaid")?.textContent ?? ""), undefined, { timeout: 10_000 });
+        await inSight();
+        const text = await card.innerText();
+        assert.match(text, /client 上傳了/);
+        assert.ok(text.includes("1234567890-abc.apps.googleusercontent.com"));
+        assert.doesNotMatch(text, /需要你準備東西/);
+        assert.equal(await card.locator("button", { hasText: /^連線$/ }).isDisabled(), false);
+        // Pasted: the same, from the box.
+        rmSync(kept);
+        await card.locator("textarea").fill(web([callback]));
+        await card.locator("button", { hasText: "儲存 JSON" }).click();
+        await page.waitForFunction(() => /client 存好了/.test(document.querySelector(".gclient .gsaid")?.textContent ?? "") && !document.querySelector(".gclient textarea")?.value, undefined, { timeout: 10_000 });
+        assert.ok(existsSync(kept), "kept by the hub");
+        assert.equal(statSync(kept).mode & 0o777, 0o600);
+        // Loaded again: still kept.
+        await page.reload();
+        const again = await openCard();
+        assert.match(await again.innerText(), /client 上傳了/);
+        assert.doesNotMatch(await again.innerText(), /需要你準備東西/);
+        assert.equal(await again.locator("button", { hasText: /^連線$/ }).isDisabled(), false);
+        if (phone) {
+          for (const name of ["上傳 client JSON", "儲存 JSON", "連線"]) {
+            const h = (await again.locator("button", { hasText: new RegExp(`^${name}$`) }).boundingBox())!.height;
+            assert.ok(h >= 44, `${name}: ${h}px high`);
+          }
+        }
+        assert.ok(await page.evaluate((w: number) => document.documentElement.scrollWidth <= w, width), "nothing slides sideways");
+        assert.deepEqual(errors, []);
+        await ctx.close();
+      });
+    }
   } finally {
     await b.close();
     await o.close();
