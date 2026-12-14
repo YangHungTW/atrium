@@ -747,6 +747,15 @@ function needCard(n, { full = false } = {}) {
     saying ? h("div", { class: "say" }, area, h("button", { class: "btn sm", onclick: () => area.value.trim() && send(area.value.trim()) }, "送出")) : null);
 }
 
+/**
+ * What is done on the Mac alone (a sign-in that comes back to 127.0.0.1, adding a connection): opened
+ * there in one press. A browser on the Mac that came in at the office's public address is "elsewhere"
+ * to the hub; this opens the same page at the Mac's own address. Elsewhere it does not load, as meant.
+ */
+function onTheMac(D) {
+  return D?.localUrl ? h("a", { class: "btn sm primary", href: `${D.localUrl}/app#set`, target: "_blank", rel: "noopener", title: "只有在跑 Atrium 的這台 Mac 上才打得開" }, "在這台 Mac 上打開") : null;
+}
+
 // ---- reports: what the leads, the posts and the front desk said to you ----
 function since(at) {
   const m = Math.max(0, Math.round((Date.now() - at) / 60000));
@@ -1636,6 +1645,7 @@ function viewConn(f) {
         const r = await connAct("/api/connections/oauth/ticket", { id: c.id, back: "app" }, null); if (r?.start) location.assign(r.start);
       } }, c.signedIn ? "重新授權" : "授權"),
       h("span", { class: "note" }, !D.local && c.offsite !== "ok" && typeof c.offsite === "object" ? tr(c.offsite.why) : "會打開服務自己的頁面，允許之後回到這裡。"),
+      !D.local && c.offsite !== "ok" ? onTheMac(D) : null,
       c.signedIn ? (ask("revoke", "確定撤銷", () => connAct("/api/connections/revoke", { id: c.id }, "授權撤銷了")) ?? h("button", { class: "btn sm danger", disabled: busy, onclick: () => askIn(f, "revoke") }, "撤銷授權")) : null)
     : cat?.signIn ? [c.authError ? h("div", { class: "note bad" }, signedOutWhy(c)) : null, phoneSignIn(cat, { id: c.id }, cat.signIn.now ?? c.signInNow, true)] : null;
 
@@ -1821,7 +1831,7 @@ function viewAddConn(f) {
   const count = (n) => (n ? h("span", { class: "st ok" }, `已連 ${n}`) : null);
   const meta = (e) => h("div", { class: "line" }, h("span", { class: "st" }, AUTH[e.auth] ?? e.auth), e.setup === "one-click" ? h("span", { class: "st ok" }, "一步完成") : e.setup === "needs-user" ? h("span", { class: "st bad" }, "需要你準備東西") : null);
   const needs = (e) => (e.needs ? h("div", { class: "note" }, `要準備：${tr(e.needs.what)}`) : null);
-  const away = (e) => (!D.local && e.offsite && typeof e.offsite === "object" ? h("div", { class: "note bad" }, tr(e.offsite.why)) : null);
+  const away = (e) => (!D.local && e.offsite && typeof e.offsite === "object" ? h("div", { class: "line" }, h("span", { class: "note bad" }, tr(e.offsite.why)), onTheMac(D)) : null);
 
   const card = (e) => {
     const src = e.action;
@@ -1835,9 +1845,13 @@ function viewAddConn(f) {
       const kept = D.googleClient, n = D.connections.filter((c) => c.source === "builtin:google").length;
       const file = h("input", { type: "file", accept: ".json,application/json", "aria-label": "Google Cloud 的 client JSON" });
       file.addEventListener("change", async () => { const x = file.files?.[0]; if (x) await connAct("/api/connections/google-client", { json: await x.text() }, "client 存好了：接著按連線，再授權"); });
-      return h("div", { class: "conn" }, h("h3", {}, tr(e.label), count(n), kept ? h("span", { class: "st ok" }, "client 上傳了") : null), meta(e), needs(e),
-        h("div", { class: "note" }, "由 office 自己回答：讀你的行事曆和 Drive 檔案，只向 Google 要讀取權限。先上傳 Google Cloud 的 OAuth client（Web application）JSON。"),
+      // A client already on this Mac (Gmail's connector's): used again in one press, nothing applied for.
+      const found = (D.googleFound ?? []).map((g) => h("button", { class: `btn sm ${kept ? "" : "primary"}`, disabled: busy, onclick: () => connAct("/api/connections/google-client", { from: g.path }, "沿用了：接著按連線，再授權") }, `沿用 Gmail 的 Google client（${g.projectId ?? g.label}）`));
+      return h("div", { class: "conn" }, h("h3", {}, tr(e.label), count(n), kept ? h("span", { class: "st ok" }, kept.desktop ? "client 設好了（只能在這台 Mac 上授權）" : "client 上傳了") : null), meta(e), kept ? null : needs(e), away(e),
+        h("div", { class: "note" }, "由 office 自己回答（每個 agent 都能用）：讀你的行事曆和 Drive 檔案，只向 Google 要讀取權限。需要一個 Google Cloud 的 OAuth client：沿用 Gmail 連線那份，或上傳一份 JSON（Web application 或桌面應用程式都可以）。"),
         kept ? h("div", { class: "note" }, h("code", {}, kept.clientId)) : null,
+        kept?.desktop ? h("div", { class: "note" }, "桌面 client 授權完只會回到這台 Mac（127.0.0.1），所以授權要在這台 Mac 上做。那個 Google Cloud 專案也要打開 Google Calendar API 和 Google Drive API。") : null,
+        found.length && !kept ? h("div", { class: "line" }, ...found) : null,
         h("div", { class: "line" }, file, h("button", { class: `btn sm ${kept ? "primary" : ""}`, disabled: busy || !kept, onclick: () => made({ source: src }, "連上了：接著授權，再選誰能用") }, "連線")));
     }
     const x = D.catalog?.find((y) => y.source === src);

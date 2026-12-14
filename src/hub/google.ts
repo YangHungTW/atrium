@@ -6,6 +6,9 @@
 import type { Discovery } from "./oauth.ts";
 import { DEFAULT_MAX_BYTES, type SafeFetch, type SafeFetchOptions, type SafeResponse } from "./safe-net.ts";
 import type { Secrets } from "./secrets.ts";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 /** Where Google's sign-in and API are: written here, never read from anything. */
 export const GOOGLE = {
@@ -26,7 +29,11 @@ const EVENTS_SPAN_MS = 92 * 24 * 3600_000, EVENTS_MAX = 100, FILES_MAX = 50;
 const GOOGLE_DOC = "application/vnd.google-apps.document";
 
 /** The user's own client, as kept (0600, Secrets): its secret never leaves the hub. */
-export interface GoogleClient { clientId: string; clientSecret: string; redirects: string[] }
+export interface GoogleClient {
+  clientId: string; clientSecret: string; redirects: string[];
+  /** A desktop ("installed") client: Google lets it come back to this Mac alone (127.0.0.1), so it is signed in on the Mac. */
+  desktop?: boolean;
+}
 
 /** Scopes asked for: exactly the two read-only ones, one more or one fewer is refused. */
 export function checkScopes(scopes: readonly string[]): void {
@@ -44,7 +51,15 @@ export function checkScopes(scopes: readonly string[]): void {
 export function parseClient(json: unknown, callbacks: readonly string[]): GoogleClient {
   let raw: any = json;
   if (typeof raw === "string") { try { raw = JSON.parse(raw); } catch { throw new Error("That is not a JSON file."); } }
-  if (raw?.installed) throw new Error("That is a desktop (\"installed\") client. In Google Cloud make a client of the type \"Web application\", with the office's callback as an authorized redirect URI.");
+  // A desktop client (as Gmail's connector has one) comes back to any port of 127.0.0.1: signed in on this Mac alone.
+  if (raw?.installed && typeof raw.installed === "object") {
+    const clientId = String(raw.installed.client_id ?? ""), clientSecret = String(raw.installed.client_secret ?? "");
+    if (!/^[\w.-]{8,200}\.apps\.googleusercontent\.com$/.test(clientId)) throw new Error("The client JSON has no client_id of Google's.");
+    if (!/^[\x21-\x7e]{8,200}$/.test(clientSecret)) throw new Error("The client JSON has no client_secret.");
+    const redirects = callbacks.filter((u) => u.startsWith("http://127.0.0.1:"));
+    if (!redirects.length) throw new Error("The office has no callback on this Mac (127.0.0.1) for a desktop client.");
+    return { clientId, clientSecret, redirects, desktop: true };
+  }
   const web = raw?.web;
   if (!web || typeof web !== "object") throw new Error("That is not a Google OAuth client's JSON of the type \"Web application\" ({\"web\": …}).");
   const clientId = String(web.client_id ?? ""), clientSecret = String(web.client_secret ?? "");
@@ -55,6 +70,28 @@ export function parseClient(json: unknown, callbacks: readonly string[]): Google
   const redirects = web.redirect_uris.map(String).filter((u: string) => ours.includes(u));
   if (!redirects.length) throw new Error(`None of its redirect URIs is the office's callback. Add ${ours.join(" or ")} in Google Cloud, then download the JSON again.`);
   return { clientId, clientSecret, redirects };
+}
+
+/** A Google client already on this Mac: the one Gmail's connector signs in with (credentials.json in each ~/.gmail-mcp folder). */
+export interface FoundClient { path: string; label: string; projectId?: string; clientId: string }
+
+/** The Google clients Gmail's connector keeps on this Mac, each once (two accounts often share one client). */
+export function foundClients(home = homedir()): FoundClient[] {
+  const seen = new Set<string>(), out: FoundClient[] = [];
+  let dirs: string[] = [];
+  try { dirs = readdirSync(home).filter((d) => /^\.gmail-mcp(-[\w.-]+)?$/.test(d)).sort(); } catch { return []; }
+  for (const d of dirs) {
+    const path = join(home, d, "credentials.json");
+    if (!existsSync(path)) continue;
+    try {
+      const raw = JSON.parse(readFileSync(path, "utf8")), c = raw?.installed ?? raw?.web;
+      const clientId = String(c?.client_id ?? "");
+      if (!clientId.endsWith(".apps.googleusercontent.com") || seen.has(clientId)) continue;
+      seen.add(clientId);
+      out.push({ path, label: d, ...(typeof c.project_id === "string" ? { projectId: c.project_id } : {}), clientId });
+    } catch { continue; }
+  }
+  return out;
 }
 
 /** How the hub signs in to Google: what oauth.ts begin() is given instead of finding it out. */
@@ -257,16 +294,23 @@ export class Google {
   }
 
   /** Keep the client JSON uploaded on this computer: what the page is told of it, never its secret. */
-  setClient(json: unknown): { clientId: string; redirects: string[] } {
+  setClient(json: unknown): { clientId: string; redirects: string[]; desktop?: boolean } {
     const client = parseClient(json, this.#deps.callbacks);
     this.#deps.secrets.writeUserClient("google", client);
-    return { clientId: client.clientId, redirects: client.redirects };
+    return { clientId: client.clientId, redirects: client.redirects, ...(client.desktop ? { desktop: true } : {}) };
+  }
+
+  /** Keep a client already on this Mac (foundClients), by its file: only one of those is read. */
+  useFound(path: string, home = homedir()): { clientId: string; redirects: string[]; desktop?: boolean } {
+    const f = foundClients(home).find((x) => x.path === path);
+    if (!f) throw new Error("That is not a Google client found on this Mac.");
+    return this.setClient(readFileSync(f.path, "utf8"));
   }
 
   /** What the page is told of the client kept: none, or its id and redirect URIs. */
-  get view(): { clientId: string; redirects: string[] } | null {
+  get view(): { clientId: string; redirects: string[]; desktop?: boolean } | null {
     const c = this.#client();
-    return c ? { clientId: c.clientId, redirects: c.redirects } : null;
+    return c ? { clientId: c.clientId, redirects: c.redirects, ...(c.desktop ? { desktop: true } : {}) } : null;
   }
 
   #client(): GoogleClient | undefined {

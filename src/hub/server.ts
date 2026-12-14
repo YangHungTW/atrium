@@ -40,7 +40,7 @@ import { makePrivate, privateDataDir, privateGmail } from "./perms.ts";
 import { callbackUrls, MAC_ONLY_SIGN_IN, OAuth, SIGN_IN_MS } from "./oauth.ts";
 import { OnePassword } from "./onepassword.ts";
 import { Secrets } from "./secrets.ts";
-import { Google } from "./google.ts";
+import { foundClients, Google } from "./google.ts";
 import { safeFetch } from "./safe-net.ts";
 import { ALLOWED_EXTENSIONS, INLINE_IMAGE_MIMES, UploadError, Uploads, uploadLimitsFromEnv } from "./uploads.ts";
 import type { Platform, Task } from "../core/types.ts";
@@ -691,6 +691,10 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
     directory: deps.connections?.directory ?? [],
     // The Google client uploaded: its id and redirect URIs, never its secret.
     googleClient: deps.connections?.googleClient ?? null,
+    // Google clients already on this Mac (Gmail's connector's): offered to be used again, none read out.
+    googleFound: local ? foundClients().map(({ path, label, projectId }) => ({ path, label, projectId })) : [],
+    // Where this hub answers on the Mac itself: what is signed in on the Mac alone is opened there.
+    localUrl: hubUrl,
     // 1Password: whether it is connected and the names of the vaults it sees, never its token.
     onePassword: deps.connections?.onePassword ?? null,
     // Remote MCP servers connected by their https address: the page offers one more (local only).
@@ -1253,7 +1257,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         }
         else if (id === "signin-cancel") deps.connections.cancelSignIn(body);
         // The Google Cloud client JSON, uploaded on this computer alone (like every POST here): kept 0600, its secret never answered.
-        else if (id === "google-client") deps.connections.setGoogleClient(body.json);
+        else if (id === "google-client") body.from ? deps.connections.useFoundGoogleClient(String(body.from)) : deps.connections.setGoogleClient(body.json);
         else if (id === "onepassword" || id === "onepassword-forget") {
           if (id === "onepassword") await deps.connections.connectOnePassword(body.token); else deps.connections.forgetOnePassword();
         }

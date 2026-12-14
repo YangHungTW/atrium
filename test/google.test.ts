@@ -10,7 +10,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { Connections, offsiteOAuth } from "../src/hub/connect.ts";
-import { GOOGLE_SCOPES, Google, checkScopes, driveQuoted, googleFetch } from "../src/hub/google.ts";
+import { GOOGLE_SCOPES, Google, checkScopes, driveQuoted, foundClients, googleFetch, parseClient } from "../src/hub/google.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmp } from "./repo.ts";
 import { Hub } from "../src/hub/hub.ts";
 import { Login } from "../src/hub/login.ts";
 import { callbackUrls, OAuth } from "../src/hub/oauth.ts";
@@ -18,7 +20,6 @@ import { Secrets } from "../src/hub/secrets.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
 import { Store } from "../src/hub/store.ts";
 import { Uploads } from "../src/hub/uploads.ts";
-import { tmp } from "./repo.ts";
 import { tlsServer } from "./tls.ts";
 import { bindTwoStep } from "./two-step.ts";
 
@@ -159,7 +160,6 @@ test("the client JSON: a web client uploaded on this computer is kept 0600 and i
   // The public callback alone is enough too.
   assert.equal((await o.post({ ...o.HERE, path: "/api/connections/google-client", body: { json: web({ redirect_uris: [`https://${PUBLIC}/oauth/callback`] }) } })).status, 200);
   for (const [what, json, why] of [
-    ["installed", JSON.stringify({ installed: { client_id: CLIENT_ID, client_secret: CLIENT_SECRET, redirect_uris: ["http://localhost"] } }), /desktop \("installed"\) client/],
     ["no redirect_uris", web({ redirect_uris: undefined }), /no redirect_uris/],
     ["empty redirect_uris", web({ redirect_uris: [] }), /no redirect_uris/],
     ["another callback", web({ redirect_uris: ["https://elsewhere.example/cb", `http://localhost:${PORT}/oauth/callback`] }), /None of its redirect URIs is the office's callback/],
@@ -282,4 +282,17 @@ test("with a fake Google: signed in (offline, consent, PKCE, the two scopes), ev
   await o.post({ ...o.HERE, path: "/api/connections" });
   const all = `${o.said.join("\n")}\n${o.logged.join("\n")}`;
   for (const secret of [CLIENT_SECRET, code, state, "ya29.CANARY", "CANARY-refresh"]) assert.ok(!all.includes(secret), secret.slice(0, 12));
+});
+
+test("a desktop client (Gmail's connector's) is taken too: it comes back to this Mac alone, so the connection is signed in there; one already on this Mac is offered", () => {
+  const cbs = [`http://127.0.0.1:${PORT}/oauth/callback`, `http://localhost:${PORT}/oauth/callback`, `https://${PUBLIC}/oauth/callback`];
+  const d = parseClient(JSON.stringify({ installed: { client_id: CLIENT_ID, client_secret: CLIENT_SECRET, redirect_uris: ["http://localhost"] } }), cbs);
+  assert.deepEqual(d, { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, redirects: [`http://127.0.0.1:${PORT}/oauth/callback`], desktop: true });
+  assert.throws(() => parseClient(JSON.stringify({ installed: { client_id: "nope", client_secret: CLIENT_SECRET } }), cbs), /no client_id of Google's/);
+  const home = tmp("atrium-home-");
+  for (const [dir, id] of [[".gmail-mcp-personal", CLIENT_ID], [".gmail-mcp-work", CLIENT_ID], [".gmail-mcp-other", "222-x.apps.googleusercontent.com"], [".not-gmail", "333-y.apps.googleusercontent.com"]]) {
+    mkdirSync(join(home, dir));
+    writeFileSync(join(home, dir, "credentials.json"), JSON.stringify({ installed: { client_id: id, client_secret: CLIENT_SECRET, project_id: "proj" } }));
+  }
+  assert.deepEqual(foundClients(home).map((f) => [f.label, f.clientId, f.projectId]), [[".gmail-mcp-other", "222-x.apps.googleusercontent.com", "proj"], [".gmail-mcp-personal", CLIENT_ID, "proj"]], "each client once, Gmail's folders alone");
 });

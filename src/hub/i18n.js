@@ -349,7 +349,7 @@ const I18N = (() => {
     "Upload it on the Connect page of this Mac: on that Mac open {0}": "請在這台 Mac 的連線頁上傳：在那台 Mac 上打開 {0}",
     "Choose the service": "選服務", "Allow access": "授權", "Choose the offices": "指派辦公室",
     "Google Calendar and Drive (read-only)": "Google 日曆和雲端硬碟（唯讀）", "GitHub (read-only)": "GitHub（唯讀）",
-    "A Google Cloud OAuth client for a web application (its JSON file)": "Google Cloud 的 OAuth 網頁應用程式用戶端（它的 JSON 檔）",
+    "A Google Cloud OAuth client: the one Gmail's connector already uses on this Mac, or a JSON file (web application or desktop)": "一個 Google Cloud 的 OAuth client：沿用這台 Mac 上 Gmail 連線已經在用的那份，或上傳一份 JSON（網頁應用程式或桌面應用程式）",
     "Uploaded on the Connect page of this Mac": "在這台 Mac 的連線頁上傳",
     "A fine-grained, read-only GitHub token": "GitHub 的 fine-grained 唯讀 token",
     "The Connect page of this Mac": "這台 Mac 的連線頁",

@@ -125,7 +125,7 @@ export function directory(ctx: DirectoryContext): DirectoryGroup[] {
     { id: "gmail", label: "Gmail", category: "mail", ...kind("gmail", "oauth", "oauth"), steps: STEPS, action: "kind:gmail" },
     {
       id: "google", label: "Google Calendar and Drive (read-only)", category: "calendar-files", auth: "oauth", offsite: oauthOffsite(), setup: "needs-user",
-      needs: { what: "A Google Cloud OAuth client for a web application (its JSON file)", where: "Uploaded on the Connect page of this Mac" },
+      needs: { what: "A Google Cloud OAuth client: the one Gmail's connector already uses on this Mac, or a JSON file (web application or desktop)", where: "Uploaded on the Connect page of this Mac" },
       steps: STEPS, action: "builtin:google",
     },
     // Every remote server known by name that is signed in on its own page.

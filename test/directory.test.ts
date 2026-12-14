@@ -100,7 +100,7 @@ test("Notion is one-click; GitHub and Google need the user first, with what and 
   assert.match(by.github.needs.where, /Connect page of this Mac/);
   assert.equal(by.google.setup, "needs-user");
   assert.equal(by.google.action, "builtin:google");
-  assert.match(by.google.needs.what, /Google Cloud OAuth client for a web application \(its JSON file\)/);
+  assert.match(by.google.needs.what, /Google Cloud OAuth client: the one Gmail's connector already uses on this Mac/);
   assert.match(by.google.needs.where, /^Uploaded on the Connect page of this Mac$/);
   // Gmail and LINE: what this computer has of them now; LINE without its connector is unavailable.
   assert.deepEqual([by.gmail.setup, by.gmail.auth, by.gmail.action], ["one-click", "oauth", "kind:gmail"]);
@@ -119,7 +119,7 @@ test("Notion is one-click; GitHub and Google need the user first, with what and 
   try {
     assert.equal(I18N.tr(by.github.needs.what), "GitHub 的 fine-grained 唯讀 token");
     assert.equal(I18N.tr(by.github.needs.where), "這台 Mac 的連線頁");
-    assert.match(I18N.tr(by.google.needs.what), /Google Cloud.*網頁.*JSON/);
+    assert.match(I18N.tr(by.google.needs.what), /Google Cloud.*Gmail.*JSON/);
     assert.equal(I18N.tr(by.google.needs.where), "在這台 Mac 的連線頁上傳");
     assert.deepEqual(STEPS.map((s) => I18N.tr(s)), ["選服務", "授權", "指派辦公室"]);
     for (const e of Object.values(by) as DirectoryEntry[]) {

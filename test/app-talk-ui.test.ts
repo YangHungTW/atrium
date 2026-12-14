@@ -428,3 +428,10 @@ test("a press never holds every button: the hub waits 20 s at most, a press whil
   assert.match(APP, /fetch\("\/api\/page-error"/);
   assert.match(APP, /ev\.filename\.startsWith\(location\.origin\)/, "only the page's own scripts");
 });
+
+test("what is signed in on the Mac alone opens there in one press; Google offers the client Gmail already uses", () => {
+  assert.match(APP, /function onTheMac\(D\) \{\n  return D\?\.localUrl \? h\("a", \{ class: "btn sm primary", href: `\$\{D\.localUrl\}\/app#set`/);
+  assert.match(APP, /!D\.local && c\.offsite !== "ok" \? onTheMac\(D\) : null/, "on a connection's sign-in");
+  assert.match(APP, /const away = \(e\) => \(!D\.local && e\.offsite[^\n]*onTheMac\(D\)\)/, "on the directory's cards");
+  assert.match(APP, /connAct\("\/api\/connections\/google-client", \{ from: g\.path \}/);
+});

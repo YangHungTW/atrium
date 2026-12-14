@@ -77,7 +77,7 @@ test("HTTP /api/connections exposes group/within metadata, nothing of where it m
     assert.equal(rGet.status, 200);
     const remoteView = await rGet.json() as any;
     assert.equal(remoteView.local, false);
-    for (const gone of ["canUpdate", "noUpdate", "localUrl", "lanUrls", "computer"]) assert.equal(gone in remoteView, false, gone);
+    for (const gone of ["canUpdate", "noUpdate", "lanUrls", "computer"]) assert.equal(gone in remoteView, false, gone);
     const grpEntry = remoteView.offices.find((o: any) => o.id === grp.id);
     const lineEntry = remoteView.offices.find((o: any) => o.id === linePost.id);
     assert.equal(grpEntry.group, true);

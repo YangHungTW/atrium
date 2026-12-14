@@ -1013,7 +1013,9 @@ export class Connections {
     // A remote server reached by its https address: nothing runs on the Mac for it.
     const auth: Auth = c.remote?.oauth ? "oauth" : Object.keys(c.fields).some((k) => k.startsWith("header:")) ? "token" : "none";
     const preset = c.preset ? PRESETS[c.preset] : undefined;
-    return { category: c.source === GOOGLE_SOURCE ? "calendar-files" : preset?.category || "other", auth, offsite: preset && "macOnly" in preset ? MAC_ONLY : offsiteOf({ auth, runsHere: false, oauth: this.#opts.offsiteOAuth?.() }) };
+    // Google with a desktop client comes back to this Mac alone, as Vercel does.
+    const macOnly = (preset && "macOnly" in preset) || (c.source === GOOGLE_SOURCE && this.googleClient?.desktop);
+    return { category: c.source === GOOGLE_SOURCE ? "calendar-files" : preset?.category || "other", auth, offsite: macOnly ? MAC_ONLY : offsiteOf({ auth, runsHere: false, oauth: this.#opts.offsiteOAuth?.() }) };
   }
 
   /** What signing a remote OAuth connection in at the hub's own callback needs: its server, the 401 it last said, and the scopes its plugin named. */
@@ -1029,8 +1031,14 @@ export class Connections {
   }
 
   /** What the page is told of the Google client the user uploaded: its id and redirect URIs, never its secret; null: none yet. */
-  get googleClient(): { clientId: string; redirects: string[] } | null {
+  get googleClient(): { clientId: string; redirects: string[]; desktop?: boolean } | null {
     return this.#opts.google?.view ?? null;
+  }
+
+  /** Keep a Google client already on this Mac (Gmail's connector's), by its file. */
+  useFoundGoogleClient(path: string): { clientId: string; redirects: string[]; desktop?: boolean } {
+    if (!this.#opts.google) throw new Error("Google is not set up in this hub");
+    return this.#opts.google.useFound(path);
   }
 
   /** Keep the Google Cloud client JSON uploaded on this computer (google.ts parseClient): what the page is told of it. */

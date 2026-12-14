@@ -95,7 +95,9 @@ test("a signed-in device on the network ticks an office for a connection, and it
     const seen = await ask(w.server, { path: "/api/connections", from: PHONE, cookie: w.session });
     assert.equal(seen.status, 200);
     assert.equal(seen.json.local, false);
-    for (const gone of ["canUpdate", "noUpdate", "lanUrls", "localUrl", "computer"]) assert.equal(gone in seen.json, false, gone);
+    for (const gone of ["canUpdate", "noUpdate", "lanUrls", "computer"]) assert.equal(gone in seen.json, false, gone);
+    // Only the Mac's own loopback address, for what a service lets come back there alone (Vercel, a desktop Google client): nothing of the network.
+    assert.match(seen.json.localUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
 
     const r = await ask(w.server, { path: "/api/connections/update", from: PHONE, cookie: w.session, body: { id: w.line.id, offices: [w.trading.id] } });
     assert.equal(r.status, 200);
