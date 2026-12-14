@@ -580,10 +580,25 @@ const I = {
   belloff: "M6 16V11a6 6 0 0 1 9.5-4.9|M18 11v5l1.5 2H8|M10 20.5a2.2 2.2 0 0 0 4 0|M4 4l16 16",
 };
 
+// What goes wrong in this page is told to the hub (its log) and on the page, and lets go of a press
+// it caught halfway: a press that threw would otherwise hold every other button.
+let told = 0;
+function pageError(where, e) {
+  if (S.busy) { S.busy = null; S.busyWith = null; try { render(); } catch {} }
+  toast(`頁面出錯了：${e?.message ?? e}`);
+  if (told++ < 5) fetch("/api/page-error", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ where, message: String(e?.message ?? e), stack: String(e?.stack ?? "") }) }).catch(() => {});
+}
+// Only this page's own scripts: somebody else's (an extension's) that fails is none of its business.
+window.addEventListener("error", (ev) => { if (ev.error && (!ev.filename || ev.filename.startsWith(location.origin))) pageError("error", ev.error); });
+window.addEventListener("unhandledrejection", (ev) => { if (ev.reason instanceof Error) pageError("promise", ev.reason); });
 function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2200); }
 
+/** What a press waits for the hub at most: past it the press is let go with why, never left holding every button. */
+const API_MS = 20_000;
 async function api(path, body) {
-  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  let r;
+  try { r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(API_MS) }); }
+  catch (e) { throw new Error(e?.name === "TimeoutError" ? "hub 沒有回應（20 秒）：再按一次" : `連不到 hub：${e?.message ?? e}`); }
   const j = await r.json().catch(() => ({}));
   if (r.status === 401) { S.signIn = true; render(); throw new Error("請先登入"); }
   if (!r.ok) throw new Error(j.error || `hub 回了 ${r.status}`);
@@ -702,15 +717,16 @@ function needCard(n, { full = false } = {}) {
   const text = n.body ? [n.around?.[0], n.body, n.around?.[1]].filter(Boolean).join("\n\n") : n.text;
   const area = h("textarea", { rows: 1, placeholder: n.kind === "plan" ? "退回的理由，或 gate: <指令>" : "用你自己的話回答", "data-need": n.id });
   const send = async (answer) => {
-    if (S.busy) return;
+    if (S.busy) return stillSending();
     // Deleting a branch is asked once more, in place: the first press only asks.
     if (answer === "delete branch" && S.sureDel !== n.id) { S.sureDel = n.id; render(); return; }
     S.sureDel = null;
     if (answer === "reject" && !area.value.trim()) { S.saying.add(n.id); render(); document.querySelector(`[data-need="${CSS.escape(n.id)}"]`)?.focus(); toast("退回要寫理由"); return; }
-    S.busy = n.id; S.busyWith = answer; render();
-    try { await api("/api/needs/answer", { id: n.id, text: answer === "reject" ? area.value.trim() : answer }); S.saying.delete(n.id); toast("送出了"); }
+    S.busy = n.id; S.busyWith = answer;
+    try { render(); await api("/api/needs/answer", { id: n.id, text: answer === "reject" ? area.value.trim() : answer }); S.saying.delete(n.id); toast("送出了"); }
     catch (e) { toast(e.message); }
-    S.busy = null; S.busyWith = null; await load();
+    finally { S.busy = null; S.busyWith = null; }
+    await load();
   };
   const long = text && (text.length > 140 || text.split("\n").length > 3), stacked = n.kind === "question" || n.kind === "waiting";
   return h("article", { class: `need${URGENT.has(n.kind) ? " urgent" : ""}` },
@@ -960,11 +976,12 @@ function planMoved() {
 }
 /** Something done to the plan, then its review again. Whether it was done. */
 async function planAct(path, body, done) {
-  const f = S.focus; if (S.busy) return;
-  S.busy = path; render();
+  const f = S.focus; if (S.busy) return stillSending();
+  S.busy = path;
   let ok = false;
-  try { await api(path, body); ok = true; toast(done); if (f) { f.sure = null; f.stale = false; } } catch (e) { toast(e.message); }
-  S.busy = null; await fetchPlan(); render();
+  try { render(); await api(path, body); ok = true; toast(done); if (f) { f.sure = null; f.stale = false; } } catch (e) { toast(e.message); }
+  finally { S.busy = null; }
+  await fetchPlan(); render();
   return ok;
 }
 async function pollScreen() {
@@ -1170,10 +1187,12 @@ function viewChat(f, onFloor = false) {
     question: (p) => {
       const say = h("textarea", { rows: 1, placeholder: p.q.options?.length ? "或用自己的話回答" : "你的回答", "aria-label": "回答" });
       const send = async (text) => {
-        if (!text.trim() || S.busy) return;
-        S.busy = p.key; render();
-        try { await api("/api/needs/answer", { id: p.need ?? `question:${p.q.id}`, text: text.trim() }); toast(p.terminal ? `已在 ${p.name} 的終端機選了「${text.trim()}」` : `已回覆 ${p.name}`); } catch (e) { toast(e.message); }
-        S.busy = null; await load();
+        if (!text.trim()) return;
+        if (S.busy) return stillSending();
+        S.busy = p.key;
+        try { render(); await api("/api/needs/answer", { id: p.need ?? `question:${p.q.id}`, text: text.trim() }); toast(p.terminal ? `已在 ${p.name} 的終端機選了「${text.trim()}」` : `已回覆 ${p.name}`); } catch (e) { toast(e.message); }
+        finally { S.busy = null; }
+        await load();
       };
       return h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub ask" }, h("span", { class: "ro" }, `${p.name} ${p.terminal ? "在終端機裡等你選" : "問你"} · ${dayTime(p.at)}`), p.terminal ? h("div", { class: "txt" }, p.q.text) : md(p.q.text),
         p.q.options?.length ? h("div", { class: "choices" }, ...p.q.options.map((o) => h("button", { class: "btn sm choice", disabled: !!S.busy, onclick: () => send(o) }, o))) : null,
@@ -1385,10 +1404,12 @@ async function loadSettings(only) {
   render();
 }
 /** One change at a time: busy while `call` goes, its answer kept by `keep`, said in a toast; a refusal said by `fail`. */
+/** A press while another is still being sent: said, never silently nothing. */
+function stillSending() { toast("上一個動作還在送出，等一下"); }
 async function busyDo(key, call, { keep, said, fail = toast } = {}) {
-  if (S.busy) return null;
-  S.busy = key; render();
-  try { const r = await call(); keep?.(r); if (said) toast(said); return r; }
+  if (S.busy) { stillSending(); return null; }
+  S.busy = key;
+  try { render(); const r = await call(); keep?.(r); if (said) toast(said); return r; }
   catch (e) { fail(e.message); return null; }
   finally { S.busy = null; render(); }
 }

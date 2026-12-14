@@ -149,7 +149,7 @@ test("/app names each of its files with its version, so that a browser that kept
   assert.match(page, /\/ui\/theme\.css\?v=[0-9a-f]{10}"/);
   assert.match(page, /"\/i18n\.js\?v=[0-9a-f]{10}"/);
   assert.match(page, /\n\[hidden\] \{ display: none !important; \}/, "its button is out of sight until then: .btn has a display of its own");
-  assert.doesNotMatch(page, /addEventListener\("error"/, "somebody else's script that fails is no reason to say the page did not load");
+  assert.doesNotMatch(page, /addEventListener\("error"[^\n]*boot/, "somebody else's script that fails is no reason to say the page did not load");
   assert.match(page, /addEventListener\("load", \(\) => \{ if \(!boot\.dataset\.runs\)/);
   assert.ok(page.indexOf('dataset.runs = "1"') > page.indexOf("visibilitychange"), "set at the program's very end");
   // And when the program does not run all the same, the cover says so and offers a way on.
@@ -416,4 +416,15 @@ test("the conversation has no row of offices: a project's line in 現況 shows o
   assert.doesNotMatch(APP, /class: "chatfilter"/);
   assert.match(APP, /const pick = \(id\) => \{ f\.office = f\.office === id \? null : id; render\(\); \};/);
   assert.match(APP, /只看 \$\{only\} 的對話/);
+});
+
+test("a press never holds every button: the hub waits 20 s at most, a press while another is sent says so, a page error lets go of it and is told to the hub", () => {
+  assert.match(APP, /signal: AbortSignal\.timeout\(API_MS\)/);
+  assert.match(APP, /hub 沒有回應（20 秒）/);
+  assert.doesNotMatch(APP, /if \(S\.busy\) return;|S\.busy\) return null;/, "never silently nothing");
+  assert.match(APP, /if \(S\.busy\) return stillSending\(\);/);
+  assert.match(APP, /finally \{ S\.busy = null; S\.busyWith = null; \}/, "a card's press lets go however it ended");
+  assert.match(APP, /function pageError\(where, e\) \{\n  if \(S\.busy\) \{ S\.busy = null;/);
+  assert.match(APP, /fetch\("\/api\/page-error"/);
+  assert.match(APP, /ev\.filename\.startsWith\(location\.origin\)/, "only the page's own scripts");
 });

@@ -801,6 +801,9 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", hubUrl);
+    // A button pressed and refused leaves a line in the hub's log (never what was sent): what a phone
+    // saw as nothing happening can be told from here.
+    if (req.method === "POST" && url.pathname.startsWith("/api/")) res.on?.("finish", () => { if (res.statusCode >= 400) console.log(`[api] POST ${url.pathname} answered ${res.statusCode}${checkLocal(req.socket.remoteAddress) ? "" : " (from another computer)"}${(res as any).refused ? `: ${(res as any).refused}` : ""}`); });
     try {
       const local = checkLocal(req.socket.remoteAddress), host = String(req.headers.host ?? "").toLowerCase(), origin = req.headers.origin;
       const session = cookieOf(req.headers.cookie, SESSION_COOKIE);
@@ -1178,6 +1181,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       }
       if (name === "term" && id === "in") { terminals.write(String(body.stream ?? ""), Buffer.from(String(body.data ?? ""), "base64")); return json(res, 200, { ok: true }); }
       if (name === "term" && id === "size") { terminals.resize(String(body.stream ?? ""), body.cols, body.rows); return json(res, 200, { ok: true }); }
+      // What went wrong in a page (its JavaScript), told by the page itself: into the hub's log, cut short.
+      if (name === "page-error") { console.log(`[page] ${String(body.where ?? "").slice(0, 60)}: ${String(body.message ?? "").slice(0, 300)}${body.stack ? ` | ${String(body.stack).split("\n").slice(0, 4).join(" | ").slice(0, 600)}` : ""}`); return json(res, 200, { ok: true }); }
       if (name === "needs" && id === "answer") { await answerNeed(hub, String(body.id ?? ""), String(body.text ?? "")); return json(res, 200, { ok: true }); }
       if (name === "needs" && id === "dismiss") { hub.dismiss(String(body.id ?? "")); return json(res, 200, { ok: true }); }
       if (name === "settings") {
@@ -1322,6 +1327,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (!res.headersSent) {
         const status = e instanceof UploadError || e instanceof ProjectError ? e.status : 400;
         if (status === 408 || status === 413) res.setHeader("connection", "close");
+        (res as ServerResponse & { refused?: string }).refused = String(e.message).slice(0, 300);
         json(res, status, { error: e.message, ...(e instanceof ProjectError ? { why: e.why } : {}) });
       }
     }
