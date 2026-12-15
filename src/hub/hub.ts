@@ -11,7 +11,7 @@ import { UploadError, type Uploads } from "./uploads.ts";
 import { ownReading, refusedIn, rulesFor, type Refused } from "./refused.ts";
 import { due, nextRun, parseWhen, whenText } from "./routines.ts";
 import { checkModel } from "./models.ts";
-import { modelMatches, spent } from "./quota.ts";
+import { modelMatches, signInNeeded, spent } from "./quota.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
@@ -219,6 +219,11 @@ const MAX_REWORKS = 1;
 const VERDICT = /^\W*(pass|fail)(ed|ure|s)?\b/i;
 /** How often the hub sends an item back by itself because its verify command failed. */
 const MAX_VERIFY_REWORKS = 1;
+/**
+ * A platform that cannot work though no limit says until when (signed out; or so many turns in a
+ * row on it ended within SILENT_MS without a word) is held off for UNABLE_MS, then tried again.
+ */
+const UNABLE_MS = 30 * 60_000, SILENT_TURNS = 3, SILENT_MS = 60_000;
 /** The office that holds every project no other office was given; it always exists. */
 export const MAIN_OFFICE = "main";
 /** How often an open pull request is looked at, and how often the office sends work back for one before the user hears. */
@@ -353,7 +358,9 @@ export class Hub {
   #given = new Map<string, string>();
   #goOn = new Map<string, string>();
   /** The platforms (or specific models on them) whose usage was seen to be used up at the end of a turn, and until when. */
-  #spent = new Map<string, { platform: Platform; model?: string; until: number }>();
+  #spent = new Map<string, { platform: Platform; model?: string; until: number; reason?: "signin" | "silent" }>();
+  /** How many turns in a row on each platform ended at once without a word (SILENT_MS). */
+  #silent = new Map<Platform, number>();
   /** What the user has read or dealt with (task ids; "did:" + id for what was to be done): the same on every screen they use. */
   #read: string[] = [];
   /**
@@ -1161,6 +1168,7 @@ export class Hub {
       taskId: t.id, at: t.updatedAt,
       ...(rep.summary ? { summary: rep.summary } : {}), ...(rep.undone ? { undone: rep.undone } : {}), ...(rep.refused ? { refused: rep.refused } : {}),
       ...(rep.connError ? { connError: rep.connError } : {}), ...(rep.notGiven ? { notGiven: rep.notGiven } : {}), ...(rep.spent ? { spent: rep.spent } : {}), ...(rep.read ? { read: rep.read } : {}),
+      ...(rep.cannotWork ? { cannotWork: rep.cannotWork } : {}),
     };
     // A connection the run used (or, when it says of none, any open to it) that is signed out now:
     // said as that, whatever the run noted, until a tool of it answers again or it is signed in again.
@@ -1263,8 +1271,8 @@ export class Hub {
       const model = on ? (m?.model ?? (m ? this.#spend.get(m.id)?.model : undefined) ?? this.#modelFor(o, "manager", on)) : undefined;
       const hit = on && !only && this.#opts.skipSpent !== false ? this.#spentFor(on, model, now.getTime()) : undefined;
       if (hit) {
-        if (r.skipped?.platform !== on || r.skipped.until !== hit.until || r.skipped.model !== hit.model) {
-          r.skipped = { platform: on!, ...(hit.model ? { model: hit.model } : {}), until: hit.until, at: now.getTime() };
+        if (r.skipped?.platform !== on || r.skipped.until !== hit.until || r.skipped.model !== hit.model || r.skipped.reason !== hit.reason) {
+          r.skipped = { platform: on!, ...(hit.model ? { model: hit.model } : {}), until: hit.until, at: now.getTime(), ...(hit.reason ? { reason: hit.reason } : {}) };
           this.#opts.store.set("routines", this.#routines);
         }
         continue;
@@ -4308,6 +4316,7 @@ Do not ask for it again unless something has changed.` });
     const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
     if (task && this.#verifies.has(task.id)) return; // the hub is verifying this very turn
     if (task) this.#noteRefused(e, this.#turnStart.get(e.id) ?? task.updatedAt);
+    const began = this.#turnStart.get(e.id);
     this.#turnStart.delete(e.id);
     let why: string | undefined;
     if (task && this.#stopping.delete(task.id)) {
@@ -4317,7 +4326,7 @@ Do not ask for it again unless something has changed.` });
     const item = task ? this.#itemOf(task) : undefined;
     if (task && task.status === "running" && !failed && item?.kind === "work" && item.verify) return this.#verify(e, task, item);
     e.currentTaskId = undefined;
-    this.#closeTurn(e, task, failed, why);
+    this.#closeTurn(e, task, failed, why, undefined, began);
   }
 
   /** Run a work item's verify command on what its worker left, then close the turn with the result. */
@@ -4346,7 +4355,7 @@ Do not ask for it again unless something has changed.` });
   }
 
   /** Commit and integrate what a turn left, close its task, tell whoever waits for it, and let the next work start. */
-  #closeTurn(e: Employee, task: Task | undefined, failed: boolean, why?: string, unverified?: CommandResult): void {
+  #closeTurn(e: Employee, task: Task | undefined, failed: boolean, why?: string, unverified?: CommandResult, began?: number): void {
     const employeeId = e.id;
     if (task && task.status === "running") {
       const last = this.#lastText.get(employeeId);
@@ -4357,7 +4366,20 @@ Do not ask for it again unless something has changed.` });
         failed = true; // however the turn was said to have ended: nothing was done
         task.report = { ...task.report, spent: { platform: e.platform, ...used } };
         if (used.until) this.#spentUntil(e.platform, used.until, used.model);
-      } else if (!failed && task.summary !== undefined) this.#spentClear(e.platform, e.model ?? this.#spend.get(e.id)?.model); // it works again
+      }
+      // Not a limit, but the account must sign in again: held off the same way, for a while (it says no time).
+      const signin = !used && task.summary === undefined && last ? signInNeeded(last) : false;
+      // And whatever the words: turns in a row that end at once with nothing said mean the platform does not work.
+      const silent = !used && !signin && task.summary === undefined && !why && began !== undefined && Date.now() - began < SILENT_MS;
+      const n = silent ? (this.#silent.get(e.platform) ?? 0) + 1 : 0;
+      if (n && n < SILENT_TURNS) this.#silent.set(e.platform, n);
+      else this.#silent.delete(e.platform);
+      if (signin || n >= SILENT_TURNS) {
+        // Signed out, nothing was done. Silent, the turn closes as it would have (it may have done its work without a word): only the platform is held off.
+        if (signin) failed = true;
+        const reason = signin ? "signin" : "silent";
+        task.report = { ...task.report, cannotWork: { platform: e.platform, reason, until: this.#unable(e.platform, reason) } };
+      } else if (!used && !failed && task.summary !== undefined) this.#spentClear(e.platform, e.model ?? this.#spend.get(e.id)?.model); // it works again
       const item = this.#itemOf(task);
       if (unverified && item) {
         // The worker said done; the command says no. Once it goes back by itself, then the manager hears.
@@ -4397,10 +4419,10 @@ Do not ask for it again unless something has changed.` });
   }
 
   /** Whether this platform (or this specific model on it) is known to have used up its usage at `now`. */
-  #spentFor(platform: Platform, model: string | undefined, now: number): { until: number; model?: string } | undefined {
-    let hit: { until: number; model?: string } | undefined;
+  #spentFor(platform: Platform, model: string | undefined, now: number): { until: number; model?: string; reason?: "signin" | "silent" } | undefined {
+    let hit: { until: number; model?: string; reason?: "signin" | "silent" } | undefined;
     const whole = this.#spent.get(platform);
-    if (whole && whole.until > now) hit = { until: whole.until };
+    if (whole && whole.until > now) hit = { until: whole.until, ...(whole.reason ? { reason: whole.reason } : {}) };
     if (model) {
       for (const entry of this.#spent.values()) {
         if (entry.platform === platform && entry.model && entry.until > now && modelMatches(model, entry.model) && (!hit || entry.until > hit.until)) {
@@ -4418,6 +4440,18 @@ Do not ask for it again unless something has changed.` });
     if (cur && cur.until === until && cur.model === model) return;
     this.#spent.set(key, { platform, ...(model ? { model } : {}), until });
     this.#opts.store.set("spent", Object.fromEntries(this.#spent));
+  }
+
+  /**
+   * The platform cannot work for a while, for a reason that gives no time: held off as a spent one
+   * for UNABLE_MS, unless it is held off longer already. Until when it is held off.
+   */
+  #unable(platform: Platform, reason: "signin" | "silent"): number {
+    const until = Date.now() + UNABLE_MS, cur = this.#spent.get(platform);
+    if (cur && cur.until >= until) return cur.until;
+    this.#spent.set(platform, { platform, until, reason });
+    this.#opts.store.set("spent", Object.fromEntries(this.#spent));
+    return until;
   }
 
   /** A turn on this platform (and model, if known) succeeded: clear whole-platform limit and any matching model limit. */
