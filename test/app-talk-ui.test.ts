@@ -572,3 +572,38 @@ test("i18n: why a connection is refused a restart or did not start or answer (co
   assert.equal(I18N.tr("it did not start within 60 s"), "60 秒內沒有啟動");
   assert.equal(I18N.tr("line did not answer within 5 s"), "line 在 5 秒內沒有回應");
 });
+
+test("i18n: why a remote server is not reached (safe-net.ts, connect.ts's `{url} is not reached: {why}`) is said in Chinese, the reason inside too", () => {
+  const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
+  I18N.lang = "zh-TW";
+  const net = file("safe-net.ts"), c = file("connect.ts");
+  const URL_ = "https://a.example.com/mcp", HOST = "a.example.com", WHY = "only https:// addresses are reached";
+  // What each gap is filled with: a number, an address, a reason, an error code.
+  const fill = (expr: string) => /Math\.round|\bmax\b|MAX_/.test(expr) ? "5" : /redactUrl/.test(expr) ? URL_ : /\b(why|problem)\b/.test(expr) ? WHY : /\berr\b/.test(expr) ? "ECONNRESET" : /remote \|\|/.test(expr) ? "10.0.0.9" : HOST;
+  const said = (tpl: string) => tpl.replace(/\$\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_, e) => fill(e));
+  // Every reason safe-net.ts gives: each sentence blockedAddress and staticUrlProblem return, and each SafeNetError.
+  const checks = net.slice(net.indexOf("export function blockedAddress("), net.indexOf("/** The host of a URL"));
+  const reasons = [
+    ...[...checks.matchAll(/(?:return |\? )(?:"([^"\n]+)"|`([^`\n]+)`)/g)].map((m) => m[1] ?? said(m[2])),
+    ...[...net.matchAll(/new SafeNetError\((?:"([^"]+)"|`([^`]+)`)/g)].map((m) => m[1] ?? said(m[2])),
+  ];
+  assert.equal(reasons.length, 26, reasons.join("\n"));
+  // connect.ts's own: the address as written, refused before anything is sent.
+  assert.match(c, /throw new Error\(`\$\{redactUrl\(remote\.url\)\} is not reached: \$\{why\}`\)/);
+  assert.match(c, /why: `Its address is not reached: \$\{why\}\.`/);
+  const all = [...reasons, `http://127.0.0.1:4811/mcp is not reached: ${WHY}`, `${URL_} is not reached: 10.0.0.9 is a private, local or reserved address`, `Its address is not reached: ${WHY}.`,
+    "Only https addresses of public services are connected. Give it one in data/mcp.json, or take it out."];
+  // Only the address, numbers and an error code stay as they are (a passed-on code, as in "{url}: ECONNRESET", has no words to say).
+  const bare = (t: string) => t.replaceAll(URL_, "").replaceAll(HOST, "").replace(/https?:\/\/[^\s：]+/g, "").replace(/ECONNRESET|https(:\/\/)?|data\/mcp\.json|IP|office/g, "");
+  for (const en of all) {
+    const zh = I18N.tr(en);
+    assert.notEqual(zh, en, en);
+    if (/[A-Za-z]{3,}/.test(bare(en))) assert.match(zh, /[一-鿿]/, en);
+    assert.doesNotMatch(bare(zh), /[A-Za-z]{3,}/, `no English sentence left: ${en} → ${zh}`);
+  }
+  assert.equal(I18N.tr(`http://127.0.0.1:4811/mcp is not reached: ${WHY}`), "連不到 http://127.0.0.1:4811/mcp：只連 https:// 開頭的網址");
+  assert.equal(I18N.tr("a.example.com resolves to 10.0.0.9 is a private, local or reserved address"), "a.example.com 的位址不能連：10.0.0.9 是私人、本機或保留位址");
+  // What fills a gap is said only when it is a whole sentence of its own: a name stays a name.
+  assert.equal(I18N.tr("Saving… is not reached: that is not a URL"), "連不到 儲存中…：這不是網址");
+  assert.equal(I18N.tr("mail is not reached: that is not a URL"), "連不到 mail：這不是網址");
+});

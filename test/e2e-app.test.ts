@@ -921,3 +921,64 @@ test("a connection restarted by force: 重連 says 重連中… while it goes, t
     }
   } finally { await o.close(); }
 });
+
+test("a remote connection restarted: what the service said is in Chinese and marked as its own, and one signed out is told to press 重新授權 above (1440×900 & 390×844)", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ conns: true });
+  const REMOTE = { url: "https://mcp.example.com/mcp", transport: "http" };
+  try {
+    for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+      await t.test(`${width}×${height}`, async () => {
+        const ctx = await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+        try {
+          const page = await ctx.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (e: Error) => errors.push(e.message));
+          // The browser asks for /favicon.ico by itself (the hub has none): not the page's.
+          page.on("console", (m: any) => { if (m.type() === "error" && !/\/favicon\.ico$/.test(m.location()?.url ?? "")) errors.push(`${m.text()} @ ${m.location()?.url}`); });
+          const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
+          assert.equal(r.status(), 200, await r.text());
+          // A remote service cannot be served here (safe-net reaches https on public addresses only): the hub restarts mail
+          // as it is, and its answer is made that of a remote one, as a remote service would leave it.
+          let as: Record<string, unknown> = {};
+          await page.route("**/api/connections/restart", async (route: any) => {
+            const res = await route.fetch();
+            const body = await res.json();
+            Object.assign(body.connections.find((c: any) => c.name === "mail"), as);
+            await route.fulfill({ response: res, json: body });
+          });
+          await page.goto(`${o.url}/app#set`);
+          await page.waitForLoadState("networkidle");
+          await page.locator(".setrow.click", { has: page.locator(".lbl", { hasText: /^mail( · |$)/ }) }).locator("button", { hasText: "管理" }).click();
+          const card = page.locator("#focusbody .planview");
+          await card.locator("h3", { hasText: "這條連線" }).waitFor();
+          const press = async () => {
+            await card.getByRole("button", { name: "重連", exact: true }).click();
+            const said = card.locator(".connsaid.bad");
+            await said.waitFor();
+            await said.scrollIntoViewIfNeeded();
+            assert.ok(await said.evaluate((e: Element) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }), "said in the card, in sight");
+            return (await said.textContent()) ?? "";
+          };
+
+          // What the service said: in Chinese, marked as its own.
+          as = { remote: REMOTE, error: "mcp.example.com sent no answer within 30 s" };
+          assert.equal(await press(), "mcp.example.com 在 30 秒內沒有回覆（服務自己說的）");
+          as = { remote: REMOTE, error: "https://mcp.example.com/mcp could not be reached: ECONNREFUSED" };
+          assert.equal(await press(), "連不上 https://mcp.example.com/mcp：ECONNREFUSED（服務自己說的）");
+
+          // Signed out: to press 重新授權, which is there above it.
+          as = { remote: { ...REMOTE, oauth: { scopes: [] } }, signedIn: true, authError: { kind: "expired" }, error: "mcp.example.com said 401" };
+          const signIn = await press();
+          assert.equal(signIn, "重連了，但服務說要重新登入：請按上方的「重新授權」重新登入");
+          const again = card.getByRole("button", { name: "重新授權", exact: true });
+          assert.ok(await again.isVisible(), "重新授權 is there");
+          assert.ok((await again.boundingBox())!.y < (await card.locator(".connsaid.bad").boundingBox())!.y, "above what was said");
+          assert.ok(await page.evaluate((w: number) => document.documentElement.scrollWidth <= w, width), "nothing slides sideways");
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});

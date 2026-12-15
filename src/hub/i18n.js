@@ -511,6 +511,20 @@ const I18N = (() => {
     "it did not answer within {#0} s": "{0} 秒內沒有回應", "it did not say whose it is within {#0} s": "{0} 秒內沒有說是哪個帳號",
     "{0} did not answer within {#1} s": "{0} 在 {1} 秒內沒有回應", "its connector could not be installed: {0}": "它的連接器裝不起來：{0}",
     "initialize: process exited": "一啟動就結束了", "there is no connection \"{0}\"": "沒有「{0}」這條連線", "there is nothing to start for {0}": "{0} 沒有可以啟動的程式",
+    // Why a remote server is not reached (connect.ts, safe-net.ts): the address as written, then on the way to it.
+    "{0} is not reached: {1}": "連不到 {0}：{1}", "Its address is not reached: {0}.": "連不到它的網址：{0}。",
+    "Only https addresses of public services are connected. Give it one in data/mcp.json, or take it out.": "只會連公開服務的 https 網址。請在 data/mcp.json 改成這種網址，或把它拿掉。",
+    "only https:// addresses are reached": "只連 https:// 開頭的網址", "an address with a user name or password in it is refused": "網址裡帶帳號或密碼，不連",
+    "the address has no host": "網址沒有主機名稱", "that is not a URL": "這不是網址", "{0} is not an IP address": "{0} 不是 IP 位址",
+    "{0} is a private, local or reserved address": "{0} 是私人、本機或保留位址", "{0} is a name on the local network": "{0} 是區網裡的名稱",
+    "{0} is an address of this office": "{0} 是這個 office 自己的網址", "{0} is not one of the hosts allowed here": "{0} 不在這裡允許的主機名單中",
+    "https://{0}: {1}": "https://{0}：{1}", "http://{0}: {1}": "http://{0}：{1}",
+    "{0} could not be looked up: {1}": "查不到 {0} 的位址：{1}", "{0} has no address": "{0} 沒有位址", "{0} resolves to {1}": "{0} 的位址不能連：{1}",
+    "{0} could not be reached: {1}": "連不上 {0}：{1}", "{0} was connected to {1}, not the address checked": "{0} 連到的是 {1}，不是檢查過的位址", "an unknown address": "不明位址",
+    "{0} sent no answer within {#1} s": "{0} 在 {1} 秒內沒有回覆", "{0} sent more than {#1} bytes: stopped": "{0} 傳來超過 {1} 位元組，已停止",
+    "{0} sent nothing for {#1} s": "{0} 已經 {1} 秒沒有傳任何東西", "{0} stopped answering: {1}": "{0} 中途停止回應：{1}",
+    "{0} did not finish within {#1} s": "{0} 沒有在 {1} 秒內完成", "{0} redirected more than {#1} times": "{0} 轉址超過 {1} 次",
+    "{0} redirected to something that is not a URL": "{0} 轉址到的不是網址", "{0} redirected to {1}: only https:// is followed": "{0} 轉址到 {1}：只跟著 https:// 網址走",
     "{0} is an office of posts and cannot be selected directly. Select each post under it instead.": "「{0}」是職務辦公室，無法直接勾選；請勾選底下的個別職位。",
     "{0} is an office of posts, so selecting it does not grant access to its posts. Select the individual posts instead (you can uncheck it here).": "「{0}」是職務辦公室，勾選它不會開放給底下的職位；請改勾底下的個別職位（可直接取消這個勾選）。",
     "Saving…": "儲存中…",
@@ -794,7 +808,8 @@ const I18N = (() => {
         const m = p.re.exec(text);
         if (!m) continue;
         const got = {};
-        p.order.forEach((n, i) => { got[n] = exact.get(m[i + 1]) ?? m[i + 1]; });
+        // What fills a gap is said too: a reason inside a reason ("{0} is not reached: {1}"), each part shorter than the whole.
+        p.order.forEach((n, i) => { const part = m[i + 1]; got[n] = exact.get(part) ?? (part === text ? part : api.tr(part)); });
         out = p.zh.replace(/\{(\d)\}/g, (_, n) => got[n] ?? "");
         break;
       }
