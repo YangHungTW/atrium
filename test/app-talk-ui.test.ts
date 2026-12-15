@@ -503,3 +503,19 @@ test("the boxes one writes to someone in: Enter sends, Shift+Enter is a new line
   assert.doesNotMatch(APP, /"⌘↵"/);
   assert.match(APP, /  \.composer \.ro\.send \{ display: none; \}/);
 });
+
+test("待辦 keeps text selectable across heartbeats and unrelated updates: persistent sections, data fingerprints, and selection-deferred redraw flush", () => {
+  assert.match(APP, /import \{ selectingIn \} from "\/ui\/dom\.js";/, "separate import preserves existing dom.js import line");
+  assert.match(APP, /const needsKey = \(\) => JSON\.stringify\(\[S\.needs, \[\.\.\.S\.open\], \[\.\.\.S\.saying\], S\.away \?\? null, S\.sureDel \?\? null, S\.busy, S\.busyWith \?\? null\]\);/);
+  assert.match(APP, /const reportsKey = \(\) => JSON\.stringify\(\[allReports\(\), S\.unread, S\.more, S\.focus\?\.kind === "report" \? S\.focus\.id : null, S\.busy === "report"\]\);/);
+  assert.match(APP, /if \(f\?\.kind === "plan"\) return JSON\.stringify\(\[f\.id, f\.back \?\? null, f\.sure \?\? null, \[\.\.\.\(f\.openItems \?\? \[\]\)\], S\.busy, f\.review\]\);/, "plan detail also fingerprinted in drawnFrom");
+  assert.match(APP, /let rn = \$\("right-needs"\), rr = \$\("right-reports"\);/, "#right splits 待辦 and 回報 into persistent containers");
+  assert.match(APP, /if \(\(!typingIn\(rn\) \|\| S\.busy\) && !\(dataOnly && nKey === rn\.drawnFrom\)\)/, "待辦 section skips redraw when unchanged");
+  assert.match(APP, /if \(\(!typingIn\(rr\) \|\| S\.busy\) && !\(dataOnly && rKey === rr\.drawnFrom\)\)/, "回報 section fingerprinted independently so new reports never wipe 待辦");
+  assert.match(APP, /const floorFrom = S\.tab === "needs" \? `needs:/, "phone/narrow 待辦 tab fingerprinted");
+  assert.match(APP, /const holdingSelection = \(el\) => !!el && \(selectingIn\(el\) \|\| \(!!draggingIn && el\.contains\(draggingIn\)\)\);/);
+  assert.match(APP, /if \(dataOnly && !S\.busy && holdingSelection\(rn\)\) deferred = true;/);
+  assert.match(APP, /document\.addEventListener\("selectionchange", flushRedraw\);/);
+  assert.match(APP, /for \(const ev of \["pointerup", "pointercancel"\]\)/);
+  assert.match(APP, /pendingRedraw = deferred;/);
+});

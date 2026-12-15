@@ -643,7 +643,120 @@ test("/app's boxes: Enter sends, Shift+Enter is a new line, Ctrl+Enter sends, an
       await page.context().close();
     });
   } finally {
-    await b.close();
+    await o.close();
+  }
+});
+
+test("待辦 text stays selectable and copyable across 3s heartbeat, unrelated SSE, and deferred real updates (1440×900 & 390×844)", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  let deskCtx: any;
+  let mobCtx: any;
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    const lead = await o.hub.hire({ platform: "claude", role: "manager", name: "Nadia", office: shop.id, cwd: o.shop });
+    const at = async (width: number, height: number, phone = false) => {
+      const ctx = await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+      const page = await ctx.newPage();
+      const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
+      assert.equal(r.status(), 200, await r.text());
+      const errors: string[] = [];
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      return { ctx, page, errors };
+    };
+
+    // 1. Desktop 1440×900: drag-select text in #right .need, survive 3.5s heartbeat + unrelated SSE, defer real 待辦 update until selection clears.
+    const desk = await at(1440, 900);
+    deskCtx = desk.ctx;
+    await desk.page.goto(`${o.url}/app`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    const kaiCard = desk.page.locator("#right .need", { hasText: "Kai" }).first();
+    await kaiCard.waitFor({ timeout: 30_000 });
+
+    const bodyBox = await kaiCard.locator(".x").boundingBox();
+    assert.ok(bodyBox, "need card body has bounding box");
+    await desk.page.mouse.move(bodyBox!.x + 4, bodyBox!.y + 8);
+    await desk.page.mouse.down();
+    await desk.page.mouse.move(bodyBox!.x + Math.min(200, bodyBox!.width - 4), bodyBox!.y + 8, { steps: 6 });
+    await desk.page.mouse.up();
+    const initialSel = await desk.page.evaluate(() => {
+      (window as any).__kaiCard = document.querySelector("#right .need");
+      return window.getSelection()?.toString() ?? "";
+    });
+    assert.ok(initialSel.length >= 4, `mouse drag selected text (${JSON.stringify(initialSel)})`);
+
+    // Cross the 3000ms beat() heartbeat AND an unrelated SSE update (settings change).
+    o.hub.updateSettings({ language: "zh-TW" });
+    await desk.page.waitForTimeout(3600);
+    const afterBeat = await desk.page.evaluate(() => ({
+      sel: window.getSelection()?.toString() ?? "",
+      connected: (window as any).__kaiCard?.isConnected ?? false,
+      same: (window as any).__kaiCard === document.querySelector("#right .need"),
+    }));
+    assert.equal(afterBeat.sel, initialSel, "selection survives 3.5s heartbeat + unrelated SSE");
+    assert.equal(afterBeat.connected, true, "original .need DOM node stayed connected");
+    assert.equal(afterBeat.same, true, "original .need DOM node was not replaced");
+
+    // Now push a REAL new 待辦 (lead asks the user a question): while selection is active, DOM stays untouched; once selection clears, it flushes automatically.
+    o.hub.askManager(lead.id, "請確認部署順序");
+    await desk.page.waitForTimeout(450);
+    const duringSel = await desk.page.evaluate(() => ({
+      sel: window.getSelection()?.toString() ?? "",
+      connected: (window as any).__kaiCard?.isConnected ?? false,
+      hasNewNeed: [...document.querySelectorAll("#right .need")].some((el) => el.textContent?.includes("請確認部署順序")),
+    }));
+    assert.equal(duringSel.sel, initialSel, "selection stays intact even when a real new 待辦 arrives");
+    assert.equal(duringSel.connected, true, "card DOM stays intact during selection");
+    assert.equal(duringSel.hasNewNeed, false, "redraw deferred while user is selecting text");
+
+    // Clear selection: selectionchange automatically flushes pendingRedraw and renders the new 待辦.
+    await desk.page.evaluate(() => { window.getSelection()?.removeAllRanges(); });
+    await desk.page.locator("#right .need", { hasText: "請確認部署順序" }).waitFor({ timeout: 15_000 });
+    assert.deepEqual(desk.errors, []);
+    await desk.ctx.close();
+    deskCtx = undefined;
+
+    // 2. Phone 390×844: /app#needs keeps text selection across unrelated SSE, buttons >= 44px, no horizontal overflow.
+    const mob = await at(390, 844, true);
+    mobCtx = mob.ctx;
+    await mob.page.goto(`${o.url}/app#needs`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    const mobCard = mob.page.locator("#floor .need", { hasText: "Kai" }).first();
+    await mobCard.waitFor({ timeout: 30_000 });
+
+    const mobBefore = await mob.page.evaluate(() => {
+      const card = [...document.querySelectorAll("#floor .need")].find((el) => el.textContent?.includes("Kai"))!;
+      const r = document.createRange();
+      r.selectNodeContents(card.querySelector(".t")!);
+      const s = window.getSelection()!;
+      s.removeAllRanges();
+      s.addRange(r);
+      (window as any).__mobKaiCard = card;
+      return s.toString();
+    });
+    assert.ok(mobBefore.includes("Kai"), `phone selected text (${JSON.stringify(mobBefore)})`);
+
+    o.hub.updateSettings({ language: "zh-TW" });
+    await mob.page.waitForTimeout(500);
+    const mobAfter = await mob.page.evaluate(() => {
+      const card = (window as any).__mobKaiCard as Element;
+      const btnHeights = [...card.querySelectorAll(".opts .btn")].map((btn) => btn.getBoundingClientRect().height);
+      return {
+        sel: window.getSelection()?.toString() ?? "",
+        connected: card.isConnected,
+        scroll: document.documentElement.scrollWidth,
+        btnHeights,
+      };
+    });
+    assert.equal(mobAfter.sel, mobBefore, "phone 待辦 selection survives unrelated SSE");
+    assert.equal(mobAfter.connected, true, "phone 待辦 DOM node stays connected");
+    assert.ok(mobAfter.scroll <= 390, `phone scrollWidth=${mobAfter.scroll}`);
+    assert.ok(mobAfter.btnHeights.length > 0 && mobAfter.btnHeights.every((h) => h >= 44), `phone buttons >= 44px (${JSON.stringify(mobAfter.btnHeights)})`);
+    assert.deepEqual(mob.errors, []);
+    await mob.ctx.close();
+    mobCtx = undefined;
+  } finally {
+    await mobCtx?.close().catch(() => {});
+    await deskCtx?.close().catch(() => {});
     await o.close();
   }
 });

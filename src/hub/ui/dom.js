@@ -22,6 +22,15 @@ export const typingIn = (root) => {
   return !!a && (a.tagName === "TEXTAREA" || a.tagName === "SELECT" || (a.tagName === "INPUT" && !NOT_TYPING.has(String(a.type).toLowerCase()))) && root.contains(a);
 };
 
+/** Whether someone has a non-collapsed text selection inside `root`: a page holds off data-only redraws while they highlight and copy. */
+export function selectingIn(root) {
+  if (!root) return false;
+  const s = (typeof window !== "undefined" && window.getSelection ? window.getSelection() : globalThis.getSelection?.()) ?? null;
+  if (!s || s.isCollapsed || !s.rangeCount) return false;
+  const inside = (n) => !!n && (root.contains(n) || (!!n.parentNode && root.contains(n.parentNode)));
+  return inside(s.anchorNode) || inside(s.focusNode);
+}
+
 /**
  * Enter sends what is written in `el`; Shift+Enter or Alt+Enter starts a new line; Cmd/Ctrl+Enter sends
  * everywhere. `multiline` (a note of several lines) and `touch()` (a phone's keyboard, which has no Shift)
