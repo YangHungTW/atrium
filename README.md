@@ -63,6 +63,13 @@ this computer's browser is signed in when the hub starts (see
 `none` never does, `file:<absolute path>` writes the URL to that file instead (readable by you
 alone; for a test hub).
 
+The hub writes its log to its output (under launchd, the file the plist names, e.g. `data/hub.log`).
+Every line starts with the local time, `2026-12-15 09:05:07 …`; a connection's lines start with
+`[connection <name>]`. A message that comes again within 10 minutes is not written again: it is
+counted, and the count is written as the message followed by `(repeated 412 times, the last at
+09:14:59)` when something else is written, every 10 minutes while it keeps coming, once it stops,
+and when the hub stops. Node's warning that SQLite is experimental is left out.
+
 The hub binds to localhost only. On this computer too, what decides (approving, landing,
 merging, the settings, a terminal) and reading the office need your browser signed in; an agent uses
 its office tools with a key of its own. One hub runs per data folder: a second one is refused and
