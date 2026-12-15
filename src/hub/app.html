@@ -808,7 +808,7 @@ function reportRow(r) {
   const on = S.focus?.kind === "report" && S.focus.id === r.id;
   return h("button", { class: `report${on ? " on" : ""}`, type: "button", onclick: () => openReport(r.id) },
     h("span", { class: `dot${r.read ? " read" : ""}`, "aria-label": r.read ? "" : "未讀" }), faceOf(r),
-    h("div", { class: "who" }, r.name, h("span", { class: "ro" }, r.role === "desk" ? "前台" : r.office ?? ""), h("span", { class: "ro" }, since(r.at))),
+    h("div", { class: "who" }, r.name, h("span", { class: "ro" }, r.role === "desk" ? "前台" : r.office ?? ""), h("span", { class: "ro ago", "data-at": r.at }, since(r.at))),
     h("div", { class: "txt" }, r.trouble ? h("span", { class: "st bad" }, tr(troubleOf(r).status)) : null, r.trouble ? " " : null, r.gist || (r.trouble ? tr(troubleOf(r).why) : "") || r.text || "結束了，沒有留下回報"),
     r.owed ? h("div", { class: "txt do" }, `要你做：${r.needs}`) : null, tags(r));
 }
@@ -1144,7 +1144,7 @@ function viewReport(f) {
   const bad = troubleOf(r);
   return [
     h("div", { class: "who-head" }, faceOf(r),
-      h("div", { class: "nm" }, h("span", {}, r.name), h("span", { class: "chip c-dim" }, roleOf(r)), h("span", { class: "ro" }, since(r.at))),
+      h("div", { class: "nm" }, h("span", {}, r.name), h("span", { class: "chip c-dim" }, roleOf(r)), h("span", { class: "ro ago", "data-at": r.at }, since(r.at))),
       h("div", { class: "btns" }, everyone().some((x) => x.id === r.employeeId) ? h("button", { class: "btn sm", onclick: () => openPerson(r.employeeId) }, icon(I.talk), h("span", {}, "找他")) : null, closeBtn()),
       h("div", { class: "meta" }, r.office ?? ""), h("div", { class: "meta" }, new Date(r.at).toLocaleString("zh-TW", { hour12: false }))),
     h("div", { class: "rep-full" }, tags(r),
@@ -1315,9 +1315,17 @@ function nowStrip(f) {
       : h("span", { class: "dim" }, lines.length ? ` · ${lines.length} 個地方有事` : " · 沒有進行中的工作")),
     ...lines.map((l) => h("button", { type: "button", class: `nowline${l.waits ? " waits" : ""}${f.office === l.id ? " on" : ""}`, title: f.office === l.id ? "看全部的對話" : `只看 ${l.name} 的對話`, onclick: () => pick(l.id) }, h("b", {}, l.name), h("span", {}, l.text))));
 }
+/** S.state-derived visual state for a report row/view (live avatar state/ring/seed/platform and role tag). */
+const reportState = (r) => {
+  const m = everyone().find((x) => x.id === r.employeeId);
+  return [m ? [m.state, m.tag ?? "", m.seed ?? m.id, m.platform ?? ""] : null, roleOf(r)];
+};
 /** Fingerprints for 待辦 and 回報 so unchanged polls/heartbeats never rebuild cards under a user selecting text. */
 const needsKey = () => JSON.stringify([S.needs, [...S.open], [...S.saying], S.away ?? null, S.sureDel ?? null, S.busy, S.busyWith ?? null]);
-const reportsKey = () => JSON.stringify([allReports(), S.unread, S.more, S.focus?.kind === "report" ? S.focus.id : null, S.busy === "report"]);
+const reportsKey = () => {
+  const list = allReports();
+  return JSON.stringify([list, list.map(reportState), S.unread, S.more, S.focus?.kind === "report" ? S.focus.id : null, S.busy === "report"]);
+};
 
 /** What a view read for long is drawn from: while it is the same, news of the office does not draw it again under whoever reads or marks its text. */
 function drawnFrom(f) {
@@ -1328,7 +1336,7 @@ function drawnFrom(f) {
   // A document: drawn again only when it is another one or asked to load again, so it never starts over under its reader.
   // What was said of it and its tags are drawn with it (a page in its frame loads again then).
   if (f?.kind === "doc") { const d = (S.docs?.list ?? []).find((x) => `${x.root ?? x.project}\n${x.path}` === f.id); return JSON.stringify([f.id, f.url, f.err, f.n, f.text !== undefined, f.comments?.length, f.sending, !!d, d?.userTags]); }
-  if (f?.kind === "report") return JSON.stringify(allReports().find((x) => x.id === f.id));
+  if (f?.kind === "report") { const r = allReports().find((x) => x.id === f.id); return JSON.stringify([r, r ? reportState(r) : null, !!S.busy]); }
   if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, S.busy, nowLines(), S.needs.filter((n) => n.kind === "waiting").map((n) => [n.id, n.options]), conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
   return null;
 }
@@ -2218,6 +2226,10 @@ addEventListener("hashchange", () => { const p = planInHash(); if (p) { S.tab = 
 // The clocks tick here, not on the hub.
 setInterval(() => {
   tick(document);
+  for (const el of document.querySelectorAll(".ago[data-at]")) {
+    const next = since(Number(el.dataset.at));
+    if (el.textContent !== next) el.textContent = next;
+  }
   for (const el of document.querySelectorAll(".countdown[data-until]")) el.textContent = leftOf(Number(el.dataset.until));
   const ago = S.lastOk ? Math.round((Date.now() - S.lastOk) / 1000) : null;
   for (const el of document.querySelectorAll(".livetext")) el.textContent = S.error || S.signIn ? "離線" : ago == null ? "連線中…" : ago < 6 || live.open ? "LIVE" : `${ago} 秒前`;

@@ -712,6 +712,32 @@ test("待辦 text stays selectable and copyable across 3s heartbeat, unrelated S
     // Clear selection: selectionchange automatically flushes pendingRedraw and renders the new 待辦.
     await desk.page.evaluate(() => { window.getSelection()?.removeAllRanges(); });
     await desk.page.locator("#right .need", { hasText: "請確認部署順序" }).waitFor({ timeout: 15_000 });
+
+    // Report row relative time ticks in-place without rebuilding DOM; live employee face state updates via reportsKey.
+    const agoCheck = await desk.page.evaluate(async () => {
+      const row = document.querySelector("#right-reports .report")!;
+      const ago = row.querySelector<HTMLElement>(".ago[data-at]")!;
+      const before = ago.textContent;
+      ago.dataset.at = String(Date.now() - 5 * 60_000);
+      await new Promise((ok) => setTimeout(ok, 1200));
+      return { before, after: ago.textContent, sameRow: row === document.querySelector("#right-reports .report"), connected: row.isConnected };
+    });
+    assert.equal(agoCheck.after, "5m", `report relative time ticked in-place (before=${agoCheck.before})`);
+    assert.equal(agoCheck.sameRow, true, "report row DOM node was not replaced by relative time tick");
+    assert.equal(agoCheck.connected, true);
+
+    // Run a real routine by Nadia so her report appears in #right-reports, then switch Nadia from idle -> working (with no new report) and verify her avatar class updates via reportsKey.
+    const rt = o.hub.saveRoutine({ name: "巡檢", text: "巡檢系統", at: "09:00", office: shop.id });
+    o.hub.runRoutines(new Date(), rt.id);
+    o.hub.answerUser(lead.id, "系統正常", false, { summary: "系統正常" });
+    o.adapters[0].finish();
+    const nadiaRow = desk.page.locator("#right-reports .report", { hasText: "系統正常" });
+    await nadiaRow.waitFor({ timeout: 15_000 });
+    await nadiaRow.locator(".av.s-idle").waitFor({ timeout: 10_000 });
+    o.adapters[0].events.emit({ type: "status", status: "working" });
+    await nadiaRow.locator(".av.s-working").waitFor({ timeout: 15_000 });
+    o.adapters[0].events.emit({ type: "status", status: "idle" });
+
     assert.deepEqual(desk.errors, []);
     await desk.ctx.close();
     deskCtx = undefined;

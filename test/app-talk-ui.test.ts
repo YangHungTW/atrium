@@ -506,9 +506,13 @@ test("the boxes one writes to someone in: Enter sends, Shift+Enter is a new line
 
 test("待辦 keeps text selectable across heartbeats and unrelated updates: persistent sections, data fingerprints, and selection-deferred redraw flush", () => {
   assert.match(APP, /import \{ selectingIn \} from "\/ui\/dom\.js";/, "separate import preserves existing dom.js import line");
+  assert.match(APP, /const reportState = \(r\) => \{\n  const m = everyone\(\)\.find\(\(x\) => x\.id === r\.employeeId\);\n  return \[m \? \[m\.state, m\.tag \?\? "", m\.seed \?\? m\.id, m\.platform \?\? ""\] : null, roleOf\(r\)\];\n\};/, "report fingerprint tracks live faceOf/roleOf state");
   assert.match(APP, /const needsKey = \(\) => JSON\.stringify\(\[S\.needs, \[\.\.\.S\.open\], \[\.\.\.S\.saying\], S\.away \?\? null, S\.sureDel \?\? null, S\.busy, S\.busyWith \?\? null\]\);/);
-  assert.match(APP, /const reportsKey = \(\) => JSON\.stringify\(\[allReports\(\), S\.unread, S\.more, S\.focus\?\.kind === "report" \? S\.focus\.id : null, S\.busy === "report"\]\);/);
+  assert.match(APP, /const reportsKey = \(\) => \{\n  const list = allReports\(\);\n  return JSON\.stringify\(\[list, list\.map\(reportState\), S\.unread, S\.more, S\.focus\?\.kind === "report" \? S\.focus\.id : null, S\.busy === "report"\]\);\n\};/);
+  assert.match(APP, /if \(f\?\.kind === "report"\) \{ const r = allReports\(\)\.find\(\(x\) => x\.id === f\.id\); return JSON\.stringify\(\[r, r \? reportState\(r\) : null, !!S\.busy\]\); \}/, "report detail also tracks faceOf/roleOf and busy");
   assert.match(APP, /if \(f\?\.kind === "plan"\) return JSON\.stringify\(\[f\.id, f\.back \?\? null, f\.sure \?\? null, \[\.\.\.\(f\.openItems \?\? \[\]\)\], S\.busy, f\.review\]\);/, "plan detail also fingerprinted in drawnFrom");
+  assert.match(APP, /h\("span", \{ class: "ro ago", "data-at": r\.at \}, since\(r\.at\)\)/, "report row & detail mark relative time for in-place tick");
+  assert.match(APP, /for \(const el of document\.querySelectorAll\("\.ago\[data-at\]"\)\) \{\n    const next = since\(Number\(el\.dataset\.at\)\);\n    if \(el\.textContent !== next\) el\.textContent = next;\n  \}/, "relative times tick in-place without rebuilding DOM");
   assert.match(APP, /let rn = \$\("right-needs"\), rr = \$\("right-reports"\);/, "#right splits 待辦 and 回報 into persistent containers");
   assert.match(APP, /if \(\(!typingIn\(rn\) \|\| S\.busy\) && !\(dataOnly && nKey === rn\.drawnFrom\)\)/, "待辦 section skips redraw when unchanged");
   assert.match(APP, /if \(\(!typingIn\(rr\) \|\| S\.busy\) && !\(dataOnly && rKey === rr\.drawnFrom\)\)/, "回報 section fingerprinted independently so new reports never wipe 待辦");
