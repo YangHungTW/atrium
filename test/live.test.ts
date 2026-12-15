@@ -27,6 +27,8 @@ const changed = (text: string) => [...text.matchAll(/event: changed\ndata: (.*)\
 test("live: what each hub event makes a page fetch again", () => {
   assert.deepEqual(kindsOf({ type: "said", said: {} } as never), ["reports"]);
   assert.deepEqual(kindsOf({ type: "task", task: {} } as never), ["state", "needs"]);
+  assert.deepEqual(kindsOf({ type: "plan", plan: {} } as never), ["state", "needs"]);
+  assert.deepEqual(kindsOf({ type: "branches" } as never), ["state", "needs"]);
   assert.deepEqual(kindsOf({ type: "question_resolved", id: "q" } as never), ["state", "needs"]);
   assert.deepEqual(kindsOf({ type: "agent", employeeId: "e", event: { type: "status", status: "working" } } as never), ["state"]);
   assert.deepEqual(kindsOf({ type: "agent", employeeId: "e", event: { type: "tool", name: "Bash", state: "started" } } as never), ["state"]);

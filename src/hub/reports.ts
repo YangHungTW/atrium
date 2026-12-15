@@ -5,7 +5,7 @@
 // Each report has a few tags, worked out here from what the hub already knows, never asked of
 // the agent: its office (or post), the routine it ran for, and the plan or request it is about.
 
-import type { Employee, Office, PublicPlan, PublicTask, RoutineLast, Said } from "../core/types.ts";
+import type { Employee, MissingReport, Office, PublicPlan, PublicTask, RoutineLast, Said } from "../core/types.ts";
 import { persona } from "./persona.ts";
 
 export interface ReportLine {
@@ -92,6 +92,20 @@ type Speaker = Pick<Employee, "name" | "role" | "seed" | "platform" | "gender" |
 const ended = (t: PublicTask) => t.status === "done" || t.status === "failed";
 /** A turn that ended without a report leaves the end of its screen as its summary: that is not read out. */
 export const noReport = (text: string | undefined) => !text?.trim() || /^\(no report/.test(text) || looksLikeScreen(text);
+
+/**
+ * Why a turn that ended without a report did (Report.missing), from its last words: a plan file
+ * written in Claude Code's plan mode, an interruption, else nothing the hub can tell. The usage
+ * used up (quota.ts) and the office's time limit are known otherwise and come first.
+ */
+export function missingReport(last: string | undefined, known: { spent?: boolean; timedOut?: boolean } = {}): MissingReport {
+  if (known.spent) return "spent";
+  if (known.timedOut) return "timeout";
+  const text = last ?? "";
+  if (/\.claude\/plans\/|\/plan to preview|\bUpdated plan\b|\bExitPlanMode\b|\bplan mode on\b/i.test(text)) return "plan-mode";
+  if (/\bInterrupted\b|User declined|Request (?:was )?(?:aborted|cancell?ed)/.test(text.slice(-800))) return "cancelled";
+  return "none";
+}
 
 /** What a routine's run came to, when it did not do its work, in the terms of Routine.last: the page says it in words. */
 function trouble(t: PublicTask, offices: Map<string, Office>): ReportLine["trouble"] {

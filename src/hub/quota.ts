@@ -15,7 +15,9 @@ export interface Spent {
 }
 
 const HIT = /you(?:'|’)ve hit your (?!fast\b)([\w.'’ -]{0,40}?)\blimit/i;
-const REACHED = /usage limit reached/i;
+const REACHED = /usage limit reached|\bquota reached\b/i;
+/** "Resets in 116h11m57s": a time from now. */
+const IN = /resets in (?:(\d+)h)?\s*(?:(\d+)m)?/i;
 const KNOWN_MODEL = /\b(fable|opus|sonnet|haiku)(?:[\s-]+(\d+(?:[.-]\d+)*))?\b/i;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 // "resets 12:20pm (Asia/Taipei)", "resets at 3pm", "resets Dec 5, 9am", "try again at Dec 5th, 2026 9:00 AM"
@@ -79,7 +81,10 @@ export function spent(text: string, now = Date.now()): Spent | undefined {
   const model = hit ? modelOf(hit[1]) : undefined;
   const base: Spent = model ? { model } : {};
   const m = WHEN.exec(text);
-  if (!m) return base;
+  if (!m) {
+    const later = IN.exec(text), ms = later && (Number(later[1] ?? 0) * 60 + Number(later[2] ?? 0)) * 60_000;
+    return ms && ms <= 32 * DAY ? { ...base, until: now + ms } : base;
+  }
   const [, mon, dayOf, yearOf, h, min, half, named] = m;
   let zone: string | undefined = named;
   if (zone) try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); } catch { zone = undefined; }

@@ -125,6 +125,54 @@ test("HTTP /api/connections exposes group/within metadata, nothing of where it m
   }
 });
 
+test("POST /api/connections/restart on this computer: signed in here it restarts the connection and answers the list; not signed in 401; through a tunnel 403; turned off 400", async () => {
+  const dir = tmp("atrium-connect-restart-"), script = fakeMcp();
+  const store = new Store(join(dir, "atrium.sqlite"));
+  const uploads = new Uploads({ dir: join(dir, "uploads"), store });
+  const hub = new Hub({ store, uploads, projectsRoot: dir, postsRoot: join(dir, "posts") });
+  const kinds: Kind[] = [{ id: "line", label: "LINE", note: "", fields: [], launch: () => ({ command: process.execPath, args: [script] }) }];
+  const connections = new Connections({ store, file: () => ({}), kinds, callMs: 5000 });
+  const line = await connections.add({ source: "kind:line", name: "line", everyone: true });
+  connections.update(line.id, { tools: ["list_conversations"] });
+  const login = new Login(join(dir, "login.json"));
+  login.setPassword("secret-pass-123");
+  const here = `atrium_session=${login.signIn("secret-pass-123", { here: true })}`;
+  const hosts = new Set<string>();
+  const server = createHubHttpServer({ hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", connections });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  hosts.add(base.slice(7));
+  const restart = (headers: Record<string, string> = {}, id = line.id) =>
+    fetch(`${base}/api/connections/restart`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ id }) }).then(async (r) => ({ status: r.status, json: await r.json() as any }));
+  try {
+    const before = connections.list[0].checkedAt!;
+    const none = await restart();
+    assert.deepEqual([none.status, none.json.why], [401, "here"], "this computer too: signed in first");
+    const tunnel = await restart({ cookie: here, "x-forwarded-for": "203.0.113.7" });
+    assert.deepEqual([tunnel.status, tunnel.json.why], [403, "proxy"]);
+    assert.equal((await restart({ cookie: here, origin: "http://evil.example" })).status, 403, "another site's page");
+    assert.equal(connections.list[0].checkedAt, before, "nothing restarted while refused");
+
+    await new Promise((r) => setTimeout(r, 5));
+    const ok = await restart({ cookie: here });
+    assert.equal(ok.status, 200, JSON.stringify(ok.json));
+    assert.equal(ok.json.local, true);
+    const one = ok.json.connections.find((c: any) => c.id === line.id);
+    assert.ok(one.checkedAt > before, "listed again");
+    assert.deepEqual([one.error, one.known.map((t: any) => t.name)], [undefined, ["list_conversations", "send_message"]]);
+    assert.equal(await connections.call("main", "line", "list_conversations", {}), untrusted("ok:list_conversations"), "it answers after the restart");
+
+    connections.update(line.id, { enabled: false });
+    const off = await restart({ cookie: here });
+    assert.deepEqual([off.status, off.json.error], [400, "line is turned off: turn it on first"]);
+    assert.equal((await restart({ cookie: here }, "nope")).status, 400);
+  } finally {
+    connections.close();
+    await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });
+    store.close();
+  }
+});
+
 test("POST /api/connections and /api/connections/update reject group offices while keeping legacy group grants intact until unchecked", async () => {
   const dir = tmp("atrium-connect-group-"), script = fakeMcp();
   const store = new Store(join(dir, "atrium.sqlite"));

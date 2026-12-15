@@ -27,7 +27,7 @@ try { const t = localStorage.getItem("atrium-theme"); if (t === "light" || t ===
 /* The page is held to what can be seen (trackViewport: --vvh, --vv-top): an open keyboard neither covers the hand-off box nor pushes the page away from it. */
 html, body { height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; }
 svg.i { width: 18px; height: 18px; flex: none; }
-.app { display: grid; grid-template-columns: 72px minmax(0, 1fr) minmax(420px, 520px) 340px; position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); }
+.app { display: grid; grid-template-columns: 72px clamp(280px, 20%, 340px) minmax(0, 1fr) clamp(360px, 28%, 520px); position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); }
 .nav { border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 14px 0; gap: 6px; background: var(--card); }
 .mark { display: block; border-radius: 9px; } .nav .mark { width: 36px; height: 36px; margin-bottom: 12px; }
 /* The mark drawing itself, while something is read; over everything until the office is first there. */
@@ -47,17 +47,20 @@ svg.i { width: 18px; height: 18px; flex: none; }
 /* Narrower than wide, the front desk is a tab: its conversation fills the floor and scrolls on its own, the hand-off box under it (#floordock). */
 .col-body.talk { padding: 0; gap: 0; overflow: hidden; } .col-body.talk > .chathead { padding: 10px 14px; border-bottom: 1px solid var(--line); flex: none; } .col-body.talk > .chat { flex: 1; min-height: 0; } #floordock { flex: none; } #floordock:empty { display: none; }
 .floor { border-right: 1px solid var(--line); }
-.focus { border-right: 1px solid var(--line); background: color-mix(in srgb, var(--card) 50%, var(--bg)); }
+.col.focus { border-right: 1px solid var(--line); background: color-mix(in srgb, var(--card) 50%, var(--bg)); }
 .right { background: var(--card); }
 .legend { display: flex; gap: 12px; font-size: 11.5px; color: var(--muted); align-items: center; margin-left: auto; }
 .legend .pf { position: static; display: inline-grid; margin-right: 4px; vertical-align: -3px; width: 14px; height: 14px; font-size: 8.5px; }
 .live { font: 11px var(--mono); color: var(--dim); display: inline-flex; align-items: center; gap: 5px; }
 .live .led { width: 7px; height: 7px; }
-.banner { padding: 10px 12px; border-radius: 10px; background: var(--wait-card); border: 1px solid var(--wait-line); color: var(--wait); font-size: 13.5px; }
+.banner { padding: 10px 12px; border-radius: 10px; background: var(--wait-card); border: 1px solid var(--wait-line); color: var(--wait); font-size: 13.5px; overflow-wrap: anywhere; }
 .banner a { color: inherit; font-weight: 600; }
 /* The hub runs older code than is on disk: a slim line above the floor, on every tab (drawHubBar). */
 #hubbar { flex: none; padding: 8px 12px 0; } #hubbar:empty { display: none; }
 .banner.stale { padding: 6px 10px; display: flex; flex-direction: column; gap: 4px; } .banner.stale .line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; } .banner.stale .line > span { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; } .banner.stale .why { font-size: 12.5px; overflow-wrap: anywhere; }
+.banner.clash { display: flex; flex-direction: column; gap: 8px; }
+.banner.clash .clash-files { font: 12px/1.5 var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.banner.clash .clash-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .empty { text-align: center; color: var(--dim); padding: 40px 16px; font-size: 13.5px; }
 .empty b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
 .quietbtn { width: 100%; text-align: left; background: transparent; border: 1px dashed var(--line2); border-radius: 10px; padding: 10px 12px; color: var(--muted); font-size: 13px; display: flex; gap: 8px; min-height: 44px; align-items: center; }
@@ -121,7 +124,7 @@ textarea { resize: vertical; min-height: 40px; }
 /* Nobody's face at its left: what it says has the width, and the line under it all of it. */
 .who-head.plain { grid-template-columns: minmax(0, 1fr) auto; } .who-head.plain .btns { grid-row: auto; } .who-head.plain .nm ~ .meta { grid-column: 1 / 3; }
 /* Closing what is open in the middle brings back the conversation with the front desk (wide) or the floor (narrower). */
-.focus .x { display: inline-flex; }
+.col.focus .x { display: inline-flex; }
 .screen { flex: 1; min-height: 120px; margin: 12px 14px 0; border-radius: 8px; border: 1px solid var(--line); background: #04060b; color: #c5d3c8; font: 11.5px/1.5 var(--mono); padding: 10px 12px; overflow: auto; white-space: pre; }
 /* What they are at now, under the conversation with them. */
 .msg.now .bub { border-style: dashed; border-color: var(--tone); } .msg.now b { color: var(--tone); }
@@ -224,6 +227,8 @@ select.pick { width: auto; min-width: 8em; min-height: 36px; }
 .conn h3 { margin: 0; font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .conn .note { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .conn .note.bad { color: var(--wait); }
+.connsaid { font-size: 13px; overflow-wrap: anywhere; } .connsaid.ok { color: var(--check); } .connsaid.bad { color: var(--wait); }
+.setrow .connsaid { grid-column: 1 / 3; }
 .svcs { display: flex; flex-direction: column; gap: 12px; }
 .svcgrp { display: flex; flex-direction: column; }
 .svcgrp[hidden], .svc[hidden] { display: none; }
@@ -233,6 +238,10 @@ select.pick { width: auto; min-width: 8em; min-height: 36px; }
 .conn .line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .conn input:not([type=checkbox]), .conn select { flex: 1 1 200px; min-width: 0; min-height: 34px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 0 10px; font-size: 16px; }
 .conn input[type=file] { border: 0; padding: 0; }
+.gclient textarea { width: 100%; box-sizing: border-box; min-height: 88px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); padding: 8px 10px; font: 13px/1.5 var(--mono); resize: vertical; overflow-wrap: anywhere; }
+.gclient .guris code { display: block; margin: 2px 0; }
+.gclient .gsaid { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line2); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; overflow-wrap: anywhere; }
+.gclient .gsaid.bad { border-color: var(--wait-line); background: var(--wait-card); }
 .pick { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; border: 1px solid var(--line2); border-radius: 8px; padding: 4px 9px; cursor: pointer; }
 .pick input { margin: 0; }
 .pick.off { opacity: .5; }
@@ -290,7 +299,7 @@ svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start
 .planacts .why { font-size: 12px; color: var(--muted); flex-basis: 100%; }
 /* The conversation: what you asked the front desk and the leads, and what they answered. */
 .chat { padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; flex: 1; min-height: 0; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
-.msg { display: flex; gap: 10px; align-items: flex-start; max-width: 92%; }
+.msg { display: flex; gap: 10px; align-items: flex-start; max-width: min(92%, 760px); }
 .msg.me { align-self: flex-end; flex-direction: row-reverse; }
 .msg .bub { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .msg.me .bub { background: var(--card2); }
@@ -316,7 +325,7 @@ svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start
 .md .tablewrap { overflow-x: auto; margin: 6px 0; overscroll-behavior-x: contain; } .md table { border-collapse: collapse; font-size: .95em; }
 .md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; } .md th { background: var(--bg); }
 /* A plan's change, line by line (ui/diff.js): the view takes the whole width beside the menu. */
-.app.reading { grid-template-columns: 72px 0 minmax(0, 1fr) 0; } .app.reading .floor, .app.reading .right, .app.reading #dock { display: none; } .app.reading .focus { grid-column: 3; } .app.reading .focus .x { display: inline-flex; }
+.app.reading { grid-template-columns: 72px 0 minmax(0, 1fr) 0; } .app.reading .floor, .app.reading .right, .app.reading #dock { display: none; } .app.reading .col.focus { grid-column: 3; } .app.reading .col.focus .x { display: inline-flex; }
 .plus { color: var(--check); font: 12px var(--mono); } .minus { color: var(--wait); font: 12px var(--mono); }
 .dfile { border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; } .dfile summary, .out summary { cursor: pointer; }
 .dfile summary { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 10px; font: 12.5px var(--mono); } .dfile summary .path { overflow-wrap: anywhere; flex: 1 1 200px; }
@@ -343,8 +352,8 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 .chatfilter button { border: 1px solid var(--line); background: var(--card2); color: var(--muted); border-radius: 999px; font-size: 12px; padding: 3px 10px; min-height: 28px; }
 .chatfilter button.on { color: var(--text); border-color: var(--line2); }
 /* A person's terminal, live: xterm, with the keys a phone lacks under it. */
-.termhost { flex: 1; min-height: 0; margin: 10px 14px 0; border: 1px solid var(--line); border-radius: 8px; background: #0b0e12; padding: 6px; overflow: hidden; }
-.termhost .xterm { height: 100%; }
+.termhost { flex: 1; min-height: 220px; margin: 10px 14px 0; border: 1px solid var(--line); border-radius: 8px; background: #0b0e12; overflow: hidden; cursor: text; }
+.termhost .xterm { height: 100%; padding: 6px; }
 .termkeys { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 14px 0; flex: none; }
 .termkeys button { font: 12px var(--mono); }
 /* ⌘K: people, plans and actions, found by typing. */
@@ -377,13 +386,20 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 .scrim { display: none; }
 .tabbar, .phead { display: none; }
 
+/* Wide: the front desk the most room, 待辦 the next, 工作中 the least (render() writes the tab into data-tab).
+   Another tab on the floor (計畫, 文件, 設定) gets the floor's width back; reading keeps its own. */
+@media (min-width: 1280px) {
+  .app:not(.reading):not([data-tab="board"]):not([data-tab="chat"]) { grid-template-columns: 72px minmax(0, 1fr) minmax(420px, 520px) 340px; }
+  .floor > .col-head { flex-wrap: wrap; padding: 10px 14px; gap: 6px 10px; }
+  .floor > .col-body:not(.talk) { padding: 12px 14px; }
+}
 /* Narrower: the focus area slides over the floor from the right; the hand-off box has a tab of its own. */
 @media (max-width: 1279px) {
   .app { grid-template-columns: 72px minmax(0, 1fr) 320px; }
-  .focus { position: fixed; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); right: 0; width: min(520px, 100%); z-index: 20; transform: translateX(105%); transition: transform .22s ease-out; box-shadow: -20px 0 40px rgba(0,0,0,.35); background: var(--card); }
-  .focus.open { transform: none; }
-  .app.reading .focus { width: calc(100% - 72px); }
-  .focus .x { display: inline-flex; }
+  .col.focus { position: fixed; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); right: 0; width: min(520px, 100%); z-index: 20; transform: translateX(105%); transition: transform .22s ease-out; box-shadow: -20px 0 40px rgba(0,0,0,.35); background: var(--card); }
+  .col.focus.open { transform: none; }
+  .app.reading .col.focus { width: calc(100% - 72px); }
+  .col.focus .x { display: inline-flex; }
   .scrim.open { display: block; position: fixed; inset: 0; z-index: 19; background: rgba(2, 4, 10, .5); }
 }
 /* The browser's own arrow of a select sits against its right edge, whatever the padding: one of ours, 12px in. */
@@ -407,7 +423,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .tabbar .on { color: var(--text); }
   .tabbar svg.i { width: 21px; height: 21px; }
   .tabbar .badge { top: 0; right: auto; left: 50%; margin-left: 5px; }
-  .focus { top: calc(var(--vv-top, 0px) + 56px); height: calc(var(--vvh, 100dvh) - 56px); width: 100%; border-radius: 18px 18px 0 0; transform: translateY(105%); padding-bottom: env(safe-area-inset-bottom); }
+  .col.focus { top: calc(var(--vv-top, 0px) + 56px); height: calc(var(--vvh, 100dvh) - 56px); width: 100%; border-radius: 18px 18px 0 0; transform: translateY(105%); padding-bottom: env(safe-area-inset-bottom); }
   /* The hand-off box stays small, so that an open keyboard leaves the conversation room. */
   .composer textarea { min-height: 40px; max-height: min(24dvh, 110px); overflow-y: auto; }
   /* The keyboard open: no tab bar, nothing under the box: it sits on the keyboard's edge (closed, both come back). */
@@ -419,12 +435,19 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .kb-open .composer .filetray { display: none; }
   .kb-open .composer .row .btn, .kb-open .composer .row select { min-height: 36px; }
   .kb-open .composer:has(.filechip) .clip { position: relative; } .kb-open .composer:has(.filechip) .clip::after { content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent, #5eead4); }
-  .kb-open .tabbar { display: none; } .kb-open .composer { margin-bottom: 8px; } .kb-open #floordock, .kb-open .focus { padding-bottom: 0; }
+  .kb-open .tabbar { display: none; } .kb-open .composer { margin-bottom: 8px; } .kb-open #floordock, .kb-open .col.focus { padding-bottom: 0; }
+  .kb-open .col.focus:has(.termhost) { top: var(--vv-top, 0px); height: var(--vvh, 100dvh); border-radius: 0; }
+  .kb-open .col.focus:has(.termhost) .who-head { padding: 8px 14px; }
   .who-head .btns .btn span { display: none; } .who-head.plain { padding: 10px 14px; gap: 8px 12px; } .chat { padding: 14px; } .msg { max-width: 100%; } .sayrow { margin-bottom: 12px; }
   .needs-grid { grid-template-columns: minmax(0, 1fr); }
   .btn { min-height: 44px; }
   .btn.sm { min-height: 40px; }
   .msg.fold { min-height: 44px; }
+  .need .opts .btn.sm, .banner .btn.sm, .planacts .btn { min-height: 44px; }
+  .conn .btn.sm, .setrow .ctl .btn.sm { min-height: 44px; }
+  .termkeys { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .termkeys .btn.sm { min-height: 44px; min-width: 44px; flex: none; }
+  .gclient .btn, .gclient .btn.sm { min-height: 44px; } .gclient textarea { font-size: 16px; }
   .filechip { max-width: 100%; } .filechip button { min-width: 40px; min-height: 40px; }
   /* Typing (the keyboard is up): the box keeps to a few lines and its files to one row, so the conversation above stays readable. */
   .composer .ro.send { display: none; }
@@ -479,7 +502,8 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 <script src="/i18n.js"></script>
 <script type="module">
 import { buildBoard } from "/ui/board-model.js";
-import { h, typingIn } from "/ui/dom.js";
+import { h, typingIn, enterToSend } from "/ui/dom.js";
+import { selectingIn } from "/ui/dom.js";
 import { tr } from "/ui/i18n.js";
 import { face, tagClass, platformTitle, PLATFORMS } from "/ui/avatar.js";
 import { kindOf, answerLabel, needTitle, clock, DANGER, URGENT } from "/ui/needs.js";
@@ -490,6 +514,7 @@ import { officesUi } from "/ui/offices.js";
 import { modelsUi } from "/ui/models.js";
 import { docsUi } from "/ui/docs.js";
 import { md, answer } from "/ui/md.js";
+import { ITEM_ST, planLabel, planChip, itemStatus } from "/ui/plan-status.js";
 import { conversation, fold } from "/ui/talk.js";
 import { loading } from "/ui/focus.js";
 import { diffUi } from "/ui/diff.js";
@@ -553,11 +578,13 @@ trackViewport(window, document, () => phone.matches || matchMedia("(pointer: coa
  */
 function letGoOfBox(doc, small) {
   const typing = () => { const el = doc.activeElement; return el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type !== "checkbox" && el.type !== "radio")) ? el : null; };
-  const takes = (t) => t?.closest?.("textarea, input, select, button, a, label, [contenteditable], .composer");
+  const takes = (t) => t?.closest?.("textarea, input, select, button, a, label, [contenteditable], .composer, .termhost");
   // A click, not a touch: a finger that drags the conversation to read it keeps the keyboard up (a drag is no click).
   doc.addEventListener("click", (e) => { const el = typing(); if (el && small() && !takes(e.target)) el.blur(); }, true);
 }
 letGoOfBox(document, () => phone.matches || matchMedia("(pointer: coarse)").matches);
+/** A phone, or a screen under a finger: its keyboard has no Shift+Enter, so Enter there starts a new line. */
+const touchy = () => phone.matches || matchMedia("(pointer: coarse)").matches;
 
 // ---- icons: line drawings of our own, in the colour of their text ----
 const NS = "http://www.w3.org/2000/svg";
@@ -611,23 +638,36 @@ async function api(path, body) {
   return j;
 }
 
-/** Fetch the parts of the page that changed (all of them by default); each sends its ETag, so an unchanged one is a 304. */
+/** Fetch the parts of the page that changed (all of them by default); coalesced so slow polls never stack and starve the hub. */
+let loadingParts = null, queuedParts = null, nextLoad = null;
 async function load(parts = ["state", "needs", "reports"]) {
+  if (loadingParts) {
+    queuedParts ??= new Set();
+    for (const k of parts) queuedParts.add(k);
+    return (nextLoad ??= loadingParts.then(() => {
+      const next = queuedParts; queuedParts = null; nextLoad = null;
+      return next ? load([...next]) : undefined;
+    }));
+  }
   const want = new Set(parts);
-  try {
-    const ask = { state: "/api/state", needs: "/api/needs", reports: `/api/reports?limit=${REPORTS}` };
-    const got = await Promise.all([...want].map(async (k) => [k, await fetch(ask[k])]));
-    if (got.some(([, r]) => r.status === 401)) { S.signIn = true; return render(); }
-    if (got.some(([, r]) => !r.ok)) throw new Error();
-    for (const [k, r] of got) {
-      const j = await r.json();
-      if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan(); planMoved(); }
-      else if (k === "needs") { S.needs = j.needs ?? []; S.pending = j.pending; S.reminders = j.reminders; }
-      else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; keepDealt(); }
-    }
-    S.error = null; S.signIn = false; S.lastOk = Date.now();
-  } catch { S.error = "連不到 hub"; }
-  render("data");
+  const run = (async () => {
+    try {
+      const ask = { state: "/api/state", needs: "/api/needs", reports: `/api/reports?limit=${REPORTS}` };
+      const got = await Promise.all([...want].map(async (k) => [k, await fetch(ask[k])]));
+      if (got.some(([, r]) => r.status === 401)) { S.signIn = true; return render(); }
+      if (got.some(([, r]) => !r.ok)) throw new Error();
+      for (const [k, r] of got) {
+        const j = await r.json();
+        if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan("data"); planMoved(); }
+        else if (k === "needs") { S.needs = j.needs ?? []; S.pending = j.pending; S.reminders = j.reminders; }
+        else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; keepDealt(); }
+      }
+      S.error = null; S.signIn = false; S.lastOk = Date.now();
+    } catch { S.error = "連不到 hub"; }
+    render("data");
+  })().finally(() => { if (loadingParts === run) loadingParts = null; });
+  loadingParts = run;
+  return run;
 }
 
 // Told of changes as they happen (GET /api/live): only what changed is fetched. While it is open the
@@ -638,9 +678,9 @@ function listen() {
   const es = new EventSource("/api/live");
   es.addEventListener("hello", (e) => {
     const { bootId } = JSON.parse(e.data || "{}");
-    const again = live.boot && live.boot !== bootId;
+    const reconnect = live.boot !== null, again = live.boot && live.boot !== bootId;
     live.open = true; live.boot = bootId;
-    load(); // what happened while it was away
+    if (reconnect || (!S.lastOk && !loadingParts)) load(); // catch up after reconnect or a failed initial load
     if (again) S.beats.clear();
   });
   let want = new Set(), timer = null;
@@ -719,7 +759,8 @@ async function putAway(n) {
 }
 function needCard(n, { full = false } = {}) {
   const [label, cls] = kindOf(n);
-  const expanded = S.open.has(n.id), saying = S.saying.has(n.id) || full;
+  const isPlanClash = n.kind === "land" && (n.options?.includes("resolve") || /^(Resolving:|解衝突中：)/.test(n.title ?? ""));
+  const expanded = S.open.has(n.id) || isPlanClash, saying = S.saying.has(n.id) || full;
   const text = n.body ? [n.around?.[0], n.body, n.around?.[1]].filter(Boolean).join("\n\n") : n.text;
   const area = h("textarea", { rows: 1, placeholder: n.kind === "plan" ? "退回的理由，或 gate: <指令>" : "用你自己的話回答", "data-need": n.id });
   const send = async (answer) => {
@@ -734,16 +775,18 @@ function needCard(n, { full = false } = {}) {
     finally { S.busy = null; S.busyWith = null; }
     await load();
   };
+  enterToSend(area, () => area.value.trim() && send(area.value.trim()), { touch: touchy });
   const long = text && (text.length > 140 || text.split("\n").length > 3), stacked = n.kind === "question" || n.kind === "waiting";
   return h("article", { class: `need${URGENT.has(n.kind) ? " urgent" : ""}` },
     h("div", { class: "top" }, h("span", { class: `chip ${cls}` }, label), h("span", { class: "office" }, n.office || ""), n.since ? h("span", { class: "ro" }, h("b", { class: "tick", "data-since": n.since }, clock(n.since))) : null),
     h("div", { class: "t" }, needTitle(n)),
     text ? h("div", { class: `x${expanded || full ? " open" : ""}` }, n.body ? [n.around?.[0], md(n.body, { links: false }), n.around?.[1]] : text) : null,
-    long && !full ? h("button", { class: "linkbtn", style: "align-self:flex-start", onclick: () => { expanded ? S.open.delete(n.id) : S.open.add(n.id); render(); } }, expanded ? "收起" : "看全部") : null,
+    long && !full && !isPlanClash ? h("button", { class: "linkbtn", style: "align-self:flex-start", onclick: () => { expanded ? S.open.delete(n.id) : S.open.add(n.id); render(); } }, expanded ? "收起" : "看全部") : null,
     // The answers to someone's question (or to a choice in their terminal) are sentences: one to a row.
     stacked && n.options?.length ? h("div", { class: "choices" }, n.options.map((o) => h("button", { class: "btn sm choice", disabled: S.busy === n.id, onclick: () => send(o) }, o))) : null,
     h("div", { class: "opts" },
-      (stacked ? [] : n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" || n.kind === "branch" ? (o === "land" ? " ok" : o === "send back" ? " primary" : "") : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, o === "delete branch" && S.sureDel === n.id ? tr("Delete it for good?") : answerLabel(o))),
+      (stacked ? [] : n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" || n.kind === "branch" ? (o === "land" ? " ok" : o === "send back" || o === "resolve" ? " primary" : "") : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, o === "delete branch" && S.sureDel === n.id ? tr("Delete it for good?") : answerLabel(o))),
+      (n.kind === "land" || n.kind === "branch") && !(n.options?.length) && /^(Resolving:|解衝突中：)/.test(n.title ?? "") ? h("button", { class: "btn sm", disabled: true }, "解衝突中…") : null,
       n.doc ? h("button", { class: "btn sm", onclick: () => DOCS.openDoc(n.doc) }, icon(I.docs), "打開文件") : null,
       n.review ? h("a", { class: "btn sm", href: n.review, onclick: (e) => { const id = /^\/review\/([^/?#]+)/.exec(n.review)?.[1]; if (!id || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openDiff(decodeURIComponent(id)); } }, "看改動") : null,
       // Put away without an answer: whoever asked is not told, so it is asked again first.
@@ -780,7 +823,7 @@ function reportRow(r) {
   const on = S.focus?.kind === "report" && S.focus.id === r.id;
   return h("button", { class: `report${on ? " on" : ""}`, type: "button", onclick: () => openReport(r.id) },
     h("span", { class: `dot${r.read ? " read" : ""}`, "aria-label": r.read ? "" : "未讀" }), faceOf(r),
-    h("div", { class: "who" }, r.name, h("span", { class: "ro" }, r.role === "desk" ? "前台" : r.office ?? ""), h("span", { class: "ro" }, since(r.at))),
+    h("div", { class: "who" }, r.name, h("span", { class: "ro" }, r.role === "desk" ? "前台" : r.office ?? ""), h("span", { class: "ro ago", "data-at": r.at }, since(r.at))),
     h("div", { class: "txt" }, r.trouble ? h("span", { class: "st bad" }, tr(troubleOf(r).status)) : null, r.trouble ? " " : null, r.gist || (r.trouble ? tr(troubleOf(r).why) : "") || r.text || "結束了，沒有留下回報"),
     r.owed ? h("div", { class: "txt do" }, `要你做：${r.needs}`) : null, tags(r));
 }
@@ -837,8 +880,8 @@ function viewPlans() {
   return plans.map((p) => {
     const items = p.items ?? [], done = items.filter((i) => i.status === "done").length;
     return h("a", { class: "planrow", href: `/app#plan/${encodeURIComponent(p.id)}`, onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openPlan(p.id); } },
-      h("div", { class: "top" }, h("span", { class: `chip ${LIVE.has(p.status) ? "c-plan" : p.status === "landed" || p.status === "done" ? "c-check" : "c-dim"}` }, p.status), officeName(p.officeId), h("span", { class: "ro" }, h("b", {}, `${done}/${items.length}`))),
-      h("div", { class: "t" }, p.title), items.length ? segments({ items: items.map((i) => ({ status: i.status, taskId: i.taskId })) }) : null);
+      h("div", { class: "top" }, h("span", { class: `chip ${planChip(p, LIVE.has(p.status))}` }, planLabel(p)), officeName(p.officeId), h("span", { class: "ro" }, h("b", {}, `${done}/${items.length}`))),
+      h("div", { class: "t" }, p.title), items.length ? segments({ items: items.map((i) => ({ status: itemStatus(i, p), taskId: i.taskId })) }) : null);
   });
 }
 
@@ -865,14 +908,14 @@ function messageBox({ cls, placeholder, label, ic, rest = [], post }) {
     render();
   };
   btn.addEventListener("click", send);
-  area.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } });
+  enterToSend(area, send, { touch: touchy });
   el.append(area, files.tray, h("div", { class: "row" }, files.button, ...rest, btn));
   return { el, area, files };
 }
 const composer = (() => {
   const sel = h("select", { "aria-label": "交給誰" });
   const box = messageBox({
-    cls: "composer", placeholder: "說一件要做的事…", label: "交辦", ic: I.ask, rest: [h("label", { class: "to" }, h("span", {}, "交給"), sel), h("span", { class: "ro send" }, h("span", { class: "kbd" }, "⌘↵"), " 送出")],
+    cls: "composer", placeholder: "說一件要做的事…", label: "交辦", ic: I.ask, rest: [h("label", { class: "to" }, h("span", {}, "交給"), sel), h("span", { class: "ro send" }, h("span", { class: "kbd" }, "↵"), " 送出 · ", h("span", { class: "kbd" }, "⇧↵"), " 換行")],
     post: async (text, attachmentIds) => { await api("/api/instruct", { text, office: sel.value || undefined, attachmentIds }); toast("交辦出去了"); load(); },
   });
   return { ...box, sel };
@@ -933,7 +976,7 @@ function closeTerm() {
 function termFor(id) {
   if (T.id === id) return T.host;
   closeTerm();
-  const host = h("div", { class: "termhost" });
+  const host = h("div", { class: "termhost", onclick: () => term.focus() });
   const term = new Terminal({ fontSize: 13, fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', cursorBlink: true, scrollback: 5000, macOptionIsMeta: true, theme: { background: "#0b0e12" } });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -964,7 +1007,7 @@ function termFor(id) {
   return host;
 }
 function drawTermState() { const el = $("termstate"); if (el) el.textContent = T.state === "on" ? "即時，可以直接打字" : T.state === "ended" ? "terminal 關了" : "連線中…"; }
-const TERM_KEYS = [["Esc", [27]], ["Tab", [9]], ["↑", [27, 91, 65]], ["↓", [27, 91, 66]], ["⏎", [13]], ["Ctrl+C", [3]]];
+const TERM_KEYS = [["1", [49]], ["2", [50]], ["3", [51]], ["↑", [27, 91, 65]], ["↓", [27, 91, 66]], ["⏎", [13]], ["Esc", [27]], ["Tab", [9]], ["Ctrl+C", [3]]];
 function openReport(id) {
   S.focus = { kind: "report", id }; render();
   const r = allReports().find((x) => x.id === id);
@@ -974,14 +1017,14 @@ function openReport(id) {
 function closeFocus() { if (S.focus?.kind === "diff") return openPlan(S.focus.id); S.focus = null; render(); }
 function openPlan(id) { S.focus = { kind: "plan", id, review: null, back: null, sure: null }; render(); fetchPlan(); }
 /** The plan's review (GET /api/review/<id>): its items, checks, what it changed, and whether it can land. */
-async function fetchPlan() {
+async function fetchPlan(why) {
   const f = S.focus; if (f?.kind !== "plan" && f?.kind !== "diff") return;
   try {
     const r = await fetch(`/api/review/${encodeURIComponent(f.id)}`);
     if (r.status === 401) { S.signIn = true; return render(); }
     f.review = r.ok ? await r.json() : { error: (await r.json().catch(() => ({}))).error || `hub 回了 ${r.status}` };
   } catch { f.review = { error: "連不到 hub" }; }
-  if (S.focus === f) render();
+  if (S.focus === f) render(why);
 }
 /** The change of a plan, line by line. What someone is reading stays as it is: that the plan moved on is said above it. */
 function openDiff(id) { S.focus = { kind: "diff", id, review: null }; render(); fetchPlan(); }
@@ -1063,7 +1106,7 @@ function viewPerson(f) {
     const text = say.value.trim(); if (!text) { say.focus(); return; }
     try { await api("/api/say", { employeeId: m.id, text }); say.value = ""; toast(`跟 ${m.name} 說了`); if (f.talk) pollScreen(); } catch (e) { toast(e.message); }
   };
-  say.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); talk(); } });
+  enterToSend(say, talk, { touch: touchy });
   const stop = async () => { try { await api("/api/interrupt", { employeeId: m.id }); toast(`請 ${m.name} 停下來了`); } catch (e) { toast(e.message); } };
   const kept = f.talk ? $("turns") : $("screen"), keep = kept?.dataset.who === m.id ? kept : null;
   const scr = f.talk ? keep ?? h("div", { class: "chat", id: "turns", "data-who": m.id, tabindex: "0", "aria-label": `和 ${m.name} 的往來` }, loading()) : f.live ? termFor(m.id) : keep ?? h("pre", { class: "screen", id: "screen", "data-who": m.id, tabindex: "0", "aria-label": `${m.name} 的 terminal` }, "讀取中…");
@@ -1116,7 +1159,7 @@ function viewReport(f) {
   const bad = troubleOf(r);
   return [
     h("div", { class: "who-head" }, faceOf(r),
-      h("div", { class: "nm" }, h("span", {}, r.name), h("span", { class: "chip c-dim" }, roleOf(r)), h("span", { class: "ro" }, since(r.at))),
+      h("div", { class: "nm" }, h("span", {}, r.name), h("span", { class: "chip c-dim" }, roleOf(r)), h("span", { class: "ro ago", "data-at": r.at }, since(r.at))),
       h("div", { class: "btns" }, everyone().some((x) => x.id === r.employeeId) ? h("button", { class: "btn sm", onclick: () => openPerson(r.employeeId) }, icon(I.talk), h("span", {}, "找他")) : null, closeBtn()),
       h("div", { class: "meta" }, r.office ?? ""), h("div", { class: "meta" }, new Date(r.at).toLocaleString("zh-TW", { hour12: false }))),
     h("div", { class: "rep-full" }, tags(r),
@@ -1130,8 +1173,6 @@ function viewReport(f) {
   ];
 }
 
-const ITEM_ST = { done: ["c-check", "✔ 完成"], running: ["c-work", "● 進行中"], queued: ["c-dim", "排隊中"], planned: ["c-dim", "還沒開始"], failed: ["c-wait", "✖ 失敗"], blocked: ["c-wait", "● 卡住"], cancelled: ["c-dim", "取消"] };
-const PLAN_ST = { proposed: "等你核准", running: "進行中", gating: "跑 gate 中", done: "完成", blocked: "卡住", rejected: "退回", cancelled: "取消" };
 
 function viewPlan(f) {
   const v = f.review;
@@ -1140,42 +1181,59 @@ function viewPlan(f) {
   const p = v.plan, items = v.items, done = items.filter((i) => i.status === "done").length, t = v.totals;
   const live = LIVE.has(p.status);
   const item = (i) => {
-    const [cls, label] = ITEM_ST[i.status] ?? ["c-dim", i.status];
+    const [cls, label] = ITEM_ST[itemStatus(i, p)] ?? ["c-dim", i.status];
     const ev = [h("span", { class: `chip ${cls}` }, label), h("span", {}, i.to), i.kind === "check" ? h("span", {}, "檢查") : null,
       i.proof?.command ? h("span", { class: "ok" }, "指令通過") : null, i.proof?.check ? h("span", { class: "ok" }, "檢查通過") : null,
-      ...i.checks.map((c) => h("span", {}, `${c.id} ${ITEM_ST[c.status]?.[1] ?? c.status}`))].filter(Boolean);
+      ...i.checks.map((c) => h("span", {}, `${c.id} ${ITEM_ST[itemStatus(c, p)]?.[1] ?? c.status}`))].filter(Boolean);
     const backing = f.back === i.id;
     const note = backing ? h("textarea", { rows: 2, placeholder: `要 ${i.to} 改什麼…`, id: "backnote" }) : null;
+    const sendBack = () => { const text = note.value.trim(); if (!text) return note.focus(); f.back = null; planAct("/api/revise", { planId: p.id, itemId: i.id, note: text }, `#${i.id} 退回給 ${i.to} 了`); };
+    // Several lines, as a note to whoever did it: Enter starts a new one, Cmd/Ctrl+Enter sends.
+    if (note) enterToSend(note, sendBack, { multiline: true });
     return h("div", { class: "item", "data-item": i.id },
       h("span", { class: "n" }, `#${i.id}`), h("span", { class: "tt" }, i.title),
       i.canRevise && !backing ? h("button", { class: "btn sm", onclick: () => { f.back = i.id; render(); $("backnote")?.focus(); } }, "退回") : h("span"),
       h("div", { class: "ev" }, ev),
       i.summary ? h("div", { class: `sum${f.openItems?.has(i.id) ? "" : " fold"}`, title: f.openItems?.has(i.id) ? "" : "點一下看全部", onclick: () => { (f.openItems ??= new Set()).has(i.id) ? f.openItems.delete(i.id) : f.openItems.add(i.id); render(); } }, i.summary) : null,
       backing ? h("div", { class: "back" }, note,
-        h("button", { class: "btn sm primary", onclick: () => { const text = $("backnote").value.trim(); if (!text) return $("backnote").focus(); f.back = null; planAct("/api/revise", { planId: p.id, itemId: i.id, note: text }, `#${i.id} 退回給 ${i.to} 了`); } }, "送出"),
+        h("button", { class: "btn sm primary", onclick: sendBack }, "送出"),
         h("button", { class: "btn sm", onclick: () => { f.back = null; render(); } }, "取消")) : null);
   };
   const files = v.whole.flatMap((w) => w.files.map((x) => ({ ...x, repo: w.repo, clean: w.clean })));
+  const conflictFiles = [...new Set([...(v.conflicts ?? []).flatMap((c) => c.files ?? []), ...v.whole.flatMap((w) => w.conflicts ?? [])])];
+  const hasClash = conflictFiles.length > 0 || files.some((x) => !x.clean);
+  const resolvePlan = () => planAct("/api/resolve", { planId: p.id }, "已派團隊解衝突，解完後會自動接續重跑關卡");
   // Pressed once it asks, in place; pressed again it does it: never a dialog of the browser's.
   const sure = (key, label, question, run, cls = "") => f.sure === key
     ? [h("span", { class: "why" }, question), h("button", { class: `btn primary ${cls}`, disabled: !!S.busy, onclick: run }, `確定${label}`), h("button", { class: "btn", onclick: () => { f.sure = null; render(); } }, "取消")]
     : [h("button", { class: `btn ${cls}`, disabled: !!S.busy, onclick: () => { f.sure = key; render(); } }, label)];
   const acts = [];
-  if (v.canLand) acts.push(...sure("land", "Land", `把 ${p.branch} 合併進你的 checkout？`, () => planAct("/api/land", { planId: p.id }, "Land 好了：成果已經在你的 checkout 裡"), "ok"));
-  if (v.canRegate) acts.push(h("button", { class: "btn", disabled: !!S.busy, onclick: () => planAct("/api/gate", { planId: p.id }, "gate 在跑了，通過後就能 land") }, "重跑 gate"));
+  if (v.canLand) acts.push(...sure("land", "合併", `把 ${p.branch} 合併進你的 checkout？`, () => planAct("/api/land", { planId: p.id }, "已合併進你的 checkout"), "ok"));
+  if (v.canResolve) acts.push(h("button", { class: "btn primary", disabled: !!S.busy, onclick: resolvePlan }, "解衝突"));
+  else if (v.resolving) acts.push(h("button", { class: "btn", disabled: true }, "解衝突中…"));
+  if (v.canRegate) acts.push(h("button", { class: "btn", disabled: !!S.busy, onclick: () => planAct("/api/gate", { planId: p.id }, "關卡正在重跑，通過後就能合併") }, "重跑關卡"));
   if (p.pr?.url) acts.push(h("a", { class: "btn", href: p.pr.url, target: "_blank", rel: "noopener" }, "看 PR"), ...(p.pr.state === "open" ? sure("merge", "合併 PR", `在 GitHub 上合併 ${p.pr.url}？`, () => planAct("/api/pr/merge", { planId: p.id }, "已在 GitHub 上合併，pull 之後就會進到你的 checkout")) : []));
-  else if (p.branch && !p.landed?.at && (v.canLand || p.status === "done")) acts.push(...sure("pr", "開 PR", `把 ${p.branch} push 到 origin 並開 PR？這會離開你的電腦。`, () => planAct("/api/pr", { planId: p.id }, "已 push 並開了 PR，office 會接著追")));
+  else if (p.branch && !p.landed?.at && (v.canLand || (p.status === "done" && !v.canResolve && !v.resolving))) acts.push(...sure("pr", "開 PR", `把 ${p.branch} push 到 origin 並開 PR？這會離開你的電腦。`, () => planAct("/api/pr", { planId: p.id }, "已 push 並開了 PR，office 會接著追")));
   acts.push(h("button", { class: "btn", onclick: () => openDiff(p.id) }, "看完整改動"));
   return [
     h("div", { class: "planhead" }, h("h2", { title: p.title }, p.title), closeBtn(),
-      h("div", { class: "meta" }, h("span", { class: `chip ${live ? "c-plan" : p.landed?.at ? "c-check" : "c-dim"}` }, p.landed?.at ? "已 land" : PLAN_ST[p.status] ?? p.status),
+      h("div", { class: "meta" }, h("span", { class: `chip ${live ? "c-plan" : p.landed?.at || (p.status === "cancelled" && p.inMain) ? "c-check" : "c-dim"}` }, planLabel(p)),
         h("span", {}, v.office ?? ""), h("span", {}, `${done}/${items.length}`), p.branch ? h("span", { style: "color:var(--dim)" }, p.branch) : null)),
     h("div", { class: "planview" },
-      items.length ? segments({ items: items.map((i) => ({ status: i.status })) }) : null,
-      v.landBlocked ? h("div", { class: "banner" }, v.landBlocked) : null,
+      items.length ? segments({ items: items.map((i) => ({ status: itemStatus(i, p) })) }) : null,
+      v.resolving
+        ? h("div", { class: "banner clash" },
+            h("div", {}, `${v.resolving.by} 正在解衝突，完成後會自動接續重跑關卡或恢復可合併`),
+            conflictFiles.length ? h("div", { class: "clash-files" }, `衝突檔案：${conflictFiles.join("、")}`) : null,
+            h("div", { class: "clash-acts" }, h("button", { class: "btn sm", disabled: true }, "解衝突中…")))
+        : hasClash
+          ? h("div", { class: "banner clash" },
+              h("div", {}, "與目前 checkout 有衝突，請先解衝突後再合併"),
+              conflictFiles.length ? h("div", { class: "clash-files" }, `衝突檔案：${conflictFiles.join("、")}`) : null,
+              v.canResolve ? h("div", { class: "clash-acts" }, h("button", { class: "btn sm primary", disabled: !!S.busy, onclick: resolvePlan }, "解衝突")) : null)
+          : (v.landBlocked ? h("div", { class: "banner" }, v.landBlocked) : null),
       ...items.map(item),
       files.length ? h("div", { class: "sec" }, `改了什麼 · ${t.files} 個檔案 +${t.add} −${t.del}${t.flagged ? ` · ${t.flagged} 個要留意` : ""}`) : null,
-      files.some((x) => !x.clean) ? h("div", { class: "banner" }, "跟你現在的 checkout 有衝突") : null,
       files.length ? h("div", { class: "files" }, files.slice(0, 60).map((x) => h("div", {}, h("span", { class: "f" }, x.path, x.flags.length ? " ⚑" : ""), h("span", { class: "a" }, `+${x.add}`), h("span", { class: "d" }, `−${x.del}`)))) : null,
       files.length > 60 ? h("div", { class: "ro" }, `還有 ${files.length - 60} 個檔案，在完整改動裡`) : null),
     h("div", { class: "planacts" }, acts),
@@ -1209,16 +1267,17 @@ function viewChat(f, onFloor = false) {
         finally { S.busy = null; }
         await load();
       };
+      enterToSend(say, () => send(say.value), { touch: touchy });
       return h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub ask" }, h("span", { class: "ro" }, `${p.name} ${p.terminal ? "在終端機裡等你選" : "問你"} · ${dayTime(p.at)}`), p.terminal ? h("div", { class: "txt" }, p.q.text) : md(p.q.text),
         p.q.options?.length ? h("div", { class: "choices" }, ...p.q.options.map((o) => h("button", { class: "btn sm choice", disabled: !!S.busy, onclick: () => send(o) }, o))) : null,
         // A terminal takes only one of its own answers.
         p.terminal ? null : h("div", { class: "say" }, say, h("button", { class: "btn sm", disabled: !!S.busy, onclick: () => send(say.value) }, "送出"))));
     },
-    relayed: (p) => h("details", { class: "msg passed relayed" }, h("summary", {}, `${p.name} 回報了，前台整理給你 · 看原文`), h("div", { class: "bub" }, answer(p.t.summary ?? ""))),
+    relayed: (p) => h("details", { class: "msg passed relayed" }, h("summary", {}, `${p.name} 回報了，前台整理給你 · 看原文`), h("div", { class: "bub" }, answer(p.t.summary ?? "", p.t.report))),
     going: (p) => h("div", { class: "msg" }, faceFor(p.t), h("button", { class: "bub", type: "button", disabled: !here.has(p.t.assigneeId), onclick: () => openPerson(p.t.assigneeId) }, h("span", { class: "ro" }, `${p.name} · ${p.t.status === "running" ? "處理中…" : "排隊中"}`))),
     // Under the request it follows from: which one it is needs no saying.
     answer: (p) => h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub" }, h("span", { class: "ro" }, `${p.name} · ${dayTime(p.at)}`),
-      p.t.summary ? answer(p.t.summary) : h("div", { class: "ro" }, p.t.status === "failed" ? "沒有做完" : "結束了，沒有留下回報"),
+      p.t.summary ? answer(p.t.summary, p.t.report) : h("div", { class: "ro" }, p.t.status === "failed" ? "沒有做完" : "結束了，沒有留下回報"),
       p.t.report?.docs?.length ? h("div", { class: "doccards" }, ...p.t.report.docs.map(DOCS.card)) : null,
       replier.to === p.t.id ? replier.el : ((lead) => h("button", { class: "btn sm", style: "align-self:flex-start", onclick: () => { replier.to = p.t.id; replier.name = lead ?? p.name; render(); replier.area.focus(); replier.el.scrollIntoView({ block: "nearest" }); } }, lead ? `回覆 ${lead}` : "回覆"))(
         // The desk passing on a team's answer: the reply goes to the lead who gave it (the hub sends it there).
@@ -1273,15 +1332,28 @@ function nowStrip(f) {
       : h("span", { class: "dim" }, lines.length ? ` · ${lines.length} 個地方有事` : " · 沒有進行中的工作")),
     ...lines.map((l) => h("button", { type: "button", class: `nowline${l.waits ? " waits" : ""}${f.office === l.id ? " on" : ""}`, title: f.office === l.id ? "看全部的對話" : `只看 ${l.name} 的對話`, onclick: () => pick(l.id) }, h("b", {}, l.name), h("span", {}, l.text))));
 }
+/** S.state-derived visual state for a report row/view (live avatar state/ring/seed/platform and role tag). */
+const reportState = (r) => {
+  const m = everyone().find((x) => x.id === r.employeeId);
+  return [m ? [m.state, m.tag ?? "", m.seed ?? m.id, m.platform ?? ""] : null, roleOf(r)];
+};
+/** Fingerprints for 待辦 and 回報 so unchanged polls/heartbeats never rebuild cards under a user selecting text. */
+const needsKey = () => JSON.stringify([S.needs, [...S.open], [...S.saying], S.away ?? null, S.sureDel ?? null, S.busy, S.busyWith ?? null]);
+const reportsKey = () => {
+  const list = allReports();
+  return JSON.stringify([list, list.map(reportState), S.unread, S.more, S.focus?.kind === "report" ? S.focus.id : null, S.busy === "report"]);
+};
+
 /** What a view read for long is drawn from: while it is the same, news of the office does not draw it again under whoever reads or marks its text. */
 function drawnFrom(f) {
+  if (f?.kind === "plan") return JSON.stringify([f.id, f.back ?? null, f.sure ?? null, [...(f.openItems ?? [])], S.busy, f.review]);
   if (f?.kind === "diff") return JSON.stringify([!!f.stale, f.review?.plan?.updatedAt]);
   // A person: what stands above their words. The words, and their terminal, are drawn on their own.
   if (f?.kind === "person" && S.state) { const m = everyone().find((x) => x.id === f.id); return JSON.stringify([f.id, f.talk, f.live, m && [m.name, m.tag, m.state, m.since, m.task?.id, m.task?.title, m.model], ((e) => e && [e.branch, e.model, e.nextModel, e.currentTaskId])((S.state.employees ?? []).find((e) => e.id === f.id)), f.model && [!!C.models, !!C.settings, S.busy, MODELS.typing()]]); }
   // A document: drawn again only when it is another one or asked to load again, so it never starts over under its reader.
   // What was said of it and its tags are drawn with it (a page in its frame loads again then).
   if (f?.kind === "doc") { const d = (S.docs?.list ?? []).find((x) => `${x.root ?? x.project}\n${x.path}` === f.id); return JSON.stringify([f.id, f.url, f.err, f.n, f.text !== undefined, f.comments?.length, f.sending, !!d, d?.userTags]); }
-  if (f?.kind === "report") return JSON.stringify(allReports().find((x) => x.id === f.id));
+  if (f?.kind === "report") { const r = allReports().find((x) => x.id === f.id); return JSON.stringify([r, r ? reportState(r) : null, !!S.busy]); }
   if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, S.busy, [...S.unfolded], nowLines(), S.needs.filter((n) => n.kind === "waiting").map((n) => [n.id, n.options]), conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
   return null;
 }
@@ -1300,7 +1372,7 @@ function paletteOptions() {
   const out = [];
   const b = S.state ? board() : null;
   for (const m of b ? everyone(b) : []) if (has(m.name, m.task?.title)) out.push({ grp: "人", el: [face(m, { badge: false }), m.name, m.tag ? h("span", { class: `chip ${tagClass(m)}` }, m.tag) : null, h("span", { class: "ro" }, m.task?.title ?? "")], run: () => openPerson(m.id) });
-  for (const p of (S.state?.plans ?? []).filter((x) => LIVE.has(x.status) || x.updatedAt > Date.now() - 14 * 864e5)) if (has(p.title)) out.push({ grp: "計畫", el: [p.title, h("span", { class: "ro" }, PLAN_ST[p.status] ?? p.status)], run: () => openPlan(p.id) });
+  for (const p of (S.state?.plans ?? []).filter((x) => LIVE.has(x.status) || x.updatedAt > Date.now() - 14 * 864e5)) if (has(p.title)) out.push({ grp: "計畫", el: [p.title, h("span", { class: "ro" }, planLabel(p))], run: () => openPlan(p.id) });
   for (const o of C.office?.offices ?? []) if (has(o.name, o.goal)) out.push({ grp: "Office", el: [o.name, h("span", { class: "ro" }, (o.goal ?? "").split("\n")[0])], run: () => O.openOffice(o.id) });
   for (const c of C.conns?.connections ?? []) if (has(c.name, c.label)) out.push({ grp: "連線", el: [c.name, h("span", { class: "ro" }, c.label ?? "")], run: () => openConn(c.id) });
   for (const r of C.routines?.routines ?? []) if (has(r.name, r.text, r.office)) out.push({ grp: "例行工作", el: [r.name || r.office, h("span", { class: "ro" }, r.text.split("\n")[0])], run: () => W.openRoutine(r.id) });
@@ -1495,7 +1567,10 @@ function viewSettings() {
   const conns = C.conns?.connections ?? [], offices = new Map((C.conns?.offices ?? []).map((o) => [o.id, o.id === "main" ? "前台" : o.name]));
   out.push(grp("連線",
     ...conns.map((c) => {
-      const r = row(c.label && c.label !== c.name ? `${c.name} · ${c.label}` : c.name, connSub(c, offices), [connTag(c), h("button", { class: "btn sm", onclick: (e) => { e.stopPropagation(); openConn(c.id); } }, "管理")]);
+      // Signed out or not starting: restarted from here, in one press.
+      const stuck = (c.error || c.authError) && !noRestart(c);
+      const r = row(c.label && c.label !== c.name ? `${c.name} · ${c.label}` : c.name, connSub(c, offices), [connTag(c), stuck ? restartBtn(c) : null, h("button", { class: "btn sm", onclick: (e) => { e.stopPropagation(); openConn(c.id); } }, "管理")]);
+      const said = restartNote(c); if (said) r.append(said);
       r.classList.add("click"); r.addEventListener("click", () => openConn(c.id));
       return r;
     }),
@@ -1648,7 +1723,7 @@ const connTag = (c) => c.disconnected ? h("span", { class: "st" }, "中斷了") 
   : c.authError ? h("span", { class: "st bad" }, "登出了") : c.error ? h("span", { class: "st bad" }, "啟動不了")
   : c.remote?.oauth && !c.signedIn ? h("span", { class: "st bad" }, "還沒授權") : h("span", { class: "st ok" }, "開著");
 const MODELS = modelsUi({ S, C, render, api, busyDo, toast, loadSettings });
-const DOCS = docsUi({ S, render, closeBtn, toast, icon, I, api });
+const DOCS = docsUi({ S, render, closeBtn, toast, icon, I, api, touch: touchy });
 const PAGE = { models: MODELS, S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), openReport, go, sw, stepper, ago, openMemory: (id) => W.openMemory(id), openRoutine: (id) => W.openRoutine(id), openNewRoutine: (id) => W.openNewRoutine(id) };
 const L = library({ ...PAGE, toast }), W = duties(PAGE), O = officesUi({ ...PAGE, toast }), G = logUi({ ...PAGE, setSetting, toast }), D = diffUi({ ...PAGE, planAct, reread: () => fetchPlan(), openPlan }), OWN_VIEWS = { ...L.views, ...W.views, ...O.views, ...G.views };
 /** The focus views drawn from what the settings read, not from the office's state. */
@@ -1664,6 +1739,31 @@ function connAct(path, body, said, f = S.focus) {
   if (f && !S.busy) f.note = null;
   return busyDo("conn", () => api(path, body), { keep: (r) => { if (r?.connections) C.conns = r; }, said, fail: (m) => (f ? (f.note = m) : toast(m)) });
 }
+
+/** What restarting a connection by force came to, by connection: said in its card and on its row, where it was pressed. */
+const restarted = new Map();
+/** Why a connection cannot be restarted now, and what to do; null: it can. */
+const noRestart = (c) => c.disconnected ? "已中斷：先按「恢復連線」才能重連" : !c.enabled ? "關著：先打開才能重連" : null;
+/** In words, what the hub answered of a connection just restarted: its tools, or why not (a remote service's own words marked as such). */
+function restartSaid(c) {
+  if (!c) return { bad: true, text: "這條連線不見了" };
+  if (c.authError) return { bad: true, text: `重連了，但服務說要重新登入：${c.remote?.oauth ? "請按上方的「重新授權」重新登入" : "請在上方「登入」重新登入"}` };
+  if (c.error) return { bad: true, text: `${tr(c.error)}${c.remote ? "（服務自己說的）" : ""}` };
+  return { bad: false, text: `重連好了：開了 ${(c.tools ?? []).length}/${(c.known ?? []).length} 個工具` };
+}
+/** Restart by force (POST /api/connections/restart): busy while it goes, then what it came to, in place. */
+async function restartConn(c) {
+  restarted.delete(c.id);
+  const r = await busyDo(`restart:${c.id}`, () => api("/api/connections/restart", { id: c.id }), {
+    keep: (r) => { if (r?.connections) C.conns = r; },
+    fail: (m) => restarted.set(c.id, { bad: true, text: tr(m) }),
+  });
+  if (r) restarted.set(c.id, restartSaid(r.connections?.find((x) => x.id === c.id)));
+  render();
+  document.querySelector(`[data-said="${CSS.escape(c.id)}"]`)?.scrollIntoView({ block: "nearest" });
+}
+const restartBtn = (c) => h("button", { class: "btn sm", disabled: !!S.busy || !!noRestart(c), onclick: (e) => { e.stopPropagation(); restartConn(c); } }, S.busy === `restart:${c.id}` ? "重連中…" : "重連");
+const restartNote = (c) => { const said = restarted.get(c.id); return said ? h("div", { class: `connsaid ${said.bad ? "bad" : "ok"}`, role: "status", "data-said": c.id }, said.text) : null; };
 
 function viewConn(f) {
   const D = C.conns, c = D?.connections?.find((x) => x.id === f.id);
@@ -1712,7 +1812,7 @@ function viewConn(f) {
       c.remote ? h("div", { class: "conn" }, h("div", { class: "note" }, h("code", {}, c.remote.url), ` · ${c.remote.transport === "sse" ? "HTTP+SSE" : "Streamable HTTP"}`)) : null,
       signIn ? h("div", { class: "conn" }, h("h3", {}, "登入"), signIn) : null,
       h("div", { class: "conn" }, h("h3", {}, "誰能用"),
-        gone ? h("div", { class: "note" }, "中斷了：沒有 office 能用。重新連線會還給原本的 office。") : null,
+        gone ? h("div", { class: "note" }, "中斷了：沒有 office 能用。按「恢復連線」會還給原本的 office。") : null,
         h("div", { class: "line" },
           h("label", { class: "pick" + (gone ? " off" : "") }, h("input", { type: "checkbox", checked: !!c.everyone, disabled: gone || busy, onchange: (e) => update({ everyone: e.target.checked }) }), "所有 office、所有 agent"),
           ...(c.everyone ? [] : offices.filter((o) => !o.group || (c.offices ?? []).includes(o.id)).map((o) => h("label", { class: "pick" + (gone ? " off" : "") },
@@ -1725,18 +1825,21 @@ function viewConn(f) {
         tools.length ? tools.map(toolRow) : h("div", { class: "note" }, "它還沒說自己有哪些工具：按「測試」。")),
       h("div", { class: "conn" }, h("h3", {}, "這條連線"),
         h("div", { class: "line" },
-          h("button", { class: "btn sm", disabled: busy, onclick: () => connAct("/api/connections/test", { id: c.id }, "測試好了") }, "測試"),
-          gone ? h("button", { class: "btn sm primary", disabled: busy, onclick: () => connAct("/api/connections/reconnect", { id: c.id }, "重新連上了") }, "重新連線")
+          h("button", { class: "btn sm", disabled: busy || !!noRestart(c), onclick: () => connAct("/api/connections/test", { id: c.id }, "測試好了") }, "測試"),
+          restartBtn(c),
+          gone ? h("button", { class: "btn sm primary", disabled: busy, onclick: () => connAct("/api/connections/reconnect", { id: c.id }, "恢復連線了") }, "恢復連線")
             : ask("off", "確定關掉", () => update({ enabled: false }, "關掉了")) ?? ask("disconnect", "確定中斷", () => connAct("/api/connections/disconnect", { id: c.id }, "中斷了"))
               ?? [h("button", { class: "btn sm", disabled: busy, onclick: () => (c.enabled ? askImpact("off") : update({ enabled: true }, "打開了")) }, c.enabled ? "關掉" : "打開"),
                 c.builtin ? null : h("button", { class: "btn sm danger", disabled: busy, onclick: () => askImpact("disconnect") }, "中斷")]),
+        noRestart(c) ? h("div", { class: "note whynot" }, noRestart(c)) : null,
+        restartNote(c),
         whoLoses,
-        f.sure === "off" ? h("div", { class: "note" }, "關掉會保留誰能用，打開就還回去。") : f.sure === "disconnect" ? h("div", { class: "note" }, "登入資料會留著，之後可以重新連線。要完全刪除請用下面的「刪除」。") : null,
+        f.sure === "off" ? h("div", { class: "note" }, "關掉會保留誰能用，打開就還回去。") : f.sure === "disconnect" ? h("div", { class: "note" }, "登入資料會留著，之後可以按「恢復連線」。要完全刪除請用下面的「刪除」。") : null,
         // One the office comes with is turned off, never removed.
         c.builtin ? h("div", { class: "note" }, "Atrium 內建：不能刪除，只能關掉。")
           : h("div", { class: "line" }, ask("remove", "確定刪除", () => connAct("/api/connections/remove", { id: c.id }, "刪除了").then((r) => { if (r) closeFocus(); }))
             ?? h("button", { class: "btn sm danger", disabled: busy, onclick: () => askIn(f, "remove") }, "刪除連線和登入資料")),
-        f.sure === "remove" ? h("div", { class: "note bad" }, `刪除 ${c.name} 和它的登入資料，之後不能重新連線。`) : null)),
+        f.sure === "remove" ? h("div", { class: "note bad" }, `刪除 ${c.name} 和它的登入資料，之後不能恢復連線。`) : null)),
   ];
 }
 
@@ -1858,6 +1961,29 @@ function viewVault(f) {
   ];
 }
 
+/**
+ * The Google client JSON, chosen or pasted on the add-connection view (`f`): not JSON at all is said at
+ * once, without asking the hub; what the hub answers (kept, or why not) is said in the Google card
+ * itself, in Chinese, where the user is looking (not at the top of a long page).
+ */
+async function giveGoogle(f, text) {
+  const say = (bad, words, here = false) => {
+    f.google = { bad, text: words, here }; render();
+    requestAnimationFrame(() => document.querySelector(".gclient .gsaid")?.scrollIntoView({ block: "nearest" }));
+  };
+  if (!String(text ?? "").trim()) return say(true, "先選一個 JSON 檔，或貼上 client JSON 的內容。");
+  try { JSON.parse(text); } catch { return say(true, "這不是 JSON：請用 Google Cloud 下載的 OAuth client JSON（client_secret_….json），整份不要改。"); }
+  let why = null;
+  const r = await busyDo("conn", () => api("/api/connections/google-client", { json: text }), { keep: (r) => { if (r?.connections) C.conns = r; }, fail: (m) => { why = m; } });
+  if (!r) {
+    // Kept only from the Mac that runs Atrium (or signed in from elsewhere): through a tunnel it is refused, and said how to do it instead.
+    const here = why === "only on the computer the office runs on";
+    return say(true, here ? `${tr(why)}：client JSON 裡有密鑰，要在執行 Atrium 的那台 Mac 上打開設定頁再上傳，或改用經過兩步驟驗證的外部登入。` : tr(why ?? "沒有存下來"), here);
+  }
+  connDraft.delete("google:paste");
+  say(false, `client 存好了（${r.googleClient?.clientId ?? ""}）：接著按「連線」，再授權。`);
+}
+
 /** Adding a connection: the directory by category (each in one step, with a token, Google's client file, or the fields of a kind), and a remote MCP server by its https address. */
 function viewAddConn(f) {
   const D = C.conns;
@@ -1884,16 +2010,29 @@ function viewAddConn(f) {
     }
     if (src === "builtin:google") {
       const kept = D.googleClient, n = D.connections.filter((c) => c.source === "builtin:google").length;
-      const file = h("input", { type: "file", accept: ".json,application/json", "aria-label": "Google Cloud 的 client JSON" });
-      file.addEventListener("change", async () => { const x = file.files?.[0]; if (x) await connAct("/api/connections/google-client", { json: await x.text() }, "client 存好了：接著按連線，再授權"); });
+      // The client JSON from a file (a button: the browser's own file field says nothing in Chinese) or pasted (a phone seldom finds a .json).
+      const file = h("input", { type: "file", accept: ".json,application/json,text/plain", hidden: true, "aria-label": "Google Cloud 的 client JSON" });
+      file.addEventListener("change", async () => { const x = file.files?.[0]; file.value = ""; if (x) await giveGoogle(f, await x.text()); }); // emptied: the same file can be chosen again
+      const paste = h("textarea", { rows: 4, placeholder: '貼上 client JSON 的內容：{"web": …} 或 {"installed": …}', "aria-label": "貼上 JSON", spellcheck: "false" });
+      paste.value = connDraft.get("google:paste") ?? "";
+      paste.addEventListener("input", () => connDraft.set("google:paste", paste.value));
       // A client already on this Mac (Gmail's connector's): used again in one press, nothing applied for.
       const found = (D.googleFound ?? []).map((g) => h("button", { class: `btn sm ${kept ? "" : "primary"}`, disabled: busy, onclick: () => connAct("/api/connections/google-client", { from: g.path }, "沿用了：接著按連線，再授權") }, `沿用 Gmail 的 Google client（${g.projectId ?? g.label}）`));
-      return h("div", { class: "conn" }, h("h3", {}, tr(e.label), count(n), kept ? h("span", { class: "st ok" }, kept.desktop ? "client 設好了（只能在這台 Mac 上授權）" : "client 上傳了") : null), meta(e), kept ? null : needs(e), away(e),
+      // What to add in Google Cloud: the redirect URIs kept, or this Mac's own callback before any is.
+      const uris = kept?.redirects?.length ? kept.redirects : D.localUrl ? [`${D.localUrl}/oauth/callback`] : [];
+      const said = f.google;
+      return h("div", { class: "conn gclient" }, h("h3", {}, tr(e.label), count(n), kept ? h("span", { class: "st ok" }, kept.desktop ? "client 設好了（只能在這台 Mac 上授權）" : "client 上傳了") : null), meta(kept ? { ...e, setup: null } : e), kept ? null : needs(e), away(e),
         h("div", { class: "note" }, "由 office 自己回答（每個 agent 都能用）：讀你的行事曆和 Drive 檔案，只向 Google 要讀取權限。需要一個 Google Cloud 的 OAuth client：沿用 Gmail 連線那份，或上傳一份 JSON（Web application 或桌面應用程式都可以）。"),
-        kept ? h("div", { class: "note" }, h("code", {}, kept.clientId)) : null,
+        uris.length ? h("div", { class: "note guris" }, "重新導向 URI：", ...uris.map((u) => h("code", {}, u)), h("div", {}, "Web 類型的 client 要在 Google Cloud 加入上面的重新導向 URI；桌面（Desktop）類型免設。")) : null,
+        kept ? h("div", { class: "note" }, "client_id：", h("code", {}, kept.clientId)) : null,
         kept?.desktop ? h("div", { class: "note" }, "桌面 client 授權完只會回到這台 Mac（127.0.0.1），所以授權要在這台 Mac 上做。那個 Google Cloud 專案也要打開 Google Calendar API 和 Google Drive API。") : null,
         found.length && !kept ? h("div", { class: "line" }, ...found) : null,
-        h("div", { class: "line" }, file, h("button", { class: `btn sm ${kept ? "primary" : ""}`, disabled: busy || !kept, onclick: () => made({ source: src }, "連上了：接著授權，再選誰能用") }, "連線")));
+        h("div", { class: "line" }, file,
+          h("button", { class: `btn sm ${kept ? "" : "primary"}`, type: "button", disabled: busy, onclick: () => file.click() }, "上傳 client JSON"),
+          h("button", { class: `btn sm ${kept ? "primary" : ""}`, disabled: busy || !kept, onclick: () => made({ source: src }, "連上了：接著授權，再選誰能用") }, "連線")),
+        paste,
+        h("div", { class: "line" }, h("button", { class: "btn sm", type: "button", disabled: busy, onclick: () => giveGoogle(f, paste.value) }, "儲存 JSON")),
+        said ? h("div", { class: `note gsaid${said.bad ? " bad" : " ok"}`, role: said.bad ? "alert" : "status" }, said.text, said.here ? onTheMac(D) : null) : null);
     }
     const x = D.catalog?.find((y) => y.source === src);
     if (!x) return h("div", { class: "conn" }, h("h3", {}, tr(e.label)), meta(e), h("div", { class: "note" }, "這台不能用。"));
@@ -2056,12 +2195,37 @@ addEventListener("popstate", (e) => {
   if (e.state?.place && JSON.stringify(e.state.place) !== JSON.stringify(placeNow())) showPlace(e.state.place);
 });
 
+// Hold off data-only DOM rebuilds while the user is dragging or holding a text selection inside a region; flush as soon as the selection ends.
+let draggingIn = null, pendingRedraw = false;
+const holdingSelection = (el) => !!el && (selectingIn(el) || (!!draggingIn && el.contains(draggingIn)));
+document.addEventListener("pointerdown", (e) => {
+  if (e.button && e.button !== 0) return;
+  const t = e.target;
+  if (t?.closest?.("button, a, input, textarea, select, label")) { draggingIn = null; return; }
+  draggingIn = t?.closest?.("#right, #floor, #focusbody") ? t : null;
+}, true);
+function flushRedraw() {
+  if (!pendingRedraw) return;
+  if (holdingSelection($("right")) || holdingSelection($("floor")) || holdingSelection($("focusbody"))) return;
+  pendingRedraw = false;
+  render("data");
+}
+for (const ev of ["pointerup", "pointercancel"]) {
+  addEventListener(ev, () => {
+    if (!draggingIn) return;
+    draggingIn = null;
+    setTimeout(flushRedraw, 0);
+  }, true);
+}
+document.addEventListener("selectionchange", flushRedraw);
+
 // ---- drawing: each part on its own, and never the one someone is typing in ----
 /**
  * Draw the page. `why` "data": only the office's state, needs or reports changed, so the settings
  * and the connection views (which read none of them) are left as they are.
  */
 function render(why) {
+  let deferred = false;
   // On a wide screen the middle is never empty: with nothing else open, it is the conversation with the front desk
   // (`rest`: not a step of the history, and not closed). On a narrower one that goes again.
   if (!S.focus && wide.matches) S.focus = { kind: "chat", office: null, shown: 30, rest: true };
@@ -2089,12 +2253,16 @@ function render(why) {
   // The front desk's tab: drawn again only when what it shows changed, as in the middle.
   const talkFrom = talking ? drawnFrom({ kind: "chat", ...S.chat }) : null;
   floor.classList.toggle("talk", talking);
-  if ((!typingIn(floor) || S.busy) && !(dataOnly && S.tab === "set") && !(dataOnly && talking && talkFrom && talkFrom === floor.drawnFrom)) {
+  if ((!typingIn(floor) || S.busy) && !(dataOnly && S.tab === "set") && !(dataOnly && talking && talkFrom && talkFrom === floor.drawnFrom)) (() => {
+    const floorFrom = S.tab === "needs" ? `needs:${JSON.stringify([S.signIn, S.error, S.pending, S.reminders])}|${needsKey()}`
+      : S.tab === "reports" ? `reports:${JSON.stringify([S.signIn, S.error, S.pending, S.reminders])}|${reportsKey()}` : null;
+    if (dataOnly && floorFrom && floorFrom === floor.tabFrom) return;
+    if (dataOnly && !S.busy && (S.tab === "needs" || S.tab === "reports" || talking) && holdingSelection(floor)) { deferred = true; return; }
     const top = floor.scrollTop;
     // The conversation scrolls on its own: drawn again, it stays where it was, at its end if it was there (or newly opened).
     const was = floor.querySelector("#chatlist"), wasTop = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
     const key = talking ? `chat:${S.chat.office ?? ""}` : "", same = floor.dataset.key === key;
-    floor.dataset.key = key; floor.drawnFrom = talkFrom;
+    floor.dataset.key = key; floor.drawnFrom = talkFrom; floor.tabFrom = floorFrom;
     const notice = S.signIn ? h("div", { class: "banner" }, "這個裝置還沒登入。", h("a", { href: "/login?next=/app" }, "登入"), "後再回來。")
       : S.error ? h("div", { class: "banner" }, `${S.error}，稍後會自動重試。`) : null;
     const v = talking ? viewChat(S.chat, true) : S.tab === "needs" ? viewNeeds() : S.tab === "plan" ? viewPlans() : S.tab === "reports" ? reportsList() : S.tab === "docs" ? DOCS.view() : S.tab === "set" ? viewSettings() : viewBoard();
@@ -2102,23 +2270,43 @@ function render(why) {
     floor.scrollTop = top;
     const now = floor.querySelector("#chatlist");
     if (now) now.scrollTop = atEnd || !same ? now.scrollHeight : wasTop;
-  }
+  })();
 
   const right = $("right");
-  if (!typingIn(right) || S.busy) {
-    const top = right.scrollTop;
-    // Two parts: what waits on a decision of the user's (待辦), and what the routines brought back (回報).
-    right.replaceChildren(
-      h("section", { class: "rsec" }, h("div", { class: "sec" }, "待辦", S.needs.length ? h("b", {}, String(S.needs.length)) : null),
-        ...(S.needs.length ? S.needs.map((n) => needCard(n)) : [h("div", { class: "ro", style: "padding:4px" }, "沒有要你決定的事")])),
-      h("section", { class: "rsec" }, ...reportsList()));
-    right.scrollTop = top;
+  // Two persistent sections (待辦 and 回報), each fingerprinted independently so heartbeats or new reports never wipe a text selection in 待辦.
+  let rn = $("right-needs"), rr = $("right-reports");
+  if (!rn || !rr) {
+    rn = h("section", { class: "rsec", id: "right-needs" });
+    rr = h("section", { class: "rsec", id: "right-reports" });
+    right.replaceChildren(rn, rr);
+  }
+  const nKey = needsKey(), rKey = reportsKey();
+  if ((!typingIn(rn) || S.busy) && !(dataOnly && nKey === rn.drawnFrom)) {
+    if (dataOnly && !S.busy && holdingSelection(rn)) deferred = true;
+    else {
+      const top = right.scrollTop;
+      rn.drawnFrom = nKey;
+      rn.replaceChildren(
+        h("div", { class: "sec" }, "待辦", S.needs.length ? h("b", {}, String(S.needs.length)) : null),
+        ...(S.needs.length ? S.needs.map((n) => needCard(n)) : [h("div", { class: "ro", style: "padding:4px" }, "沒有要你決定的事")]));
+      right.scrollTop = top;
+    }
+  }
+  if ((!typingIn(rr) || S.busy) && !(dataOnly && rKey === rr.drawnFrom)) {
+    if (dataOnly && !S.busy && holdingSelection(rr)) deferred = true;
+    else {
+      const top = right.scrollTop;
+      rr.drawnFrom = rKey;
+      rr.replaceChildren(...reportsList());
+      right.scrollTop = top;
+    }
   }
 
   const fb = $("focusbody");
   if (!(S.focus?.kind === "person" && S.focus.live && !S.focus.talk && S.focus.id === T.id)) closeTerm();
   const from = drawnFrom(S.focus);
-  if (!typingIn(fb) && !(dataOnly && (OWN_DATA.has(S.focus?.kind) || (from && from === fb.drawnFrom))) && !(S.focus?.kind === "doc" && from === fb.drawnFrom)) {
+  if (!typingIn(fb) && !(dataOnly && (OWN_DATA.has(S.focus?.kind) || (from && from === fb.drawnFrom))) && !(S.focus?.kind === "doc" && from === fb.drawnFrom)) (() => {
+    if (dataOnly && !S.busy && holdingSelection(fb)) { deferred = true; return; }
     fb.drawnFrom = from;
     // The plan and the conversation scroll on their own: drawn again, each stays where it was (the conversation at its end if it was there).
     const was = fb.querySelector(".planview, .chat, #screen"), top = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
@@ -2130,10 +2318,12 @@ function render(why) {
     // A person's words and their terminal choose for themselves where they open.
     if (now && (now.id === "turns" || now.id === "screen")) { if (same) now.scrollTop = top; }
     else if (now) now.scrollTop = now.classList.contains("chat") && (atEnd || !same) ? now.scrollHeight : same ? top : 0;
-  }
+  })();
+  pendingRedraw = deferred;
   const opened = !!S.focus;
   $("focus").classList.toggle("open", opened);
   $("app").classList.toggle("reading", (S.focus?.kind === "diff" || S.focus?.kind === "doc") && !phone.matches);
+  $("app").dataset.tab = S.tab;
   $("scrim").classList.toggle("open", opened && !wide.matches);
   placeComposer();
   keepPlace();
@@ -2147,6 +2337,10 @@ addEventListener("hashchange", () => { const p = planInHash(); if (p) { S.tab = 
 // The clocks tick here, not on the hub.
 setInterval(() => {
   tick(document);
+  for (const el of document.querySelectorAll(".ago[data-at]")) {
+    const next = since(Number(el.dataset.at));
+    if (el.textContent !== next) el.textContent = next;
+  }
   for (const el of document.querySelectorAll(".countdown[data-until]")) el.textContent = leftOf(Number(el.dataset.until));
   const ago = S.lastOk ? Math.round((Date.now() - S.lastOk) / 1000) : null;
   for (const el of document.querySelectorAll(".livetext")) el.textContent = S.error || S.signIn ? "離線" : ago == null ? "連線中…" : ago < 6 || live.open ? "LIVE" : `${ago} 秒前`;
@@ -2167,7 +2361,7 @@ pushInit();
 setInterval(() => { if (S.state && !document.hidden) { beat(); if (S.tab === "board" && !typingIn($("floor"))) render("data"); } }, EVERY);
 let asked = Date.now();
 setInterval(() => {
-  if (document.hidden || Date.now() - asked < (live.open ? 30_000 : EVERY)) return;
+  if (document.hidden || loadingParts || Date.now() - asked < (live.open ? 30_000 : EVERY)) return;
   asked = Date.now(); load();
 }, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });

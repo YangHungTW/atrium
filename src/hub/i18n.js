@@ -19,7 +19,7 @@ const I18N = (() => {
     "The hub stopped answering ({0}). What is shown may be old.": "hub 停止回應（{0}）。畫面上的可能是舊資料。",
 
     // ---- the new screens (src/hub/ui) ----
-    "Land anyway": "仍要合併", "Send back": "退回", "Check again": "重新檢查", "Not passed": "沒通過", "Being verified": "驗證中", "Open PR": "開 PR", "Leave on branch": "留在分支", "Plan": "計畫", "Setup": "設定", "Referral": "轉交", "PR": "PR", "Document": "文件", "Conflicts": "有衝突", "Resolve conflicts": "解衝突", "Ask the team": "請團隊判斷", "Delete branch": "刪除分支", "Delete it for good?": "確定刪除？", "Seen": "看過了",
+    "Land anyway": "仍要合併", "Send back": "退回", "Check again": "重新檢查", "Not passed": "沒通過", "Being verified": "驗證中", "Open PR": "開 PR", "Leave on branch": "留在分支", "Plan": "計畫", "Setup": "設定", "Referral": "轉交", "PR": "PR", "Document": "文件", "Conflicts": "有衝突", "Resolving conflicts": "解衝突中", "Resolve conflicts": "解衝突", "Ask the team": "請團隊判斷", "Delete branch": "刪除分支", "Delete it for good?": "確定刪除？", "Seen": "看過了",
     "Waiting for you": "等你", "provider": "provider", "model": "model",
 
     // ---- statuses ----
@@ -347,8 +347,17 @@ const I18N = (() => {
     "The client was kept on this Mac. Now connect Google, then sign in on its card.": "用戶端已存在這台 Mac。接著按「連線」，再到它的卡片上授權。",
     "Answered by the office itself: it reads your calendars and Drive files (Google Docs as text, text files up to 1 MB), and asks Google for reading alone. Nothing is run on this Mac for it.": "由辦公室自己回應：讀你的日曆和雲端硬碟檔案（Google 文件轉成純文字，文字檔最多 1 MB），只向 Google 要讀取權限。這台 Mac 不會為它執行任何程式。",
     "The client JSON is uploaded only on the Mac that runs Atrium ({0}): on that Mac open {1}": "用戶端 JSON 只能在執行 Atrium 的 Mac（{0}）上上傳：請在那台 Mac 上打開 {1}",
-    "That is a desktop (\"installed\") client. In Google Cloud make a client of the type \"Web application\", with the office's callback as an authorized redirect URI.": "這是桌面（installed）類型的用戶端。請在 Google Cloud 建立「網頁應用程式」類型的用戶端，並把辦公室的回呼網址加進已授權的重新導向 URI。",
     "Upload the Google Cloud client JSON on the Connect page of this Mac first.": "請先在這台 Mac 的連線頁上傳 Google Cloud 的用戶端 JSON。",
+    // What google.ts parseClient (and the hub keeping a client) answers: said on the Google card.
+    "That is not a JSON file.": "這不是 JSON 檔：請用 Google Cloud 下載的 OAuth client JSON（client_secret_….json），整份不要改。",
+    "The client JSON has no client_id of Google's.": "這份 client JSON 沒有 Google 的 client_id（….apps.googleusercontent.com）：請到 Google Cloud 重新下載。",
+    "The client JSON has no client_secret.": "這份 client JSON 沒有 client_secret：請到 Google Cloud 重新下載完整的 JSON。",
+    "The office has no callback on this Mac (127.0.0.1) for a desktop client.": "office 在這台 Mac（127.0.0.1）上沒有可用的回呼網址，所以桌面類型的 client 用不了：請改用「網頁應用程式」類型。",
+    "That is not a Google OAuth client's JSON of the type \"Web application\" ({\"web\": …}).": "這不是 Google OAuth client 的 JSON：要是「網頁應用程式」（{\"web\": …}）或「桌面應用程式」（{\"installed\": …}）類型。",
+    "The client JSON has no redirect_uris: add the office's callback as an authorized redirect URI in Google Cloud, then download it again.": "這份 client JSON 沒有重新導向 URI（redirect_uris）：請在 Google Cloud 把 office 的回呼網址加進「已授權的重新導向 URI」，再重新下載 JSON。",
+    "None of its redirect URIs is the office's callback. Add {0} in Google Cloud, then download the JSON again.": "它的重新導向 URI 裡沒有 office 的回呼網址：請在 Google Cloud 加入 {0}，再重新下載 JSON。",
+    "Google is not set up in this hub": "這個 hub 沒有設定 Google 連線",
+    "That is not a Google client found on this Mac.": "這不是在這台 Mac 上找到的 Google client。",
     "Signs in on the service's own page": "在服務自己的頁面授權", "A token you bring": "用你準備的 token", "Nothing to type here": "這裡不用輸入任何東西",
     "one step": "一步完成", "needs something from you": "需要你先準備", "Where:": "在哪裡：",
     "Calendar and files": "日曆和檔案", "Documents": "文件", "Code": "程式碼", "Chat": "聊天", "Mail": "郵件", "Other": "其他",
@@ -505,7 +514,26 @@ const I18N = (() => {
     // What the hub says when a change is refused from here, or cannot be made.
     "Opening a connection to more offices or tools is done on the office's own network or on the computer it runs on": "擴大開放要在區網或 Mac 上做。",
     "Reconnecting opens a connection again: that is done on the office's own network or on the computer it runs on": "重新連接會恢復開放範圍，要在區網或 Mac 上做。",
-    "{0} is disconnected: reconnect it first": "{0} 已中斷：請先重新連接。", "{0} is not disconnected": "{0} 沒有中斷。",
+    "{0} is disconnected: reconnect it first": "{0} 已中斷：請先按「恢復連線」。", "{0} is not disconnected": "{0} 沒有中斷。", "{0} is turned off: turn it on first": "{0} 關著：請先打開。",
+    // Why a connection did not start or answer (connect.ts), said on its card after a test or a restart.
+    "it did not start within {#0} s": "{0} 秒內沒有啟動", "it did not say what it offers within {#0} s": "{0} 秒內沒有說它有哪些工具",
+    "it did not answer within {#0} s": "{0} 秒內沒有回應", "it did not say whose it is within {#0} s": "{0} 秒內沒有說是哪個帳號",
+    "{0} did not answer within {#1} s": "{0} 在 {1} 秒內沒有回應", "its connector could not be installed: {0}": "它的連接器裝不起來：{0}",
+    "initialize: process exited": "一啟動就結束了", "there is no connection \"{0}\"": "沒有「{0}」這條連線", "there is nothing to start for {0}": "{0} 沒有可以啟動的程式",
+    // Why a remote server is not reached (connect.ts, safe-net.ts): the address as written, then on the way to it.
+    "{0} is not reached: {1}": "連不到 {0}：{1}", "Its address is not reached: {0}.": "連不到它的網址：{0}。",
+    "Only https addresses of public services are connected. Give it one in data/mcp.json, or take it out.": "只會連公開服務的 https 網址。請在 data/mcp.json 改成這種網址，或把它拿掉。",
+    "only https:// addresses are reached": "只連 https:// 開頭的網址", "an address with a user name or password in it is refused": "網址裡帶帳號或密碼，不連",
+    "the address has no host": "網址沒有主機名稱", "that is not a URL": "這不是網址", "{0} is not an IP address": "{0} 不是 IP 位址",
+    "{0} is a private, local or reserved address": "{0} 是私人、本機或保留位址", "{0} is a name on the local network": "{0} 是區網裡的名稱",
+    "{0} is an address of this office": "{0} 是這個 office 自己的網址", "{0} is not one of the hosts allowed here": "{0} 不在這裡允許的主機名單中",
+    "https://{0}: {1}": "https://{0}：{1}", "http://{0}: {1}": "http://{0}：{1}",
+    "{0} could not be looked up: {1}": "查不到 {0} 的位址：{1}", "{0} has no address": "{0} 沒有位址", "{0} resolves to {1}": "{0} 的位址不能連：{1}",
+    "{0} could not be reached: {1}": "連不上 {0}：{1}", "{0} was connected to {1}, not the address checked": "{0} 連到的是 {1}，不是檢查過的位址", "an unknown address": "不明位址",
+    "{0} sent no answer within {#1} s": "{0} 在 {1} 秒內沒有回覆", "{0} sent more than {#1} bytes: stopped": "{0} 傳來超過 {1} 位元組，已停止",
+    "{0} sent nothing for {#1} s": "{0} 已經 {1} 秒沒有傳任何東西", "{0} stopped answering: {1}": "{0} 中途停止回應：{1}",
+    "{0} did not finish within {#1} s": "{0} 沒有在 {1} 秒內完成", "{0} redirected more than {#1} times": "{0} 轉址超過 {1} 次",
+    "{0} redirected to something that is not a URL": "{0} 轉址到的不是網址", "{0} redirected to {1}: only https:// is followed": "{0} 轉址到 {1}：只跟著 https:// 網址走",
     "{0} is an office of posts and cannot be selected directly. Select each post under it instead.": "「{0}」是職務辦公室，無法直接勾選；請勾選底下的個別職位。",
     "{0} is an office of posts, so selecting it does not grant access to its posts. Select the individual posts instead (you can uncheck it here).": "「{0}」是職務辦公室，勾選它不會開放給底下的職位；請改勾底下的個別職位（可直接取消這個勾選）。",
     "Saving…": "儲存中…",
@@ -789,7 +817,8 @@ const I18N = (() => {
         const m = p.re.exec(text);
         if (!m) continue;
         const got = {};
-        p.order.forEach((n, i) => { got[n] = exact.get(m[i + 1]) ?? m[i + 1]; });
+        // What fills a gap is said too: a reason inside a reason ("{0} is not reached: {1}"), each part shorter than the whole.
+        p.order.forEach((n, i) => { const part = m[i + 1]; got[n] = exact.get(part) ?? (part === text ? part : api.tr(part)); });
         out = p.zh.replace(/\{(\d)\}/g, (_, n) => got[n] ?? "");
         break;
       }
