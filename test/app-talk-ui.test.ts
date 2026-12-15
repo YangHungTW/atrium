@@ -503,3 +503,52 @@ test("the boxes one writes to someone in: Enter sends, Shift+Enter is a new line
   assert.doesNotMatch(APP, /"⌘↵"/);
   assert.match(APP, /  \.composer \.ro\.send \{ display: none; \}/);
 });
+
+test("a connection restarted by force: 重連 beside 測試 (重連中… while it goes), 恢復連線 for a disconnected one, why it cannot be pressed beside it, what it came to in the card and on its row", () => {
+  const view = APP.slice(APP.indexOf("const restarted = new Map();"), APP.indexOf("/** A service signed in on this Mac's browser"));
+  // Pressed once: busy under its own key, the button says so; refused when off or disconnected, and why is said beside it.
+  assert.match(view, /busyDo\(`restart:\$\{c\.id\}`, \(\) => api\("\/api\/connections\/restart", \{ id: c\.id \}\)/);
+  assert.match(view, /disabled: !!S\.busy \|\| !!noRestart\(c\)[^\n]*S\.busy === `restart:\$\{c\.id\}` \? "重連中…" : "重連"\)/);
+  assert.match(view, /const noRestart = \(c\) => c\.disconnected \? "已中斷：先按「恢復連線」才能重連" : !c\.enabled \? "關著：先打開才能重連" : null;/);
+  assert.match(view, /noRestart\(c\) \? h\("div", \{ class: "note whynot" \}, noRestart\(c\)\) : null,\n        restartNote\(c\),/, "why, under the buttons, then what it came to");
+  // Beside 測試, which is refused the same way; the old 重新連線 is 恢復連線 now.
+  assert.match(view, /"測試"\),\n          restartBtn\(c\),\n          gone \? h\("button", \{ class: "btn sm primary", disabled: busy, onclick: \(\) => connAct\("\/api\/connections\/reconnect", \{ id: c\.id \}, "恢復連線了"\) \}, "恢復連線"\)/);
+  assert.match(view, /h\("button", \{ class: "btn sm", disabled: busy \|\| !!noRestart\(c\), onclick: \(\) => connAct\("\/api\/connections\/test"/);
+  assert.doesNotMatch(APP.slice(APP.indexOf("function viewConn(f) {"), APP.indexOf("/** A service signed in on this Mac's browser")), /重新連線/);
+  // What it came to: the tools open, or why not in Chinese (a remote service's words marked), or to sign in again.
+  assert.match(view, /return \{ bad: false, text: `重連好了：開了 \$\{\(c\.tools \?\? \[\]\)\.length\}\/\$\{\(c\.known \?\? \[\]\)\.length\} 個工具` \};/);
+  assert.match(view, /text: `\$\{tr\(c\.error\)\}\$\{c\.remote \? "（服務自己說的）" : ""\}`/);
+  assert.match(view, /c\.remote\?\.oauth \? "請按上方的「重新授權」重新登入"/);
+  assert.match(view, /fail: \(m\) => restarted\.set\(c\.id, \{ bad: true, text: tr\(m\) \}\)/);
+  assert.match(view, /h\("div", \{ class: `connsaid \$\{said\.bad \? "bad" : "ok"\}`, role: "status", "data-said": c\.id \}, said\.text\)/);
+  assert.match(view, /scrollIntoView\(\{ block: "nearest" \}\)/);
+  // The settings' row: one press when it is signed out or does not start.
+  assert.match(APP, /const stuck = \(c\.error \|\| c\.authError\) && !noRestart\(c\);\n[^\n]*\[connTag\(c\), stuck \? restartBtn\(c\) : null, h\("button", \{ class: "btn sm"[^\n]*"管理"\)\]\);\n      const said = restartNote\(c\); if \(said\) r\.append\(said\);/);
+  // A finger high on a phone; the buttons wrap.
+  const phoneCss = APP.slice(APP.indexOf("@media (max-width: 760px) {\n  .app {"));
+  assert.match(phoneCss, /\n  \.conn \.btn\.sm, \.setrow \.ctl \.btn\.sm \{ min-height: 44px; \}\n/);
+  assert.match(APP, /\.conn \.line \{ display: flex; gap: 8px; align-items: center; flex-wrap: wrap; \}/);
+  assert.match(APP, /\.setrow \.ctl \{[^}]*flex-wrap: wrap;/);
+});
+
+test("i18n: why a connection is refused a restart or did not start or answer (connect.ts) is said in Chinese", () => {
+  const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
+  I18N.lang = "zh-TW";
+  const c = file("connect.ts");
+  // Every message connect.ts makes of a time it waited for (#within's `what`), and what restart and test refuse with.
+  const waited = [...c.matchAll(/this\.#within\([\s\S]*?, "([^"]+)"(?:, \d[\d_]*)?\)/g)].map((m) => `${m[1]} within 60 s`);
+  assert.ok(waited.length >= 4, waited.join("\n"));
+  for (const en of [...new Set(waited), "line did not answer within 120 s", "line is turned off: turn it on first", "line is disconnected: reconnect it first",
+    "its connector could not be installed: npm exited 1", "initialize: process exited", "there is no connection \"nope\"", "there is nothing to start for line"]) {
+    const zh = I18N.tr(en);
+    assert.notEqual(zh, en, en);
+    assert.match(zh, /[一-鿿]/, en);
+  }
+  assert.match(c, /throw new Error\(`\$\{c\.name\} is turned off: turn it on first`\)/);
+  assert.match(c, /throw new Error\(`\$\{c\.name\} is disconnected: reconnect it first`\)/);
+  assert.match(c, /`\$\{c\.name\} did not answer`/);
+  assert.match(c, /`its connector could not be installed: \$\{/);
+  assert.equal(I18N.tr("line is disconnected: reconnect it first"), "line 已中斷：請先按「恢復連線」。");
+  assert.equal(I18N.tr("it did not start within 60 s"), "60 秒內沒有啟動");
+  assert.equal(I18N.tr("line did not answer within 5 s"), "line 在 5 秒內沒有回應");
+});

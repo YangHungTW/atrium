@@ -267,7 +267,7 @@ test("restart by force, signed in: from this network and from outside; off or di
     w.connections.disconnect(w.line.id);
     const gone = await restart({ from: PHONE, cookie: w.session });
     assert.equal(gone.status, 400);
-    assert.equal(I18N.tr(gone.json.error), "line 已中斷：請先重新連接。");
+    assert.equal(I18N.tr(gone.json.error), "line 已中斷：請先按「恢復連線」。");
     assert.equal((await ask(w.server, { path: "/api/connections/restart", from: PHONE, cookie: w.session, body: { id: "nope" } })).status, 400);
   } finally { w.close(); }
 });

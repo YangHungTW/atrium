@@ -224,6 +224,8 @@ select.pick { width: auto; min-width: 8em; min-height: 36px; }
 .conn h3 { margin: 0; font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .conn .note { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .conn .note.bad { color: var(--wait); }
+.connsaid { font-size: 13px; overflow-wrap: anywhere; } .connsaid.ok { color: var(--check); } .connsaid.bad { color: var(--wait); }
+.setrow .connsaid { grid-column: 1 / 3; }
 .svcs { display: flex; flex-direction: column; gap: 12px; }
 .svcgrp { display: flex; flex-direction: column; }
 .svcgrp[hidden], .svc[hidden] { display: none; }
@@ -433,6 +435,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .btn { min-height: 44px; }
   .btn.sm { min-height: 40px; }
   .need .opts .btn.sm, .banner .btn.sm, .planacts .btn { min-height: 44px; }
+  .conn .btn.sm, .setrow .ctl .btn.sm { min-height: 44px; }
   .termkeys { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .termkeys .btn.sm { min-height: 44px; min-width: 44px; flex: none; }
   .filechip { max-width: 100%; } .filechip button { min-width: 40px; min-height: 40px; }
@@ -1536,7 +1539,10 @@ function viewSettings() {
   const conns = C.conns?.connections ?? [], offices = new Map((C.conns?.offices ?? []).map((o) => [o.id, o.id === "main" ? "前台" : o.name]));
   out.push(grp("連線",
     ...conns.map((c) => {
-      const r = row(c.label && c.label !== c.name ? `${c.name} · ${c.label}` : c.name, connSub(c, offices), [connTag(c), h("button", { class: "btn sm", onclick: (e) => { e.stopPropagation(); openConn(c.id); } }, "管理")]);
+      // Signed out or not starting: restarted from here, in one press.
+      const stuck = (c.error || c.authError) && !noRestart(c);
+      const r = row(c.label && c.label !== c.name ? `${c.name} · ${c.label}` : c.name, connSub(c, offices), [connTag(c), stuck ? restartBtn(c) : null, h("button", { class: "btn sm", onclick: (e) => { e.stopPropagation(); openConn(c.id); } }, "管理")]);
+      const said = restartNote(c); if (said) r.append(said);
       r.classList.add("click"); r.addEventListener("click", () => openConn(c.id));
       return r;
     }),
@@ -1677,6 +1683,31 @@ function connAct(path, body, said, f = S.focus) {
   return busyDo("conn", () => api(path, body), { keep: (r) => { if (r?.connections) C.conns = r; }, said, fail: (m) => (f ? (f.note = m) : toast(m)) });
 }
 
+/** What restarting a connection by force came to, by connection: said in its card and on its row, where it was pressed. */
+const restarted = new Map();
+/** Why a connection cannot be restarted now, and what to do; null: it can. */
+const noRestart = (c) => c.disconnected ? "已中斷：先按「恢復連線」才能重連" : !c.enabled ? "關著：先打開才能重連" : null;
+/** In words, what the hub answered of a connection just restarted: its tools, or why not (a remote service's own words marked as such). */
+function restartSaid(c) {
+  if (!c) return { bad: true, text: "這條連線不見了" };
+  if (c.authError) return { bad: true, text: `重連了，但服務說要重新登入：${c.remote?.oauth ? "請按上方的「重新授權」重新登入" : "請在上方「登入」重新登入"}` };
+  if (c.error) return { bad: true, text: `${tr(c.error)}${c.remote ? "（服務自己說的）" : ""}` };
+  return { bad: false, text: `重連好了：開了 ${(c.tools ?? []).length}/${(c.known ?? []).length} 個工具` };
+}
+/** Restart by force (POST /api/connections/restart): busy while it goes, then what it came to, in place. */
+async function restartConn(c) {
+  restarted.delete(c.id);
+  const r = await busyDo(`restart:${c.id}`, () => api("/api/connections/restart", { id: c.id }), {
+    keep: (r) => { if (r?.connections) C.conns = r; },
+    fail: (m) => restarted.set(c.id, { bad: true, text: tr(m) }),
+  });
+  if (r) restarted.set(c.id, restartSaid(r.connections?.find((x) => x.id === c.id)));
+  render();
+  document.querySelector(`[data-said="${CSS.escape(c.id)}"]`)?.scrollIntoView({ block: "nearest" });
+}
+const restartBtn = (c) => h("button", { class: "btn sm", disabled: !!S.busy || !!noRestart(c), onclick: (e) => { e.stopPropagation(); restartConn(c); } }, S.busy === `restart:${c.id}` ? "重連中…" : "重連");
+const restartNote = (c) => { const said = restarted.get(c.id); return said ? h("div", { class: `connsaid ${said.bad ? "bad" : "ok"}`, role: "status", "data-said": c.id }, said.text) : null; };
+
 function viewConn(f) {
   const D = C.conns, c = D?.connections?.find((x) => x.id === f.id);
   if (!c) return [h("div", { class: "planhead" }, h("h2", {}, D ? "這條連線不見了" : "讀取中…"), closeBtn())];
@@ -1724,7 +1755,7 @@ function viewConn(f) {
       c.remote ? h("div", { class: "conn" }, h("div", { class: "note" }, h("code", {}, c.remote.url), ` · ${c.remote.transport === "sse" ? "HTTP+SSE" : "Streamable HTTP"}`)) : null,
       signIn ? h("div", { class: "conn" }, h("h3", {}, "登入"), signIn) : null,
       h("div", { class: "conn" }, h("h3", {}, "誰能用"),
-        gone ? h("div", { class: "note" }, "中斷了：沒有 office 能用。重新連線會還給原本的 office。") : null,
+        gone ? h("div", { class: "note" }, "中斷了：沒有 office 能用。按「恢復連線」會還給原本的 office。") : null,
         h("div", { class: "line" },
           h("label", { class: "pick" + (gone ? " off" : "") }, h("input", { type: "checkbox", checked: !!c.everyone, disabled: gone || busy, onchange: (e) => update({ everyone: e.target.checked }) }), "所有 office、所有 agent"),
           ...(c.everyone ? [] : offices.filter((o) => !o.group || (c.offices ?? []).includes(o.id)).map((o) => h("label", { class: "pick" + (gone ? " off" : "") },
@@ -1737,18 +1768,21 @@ function viewConn(f) {
         tools.length ? tools.map(toolRow) : h("div", { class: "note" }, "它還沒說自己有哪些工具：按「測試」。")),
       h("div", { class: "conn" }, h("h3", {}, "這條連線"),
         h("div", { class: "line" },
-          h("button", { class: "btn sm", disabled: busy, onclick: () => connAct("/api/connections/test", { id: c.id }, "測試好了") }, "測試"),
-          gone ? h("button", { class: "btn sm primary", disabled: busy, onclick: () => connAct("/api/connections/reconnect", { id: c.id }, "重新連上了") }, "重新連線")
+          h("button", { class: "btn sm", disabled: busy || !!noRestart(c), onclick: () => connAct("/api/connections/test", { id: c.id }, "測試好了") }, "測試"),
+          restartBtn(c),
+          gone ? h("button", { class: "btn sm primary", disabled: busy, onclick: () => connAct("/api/connections/reconnect", { id: c.id }, "恢復連線了") }, "恢復連線")
             : ask("off", "確定關掉", () => update({ enabled: false }, "關掉了")) ?? ask("disconnect", "確定中斷", () => connAct("/api/connections/disconnect", { id: c.id }, "中斷了"))
               ?? [h("button", { class: "btn sm", disabled: busy, onclick: () => (c.enabled ? askImpact("off") : update({ enabled: true }, "打開了")) }, c.enabled ? "關掉" : "打開"),
                 c.builtin ? null : h("button", { class: "btn sm danger", disabled: busy, onclick: () => askImpact("disconnect") }, "中斷")]),
+        noRestart(c) ? h("div", { class: "note whynot" }, noRestart(c)) : null,
+        restartNote(c),
         whoLoses,
-        f.sure === "off" ? h("div", { class: "note" }, "關掉會保留誰能用，打開就還回去。") : f.sure === "disconnect" ? h("div", { class: "note" }, "登入資料會留著，之後可以重新連線。要完全刪除請用下面的「刪除」。") : null,
+        f.sure === "off" ? h("div", { class: "note" }, "關掉會保留誰能用，打開就還回去。") : f.sure === "disconnect" ? h("div", { class: "note" }, "登入資料會留著，之後可以按「恢復連線」。要完全刪除請用下面的「刪除」。") : null,
         // One the office comes with is turned off, never removed.
         c.builtin ? h("div", { class: "note" }, "Atrium 內建：不能刪除，只能關掉。")
           : h("div", { class: "line" }, ask("remove", "確定刪除", () => connAct("/api/connections/remove", { id: c.id }, "刪除了").then((r) => { if (r) closeFocus(); }))
             ?? h("button", { class: "btn sm danger", disabled: busy, onclick: () => askIn(f, "remove") }, "刪除連線和登入資料")),
-        f.sure === "remove" ? h("div", { class: "note bad" }, `刪除 ${c.name} 和它的登入資料，之後不能重新連線。`) : null)),
+        f.sure === "remove" ? h("div", { class: "note bad" }, `刪除 ${c.name} 和它的登入資料，之後不能恢復連線。`) : null)),
   ];
 }
 
