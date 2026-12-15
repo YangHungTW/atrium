@@ -138,5 +138,7 @@ test("reports: /app puts those that ask something first, as 待回覆, each mark
   assert.match(app, /h\("div", \{ class: "owed-h" \}, "待回覆"/);
   assert.match(app, /"✓ 標示已回覆"/);
   assert.match(app, /api\("\/api\/read\/undo", \{ ids: \[`did:\$\{r\.id\}`\] \}\)/);
-  assert.match(app, /h\("section", \{ class: "rsec" \}, h\("div", \{ class: "sec" \}, "待辦"/, "待辦 and 回報 are two parts of the right column");
+  assert.match(app, /rn = h\("section", \{ class: "rsec", id: "right-needs" \}\);\s*rr = h\("section", \{ class: "rsec", id: "right-reports" \}\);\s*right\.replaceChildren\(rn, rr\);/, "待辦 and 回報 are two persistent rsec sections of the right column");
+  assert.match(app, /rn\.replaceChildren\(\s*h\("div", \{ class: "sec" \}, "待辦"/, "待辦 section keeps its div.sec heading");
+  assert.match(app, /rr\.replaceChildren\(\.\.\.reportsList\(\)\);/, "回報 section renders reportsList()");
 });

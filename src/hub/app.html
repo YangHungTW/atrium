@@ -495,6 +495,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 <script type="module">
 import { buildBoard } from "/ui/board-model.js";
 import { h, typingIn, enterToSend } from "/ui/dom.js";
+import { selectingIn } from "/ui/dom.js";
 import { tr } from "/ui/i18n.js";
 import { face, tagClass, platformTitle, PLATFORMS } from "/ui/avatar.js";
 import { kindOf, answerLabel, needTitle, clock, DANGER, URGENT } from "/ui/needs.js";
@@ -647,7 +648,7 @@ async function load(parts = ["state", "needs", "reports"]) {
       if (got.some(([, r]) => !r.ok)) throw new Error();
       for (const [k, r] of got) {
         const j = await r.json();
-        if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan(); planMoved(); }
+        if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan("data"); planMoved(); }
         else if (k === "needs") { S.needs = j.needs ?? []; S.pending = j.pending; S.reminders = j.reminders; }
         else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; keepDealt(); }
       }
@@ -812,7 +813,7 @@ function reportRow(r) {
   const on = S.focus?.kind === "report" && S.focus.id === r.id;
   return h("button", { class: `report${on ? " on" : ""}`, type: "button", onclick: () => openReport(r.id) },
     h("span", { class: `dot${r.read ? " read" : ""}`, "aria-label": r.read ? "" : "未讀" }), faceOf(r),
-    h("div", { class: "who" }, r.name, h("span", { class: "ro" }, r.role === "desk" ? "前台" : r.office ?? ""), h("span", { class: "ro" }, since(r.at))),
+    h("div", { class: "who" }, r.name, h("span", { class: "ro" }, r.role === "desk" ? "前台" : r.office ?? ""), h("span", { class: "ro ago", "data-at": r.at }, since(r.at))),
     h("div", { class: "txt" }, r.trouble ? h("span", { class: "st bad" }, tr(troubleOf(r).status)) : null, r.trouble ? " " : null, r.gist || (r.trouble ? tr(troubleOf(r).why) : "") || r.text || "結束了，沒有留下回報"),
     r.owed ? h("div", { class: "txt do" }, `要你做：${r.needs}`) : null, tags(r));
 }
@@ -1006,14 +1007,14 @@ function openReport(id) {
 function closeFocus() { if (S.focus?.kind === "diff") return openPlan(S.focus.id); S.focus = null; render(); }
 function openPlan(id) { S.focus = { kind: "plan", id, review: null, back: null, sure: null }; render(); fetchPlan(); }
 /** The plan's review (GET /api/review/<id>): its items, checks, what it changed, and whether it can land. */
-async function fetchPlan() {
+async function fetchPlan(why) {
   const f = S.focus; if (f?.kind !== "plan" && f?.kind !== "diff") return;
   try {
     const r = await fetch(`/api/review/${encodeURIComponent(f.id)}`);
     if (r.status === 401) { S.signIn = true; return render(); }
     f.review = r.ok ? await r.json() : { error: (await r.json().catch(() => ({}))).error || `hub 回了 ${r.status}` };
   } catch { f.review = { error: "連不到 hub" }; }
-  if (S.focus === f) render();
+  if (S.focus === f) render(why);
 }
 /** The change of a plan, line by line. What someone is reading stays as it is: that the plan moved on is said above it. */
 function openDiff(id) { S.focus = { kind: "diff", id, review: null }; render(); fetchPlan(); }
@@ -1148,7 +1149,7 @@ function viewReport(f) {
   const bad = troubleOf(r);
   return [
     h("div", { class: "who-head" }, faceOf(r),
-      h("div", { class: "nm" }, h("span", {}, r.name), h("span", { class: "chip c-dim" }, roleOf(r)), h("span", { class: "ro" }, since(r.at))),
+      h("div", { class: "nm" }, h("span", {}, r.name), h("span", { class: "chip c-dim" }, roleOf(r)), h("span", { class: "ro ago", "data-at": r.at }, since(r.at))),
       h("div", { class: "btns" }, everyone().some((x) => x.id === r.employeeId) ? h("button", { class: "btn sm", onclick: () => openPerson(r.employeeId) }, icon(I.talk), h("span", {}, "找他")) : null, closeBtn()),
       h("div", { class: "meta" }, r.office ?? ""), h("div", { class: "meta" }, new Date(r.at).toLocaleString("zh-TW", { hour12: false }))),
     h("div", { class: "rep-full" }, tags(r),
@@ -1319,15 +1320,28 @@ function nowStrip(f) {
       : h("span", { class: "dim" }, lines.length ? ` · ${lines.length} 個地方有事` : " · 沒有進行中的工作")),
     ...lines.map((l) => h("button", { type: "button", class: `nowline${l.waits ? " waits" : ""}${f.office === l.id ? " on" : ""}`, title: f.office === l.id ? "看全部的對話" : `只看 ${l.name} 的對話`, onclick: () => pick(l.id) }, h("b", {}, l.name), h("span", {}, l.text))));
 }
+/** S.state-derived visual state for a report row/view (live avatar state/ring/seed/platform and role tag). */
+const reportState = (r) => {
+  const m = everyone().find((x) => x.id === r.employeeId);
+  return [m ? [m.state, m.tag ?? "", m.seed ?? m.id, m.platform ?? ""] : null, roleOf(r)];
+};
+/** Fingerprints for 待辦 and 回報 so unchanged polls/heartbeats never rebuild cards under a user selecting text. */
+const needsKey = () => JSON.stringify([S.needs, [...S.open], [...S.saying], S.away ?? null, S.sureDel ?? null, S.busy, S.busyWith ?? null]);
+const reportsKey = () => {
+  const list = allReports();
+  return JSON.stringify([list, list.map(reportState), S.unread, S.more, S.focus?.kind === "report" ? S.focus.id : null, S.busy === "report"]);
+};
+
 /** What a view read for long is drawn from: while it is the same, news of the office does not draw it again under whoever reads or marks its text. */
 function drawnFrom(f) {
+  if (f?.kind === "plan") return JSON.stringify([f.id, f.back ?? null, f.sure ?? null, [...(f.openItems ?? [])], S.busy, f.review]);
   if (f?.kind === "diff") return JSON.stringify([!!f.stale, f.review?.plan?.updatedAt]);
   // A person: what stands above their words. The words, and their terminal, are drawn on their own.
   if (f?.kind === "person" && S.state) { const m = everyone().find((x) => x.id === f.id); return JSON.stringify([f.id, f.talk, f.live, m && [m.name, m.tag, m.state, m.since, m.task?.id, m.task?.title, m.model], ((e) => e && [e.branch, e.model, e.nextModel, e.currentTaskId])((S.state.employees ?? []).find((e) => e.id === f.id)), f.model && [!!C.models, !!C.settings, S.busy, MODELS.typing()]]); }
   // A document: drawn again only when it is another one or asked to load again, so it never starts over under its reader.
   // What was said of it and its tags are drawn with it (a page in its frame loads again then).
   if (f?.kind === "doc") { const d = (S.docs?.list ?? []).find((x) => `${x.root ?? x.project}\n${x.path}` === f.id); return JSON.stringify([f.id, f.url, f.err, f.n, f.text !== undefined, f.comments?.length, f.sending, !!d, d?.userTags]); }
-  if (f?.kind === "report") return JSON.stringify(allReports().find((x) => x.id === f.id));
+  if (f?.kind === "report") { const r = allReports().find((x) => x.id === f.id); return JSON.stringify([r, r ? reportState(r) : null, !!S.busy]); }
   if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, S.busy, nowLines(), S.needs.filter((n) => n.kind === "waiting").map((n) => [n.id, n.options]), conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
   return null;
 }
@@ -2109,12 +2123,37 @@ addEventListener("popstate", (e) => {
   if (e.state?.place && JSON.stringify(e.state.place) !== JSON.stringify(placeNow())) showPlace(e.state.place);
 });
 
+// Hold off data-only DOM rebuilds while the user is dragging or holding a text selection inside a region; flush as soon as the selection ends.
+let draggingIn = null, pendingRedraw = false;
+const holdingSelection = (el) => !!el && (selectingIn(el) || (!!draggingIn && el.contains(draggingIn)));
+document.addEventListener("pointerdown", (e) => {
+  if (e.button && e.button !== 0) return;
+  const t = e.target;
+  if (t?.closest?.("button, a, input, textarea, select, label")) { draggingIn = null; return; }
+  draggingIn = t?.closest?.("#right, #floor, #focusbody") ? t : null;
+}, true);
+function flushRedraw() {
+  if (!pendingRedraw) return;
+  if (holdingSelection($("right")) || holdingSelection($("floor")) || holdingSelection($("focusbody"))) return;
+  pendingRedraw = false;
+  render("data");
+}
+for (const ev of ["pointerup", "pointercancel"]) {
+  addEventListener(ev, () => {
+    if (!draggingIn) return;
+    draggingIn = null;
+    setTimeout(flushRedraw, 0);
+  }, true);
+}
+document.addEventListener("selectionchange", flushRedraw);
+
 // ---- drawing: each part on its own, and never the one someone is typing in ----
 /**
  * Draw the page. `why` "data": only the office's state, needs or reports changed, so the settings
  * and the connection views (which read none of them) are left as they are.
  */
 function render(why) {
+  let deferred = false;
   // On a wide screen the middle is never empty: with nothing else open, it is the conversation with the front desk
   // (`rest`: not a step of the history, and not closed). On a narrower one that goes again.
   if (!S.focus && wide.matches) S.focus = { kind: "chat", office: null, shown: 30, rest: true };
@@ -2141,12 +2180,16 @@ function render(why) {
   // The front desk's tab: drawn again only when what it shows changed, as in the middle.
   const talkFrom = talking ? drawnFrom({ kind: "chat", ...S.chat }) : null;
   floor.classList.toggle("talk", talking);
-  if ((!typingIn(floor) || S.busy) && !(dataOnly && S.tab === "set") && !(dataOnly && talking && talkFrom && talkFrom === floor.drawnFrom)) {
+  if ((!typingIn(floor) || S.busy) && !(dataOnly && S.tab === "set") && !(dataOnly && talking && talkFrom && talkFrom === floor.drawnFrom)) (() => {
+    const floorFrom = S.tab === "needs" ? `needs:${JSON.stringify([S.signIn, S.error, S.pending, S.reminders])}|${needsKey()}`
+      : S.tab === "reports" ? `reports:${JSON.stringify([S.signIn, S.error, S.pending, S.reminders])}|${reportsKey()}` : null;
+    if (dataOnly && floorFrom && floorFrom === floor.tabFrom) return;
+    if (dataOnly && !S.busy && (S.tab === "needs" || S.tab === "reports" || talking) && holdingSelection(floor)) { deferred = true; return; }
     const top = floor.scrollTop;
     // The conversation scrolls on its own: drawn again, it stays where it was, at its end if it was there (or newly opened).
     const was = floor.querySelector("#chatlist"), wasTop = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
     const key = talking ? `chat:${S.chat.office ?? ""}` : "", same = floor.dataset.key === key;
-    floor.dataset.key = key; floor.drawnFrom = talkFrom;
+    floor.dataset.key = key; floor.drawnFrom = talkFrom; floor.tabFrom = floorFrom;
     const notice = S.signIn ? h("div", { class: "banner" }, "這個裝置還沒登入。", h("a", { href: "/login?next=/app" }, "登入"), "後再回來。")
       : S.error ? h("div", { class: "banner" }, `${S.error}，稍後會自動重試。`) : null;
     const v = talking ? viewChat(S.chat, true) : S.tab === "needs" ? viewNeeds() : S.tab === "plan" ? viewPlans() : S.tab === "reports" ? reportsList() : S.tab === "docs" ? DOCS.view() : S.tab === "set" ? viewSettings() : viewBoard();
@@ -2154,23 +2197,43 @@ function render(why) {
     floor.scrollTop = top;
     const now = floor.querySelector("#chatlist");
     if (now) now.scrollTop = atEnd || !same ? now.scrollHeight : wasTop;
-  }
+  })();
 
   const right = $("right");
-  if (!typingIn(right) || S.busy) {
-    const top = right.scrollTop;
-    // Two parts: what waits on a decision of the user's (待辦), and what the routines brought back (回報).
-    right.replaceChildren(
-      h("section", { class: "rsec" }, h("div", { class: "sec" }, "待辦", S.needs.length ? h("b", {}, String(S.needs.length)) : null),
-        ...(S.needs.length ? S.needs.map((n) => needCard(n)) : [h("div", { class: "ro", style: "padding:4px" }, "沒有要你決定的事")])),
-      h("section", { class: "rsec" }, ...reportsList()));
-    right.scrollTop = top;
+  // Two persistent sections (待辦 and 回報), each fingerprinted independently so heartbeats or new reports never wipe a text selection in 待辦.
+  let rn = $("right-needs"), rr = $("right-reports");
+  if (!rn || !rr) {
+    rn = h("section", { class: "rsec", id: "right-needs" });
+    rr = h("section", { class: "rsec", id: "right-reports" });
+    right.replaceChildren(rn, rr);
+  }
+  const nKey = needsKey(), rKey = reportsKey();
+  if ((!typingIn(rn) || S.busy) && !(dataOnly && nKey === rn.drawnFrom)) {
+    if (dataOnly && !S.busy && holdingSelection(rn)) deferred = true;
+    else {
+      const top = right.scrollTop;
+      rn.drawnFrom = nKey;
+      rn.replaceChildren(
+        h("div", { class: "sec" }, "待辦", S.needs.length ? h("b", {}, String(S.needs.length)) : null),
+        ...(S.needs.length ? S.needs.map((n) => needCard(n)) : [h("div", { class: "ro", style: "padding:4px" }, "沒有要你決定的事")]));
+      right.scrollTop = top;
+    }
+  }
+  if ((!typingIn(rr) || S.busy) && !(dataOnly && rKey === rr.drawnFrom)) {
+    if (dataOnly && !S.busy && holdingSelection(rr)) deferred = true;
+    else {
+      const top = right.scrollTop;
+      rr.drawnFrom = rKey;
+      rr.replaceChildren(...reportsList());
+      right.scrollTop = top;
+    }
   }
 
   const fb = $("focusbody");
   if (!(S.focus?.kind === "person" && S.focus.live && !S.focus.talk && S.focus.id === T.id)) closeTerm();
   const from = drawnFrom(S.focus);
-  if (!typingIn(fb) && !(dataOnly && (OWN_DATA.has(S.focus?.kind) || (from && from === fb.drawnFrom))) && !(S.focus?.kind === "doc" && from === fb.drawnFrom)) {
+  if (!typingIn(fb) && !(dataOnly && (OWN_DATA.has(S.focus?.kind) || (from && from === fb.drawnFrom))) && !(S.focus?.kind === "doc" && from === fb.drawnFrom)) (() => {
+    if (dataOnly && !S.busy && holdingSelection(fb)) { deferred = true; return; }
     fb.drawnFrom = from;
     // The plan and the conversation scroll on their own: drawn again, each stays where it was (the conversation at its end if it was there).
     const was = fb.querySelector(".planview, .chat, #screen"), top = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
@@ -2182,7 +2245,8 @@ function render(why) {
     // A person's words and their terminal choose for themselves where they open.
     if (now && (now.id === "turns" || now.id === "screen")) { if (same) now.scrollTop = top; }
     else if (now) now.scrollTop = now.classList.contains("chat") && (atEnd || !same) ? now.scrollHeight : same ? top : 0;
-  }
+  })();
+  pendingRedraw = deferred;
   const opened = !!S.focus;
   $("focus").classList.toggle("open", opened);
   $("app").classList.toggle("reading", (S.focus?.kind === "diff" || S.focus?.kind === "doc") && !phone.matches);
@@ -2200,6 +2264,10 @@ addEventListener("hashchange", () => { const p = planInHash(); if (p) { S.tab = 
 // The clocks tick here, not on the hub.
 setInterval(() => {
   tick(document);
+  for (const el of document.querySelectorAll(".ago[data-at]")) {
+    const next = since(Number(el.dataset.at));
+    if (el.textContent !== next) el.textContent = next;
+  }
   for (const el of document.querySelectorAll(".countdown[data-until]")) el.textContent = leftOf(Number(el.dataset.until));
   const ago = S.lastOk ? Math.round((Date.now() - S.lastOk) / 1000) : null;
   for (const el of document.querySelectorAll(".livetext")) el.textContent = S.error || S.signIn ? "離線" : ago == null ? "連線中…" : ago < 6 || live.open ? "LIVE" : `${ago} 秒前`;

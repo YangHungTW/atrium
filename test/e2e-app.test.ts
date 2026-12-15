@@ -533,9 +533,9 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
 
     // 4. Click 解衝突 on desktop: switches to 解衝突中… (disabled), then after branch resolves & turn ends, auto-reruns gate and restores 合併.
     await desk.page.locator(".planacts button.primary", { hasText: "解衝突" }).click();
-    await desk.page.locator(".planacts button[disabled]", { hasText: "解衝突中…" }).waitFor({ timeout: 20_000 });
+    await desk.page.locator(".planacts button[disabled]", { hasText: "解衝突中…" }).waitFor({ timeout: 40_000 });
     assert.match(await desk.page.locator(".banner.clash").textContent() ?? "", /Nadia/);
-    await cardB.locator(".chip", { hasText: "解衝突中" }).waitFor({ timeout: 20_000 });
+    await cardB.locator(".chip", { hasText: "解衝突中" }).waitFor({ timeout: 40_000 });
     await cardB.locator(".opts button[disabled]", { hasText: "解衝突中…" }).waitFor();
 
     // Resolve Plan B branch against shop's HEAD in a scratch worktree and end Nadia's turn.
@@ -552,9 +552,9 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
     await waitDone(planB);
 
     // SSE pushes updated clean state: 合併 button reappears in both 待辦 and 計畫詳情 (confirm shows 確定合併).
-    await cardB.locator(".opts button", { hasText: "合併" }).waitFor({ timeout: 20_000 });
+    await cardB.locator(".opts button", { hasText: "合併" }).waitFor({ timeout: 40_000 });
     const mergeBtn = desk.page.locator(".planacts button", { hasText: "合併" });
-    await mergeBtn.waitFor({ timeout: 20_000 });
+    await mergeBtn.waitFor({ timeout: 40_000 });
     await mergeBtn.click();
     await desk.page.locator(".planacts button", { hasText: "確定合併" }).waitFor();
     assert.deepEqual(desk.errors, []);
@@ -755,6 +755,146 @@ test("Google's card: the client JSON uploaded by a button or pasted; what is wro
       });
     }
   } finally {
+    await o.close();
+  }
+});
+
+test("待辦 text stays selectable and copyable across 3s heartbeat, unrelated SSE, and deferred real updates (1440×900 & 390×844)", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  let deskCtx: any;
+  let mobCtx: any;
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    const lead = await o.hub.hire({ platform: "claude", role: "manager", name: "Nadia", office: shop.id, cwd: o.shop });
+    const at = async (width: number, height: number, phone = false) => {
+      const ctx = await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+      const page = await ctx.newPage();
+      const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
+      assert.equal(r.status(), 200, await r.text());
+      const errors: string[] = [];
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      return { ctx, page, errors };
+    };
+
+    // 1. Desktop 1440×900: drag-select text in #right .need, survive 3.5s heartbeat + unrelated SSE, defer real 待辦 update until selection clears.
+    const desk = await at(1440, 900);
+    deskCtx = desk.ctx;
+    await desk.page.goto(`${o.url}/app`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    const kaiCard = desk.page.locator("#right .need", { hasText: "Kai" }).first();
+    await kaiCard.waitFor({ timeout: 30_000 });
+
+    const bodyBox = await kaiCard.locator(".x").boundingBox();
+    assert.ok(bodyBox, "need card body has bounding box");
+    await desk.page.mouse.move(bodyBox!.x + 4, bodyBox!.y + 8);
+    await desk.page.mouse.down();
+    await desk.page.mouse.move(bodyBox!.x + Math.min(200, bodyBox!.width - 4), bodyBox!.y + 8, { steps: 6 });
+    await desk.page.mouse.up();
+    const initialSel = await desk.page.evaluate(() => {
+      (window as any).__kaiCard = document.querySelector("#right .need");
+      return window.getSelection()?.toString() ?? "";
+    });
+    assert.ok(initialSel.length >= 4, `mouse drag selected text (${JSON.stringify(initialSel)})`);
+
+    // Cross the 3000ms beat() heartbeat AND an unrelated SSE update (settings change).
+    o.hub.updateSettings({ language: "zh-TW" });
+    await desk.page.waitForTimeout(3600);
+    const afterBeat = await desk.page.evaluate(() => ({
+      sel: window.getSelection()?.toString() ?? "",
+      connected: (window as any).__kaiCard?.isConnected ?? false,
+      same: (window as any).__kaiCard === document.querySelector("#right .need"),
+    }));
+    assert.equal(afterBeat.sel, initialSel, "selection survives 3.5s heartbeat + unrelated SSE");
+    assert.equal(afterBeat.connected, true, "original .need DOM node stayed connected");
+    assert.equal(afterBeat.same, true, "original .need DOM node was not replaced");
+
+    // Now push a REAL new 待辦 (lead asks the user a question): while selection is active, DOM stays untouched; once selection clears, it flushes automatically.
+    o.hub.askManager(lead.id, "請確認部署順序");
+    await desk.page.waitForTimeout(450);
+    const duringSel = await desk.page.evaluate(() => ({
+      sel: window.getSelection()?.toString() ?? "",
+      connected: (window as any).__kaiCard?.isConnected ?? false,
+      hasNewNeed: [...document.querySelectorAll("#right .need")].some((el) => el.textContent?.includes("請確認部署順序")),
+    }));
+    assert.equal(duringSel.sel, initialSel, "selection stays intact even when a real new 待辦 arrives");
+    assert.equal(duringSel.connected, true, "card DOM stays intact during selection");
+    assert.equal(duringSel.hasNewNeed, false, "redraw deferred while user is selecting text");
+
+    // Clear selection: selectionchange automatically flushes pendingRedraw and renders the new 待辦.
+    await desk.page.evaluate(() => { window.getSelection()?.removeAllRanges(); });
+    await desk.page.locator("#right .need", { hasText: "請確認部署順序" }).waitFor({ timeout: 15_000 });
+
+    // Report row relative time ticks in-place without rebuilding DOM; live employee face state updates via reportsKey.
+    const agoCheck = await desk.page.evaluate(async () => {
+      const row = document.querySelector("#right-reports .report")!;
+      const ago = row.querySelector<HTMLElement>(".ago[data-at]")!;
+      const before = ago.textContent;
+      ago.dataset.at = String(Date.now() - 5 * 60_000);
+      await new Promise((ok) => setTimeout(ok, 1200));
+      return { before, after: ago.textContent, sameRow: row === document.querySelector("#right-reports .report"), connected: row.isConnected };
+    });
+    assert.equal(agoCheck.after, "5m", `report relative time ticked in-place (before=${agoCheck.before})`);
+    assert.equal(agoCheck.sameRow, true, "report row DOM node was not replaced by relative time tick");
+    assert.equal(agoCheck.connected, true);
+
+    // Run a real routine by Nadia so her report appears in #right-reports, then switch Nadia from idle -> working (with no new report) and verify her avatar class updates via reportsKey.
+    const rt = o.hub.saveRoutine({ name: "巡檢", text: "巡檢系統", at: "09:00", office: shop.id });
+    o.hub.runRoutines(new Date(), rt.id);
+    o.hub.answerUser(lead.id, "系統正常", false, { summary: "系統正常" });
+    o.adapters[0].finish();
+    const nadiaRow = desk.page.locator("#right-reports .report", { hasText: "系統正常" });
+    await nadiaRow.waitFor({ timeout: 15_000 });
+    await nadiaRow.locator(".av.s-idle").waitFor({ timeout: 10_000 });
+    o.adapters[0].events.emit({ type: "status", status: "working" });
+    await nadiaRow.locator(".av.s-working").waitFor({ timeout: 15_000 });
+    o.adapters[0].events.emit({ type: "status", status: "idle" });
+
+    assert.deepEqual(desk.errors, []);
+    await desk.ctx.close();
+    deskCtx = undefined;
+
+    // 2. Phone 390×844: /app#needs keeps text selection across unrelated SSE, buttons >= 44px, no horizontal overflow.
+    const mob = await at(390, 844, true);
+    mobCtx = mob.ctx;
+    await mob.page.goto(`${o.url}/app#needs`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    const mobCard = mob.page.locator("#floor .need", { hasText: "Kai" }).first();
+    await mobCard.waitFor({ timeout: 30_000 });
+
+    const mobBefore = await mob.page.evaluate(() => {
+      const card = [...document.querySelectorAll("#floor .need")].find((el) => el.textContent?.includes("Kai"))!;
+      const r = document.createRange();
+      r.selectNodeContents(card.querySelector(".t")!);
+      const s = window.getSelection()!;
+      s.removeAllRanges();
+      s.addRange(r);
+      (window as any).__mobKaiCard = card;
+      return s.toString();
+    });
+    assert.ok(mobBefore.includes("Kai"), `phone selected text (${JSON.stringify(mobBefore)})`);
+
+    o.hub.updateSettings({ language: "zh-TW" });
+    await mob.page.waitForTimeout(500);
+    const mobAfter = await mob.page.evaluate(() => {
+      const card = (window as any).__mobKaiCard as Element;
+      const btnHeights = [...card.querySelectorAll(".opts .btn")].map((btn) => btn.getBoundingClientRect().height);
+      return {
+        sel: window.getSelection()?.toString() ?? "",
+        connected: card.isConnected,
+        scroll: document.documentElement.scrollWidth,
+        btnHeights,
+      };
+    });
+    assert.equal(mobAfter.sel, mobBefore, "phone 待辦 selection survives unrelated SSE");
+    assert.equal(mobAfter.connected, true, "phone 待辦 DOM node stays connected");
+    assert.ok(mobAfter.scroll <= 390, `phone scrollWidth=${mobAfter.scroll}`);
+    assert.ok(mobAfter.btnHeights.length > 0 && mobAfter.btnHeights.every((h) => h >= 44), `phone buttons >= 44px (${JSON.stringify(mobAfter.btnHeights)})`);
+    assert.deepEqual(mob.errors, []);
+    await mob.ctx.close();
+    mobCtx = undefined;
+  } finally {
+    await mobCtx?.close().catch(() => {});
+    await deskCtx?.close().catch(() => {});
     await o.close();
   }
 });

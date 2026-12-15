@@ -251,3 +251,36 @@ test("enterToSend: a note of several lines and a phone's keyboard keep Enter a n
   enterToSend(desk.el, () => { sent++; }, { touch: () => false });
   desk.enter(); assert.equal(sent, 1, "touch() false: a desk, Enter sends");
 });
+
+test("ui dom: selectingIn detects non-collapsed selection inside root (including text nodes and cross-node ranges) and ignores collapsed or outside selections", async () => {
+  const savedGet = (globalThis as any).getSelection;
+  try {
+    const { selectingIn } = await import("../src/hub/ui/dom.js");
+    const insideEl = { id: "card" };
+    const textInside = { nodeType: 3, parentNode: insideEl };
+    const outsideEl = { id: "other" };
+    const textOutside = { nodeType: 3, parentNode: outsideEl };
+    // Root only directly contains elements (like older DOM / mocks where text nodes need parentNode fallback).
+    const root = { contains: (n: any) => n === insideEl };
+    const setSel = (sel: any) => { (globalThis as any).getSelection = () => sel; };
+
+    setSel(null);
+    assert.equal(selectingIn(root), false, "no selection");
+    setSel({ isCollapsed: true, rangeCount: 1, anchorNode: textInside, focusNode: textInside });
+    assert.equal(selectingIn(root), false, "collapsed caret");
+    setSel({ isCollapsed: false, rangeCount: 0, anchorNode: textInside, focusNode: textInside });
+    assert.equal(selectingIn(root), false, "zero ranges");
+    setSel({ isCollapsed: false, rangeCount: 1, anchorNode: textInside, focusNode: textInside });
+    assert.equal(selectingIn(root), true, "text node inside root via parentNode");
+    setSel({ isCollapsed: false, rangeCount: 1, anchorNode: insideEl, focusNode: textOutside });
+    assert.equal(selectingIn(root), true, "cross-node selection anchored inside root");
+    setSel({ isCollapsed: false, rangeCount: 1, anchorNode: textOutside, focusNode: textInside });
+    assert.equal(selectingIn(root), true, "cross-node selection focused inside root");
+    setSel({ isCollapsed: false, rangeCount: 1, anchorNode: textOutside, focusNode: outsideEl });
+    assert.equal(selectingIn(root), false, "selection completely outside root");
+    assert.equal(selectingIn(null as any), false, "null root");
+  } finally {
+    if (savedGet === undefined) delete (globalThis as any).getSelection;
+    else (globalThis as any).getSelection = savedGet;
+  }
+});
