@@ -300,6 +300,7 @@ svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start
 .msg .bub > .ro { white-space: normal; overflow-wrap: anywhere; }
 .msg.passed { align-self: center; color: var(--dim); font-size: 12.5px; max-width: 100%; overflow-wrap: anywhere; }
 .msg.relayed { display: flex; flex-direction: column; align-items: center; gap: 6px; } .msg.relayed summary { cursor: pointer; list-style: none; } .msg.relayed summary::-webkit-details-marker { display: none; } .msg.relayed[open] .bub { align-self: stretch; text-align: left; color: var(--text); font-size: 14px; }
+.msg.fold { background: none; border: 1px dashed var(--line2); border-radius: 999px; padding: 4px 14px; min-height: 32px; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; } .msg.fold[aria-expanded="true"] { border-style: solid; }
 .msg .quoted { border-left: 2px solid var(--line2); padding-left: 8px; color: var(--muted); font-size: 12.5px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 /* What agents wrote, as they wrote it (ui/md.js). */
 .md { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; min-width: 0; }
@@ -420,6 +421,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .needs-grid { grid-template-columns: minmax(0, 1fr); }
   .btn { min-height: 44px; }
   .btn.sm { min-height: 40px; }
+  .msg.fold { min-height: 44px; }
   .filechip { max-width: 100%; } .filechip button { min-width: 40px; min-height: 40px; }
   /* Typing (the keyboard is up): the box keeps to a few lines and its files to one row, so the conversation above stays readable. */
   .composer .ro.send { display: none; }
@@ -485,7 +487,7 @@ import { officesUi } from "/ui/offices.js";
 import { modelsUi } from "/ui/models.js";
 import { docsUi } from "/ui/docs.js";
 import { md, answer } from "/ui/md.js";
-import { conversation } from "/ui/talk.js";
+import { conversation, fold } from "/ui/talk.js";
 import { loading } from "/ui/focus.js";
 import { diffUi } from "/ui/diff.js";
 import { logUi } from "/ui/log.js";
@@ -500,6 +502,7 @@ const S = {
   tab: location.hash.slice(1).split("/")[0] || "board", state: null, needs: [], reports: [], unread: 0, more: false, extra: [], dealt: new Map(),
   error: null, signIn: false, quiet: false, open: new Set(), saying: new Set(), busy: null, lastOk: 0,
   chat: { office: null, shown: 30 }, // the front desk's tab, narrower than wide: which office's talk, and how much of it
+  unfolded: new Set(), // the requests of the conversation whose earlier news is opened (fold in ui/talk.js)
   focus: null, // { kind: "person", id, screen } | { kind: "report", id } | { kind: "plan", id, review, back }
   raw: false, steps: false, beats: new Map(), last: new Map(),
 };
@@ -1210,14 +1213,18 @@ function viewChat(f, onFloor = false) {
     },
     relayed: (p) => h("details", { class: "msg passed relayed" }, h("summary", {}, `${p.name} 回報了，前台整理給你 · 看原文`), h("div", { class: "bub" }, answer(p.t.summary ?? ""))),
     going: (p) => h("div", { class: "msg" }, faceFor(p.t), h("button", { class: "bub", type: "button", disabled: !here.has(p.t.assigneeId), onclick: () => openPerson(p.t.assigneeId) }, h("span", { class: "ro" }, `${p.name} · ${p.t.status === "running" ? "處理中…" : "排隊中"}`))),
-    answer: (p) => h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub" }, h("span", { class: "ro" }, `${p.name} · ${dayTime(p.at)}${p.about ? ` · 後續：${p.about}` : ""}`),
+    // Under the request it follows from: which one it is needs no saying.
+    answer: (p) => h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub" }, h("span", { class: "ro" }, `${p.name} · ${dayTime(p.at)}`),
       p.t.summary ? answer(p.t.summary) : h("div", { class: "ro" }, p.t.status === "failed" ? "沒有做完" : "結束了，沒有留下回報"),
       p.t.report?.docs?.length ? h("div", { class: "doccards" }, ...p.t.report.docs.map(DOCS.card)) : null,
       replier.to === p.t.id ? replier.el : ((lead) => h("button", { class: "btn sm", style: "align-self:flex-start", onclick: () => { replier.to = p.t.id; replier.name = lead ?? p.name; render(); replier.area.focus(); replier.el.scrollIntoView({ block: "nearest" }); } }, lead ? `回覆 ${lead}` : "回覆"))(
         // The desk passing on a team's answer: the reply goes to the lead who gave it (the hub sends it there).
         p.t.report?.relayOf ? (st.tasks ?? []).find((x) => x.id === p.t.report.relayOf)?.assigneeName : undefined))),
+    // What came before a request's newest answer, in one row that opens in place (and stays open across redraws).
+    earlier: (p) => h("button", { class: "msg passed fold", type: "button", "data-earlier": p.of, "aria-expanded": String(p.open), onclick: () => { S.unfolded[p.open ? "delete" : "add"](p.of); render(); } },
+      p.open ? `收起更早的 ${p.n} 則進度` : `更早的 ${p.n} 則進度`),
   };
-  const msgs = talk.pieces.map((p) => draw[p.kind](p));
+  const msgs = fold(talk.pieces, { open: S.unfolded, keep: (p) => p.t.id === replier.to }).map((p) => draw[p.kind](p));
   // A choice someone's CLI waits on in their terminal (read off its screen): answered here, its key pressed there.
   const officeName = f.office ? (st.offices ?? []).find((o) => o.id === f.office)?.name : null;
   for (const n of S.needs.filter((n) => n.kind === "waiting" && n.options?.length && (!officeName || n.office === officeName))) {
@@ -1272,7 +1279,7 @@ function drawnFrom(f) {
   // What was said of it and its tags are drawn with it (a page in its frame loads again then).
   if (f?.kind === "doc") { const d = (S.docs?.list ?? []).find((x) => `${x.root ?? x.project}\n${x.path}` === f.id); return JSON.stringify([f.id, f.url, f.err, f.n, f.text !== undefined, f.comments?.length, f.sending, !!d, d?.userTags]); }
   if (f?.kind === "report") return JSON.stringify(allReports().find((x) => x.id === f.id));
-  if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, S.busy, nowLines(), S.needs.filter((n) => n.kind === "waiting").map((n) => [n.id, n.options]), conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
+  if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, S.busy, [...S.unfolded], nowLines(), S.needs.filter((n) => n.kind === "waiting").map((n) => [n.id, n.options]), conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
   return null;
 }
 

@@ -10,8 +10,9 @@ const going = (t) => t.status === "running" || t.status === "queued" || t.status
 /**
  * The conversation with everyone, or with one office (`office`, its id): the latest `shown` requests.
  * `offices`: those there is a conversation with, for choosing one. `more`: there are earlier requests.
- * A piece is { key, kind: "asked" | "passed" | "answer" | "relayed" | "going" | "question", t (its task), at, name, officeId, about? };
- * a question still open (asked of the user, not of a lead) also has `q`, and its `t` names only who asks.
+ * A piece is { key, kind: "asked" | "passed" | "answer" | "relayed" | "going" | "question", t (its task), at, name, officeId, of?, about? };
+ * `of`: the request of the user it follows from (see fold). A question still open (asked of the user, not of a lead)
+ * also has `q`, and its `t` names only who asks; it follows from no request.
  */
 export function conversation(state, { office = null, shown = 30 } = {}) {
   const emps = new Map((state.employees ?? []).map((e) => [e.id, e])), rooms = new Map((state.offices ?? []).map((o) => [o.id, o]));
@@ -28,12 +29,26 @@ export function conversation(state, { office = null, shown = 30 } = {}) {
   const offices = [...new Set(asked.map(officeOf))].map((id) => rooms.get(id)).filter(Boolean).map(({ id, name }) => ({ id, name }));
   const list = asked.filter((t) => !office || officeOf(t) === office).sort((a, b) => a.createdAt - b.createdAt);
 
+  // What the front desk passed on to a lead (a request with no words of the user's own) belongs to the user's request
+  // the desk was on: for sure once its answer came back (the desk's relay names both), before that by when the desk was on it.
+  const shownList = list.slice(-shown), shownIds = new Set(shownList.map((t) => t.id)), relayFor = new Map();
+  for (const t of tasks) if (t.report?.relayOf && t.forTask) relayFor.set(t.report.relayOf, t.forTask);
+  const desk = shownList.filter((t) => OWN.test(t.body ?? "") && (t.assigneeRole ?? holder(t)?.role) === "desk");
+  const rootOf = (t) => {
+    if (OWN.test(t.body ?? "")) return t.id;
+    const sure = relayFor.get(t.id) ?? (after.get(t.id) ?? []).map((f) => relayFor.get(f.id)).find(Boolean);
+    const was = sure ?? desk.filter((q) => q.createdAt <= t.createdAt && (going(q) || t.createdAt <= q.updatedAt)).at(-1)?.id;
+    return was && was !== t.id && shownIds.has(was) ? was : t.id;
+  };
+
   const pieces = [];
-  const add = (kind, t, at, more) => pieces.push({ key: `${kind}:${t.id}`, kind, t, at, name: nameOf(t), officeId: officeOf(t), ...more });
+  let of = null;
+  const add = (kind, t, at, more) => pieces.push({ key: `${kind}:${t.id}`, kind, t, at, name: nameOf(t), officeId: officeOf(t), of, ...more });
   // Who is at work stands at the end, whenever they began.
   // An answer the front desk passed on in its own words is a line here: the desk's words are the answer.
   const reply = (t, about) => (going(t) ? add("going", t, Infinity) : add(t.report?.relayed ? "relayed" : "answer", t, t.updatedAt, about ? { about } : undefined));
-  for (const t of list.slice(-shown)) {
+  for (const t of shownList) {
+    of = rootOf(t);
     if (OWN.test(t.body ?? "")) add("asked", t, t.createdAt, { text: t.body.replace(OWN, "") }); else add("passed", t, t.createdAt);
     // The user's answer to an agent's question is kept as done with no report: nobody answers it.
     if (!(t.replyTo?.kind === "question" && t.status === "done" && !t.summary)) reply(t);
@@ -42,6 +57,7 @@ export function conversation(state, { office = null, shown = 30 } = {}) {
       else if (f.createdBy === "hub") reply(f, t.title);
     }
   }
+  of = null;
   // What an agent asks the user and nobody has answered yet: in the conversation, with its answers as buttons.
   for (const q of state.questions ?? []) {
     const e = emps.get(q.employeeId);
@@ -51,4 +67,34 @@ export function conversation(state, { office = null, shown = 30 } = {}) {
     pieces.push({ key: `question:${q.id}`, kind: "question", q, t: { id: q.id, assigneeId: e.id }, at: q.createdAt, name: e.name, officeId });
   }
   return { offices, more: list.length > shown, pieces: pieces.map((p, i) => [p, i]).sort((a, b) => (a[0].at === b[0].at ? a[1] - b[1] : a[0].at - b[0].at)).map(([p]) => p) };
+}
+
+/** What follows from a request and is news of it: the latest of these, and what came after it, is never folded. */
+const NEWS = new Set(["answer", "relayed"]);
+
+/**
+ * The conversation as it is drawn: each request of the user with all that followed from it under it (its answers,
+ * whom it was passed to, their reports), a request at a time in the order of its latest news, so that the
+ * conversation still ends with what is newest (who is still at work last). Of what followed, the newest answer and
+ * what came after it are shown; two or more before it are one row, { kind: "earlier", key, of, n, open }, followed
+ * by them when its request is in `open`. Never folded: an answer that wants something of the user (report.needs),
+ * who is still at work, and what `keep` names (the answer being replied to).
+ */
+export function fold(pieces, { open = new Set(), keep = () => false } = {}) {
+  const groups = new Map(), rows = [];
+  for (const p of pieces) {
+    if (!p.of) { rows.push({ at: p.at, list: [p] }); continue; }
+    let g = groups.get(p.of);
+    if (!g) groups.set(p.of, (g = { at: -Infinity, list: [] })), rows.push(g);
+    g.list.push(p); g.at = Math.max(g.at, p.at);
+  }
+  return rows.map((g, i) => [g, i]).sort((a, b) => (a[0].at === b[0].at ? a[1] - b[1] : a[0].at - b[0].at)).flatMap(([{ list }]) => {
+    const [head, ...rest] = list, last = rest.findLastIndex((p) => NEWS.has(p.kind));
+    if (!head.of || last < 1) return list;
+    const before = rest.slice(0, last), held = (p) => p.kind === "going" || p.kind === "question" || !!p.t.report?.needs || keep(p);
+    const folded = before.filter((p) => !held(p));
+    if (folded.length < 2) return list;
+    const row = { key: `earlier:${head.of}`, kind: "earlier", of: head.of, n: folded.length, open: open.has(head.of), at: head.at };
+    return row.open ? [head, row, ...rest] : [head, row, ...before.filter(held), ...rest.slice(last)];
+  });
 }

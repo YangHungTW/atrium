@@ -48,7 +48,10 @@ class Fake implements AgentAdapter {
 
 const PASSWORD = "test-password-1";
 
-/** A hub with a project whose worker left a branch waiting, a routine's report that wants an answer, and nothing else. */
+/**
+ * A hub with a project whose worker left a branch waiting, a routine's report that wants an answer, and a request
+ * the front desk answered three times since.
+ */
 async function office() {
   const dir = tmp("atrium-e2e-"), projects = join(dir, "p"), shop = join(projects, "shop");
   mkdirSync(shop, { recursive: true });
@@ -62,6 +65,10 @@ async function office() {
     id: "r1", title: "Routine: 看信", body: "b", createdBy: "routine", status: "done", assigneeId: "gone", assigneeName: "Yusuf", assigneeRole: "post", cwd: "/",
     createdAt: now - 60_000, updatedAt: now - 50_000, summary: "三封新信", report: { routineId: "r1", from: "信箱", summary: "房東問續約", tags: ["信箱"], needs: "回覆房東續約日期" },
   } as any);
+  const desk = { status: "done", assigneeId: "gone-desk", assigneeName: "Dana", assigneeRole: "desk", officeId: "main", cwd: "/" };
+  store.saveTask({ ...desk, id: "q1", title: "修購物車", body: "# Instruction from the user\n修購物車", createdBy: "user", createdAt: now - 40_000, updatedAt: now - 39_000, summary: "交給店的團隊了" } as any);
+  for (const [i, said] of ["還在查", "找到原因了", "修好了，到待辦合併"].entries())
+    store.saveTask({ ...desk, id: `f${i}`, title: `Answer: ${i}`, body: "b", createdBy: "hub", forTask: "q1", createdAt: now - 30_000 + i * 1000, updatedAt: now - 29_500 + i * 1000, summary: said } as any);
   const uploads = new Uploads({ dir: join(dir, "up"), store });
   const hub = new Hub({ store, uploads, projectsRoot: projects, postsRoot: join(dir, "posts"), docsRoot: join(dir, "docs"), hubUrl: "http://x", officeScript: "/dev/null", createAdapter: (p) => new Fake(p) });
   await hub.restore();
@@ -104,6 +111,30 @@ test("/app in a real browser: what is pressed is done, and still so after the pa
       await open("");
       await page.locator("article.need").first().waitFor();
       assert.deepEqual(errors, []);
+    });
+
+    await t.test("前台: a request's earlier news is one row under it; opened, it stays open when the page draws again", async () => {
+      await open("");
+      const row = page.locator("button.fold");
+      await row.waitFor();
+      assert.equal(await row.innerText(), "更早的 3 則進度");
+      const chat = page.locator("#chatlist");
+      assert.equal(await chat.getByText("還在查").count(), 0, "folded");
+      assert.match(await chat.locator(".msg").last().innerText(), /修好了，到待辦合併/, "the newest answer shown, last");
+      await row.click();
+      await chat.getByText("還在查").waitFor();
+      // Drawn again (the reply box opens under the newest answer), and a poll later: still open.
+      await chat.locator(".msg").last().getByRole("button", { name: "回覆" }).click();
+      await page.waitForTimeout(3500);
+      assert.equal(await page.locator("button.fold").innerText(), "收起更早的 3 則進度");
+      assert.equal(await chat.getByText("還在查").count(), 1);
+      // A phone: the front desk's tab, the row a finger high, nothing wider than the screen.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await open("#chat"); await page.reload(); await page.waitForLoadState("networkidle");
+      const box = await page.locator("button.fold").boundingBox();
+      assert.ok(box && box.height >= 44 && box.x >= 0 && box.x + box.width <= 390, JSON.stringify(box));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.getElementById("chatlist")!.scrollWidth <= document.getElementById("chatlist")!.clientWidth));
+      await page.setViewportSize({ width: 1440, height: 900 });
     });
 
     await t.test("待辦: a left worker's branch is deleted after the second press, and stays gone", async () => {

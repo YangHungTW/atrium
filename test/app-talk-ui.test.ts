@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { conversation } from "../src/hub/ui/talk.js";
+import { conversation, fold } from "../src/hub/ui/talk.js";
 import { unfit, nameOf, extOf } from "../src/hub/ui/files.js";
 import { stateView } from "../src/hub/server.ts";
 import { persona } from "../src/hub/persona.ts";
@@ -435,3 +435,76 @@ test("what is signed in on the Mac alone opens there in one press; Google offers
   assert.match(APP, /const away = \(e\) => \(!D\.local && e\.offsite[^\n]*onTheMac\(D\)\)/, "on the directory's cards");
   assert.match(APP, /connAct\("\/api\/connections\/google-client", \{ from: g\.path \}/);
 });
+
+// ---- one request, its news under it: the newest answer shown, what came before it one row ----
+/** A request of the user's to the front desk that went on for a while, with another request between its news. */
+function busyDesk(more: object[] = []) {
+  const desk = { assigneeId: "d", assigneeName: "Dana", assigneeRole: "desk", officeId: "main" };
+  return state([
+    task("q1", { ...desk, body: `${OWN}修購物車`, createdAt: 1, updatedAt: 3, summary: "交給店的團隊了" }),
+    // The desk passed it on to the shop's lead: no words of the user's own; its answer came back through the desk.
+    task("lead", { body: undefined, assigneeName: "Kai", createdAt: 2, updatedAt: 20, summary: "修好了，原因是…", report: { relayed: true } }),
+    task("w", { createdBy: "kai", forTask: "lead", assigneeId: "iris", assigneeName: "Iris", assigneeRole: "worker", createdAt: 4, updatedAt: 9 }),
+    task("q2", { ...desk, body: `${OWN}另一件`, createdAt: 5, updatedAt: 6, summary: "好" }),
+    task("f1", { ...desk, createdBy: "hub", forTask: "q1", createdAt: 7, updatedAt: 8, summary: "還在查" }),
+    task("f2", { ...desk, createdBy: "hub", forTask: "q1", createdAt: 21, updatedAt: 22, summary: "店的團隊修好了，到待辦合併。", report: { relayOf: "lead" } }),
+    ...more,
+  ]);
+}
+const keys = (rows: any[]) => rows.map((p) => p.key);
+
+test("a request's news stands under it, the requests in the order of their latest news: the newest answer shown, what came before it one row", () => {
+  const c = conversation(busyDesk());
+  assert.deepEqual(c.pieces.filter((p: any) => p.of === "q1").map((p: any) => p.key), ["asked:q1", "passed:lead", "answer:q1", "passed:w", "answer:f1", "relayed:lead", "answer:f2"],
+    "what the desk passed on, and whom its lead passed it to, belong to the request the desk was on");
+  assert.deepEqual(keys(fold(c.pieces)), ["asked:q2", "answer:q2", "asked:q1", "earlier:q1", "answer:f2"], "the conversation still ends with the newest");
+  const row: any = fold(c.pieces).find((p: any) => p.kind === "earlier");
+  assert.deepEqual([row.n, row.open], [5, false]);
+  // Opened (the page keeps it in S.unfolded): all of it in its place, the row there to close it again.
+  assert.deepEqual(keys(fold(c.pieces, { open: new Set(["q1"]) })), ["asked:q2", "answer:q2", "asked:q1", "earlier:q1", "passed:lead", "answer:q1", "passed:w", "answer:f1", "relayed:lead", "answer:f2"]);
+  // A single earlier line is not worth a row of its own.
+  assert.deepEqual(keys(fold(conversation(state([task("a", { body: `${OWN}a` }), task("b", { createdBy: "hub", forTask: "a", createdAt: 3, updatedAt: 4 })])).pieces)), ["asked:a", "answer:a", "answer:b"]);
+});
+
+test("the desk's passing-on is tied to its request by the relay once the answer is back, before that by when the desk was on it", () => {
+  // Before the answer: the lead's request was given while the desk was on q1.
+  const early = conversation(state([
+    task("q1", { body: `${OWN}x`, assigneeRole: "desk", assigneeName: "Dana", createdAt: 1, updatedAt: 3 }),
+    task("lead", { body: undefined, createdAt: 2, updatedAt: 2, status: "running" }),
+    task("q2", { body: `${OWN}y`, assigneeRole: "desk", assigneeName: "Dana", createdAt: 5, updatedAt: 6 }),
+    task("other", { body: undefined, createdAt: 9, updatedAt: 9 }),
+  ]));
+  assert.deepEqual(early.pieces.map((p: any) => [p.key, p.of]).filter(([k]: any) => k.startsWith("passed") || k.startsWith("going")),
+    [["passed:lead", "q1"], ["passed:other", "other"], ["going:lead", "q1"]], "given after the desk was done with every request: a request of its own");
+  // The relay says otherwise than the time: the relay wins.
+  const sure = conversation(state([
+    task("q1", { body: `${OWN}x`, assigneeRole: "desk", createdAt: 1, updatedAt: 3 }),
+    task("q2", { body: `${OWN}y`, assigneeRole: "desk", createdAt: 2, updatedAt: 9 }),
+    task("lead", { body: undefined, createdAt: 2.5, updatedAt: 4 }),
+    task("back", { createdBy: "hub", forTask: "q1", assigneeRole: "desk", createdAt: 5, updatedAt: 6, report: { relayOf: "lead" } }),
+  ]));
+  assert.equal(sure.pieces.find((p: any) => p.key === "passed:lead").of, "q1");
+});
+
+test("what wants an answer of the user is never folded; nor who is at work, nor the answer being replied to", () => {
+  const c = conversation(busyDesk([task("f0", { assigneeId: "d", assigneeName: "Dana", assigneeRole: "desk", officeId: "main", createdBy: "hub", forTask: "q1", createdAt: 6.5, updatedAt: 7.5, summary: "要用哪個付款方式？", report: { needs: "選付款方式" } })]));
+  const rows = fold(c.pieces);
+  assert.ok(keys(rows).includes("answer:f0"), "asks the user: shown");
+  assert.deepEqual(keys(rows).slice(-4), ["asked:q1", "earlier:q1", "answer:f0", "answer:f2"]);
+  assert.equal((rows.find((p: any) => p.kind === "earlier") as any).n, 5);
+  assert.ok(keys(fold(c.pieces, { keep: (p: any) => p.t.id === "f1" })).includes("answer:f1"), "the reply box under an earlier answer stays");
+  const working = conversation(busyDesk([task("w2", { createdBy: "kai", forTask: "lead", assigneeId: "bo", assigneeName: "Bo", assigneeRole: "worker", status: "running", createdAt: 10, updatedAt: 10 })]));
+  assert.deepEqual(keys(fold(working.pieces)).slice(-2), ["answer:f2", "going:w2"], "who is still at work stands last, and its request with it");
+});
+
+test("the earlier news opens in place, stays open across the redraws of the poll, and is a finger high on a phone", () => {
+  assert.match(APP, /unfolded: new Set\(\), \/\/ the requests of the conversation whose earlier news is opened/);
+  assert.match(APP, /const msgs = fold\(talk\.pieces, \{ open: S\.unfolded, keep: \(p\) => p\.t\.id === replier\.to \}\)\.map\(\(p\) => draw\[p\.kind\]\(p\)\);/);
+  assert.match(APP, /earlier: \(p\) => h\("button", \{ class: "msg passed fold", type: "button", "data-earlier": p\.of, "aria-expanded": String\(p\.open\), onclick: \(\) => \{ S\.unfolded\[p\.open \? "delete" : "add"\]\(p\.of\); render\(\); \} \}/);
+  assert.match(APP, /`收起更早的 \$\{p\.n\} 則進度` : `更早的 \$\{p\.n\} 則進度`/);
+  // What it is drawn from has it: opened or closed it is drawn again; the poll alone draws nothing again.
+  assert.match(APP, /if \(f\?\.kind === "chat" && S\.state\) return JSON\.stringify\(\[f\.shown, f\.office, S\.busy, \[\.\.\.S\.unfolded\], nowLines\(\)/);
+  assert.match(APP, /\n  \.msg\.fold \{ min-height: 44px; \}\n/);
+  assert.doesNotMatch(APP, /後續：\$\{p\.about\}/, "under its request an answer does not repeat which one it is");
+});
+
