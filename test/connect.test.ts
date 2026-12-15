@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { Connections, impactOf, kinds, reads, widens, type Kind, type Launch, untrusted } from "../src/hub/connect.ts";
 import { tmp } from "./repo.ts";
@@ -403,4 +404,131 @@ test("every service in the catalog and every connection says its category, how i
   assert.match(by["file:far"].offsite.why, /hub's MCP file/);
   // A connection's remote server is still told as before, under `remote`.
   assert.deepEqual(by.notes.remote, { url: "https://mcp.example.com/m", transport: "http", oauth: {} });
+});
+
+/** A server that writes a line to `starts` each time it is started, says its tools after `listMs`, answers `ping` with its pid, and never answers `hang`. */
+function counted(listMs = 0): { script: string; starts: string } {
+  const dir = tmp("atrium-mcp-restart-"), script = join(dir, "server.mjs"), starts = join(dir, "starts");
+  writeFileSync(starts, "");
+  writeFileSync(script, `
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+appendFileSync(${JSON.stringify(starts)}, process.pid + "\\n");
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.id === undefined) return;
+  if (m.method === "initialize") return out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "counted", version: "0" } } });
+  if (m.method === "tools/list") return setTimeout(() => out({ jsonrpc: "2.0", id: m.id, result: { tools: [
+    { name: "ping", description: "Which process answers.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
+    { name: "hang", description: "Never answers.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
+  ] } }), ${listMs});
+  if (m.method === "tools/call" && m.params.name === "ping") return out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "pid " + process.pid } ] } });
+});
+`);
+  return { script, starts };
+}
+
+function restartWorld(callMs = 5000, listMs = 0) {
+  const kept = new Map<string, unknown>(), s = counted(listMs);
+  const store = { get: (k: string) => kept.get(k), set: (k: string, v: unknown) => void kept.set(k, structuredClone(v)) };
+  const c = new Connections({ store, file: () => ({ counted: { command: process.execPath, args: [s.script] } }), kinds: [], callMs });
+  const started = () => readFileSync(s.starts, "utf8").split("\n").filter(Boolean);
+  const alive = (pid: string) => { try { process.kill(Number(pid), 0); return true; } catch { return false; } };
+  return { c, kept, started, alive };
+}
+
+test("restart by force: what runs is killed, a new one started, its tools listed again; off or disconnected it is refused, and nothing starts", async () => {
+  const w = restartWorld(), c = w.c;
+  try {
+    const one = await c.add({ source: "file:counted", everyone: true });
+    c.update(one.id, { tools: ["ping"] });
+    const first = await c.call("main", "counted", "ping", {});
+    assert.equal(w.started().length, 1, "started once, and kept running");
+    const [old] = w.started();
+    assert.equal(first, untrusted(`pid ${old}`));
+
+    // Stopped, started again and its tools listed again.
+    const back = await c.restart(one.id);
+    assert.equal(back.error, undefined);
+    assert.ok(back.checkedAt);
+    assert.deepEqual(back.known.map((t) => t.name), ["ping", "hang"]);
+    assert.equal(w.started().length, 2, "started again");
+    await until(() => !w.alive(old));
+    const now = w.started()[1];
+    assert.notEqual(now, old);
+    assert.equal(await c.call("main", "counted", "ping", {}), untrusted(`pid ${now}`), "answered by the new one");
+    assert.equal(w.started().length, 2, "the new one is used, not started again");
+    // Saved: what the page reads again is what restart said.
+    assert.equal((w.kept.get("connections") as { checkedAt?: number }[])[0].checkedAt, back.checkedAt);
+
+    // Turned off: refused with why, nothing started; disconnected: the same, as with test.
+    c.update(one.id, { enabled: false });
+    await assert.rejects(c.restart(one.id), /^Error: counted is turned off: turn it on first$/);
+    await assert.rejects(c.test(one.id), /counted is turned off: turn it on first/);
+    c.update(one.id, { enabled: true });
+    c.disconnect(one.id);
+    await assert.rejects(c.restart(one.id), /^Error: counted is disconnected: reconnect it first$/);
+    await assert.rejects(c.test(one.id), /counted is disconnected: reconnect it first/);
+    await assert.rejects(c.restart("nope"), /there is no connection "nope"/);
+    assert.equal(w.started().length, 2, "nothing was started for what was refused");
+  } finally { c.close(); }
+});
+
+test("restart pressed again while one goes: the one under way is shared, never stopped by the second; the next press restarts again", async () => {
+  const w = restartWorld(5000, 400), c = w.c;
+  try {
+    const one = await c.add({ source: "file:counted", everyone: true });
+    assert.equal(w.started().length, 1);
+    const a = c.restart(one.id);
+    // Started again, it waits for its tools: the second press comes now, by name.
+    await until(() => w.started().length === 2);
+    const b = c.restart("counted");
+    assert.equal(b, a, "the same restart");
+    assert.equal((await b).error, undefined, "what the first started was not stopped by the second");
+    assert.equal(w.started().length, 2, "started once for both");
+    c.update(one.id, { tools: ["ping"] });
+    assert.equal(await c.call("main", "counted", "ping", {}), untrusted(`pid ${w.started()[1]}`));
+    await c.restart(one.id);
+    assert.equal(w.started().length, 3, "after it ended, a press restarts again");
+  } finally { c.close(); }
+});
+
+test("a server that stops answering: the call that timed out stops it, and the next call starts a new one that answers", async () => {
+  const w = restartWorld(800), c = w.c;
+  try {
+    const one = await c.add({ source: "file:counted", everyone: true });
+    c.update(one.id, { tools: ["ping", "hang"] });
+    const [stuck] = w.started();
+    assert.match(await c.call("main", "counted", "hang", {}), /^counted could not be used: counted did not answer within 1 s$/);
+    await until(() => !w.alive(stuck));
+    assert.equal(await c.call("main", "counted", "ping", {}), untrusted(`pid ${w.started()[1]}`), "a new one, not the stuck one");
+    assert.equal(w.started().length, 2);
+    // What answers is kept running: no new process for the next call.
+    assert.match(await c.call("main", "counted", "ping", {}), /pid /);
+    assert.equal(w.started().length, 2);
+  } finally { c.close(); }
+});
+
+test("a remote server restarted: a 401 keeps it signed out, and what it says back never holds the key it was given", async () => {
+  const KEY = "k-very-secret-77";
+  let answer: { status: number; body: string } = { status: 401, body: "" };
+  const fetch = (async (_url: string, opts: { headers?: Record<string, string> }) => {
+    assert.equal(opts.headers?.["X-Key"], KEY, "the key is sent");
+    return { status: answer.status, headers: { "content-type": "text/plain" }, stream: Readable.from([Buffer.from(answer.body)]) };
+  }) as never;
+  const kept = new Map<string, unknown>();
+  const store = { get: (k: string) => kept.get(k), set: (k: string, v: unknown) => void kept.set(k, structuredClone(v)) };
+  const c = new Connections({ store, file: () => ({}), kinds: [], callMs: 5000, fetch });
+  try {
+    const id = await c.addRemote({ name: "items", url: "https://mcp.example.com/mcp", transport: "http", headers: { "X-Key": KEY } });
+    const signedOut = await c.restart(id);
+    assert.equal(signedOut.authError?.kind, "missing", "said signed out, kept after the restart");
+    assert.match(signedOut.error ?? "", /401/);
+    // It answers with the key it was given: blanked out of what is kept and shown.
+    answer = { status: 500, body: `bad key ${KEY}` };
+    const said = await c.restart(id);
+    assert.match(said.error ?? "", /\[redacted\]/);
+    assert.doesNotMatch(JSON.stringify(c.list) + JSON.stringify([...kept.values()].map((v) => (v as { error?: string }[])?.map?.((x) => x.error))), new RegExp(KEY));
+  } finally { c.close(); }
 });

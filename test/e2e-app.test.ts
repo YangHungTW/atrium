@@ -18,6 +18,7 @@ import { Login } from "../src/hub/login.ts";
 import { Uploads } from "../src/hub/uploads.ts";
 import { Terminals } from "../src/hub/term.ts";
 import { createHubHttpServer } from "../src/hub/server.ts";
+import { Connections, type Kind } from "../src/hub/connect.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
 import { commitAll, git, headOf, tryGit } from "../src/hub/git.ts";
@@ -53,7 +54,27 @@ class Fake implements AgentAdapter {
 const PASSWORD = "test-password-1";
 
 /** A hub with a project whose worker left a branch waiting, a routine's report that wants an answer, and nothing else. */
-async function office(opts: { liveTerm?: boolean; noKai?: boolean } = {}) {
+/** A small MCP server for a connection: it says its tools after `listMs` (a restart is seen going), reads mail, could send it. */
+function mcpServer(dir: string, listMs: number): string {
+  const file = join(dir, "mcp.mjs");
+  writeFileSync(file, `
+import { createInterface } from "node:readline";
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.id === undefined) return;
+  if (m.method === "initialize") return out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "0" } } });
+  if (m.method === "tools/list") return setTimeout(() => out({ jsonrpc: "2.0", id: m.id, result: { tools: [
+    { name: "mail_search", description: "Find mail.", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+    { name: "mail_send", description: "Send a mail.", inputSchema: { type: "object" } },
+  ] } }), ${listMs});
+  if (m.method === "tools/call") return out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "ok" }] } });
+});
+`);
+  return file;
+}
+
+async function office(opts: { liveTerm?: boolean; noKai?: boolean; conns?: boolean } = {}) {
   const dir = tmp("atrium-e2e-"), projects = join(dir, "p"), shop = join(projects, "shop");
   mkdirSync(shop, { recursive: true });
   const g = (...args: string[]) => git(shop, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
@@ -87,11 +108,23 @@ async function office(opts: { liveTerm?: boolean; noKai?: boolean } = {}) {
   const login = new Login(join(dir, "login.json"));
   login.setPassword(PASSWORD);
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ hub, login, uploads, terminals, hosts, hubUrl: "http://127.0.0.1:0", port: 0 });
+  // Connections: one that starts (its tools said after 700 ms) and one that never does.
+  let connections: Connections | undefined;
+  if (opts.conns) {
+    const script = mcpServer(dir, 700);
+    const kinds: Kind[] = [
+      { id: "mail", label: "Fake mail", note: "", fields: [], launch: () => ({ command: process.execPath, args: [script] }) },
+      { id: "broken", label: "Broken", note: "", fields: [], launch: () => ({ command: process.execPath, args: ["-e", "process.exit(3)"] }) },
+    ];
+    connections = new Connections({ store, file: () => ({}), kinds, callMs: 5000 });
+    await connections.add({ source: "kind:mail", name: "mail", everyone: true });
+    await connections.add({ source: "kind:broken", name: "broken", everyone: true });
+  }
+  const server = createHubHttpServer({ hub, login, uploads, terminals, hosts, hubUrl: "http://127.0.0.1:0", port: 0, connections });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(url.slice(7));
-  return { hub, shop, url, store, terminals, adapters, close: () => { terminals.closeAll(); return new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); }); } };
+  return { hub, shop, url, store, terminals, adapters, connections, close: () => { terminals.closeAll(); connections?.close(); return new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); }); } };
 }
 
 let sharedChrome: Promise<any> | undefined;
@@ -394,7 +427,11 @@ test("/app's columns at each width: the front desk the widest, then 待辦, then
   }
 });
 
-test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情/改動, one-click 解衝突 resolves & auto-reruns gate, 390px phone stays clean", async (t) => {
+// Its own time: some 60 steps in two browsers, each through the hub in this process, whose git runs
+// synchronously. Alone it takes about 5 s; in the whole npm test, beside the other files, it was seen
+// to take 305–352 s with every step moving (none stuck), past the 300 s each test is given. Each wait
+// keeps its own limit (20–60 s), so one that truly hangs still fails there.
+test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情/改動, one-click 解衝突 resolves & auto-reruns gate, 390px phone stays clean", { timeout: 600_000 }, async (t) => {
   const o = await office({ noKai: true });
   let deskCtx: any;
   let mobCtx: any;
@@ -785,4 +822,102 @@ test("待辦 text stays selectable and copyable across 3s heartbeat, unrelated S
     await deskCtx?.close().catch(() => {});
     await o.close();
   }
+});
+
+test("a connection restarted by force: 重連 says 重連中… while it goes, then what it came to in the card, kept after a reload; off, why is beside it; a row that does not start has its own 重連 (1440×900 & 390×844)", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ conns: true });
+  const conns = o.connections!, mail = () => conns.list.find((c) => c.name === "mail")!;
+  try {
+    for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+      await t.test(`${width}×${height}`, async () => {
+        const ctx = await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+        try {
+          const page = await ctx.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (e: Error) => errors.push(e.message));
+          // The browser asks for /favicon.ico by itself (the hub has none): not the page's.
+          page.on("console", (m: any) => { if (m.type() === "error" && !/\/favicon\.ico$/.test(m.location()?.url ?? "")) errors.push(`${m.text()} @ ${m.location()?.url}`); });
+          const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
+          assert.equal(r.status(), 200, await r.text());
+          const settings = async () => { await page.goto(`${o.url}/app#set`); await page.waitForLoadState("networkidle"); };
+          const row = (name: string) => page.locator(".setrow.click", { has: page.locator(".lbl", { hasText: new RegExp(`^${name}( · |$)`) }) });
+          const openCard = async () => {
+            await settings();
+            const card = page.locator("#focusbody .planview");
+            if (!(await card.locator("h3", { hasText: "這條連線" }).isVisible())) await row("mail").locator("button", { hasText: "管理" }).click();
+            await card.locator("h3", { hasText: "這條連線" }).waitFor();
+            return card;
+          };
+          const fits = async () => assert.ok(await page.evaluate((w: number) => document.documentElement.scrollWidth <= w, width), "nothing slides sideways");
+
+          // On: 重連 beside 測試; pressed, it says 重連中… and cannot be pressed again; then what it came to, in the card and in sight.
+          const card = await openCard();
+          const before = mail().checkedAt!;
+          const restart = card.getByRole("button", { name: "重連", exact: true });
+          assert.equal(await restart.isEnabled(), true);
+          assert.equal(await card.locator(".whynot").count(), 0, "nothing to say why while it can be pressed");
+          await restart.click();
+          const going = card.getByRole("button", { name: "重連中…" });
+          await going.waitFor();
+          assert.equal(await going.isDisabled(), true, "pressed once only");
+          const said = card.locator(".connsaid.ok");
+          await said.waitFor();
+          assert.equal(await said.textContent(), "重連好了：開了 1/2 個工具");
+          assert.ok(await said.evaluate((e: Element) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; }), "said where it was pressed, in sight");
+          assert.ok(await restart.isEnabled());
+          const after = mail().checkedAt!;
+          assert.ok(after > before, "listed again");
+          if (phone) {
+            for (const btn of await card.locator(".conn .btn.sm:visible").all()) {
+              const h = (await btn.boundingBox())!.height;
+              assert.ok(h >= 44, `${await btn.textContent()}: ${h}px high`);
+            }
+          }
+          await fits();
+
+          // Loaded again: when it was checked is still there.
+          await page.reload(); await page.waitForLoadState("networkidle");
+          const again = await openCard();
+          assert.equal(mail().checkedAt, after);
+          const seen = await page.evaluate(async () => (await (await fetch("/api/connections")).json()).connections.find((c: any) => c.name === "mail").checkedAt);
+          assert.equal(seen, after, "the page reads when it was checked");
+          assert.match(await page.locator("#focusbody .planhead .meta").textContent() ?? "", /檢查/);
+          assert.ok(await again.locator(".conn").first().isVisible());
+
+          // Turned off: 重連 (and 測試) cannot be pressed, and why is said beside them, whole and in sight.
+          conns.update(mail().id, { enabled: false });
+          await page.reload(); await page.waitForLoadState("networkidle");
+          const off = await openCard();
+          assert.equal(await off.getByRole("button", { name: "重連", exact: true }).isDisabled(), true);
+          assert.equal(await off.getByRole("button", { name: "測試", exact: true }).isDisabled(), true);
+          const why = off.locator(".whynot");
+          assert.equal(await why.textContent(), "關著：先打開才能重連");
+          await why.scrollIntoViewIfNeeded();
+          assert.ok(await why.evaluate((e: Element) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth && e.scrollWidth <= e.clientWidth; }), "whole, not cut");
+          await fits();
+          conns.update(mail().id, { enabled: true });
+
+          // The settings' row of one that does not start: 重連 there, and what it came to said on the row, in Chinese.
+          await settings();
+          if (phone && await page.locator("#focusbody .planview").isVisible()) await page.locator("#focus.open .close, #focus.open button[aria-label='關閉']").first().click();
+          const broken = row("broken");
+          await broken.waitFor();
+          assert.equal(await row("mail").getByRole("button", { name: "重連", exact: true }).count(), 0, "one that works has none on its row");
+          await broken.getByRole("button", { name: "重連", exact: true }).click();
+          const note = broken.locator(".connsaid.bad");
+          await note.waitFor();
+          assert.match(await note.textContent() ?? "", /[一-鿿]/, "in Chinese");
+          assert.doesNotMatch(await note.textContent() ?? "", /process exited|did not start/);
+          assert.notEqual(await page.locator("#focusbody .planhead h2").textContent().catch(() => null), "broken", "pressing 重連 on the row does not open it");
+          if (phone) {
+            for (const btn of await broken.locator(".ctl .btn.sm").all()) assert.ok((await btn.boundingBox())!.height >= 44);
+          }
+          await fits();
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
 });

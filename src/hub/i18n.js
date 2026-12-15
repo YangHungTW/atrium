@@ -505,7 +505,12 @@ const I18N = (() => {
     // What the hub says when a change is refused from here, or cannot be made.
     "Opening a connection to more offices or tools is done on the office's own network or on the computer it runs on": "擴大開放要在區網或 Mac 上做。",
     "Reconnecting opens a connection again: that is done on the office's own network or on the computer it runs on": "重新連接會恢復開放範圍，要在區網或 Mac 上做。",
-    "{0} is disconnected: reconnect it first": "{0} 已中斷：請先重新連接。", "{0} is not disconnected": "{0} 沒有中斷。",
+    "{0} is disconnected: reconnect it first": "{0} 已中斷：請先按「恢復連線」。", "{0} is not disconnected": "{0} 沒有中斷。", "{0} is turned off: turn it on first": "{0} 關著：請先打開。",
+    // Why a connection did not start or answer (connect.ts), said on its card after a test or a restart.
+    "it did not start within {#0} s": "{0} 秒內沒有啟動", "it did not say what it offers within {#0} s": "{0} 秒內沒有說它有哪些工具",
+    "it did not answer within {#0} s": "{0} 秒內沒有回應", "it did not say whose it is within {#0} s": "{0} 秒內沒有說是哪個帳號",
+    "{0} did not answer within {#1} s": "{0} 在 {1} 秒內沒有回應", "its connector could not be installed: {0}": "它的連接器裝不起來：{0}",
+    "initialize: process exited": "一啟動就結束了", "there is no connection \"{0}\"": "沒有「{0}」這條連線", "there is nothing to start for {0}": "{0} 沒有可以啟動的程式",
     "{0} is an office of posts and cannot be selected directly. Select each post under it instead.": "「{0}」是職務辦公室，無法直接勾選；請勾選底下的個別職位。",
     "{0} is an office of posts, so selecting it does not grant access to its posts. Select the individual posts instead (you can uncheck it here).": "「{0}」是職務辦公室，勾選它不會開放給底下的職位；請改勾底下的個別職位（可直接取消這個勾選）。",
     "Saving…": "儲存中…",
