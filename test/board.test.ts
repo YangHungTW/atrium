@@ -233,6 +233,9 @@ test("/app, settings: its own tab (the settings, platforms, connections, signing
   assert.match(page, /function viewConn\(f\)/);
   assert.match(page, /function viewAddConn\(f\)/);
   for (const api of ['"/api/connections/update"', '"/api/connections/test"', '"/api/connections/disconnect"', '"/api/connections/reconnect"', '"/api/connections/remove"', '"/api/connections/revoke"', '"/api/connections/signin"', '"/api/connections/signin-cancel"', '"/api/connections/google-client"', "/api/connections/impact?id="]) assert.ok(page.includes(api), api);
+  // Restarting one by force is answered by the hub (POST /api/connections/restart), as test and reconnect are.
+  const serverTs = readFileSync(new URL("../src/hub/server.ts", import.meta.url), "utf8");
+  for (const api of ["remove", "revoke", "test", "restart", "disconnect"]) assert.match(serverTs, new RegExp(`if \\(id === "${api}"\\) (await )?deps\\.connections\\.${api}\\(String\\(body\\.id \\?\\? ""\\)\\);`), api);
   // OAuth comes back to /app
   assert.match(page, /"\/api\/connections\/oauth\/ticket", \{ id: c\.id, back: "app" \}/);
   // a tool that changes things is asked about in place before it is opened; a reading one opens at once

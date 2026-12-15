@@ -505,7 +505,7 @@ const I18N = (() => {
     // What the hub says when a change is refused from here, or cannot be made.
     "Opening a connection to more offices or tools is done on the office's own network or on the computer it runs on": "擴大開放要在區網或 Mac 上做。",
     "Reconnecting opens a connection again: that is done on the office's own network or on the computer it runs on": "重新連接會恢復開放範圍，要在區網或 Mac 上做。",
-    "{0} is disconnected: reconnect it first": "{0} 已中斷：請先重新連接。", "{0} is not disconnected": "{0} 沒有中斷。",
+    "{0} is disconnected: reconnect it first": "{0} 已中斷：請先重新連接。", "{0} is not disconnected": "{0} 沒有中斷。", "{0} is turned off: turn it on first": "{0} 關著：請先打開。",
     "{0} is an office of posts and cannot be selected directly. Select each post under it instead.": "「{0}」是職務辦公室，無法直接勾選；請勾選底下的個別職位。",
     "{0} is an office of posts, so selecting it does not grant access to its posts. Select the individual posts instead (you can uncheck it here).": "「{0}」是職務辦公室，勾選它不會開放給底下的職位；請改勾底下的個別職位（可直接取消這個勾選）。",
     "Saving…": "儲存中…",

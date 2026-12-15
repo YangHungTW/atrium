@@ -233,6 +233,45 @@ test("on the office's own network, signed in: disconnected and reconnected to ex
   } finally { w.close(); }
 });
 
+test("restart by force, signed in: from this network and from outside; off or disconnected it is 400 with why in Chinese; not signed in 401; through a tunnel on this computer 403", async () => {
+  const w = await office(proxiesOf("10.0.1.2"));
+  try {
+    const restart = (q: Omit<Ask, "path" | "body">) => ask(w.server, { ...q, path: "/api/connections/restart", body: { id: w.line.id } });
+    const lan = await restart({ from: PHONE, cookie: w.session });
+    assert.equal(lan.status, 200, JSON.stringify(lan.json));
+    assert.equal(lan.json.local, false);
+    const one = lan.json.connections.find((c: any) => c.id === w.line.id);
+    assert.deepEqual([one.error, one.known.map((t: any) => t.name)], [undefined, ["list_conversations"]]);
+    assert.ok(one.checkedAt);
+    assert.doesNotMatch(JSON.stringify(lan.json), new RegExp(TOKEN));
+    const outside = await restart({ from: TUNNEL, host: OUTSIDE_HOST, cookie: w.session, headers: { "x-forwarded-for": "203.0.113.7", "x-forwarded-proto": "https" } });
+    assert.equal(outside.status, 200);
+    assert.ok(outside.json.connections[0].checkedAt >= one.checkedAt);
+
+    // Not signed in, from anywhere: nothing restarts.
+    const before = w.connections.list[0].checkedAt;
+    assert.equal((await restart({ from: PHONE })).status, 401);
+    assert.equal((await restart({ from: TUNNEL, host: OUTSIDE_HOST, headers: { "x-forwarded-for": "203.0.113.7" } })).status, 401);
+    // A page of another site may not speak for a signed-in one.
+    assert.equal((await restart({ from: PHONE, cookie: w.session, headers: { origin: "http://evil.example" } })).status, 403);
+    assert.equal(w.connections.list[0].checkedAt, before);
+
+    // Off, and then disconnected: refused with why, said in Chinese on the page.
+    I18N.lang = "zh-TW";
+    w.connections.update(w.line.id, { enabled: false });
+    const off = await restart({ from: PHONE, cookie: w.session });
+    assert.equal(off.status, 400);
+    assert.equal(off.json.error, "line is turned off: turn it on first");
+    assert.equal(I18N.tr(off.json.error), "line 關著：請先打開。");
+    w.connections.update(w.line.id, { enabled: true });
+    w.connections.disconnect(w.line.id);
+    const gone = await restart({ from: PHONE, cookie: w.session });
+    assert.equal(gone.status, 400);
+    assert.equal(I18N.tr(gone.json.error), "line 已中斷：請先重新連接。");
+    assert.equal((await ask(w.server, { path: "/api/connections/restart", from: PHONE, cookie: w.session, body: { id: "nope" } })).status, 400);
+  } finally { w.close(); }
+});
+
 test("who would lose a connection is read from anywhere signed in, and never with what signs it in", async () => {
   const w = await office(proxiesOf("10.0.1.2"));
   try {
@@ -277,6 +316,9 @@ test("this computer itself does as before, signed in to nothing", async () => {
     assert.equal(tunnel.json.why, "proxy");
     assert.deepEqual(w.grants(), [w.trading.id]);
     assert.equal((await ask(w.server, { path: "/api/connections/test", from: "127.0.0.1", host, body: { id: w.line.id } })).status, 200);
+    assert.equal((await ask(w.server, { path: "/api/connections/restart", from: "127.0.0.1", host, body: { id: w.line.id } })).status, 200);
+    const restartTunnel = await ask(w.server, { path: "/api/connections/restart", from: "127.0.0.1", host, headers: { "x-forwarded-for": "203.0.113.7" }, body: { id: w.line.id } });
+    assert.deepEqual([restartTunnel.status, restartTunnel.json.why], [403, "proxy"]);
     assert.equal((await ask(w.server, { path: "/api/login/set", from: "127.0.0.1", host, body: {} })).status, 200);
     // A host that is not one of its names is refused as ever, also this computer's address on the network.
     assert.equal((await ask(w.server, { path: "/api/connections", from: "127.0.0.1", host: LAN_HOST })).status, 403);

@@ -1230,6 +1230,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if (id === "remove") await deps.connections.remove(String(body.id ?? ""));
         else if (id === "revoke") await deps.connections.revoke(String(body.id ?? ""));
         else if (id === "test") await deps.connections.test(String(body.id ?? ""));
+        // Restarted by force: what runs for it stopped and started again; one disconnected or turned off is refused (400).
+        else if (id === "restart") await deps.connections.restart(String(body.id ?? ""));
         else if (id === "signin") {
           // Refused before it starts (one under way, nothing to sign in to): said on the page and in the log alike.
           try { deps.connections.signIn(body); } catch (err: any) { console.error(`[sign-in] refused: ${err?.message ?? err}`); throw err; }

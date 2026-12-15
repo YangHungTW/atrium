@@ -957,6 +957,9 @@ function checkName(name: string): void {
   if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)) throw new Error("a connection's name is short: lowercase letters, digits and dashes, at most 40");
 }
 
+/** What did not answer in time: a program that stopped answering is not asked again. */
+class TimedOut extends Error {}
+
 interface Running {
   /** What answers it: a program, a remote server, or the hub itself (Google). */
   proc: JsonRpcProcess | McpHttp | GoogleServer;
@@ -968,6 +971,8 @@ export class Connections {
   #opts: ConnectOptions;
   #all: Connection[];
   #running = new Map<string, Running>();
+  /** A restart under way, by connection: a second press while it goes waits for the same one, never stopping what it just started. */
+  #restarting = new Map<string, Promise<ConnectionView>>();
   /** What was read from 1Password for each connection since the hub started: to blank it out of what the connection says. */
   #read = new Map<string, string[]>();
   #kinds: Kind[];
@@ -1604,11 +1609,40 @@ export class Connections {
 
   /** Start it afresh and ask what it offers. A tool it no longer has is no longer open. */
   async test(id: string): Promise<ConnectionView> {
-    const c = this.#find(id);
+    const c = this.#startable(id);
     this.#stop(c.id);
     await this.#look(c);
     this.#save();
     return this.#view(c);
+  }
+
+  /**
+   * Restart by force (a connection that seems on but is stuck): what runs for it is stopped (its
+   * program killed, its remote client closed, Google answered anew), started again and its tools
+   * listed again. Its sign-in is kept: a remote one that still says 401 is said signed out. Presses
+   * while one goes share it.
+   */
+  restart(id: string): Promise<ConnectionView> {
+    let c: Connection;
+    try { c = this.#startable(id); } catch (err) { return Promise.reject(err); }
+    let going = this.#restarting.get(c.id);
+    if (going) return going;
+    going = (async () => {
+      this.#stop(c.id);
+      await this.#look(c);
+      this.#save();
+      return this.#view(c);
+    })().finally(() => this.#restarting.delete(c.id));
+    this.#restarting.set(c.id, going);
+    return going;
+  }
+
+  /** A connection that may be started from the page: not one disconnected or turned off. */
+  #startable(id: string): Connection {
+    const c = this.#find(id);
+    if (c.disconnected) throw new Error(`${c.name} is disconnected: reconnect it first`);
+    if (!c.enabled) throw new Error(`${c.name} is turned off: turn it on first`);
+    return c;
   }
 
   async #look(c: Connection): Promise<void> {
@@ -1713,7 +1747,7 @@ export class Connections {
 
   #within<T>(p: Promise<T>, what: string, ms = this.#opts.callMs ?? 120_000): Promise<T> {
     let timer: NodeJS.Timeout;
-    return Promise.race([p, new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`${what} within ${Math.round(ms / 1000)} s`)), ms); })]).finally(() => clearTimeout(timer));
+    return Promise.race([p, new Promise<never>((_, no) => { timer = setTimeout(() => no(new TimedOut(`${what} within ${Math.round(ms / 1000)} s`)), ms); })]).finally(() => clearTimeout(timer));
   }
 
   async #start(c: Connection): Promise<Running> {
@@ -1883,8 +1917,9 @@ export class Connections {
     if (!c.tools.includes(tool)) return `Refused: the user has not opened "${tool}" on ${c.name}. Say in your answer what you could not do; do not look for another way to it.`;
     // A remote service's answer, and why it failed, are data from elsewhere: made plain, and marked so for the agent.
     const remote = Boolean(this.#remoteOf(c));
+    let run: Running | undefined;
     try {
-      const run = await this.#start(c);
+      run = await this.#start(c);
       const res = await this.#within(run.proc.request("tools/call", { name: tool, arguments: args && typeof args === "object" ? args : {} }), `${c.name} did not answer`);
       const { text, images } = await partsOf(res, c.source === "kind:line" && LINE_IMAGE_TOOLS.includes(tool));
       const out = text.length > MAX_RESULT ? `${text.slice(0, MAX_RESULT)}\n… (cut: ${text.length - MAX_RESULT} more characters; ask for less at a time)` : text;
@@ -1907,6 +1942,8 @@ export class Connections {
         { type: "text", text: UNTRUSTED_END },
       ] };
     } catch (err: any) {
+      // Stuck: what did not answer is stopped, and the next call starts it again (unless a restart already did).
+      if (err instanceof TimedOut && run && this.#running.get(c.id) === run) this.#stop(c.id);
       // Why it failed may be the remote service's own words (its JSON-RPC error, the body of a 500): made plain and marked, like its answers.
       const scrubbed = this.#scrub(c, String(err?.message ?? err));
       const msg = remote ? plainText(scrubbed) : scrubbed;
