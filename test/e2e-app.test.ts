@@ -50,9 +50,9 @@ const PASSWORD = "test-password-1";
 
 /**
  * A hub with a project whose worker left a branch waiting, a routine's report that wants an answer, and a request
- * the front desk answered three times since.
+ * the front desk answered three times since. `stale.now`: whether its code changed on disk since it started.
  */
-async function office() {
+async function office(stale = { now: false }) {
   const dir = tmp("atrium-e2e-"), projects = join(dir, "p"), shop = join(projects, "shop");
   mkdirSync(shop, { recursive: true });
   const g = (...args: string[]) => git(shop, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
@@ -77,7 +77,7 @@ async function office() {
   const login = new Login(join(dir, "login.json"));
   login.setPassword(PASSWORD);
   const hosts = new Set<string>();
-  const server = createHubHttpServer({ hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0 });
+  const server = createHubHttpServer({ hub, login, uploads, hosts, hubUrl: "http://127.0.0.1:0", port: 0, isStale: () => stale.now });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(url.slice(7));
@@ -98,7 +98,7 @@ async function browser(t: TestContext) {
 test("/app in a real browser: what is pressed is done, and still so after the page is loaded again", async (t) => {
   const b = await browser(t);
   if (!b) return;
-  const o = await office();
+  const stale = { now: false }, o = await office(stale);
   try {
     const page = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
     const errors: string[] = [];
@@ -135,6 +135,29 @@ test("/app in a real browser: what is pressed is done, and still so after the pa
       assert.ok(box && box.height >= 44 && box.x >= 0 && box.x + box.width <= 390, JSON.stringify(box));
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.getElementById("chatlist")!.scrollWidth <= document.getElementById("chatlist")!.clientWidth));
       await page.setViewportSize({ width: 1440, height: 900 });
+    });
+
+    await t.test("the hub's code changed on disk: a line says so on every tab; not restartable from here, it leads to 設定", async () => {
+      await open("");
+      assert.equal(await page.locator("#hubbar .banner").count(), 0, "nothing while the code is the one it runs");
+      stale.now = true;
+      // Loaded again, not only a hash changed: what the hub says is read anew at once.
+      await open("#plan"); await page.reload(); await page.waitForLoadState("networkidle");
+      const bar = page.locator("#hubbar .banner");
+      await bar.getByText("hub 的程式更新了，重啟後才會生效").waitFor();
+      // Started by hand, not by launchd: it says so, and where to go.
+      await bar.getByText("這個 hub 不是由 launchd 啟動的").waitFor();
+      await bar.getByRole("button", { name: "到設定" }).click();
+      await page.locator(".setrow", { has: page.locator(".lbl", { hasText: /^重啟 hub$/ }) }).waitFor();
+      for (const [w, high] of [[390, 844], [1440, 900]]) {
+        await page.setViewportSize({ width: w, height: high });
+        assert.ok(await bar.isVisible(), `seen at ${w}px`);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `nothing wider than the screen at ${w}px`);
+      }
+      stale.now = false;
+      await open(""); await page.reload(); await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator("#hubbar .banner").count(), 0, "gone once the hub runs what is on disk");
     });
 
     await t.test("待辦: a left worker's branch is deleted after the second press, and stays gone", async () => {

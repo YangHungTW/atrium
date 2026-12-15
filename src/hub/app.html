@@ -55,6 +55,9 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .live .led { width: 7px; height: 7px; }
 .banner { padding: 10px 12px; border-radius: 10px; background: var(--wait-card); border: 1px solid var(--wait-line); color: var(--wait); font-size: 13.5px; }
 .banner a { color: inherit; font-weight: 600; }
+/* The hub runs older code than is on disk: a slim line above the floor, on every tab (drawHubBar). */
+#hubbar { flex: none; padding: 8px 12px 0; } #hubbar:empty { display: none; }
+.banner.stale { padding: 6px 10px; display: flex; flex-direction: column; gap: 4px; } .banner.stale .line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; } .banner.stale .line > span { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; } .banner.stale .why { font-size: 12.5px; overflow-wrap: anywhere; }
 .empty { text-align: center; color: var(--dim); padding: 40px 16px; font-size: 13.5px; }
 .empty b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
 .quietbtn { width: 100%; text-align: left; background: transparent; border: 1px dashed var(--line2); border-radius: 10px; padding: 10px 12px; color: var(--muted); font-size: 13px; display: flex; gap: 8px; min-height: 44px; align-items: center; }
@@ -428,7 +431,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .composer:focus-within textarea { max-height: 84px; overflow-y: auto; }
   .composer:focus-within .filetray { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .composer:focus-within .filechip { flex: none; max-width: 60%; min-height: 32px; } .composer:focus-within .filechip small { display: none; } .composer:focus-within .filechip button { min-height: 32px; }
-  body:has(.composer:focus-within) .banner.remind { display: none; }
+  body:has(.composer:focus-within) .banner.remind, .kb-open #hubbar { display: none; }
   #ppush .pushctl > button span { display: none; }
   .phead { gap: 8px; } .phead h1 { min-width: 0; }
 }
@@ -464,7 +467,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   <div class="scrim" id="scrim"></div>
   <header class="phead"><img class="mark" src="/icon.svg" alt="" width="28" height="28"><h1>Atrium</h1><span class="live" id="plive"></span><span id="pcounts"></span><span id="ppush"></span><span id="pacts"></span></header>
   <aside class="nav" id="nav"></aside>
-  <section class="col floor"><div class="col-head" id="floorhead"></div><div class="col-body" id="floor"></div><div id="floordock"></div></section>
+  <section class="col floor"><div class="col-head" id="floorhead"></div><div id="hubbar"></div><div class="col-body" id="floor"></div><div id="floordock"></div></section>
   <section class="col focus" id="focus"><div id="focusbody" style="display:flex;flex-direction:column;flex:1;min-height:0"></div><div id="dock"></div></section>
   <aside class="col right"><div class="col-head" id="righthead"></div><div class="col-body" id="right" style="gap:10px"></div></aside>
   <nav class="tabbar" id="tabbar"></nav>
@@ -1516,17 +1519,46 @@ function viewSettings() {
     row("手機推播", pu ? (pu.on ? `${(pu.subscriptions ?? []).length} 個裝置會收到` : "這個 hub 沒有開推播") : "讀不到", pushCtl()),
     pu?.on && (pu.subscriptions ?? []).length ? (pu.subscriptions ?? []).map((x) => row(deviceName(x.agent) || x.service, x.at ? `${ago(x.at)}加入・${x.service}` : x.service, null)) : null));
 
+  const r = C.restart, { ctl, why } = restartParts();
+  out.push(grp("Hub", row("重啟 hub", r ? `${r.computer}・pid ${r.pid}・${ago(r.startedAt)}啟動` : null, ctl, why)));
+  return [h("div", { class: "setview" }, ...out)];
+}
+/**
+ * Restarting the hub, as 設定 and the banner of old code (hubBar) both offer it: its buttons (asked once in place,
+ * asked again with what it would stop when work is under way), and what is said beside them.
+ */
+function restartParts() {
   const r = C.restart;
-  const restart = C.restarting ? [h("span", { class: "st" }, "重啟中…")]
+  const ctl = C.restarting ? [h("span", { class: "st" }, "重啟中…")]
     : !r ? [h("span", { class: "st" }, "讀不到")]
     : !r.can ? [h("span", { class: "st bad" }, "不能從這裡重啟")]
     : confirmIn(C, "restart", "確定重啟", () => restartHub(false)) ?? confirmIn(C, "force", "還是重啟", () => restartHub(true))
       ?? [h("button", { class: "btn sm danger", onclick: () => askIn(C, "restart") }, "重啟 hub")];
   const im = r?.impact, busy = im ? [im.running.length && `${im.running.length} 件在跑`, im.queued.length && `${im.queued.length} 件排隊`, im.gates.length && `${im.gates.length} 個 gate`, im.terminals && `${im.terminals} 個 terminal 連著`].filter(Boolean) : [];
-  out.push(grp("Hub",
-    row("重啟 hub", r ? `${r.computer}・pid ${r.pid}・${ago(r.startedAt)}啟動` : null, restart,
-      C.sure === "force" ? `還有事在進行：${(C.forceWhy ?? []).join("、") || "見 office"}。重啟會打斷它們。` : C.sure === "restart" ? `程式更新要重啟才生效。agent 會留在各自的 terminal 繼續跑${busy.length ? `；現在 ${busy.join("、")}` : ""}。` : r && !r.can ? (r.why === "not-launchd" ? "這個 hub 不是由 launchd 啟動的，請在啟動它的地方重啟。" : r.why) : null)));
-  return [h("div", { class: "setview" }, ...out)];
+  const why = C.sure === "force" ? `還有事在進行：${(C.forceWhy ?? []).join("、") || "見 office"}。重啟會打斷它們。` : C.sure === "restart" ? `程式更新要重啟才生效。agent 會留在各自的 terminal 繼續跑${busy.length ? `；現在 ${busy.join("、")}` : ""}。` : r && !r.can ? (r.why === "not-launchd" ? "這個 hub 不是由 launchd 啟動的，請在啟動它的地方重啟。" : r.why) : null;
+  return { ctl, why };
+}
+/**
+ * Above the floor, on every tab and width: the hub runs older code than is on disk (hub.stale of /api/state), so what
+ * was merged is not there yet. The restart is 設定's own (restartParts); where it cannot be done from here, it says so and
+ * leads to 設定. Drawn again only when what it shows changes, never on a poll; gone by itself once a new hub answers.
+ */
+let restartAsked = null;
+function drawHubBar() {
+  const bar = $("hubbar"), stale = !!S.state?.hub?.stale && !C.restarting, r = C.restart, boot = S.state?.hub?.bootId;
+  // What it offers is read once it is needed (設定 reads it too), and again from a hub started since.
+  if (stale && !S.signIn && r?.bootId !== boot && restartAsked !== boot) { restartAsked = boot; loadSettings("restart"); }
+  const key = stale ? JSON.stringify([S.signIn, S.tab === "set", r && [r.can, r.why, r.bootId, r.impact], ["restart", "force"].includes(C.sure) && C.sure, C.forceWhy, !!S.busy]) : "";
+  if ((bar.drawnFrom ?? "") === key) return;
+  bar.drawnFrom = key;
+  if (!stale) return bar.replaceChildren();
+  const toSet = S.tab === "set" ? null : h("button", { class: "btn sm", type: "button", onclick: () => go("set") }, "到設定");
+  const say = "hub 的程式更新了，重啟後才會生效";
+  if (S.signIn) return bar.replaceChildren(h("div", { class: "banner stale", role: "status" }, h("span", {}, `${say}。登入後可以在設定裡重啟。`)));
+  const { ctl, why } = restartParts();
+  bar.replaceChildren(h("div", { class: "banner stale", role: "status" },
+    h("div", { class: "line" }, h("span", {}, say), ...(r?.can ? ctl : [toSet].filter(Boolean))),
+    why ? h("div", { class: "why" }, why) : !r ? h("div", { class: "why" }, "讀不到能不能從這裡重啟，到設定看看。") : null));
 }
 
 
@@ -2044,6 +2076,7 @@ function render(why) {
   const b = S.state ? board() : null;
   const dataOnly = why === "data";
   drawNav();
+  drawHubBar();
   fillOffices();
   const titles = { board: "工作中", needs: "待辦", reports: "回報", plan: "計畫", docs: "文件", set: "設定", chat: "前台" };
   $("floorhead").replaceChildren(...[h("h2", {}, titles[S.tab] ?? "工作中"), h("span", { class: "live" }, liveDot()), ...counts(b), S.tab === "board" ? legend() : null].filter(Boolean));

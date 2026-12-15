@@ -508,3 +508,36 @@ test("the earlier news opens in place, stays open across the redraws of the poll
   assert.doesNotMatch(APP, /後續：\$\{p\.about\}/, "under its request an answer does not repeat which one it is");
 });
 
+// ---- the hub runs older code than is on disk: a line says so, and offers 設定's own restart ----
+test("the hub's code changed on disk: a slim line above the floor says so, drawn again only when what it shows changes", () => {
+  assert.match(APP, /<div class="col-head" id="floorhead"><\/div><div id="hubbar"><\/div><div class="col-body" id="floor">/, "above the floor: every tab, phone and wide");
+  assert.match(APP, /  drawNav\(\);\n  drawHubBar\(\);/);
+  assert.match(APP, /\.kb-open #hubbar \{ display: none; \}/, "not over a phone's keyboard");
+  assert.match(APP, /row\("重啟 hub", r \? [^\n]*, ctl, why\)/, "設定 and the line restart the one way");
+  const bar: any = { drawn: 0, kids: [] as any[], replaceChildren(...k: any[]) { this.drawn++; this.kids = k; } };
+  const el = (tag: string, props: any, ...kids: any[]) => ({ tag, props: props ?? {}, kids: kids.flat(Infinity).filter((x) => x != null), get text(): string { return this.kids.map((k: any) => (typeof k === "string" ? k : k.text)).join(""); } });
+  const S: any = { state: { hub: { stale: false, bootId: "b1" } }, tab: "board", signIn: false, busy: null }, C: any = { restart: null, restarting: false, sure: null, forceWhy: null };
+  const loads: string[] = [], gone: string[] = [];
+  const restartParts = () => ({ ctl: [el("button", { class: "btn sm danger" }, "重啟 hub")], why: C.sure === "force" ? `還有事在進行：${C.forceWhy.join("、")}。重啟會打斷它們。` : null });
+  const draw = fn("function drawHubBar()", ["S", "C", "$", "h", "restartParts", "loadSettings", "go", "restartAsked"], S, C, () => bar, el, restartParts, (k: string) => loads.push(k), (t: string) => gone.push(t), null);
+  draw();
+  assert.deepEqual([bar.drawn, loads], [0, []], "nothing to say: nothing drawn, nothing read");
+  S.state = { hub: { stale: true, bootId: "b1" } }; draw();
+  assert.deepEqual(loads, ["restart"], "what the restart would do is read once");
+  assert.match(bar.kids[0].text, /hub 的程式更新了，重啟後才會生效[^]*到設定[^]*讀不到/);
+  const n = bar.drawn; draw(); draw();
+  assert.deepEqual([bar.drawn, loads.length], [n, 1], "the poll with the same news draws nothing again, reads nothing again");
+  C.restart = { can: true, bootId: "b1", impact: { running: [] } }; draw();
+  assert.match(bar.kids[0].text, /重啟 hub/); assert.doesNotMatch(bar.kids[0].text, /到設定/);
+  C.sure = "force"; C.forceWhy = ["修購物車"]; draw();
+  assert.match(bar.kids[0].text, /還有事在進行：修購物車。重啟會打斷它們。/, "what it would stop, as 設定 says it");
+  C.sure = null; C.restart = { can: false, why: "not-launchd", bootId: "b1" }; draw();
+  assert.match(bar.kids[0].text, /到設定/); assert.doesNotMatch(bar.kids[0].text, /重啟 hub$/);
+  S.signIn = true; draw();
+  assert.match(bar.kids[0].text, /登入後可以在設定裡重啟/);
+  // A new hub (restarted here or anywhere): the line goes by itself.
+  S.signIn = false; S.state = { hub: { stale: false, bootId: "b2" } }; draw();
+  assert.deepEqual(bar.kids, []);
+  S.state = { hub: { stale: true, bootId: "b2" } }; draw();
+  assert.deepEqual(loads, ["restart", "restart"], "a hub started since is read again");
+});
