@@ -528,7 +528,7 @@ export interface Report {
   /**
    * It ended without a report and its platform is held to be unable to work for a while, though
    * no usage limit was hit: `signin`, its last words say the account must be signed in again;
-   * `silent`, several turns in a row on it ended within a minute without a word. Routines are
+   * `silent`, several turns in a row on it failed within a minute without a word. Routines are
    * not given to it until `until`, or until a turn on it ends with a report again.
    */
   cannotWork?: { platform: Platform; reason: "signin" | "silent"; until: number };

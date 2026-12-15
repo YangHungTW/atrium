@@ -221,7 +221,7 @@ const VERDICT = /^\W*(pass|fail)(ed|ure|s)?\b/i;
 const MAX_VERIFY_REWORKS = 1;
 /**
  * A platform that cannot work though no limit says until when (signed out; or so many turns in a
- * row on it ended within SILENT_MS without a word) is held off for UNABLE_MS, then tried again.
+ * row on it failed within SILENT_MS without a word) is held off for UNABLE_MS, then tried again.
  */
 const UNABLE_MS = 30 * 60_000, SILENT_TURNS = 3, SILENT_MS = 60_000;
 /** The office that holds every project no other office was given; it always exists. */
@@ -359,7 +359,7 @@ export class Hub {
   #goOn = new Map<string, string>();
   /** The platforms (or specific models on them) whose usage was seen to be used up at the end of a turn, and until when. */
   #spent = new Map<string, { platform: Platform; model?: string; until: number; reason?: "signin" | "silent" }>();
-  /** How many turns in a row on each platform ended at once without a word (SILENT_MS). */
+  /** How many turns in a row on each platform failed at once without a word (SILENT_MS). */
   #silent = new Map<Platform, number>();
   /** What the user has read or dealt with (task ids; "did:" + id for what was to be done): the same on every screen they use. */
   #read: string[] = [];
@@ -4362,6 +4362,7 @@ Do not ask for it again unless something has changed.` });
       const summary = task.summary ?? (last ? `(no report; last words) ${last.slice(0, 3000)}` : undefined);
       // Ended without a report, and its last words say why: the account's usage is used up. Marked on the task, and remembered for the platform while it lasts.
       const used = task.summary === undefined && last ? spent(last) : undefined;
+      const ended = failed; // as the turn itself ended, before what its words make of it
       if (used) {
         failed = true; // however the turn was said to have ended: nothing was done
         task.report = { ...task.report, spent: { platform: e.platform, ...used } };
@@ -4369,14 +4370,14 @@ Do not ask for it again unless something has changed.` });
       }
       // Not a limit, but the account must sign in again: held off the same way, for a while (it says no time).
       const signin = !used && task.summary === undefined && last ? signInNeeded(last) : false;
-      // And whatever the words: turns in a row that end at once with nothing said mean the platform does not work.
-      const silent = !used && !signin && task.summary === undefined && !why && began !== undefined && Date.now() - began < SILENT_MS;
+      // And whatever the words: turns in a row that fail at once with nothing said mean the platform does not work.
+      // Only failed ones: a quick turn that ends normally without a report (a briefing, a handover, a short answer) is ordinary.
+      const silent = ended && !used && !signin && task.summary === undefined && !why && began !== undefined && Date.now() - began < SILENT_MS;
       const n = silent ? (this.#silent.get(e.platform) ?? 0) + 1 : 0;
       if (n && n < SILENT_TURNS) this.#silent.set(e.platform, n);
       else this.#silent.delete(e.platform);
       if (signin || n >= SILENT_TURNS) {
-        // Signed out, nothing was done. Silent, the turn closes as it would have (it may have done its work without a word): only the platform is held off.
-        if (signin) failed = true;
+        failed = true;
         const reason = signin ? "signin" : "silent";
         task.report = { ...task.report, cannotWork: { platform: e.platform, reason, until: this.#unable(e.platform, reason) } };
       } else if (!used && !failed && task.summary !== undefined) this.#spentClear(e.platform, e.model ?? this.#spend.get(e.id)?.model); // it works again

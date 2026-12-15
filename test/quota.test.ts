@@ -352,29 +352,37 @@ test("an account that must sign in again: the run fails saying so, and the routi
   assert.equal(p.mine().skipped, undefined);
 });
 
-test("turns in a row that end at once without a word hold the platform off; a short turn with a report is no such turn and clears it", async () => {
+test("turns in a row that fail at once without a word hold the platform off; quick turns that end normally, with a report or without, never do", async () => {
   const w = company(), p = await post(w);
   const holder = () => w.hub.managerOf(p.o.id)!;
-  const silent = async () => { await p.round(Date.now(), p.routine.id); w.adapters.at(-1)!.stopSaying(""); await tick(); };
-  const answered = async () => { await p.round(Date.now(), p.routine.id); w.hub.answerUser(holder().id, "Nothing new.", true, { summary: "nothing new" }); w.adapters.at(-1)!.stopSaying("done"); await tick(); };
-  // Two silent ones, then one that answers: the count starts over, nothing is held off.
-  await silent(); await silent(); await answered(); await silent(); await silent();
-  assert.equal(p.runs().filter((t) => t.report!.cannotWork).length, 0);
-  // The third in a row: held off, noted on that run; how the run closes is as it was.
-  await silent();
+  const end = (stopReason: string) => { const a = w.adapters.at(-1)!; a.events.emit({ type: "done", stopReason }); a.events.emit({ type: "status", status: "idle" }); };
+  const given = () => p.round(Date.now(), p.routine.id);
+  const failing = async () => { await given(); end("error"); await tick(); };
+  const quiet = async () => { await given(); end("end_turn"); await tick(); }; // a briefing, a handover: ends normally, no report
+  const answered = async () => { await given(); w.hub.answerUser(holder().id, "Nothing new.", true, { summary: "nothing new" }); end("end_turn"); await tick(); };
+  const held = () => p.runs().filter((t) => t.report!.cannotWork).length;
+  // Quick turns without a report that end normally are ordinary: never held off, however many.
+  for (let i = 0; i < 4; i++) await quiet();
+  assert.equal(held(), 0);
+  // Two failed ones, then one that ends normally: the count starts over. The same with an answered one.
+  await failing(); await failing(); await quiet();
+  await failing(); await failing(); await answered();
+  await failing(); await failing();
+  assert.equal(held(), 0);
+  // The third failed one in a row: held off, noted on that run.
+  await failing();
   const third = p.runs().at(-1)!, cw = third.report!.cannotWork!;
+  assert.equal(third.status, "failed");
   assert.equal(cw.reason, "silent");
   assert.equal(cw.platform, "claude");
+  const count = p.runs().length;
   await p.round(cw.until - 60_000);
-  assert.equal(p.runs().length, 6);
+  assert.equal(p.runs().length, count, "not given by the clock meanwhile");
   assert.equal(p.mine().skipped?.reason, "silent");
-  // After the half hour, tried again by the clock.
+  // After the half hour, tried again by the clock; a turn with a report clears what is left.
   await p.round(cw.until + 60_000);
-  assert.equal(p.runs().length, 7);
-  // Then a turn that ends with a report clears whatever is left; many quick answered turns never hold it off.
-  w.hub.answerUser(holder().id, "Nothing new.", true, { summary: "nothing new" }); w.adapters.at(-1)!.stopSaying("done"); await tick();
-  for (let i = 0; i < 4; i++) await answered();
-  assert.equal(p.runs().filter((t) => t.report!.cannotWork).length, 1);
-  await p.round(Date.now() + 31 * 60_000 + 3600_000);
+  assert.equal(p.runs().length, count + 1);
+  w.hub.answerUser(holder().id, "Nothing new.", true, { summary: "nothing new" }); end("end_turn"); await tick();
+  assert.equal(held(), 1);
   assert.equal(p.mine().skipped, undefined);
 });
