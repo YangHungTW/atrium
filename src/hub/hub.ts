@@ -2951,6 +2951,35 @@ export class Hub {
     this.#startGate(plan);
   }
 
+  /**
+   * The user's own words on a stuck plan go to its lead as a task: what to do about it is said
+   * there, and the lead acts with the tools it has (retry_item, cancel_plan). The plan stays stuck
+   * until that changes it.
+   */
+  sayOnStuckPlan(planId: string, text: string): Task {
+    const plan = this.#plans.get(planId);
+    if (!plan || plan.status !== "blocked") throw new Error("this plan is no longer stuck");
+    const clean = String(text ?? "").trim();
+    if (!clean) throw new Error("say what should be done about it");
+    const to = this.#employees.get(plan.proposedBy) ?? this.managerOf(plan.officeId);
+    if (!to) throw new Error(`nobody leads this plan any more: answer "cancel plan", or send an item back from the review page`);
+    const failed = plan.items.filter((i) => i.status === "failed").map((i) => i.id);
+    const gateFailed = plan.gateRun?.status === "failed";
+    return this.assign({
+      assigneeId: to.id, title: `About the stuck plan ${plan.title}: ${clean.split("\n")[0]}`.slice(0, 100), createdBy: "user", forTask: plan.forTask ?? null,
+      body: [
+        `# The user on the stuck plan "${plan.title}"`,
+        `plan_id: ${plan.id}`,
+        failed.length ? `Failed: ${failed.join(", ")}` : "",
+        gateFailed ? `The gate \`${plan.gateRun!.command}\` failed.` : "",
+        ``,
+        clean,
+        ``,
+        `This is the user's decision on the plan you were told is stuck: it comes before what you had in mind for it. Act on it with retry_item(plan_id, item_id, note) (the note carries what the user wants changed; item_id "${GATE_ID}" runs the gate again), assign_task for a fix first, or cancel_plan(plan_id). Only the user can change the gate command: when their words call for another one, tell them with answer_user to answer the card with "gate: <command>". Answer with answer_user only when there is something for them to read or decide.`,
+      ].filter((x, i) => x !== "" || i === 4 || i === 6).join("\n"),
+    });
+  }
+
   /** How a finished task closes: a check item is done only with an explicit PASS. */
   #verdict(task: Task, summary: string | undefined): Pick<Task, "status" | "summary"> {
     if (this.#itemOf(task)?.kind !== "check") return { status: "done", summary };

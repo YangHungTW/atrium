@@ -378,7 +378,8 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
     if (t === "rerun gate") hub.rerunGate(planId);
     else if (/^gate\s*[:：]/.test(t)) hub.rerunGate(planId, text.trim().replace(/^gate\s*[:：]\s*/i, ""));
     else if (t === "cancel plan" || t === "cancel") hub.cancelPlan(planId);
-    else throw new Error(`answer "rerun gate" (or "gate: <command>" to run another), "cancel plan", or send an item back from the review page`);
+    // Anything else is the user's own words on it: the plan's lead gets them and acts.
+    else hub.sayOnStuckPlan(planId, text);
   } else if (need.kind === "referral") {
     const t = text.trim(), pass = APPROVE.includes(t.toLowerCase());
     await hub.resolveReferral(ref, pass, pass ? undefined : t.replace(/^(reject|rejected|退回|不要|no)\s*[:：,，]?\s*/i, ""));
@@ -472,7 +473,7 @@ export function stuckCard(plan: Plan, zh = false): string {
     ...(gate ? [`• 關卡 \`${gate.command}\` 失敗：${(gate.results.at(-1)?.output ?? "").trim().split("\n").slice(-3).join(" / ").slice(0, 300) || "沒有輸出"}`] : []),
     ``,
     `主管已經收到通知，可能已經在處理。審閱頁可以看做了什麼、為什麼失敗，也可以從那裡附上意見把項目退回。`,
-    gate ? `回答 "rerun gate" 重跑關卡（或 "gate: <指令>" 改跑另一個），或 "cancel plan" 取消計畫。` : `回答 "cancel plan" 取消，或是略過這張卡，交給主管處理。`,
+    gate ? `回答 "rerun gate" 重跑關卡（或 "gate: <指令>" 改跑另一個），或 "cancel plan" 取消計畫。其他任何文字都會交給主管，當成你對這個計畫的指示。` : `回答 "cancel plan" 取消，或用自己的話告訴主管要怎麼處理，或是略過這張卡，交給主管處理。`,
   ].join("\n"));
   return clip([
     `Atrium: plan "${plan.title}" is stuck and nothing of it can be landed.`,
@@ -480,7 +481,7 @@ export function stuckCard(plan: Plan, zh = false): string {
     ...(gate ? [`• The gate \`${gate.command}\` failed: ${(gate.results.at(-1)?.output ?? "").trim().split("\n").slice(-3).join(" / ").slice(0, 300) || "no output"}`] : []),
     ``,
     `The manager has been told and may already be on it. Review shows what was done and why it failed; from there an item can be sent back with your comments.`,
-    gate ? `Answer "rerun gate" (or "gate: <command>" to run another one), or "cancel plan".` : `Answer "cancel plan" to stop it, or dismiss this and leave it to the manager.`,
+    gate ? `Answer "rerun gate" (or "gate: <command>" to run another one), or "cancel plan". Anything else goes to the manager as your word on what to do with it.` : `Answer "cancel plan" to stop it, say in your own words what the manager should do with it, or dismiss this and leave it to the manager.`,
   ].join("\n"));
 }
 

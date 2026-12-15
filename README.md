@@ -512,7 +512,8 @@ What keeps a plan from ending quietly short of done.
 **A stuck plan reaches you.** When an item fails or the gate fails, the manager is told, and
 the panel shows a `STUCK` row with what failed and a link to the review page. Answer
 `rerun gate` (or `gate: <command>`), `cancel plan`, send an item back from the review page,
-or dismiss the row and leave it to the manager.
+or dismiss the row and leave it to the manager. Anything else you write there goes to the
+manager as your word on what to do with the plan.
 
 **The office keeps what went wrong.** Every finding on the way is kept with the plan: a
 command of the office that failed, a check that said FAIL, a failed gate, a conflict, an item

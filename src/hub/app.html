@@ -762,7 +762,7 @@ function needCard(n, { full = false } = {}) {
   const isPlanClash = n.kind === "land" && (n.options?.includes("resolve") || /^(Resolving:|解衝突中：)/.test(n.title ?? ""));
   const expanded = S.open.has(n.id) || isPlanClash, saying = S.saying.has(n.id) || full;
   const text = n.body ? [n.around?.[0], n.body, n.around?.[1]].filter(Boolean).join("\n\n") : n.text;
-  const area = h("textarea", { rows: 1, placeholder: n.kind === "plan" ? "退回的理由，或 gate: <指令>" : "用你自己的話回答", "data-need": n.id });
+  const area = h("textarea", { rows: 1, placeholder: n.kind === "plan" ? "退回的理由，或 gate: <指令>" : n.kind === "stuck" ? "告訴主管要怎麼處理" : "用你自己的話回答", "data-need": n.id });
   const send = async (answer) => {
     if (S.busy) return stillSending();
     // Deleting a branch is asked once more, in place: the first press only asks.

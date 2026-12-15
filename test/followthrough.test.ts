@@ -79,7 +79,16 @@ test("a stuck plan is shown to the user, who can run its gate again or cancel it
   assert.match(n.text, /The gate `test -f GATE\.ok` failed/);
   assert.deepEqual(n.options, ["rerun gate", "cancel plan"]);
   assert.equal(n.review, `/review/${p.id}`);
-  await assert.rejects(answerNeed(hub, n.id, "hm"), /answer "rerun gate"/);
+  // The user's own words go to the plan's lead as a task; the plan stays stuck until the lead acts.
+  await answerNeed(hub, n.id, "do not rerun: the notes need a title first");
+  const said = hub.snapshot().tasks.find((t) => /^About the stuck plan Notes/.test(t.title))!;
+  assert.equal(said.assigneeId, p.proposedBy);
+  assert.equal(said.createdBy, "user");
+  assert.match(said.body!, new RegExp(`plan_id: ${p.id}`));
+  assert.match(said.body!, /The gate `test -f GATE\.ok` failed\./);
+  assert.match(said.body!, /do not rerun: the notes need a title first/);
+  assert.equal(p.status, "blocked");
+  await assert.rejects(answerNeed(hub, n.id, "  "), /say what should be done/);
   await answerNeed(hub, n.id, "gate: test -f NOTES.md");
   await until(() => p.status === "done");
   assert.equal(needs(hub).some((x) => x.kind === "stuck"), false);
