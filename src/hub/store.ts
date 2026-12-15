@@ -1,6 +1,6 @@
 // SQLite persistence for employees and tasks (node:sqlite, no dependencies).
 import { closeSync, existsSync, openSync } from "node:fs";
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { privateDatabase } from "./perms.ts";
 import type { Employee, Plan, Question, Said, Spend, Task, UploadRecord } from "../core/types.ts";
 
@@ -15,8 +15,7 @@ export class Store {
     // -shm take its mode), and made so again when an older one is not.
     const file = path !== ":memory:" && !path.startsWith("file:");
     if (file && !existsSync(path)) closeSync(openSync(path, "wx", 0o600));
-    // Loaded here, not imported: Node's warning that SQLite is experimental then comes after the hub's log is set up (log.ts), which leaves it out.
-    this.#db = new (process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")).DatabaseSync(path);
+    this.#db = new DatabaseSync(path);
     if (file) privateDatabase(path, (line) => console.log(line));
     this.#db.exec(`
       CREATE TABLE IF NOT EXISTS employees (

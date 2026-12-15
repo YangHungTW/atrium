@@ -70,7 +70,7 @@ Every line starts with the local time, `2026-12-15 09:05:07 …`; a connection's
 `[connection <name>]`. A message that comes again within 10 minutes is not written again: it is
 counted, and the count is written as the message followed by `(repeated 412 times, the last at
 09:14:59)` when something else is written, every 10 minutes while it keeps coming, once it stops,
-and when the hub stops. Node's warning that SQLite is experimental is left out.
+and when the hub stops. Node's warning that SQLite is experimental is left out of what connections say; the hub's own comes once at start, before the log is set up.
 
 The hub binds to localhost only. On this computer too, what decides (approving, landing,
 merging, the settings, a terminal) and reading the office need your browser signed in; an agent uses

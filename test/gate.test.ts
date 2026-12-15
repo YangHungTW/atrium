@@ -79,9 +79,9 @@ test("Turns: aborted while it waits, a command settles as killed and never start
 
 test("Turns: the time limit counts from when the command starts, not while it waits", async () => {
   const dir = tmp(), turns = new Turns();
-  const first = turns.run(`sleep 0.6`, dir, { timeoutMs: 10_000 });
-  // Waits about 600 ms for its turn, then needs about 300 of its own 500: in time only if the wait is not counted.
-  const second = turns.run(`sleep 0.3; echo ok`, dir, { timeoutMs: 500 });
+  const first = turns.run(`sleep 2.5`, dir, { timeoutMs: 20_000 });
+  // Waits about 2.5 s for its turn, longer than its whole limit of 2 s, then needs a moment of its own: in time only if the wait is not counted.
+  const second = turns.run(`echo ok`, dir, { timeoutMs: 2000 });
   assert.equal((await first).exitCode, 0);
   const r = await second;
   assert.equal(r.timedOut, false);
