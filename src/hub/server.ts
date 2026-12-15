@@ -1396,6 +1396,8 @@ function startMain(): void {
     prices: loadPrices(process.env.ATRIUM_PRICES ? resolve(process.env.ATRIUM_PRICES.replace(/^~(?=\/|$)/, homedir())) : undefined),
     // The manager hires by itself; this is how large it may let the office grow.
     maxWorkers: Number(process.env.ATRIUM_MAX_WORKERS) > 0 ? Number(process.env.ATRIUM_MAX_WORKERS) : undefined,
+    // How many of its own commands (verify, gate, branch check) the hub runs at once: one, unless told otherwise.
+    commandConcurrency: Number(process.env.ATRIUM_COMMAND_CONCURRENCY) > 0 ? Number(process.env.ATRIUM_COMMAND_CONCURRENCY) : undefined,
     checkAccount: ACCOUNTS ? checkAccount : undefined,
     skipSpent: SKIP_SPENT,
     // Agents live in terminals that are the user's to watch and answer, and that outlive the hub.

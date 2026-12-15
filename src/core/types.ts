@@ -379,7 +379,7 @@ export interface PlanItem {
    */
   verify?: string;
   /** The last run of `verify`: `output` is the tail of stdout and stderr. */
-  verifyRun?: { status: "running" | "passed" | "failed"; exitCode: number | null; timedOut: boolean; output: string; at: number };
+  verifyRun?: { status: "running" | "passed" | "failed"; exitCode: number | null; timedOut: boolean; output: string; at: number; queued?: boolean };
   /** How many times the hub sent the item back by itself because `verify` failed. */
   verifyReworks?: number;
 }
@@ -390,6 +390,8 @@ export interface GateRun {
   command: string;
   startedAt: number;
   endedAt?: number;
+  /** Waiting for its turn behind another command the hub runs: nothing of it has started yet. */
+  queued?: boolean;
   /** `output` is the tail of stdout+stderr; `commit` is the plan-branch commit that was tested (worktree mode). */
   results: { dir: string; commit?: string; exitCode: number | null; timedOut: boolean; output: string }[];
 }

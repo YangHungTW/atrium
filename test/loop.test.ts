@@ -82,6 +82,48 @@ test("verify: the hub runs the item's command when the turn ends; only exit 0 ma
   assert.equal(plan.items[0].verifyRun?.exitCode, 0);
 });
 
+test("the hub's own commands take turns: two verifies do not overlap, a queued gate says so, and cancelling it means it never runs", async () => {
+  const dir = tmp("atrium-turns-"), marks = join(dir, "marks");
+  const { hub, adapters } = makeHub();
+  const m = await hub.hire({ platform: "codex", cwd: dir, role: "manager", name: "Nadia" });
+  const w1 = await hub.hire({ platform: "claude", cwd: dir, name: "Mika" });
+  const w2 = await hub.hire({ platform: "claude", cwd: dir, name: "Lena" });
+  const [, mika, lena] = adapters;
+  const mark = (n: string) => `echo start-${n} >> marks; sleep 0.5; echo end-${n} >> marks`;
+  hub.submitPlan(m.id, "Both", [
+    { id: "t1", to: "Mika", title: "One", body: "one", accept: ["ok"], verify: mark("one") },
+    { id: "t2", to: "Lena", title: "Two", body: "two", accept: ["ok"], verify: mark("two") },
+  ]);
+  const plan = hub.snapshot().plans[0];
+  hub.resolvePlan(plan.id, true);
+  hub.reportDone(w1.id, "done"); mika.finish();
+  hub.reportDone(w2.id, "done"); lena.finish();
+  assert.equal(plan.items[0].verifyRun?.queued, undefined, "the first starts at once");
+  assert.equal(plan.items[1].verifyRun?.status, "running", "the page still shows it running");
+  assert.equal(plan.items[1].verifyRun?.queued, true, "and that it waits its turn");
+  await until(() => plan.status === "done");
+  assert.equal(plan.items[1].verifyRun?.queued, undefined);
+  assert.deepEqual(readFileSync(marks, "utf8").trim().split("\n"), ["start-one", "end-one", "start-two", "end-two"]);
+
+  // A gate asked for while a verify runs waits; cancelled meanwhile, it is taken out of the line and never starts.
+  hub.submitPlan(m.id, "Slow", [{ id: "t1", to: "Mika", title: "Slow", body: "slow", accept: ["ok"], verify: mark("three") }]);
+  hub.submitPlan(m.id, "Gated", [{ id: "t1", to: "Lena", title: "Gated", body: "gated", accept: ["ok"] }], "touch gate-ran");
+  const [, slow, gated] = hub.snapshot().plans;
+  hub.resolvePlan(slow.id, true);
+  hub.resolvePlan(gated.id, true);
+  hub.reportDone(w1.id, "done"); mika.finish();
+  hub.reportDone(w2.id, "done"); lena.finish();
+  assert.equal(gated.status, "gating");
+  await until(() => gated.gateRun?.queued === true);
+  hub.cancelPlan(gated.id);
+  assert.equal(gated.gateRun?.status, "cancelled");
+  await until(() => slow.status === "done");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(existsSync(join(dir, "gate-ran")), false, "the cancelled gate never ran");
+  assert.equal(gated.status, "cancelled");
+  assert.equal(gated.gateRun?.queued, undefined);
+});
+
 test("verify: a second failure fails the item with the command's output, and the manager hears", async () => {
   const dir = tmp("atrium-verify-");
   const { hub, adapters } = makeHub();

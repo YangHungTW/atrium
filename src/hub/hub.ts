@@ -22,7 +22,7 @@ import { gateOutdated, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
-import { runCommand, type CommandResult } from "./gate.ts";
+import { runCommand, Turns, type CommandResult } from "./gate.ts";
 import { testChanges, testNote, testsWeakened, type BranchCheck, type BranchReview, type TestChanges } from "./verify.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, folderInside, githubRepoOf, parseRepo, PROJECT_NAME, ProjectError, resolveProject, type Project } from "./projects.ts";
@@ -188,6 +188,8 @@ export interface HubOptions {
   prices?: PriceList;
   /** How many workers the office may hold before the manager can no longer hire by itself (default 8). The user's own hires are not limited. */
   maxWorkers?: number;
+  /** How many of the commands the hub runs itself (verify, gate, branch check) may run at once; the others wait their turn (default 1). */
+  commandConcurrency?: number;
   /**
    * Asks one vendor's CLI whether it is signed in and what its usage limits are (see
    * accounts.ts). Absent: the hub knows nothing about the accounts and shows nothing.
@@ -374,6 +376,8 @@ export class Hub {
   #stopping = new Map<string, number>();
   /** Verify commands that are running, by task id. */
   #verifies = new Map<string, AbortController>();
+  /** Turns at the hub's own commands: full test suites side by side make each other's timing tests fail. */
+  #turns: Turns;
   /** Needs the user put aside; kept so that they stay aside after a restart. */
   #dismissed: Set<string>;
 
@@ -385,6 +389,7 @@ export class Hub {
 
   constructor(opts: HubOptions) {
     this.#opts = opts;
+    this.#turns = new Turns(opts.commandConcurrency ?? 1);
     if (opts.docsRoot) try { mkdirSync(opts.docsRoot, { recursive: true }); } catch {}
     this.docs = new DocShelf({ store: opts.store, ownDir: opts.docsRoot, roots: () => [...this.listProjects().map((p) => ({ name: p.name, path: p.path })), ...this.postFolders.map((f) => ({ name: `職務：${f.name}`, path: f.path }))] });
     this.keys = new Keys(opts.store);
@@ -2000,10 +2005,13 @@ export class Hub {
     const key = `${b.root}\n${b.branch}`, command = b.checkCommand!, root = this.#opts.worktreeRoot;
     if (!root) return;
     this.#checkingBranch = key;
-    const started: BranchCheck = { commit: b.tip!, command, status: "running", startedAt: Date.now() };
+    const started: BranchCheck = { commit: b.tip!, command, status: "running", startedAt: Date.now(), ...(this.#turns.full ? { queued: true } : {}) };
     this.#keepVerify("branchChecks", key, started);
     this.#branchesMoved();
     const path = join(root, `check-${createHash("sha1").update(key).digest("hex").slice(0, 10)}`);
+    // Its checkout is made once its turn has come, not held while it waits.
+    const release = (await this.#turns.take())!;
+    if (started.queued) { delete started.queued; this.#keepVerify("branchChecks", key, started); this.#branchesMoved(); }
     let done: BranchCheck;
     try {
       const commit = scratchWorktree(b.root, path, b.tip!);
@@ -2013,6 +2021,7 @@ export class Hub {
       done = { ...started, status: "failed", exitCode: null, output: `could not run it: ${err?.message ?? err}`, endedAt: Date.now() };
     } finally {
       removeWorktree(b.root, path);
+      release();
       this.#checkingBranch = undefined;
     }
     console.error(`[check] ${b.branch} at ${done.commit.slice(0, 7)}: ${command} → ${done.status}${done.timedOut ? " (time limit)" : ` (exit ${done.exitCode})`}`);
@@ -2682,6 +2691,12 @@ export class Hub {
       const repo = repoOf(dir);
       const path = this.#opts.worktreeRoot && plan?.branch && repo && plan.repos?.includes(repo.root)
         ? join(this.#opts.worktreeRoot, `gate-${plan.id.slice(0, 8)}-${n + 1}`) : undefined;
+      // Its turn first (said on the run while it waits), then the checkout: an abort meanwhile starts nothing.
+      const run = plan?.gateRun?.status === "running" ? plan.gateRun : undefined;
+      if (run && this.#turns.full) { run.queued = true; this.#savePlan(plan!); }
+      const release = await this.#turns.take(opts.signal);
+      if (run?.queued) { delete run.queued; this.#savePlan(plan!); }
+      if (!release) break;
       try {
         const commit = path ? scratchWorktree(repo!.root, path, plan!.branch!) : undefined;
         const r = await runCommand(command, path ? join(path, repo!.prefix) : dir, { timeoutMs: this.#opts.gateTimeoutMs ?? 600_000, signal: opts.signal });
@@ -2690,6 +2705,7 @@ export class Hub {
         if (r.exitCode !== 0) break;
       } finally {
         if (path) removeWorktree(repo!.root, path);
+        release();
       }
     }
     return { passed: results.length > 0 && results.every((r) => r.exitCode === 0), results };
@@ -4312,10 +4328,12 @@ Do not ask for it again unless something has changed.` });
     try { if (desk) commitAll(desk.path, `${item.title}\n\nAtrium plan "${plan.title}", item ${item.id}, by ${e.name} (${PLATFORM_LABEL[e.platform]})`); } catch {}
     const ctl = new AbortController();
     this.#verifies.set(task.id, ctl);
-    item.verifyRun = { status: "running", exitCode: null, timedOut: false, output: "", at: Date.now() };
+    const run: NonNullable<PlanItem["verifyRun"]> = { status: "running", exitCode: null, timedOut: false, output: "", at: Date.now(), ...(this.#turns.full ? { queued: true } : {}) };
+    item.verifyRun = run;
     this.#savePlan(plan);
-    this.#events.emit({ type: "agent", employeeId: e.id, event: { type: "log", message: `the office runs \`${item.verify}\` on ${item.id}` } });
-    void runCommand(item.verify!, dir, { timeoutMs: this.#opts.gateTimeoutMs ?? 600_000, signal: ctl.signal }).then((r) => {
+    this.#events.emit({ type: "agent", employeeId: e.id, event: { type: "log", message: `the office runs \`${item.verify}\` on ${item.id}${run.queued ? " once the command before it is over" : ""}` } });
+    const onStart = () => { if (run.queued && item.verifyRun === run) { delete run.queued; this.#savePlan(plan); } };
+    void this.#turns.run(item.verify!, dir, { timeoutMs: this.#opts.gateTimeoutMs ?? 600_000, signal: ctl.signal, onStart }).then((r) => {
       if (this.#verifies.get(task.id) !== ctl) return;
       this.#verifies.delete(task.id);
       if (ctl.signal.aborted) return; // shutting down
