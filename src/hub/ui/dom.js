@@ -21,3 +21,32 @@ export const typingIn = (root) => {
   const a = document.activeElement;
   return !!a && (a.tagName === "TEXTAREA" || a.tagName === "SELECT" || (a.tagName === "INPUT" && !NOT_TYPING.has(String(a.type).toLowerCase()))) && root.contains(a);
 };
+
+/**
+ * Enter sends what is written in `el`; Shift+Enter or Alt+Enter starts a new line; Cmd/Ctrl+Enter sends
+ * everywhere. `multiline` (a note of several lines) and `touch()` (a phone's keyboard, which has no Shift)
+ * keep Enter a new line: the button sends there. An Enter that picks a word in an input method
+ * (注音, 倉頡, 拼音) never sends: not while composing (composing, isComposing, keyCode 229), and not the
+ * one macOS Safari fires just after compositionend, in the same task or within 50ms of it. Only that one
+ * Enter is held: the next is sent, and so is one after anything typed since.
+ */
+export function enterToSend(el, onSend, { multiline = false, touch, now = () => performance.now() } = {}) {
+  let composing = false, justComposed = false, endedAt = 0;
+  const touching = () => typeof touch === "function" && !!touch();
+  el.enterKeyHint = multiline || touching() ? "enter" : "send";
+  el.addEventListener("compositionstart", () => { composing = true; });
+  el.addEventListener("compositionend", () => {
+    composing = false; justComposed = true; endedAt = now();
+    setTimeout(() => { justComposed = false; }, 0);
+  });
+  el.addEventListener("input", (e) => { if (!composing && !e.isComposing) endedAt = 0; });
+  el.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.defaultPrevented) { if (!composing && !e.isComposing) endedAt = 0; return; }
+    if (composing || e.isComposing || e.keyCode === 229) return;
+    if (justComposed || (endedAt > 0 && now() - endedAt < 50)) { justComposed = false; endedAt = 0; return; }
+    if (e.metaKey || e.ctrlKey) { e.preventDefault(); onSend(); return; }
+    if (e.shiftKey || e.altKey || multiline || touching()) return;
+    e.preventDefault();
+    onSend();
+  });
+}

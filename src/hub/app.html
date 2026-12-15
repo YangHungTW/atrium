@@ -489,7 +489,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 <script src="/i18n.js"></script>
 <script type="module">
 import { buildBoard } from "/ui/board-model.js";
-import { h, typingIn } from "/ui/dom.js";
+import { h, typingIn, enterToSend } from "/ui/dom.js";
 import { tr } from "/ui/i18n.js";
 import { face, tagClass, platformTitle, PLATFORMS } from "/ui/avatar.js";
 import { kindOf, answerLabel, needTitle, clock, DANGER, URGENT } from "/ui/needs.js";
@@ -567,6 +567,8 @@ function letGoOfBox(doc, small) {
   doc.addEventListener("click", (e) => { const el = typing(); if (el && small() && !takes(e.target)) el.blur(); }, true);
 }
 letGoOfBox(document, () => phone.matches || matchMedia("(pointer: coarse)").matches);
+/** A phone, or a screen under a finger: its keyboard has no Shift+Enter, so Enter there starts a new line. */
+const touchy = () => phone.matches || matchMedia("(pointer: coarse)").matches;
 
 // ---- icons: line drawings of our own, in the colour of their text ----
 const NS = "http://www.w3.org/2000/svg";
@@ -757,6 +759,7 @@ function needCard(n, { full = false } = {}) {
     finally { S.busy = null; S.busyWith = null; }
     await load();
   };
+  enterToSend(area, () => area.value.trim() && send(area.value.trim()), { touch: touchy });
   const long = text && (text.length > 140 || text.split("\n").length > 3), stacked = n.kind === "question" || n.kind === "waiting";
   return h("article", { class: `need${URGENT.has(n.kind) ? " urgent" : ""}` },
     h("div", { class: "top" }, h("span", { class: `chip ${cls}` }, label), h("span", { class: "office" }, n.office || ""), n.since ? h("span", { class: "ro" }, h("b", { class: "tick", "data-since": n.since }, clock(n.since))) : null),
@@ -889,14 +892,14 @@ function messageBox({ cls, placeholder, label, ic, rest = [], post }) {
     render();
   };
   btn.addEventListener("click", send);
-  area.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } });
+  enterToSend(area, send, { touch: touchy });
   el.append(area, files.tray, h("div", { class: "row" }, files.button, ...rest, btn));
   return { el, area, files };
 }
 const composer = (() => {
   const sel = h("select", { "aria-label": "交給誰" });
   const box = messageBox({
-    cls: "composer", placeholder: "說一件要做的事…", label: "交辦", ic: I.ask, rest: [h("label", { class: "to" }, h("span", {}, "交給"), sel), h("span", { class: "ro send" }, h("span", { class: "kbd" }, "⌘↵"), " 送出")],
+    cls: "composer", placeholder: "說一件要做的事…", label: "交辦", ic: I.ask, rest: [h("label", { class: "to" }, h("span", {}, "交給"), sel), h("span", { class: "ro send" }, h("span", { class: "kbd" }, "↵"), " 送出 · ", h("span", { class: "kbd" }, "⇧↵"), " 換行")],
     post: async (text, attachmentIds) => { await api("/api/instruct", { text, office: sel.value || undefined, attachmentIds }); toast("交辦出去了"); load(); },
   });
   return { ...box, sel };
@@ -1087,7 +1090,7 @@ function viewPerson(f) {
     const text = say.value.trim(); if (!text) { say.focus(); return; }
     try { await api("/api/say", { employeeId: m.id, text }); say.value = ""; toast(`跟 ${m.name} 說了`); if (f.talk) pollScreen(); } catch (e) { toast(e.message); }
   };
-  say.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); talk(); } });
+  enterToSend(say, talk, { touch: touchy });
   const stop = async () => { try { await api("/api/interrupt", { employeeId: m.id }); toast(`請 ${m.name} 停下來了`); } catch (e) { toast(e.message); } };
   const kept = f.talk ? $("turns") : $("screen"), keep = kept?.dataset.who === m.id ? kept : null;
   const scr = f.talk ? keep ?? h("div", { class: "chat", id: "turns", "data-who": m.id, tabindex: "0", "aria-label": `和 ${m.name} 的往來` }, loading()) : f.live ? termFor(m.id) : keep ?? h("pre", { class: "screen", id: "screen", "data-who": m.id, tabindex: "0", "aria-label": `${m.name} 的 terminal` }, "讀取中…");
@@ -1170,13 +1173,16 @@ function viewPlan(f) {
       ...i.checks.map((c) => h("span", {}, `${c.id} ${ITEM_ST[c.status]?.[1] ?? c.status}`))].filter(Boolean);
     const backing = f.back === i.id;
     const note = backing ? h("textarea", { rows: 2, placeholder: `要 ${i.to} 改什麼…`, id: "backnote" }) : null;
+    const sendBack = () => { const text = note.value.trim(); if (!text) return note.focus(); f.back = null; planAct("/api/revise", { planId: p.id, itemId: i.id, note: text }, `#${i.id} 退回給 ${i.to} 了`); };
+    // Several lines, as a note to whoever did it: Enter starts a new one, Cmd/Ctrl+Enter sends.
+    if (note) enterToSend(note, sendBack, { multiline: true });
     return h("div", { class: "item", "data-item": i.id },
       h("span", { class: "n" }, `#${i.id}`), h("span", { class: "tt" }, i.title),
       i.canRevise && !backing ? h("button", { class: "btn sm", onclick: () => { f.back = i.id; render(); $("backnote")?.focus(); } }, "退回") : h("span"),
       h("div", { class: "ev" }, ev),
       i.summary ? h("div", { class: `sum${f.openItems?.has(i.id) ? "" : " fold"}`, title: f.openItems?.has(i.id) ? "" : "點一下看全部", onclick: () => { (f.openItems ??= new Set()).has(i.id) ? f.openItems.delete(i.id) : f.openItems.add(i.id); render(); } }, i.summary) : null,
       backing ? h("div", { class: "back" }, note,
-        h("button", { class: "btn sm primary", onclick: () => { const text = $("backnote").value.trim(); if (!text) return $("backnote").focus(); f.back = null; planAct("/api/revise", { planId: p.id, itemId: i.id, note: text }, `#${i.id} 退回給 ${i.to} 了`); } }, "送出"),
+        h("button", { class: "btn sm primary", onclick: sendBack }, "送出"),
         h("button", { class: "btn sm", onclick: () => { f.back = null; render(); } }, "取消")) : null);
   };
   const files = v.whole.flatMap((w) => w.files.map((x) => ({ ...x, repo: w.repo, clean: w.clean })));
@@ -1247,6 +1253,7 @@ function viewChat(f, onFloor = false) {
         finally { S.busy = null; }
         await load();
       };
+      enterToSend(say, () => send(say.value), { touch: touchy });
       return h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub ask" }, h("span", { class: "ro" }, `${p.name} ${p.terminal ? "在終端機裡等你選" : "問你"} · ${dayTime(p.at)}`), p.terminal ? h("div", { class: "txt" }, p.q.text) : md(p.q.text),
         p.q.options?.length ? h("div", { class: "choices" }, ...p.q.options.map((o) => h("button", { class: "btn sm choice", disabled: !!S.busy, onclick: () => send(o) }, o))) : null,
         // A terminal takes only one of its own answers.
@@ -1653,7 +1660,7 @@ const connTag = (c) => c.disconnected ? h("span", { class: "st" }, "中斷了") 
   : c.authError ? h("span", { class: "st bad" }, "登出了") : c.error ? h("span", { class: "st bad" }, "啟動不了")
   : c.remote?.oauth && !c.signedIn ? h("span", { class: "st bad" }, "還沒授權") : h("span", { class: "st ok" }, "開著");
 const MODELS = modelsUi({ S, C, render, api, busyDo, toast, loadSettings });
-const DOCS = docsUi({ S, render, closeBtn, toast, icon, I, api });
+const DOCS = docsUi({ S, render, closeBtn, toast, icon, I, api, touch: touchy });
 const PAGE = { models: MODELS, S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), openReport, go, sw, stepper, ago, openMemory: (id) => W.openMemory(id), openRoutine: (id) => W.openRoutine(id), openNewRoutine: (id) => W.openNewRoutine(id) };
 const L = library({ ...PAGE, toast }), W = duties(PAGE), O = officesUi({ ...PAGE, toast }), G = logUi({ ...PAGE, setSetting, toast }), D = diffUi({ ...PAGE, planAct, reread: () => fetchPlan(), openPlan }), OWN_VIEWS = { ...L.views, ...W.views, ...O.views, ...G.views };
 /** The focus views drawn from what the settings read, not from the office's state. */
