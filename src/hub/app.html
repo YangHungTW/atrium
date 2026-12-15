@@ -2191,23 +2191,20 @@ function render(why) {
   const fb = $("focusbody");
   if (!(S.focus?.kind === "person" && S.focus.live && !S.focus.talk && S.focus.id === T.id)) closeTerm();
   const from = drawnFrom(S.focus);
-  if (!typingIn(fb) && !(dataOnly && (OWN_DATA.has(S.focus?.kind) || (from && from === fb.drawnFrom))) && !(S.focus?.kind === "doc" && from === fb.drawnFrom)) {
-    if (dataOnly && !S.busy && holdingSelection(fb)) {
-      deferred = true;
-    } else {
-      fb.drawnFrom = from;
-      // The plan and the conversation scroll on their own: drawn again, each stays where it was (the conversation at its end if it was there).
-      const was = fb.querySelector(".planview, .chat, #screen"), top = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
-      const key = S.focus ? `${S.focus.kind}:${S.focus.id ?? S.focus.office ?? ""}:${S.focus.talk ?? ""}` : "", same = fb.dataset.key === key;
-      fb.dataset.key = key;
-      fb.replaceChildren(...viewFocus().flat(Infinity).filter((x) => x != null && x !== false)); // null would be written out as a word
-      drawScreen(); drawTurns();
-      const now = fb.querySelector(".planview, .chat, #screen");
-      // A person's words and their terminal choose for themselves where they open.
-      if (now && (now.id === "turns" || now.id === "screen")) { if (same) now.scrollTop = top; }
-      else if (now) now.scrollTop = now.classList.contains("chat") && (atEnd || !same) ? now.scrollHeight : same ? top : 0;
-    }
-  }
+  if (!typingIn(fb) && !(dataOnly && (OWN_DATA.has(S.focus?.kind) || (from && from === fb.drawnFrom))) && !(S.focus?.kind === "doc" && from === fb.drawnFrom)) (() => {
+    if (dataOnly && !S.busy && holdingSelection(fb)) { deferred = true; return; }
+    fb.drawnFrom = from;
+    // The plan and the conversation scroll on their own: drawn again, each stays where it was (the conversation at its end if it was there).
+    const was = fb.querySelector(".planview, .chat, #screen"), top = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
+    const key = S.focus ? `${S.focus.kind}:${S.focus.id ?? S.focus.office ?? ""}:${S.focus.talk ?? ""}` : "", same = fb.dataset.key === key;
+    fb.dataset.key = key;
+    fb.replaceChildren(...viewFocus().flat(Infinity).filter((x) => x != null && x !== false)); // null would be written out as a word
+    drawScreen(); drawTurns();
+    const now = fb.querySelector(".planview, .chat, #screen");
+    // A person's words and their terminal choose for themselves where they open.
+    if (now && (now.id === "turns" || now.id === "screen")) { if (same) now.scrollTop = top; }
+    else if (now) now.scrollTop = now.classList.contains("chat") && (atEnd || !same) ? now.scrollHeight : same ? top : 0;
+  })();
   pendingRedraw = deferred;
   const opened = !!S.focus;
   $("focus").classList.toggle("open", opened);

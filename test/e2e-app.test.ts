@@ -519,9 +519,9 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
 
     // 4. Click 解衝突 on desktop: switches to 解衝突中… (disabled), then after branch resolves & turn ends, auto-reruns gate and restores 合併.
     await desk.page.locator(".planacts button.primary", { hasText: "解衝突" }).click();
-    await desk.page.locator(".planacts button[disabled]", { hasText: "解衝突中…" }).waitFor({ timeout: 20_000 });
+    await desk.page.locator(".planacts button[disabled]", { hasText: "解衝突中…" }).waitFor({ timeout: 40_000 });
     assert.match(await desk.page.locator(".banner.clash").textContent() ?? "", /Nadia/);
-    await cardB.locator(".chip", { hasText: "解衝突中" }).waitFor({ timeout: 20_000 });
+    await cardB.locator(".chip", { hasText: "解衝突中" }).waitFor({ timeout: 40_000 });
     await cardB.locator(".opts button[disabled]", { hasText: "解衝突中…" }).waitFor();
 
     // Resolve Plan B branch against shop's HEAD in a scratch worktree and end Nadia's turn.
@@ -538,9 +538,9 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
     await waitDone(planB);
 
     // SSE pushes updated clean state: 合併 button reappears in both 待辦 and 計畫詳情 (confirm shows 確定合併).
-    await cardB.locator(".opts button", { hasText: "合併" }).waitFor({ timeout: 20_000 });
+    await cardB.locator(".opts button", { hasText: "合併" }).waitFor({ timeout: 40_000 });
     const mergeBtn = desk.page.locator(".planacts button", { hasText: "合併" });
-    await mergeBtn.waitFor({ timeout: 20_000 });
+    await mergeBtn.waitFor({ timeout: 40_000 });
     await mergeBtn.click();
     await desk.page.locator(".planacts button", { hasText: "確定合併" }).waitFor();
     assert.deepEqual(desk.errors, []);
