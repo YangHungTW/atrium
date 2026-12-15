@@ -292,8 +292,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       reply({ protocolVersion: msg.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "office", version: "0.0.1" } });
       break;
     case "tools/list":
-      // The office tools never touch the agent's files or machine. Said so, Claude Code runs them
-      // in plan mode without a question (allow rules do not reach MCP tools there).
+      // The office tools never touch the agent's files or machine: said so, a client that asks
+      // before whatever is not read-only (and has no rule for them) does not ask about these.
       reply({ tools: TOOLS.map((t) => ({ ...t, annotations: { readOnlyHint: true } })) });
       break;
     case "tools/call": {

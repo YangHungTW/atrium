@@ -6,8 +6,11 @@ import { emitter } from "../src/adapters/jsonrpc.ts";
 import { answerNeed, inQuiet, needs, pending, pendingView, reminder, Reminders, type Need } from "../src/hub/needs.ts";
 import { defaultSettings, loadSettings, mergeSettings } from "../src/hub/settings.ts";
 import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { commitAll, git } from "../src/hub/git.ts";
+import { makeRepo, tmp } from "./repo.ts";
 
 class Fake implements AgentAdapter {
   platform: Platform;
@@ -254,4 +257,60 @@ test("replying to an open question in the conversation answers it; one answered 
   await new Promise((r) => setTimeout(r, 20));
   assert.match(adapters[0].prompts.at(-1)!, /# Replying to\nThe user is replying to Mori's question of [\s\S]*# Instruction from the user\nmake it 5433/);
   await assert.rejects(hub.instructReply("x", { question: "never-asked" }), /no question never-asked/);
+});
+
+test("land card priority: nothingToLand > resolving > conflicts > gateOutdated > land", async () => {
+  const root = makeRepo();
+  const adapters: Fake[] = [];
+  const hub = new Hub({
+    store: new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", worktreeRoot: tmp("atrium-wt-"),
+    createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; },
+  });
+  hub.updateSettings({ independentChecks: false, language: "zh-TW" });
+  const m = await hub.hire({ platform: "claude", cwd: root, role: "manager", name: "Mori" });
+  const w = await hub.hire({ platform: "codex", cwd: root, name: "Kai" });
+  hub.submitPlan(m.id, "排序測試", [{ id: "t1", to: "Kai", title: "Edit", body: "Edit", accept: ["ok"] }], "true");
+  const plan = hub.snapshot().plans[0];
+  hub.resolvePlan(plan.id, true);
+  writeFileSync(join(w.worktree!, "README.md"), "# Plan edit\n");
+  hub.reportDone(w.id, "done");
+  adapters[1].events.emit({ type: "done", stopReason: "end_turn" });
+  adapters[1].events.emit({ type: "status", status: "idle" });
+  for (const end = Date.now() + 30_000; plan.status !== "done";) {
+    if (Date.now() > end) throw new Error("gate timeout");
+    await new Promise((r) => setTimeout(r, 15));
+  }
+
+  // 1. Clean + valid gate -> land
+  let card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
+  assert.deepEqual(card.options, ["land"]);
+  assert.match(card.title, /^合併計畫：/);
+
+  // 2. Branch advances without conflict -> gateOutdated -> rerun gate
+  const wt = tmp("atrium-outdated-");
+  git(root, ["worktree", "add", "-q", wt, plan.branch!]);
+  writeFileSync(join(wt, "extra.txt"), "extra\n");
+  commitAll(wt, "extra commit");
+  git(root, ["worktree", "remove", "--force", wt]);
+  card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
+  assert.deepEqual(card.options, ["rerun gate"]);
+
+  // 3. Checkout conflicts too -> clashes outranks gateOutdated -> resolve
+  writeFileSync(join(root, "README.md"), "# Conflicting checkout\n");
+  commitAll(root, "conflict");
+  card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
+  assert.deepEqual(card.options, ["resolve"]);
+  assert.match(card.title, /^合併不了計畫：/);
+
+  // 4. Resolving started -> resolving outranks clashes -> options: []
+  hub.resolvePlanConflict(plan.id);
+  card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
+  assert.deepEqual(card.options, []);
+  assert.match(card.title, /^解衝突中：/);
+
+  // 5. Branch deleted -> nothingToLand outranks resolving -> empty card
+  git(root, ["branch", "-D", plan.branch!]);
+  card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
+  assert.deepEqual(card.options, []);
+  assert.match(card.title, /^沒有東西可以合併：/);
 });

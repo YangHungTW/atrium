@@ -1,7 +1,7 @@
 // The user's documents (flows, wireframes, prototypes, research, as pages, Markdown, PDFs and
 // pictures), from the projects and the user's own folder: a list by project or by kind, narrowed
 // by tags and types, and one document shown (a page in its sandbox) with what was said about it.
-import { h } from "./dom.js";
+import { h, enterToSend } from "./dom.js";
 import { tr } from "./i18n.js";
 import { md } from "./md.js";
 
@@ -39,7 +39,7 @@ export function grouped(docs, by, words = "", filter = {}) {
   return by === "kind" ? all.sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key)) : all.sort((a, b) => b.docs[0].at - a.docs[0].at);
 }
 
-export function docsUi({ S, render, closeBtn, toast, icon, I, api }) {
+export function docsUi({ S, render, closeBtn, toast, icon, I, api, touch }) {
   const D = (S.docs ??= { by: "project", words: "", tags: [], type: "", waiting: false, shut: new Set(), list: null, loading: false, err: null });
   async function load(fresh = false) {
     if (D.loading) return;
@@ -145,6 +145,8 @@ export function docsUi({ S, render, closeBtn, toast, icon, I, api }) {
       ...own.map((t) => h("span", { class: "tagchip mine" }, `#${t}`, h("button", { "aria-label": `拿掉 ${t}`, onclick: () => setTags(f, d, own.filter((x) => x !== t)) }, "×"))),
       d ? h("input", { class: "tagadd", placeholder: "+ 標籤", value: f.tag, "aria-label": "加標籤", oninput: (e) => { f.tag = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter" && f.tag.trim()) { e.preventDefault(); void setTags(f, d, [...own, f.tag.trim()]); } } }) : null);
     const who = f.share?.byName;
+    const box = h("textarea", { rows: 2, placeholder: f.type === "md" ? "對這份文件的意見（先選取一段文字，會一起附上）" : "對這份文件的意見", value: f.say, "aria-label": "意見", oninput: (e) => { f.say = e.target.value; } });
+    enterToSend(box, () => void say(f), { touch });
     const list = (f.comments ?? []).map((c) => h("div", { class: "doccmt" },
       h("div", { class: "who" }, `你 → ${c.to ?? "?"} · ${new Date(c.at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`),
       c.quote ? h("blockquote", {}, c.quote) : null, h("div", {}, c.text)));
@@ -152,8 +154,7 @@ export function docsUi({ S, render, closeBtn, toast, icon, I, api }) {
       h("summary", {}, `意見${f.comments?.length ? ` ${f.comments.length}` : ""}`, h("span", { class: "dim" }, who ? ` · 會交給 ${who}` : " · 會交給負責的人")),
       tags, ...list,
       h("div", { class: "docsay" },
-        h("textarea", { rows: 2, placeholder: f.type === "md" ? "對這份文件的意見（先選取一段文字，會一起附上）" : "對這份文件的意見", value: f.say, "aria-label": "意見", oninput: (e) => { f.say = e.target.value; },
-          onkeydown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void say(f); } } }),
+        box,
         h("button", { class: "btn sm primary", disabled: f.sending, onclick: () => say(f) }, "送出")));
   }
 

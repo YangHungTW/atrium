@@ -70,7 +70,7 @@ const SIGN_IN = "⚠ Sign-in update needed\n  ⎿  Your sign-in is missing permi
 
 test("spent: a quota reached, with how long from now it resets; sign-in needed is told apart, and is no limit", () => {
   const now = taipei(2026, 12, 2, 11, 0);
-  assert.deepEqual(spent(QUOTA, now), { until: now + (116 * 3600 + 11 * 60 + 57) * 1000 });
+  assert.deepEqual(spent(QUOTA, now), { until: now + (116 * 60 + 11) * 60_000 }, "to the minute");
   assert.deepEqual(spent("⚠ Individual quota reached. Resets in 45m.", now), { until: now + 45 * 60_000 });
   assert.deepEqual(spent("Usage limit reached · Resets in 2h5m", now), { until: now + (2 * 60 + 5) * 60_000 });
   assert.deepEqual(spent("⚠ Individual quota reached. Resets in 40d.", now), {}, "further off than any limit lasts: no time");
@@ -126,7 +126,7 @@ test("a run that ends on a usage limit is marked so with the time it starts over
   w.adapters.at(-1)!.stopSaying(`as the project has them.\n  ⎿  You've hit your 5-hour limit · resets ${said}\n  ⚠ Usage limit reached · limit resets ${said}`);
   await tick();
   assert.equal(p.runs()[0].status, "failed");
-  assert.deepEqual(p.runs()[0].report, { routineId: p.routine.id, from: "LINE", counted: true, spent: { platform: "claude", until } });
+  assert.deepEqual(p.runs()[0].report, { routineId: p.routine.id, from: "LINE", counted: true, spent: { platform: "claude", until }, missing: "spent" });
   assert.match(p.runs()[0].summary!, /^\(no report; last words\)[\s\S]*Usage limit reached/, "the words themselves are kept as before");
 
   // Before that time: not given, and the routine says why and until when. Asked again a minute later, it says the same.
@@ -163,7 +163,7 @@ test("a usage limit without a time that can be read is marked and holds nothing 
   await p.round(Date.now());
   w.adapters.at(-1)!.stopSaying("You've hit your usage limit. Try again later.");
   await tick();
-  assert.deepEqual(p.runs()[0].report, { routineId: p.routine.id, from: "LINE", counted: true, spent: { platform: "claude" } });
+  assert.deepEqual(p.runs()[0].report, { routineId: p.routine.id, from: "LINE", counted: true, spent: { platform: "claude" }, missing: "spent" });
   await p.round(Date.now() + 31 * 60_000);
   assert.equal(p.runs().length, 2, "given the next time round");
   assert.equal(p.mine().skipped, undefined);
@@ -214,7 +214,7 @@ test("a per-model limit (e.g. Fable) skips only routines on that model; other Cl
   w.adapters[2].stopSaying("done");
   await tick();
 
-  assert.deepEqual(runsOf(w.hub, rFable.id)[0].report, { routineId: rFable.id, from: "分析", counted: true, spent: { platform: "claude", model: "Fable", until } });
+  assert.deepEqual(runsOf(w.hub, rFable.id)[0].report, { routineId: rFable.id, from: "分析", counted: true, spent: { platform: "claude", model: "Fable", until }, missing: "spent" });
   assert.equal(fableHolder.model, "claude-fable-5-2");
 
   // Next tick before reset: Fable routine is skipped with model="Fable", while Opus and default Claude routines run normally.

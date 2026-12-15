@@ -281,13 +281,14 @@ test("vendorArgs grants read-only access to uploads dir for Claude (worker/plan/
     assert.ok(allowedTools.includes(expectedReadRule));
   }
 
-  // 2. Claude read-only manager / desk (plan mode)
+  // 2. Claude read-only manager / desk (dontAsk, every write refused)
   {
     const dir = tmp("atrium-launch-claude-m-");
     const args = vendorArgs("claude", dir, { cwd, office: { ...office, role: "desk" }, readOnly: true, readDirs: [uploadsDir] });
-    assert.equal(args[args.indexOf("--permission-mode") + 1], "plan");
+    assert.equal(args[args.indexOf("--permission-mode") + 1], "dontAsk");
     const settings = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
     assert.ok(settings.permissions.allow.includes(expectedReadRule));
+    assert.ok(["Edit", "Write", "NotebookEdit"].every((t) => settings.permissions.deny.includes(t)));
     assert.ok(!settings.permissions.allow.some((r: string) => (r.startsWith("Edit(") || r.startsWith("Write(")) && r.includes(uploadsDir)));
     assert.ok(args[args.indexOf("--allowedTools") + 1].split(",").includes(expectedReadRule));
   }

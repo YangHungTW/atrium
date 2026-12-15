@@ -71,9 +71,29 @@ export function md(text, { links = true } = {}) {
   return root;
 }
 
-/** What someone answered: as they wrote it, or, when they reported nothing, the end of their screen as it stood. */
+/** The hub's note of why a turn ended without a report (Report.missing), as the card's first line says it. */
+export function missingWhy(report) {
+  const until = report?.spent?.until ? new Date(report.spent.until).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "";
+  return ({
+    "plan-mode": "在 plan mode 裡只寫了計畫，沒有回覆",
+    spent: until ? `額度用完（${until} 重置），沒有回覆` : "額度用完，沒有回覆",
+    timeout: "逾時，office 把它停下了，沒有回覆",
+    cancelled: "被取消，沒有回覆",
+    none: "沒有呼叫回報工具",
+  })[report?.missing] ?? "沒有正式回報";
+}
+
+/**
+ * What someone answered: as they wrote it, or, when they reported nothing, why (`report`: the
+ * task's Report, whose `missing` the hub noted) and under it the end of their screen as it stood.
+ */
 const SCRAPED = /^\(no report; last words\)\s*/;
-export function answer(text) {
-  const t = String(text ?? "");
-  return SCRAPED.test(t) ? h("div", { class: "md" }, h("p", { class: "ro" }, "沒有正式回報，這是 terminal 最後的畫面："), h("pre", {}, t.replace(SCRAPED, ""))) : md(t);
+const MARK = "(no report; last words)";
+export function answer(text, report) {
+  const t = String(text ?? ""), at = SCRAPED.test(t) ? 0 : report?.missing ? t.indexOf(MARK) : -1;
+  if (at < 0) return md(t);
+  // Said before the screen: the office's own words when it ended the turn, which the reason already says for the time limit.
+  const before = report?.missing === "timeout" ? "" : t.slice(0, at).replace(/\n?The worker reported:\s*$/, "").trim();
+  return h("div", { class: "md" }, h("p", { class: "ro why" }, missingWhy(report)), before ? h("p", { class: "ro" }, before) : null,
+    h("details", {}, h("summary", {}, "terminal 最後的畫面"), h("pre", {}, t.slice(at).replace(SCRAPED, ""))));
 }

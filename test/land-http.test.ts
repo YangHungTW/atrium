@@ -66,15 +66,19 @@ async function movedAfterGate(t: import("node:test").TestContext) {
   const port = (server.address() as AddressInfo).port;
   hosts.add(`127.0.0.1:${port}`);
   t.after(() => new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); }));
-  const post = async (path: string, body: unknown, c?: string) => {
-    const r = await fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "content-type": "application/json", ...(c ? { cookie: c } : {}) }, body: JSON.stringify(body) });
-    return { status: r.status, body: await r.json() as { error?: string; why?: string } };
+  const post = async (path: string, body: unknown, c?: string, extra: Record<string, string> = {}) => {
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "content-type": "application/json", ...(c ? { cookie: c } : {}), ...extra }, body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json() as { error?: string; why?: string; ok?: boolean; task?: string } };
+  };
+  const get = async (path: string, c?: string) => {
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, { headers: c ? { cookie: c } : {} });
+    return { status: r.status, body: await r.json() as any };
   };
   // What the hub writes to its log (stdout and stderr go to data/hub.log).
   const logged: string[] = [];
   t.mock.method(console, "log", (...a: unknown[]) => void logged.push(a.join(" ")));
   t.mock.method(console, "error", (...a: unknown[]) => void logged.push(a.join(" ")));
-  return { hub, root, plan, gated, tip, cookie, post, logged };
+  return { hub, root, plan, gated, tip, cookie, post, get, logged, adapters, m, w };
 }
 
 test("the Herdr panel's press (no sign-in) is refused with 401 why here, and the refusal is in the log", async (t) => {
@@ -102,4 +106,58 @@ test("signed in, Land on a branch moved after its gate is refused by the guard w
   assert.ok(lines.every((l) => !l.includes("\n") && l.includes(tip.slice(0, 8))), "one line each, with the commit that would go out");
   assert.equal(headOf(root), before, "nothing landed");
   assert.equal(plan.landed, undefined);
+});
+
+test("POST /api/resolve and POST /api/needs/answer (resolve) enforce decides() auth, viaProxy 403, and reject duplicates with 400", async (t) => {
+  const { hub, root, plan, cookie, post, get, adapters, m } = await movedAfterGate(t);
+  // Drain the plan-finished notification on Yuna so she is idle before receiving the resolve task.
+  while (m.currentTaskId) adapters[0].finish();
+  // Make the checkout conflict with plan.branch on README.md.
+  writeFileSync(join(root, "README.md"), "# Checkout moved ahead\n");
+  commitAll(root, "checkout conflict");
+
+  // 1. Unauthenticated local requests are rejected with 401.
+  const noAuthResolve = await post("/api/resolve", { planId: plan.id });
+  assert.equal(noAuthResolve.status, 401);
+  assert.equal(noAuthResolve.body.why, "here");
+  const noAuthAnswer = await post("/api/needs/answer", { id: `land:${plan.id}`, text: "resolve" });
+  assert.equal(noAuthAnswer.status, 401);
+
+  // 2. Requests arriving via proxy (viaProxy) are rejected with 403 even with a local cookie.
+  const proxiedResolve = await post("/api/resolve", { planId: plan.id }, cookie, { "x-forwarded-for": "203.0.113.7" });
+  assert.equal(proxiedResolve.status, 403);
+  const proxiedAnswer = await post("/api/needs/answer", { id: `land:${plan.id}`, text: "resolve" }, cookie, { "x-forwarded-for": "203.0.113.7" });
+  assert.equal(proxiedAnswer.status, 403);
+
+  // 3. GET /api/review/<id> reports conflicts, canResolve: true, canLand: false.
+  const beforeRev = await get(`/api/review/${plan.id}`, cookie);
+  assert.equal(beforeRev.status, 200);
+  assert.equal(beforeRev.body.canLand, false);
+  assert.equal(beforeRev.body.canResolve, true);
+  assert.deepEqual(beforeRev.body.whole[0].conflicts, ["README.md"]);
+  assert.match(beforeRev.body.landBlocked, /README\.md/);
+
+  // 4. Signed-in POST /api/resolve dispatches task (200); duplicate POST /api/resolve & /api/needs/answer return 400.
+  const ok = await post("/api/resolve", { planId: plan.id }, cookie);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.ok, true);
+  assert.ok(ok.body.task);
+
+  const dup1 = await post("/api/resolve", { planId: plan.id }, cookie);
+  assert.equal(dup1.status, 400);
+  assert.match(dup1.body.error ?? "", /already being resolved/);
+  const dup2 = await post("/api/needs/answer", { id: `land:${plan.id}`, text: "resolve" }, cookie);
+  assert.equal(dup2.status, 400);
+
+  const busyRev = await get(`/api/review/${plan.id}`, cookie);
+  assert.equal(busyRev.status, 200);
+  assert.equal(busyRev.body.canResolve, false);
+  assert.equal(busyRev.body.resolving.by, "Yuna");
+
+  // 5. After manager ends turn without fixing, POST /api/needs/answer with "解衝突" succeeds (200).
+  hub.reportDone(m.id, "done");
+  adapters[0].finish();
+  const zhAnswer = await post("/api/needs/answer", { id: `land:${plan.id}`, text: "解衝突" }, cookie);
+  assert.equal(zhAnswer.status, 200);
+  assert.ok(hub.resolvingPlanOf(plan.id));
 });

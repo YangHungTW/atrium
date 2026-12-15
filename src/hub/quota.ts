@@ -19,9 +19,9 @@ export interface Spent {
 
 const HIT = /you(?:'|’)ve hit your (?!fast\b)([\w.'’ -]{0,40}?)\blimit/i;
 const REACHED = /usage limit reached|\bquota reached\b/i;
-// "Resets in 116h11m57s", "Resets in 2h5m", "resets in 45m": how long from now.
+// "Resets in 116h11m57s", "Resets in 2h5m", "resets in 45m": how long from now, to the minute (seconds are left out).
 const IN = /resets in\s+((?:\d+\s*[dhms]\s*)+)\b/i;
-const UNIT: Record<string, number> = { d: 24 * 3600_000, h: 3600_000, m: 60_000, s: 1000 };
+const UNIT: Record<string, number> = { d: 24 * 3600_000, h: 3600_000, m: 60_000, s: 0 };
 const SIGN_IN = /sign-in update needed|your sign-in is missing permissions|please run \/login\b/i;
 const KNOWN_MODEL = /\b(fable|opus|sonnet|haiku)(?:[\s-]+(\d+(?:[.-]\d+)*))?\b/i;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -85,13 +85,12 @@ export function spent(text: string, now = Date.now()): Spent | undefined {
   if (!hit && !REACHED.test(text)) return undefined;
   const model = hit ? modelOf(hit[1]) : undefined;
   const base: Spent = model ? { model } : {};
-  const rel = IN.exec(text);
-  if (rel) {
-    const ms = [...rel[1].matchAll(/(\d+)\s*([dhms])/gi)].reduce((sum, [, n, u]) => sum + Number(n) * UNIT[u.toLowerCase()], 0);
+  const m = WHEN.exec(text);
+  if (!m) {
+    const later = IN.exec(text);
+    const ms = later ? [...later[1].matchAll(/(\d+)\s*([dhms])/gi)].reduce((sum, [, n, u]) => sum + Number(n) * UNIT[u.toLowerCase()], 0) : 0;
     return ms > 0 && ms <= 32 * DAY ? { ...base, until: now + ms } : base;
   }
-  const m = WHEN.exec(text);
-  if (!m) return base;
   const [, mon, dayOf, yearOf, h, min, half, named] = m;
   let zone: string | undefined = named;
   if (zone) try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); } catch { zone = undefined; }

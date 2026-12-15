@@ -120,7 +120,18 @@ test("review: each item's own changes beside its proof, and the whole of what La
   // The checkout moves so that the plan no longer merges: the review says so before Land refuses.
   writeFileSync(join(root, "README.md"), "# Other\n");
   git(root, ["commit", "-qam", "meanwhile"]);
-  assert.equal(reviewOf(plan).whole[0].clean, false);
+  const conflicted = reviewOf(plan);
+  assert.equal(conflicted.whole[0].clean, false);
+  assert.deepEqual(conflicted.whole[0].conflicts, ["README.md"]);
+  assert.deepEqual(conflicted.conflicts, [{ repo: root, files: ["README.md"] }]);
+  assert.equal(conflicted.canLand, false);
+  assert.equal(conflicted.canResolve, true);
+  assert.match(conflicted.landBlocked ?? "", /README\.md/);
+  const resolvingRev = reviewOf(plan, [], undefined, { resolving: { by: "Nadia", taskId: "t-1" }, zh: true });
+  assert.equal(resolvingRev.canLand, false);
+  assert.equal(resolvingRev.canResolve, false);
+  assert.deepEqual(resolvingRev.resolving, { by: "Nadia", taskId: "t-1" });
+  assert.match(resolvingRev.landBlocked ?? "", /Nadia.*README\.md/);
   git(root, ["reset", "-q", "--hard", "HEAD~1"]);
 
   hub.landPlan(plan.id);

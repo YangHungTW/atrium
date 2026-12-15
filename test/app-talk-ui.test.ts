@@ -157,7 +157,7 @@ test("/app names each of its files with its version, so that a browser that kept
 });
 
 test("a sheet on a phone ends where the screen does, and its title has the width", () => {
-  assert.match(APP, /\.focus \{ top: calc\(var\(--vv-top, 0px\) \+ 56px\); height: calc\(var\(--vvh, 100dvh\) - 56px\); width: 100%;/, "from 56px down to the end of what can be seen, the keyboard's edge when it is open");
+  assert.match(APP, /\.col\.focus \{ top: calc\(var\(--vv-top, 0px\) \+ 56px\); height: calc\(var\(--vvh, 100dvh\) - 56px\); width: 100%;/, "from 56px down to the end of what can be seen, the keyboard's edge when it is open");
   assert.doesNotMatch(APP, /class: "who-head" \}, h\("div", \{\}\)/, "an empty first column left the title the narrow one");
   assert.match(APP, /\.msg \.bub > \.ro \{ white-space: normal; overflow-wrap: anywhere; \}/, "a long title above an answer wraps");
 });
@@ -187,7 +187,7 @@ test("wide: the bar names only what is not on the screen; the middle rests on th
   assert.match(APP, /if \(!S\.focus && wide\.matches\) S\.focus = \{ kind: "chat", office: null, shown: 30, rest: true \};/);
   assert.match(APP, /const closeBtn = \(\) => \(S\.focus\?\.rest \? null :/, "the resting conversation is not closed");
   assert.match(APP, /focus: S\.focus && !S\.focus\.rest \?/, "nor is it a step of the history");
-  assert.match(APP, /\.focus \.x \{ display: inline-flex; \}/, "what else opens there closes, back to it");
+  assert.match(APP, /\.col\.focus \.x \{ display: inline-flex; \}/, "what else opens there closes, back to it");
 });
 
 test("an open question to the user is in the conversation, its answers as buttons that answer it", () => {
@@ -277,7 +277,7 @@ test("the page is held to what can be seen: zoom stays, the shell follows the vi
   assert.doesNotMatch(APP, /user-scalable=no|maximum-scale/);
   assert.match(APP, /html, body \{ height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; \}/);
   assert.match(APP, /\.app \{[^}]*position: fixed; left: 0; right: 0; top: var\(--vv-top, 0px\); height: var\(--vvh, 100dvh\); \}/);
-  assert.match(APP, /  \.focus \{ position: fixed; top: var\(--vv-top, 0px\); height: var\(--vvh, 100dvh\);/, "the sheet beside the floor too");
+  assert.match(APP, /  \.col\.focus \{ position: fixed; top: var\(--vv-top, 0px\); height: var\(--vvh, 100dvh\);/, "the sheet beside the floor too");
   // The front desk's tab: the filter stays, the conversation is the one thing that scrolls, the box stays at the bottom.
   assert.match(APP, /\.col-body\.talk \{ padding: 0; gap: 0; overflow: hidden; \} \.col-body\.talk > \.chathead \{[^}]*flex: none; \} \.col-body\.talk > \.chat \{ flex: 1; min-height: 0; \} #floordock \{ flex: none; \}/);
   assert.match(APP, /\.chat \{[^}]*overflow-y: auto; flex: 1; min-height: 0; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; \}/);
@@ -286,7 +286,7 @@ test("the page is held to what can be seen: zoom stays, the shell follows the vi
   assert.doesNotMatch(APP, /38vh|min-height: 132px/);
   // The keyboard open: no tab bar and nothing under the box; closed, the tab bar keeps the safe area.
   assert.match(APP, /\.kb-open \.tabbar \{ display: none; \}/);
-  assert.match(APP, /\.kb-open #floordock, \.kb-open \.focus \{ padding-bottom: 0; \}/);
+  assert.match(APP, /\.kb-open #floordock, \.kb-open \.col\.focus \{ padding-bottom: 0; \}/);
   assert.match(APP, /\.tabbar \{[^}]*padding: 6px 0 max\(8px, env\(safe-area-inset-bottom\)\);/);
   assert.match(APP, /trackViewport\(window, document, \(\) => phone\.matches \|\| matchMedia\("\(pointer: coarse\)"\)\.matches\);/);
 });
@@ -397,6 +397,9 @@ test("a worker's branch: 可以合併 when it can land, 有衝突 when it offers
   assert.equal(kindOf({ kind: "branch", options: ["land"] })[1], "c-check");
   assert.deepEqual(kindOf({ kind: "branch", options: ["resolve"] }), ["Conflicts", "c-wait"]);
   assert.deepEqual(kindOf({ kind: "branch", options: [] }), ["Conflicts", "c-wait"]);
+  assert.deepEqual(kindOf({ kind: "branch", options: [], title: "解衝突中：Mika 的工作" }), ["Resolving conflicts", "c-plan"]);
+  assert.deepEqual(kindOf({ kind: "land", options: ["resolve"] }), ["Conflicts", "c-wait"]);
+  assert.deepEqual(kindOf({ kind: "land", options: [], title: "解衝突中：計畫乙" }), ["Resolving conflicts", "c-plan"]);
 });
 
 test("deleting a worker's branch from its card is asked once more, in place", async () => {
@@ -434,4 +437,216 @@ test("what is signed in on the Mac alone opens there in one press; Google offers
   assert.match(APP, /!D\.local && c\.offsite !== "ok" \? onTheMac\(D\) : null/, "on a connection's sign-in");
   assert.match(APP, /const away = \(e\) => \(!D\.local && e\.offsite[^\n]*onTheMac\(D\)\)/, "on the directory's cards");
   assert.match(APP, /connAct\("\/api\/connections\/google-client", \{ from: g\.path \}/);
+});
+
+test("live terminal: no bare .focus rule clashes with xterm's own .focus; tapping focuses it; 1/2/3 keys fit a phone", () => {
+  const css = APP.slice(APP.indexOf("<style>"), APP.indexOf("</style>")).replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(css, /(?<!\.col)\.focus\b/, "xterm puts .focus on .terminal.xterm: every rule for the side panel must qualify .col.focus");
+  assert.match(css, /\.termhost \{[^}]*min-height: 220px;/, "enough room for an interactive choice menu");
+  assert.match(APP, /h\("div", \{ class: "termhost", onclick: \(\) => term\.focus\(\) \}\)/, "tapping the terminal focuses xterm");
+  assert.match(APP, /\.composer, \.termhost"\)/, "tapping the terminal on a phone does not blur it first");
+  for (const [k, code] of [["1", 49], ["2", 50], ["3", 51]] as const) assert.ok(APP.includes(`["${k}", [${code}]]`), `key ${k} in TERM_KEYS`);
+  assert.match(css, /@media \(max-width: 760px\)[\s\S]*\.termkeys \.btn\.sm \{ min-height: 44px;/, "phone key buttons stay 44px high");
+});
+
+test("wide, the front desk has the most room, 待辦 the next, 工作中 the least; other tabs get the floor back", () => {
+  const cols = "72px clamp(280px, 20%, 340px) minmax(0, 1fr) clamp(360px, 28%, 520px)";
+  assert.ok(APP.includes(`.app { display: grid; grid-template-columns: ${cols}; position: fixed;`), "工作中 | 前臺 | 待辦, in that order");
+  // What the columns come to at the usual widths (clamp's % is of the whole page, the front desk takes what is left).
+  const clamp = (min: number, pct: number, max: number, w: number) => Math.min(max, Math.max(min, (w * pct) / 100));
+  for (const w of [1280, 1440, 1920]) {
+    const board = clamp(280, 20, 340, w), needs = clamp(360, 28, 520, w), desk = w - 72 - board - needs;
+    assert.ok(desk > needs && needs > board, `${w}px: 前臺 ${desk} > 待辦 ${needs} > 工作中 ${board}`);
+  }
+  // render() names the tab; at 1280 and up a tab other than 工作中 (or the front desk's) has the wide floor, reading its own.
+  assert.match(APP, /\$\("app"\)\.dataset\.tab = S\.tab;/);
+  const wide = APP.slice(APP.indexOf("@media (min-width: 1280px) {"), APP.indexOf("@media (max-width: 1279px) {"));
+  assert.match(wide, /  \.app:not\(\.reading\):not\(\[data-tab="board"\]\):not\(\[data-tab="chat"\]\) \{ grid-template-columns: 72px minmax\(0, 1fr\) minmax\(420px, 520px\) 340px; \}/);
+  assert.match(APP, /\.app\.reading \{ grid-template-columns: 72px 0 minmax\(0, 1fr\) 0; \}/);
+  // A narrow floor: its head wraps, the cards fit, a long name ends in "…"; the conversation keeps its own padding.
+  assert.match(wide, /  \.floor > \.col-head \{ flex-wrap: wrap; padding: 10px 14px; gap: 6px 10px; \}/);
+  assert.match(wide, /  \.floor > \.col-body:not\(\.talk\) \{ padding: 12px 14px; \}/);
+  assert.doesNotMatch(APP, /\.floor \.composer/);
+  assert.match(APP, /\.msg \{ display: flex; gap: 10px; align-items: flex-start; max-width: min\(92%, 760px\); \}/);
+  assert.match(file("ui/kit.js"), /grid-template-columns:repeat\(auto-fill,minmax\(min\(100%,240px\),1fr\)\)/);
+  assert.match(file("ui/theme.css"), /\.node \{[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto;/);
+  assert.match(file("ui/theme.css"), /\.hud-name \{[^}]*min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/);
+  // A person's card: a long name ends in "…" and its chip keeps its size, inside the name's box, so the time beside it stays clear.
+  assert.match(file("ui/theme.css"), /\.node \.nm \{[^}]*min-width: 0; overflow: hidden; \}/);
+  assert.match(file("ui/theme.css"), /\.node \.nm > span:first-child \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/);
+  assert.match(file("ui/theme.css"), /\.node \.nm \.chip \{ flex: none; \}/);
+  // Narrower and on a phone, nothing changed.
+  assert.match(APP, /@media \(max-width: 1279px\) \{\n  \.app \{ grid-template-columns: 72px minmax\(0, 1fr\) 320px; \}/);
+  assert.match(APP, /@media \(max-width: 760px\) \{\n  \.app \{ grid-template-columns: minmax\(0, 1fr\); grid-template-rows: auto minmax\(0, 1fr\) auto; \}/);
+  assert.match(APP, / \.chat \{ padding: 14px; \} \.msg \{ max-width: 100%; \}/, "a phone's conversation is the screen's width");
+});
+
+test("the Google card: a button to upload the client JSON or a box to paste it, checked here first, answered in the card in Chinese; the redirect URI to add is shown", () => {
+  const at = APP.indexOf('if (src === "builtin:google") {'), card = APP.slice(at, APP.indexOf("const x = D.catalog?.find", at));
+  assert.ok(at > 0);
+  // A hidden file field behind a button (the browser's own says "Choose File"), taking .json however a Mac or a phone names it.
+  assert.match(card, /h\("input", \{ type: "file", accept: "\.json,application\/json,text\/plain", hidden: true/);
+  assert.match(card, /file\.value = "";/, "the same file can be chosen again");
+  assert.match(card, /onclick: \(\) => file\.click\(\) \}, "上傳 client JSON"\)/);
+  assert.match(card, /const paste = h\("textarea", \{ rows: 4, [^\n]*"aria-label": "貼上 JSON"/);
+  assert.match(card, /onclick: \(\) => giveGoogle\(f, paste\.value\) \}, "儲存 JSON"\)/);
+  // What came back is said in the card, not only at the top of the page.
+  assert.match(card, /said \? h\("div", \{ class: `note gsaid\$\{said\.bad \? " bad" : " ok"\}`/);
+  assert.doesNotMatch(card, /connAct\("\/api\/connections\/google-client", \{ json/, "not through f.note, the banner at the top");
+  const give = APP.slice(APP.indexOf("async function giveGoogle(f, text) {"), APP.indexOf("/** Adding a connection: the directory by category"));
+  assert.match(give, /try \{ JSON\.parse\(text\); \} catch \{ return say\(true, /, "not JSON: said here, the hub not asked");
+  assert.match(give, /tr\(why \?\? "沒有存下來"\)/, "the hub's words, in Chinese");
+  assert.match(give, /here \? `\$\{tr\(why\)\}：/, "refused off the Mac: why, and where to do it");
+  assert.match(give, /scrollIntoView\(\{ block: "nearest" \}\)/);
+  // The redirect URIs, and the 需要你準備東西 mark gone once a client is kept.
+  assert.match(card, /const uris = kept\?\.redirects\?\.length \? kept\.redirects : D\.localUrl \? \[`\$\{D\.localUrl\}\/oauth\/callback`\] : \[\];/);
+  assert.match(card, /Web 類型的 client 要在 Google Cloud 加入上面的重新導向 URI；桌面（Desktop）類型免設。/);
+  assert.match(card, /meta\(kept \? \{ \.\.\.e, setup: null \} : e\)/);
+  assert.match(card, /disabled: busy \|\| !kept, onclick: \(\) => made\(\{ source: src \}/, "連線 once a client is kept");
+  // A finger high on a phone, long addresses and errors wrapped.
+  const phoneCss = APP.slice(APP.indexOf("@media (max-width: 760px)"));
+  assert.match(phoneCss, /\.gclient \.btn, \.gclient \.btn\.sm \{ min-height: 44px; \}/);
+  assert.match(APP, /\.gclient \.gsaid \{[^}]*overflow-wrap: anywhere;/);
+});
+
+test("i18n: every refusal of the Google client JSON (google.ts parseClient) and the only-here 403 is in Chinese; the old \"desktop is refused\" is gone", () => {
+  const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
+  I18N.lang = "zh-TW";
+  const g = file("google.ts"), body = g.slice(g.indexOf("export function parseClient("), g.indexOf("/** A Google client already on this Mac"));
+  const said = [...body.matchAll(/throw new Error\(("(?:[^"\\]|\\.)*"|`[^`]*`)\)/g)].map((m) => m[1].startsWith('"') ? JSON.parse(m[1]) : m[1].slice(1, -1).replace(/\$\{[^}]*\}/g, "http://127.0.0.1:4800/oauth/callback"));
+  assert.equal(said.length, 9, said.join("\n"));
+  for (const en of [...new Set(said), "only on the computer the office runs on", "Google is not set up in this hub", "That is not a Google client found on this Mac."]) {
+    const zh = I18N.tr(en);
+    assert.notEqual(zh, en, en);
+    assert.match(zh, /[一-鿿]/, en);
+  }
+  assert.match(I18N.tr("None of its redirect URIs is the office's callback. Add http://127.0.0.1:4800/oauth/callback in Google Cloud, then download the JSON again."), /加入 http:\/\/127\.0\.0\.1:4800\/oauth\/callback，/);
+  assert.doesNotMatch(file("i18n.js"), /That is a desktop \(\\"installed\\"\) client/);
+});
+
+test("the boxes one writes to someone in: Enter sends, Shift+Enter is a new line; notes of several lines keep Enter; settings are not touched", () => {
+  const ui = (name: string) => file(`ui/${name}`);
+  assert.match(APP, /import \{ h, typingIn, enterToSend \} from "\/ui\/dom\.js";/);
+  assert.match(APP, /const touchy = \(\) => phone\.matches \|\| matchMedia\("\(pointer: coarse\)"\)\.matches;/, "a phone or a finger: one test, the page's own");
+  // 交辦 and 回覆 (messageBox), the person's #say, 用自己的話 on a card, the free answer to a question in the conversation.
+  assert.match(APP, /  enterToSend\(area, send, \{ touch: touchy \}\);\n  el\.append\(area/, "messageBox");
+  assert.match(APP, /enterToSend\(say, talk, \{ touch: touchy \}\);/, "#say");
+  assert.match(APP, /enterToSend\(area, \(\) => area\.value\.trim\(\) && send\(area\.value\.trim\(\)\), \{ touch: touchy \}\);/, "a card's own words");
+  assert.match(APP, /enterToSend\(say, \(\) => send\(say\.value\), \{ touch: touchy \}\);/, "a question's answer");
+  assert.match(APP, /docsUi\(\{[^}]*touch: touchy \}\)/);
+  assert.match(ui("docs.js"), /enterToSend\(box, \(\) => void say\(f\), \{ touch \}\);/, "a document's comment");
+  assert.doesNotMatch(APP + ui("docs.js"), /e\.key === "Enter" && \(e\.metaKey \|\| e\.ctrlKey\)/, "no box of its own Cmd+Enter left");
+  // Notes of several lines: Enter is a new line, Cmd/Ctrl+Enter sends.
+  assert.match(APP, /if \(note\) enterToSend\(note, sendBack, \{ multiline: true \}\);/, "#backnote");
+  assert.match(ui("diff.js"), /enterToSend\(note, send, \{ multiline: true \}\);/, "the whole change's send-back note");
+  assert.equal((ui("diff.js").match(/enterToSend\(/g) ?? []).length, 1, "a line's comment (diff.js) stays as it was");
+  for (const name of ["offices.js", "duties.js", "library.js"]) assert.doesNotMatch(ui(name), /enterToSend/, `${name}: a form, left as it was`);
+  // The hint beside 交辦, hidden on a phone.
+  assert.match(APP, /h\("span", \{ class: "ro send" \}, h\("span", \{ class: "kbd" \}, "↵"\), " 送出 · ", h\("span", \{ class: "kbd" \}, "⇧↵"\), " 換行"\)/);
+  assert.doesNotMatch(APP, /"⌘↵"/);
+  assert.match(APP, /  \.composer \.ro\.send \{ display: none; \}/);
+});
+
+test("待辦 keeps text selectable across heartbeats and unrelated updates: persistent sections, data fingerprints, and selection-deferred redraw flush", () => {
+  assert.match(APP, /import \{ selectingIn \} from "\/ui\/dom\.js";/, "separate import preserves existing dom.js import line");
+  assert.match(APP, /const reportState = \(r\) => \{\n  const m = everyone\(\)\.find\(\(x\) => x\.id === r\.employeeId\);\n  return \[m \? \[m\.state, m\.tag \?\? "", m\.seed \?\? m\.id, m\.platform \?\? ""\] : null, roleOf\(r\)\];\n\};/, "report fingerprint tracks live faceOf/roleOf state");
+  assert.match(APP, /const needsKey = \(\) => JSON\.stringify\(\[S\.needs, \[\.\.\.S\.open\], \[\.\.\.S\.saying\], S\.away \?\? null, S\.sureDel \?\? null, S\.busy, S\.busyWith \?\? null\]\);/);
+  assert.match(APP, /const reportsKey = \(\) => \{\n  const list = allReports\(\);\n  return JSON\.stringify\(\[list, list\.map\(reportState\), S\.unread, S\.more, S\.focus\?\.kind === "report" \? S\.focus\.id : null, S\.busy === "report"\]\);\n\};/);
+  assert.match(APP, /if \(f\?\.kind === "report"\) \{ const r = allReports\(\)\.find\(\(x\) => x\.id === f\.id\); return JSON\.stringify\(\[r, r \? reportState\(r\) : null, !!S\.busy\]\); \}/, "report detail also tracks faceOf/roleOf and busy");
+  assert.match(APP, /if \(f\?\.kind === "plan"\) return JSON\.stringify\(\[f\.id, f\.back \?\? null, f\.sure \?\? null, \[\.\.\.\(f\.openItems \?\? \[\]\)\], S\.busy, f\.review\]\);/, "plan detail also fingerprinted in drawnFrom");
+  assert.match(APP, /h\("span", \{ class: "ro ago", "data-at": r\.at \}, since\(r\.at\)\)/, "report row & detail mark relative time for in-place tick");
+  assert.match(APP, /for \(const el of document\.querySelectorAll\("\.ago\[data-at\]"\)\) \{\n    const next = since\(Number\(el\.dataset\.at\)\);\n    if \(el\.textContent !== next\) el\.textContent = next;\n  \}/, "relative times tick in-place without rebuilding DOM");
+  assert.match(APP, /let rn = \$\("right-needs"\), rr = \$\("right-reports"\);/, "#right splits 待辦 and 回報 into persistent containers");
+  assert.match(APP, /if \(\(!typingIn\(rn\) \|\| S\.busy\) && !\(dataOnly && nKey === rn\.drawnFrom\)\)/, "待辦 section skips redraw when unchanged");
+  assert.match(APP, /if \(\(!typingIn\(rr\) \|\| S\.busy\) && !\(dataOnly && rKey === rr\.drawnFrom\)\)/, "回報 section fingerprinted independently so new reports never wipe 待辦");
+  assert.match(APP, /const floorFrom = S\.tab === "needs" \? `needs:/, "phone/narrow 待辦 tab fingerprinted");
+  assert.match(APP, /const holdingSelection = \(el\) => !!el && \(selectingIn\(el\) \|\| \(!!draggingIn && el\.contains\(draggingIn\)\)\);/);
+  assert.match(APP, /if \(dataOnly && !S\.busy && holdingSelection\(rn\)\) deferred = true;/);
+  assert.match(APP, /document\.addEventListener\("selectionchange", flushRedraw\);/);
+  assert.match(APP, /for \(const ev of \["pointerup", "pointercancel"\]\)/);
+  assert.match(APP, /pendingRedraw = deferred;/);
+});
+
+test("a connection restarted by force: 重連 beside 測試 (重連中… while it goes), 恢復連線 for a disconnected one, why it cannot be pressed beside it, what it came to in the card and on its row", () => {
+  const view = APP.slice(APP.indexOf("const restarted = new Map();"), APP.indexOf("/** A service signed in on this Mac's browser"));
+  // Pressed once: busy under its own key, the button says so; refused when off or disconnected, and why is said beside it.
+  assert.match(view, /busyDo\(`restart:\$\{c\.id\}`, \(\) => api\("\/api\/connections\/restart", \{ id: c\.id \}\)/);
+  assert.match(view, /disabled: !!S\.busy \|\| !!noRestart\(c\)[^\n]*S\.busy === `restart:\$\{c\.id\}` \? "重連中…" : "重連"\)/);
+  assert.match(view, /const noRestart = \(c\) => c\.disconnected \? "已中斷：先按「恢復連線」才能重連" : !c\.enabled \? "關著：先打開才能重連" : null;/);
+  assert.match(view, /noRestart\(c\) \? h\("div", \{ class: "note whynot" \}, noRestart\(c\)\) : null,\n        restartNote\(c\),/, "why, under the buttons, then what it came to");
+  // Beside 測試, which is refused the same way; the old 重新連線 is 恢復連線 now.
+  assert.match(view, /"測試"\),\n          restartBtn\(c\),\n          gone \? h\("button", \{ class: "btn sm primary", disabled: busy, onclick: \(\) => connAct\("\/api\/connections\/reconnect", \{ id: c\.id \}, "恢復連線了"\) \}, "恢復連線"\)/);
+  assert.match(view, /h\("button", \{ class: "btn sm", disabled: busy \|\| !!noRestart\(c\), onclick: \(\) => connAct\("\/api\/connections\/test"/);
+  assert.doesNotMatch(APP.slice(APP.indexOf("function viewConn(f) {"), APP.indexOf("/** A service signed in on this Mac's browser")), /重新連線/);
+  // What it came to: the tools open, or why not in Chinese (a remote service's words marked), or to sign in again.
+  assert.match(view, /return \{ bad: false, text: `重連好了：開了 \$\{\(c\.tools \?\? \[\]\)\.length\}\/\$\{\(c\.known \?\? \[\]\)\.length\} 個工具` \};/);
+  assert.match(view, /text: `\$\{tr\(c\.error\)\}\$\{c\.remote \? "（服務自己說的）" : ""\}`/);
+  assert.match(view, /c\.remote\?\.oauth \? "請按上方的「重新授權」重新登入"/);
+  assert.match(view, /fail: \(m\) => restarted\.set\(c\.id, \{ bad: true, text: tr\(m\) \}\)/);
+  assert.match(view, /h\("div", \{ class: `connsaid \$\{said\.bad \? "bad" : "ok"\}`, role: "status", "data-said": c\.id \}, said\.text\)/);
+  assert.match(view, /scrollIntoView\(\{ block: "nearest" \}\)/);
+  // The settings' row: one press when it is signed out or does not start.
+  assert.match(APP, /const stuck = \(c\.error \|\| c\.authError\) && !noRestart\(c\);\n[^\n]*\[connTag\(c\), stuck \? restartBtn\(c\) : null, h\("button", \{ class: "btn sm"[^\n]*"管理"\)\]\);\n      const said = restartNote\(c\); if \(said\) r\.append\(said\);/);
+  // A finger high on a phone; the buttons wrap.
+  const phoneCss = APP.slice(APP.indexOf("@media (max-width: 760px) {\n  .app {"));
+  assert.match(phoneCss, /\n  \.conn \.btn\.sm, \.setrow \.ctl \.btn\.sm \{ min-height: 44px; \}\n/);
+  assert.match(APP, /\.conn \.line \{ display: flex; gap: 8px; align-items: center; flex-wrap: wrap; \}/);
+  assert.match(APP, /\.setrow \.ctl \{[^}]*flex-wrap: wrap;/);
+});
+
+test("i18n: why a connection is refused a restart or did not start or answer (connect.ts) is said in Chinese", () => {
+  const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
+  I18N.lang = "zh-TW";
+  const c = file("connect.ts");
+  // Every message connect.ts makes of a time it waited for (#within's `what`), and what restart and test refuse with.
+  const waited = [...c.matchAll(/this\.#within\([\s\S]*?, "([^"]+)"(?:, \d[\d_]*)?\)/g)].map((m) => `${m[1]} within 60 s`);
+  assert.ok(waited.length >= 4, waited.join("\n"));
+  for (const en of [...new Set(waited), "line did not answer within 120 s", "line is turned off: turn it on first", "line is disconnected: reconnect it first",
+    "its connector could not be installed: npm exited 1", "initialize: process exited", "there is no connection \"nope\"", "there is nothing to start for line"]) {
+    const zh = I18N.tr(en);
+    assert.notEqual(zh, en, en);
+    assert.match(zh, /[一-鿿]/, en);
+  }
+  assert.match(c, /throw new Error\(`\$\{c\.name\} is turned off: turn it on first`\)/);
+  assert.match(c, /throw new Error\(`\$\{c\.name\} is disconnected: reconnect it first`\)/);
+  assert.match(c, /`\$\{c\.name\} did not answer`/);
+  assert.match(c, /`its connector could not be installed: \$\{/);
+  assert.equal(I18N.tr("line is disconnected: reconnect it first"), "line 已中斷：請先按「恢復連線」。");
+  assert.equal(I18N.tr("it did not start within 60 s"), "60 秒內沒有啟動");
+  assert.equal(I18N.tr("line did not answer within 5 s"), "line 在 5 秒內沒有回應");
+});
+
+test("i18n: why a remote server is not reached (safe-net.ts, connect.ts's `{url} is not reached: {why}`) is said in Chinese, the reason inside too", () => {
+  const I18N = new Function(`${file("i18n.js")}; return I18N;`)() as { lang: string; tr(s: string): string };
+  I18N.lang = "zh-TW";
+  const net = file("safe-net.ts"), c = file("connect.ts");
+  const URL_ = "https://a.example.com/mcp", HOST = "a.example.com", WHY = "only https:// addresses are reached";
+  // What each gap is filled with: a number, an address, a reason, an error code.
+  const fill = (expr: string) => /Math\.round|\bmax\b|MAX_/.test(expr) ? "5" : /redactUrl/.test(expr) ? URL_ : /\b(why|problem)\b/.test(expr) ? WHY : /\berr\b/.test(expr) ? "ECONNRESET" : /remote \|\|/.test(expr) ? "10.0.0.9" : HOST;
+  const said = (tpl: string) => tpl.replace(/\$\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_, e) => fill(e));
+  // Every reason safe-net.ts gives: each sentence blockedAddress and staticUrlProblem return, and each SafeNetError.
+  const checks = net.slice(net.indexOf("export function blockedAddress("), net.indexOf("/** The host of a URL"));
+  const reasons = [
+    ...[...checks.matchAll(/(?:return |\? )(?:"([^"\n]+)"|`([^`\n]+)`)/g)].map((m) => m[1] ?? said(m[2])),
+    ...[...net.matchAll(/new SafeNetError\((?:"([^"]+)"|`([^`]+)`)/g)].map((m) => m[1] ?? said(m[2])),
+  ];
+  assert.equal(reasons.length, 26, reasons.join("\n"));
+  // connect.ts's own: the address as written, refused before anything is sent.
+  assert.match(c, /throw new Error\(`\$\{redactUrl\(remote\.url\)\} is not reached: \$\{why\}`\)/);
+  assert.match(c, /why: `Its address is not reached: \$\{why\}\.`/);
+  const all = [...reasons, `http://127.0.0.1:4811/mcp is not reached: ${WHY}`, `${URL_} is not reached: 10.0.0.9 is a private, local or reserved address`, `Its address is not reached: ${WHY}.`,
+    "Only https addresses of public services are connected. Give it one in data/mcp.json, or take it out."];
+  // Only the address, numbers and an error code stay as they are (a passed-on code, as in "{url}: ECONNRESET", has no words to say).
+  const bare = (t: string) => t.replaceAll(URL_, "").replaceAll(HOST, "").replace(/https?:\/\/[^\s：]+/g, "").replace(/ECONNRESET|https(:\/\/)?|data\/mcp\.json|IP|office/g, "");
+  for (const en of all) {
+    const zh = I18N.tr(en);
+    assert.notEqual(zh, en, en);
+    if (/[A-Za-z]{3,}/.test(bare(en))) assert.match(zh, /[一-鿿]/, en);
+    assert.doesNotMatch(bare(zh), /[A-Za-z]{3,}/, `no English sentence left: ${en} → ${zh}`);
+  }
+  assert.equal(I18N.tr(`http://127.0.0.1:4811/mcp is not reached: ${WHY}`), "連不到 http://127.0.0.1:4811/mcp：只連 https:// 開頭的網址");
+  assert.equal(I18N.tr("a.example.com resolves to 10.0.0.9 is a private, local or reserved address"), "a.example.com 的位址不能連：10.0.0.9 是私人、本機或保留位址");
+  // What fills a gap is said only when it is a whole sentence of its own: a name stays a name.
+  assert.equal(I18N.tr("Saving… is not reached: that is not a URL"), "連不到 儲存中…：這不是網址");
+  assert.equal(I18N.tr("mail is not reached: that is not a URL"), "連不到 mail：這不是網址");
 });
