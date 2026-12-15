@@ -509,6 +509,7 @@ import { officesUi } from "/ui/offices.js";
 import { modelsUi } from "/ui/models.js";
 import { docsUi } from "/ui/docs.js";
 import { md, answer } from "/ui/md.js";
+import { ITEM_ST, planLabel, planChip, itemStatus } from "/ui/plan-status.js";
 import { conversation } from "/ui/talk.js";
 import { loading } from "/ui/focus.js";
 import { diffUi } from "/ui/diff.js";
@@ -873,8 +874,8 @@ function viewPlans() {
   return plans.map((p) => {
     const items = p.items ?? [], done = items.filter((i) => i.status === "done").length;
     return h("a", { class: "planrow", href: `/app#plan/${encodeURIComponent(p.id)}`, onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openPlan(p.id); } },
-      h("div", { class: "top" }, h("span", { class: `chip ${LIVE.has(p.status) ? "c-plan" : p.status === "landed" || p.status === "done" ? "c-check" : "c-dim"}` }, p.status), officeName(p.officeId), h("span", { class: "ro" }, h("b", {}, `${done}/${items.length}`))),
-      h("div", { class: "t" }, p.title), items.length ? segments({ items: items.map((i) => ({ status: i.status, taskId: i.taskId })) }) : null);
+      h("div", { class: "top" }, h("span", { class: `chip ${planChip(p, LIVE.has(p.status))}` }, planLabel(p)), officeName(p.officeId), h("span", { class: "ro" }, h("b", {}, `${done}/${items.length}`))),
+      h("div", { class: "t" }, p.title), items.length ? segments({ items: items.map((i) => ({ status: itemStatus(i, p), taskId: i.taskId })) }) : null);
   });
 }
 
@@ -1166,8 +1167,6 @@ function viewReport(f) {
   ];
 }
 
-const ITEM_ST = { done: ["c-check", "✔ 完成"], running: ["c-work", "● 進行中"], queued: ["c-dim", "排隊中"], planned: ["c-dim", "還沒開始"], failed: ["c-wait", "✖ 失敗"], blocked: ["c-wait", "● 卡住"], cancelled: ["c-dim", "取消"] };
-const PLAN_ST = { proposed: "等你核准", running: "進行中", gating: "跑 gate 中", done: "完成", blocked: "卡住", rejected: "退回", cancelled: "取消" };
 
 function viewPlan(f) {
   const v = f.review;
@@ -1176,10 +1175,10 @@ function viewPlan(f) {
   const p = v.plan, items = v.items, done = items.filter((i) => i.status === "done").length, t = v.totals;
   const live = LIVE.has(p.status);
   const item = (i) => {
-    const [cls, label] = ITEM_ST[i.status] ?? ["c-dim", i.status];
+    const [cls, label] = ITEM_ST[itemStatus(i, p)] ?? ["c-dim", i.status];
     const ev = [h("span", { class: `chip ${cls}` }, label), h("span", {}, i.to), i.kind === "check" ? h("span", {}, "檢查") : null,
       i.proof?.command ? h("span", { class: "ok" }, "指令通過") : null, i.proof?.check ? h("span", { class: "ok" }, "檢查通過") : null,
-      ...i.checks.map((c) => h("span", {}, `${c.id} ${ITEM_ST[c.status]?.[1] ?? c.status}`))].filter(Boolean);
+      ...i.checks.map((c) => h("span", {}, `${c.id} ${ITEM_ST[itemStatus(c, p)]?.[1] ?? c.status}`))].filter(Boolean);
     const backing = f.back === i.id;
     const note = backing ? h("textarea", { rows: 2, placeholder: `要 ${i.to} 改什麼…`, id: "backnote" }) : null;
     const sendBack = () => { const text = note.value.trim(); if (!text) return note.focus(); f.back = null; planAct("/api/revise", { planId: p.id, itemId: i.id, note: text }, `#${i.id} 退回給 ${i.to} 了`); };
@@ -1212,10 +1211,10 @@ function viewPlan(f) {
   acts.push(h("button", { class: "btn", onclick: () => openDiff(p.id) }, "看完整改動"));
   return [
     h("div", { class: "planhead" }, h("h2", { title: p.title }, p.title), closeBtn(),
-      h("div", { class: "meta" }, h("span", { class: `chip ${live ? "c-plan" : p.landed?.at ? "c-check" : "c-dim"}` }, p.landed?.at ? "已合併" : PLAN_ST[p.status] ?? p.status),
+      h("div", { class: "meta" }, h("span", { class: `chip ${live ? "c-plan" : p.landed?.at || (p.status === "cancelled" && p.inMain) ? "c-check" : "c-dim"}` }, planLabel(p)),
         h("span", {}, v.office ?? ""), h("span", {}, `${done}/${items.length}`), p.branch ? h("span", { style: "color:var(--dim)" }, p.branch) : null)),
     h("div", { class: "planview" },
-      items.length ? segments({ items: items.map((i) => ({ status: i.status })) }) : null,
+      items.length ? segments({ items: items.map((i) => ({ status: itemStatus(i, p) })) }) : null,
       v.resolving
         ? h("div", { class: "banner clash" },
             h("div", {}, `${v.resolving.by} 正在解衝突，完成後會自動接續重跑關卡或恢復可合併`),
@@ -1268,10 +1267,10 @@ function viewChat(f, onFloor = false) {
         // A terminal takes only one of its own answers.
         p.terminal ? null : h("div", { class: "say" }, say, h("button", { class: "btn sm", disabled: !!S.busy, onclick: () => send(say.value) }, "送出"))));
     },
-    relayed: (p) => h("details", { class: "msg passed relayed" }, h("summary", {}, `${p.name} 回報了，前台整理給你 · 看原文`), h("div", { class: "bub" }, answer(p.t.summary ?? ""))),
+    relayed: (p) => h("details", { class: "msg passed relayed" }, h("summary", {}, `${p.name} 回報了，前台整理給你 · 看原文`), h("div", { class: "bub" }, answer(p.t.summary ?? "", p.t.report))),
     going: (p) => h("div", { class: "msg" }, faceFor(p.t), h("button", { class: "bub", type: "button", disabled: !here.has(p.t.assigneeId), onclick: () => openPerson(p.t.assigneeId) }, h("span", { class: "ro" }, `${p.name} · ${p.t.status === "running" ? "處理中…" : "排隊中"}`))),
     answer: (p) => h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub" }, h("span", { class: "ro" }, `${p.name} · ${dayTime(p.at)}${p.about ? ` · 後續：${p.about}` : ""}`),
-      p.t.summary ? answer(p.t.summary) : h("div", { class: "ro" }, p.t.status === "failed" ? "沒有做完" : "結束了，沒有留下回報"),
+      p.t.summary ? answer(p.t.summary, p.t.report) : h("div", { class: "ro" }, p.t.status === "failed" ? "沒有做完" : "結束了，沒有留下回報"),
       p.t.report?.docs?.length ? h("div", { class: "doccards" }, ...p.t.report.docs.map(DOCS.card)) : null,
       replier.to === p.t.id ? replier.el : ((lead) => h("button", { class: "btn sm", style: "align-self:flex-start", onclick: () => { replier.to = p.t.id; replier.name = lead ?? p.name; render(); replier.area.focus(); replier.el.scrollIntoView({ block: "nearest" }); } }, lead ? `回覆 ${lead}` : "回覆"))(
         // The desk passing on a team's answer: the reply goes to the lead who gave it (the hub sends it there).
@@ -1363,7 +1362,7 @@ function paletteOptions() {
   const out = [];
   const b = S.state ? board() : null;
   for (const m of b ? everyone(b) : []) if (has(m.name, m.task?.title)) out.push({ grp: "人", el: [face(m, { badge: false }), m.name, m.tag ? h("span", { class: `chip ${tagClass(m)}` }, m.tag) : null, h("span", { class: "ro" }, m.task?.title ?? "")], run: () => openPerson(m.id) });
-  for (const p of (S.state?.plans ?? []).filter((x) => LIVE.has(x.status) || x.updatedAt > Date.now() - 14 * 864e5)) if (has(p.title)) out.push({ grp: "計畫", el: [p.title, h("span", { class: "ro" }, PLAN_ST[p.status] ?? p.status)], run: () => openPlan(p.id) });
+  for (const p of (S.state?.plans ?? []).filter((x) => LIVE.has(x.status) || x.updatedAt > Date.now() - 14 * 864e5)) if (has(p.title)) out.push({ grp: "計畫", el: [p.title, h("span", { class: "ro" }, planLabel(p))], run: () => openPlan(p.id) });
   for (const o of C.office?.offices ?? []) if (has(o.name, o.goal)) out.push({ grp: "Office", el: [o.name, h("span", { class: "ro" }, (o.goal ?? "").split("\n")[0])], run: () => O.openOffice(o.id) });
   for (const c of C.conns?.connections ?? []) if (has(c.name, c.label)) out.push({ grp: "連線", el: [c.name, h("span", { class: "ro" }, c.label ?? "")], run: () => openConn(c.id) });
   for (const r of C.routines?.routines ?? []) if (has(r.name, r.text, r.office)) out.push({ grp: "例行工作", el: [r.name || r.office, h("span", { class: "ro" }, r.text.split("\n")[0])], run: () => W.openRoutine(r.id) });

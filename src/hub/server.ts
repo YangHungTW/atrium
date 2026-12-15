@@ -188,9 +188,9 @@ export function stateView(s: Snapshot): object {
     tasks: s.tasks.map(({ body, cwd, meetingId, handoff, ...t }) => (USER_WORDS.test(body) ? { ...t, body } : t)),
     questions: s.questions,
     plans: s.plans.map((p) => {
-      const { id, title, proposedBy, forTask, officeId, pr, status, landed, createdAt, updatedAt, stages, stageIndex, waitingFor } = withStages(p);
+      const { id, title, proposedBy, forTask, officeId, pr, status, landed, inMain, createdAt, updatedAt, stages, stageIndex, waitingFor } = withStages(p);
       const items = p.items.map(({ id, to, title, kind, status, taskId }) => ({ id, to, title, kind, status, taskId }));
-      return { id, title, proposedBy, forTask, officeId, pr, status, landed, createdAt, updatedAt, stages, stageIndex, waitingFor, items };
+      return { id, title, proposedBy, forTask, officeId, pr, status, landed, inMain, createdAt, updatedAt, stages, stageIndex, waitingFor, items };
     }),
     // The Herdr board and /m make their cards of the offices.
     offices: s.offices,

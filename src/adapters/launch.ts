@@ -35,6 +35,11 @@ function repositoryOf(dir: string): string {
  */
 export const CHROME_READS = ["tabs_context_mcp", "list_connected_browsers", "select_browser", "tabs_create_mcp", "navigate", "read_page", "get_page_text", "find"].map((t) => `mcp__claude-in-chrome__${t}`);
 
+/** The tools a read-only agent (manager, front desk) is not given: sub-agents, a question in its terminal, plan mode, and every file tool that writes. */
+export const READ_ONLY_TOOLS_OFF = ["Agent", "Task", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "Edit", "Write", "NotebookEdit"];
+/** Refused to a read-only agent in its settings too: the file tools that write, and the commands that change files or git. */
+export const READ_ONLY_DENY = ["Edit", "Write", "NotebookEdit", ...["rm", "mv", "cp", "tee", "touch", "mkdir", "git add", "git commit", "git push", "git checkout", "git switch", "git reset", "git restore", "git merge", "git rebase", "git stash", "git branch -d", "git branch -D"].map((c) => `Bash(${c}:*)`)];
+
 /** Who the office bridge is and where its hub is. Its key is named by its file, never given here: command lines are readable by every account. */
 function bridgeEnv(dir: string, { office }: StartOptions): Record<string, string> {
   return { ATRIUM_HUB_URL: office.hubUrl, ATRIUM_AGENT_ID: office.agentId, ATRIUM_ROLE: office.role, ...(office.key ? { ATRIUM_KEY_FILE: join(dir, "office.key") } : {}) };
@@ -68,18 +73,22 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
       // its turn until the user answered. This turns off only the offer and the command; the
       // permission mode and what auto mode blocks stay as they were.
       skillOverrides: { "auto-mode-setup": "off" },
-      // The office tools are the office's own: never a question for the user, also in plan mode.
+      // The office tools are the office's own: never a question for the user.
       // Besides them, read-only attachment folders and what the user allowed whoever holds this post (StartOptions.allow).
-      permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...readRules, ...(opts.allow ?? [])] },
+      // Read-only (manager, front desk): every file tool that writes is refused, and so is every
+      // command that changes files or git, whatever the permission mode would have made of it.
+      permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...readRules, ...(opts.allow ?? [])], ...(opts.readOnly ? { deny: READ_ONLY_DENY } : {}) },
     }));
     const args = ["--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "project", "--settings", settings, "--allowedTools", ["mcp__office", ...(opts.chrome ? CHROME_READS : []), ...readRules].join(",")];
     // The user's plugins stay off; the browser is Claude Code's own and comes with this alone.
     args.push(opts.chrome ? "--chrome" : "--no-chrome");
     // A manager's work goes through the office: no sub-agents of its own, which the office would neither see nor record.
-    // Nor the two tools that stop its turn at a question in its terminal, where nobody looks: what
-    // it plans and asks goes through the office (submit_plan, ask_user). And a plan approved there
-    // is approved into auto mode (Claude Code's first choice), which would end its read-only mode.
-    if (opts.readOnly) args.push("--permission-mode", "plan", "--disallowedTools", "Agent,Task,ExitPlanMode,AskUserQuestion");
+    // Nor the tools that stop its turn at a question in its terminal, where nobody looks: what it
+    // plans and asks goes through the office (submit_plan, ask_user). Not plan mode either: there
+    // Claude Code tells it to only write a plan file, and its turn ended with that file and no
+    // answer to anyone. Read-only is the refusals instead: no tool that writes (READ_ONLY_DENY),
+    // and in dontAsk whatever would be a question (a command that writes, `>` included) is refused.
+    if (opts.readOnly) args.push("--permission-mode", "dontAsk", "--disallowedTools", READ_ONLY_TOOLS_OFF.join(","));
     // Whoever holds a post reads what strangers wrote (mail, messages, pages): what the user did
     // not allow it is refused, never left to the CLI's own judgement of what is safe. Refused and
     // not asked: it works while nobody is there, and a question would only hold it up.

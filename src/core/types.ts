@@ -494,6 +494,8 @@ export interface PlanEvent {
  * at times of day, or every so many minutes.
  */
 /** What goes on the card of a report, beside the answer itself. Everything in it is optional. */
+export type MissingReport = "plan-mode" | "spent" | "timeout" | "cancelled" | "none";
+
 export interface Report {
   /** On the front desk's relay: the team's answer it passes on (a reply to it goes to that team). */
   relayOf?: string;
@@ -523,6 +525,12 @@ export interface Report {
    * on which platform, which model if named, and when that starts over if readable.
    */
   spent?: { platform: Platform; model?: string; until?: number };
+  /**
+   * It ended without a report (no answer_user, hand_over, submit_plan, report_done and the like),
+   * and why, as far as the hub can tell: it stayed in Claude Code's plan mode and only wrote a plan,
+   * its usage was used up, the office stopped it after the time limit, it was interrupted, or none of these.
+   */
+  missing?: MissingReport;
   /** The user ran it by hand ("Run now"), not the clock: its answer is shown even when it is quiet. */
   manual?: boolean;
   /** Run by hand and answered quietly (nothing new): shown, said to be done, asking nothing of the user. */
@@ -656,6 +664,12 @@ export interface Plan {
   branch?: string;
   repos?: string[];
   landed?: { at: number; commits: Record<string, string> };
+  /**
+   * Cancelled, and yet what it did is in the project's checkout (its branch and every finished
+   * item's commit are there: merged by hand, or by a team resolving a conflict). Noted when the
+   * hub sees it, so the page says so rather than what failed on the way.
+   */
+  inMain?: { at: number };
   createdAt: number;
   updatedAt: number;
 }

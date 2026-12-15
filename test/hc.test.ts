@@ -150,7 +150,7 @@ test("a codex worker starts as a kept herdr-core terminal in its project's space
   a.detach();
 });
 
-test("a claude manager starts in the HQ space, in plan mode, without the Herdr TUI's hook", async () => {
+test("a claude manager starts in the HQ space, read-only without plan mode, without the Herdr TUI's hook", async () => {
   const dir = tmp(), h = fakeHc(dir);
   const a = new HcAdapter("claude", { app: false, bin: h.bin, dir, pollMs: 30 });
   await a.start(options("/work", "manager"));
@@ -159,7 +159,7 @@ test("a claude manager starts in the HQ space, in plan mode, without the Herdr T
   assert.ok(run.args.includes("herdr.space=atrium-hq"));
   const argv = run.args.slice(run.args.indexOf("--") + 1);
   assert.equal(argv[0], "claude");
-  assert.deepEqual(argv.slice(-4), ["--permission-mode", "plan", "--disallowedTools", "Agent,Task,ExitPlanMode,AskUserQuestion"], "nothing that waits in its terminal, or ends its read-only mode");
+  assert.deepEqual(argv.slice(-4), ["--permission-mode", "dontAsk", "--disallowedTools", "Agent,Task,AskUserQuestion,EnterPlanMode,ExitPlanMode,Edit,Write,NotebookEdit"], "nothing that waits in its terminal, no plan mode, and no tool that writes");
   const settings = JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1], "utf8"));
   assert.equal(settings.hooks, undefined);
   assert.ok(existsSync(argv[argv.indexOf("--mcp-config") + 1]));

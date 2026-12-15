@@ -414,7 +414,7 @@ test("claude: no agent is offered the auto-mode setup, and every role keeps its 
     assert.equal(settings.skipAutoPermissionPrompt, undefined);
   }
   assert.equal(mode(start("worker")), undefined, "a worker keeps Claude Code's own starting mode");
-  assert.equal(mode(start("manager")), "plan");
+  assert.equal(mode(start("manager")), "dontAsk", "read-only by refusals, never plan mode");
   assert.equal(mode(start("post")), "dontAsk");
 });
 

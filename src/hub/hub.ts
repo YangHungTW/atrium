@@ -12,6 +12,7 @@ import { ownReading, refusedIn, rulesFor, type Refused } from "./refused.ts";
 import { due, nextRun, parseWhen, whenText } from "./routines.ts";
 import { checkModel } from "./models.ts";
 import { modelMatches, spent } from "./quota.ts";
+import { missingReport } from "./reports.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
@@ -394,6 +395,7 @@ export class Hub {
     this.keys = new Keys(opts.store);
     for (const t of opts.store.listTasks()) this.#tasks.set(t.id, t);
     for (const p of opts.store.listPlans()) this.#plans.set(p.id, p);
+    this.#noteInMain();
     for (const s of opts.store.listSpend()) this.#spend.set(s.employeeId, s);
     this.#said = opts.store.listSaid();
     for (const q of opts.store.listQuestions()) this.#questions.set(q.id, q);
@@ -2139,6 +2141,7 @@ export class Hub {
 
   #branchesMoved(): void {
     this.#branches = undefined;
+    this.#noteInMain();
     this.#events.emit({ type: "branches" });
     // What waits is read again, and what is due to be checked or reviewed is started (deskBranches).
     if (this.#opts.verifyBranches && !this.#verifyQueued) { this.#verifyQueued = true; setTimeout(() => { this.#verifyQueued = false; void this.deskBranches; }, 0); }
@@ -2841,6 +2844,29 @@ export class Hub {
     const plan = this.#plans.get(planId);
     if (!plan) throw new Error(`unknown plan ${planId}`);
     this.#flow(plan).cancelPlan(plan, by);
+    this.#noteInMain();
+  }
+
+  /**
+   * Cancelled plans whose work is in their checkouts all the same (Plan.inMain): every finished
+   * item's commit, and the branch while it is there, is in HEAD. Not one that finished nothing.
+   * Looked at again when branches move; kept once seen, as its branch may be deleted after.
+   */
+  #noteInMain(): void {
+    const since = Date.now() - 30 * 24 * 3600_000;
+    for (const p of this.#plans.values()) {
+      if (p.status !== "cancelled" || p.inMain || p.landed?.at || !p.repos?.length || p.updatedAt < since) continue;
+      const commits = [...new Set(p.items.flatMap((i) => (i.status === "done" && i.commit ? [i.commit] : [])))];
+      if (!commits.length) continue;
+      const contained = (root: string, rev: string) => tryGit(root, ["merge-base", "--is-ancestor", rev, "HEAD"]).ok;
+      const branch = p.branch;
+      if (!commits.every((c) => p.repos!.some((root) => contained(root, c)))) continue;
+      if (branch && !p.repos.every((root) => !branchExists(root, branch) || contained(root, `refs/heads/${branch}`))) continue;
+      // Saved as it is: when it was last changed stays what it was.
+      p.inMain = { at: Date.now() };
+      this.#opts.store.savePlan(p);
+      this.#events.emit({ type: "plan", plan: p });
+    }
   }
 
   // ---- the flow ----------------------------------------------------------
@@ -4485,12 +4511,17 @@ Do not ask for it again unless something has changed.` });
     let why: string | undefined;
     if (task && this.#stopping.delete(task.id)) {
       failed = true;
-      why = `stopped by the office: still not finished after ${this.#settings.taskTimeoutMin} minutes`;
+      why = this.#timedOut();
     }
     const item = task ? this.#itemOf(task) : undefined;
     if (task && task.status === "running" && !failed && item?.kind === "work" && item.verify) return this.#verify(e, task, item);
     e.currentTaskId = undefined;
     this.#closeTurn(e, task, failed, why);
+  }
+
+  /** What a task the office stopped after its time limit is told it came to. */
+  #timedOut(): string {
+    return `stopped by the office: still not finished after ${this.#settings.taskTimeoutMin} minutes`;
   }
 
   /** Run a work item's verify command on what its worker left, then close the turn with the result. */
@@ -4529,6 +4560,8 @@ Do not ask for it again unless something has changed.` });
         task.report = { ...task.report, spent: { platform: e.platform, ...used } };
         if (used.until) this.#spentUntil(e.platform, used.until, used.model);
       } else if (!failed && task.summary !== undefined) this.#spentClear(e.platform, e.model ?? this.#spend.get(e.id)?.model); // it works again
+      // No report: why, as far as can be told, for the card to say first (in front of its last screen).
+      if (task.summary === undefined) task.report = { ...task.report, missing: missingReport(last, { spent: Boolean(used), timedOut: why === this.#timedOut() }) };
       const item = this.#itemOf(task);
       if (unverified && item) {
         // The worker said done; the command says no. Once it goes back by itself, then the manager hears.

@@ -123,7 +123,7 @@ export interface ReviewItem {
 }
 
 export interface Review {
-  plan: Pick<Plan, "id" | "title" | "status" | "branch" | "gate" | "gateRun" | "landed" | "updatedAt" | "pr" | "history">;
+  plan: Pick<Plan, "id" | "title" | "status" | "branch" | "gate" | "gateRun" | "landed" | "inMain" | "updatedAt" | "pr" | "history">;
   manager?: string;
   /** The plan's office, by name. */
   office?: string;
@@ -250,7 +250,7 @@ export function reviewOf(plan: Plan | PublicPlan, employees: Employee[] = [], of
   const blocked = waits ? empty ?? resolvingMsg ?? clashMsg ?? outdated : undefined;
   const all = whole.length ? whole.flatMap((w) => w.files) : items.flatMap((i) => i.rounds.flatMap((r) => r.files));
   return {
-    plan: { id: plan.id, title: plan.title, status: plan.status, branch: plan.branch, gate: plan.gate, gateRun: plan.gateRun, landed: plan.landed, updatedAt: plan.updatedAt, pr: plan.pr, history: plan.history },
+    plan: { id: plan.id, title: plan.title, status: plan.status, branch: plan.branch, gate: plan.gate, gateRun: plan.gateRun, landed: plan.landed, inMain: plan.inMain, updatedAt: plan.updatedAt, pr: plan.pr, history: plan.history },
     manager: employees.find((e) => e.id === plan.proposedBy)?.name,
     office,
     items, whole,
