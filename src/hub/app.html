@@ -53,8 +53,11 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .legend .pf { position: static; display: inline-grid; margin-right: 4px; vertical-align: -3px; width: 14px; height: 14px; font-size: 8.5px; }
 .live { font: 11px var(--mono); color: var(--dim); display: inline-flex; align-items: center; gap: 5px; }
 .live .led { width: 7px; height: 7px; }
-.banner { padding: 10px 12px; border-radius: 10px; background: var(--wait-card); border: 1px solid var(--wait-line); color: var(--wait); font-size: 13.5px; }
+.banner { padding: 10px 12px; border-radius: 10px; background: var(--wait-card); border: 1px solid var(--wait-line); color: var(--wait); font-size: 13.5px; overflow-wrap: anywhere; }
 .banner a { color: inherit; font-weight: 600; }
+.banner.clash { display: flex; flex-direction: column; gap: 8px; }
+.banner.clash .clash-files { font: 12px/1.5 var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.banner.clash .clash-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .empty { text-align: center; color: var(--dim); padding: 40px 16px; font-size: 13.5px; }
 .empty b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
 .quietbtn { width: 100%; text-align: left; background: transparent; border: 1px dashed var(--line2); border-radius: 10px; padding: 10px 12px; color: var(--muted); font-size: 13px; display: flex; gap: 8px; min-height: 44px; align-items: center; }
@@ -433,6 +436,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   .needs-grid { grid-template-columns: minmax(0, 1fr); }
   .btn { min-height: 44px; }
   .btn.sm { min-height: 40px; }
+  .need .opts .btn.sm, .banner .btn.sm, .planacts .btn { min-height: 44px; }
   .termkeys { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .termkeys .btn.sm { min-height: 44px; min-width: 44px; flex: none; }
   .gclient .btn, .gclient .btn.sm { min-height: 44px; } .gclient textarea { font-size: 16px; }
@@ -490,7 +494,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 <script src="/i18n.js"></script>
 <script type="module">
 import { buildBoard } from "/ui/board-model.js";
-import { h, typingIn } from "/ui/dom.js";
+import { h, typingIn, enterToSend } from "/ui/dom.js";
 import { tr } from "/ui/i18n.js";
 import { face, tagClass, platformTitle, PLATFORMS } from "/ui/avatar.js";
 import { kindOf, answerLabel, needTitle, clock, DANGER, URGENT } from "/ui/needs.js";
@@ -568,6 +572,8 @@ function letGoOfBox(doc, small) {
   doc.addEventListener("click", (e) => { const el = typing(); if (el && small() && !takes(e.target)) el.blur(); }, true);
 }
 letGoOfBox(document, () => phone.matches || matchMedia("(pointer: coarse)").matches);
+/** A phone, or a screen under a finger: its keyboard has no Shift+Enter, so Enter there starts a new line. */
+const touchy = () => phone.matches || matchMedia("(pointer: coarse)").matches;
 
 // ---- icons: line drawings of our own, in the colour of their text ----
 const NS = "http://www.w3.org/2000/svg";
@@ -621,23 +627,36 @@ async function api(path, body) {
   return j;
 }
 
-/** Fetch the parts of the page that changed (all of them by default); each sends its ETag, so an unchanged one is a 304. */
+/** Fetch the parts of the page that changed (all of them by default); coalesced so slow polls never stack and starve the hub. */
+let loadingParts = null, queuedParts = null, nextLoad = null;
 async function load(parts = ["state", "needs", "reports"]) {
+  if (loadingParts) {
+    queuedParts ??= new Set();
+    for (const k of parts) queuedParts.add(k);
+    return (nextLoad ??= loadingParts.then(() => {
+      const next = queuedParts; queuedParts = null; nextLoad = null;
+      return next ? load([...next]) : undefined;
+    }));
+  }
   const want = new Set(parts);
-  try {
-    const ask = { state: "/api/state", needs: "/api/needs", reports: `/api/reports?limit=${REPORTS}` };
-    const got = await Promise.all([...want].map(async (k) => [k, await fetch(ask[k])]));
-    if (got.some(([, r]) => r.status === 401)) { S.signIn = true; return render(); }
-    if (got.some(([, r]) => !r.ok)) throw new Error();
-    for (const [k, r] of got) {
-      const j = await r.json();
-      if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan(); planMoved(); }
-      else if (k === "needs") { S.needs = j.needs ?? []; S.pending = j.pending; S.reminders = j.reminders; }
-      else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; keepDealt(); }
-    }
-    S.error = null; S.signIn = false; S.lastOk = Date.now();
-  } catch { S.error = "連不到 hub"; }
-  render("data");
+  const run = (async () => {
+    try {
+      const ask = { state: "/api/state", needs: "/api/needs", reports: `/api/reports?limit=${REPORTS}` };
+      const got = await Promise.all([...want].map(async (k) => [k, await fetch(ask[k])]));
+      if (got.some(([, r]) => r.status === 401)) { S.signIn = true; return render(); }
+      if (got.some(([, r]) => !r.ok)) throw new Error();
+      for (const [k, r] of got) {
+        const j = await r.json();
+        if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan(); planMoved(); }
+        else if (k === "needs") { S.needs = j.needs ?? []; S.pending = j.pending; S.reminders = j.reminders; }
+        else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; keepDealt(); }
+      }
+      S.error = null; S.signIn = false; S.lastOk = Date.now();
+    } catch { S.error = "連不到 hub"; }
+    render("data");
+  })().finally(() => { if (loadingParts === run) loadingParts = null; });
+  loadingParts = run;
+  return run;
 }
 
 // Told of changes as they happen (GET /api/live): only what changed is fetched. While it is open the
@@ -648,9 +667,9 @@ function listen() {
   const es = new EventSource("/api/live");
   es.addEventListener("hello", (e) => {
     const { bootId } = JSON.parse(e.data || "{}");
-    const again = live.boot && live.boot !== bootId;
+    const reconnect = live.boot !== null, again = live.boot && live.boot !== bootId;
     live.open = true; live.boot = bootId;
-    load(); // what happened while it was away
+    if (reconnect || (!S.lastOk && !loadingParts)) load(); // catch up after reconnect or a failed initial load
     if (again) S.beats.clear();
   });
   let want = new Set(), timer = null;
@@ -729,7 +748,8 @@ async function putAway(n) {
 }
 function needCard(n, { full = false } = {}) {
   const [label, cls] = kindOf(n);
-  const expanded = S.open.has(n.id), saying = S.saying.has(n.id) || full;
+  const isPlanClash = n.kind === "land" && (n.options?.includes("resolve") || /^(Resolving:|解衝突中：)/.test(n.title ?? ""));
+  const expanded = S.open.has(n.id) || isPlanClash, saying = S.saying.has(n.id) || full;
   const text = n.body ? [n.around?.[0], n.body, n.around?.[1]].filter(Boolean).join("\n\n") : n.text;
   const area = h("textarea", { rows: 1, placeholder: n.kind === "plan" ? "退回的理由，或 gate: <指令>" : "用你自己的話回答", "data-need": n.id });
   const send = async (answer) => {
@@ -744,16 +764,18 @@ function needCard(n, { full = false } = {}) {
     finally { S.busy = null; S.busyWith = null; }
     await load();
   };
+  enterToSend(area, () => area.value.trim() && send(area.value.trim()), { touch: touchy });
   const long = text && (text.length > 140 || text.split("\n").length > 3), stacked = n.kind === "question" || n.kind === "waiting";
   return h("article", { class: `need${URGENT.has(n.kind) ? " urgent" : ""}` },
     h("div", { class: "top" }, h("span", { class: `chip ${cls}` }, label), h("span", { class: "office" }, n.office || ""), n.since ? h("span", { class: "ro" }, h("b", { class: "tick", "data-since": n.since }, clock(n.since))) : null),
     h("div", { class: "t" }, needTitle(n)),
     text ? h("div", { class: `x${expanded || full ? " open" : ""}` }, n.body ? [n.around?.[0], md(n.body, { links: false }), n.around?.[1]] : text) : null,
-    long && !full ? h("button", { class: "linkbtn", style: "align-self:flex-start", onclick: () => { expanded ? S.open.delete(n.id) : S.open.add(n.id); render(); } }, expanded ? "收起" : "看全部") : null,
+    long && !full && !isPlanClash ? h("button", { class: "linkbtn", style: "align-self:flex-start", onclick: () => { expanded ? S.open.delete(n.id) : S.open.add(n.id); render(); } }, expanded ? "收起" : "看全部") : null,
     // The answers to someone's question (or to a choice in their terminal) are sentences: one to a row.
     stacked && n.options?.length ? h("div", { class: "choices" }, n.options.map((o) => h("button", { class: "btn sm choice", disabled: S.busy === n.id, onclick: () => send(o) }, o))) : null,
     h("div", { class: "opts" },
-      (stacked ? [] : n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" || n.kind === "branch" ? (o === "land" ? " ok" : o === "send back" ? " primary" : "") : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, o === "delete branch" && S.sureDel === n.id ? tr("Delete it for good?") : answerLabel(o))),
+      (stacked ? [] : n.options ?? []).map((o, i) => h("button", { class: `btn sm${i === 0 ? (n.kind === "land" || n.kind === "branch" ? (o === "land" ? " ok" : o === "send back" || o === "resolve" ? " primary" : "") : " primary") : ""}${DANGER.has(o) ? " danger" : ""}`, disabled: S.busy === n.id, onclick: () => send(o) }, o === "delete branch" && S.sureDel === n.id ? tr("Delete it for good?") : answerLabel(o))),
+      (n.kind === "land" || n.kind === "branch") && !(n.options?.length) && /^(Resolving:|解衝突中：)/.test(n.title ?? "") ? h("button", { class: "btn sm", disabled: true }, "解衝突中…") : null,
       n.doc ? h("button", { class: "btn sm", onclick: () => DOCS.openDoc(n.doc) }, icon(I.docs), "打開文件") : null,
       n.review ? h("a", { class: "btn sm", href: n.review, onclick: (e) => { const id = /^\/review\/([^/?#]+)/.exec(n.review)?.[1]; if (!id || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openDiff(decodeURIComponent(id)); } }, "看改動") : null,
       // Put away without an answer: whoever asked is not told, so it is asked again first.
@@ -875,14 +897,14 @@ function messageBox({ cls, placeholder, label, ic, rest = [], post }) {
     render();
   };
   btn.addEventListener("click", send);
-  area.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } });
+  enterToSend(area, send, { touch: touchy });
   el.append(area, files.tray, h("div", { class: "row" }, files.button, ...rest, btn));
   return { el, area, files };
 }
 const composer = (() => {
   const sel = h("select", { "aria-label": "交給誰" });
   const box = messageBox({
-    cls: "composer", placeholder: "說一件要做的事…", label: "交辦", ic: I.ask, rest: [h("label", { class: "to" }, h("span", {}, "交給"), sel), h("span", { class: "ro send" }, h("span", { class: "kbd" }, "⌘↵"), " 送出")],
+    cls: "composer", placeholder: "說一件要做的事…", label: "交辦", ic: I.ask, rest: [h("label", { class: "to" }, h("span", {}, "交給"), sel), h("span", { class: "ro send" }, h("span", { class: "kbd" }, "↵"), " 送出 · ", h("span", { class: "kbd" }, "⇧↵"), " 換行")],
     post: async (text, attachmentIds) => { await api("/api/instruct", { text, office: sel.value || undefined, attachmentIds }); toast("交辦出去了"); load(); },
   });
   return { ...box, sel };
@@ -1073,7 +1095,7 @@ function viewPerson(f) {
     const text = say.value.trim(); if (!text) { say.focus(); return; }
     try { await api("/api/say", { employeeId: m.id, text }); say.value = ""; toast(`跟 ${m.name} 說了`); if (f.talk) pollScreen(); } catch (e) { toast(e.message); }
   };
-  say.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); talk(); } });
+  enterToSend(say, talk, { touch: touchy });
   const stop = async () => { try { await api("/api/interrupt", { employeeId: m.id }); toast(`請 ${m.name} 停下來了`); } catch (e) { toast(e.message); } };
   const kept = f.talk ? $("turns") : $("screen"), keep = kept?.dataset.who === m.id ? kept : null;
   const scr = f.talk ? keep ?? h("div", { class: "chat", id: "turns", "data-who": m.id, tabindex: "0", "aria-label": `和 ${m.name} 的往來` }, loading()) : f.live ? termFor(m.id) : keep ?? h("pre", { class: "screen", id: "screen", "data-who": m.id, tabindex: "0", "aria-label": `${m.name} 的 terminal` }, "讀取中…");
@@ -1156,36 +1178,53 @@ function viewPlan(f) {
       ...i.checks.map((c) => h("span", {}, `${c.id} ${ITEM_ST[c.status]?.[1] ?? c.status}`))].filter(Boolean);
     const backing = f.back === i.id;
     const note = backing ? h("textarea", { rows: 2, placeholder: `要 ${i.to} 改什麼…`, id: "backnote" }) : null;
+    const sendBack = () => { const text = note.value.trim(); if (!text) return note.focus(); f.back = null; planAct("/api/revise", { planId: p.id, itemId: i.id, note: text }, `#${i.id} 退回給 ${i.to} 了`); };
+    // Several lines, as a note to whoever did it: Enter starts a new one, Cmd/Ctrl+Enter sends.
+    if (note) enterToSend(note, sendBack, { multiline: true });
     return h("div", { class: "item", "data-item": i.id },
       h("span", { class: "n" }, `#${i.id}`), h("span", { class: "tt" }, i.title),
       i.canRevise && !backing ? h("button", { class: "btn sm", onclick: () => { f.back = i.id; render(); $("backnote")?.focus(); } }, "退回") : h("span"),
       h("div", { class: "ev" }, ev),
       i.summary ? h("div", { class: `sum${f.openItems?.has(i.id) ? "" : " fold"}`, title: f.openItems?.has(i.id) ? "" : "點一下看全部", onclick: () => { (f.openItems ??= new Set()).has(i.id) ? f.openItems.delete(i.id) : f.openItems.add(i.id); render(); } }, i.summary) : null,
       backing ? h("div", { class: "back" }, note,
-        h("button", { class: "btn sm primary", onclick: () => { const text = $("backnote").value.trim(); if (!text) return $("backnote").focus(); f.back = null; planAct("/api/revise", { planId: p.id, itemId: i.id, note: text }, `#${i.id} 退回給 ${i.to} 了`); } }, "送出"),
+        h("button", { class: "btn sm primary", onclick: sendBack }, "送出"),
         h("button", { class: "btn sm", onclick: () => { f.back = null; render(); } }, "取消")) : null);
   };
   const files = v.whole.flatMap((w) => w.files.map((x) => ({ ...x, repo: w.repo, clean: w.clean })));
+  const conflictFiles = [...new Set([...(v.conflicts ?? []).flatMap((c) => c.files ?? []), ...v.whole.flatMap((w) => w.conflicts ?? [])])];
+  const hasClash = conflictFiles.length > 0 || files.some((x) => !x.clean);
+  const resolvePlan = () => planAct("/api/resolve", { planId: p.id }, "已派團隊解衝突，解完後會自動接續重跑關卡");
   // Pressed once it asks, in place; pressed again it does it: never a dialog of the browser's.
   const sure = (key, label, question, run, cls = "") => f.sure === key
     ? [h("span", { class: "why" }, question), h("button", { class: `btn primary ${cls}`, disabled: !!S.busy, onclick: run }, `確定${label}`), h("button", { class: "btn", onclick: () => { f.sure = null; render(); } }, "取消")]
     : [h("button", { class: `btn ${cls}`, disabled: !!S.busy, onclick: () => { f.sure = key; render(); } }, label)];
   const acts = [];
-  if (v.canLand) acts.push(...sure("land", "Land", `把 ${p.branch} 合併進你的 checkout？`, () => planAct("/api/land", { planId: p.id }, "Land 好了：成果已經在你的 checkout 裡"), "ok"));
-  if (v.canRegate) acts.push(h("button", { class: "btn", disabled: !!S.busy, onclick: () => planAct("/api/gate", { planId: p.id }, "gate 在跑了，通過後就能 land") }, "重跑 gate"));
+  if (v.canLand) acts.push(...sure("land", "合併", `把 ${p.branch} 合併進你的 checkout？`, () => planAct("/api/land", { planId: p.id }, "已合併進你的 checkout"), "ok"));
+  if (v.canResolve) acts.push(h("button", { class: "btn primary", disabled: !!S.busy, onclick: resolvePlan }, "解衝突"));
+  else if (v.resolving) acts.push(h("button", { class: "btn", disabled: true }, "解衝突中…"));
+  if (v.canRegate) acts.push(h("button", { class: "btn", disabled: !!S.busy, onclick: () => planAct("/api/gate", { planId: p.id }, "關卡正在重跑，通過後就能合併") }, "重跑關卡"));
   if (p.pr?.url) acts.push(h("a", { class: "btn", href: p.pr.url, target: "_blank", rel: "noopener" }, "看 PR"), ...(p.pr.state === "open" ? sure("merge", "合併 PR", `在 GitHub 上合併 ${p.pr.url}？`, () => planAct("/api/pr/merge", { planId: p.id }, "已在 GitHub 上合併，pull 之後就會進到你的 checkout")) : []));
-  else if (p.branch && !p.landed?.at && (v.canLand || p.status === "done")) acts.push(...sure("pr", "開 PR", `把 ${p.branch} push 到 origin 並開 PR？這會離開你的電腦。`, () => planAct("/api/pr", { planId: p.id }, "已 push 並開了 PR，office 會接著追")));
+  else if (p.branch && !p.landed?.at && (v.canLand || (p.status === "done" && !v.canResolve && !v.resolving))) acts.push(...sure("pr", "開 PR", `把 ${p.branch} push 到 origin 並開 PR？這會離開你的電腦。`, () => planAct("/api/pr", { planId: p.id }, "已 push 並開了 PR，office 會接著追")));
   acts.push(h("button", { class: "btn", onclick: () => openDiff(p.id) }, "看完整改動"));
   return [
     h("div", { class: "planhead" }, h("h2", { title: p.title }, p.title), closeBtn(),
-      h("div", { class: "meta" }, h("span", { class: `chip ${live ? "c-plan" : p.landed?.at ? "c-check" : "c-dim"}` }, p.landed?.at ? "已 land" : PLAN_ST[p.status] ?? p.status),
+      h("div", { class: "meta" }, h("span", { class: `chip ${live ? "c-plan" : p.landed?.at ? "c-check" : "c-dim"}` }, p.landed?.at ? "已合併" : PLAN_ST[p.status] ?? p.status),
         h("span", {}, v.office ?? ""), h("span", {}, `${done}/${items.length}`), p.branch ? h("span", { style: "color:var(--dim)" }, p.branch) : null)),
     h("div", { class: "planview" },
       items.length ? segments({ items: items.map((i) => ({ status: i.status })) }) : null,
-      v.landBlocked ? h("div", { class: "banner" }, v.landBlocked) : null,
+      v.resolving
+        ? h("div", { class: "banner clash" },
+            h("div", {}, `${v.resolving.by} 正在解衝突，完成後會自動接續重跑關卡或恢復可合併`),
+            conflictFiles.length ? h("div", { class: "clash-files" }, `衝突檔案：${conflictFiles.join("、")}`) : null,
+            h("div", { class: "clash-acts" }, h("button", { class: "btn sm", disabled: true }, "解衝突中…")))
+        : hasClash
+          ? h("div", { class: "banner clash" },
+              h("div", {}, "與目前 checkout 有衝突，請先解衝突後再合併"),
+              conflictFiles.length ? h("div", { class: "clash-files" }, `衝突檔案：${conflictFiles.join("、")}`) : null,
+              v.canResolve ? h("div", { class: "clash-acts" }, h("button", { class: "btn sm primary", disabled: !!S.busy, onclick: resolvePlan }, "解衝突")) : null)
+          : (v.landBlocked ? h("div", { class: "banner" }, v.landBlocked) : null),
       ...items.map(item),
       files.length ? h("div", { class: "sec" }, `改了什麼 · ${t.files} 個檔案 +${t.add} −${t.del}${t.flagged ? ` · ${t.flagged} 個要留意` : ""}`) : null,
-      files.some((x) => !x.clean) ? h("div", { class: "banner" }, "跟你現在的 checkout 有衝突") : null,
       files.length ? h("div", { class: "files" }, files.slice(0, 60).map((x) => h("div", {}, h("span", { class: "f" }, x.path, x.flags.length ? " ⚑" : ""), h("span", { class: "a" }, `+${x.add}`), h("span", { class: "d" }, `−${x.del}`)))) : null,
       files.length > 60 ? h("div", { class: "ro" }, `還有 ${files.length - 60} 個檔案，在完整改動裡`) : null),
     h("div", { class: "planacts" }, acts),
@@ -1219,6 +1258,7 @@ function viewChat(f, onFloor = false) {
         finally { S.busy = null; }
         await load();
       };
+      enterToSend(say, () => send(say.value), { touch: touchy });
       return h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub ask" }, h("span", { class: "ro" }, `${p.name} ${p.terminal ? "在終端機裡等你選" : "問你"} · ${dayTime(p.at)}`), p.terminal ? h("div", { class: "txt" }, p.q.text) : md(p.q.text),
         p.q.options?.length ? h("div", { class: "choices" }, ...p.q.options.map((o) => h("button", { class: "btn sm choice", disabled: !!S.busy, onclick: () => send(o) }, o))) : null,
         // A terminal takes only one of its own answers.
@@ -1625,7 +1665,7 @@ const connTag = (c) => c.disconnected ? h("span", { class: "st" }, "中斷了") 
   : c.authError ? h("span", { class: "st bad" }, "登出了") : c.error ? h("span", { class: "st bad" }, "啟動不了")
   : c.remote?.oauth && !c.signedIn ? h("span", { class: "st bad" }, "還沒授權") : h("span", { class: "st ok" }, "開著");
 const MODELS = modelsUi({ S, C, render, api, busyDo, toast, loadSettings });
-const DOCS = docsUi({ S, render, closeBtn, toast, icon, I, api });
+const DOCS = docsUi({ S, render, closeBtn, toast, icon, I, api, touch: touchy });
 const PAGE = { models: MODELS, S, C, render, api, busyDo, confirmIn, askIn, loadSettings, closeBtn, closeFocus, openConn: (id) => openConn(id), openReport, go, sw, stepper, ago, openMemory: (id) => W.openMemory(id), openRoutine: (id) => W.openRoutine(id), openNewRoutine: (id) => W.openNewRoutine(id) };
 const L = library({ ...PAGE, toast }), W = duties(PAGE), O = officesUi({ ...PAGE, toast }), G = logUi({ ...PAGE, setSetting, toast }), D = diffUi({ ...PAGE, planAct, reread: () => fetchPlan(), openPlan }), OWN_VIEWS = { ...L.views, ...W.views, ...O.views, ...G.views };
 /** The focus views drawn from what the settings read, not from the office's state. */
@@ -2180,7 +2220,7 @@ pushInit();
 setInterval(() => { if (S.state && !document.hidden) { beat(); if (S.tab === "board" && !typingIn($("floor"))) render("data"); } }, EVERY);
 let asked = Date.now();
 setInterval(() => {
-  if (document.hidden || Date.now() - asked < (live.open ? 30_000 : EVERY)) return;
+  if (document.hidden || loadingParts || Date.now() - asked < (live.open ? 30_000 : EVERY)) return;
   asked = Date.now(); load();
 }, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });

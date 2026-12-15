@@ -82,6 +82,19 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
         out.push({ id: `land:${p.id}`, kind: "land", title: zh ? `沒有東西可以合併：${p.title}` : `Nothing to land: ${p.title}`, text: emptyLandCard(p, empty, zh), options: [], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
         continue;
       }
+      // Conflict resolution already dispatched to a team: hold buttons until it finishes.
+      const resolving = hub.resolvingPlanOf(p.id);
+      if (resolving) {
+        const clashes = hub.planClashes(p);
+        out.push({ id: `land:${p.id}`, kind: "land", title: zh ? `解衝突中：${p.title}` : `Resolving: ${p.title}`, text: resolvingPlanCard(p, resolving.by, clashes, zh), options: [], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
+        continue;
+      }
+      // Conflicts with current checkout: hide Land and offer one-click conflict resolution instead.
+      const clashes = hub.planClashes(p);
+      if (clashes.length) {
+        out.push({ id: `land:${p.id}`, kind: "land", title: zh ? `合併不了計畫：${p.title}` : `Cannot land plan: ${p.title}`, text: conflictPlanCard(p, clashes, zh), options: ["resolve"], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
+        continue;
+      }
       // The branch moved after the gate passed: Land would only be refused by the guard, so the card offers the way to it.
       const outdated = gateOutdated(p, zh);
       if (outdated) {
@@ -348,8 +361,11 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
     hub.resolvePlan(ref, a.approved, a.note, a.gate);
   } else if (need.kind === "land") {
     const t = text.trim().toLowerCase();
+    if (hub.resolvingPlanOf(ref)) throw new Error(`its team is resolving conflicts on this plan already`);
+    if (need.options.includes("resolve") && /^(resolve|解衝突)$/.test(t)) hub.resolvePlanConflict(ref);
+    else if (need.options.includes("resolve") && !LAND.includes(t)) throw new Error(`answer "resolve" to ask the team to resolve the conflicts before landing`);
     // The gate ran on an older commit: "land" (a panel that still offers it) gets the guard's reason, said and logged by landPlan.
-    if (need.options.includes("rerun gate") && t === "rerun gate") hub.rerunGate(ref);
+    else if (need.options.includes("rerun gate") && t === "rerun gate") hub.rerunGate(ref);
     else if (need.options.includes("rerun gate") && !LAND.includes(t)) throw new Error(`answer "rerun gate" to run the gate on the branch as it is now; it can land once that passes`);
     else if (t === "open pr" || t === "pr") hub.openPr(ref);
     else if (LAND.includes(t)) hub.landPlan(ref);
@@ -493,6 +509,36 @@ export function prCard(plan: Plan, ready: boolean, zh = false): string {
     pr.stuck!,
     `Checks: ${pr.checks}. Review: ${pr.review.replace("_", " ")}. ${pr.mergeable === false ? "It conflicts with its base." : ""}`,
     `Look at it on GitHub, or send an item back from the review page with what to do.`,
+  ].join("\n"));
+}
+
+/** A finished plan whose conflicts are currently being resolved by a team. */
+export function resolvingPlanCard(plan: Plan, by: string, clashes: { repo: string; files: string[] }[], zh = false): string {
+  const files = clashes.flatMap((c) => c.files).join(zh ? "、" : ", ");
+  if (zh) return clip([
+    `Atrium：${by} 正在幫計畫「${plan.title}」（分支 ${plan.branch}）整合目前 checkout 並解決衝突${files ? `（${files}）` : ""}。`,
+    `完成後會自動重跑關卡（若有設定）或回到可合併狀態。在那之前，你的 checkout 沒有任何改變。`,
+  ].join("\n"));
+  return clip([
+    `Atrium: ${by} is merging the current checkout into plan "${plan.title}" (branch ${plan.branch}) and resolving conflicts${files ? ` (${files})` : ""}.`,
+    `Once done, the gate will rerun automatically (if configured) or the plan will return to landable. Until then, nothing in your checkout has changed.`,
+  ].join("\n"));
+}
+
+/** A finished plan whose branch conflicts with the current checkout: names the files and offers resolve. */
+export function conflictPlanCard(plan: Plan, clashes: { repo: string; files: string[] }[], zh = false): string {
+  const list = clashes.map((c) => zh ? `• ${c.repo}：${c.files.join("、")}` : `• ${c.repo}: ${c.files.join(", ")}`);
+  if (zh) return clip([
+    `Atrium：計畫「${plan.title}」（分支 ${plan.branch}）和目前 checkout 有衝突，現在無法直接合併。`,
+    `衝突的檔案：`,
+    ...list,
+    `按「解衝突」（或回答 "resolve"）派給團隊整合最新 checkout 並解決衝突，完成後會自動接續重跑關卡（若有設定）。在那之前，你的 checkout 沒有任何改變。`,
+  ].join("\n"));
+  return clip([
+    `Atrium: plan "${plan.title}" (branch ${plan.branch}) conflicts with what your checkout has now and cannot be landed yet.`,
+    `Conflicting files:`,
+    ...list,
+    `Answer "resolve" to ask its team to merge the current checkout into the branch and resolve the conflicts; once done, the gate will rerun automatically (if configured). Until then, nothing in your checkout has changed.`,
   ].join("\n"));
 }
 

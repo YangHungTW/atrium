@@ -10,10 +10,10 @@ import type { AgentAdapter, AgentEvent, Decision, Platform, StartOptions } from 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { branchExists, clashes, commitAll, git, headOf, tryGit } from "../src/hub/git.ts";
+import { branchExists, cachedClashes, clashes, clearClashCache, commitAll, git, headOf, tryGit } from "../src/hub/git.ts";
 import { makeRepo, tmp } from "./repo.ts";
-import { reviewOf } from "../src/hub/review.ts";
-import { needs } from "../src/hub/needs.ts";
+import { gateOutdated, reviewOf } from "../src/hub/review.ts";
+import { answerNeed, needs } from "../src/hub/needs.ts";
 
 /** An agent that does what the test says: it only starts, takes a prompt, and ends its turn. */
 class FakeAdapter implements AgentAdapter {
@@ -49,7 +49,7 @@ async function finished() {
   hub.reportDone(a.id, "title rewritten");
   adapters[1].finish();
   assert.equal(plan.status, "done");
-  return { hub, root, plan };
+  return { hub, root, plan, m, a, adapters };
 }
 
 /** Everything of the checkout that a failed landing could have left behind. */
@@ -173,4 +173,186 @@ test("the refusal is read in the user's language", () => {
   I18N.lang = "zh-TW";
   assert.equal(I18N.tr(said), "無法合併 atrium/plan-b074b626：它和你工作目錄目前的內容有衝突，衝突的檔案是 src/hub/office.html, README.md。什麼都沒有改動。這個分支要先併入工作目錄目前的內容：請主管把它更新到最新，再合併一次。");
   assert.equal(I18N.tr("could not land atrium/plan-x in /repo: error: Your local changes would be overwritten"), "無法把 atrium/plan-x 合併進 /repo：error: Your local changes would be overwritten");
+});
+
+test("cachedClashes memoises by ref SHAs and updates cleanly after checkout moves or clearClashCache", async () => {
+  const { root, plan } = await finished();
+  clearClashCache(root);
+  assert.deepEqual(cachedClashes(root, "HEAD", plan.branch!), []);
+  assert.deepEqual(cachedClashes(root, "HEAD", plan.branch!), [], "unchanged refs return cached clean result");
+
+  writeFileSync(join(root, "README.md"), "# Moved on checkout\n");
+  commitAll(root, "move head");
+  assert.deepEqual(cachedClashes(root, "HEAD", plan.branch!), ["README.md"], "new HEAD SHA misses cache and detects conflict");
+  const first = cachedClashes(root, "HEAD", plan.branch!);
+  first.push("mutated.txt");
+  assert.deepEqual(cachedClashes(root, "HEAD", plan.branch!), ["README.md"], "callers cannot mutate cached list");
+
+  clearClashCache(root);
+  assert.deepEqual(cachedClashes(root, "HEAD", plan.branch!), ["README.md"]);
+});
+
+/** Two finished plans on the same repo, both modifying README.md so landing A makes B conflict. */
+async function twoPlans(gate?: string) {
+  const root = makeRepo();
+  const adapters: FakeAdapter[] = [];
+  const data = tmp("atrium-two-");
+  const store = new Store(join(data, "atrium.sqlite"));
+  const hub = new Hub({
+    store, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", worktreeRoot: tmp("atrium-wt-"),
+    createAdapter: (p) => { const a = new FakeAdapter(p); adapters.push(a); return a; },
+  });
+  hub.updateSettings({ independentChecks: false, language: "zh-TW" });
+  const m = await hub.hire({ platform: "codex", cwd: root, role: "manager", name: "Nadia" });
+  const a = await hub.hire({ platform: "claude", cwd: root, name: "Mika" });
+  const waitDone = async (p: typeof hub extends never ? never : ReturnType<Hub["snapshot"]>["plans"][number]) => {
+    for (const end = Date.now() + 30_000; p.status !== "done";) {
+      if (Date.now() > end) throw new Error(`plan ${p.title} did not finish (status=${p.status})`);
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  };
+  hub.submitPlan(m.id, "計畫甲", [{ id: "a1", to: "Mika", title: "A1", body: "Edit README", accept: ["ok"] }], gate);
+  const planA = hub.snapshot().plans[0];
+  hub.resolvePlan(planA.id, true);
+  writeFileSync(join(a.worktree!, "README.md"), "# Plan A\n");
+  hub.reportDone(a.id, "done A");
+  adapters[1].finish();
+  await waitDone(planA);
+
+  hub.submitPlan(m.id, "計畫乙", [{ id: "b1", to: "Mika", title: "B1", body: "Edit README differently", accept: ["ok"] }], gate);
+  const planB = hub.snapshot().plans[1];
+  hub.resolvePlan(planB.id, true);
+  writeFileSync(join(a.worktree!, "README.md"), "# Plan B\n");
+  hub.reportDone(a.id, "done B");
+  adapters[1].finish();
+  await waitDone(planB);
+  // Drain plan-finished notifications on the manager so Nadia is idle like in a real office.
+  while (m.currentTaskId) adapters[0].finish();
+
+  return { hub, store, data, root, m, a, adapters, planA, planB, waitDone };
+}
+
+test("landing plan A proactively rechecks plan B, emits plan+branches events, switches card to resolve, and refuses land in zh-TW", async () => {
+  const { hub, store, root, planA, planB } = await twoPlans("true");
+  try {
+    assert.deepEqual(hub.planClashes(planB), []);
+    assert.deepEqual(needs(hub).find((n) => n.id === `land:${planB.id}`)?.options, ["land"]);
+
+    const seen: { type: string; planId?: string }[] = [];
+    const off = hub.on((e) => seen.push(e.type === "plan" ? { type: e.type, planId: e.plan.id } : { type: e.type }));
+    const prevUpdated = planB.updatedAt;
+    await new Promise((r) => setTimeout(r, 5));
+    hub.landPlan(planA.id);
+    off();
+
+    assert.ok(seen.some((e) => e.type === "branches"), "landing pushes branches event for SSE refresh");
+    assert.ok(seen.some((e) => e.type === "plan" && e.planId === planB.id), "plan B emits plan event when its conflict state changes");
+    assert.ok(planB.updatedAt >= prevUpdated);
+    assert.deepEqual(hub.planClashes(planB), [{ repo: root, files: ["README.md"] }]);
+
+    const card = needs(hub).find((n) => n.id === `land:${planB.id}`)!;
+    assert.equal(card.title, "合併不了計畫：計畫乙");
+    assert.deepEqual(card.options, ["resolve"]);
+    assert.match(card.text, /README\.md/);
+    assert.throws(() => hub.landPlan(planB.id), /無法合併.*README\.md/);
+
+    const rev = reviewOf(planB, hub.snapshot().employees, undefined, { zh: true });
+    assert.equal(rev.canLand, false);
+    assert.equal(rev.canResolve, true);
+    assert.equal(rev.whole[0].clean, false);
+    assert.deepEqual(rev.whole[0].conflicts, ["README.md"]);
+    assert.deepEqual(rev.conflicts, [{ repo: root, files: ["README.md"] }]);
+    assert.match(rev.landBlocked ?? "", /README\.md/);
+  } finally {
+    store.close();
+  }
+});
+
+test("resolvePlanConflict tracks task chain, clears on failure, auto-reruns outdated gate when resolved, and restore() prunes stale entries", async () => {
+  const { hub, store, data, root, m, a, adapters, planA, planB, waitDone } = await twoPlans("true");
+  try {
+    hub.landPlan(planA.id);
+
+    // 1. Dispatch conflict resolution through needs/answer ("resolve")
+    await answerNeed(hub, `land:${planB.id}`, "resolve");
+    const busy = needs(hub).find((n) => n.id === `land:${planB.id}`)!;
+    assert.equal(busy.title, "解衝突中：計畫乙");
+    assert.deepEqual(busy.options, []);
+    assert.match(busy.text, /Nadia/);
+    assert.match(busy.text, /README\.md/);
+    assert.throws(() => hub.resolvePlanConflict(planB.id), /already being resolved/);
+
+    const revBusy = reviewOf(planB, hub.snapshot().employees, undefined, { resolving: { by: "Nadia", taskId: hub.resolvingPlanOf(planB.id)!.task.id }, zh: true });
+    assert.equal(revBusy.canLand, false);
+    assert.equal(revBusy.canResolve, false);
+    assert.equal(revBusy.resolving?.by, "Nadia");
+
+    // 2. Manager delegates subtask to worker Mika (inherits forTask === rootTaskId) and ends turn: still resolving!
+    const rootTaskId = hub.resolvingPlanOf(planB.id)!.task.id;
+    const sub = hub.assign({ assigneeId: a.id, title: "解衝突子任務", body: "resolve", createdBy: m.id });
+    assert.equal(sub.forTask, rootTaskId);
+    hub.reportDone(m.id, "delegated to Mika");
+    adapters[0].finish();
+    assert.ok(hub.resolvingPlanOf(planB.id), "still resolving while worker subtask runs");
+
+    // 3. Worker finishes without fixing conflict -> relays to manager -> manager finishes without moving branch: must NOT stay stuck!
+    hub.reportDone(a.id, "could not resolve");
+    adapters[1].finish();
+    assert.ok(hub.resolvingPlanOf(planB.id), "still resolving while relay task waits on manager");
+    hub.reportDone(m.id, "not resolved yet");
+    adapters[0].finish();
+    assert.equal(hub.resolvingPlanOf(planB.id), null, "resolving state cleared when task chain ends");
+    assert.deepEqual(needs(hub).find((n) => n.id === `land:${planB.id}`)?.options, ["resolve"], "retryable resolve button restored");
+
+    // 4. Second resolve attempt: branch takes in root's HEAD cleanly, then manager finishes -> auto rerunGate(planB.id)!
+    hub.resolvePlanConflict(planB.id);
+    const checkoutHead = headOf(root);
+    const scratch = join(tmp("atrium-resolve-"), "w");
+    git(root, ["worktree", "add", "-q", scratch, planB.branch!]);
+    tryGit(scratch, ["merge", "--no-edit", checkoutHead]);
+    writeFileSync(join(scratch, "README.md"), "# Plan A + Plan B\n");
+    commitAll(scratch, "resolve conflict with HEAD");
+    git(root, ["worktree", "remove", "--force", scratch]);
+    assert.deepEqual(clashes(root, "HEAD", planB.branch!), [], "branch is now clean against checkout HEAD");
+    assert.ok(gateOutdated(planB), "gate is outdated right after branch advances");
+
+    hub.reportDone(m.id, "resolved and tested");
+    adapters[0].finish();
+    assert.equal(hub.resolvingPlanOf(planB.id), null);
+    assert.equal(planB.status, "gating", "auto-triggered rerunGate started immediately");
+    await waitDone(planB);
+    assert.equal(gateOutdated(planB), undefined, "auto-triggered rerunGate passed on the resolved commit");
+    assert.deepEqual(needs(hub).find((n) => n.id === `land:${planB.id}`)?.options, ["land"]);
+    hub.landPlan(planB.id);
+    assert.equal(readFileSync(join(root, "README.md"), "utf8"), "# Plan A + Plan B\n");
+
+    // 5. restore() prunes any stale persisted planResolving entry whose task ended.
+    store.set("planResolving", { [planB.id]: { taskId: "non-existent-ended-task", baseTips: {}, startedAt: Date.now() } });
+    const hub2 = new Hub({ store: new Store(join(data, "atrium.sqlite")), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => new FakeAdapter(p) });
+    await hub2.restore();
+    assert.equal(hub2.resolvingPlanOf(planB.id), null);
+    assert.deepEqual(store.get("planResolving"), {});
+  } finally {
+    store.close();
+  }
+});
+
+test("landDesk and landBranch also proactively recheck remaining unlanded plans on the same repo", async () => {
+  const { hub, root, plan, a, adapters } = await finished();
+  hub.updateSettings({ language: "zh-TW" });
+  // Worker makes a conflicting change on their own desk branch outside the plan, then lands it via landDesk.
+  hub.assign({ assigneeId: a.id, title: "Direct readme edit" });
+  writeFileSync(join(a.worktree!, "README.md"), "# Direct desk change\n");
+  hub.reportDone(a.id, "done");
+  adapters[1].finish();
+
+  const seen: { type: string; planId?: string }[] = [];
+  const off = hub.on((e) => seen.push(e.type === "plan" ? { type: e.type, planId: e.plan.id } : { type: e.type }));
+  hub.landDesk(a.id);
+  off();
+
+  assert.ok(seen.some((e) => e.type === "plan" && e.planId === plan.id), "unlanded plan emits plan event after landDesk");
+  assert.ok(seen.some((e) => e.type === "branches"), "branches event emitted after landDesk");
+  assert.deepEqual(hub.planClashes(plan), [{ repo: root, files: ["README.md"] }]);
+  assert.deepEqual(needs(hub).find((n) => n.id === `land:${plan.id}`)?.options, ["resolve"]);
 });

@@ -2,7 +2,7 @@
 // comments put on lines, which go back to the worker with the item. The data is GET /api/review/<id>.
 // The comments are kept in this browser until sent, in the same place as the /review page keeps them.
 
-import { h } from "./dom.js";
+import { h, enterToSend } from "./dom.js";
 import { md } from "./md.js";
 import { st, loading } from "./focus.js";
 
@@ -30,7 +30,7 @@ export function backText(note, comments) {
   return [note.trim(), lines.length ? `Comments on lines:\n${lines.join("\n")}` : ""].filter(Boolean).join("\n\n");
 }
 
-const HISTORY = { verify_failed: "office 跑的指令沒過", check_failed: "檢查沒過", item_failed: "項目失敗", gate_failed: "gate 沒過", conflict: "和其他工作衝突", sent_back: "你退回過", pr_failed: "PR 有問題" };
+const HISTORY = { verify_failed: "office 跑的指令沒過", check_failed: "檢查沒過", item_failed: "項目失敗", gate_failed: "關卡沒過", conflict: "和其他工作衝突", sent_back: "你退回過", pr_failed: "PR 有問題" };
 const RAN = (r) => (!r ? st("還沒跑") : r.status === "running" ? st("在跑") : r.timedOut ? st("超過時限被停掉", "bad") : r.exitCode === null ? st("跑不起來", "bad") : st(r.exitCode === 0 ? "通過" : `失敗（exit ${r.exitCode}）`, r.exitCode === 0 ? "ok" : "bad"));
 const output = (label, text) => (text ? h("details", { class: "out" }, h("summary", {}, label), h("pre", {}, text)) : null);
 /** Why a file is to be read first (flagsOf in review.ts). */
@@ -105,6 +105,8 @@ export function diffUi({ S, render, planAct, reread, closeBtn, openPlan }) {
       const left = commentsOf(f.id); for (const [k] of own) delete left[k];
       keep(`atrium-review-${f.id}`, left); f.notes.delete(i.id); render();
     };
+    // A note of several lines: Enter starts a new one, Cmd/Ctrl+Enter sends it back.
+    enterToSend(note, send, { multiline: true });
     const n = mine(f.id, i.id).length, proved = i.proof.command || i.proof.check;
     return h("section", { class: "conn", id: `item-${i.id}` },
       h("h3", {}, `#${i.id} ${i.title}`, i.kind !== "work" ? st("檢查") : i.status !== "done" ? st(ITEM[i.status] ?? i.status, i.status === "failed" ? "bad" : "") : st(proved ? "有證明" : "只有做的人自己說好了", proved ? "ok" : "bad")),
@@ -128,18 +130,30 @@ export function diffUi({ S, render, planAct, reread, closeBtn, openPlan }) {
     const pick = (on, label, run) => h("button", { class: on ? "on" : "", "aria-pressed": String(on), onclick: run }, label);
     const flagged = (f.by === "items" ? v.items.flatMap((i) => i.rounds.flatMap((r) => r.files.map((x) => [i.id, x]))) : v.whole.flatMap((w) => w.files.map((x) => [null, x]))).filter(([, x]) => x.flags.length);
     const to = (id, x) => { const el = document.querySelector(`[data-file="${CSS.escape(`${id ?? "all"}|${x.path}`)}"]`); if (el) { el.open = true; el.scrollIntoView({ block: "start" }); } };
+    const conflictFiles = [...new Set([...(v.conflicts ?? []).flatMap((c) => c.files ?? []), ...v.whole.flatMap((w) => w.conflicts ?? [])])];
+    const hasClash = conflictFiles.length > 0 || v.whole.some((w) => !w.clean);
+    const resolvePlan = () => planAct("/api/resolve", { planId: p.id }, "已派團隊解衝突，解完後會自動接續重跑關卡");
     return [
       top(p.title, h("button", { class: "btn sm", onclick: () => openPlan(p.id) }, "回到計畫"), h("span", {}, `${t.files} 個檔案`), h("span", { class: "plus" }, `+${t.add}`), h("span", { class: "minus" }, `−${t.del}`),
-        h("div", { class: "chatfilter" }, pick(f.by === "items", "照項目", () => { f.by = "items"; render(); }), pick(f.by === "whole", landed ? "land 了什麼" : "會 land 什麼", () => { f.by = "whole"; render(); })),
+        h("div", { class: "chatfilter" }, pick(f.by === "items", "照項目", () => { f.by = "items"; render(); }), pick(f.by === "whole", landed ? "已合併的內容" : "會合併的內容", () => { f.by = "whole"; render(); })),
         innerWidth > 900 ? h("div", { class: "chatfilter" }, pick(!prefs.split, "上下", () => { keep(PREFS, { ...prefs, split: false }); render(); }), pick(!!prefs.split, "左右對照", () => { keep(PREFS, { ...prefs, split: true }); render(); })) : null),
       h("div", { class: "planview" },
         f.stale ? h("div", { class: "banner" }, "計畫有新的進展，這裡是之前的內容。", h("button", { class: "btn sm", onclick: () => { f.stale = false; reread(); } }, "看最新的")) : null,
-        v.landBlocked ? h("div", { class: "banner" }, v.landBlocked) : null,
-        v.whole.some((w) => !w.clean) ? h("div", { class: "banner" }, "跟你現在的 checkout 有衝突") : null,
+        v.resolving
+          ? h("div", { class: "banner clash" },
+              h("div", {}, `${v.resolving.by} 正在解衝突，完成後會自動接續重跑關卡或恢復可合併`),
+              conflictFiles.length ? h("div", { class: "clash-files" }, `衝突檔案：${conflictFiles.join("、")}`) : null,
+              h("div", { class: "clash-acts" }, h("button", { class: "btn sm", disabled: true }, "解衝突中…")))
+          : hasClash
+            ? h("div", { class: "banner clash" },
+                h("div", {}, "與目前 checkout 有衝突，請先解衝突後再合併"),
+                conflictFiles.length ? h("div", { class: "clash-files" }, `衝突檔案：${conflictFiles.join("、")}`) : null,
+                v.canResolve ? h("div", { class: "clash-acts" }, h("button", { class: "btn sm primary", disabled: !!S.busy, onclick: resolvePlan }, "解衝突")) : null)
+            : (v.landBlocked ? h("div", { class: "banner" }, v.landBlocked) : null),
         t.unproven ? h("div", { class: "banner" }, `${t.unproven} 個項目只有做的人自己說好了：沒有跑過指令，也沒有別人檢查，要自己看。`) : null,
         flagged.length ? h("section", { class: "conn" }, h("h3", {}, "先看這些"), flagged.map(([id, x]) => h("div", { class: "line" }, h("button", { class: "linkbtn", onclick: () => to(id, x) }, x.path), h("span", { class: "note" }, x.flags.map((y) => FLAG[y] ?? y).join("、"))))) : null,
-        g || p.gate ? h("section", { class: "conn" }, h("h3", {}, "Gate", g ? st(g.status === "passed" ? "通過" : g.status === "failed" ? "沒過" : "在跑", g.status === "passed" ? "ok" : g.status === "failed" ? "bad" : "") : st("還沒跑")), h("code", {}, `$ ${g?.command ?? p.gate}`),
-          (g?.results ?? []).map((r) => h("div", {}, h("div", { class: "line" }, h("span", { class: "note" }, r.dir || ""), RAN({ ...r, status: "ended" })), output("輸出（最後幾行）", r.output)))) : h("div", { class: "note" }, "這個計畫沒有 gate：沒有對整個結果跑過檢查。"),
+        g || p.gate ? h("section", { class: "conn" }, h("h3", {}, "關卡", g ? st(g.status === "passed" ? "通過" : g.status === "failed" ? "沒過" : "在跑", g.status === "passed" ? "ok" : g.status === "failed" ? "bad" : "") : st("還沒跑")), h("code", {}, `$ ${g?.command ?? p.gate}`),
+          (g?.results ?? []).map((r) => h("div", {}, h("div", { class: "line" }, h("span", { class: "note" }, r.dir || ""), RAN({ ...r, status: "ended" })), output("輸出（最後幾行）", r.output)))) : h("div", { class: "note" }, "這個計畫沒有關卡：沒有對整個結果跑過檢查。"),
         p.history?.length ? h("section", { class: "conn" }, h("h3", {}, "過程中發現的問題"), p.history.map((e) => h("div", { class: "note" }, `${HISTORY[e.what] ?? e.what}${e.item ? `（#${e.item}）` : ""}${e.text ? `：${e.text.split("\n")[0].slice(0, 240)}` : ""}`))) : null,
         f.by === "items" ? v.items.map((i) => itemCard(i, f))
           : v.whole.length ? v.whole.map((w) => h("section", { class: "conn" }, h("h3", {}, w.repo.split("/").pop()), w.files.length ? filesOf(w.files, null, false, f) : h("div", { class: "note" }, "和你的 checkout 沒有差別")))

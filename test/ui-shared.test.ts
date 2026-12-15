@@ -67,6 +67,11 @@ test("ui signals: a person's tone, the plan as segments, the heartbeat line, res
 
 test("ui words: kinds, answers and clocks every screen shares", () => {
   assert.deepEqual(kindOf({ kind: "plan" }), ["Plan", "c-plan"]);
+  assert.deepEqual(kindOf({ kind: "land", options: ["land"] }), ["ready to land", "c-check"]);
+  assert.deepEqual(kindOf({ kind: "land", options: ["resolve"] }), ["Conflicts", "c-wait"]);
+  assert.deepEqual(kindOf({ kind: "land", options: [], title: "解衝突中：計畫乙" }), ["Resolving conflicts", "c-plan"]);
+  assert.deepEqual(kindOf({ kind: "land", options: [], title: "Resolving: Plan B" }), ["Resolving conflicts", "c-plan"]);
+  assert.deepEqual(kindOf({ kind: "land", options: ["rerun gate"] }), ["Rerun gate", "c-wait"]);
   assert.deepEqual(kindOf({ kind: "something-new" }), ["something-new", "c-dim"]);
   assert.equal(answerLabel("open pr"), "Open PR");
   assert.equal(answerLabel("whatever"), "whatever");
@@ -168,4 +173,81 @@ test("ui dom: typing is a text box, a textarea or a list; a box ticked or a file
     (globalThis as any).document = { activeElement: { tagName: "INPUT", type: "text" } };
     assert.equal(typingIn({ contains: () => false }), false, "outside the part being drawn");
   } finally { (globalThis as any).document = saved; }
+});
+
+/** A box as enterToSend sees it: its listeners, its key hint, and events fired at it as a browser would. */
+function box() {
+  const on: Record<string, ((e: any) => void)[]> = {};
+  const el = { enterKeyHint: "", addEventListener: (type: string, fn: (e: any) => void) => { (on[type] ??= []).push(fn); } };
+  const fire = (type: string, props: Record<string, unknown> = {}) => {
+    const e = { defaultPrevented: false, isComposing: false, keyCode: 0, ...props, preventDefault() { e.defaultPrevented = true; } };
+    for (const fn of on[type] ?? []) fn(e);
+    return e;
+  };
+  const enter = (props: Record<string, unknown> = {}) => fire("keydown", { key: "Enter", keyCode: 13, ...props });
+  return { el, fire, enter };
+}
+const nextTask = () => new Promise((r) => setTimeout(r, 0));
+
+test("enterToSend: Enter sends; Shift or Alt+Enter is a new line; Cmd/Ctrl+Enter sends; other keys are the box's", async () => {
+  const { enterToSend } = await import("../src/hub/ui/dom.js");
+  const b = box(); let sent = 0;
+  enterToSend(b.el, () => { sent++; });
+  assert.equal(b.el.enterKeyHint, "send", "a desk's keyboard: its key says send");
+  assert.equal(b.enter().defaultPrevented, true, "the Enter is taken, no new line"); assert.equal(sent, 1);
+  for (const mod of ["shiftKey", "altKey"]) { const e = b.enter({ [mod]: true }); assert.equal(e.defaultPrevented, false, `${mod}: a new line`); }
+  assert.equal(sent, 1);
+  for (const mod of ["metaKey", "ctrlKey"]) assert.equal(b.enter({ [mod]: true }).defaultPrevented, true, mod);
+  assert.equal(sent, 3, "Cmd and Ctrl+Enter both send");
+  b.fire("keydown", { key: "a", keyCode: 65 });
+  b.enter({ defaultPrevented: true }); assert.equal(sent, 3, "an Enter someone else took is not sent again");
+});
+
+test("enterToSend: an input method's Enter never sends: composing, isComposing, keyCode 229", async () => {
+  const { enterToSend } = await import("../src/hub/ui/dom.js");
+  const b = box(); let sent = 0;
+  enterToSend(b.el, () => { sent++; });
+  for (const props of [{ isComposing: true }, { keyCode: 229 }, { isComposing: true, metaKey: true }]) {
+    assert.equal(b.enter(props).defaultPrevented, false, JSON.stringify(props));
+  }
+  b.fire("compositionstart");
+  assert.equal(b.enter().defaultPrevented, false, "between compositionstart and compositionend");
+  assert.equal(sent, 0);
+});
+
+test("enterToSend: macOS Safari's Enter just after compositionend picks the word and is not sent; the next one is", async () => {
+  const { enterToSend } = await import("../src/hub/ui/dom.js");
+  let t = 1000; const now = () => t;
+  // In the same task as compositionend (Safari: compositionend, then the keydown that picked the word).
+  const a = box(); let sent = 0;
+  enterToSend(a.el, () => { sent++; }, { now });
+  a.fire("compositionstart"); a.fire("compositionend");
+  assert.equal(a.enter().defaultPrevented, false, "same task"); assert.equal(sent, 0);
+  assert.equal(a.enter().defaultPrevented, true, "held once: the very next Enter sends"); assert.equal(sent, 1);
+  // A task later but within 50ms: still the picking Enter.
+  a.fire("compositionstart"); a.fire("compositionend"); await nextTask(); t += 30;
+  a.enter(); assert.equal(sent, 1, "30ms after, another task: held");
+  a.enter(); assert.equal(sent, 2, "and only that one");
+  // More than 50ms and another task: an Enter of its own.
+  a.fire("compositionstart"); a.fire("compositionend"); await nextTask(); t += 80;
+  a.enter(); assert.equal(sent, 3, "80ms later: sent");
+  // A word picked, then typed on at once and Enter: not swallowed.
+  a.fire("compositionstart"); a.fire("compositionend"); await nextTask(); t += 5;
+  a.fire("input", { isComposing: false }); a.enter(); assert.equal(sent, 4, "something typed since the word: sent");
+  a.fire("compositionstart"); a.fire("compositionend"); await nextTask(); t += 5;
+  a.fire("keydown", { key: "ArrowLeft", keyCode: 37 }); a.enter(); assert.equal(sent, 5, "another key since the word: sent");
+});
+
+test("enterToSend: a note of several lines and a phone's keyboard keep Enter a new line; Cmd/Ctrl+Enter still sends", async () => {
+  const { enterToSend } = await import("../src/hub/ui/dom.js");
+  for (const opts of [{ multiline: true }, { touch: () => true }]) {
+    const b = box(); let sent = 0;
+    enterToSend(b.el, () => { sent++; }, opts);
+    assert.equal(b.el.enterKeyHint, "enter", JSON.stringify(Object.keys(opts)));
+    assert.equal(b.enter().defaultPrevented, false, "a new line"); assert.equal(sent, 0);
+    b.enter({ metaKey: true }); b.enter({ ctrlKey: true }); assert.equal(sent, 2);
+  }
+  const desk = box(); let sent = 0;
+  enterToSend(desk.el, () => { sent++; }, { touch: () => false });
+  desk.enter(); assert.equal(sent, 1, "touch() false: a desk, Enter sends");
 });

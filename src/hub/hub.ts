@@ -17,7 +17,7 @@ import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
-import { ahead, branchExists, clashes, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged, type GitResult } from "./git.ts";
+import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged, type GitResult } from "./git.ts";
 import { gateOutdated, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
@@ -376,6 +376,10 @@ export class Hub {
   #verifies = new Map<string, AbortController>();
   /** Needs the user put aside; kept so that they stay aside after a restart. */
   #dismissed: Set<string>;
+  /** Finished plans currently being conflict-resolved by a team (persisted in store under "planResolving"). */
+  #planResolving = new Map<string, { taskId: string; baseTips: Record<string, string>; startedAt: number }>();
+  /** Last observed conflict fingerprint per plan id, used to detect state transitions after a checkout moves. */
+  #lastPlanClash = new Map<string, string>();
 
   /** What agents prove to the hub who they are with. */
   readonly keys: Keys;
@@ -425,6 +429,10 @@ export class Hub {
     const main = opts.store.get<Office[]>("offices")?.find((o) => o?.id === MAIN_OFFICE);
     this.#offices.set(MAIN_OFFICE, { id: MAIN_OFFICE, name: main?.name ?? "Main", projects: [], ...(main?.lead ? { lead: main.lead } : {}) });
     this.#dismissed = new Set(opts.store.get<string[]>("dismissed") ?? []);
+    const savedResolving = opts.store.get<Record<string, { taskId: string; baseTips: Record<string, string>; startedAt: number }>>("planResolving") ?? {};
+    for (const [planId, entry] of Object.entries(savedResolving)) {
+      if (entry && typeof entry.taskId === "string") this.#planResolving.set(planId, entry);
+    }
     this.#builtin = new BuiltinEngine({
       maxInFlight: opts.maxInFlight ?? 4,
       employee: (id) => this.#employees.get(id),
@@ -1516,6 +1524,7 @@ export class Hub {
       if (p.status === "running") this.#schedule(p);
       else if (p.status === "gating") this.#startGate(p);
     }
+    this.#prunePlanResolving();
   }
 
   /**
@@ -1885,7 +1894,10 @@ export class Hub {
     const files = clashes(root, "HEAD", branch);
     if (files.length) {
       console.error(`land: ${branch} conflicts with the checkout of ${root} in ${files.join(", ")}`);
-      throw new Error(`could not land ${branch}: it conflicts with what your checkout has now, in ${files.join(", ")}. Nothing was changed. The branch has to take in the checkout first: ask the manager to bring it up to date, then land again.`);
+      const zh = this.#settings.language === "zh-TW";
+      throw new Error(zh
+        ? `無法合併 ${branch}：與目前 checkout 衝突的檔案：${files.join("、")}。未更動任何內容。請先將目前 checkout 整合進分支並解決衝突，再重新合併。`
+        : `could not land ${branch}: it conflicts with what your checkout has now, in ${files.join(", ")}. Nothing was changed. The branch has to take in the checkout first: ask the manager to bring it up to date, then land again.`);
     }
     const r = tryGit(root, [...identity(root), "merge", "--no-edit", "-m", message, branch]);
     if (!r.ok) {
@@ -1923,7 +1935,7 @@ export class Hub {
           working: Boolean(e?.currentTaskId), officeId: e?.officeId ?? this.#officeOfDir(root),
           subjects: tryGit(root, ["log", "--format=%s", "-n", "8", `HEAD..${branch}`]).out.split("\n").filter(Boolean),
           files: tryGit(root, ["diff", "--name-only", `HEAD...${branch}`]).out.split("\n").filter(Boolean).slice(0, 30),
-          clash: (() => { try { return clashes(root, "HEAD", branch); } catch { return []; } })(),
+          clash: (() => { try { return cachedClashes(root, "HEAD", branch); } catch { return []; } })(),
           ...this.#verifyOf(root, branch),
         });
       }
@@ -2145,14 +2157,17 @@ export class Hub {
     const unproven = this.unproven(b);
     if (unproven && !anyway) throw new Error(`${branch} is not proven yet: ${unproven}. Land it anyway, or send it back`);
     if (unproven) console.error(`land: ${branch} landed by the user although ${unproven}`);
+    let landed = false;
     try {
       const tip = headOf(root, `refs/heads/${branch}`);
       const at = this.#land(root, branch, `Land ${b.name}'s work (${branch})`);
       if (!tryGit(root, ["merge-base", "--is-ancestor", tip, at]).ok) throw new Error(`landing ${branch} did not bring its last commit ${tip.slice(0, 7)} into ${root}`);
+      landed = true;
       if (!b.employeeId) tryGit(root, ["branch", "-d", branch]);
     } finally {
       this.#refreshUnlanded();
-      this.#branchesMoved();
+      if (landed) this.#checkoutMoved([root]);
+      else this.#branchesMoved();
     }
   }
 
@@ -2235,6 +2250,172 @@ export class Hub {
     ].join("\n"));
   }
 
+  #clashKey(list: { repo: string; files: string[] }[]): string {
+    return list.length ? JSON.stringify(list) : "";
+  }
+
+  /** Per-repository conflicting files for a finished plan's unlanded repositories against current checkout HEAD. */
+  planClashes(plan: Pick<Plan, "branch" | "repos" | "landed"> & { id?: string }): { repo: string; files: string[] }[] {
+    if (!plan.branch) return [];
+    const out: { repo: string; files: string[] }[] = [];
+    for (const repo of (plan.repos ?? []).filter((r) => !plan.landed?.commits[r])) {
+      try {
+        const files = cachedClashes(repo, "HEAD", plan.branch);
+        if (files.length) out.push({ repo, files });
+      } catch {}
+    }
+    if (plan.id) this.#lastPlanClash.set(plan.id, this.#clashKey(out));
+    return out;
+  }
+
+  /**
+   * After landing advances one or more checkouts: drop cached conflict checks for those repos,
+   * proactively recheck remaining unlanded done plans (updating updatedAt and emitting a plan event
+   * when conflict status changed), and push a branches/needs refresh.
+   */
+  #checkoutMoved(roots: string[]): void {
+    const moved = new Set(roots.filter(Boolean));
+    if (!moved.size) return;
+    for (const root of moved) clearClashCache(root);
+    for (const p of this.#plans.values()) {
+      if (p.status !== "done" || p.landed?.at || !p.branch || !p.repos?.some((r) => moved.has(r))) continue;
+      const prev = this.#lastPlanClash.get(p.id) ?? "";
+      const next = this.#clashKey(this.planClashes(p));
+      if (next !== prev) this.#savePlan(p);
+    }
+    this.#branchesMoved();
+  }
+
+  #savePlanResolving(): void {
+    this.#opts.store.set("planResolving", Object.fromEntries(this.#planResolving));
+  }
+
+  #activePlanResolveTask(rootTaskId: string): Task | undefined {
+    for (const t of this.#tasks.values()) {
+      if (t.status !== "queued" && t.status !== "running") continue;
+      if (t.id === rootTaskId || t.forTask === rootTaskId || this.#via.get(t.id) === rootTaskId || (t.forTask !== undefined && this.#via.get(t.forTask) === rootTaskId)) {
+        return t;
+      }
+    }
+    return undefined;
+  }
+
+  #prunePlanResolving(): void {
+    let changed = false;
+    for (const [planId, entry] of [...this.#planResolving]) {
+      const plan = this.#plans.get(planId);
+      const keep = Boolean(plan && plan.status === "done" && !plan.landed?.at && plan.pr?.state !== "open" && this.#activePlanResolveTask(entry.taskId));
+      if (!keep) {
+        this.#planResolving.delete(planId);
+        changed = true;
+      }
+    }
+    if (changed) this.#savePlanResolving();
+  }
+
+  /** Active conflict-resolution task on a finished plan, while its task chain is still queued or running. */
+  resolvingPlanOf(planId: string): { task: Task; by: string } | null {
+    const entry = this.#planResolving.get(planId);
+    if (!entry) return null;
+    const plan = this.#plans.get(planId);
+    if (!plan || plan.status !== "done" || plan.landed?.at || plan.pr?.state === "open") return null;
+    const active = this.#activePlanResolveTask(entry.taskId);
+    if (!active) return null;
+    return { task: active, by: active.assigneeName ?? this.#employees.get(active.assigneeId)?.name ?? "團隊" };
+  }
+
+  /**
+   * The user pressed 解衝突 on a finished plan whose branch clashes with the current checkout:
+   * dispatches the office's manager (or front desk when there is no manager) to merge HEAD into
+   * `plan.branch` in a worktree, resolve the listed files and run tests. Once the task chain ends,
+   * `#finishPlanResolve` clears the resolving state and automatically reruns an outdated gate.
+   */
+  resolvePlanConflict(planId: string): Task {
+    const plan = this.#plans.get(planId);
+    if (!plan) throw new Error(`unknown plan ${planId}`);
+    if (!plan.branch || !plan.repos?.length) throw new Error("this plan has no branch to resolve");
+    if (plan.status !== "done") throw new Error(`the plan is ${plan.status}; only a finished plan can be resolved`);
+    if (plan.landed?.at) throw new Error("this plan is already landed");
+    if (plan.pr?.state === "open") throw new Error(`this plan is out as a pull request (${plan.pr.url})`);
+    const under = this.resolvingPlanOf(planId);
+    if (under) throw new Error(`plan "${plan.title}" is already being resolved (${under.by} has it)`);
+    for (const repo of plan.repos) clearClashCache(repo);
+    const clashes = this.planClashes(plan);
+    if (!clashes.length) throw new Error(`plan "${plan.title}" does not clash with the checkout: land it instead`);
+
+    const office = this.#offices.get(this.#officeId(plan));
+    const lead = office && this.managerOf(office.id);
+    const list = clashes.map((c) => `- ${c.repo}: ${c.files.join(", ")}`).join("\n");
+    const prompt = [
+      `The user pressed 解衝突 (resolve the conflicts) for finished plan "${plan.title}" (plan_id: ${plan.id}).`,
+      `Plan branch: ${plan.branch}`,
+      `Conflicting repositories and files against the current checkout (HEAD):`,
+      list,
+      ``,
+      `Have a worker integrate the current checkout (HEAD) into branch ${plan.branch} inside a worktree (never touch the user's main checkout):`,
+      `1. Merge the current checkout (HEAD) into ${plan.branch} in a worktree, resolve the conflicts in the listed files so that both the plan's changes and what the checkout has now hold.`,
+      `2. Run the project's tests / checks${plan.gate ? ` (plan gate: ${plan.gate})` : ""} and make sure they pass.`,
+      `3. Update branch ${plan.branch} with the resolved commit(s), clean up any temporary worktree, and report back.`,
+      `Do not land into the user's main checkout: once this work finishes, the hub will clear the resolving state and automatically rerun the plan gate (if configured) so the user can land from 待辦.`,
+    ].join("\n");
+
+    const baseTips: Record<string, string> = {};
+    for (const repo of plan.repos) {
+      const tip = tryGit(repo, ["rev-parse", "--verify", "-q", `refs/heads/${plan.branch}^{commit}`]).out;
+      if (tip) baseTips[repo] = tip;
+    }
+    const t = this.instruct(prompt, lead ? office!.name : undefined);
+    this.#planResolving.set(planId, { taskId: t.id, baseTips, startedAt: Date.now() });
+    this.#savePlanResolving();
+    this.#savePlan(plan);
+    this.#branchesMoved();
+    return t;
+  }
+
+  #planResolveEntryForTask(task: Task): string | undefined {
+    if (!this.#planResolving.size) return undefined;
+    const roots = new Set<string>([task.id]);
+    if (task.forTask) roots.add(task.forTask);
+    const via = this.#via.get(task.id) ?? (task.forTask ? this.#via.get(task.forTask) : undefined);
+    if (via) roots.add(via);
+    for (const [planId, entry] of this.#planResolving) {
+      if (roots.has(entry.taskId)) return planId;
+    }
+    return undefined;
+  }
+
+  #checkPlanResolve(task: Task): void {
+    const planId = this.#planResolveEntryForTask(task);
+    if (!planId) return;
+    const entry = this.#planResolving.get(planId);
+    if (!entry) return;
+    if (this.#activePlanResolveTask(entry.taskId)) return;
+    this.#finishPlanResolve(planId);
+  }
+
+  #finishPlanResolve(planId: string): void {
+    const entry = this.#planResolving.get(planId);
+    if (!entry) return;
+    // Clear resolving state first so a failure or unmoved branch never leaves the plan stuck.
+    this.#planResolving.delete(planId);
+    this.#savePlanResolving();
+    const plan = this.#plans.get(planId);
+    if (!plan) return;
+    for (const repo of plan.repos ?? []) clearClashCache(repo);
+    const clashes = this.planClashes(plan);
+    if (!clashes.length && plan.status === "done" && !plan.landed?.at && plan.pr?.state !== "open" && plan.gate?.trim() && gateOutdated(plan)) {
+      try {
+        this.rerunGate(planId);
+        this.#branchesMoved();
+        return;
+      } catch (err: any) {
+        console.error(`resolve: rerunGate failed for plan ${planId.slice(0, 8)}: ${err?.message ?? err}`);
+      }
+    }
+    this.#savePlan(plan);
+    this.#branchesMoved();
+  }
+
   #refreshUnlanded(): void {
     for (const [id, desk] of this.#desks) {
       const e = this.#employees.get(id);
@@ -2265,6 +2446,7 @@ export class Hub {
       refuse(e.message, e);
     }
     plan.landed ??= { at: 0, commits: {} };
+    const landedRoots: string[] = [];
     try {
       for (const root of plan.repos) {
         if (plan.landed.commits[root] || ahead(root, "HEAD", plan.branch) === 0) continue;
@@ -2273,6 +2455,7 @@ export class Hub {
         // Landed is what the checkout holds, not what git was asked to do.
         if (!tryGit(root, ["merge-base", "--is-ancestor", tip, at]).ok) throw new Error(`landing ${plan.branch} did not bring its last commit ${tip.slice(0, 7)} into ${root}: the plan is not marked landed. Look at the checkout with git log, then land again.`);
         plan.landed.commits[root] = at;
+        landedRoots.push(root);
         tryGit(root, ["branch", "-d", plan.branch]);
       }
       plan.landed.at = Date.now();
@@ -2280,6 +2463,7 @@ export class Hub {
     } finally {
       this.#savePlan(plan);
       this.#refreshUnlanded();
+      if (landedRoots.length) this.#checkoutMoved(landedRoots);
     }
   }
 
@@ -2308,7 +2492,14 @@ export class Hub {
     const e = this.#mustEmployee(employeeId), desk = this.#desks.get(employeeId);
     if (!desk || !e.branch) throw new Error(`${e.name} has no worktree`);
     if (e.currentTaskId) throw new Error(`${e.name} is working; land when the task has ended`);
-    try { this.#land(desk.root, e.branch, `Land ${e.name}'s work`); } finally { this.#refreshUnlanded(); }
+    let landed = false;
+    try {
+      this.#land(desk.root, e.branch, `Land ${e.name}'s work`);
+      landed = true;
+    } finally {
+      this.#refreshUnlanded();
+      if (landed) this.#checkoutMoved([desk.root]);
+    }
   }
 
   // ---- commands ---------------------------------------------------------
@@ -4358,11 +4549,11 @@ Do not ask for it again unless something has changed.` });
         if (out.rework && item) {
           // Detach the item from this task so that closing the task does not finish the item.
           Object.assign(item, { status: "planned", taskId: undefined });
-          this.#updateTask(task, { status: "done", summary: `${summary ?? ""}\n(sent back once: conflicts with integrated work in ${item.conflicts!.join(", ")})`.trim() });
+          this.#updateTask(task, { status: "done", summary: `${summary ?? ""}\n(sent back once: conflicts with integrated work in ${item.conflicts!.join(", ")})`.trim() }, false, true);
           this.#schedule(this.#plans.get(task.planId!)!);
         } else {
           const told = [why, summary && why ? `The worker reported: ${summary}` : summary].filter(Boolean).join("\n") || undefined;
-          this.#updateTask(task, out.failed ? { status: "failed", summary: `${out.failed}${summary ? `\nThe worker reported: ${summary}` : ""}` } : failed ? { status: "failed", summary: told } : this.#verdict(task, summary));
+          this.#updateTask(task, out.failed ? { status: "failed", summary: `${out.failed}${summary ? `\nThe worker reported: ${summary}` : ""}` } : failed ? { status: "failed", summary: told } : this.#verdict(task, summary), false, true);
         }
       }
     }
@@ -4373,6 +4564,7 @@ Do not ask for it again unless something has changed.` });
       if (meeting?.status === "collecting") this.#closeMeetingIfDone(meeting);
     } else if (task) this.#reportToManager(task);
     if (task) this.#relayLost(e, task);
+    if (task && TERMINAL.has(task.status as PlanItem["status"])) this.#checkPlanResolve(task);
     this.#pumpAll();
   }
 
@@ -4448,8 +4640,9 @@ Do not ask for it again unless something has changed.` });
       if (t.status !== "queued") continue;
       const e = this.#employees.get(t.assigneeId);
       if (e && !((e.status === "offline" || e.status === "error") && now - t.updatedAt >= OFFLINE_GRACE_MS)) continue;
-      this.#updateTask(t, { status: "failed", summary: e ? `${e.name} is ${e.status}: its terminal is gone or it did not start` : "its worker is no longer in the office" });
+      this.#updateTask(t, { status: "failed", summary: e ? `${e.name} is ${e.status}: its terminal is gone or it did not start` : "its worker is no longer in the office" }, false, true);
       if (e) this.#reportToManager(t);
+      this.#checkPlanResolve(t);
     }
     this.#teamsLeave(now);
     this.#pumpAll();
@@ -4463,7 +4656,7 @@ Do not ask for it again unless something has changed.` });
     if (detail) this.#events.emit({ type: "agent", employeeId: id, event: { type: "log", message: detail } });
   }
 
-  #updateTask(task: Task, patch: Partial<Task>, skipSchedule = false): void {
+  #updateTask(task: Task, patch: Partial<Task>, skipSchedule = false, deferResolve = false): void {
     Object.assign(task, patch, { updatedAt: Date.now() });
     const reviewer = task.assigneeId ? this.#employees.get(task.assigneeId) : undefined;
     if (reviewer?.reviews && TERMINAL.has(task.status as PlanItem["status"])) this.#reviewEnded(reviewer, task);
@@ -4471,6 +4664,7 @@ Do not ask for it again unless something has changed.` });
     if (TERMINAL.has(task.status as PlanItem["status"]) && task.assigneeId) this.#adapters.get(task.assigneeId)?.drop?.(task.id);
     this.#opts.store.saveTask(task);
     this.#events.emit({ type: "task", task });
+    if (!deferResolve && TERMINAL.has(task.status as PlanItem["status"])) this.#checkPlanResolve(task);
     const item = this.#itemOf(task);
     if (!item || item.taskId !== task.id) return;
     item.status = task.status;

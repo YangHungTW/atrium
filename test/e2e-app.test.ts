@@ -4,7 +4,7 @@
 // reload" are caught. The browser is the office's own Playwright (data/tools/playwright of this
 // install, found through git even from a worktree) driving Chrome, or its own Chromium; with
 // neither on this computer the file is skipped and says so (ATRIUM_E2E=require makes that a failure).
-import { test, type TestContext } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
@@ -25,7 +25,7 @@ import { Connections } from "../src/hub/connect.ts";
 import { createServer } from "node:net";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
-import { git } from "../src/hub/git.ts";
+import { commitAll, git, headOf, tryGit } from "../src/hub/git.ts";
 import { tmp } from "./repo.ts";
 
 /** playwright-core of this install: the office's own copy, in the checkout this worktree belongs to. */
@@ -47,24 +47,27 @@ class Fake implements AgentAdapter {
   constructor(platform: Platform, attach?: () => { argv: string[]; env: Record<string, string> }) { this.platform = platform; this.#attach = attach; }
   on(l: (e: AgentEvent) => void) { return this.events.on(l); }
   async start() { this.events.emit({ type: "status", status: "idle" }); }
-  async prompt() {}
+  async prompt() { this.events.emit({ type: "status", status: "working" }); }
   async interrupt() {}
   answer() {}
   attach() { return this.#attach?.(); }
   async stop() {}
+  finish() { this.events.emit({ type: "done", stopReason: "end_turn" }); this.events.emit({ type: "status", status: "idle" }); }
 }
 
 const PASSWORD = "test-password-1";
 
 /** A hub with a project whose worker left a branch waiting, a routine's report that wants an answer, and nothing else. */
-async function office(opts: { liveTerm?: boolean; google?: boolean } = {}) {
+async function office(opts: { liveTerm?: boolean; noKai?: boolean; google?: boolean } = {}) {
   const dir = tmp("atrium-e2e-"), projects = join(dir, "p"), shop = join(projects, "shop");
   mkdirSync(shop, { recursive: true });
   const g = (...args: string[]) => git(shop, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
   g("init", "-q", "-b", "main");
   writeFileSync(join(shop, "a.txt"), "1\n"); g("add", "-A"); g("commit", "-qm", "one");
-  g("checkout", "-qb", "atrium/desk-kai-11112222"); writeFileSync(join(shop, "b.txt"), "kai\n"); g("add", "-A"); g("commit", "-qm", "Kai's old idea");
-  g("checkout", "-q", "main");
+  if (!opts.noKai) {
+    g("checkout", "-qb", "atrium/desk-kai-11112222"); writeFileSync(join(shop, "b.txt"), "kai\n"); g("add", "-A"); g("commit", "-qm", "Kai's old idea");
+    g("checkout", "-q", "main");
+  }
   const store = new Store(join(dir, "a.sqlite")), now = Date.now();
   store.saveTask({
     id: "r1", title: "Routine: 看信", body: "b", createdBy: "routine", status: "done", assigneeId: "gone", assigneeName: "Yusuf", assigneeRole: "post", cwd: "/",
@@ -81,7 +84,8 @@ async function office(opts: { liveTerm?: boolean; google?: boolean } = {}) {
     : undefined;
   const uploads = new Uploads({ dir: join(dir, "up"), store });
   const terminals = new Terminals();
-  const hub = new Hub({ store, uploads, projectsRoot: projects, postsRoot: join(dir, "posts"), docsRoot: join(dir, "docs"), hubUrl: "http://x", officeScript: "/dev/null", createAdapter: (p) => new Fake(p, menuAttach) });
+  const adapters: Fake[] = [];
+  const hub = new Hub({ store, uploads, projectsRoot: projects, worktreeRoot: join(dir, "wt"), postsRoot: join(dir, "posts"), docsRoot: join(dir, "docs"), hubUrl: "http://x", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p, menuAttach); adapters.push(a); return a; } });
   await hub.restore();
   hub.saveOffice({ name: "Shop", projects: ["shop"] });
   hub.updateSettings({ language: "zh-TW" });
@@ -101,8 +105,11 @@ async function office(opts: { liveTerm?: boolean; google?: boolean } = {}) {
   await new Promise<void>((r) => server.listen(port, "127.0.0.1", () => r()));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(url.slice(7));
-  return { hub, shop, url, store, terminals, dir, close: () => { terminals.closeAll(); connections?.close(); return new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); }); } };
+  return { hub, shop, url, store, terminals, adapters, dir, close: () => { terminals.closeAll(); connections?.close(); return new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); }); } };
 }
+
+let sharedChrome: Promise<any> | undefined;
+after(async () => { if (sharedChrome) await (await sharedChrome).close().catch(() => {}); });
 
 async function browser(t: TestContext) {
   const pw = playwright();
@@ -111,16 +118,18 @@ async function browser(t: TestContext) {
     t.skip("no Playwright on this computer (data/tools/playwright): the browser tests did not run");
     return undefined;
   }
-  try { return await pw.chromium.launch({ channel: "chrome" }); }
-  catch { return await pw.chromium.launch(); }
+  sharedChrome ??= pw.chromium.launch({ channel: "chrome" }).catch(() => pw.chromium.launch());
+  return await sharedChrome;
 }
 
 test("/app in a real browser: what is pressed is done, and still so after the page is loaded again", async (t) => {
   const b = await browser(t);
   if (!b) return;
   const o = await office();
+  let ctx: any;
   try {
-    const page = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
     const errors: string[] = [];
     page.on("pageerror", (e: Error) => errors.push(e.message));
     const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
@@ -194,7 +203,7 @@ test("/app in a real browser: what is pressed is done, and still so after the pa
 
     assert.deepEqual(errors, [], "no error on the page along the way");
   } finally {
-    await b.close();
+    await ctx?.close().catch(() => {});
     await o.close();
   }
 });
@@ -292,7 +301,6 @@ test("live terminal at 1440, 1024 and 390: xterm stays inside .termhost when foc
       });
     }
   } finally {
-    await b.close();
     await o.close();
   }
 });
@@ -396,7 +404,259 @@ test("/app's columns at each width: the front desk the widest, then 待辦, then
       await page.context().close();
     });
   } finally {
-    await b.close();
+    await o.close();
+  }
+});
+
+test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情/改動, one-click 解衝突 resolves & auto-reruns gate, 390px phone stays clean", async (t) => {
+  const o = await office({ noKai: true });
+  let deskCtx: any;
+  let mobCtx: any;
+  try {
+    o.hub.updateSettings({ independentChecks: false, language: "zh-TW" });
+    const shopOffice = o.hub.offices.find((x) => x.name === "Shop")!;
+    const lead = await o.hub.hire({ platform: "codex", role: "manager", name: "Nadia", office: shopOffice.id, cwd: o.shop });
+    const worker = await o.hub.hire({ platform: "claude", name: "Mika", office: shopOffice.id, cwd: o.shop });
+    const leadAdapter = o.adapters[0], workerAdapter = o.adapters[1];
+    const waitDone = async (p: ReturnType<Hub["snapshot"]>["plans"][number]) => {
+      for (const end = Date.now() + 60_000; p.status !== "done";) {
+        if (Date.now() > end) throw new Error(`plan ${p.title} did not finish (status=${p.status})`);
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    };
+
+    // Two done plans modifying the same file a.txt; Plan B carries a gate so auto-rerunGate is exercised after resolve.
+    o.hub.submitPlan(lead.id, "計畫甲", [{ id: "a1", to: "Mika", title: "改 a.txt (A)", body: "edit", accept: ["ok"] }]);
+    const planA = o.hub.snapshot().plans[0];
+    o.hub.resolvePlan(planA.id, true);
+    writeFileSync(join(worker.worktree!, "a.txt"), "from plan A\n");
+    o.hub.reportDone(worker.id, "done A");
+    workerAdapter.finish();
+    await waitDone(planA);
+
+    o.hub.submitPlan(lead.id, "計畫乙", [{ id: "b1", to: "Mika", title: "改 a.txt (B)", body: "edit", accept: ["ok"] }], "true");
+    const planB = o.hub.snapshot().plans[1];
+    o.hub.resolvePlan(planB.id, true);
+    writeFileSync(join(worker.worktree!, "a.txt"), "from plan B\n");
+    o.hub.reportDone(worker.id, "done B");
+    workerAdapter.finish();
+    await waitDone(planB);
+    while (lead.currentTaskId) leadAdapter.finish();
+    // Warm clash & deskBranches caches before browser opens so initial /api/needs doesn't block under parallel npm test load.
+    o.hub.planClashes(planA);
+    o.hub.planClashes(planB);
+    void o.hub.deskBranches;
+
+    const b = await browser(t);
+    if (!b) return;
+    const openAt = async (width: number, height: number, phone = false) => {
+      const ctx = await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+      const page = await ctx.newPage();
+      const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
+      assert.equal(r.status(), 200, await r.text());
+      const errors: string[] = [];
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      return { ctx, page, errors };
+    };
+
+    // 1. Desktop 1440×900: land Plan A from 待辦; Plan B automatically flips to conflict card via SSE without pressing Plan B's merge.
+    const desk = await openAt(1440, 900);
+    deskCtx = desk.ctx;
+    await desk.page.goto(`${o.url}/app`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    const cardA = desk.page.locator("#right .need", { hasText: "計畫甲" });
+    const cardB = desk.page.locator("#right .need", { hasText: "計畫乙" });
+    try {
+      await cardA.waitFor({ timeout: 60_000 });
+    } catch (err) {
+      const diag = await desk.page.evaluate(() => ({
+        boot: document.getElementById("boot")?.textContent,
+        bootRuns: document.getElementById("boot")?.dataset.runs,
+        right: document.getElementById("right")?.textContent?.slice(0, 400),
+        floor: document.getElementById("floor")?.textContent?.slice(0, 300),
+      })).catch((e: any) => String(e));
+      const nr = await desk.page.request.get(`${o.url}/api/needs`).then(async (r: any) => ({ status: r.status(), body: (await r.text()).slice(0, 400) })).catch((e: any) => String(e));
+      console.error("[conflict diag]", JSON.stringify({ diag, nr, errors: desk.errors }));
+      throw err;
+    }
+    await cardB.waitFor({ timeout: 60_000 });
+    await cardA.locator("button", { hasText: "合併" }).click();
+    await cardA.waitFor({ state: "detached", timeout: 40_000 });
+
+    // Plan B card proactively updates to conflict state with filename, 解衝突 button, and no 合併 button.
+    await cardB.locator(".chip", { hasText: "有衝突" }).waitFor({ timeout: 40_000 });
+    assert.match(await cardB.textContent() ?? "", /a\.txt/);
+    assert.equal(await cardB.locator(".opts button", { hasText: "合併" }).count(), 0, "Merge hidden on conflicted plan card");
+    await cardB.locator(".opts button.primary", { hasText: "解衝突" }).waitFor();
+
+    // 2. Open full diff view (看改動) and plan detail view (回到計畫): both list a.txt, offer 解衝突, and hide 合併.
+    await cardB.locator(".opts a", { hasText: "看改動" }).click();
+    await desk.page.locator(".banner.clash").waitFor({ timeout: 20_000 });
+    assert.match(await desk.page.locator(".banner.clash").textContent() ?? "", /a\.txt/);
+    await desk.page.locator(".banner.clash button", { hasText: "解衝突" }).waitFor();
+
+    await desk.page.locator(".planhead button", { hasText: "回到計畫" }).click();
+    await desk.page.locator(".planacts").waitFor({ timeout: 20_000 });
+    assert.match(await desk.page.locator(".banner.clash").textContent() ?? "", /a\.txt/);
+    assert.equal(await desk.page.locator(".planacts button", { hasText: "合併" }).count(), 0, "Merge hidden in conflicted plan detail");
+    await desk.page.locator(".planacts button.primary", { hasText: "解衝突" }).waitFor();
+
+    // 3. Phone 390×844: conflict card and plan detail show filename & reason, buttons >= 44px, no sideways scroll.
+    const mob = await openAt(390, 844, true);
+    mobCtx = mob.ctx;
+    await mob.page.goto(`${o.url}/app#needs`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    const mobCardB = mob.page.locator("#floor .need", { hasText: "計畫乙" });
+    await mobCardB.locator(".opts button.primary", { hasText: "解衝突" }).waitFor({ timeout: 60_000 });
+    const mobCardMetrics = await mob.page.evaluate(() => {
+      const card = [...document.querySelectorAll("#floor .need")].find((el) => el.textContent?.includes("計畫乙"))!;
+      const btn = [...card.querySelectorAll(".opts button")].find((b) => b.textContent?.trim() === "解衝突")!;
+      return { scroll: document.documentElement.scrollWidth, text: card.textContent ?? "", btnH: btn.getBoundingClientRect().height };
+    });
+    assert.ok(mobCardMetrics.scroll <= 390, `phone needs scrollWidth=${mobCardMetrics.scroll}`);
+    assert.match(mobCardMetrics.text, /a\.txt/);
+    assert.ok(mobCardMetrics.btnH >= 44, `phone resolve button height=${mobCardMetrics.btnH}`);
+
+    await mobCardB.locator(".opts a", { hasText: "看改動" }).click();
+    await mob.page.locator(".banner.clash").waitFor({ timeout: 20_000 });
+    await mob.page.locator(".planhead button", { hasText: "回到計畫" }).click();
+    await mob.page.locator(".planacts button.primary", { hasText: "解衝突" }).waitFor({ timeout: 20_000 });
+    const mobPlanMetrics = await mob.page.evaluate(() => {
+      const b1 = document.querySelector(".banner.clash button")!.getBoundingClientRect().height;
+      const b2 = [...document.querySelectorAll(".planacts button")].find((b) => b.textContent?.trim() === "解衝突")!.getBoundingClientRect().height;
+      return { scroll: document.documentElement.scrollWidth, b1, b2, text: document.querySelector(".banner.clash")!.textContent ?? "" };
+    });
+    assert.ok(mobPlanMetrics.scroll <= 390, `phone plan scrollWidth=${mobPlanMetrics.scroll}`);
+    assert.match(mobPlanMetrics.text, /a\.txt/);
+    assert.ok(mobPlanMetrics.b1 >= 44 && mobPlanMetrics.b2 >= 44, `phone plan buttons ${mobPlanMetrics.b1}/${mobPlanMetrics.b2}`);
+    assert.deepEqual(mob.errors, []);
+    await mob.ctx.close();
+    mobCtx = undefined;
+
+    // 4. Click 解衝突 on desktop: switches to 解衝突中… (disabled), then after branch resolves & turn ends, auto-reruns gate and restores 合併.
+    await desk.page.locator(".planacts button.primary", { hasText: "解衝突" }).click();
+    await desk.page.locator(".planacts button[disabled]", { hasText: "解衝突中…" }).waitFor({ timeout: 20_000 });
+    assert.match(await desk.page.locator(".banner.clash").textContent() ?? "", /Nadia/);
+    await cardB.locator(".chip", { hasText: "解衝突中" }).waitFor({ timeout: 20_000 });
+    await cardB.locator(".opts button[disabled]", { hasText: "解衝突中…" }).waitFor();
+
+    // Resolve Plan B branch against shop's HEAD in a scratch worktree and end Nadia's turn.
+    const head = headOf(o.shop);
+    const scratch = join(tmp("atrium-e2e-fix-"), "w");
+    git(o.shop, ["worktree", "add", "-q", scratch, planB.branch!]);
+    tryGit(scratch, ["merge", "--no-edit", head]);
+    writeFileSync(join(scratch, "a.txt"), "from plan A + plan B\n");
+    commitAll(scratch, "resolve conflict");
+    git(o.shop, ["worktree", "remove", "--force", scratch]);
+
+    o.hub.reportDone(lead.id, "resolved");
+    leadAdapter.finish();
+    await waitDone(planB);
+
+    // SSE pushes updated clean state: 合併 button reappears in both 待辦 and 計畫詳情 (confirm shows 確定合併).
+    await cardB.locator(".opts button", { hasText: "合併" }).waitFor({ timeout: 20_000 });
+    const mergeBtn = desk.page.locator(".planacts button", { hasText: "合併" });
+    await mergeBtn.waitFor({ timeout: 20_000 });
+    await mergeBtn.click();
+    await desk.page.locator(".planacts button", { hasText: "確定合併" }).waitFor();
+    assert.deepEqual(desk.errors, []);
+  } finally {
+    await mobCtx?.close().catch(() => {});
+    await deskCtx?.close().catch(() => {});
+    await o.close();
+  }
+});
+
+test("/app's boxes: Enter sends, Shift+Enter is a new line, Ctrl+Enter sends, an input method's Enter is held; a phone's Enter is a new line", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  try {
+    // Someone to hand the work to: without a lead the hub says so and keeps what was written.
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    await o.hub.hire({ platform: "claude", role: "manager", name: "Lead", office: shop.id, cwd: o.shop });
+    const at = async (width: number, height: number, phone = false) => {
+      const page = await (await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) })).newPage();
+      const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
+      assert.equal(r.status(), 200, await r.text());
+      const sent: string[] = [], errors: string[] = [];
+      page.on("request", (q: any) => { if (q.method() === "POST" && q.url().endsWith("/api/instruct")) sent.push(JSON.parse(q.postData() || "{}").text); });
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      return { page, sent, errors };
+    };
+    // Each POST answered before the next step looks: the box is emptied once the hub has it.
+    const settled = (page: any, sent: string[], n: number) => page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")!.value === "", undefined, { timeout: 10_000 }).then(() => assert.equal(sent.length, n));
+
+    await t.test("1440×900: Enter sends once, Shift+Enter is a new line, Ctrl+Enter sends, blank sends nothing", async () => {
+      const { page, sent, errors } = await at(1440, 900);
+      await page.goto(`${o.url}/app`); await page.waitForLoadState("networkidle");
+      const box = page.locator(".composer textarea");
+      assert.equal(await box.getAttribute("enterkeyhint") ?? await box.evaluate((e: HTMLTextAreaElement) => e.enterKeyHint), "send");
+      await box.click(); await box.pressSequentially("first"); await box.press("Enter");
+      await settled(page, sent, 1);
+      assert.deepEqual(sent, ["first"]);
+      await box.pressSequentially("line one"); await box.press("Shift+Enter"); await box.pressSequentially("line two");
+      await page.waitForTimeout(300);
+      assert.equal(await box.inputValue(), "line one\nline two", "a new line, not sent");
+      assert.equal(sent.length, 1);
+      await box.press("Control+Enter");
+      await settled(page, sent, 2);
+      assert.equal(sent[1], "line one\nline two", "Ctrl+Enter sends what is there, lines and all");
+      await box.pressSequentially("   "); await box.press("Enter");
+      await page.waitForTimeout(500);
+      assert.equal(sent.length, 2, "nothing but spaces: not sent");
+      assert.deepEqual(errors, []);
+      await page.context().close();
+    });
+
+    await t.test("1440×900: an input method's Enter does not send (composing, keyCode 229, Safari's just after compositionend); the next Enter does", async () => {
+      const { page, sent, errors } = await at(1440, 900);
+      await page.goto(`${o.url}/app`); await page.waitForLoadState("networkidle");
+      const box = page.locator(".composer textarea");
+      await box.click(); await box.fill("中文");
+      const held = await page.evaluate(() => {
+        const a = document.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+        const enter = (props: KeyboardEventInit) => { const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...props }); a.dispatchEvent(e); return e.defaultPrevented; };
+        const out: boolean[] = [];
+        a.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+        out.push(enter({ isComposing: true }));
+        out.push(enter({ keyCode: 229 } as KeyboardEventInit));
+        a.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "文" }));
+        out.push(enter({ keyCode: 13 } as KeyboardEventInit)); // macOS Safari: the Enter that picked the word, in the same task
+        a.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+        a.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "文" }));
+        out.push(enter({ keyCode: 229 } as KeyboardEventInit));
+        return out;
+      });
+      assert.deepEqual(held, [false, false, false, false], "none of them taken: the input method keeps its Enter");
+      await page.waitForTimeout(300);
+      assert.equal(sent.length, 0, "nothing sent while picking words");
+      assert.equal(await box.inputValue(), "中文");
+      await page.waitForTimeout(100); // a task and more than 50ms later: an Enter of the user's own
+      await box.press("Enter");
+      await settled(page, sent, 1);
+      assert.deepEqual(sent, ["中文"]);
+      assert.deepEqual(errors, []);
+      await page.context().close();
+    });
+
+    await t.test("390×844 phone: Enter is a new line, the button sends, the hint is hidden, nothing slides sideways", async () => {
+      const { page, sent, errors } = await at(390, 844, true);
+      await page.goto(`${o.url}/app#chat`); await page.waitForLoadState("networkidle");
+      const box = page.locator("#floordock .composer textarea");
+      await box.waitFor();
+      assert.equal(await box.evaluate((e: HTMLTextAreaElement) => e.enterKeyHint), "enter");
+      await box.tap(); await box.pressSequentially("on a phone"); await box.press("Enter"); await box.pressSequentially("two lines");
+      await page.waitForTimeout(300);
+      assert.equal(await box.inputValue(), "on a phone\ntwo lines", "Enter: a new line");
+      assert.equal(sent.length, 0, "not sent by Enter");
+      assert.equal(await page.locator("#floordock .composer .ro.send").evaluate((e: Element) => getComputedStyle(e).display), "none", "no key hint on a phone");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 390), "no sideways scroll");
+      await page.locator("#floordock .composer button.primary").tap();
+      await settled(page, sent, 1);
+      assert.deepEqual(sent, ["on a phone\ntwo lines"]);
+      assert.deepEqual(errors, []);
+      await page.context().close();
+    });
+  } finally {
     await o.close();
   }
 });
@@ -495,7 +755,6 @@ test("Google's card: the client JSON uploaded by a button or pasted; what is wro
       });
     }
   } finally {
-    await b.close();
     await o.close();
   }
 });

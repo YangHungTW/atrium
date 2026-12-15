@@ -91,6 +91,37 @@ export function clashes(root: string, target: string, source: string): string[] 
   return files;
 }
 
+const CLASH_CACHE_MAX = 200;
+const clashCache = new Map<string, string[]>();
+
+/**
+ * Like `clashes`, but memoised by `(root, target commit sha, source commit sha)` in a bounded LRU map
+ * so polling `/api/needs` or `/api/review` does not re-run `git merge-tree` while refs have not moved.
+ */
+export function cachedClashes(root: string, target: string, source: string): string[] {
+  const r = tryGit(root, ["rev-parse", `${target}^{commit}`, `${source}^{commit}`]);
+  const [t, s] = r.ok ? r.out.split("\n") : [];
+  if (!t || !s || !/^[0-9a-f]{40,64}$/.test(t) || !/^[0-9a-f]{40,64}$/.test(s)) return clashes(root, target, source);
+  const key = `${root}\n${t}\n${s}`;
+  const hit = clashCache.get(key);
+  if (hit !== undefined) {
+    clashCache.delete(key);
+    clashCache.set(key, hit);
+    return [...hit];
+  }
+  const files = clashes(root, t, s);
+  clashCache.set(key, [...files]);
+  if (clashCache.size > CLASH_CACHE_MAX) clashCache.delete(clashCache.keys().next().value!);
+  return files;
+}
+
+/** Drop cached conflict checks for one repository (when its checkout moves) or all repositories. */
+export function clearClashCache(root?: string): void {
+  if (!root) { clashCache.clear(); return; }
+  const prefix = `${root}\n`;
+  for (const key of [...clashCache.keys()]) if (key.startsWith(prefix)) clashCache.delete(key);
+}
+
 /**
  * Merge `source` into the branch `target` without checking either out (git merge-tree), so
  * no worktree is disturbed. On conflict nothing changes and the conflicted files are returned.

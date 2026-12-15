@@ -397,6 +397,9 @@ test("a worker's branch: 可以合併 when it can land, 有衝突 when it offers
   assert.equal(kindOf({ kind: "branch", options: ["land"] })[1], "c-check");
   assert.deepEqual(kindOf({ kind: "branch", options: ["resolve"] }), ["Conflicts", "c-wait"]);
   assert.deepEqual(kindOf({ kind: "branch", options: [] }), ["Conflicts", "c-wait"]);
+  assert.deepEqual(kindOf({ kind: "branch", options: [], title: "解衝突中：Mika 的工作" }), ["Resolving conflicts", "c-plan"]);
+  assert.deepEqual(kindOf({ kind: "land", options: ["resolve"] }), ["Conflicts", "c-wait"]);
+  assert.deepEqual(kindOf({ kind: "land", options: [], title: "解衝突中：計畫乙" }), ["Resolving conflicts", "c-plan"]);
 });
 
 test("deleting a worker's branch from its card is asked once more, in place", async () => {
@@ -519,4 +522,27 @@ test("i18n: every refusal of the Google client JSON (google.ts parseClient) and 
   }
   assert.match(I18N.tr("None of its redirect URIs is the office's callback. Add http://127.0.0.1:4800/oauth/callback in Google Cloud, then download the JSON again."), /加入 http:\/\/127\.0\.0\.1:4800\/oauth\/callback，/);
   assert.doesNotMatch(file("i18n.js"), /That is a desktop \(\\"installed\\"\) client/);
+});
+
+test("the boxes one writes to someone in: Enter sends, Shift+Enter is a new line; notes of several lines keep Enter; settings are not touched", () => {
+  const ui = (name: string) => file(`ui/${name}`);
+  assert.match(APP, /import \{ h, typingIn, enterToSend \} from "\/ui\/dom\.js";/);
+  assert.match(APP, /const touchy = \(\) => phone\.matches \|\| matchMedia\("\(pointer: coarse\)"\)\.matches;/, "a phone or a finger: one test, the page's own");
+  // 交辦 and 回覆 (messageBox), the person's #say, 用自己的話 on a card, the free answer to a question in the conversation.
+  assert.match(APP, /  enterToSend\(area, send, \{ touch: touchy \}\);\n  el\.append\(area/, "messageBox");
+  assert.match(APP, /enterToSend\(say, talk, \{ touch: touchy \}\);/, "#say");
+  assert.match(APP, /enterToSend\(area, \(\) => area\.value\.trim\(\) && send\(area\.value\.trim\(\)\), \{ touch: touchy \}\);/, "a card's own words");
+  assert.match(APP, /enterToSend\(say, \(\) => send\(say\.value\), \{ touch: touchy \}\);/, "a question's answer");
+  assert.match(APP, /docsUi\(\{[^}]*touch: touchy \}\)/);
+  assert.match(ui("docs.js"), /enterToSend\(box, \(\) => void say\(f\), \{ touch \}\);/, "a document's comment");
+  assert.doesNotMatch(APP + ui("docs.js"), /e\.key === "Enter" && \(e\.metaKey \|\| e\.ctrlKey\)/, "no box of its own Cmd+Enter left");
+  // Notes of several lines: Enter is a new line, Cmd/Ctrl+Enter sends.
+  assert.match(APP, /if \(note\) enterToSend\(note, sendBack, \{ multiline: true \}\);/, "#backnote");
+  assert.match(ui("diff.js"), /enterToSend\(note, send, \{ multiline: true \}\);/, "the whole change's send-back note");
+  assert.equal((ui("diff.js").match(/enterToSend\(/g) ?? []).length, 1, "a line's comment (diff.js) stays as it was");
+  for (const name of ["offices.js", "duties.js", "library.js"]) assert.doesNotMatch(ui(name), /enterToSend/, `${name}: a form, left as it was`);
+  // The hint beside 交辦, hidden on a phone.
+  assert.match(APP, /h\("span", \{ class: "ro send" \}, h\("span", \{ class: "kbd" \}, "↵"\), " 送出 · ", h\("span", \{ class: "kbd" \}, "⇧↵"\), " 換行"\)/);
+  assert.doesNotMatch(APP, /"⌘↵"/);
+  assert.match(APP, /  \.composer \.ro\.send \{ display: none; \}/);
 });
