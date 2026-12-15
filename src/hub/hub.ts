@@ -1315,7 +1315,7 @@ export class Hub {
    * so, by the same clock as its runs; written again only when the reason changes.
    */
   #issue(r: Routine, o: Office, why: Omit<NotGiven, "office">): void {
-    const detail = why.detail?.replace(/\s+/g, " ").trim().slice(0, 200) || undefined;
+    const detail = why.detail?.replace(/\s+/g, " ").trim().slice(0, 600) || undefined;
     const next = { ...why, office: o.name, ...(detail ? { detail } : {}) };
     const was = r.lastIssue;
     if (was && was.kind === next.kind && was.office === next.office && was.who === next.who && was.status === next.status && was.detail === next.detail) return;
@@ -1328,7 +1328,7 @@ export class Hub {
    * with why, so that the user who pressed "Run now" sees what became of it.
    */
   #notGiven(r: Routine, o: Office, why: Omit<NonNullable<Report["notGiven"]>, "office">, to?: Employee): void {
-    const now = Date.now(), detail = why.detail?.replace(/\s+/g, " ").trim().slice(0, 200) || undefined;
+    const now = Date.now(), detail = why.detail?.replace(/\s+/g, " ").trim().slice(0, 600) || undefined;
     const notGiven = { ...why, office: o.name, ...(detail ? { detail } : {}) };
     // In words for whoever reads the run as text (an agent listing routines); the page says it from `notGiven`, in its own language.
     const undone = {
@@ -1353,7 +1353,9 @@ export class Hub {
     if (have) return { lead: have };
     const why: string[] = [];
     for (const platform of this.#leadPlatforms(office)) {
-      if (this.#opts.unsupported?.[platform] || this.#notAllowed(platform, "manager")) continue;
+      // Skipped, but said why: "no platform may manage" alone leaves the user guessing which setting is in the way.
+      const no = this.#opts.unsupported?.[platform] ?? this.#notAllowed(platform, "manager");
+      if (no) { why.push(no.includes(PLATFORM_LABEL[platform]) ? no : `${PLATFORM_LABEL[platform]}: ${no}`); continue; }
       try { return { lead: await this.hire({ platform, role: "manager", office: office.id }), hired: true }; } catch (err: any) { why.push(err.message); }
     }
     // Someone else hired them meanwhile.

@@ -237,6 +237,22 @@ test("by the clock, an office with no manager: lastIssue no-manager, and still n
   } finally { await w.close(); }
 });
 
+test("nobody could be hired for a post: each platform skipped is named, with why", async () => {
+  const w = await office();
+  try {
+    w.hub.updateSettings({ platforms: { claude: { manager: false }, codex: { enabled: false }, agy: { manager: false }, pi: { manager: false } } });
+    w.hub.saveOffice({ name: "Night", standing: true, goal: "Keep watch at night." });
+    const routine = w.hub.saveRoutine({ at: "09:00", text: "Look around.", office: "Night", name: "Watch" }, new Date(2026, 11, 2, 8, 0));
+    w.hub.runRoutines(new Date(2026, 11, 2, 9, 0));
+    await tick();
+    const r = (await w.routines()).find((x) => x.id === routine.id)! as any;
+    assert.equal(r.lastIssue.kind, "nobody");
+    assert.match(r.lastIssue.detail, /Claude[^;]*not to be used as a manager/);
+    assert.match(r.lastIssue.detail, /switched off/, "codex: off altogether");
+    assert.doesNotMatch(r.lastIssue.detail, /no platform may manage/, "the generic sentence only when there is nothing to say");
+  } finally { await w.close(); }
+});
+
 test("run by hand and not given: not_given from the run, as before", async () => {
   const w = await office();
   try {
