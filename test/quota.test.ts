@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
-import { modelMatches, spent } from "../src/hub/quota.ts";
+import { modelMatches, signInNeeded, spent } from "../src/hub/quota.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
@@ -62,6 +62,24 @@ test("spent: the vendors' words for a usage limit, and when it starts over", () 
   assert.equal(spent("The tests failed: the rate limit of the API resets at 3pm", now), undefined);
   assert.equal(spent("You've hit your fast limit · resets in 5m", now), undefined);
   assert.equal(spent("", now), undefined);
+});
+
+// Two endings seen in real use that were taken for nothing in particular, and failed task after task.
+const QUOTA = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 116h11m57s. Error ID: b1ad782d-…";
+const SIGN_IN = "⚠ Sign-in update needed\n  ⎿  Your sign-in is missing permissions that are now required, so some requests may fail. Run /logout to …";
+
+test("spent: a quota reached, with how long from now it resets; sign-in needed is told apart, and is no limit", () => {
+  const now = taipei(2026, 12, 2, 11, 0);
+  assert.deepEqual(spent(QUOTA, now), { until: now + (116 * 60 + 11) * 60_000 }, "to the minute");
+  assert.deepEqual(spent("⚠ Individual quota reached. Resets in 45m.", now), { until: now + 45 * 60_000 });
+  assert.deepEqual(spent("Usage limit reached · Resets in 2h5m", now), { until: now + (2 * 60 + 5) * 60_000 });
+  assert.deepEqual(spent("⚠ Individual quota reached. Resets in 40d.", now), {}, "further off than any limit lasts: no time");
+  assert.deepEqual(spent("⚠ Individual quota reached. Please upgrade your subscription.", now), {});
+  assert.equal(spent(SIGN_IN, now), undefined);
+  assert.equal(signInNeeded(SIGN_IN), true);
+  assert.equal(signInNeeded("Invalid API key · Please run /login"), true);
+  assert.equal(signInNeeded(QUOTA), false);
+  assert.equal(signInNeeded("I signed in to the test server and the tests pass."), false);
 });
 
 class Fake implements AgentAdapter {
@@ -303,4 +321,68 @@ test("unknown qualifiers (Claude limit, 5h limit, org's monthly limit) skip the 
     assert.deepEqual(w.hub.routines.find((r) => r.id === rFable.id)!.skipped, { platform: "claude", until, at: mid });
     assert.deepEqual(w.hub.routines.find((r) => r.id === rOpus.id)!.skipped, { platform: "claude", until, at: mid });
   }
+});
+
+test("an account that must sign in again: the run fails saying so, and the routine is left out for a while or until a turn works again", async () => {
+  const w = company(), p = await post(w), t0 = Date.now();
+  await p.round(t0 - 10 * 60_000); // by the clock, so that it is due again within the half hour
+  w.adapters.at(-1)!.stopSaying(`as the project has them.\n${SIGN_IN}`);
+  await tick();
+  const [first] = p.runs(), cw = first.report!.cannotWork!;
+  assert.equal(first.status, "failed");
+  assert.equal(first.report!.spent, undefined, "no usage limit");
+  assert.deepEqual({ ...cw, until: 0 }, { platform: "claude", reason: "signin", until: 0 });
+  assert.ok(cw.until >= t0 + 30 * 60_000 && cw.until <= Date.now() + 30 * 60_000, "tried again after half an hour");
+  assert.deepEqual((p.mine() as any).last.cannotWork, cw, "the routine's last run carries it, for the page to say");
+  assert.equal((p.mine() as any).last.kind, "failed");
+  // Meanwhile the clock gives it nobody, and says why.
+  await p.round(cw.until - 60_000);
+  assert.equal(p.runs().length, 1);
+  assert.deepEqual(p.mine().skipped, { platform: "claude", until: cw.until, at: cw.until - 60_000, reason: "signin" });
+  // Signed in again and run by hand: a turn that ends with a report clears it before the half hour is up.
+  await p.round(cw.until - 50_000, p.routine.id);
+  const holder = w.hub.managerOf(p.o.id)!;
+  w.hub.answerUser(holder.id, "Nothing new.", true, { summary: "nothing new" });
+  w.adapters.at(-1)!.stopSaying("done");
+  await tick();
+  assert.equal(p.runs()[1].status, "done");
+  assert.equal(p.runs()[1].report!.cannotWork, undefined);
+  await p.round(cw.until - 40_000);
+  assert.equal(p.runs().length, 3, "given by the clock again");
+  assert.equal(p.mine().skipped, undefined);
+});
+
+test("turns in a row that fail at once without a word hold the platform off; quick turns that end normally, with a report or without, never do", async () => {
+  const w = company(), p = await post(w);
+  const holder = () => w.hub.managerOf(p.o.id)!;
+  const end = (stopReason: string) => { const a = w.adapters.at(-1)!; a.events.emit({ type: "done", stopReason }); a.events.emit({ type: "status", status: "idle" }); };
+  const given = () => p.round(Date.now(), p.routine.id);
+  const failing = async () => { await given(); end("error"); await tick(); };
+  const quiet = async () => { await given(); end("end_turn"); await tick(); }; // a briefing, a handover: ends normally, no report
+  const answered = async () => { await given(); w.hub.answerUser(holder().id, "Nothing new.", true, { summary: "nothing new" }); end("end_turn"); await tick(); };
+  const held = () => p.runs().filter((t) => t.report!.cannotWork).length;
+  // Quick turns without a report that end normally are ordinary: never held off, however many.
+  for (let i = 0; i < 4; i++) await quiet();
+  assert.equal(held(), 0);
+  // Two failed ones, then one that ends normally: the count starts over. The same with an answered one.
+  await failing(); await failing(); await quiet();
+  await failing(); await failing(); await answered();
+  await failing(); await failing();
+  assert.equal(held(), 0);
+  // The third failed one in a row: held off, noted on that run.
+  await failing();
+  const third = p.runs().at(-1)!, cw = third.report!.cannotWork!;
+  assert.equal(third.status, "failed");
+  assert.equal(cw.reason, "silent");
+  assert.equal(cw.platform, "claude");
+  const count = p.runs().length;
+  await p.round(cw.until - 60_000);
+  assert.equal(p.runs().length, count, "not given by the clock meanwhile");
+  assert.equal(p.mine().skipped?.reason, "silent");
+  // After the half hour, tried again by the clock; a turn with a report clears what is left.
+  await p.round(cw.until + 60_000);
+  assert.equal(p.runs().length, count + 1);
+  w.hub.answerUser(holder().id, "Nothing new.", true, { summary: "nothing new" }); end("end_turn"); await tick();
+  assert.equal(held(), 1);
+  assert.equal(p.mine().skipped, undefined);
 });

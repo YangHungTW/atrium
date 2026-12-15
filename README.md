@@ -50,7 +50,9 @@ home folder; see [Finding the project](#finding-the-project)), `ATRIUM_MAX_WORKE
 many workers the office may hold before the manager stops hiring by itself; default 8),
 `ATRIUM_WORKTREES=0` to let everyone work in the project directory itself (see
 [Worktrees and landing](#worktrees-and-landing)), `ATRIUM_GATE_TIMEOUT` (seconds, default 600)
-for a gate or verify command, `ATRIUM_ACCOUNTS=0` to stop the hub asking the CLIs whether
+for a gate or verify command, `ATRIUM_COMMAND_CONCURRENCY` (how many of the commands the hub runs
+itself, verify, gate and branch check, run at once, default 1: the others wait their turn, and their
+time limit starts when they do), `ATRIUM_ACCOUNTS=0` to stop the hub asking the CLIs whether
 they are signed in (`ATRIUM_ACCOUNT_TIMEOUT`, seconds, default 20: how long one may take to answer),
 `ATRIUM_HC_SESSION` for an hc session apart from your own core (a hub whose data or projects are
 in a temp folder, a test's, opens no agent without one: it would stay in your Herdr app after it),
@@ -62,6 +64,13 @@ this computer's browser is signed in when the hub starts (see
 [Signing in on this computer](#signing-in-on-this-computer)): `open` (the default) opens it,
 `none` never does, `file:<absolute path>` writes the URL to that file instead (readable by you
 alone; for a test hub).
+
+The hub writes its log to its output (under launchd, the file the plist names, e.g. `data/hub.log`).
+Every line starts with the local time, `2026-12-15 09:05:07 …`; a connection's lines start with
+`[connection <name>]`. A message that comes again within 10 minutes is not written again: it is
+counted, and the count is written as the message followed by `(repeated 412 times, the last at
+09:14:59)` when something else is written, every 10 minutes while it keeps coming, once it stops,
+and when the hub stops. Node's warning that SQLite is experimental is left out of what connections say; the hub's own comes once at start, before the log is set up.
 
 The hub binds to localhost only. On this computer too, what decides (approving, landing,
 merging, the settings, a terminal) and reading the office need your browser signed in; an agent uses

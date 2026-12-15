@@ -26,6 +26,7 @@ import { cspOf, DocKeys } from "./docs.ts";
 import { PLATFORM_LABEL, persona } from "./persona.ts";
 import { ALL_PLATFORMS } from "./settings.ts";
 import { takeLock } from "./lock.ts";
+import { installLog } from "./log.ts";
 import { keyOf } from "./keys.ts";
 import { HcAdapter } from "../adapters/hc.ts";
 import { agyHasOffice } from "../adapters/launch.ts";
@@ -1323,6 +1324,8 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
 }
 
 function startMain(): void {
+  // The log gets times, repeats counted, Node's SQLite warning left out (log.ts): only for the hub itself, not tests.
+  installLog();
   // The hub's folder holds what signs the user in everywhere: theirs alone (0700), and its database and MCP file 0600.
   privateDataDir(DATA_DIR, (line) => console.log(line));
   // Gmail's sign-in files in the home folder, whether or not a connection of them is started this run.
@@ -1400,6 +1403,8 @@ function startMain(): void {
     prices: loadPrices(process.env.ATRIUM_PRICES ? resolve(process.env.ATRIUM_PRICES.replace(/^~(?=\/|$)/, homedir())) : undefined),
     // The manager hires by itself; this is how large it may let the office grow.
     maxWorkers: Number(process.env.ATRIUM_MAX_WORKERS) > 0 ? Number(process.env.ATRIUM_MAX_WORKERS) : undefined,
+    // How many of its own commands (verify, gate, branch check) the hub runs at once: one, unless told otherwise.
+    commandConcurrency: Number(process.env.ATRIUM_COMMAND_CONCURRENCY) > 0 ? Number(process.env.ATRIUM_COMMAND_CONCURRENCY) : undefined,
     checkAccount: ACCOUNTS ? checkAccount : undefined,
     skipSpent: SKIP_SPENT,
     // Agents live in terminals that are the user's to watch and answer, and that outlive the hub.

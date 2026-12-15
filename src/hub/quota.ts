@@ -5,7 +5,10 @@
 //                "Usage limit reached · limit resets 12:20pm", "… resets at 3pm", "… resets Dec 5, 9am (UTC)"
 //   Codex        "You've hit your usage limit. … Try again at 12:20 PM."
 //                "… or try again at Dec 5th, 2026 9:00 AM."
+//                "⚠ Individual quota reached. Please upgrade your subscription … Resets in 116h11m57s."
 // The hub reads only this much of it: that it happened, and until when.
+// An account that must sign in again says so too ("⚠ Sign-in update needed … Run /logout …"):
+// no limit and no time, but it cannot work either (`signInNeeded`).
 
 /** That an account's (or a specific model's) usage is used up, and when it starts over: absent when the words did not say, or not so that it can be read. */
 export interface Spent {
@@ -16,8 +19,10 @@ export interface Spent {
 
 const HIT = /you(?:'|’)ve hit your (?!fast\b)([\w.'’ -]{0,40}?)\blimit/i;
 const REACHED = /usage limit reached|\bquota reached\b/i;
-/** "Resets in 116h11m57s": a time from now. */
-const IN = /resets in (?:(\d+)h)?\s*(?:(\d+)m)?/i;
+// "Resets in 116h11m57s", "Resets in 2h5m", "resets in 45m": how long from now, to the minute (seconds are left out).
+const IN = /resets in\s+((?:\d+\s*[dhms]\s*)+)\b/i;
+const UNIT: Record<string, number> = { d: 24 * 3600_000, h: 3600_000, m: 60_000, s: 0 };
+const SIGN_IN = /sign-in update needed|your sign-in is missing permissions|please run \/login\b/i;
 const KNOWN_MODEL = /\b(fable|opus|sonnet|haiku)(?:[\s-]+(\d+(?:[.-]\d+)*))?\b/i;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 // "resets 12:20pm (Asia/Taipei)", "resets at 3pm", "resets Dec 5, 9am", "try again at Dec 5th, 2026 9:00 AM"
@@ -82,8 +87,9 @@ export function spent(text: string, now = Date.now()): Spent | undefined {
   const base: Spent = model ? { model } : {};
   const m = WHEN.exec(text);
   if (!m) {
-    const later = IN.exec(text), ms = later && (Number(later[1] ?? 0) * 60 + Number(later[2] ?? 0)) * 60_000;
-    return ms && ms <= 32 * DAY ? { ...base, until: now + ms } : base;
+    const later = IN.exec(text);
+    const ms = later ? [...later[1].matchAll(/(\d+)\s*([dhms])/gi)].reduce((sum, [, n, u]) => sum + Number(n) * UNIT[u.toLowerCase()], 0) : 0;
+    return ms > 0 && ms <= 32 * DAY ? { ...base, until: now + ms } : base;
   }
   const [, mon, dayOf, yearOf, h, min, half, named] = m;
   let zone: string | undefined = named;
@@ -102,4 +108,12 @@ export function spent(text: string, now = Date.now()): Spent | undefined {
     if (until <= now) until = moment(today.year, today.month, today.day + 1, hour, minute, zone);
   }
   return Number.isFinite(until) && until > now && until - now <= 32 * DAY ? { ...base, until } : base;
+}
+
+/**
+ * Whether these words (the end of a turn that gave no report) say that the account must be
+ * signed in again before it can work: not a usage limit, and with no time when it is over.
+ */
+export function signInNeeded(text: string): boolean {
+  return SIGN_IN.test(text);
 }

@@ -379,7 +379,7 @@ export interface PlanItem {
    */
   verify?: string;
   /** The last run of `verify`: `output` is the tail of stdout and stderr. */
-  verifyRun?: { status: "running" | "passed" | "failed"; exitCode: number | null; timedOut: boolean; output: string; at: number };
+  verifyRun?: { status: "running" | "passed" | "failed"; exitCode: number | null; timedOut: boolean; output: string; at: number; queued?: boolean };
   /** How many times the hub sent the item back by itself because `verify` failed. */
   verifyReworks?: number;
 }
@@ -390,6 +390,8 @@ export interface GateRun {
   command: string;
   startedAt: number;
   endedAt?: number;
+  /** Waiting for its turn behind another command the hub runs: nothing of it has started yet. */
+  queued?: boolean;
   /** `output` is the tail of stdout+stderr; `commit` is the plan-branch commit that was tested (worktree mode). */
   results: { dir: string; commit?: string; exitCode: number | null; timedOut: boolean; output: string }[];
 }
@@ -526,6 +528,13 @@ export interface Report {
    */
   spent?: { platform: Platform; model?: string; until?: number };
   /**
+   * It ended without a report and its platform is held to be unable to work for a while, though
+   * no usage limit was hit: `signin`, its last words say the account must be signed in again;
+   * `silent`, several turns in a row on it failed within a minute without a word. Routines are
+   * not given to it until `until`, or until a turn on it ends with a report again.
+   */
+  cannotWork?: { platform: Platform; reason: "signin" | "silent"; until: number };
+  /**
    * It ended without a report (no answer_user, hand_over, submit_plan, report_done and the like),
    * and why, as far as the hub can tell: it stayed in Claude Code's plan mode and only wrote a plan,
    * its usage was used up, the office stopped it after the time limit, it was interrupted, or none of these.
@@ -586,6 +595,8 @@ export interface RoutineLast {
   authError?: { connection: string; kind: "revoked" | "expired" | "missing"; at: number };
   notGiven?: NotGiven;
   spent?: Report["spent"];
+  /** With failed: its platform was found unable to work (signed out, or silent), as Report["cannotWork"]. */
+  cannotWork?: Report["cannotWork"];
   read?: Record<string, number>;
 }
 
@@ -612,9 +623,10 @@ export interface Routine {
   lastRun?: string;
   /**
    * It was left out since `at`, because the platform (or specific `model` on it) it would run
-   * on has used up its usage until `until`. Gone when it is next given.
+   * on has used up its usage until `until`, or (`reason`) cannot work then for another reason
+   * (see Report["cannotWork"]). Gone when it is next given.
    */
-  skipped?: { platform: Platform; model?: string; until: number; at: number };
+  skipped?: { platform: Platform; model?: string; until: number; at: number; reason?: "signin" | "silent" };
   /** The office it was moved here from, kept until the user has read which of that office's connections this one lacks. */
   movedFrom?: string;
   /**

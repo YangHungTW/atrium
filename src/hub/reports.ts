@@ -34,7 +34,7 @@ export interface ReportLine {
   owed?: boolean;
   /** Documents shared with it (share_doc): shown as cards to open. */
   docs?: { root: string; path: string }[];
-  trouble?: Pick<RoutineLast, "kind" | "officeLabel" | "notGiven" | "spent" | "refused" | "undone" | "connError">;
+  trouble?: Pick<RoutineLast, "kind" | "officeLabel" | "notGiven" | "spent" | "cannotWork" | "refused" | "undone" | "connError">;
 }
 
 export interface ReportsInput {
@@ -116,6 +116,7 @@ function trouble(t: PublicTask, offices: Map<string, Office>): ReportLine["troub
     kind, officeLabel: group && o ? `${group.name} · ${o.name}` : o?.name ?? "",
     ...(r.notGiven ? { notGiven: r.notGiven } : {}), ...(r.spent ? { spent: r.spent } : {}), ...(r.refused ? { refused: r.refused } : {}),
     ...(r.undone ? { undone: r.undone } : {}), ...(r.connError ? { connError: r.connError } : {}),
+    ...(r.cannotWork ? { cannotWork: r.cannotWork } : {}),
   };
 }
 

@@ -18,6 +18,8 @@ export interface BranchCheck {
   output?: string;
   startedAt: number;
   endedAt?: number;
+  /** Waiting for its turn behind another command the hub runs (Turns in gate.ts): not started yet. */
+  queued?: boolean;
 }
 
 /** A reviewer's verdict on a branch: a fresh agent given what was asked, the difference and the check's output. */

@@ -11,7 +11,7 @@ import { UploadError, type Uploads } from "./uploads.ts";
 import { ownReading, refusedIn, rulesFor, type Refused } from "./refused.ts";
 import { due, nextRun, parseWhen, whenText } from "./routines.ts";
 import { checkModel } from "./models.ts";
-import { modelMatches, spent } from "./quota.ts";
+import { modelMatches, signInNeeded, spent } from "./quota.ts";
 import { missingReport } from "./reports.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
@@ -23,7 +23,7 @@ import { gateOutdated, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
-import { runCommand, type CommandResult } from "./gate.ts";
+import { runCommand, Turns, type CommandResult } from "./gate.ts";
 import { testChanges, testNote, testsWeakened, type BranchCheck, type BranchReview, type TestChanges } from "./verify.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, folderInside, githubRepoOf, parseRepo, PROJECT_NAME, ProjectError, resolveProject, type Project } from "./projects.ts";
@@ -189,6 +189,8 @@ export interface HubOptions {
   prices?: PriceList;
   /** How many workers the office may hold before the manager can no longer hire by itself (default 8). The user's own hires are not limited. */
   maxWorkers?: number;
+  /** How many of the commands the hub runs itself (verify, gate, branch check) may run at once; the others wait their turn (default 1). */
+  commandConcurrency?: number;
   /**
    * Asks one vendor's CLI whether it is signed in and what its usage limits are (see
    * accounts.ts). Absent: the hub knows nothing about the accounts and shows nothing.
@@ -218,6 +220,11 @@ const MAX_REWORKS = 1;
 const VERDICT = /^\W*(pass|fail)(ed|ure|s)?\b/i;
 /** How often the hub sends an item back by itself because its verify command failed. */
 const MAX_VERIFY_REWORKS = 1;
+/**
+ * A platform that cannot work though no limit says until when (signed out; or so many turns in a
+ * row on it failed within SILENT_MS without a word) is held off for UNABLE_MS, then tried again.
+ */
+const UNABLE_MS = 30 * 60_000, SILENT_TURNS = 3, SILENT_MS = 60_000;
 /** The office that holds every project no other office was given; it always exists. */
 export const MAIN_OFFICE = "main";
 /** How often an open pull request is looked at, and how often the office sends work back for one before the user hears. */
@@ -352,7 +359,9 @@ export class Hub {
   #given = new Map<string, string>();
   #goOn = new Map<string, string>();
   /** The platforms (or specific models on them) whose usage was seen to be used up at the end of a turn, and until when. */
-  #spent = new Map<string, { platform: Platform; model?: string; until: number }>();
+  #spent = new Map<string, { platform: Platform; model?: string; until: number; reason?: "signin" | "silent" }>();
+  /** How many turns in a row on each platform failed at once without a word (SILENT_MS). */
+  #silent = new Map<Platform, number>();
   /** What the user has read or dealt with (task ids; "did:" + id for what was to be done): the same on every screen they use. */
   #read: string[] = [];
   /**
@@ -375,6 +384,8 @@ export class Hub {
   #stopping = new Map<string, number>();
   /** Verify commands that are running, by task id. */
   #verifies = new Map<string, AbortController>();
+  /** Turns at the hub's own commands: full test suites side by side make each other's timing tests fail. */
+  #turns: Turns;
   /** Needs the user put aside; kept so that they stay aside after a restart. */
   #dismissed: Set<string>;
   /** Finished plans currently being conflict-resolved by a team (persisted in store under "planResolving"). */
@@ -390,6 +401,7 @@ export class Hub {
 
   constructor(opts: HubOptions) {
     this.#opts = opts;
+    this.#turns = new Turns(opts.commandConcurrency ?? 1);
     if (opts.docsRoot) try { mkdirSync(opts.docsRoot, { recursive: true }); } catch {}
     this.docs = new DocShelf({ store: opts.store, ownDir: opts.docsRoot, roots: () => [...this.listProjects().map((p) => ({ name: p.name, path: p.path })), ...this.postFolders.map((f) => ({ name: `職務：${f.name}`, path: f.path }))] });
     this.keys = new Keys(opts.store);
@@ -1166,6 +1178,7 @@ export class Hub {
       taskId: t.id, at: t.updatedAt,
       ...(rep.summary ? { summary: rep.summary } : {}), ...(rep.undone ? { undone: rep.undone } : {}), ...(rep.refused ? { refused: rep.refused } : {}),
       ...(rep.connError ? { connError: rep.connError } : {}), ...(rep.notGiven ? { notGiven: rep.notGiven } : {}), ...(rep.spent ? { spent: rep.spent } : {}), ...(rep.read ? { read: rep.read } : {}),
+      ...(rep.cannotWork ? { cannotWork: rep.cannotWork } : {}),
     };
     // A connection the run used (or, when it says of none, any open to it) that is signed out now:
     // said as that, whatever the run noted, until a tool of it answers again or it is signed in again.
@@ -1268,8 +1281,8 @@ export class Hub {
       const model = on ? (m?.model ?? (m ? this.#spend.get(m.id)?.model : undefined) ?? this.#modelFor(o, "manager", on)) : undefined;
       const hit = on && !only && this.#opts.skipSpent !== false ? this.#spentFor(on, model, now.getTime()) : undefined;
       if (hit) {
-        if (r.skipped?.platform !== on || r.skipped.until !== hit.until || r.skipped.model !== hit.model) {
-          r.skipped = { platform: on!, ...(hit.model ? { model: hit.model } : {}), until: hit.until, at: now.getTime() };
+        if (r.skipped?.platform !== on || r.skipped.until !== hit.until || r.skipped.model !== hit.model || r.skipped.reason !== hit.reason) {
+          r.skipped = { platform: on!, ...(hit.model ? { model: hit.model } : {}), until: hit.until, at: now.getTime(), ...(hit.reason ? { reason: hit.reason } : {}) };
           this.#opts.store.set("routines", this.#routines);
         }
         continue;
@@ -1325,7 +1338,7 @@ export class Hub {
    * so, by the same clock as its runs; written again only when the reason changes.
    */
   #issue(r: Routine, o: Office, why: Omit<NotGiven, "office">): void {
-    const detail = why.detail?.replace(/\s+/g, " ").trim().slice(0, 200) || undefined;
+    const detail = why.detail?.replace(/\s+/g, " ").trim().slice(0, 600) || undefined;
     const next = { ...why, office: o.name, ...(detail ? { detail } : {}) };
     const was = r.lastIssue;
     if (was && was.kind === next.kind && was.office === next.office && was.who === next.who && was.status === next.status && was.detail === next.detail) return;
@@ -1338,7 +1351,7 @@ export class Hub {
    * with why, so that the user who pressed "Run now" sees what became of it.
    */
   #notGiven(r: Routine, o: Office, why: Omit<NonNullable<Report["notGiven"]>, "office">, to?: Employee): void {
-    const now = Date.now(), detail = why.detail?.replace(/\s+/g, " ").trim().slice(0, 200) || undefined;
+    const now = Date.now(), detail = why.detail?.replace(/\s+/g, " ").trim().slice(0, 600) || undefined;
     const notGiven = { ...why, office: o.name, ...(detail ? { detail } : {}) };
     // In words for whoever reads the run as text (an agent listing routines); the page says it from `notGiven`, in its own language.
     const undone = {
@@ -1363,7 +1376,9 @@ export class Hub {
     if (have) return { lead: have };
     const why: string[] = [];
     for (const platform of this.#leadPlatforms(office)) {
-      if (this.#opts.unsupported?.[platform] || this.#notAllowed(platform, "manager")) continue;
+      // Skipped, but said why: "no platform may manage" alone leaves the user guessing which setting is in the way.
+      const no = this.#opts.unsupported?.[platform] ?? this.#notAllowed(platform, "manager");
+      if (no) { why.push(no.includes(PLATFORM_LABEL[platform]) ? no : `${PLATFORM_LABEL[platform]}: ${no}`); continue; }
       try { return { lead: await this.hire({ platform, role: "manager", office: office.id }), hired: true }; } catch (err: any) { why.push(err.message); }
     }
     // Someone else hired them meanwhile.
@@ -2012,10 +2027,13 @@ export class Hub {
     const key = `${b.root}\n${b.branch}`, command = b.checkCommand!, root = this.#opts.worktreeRoot;
     if (!root) return;
     this.#checkingBranch = key;
-    const started: BranchCheck = { commit: b.tip!, command, status: "running", startedAt: Date.now() };
+    const started: BranchCheck = { commit: b.tip!, command, status: "running", startedAt: Date.now(), ...(this.#turns.full ? { queued: true } : {}) };
     this.#keepVerify("branchChecks", key, started);
     this.#branchesMoved();
     const path = join(root, `check-${createHash("sha1").update(key).digest("hex").slice(0, 10)}`);
+    // Its checkout is made once its turn has come, not held while it waits.
+    const release = (await this.#turns.take())!;
+    if (started.queued) { delete started.queued; this.#keepVerify("branchChecks", key, started); this.#branchesMoved(); }
     let done: BranchCheck;
     try {
       const commit = scratchWorktree(b.root, path, b.tip!);
@@ -2025,6 +2043,7 @@ export class Hub {
       done = { ...started, status: "failed", exitCode: null, output: `could not run it: ${err?.message ?? err}`, endedAt: Date.now() };
     } finally {
       removeWorktree(b.root, path);
+      release();
       this.#checkingBranch = undefined;
     }
     console.error(`[check] ${b.branch} at ${done.commit.slice(0, 7)}: ${command} → ${done.status}${done.timedOut ? " (time limit)" : ` (exit ${done.exitCode})`}`);
@@ -2897,6 +2916,12 @@ export class Hub {
       const repo = repoOf(dir);
       const path = this.#opts.worktreeRoot && plan?.branch && repo && plan.repos?.includes(repo.root)
         ? join(this.#opts.worktreeRoot, `gate-${plan.id.slice(0, 8)}-${n + 1}`) : undefined;
+      // Its turn first (said on the run while it waits), then the checkout: an abort meanwhile starts nothing.
+      const run = plan?.gateRun?.status === "running" ? plan.gateRun : undefined;
+      if (run && this.#turns.full) { run.queued = true; this.#savePlan(plan!); }
+      const release = await this.#turns.take(opts.signal);
+      if (run?.queued) { delete run.queued; this.#savePlan(plan!); }
+      if (!release) break;
       try {
         const commit = path ? scratchWorktree(repo!.root, path, plan!.branch!) : undefined;
         const r = await runCommand(command, path ? join(path, repo!.prefix) : dir, { timeoutMs: this.#opts.gateTimeoutMs ?? 600_000, signal: opts.signal });
@@ -2905,6 +2930,7 @@ export class Hub {
         if (r.exitCode !== 0) break;
       } finally {
         if (path) removeWorktree(repo!.root, path);
+        release();
       }
     }
     return { passed: results.length > 0 && results.every((r) => r.exitCode === 0), results };
@@ -4507,6 +4533,7 @@ Do not ask for it again unless something has changed.` });
     const task = e.currentTaskId ? this.#tasks.get(e.currentTaskId) : undefined;
     if (task && this.#verifies.has(task.id)) return; // the hub is verifying this very turn
     if (task) this.#noteRefused(e, this.#turnStart.get(e.id) ?? task.updatedAt);
+    const began = this.#turnStart.get(e.id);
     this.#turnStart.delete(e.id);
     let why: string | undefined;
     if (task && this.#stopping.delete(task.id)) {
@@ -4516,7 +4543,7 @@ Do not ask for it again unless something has changed.` });
     const item = task ? this.#itemOf(task) : undefined;
     if (task && task.status === "running" && !failed && item?.kind === "work" && item.verify) return this.#verify(e, task, item);
     e.currentTaskId = undefined;
-    this.#closeTurn(e, task, failed, why);
+    this.#closeTurn(e, task, failed, why, undefined, began);
   }
 
   /** What a task the office stopped after its time limit is told it came to. */
@@ -4532,10 +4559,12 @@ Do not ask for it again unless something has changed.` });
     try { if (desk) commitAll(desk.path, `${item.title}\n\nAtrium plan "${plan.title}", item ${item.id}, by ${e.name} (${PLATFORM_LABEL[e.platform]})`); } catch {}
     const ctl = new AbortController();
     this.#verifies.set(task.id, ctl);
-    item.verifyRun = { status: "running", exitCode: null, timedOut: false, output: "", at: Date.now() };
+    const run: NonNullable<PlanItem["verifyRun"]> = { status: "running", exitCode: null, timedOut: false, output: "", at: Date.now(), ...(this.#turns.full ? { queued: true } : {}) };
+    item.verifyRun = run;
     this.#savePlan(plan);
-    this.#events.emit({ type: "agent", employeeId: e.id, event: { type: "log", message: `the office runs \`${item.verify}\` on ${item.id}` } });
-    void runCommand(item.verify!, dir, { timeoutMs: this.#opts.gateTimeoutMs ?? 600_000, signal: ctl.signal }).then((r) => {
+    this.#events.emit({ type: "agent", employeeId: e.id, event: { type: "log", message: `the office runs \`${item.verify}\` on ${item.id}${run.queued ? " once the command before it is over" : ""}` } });
+    const onStart = () => { if (run.queued && item.verifyRun === run) { delete run.queued; this.#savePlan(plan); } };
+    void this.#turns.run(item.verify!, dir, { timeoutMs: this.#opts.gateTimeoutMs ?? 600_000, signal: ctl.signal, onStart }).then((r) => {
       if (this.#verifies.get(task.id) !== ctl) return;
       this.#verifies.delete(task.id);
       if (ctl.signal.aborted) return; // shutting down
@@ -4548,18 +4577,32 @@ Do not ask for it again unless something has changed.` });
   }
 
   /** Commit and integrate what a turn left, close its task, tell whoever waits for it, and let the next work start. */
-  #closeTurn(e: Employee, task: Task | undefined, failed: boolean, why?: string, unverified?: CommandResult): void {
+  #closeTurn(e: Employee, task: Task | undefined, failed: boolean, why?: string, unverified?: CommandResult, began?: number): void {
     const employeeId = e.id;
     if (task && task.status === "running") {
       const last = this.#lastText.get(employeeId);
       const summary = task.summary ?? (last ? `(no report; last words) ${last.slice(0, 3000)}` : undefined);
       // Ended without a report, and its last words say why: the account's usage is used up. Marked on the task, and remembered for the platform while it lasts.
       const used = task.summary === undefined && last ? spent(last) : undefined;
+      const ended = failed; // as the turn itself ended, before what its words make of it
       if (used) {
         failed = true; // however the turn was said to have ended: nothing was done
         task.report = { ...task.report, spent: { platform: e.platform, ...used } };
         if (used.until) this.#spentUntil(e.platform, used.until, used.model);
-      } else if (!failed && task.summary !== undefined) this.#spentClear(e.platform, e.model ?? this.#spend.get(e.id)?.model); // it works again
+      }
+      // Not a limit, but the account must sign in again: held off the same way, for a while (it says no time).
+      const signin = !used && task.summary === undefined && last ? signInNeeded(last) : false;
+      // And whatever the words: turns in a row that fail at once with nothing said mean the platform does not work.
+      // Only failed ones: a quick turn that ends normally without a report (a briefing, a handover, a short answer) is ordinary.
+      const silent = ended && !used && !signin && task.summary === undefined && !why && began !== undefined && Date.now() - began < SILENT_MS;
+      const n = silent ? (this.#silent.get(e.platform) ?? 0) + 1 : 0;
+      if (n && n < SILENT_TURNS) this.#silent.set(e.platform, n);
+      else this.#silent.delete(e.platform);
+      if (signin || n >= SILENT_TURNS) {
+        failed = true;
+        const reason = signin ? "signin" : "silent";
+        task.report = { ...task.report, cannotWork: { platform: e.platform, reason, until: this.#unable(e.platform, reason) } };
+      } else if (!used && !failed && task.summary !== undefined) this.#spentClear(e.platform, e.model ?? this.#spend.get(e.id)?.model); // it works again
       // No report: why, as far as can be told, for the card to say first (in front of its last screen).
       if (task.summary === undefined) task.report = { ...task.report, missing: missingReport(last, { spent: Boolean(used), timedOut: why === this.#timedOut() }) };
       const item = this.#itemOf(task);
@@ -4602,10 +4645,10 @@ Do not ask for it again unless something has changed.` });
   }
 
   /** Whether this platform (or this specific model on it) is known to have used up its usage at `now`. */
-  #spentFor(platform: Platform, model: string | undefined, now: number): { until: number; model?: string } | undefined {
-    let hit: { until: number; model?: string } | undefined;
+  #spentFor(platform: Platform, model: string | undefined, now: number): { until: number; model?: string; reason?: "signin" | "silent" } | undefined {
+    let hit: { until: number; model?: string; reason?: "signin" | "silent" } | undefined;
     const whole = this.#spent.get(platform);
-    if (whole && whole.until > now) hit = { until: whole.until };
+    if (whole && whole.until > now) hit = { until: whole.until, ...(whole.reason ? { reason: whole.reason } : {}) };
     if (model) {
       for (const entry of this.#spent.values()) {
         if (entry.platform === platform && entry.model && entry.until > now && modelMatches(model, entry.model) && (!hit || entry.until > hit.until)) {
@@ -4623,6 +4666,18 @@ Do not ask for it again unless something has changed.` });
     if (cur && cur.until === until && cur.model === model) return;
     this.#spent.set(key, { platform, ...(model ? { model } : {}), until });
     this.#opts.store.set("spent", Object.fromEntries(this.#spent));
+  }
+
+  /**
+   * The platform cannot work for a while, for a reason that gives no time: held off as a spent one
+   * for UNABLE_MS, unless it is held off longer already. Until when it is held off.
+   */
+  #unable(platform: Platform, reason: "signin" | "silent"): number {
+    const until = Date.now() + UNABLE_MS, cur = this.#spent.get(platform);
+    if (cur && cur.until >= until) return cur.until;
+    this.#spent.set(platform, { platform, until, reason });
+    this.#opts.store.set("spent", Object.fromEntries(this.#spent));
+    return until;
   }
 
   /** A turn on this platform (and model, if known) succeeded: clear whole-platform limit and any matching model limit. */
