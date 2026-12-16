@@ -91,7 +91,11 @@ export interface StartOptions {
   allow?: string[];
   /** Extra directories the agent may read (never write), such as uploaded user attachments. */
   readDirs?: string[];
-  /** Folders the agent may write in with its file tools, read-only or not: its office's own documents folder (Claude Code). */
+  /**
+   * The only folders the agent's file tools may write in, read-only or not: its office's own
+   * documents folder (and a post's holder its post's folder). Claude Code: a hook decides each
+   * Edit and Write by where the file really lands (adapters/docs-hook.ts), no rule names them.
+   */
   writeDirs?: string[];
   /** The agent may read the user's own browser, where the vendor's CLI can (Claude Code). */
   chrome?: boolean;

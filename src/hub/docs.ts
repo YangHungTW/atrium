@@ -147,11 +147,12 @@ export function ownRoots(dir: string): DocRoot[] {
 }
 
 /**
- * What a path in a Claude Code file rule (Edit(//path/**)) may not hold. Those rules are gitignore
- * patterns: * ? and [ ] match other names, ! (negation) and # (a comment) change a rule they
- * start, \ escapes, and { } ( ) are taken as patterns or as the rule's own brackets by other
- * matchers. Such a path is refused, never escaped (escaping is not reliably what the CLI matches),
- * and so are control characters.
+ * What an office's own folder may not hold in its path: what a Claude Code file rule (Edit(//path/**),
+ * a gitignore pattern) would take as a pattern. * ? and [ ] match other names, ! (negation) and #
+ * (a comment) change a rule they start, \ escapes, and { } ( ) are taken as patterns or as the
+ * rule's own brackets by other matchers; control characters too. No rule names such a folder now
+ * (a hook decides where an agent writes, docs-hook.ts): this stays as a guard behind it, should a
+ * folder's path ever go into a rule again.
  */
 export const RULE_SPECIAL = /[*?[\]{}!#\\()]|\p{Cc}/u;
 

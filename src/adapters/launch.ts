@@ -5,9 +5,10 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import type { Platform, StartOptions } from "../core/types.ts";
 import { writeKey } from "../hub/keys.ts";
-import { RULE_SPECIAL } from "../hub/docs.ts";
+import { DOCS_HOOK_TOOLS } from "./docs-hook.ts";
 
 /** Terminal names are `[a-z][a-z0-9_-]{0,31}`: the employee's name plus a piece of its id keeps them unique. */
 export function terminalName(name: string, id: string): string {
@@ -42,11 +43,15 @@ export const READ_ONLY_TOOLS_OFF = ["Agent", "Task", "AskUserQuestion", "EnterPl
 export const READ_ONLY_DENY = ["Edit", "Write", "NotebookEdit", ...["rm", "mv", "cp", "tee", "touch", "mkdir", "git add", "git commit", "git push", "git checkout", "git switch", "git reset", "git restore", "git merge", "git rebase", "git stash", "git branch -d", "git branch -D"].map((c) => `Bash(${c}:*)`)];
 /**
  * The file tools a read-only agent keeps when it has folders of its own to write in (its office's
- * documents, StartOptions.writeDirs): in dontAsk they write there only, by their rules, and are
- * refused everywhere else (measured on Claude Code 2.1: the project, the documents folder itself,
- * another office's, a way out with .. or through a link).
+ * documents, StartOptions.writeDirs). No permission rule names those folders: a hook (docs-hook.ts)
+ * decides every Edit and Write by where the file really lands, and lets through only what lands in
+ * one of them (measured on Claude Code 2.1: in dontAsk its allow is enough, and its deny holds).
  */
 const WRITE_TOOLS = new Set(["Edit", "Write"]);
+/** The hook that decides where an agent's file tools may write. */
+const DOCS_HOOK = fileURLToPath(new URL("./docs-hook.ts", import.meta.url));
+/** A word for a POSIX shell, in single quotes. */
+const shellWord = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 
 /** Who the office bridge is and where its hub is. Its key is named by its file, never given here: command lines are readable by every account. */
 function bridgeEnv(dir: string, { office }: StartOptions): Record<string, string> {
@@ -59,10 +64,7 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
   const env = { ...bridgeEnv(dir, opts), ...(session ? { ATRIUM_SESSION: session } : {}) };
   const canonical = (d: string) => { try { return realpathSync(d); } catch { return resolve(d); } };
   const readDirs = [...new Set((opts.readDirs ?? []).filter(Boolean).map(canonical))];
-  // Claude Code matches a path as it is written: a folder reached through a link is ruled both as named and as it really is.
-  // A folder whose path, as named or as it really is, holds a character a rule takes as a pattern
-  // (RULE_SPECIAL: *, ?, [ ], …) is given no rule at all: it would match other folders than its own.
-  const writeDirs = [...new Set((opts.writeDirs ?? []).filter(Boolean).map((d) => [resolve(d), canonical(d)]).filter((both) => !both.some((p) => RULE_SPECIAL.test(p))).flat())];
+  const writeDirs = [...new Set((opts.writeDirs ?? []).filter(Boolean).map((d) => resolve(d)))];
   mkdirSync(dir, { recursive: true });
   if (opts.office.key) writeKey(join(dir, "office.key"), opts.office.key);
   if (platform === "claude") {
@@ -70,10 +72,11 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     // Absolute path rules in Claude Code use a double leading slash: Read(//path/**).
     // Granted read-only across every role (worker, read-only desk/manager, and dontAsk post); never Edit/Write.
     const readRules = readDirs.map((d) => `Read(/${d}/**)`);
-    // The only folders a read-only agent writes in (its office's documents). Claude Code matches
-    // Edit(path) for every file tool that writes (Write included); a Write(path) rule it ignores.
-    const writeRules = writeDirs.map((d) => `Edit(/${d}/**)`);
-    const keep = (t: string) => !(writeRules.length && WRITE_TOOLS.has(t));
+    // The only folders it writes in (its office's documents): told to the hook in a file beside
+    // these settings, which the agent cannot write; the hook decides each write by them.
+    const hookConfig = join(dir, "docs-hook.json");
+    if (writeDirs.length) writeFileSync(hookConfig, JSON.stringify({ dirs: writeDirs }));
+    const keep = (t: string) => !(writeDirs.length && WRITE_TOOLS.has(t));
     // The office's bridge only: the user's own MCP servers (data/mcp.json) are connections, used
     // through the office tool by tool as the Connect page opens them, never handed to an agent.
     writeFileSync(mcp, JSON.stringify({ mcpServers: { office: { command: process.execPath, args: [opts.office.script], env } } }));
@@ -93,8 +96,9 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
       // Besides them, read-only attachment folders and what the user allowed whoever holds this post (StartOptions.allow).
       // Read-only (manager, front desk): every file tool that writes is refused, and so is every
       // command that changes files or git, whatever the permission mode would have made of it;
-      // Edit and Write only where writeRules let them, which dontAsk refuses everywhere else.
-      permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...readRules, ...writeRules, ...(opts.allow ?? [])], ...(opts.readOnly ? { deny: READ_ONLY_DENY.filter(keep) } : {}) },
+      // Edit and Write only where the hook lets them (writeDirs), which refuses everywhere else.
+      permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...readRules, ...(opts.allow ?? [])], ...(opts.readOnly ? { deny: READ_ONLY_DENY.filter(keep) } : {}) },
+      ...(writeDirs.length ? { hooks: { PreToolUse: [{ matcher: DOCS_HOOK_TOOLS, hooks: [{ type: "command", command: [process.execPath, DOCS_HOOK, hookConfig].map(shellWord).join(" "), timeout: 10 }] }] } } : {}),
     }));
     const args = ["--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "project", "--settings", settings, "--allowedTools", ["mcp__office", ...(opts.chrome ? CHROME_READS : []), ...readRules].join(",")];
     // The user's plugins stay off; the browser is Claude Code's own and comes with this alone.

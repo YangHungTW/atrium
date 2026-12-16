@@ -1738,8 +1738,9 @@ export class Hub {
         readOnly: employee.role !== "worker" && !post,
         allow: post ? [`Edit(/${own}/**)`, `Write(/${own}/**)`, ...(post.allow ?? [])] : undefined,
         readDirs: [...(this.#opts.uploads ? [this.#opts.uploads.dir] : []), ...(this.#opts.readDirs ?? [])],
-        // Read-only or holding a post, it writes the documents of write-doc in its office's own folder, and nowhere else.
-        writeDirs: docs ? [docs] : undefined,
+        // Read-only or holding a post, it writes the documents of write-doc in its office's own folder, and
+        // nowhere else (a post's holder in its post's folder too): a hook decides each write by these.
+        writeDirs: docs ? [docs, ...(post ? [own] : [])] : undefined,
         // A post reads what strangers wrote: the user's browser, signed in as they are, only where they said so for this post.
         chrome: Boolean(this.#settings.platforms[employee.platform].chrome && (!post || post.chrome)),
         name: employee.name,

@@ -1,15 +1,19 @@
 // Who writes the documents of write-doc: the front desk, a lead and a post's holder each write in
 // their office's own folder of the user's documents folder (~/Atrium/docs/<office>/), made for
-// them before they start, and nowhere else; share_doc finds a document there by the same name.
+// them before they start, and nowhere else, as a hook decides by where each file really lands;
+// share_doc finds a document there by the same name.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { spawnSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { ownFolder } from "../src/hub/docs.ts";
 import { rulesFor } from "../src/hub/refused.ts";
 import { READ_ONLY_DENY, vendorArgs } from "../src/adapters/launch.ts";
+import { docsDecision } from "../src/adapters/docs-hook.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
@@ -25,43 +29,120 @@ class Fake implements AgentAdapter {
 const tick = () => new Promise((r) => setTimeout(r, 20));
 const office = { script: "/x/office-mcp.ts", hubUrl: "http://127.0.0.1:4800", agentId: "abc", role: "manager" as const };
 
-/** The folders Claude Code's rules let the file tools write in: Edit(//dir/**) (which Write goes by too) and Write(//dir/**). */
-const writable = (allow: string[]) => allow.flatMap((r) => /^(?:Edit|Write)\(\/(\/.*)\/\*\*\)$/.exec(r)?.[1] ?? (/^(Edit|Write|NotebookEdit)$/.test(r) ? ["*"] : []));
-/** Whether a path, as Claude Code resolves it (.. taken away), lies in one of those folders. */
-const may = (dirs: string[], file: string) => dirs.some((d) => d === "*" || resolve(file).startsWith(d + sep));
+/** The folders the hub gave an agent's hook, as vendorArgs wrote them beside its settings; none without the hook. */
+function hookOf(args: string[]): { dirs: string[]; matcher?: string; command?: string } {
+  const settings = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
+  const hook = settings.hooks?.PreToolUse?.[0];
+  if (!hook) return { dirs: [] };
+  const config = join(dirname(args[args.indexOf("--settings") + 1]), "docs-hook.json");
+  return { dirs: JSON.parse(readFileSync(config, "utf8")).dirs, matcher: hook.matcher, command: hook.hooks[0].command };
+}
+/** What the hook says of a tool call, as Claude Code would give it. */
+const says = (dirs: string[], file: unknown, tool = "Write", cwd = "/") => docsDecision({ tool_name: tool, tool_input: { file_path: file, content: "x" }, cwd }, dirs);
+const allowed = (dirs: string[], file: unknown, tool = "Write", cwd = "/") => says(dirs, file, tool, cwd)?.allow === true;
 
-test("a read-only agent with a folder of its own writes there by Edit and Write, and nowhere else; no command that writes is given back", () => {
+test("a read-only agent with a folder of its own: Edit and Write are given and a hook decides them by that folder, which no permission rule names; no command that writes is given back", () => {
   const dir = tmp("atrium-docs-write-"), docs = join(dir, "docs"), mine = join(docs, "市場"), project = join(dir, "p");
   for (const d of [mine, join(docs, "其他"), project]) mkdirSync(d, { recursive: true });
-  symlinkSync(project, join(mine, "out"));
   for (const role of ["manager", "desk"] as const) {
     const args = vendorArgs("claude", join(dir, role), { cwd: project, readOnly: true, writeDirs: [mine], office: { ...office, role } });
     assert.equal(args[args.indexOf("--permission-mode") + 1], "dontAsk", `${role}: what is not allowed is refused, not asked`);
     const off = args[args.indexOf("--disallowedTools") + 1].split(",");
-    assert.ok(!off.includes("Write") && !off.includes("Edit"), `${role}: Write and Edit are given, for its folder`);
+    assert.ok(!off.includes("Write") && !off.includes("Edit"), `${role}: Write and Edit are given, for the hook to decide`);
     for (const t of ["NotebookEdit", "EnterPlanMode", "ExitPlanMode", "AskUserQuestion", "Agent", "Task"]) assert.ok(off.includes(t), `${role}: ${t} is still not given`);
     const { permissions } = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
-    // Claude Code goes by Edit(path) for every file tool that writes; Write(path) it does not match.
-    assert.deepEqual(permissions.allow.filter((r: string) => /^(Edit|Write|NotebookEdit)\b/.test(r)), [`Edit(/${mine}/**)`]);
+    assert.ok(!permissions.allow.some((r: string) => /^(Edit|Write|NotebookEdit|MultiEdit)\b/.test(r) || r.includes(mine)), `${role}: no rule names a folder to write in`);
     assert.deepEqual(permissions.deny, READ_ONLY_DENY.filter((r) => r !== "Edit" && r !== "Write"));
     for (const r of ["NotebookEdit", "Bash(rm:*)", "Bash(mv:*)", "Bash(cp:*)", "Bash(tee:*)", "Bash(touch:*)", "Bash(mkdir:*)", "Bash(git commit:*)", "Bash(git push:*)"]) assert.ok(permissions.deny.includes(r), `${role}: ${r} still refused`);
     assert.ok(!permissions.allow.some((r: string) => r.startsWith("Bash")), `${role}: no command is allowed`);
-    const can = writable(permissions.allow);
-    assert.ok(may(can, join(mine, "market-2026-12-16.html")), "its own folder");
-    assert.ok(may(can, join(mine, "sub", "x.md")), "and folders in it");
-    for (const p of [join(docs, "x.html"), join(docs, "其他", "x.html"), join(mine, "..", "其他", "x.html"), join(mine, "..", "x.html"), join(project, "x.html"), docs, `${mine}-2/x.html`])
-      assert.ok(!may(can, p), `${role}: not ${p}`);
+    const hook = hookOf(args);
+    assert.deepEqual(hook.dirs, [mine]);
+    assert.equal(hook.matcher, "Edit|Write|MultiEdit|Read");
+    assert.equal(hook.command, [process.execPath, fileURLToPath(new URL("../src/adapters/docs-hook.ts", import.meta.url)), join(dir, role, "docs-hook.json")].map((w) => `'${w}'`).join(" "), "the hub's node, its script, its config: nothing the agent writes");
+    assert.ok(allowed(hook.dirs, join(mine, "market-2026-12-16.html")));
+    for (const p of [join(docs, "x.html"), join(docs, "其他", "x.html"), join(mine, "..", "其他", "x.html"), join(project, "x.html")]) assert.ok(!allowed(hook.dirs, p), `${role}: not ${p}`);
   }
-  // Without a folder of its own, a read-only agent is as it was: no file tool that writes at all.
+  // Without a folder of its own, a read-only agent is as it was: no file tool that writes at all, and no hook.
   const none = vendorArgs("claude", join(dir, "plain"), { cwd: project, readOnly: true, office });
   assert.ok(["Edit", "Write", "NotebookEdit"].every((t) => none[none.indexOf("--disallowedTools") + 1].split(",").includes(t)));
   assert.deepEqual(JSON.parse(readFileSync(none[none.indexOf("--settings") + 1], "utf8")).permissions.deny, READ_ONLY_DENY);
-  // A post's holder: its own folder and the documents one, still in dontAsk, and no deny of the tools it needs.
-  const post = vendorArgs("claude", join(dir, "post"), { cwd: project, allow: [`Edit(/${project}/**)`, "WebSearch"], writeDirs: [mine], office: { ...office, role: "post" } });
+  assert.deepEqual(hookOf(none).dirs, []);
+  // A post's holder: still in dontAsk, the hook deciding by the folders it was given.
+  const post = vendorArgs("claude", join(dir, "post"), { cwd: project, allow: [`Edit(/${project}/**)`, "WebSearch"], writeDirs: [mine, project], office: { ...office, role: "post" } });
   assert.equal(post[post.indexOf("--permission-mode") + 1], "dontAsk");
-  const postAllow: string[] = JSON.parse(readFileSync(post[post.indexOf("--settings") + 1], "utf8")).permissions.allow;
-  assert.ok(postAllow.includes(`Edit(/${mine}/**)`));
-  assert.ok(!may(writable(postAllow), join(docs, "其他", "x.html")), "not another office's documents");
+  assert.deepEqual(hookOf(post).dirs, [mine, project]);
+  assert.ok(!allowed(hookOf(post).dirs, join(docs, "其他", "x.html")), "not another office's documents");
+});
+
+test("the hook: a write lands in the agent's own folder or is refused, by where it really lands; a read there is let through and one elsewhere left alone", () => {
+  const dir = tmp("atrium-docs-hook-"), docs = join(dir, "docs"), mine = join(docs, "市場"), project = join(dir, "p"), outside = join(dir, "outside");
+  for (const d of [join(mine, "sub"), join(docs, "市場2"), join(docs, "其他"), project, outside]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(mine, "old.html"), "x");
+  writeFileSync(join(project, "keep.txt"), "x");
+  writeFileSync(join(outside, "target.html"), "x");
+  symlinkSync(outside, join(mine, "out"));
+  symlinkSync(join(outside, "target.html"), join(mine, "link.html"));
+  const dirs = [mine];
+  // As the agent writes it: joined, never normalized (path.join would take a .. away before the file system sees it).
+  const raw = (...parts: string[]) => parts.join("/");
+  // Let through: a new file, a file that is there, a folder in it, one that is not there yet, and a path from the agent's folder.
+  for (const p of [join(mine, "new.html"), join(mine, "old.html"), join(mine, "sub", "s.html"), join(mine, "new-dir", "deeper", "n.html"), raw(mine, "sub", "..", "up.html")]) assert.ok(allowed(dirs, p), p);
+  for (const tool of ["Edit", "MultiEdit"]) assert.ok(allowed(dirs, join(mine, "old.html"), tool), tool);
+  assert.ok(allowed(dirs, "市場/rel.html", "Write", docs), "a path from where the agent is");
+  // Refused: a way up, another office, the documents folder itself, a name that only begins alike,
+  // out through a link (to a folder or a file), a project's file, a path that cannot be said.
+  for (const p of [raw(mine, "..", "其他", "a.html"), raw(mine, "..", "a.html"), join(docs, "其他", "b.html"), join(docs, "root.html"), docs, mine, join(docs, "市場2", "c.html"), `${mine}2/x.html`,
+    join(mine, "out", "d.html"), raw(mine, "out", "..", "e.html"), raw(mine, "out", "..", "..", "其他", "f.html"), join(mine, "link.html"), join(project, "keep.txt"), join(project, "new.html"), raw(mine, ".."), raw(mine, "sub", "..", "..", "x.html")]) {
+    const d = says(dirs, p);
+    assert.equal(d?.allow, false, p);
+    assert.match(d!.reason, /只能寫在自己 office 的文件資料夾|不是可以寫的檔案路徑/);
+  }
+  assert.ok(!allowed(dirs, "../其他/x.html", "Write", mine), "a relative way up");
+  // Input it cannot read: refused, with the reason in Chinese.
+  for (const bad of [undefined, null, "Write", 42, {}, { tool_input: {} }, { tool_input: { file_path: "" } }, { tool_input: { file_path: 7 } }, { tool_input: { file_path: "a\0b" }, cwd: mine }, { tool_input: { file_path: "rel.html" } }, { tool_input: { file_path: "rel.html" }, cwd: "relative" }])
+    assert.equal(docsDecision(bad, dirs)?.allow, false, JSON.stringify(bad));
+  assert.match(docsDecision(undefined, dirs)!.reason, /讀不到/);
+  assert.equal(says([], join(mine, "x.html"))?.allow, false, "no folder given: nothing is written");
+  assert.equal(says([join(dir, "gone")], join(dir, "gone", "x.html"))?.allow, false, "a folder that is not there");
+  // Read: in its folder, let through; elsewhere, no word (its permissions as they are); out through a link, not let through.
+  assert.equal(says(dirs, join(mine, "old.html"), "Read")?.allow, true);
+  assert.equal(says(dirs, join(project, "keep.txt"), "Read"), undefined);
+  assert.equal(says(dirs, join(mine, "link.html"), "Read"), undefined);
+  // An office named as a pattern: its own folder only, never another's.
+  for (const name of ["**", "市*", "[市]場", "a?"]) {
+    const own = join(docs, name);
+    mkdirSync(own, { recursive: true });
+    assert.ok(allowed([own], join(own, "x.html")), `${name}: its own`);
+    for (const p of [join(mine, "x.html"), join(docs, "x.html"), join(docs, "其他", "x.html"), raw(own, "..", "市場", "x.html")]) assert.ok(!allowed([own], p), `${name}: not ${p}`);
+  }
+});
+
+test("the hook as Claude Code runs it: its answer on stdout, and a refusal when anything goes wrong", () => {
+  const dir = tmp("atrium-docs-hook-run-"), mine = join(dir, "市場");
+  mkdirSync(mine);
+  const config = join(dir, "docs-hook.json");
+  writeFileSync(config, JSON.stringify({ dirs: [mine] }));
+  const script = fileURLToPath(new URL("../src/adapters/docs-hook.ts", import.meta.url));
+  const run = (input: string, conf = config) => spawnSync(process.execPath, [script, conf], { input, encoding: "utf8" });
+  const answer = (r: ReturnType<typeof run>) => JSON.parse(r.stdout).hookSpecificOutput;
+  const ok = run(JSON.stringify({ tool_name: "Write", tool_input: { file_path: join(mine, "a.html") }, cwd: dir }));
+  assert.equal(ok.status, 0);
+  assert.deepEqual([answer(ok).hookEventName, answer(ok).permissionDecision], ["PreToolUse", "allow"]);
+  const no = run(JSON.stringify({ tool_name: "Write", tool_input: { file_path: join(dir, "b.html") }, cwd: dir }));
+  assert.deepEqual([no.status, answer(no).permissionDecision], [0, "deny"]);
+  assert.match(answer(no).permissionDecisionReason, /只能寫在自己 office 的文件資料夾/);
+  const garbled = run("not json");
+  assert.deepEqual([garbled.status, answer(garbled).permissionDecision], [0, "deny"]);
+  const read = run(JSON.stringify({ tool_name: "Read", tool_input: { file_path: join(dir, "c.txt") }, cwd: dir }));
+  assert.deepEqual([read.status, read.stdout], [0, ""], "a read elsewhere: no word");
+  // Its config missing or wrong: exit 2, which Claude Code takes as a refusal.
+  for (const conf of [join(dir, "none.json"), script]) {
+    const r = run(JSON.stringify({ tool_name: "Write", tool_input: { file_path: join(mine, "a.html") }, cwd: dir }), conf);
+    assert.equal(r.status, 2, conf);
+    assert.match(r.stderr, /檢查寫入位置時出錯/);
+  }
+  writeFileSync(config, JSON.stringify({ dirs: ["relative"] }));
+  assert.equal(run(JSON.stringify({ tool_name: "Write", tool_input: { file_path: join(mine, "a.html") }, cwd: dir })).status, 2);
 });
 
 test("an office's own documents folder: by its name, made when missing, and none for a name or a folder that would lead out", () => {
@@ -115,13 +196,13 @@ test("the front desk, a lead and a post's holder start with their office's docum
   const holder = hub.managerOf(hub.offices.find((o) => o.name === "市場")!.id)!;
   const started = adapters.at(-1)!.started!;
   const mine = join(docs, "市場");
-  assert.deepEqual(started.writeDirs, [mine]);
+  assert.deepEqual(started.writeDirs, [mine, holder.cwd], "its office's documents, and its post's own folder where it keeps its notes");
   assert.ok(lstatSync(mine).isDirectory(), "~/Atrium/docs/市場 is there before Jun writes");
-  const allow: string[] = JSON.parse(readFileSync(vendorArgs("claude", tmp("atrium-docs-launch-"), started).find((a) => a.endsWith("settings.json"))!, "utf8")).permissions.allow;
-  // Claude Code matches a path as written: the folder as the skill names it (through the link), and as it really is.
-  assert.ok(may(writable(allow), join(mine, "market.html")) && may(writable(allow), join(real, "市場", "market.html")));
+  const { dirs } = hookOf(vendorArgs("claude", tmp("atrium-docs-launch-"), started));
+  // The hook goes by where a file really lands: the folder as the skill names it (through the link), and as it really is.
+  for (const p of [join(mine, "market.html"), join(real, "市場", "market.html"), join(holder.cwd, "seen.md")]) assert.ok(allowed(dirs, p), p);
   for (const root of [docs, real])
-    for (const p of [join(root, "商店", "x.html"), join(root, main, "x.html"), join(root, "x.html"), join(root, "市場", "..", "商店", "x.html"), join(projects, "shop", "x.html"), join(posts, "x.html")]) assert.ok(!may(writable(allow), p), `not ${p}`);
+    for (const p of [join(root, "商店", "x.html"), join(root, main, "x.html"), join(root, "x.html"), join(root, "市場", "..", "商店", "x.html"), join(projects, "shop", "x.html"), join(posts, "x.html")]) assert.ok(!allowed(dirs, p), `not ${p}`);
 
   // What write-doc tells each of them: their own folder.
   assert.match(hub.readSkill("write-doc", undefined, holder.id), new RegExp(`Write your documents in ${mine}/`));
@@ -147,9 +228,10 @@ test("a refused write proposes its folder, never the tool everywhere; such a rul
   assert.throws(() => hub.saveOffice({ id: post.id, allow: ["Edit(//x/**); rm -rf /"] }), /not a tool name/);
 });
 
-test("an office whose name, or a documents folder whose path, holds a character a rule takes as a pattern gets no folder and no rule to write by", async () => {
-  // Claude Code's file rules are gitignore patterns: Edit(//…/docs/**/**) would write the whole
-  // documents folder, Edit(//…/docs/市*/**) the office 市場's. Refused, not escaped.
+test("an office whose name, or a documents folder whose path, holds a character a rule takes as a pattern gets no folder; and were it given one, it writes there only", async () => {
+  // Were such a name in a rule (a gitignore pattern), Edit(//…/docs/**/**) would write the whole
+  // documents folder, Edit(//…/docs/市*/**) the office 市場's. No rule names a folder now: the hook
+  // decides; these names are still refused a folder, a guard behind it.
   const PATTERNS = ["**", "市*", "a?", "[市]場", "{a,b}", "!x", "#x", "a\\b", "(x)", "a)b", "x\ny"];
   const root = tmp("atrium-docs-glob-");
   for (const name of PATTERNS) assert.equal(ownFolder(root, name), undefined, JSON.stringify(name));
@@ -163,22 +245,20 @@ test("an office whose name, or a documents folder whose path, holds a character 
   symlinkSync(odd, link);
   assert.equal(ownFolder(link, "市場"), undefined, "a plain name leading to a path with a pattern in it");
 
-  // The second guard, where the rules are made: a folder whose path, as named or as it really is, holds one gets none.
+  // Where the agent is started: no rule names a folder, whatever the folder is called; the hook decides by it.
   const dir = tmp("atrium-docs-glob-args-"), docs = join(dir, "docs");
-  mkdirSync(join(docs, "市場"), { recursive: true });
-  mkdirSync(join(dir, "real[1]"));
-  symlinkSync(join(dir, "real[1]"), join(docs, "plain"));
-  const rulesOf = (writeDirs: string[], role: "manager" | "post" = "manager") => {
-    const args = vendorArgs("claude", tmp("atrium-docs-glob-agent-"), { cwd: dir, readOnly: role === "manager", writeDirs, office: { ...office, role } });
-    const { permissions } = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
-    return { files: (permissions.allow as string[]).filter((r) => /^(Edit|Write|NotebookEdit)\b/.test(r)), off: role === "manager" ? args[args.indexOf("--disallowedTools") + 1].split(",") : [], deny: permissions.deny };
-  };
-  for (const name of [...PATTERNS, "plain"]) {
-    for (const role of ["manager", "post"] as const) assert.deepEqual(rulesOf([join(docs, name)], role).files, [], `${role}: ${JSON.stringify(name)} gives no rule`);
-    const ro = rulesOf([join(docs, name)]);
-    assert.ok(["Edit", "Write", "NotebookEdit"].every((t) => ro.off.includes(t) && ro.deny.includes(t)), `${JSON.stringify(name)}: a read-only agent keeps no file tool that writes`);
+  for (const name of [...PATTERNS.filter((n) => !n.includes("/") && !n.includes("\0")), "市場"]) {
+    mkdirSync(join(docs, name), { recursive: true });
+    for (const role of ["manager", "post"] as const) {
+      const args = vendorArgs("claude", tmp("atrium-docs-glob-agent-"), { cwd: dir, readOnly: role === "manager", writeDirs: [join(docs, name)], office: { ...office, role } });
+      const { permissions } = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
+      assert.deepEqual(permissions.allow.filter((r: string) => /^(Edit|Write|NotebookEdit|MultiEdit)\b/.test(r)), [], `${role}: ${JSON.stringify(name)}: no rule`);
+      const { dirs } = hookOf(args);
+      assert.ok(allowed(dirs, join(docs, name, "x.html")), `${role}: ${JSON.stringify(name)}: its own folder`);
+      if (name !== "市場") assert.ok(!allowed(dirs, join(docs, "市場", "x.html")), `${role}: ${JSON.stringify(name)}: not 市場's`);
+      assert.ok(!allowed(dirs, join(docs, "x.html")), `${role}: ${JSON.stringify(name)}: not the documents folder`);
+    }
   }
-  assert.deepEqual(rulesOf([join(docs, "**"), join(docs, "市場")]).files, [`Edit(/${join(docs, "市場")}/**)`], "the plain one beside it is still given");
 
   // In the office: a lead of the office named ** writes nowhere; the lead of 市場 still does.
   const hubDocs = join(dir, "hub-docs"), adapters: Fake[] = [];
