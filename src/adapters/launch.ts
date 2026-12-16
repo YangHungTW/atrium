@@ -39,6 +39,13 @@ export const CHROME_READS = ["tabs_context_mcp", "list_connected_browsers", "sel
 export const READ_ONLY_TOOLS_OFF = ["Agent", "Task", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "Edit", "Write", "NotebookEdit"];
 /** Refused to a read-only agent in its settings too: the file tools that write, and the commands that change files or git. */
 export const READ_ONLY_DENY = ["Edit", "Write", "NotebookEdit", ...["rm", "mv", "cp", "tee", "touch", "mkdir", "git add", "git commit", "git push", "git checkout", "git switch", "git reset", "git restore", "git merge", "git rebase", "git stash", "git branch -d", "git branch -D"].map((c) => `Bash(${c}:*)`)];
+/**
+ * The file tools a read-only agent keeps when it has folders of its own to write in (its office's
+ * documents, StartOptions.writeDirs): in dontAsk they write there only, by their rules, and are
+ * refused everywhere else (measured on Claude Code 2.1: the project, the documents folder itself,
+ * another office's, a way out with .. or through a link).
+ */
+const WRITE_TOOLS = new Set(["Edit", "Write"]);
 
 /** Who the office bridge is and where its hub is. Its key is named by its file, never given here: command lines are readable by every account. */
 function bridgeEnv(dir: string, { office }: StartOptions): Record<string, string> {
@@ -51,6 +58,8 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
   const env = { ...bridgeEnv(dir, opts), ...(session ? { ATRIUM_SESSION: session } : {}) };
   const canonical = (d: string) => { try { return realpathSync(d); } catch { return resolve(d); } };
   const readDirs = [...new Set((opts.readDirs ?? []).filter(Boolean).map(canonical))];
+  // Claude Code matches a path as it is written: a folder reached through a link is ruled both as named and as it really is.
+  const writeDirs = [...new Set((opts.writeDirs ?? []).filter(Boolean).flatMap((d) => [resolve(d), canonical(d)]))];
   mkdirSync(dir, { recursive: true });
   if (opts.office.key) writeKey(join(dir, "office.key"), opts.office.key);
   if (platform === "claude") {
@@ -58,6 +67,10 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     // Absolute path rules in Claude Code use a double leading slash: Read(//path/**).
     // Granted read-only across every role (worker, read-only desk/manager, and dontAsk post); never Edit/Write.
     const readRules = readDirs.map((d) => `Read(/${d}/**)`);
+    // The only folders a read-only agent writes in (its office's documents). Claude Code matches
+    // Edit(path) for every file tool that writes (Write included); a Write(path) rule it ignores.
+    const writeRules = writeDirs.map((d) => `Edit(/${d}/**)`);
+    const keep = (t: string) => !(writeRules.length && WRITE_TOOLS.has(t));
     // The office's bridge only: the user's own MCP servers (data/mcp.json) are connections, used
     // through the office tool by tool as the Connect page opens them, never handed to an agent.
     writeFileSync(mcp, JSON.stringify({ mcpServers: { office: { command: process.execPath, args: [opts.office.script], env } } }));
@@ -76,8 +89,9 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
       // The office tools are the office's own: never a question for the user.
       // Besides them, read-only attachment folders and what the user allowed whoever holds this post (StartOptions.allow).
       // Read-only (manager, front desk): every file tool that writes is refused, and so is every
-      // command that changes files or git, whatever the permission mode would have made of it.
-      permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...readRules, ...(opts.allow ?? [])], ...(opts.readOnly ? { deny: READ_ONLY_DENY } : {}) },
+      // command that changes files or git, whatever the permission mode would have made of it;
+      // Edit and Write only where writeRules let them, which dontAsk refuses everywhere else.
+      permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...readRules, ...writeRules, ...(opts.allow ?? [])], ...(opts.readOnly ? { deny: READ_ONLY_DENY.filter(keep) } : {}) },
     }));
     const args = ["--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "project", "--settings", settings, "--allowedTools", ["mcp__office", ...(opts.chrome ? CHROME_READS : []), ...readRules].join(",")];
     // The user's plugins stay off; the browser is Claude Code's own and comes with this alone.
@@ -88,7 +102,7 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     // Claude Code tells it to only write a plan file, and its turn ended with that file and no
     // answer to anyone. Read-only is the refusals instead: no tool that writes (READ_ONLY_DENY),
     // and in dontAsk whatever would be a question (a command that writes, `>` included) is refused.
-    if (opts.readOnly) args.push("--permission-mode", "dontAsk", "--disallowedTools", READ_ONLY_TOOLS_OFF.join(","));
+    if (opts.readOnly) args.push("--permission-mode", "dontAsk", "--disallowedTools", READ_ONLY_TOOLS_OFF.filter(keep).join(","));
     // Whoever holds a post reads what strangers wrote (mail, messages, pages): what the user did
     // not allow it is refused, never left to the CLI's own judgement of what is safe. Refused and
     // not asked: it works while nobody is there, and a question would only hold it up.

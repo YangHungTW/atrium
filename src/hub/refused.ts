@@ -4,7 +4,7 @@
 // user can see it afterwards and allow it for the next time. Nothing is allowed here.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, normalize } from "node:path";
 
 export interface Refused {
   tool: string;
@@ -49,6 +49,9 @@ export function refusedIn(cwd: string, since: number, home = homedir()): Refused
   return out.sort((a, b) => a.at - b.at);
 }
 
+/** The file tools that write. */
+const FILE_WRITES = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+
 /** Programs Claude Code runs without a rule when they stand alone or in a chain: they only read. */
 const READS = new Set(["ls", "cat", "head", "tail", "echo", "pwd", "date", "wc", "grep", "rg", "cd", "true", "test", "[", "sort", "uniq", "cut", "basename", "dirname", "stat", "file", "which"]);
 /** A loop, a branch or a command inside a command: refused as a whole, whatever its programs are allowed. */
@@ -62,6 +65,13 @@ const SHAPED = /(^|[;&|\n(]\s*)(for|while|until|if|case|function|select)\b|\$\(|
  * refused under such rules; only the plain commands in it would run, one at a time.
  */
 export function rulesFor(r: Pick<Refused, "tool" | "input">): { rules: string[]; shaped: boolean; show: string } {
+  // A file tool that writes: the folder it wrote in, never the tool everywhere. Claude Code matches
+  // Edit(path) for every file tool that writes (Write included), not Write(path).
+  const file = typeof r.input.file_path === "string" ? r.input.file_path : typeof r.input.notebook_path === "string" ? r.input.notebook_path : "";
+  if (FILE_WRITES.has(r.tool) && isAbsolute(file)) {
+    const dir = dirname(normalize(file));
+    return { rules: [`Edit(/${dir}/**)`], shaped: false, show: `${r.tool} ${file}` };
+  }
   if (r.tool !== "Bash") return { rules: [r.tool], shaped: false, show: r.tool };
   const command = String(r.input.command ?? "").trim();
   const programs = new Set<string>();

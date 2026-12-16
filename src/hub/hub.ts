@@ -27,7 +27,7 @@ import { runCommand, Turns, type CommandResult } from "./gate.ts";
 import { testChanges, testNote, testsWeakened, type BranchCheck, type BranchReview, type TestChanges } from "./verify.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
 import { findProjects, folderInside, githubRepoOf, parseRepo, PROJECT_NAME, ProjectError, resolveProject, type Project } from "./projects.ts";
-import { DocShelf, typeOf } from "./docs.ts";
+import { DocShelf, ownFolder, typeOf } from "./docs.ts";
 import { choiceOf, type ScreenChoice } from "./choices.ts";
 import { BuiltinEngine, GATE_ID, TERMINAL, tail } from "../engines/builtin.ts";
 import { check, GuardError, type Actor, type GuardAction } from "../core/guard.ts";
@@ -660,11 +660,14 @@ export class Hub {
   }
 
   /** A skill by its name: one added from Market is a third party's text, marked as such. */
-  readSkill(name: string, _officeId?: string): string {
+  readSkill(name: string, _officeId?: string, forId?: string): string {
     const wanted = name.trim().toLowerCase();
     if (this.#skillsOff.has(wanted)) return `The skill "${wanted}" is turned off by the user: do that work without it.`;
     const k = this.#onSkills.find((x) => x.name === wanted);
     if (k?.from) return `# ${k.name}\n${theirNote(k.from)}\n${untrusted(`${k.description}\n\n${k.body}`)}`;
+    // Who writes in one folder only is told which, and that it is that office's place in the documents folder.
+    const own = k?.builtin && k.name === "write-doc" && forId && this.#employees.has(forId) ? this.#docsDirOf(this.#employees.get(forId)!) : undefined;
+    if (own) return `# ${k!.name}\n${k!.description}\n\n${k!.body}\n\n## Yours\n\nWrite your documents in ${own}/ (your office's folder: the only place your file tools may write) and share_doc them from there.`;
     if (k) return `# ${k.name}\n${k.description}\n\n${k.body}`;
     const all = this.#onSkills.map((x) => x.name);
     return `No skill "${name}". There ${all.length === 1 ? "is" : "are"}: ${all.join(", ") || "none yet"}.`;
@@ -764,7 +767,7 @@ export class Hub {
       if (!next.standing) throw new Error("only a post has tools of its own to use without asking");
       if (!Array.isArray(input.allow)) throw new Error("allow must be a list of tool names");
       const allow = [...new Set(input.allow.map((x) => String(x).trim()).filter(Boolean))];
-      const bad = allow.find((x) => x.length > 200 || !/^[A-Za-z_][\w .:*()/~=,@-]*$/.test(x));
+      const bad = allow.find((x) => x.length > 200 || !/^[A-Za-z_][\p{L}\p{M}\p{N}\w .:*()/~=,@-]*$/u.test(x)); // a folder's name in any script: Edit(//…/docs/市場/**)
       if (bad) throw new Error(`not a tool name: ${bad}`);
       next.allow = allow.length ? allow.slice(0, 80) : undefined;
     }
@@ -1713,9 +1716,19 @@ export class Hub {
     adapter.on((event) => { if (this.#adapters.get(id) === adapter && !this.#swapping.has(id)) this.#onAgentEvent(id, event); });
   }
 
+  /**
+   * Where an employee who is no worker (the front desk, a lead, a post's holder) writes its documents
+   * (write-doc): its office's own folder in the user's documents folder, by the office's name, as
+   * share_doc and 文件 find it. Made when missing; none when the name makes no safe folder.
+   */
+  #docsDirOf(e: Employee): string | undefined {
+    const root = this.#opts.docsRoot;
+    return root && e.role !== "worker" ? ownFolder(root, this.officeName(e)) : undefined;
+  }
+
   /** Start its agent: a new conversation, or (`resume`) the one it had. */
   async #launch(employee: Employee, adapter: AgentAdapter, resume?: string): Promise<void> {
-    const post = this.#postOf(employee), own = employee.cwd;
+    const post = this.#postOf(employee), own = employee.cwd, docs = this.#docsDirOf(employee);
     try {
       await adapter.start({
         resume,
@@ -1725,6 +1738,8 @@ export class Hub {
         readOnly: employee.role !== "worker" && !post,
         allow: post ? [`Edit(/${own}/**)`, `Write(/${own}/**)`, ...(post.allow ?? [])] : undefined,
         readDirs: [...(this.#opts.uploads ? [this.#opts.uploads.dir] : []), ...(this.#opts.readDirs ?? [])],
+        // Read-only or holding a post, it writes the documents of write-doc in its office's own folder, and nowhere else.
+        writeDirs: docs ? [docs] : undefined,
         // A post reads what strangers wrote: the user's browser, signed in as they are, only where they said so for this post.
         chrome: Boolean(this.#settings.platforms[employee.platform].chrome && (!post || post.chrome)),
         name: employee.name,
@@ -4359,7 +4374,7 @@ Do not ask for it again unless something has changed.` });
         ...this.#memoryFor(e),
         ...this.#skillsFor(e.officeId ?? MAIN_OFFICE),
         `Office tools (MCP server "office"): list_projects, create_project(name, github), give_to_team(project, request), create_post(name, goal), give_to_post(post, request), set_goal(office, goal), list_routines, set_routine(office, when, text), remove_routine(id), remember(text), read_skill(name), save_skill(name, description, body), answer_user(text), ask_user(question).`,
-        `Read-only means only that you edit no files yourself. The office tools are your work, not edits: call create_project and give_to_team at once, in this turn, without a plan and without anyone's approval. Never write a plan file, never present a plan, never say something waits for approval: the user has already asked, and a request you did not pass on is a request nobody works on.`,
+        `Read-only means only that you edit no files yourself (a document of write-doc, in your office's own folder, aside). The office tools are your work, not edits: call create_project and give_to_team at once, in this turn, without a plan and without anyone's approval. Never write a plan file, never present a plan, never say something waits for approval: the user has already asked, and a request you did not pass on is a request nobody works on.`,
         `How to work:`,
         `- Read what the request points to before deciding: open a link the user gave (an issue, a page, a document) with the tools you have and take the text you need from it. The team may not be able to open it, so what matters goes into the request you pass on.`,
         `- Find the project: call list_projects (every project${root ? ` under ${root}` : ""}, when it was last active, who has it) and look into a folder (README, the files, git log) when the name does not settle it. A bug report belongs to the project whose code it is about: match the repository, the product or the names it mentions.`,
@@ -4431,7 +4446,7 @@ Do not ask for it again unless something has changed.` });
           ...(team ? [] : [`- Which project: the user names projects loosely ("the blog", "atrium") or not at all. Work out which folder is meant yourself: call list_projects (names, paths, last activity, who works there) and look into the folders if the name alone does not settle it. Only when several fit equally or none does, ask_user, naming the candidates. Never make the user type a path.`]),
           `- Nobody in that project yet: call hire_worker(platform, project, name, reason), once per worker you need. Hiring is yours to decide, the user is not asked: the worker is on the team as soon as the call returns their name, so assign to them in the same turn. Platform: the one the user asked for, else one the team already uses, else your own; the platforms that can be hired here: ${this.#hireable()}. Hire the fewest workers the job needs (one for a small task), never where a worker with nothing to do already sits in that project, and only in projects under that folder; the office holds a limited number of workers, and when it is full you reuse the team or ask_user. A platform that is signed out or has used up its usage limit is refused, and the refusal names the platforms that can work: hire on one of those.`,
         ] : []),
-        `- Read-only means only that you edit no files yourself. The office tools (hiring, assigning, meetings, plans) are your work, not edits: call them in the turn they are due, and never write a plan file of your own or wait for an approval of it.`,
+        `- Read-only means only that you edit no files yourself (a document of write-doc, in your office's own folder, aside). The office tools (hiring, assigning, meetings, plans) are your work, not edits: call them in the turn they are due, and never write a plan file of your own or wait for an approval of it.`,
         `- The work goes through the office, because the office records and shows the user only what passes through its tools. Your own reading is for deciding who gets what: a listing, a README, a git log. Looking into a codebase (what could be refactored, why something fails, how something works) is work like any other: give it to a worker with assign_task, or to several with convene_meeting. Never do it yourself and never through sub-agents or plan files of your own.`,
         `- Your answer to the user: the user reads you on the office page, not in this terminal. Whenever you have something for them (the answer to a question, who got what, why you cannot do something), call answer_user(text) once, at the end of the turn: Markdown, the conclusion first, short paragraphs and lists, no tables wider than three columns. What you only print here they see as a clipped piece of your screen.`,
         `- Instruction from the user: first triage it. SMALL and clear (one worker, a few steps, no design decision): assign_task directly, then summarise who got what. LARGE or unclear (several areas, design choices, more than about three tasks, or you would be guessing): convene_meeting(topic, brief) so the workers propose in parallel; do not assign anything yet.`,

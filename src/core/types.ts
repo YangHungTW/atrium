@@ -91,6 +91,8 @@ export interface StartOptions {
   allow?: string[];
   /** Extra directories the agent may read (never write), such as uploaded user attachments. */
   readDirs?: string[];
+  /** Folders the agent may write in with its file tools, read-only or not: its office's own documents folder (Claude Code). */
+  writeDirs?: string[];
   /** The agent may read the user's own browser, where the vendor's CLI can (Claude Code). */
   chrome?: boolean;
   /** The employee's name, for runtimes that show agents by name (Herdr). */

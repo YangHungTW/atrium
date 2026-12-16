@@ -5,8 +5,8 @@
 // that holds the user's session, and it reaches no file outside its own project.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
-import { extname, join, relative, sep } from "node:path";
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { dirname, extname, join, relative, sep } from "node:path";
 
 export type DocKind = "flow" | "wireframe" | "prototype" | "report" | "design" | "other";
 /** What a file is shown as: a page (in its sandbox), Markdown (drawn by the office), a PDF (the browser's reader), a picture. */
@@ -146,6 +146,24 @@ export function ownRoots(dir: string): DocRoot[] {
   return all.some((d) => d.isFile() && typeOf(d.name)) ? [...roots, { name: "（未分類）", path: dir, own: true, loose: true }] : roots;
 }
 
+/**
+ * An office's own folder in the user's documents folder: <root>/<the office's name> (as `root` names
+ * it), where share_doc and 文件 find it (ownRoots), made when it is missing. It is what an agent of that office may
+ * write in, so it is none (undefined) for a name that is no plain folder name (a / or \, a leading
+ * dot, ..), and when the folder is a link or leads out of the documents folder otherwise.
+ */
+export function ownFolder(root: string, name: string): string | undefined {
+  const n = name.normalize("NFC").trim();
+  if (!n || /[\\/\0]/.test(n) || n.startsWith(".")) return undefined;
+  try {
+    mkdirSync(join(root, n), { recursive: true });
+    const st = lstatSync(join(root, n)), real = realpathSync(join(root, n));
+    return st.isDirectory() && !st.isSymbolicLink() && dirname(real) === realpathSync(root) ? join(root, n) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What a document may load from its own project, and as what. Nothing else is served: no source, no secrets. */
 export const DOC_FILES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
@@ -254,9 +272,11 @@ export class DocShelf {
 
   /** A file on disk as a document's root and path, when it lies in a place looked in (the deepest that holds it). */
   locate(file: string): { root: string; path: string } | undefined {
-    const roots = this.#roots().filter((r) => file.startsWith(r.path + sep) && !(r.loose && relative(r.path, file).includes(sep))).sort((a, b) => b.path.length - a.path.length);
-    const r = roots[0];
-    return r ? { root: rootKey(r), path: relative(r.path, file).split(sep).join("/") } : undefined;
+    // `file` is a real path: so are the places it is looked for in (a documents folder reached through a link, /tmp on a Mac).
+    const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+    const roots = this.#roots().map((r) => ({ r, at: real(r.path) })).filter(({ r, at }) => file.startsWith(at + sep) && !(r.loose && relative(at, file).includes(sep))).sort((a, b) => b.at.length - a.at.length);
+    const found = roots[0];
+    return found ? { root: rootKey(found.r), path: relative(found.at, file).split(sep).join("/") } : undefined;
   }
 
   setTags(root: string, path: string, tags: unknown): string[] {

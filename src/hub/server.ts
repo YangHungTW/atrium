@@ -764,7 +764,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       case "answer_question": return hub.answerQuestion(agentId, String(args.question_id ?? ""), String(args.text ?? ""));
       case "answer_user": return hub.answerUser(agentId, String(args.text ?? ""), args.quiet === true, { summary: args.summary, tags: args.tags, needs: args.needs, undone: args.undone });
       case "remember": return hub.remember(agentId, String(args.text ?? ""), args.scope ? String(args.scope) : undefined, args.replace === true);
-      case "read_skill": return hub.readSkill(String(args.name ?? ""), officeOf(agentId));
+      case "read_skill": return hub.readSkill(String(args.name ?? ""), officeOf(agentId), agentId);
       case "save_skill": return hub.saveSkillBy(agentId, String(args.name ?? ""), String(args.description ?? ""), String(args.body ?? ""));
       case "create_post": return hub.createPost(agentId, String(args.name ?? ""), String(args.goal ?? ""), typeof args.office === "string" ? args.office : undefined);
       case "give_to_post": return hub.giveToPost(agentId, String(args.post ?? ""), String(args.request ?? ""));
