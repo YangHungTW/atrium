@@ -147,18 +147,28 @@ export function ownRoots(dir: string): DocRoot[] {
 }
 
 /**
+ * What a path in a Claude Code file rule (Edit(//path/**)) may not hold. Those rules are gitignore
+ * patterns: * ? and [ ] match other names, ! (negation) and # (a comment) change a rule they
+ * start, \ escapes, and { } ( ) are taken as patterns or as the rule's own brackets by other
+ * matchers. Such a path is refused, never escaped (escaping is not reliably what the CLI matches),
+ * and so are control characters.
+ */
+export const RULE_SPECIAL = /[*?[\]{}!#\\()]|\p{Cc}/u;
+
+/**
  * An office's own folder in the user's documents folder: <root>/<the office's name> (as `root` names
  * it), where share_doc and 文件 find it (ownRoots), made when it is missing. It is what an agent of that office may
  * write in, so it is none (undefined) for a name that is no plain folder name (a / or \, a leading
- * dot, ..), and when the folder is a link or leads out of the documents folder otherwise.
+ * dot, .., a character a rule takes as a pattern: RULE_SPECIAL), for a documents folder whose own
+ * path holds such a character, and when the folder is a link or leads out of the documents folder otherwise.
  */
 export function ownFolder(root: string, name: string): string | undefined {
   const n = name.normalize("NFC").trim();
-  if (!n || /[\\/\0]/.test(n) || n.startsWith(".")) return undefined;
+  if (!n || /[\\/\0]/.test(n) || n.startsWith(".") || RULE_SPECIAL.test(n) || RULE_SPECIAL.test(root)) return undefined;
   try {
     mkdirSync(join(root, n), { recursive: true });
     const st = lstatSync(join(root, n)), real = realpathSync(join(root, n));
-    return st.isDirectory() && !st.isSymbolicLink() && dirname(real) === realpathSync(root) ? join(root, n) : undefined;
+    return st.isDirectory() && !st.isSymbolicLink() && dirname(real) === realpathSync(root) && !RULE_SPECIAL.test(real) ? join(root, n) : undefined;
   } catch {
     return undefined;
   }

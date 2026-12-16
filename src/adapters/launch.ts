@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import type { Platform, StartOptions } from "../core/types.ts";
 import { writeKey } from "../hub/keys.ts";
+import { RULE_SPECIAL } from "../hub/docs.ts";
 
 /** Terminal names are `[a-z][a-z0-9_-]{0,31}`: the employee's name plus a piece of its id keeps them unique. */
 export function terminalName(name: string, id: string): string {
@@ -59,7 +60,9 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
   const canonical = (d: string) => { try { return realpathSync(d); } catch { return resolve(d); } };
   const readDirs = [...new Set((opts.readDirs ?? []).filter(Boolean).map(canonical))];
   // Claude Code matches a path as it is written: a folder reached through a link is ruled both as named and as it really is.
-  const writeDirs = [...new Set((opts.writeDirs ?? []).filter(Boolean).flatMap((d) => [resolve(d), canonical(d)]))];
+  // A folder whose path, as named or as it really is, holds a character a rule takes as a pattern
+  // (RULE_SPECIAL: *, ?, [ ], …) is given no rule at all: it would match other folders than its own.
+  const writeDirs = [...new Set((opts.writeDirs ?? []).filter(Boolean).map((d) => [resolve(d), canonical(d)]).filter((both) => !both.some((p) => RULE_SPECIAL.test(p))).flat())];
   mkdirSync(dir, { recursive: true });
   if (opts.office.key) writeKey(join(dir, "office.key"), opts.office.key);
   if (platform === "claude") {

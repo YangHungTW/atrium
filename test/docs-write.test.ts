@@ -3,7 +3,7 @@
 // them before they start, and nowhere else; share_doc finds a document there by the same name.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
@@ -145,4 +145,52 @@ test("a refused write proposes its folder, never the tool everywhere; such a rul
   const post = hub.saveOffice({ name: "市場", standing: true, goal: "x" });
   assert.deepEqual(hub.saveOffice({ id: post.id, allow: ["Edit(//Users/u/Atrium/docs/市場/**)"] }).allow, ["Edit(//Users/u/Atrium/docs/市場/**)"]);
   assert.throws(() => hub.saveOffice({ id: post.id, allow: ["Edit(//x/**); rm -rf /"] }), /not a tool name/);
+});
+
+test("an office whose name, or a documents folder whose path, holds a character a rule takes as a pattern gets no folder and no rule to write by", async () => {
+  // Claude Code's file rules are gitignore patterns: Edit(//…/docs/**/**) would write the whole
+  // documents folder, Edit(//…/docs/市*/**) the office 市場's. Refused, not escaped.
+  const PATTERNS = ["**", "市*", "a?", "[市]場", "{a,b}", "!x", "#x", "a\\b", "(x)", "a)b", "x\ny"];
+  const root = tmp("atrium-docs-glob-");
+  for (const name of PATTERNS) assert.equal(ownFolder(root, name), undefined, JSON.stringify(name));
+  assert.equal(ownFolder(root, "市場"), join(root, "市場"), "a plain name in any script still has its folder");
+  assert.deepEqual(readdirSync(root), ["市場"], "nothing is made for a name that is refused");
+  // The documents folder itself: as it is named, and as it really is behind a link.
+  const odd = join(tmp("atrium-docs-glob-root-"), "do*cs");
+  mkdirSync(odd);
+  assert.equal(ownFolder(odd, "市場"), undefined);
+  const link = join(tmp("atrium-docs-glob-link-"), "docs");
+  symlinkSync(odd, link);
+  assert.equal(ownFolder(link, "市場"), undefined, "a plain name leading to a path with a pattern in it");
+
+  // The second guard, where the rules are made: a folder whose path, as named or as it really is, holds one gets none.
+  const dir = tmp("atrium-docs-glob-args-"), docs = join(dir, "docs");
+  mkdirSync(join(docs, "市場"), { recursive: true });
+  mkdirSync(join(dir, "real[1]"));
+  symlinkSync(join(dir, "real[1]"), join(docs, "plain"));
+  const rulesOf = (writeDirs: string[], role: "manager" | "post" = "manager") => {
+    const args = vendorArgs("claude", tmp("atrium-docs-glob-agent-"), { cwd: dir, readOnly: role === "manager", writeDirs, office: { ...office, role } });
+    const { permissions } = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
+    return { files: (permissions.allow as string[]).filter((r) => /^(Edit|Write|NotebookEdit)\b/.test(r)), off: role === "manager" ? args[args.indexOf("--disallowedTools") + 1].split(",") : [], deny: permissions.deny };
+  };
+  for (const name of [...PATTERNS, "plain"]) {
+    for (const role of ["manager", "post"] as const) assert.deepEqual(rulesOf([join(docs, name)], role).files, [], `${role}: ${JSON.stringify(name)} gives no rule`);
+    const ro = rulesOf([join(docs, name)]);
+    assert.ok(["Edit", "Write", "NotebookEdit"].every((t) => ro.off.includes(t) && ro.deny.includes(t)), `${JSON.stringify(name)}: a read-only agent keeps no file tool that writes`);
+  }
+  assert.deepEqual(rulesOf([join(docs, "**"), join(docs, "市場")]).files, [`Edit(/${join(docs, "市場")}/**)`], "the plain one beside it is still given");
+
+  // In the office: a lead of the office named ** writes nowhere; the lead of 市場 still does.
+  const hubDocs = join(dir, "hub-docs"), adapters: Fake[] = [];
+  for (const p of ["shop", "mart"]) mkdirSync(join(dir, "projects", p), { recursive: true });
+  const hub = new Hub({ store: new Store(":memory:"), projectsRoot: join(dir, "projects"), docsRoot: hubDocs, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  hub.saveOffice({ name: "**", projects: ["shop"] });
+  hub.saveOffice({ name: "市場", projects: ["mart"] });
+  const star = await hub.hire({ platform: "claude", role: "manager", name: "Star", office: "**" });
+  const plain = await hub.hire({ platform: "claude", role: "manager", name: "Lee", office: "市場" });
+  assert.equal(adapters[0].started!.writeDirs, undefined);
+  assert.deepEqual(adapters[1].started!.writeDirs, [join(hubDocs, "市場")]);
+  assert.doesNotMatch(hub.readSkill("write-doc", undefined, star.id), /## Yours/);
+  assert.match(hub.readSkill("write-doc", undefined, plain.id), /## Yours/);
+  assert.ok(!existsSync(join(hubDocs, "**")));
 });
