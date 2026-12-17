@@ -259,7 +259,9 @@ const I18N = (() => {
     "By the clock": "定時",
     // Why the hub does not change or close an office.
     "there is already an office called {0}": "已經有一間叫「{0}」的 office", "an office needs a name": "office 要有名稱",
-    "a post needs its goal: what it is to bring about for you, not a list of chores": "職務要有目標：它要為你達成什麼，不是雜務清單", "not a tool name: {0}": "這不是工具名稱：{0}", "not a folder: {0}": "這不是資料夾：{0}",
+    "a post needs its goal: what it is to bring about for you, not a list of chores": "職務要有目標：它要為你達成什麼，不是雜務清單", "not a tool name: {0}": "這不是工具名稱：{0}",
+    "not a plain host name: {0}": "這不是一般的主機名稱：{0}。不能有萬用字元、空白或控制字元，請寫成 news.example.com 這樣", "a post's sandbox takes 40 hosts at most": "一個職務的沙箱最多列 40 個網域",
+    "only a post has a sandbox of its own to turn on": "只有職務能開自己的沙箱", "sandbox must be true or false": "沙箱只能是開或關", "the sandbox's hosts must be a list of host names": "沙箱的網域要是一串主機名稱", "not a folder: {0}": "這不是資料夾：{0}",
     "{0} is not in the projects folder {1}: an office is given projects from there only": "{0} 不在專案資料夾 {1} 裡：office 只能從那裡挑專案",
     // Why a project is not cloned from GitHub or made new (POST /api/projects/clone, /create).
     "No projects folder is configured.": "還沒有設定專案資料夾。",

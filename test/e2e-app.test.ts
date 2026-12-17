@@ -1148,3 +1148,89 @@ test("a remote connection restarted: what the service said is in Chinese and mar
     }
   } finally { await o.close(); }
 });
+
+test("a duty's sandbox in its settings: a switch 44px high, the hosts its commands may reach and what it holds back, said in Chinese; a refused host said beside the field; kept after a reload; off and said why for another platform (1440×900 & 390×844)", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ noKai: true });
+  const market = o.hub.saveOffice({ name: "市場", standing: true, goal: "每天整理台股和美股的市場脈動。", lead: { platform: "claude" } });
+  const mail = o.hub.saveOffice({ name: "信件", standing: true, goal: "看信，重要的才回報。", lead: { platform: "codex" } });
+  const post = () => o.hub.offices.find((x) => x.id === market.id)!;
+  try {
+    for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+      await t.test(`${width}×${height}`, async () => {
+        o.hub.saveOffice({ id: market.id, sandbox: false, sandboxDomains: [] });
+        const ctx = await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+        const page = await ctx.newPage();
+        const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
+        assert.equal(r.status(), 200, await r.text());
+        const errors: string[] = [];
+        page.on("pageerror", (e: Error) => errors.push(e.message));
+        const part = page.locator(".conn", { has: page.locator("h3", { hasText: "指令沙箱" }) });
+        const open = async (name: string, id: string) => {
+          await page.goto(`${o.url}/app#set`); await page.waitForLoadState("networkidle");
+          // Loaded again, a phone opens the view it was on by itself: this duty's, or the one before it, which is closed first.
+          if (!(await page.locator(`[data-sandbox="${id}"]`).isVisible()) && await page.locator("#focus.open [data-sandbox]").isVisible()) await page.locator('#focus button[aria-label="關閉"]').click();
+          if (!(await page.locator(`[data-sandbox="${id}"]`).isVisible())) await page.locator(`button.offrow[aria-label="管理 ${name}"]`).click();
+          await page.locator(`[data-sandbox="${id}"]`).waitFor();
+          await page.waitForLoadState("networkidle"); // what the view reads of the hub is in, and it is drawn for the last time
+          await page.waitForTimeout(300);
+        };
+        /** Wholly inside the page's width, and as high as a finger needs when it is pressed. */
+        const fits = async (l: any, press = false) => {
+          await l.evaluate((el: Element) => el.scrollIntoView({ block: "center" }));
+          const box = await l.boundingBox();
+          assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.width > 0 && (!press || box.height >= 44), JSON.stringify(box));
+        };
+        await open("市場", market.id);
+        const turn = part.locator("[data-sandbox]"), hosts = part.locator("textarea"), save = part.locator("button", { hasText: /^儲存$/ });
+        assert.deepEqual([await turn.getAttribute("role"), await turn.getAttribute("aria-checked"), await turn.isDisabled()], ["switch", "false", false], "off until the user turns it on");
+        for (const l of [turn, save]) await fits(l, true);
+        await fits(hosts);
+        assert.equal(await save.isDisabled(), true, "nothing to save yet");
+        const text = await part.innerText();
+        assert.match(text, /只能寫進它自己的文件資料夾和職務資料夾，只能連下面列出的網域/);
+        assert.match(text, /留空就是指令完全不能連網/);
+        assert.equal(await part.locator("[data-sandbox-why]").count(), 0, "Claude Code: nothing in the way");
+        for (const l of await part.locator(".note").all()) await fits(l);
+
+        await turn.click();
+        await page.locator('[data-sandbox][aria-checked="true"]').waitFor();
+        assert.equal(post().sandbox, true);
+        // A pattern is refused: said beside the field, in Chinese, in sight; nothing kept.
+        await hosts.fill("ok.example.com\n*.example.com");
+        // Pressed as a browser does that leaves the cursor in the box (Safari): the answer is shown all the same.
+        await hosts.focus();
+        await save.evaluate((el: HTMLElement) => el.click());
+        const said = part.locator("[data-sandbox-said]");
+        await said.waitFor();
+        assert.match(await said.innerText(), /這不是一般的主機名稱：\*\.example\.com。不能有萬用字元、空白或控制字元/);
+        await fits(said);
+        const box = await said.boundingBox();
+        assert.ok(box && box.y >= 0 && box.y + box.height <= height, `the refusal in sight (${JSON.stringify(box)})`);
+        assert.equal(post().sandboxDomains, undefined);
+        assert.equal(await hosts.inputValue(), "ok.example.com\n*.example.com", "what was typed is still there to mend");
+        await hosts.fill("Finance.Example.com\n news.example.com ");
+        await save.click();
+        await page.waitForFunction(() => !document.querySelector("[data-sandbox-said]"));
+        assert.deepEqual(post().sandboxDomains, ["finance.example.com", "news.example.com"]);
+
+        // Loaded again: on, with its hosts.
+        await open("市場", market.id);
+        assert.equal(await turn.getAttribute("aria-checked"), "true");
+        assert.equal(await hosts.inputValue(), "finance.example.com\nnews.example.com");
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing slides sideways");
+
+        // Another platform's duty: the switch cannot be turned on, and why is beside it.
+        await open("信件", mail.id);
+        assert.deepEqual([await turn.getAttribute("aria-checked"), await turn.isDisabled()], ["false", true]);
+        const why = part.locator("[data-sandbox-why]");
+        assert.match(await why.innerText(), /負責人用的是 Codex：沙箱只有 Claude Code 才有，所以不能打開/);
+        await fits(why);
+        await fits(turn, true);
+        assert.deepEqual(errors, []);
+        await ctx.close();
+      });
+    }
+  } finally { await o.close(); }
+});

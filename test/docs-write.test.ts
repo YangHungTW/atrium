@@ -10,9 +10,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
+import { Login } from "../src/hub/login.ts";
+import { Uploads } from "../src/hub/uploads.ts";
+import { createHubHttpServer } from "../src/hub/server.ts";
+import type { AddressInfo } from "node:net";
 import { ownFolder } from "../src/hub/docs.ts";
 import { rulesFor } from "../src/hub/refused.ts";
-import { READ_ONLY_DENY, unscopedWrite, vendorArgs } from "../src/adapters/launch.ts";
+import { READ_ONLY_DENY, plainHost, unscopedWrite, vendorArgs } from "../src/adapters/launch.ts";
 import { docsDecision } from "../src/adapters/docs-hook.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
@@ -288,6 +292,121 @@ test("with folders of its own, a post's holder starts without the rules that wri
   store.close();
   const again = new Store(file);
   assert.deepEqual((again.get("offices") as { name: string; allow?: string[]; allowIdle?: string[] }[]).filter((o) => o.name.startsWith("市")).map((o) => [o.allow, "allowIdle" in o]), [[wrote, false], [wrote, false]], "kept as written, nothing of this saved");
+  again.close();
+});
+
+test("a post's sandbox: off unless the user turns it on, then its holder's commands write only in its folders and reach only the hosts named; never for another platform, never outside it", async () => {
+  const dir = tmp("atrium-docs-sandbox-"), projects = join(dir, "p"), real = join(dir, "real-docs"), docs = join(dir, "docs"), file = join(dir, "atrium.sqlite"), store = new Store(file), adapters: Fake[] = [];
+  mkdirSync(join(projects, "shop"), { recursive: true });
+  mkdirSync(real);
+  symlinkSync(real, docs); // the documents folder as the user may have it: a link
+  const hub = new Hub({ store, projectsRoot: projects, postsRoot: join(dir, "posts"), docsRoot: docs, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  hub.updateSettings({ taskTimeoutMin: 0 });
+  const settingsOf = (o: StartOptions, platform: Platform = "claude") => { const args = vendorArgs(platform, tmp("atrium-docs-sandbox-launch-"), o); return JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8")); };
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  hub.saveOffice({ name: "商店", projects: ["shop"] });
+  await hub.hire({ platform: "claude", role: "manager", name: "Lee", office: "商店" });
+  await hub.hire({ platform: "claude", cwd: join(projects, "shop"), name: "Wu" });
+  hub.createPost(desk.id, "市場", "每天整理台股和美股的市場脈動。");
+  const post = () => hub.offices.find((o) => o.name === "市場")!, id = post().id;
+  hub.saveOffice({ id, allow: ["WebSearch", "Bash(python3 *)"] });
+  const holderOf = async () => { await hub.giveToPost(desk.id, "市場", "現在執行一次試試"); await tick(); const e = hub.managerOf(id)!, started = adapters.at(-1)!.started!; await hub.fire(e.id); return started; };
+
+  // Off: nobody's settings hold a sandbox, the post's holder's neither. They are as they were.
+  assert.deepEqual([post().sandbox, post().sandboxDomains], [undefined, undefined], "a post is made with it off");
+  const before = await holderOf();
+  assert.equal(before.sandbox, undefined);
+  for (const o of [...adapters.slice(0, 3).map((a) => a.started!), before]) assert.ok(!("sandbox" in settingsOf(o)), "no sandbox in the settings");
+  assert.deepEqual(Object.keys(settingsOf(before)).sort(), ["hooks", "permissions", "promptSuggestionEnabled", "skillOverrides"]);
+
+  // On, with the hosts its commands may reach: kept on the post, lower case, each once.
+  hub.saveOffice({ id, sandbox: true, sandboxDomains: [" News.Example.com ", "api.example.org", "news.example.com", ""] });
+  assert.deepEqual([post().sandbox, post().sandboxDomains], [true, ["news.example.com", "api.example.org"]]);
+  const on = await holderOf(), own = on.writeDirs![1];
+  assert.deepEqual(on.sandbox, { domains: ["news.example.com", "api.example.org"] });
+  assert.deepEqual(settingsOf(on).sandbox, {
+    enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false,
+    // Its documents folder and its post's own, as the file system names them (the link followed); it works in the second, so no folder is refused by name.
+    filesystem: { allowWrite: [join(realpathSync(real), "市場"), realpathSync(own)] },
+    network: { allowedDomains: ["news.example.com", "api.example.org"] },
+  });
+  assert.equal(on.cwd, own);
+  assert.deepEqual(settingsOf(on).permissions.allow.filter((r: string) => r.startsWith("Bash")), ["Bash(python3 *)"], "what it may run is as the user allowed it: the sandbox allows no command by itself");
+  assert.equal(settingsOf(on).hooks.PreToolUse[0].hooks[0].onFailure, "block", "the hook still decides its file tools");
+  // No host named: none reached.
+  hub.saveOffice({ id, sandboxDomains: [] });
+  assert.equal(post().sandboxDomains, undefined);
+  assert.deepEqual(settingsOf(await holderOf()).sandbox.network, { allowedDomains: [] });
+
+  // The settings by themselves: a folder it works in that is none of its own is refused by name; a folder that is not there, or whose path a pattern could be made of, is left out; a host that is no plain name too.
+  const mine = join(dir, "mine"), odd = join(dir, "od*d"), elsewhere = join(dir, "elsewhere");
+  for (const d of [mine, odd, elsewhere]) mkdirSync(d);
+  const made = settingsOf({ cwd: elsewhere, allow: ["Bash(python3 *)"], writeDirs: [mine, odd, join(dir, "gone"), mine], sandbox: { domains: ["a.example.com", "*.example.com", "a.example.com", "b example.com"] }, office: { ...office, role: "post" } }).sandbox;
+  assert.deepEqual(made.filesystem, { allowWrite: [realpathSync(mine)], denyWrite: [realpathSync(elsewhere)] });
+  assert.deepEqual(made.network, { allowedDomains: ["a.example.com"] });
+  assert.deepEqual([made.allowUnsandboxedCommands, made.failIfUnavailable, made.enabled], [false, true, true]);
+  mkdirSync(join(mine, "deep"));
+  assert.deepEqual(settingsOf({ cwd: join(mine, "deep"), writeDirs: [mine], sandbox: { domains: [] }, office: { ...office, role: "post" } }).sandbox.filesystem, { allowWrite: [realpathSync(mine)] }, "inside one of its own");
+
+  // Another platform's holder is started as before: the hub tells its CLI of no sandbox.
+  hub.saveOffice({ id, lead: { platform: "codex" } });
+  const codex = await holderOf();
+  assert.deepEqual([adapters.at(-1)!.platform, codex.sandbox], ["codex", undefined]);
+  assert.equal(post().sandbox, true, "the post keeps what the user chose");
+
+  // What is no plain host name is refused, and said in Chinese; nothing of it is kept.
+  const I18N = new Function(`${readFileSync(new URL("../src/hub/i18n.js", import.meta.url), "utf8")}; return I18N;`)() as { lang: string; tr(s: string): string };
+  I18N.lang = "zh-TW";
+  const said = (f: () => unknown) => { try { f(); } catch (e) { return (e as Error).message; } return assert.fail("was not refused"); };
+  for (const bad of ["*.example.com", "*", "exa mple.com", "example.com evil.com", "exa\tmple.com", "example.com\n", "example\u0007.com", "example.com\u0000", "example.com/path", "http://example.com", "example.com:443", "localhost", "10.0.0.1", "-a.example.com", "a..example.com", "例子.com", "a_b.example.com", "[x].example.com", "{a,b}.example.com", "?.example.com"]) {
+    const m = said(() => hub.saveOffice({ id, sandboxDomains: ["ok.example.com", bad] }));
+    assert.match(m, /^not a plain host name: /, JSON.stringify(bad));
+    assert.doesNotMatch(m, /\p{Cc}/u, "no control character is said back");
+    assert.match(I18N.tr(m), /^這不是一般的主機名稱：.*不能有萬用字元、空白或控制字元/s, JSON.stringify(bad));
+  }
+  assert.equal(post().sandboxDomains, undefined, "nothing of a refused list is kept");
+  for (const good of ["example.com", "news.example.co.uk", "a-b.example.com", "x1.example.io", "EXAMPLE.com"]) { hub.saveOffice({ id, sandboxDomains: [good] }); assert.deepEqual(post().sandboxDomains, [good.toLowerCase()]); assert.ok(plainHost(good.toLowerCase())); }
+  for (const [f, zh] of [
+    [() => hub.saveOffice({ id, sandboxDomains: Array.from({ length: 41 }, (_, i) => `h${i}.example.com`) }), /最多列 40 個網域/],
+    [() => hub.saveOffice({ id, sandboxDomains: "example.com" as any }), /一串主機名稱/],
+    [() => hub.saveOffice({ id, sandbox: "yes" as any }), /只能是開或關/],
+    [() => hub.saveOffice({ id: "main", sandbox: true }), /只有職務/],
+    [() => hub.saveOffice({ id: hub.offices.find((o) => o.name === "商店")!.id, sandboxDomains: ["example.com"] }), /只有職務/],
+  ] as const) assert.match(I18N.tr(said(f)), zh);
+  hub.saveOffice({ id, sandbox: false });
+  assert.equal(post().sandbox, undefined, "off is kept as nothing");
+  hub.saveOffice({ id, sandbox: true });
+
+  // Over HTTP: who is not signed in is refused (401), what came through a tunnel or proxy too (403); signed in on this computer it is kept, and a refusal says why.
+  const login = new Login(join(dir, "login.json")), hosts = new Set<string>(), opened: string[] = [];
+  const server = createHubHttpServer({ hub, login, uploads: new Uploads({ dir: join(dir, "uploads"), store }), hosts, hubUrl: "http://127.0.0.1:0", openHere: (url) => void opened.push(url) });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  hosts.add(base.slice(7));
+  const ask = (path: string, body: unknown, headers: Record<string, string> = {}) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  try {
+    const turnOff = { id, sandbox: false, sandboxDomains: ["evil.example.com"] };
+    const out = await ask("/api/offices", turnOff);
+    assert.deepEqual([out.status, (await out.json() as any).why], [401, "here"], "not signed in");
+    await ask("/api/login/here", {});
+    const code = /#here=([\w-]+)$/.exec(opened[0] ?? "")?.[1] ?? assert.fail("no code");
+    const cookie = ((await ask("/api/login/here/use", { code })).headers.get("set-cookie") ?? "").split(";")[0];
+    assert.match(cookie, /^atrium_here_\d+=/);
+    for (const via of [{ "x-forwarded-for": "203.0.113.9" }, { "cf-connecting-ip": "203.0.113.9" }, { "x-forwarded-proto": "https" }, { "x-forwarded-host": "office.example" }]) {
+      const r = await ask("/api/offices", turnOff, { cookie, ...via });
+      assert.deepEqual([r.status, (await r.json() as any).why], [403, "proxy"], JSON.stringify(via));
+    }
+    assert.deepEqual([post().sandbox, post().sandboxDomains], [true, ["example.com"]], "nothing changed for any of them");
+    const bad = await ask("/api/offices", { id, sandboxDomains: ["*.example.com"] }, { cookie });
+    assert.equal(bad.status, 400);
+    assert.match(I18N.tr((await bad.json() as any).error), /這不是一般的主機名稱：\*\.example\.com/);
+    const ok = await ask("/api/offices", { id, sandbox: false, sandboxDomains: ["finance.example.com"] }, { cookie });
+    assert.equal(ok.status, 200);
+    assert.deepEqual((await ok.json() as any).offices.filter((o: any) => o.id === id).map((o: any) => [o.sandbox, o.sandboxDomains]), [[undefined, ["finance.example.com"]]]);
+  } finally { await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); }); }
+  store.close();
+  const again = new Store(file);
+  assert.deepEqual((again.get("offices") as { id: string; sandbox?: boolean; sandboxDomains?: string[] }[]).filter((o) => o.id === id).map((o) => [o.sandbox, o.sandboxDomains]), [[undefined, ["finance.example.com"]]], "kept on the post itself");
   again.close();
 });
 

@@ -1264,7 +1264,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         // Closed first: an office the hub refuses to close keeps its connections.
         hub.removeOffice(String(body.id ?? "")); deps.connections?.forget(String(body.id ?? "")); return json(res, 200, officeView());
       }
-      if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, chrome: body.chrome, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null, lead: body.lead, staff: body.staff }); return json(res, 200, officeView()); }
+      if (name === "offices") { hub.saveOffice({ id: body.id || undefined, name: body.name, projects: body.projects, maxConcurrent: body.maxConcurrent, goal: body.goal, standing: body.standing === true, allow: body.allow, chrome: body.chrome, sandbox: body.sandbox, sandboxDomains: body.sandboxDomains, servers: body.servers, group: body.group === true, within: body.within === undefined ? undefined : body.within ? String(body.within) : null, lead: body.lead, staff: body.staff }); return json(res, 200, officeView()); }
       if (name === "accounts") return json(res, 200, { accounts: await hub.refreshAccounts() });
       if (name === "office") {
         // Whose call it is, by the key that agent was started with: an id alone is known to all of them.

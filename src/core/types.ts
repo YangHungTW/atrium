@@ -92,6 +92,12 @@ export interface StartOptions {
   /** Extra directories the agent may read (never write), such as uploaded user attachments. */
   readDirs?: string[];
   /**
+   * Claude Code only: its commands (Bash, and what they start) run in Claude Code's sandbox. They
+   * write only in `writeDirs` (and the sandbox's own temp folder) and reach only these hosts;
+   * a command is never run outside it, and none runs when the sandbox cannot start.
+   */
+  sandbox?: { domains: string[] };
+  /**
    * The only folders the agent's file tools may write in, read-only or not: its office's own
    * documents folder (and a post's holder its post's folder). Claude Code: a hook decides each
    * Edit and Write by where the file really lands (adapters/docs-hook.ts), no rule names them.
@@ -447,6 +453,14 @@ export interface Office {
    * while nobody is there to ask.
    */
   allow?: string[];
+  /**
+   * Standing only: its holder's commands (Bash, and what they start) run in Claude Code's own
+   * sandbox: they write only in the post's folders and reach only `sandboxDomains`. Off unless
+   * the user turns it on; a holder on another platform is started as before.
+   */
+  sandbox?: boolean;
+  /** Standing only: the hosts its holder's commands may reach while `sandbox` is on (plain host names; none: no network for them). */
+  sandboxDomains?: string[];
   /** Standing only: its holder may read the user's browser, when the settings let Claude Code agents at all. Off unless the user turns it on: a post reads what strangers wrote. */
   chrome?: boolean;
   /**

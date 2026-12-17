@@ -3,10 +3,11 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { Platform, StartOptions } from "../core/types.ts";
+import { RULE_SPECIAL } from "../hub/docs.ts";
 import { writeKey } from "../hub/keys.ts";
 import { DOCS_HOOK_TOOLS } from "./docs-hook.ts";
 
@@ -55,6 +56,32 @@ const WRITE_TOOLS = new Set(["Edit", "Write"]);
  * that lets a write through anywhere else. One with a path (Edit(//folder/**)) is kept as it is.
  */
 export const unscopedWrite = (rule: string) => /^(Edit|Write|MultiEdit|NotebookEdit)(\(\*{0,2}\))?$/.test(rule.trim());
+/**
+ * Whether a name is a plain host name (news.example.com), as the sandbox's list of hosts takes
+ * one: labels of letters, digits and hyphens with dots between, the last no number. No pattern
+ * (*.example.com), no address, no port or path, nothing with a space or a control character.
+ */
+export const plainHost = (name: string) => /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name);
+/** A folder as the file system names it, for the sandbox's lists; none when it is not there or its path holds what a pattern is made of. */
+function sandboxPath(dir: string): string | undefined {
+  try { const real = realpathSync.native(dir); return RULE_SPECIAL.test(real) ? undefined : real; } catch { return undefined; }
+}
+/**
+ * Claude Code's sandbox for an agent's commands (StartOptions.sandbox), as its settings take it
+ * (measured on 2.1.351). They write in its own folders only: the folder it works in is writable
+ * by the sandbox's default, so it is refused by name when it is none of them; the sandbox's temp
+ * folder stays. They reach only the hosts given. allowUnsandboxedCommands false: the model's own
+ * way out (dangerouslyDisableSandbox) is ignored. failIfUnavailable: no sandbox, no start.
+ */
+function sandboxOf(cwd: string, writeDirs: string[], domains: string[]) {
+  const allowWrite = [...new Set(writeDirs.flatMap((d) => sandboxPath(d) ?? []))], at = sandboxPath(cwd) ?? resolve(cwd);
+  const inside = allowWrite.some((d) => at === d || at.startsWith(d + sep));
+  return {
+    enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false,
+    filesystem: { allowWrite, ...(inside ? {} : { denyWrite: [at] }) },
+    network: { allowedDomains: [...new Set(domains.filter(plainHost))] },
+  };
+}
 /** The hook that decides where an agent's file tools may write. */
 const DOCS_HOOK = fileURLToPath(new URL("./docs-hook.ts", import.meta.url));
 /** A word for a POSIX shell, in single quotes. */
@@ -110,6 +137,8 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
       // with an error of its own) refuses the write. Without it Claude Code goes on to the
       // permission rules, and a post allowed Write everywhere wrote anywhere (measured on 2.1.351).
       ...(writeDirs.length ? { hooks: { PreToolUse: [{ matcher: DOCS_HOOK_TOOLS, hooks: [{ type: "command", command: [process.execPath, DOCS_HOOK, hookConfig].map(shellWord).join(" "), timeout: 10, onFailure: "block" }] }] } } : {}),
+      // Its commands in Claude Code's sandbox, when the user turned that on for its post: what the hook cannot see (python3 writing a file) is held there.
+      ...(opts.sandbox ? { sandbox: sandboxOf(opts.cwd, writeDirs, opts.sandbox.domains) } : {}),
     }));
     const args = ["--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "project", "--settings", settings, "--allowedTools", ["mcp__office", ...(opts.chrome ? CHROME_READS : []), ...readRules].join(",")];
     // The user's plugins stay off; the browser is Claude Code's own and comes with this alone.

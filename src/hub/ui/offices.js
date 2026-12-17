@@ -32,6 +32,9 @@ export function keepsOpen(o, offices, people) {
   return null;
 }
 
+/** The platforms whose agents the hub cannot start in a sandbox, as the page names them. */
+const SANDBOX_NOT = { codex: "Codex", pi: "Pi", agy: "Antigravity" };
+
 /** The most a name and a goal hold: the hub's own limits. */
 const NAME_MAX = 40, GOAL_MAX = 2000;
 const lines = (text) => text.split("\n").map((x) => x.trim()).filter(Boolean);
@@ -129,6 +132,33 @@ export function officesUi(page) {
       f.sure === "chrome" ? bad("這個職務會讀到陌生人寫的內容。打開後，它能不經詢問就打開網頁、讀你登入中的網站。") : null,
       o.chrome && C.settings && !allowed ? note("設定裡的 Claude Code 還沒有開放讀 Chrome，所以目前沒有作用。") : null);
   }
+  /**
+   * A duty's commands (Bash, and what they start) in Claude Code's own sandbox: off unless turned
+   * on here, with the hosts they may reach. Only who holds it on Claude Code is started so: for
+   * another platform the switch cannot be turned on, and why is said beside it.
+   */
+  function sandbox(f, o) {
+    const holder = peopleOf(o.id).find((e) => e.role === "manager"), platform = holder?.platform ?? o.lead?.platform ?? C.office.managerPlatforms[0]?.id;
+    const other = platform && platform !== "claude" ? SANDBOX_NOT[platform] ?? platform : null;
+    const k = `office:${o.id}:hosts`, was = (o.sandboxDomains ?? []).join("\n");
+    // What the hub refused of this part is said here too, beside what was typed (the top of the view may be out of sight).
+    const put = async (sent, said) => { if (!(await changed({ id: o.id, ...sent }, said, f))) { f.sandboxSaid = f.note; render(); return false; } return true; };
+    // Turned off whoever holds it; turned on only for Claude Code.
+    const turn = h("button", { class: "sw lg" + (o.sandbox ? " on" : ""), role: "switch", "aria-checked": String(!!o.sandbox), "aria-label": "讓這個職務的指令在沙箱裡跑", "data-sandbox": o.id, disabled: !!S.busy || (!!other && !o.sandbox),
+      onclick: () => { hosts.blur(); return put({ sandbox: !o.sandbox }, o.sandbox ? "沙箱關了，下次找來的人開始" : "沙箱開了，下次找來的人開始"); } });
+    const hosts = field(D, k, { rows: "3", "aria-label": "沙箱裡可以連的網域", "data-sandbox-hosts": o.id, placeholder: "一行一個，例如 news.example.com" }, "textarea", was);
+    // The page is not drawn again while a box is typed in (a browser that leaves the cursor there when a button is pressed): let go of it first, so that what the hub answers is shown.
+    const save = btn(tr("Save"), async () => { hosts.blur(); if (await put({ sandboxDomains: lines(hosts.value) }, "網域存好了，下次找來的人開始")) { D.delete(k); render(); } }, "primary tall");
+    const sync = () => { save.disabled = !!S.busy || hosts.value.trim() === was; };
+    hosts.addEventListener("input", sync);
+    sync();
+    return part("指令沙箱", line(turn, h("span", { class: "note" }, "讓這個職務的指令在沙箱裡跑")),
+      note("打開後，這個職務用 Bash 跑的指令（python3、curl 這類）只能寫進它自己的文件資料夾和職務資料夾，只能連下面列出的網域；其他一律由系統擋下。搜尋、讀網頁和 office 的工具不受影響。"),
+      other ? h("div", { class: "note bad", "data-sandbox-why": o.id }, `這個職務的負責人用的是 ${other}：沙箱只有 Claude Code 才有，所以不能打開。`) : null,
+      h("h3", {}, "沙箱裡可以連的網域"), note("一行一個主機名稱，不能有萬用字元（*）或空白。留空就是指令完全不能連網。"), hosts,
+      f.note && f.sandboxSaid === f.note ? h("div", { class: "note bad", "data-sandbox-said": o.id }, f.note) : null,
+      line(save));
+  }
   function projects(f, o) {
     if (!C.projects) return part("專案", note("讀取中…"));
     return P.pick(f, o, projectRows(C.projects.projects, all(), o.id));
@@ -213,6 +243,7 @@ export function officesUi(page) {
       kind === "group" || kind === "main" ? null : places(f, o),
       kind === "main" ? null : words(f, o),
       kind === "duty" ? browser(f, o) : null,
+      kind === "duty" ? sandbox(f, o) : null,
       move ? part("放在哪裡", line(move)) : null,
       kind === "projects" ? team(f, o) : kind === "duty" || kind === "group" ? trustWhy(o) : null,
       kind === "group" ? null : has(o),

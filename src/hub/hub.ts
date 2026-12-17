@@ -15,7 +15,7 @@ import { modelMatches, signInNeeded, spent } from "./quota.ts";
 import { missingReport } from "./reports.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
-import { unscopedWrite } from "../adapters/launch.ts";
+import { plainHost, unscopedWrite } from "../adapters/launch.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
@@ -755,7 +755,7 @@ export class Hub {
    * own). Throws, changing nothing, when a project is another office's or people of another
    * office work in it.
    */
-  saveOffice(input: { id?: string; name?: string; projects?: string[]; maxConcurrent?: number | null; goal?: string | null; standing?: boolean; allow?: string[]; chrome?: boolean; servers?: string[]; group?: boolean; within?: string | null; lead?: Choice | null; staff?: Choice | null }): Office {
+  saveOffice(input: { id?: string; name?: string; projects?: string[]; maxConcurrent?: number | null; goal?: string | null; standing?: boolean; allow?: string[]; chrome?: boolean; sandbox?: boolean; sandboxDomains?: string[]; servers?: string[]; group?: boolean; within?: string | null; lead?: Choice | null; staff?: Choice | null }): Office {
     const was = input.id ? this.#offices.get(input.id) : undefined;
     if (input.id && !was) throw new Error(`no office ${input.id}`);
     const next: Office = was ? structuredClone(was) : { id: randomUUID().slice(0, 8), name: "", projects: [] };
@@ -795,6 +795,21 @@ export class Hub {
       if (!next.standing) throw new Error("only a post is let into the browser by itself: for the others it is a setting of the platform");
       if (typeof input.chrome !== "boolean") throw new Error("chrome must be true or false");
       next.chrome = input.chrome || undefined;
+    }
+    if (input.sandbox !== undefined) {
+      if (!next.standing) throw new Error("only a post has a sandbox of its own to turn on");
+      if (typeof input.sandbox !== "boolean") throw new Error("sandbox must be true or false");
+      next.sandbox = input.sandbox || undefined;
+    }
+    if (input.sandboxDomains !== undefined) {
+      if (!next.standing) throw new Error("only a post has a sandbox of its own to turn on");
+      if (!Array.isArray(input.sandboxDomains)) throw new Error("the sandbox's hosts must be a list of host names");
+      // As written, but for the case and the space around it: a pattern, a space or a control character inside is refused, never mended.
+      const hosts = [...new Set(input.sandboxDomains.map((x) => String(x).replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase()).filter(Boolean))];
+      const bad = hosts.find((x) => !plainHost(x));
+      if (bad !== undefined) throw new Error(`not a plain host name: ${bad.replace(/\p{Cc}/gu, "?").slice(0, 80)}`);
+      if (hosts.length > 40) throw new Error("a post's sandbox takes 40 hosts at most");
+      next.sandboxDomains = hosts.length ? hosts : undefined;
     }
     // A post's own MCP servers are connections now, opened to it on the Connect page: none is named here.
     if (input.servers !== undefined && (!Array.isArray(input.servers) || input.servers.some((x) => String(x).trim()))) throw new Error("崗位不再自帶 MCP server：請到連線頁授權");
@@ -1763,6 +1778,8 @@ export class Hub {
         writeDirs: docs ? [docs, ...(post ? [own] : [])] : undefined,
         // A post reads what strangers wrote: the user's browser, signed in as they are, only where they said so for this post.
         chrome: Boolean(this.#settings.platforms[employee.platform].chrome && (!post || post.chrome)),
+        // A post's commands in Claude Code's sandbox, where the user turned it on for the post (the other CLIs have none to be told of: launch.ts).
+        sandbox: post?.sandbox && employee.platform === "claude" ? { domains: post.sandboxDomains ?? [] } : undefined,
         name: employee.name,
         label: employee.role === "desk" ? `Front desk · ${employee.name}` : post ? `${post.name} · ${employee.name}` : employee.role === "manager" ? `${this.#hq(employee)} · ${employee.name}` : `${employee.name} · ${employee.cwd.split(sep).pop()}`,
         // Each office's manager has its own space; workers sit in their project's.
