@@ -98,7 +98,10 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
       // command that changes files or git, whatever the permission mode would have made of it;
       // Edit and Write only where the hook lets them (writeDirs), which refuses everywhere else.
       permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...readRules, ...(opts.allow ?? [])], ...(opts.readOnly ? { deny: READ_ONLY_DENY.filter(keep) } : {}) },
-      ...(writeDirs.length ? { hooks: { PreToolUse: [{ matcher: DOCS_HOOK_TOOLS, hooks: [{ type: "command", command: [process.execPath, DOCS_HOOK, hookConfig].map(shellWord).join(" "), timeout: 10 }] }] } } : {}),
+      // onFailure "block": a hook that did not answer (it timed out, could not be started, ended
+      // with an error of its own) refuses the write. Without it Claude Code goes on to the
+      // permission rules, and a post allowed Write everywhere wrote anywhere (measured on 2.1.351).
+      ...(writeDirs.length ? { hooks: { PreToolUse: [{ matcher: DOCS_HOOK_TOOLS, hooks: [{ type: "command", command: [process.execPath, DOCS_HOOK, hookConfig].map(shellWord).join(" "), timeout: 10, onFailure: "block" }] }] } } : {}),
     }));
     const args = ["--mcp-config", mcp, "--strict-mcp-config", "--setting-sources", "project", "--settings", settings, "--allowedTools", ["mcp__office", ...(opts.chrome ? CHROME_READS : []), ...readRules].join(",")];
     // The user's plugins stay off; the browser is Claude Code's own and comes with this alone.

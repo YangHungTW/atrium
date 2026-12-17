@@ -218,6 +218,35 @@ test("the front desk, a lead and a post's holder start with their office's docum
   assert.equal(hub.docs.folderOf("~市場", "market-2026-12-16-2220.html"), mine);
 });
 
+test("the hook that fails refuses the write: the front desk, a lead and a post's holder get it with onFailure block; a worker's settings have no hook and are as they were", async () => {
+  const dir = tmp("atrium-docs-fail-"), projects = join(dir, "p"), docs = join(dir, "docs");
+  mkdirSync(join(projects, "shop"), { recursive: true });
+  mkdirSync(docs);
+  const adapters: Fake[] = [];
+  const hub = new Hub({ store: new Store(":memory:"), projectsRoot: projects, postsRoot: join(dir, "posts"), docsRoot: docs, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  hub.updateSettings({ taskTimeoutMin: 0 });
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  hub.saveOffice({ name: "商店", projects: ["shop"] });
+  await hub.hire({ platform: "claude", role: "manager", name: "Lee", office: "商店" });
+  await hub.hire({ platform: "claude", cwd: join(projects, "shop"), name: "Wu" });
+  hub.createPost(desk.id, "市場", "每天整理台股和美股的市場脈動。");
+  await hub.giveToPost(desk.id, "市場", "現在執行一次試試");
+  await tick();
+  // The settings Claude Code is started with, from what the hub started each of them with.
+  const settingsOf = (o: StartOptions) => { const args = vendorArgs("claude", tmp("atrium-docs-fail-launch-"), o); return JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8")); };
+  const [front, lead, worker, holder] = [adapters[0], adapters[1], adapters[2], adapters.at(-1)!].map((a) => a.started!);
+  assert.equal(adapters.length, 4, "the front desk, the lead, the worker, the post's holder");
+  for (const [who, o] of [["the front desk", front], ["a lead", lead], ["a post's holder", holder]] as const) {
+    const hooks = settingsOf(o).hooks.PreToolUse;
+    assert.equal(hooks.length, 1, `${who}: the one hook`);
+    assert.deepEqual(hooks[0].hooks.map((h: { type: string; onFailure?: string }) => [h.type, h.onFailure]), [["command", "block"]], `${who}: a hook that fails refuses the write`);
+    assert.equal(hooks[0].hooks[0].timeout, 10, `${who}: and one that does not answer in 10 s has failed`);
+  }
+  // A worker: no folder of its own, no hook, and its settings as they were before there was one.
+  assert.equal(worker.writeDirs, undefined);
+  assert.deepEqual(settingsOf(worker), { promptSuggestionEnabled: false, skillOverrides: { "auto-mode-setup": "off" }, permissions: { allow: ["mcp__office", "mcp__office__*"] } });
+});
+
 test("a refused write proposes its folder, never the tool everywhere; such a rule may name a folder in any script", () => {
   assert.deepEqual(rulesFor({ tool: "Write", input: { file_path: "/Users/u/Atrium/docs/市場/market.html", content: "x" } }), { rules: ["Edit(//Users/u/Atrium/docs/市場/**)"], shaped: false, show: "Write /Users/u/Atrium/docs/市場/market.html" });
   assert.deepEqual(rulesFor({ tool: "Edit", input: { file_path: "/a/b/../c/x.md" } }).rules, ["Edit(//a/c/**)"]);
