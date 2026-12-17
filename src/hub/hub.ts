@@ -15,6 +15,7 @@ import { modelMatches, signInNeeded, spent } from "./quota.ts";
 import { missingReport } from "./reports.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
+import { unscopedWrite } from "../adapters/launch.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
@@ -697,14 +698,33 @@ export class Hub {
   // hires and assigns only inside its own. What runs at once and what waits for the user
   // stay the hub's, so that offices neither starve each other nor scatter the user's attention.
 
-  /** The offices, the main one first, with who manages each and how many work there. */
-  get offices(): (Office & { manager: string | null; workers: number })[] {
+  /**
+   * The offices, the main one first, with who manages each and how many work there. A post's
+   * `allowIdle` is what the user allowed it that its holder is started without (allowIdleOf).
+   */
+  get offices(): (Office & { manager: string | null; workers: number; allowIdle?: string[] })[] {
     const all = [...this.#employees.values()];
-    return [...this.#offices.values()].sort((a, b) => Number(b.id === MAIN_OFFICE) - Number(a.id === MAIN_OFFICE) || a.name.localeCompare(b.name)).map((o) => ({
-      ...o,
-      manager: all.find((e) => e.role === "manager" && this.#officeId(e) === o.id)?.name ?? null,
-      workers: all.filter((e) => e.role === "worker" && this.#officeId(e) === o.id).length,
-    }));
+    return [...this.#offices.values()].sort((a, b) => Number(b.id === MAIN_OFFICE) - Number(a.id === MAIN_OFFICE) || a.name.localeCompare(b.name)).map((o) => {
+      const allowIdle = this.#allowIdleOf(o);
+      return {
+        ...o,
+        manager: all.find((e) => e.role === "manager" && this.#officeId(e) === o.id)?.name ?? null,
+        workers: all.filter((e) => e.role === "worker" && this.#officeId(e) === o.id).length,
+        ...(allowIdle.length ? { allowIdle } : {}),
+      };
+    });
+  }
+
+  /**
+   * What the user allowed a post that does nothing: the rules that write everywhere (Write, Edit),
+   * which its holder is started without, since it writes only in its folders (#launch gives it
+   * writeDirs, and launch.ts takes these rules out). They stay as the user wrote them; the page
+   * says beside them why. None for a post with no documents folder of its own, whose holder
+   * gets no such folders. Looked at only when there is such a rule: ownFolder makes the folder.
+   */
+  #allowIdleOf(o: Office): string[] {
+    const idle = o.standing ? (o.allow ?? []).filter(unscopedWrite) : [], root = this.#opts.docsRoot;
+    return idle.length && root && ownFolder(root, o.name) ? idle : [];
   }
 
   #checkPick(p: Choice): Choice {

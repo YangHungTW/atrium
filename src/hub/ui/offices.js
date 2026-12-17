@@ -116,7 +116,9 @@ export function officesUi(page) {
         line(btn("照我的存", () => save(true), "danger"), btn("用現在的，丟掉我改的", () => { forget(); render(); }))) : null,
       part("名稱和目標", line(boxes.name),
         note({ group: "這裡的每個職務在自己的目標之前都會先讀到：你是誰、希望怎麼回報。", duty: "這個職務要為你達成什麼：寫結果，不是雜務清單。負責的人最先讀到這一段。", projects: "這間 office 是為了什麼，用你自己的話寫。它的主管會照著規劃。" }[kind]), boxes.goal,
-        boxes.allow ? [h("h3", {}, LABEL.allow), note(tr("One per line, as Claude Code names tools: WebSearch, WebFetch, mcp__gmail-personal__gmail_search, Bash(curl -s http://127.0.0.1:3000/*). Everything else is refused, and its answer says what it could not do. Holds for whoever is hired next.")), boxes.allow] : null,
+        boxes.allow ? [h("h3", {}, LABEL.allow), note(tr("One per line, as Claude Code names tools: WebSearch, WebFetch, mcp__gmail-personal__gmail_search, Bash(curl -s http://127.0.0.1:3000/*). Everything else is refused, and its answer says what it could not do. Holds for whoever is hired next.")), boxes.allow,
+          // What is written here and does nothing (the hub says which): why, beside the list.
+          o.allowIdle?.length ? h("div", { class: "note", "data-allow-idle": o.id }, `${o.allowIdle.join("、")}：已限定寫入資料夾，${o.allowIdle.length > 1 ? "這幾條" : "這條"}不會生效。這個職務只能寫進自己的文件資料夾和職務資料夾。`) : null] : null,
         line(saveBtn, undo)),
     ];
   }

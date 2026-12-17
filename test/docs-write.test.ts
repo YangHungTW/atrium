@@ -12,7 +12,7 @@ import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { ownFolder } from "../src/hub/docs.ts";
 import { rulesFor } from "../src/hub/refused.ts";
-import { READ_ONLY_DENY, vendorArgs } from "../src/adapters/launch.ts";
+import { READ_ONLY_DENY, unscopedWrite, vendorArgs } from "../src/adapters/launch.ts";
 import { docsDecision } from "../src/adapters/docs-hook.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
@@ -245,6 +245,50 @@ test("the hook that fails refuses the write: the front desk, a lead and a post's
   // A worker: no folder of its own, no hook, and its settings as they were before there was one.
   assert.equal(worker.writeDirs, undefined);
   assert.deepEqual(settingsOf(worker), { promptSuggestionEnabled: false, skillOverrides: { "auto-mode-setup": "off" }, permissions: { allow: ["mcp__office", "mcp__office__*"] } });
+});
+
+test("with folders of its own, a post's holder starts without the rules that write everywhere; they stay as the user wrote them, said to do nothing; without such folders nothing is taken out", async () => {
+  const dir = tmp("atrium-docs-unscoped-"), docs = join(dir, "docs"), mine = join(docs, "市場"), own = join(dir, "post");
+  for (const d of [mine, own]) mkdirSync(d, { recursive: true });
+  const allowOf = (o: StartOptions) => { const args = vendorArgs("claude", tmp("atrium-docs-unscoped-launch-"), o); return JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8")).permissions.allow as string[]; };
+  for (const r of ["Write", "Edit", "MultiEdit", "NotebookEdit", " Write ", "Write(*)", "Edit(**)", "Write()"]) assert.ok(unscopedWrite(r), `${r} writes everywhere`);
+  for (const r of [`Edit(/${own}/**)`, "Write(//tmp/x/**)", "Edit(~/notes/*)", "Write(./a.md)", "Bash(python3 *)", "Bash(echo > Write)", "WebSearch", "Read", "WriteFile", "mcp__x__Write"]) assert.ok(!unscopedWrite(r), `${r} is kept`);
+  const scoped = [`Edit(/${own}/**)`, `Write(/${own}/**)`], kept = ["WebSearch", "WebFetch", "Bash(curl *)", "Bash(python3 *)", "Edit(//tmp/x/**)"], user = [...kept.slice(0, 4), "Write", "Edit", "MultiEdit", "NotebookEdit", "Write(*)", kept[4]];
+  const base = { cwd: own, office: { ...office, role: "post" as const } };
+  assert.deepEqual(allowOf({ ...base, allow: [...scoped, ...user], writeDirs: [mine, own] }), ["mcp__office", "mcp__office__*", ...scoped, ...kept], "only the rules that write everywhere are gone, the rest in the order they were");
+  // No folder of its own (an office whose name makes none): what the user allowed is all there, as before.
+  assert.deepEqual(allowOf({ ...base, allow: [...scoped, ...user] }), ["mcp__office", "mcp__office__*", ...scoped, ...user]);
+  assert.deepEqual(allowOf({ ...base, allow: user, writeDirs: [] }), ["mcp__office", "mcp__office__*", ...user]);
+  // A worker: no folders, no list from the user, its allow as it was.
+  assert.deepEqual(allowOf({ cwd: own, office: { ...office, role: "worker" as const } }), ["mcp__office", "mcp__office__*"]);
+
+  // In the hub: the post keeps what the user wrote, in the store too; only its holder's settings are without them.
+  const projects = join(dir, "p"), file = join(dir, "atrium.sqlite"), store = new Store(file), adapters: Fake[] = [];
+  mkdirSync(projects);
+  const hub = new Hub({ store, projectsRoot: projects, postsRoot: join(dir, "posts"), docsRoot: docs, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  hub.updateSettings({ taskTimeoutMin: 0 });
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  hub.createPost(desk.id, "市場", "每天整理台股和美股的市場脈動。");
+  const wrote = ["WebSearch", "Bash(python3 *)", "Write", "Edit"];
+  hub.saveOffice({ id: hub.offices.find((o) => o.name === "市場")!.id, allow: wrote });
+  hub.saveOffice({ name: "市*", standing: true, goal: "x", allow: wrote });
+  await hub.giveToPost(desk.id, "市場", "現在執行一次試試");
+  await tick();
+  const started = adapters.at(-1)!.started!, post = () => hub.offices.find((o) => o.name === "市場")!;
+  assert.deepEqual(started.writeDirs, [mine, hub.managerOf(post().id)!.cwd]);
+  assert.deepEqual(allowOf(started).filter((r) => !r.startsWith("mcp__office") && !r.includes(started.writeDirs![1])), ["WebSearch", "Bash(python3 *)"], "its holder: Bash(python3 *) as it was, no Write or Edit everywhere");
+  assert.deepEqual(allowOf(started).filter((r) => /^(Edit|Write)\(/.test(r)), [`Edit(/${started.writeDirs![1]}/**)`, `Write(/${started.writeDirs![1]}/**)`], "its post's own folder, by its rules as before");
+  for (const p of [join(mine, "market.html"), join(started.writeDirs![1], "reported.md")]) assert.ok(allowed(started.writeDirs!, p), `the hook still lets it write ${p}`);
+  assert.deepEqual(post().allow, wrote, "the post is as the user wrote it");
+  assert.deepEqual(post().allowIdle, ["Write", "Edit"], "and the page is told which of it does nothing");
+  // The post's page says so beside the list, in the user's words.
+  assert.match(readFileSync(new URL("../src/hub/ui/offices.js", import.meta.url), "utf8"), /o\.allowIdle\?\.length \? h\("div", \{ class: "note", "data-allow-idle": o\.id \}, `\$\{o\.allowIdle\.join\("、"\)\}：已限定寫入資料夾，/);
+  assert.equal(hub.offices.find((o) => o.name === "市*")!.allowIdle, undefined, "a post with no documents folder: its holder gets no folders, so its rules all hold");
+  assert.ok(hub.offices.filter((o) => !o.standing).every((o) => !("allowIdle" in o)));
+  store.close();
+  const again = new Store(file);
+  assert.deepEqual((again.get("offices") as { name: string; allow?: string[]; allowIdle?: string[] }[]).filter((o) => o.name.startsWith("市")).map((o) => [o.allow, "allowIdle" in o]), [[wrote, false], [wrote, false]], "kept as written, nothing of this saved");
+  again.close();
 });
 
 test("a refused write proposes its folder, never the tool everywhere; such a rule may name a folder in any script", () => {

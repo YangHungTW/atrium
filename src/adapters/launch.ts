@@ -48,6 +48,13 @@ export const READ_ONLY_DENY = ["Edit", "Write", "NotebookEdit", ...["rm", "mv", 
  * one of them (measured on Claude Code 2.1: in dontAsk its allow is enough, and its deny holds).
  */
 const WRITE_TOOLS = new Set(["Edit", "Write"]);
+/**
+ * Whether a rule the user allowed gives a file tool that writes everywhere: its bare name, or
+ * every path. An agent with folders of its own to write in (writeDirs) is started without such
+ * a rule: the hook lets it write there, and should the hook ever say nothing, no rule is left
+ * that lets a write through anywhere else. One with a path (Edit(//folder/**)) is kept as it is.
+ */
+export const unscopedWrite = (rule: string) => /^(Edit|Write|MultiEdit|NotebookEdit)(\(\*{0,2}\))?$/.test(rule.trim());
 /** The hook that decides where an agent's file tools may write. */
 const DOCS_HOOK = fileURLToPath(new URL("./docs-hook.ts", import.meta.url));
 /** A word for a POSIX shell, in single quotes. */
@@ -97,7 +104,8 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
       // Read-only (manager, front desk): every file tool that writes is refused, and so is every
       // command that changes files or git, whatever the permission mode would have made of it;
       // Edit and Write only where the hook lets them (writeDirs), which refuses everywhere else.
-      permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...readRules, ...(opts.allow ?? [])], ...(opts.readOnly ? { deny: READ_ONLY_DENY.filter(keep) } : {}) },
+      // With folders of its own, what the user allowed it is left without the rules that write everywhere (unscopedWrite).
+      permissions: { allow: ["mcp__office", "mcp__office__*", ...(opts.chrome ? CHROME_READS : []), ...readRules, ...(opts.allow ?? []).filter((r) => !(writeDirs.length && unscopedWrite(r)))], ...(opts.readOnly ? { deny: READ_ONLY_DENY.filter(keep) } : {}) },
       // onFailure "block": a hook that did not answer (it timed out, could not be started, ended
       // with an error of its own) refuses the write. Without it Claude Code goes on to the
       // permission rules, and a post allowed Write everywhere wrote anywhere (measured on 2.1.351).
