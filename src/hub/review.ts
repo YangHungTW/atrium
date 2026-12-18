@@ -164,6 +164,19 @@ export function nothingToLand(plan: Pick<Plan, "branch" | "repos" | "landed">, z
 }
 
 /**
+ * Why a gate that passed on the plan's branch says nothing yet about landing it: the checkout got
+ * commits the branch does not hold, so what Land would make (the two together) was never run.
+ * undefined when the branch holds everything the checkout has.
+ */
+export function checkoutAhead(root: string, branch: string, zh = false): string | undefined {
+  const head = tryGit(root, ["rev-parse", "--verify", "-q", "HEAD^{commit}"]).out;
+  if (!head || tryGit(root, ["merge-base", "--is-ancestor", head, `refs/heads/${branch}`]).ok) return undefined;
+  return zh
+    ? `關卡通過之後，${root} 的 checkout 又往前了（現在是 ${head.slice(0, 7)}），分支 ${branch} 沒有這些改動：兩邊合在一起的結果還沒有跑過關卡。重跑關卡：辦公室會先把 checkout 併進分支（不動你的 checkout），在合併後的結果上跑，通過後就能合併。`
+    : `your checkout of ${root} moved on (to ${head.slice(0, 7)}) after the gate passed, and the branch ${branch} does not hold that: the two together have not been through the gate. Run the gate again: the office first merges the checkout into the branch (your checkout is not touched) and runs the gate on the result; once it passes it can land.`;
+}
+
+/**
  * Why the plan's passed gate no longer counts, if so: its branch got commits after the gate ran,
  * in a repository it has not landed in yet, so the commit that would go out is not the one the
  * gate passed on. The guard refuses landing it (src/core/guard.ts) until the gate runs again on it.
@@ -175,7 +188,11 @@ export function gateOutdated(plan: Pick<Plan, "branch" | "repos" | "landed" | "g
     const tip = tryGit(root, ["rev-parse", "--verify", "-q", `refs/heads/${branch}^{commit}`]).out;
     if (!tip) continue; // a missing branch is nothingToLand's to say
     const gated = run.results.filter((r) => r.exitCode === 0 && r.commit && repoOf(r.dir)?.root === root).map((r) => r.commit!);
-    if (gated.includes(tip)) continue;
+    if (gated.includes(tip)) {
+      const moved = checkoutAhead(root, branch, zh);
+      if (moved) return moved;
+      continue;
+    }
     const was = gated.length ? gated.map((c) => c.slice(0, 7)).join(zh ? "、" : ", ") : (zh ? "辦公室不知道的 commit" : "no commit the office knows");
     return zh
       ? `關卡通過之後，分支 ${branch} 在 ${root} 又多了 commit：關卡跑的是 ${was}，現在要合併的是 ${tip.slice(0, 7)}。沒有在它上面通過關卡就不能合併；重跑關卡，通過後就能合併。`

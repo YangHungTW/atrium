@@ -317,6 +317,12 @@ How the gate runs:
   the integrated result and gets the gate output), `retry_item(plan_id, "gate")` when the
   failure was transient, cancel, or ask you. `POST /api/gate` with `planId` (and
   optionally a corrected `gate`) runs it again.
+- The gate has to have passed on what landing makes. If your checkout got commits after the
+  gate passed, the branch alone is no longer that: Land is refused and the row offers
+  `rerun gate` instead. The office then merges the checkout into the plan branch (with
+  `git merge-tree`; your checkout is not touched) and runs the gate on the two together. When
+  it passes, landing is a fast-forward to the commit the gate ran on; when it fails, the plan
+  is `blocked` like after any failed gate. A plan without a gate lands as before.
 - A hub restart while the gate is running starts the gate over.
 
 What this does not do yet: reopening a done item after a failed gate does not re-run the

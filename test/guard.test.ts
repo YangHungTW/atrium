@@ -177,6 +177,59 @@ test("the branch moved after its gate passed: the card offers to run the gate ag
   assert.ok(tryGit(root, ["merge-base", "--is-ancestor", tip, "HEAD"]).ok, "the late commit is in the checkout");
 });
 
+/** The user's own checkout gets a commit of its own after the plan's gate passed, in a file the plan did not touch. */
+function checkoutCommit(root: string, file: string) {
+  writeFileSync(join(root, file), "from the checkout\n");
+  commitAll(root, `add ${file}`);
+  return headOf(root);
+}
+
+test("the checkout moved after the gate passed: landing waits for the gate to pass on the two together; the office merges the checkout into the branch and runs it there", async () => {
+  const { hub, root, plan } = await finished("test ! -f BREAK", "zh-TW");
+  assert.equal(plan.status, "done");
+  const head = checkoutCommit(root, "other.txt");
+  // It merges cleanly, and the gate passed on the branch's last commit: only the two together were never run.
+  assert.throws(() => hub.landPlan(plan.id), /checkout 又往前了[\s\S]*還沒有跑過關卡/);
+  assert.equal(headOf(root), head, "nothing landed");
+  const card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
+  assert.deepEqual(card.options, ["rerun gate"]);
+  assert.match(card.text, new RegExp(head.slice(0, 7)), "the card names where the checkout is now");
+  assert.equal(reviewOf(plan).canLand, false);
+  assert.equal(reviewOf(plan).canRegate, true);
+
+  await answerNeed(hub, card.id, "rerun gate");
+  await until(() => plan.status !== "gating");
+  assert.equal(plan.status, "done");
+  const tip = headOf(root, `refs/heads/${plan.branch}`);
+  assert.ok(tryGit(root, ["merge-base", "--is-ancestor", head, tip]).ok, "the branch took the checkout in");
+  assert.ok(plan.gateRun!.results.some((x) => x.commit === tip), "the gate ran on the two together");
+  assert.equal(headOf(root), head, "the checkout was not touched by that");
+  assert.deepEqual(needs(hub).find((n) => n.id === `land:${plan.id}`)?.options, ["land"]);
+  hub.landPlan(plan.id);
+  assert.equal(headOf(root), tip, "what landed is exactly what the gate ran on");
+});
+
+test("the checkout moved to something the plan's result does not pass the gate with: the gate fails on the two together and nothing lands", async () => {
+  const { hub, root, plan } = await finished("test ! -f BREAK");
+  const head = checkoutCommit(root, "BREAK");
+  assert.throws(() => hub.landPlan(plan.id), /your checkout of .* moved on[\s\S]*have not been through the gate/);
+  hub.rerunGate(plan.id);
+  await until(() => plan.status !== "gating");
+  assert.equal(plan.status, "blocked");
+  assert.equal(plan.gateRun!.status, "failed");
+  assert.throws(() => hub.landPlan(plan.id), /only a finished plan can be landed/);
+  assert.equal(headOf(root), head);
+});
+
+test("a plan without a gate lands as before when the checkout has moved", async () => {
+  const { hub, root, plan } = await finished();
+  checkoutCommit(root, "other.txt");
+  assert.equal(reviewOf(plan).canLand, true);
+  hub.landPlan(plan.id);
+  assert.ok(plan.landed?.at);
+  assert.deepEqual(git(root, ["ls-files", "other.txt", "README.md"]).split("\n"), ["README.md", "other.txt"], "the checkout holds both");
+});
+
 test("running the gate again is only for a failed gate, or a passed one the branch has moved past", async () => {
   const { hub, plan } = await finished("true");
   assert.equal(plan.status, "done");

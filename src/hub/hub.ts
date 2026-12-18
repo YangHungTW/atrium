@@ -20,7 +20,7 @@ import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
 import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, removeWorktreeAsync, repoOf, safeRef, scratchWorktreeAsync, tryGit, unmerged, type GitResult } from "./git.ts";
-import { gateOutdated, nothingToLand } from "./review.ts";
+import { checkoutAhead, gateOutdated, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
@@ -2518,6 +2518,13 @@ export class Hub {
     // A branch that is not there, or brings nothing, would be marked landed with the checkout unchanged.
     const empty = nothingToLand(plan);
     if (empty) refuse(empty);
+    // The gate passed on the branch alone, and the checkout has moved since: what landing would make was never run.
+    if (plan.gate?.trim() && plan.gateRun?.status === "passed") {
+      for (const root of plan.repos!.filter((r) => !plan.landed?.commits[r] && branchExists(r, plan.branch!))) {
+        const moved = !clashes(root, "HEAD", plan.branch!).length && checkoutAhead(root, plan.branch!, this.#settings.language === "zh-TW");
+        if (moved) refuse(moved);
+      }
+    }
     try {
       this.#guard(plan, "land", by, plan.repos!.filter((root) => !plan.landed?.commits[root]));
     } catch (e: any) {
@@ -3004,7 +3011,22 @@ export class Hub {
     const outdated = plan.status === "done" && !plan.landed?.at && plan.pr?.state !== "open" && Boolean(gateOutdated(plan));
     if (!failed && !outdated) throw new Error(plan.status === "done" && plan.gateRun?.status === "passed" ? "the gate already passed on what would land: there is nothing to run again" : "this plan has no failed gate to run again");
     if (failed && gate?.trim()) plan.gate = gate.trim();
+    if (outdated) this.#takeInCheckout(plan);
     this.#startGate(plan);
+  }
+
+  /**
+   * Before the gate runs again on a finished plan: what the checkout got since is merged into the
+   * plan's branch (git merge-tree: no checkout is touched), so the gate runs on what the checkout
+   * will hold once the plan is landed. A conflict changes nothing and is said.
+   */
+  #takeInCheckout(plan: Plan): void {
+    for (const root of (plan.repos ?? []).filter((r) => !plan.landed?.commits[r] && branchExists(r, plan.branch!))) {
+      if (!checkoutAhead(root, plan.branch!)) continue;
+      const merged = mergeInto(root, plan.branch!, "HEAD", `Merge the checkout into plan: ${plan.title}`);
+      if (!merged.ok) throw new Error(`the plan's branch ${plan.branch} conflicts with the checkout of ${root} in ${merged.files.join(", ")}: resolve the conflicts first`);
+      clearClashCache(root);
+    }
   }
 
   /**
