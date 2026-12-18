@@ -3044,6 +3044,19 @@ export class Hub {
     return { status: "failed", summary: said ? summary : `the check ended without a PASS or FAIL verdict${summary ? `\n${summary}` : ""}` };
   }
 
+  /**
+   * How a finished task closes when its turn went well: as #verdict says, except that a check's
+   * first FAIL sends the work back by itself (BuiltinEngine.checkFailed). The check's task is
+   * then over, with its findings, and the check item waits for the work to run again.
+   */
+  #close(task: Task, summary: string | undefined): Pick<Task, "status" | "summary"> {
+    const v = this.#verdict(task, summary);
+    const item = this.#itemOf(task), plan = task.planId ? this.#plans.get(task.planId) : undefined;
+    if (v.status !== "failed" || !item || !plan || !VERDICT.test(summary ?? "")) return v;
+    const to = this.#flow(plan).checkFailed(plan, item, summary!);
+    return to ? { status: "done", summary: `${summary}\n(sent back once: ${to} puts it right, then this check runs again)` } : v;
+  }
+
   /** Manager only: re-run a failed item of a stuck plan with a fresh instruction. */
   retryItem(fromId: string, planId: string, itemId: string, note?: string): string {
     const from = this.#mustEmployee(fromId);
@@ -4158,7 +4171,7 @@ Do not ask for it again unless something has changed.` });
       this.#updateTask(task, { summary });
       return "Recorded. Finish your reply and stop; the office checks and integrates your work when your turn ends.";
     }
-    if (task) this.#updateTask(task, this.#verdict(task, summary));
+    if (task) this.#updateTask(task, this.#close(task, summary));
     return "Recorded. Finish your reply and stop.";
   }
 
@@ -4740,7 +4753,7 @@ Do not ask for it again unless something has changed.` });
           this.#schedule(this.#plans.get(task.planId!)!);
         } else {
           const told = [why, summary && why ? `The worker reported: ${summary}` : summary].filter(Boolean).join("\n") || undefined;
-          this.#updateTask(task, out.failed ? { status: "failed", summary: `${out.failed}${summary ? `\nThe worker reported: ${summary}` : ""}` } : failed ? { status: "failed", summary: told } : this.#verdict(task, summary), false, true);
+          this.#updateTask(task, out.failed ? { status: "failed", summary: `${out.failed}${summary ? `\nThe worker reported: ${summary}` : ""}` } : failed ? { status: "failed", summary: told } : this.#close(task, summary), false, true);
         }
       }
     }

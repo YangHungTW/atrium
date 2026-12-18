@@ -287,9 +287,10 @@ exited 1. Three things now stand between a report and a finished plan:
   worker gets them with the task, and a check item gets the criteria of everything it depends
   on (also transitively) to go through one by one.
 - **Verdicts are explicit.** A check item is `done` only if its report starts with PASS (or
-  `report_done` is called with `verdict: "pass"`). FAIL, or no clear verdict, fails the item,
-  which blocks the plan and wakes the manager like any other failure. The check is told that a
-  command that errors where a criterion expects success is a FAIL.
+  `report_done` is called with `verdict: "pass"`). The first FAIL sends the work back by itself
+  (see [What keeps the loop honest](#what-keeps-the-loop-honest)); a second FAIL, or no clear
+  verdict, fails the item, which blocks the plan and wakes the manager like any other failure.
+  The check is told that a command that errors where a criterion expects success is a FAIL.
 - **The gate.** A plan can carry one shell command, typically the project's real test or build
   command. When every item is done the hub runs it itself and the plan becomes `done` only if
   it exits 0. No agent is involved in that decision.
@@ -348,6 +349,11 @@ the office up for ever. What the hub does about it, in its own code rather than 
 - **Independent checks.** A check item may not be given to a worker who wrote any of the work
   it checks: the plan is refused and the manager is told who can take it, or to hire a second
   worker (on another platform when it can: it sees other mistakes).
+- **A FAIL goes back once.** The first time a check says FAIL, the last work item it rests on
+  goes back to its worker with the check's findings, on top of the integrated result, and the
+  check runs again when that is done; the manager is not woken. A second FAIL fails the check
+  and the manager hears. A check that ends without a verdict sends nothing back: that is the
+  checker's failing. After the manager's `retry_item` the check may send work back once more.
 - **The round.** Every 30 seconds the hub goes round the office. A task that has run longer
   than the task limit (60 minutes; time spent waiting for you in the terminal not counted) is
   told to stop and fails with that reason; if the agent has not stopped a minute later the

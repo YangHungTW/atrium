@@ -394,6 +394,8 @@ export interface PlanItem {
   verifyRun?: { status: "running" | "passed" | "failed"; exitCode: number | null; timedOut: boolean; output: string; at: number; queued?: boolean };
   /** How many times the hub sent the item back by itself because `verify` failed. */
   verifyReworks?: number;
+  /** On a check: how many times its FAIL sent the work it checked back by itself. */
+  checkReworks?: number;
 }
 
 /** One run of a plan's gate command by the hub itself, once per project directory of the plan. */

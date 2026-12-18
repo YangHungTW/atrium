@@ -13,6 +13,7 @@
     {"on":"item","item":"c1","from":null,"to":"planned"},
     {"on":"verifyReworks","item":"c1","from":null,"to":0},
     {"on":"reworks","item":"c1","from":null,"to":0},
+    {"on":"checkReworks","item":"c1","from":null,"to":0},
     {"on":"plan","from":"proposed","to":"running"},
     {"on":"item","item":"w1","from":"planned","to":"queued"},
     {"on":"item","item":"w1","from":"queued","to":"running"},

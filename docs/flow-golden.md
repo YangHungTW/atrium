@@ -48,6 +48,7 @@
 | planned → failed | 找不到那位員工（hub.ts:1705） |
 | queued → running | `#pump` 開始一輪（hub.ts:2713）。item 的狀態跟著 task 走（`#updateTask`，hub.ts:3114） |
 | running → done | 一輪結束後 `#closeTurn`（hub.ts:2972）：先 `#integrate`，再 `#verdict`。check 沒寫 PASS 就算 failed（hub.ts:1817-1822） |
+| running → planned（check） | check 第一次寫 FAIL：`BuiltinEngine.checkFailed` 把它所驗的最後一個 done 的 work item 退回（done → planned），check 自己回到 planned 等它，`checkReworks` 加 1。第二次 FAIL 才變成 failed。沒寫 verdict 不退回 |
 | running → failed | 整合失敗、這一輪失敗、check 寫 FAIL，或 verify 第二次失敗（hub.ts:2995、:3008） |
 | running → planned | 退回同一人一次：verify 失敗（hub.ts:2991），或合併衝突（hub.ts:3003）。接著馬上重新排程 |
 | failed／blocked → planned | `retryItem`（hub.ts:1892）；只被它擋住的依賴項也回到 planned（hub.ts:1894） |
@@ -124,9 +125,10 @@
 - w2 整合時衝突：item 退回 planned，`reworks` 變成 1，`conflicts` 是 README.md，history 記一筆 `conflict`。
 - w2 回到 Jun 手上，worktree 裡留著衝突標記。Jun 解完後整合成功，計畫 done。
 
-**e. check FAIL，負責人 retry_item 後通過**（`e-check-retry.json`）
-- Jun 的 c1 回報 FAIL：c1 變成 failed，計畫 blocked，history 記一筆 `check_failed`。
-- 負責人 `retry_item(c1)`，計畫回到 running。c1 直接從 failed 變成 queued：中間的 planned 在同一次存檔前就被派出去了。
+**e. check FAIL 退回一次，再 FAIL 後負責人 retry_item 通過**（`e-check-retry.json`）
+- Jun 的 c1 第一次回報 FAIL：w1 自動退回 Mika（done 直接到 queued），c1 回到 planned，`checkReworks` 變成 1，history 記一筆 `check_failed`。負責人沒被叫醒。
+- Mika 改完，c1 再跑，第二次回報 FAIL：c1 變成 failed，計畫 blocked，history 再記一筆 `check_failed`。
+- 負責人 `retry_item(c1)`，計畫回到 running，`checkReworks` 清回 0。c1 直接從 failed 變成 queued：中間的 planned 在同一次存檔前就被派出去了。
 - 這次 PASS，計畫 done。
 
 **f. gate 失敗，retry gate 後通過**（`f-gate-retry.json`）
@@ -210,7 +212,7 @@
 - **多人平行，再整合**：一個計畫是 item 組成的 DAG，交給不同的人同時做；每個 item 做完就合進計畫分支（`#integrate`）。合併衝突本身就是一種結果，要能退回。對應情境 a、d。
 - **check 不能由作者做**：check 的人不能寫過它所驗的 work item（包括遞移的依賴），而且平台要允許做 check（hub.ts:2124-2137）。這是送出時的規則，對應情境 a、e、g。
 - **gate 在乾淨 checkout 跑**：gate 在計畫分支的乾淨 checkout 上跑，不在任何人的工作目錄裡（hub.ts:1756-1771）。核心要能表達「gate 跑在哪個 commit 上」。對應情境 a、f、g。
-- **退回同一人一次**：verify 失敗、合併衝突各自退回原來的人一次，第二次才失敗；PR 的問題最多退回 3 次。對應情境 b、c、d、j。
+- **退回同一人一次**：verify 失敗、合併衝突各自退回原來的人一次，第二次才失敗；check 的 FAIL 把它所驗的工作退回一次；PR 的問題最多退回 3 次。對應情境 b、c、d、e、j。
 - **revise 時依賴的部分要重跑**：使用者退回一個 item 時，依賴它的 check 和 gate 都要重跑（hub.ts:1920-1932）。對應情境 g、j。
 - **卡住時交給 LLM 負責人**：計畫 blocked 時，hub 不自己決定下一步，而是把情況交給負責人，由負責人決定 retry_item（某個 item 或 gate）或 cancel_plan。核心需要「等負責人決定」這個狀態，以及 retry 和 cancel 這兩個 command。對應情境 c、e、f、h。
 
@@ -242,7 +244,7 @@
 - **`on`：hub 記下的變化**，也就是核心的 state 變化和 events。
   - `plan`、`gate`：計畫和 GateRun 的狀態。gate 到 passed 或 failed 時附上 `exits`（每個專案資料夾的 exit code）。
   - `item`、`verify`：PlanItem 的狀態和 verifyRun 的狀態，附 `item`。verify 到 passed 或 failed 時附上 `exit`；check item 到 done 或 failed 時附上 `verdict`（PASS 或 FAIL）。
-  - `verifyReworks`、`reworks`：退回同一人的次數。`conflicts`：衝突的檔案列表，或 `null`。
+  - `verifyReworks`、`reworks`：退回同一人的次數。`checkReworks`（只有 check item）：這個 check 的 FAIL 退回工作的次數。`conflicts`：衝突的檔案列表，或 `null`。
   - `pr.state`、`pr.checks`、`pr.review`、`pr.fixes`、`pr.stuck`、`landed`。
   - `history`：一筆新的 PlanEvent，只留 `what` 和 `item`。
   - `land`（只有情境 i）：`result` 是 `refused`，附上 `files` 和 `checkoutUnchanged`。

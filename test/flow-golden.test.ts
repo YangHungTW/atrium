@@ -77,6 +77,7 @@ function stateOf(p: Plan): Map<string, unknown> {
     s.set(`verify ${i.id}`, i.verifyRun?.status ?? null);
     s.set(`verifyReworks ${i.id}`, i.verifyReworks ?? 0);
     s.set(`reworks ${i.id}`, i.reworks ?? 0);
+    if (i.kind === "check") s.set(`checkReworks ${i.id}`, i.checkReworks ?? 0);
     s.set(`conflicts ${i.id}`, i.conflicts?.length ? [...i.conflicts] : null);
   }
   return s;
@@ -241,6 +242,9 @@ const SCENARIOS: { name: string; run: (o: Office) => Promise<void>; autoApprove?
       o.submit("Check again", [work("w1", "Mika"), check("c1", "Jun", ["w1"])]);
       o.approve();
       await o.turn(o.mika, "w1", { files: { "A.md": "a\n" } });
+      // The first FAIL sends w1 back to Mika by itself; the second is the manager's.
+      await o.turn(o.jun, "c1", { verdict: "fail" });
+      await o.turn(o.mika, "w1", { files: { "A.md": "a again\n" } });
       await o.turn(o.jun, "c1", { verdict: "fail" });
       await o.settle((p) => p.status === "blocked", "the plan is stuck");
       o.rec.step({ do: "retry_item", by: "Nadia", item: "c1" });

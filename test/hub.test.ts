@@ -751,7 +751,11 @@ test("a check passes only with an explicit PASS: FAIL or no verdict fails the it
     return plan;
   };
 
+  // The first FAIL sends the work back by itself (the test after this one); the second is the plan's.
+  const redo = () => { hub.reportDone(a.id, "FAIL: first look"); mika.finish(); hub.reportDone(a.id, "worked again"); mika.finish(); };
+
   const failed = run("Says fail");
+  redo();
   hub.reportDone(a.id, "FAIL: `greet --limit 2` exits 1"); mika.finish();
   assert.equal(failed.items[1].status, "failed");
   assert.equal(failed.status, "blocked");
@@ -768,6 +772,7 @@ test("a check passes only with an explicit PASS: FAIL or no verdict fails the it
   assert.equal(noReport.items[1].status, "failed");
 
   const argWins = run("Verdict argument wins");
+  redo();
   hub.reportDone(a.id, "Passed two of three, the third errors", "fail"); mika.finish();
   assert.equal(argWins.items[1].status, "failed");
   assert.equal(argWins.items[1].summary, "FAIL: two of three, the third errors");
@@ -776,6 +781,73 @@ test("a check passes only with an explicit PASS: FAIL or no verdict fails the it
   hub.reportDone(a.id, "**PASS** 30 tests"); mika.finish();
   assert.equal(passed.items[1].status, "done");
   assert.equal(passed.status, "done");
+});
+
+test("a check's first FAIL sends the work back to its author with the findings, and the check runs again; the manager hears only after a second FAIL", async () => {
+  const { hub, adapters } = makeHub();
+  const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
+  const a = await hub.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
+  const b = await hub.hire({ platform: "codex", cwd: "/tmp", name: "Jun" });
+  const [mgr, mika, jun] = adapters;
+  const items = [
+    { id: "w1", to: "Mika", title: "First", body: "one", accept: ["ok"] },
+    { id: "w2", to: "Mika", title: "Second", body: "two", accept: ["ok"], depends_on: ["w1"] },
+    { id: "c", to: "Jun", title: "Verify", body: "v", depends_on: ["w2"], check: true },
+  ];
+  const start = (title: string) => {
+    hub.submitPlan(m.id, title, items);
+    const plan = hub.snapshot().plans.find((p) => p.title === title)!;
+    hub.resolvePlan(plan.id, true);
+    hub.reportDone(a.id, "one done"); mika.finish();
+    hub.reportDone(a.id, "two done"); mika.finish();
+    return plan;
+  };
+  const state = (p: { items: { status: string }[] }) => p.items.map((i) => i.status).join(" ");
+
+  const plan = start("Goes back");
+  const before = { mika: mika.prompts.length, jun: jun.prompts.length, mgr: mgr.prompts.length };
+  hub.reportDone(b.id, "`greet --limit 2` exits 1", "fail"); jun.finish();
+  // The last work item the check rests on goes back; the one before it stays done.
+  assert.equal(state(plan), "done running planned");
+  assert.equal(plan.status, "running");
+  assert.equal(plan.items[2].checkReworks, 1);
+  assert.equal(mgr.prompts.length, before.mgr, "the manager is not woken");
+  assert.match(mika.prompts[before.mika], /item c, by Jun\) said FAIL[\s\S]*The check's findings:\nFAIL: `greet --limit 2` exits 1/);
+  assert.deepEqual(plan.history!.map((h) => [h.what, h.item]), [["check_failed", "c"]]);
+  const checked = hub.snapshot().tasks.find((t) => t.planId === plan.id && t.itemId === "c")!;
+  assert.equal(checked.status, "done");
+  assert.match(checked.summary!, /^FAIL: [\s\S]*\(sent back once: Mika puts it right, then this check runs again\)$/);
+  hub.reportDone(a.id, "fixed the limit"); mika.finish();
+  assert.equal(state(plan), "done done running");
+  assert.match(jun.prompts[before.jun], /You said FAIL, and item w2 went back to Mika[\s\S]*Check again/);
+  hub.reportDone(b.id, "all three hold", "pass"); jun.finish();
+  assert.equal(plan.status, "done");
+  mgr.finish();
+
+  // Once per check: the second FAIL is the manager's, as before.
+  const twice = start("Fails twice");
+  hub.reportDone(b.id, "wrong", "fail"); jun.finish();
+  hub.reportDone(a.id, "fixed"); mika.finish();
+  hub.reportDone(b.id, "still wrong", "fail"); jun.finish();
+  assert.equal(state(twice), "done done failed");
+  assert.equal(twice.status, "blocked");
+  assert.match(mgr.prompts.at(-1)!, /# Plan "Fails twice" is stuck[\s\S]*- c \[check\] "Verify" \(Jun, Codex\): failed — FAIL: still wrong/);
+  // The manager's retry gives the check its one send-back again.
+  mgr.finish();
+  assert.match(hub.retryItem(m.id, twice.id, "c"), /back in the plan/);
+  assert.equal(twice.items[2].checkReworks, 0);
+  hub.reportDone(b.id, "wrong again", "fail"); jun.finish();
+  assert.equal(state(twice), "done running planned");
+  hub.reportDone(a.id, "fixed for good"); mika.finish();
+  hub.reportDone(b.id, "holds", "pass"); jun.finish();
+  assert.equal(twice.status, "done");
+  mgr.finish();
+
+  // No verdict at all is the checker's failing, not the author's: nothing goes back.
+  const silent = start("Says nothing clear");
+  hub.reportDone(b.id, "Looked at it."); jun.finish();
+  assert.equal(state(silent), "done done failed");
+  assert.equal(silent.status, "blocked");
 });
 
 test("the gate: the hub runs the approved command itself; a failure reopens the work; exit 0 finishes the plan", async () => {

@@ -10,6 +10,8 @@ export const TERMINAL: ReadonlySet<PlanItem["status"]> = new Set(["done", "faile
 export const FAILED: ReadonlySet<PlanItem["status"]> = new Set(["failed", "blocked", "cancelled"]);
 /** The item id that stands for the plan's gate in retry_item. */
 export const GATE_ID = "gate";
+/** How many times a check's FAIL sends the work it checked back by itself before the manager hears. */
+const MAX_CHECK_REWORKS = 1;
 export const tail = (text: string, max = 3000): string => (text.length > max ? `…${text.slice(-max)}` : text) || "(no output)";
 
 /** What the built-in engine is given by the hub (the framework) it runs in. */
@@ -194,7 +196,7 @@ export class BuiltinEngine {
     if (item.status === "done" && gateFailed) {
       // Reopen integrated work: the worker starts from the integrated result and the gate runs again afterwards.
       item.body += `\n\nThis item was reported done and integrated, but the office's gate (\`${plan.gateRun!.command}\`) then failed on the whole result. Everything the plan produced so far is in your working directory: fix the cause there, run the gate command yourself, then report_done.${note ? `\nNote from the manager: ${note}` : ""}\nGate output (last lines):\n${tail(plan.gateRun!.results.at(-1)?.output ?? "", 2000)}`;
-      Object.assign(item, { status: "planned", taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, verifyRun: undefined });
+      Object.assign(item, { status: "planned", taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, checkReworks: 0, verifyRun: undefined });
       plan.status = "running";
       this.schedule(plan);
       return `Item ${item.id} is back in the plan; the gate runs again when it is done, and you will hear once when the plan finishes or gets stuck again. End your turn now.`;
@@ -206,7 +208,7 @@ export class BuiltinEngine {
     }
     if (item.status === "failed" && item.summary) item.body += `\n\nA previous attempt failed: ${item.summary}${note ? `\nNote from the manager: ${note}` : ""}`;
     else if (note) item.body += `\n\nNote from the manager: ${note}`;
-    Object.assign(item, { status: "planned", taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, verifyRun: undefined });
+    Object.assign(item, { status: "planned", taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, checkReworks: 0, verifyRun: undefined });
     // Dependents that were blocked only by this item get another chance.
     for (const d of plan.items) if (d.status === "blocked" && d.dependsOn.includes(item.id)) { d.status = "planned"; }
     plan.status = "running";
@@ -231,22 +233,58 @@ export class BuiltinEngine {
     item.body += by === "user"
       ? `\n\nThe user reviewed the result of this item and sent it back.${here} Do what the review says, nothing else, then report_done.\nThe user's review:\n${note.trim()}`
       : `\n\nThe plan's result was opened as a pull request, and what came back there has to be dealt with.${here} Fix what is listed, nothing else, then report_done; the office pushes the result itself (do not push).\n${note.trim()}`;
-    const fresh = { status: "planned" as const, taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, verifyRun: undefined };
-    Object.assign(item, fresh);
-    const byId = new Map(plan.items.map((i) => [i.id, i]));
-    const restsOn = (i: PlanItem, seen = new Set<string>()): boolean => i.dependsOn.some((d) => d === item.id || (!seen.has(d) && (seen.add(d), restsOn(byId.get(d)!, seen))));
-    for (const i of plan.items) {
-      if (i === item || !restsOn(i)) continue;
-      if (i.kind === "check" && i.status !== "running" && i.status !== "queued") {
-        if (i.status === "done" || i.status === "failed") i.body += `\n\nItem ${item.id} was changed after the user's review. Check again, on the result as it is now.`;
-        Object.assign(i, fresh);
-      } else if (i.status === "blocked") i.status = "planned";
-    }
+    this.#reopen(plan, item, by === "user" ? "the user's review" : "what came back on the pull request", { checkReworks: 0 });
     this.#host.remember(plan, by === "user" ? "sent_back" : "pr_failed", item.id, note.trim());
     // The gate's last result was about the work as it was.
     plan.gateRun = undefined;
     plan.status = "running";
     this.schedule(plan);
+  }
+
+  /**
+   * A check said FAIL. The first time, the work it checked goes back by itself, with the
+   * findings as its instruction, and the check runs again on the result: the manager is not
+   * woken for what the author can put right. The work that goes back is the last work item the
+   * check rests on (the one a pull request's findings go to as well); its worker has the whole
+   * integrated result in hand. Returns that worker's name, or undefined when nothing went back
+   * (the check already sent work back once, or rests on no finished work): the item then fails
+   * as before and the manager decides.
+   */
+  checkFailed(plan: Plan, check: PlanItem, findings: string): string | undefined {
+    if (plan.status !== "running" || check.kind !== "check" || (check.checkReworks ?? 0) >= MAX_CHECK_REWORKS) return undefined;
+    const byId = new Map(plan.items.map((i) => [i.id, i]));
+    const under = new Set<string>();
+    const visit = (i: PlanItem): void => { for (const d of i.dependsOn) if (!under.has(d)) { under.add(d); visit(byId.get(d)!); } };
+    visit(check);
+    const item = plan.items.findLast((i) => under.has(i.id) && i.kind === "work" && i.status === "done");
+    if (!item) return undefined;
+    this.#host.remember(plan, "check_failed", check.id, findings);
+    item.body += `\n\nThe check of this plan (item ${check.id}, by ${check.to}) said FAIL on the result. Your earlier work is integrated and is in your working directory: put right what the check found, nothing else, then report_done. The check runs again on what you leave.\nThe check's findings:\n${tail(findings, 3000)}`;
+    check.checkReworks = (check.checkReworks ?? 0) + 1;
+    check.body += `\n\nYou said FAIL, and item ${item.id} went back to ${item.to} with your findings. Check again, on the result as it is now.`;
+    Object.assign(check, { status: "planned", taskId: undefined, summary: undefined });
+    this.#reopen(plan, item, "a check that said FAIL", {}, check);
+    this.schedule(plan);
+    return item.to;
+  }
+
+  /**
+   * A finished work item goes back to its worker (the caller has said why in its body): every
+   * check that rests on it runs again when it is done, and what it blocked waits for it again.
+   * `also` is reset with each of them; `told` is a check that has been told already.
+   */
+  #reopen(plan: Plan, item: PlanItem, why: string, also: Partial<PlanItem>, told?: PlanItem): void {
+    const fresh = { status: "planned" as const, taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, verifyRun: undefined, ...also };
+    Object.assign(item, fresh);
+    const byId = new Map(plan.items.map((i) => [i.id, i]));
+    const restsOn = (i: PlanItem, seen = new Set<string>()): boolean => i.dependsOn.some((d) => d === item.id || (!seen.has(d) && (seen.add(d), restsOn(byId.get(d)!, seen))));
+    for (const i of plan.items) {
+      if (i === item || i === told || !restsOn(i)) continue;
+      if (i.kind === "check" && i.status !== "running" && i.status !== "queued") {
+        if (i.status === "done" || i.status === "failed") i.body += `\n\nItem ${item.id} was changed after ${why}. Check again, on the result as it is now.`;
+        Object.assign(i, fresh);
+      } else if (i.status === "blocked") i.status = "planned";
+    }
   }
 }
 
@@ -279,7 +317,7 @@ export function itemBody(plan: Plan, item: PlanItem): string {
       : "",
     item.kind === "check" ? "Also check the change against the project's own rules: read what it has of CLAUDE.md, AGENTS.md, CONTRIBUTING.md and its lint or format configuration, run its lint command if it has one, and look at how the surrounding code is written. A change that breaks a stated rule, fails the lint or does not fit the code around it is a FAIL: name the rule and the place." : "",
     item.kind === "work" ? "Follow the project's own rules (CLAUDE.md, AGENTS.md, CONTRIBUTING.md, its lint and format configuration) and the style of the code around your change; the check reads the change against them." : "",
-    item.kind === "check" ? `The verdict decides the item: call report_done with verdict "pass" or "fail" (or start the summary with PASS or FAIL). Without a PASS the check counts as failed and the plan stops.` : "",
+    item.kind === "check" ? `The verdict decides the item: call report_done with verdict "pass" or "fail" (or start the summary with PASS or FAIL). Without a PASS the check counts as failed: the first FAIL sends the work back to be put right and you check it again, after that the plan stops.` : "",
     "",
     item.body,
   ].filter((x) => x !== "").join("\n");
