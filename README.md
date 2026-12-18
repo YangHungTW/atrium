@@ -357,6 +357,8 @@ the office up for ever. What the hub does about it, in its own code rather than 
   choice) for longer than three minutes is listed in the panel. The hub does not answer it.
 - **Limits.** At most six workers are on a turn at once, and at most three per platform;
   work over the limit waits in the queue. The manager is never held back.
+  Work held back by them is told to you: at once when its platform is switched off (it would
+  never start), and after 30 minutes when it waits behind a limit (a `HELD` card in the panel).
 - **Restarts.** Plans, tasks, open questions and what you put aside are in SQLite. A gate
   that was running starts over; a turn that was running is followed to its end.
 
@@ -634,7 +636,6 @@ Not collected in terminals: what each agent spent. The code that adds it up is s
 - Claude Code asks once per new folder whether to trust it; answer it in the terminal.
 - When an agent ends a turn without `report_done`, the summary is the last lines of its
   screen, terminal decorations included.
-- A lowered limit or a platform switched off holds queued work back without telling anyone.
 - Pull requests have been run against a stand-in for GitHub in the tests, not yet against a
   real repository. They are for plans in one repository, on GitHub, through `gh`.
 - A routine that was due while the hub was not running runs when the hub is next up that day,

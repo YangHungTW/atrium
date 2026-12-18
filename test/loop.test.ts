@@ -291,6 +291,36 @@ test("limits: no more workers on a turn than the settings allow, per platform an
   assert.deepEqual(tasks.map((t) => t.status), ["running", "running", "done", "running"]);
 });
 
+test("limits: work held back by them is told to the user, at once for a platform switched off, after a while for a limit", async () => {
+  const { hub } = makeHub();
+  hub.updateSettings({ maxConcurrent: 1 });
+  await hub.hire({ platform: "claude", cwd: "/tmp", role: "manager", name: "Nadia" });
+  const a = await hub.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
+  const b = await hub.hire({ platform: "codex", cwd: "/tmp", name: "Jun" });
+  const ta = hub.assign({ assigneeId: a.id, title: "first" });
+  const tb = hub.assign({ assigneeId: b.id, title: "behind the limit" });
+  assert.deepEqual([ta.status, tb.status], ["running", "queued"]);
+  assert.deepEqual(hub.held().map((h) => [h.employee.name, h.task.title, h.hold.why]), [["Jun", "behind the limit", "office"]], "Mika is on a turn: only Jun is held");
+  const held = (at: number) => needs(hub, at).filter((n) => n.kind === "held");
+  assert.equal(held(Date.now()).length, 0, "waiting behind a limit is ordinary queuing: not told at once");
+  const later = held(tb.updatedAt + 31 * MIN);
+  assert.equal(later.length, 1, "told after HELD_ALERT_MIN");
+  assert.match(later[0].text, /Jun's work \("behind the limit"\) has been queued for 31 min because a limit on how much runs at once is reached \(at most 1 at once in the whole office\)/);
+
+  hub.updateSettings({ maxConcurrent: 3, platforms: { codex: { enabled: false } } });
+  assert.equal(tb.status, "queued", "Codex switched off: Jun's work does not start");
+  const off = held(Date.now());
+  assert.equal(off.length, 1, "a platform switched off holds the work for ever: told at once");
+  assert.match(off[0].text, /Codex is switched off in the settings, so it will not start/);
+  assert.equal(off[0].office, hub.officeName(b));
+  await assert.rejects(answerNeed(hub, off[0].id, "ok"), /nothing to answer here/);
+
+  hub.updateSettings({ platforms: { codex: { enabled: true } } });
+  assert.equal(tb.status, "running", "switched on again: it starts");
+  assert.deepEqual(hub.held(), [], "and nothing is held any more");
+  assert.equal(held(Date.now() + 60 * MIN).length, 0);
+});
+
 test("settings: a platform switched off or kept out of a role hires nobody; a default model goes to new hires", async () => {
   const root = tmp("atrium-set-");
   mkdirSync(join(root, "shop"));

@@ -245,6 +245,9 @@ const HOUR_MS = 60 * 60_000;
 const HANDOFFS_KEPT = 500;
 
 /** Why a hand-off waits on the user, in a line for the agent and the card (the page words it from the code). */
+/** Why queued work does not start (Hub.held): its platform switched off, or a limit on how much runs at once (the office's, the platform's, the office's own share) reached. */
+export type Hold = { why: "off" } | { why: "office" | "platform" | "share"; limit: number };
+
 export function handoffWhyText(why: HandoffWhy): string {
   switch (why.code) {
     case "untrusted": return `${why.office ?? "one of the offices"} is not among the teams the user trusts to hand work to each other`;
@@ -4267,15 +4270,7 @@ Do not ask for it again unless something has changed.` });
     if (e.nextModel !== undefined && !this.#saying.has(employeeId)) return void this.#swap(e);
     const next = [...this.#tasks.values()].find((t) => t.assigneeId === employeeId && t.status === "queued");
     if (!next) return;
-    if (e.role === "worker") {
-      // The user's limits on how much runs at once; work over them waits in the queue. The manager is never held back.
-      const p = this.#settings.platforms[e.platform];
-      const busy = [...this.#employees.values()].filter((x) => x.role === "worker" && x.currentTaskId);
-      if (!p.enabled || busy.length >= this.#settings.maxConcurrent || busy.filter((x) => x.platform === e.platform).length >= p.maxConcurrent) return;
-      // An office's own share, so that one office's plan cannot take every seat.
-      const share = this.#offices.get(this.#officeId(e))?.maxConcurrent;
-      if (share && busy.filter((x) => this.#officeId(x) === this.#officeId(e)).length >= share) return;
-    }
+    if (this.#holdOf(e)) return;
     try {
       this.#prepare(e, next);
     } catch (err: any) {
@@ -4290,6 +4285,40 @@ Do not ask for it again unless something has changed.` });
     this.#updateTask(next, { status: "running" });
     this.#events.emit({ type: "employee", employee: e });
     this.#hand(e, next, this.#composePrompt(e, next));
+  }
+
+  /**
+   * Why a worker's queued work may not start now, by the user's limits on how much runs at once; undefined
+   * when it may. The manager is never held back. #pump goes by it, and held() tells the user of it.
+   */
+  #holdOf(e: Employee): Hold | undefined {
+    if (e.role !== "worker") return undefined;
+    const p = this.#settings.platforms[e.platform];
+    if (!p.enabled) return { why: "off" };
+    const busy = [...this.#employees.values()].filter((x) => x.role === "worker" && x.currentTaskId);
+    if (busy.length >= this.#settings.maxConcurrent) return { why: "office", limit: this.#settings.maxConcurrent };
+    if (busy.filter((x) => x.platform === e.platform).length >= p.maxConcurrent) return { why: "platform", limit: p.maxConcurrent };
+    // An office's own share, so that one office's plan cannot take every seat.
+    const share = this.#offices.get(this.#officeId(e))?.maxConcurrent;
+    if (share && busy.filter((x) => this.#officeId(x) === this.#officeId(e)).length >= share) return { why: "share", limit: share };
+    return undefined;
+  }
+
+  /**
+   * Work that waits in a worker's queue only because of the user's limits (a platform switched off, a limit
+   * on how much runs at once), with why and since when it waits: one per worker, its oldest task. A worker
+   * on a turn, swapping models, or with nothing queued is not in it.
+   */
+  held(): { employee: Employee; task: Task; hold: Hold; since: number }[] {
+    const out: { employee: Employee; task: Task; hold: Hold; since: number }[] = [];
+    for (const e of this.#employees.values()) {
+      if (e.role !== "worker" || e.status !== "idle" || e.currentTaskId || this.#swapping.has(e.id)) continue;
+      const task = [...this.#tasks.values()].filter((t) => t.assigneeId === e.id && t.status === "queued").sort((a, b) => a.createdAt - b.createdAt)[0];
+      if (!task) continue;
+      const hold = this.#holdOf(e);
+      if (hold) out.push({ employee: e, task, hold, since: task.updatedAt });
+    }
+    return out;
   }
 
   /** Send an agent the prompt of the task it is on. */

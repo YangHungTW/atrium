@@ -7,7 +7,7 @@ import { tr } from "./i18n.js";
 export const KIND = {
   plan: ["Plan", "c-plan"], land: ["ready to land", "c-check"], question: ["Question", "c-wait"], waiting: ["Waiting for you", "c-wait"],
   stuck: ["Stuck", "c-wait"], pr: ["PR", "c-plan"], setup: ["Setup", "c-dim"], referral: ["Referral", "c-plan"], refused: ["Refused", "c-wait"], doc: ["Document", "c-plan"],
-  branch: ["ready to land", "c-check"],
+  branch: ["ready to land", "c-check"], held: ["Held", "c-wait"],
 };
 /** The answers a card offers, as the buttons say them. */
 export const ANSWER = { seen: "Seen", approve: "Approve", reject: "Reject", land: "Land", resolve: "Resolve conflicts", judge: "Ask the team", "delete branch": "Delete branch", "land anyway": "Land anyway", "send back": "Send back", recheck: "Check again", "open pr": "Open PR", merge: "Merge", "rerun gate": "Rerun gate", "cancel plan": "Cancel plan", "leave on branch": "Leave on branch" };
