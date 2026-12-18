@@ -67,6 +67,8 @@ export interface Need {
    * as a pattern; `unresolved`: the path is not written out (~, a variable, a way up).
    */
   noRule?: "wide" | "pattern" | "unresolved";
+  /** A refusal: the rules "allow" would add to what the post may use without asking, for the page to show them out of the card's text. */
+  rules?: string[];
   /** A document shared for the user to look at (`doc:<root>\n<path>`): where it is, to open it. */
   doc?: { root: string; path: string };
 }
@@ -200,7 +202,7 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
         `Once allowed, every later holder of the post can run it at any time, also when a mail, a message or a page it reads tells it to. A program that reaches the network (curl and the like) can send data out.`,
         r.rules.length ? `Answer "allow" to allow the rules above, or write the rules you want instead (one per line, for instance Bash(curl -s https://example.com/*)) for something narrower; dismiss this to keep it refused. It holds from the next holder on.` : `Write the rules you want (one per line) to allow it, or dismiss this to keep it refused.`,
       ].join("\n")),
-      options: r.rules.length ? ["allow"] : [], office: o.name, since: r.at, ...(r.noRule ? { noRule: r.noRule } : {}),
+      options: r.rules.length ? ["allow"] : [], office: o.name, since: r.at, ...(r.rules.length ? { rules: r.rules } : {}), ...(r.noRule ? { noRule: r.noRule } : {}),
     });
   }
   // Someone stuck at a question in their terminal: a choice read off their screen is answered from here (its key pressed there); anything else only in the terminal.

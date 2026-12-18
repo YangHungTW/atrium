@@ -80,8 +80,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 /**
  * A hub with a project whose worker left a branch waiting, a routine's report that wants an answer, and nothing else.
  * `desk`: also a request the front desk answered three times since. `stale.now`: whether its code changed on disk since it started.
+ * `refused`: also a post (市場) whose holder was refused three commands: one with a folder to read, one with no rule to offer, one whose rules are not enough.
  */
-async function office(opts: { liveTerm?: boolean; noKai?: boolean; conns?: boolean; google?: boolean; desk?: boolean; stale?: { now: boolean } } = {}) {
+async function office(opts: { liveTerm?: boolean; noKai?: boolean; conns?: boolean; google?: boolean; desk?: boolean; stale?: { now: boolean }; refused?: boolean } = {}) {
   const dir = tmp("atrium-e2e-"), projects = join(dir, "p"), shop = join(projects, "shop");
   mkdirSync(shop, { recursive: true });
   const g = (...args: string[]) => git(shop, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
@@ -111,6 +112,15 @@ async function office(opts: { liveTerm?: boolean; noKai?: boolean; conns?: boole
   const menuAttach = opts.liveTerm
     ? () => ({ argv: ["/bin/sh", "-c", 'printf "Choose an option:\\r\\n  1. Option A\\r\\n  2. Option B\\r\\n  3. Option C\\r\\n> "; exec cat'], env: {} })
     : undefined;
+  if (opts.refused) {
+    const was = { officeId: "p1", tool: "Bash", shaped: false, by: "Yusuf", count: 1 };
+    store.set("offices", [{ id: "g1", name: "助理", projects: [], group: true }, { id: "p1", name: "市場", projects: [], standing: true, within: "g1", goal: "掌握市場脈動", allow: ["WebSearch"] }]);
+    store.set("refusals", [
+      { ...was, id: "aaaa1111", show: "ls -t /Users/u/shared/reports", rules: ["Read(//Users/u/shared/reports/**)"], at: now - 3 * 3600_000 },
+      { ...was, id: "bbbb2222", show: 'grep -rl "半碼" /etc', rules: [], noRule: "wide", at: now - 2 * 3600_000 },
+      { ...was, id: "cccc3333", show: "curl -s https://a.example/q | jq . /Users/u/shared/*.json", rules: ["Bash(curl *)", "Bash(jq *)"], noRule: "pattern", at: now - 3600_000 },
+    ]);
+  }
   const uploads = new Uploads({ dir: join(dir, "up"), store });
   const terminals = new Terminals();
   const adapters: Fake[] = [];
@@ -1233,4 +1243,84 @@ test("a duty's sandbox in its settings: a switch 44px high, the hosts its comman
       });
     }
   } finally { await o.close(); }
+});
+
+test("a refused command's card: 放行 on the card when there is a rule to offer, and it is gone; with none, why and what to do in sight without unfolding; an answer the hub does not take is said in Chinese on the card, kept with what was typed (1440×900 & 390×844)", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+    await t.test(`${width}×${height}`, async () => {
+      const o = await office({ noKai: true, refused: true });
+      const ctx = await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+      try {
+        const page = await ctx.newPage();
+        const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
+        assert.equal(r.status(), 200, await r.text());
+        const errors: string[] = [];
+        page.on("pageerror", (e: Error) => errors.push(e.message));
+        const open = async () => { await page.goto(`${o.url}/app${phone ? "#needs" : ""}`); await page.waitForLoadState("networkidle"); await page.locator("article.need:visible").first().waitFor(); };
+        const card = (title: string) => page.locator("article.need:visible", { has: page.locator(".t", { hasText: title }) });
+        /** In sight once brought to the middle: inside the page's width, and above the phone's tab bar. */
+        const inSight = async (l: any) => {
+          await l.evaluate((el: Element) => el.scrollIntoView({ block: "center" }));
+          const box = await l.boundingBox(), bar = phone ? await page.locator("nav.tabbar").boundingBox() : null;
+          assert.ok(box && box.width > 0 && box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= (bar ? bar.y : height), `${JSON.stringify(box)} above ${JSON.stringify(bar)}`);
+        };
+        const post = () => o.hub.offices.find((x) => x.id === "p1")!;
+        await open();
+
+        // No rule to offer: said on the card itself, folded text or not, with the box to write a rule in open.
+        const none = card("市場 被擋：shell"), told = none.locator(".rule.no");
+        assert.equal(await none.locator("button", { hasText: "看全部" }).count(), 1, "its text is still folded");
+        assert.match(await told.innerText(), /這張不能直接放行[\s\S]*範圍太大（根目錄、家目錄或更上層[\s\S]*要讓它通過：在下面寫一條規則（例如 Read\(\/\/Users\/你\/資料夾\/\*\*\)[\s\S]*「不用問就能用」[\s\S]*按「忽略」/);
+        await inSight(told);
+        assert.equal(await none.locator("button", { hasText: /^(放行|allow)$/ }).count(), 0, "no button that could only be refused");
+        const box = none.locator("textarea");
+        assert.equal(await box.getAttribute("placeholder"), "寫一條規則，例如 Read(//資料夾/**)");
+        await inSight(box);
+
+        // What is no rule: why, in Chinese, on the card beside its buttons; it stays, and so does what was typed.
+        await box.fill("Retry");
+        await none.locator("button", { hasText: /^送出$/ }).click();
+        const fail = none.locator(".fail");
+        await fail.waitFor();
+        assert.equal(await fail.innerText(), "「Retry」不是規則的寫法。規則要像 Read(//資料夾/**)、Bash(curl *) 或 WebSearch 這樣寫，一行一條。");
+        await page.waitForTimeout(3500); // past a toast's 2.2 s and the page's next reading of the hub
+        assert.equal(await fail.innerText(), "「Retry」不是規則的寫法。規則要像 Read(//資料夾/**)、Bash(curl *) 或 WebSearch 這樣寫，一行一條。", "still there");
+        assert.equal(await none.locator("textarea").inputValue(), "Retry", "what was typed is still there to mend");
+        await inSight(fail);
+        assert.equal(await page.locator(".toast.show").count(), 0, "not said in a toast that goes away");
+        assert.deepEqual(post().allow, ["WebSearch"], "nothing was allowed");
+        // "allow" where there is none to allow: its own words, not the hub's English.
+        await none.locator("textarea").fill("放行");
+        await none.locator("button", { hasText: /^送出$/ }).click();
+        await page.waitForFunction(() => [...document.querySelectorAll("article.need .fail")].some((f) => f.textContent!.startsWith("這張卡沒有可以直接放行的規則")));
+        assert.equal(await fail.innerText(), "這張卡沒有可以直接放行的規則。請寫一條規則再送出，例如 Read(//Users/你/資料夾/**)。");
+        assert.doesNotMatch(await none.innerText(), /no rule to allow|not a tool name/);
+        assert.equal(await none.locator("textarea").inputValue(), "放行");
+
+        // Rules that are not enough: the button is there, and the card says so.
+        const short = card("市場 被擋：curl, jq");
+        assert.match(await short.locator(".rule").innerText(), /Bash\(curl \*\)[\s\S]*Bash\(jq \*\)[\s\S]*只放行上面的還不夠：它的路徑裡有規則會當成萬用字元的符號/);
+
+        // A folder to read: which one is said on the card, 放行 is a button, and pressed the card is gone for good.
+        const read = card("市場 被擋：讀取 reports");
+        assert.match(await read.locator(".rule").innerText(), /放行只開放它的指令讀取這個資料夾（不能寫入）：\s*\/Users\/u\/shared\/reports/);
+        const allow = read.locator("button", { hasText: /^放行$/ });
+        await inSight(allow);
+        if (phone) assert.ok((await allow.boundingBox())!.height >= 44, "a finger high");
+        await allow.click();
+        await page.waitForFunction(() => ![...document.querySelectorAll("article.need .t")].some((x) => x.textContent!.includes("讀取 reports")));
+        assert.deepEqual(post().allow, ["WebSearch", "Read(//Users/u/shared/reports/**)"]);
+        await open();
+        assert.equal(await card("市場 被擋：讀取 reports").count(), 0, "still gone after the page is loaded again");
+        assert.equal(await card("市場 被擋：shell").count(), 1);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= width, "nothing slides sideways");
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close().catch(() => {});
+        await o.close();
+      }
+    });
+  }
 });

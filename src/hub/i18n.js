@@ -21,6 +21,16 @@ const I18N = (() => {
     // ---- the new screens (src/hub/ui) ----
     "Land anyway": "仍要合併", "Send back": "退回", "Check again": "重新檢查", "Not passed": "沒通過", "Being verified": "驗證中", "Open PR": "開 PR", "Leave on branch": "留在分支", "Plan": "計畫", "Setup": "設定", "Held": "沒有開始", "Referral": "轉交", "PR": "PR", "Document": "文件", "Conflicts": "有衝突", "Resolving conflicts": "解衝突中", "Resolve conflicts": "解衝突", "Ask the team": "請團隊判斷", "Delete branch": "刪除分支", "Delete it for good?": "確定刪除？", "Seen": "看過了",
     "Waiting for you": "等你", "provider": "provider", "model": "model",
+    // A refusal's card (ui/needs.js): what "allow" opens, why it cannot be allowed as it is, and what the hub said of an answer it did not take.
+    "Allow": "放行",
+    "The folder it read is too wide to open (the root, your home folder or above, or above this duty's own folder): the office proposes no rule that wide.": "它讀的資料夾範圍太大（根目錄、家目錄或更上層，或這個職務資料夾的上層），office 不建議開放這麼大的範圍。",
+    "Its path holds what a rule takes as a pattern (* ? [ ] and the like): the office cannot write a rule for that folder alone.": "它的路徑裡有規則會當成萬用字元的符號（* ? [ ] 等），office 寫不出只開放那個資料夾的規則。",
+    "Its path is not written out (~, a variable, or ..): the office cannot tell which folder it read.": "它的路徑沒有寫完整（用了 ~、變數或 ..），office 看不出它讀的是哪個資料夾。",
+    "No rule narrower than every shell command lets it through.": "沒有比「所有 shell 指令」更窄的規則能讓它通過。",
+    "This one has no rule to allow as it is. Write a rule and send it, for instance Read(//Users/you/folder/**).": "這張卡沒有可以直接放行的規則。請寫一條規則再送出，例如 Read(//Users/你/資料夾/**)。",
+    "is not a rule. A rule is written like Read(//folder/**), Bash(curl *) or WebSearch, one to a line.": "不是規則的寫法。規則要像 Read(//資料夾/**)、Bash(curl *) 或 WebSearch 這樣寫，一行一條。",
+    "no rule to allow: write one (as Claude Code names tools, for instance Bash(curl *))": "沒有可以放行的規則：請寫一條（用 Claude Code 的寫法，例如 Bash(curl *)）",
+    "that no longer waits for an answer": "這件事已經不在等你回答了", "that is no longer waiting": "這件事已經不在等了",
 
     // ---- statuses ----
     "free": "有空", "working": "工作中", "waiting in its terminal": "在終端機裡等你", "starting": "啟動中", "offline": "離線", "error": "錯誤",

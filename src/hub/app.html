@@ -93,6 +93,11 @@ textarea { resize: vertical; min-height: 40px; }
 .need .x.open { max-height: none; }
 .need .opts { display: flex; gap: 6px; flex-wrap: wrap; }
 .need .say { display: flex; gap: 6px; align-items: flex-end; }
+.need .rule { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--text); overflow-wrap: anywhere; }
+.need .rule.no { padding: 8px 10px; border-radius: 8px; background: var(--wait-card); border: 1px solid var(--wait-line); }
+.need .rule.no b { color: var(--wait); } .need .rule .bad { color: var(--wait); }
+.need .rule code { font: 12px/1.5 var(--mono); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+.need .fail { font-size: 12.5px; color: var(--wait); overflow-wrap: anywhere; }
 .need .say textarea { flex: 1; font-size: 13px; }
 .report { display: grid; grid-template-columns: 8px auto minmax(0, 1fr); gap: 2px 8px; align-items: start; padding: 8px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; width: 100%; color: inherit; font: inherit; }
 .report:hover, .report.on { background: var(--card2); }
@@ -413,6 +418,7 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
   .nav, .right { display: none; }
+  .toast { bottom: calc(76px + env(safe-area-inset-bottom)); } /* above the tab bar, never over it */
   .phead { display: flex; align-items: center; gap: 10px; padding: max(10px, env(safe-area-inset-top)) 16px 10px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 88%, transparent); }
   .app.reading { grid-template-columns: minmax(0, 1fr); } table.diff col.ln { width: 34px; } table.diff td.ln button { padding: 0 3px; font-size: 11px; }
   .setrow input.short { font-size: 16px; }
@@ -509,7 +515,7 @@ import { h, typingIn, enterToSend } from "/ui/dom.js";
 import { selectingIn } from "/ui/dom.js";
 import { tr } from "/ui/i18n.js";
 import { face, tagClass, platformTitle, PLATFORMS } from "/ui/avatar.js";
-import { kindOf, answerLabel, needTitle, clock, DANGER, URGENT } from "/ui/needs.js";
+import { kindOf, answerLabel, needTitle, clock, DANGER, URGENT, refusedSays, refusalText } from "/ui/needs.js";
 import { room, person, segments, led, tick } from "/ui/kit.js";
 import { library } from "/ui/library.js";
 import { duties, lastSaid, AGAIN } from "/ui/duties.js";
@@ -532,6 +538,7 @@ const EVERY = 3000, BEATS = 30, REPORTS = 30;
 const S = {
   tab: location.hash.slice(1).split("/")[0] || "board", state: null, needs: [], reports: [], unread: 0, more: false, extra: [], dealt: new Map(),
   error: null, signIn: false, quiet: false, open: new Set(), saying: new Set(), busy: null, lastOk: 0,
+  failed: new Map(), drafts: new Map(), // a card's answer the hub did not take: why, kept on the card with what was typed
   chat: { office: null, shown: 30 }, // the front desk's tab, narrower than wide: which office's talk, and how much of it
   unfolded: new Set(), // the requests of the conversation whose earlier news is opened (fold in ui/talk.js)
   focus: null, // { kind: "person", id, screen } | { kind: "report", id } | { kind: "plan", id, review, back }
@@ -637,7 +644,7 @@ async function api(path, body) {
   catch (e) { throw new Error(e?.name === "TimeoutError" ? "hub 沒有回應（20 秒）：再按一次" : `連不到 hub：${e?.message ?? e}`); }
   const j = await r.json().catch(() => ({}));
   if (r.status === 401) { S.signIn = true; render(); throw new Error("請先登入"); }
-  if (!r.ok) throw new Error(j.error || `hub 回了 ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(j.error || `hub 回了 ${r.status}`), j.why ? { why: j.why } : {});
   return j;
 }
 
@@ -763,9 +770,14 @@ async function putAway(n) {
 function needCard(n, { full = false } = {}) {
   const [label, cls] = kindOf(n);
   const isPlanClash = n.kind === "land" && (n.options?.includes("resolve") || /^(Resolving:|解衝突中：)/.test(n.title ?? ""));
-  const expanded = S.open.has(n.id) || isPlanClash, saying = S.saying.has(n.id) || full;
+  const expanded = S.open.has(n.id) || isPlanClash;
   const text = n.body ? [n.around?.[0], n.body, n.around?.[1]].filter(Boolean).join("\n\n") : n.text;
-  const area = h("textarea", { rows: 1, placeholder: n.kind === "plan" ? "退回的理由，或 gate: <指令>" : n.kind === "stuck" ? "告訴主管要怎麼處理" : "用你自己的話回答", "data-need": n.id });
+  // A refusal is answered by a rule, nothing else: what it offers and what it cannot is said in sight, not in its folded text.
+  const ref = n.kind === "refused" ? refusedSays(n) : null, failed = S.failed.get(n.id);
+  const area = h("textarea", { rows: 1, placeholder: n.kind === "plan" ? "退回的理由，或 gate: <指令>" : n.kind === "stuck" ? "告訴主管要怎麼處理" : ref ? "寫一條規則，例如 Read(//資料夾/**)" : "用你自己的話回答", "data-need": n.id, oninput: () => S.drafts.set(n.id, area.value) });
+  area.value = S.drafts.get(n.id) ?? "";
+  // With no rule to offer, the box to write one in is open from the start; so is one whose answer was not taken.
+  const saying = S.saying.has(n.id) || full || Boolean(ref?.blocked) || Boolean(failed && area.value);
   const send = async (answer) => {
     if (S.busy) return stillSending();
     // Deleting a branch is asked once more, in place: the first press only asks.
@@ -773,8 +785,9 @@ function needCard(n, { full = false } = {}) {
     S.sureDel = null;
     if (answer === "reject" && !area.value.trim()) { S.saying.add(n.id); render(); document.querySelector(`[data-need="${CSS.escape(n.id)}"]`)?.focus(); toast("退回要寫理由"); return; }
     S.busy = n.id; S.busyWith = answer;
-    try { render(); await api("/api/needs/answer", { id: n.id, text: answer === "reject" ? area.value.trim() : answer }); S.saying.delete(n.id); toast("送出了"); }
-    catch (e) { toast(e.message); }
+    try { render(); await api("/api/needs/answer", { id: n.id, text: answer === "reject" ? area.value.trim() : answer }); S.saying.delete(n.id); S.failed.delete(n.id); S.drafts.delete(n.id); toast("送出了"); }
+    // Not taken: why stays on the card, beside its buttons, with what was typed, until it is answered again.
+    catch (e) { S.failed.set(n.id, refusalText(e)); }
     finally { S.busy = null; S.busyWith = null; }
     await load();
   };
@@ -785,6 +798,12 @@ function needCard(n, { full = false } = {}) {
     h("div", { class: "t" }, needTitle(n)),
     text ? h("div", { class: `x${expanded || full ? " open" : ""}` }, n.body ? [n.around?.[0], md(n.body, { links: false }), n.around?.[1]] : text) : null,
     long && !full && !isPlanClash ? h("button", { class: "linkbtn", style: "align-self:flex-start", onclick: () => { expanded ? S.open.delete(n.id) : S.open.add(n.id); render(); } }, expanded ? "收起" : "看全部") : null,
+    ref?.blocked ? h("div", { class: "rule no", "data-norule": n.noRule ?? "none" }, h("b", {}, "這張不能直接放行"), h("span", {}, ref.why),
+      h("span", {}, "要讓它通過：在下面寫一條規則（例如 Read(//Users/你/資料夾/**)，只開放它需要的那個資料夾），或到這個職務的設定，加進「不用問就能用」。不需要的話按「忽略」，它會維持被擋。")) : null,
+    ref && !ref.blocked ? h("div", { class: "rule" },
+      ref.folders.length ? [h("span", {}, `放行只開放它的指令讀取${ref.folders.length > 1 ? "這幾個" : "這個"}資料夾（不能寫入）：`), ref.folders.map((d) => h("code", {}, d))] : null,
+      ref.others.length ? [h("span", {}, `放行會讓這個職務之後不用問就能用${ref.others.length > 1 ? "這幾條" : "這條"}規則：`), ref.others.map((r) => h("code", {}, r))] : null,
+      ref.short ? h("span", { class: "bad" }, `只放行上面的還不夠：${ref.why}`) : null) : null,
     // The answers to someone's question (or to a choice in their terminal) are sentences: one to a row.
     stacked && n.options?.length ? h("div", { class: "choices" }, n.options.map((o) => h("button", { class: "btn sm choice", disabled: S.busy === n.id, onclick: () => send(o) }, o))) : null,
     h("div", { class: "opts" },
@@ -796,6 +815,7 @@ function needCard(n, { full = false } = {}) {
       S.away === n.id ? [h("button", { class: "btn sm danger", disabled: !!S.busy, onclick: () => putAway(n) }, "不回答，收掉"), h("button", { class: "btn sm", onclick: () => { S.away = null; render(); } }, "取消")]
         : h("button", { class: "linkbtn", title: "收掉這張卡片，不回答", onclick: () => { S.away = n.id; render(); } }, "忽略"),
       !saying ? h("button", { class: "linkbtn", style: "margin-left:auto", onclick: () => { S.saying.add(n.id); render(); document.querySelector(`[data-need="${CSS.escape(n.id)}"]`)?.focus(); } }, "用自己的話") : null),
+    failed ? h("div", { class: "fail", role: "alert" }, failed) : null,
     saying ? h("div", { class: "say" }, area, h("button", { class: "btn sm", onclick: () => area.value.trim() && send(area.value.trim()) }, "送出")) : null);
 }
 
