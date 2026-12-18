@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeRepo, tmp } from "./repo.ts";
-import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, mergeInto, removeWorktree, repoOf, safeRef, unmerged } from "../src/hub/git.ts";
+import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, mergeInto, removeWorktree, removeWorktreeAsync, repoOf, safeRef, scratchWorktreeAsync, tryGit, unmerged } from "../src/hub/git.ts";
 
 test("repoOf: only a checkout with a commit counts; a subdirectory reports its prefix", () => {
   const plain = tmp();
@@ -71,4 +71,41 @@ test("mergeInto: fast-forward, a real merge and a conflict, without touching any
   assert.equal(headOf(root, "plan"), before, "a conflict changes nothing");
   assert.equal(readFileSync(join(c, "a.txt"), "utf8"), "c's idea of a\n");
   assert.deepEqual(unmerged(c), []);
+});
+
+test("scratchWorktreeAsync: a detached checkout at the ref, replacing what was there; the hub keeps answering while it is made and removed", async () => {
+  const root = makeRepo();
+  git(root, ["checkout", "-q", "-b", "work"]);
+  // enough files that checking out and deleting them takes a while
+  for (let i = 0; i < 3000; i++) writeFileSync(join(root, `f${i}.txt`), `${i}\n`);
+  const tip = commitAll(root, "many files")!;
+  git(root, ["checkout", "-q", "main"]);
+  const path = join(tmp("atrium-scratch-"), "gate-1");
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, "left-over"), "from before\n");
+
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 1);
+  const made = scratchWorktreeAsync(root, path, "work");
+  assert.ok(made instanceof Promise, "it returns at once");
+  const commit = await made;
+  const whileMaking = ticks;
+  assert.equal(commit, tip);
+  assert.equal(readFileSync(join(path, "f2999.txt"), "utf8"), "2999\n");
+  assert.equal(existsSync(join(path, "left-over")), false, "what was at the path is gone");
+  assert.equal(tryGit(path, ["symbolic-ref", "-q", "HEAD"]).ok, false, "detached: no branch is checked out there");
+  assert.equal(headOf(root), headOf(root, "main"), "the project's checkout did not move");
+
+  await removeWorktreeAsync(root, path);
+  clearInterval(timer);
+  assert.equal(existsSync(path), false);
+  assert.doesNotMatch(git(root, ["worktree", "list"]), /gate-1/);
+  assert.ok(whileMaking > 0 && ticks > whileMaking, `timers ran while git did (${whileMaking}, then ${ticks})`);
+});
+
+test("scratchWorktreeAsync: a ref that does not exist is an error, not a checkout", async () => {
+  const root = makeRepo();
+  const path = join(tmp("atrium-scratch-"), "gate-2");
+  await assert.rejects(scratchWorktreeAsync(root, path, "no-such-branch"), /git worktree failed/);
+  assert.equal(existsSync(join(path, "README.md")), false);
 });

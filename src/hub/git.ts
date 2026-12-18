@@ -1,8 +1,14 @@
 // The few git operations the hub needs to give every worker its own worktree and to
-// integrate finished work. All calls are synchronous: the hub is single-threaded, so
+// integrate finished work. Integration is synchronous: the hub is single-threaded, so
 // integrations are serialized for free (one car at a time, in merge-train terms).
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+// The throwaway checkouts a gate, a check or a review runs in are the exception
+// (scratchWorktreeAsync, removeWorktreeAsync): checking out and deleting a large project
+// (its node_modules or vendor after an install) takes seconds, during which a synchronous
+// call would stop the hub answering the pages, the terminals and the agents' office tools.
+// They touch only their own path, so nothing the hub decides waits on them.
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import { mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 
 export interface GitResult { ok: boolean; out: string; err: string }
@@ -14,6 +20,16 @@ export function tryGit(dir: string, args: string[]): GitResult {
   } catch (e: any) {
     return { ok: false, out: String(e.stdout ?? "").trim(), err: String(e.stderr ?? e.message).trim() };
   }
+}
+
+/** tryGit without stopping the hub while git runs. */
+export function tryGitAsync(dir: string, args: string[]): Promise<GitResult> {
+  return new Promise((done) => {
+    execFile("git", ["-C", dir, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (!err) return done({ ok: true, out: String(stdout).trim(), err: "" });
+      done({ ok: false, out: String(stdout ?? "").trim(), err: String(stderr || err.message).trim() });
+    });
+  });
 }
 
 export function git(dir: string, args: string[]): string {
@@ -48,14 +64,25 @@ export function removeWorktree(root: string, path: string): void {
   tryGit(root, ["worktree", "remove", "--force", path]);
 }
 
-/** A throwaway worktree of `root` at `path` with `ref` checked out detached; replaces whatever was at `path`. Returns its commit. */
-export function scratchWorktree(root: string, path: string, ref: string): string {
-  removeWorktree(root, path);
-  rmSync(path, { recursive: true, force: true });
-  tryGit(root, ["worktree", "prune"]);
-  mkdirSync(dirname(path), { recursive: true });
-  git(root, ["worktree", "add", "-f", "--detach", path, ref]);
-  return headOf(path);
+/** removeWorktree without stopping the hub: a checkout after an install can hold many thousand files. */
+export async function removeWorktreeAsync(root: string, path: string): Promise<void> {
+  await tryGitAsync(root, ["worktree", "remove", "--force", path]);
+}
+
+/**
+ * A throwaway worktree of `root` at `path` with `ref` checked out detached; replaces whatever was at `path`.
+ * Returns its commit. Asynchronous: the hub goes on answering while the old checkout is deleted and the new one written.
+ */
+export async function scratchWorktreeAsync(root: string, path: string, ref: string): Promise<string> {
+  await removeWorktreeAsync(root, path);
+  await rm(path, { recursive: true, force: true });
+  await tryGitAsync(root, ["worktree", "prune"]);
+  await mkdir(dirname(path), { recursive: true });
+  const add = await tryGitAsync(root, ["worktree", "add", "-f", "--detach", path, ref]);
+  if (!add.ok) throw new Error(`git worktree failed in ${root}: ${add.err || add.out}`);
+  const head = await tryGitAsync(path, ["rev-parse", "HEAD"]);
+  if (!head.ok) throw new Error(`git rev-parse failed in ${path}: ${head.err || head.out}`);
+  return head.out;
 }
 
 /**

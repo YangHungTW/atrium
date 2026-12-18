@@ -18,7 +18,7 @@ import { emitter } from "../adapters/jsonrpc.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
-import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, repoOf, safeRef, scratchWorktree, tryGit, unmerged, type GitResult } from "./git.ts";
+import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, removeWorktreeAsync, repoOf, safeRef, scratchWorktreeAsync, tryGit, unmerged, type GitResult } from "./git.ts";
 import { gateOutdated, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
@@ -2039,13 +2039,13 @@ export class Hub {
     if (started.queued) { delete started.queued; this.#keepVerify("branchChecks", key, started); this.#branchesMoved(); }
     let done: BranchCheck;
     try {
-      const commit = scratchWorktree(b.root, path, b.tip!);
+      const commit = await scratchWorktreeAsync(b.root, path, b.tip!);
       const r = await runCommand(command, path, { timeoutMs: this.#opts.gateTimeoutMs ?? 600_000 });
       done = { ...started, commit, status: r.exitCode === 0 ? "passed" : "failed", exitCode: r.exitCode, timedOut: r.timedOut, output: r.output.slice(-6000), endedAt: Date.now() };
     } catch (err: any) {
       done = { ...started, status: "failed", exitCode: null, output: `could not run it: ${err?.message ?? err}`, endedAt: Date.now() };
     } finally {
-      removeWorktree(b.root, path);
+      await removeWorktreeAsync(b.root, path);
       release();
       this.#checkingBranch = undefined;
     }
@@ -2075,7 +2075,7 @@ export class Hub {
       const no = this.#opts.unsupported?.[platform] ?? (!p.enabled ? `${PLATFORM_LABEL[platform]} is switched off in the office's settings` : !p.checker ? `${PLATFORM_LABEL[platform]} is not to be used for checks (the office's settings)` : await this.#cannotStart(platform, false));
       if (no) throw new Error(no);
       const path = join(root, `review-${createHash("sha1").update(key).digest("hex").slice(0, 10)}`);
-      scratchWorktree(b.root, path, b.tip!);
+      await scratchWorktreeAsync(b.root, path, b.tip!);
       const mergeBase = tryGit(b.root, ["merge-base", "HEAD", b.tip!]).out.trim() || "HEAD";
       const office = this.#offices.get(b.officeId);
       const e = await this.#hire({ platform, at: path, officeId: office?.id, reviews: { root: b.root, branch: b.branch, commit: b.tip!, path } });
@@ -2124,7 +2124,7 @@ export class Hub {
       console.error(`[review] ${r.branch}: ${e.name} says ${status}`);
     }
     if (this.#reviewingBranch === key) this.#reviewingBranch = undefined;
-    setTimeout(() => { void this.fire(e.id).catch(() => {}).finally(() => { removeWorktree(r.root, r.path); this.#branchesMoved(); }); }, 0);
+    setTimeout(() => { void this.fire(e.id).catch(() => {}).finally(() => removeWorktreeAsync(r.root, r.path).then(() => this.#branchesMoved())); }, 0);
   }
 
   /** The user sends a branch back to be fixed: what the check or the reviewer said goes to its worker (or its team, when the worker left). */
@@ -2926,13 +2926,13 @@ export class Hub {
       if (run?.queued) { delete run.queued; this.#savePlan(plan!); }
       if (!release) break;
       try {
-        const commit = path ? scratchWorktree(repo!.root, path, plan!.branch!) : undefined;
+        const commit = path ? await scratchWorktreeAsync(repo!.root, path, plan!.branch!) : undefined;
         const r = await runCommand(command, path ? join(path, repo!.prefix) : dir, { timeoutMs: this.#opts.gateTimeoutMs ?? 600_000, signal: opts.signal });
         if (opts.signal?.aborted) break;
         results.push({ dir, commit, ...r });
         if (r.exitCode !== 0) break;
       } finally {
-        if (path) removeWorktree(repo!.root, path);
+        if (path) await removeWorktreeAsync(repo!.root, path);
         release();
       }
     }
