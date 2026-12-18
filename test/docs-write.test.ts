@@ -251,6 +251,34 @@ test("the hook that fails refuses the write: the front desk, a lead and a post's
   assert.deepEqual(settingsOf(worker), { promptSuggestionEnabled: false, skillOverrides: { "auto-mode-setup": "off" }, permissions: { allow: ["mcp__office", "mcp__office__*"] } });
 });
 
+test("a post's holder reads its own documents folder with its commands: a Read rule for that folder alone, none when its path holds a pattern's characters", () => {
+  const dir = realpathSync(tmp("atrium-docs-read-")), docs = join(dir, "docs"), mine = join(docs, "市場"), others = join(docs, "其他"), own = join(dir, "posts", "ab12"), odd = join(dir, "odd[1]", "市場"), uploads = join(dir, "uploads");
+  for (const d of [mine, others, own, odd, uploads]) mkdirSync(d, { recursive: true });
+  const launch = (o: Partial<StartOptions>) => {
+    const args = vendorArgs("claude", tmp("atrium-docs-read-launch-"), { cwd: own, office: { ...office, role: "post" }, ...o });
+    return { allow: JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8")).permissions.allow as string[], tools: args[args.indexOf("--allowedTools") + 1].split(",") };
+  };
+  const reads = (list: string[]) => list.filter((r) => r.startsWith("Read("));
+  const post = launch({ allow: [`Edit(/${own}/**)`, "WebSearch"], readDirs: [uploads], writeDirs: [mine, own] });
+  assert.deepEqual(reads(post.allow), [`Read(/${uploads}/**)`, `Read(/${mine}/**)`], "what it is sent, and its own documents; where it works needs none");
+  assert.deepEqual(reads(post.tools), reads(post.allow), "said on the command line too, as the other read rules are");
+  for (const no of [others, `Read(/${docs}/**)`, `Read(/${dir}/**)`, `Read(/${join(dir, "posts")}/**)`]) assert.ok(!post.allow.some((r) => r.includes(no)), `not ${no}`);
+  // With its sandbox on: the same rule (measured: it is enough there too).
+  assert.deepEqual(reads(launch({ allow: ["WebSearch"], writeDirs: [mine, own], sandbox: { domains: [] } }).allow), [`Read(/${mine}/**)`]);
+  // A link to the folder: the rule names the folder itself.
+  symlinkSync(mine, join(dir, "link"));
+  assert.deepEqual(reads(launch({ allow: ["WebSearch"], writeDirs: [join(dir, "link"), own] }).allow), [`Read(/${mine}/**)`]);
+  // A path with what a rule takes as a pattern: no rule (it would open more than the folder).
+  for (const name of ["a*b", "a?b", "a[1]", "a]b"]) {
+    const d = join(dir, name, "市場");
+    mkdirSync(d, { recursive: true });
+    assert.deepEqual(reads(launch({ allow: ["WebSearch"], writeDirs: [d, own] }).allow), [], name);
+  }
+  // Not a post (a manager with its office's documents, a worker): as before.
+  assert.deepEqual(reads(launch({ readOnly: true, writeDirs: [mine], office: { ...office, role: "manager" } }).allow), []);
+  assert.deepEqual(reads(launch({ office: { ...office, role: "worker" } }).allow), []);
+});
+
 test("with folders of its own, a post's holder starts without the rules that write everywhere; they stay as the user wrote them, said to do nothing; without such folders nothing is taken out", async () => {
   const dir = tmp("atrium-docs-unscoped-"), docs = join(dir, "docs"), mine = join(docs, "市場"), own = join(dir, "post");
   for (const d of [mine, own]) mkdirSync(d, { recursive: true });
@@ -259,7 +287,7 @@ test("with folders of its own, a post's holder starts without the rules that wri
   for (const r of [`Edit(/${own}/**)`, "Write(//tmp/x/**)", "Edit(~/notes/*)", "Write(./a.md)", "Bash(python3 *)", "Bash(echo > Write)", "WebSearch", "Read", "WriteFile", "mcp__x__Write"]) assert.ok(!unscopedWrite(r), `${r} is kept`);
   const scoped = [`Edit(/${own}/**)`, `Write(/${own}/**)`], kept = ["WebSearch", "WebFetch", "Bash(curl *)", "Bash(python3 *)", "Edit(//tmp/x/**)"], user = [...kept.slice(0, 4), "Write", "Edit", "MultiEdit", "NotebookEdit", "Write(*)", kept[4]];
   const base = { cwd: own, office: { ...office, role: "post" as const } };
-  assert.deepEqual(allowOf({ ...base, allow: [...scoped, ...user], writeDirs: [mine, own] }), ["mcp__office", "mcp__office__*", ...scoped, ...kept], "only the rules that write everywhere are gone, the rest in the order they were");
+  assert.deepEqual(allowOf({ ...base, allow: [...scoped, ...user], writeDirs: [mine, own] }), ["mcp__office", "mcp__office__*", `Read(/${realpathSync(mine)}/**)`, ...scoped, ...kept], "only the rules that write everywhere are gone, the rest in the order they were");
   // No folder of its own (an office whose name makes none): what the user allowed is all there, as before.
   assert.deepEqual(allowOf({ ...base, allow: [...scoped, ...user] }), ["mcp__office", "mcp__office__*", ...scoped, ...user]);
   assert.deepEqual(allowOf({ ...base, allow: user, writeDirs: [] }), ["mcp__office", "mcp__office__*", ...user]);
@@ -280,7 +308,7 @@ test("with folders of its own, a post's holder starts without the rules that wri
   await tick();
   const started = adapters.at(-1)!.started!, post = () => hub.offices.find((o) => o.name === "市場")!;
   assert.deepEqual(started.writeDirs, [mine, hub.managerOf(post().id)!.cwd]);
-  assert.deepEqual(allowOf(started).filter((r) => !r.startsWith("mcp__office") && !r.includes(started.writeDirs![1])), ["WebSearch", "Bash(python3 *)"], "its holder: Bash(python3 *) as it was, no Write or Edit everywhere");
+  assert.deepEqual(allowOf(started).filter((r) => !r.startsWith("mcp__office") && !r.includes(started.writeDirs![1])), [`Read(/${realpathSync(mine)}/**)`, "WebSearch", "Bash(python3 *)"], "its holder: its own documents to read, Bash(python3 *) as it was, no Write or Edit everywhere");
   assert.deepEqual(allowOf(started).filter((r) => /^(Edit|Write)\(/.test(r)), [`Edit(/${started.writeDirs![1]}/**)`, `Write(/${started.writeDirs![1]}/**)`], "its post's own folder, by its rules as before");
   for (const p of [join(mine, "market.html"), join(started.writeDirs![1], "reported.md")]) assert.ok(allowed(started.writeDirs!, p), `the hook still lets it write ${p}`);
   assert.deepEqual(post().allow, wrote, "the post is as the user wrote it");

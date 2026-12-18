@@ -8,7 +8,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type {
   Account, AgentAdapter, AgentEvent, Attachment, Choice, Decision, Employee, GateRun, Limit, Meeting, PendingPermission, Plan, PlanItem, Platform, PublicAttachment, PublicPlan, PublicTask, Question, Role, Said, Settings, Spend, Task, Office, PlanEvent, PullRequest, Routine, RoutineLast, NotGiven, Skill, Referral, Refusal, Report, ReplyTo, Handoff, HandoffWhy } from "../core/types.ts";
 import { UploadError, type Uploads } from "./uploads.ts";
-import { ownReading, refusedIn, rulesFor, type Refused } from "./refused.ts";
+import { isRule, ownReading, refusedIn, RuleError, rulesFor, type Refused } from "./refused.ts";
 import { due, nextRun, parseWhen, whenText } from "./routines.ts";
 import { checkModel } from "./models.ts";
 import { modelMatches, signInNeeded, spent } from "./quota.ts";
@@ -442,8 +442,17 @@ export class Hub {
     this.#handoffs = opts.store.get<Handoff[]>("handoffs") ?? [];
     this.#answered = opts.store.get<Answered[]>("answered") ?? [];
     this.#via = new Map(Object.entries(opts.store.get<Record<string, string>>("deskVia") ?? {}));
-    this.#refusals = (opts.store.get<Refusal[]>("refusals") ?? []).filter((r) => !(opts.postsRoot && ownReading({ tool: r.tool, input: { command: r.show } }, join(opts.postsRoot, r.officeId))));
     for (const o of opts.store.get<Office[]>("offices") ?? []) if (o?.id && o.id !== MAIN_OFFICE) this.#offices.set(o.id, o);
+    // Kept from before: what only looked in the post's own folders (its notes, its documents) is nothing to
+    // decide by now, and a command that only reads, kept with no rule to offer, is read again for the folders it read.
+    this.#refusals = (opts.store.get<Refusal[]>("refusals") ?? []).flatMap((r) => {
+      if (!opts.postsRoot) return [r];
+      const cwd = join(opts.postsRoot, r.officeId), o = this.#offices.get(r.officeId), call = { tool: r.tool, input: { command: r.show } };
+      if (ownReading(call, [cwd, ...(opts.docsRoot && o ? [join(opts.docsRoot, o.name)] : [])])) return [];
+      if (r.tool !== "Bash" || r.rules.length || r.noRule) return [r];
+      const { rules, noRule } = rulesFor(call, { cwd }), missing = rules.filter((x) => !(o?.allow ?? []).includes(x));
+      return rules.length && !missing.length && !noRule ? [] : [{ ...r, rules: missing, ...(noRule ? { noRule } : {}) }];
+    });
     const main = opts.store.get<Office[]>("offices")?.find((o) => o?.id === MAIN_OFFICE);
     this.#offices.set(MAIN_OFFICE, { id: MAIN_OFFICE, name: main?.name ?? "Main", projects: [], ...(main?.lead ? { lead: main.lead } : {}) });
     this.#dismissed = new Set(opts.store.get<string[]>("dismissed") ?? []);
@@ -788,8 +797,10 @@ export class Hub {
       if (!next.standing) throw new Error("only a post has tools of its own to use without asking");
       if (!Array.isArray(input.allow)) throw new Error("allow must be a list of tool names");
       const allow = [...new Set(input.allow.map((x) => String(x).trim()).filter(Boolean))];
-      const bad = allow.find((x) => x.length > 200 || !/^[A-Za-z_][\p{L}\p{M}\p{N}\w .:*()/~=,@-]*$/u.test(x)); // a folder's name in any script: Edit(//…/docs/市場/**)
-      if (bad) throw new Error(`not a tool name: ${bad}`);
+      // A tool's bare name is taken when Claude Code has such a tool, when the post was refused that very tool, or when it was allowed before.
+      const named = new Set([...(was?.allow ?? []), ...this.#refusals.filter((r) => r.officeId === was?.id).map((r) => r.tool)]);
+      const bad = allow.find((x) => !isRule(x, named));
+      if (bad) throw new RuleError("not-a-rule", `not a tool name: ${bad}`);
       next.allow = allow.length ? allow.slice(0, 80) : undefined;
     }
     if (input.chrome !== undefined) {
@@ -3405,18 +3416,18 @@ export class Hub {
     let found: Refused[] = [];
     try { found = (this.#opts.refusedIn ?? refusedIn)(e.cwd, since); } catch { return; }
     if (!found.length) return;
-    const list = this.#refusals.slice();
+    const list = this.#refusals.slice(), docs = this.#docsDirOf(e);
     for (const f of found) {
-      const { rules, shaped, show } = rulesFor(f);
+      const { rules, shaped, show, noRule } = rulesFor(f, { cwd: e.cwd });
       // What is allowed by now and was refused only for its shape needs no answer from the user: the holder is told how to write it.
       const missing = rules.filter((x) => !(o.allow ?? []).includes(x));
-      if (rules.length && !missing.length) continue;
-      if (!rules.length && shaped) continue; // only reads, in a loop: nothing to allow
-      if (ownReading(f, e.cwd)) continue; // its own notes, which its file tools read without asking
+      if (rules.length && !missing.length && !noRule) continue;
+      if (!rules.length && shaped && !noRule) continue; // only reads, in a loop: nothing to allow
+      if (ownReading(f, [e.cwd, ...(docs ? [docs] : [])])) continue; // its own notes and documents, which it reads without asking
       const key = missing.join("\n") || show;
       const old = list.find((x) => x.officeId === o.id && (x.rules.join("\n") || x.show) === key);
-      if (old) Object.assign(old, { count: old.count + 1, at: f.at, by: e.name, show: show.slice(0, 1500), shaped });
-      else list.push({ id: randomUUID().slice(0, 8), officeId: o.id, tool: f.tool, show: show.slice(0, 1500), rules: missing, shaped, by: e.name, count: 1, at: f.at });
+      if (old) Object.assign(old, { count: old.count + 1, at: f.at, by: e.name, show: show.slice(0, 1500), shaped, noRule });
+      else list.push({ id: randomUUID().slice(0, 8), officeId: o.id, tool: f.tool, show: show.slice(0, 1500), rules: missing, shaped, ...(noRule ? { noRule } : {}), by: e.name, count: 1, at: f.at });
     }
     this.#keepRefusals(list.slice(-60));
   }
@@ -3431,7 +3442,7 @@ export class Hub {
     const o = this.#offices.get(r.officeId);
     if (!o) throw new Error("its office is gone");
     const add = (rules?.length ? rules : r.rules).map((x) => x.trim()).filter(Boolean);
-    if (!add.length) throw new Error("no rule to allow: write one (as Claude Code names tools, for instance Bash(curl *))");
+    if (!add.length) throw new RuleError("no-rule", "no rule to allow: write one (as Claude Code names tools, for instance Bash(curl *))");
     this.saveOffice({ id: o.id, allow: [...new Set([...(o.allow ?? []), ...add])] });
     // Whatever else these rules cover is settled with it.
     const has = new Set(this.#offices.get(o.id)!.allow ?? []);

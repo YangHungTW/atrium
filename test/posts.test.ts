@@ -395,6 +395,141 @@ test("what a post's holder was refused waits for the user, who allows it for the
   assert.ok(!hub.offices.find((o) => o.id === market.id)!.allow!.includes("mcp__gmail__gmail_send"));
 });
 
+test("a command that only reads, refused for a folder outside the post's own: the card offers a Read rule for each folder, or says why it can offer none", async () => {
+  const { rulesFor } = await import("../src/hub/refused.ts");
+  const { needs, answerNeed } = await import("../src/hub/needs.ts");
+  // Which rules: one per folder read outside where it works, none for its own folder, files by the folder they are in.
+  const where = { cwd: "/Users/u/atrium/data/posts/p1", home: "/Users/u" }, of = (command: string) => { const { rules, noRule } = rulesFor({ tool: "Bash", input: { command } }, where); return [rules, noRule]; };
+  assert.deepEqual(of("ls -t /Users/u/atrium/data/posts/p1 /Users/u/Atrium/docs/市場"), [["Read(//Users/u/Atrium/docs/市場/**)"], undefined]);
+  assert.deepEqual(of('grep -rl "半碼" /Users/u/Atrium/docs/市場 /Users/u/atrium/data/posts/p1'), [["Read(//Users/u/Atrium/docs/市場/**)"], undefined]);
+  assert.deepEqual(of("ls -t /Users/u/Atrium/docs/市場 /Users/u/shared/reports | sort"), [["Read(//Users/u/Atrium/docs/市場/**)", "Read(//Users/u/shared/reports/**)"], undefined], "two folders, two rules");
+  assert.deepEqual(of("cat '/Users/u/My Docs/a b.txt' 2>/dev/null | head -1"), [["Read(//Users/u/My Docs/**)"], undefined], "a file: the folder it is in");
+  assert.deepEqual(of("curl -s https://a.example/x | grep y /Users/u/shared/reports/a.html"), [["Bash(curl *)", "Read(//Users/u/shared/reports/**)"], undefined], "after the programs' rules");
+  assert.deepEqual(of("ls -la && grep -c x notes.md"), [[], undefined], "its own folder: nothing");
+  assert.deepEqual(of("grep x notes.md > /Users/u/shared/reports/out.txt"), [[], undefined], "written to, not read");
+  assert.deepEqual(of("echo /Users/u/shared/reports"), [[], undefined], "a word that looks like a path");
+  // Too wide, a pattern, or not written out: no Read rule at all, and why.
+  for (const c of ["ls /", "ls /etc", "ls /Users", "ls /Users/u", "cat /Users/u/notes.txt", "ls /Users/u/atrium/data/posts", "ls /Users/u/shared/reports /Users/u"]) assert.deepEqual(of(c), [[], "wide"], c);
+  for (const c of ["ls /Users/u/shared/*.md", "cat /Users/u/shared/a[1].md", "grep x /Users/u/shared/re?orts/a.md"]) assert.deepEqual(of(c), [[], "pattern"], c);
+  for (const c of ["cat ~/.ssh/id_rsa", "cat $HOME/x", "cat ../cd34/x", "ls ~"]) assert.deepEqual(of(c), [[], "unresolved"], c);
+  assert.deepEqual(of("curl -s https://a.example | grep y /etc/hosts"), [["Bash(curl *)"], "wide"], "the programs' rules stay, with why they are not enough");
+  assert.deepEqual(rulesFor({ tool: "Bash", input: { command: "ls /Users/u/shared/reports" } }), { rules: [], shaped: false, show: "ls /Users/u/shared/reports" }, "asked without where it ran: as before");
+
+  // In the hub: the card of each, and what allowing it does.
+  const store = new Store(":memory:"), dir = tmp("atrium-read-refused-"), root = join(dir, "p"), posts = join(dir, "posts"), docs = join(dir, "docs"), reports = join(dir, "shared", "reports"), other = join(dir, "shared", "other"), adapters: Fake[] = [];
+  for (const d of [root, reports, other]) mkdirSync(d, { recursive: true });
+  let refused: { tool: string; input: Record<string, unknown>; at: number }[] = [];
+  const hub = new Hub({ store, projectsRoot: root, postsRoot: posts, docsRoot: docs, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p: any) => { const a = new Fake(p); adapters.push(a); return a; }, refusedIn: () => refused });
+  hub.updateSettings({ taskTimeoutMin: 0 });
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  hub.createPost(desk.id, "Market", "Keep me up with the market.");
+  const market = () => hub.offices.find((o) => o.name === "Market")!;
+  hub.saveOffice({ id: market().id, allow: ["WebFetch"] });
+  const turn = async (list: typeof refused) => {
+    refused = list;
+    await hub.giveToPost(desk.id, "Market", "How is the market?");
+    await tick();
+    hub.answerUser(hub.managerOf(market().id)!.id, "Up.");
+    adapters.at(-1)!.finish();
+    await tick();
+  };
+  const cards = () => needs(hub).filter((n) => n.kind === "refused");
+  await turn([]);
+  const own = hub.managerOf(market().id)!.cwd;
+  await turn([
+    { tool: "Bash", input: { command: `ls -t ${own} ${join(docs, "Market")}` }, at: 1 },
+    { tool: "Bash", input: { command: `grep -rl x ${reports} ${own}` }, at: 2 },
+    { tool: "Bash", input: { command: `ls ${reports} ${other}` }, at: 3 },
+    { tool: "Bash", input: { command: "ls /etc" }, at: 4 },
+    { tool: "Bash", input: { command: `ls ${join(dir, "shared")}/*.md` }, at: 5 },
+  ]);
+  assert.deepEqual(hub.refusals.map((r) => [r.rules, r.noRule]), [[[`Read(/${reports}/**)`], undefined], [[`Read(/${reports}/**)`, `Read(/${other}/**)`], undefined], [[], "wide"], [[], "pattern"]], "its own folder and its own documents are nothing to decide");
+  const [one, two, wide, pattern] = cards();
+  assert.deepEqual([one.title, one.options, one.noRule], ["Market was refused: reading reports", ["allow"], undefined]);
+  assert.match(one.text, new RegExp(`  Read\\(/${reports.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/\\*\\*\\)\\n[\\s\\S]*A Read rule lets its commands read the files in that folder: nothing is written`));
+  assert.deepEqual([two.options, two.noRule], [["allow"], undefined]);
+  assert.deepEqual([wide.title, wide.options, wide.noRule], ["Market was refused: shell", [], "wide"]);
+  assert.match(wide.text, /too wide to open[\s\S]*It cannot be allowed as it is\. To let it through, write a Read rule yourself/);
+  assert.deepEqual([pattern.options, pattern.noRule], [[], "pattern"]);
+  assert.match(pattern.text, /holds what a rule takes as a pattern/);
+  // With none to offer, "allow" is refused with a why the page can tell apart, and nothing is allowed.
+  await assert.rejects(answerNeed(hub, wide.id, "allow"), (e: any) => e.why === "no-rule" && /no rule to allow/.test(e.message));
+  assert.deepEqual(market().allow, ["WebFetch"]);
+  // Allowed, the rule is the post's, and the card that needed it and one more keeps only what is missing.
+  await answerNeed(hub, one.id, "allow");
+  assert.deepEqual(market().allow, ["WebFetch", `Read(/${reports}/**)`]);
+  assert.deepEqual(cards().map((n) => n.id), [two.id, wide.id, pattern.id]);
+  await answerNeed(hub, two.id, "allow");
+  assert.deepEqual(market().allow, ["WebFetch", `Read(/${reports}/**)`, `Read(/${other}/**)`]);
+  // The same commands again: what is allowed by now comes up no more, what has no rule is counted.
+  await turn([{ tool: "Bash", input: { command: `ls ${reports} ${other}` }, at: 6 }, { tool: "Bash", input: { command: "ls /etc" }, at: 7 }]);
+  assert.deepEqual(hub.refusals.map((r) => [r.show, r.count]), [["ls /etc", 2], [`ls ${join(dir, "shared")}/*.md`, 1]]);
+
+  // Kept from before this was known (no rule, no why): read again when the hub starts; one about the post's own documents is gone.
+  const was = store.get<any[]>("refusals")!, old = (id: string, show: string) => ({ ...was[0], id, show, rules: [], noRule: undefined, count: 1 });
+  store.set("refusals", [old("docs", `ls -t ${own} ${join(docs, "Market")}`), old("read", `grep -rl x ${join(dir, "shared", "new")} ${own}`), old("home", "ls ~/Desktop"), old("known", `ls ${reports}`)]);
+  const again = new Hub({ store, projectsRoot: root, postsRoot: posts, docsRoot: docs, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p: any) => new Fake(p) });
+  assert.deepEqual(again.refusals.map((r) => [r.id, r.rules, r.noRule]), [["read", [`Read(/${join(dir, "shared", "new")}/**)`], undefined], ["home", [], "unresolved"]], "and one whose folder is allowed by now");
+});
+
+test("a rule for a post is a rule as Claude Code writes one: a word that is none is refused with a why, and allows nothing", async (t) => {
+  const { isRule, RuleError } = await import("../src/hub/refused.ts");
+  const { needs, answerNeed } = await import("../src/hub/needs.ts");
+  const { Login, SESSION_COOKIE } = await import("../src/hub/login.ts");
+  const { createHubHttpServer } = await import("../src/hub/server.ts");
+  const { Uploads } = await import("../src/hub/uploads.ts");
+  for (const r of ["WebSearch", "WebFetch", "Bash", "Read", "Write", "Edit", "Bash(curl *)", "Bash(curl -s http://127.0.0.1:3000/*)", "Bash(python3 *)", "Edit(//Users/u/Atrium/docs/市場/**)", "Read(//Users/u/My Docs/**)", "Write(./a.md)", "Edit(~/notes/*)",
+    "mcp__gmail__gmail_search", "mcp__gmail-personal__gmail_search", "mcp__gmail", "mcp__gmail__*", "mcp(office/*)", "command(*)", "write_file(*)"]) assert.ok(isRule(r), r);
+  for (const r of ["Retry", "retry", "allow", "ok", "Yes", "執行", "放行", "Bash()", "Bash(", "mcp__", "rm -rf; x", "&&", "Edit(//x/**); rm -rf /", `Bash(${"x".repeat(200)})`, ""]) assert.ok(!isRule(r), r);
+  assert.ok(isRule("Retry", new Set(["Retry"])), "named: what the post was refused, or was allowed before");
+
+  const store = new Store(":memory:"), dir = tmp("atrium-rule-"), root = join(dir, "p"), adapters: Fake[] = [];
+  mkdirSync(root);
+  let refused: { tool: string; input: Record<string, unknown>; at: number }[] = [];
+  const hub = new Hub({ store, projectsRoot: root, postsRoot: join(dir, "posts"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p: any) => { const a = new Fake(p); adapters.push(a); return a; }, refusedIn: () => refused });
+  hub.updateSettings({ taskTimeoutMin: 0 });
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  hub.createPost(desk.id, "Market", "Keep me up with the market.");
+  const market = () => hub.offices.find((o) => o.name === "Market")!;
+  hub.saveOffice({ id: market().id, allow: ["WebFetch"] });
+  refused = [{ tool: "Bash", input: { command: "jq . quotes.json" }, at: 1 }, { tool: "BrandNewTool", input: {}, at: 2 }];
+  await hub.giveToPost(desk.id, "Market", "How is the market?");
+  await tick();
+  hub.answerUser(hub.managerOf(market().id)!.id, "Up.");
+  adapters.at(-1)!.finish();
+  await tick();
+  const [jq, fresh] = needs(hub).filter((n) => n.kind === "refused");
+
+  // Over HTTP, as the page sends it: 400 with the why, and the list as it was.
+  const login = new Login(join(dir, "login.json"));
+  login.setPassword("correct horse battery");
+  const cookie = `${SESSION_COOKIE}=${login.signIn("correct horse battery", { here: true })}`, hosts = new Set<string>();
+  const server = createHubHttpServer({ hub, login, uploads: new Uploads({ dir: join(dir, "uploads"), store }), hosts, hubUrl: "http://127.0.0.1:0" });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const port = (server.address() as import("node:net").AddressInfo).port;
+  hosts.add(`127.0.0.1:${port}`);
+  t.after(() => new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); }));
+  const answer = async (id: string, text: string) => {
+    const r = await fetch(`http://127.0.0.1:${port}/api/needs/answer`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ id, text }) });
+    return [r.status, await r.json()];
+  };
+  for (const word of ["Retry", "Yes please", "執行"]) assert.deepEqual(await answer(jq.id, word), [400, { error: `not a tool name: ${word}`, why: "not-a-rule" }]);
+  assert.deepEqual([market().allow, needs(hub).filter((n) => n.kind === "refused").length], [["WebFetch"], 2], "nothing allowed, both still wait");
+  await assert.rejects(answerNeed(hub, jq.id, "Bash(jq *)\nRetry"), (e: any) => e instanceof RuleError && e.why === "not-a-rule", "one line that is none: none of them is taken");
+  assert.deepEqual(market().allow, ["WebFetch"]);
+  // A tool Claude Code got since this list was written is allowed from its own card.
+  assert.deepEqual(await answer(fresh.id, "allow"), [200, { ok: true }]);
+  assert.deepEqual(await answer(jq.id, "Bash(jq -r *)"), [200, { ok: true }]);
+  assert.deepEqual(market().allow, ["WebFetch", "BrandNewTool", "Bash(jq -r *)"]);
+  // The post's own settings take the same; a word kept from before stays through a change of something else, and of the list.
+  assert.throws(() => hub.saveOffice({ id: market().id, allow: ["WebFetch", "Retry"] }), (e: any) => e instanceof RuleError && e.why === "not-a-rule" && /not a tool name: Retry/.test(e.message));
+  store.set("offices", store.get<any[]>("offices")!.map((o) => (o.id === market().id ? { ...o, allow: ["WebFetch", "Retry"] } : o)));
+  const again = new Hub({ store, projectsRoot: root, postsRoot: join(dir, "posts"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p: any) => new Fake(p) });
+  assert.deepEqual(again.saveOffice({ id: market().id, goal: "Another goal." }).allow, ["WebFetch", "Retry"]);
+  assert.deepEqual(again.saveOffice({ id: market().id, allow: ["WebFetch", "Retry", "mcp__gmail-personal__gmail_search", "Read(//Users/u/shared/**)"] }).allow, ["WebFetch", "Retry", "mcp__gmail-personal__gmail_search", "Read(//Users/u/shared/**)"]);
+  assert.throws(() => again.saveOffice({ id: market().id, allow: ["WebFetch", "Again"] }), /not a tool name: Again/);
+});
+
 test("posts that belong together are duties of one office: each keeps its own goal, tools and routines", async () => {
   const { hub, adapters } = company();
   const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });

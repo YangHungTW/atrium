@@ -60,6 +60,13 @@ export interface Need {
   around?: [string, string];
   /** A worker's own branch to land (`branch:<root>\n<branch>`): where it is. */
   branch?: { root: string; branch: string };
+  /**
+   * A refusal: why a folder its command read can be given no rule, so that allowing what the card
+   * offers (or nothing, when it offers none) would not let it through. `wide`: the root, the home
+   * folder or above, or above the post's own folder; `pattern`: the path holds what a rule takes
+   * as a pattern; `unresolved`: the path is not written out (~, a variable, a way up).
+   */
+  noRule?: "wide" | "pattern" | "unresolved";
   /** A document shared for the user to look at (`doc:<root>\n<path>`): where it is, to open it. */
   doc?: { root: string; path: string };
 }
@@ -150,16 +157,34 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
   for (const r of hub.refusals) {
     const o = hub.offices.find((x) => x.id === r.officeId);
     if (!o) continue;
-    const what = r.tool === "Bash" ? (r.rules.length ? r.rules.map((x) => x.slice(5, -3)).join(", ") : "shell") : r.tool;
+    // A program by its name, a folder to read by its own name (the card's text has the whole path).
+    const named = (x: string) => x.startsWith("Read(") ? `${zh ? "讀取 " : "reading "}${x.slice(5, -4).split("/").pop()}` : x.slice(5, -3);
+    const what = r.tool === "Bash" ? (r.rules.length ? r.rules.map(named).join(", ") : "shell") : r.tool;
     const rules = r.rules.map((x) => `  ${x}`);
     // A program that runs whatever it is handed is every program: allowing it is allowing the whole shell.
-    const any = r.rules.map((x) => x.slice(5, -3)).filter((x) => /^(python[\d.]*|node|deno|bun|bash|sh|zsh|perl|ruby|osascript|env|xargs|eval|sudo)$/.test(x));
+    const any = r.rules.filter((x) => x.startsWith("Bash(")).map((x) => x.slice(5, -3)).filter((x) => /^(python[\d.]*|node|deno|bun|bash|sh|zsh|perl|ruby|osascript|env|xargs|eval|sudo)$/.test(x));
+    // Folders it may read with its commands: nothing is run by such a rule, and nothing written.
+    const reads = r.rules.filter((x) => x.startsWith("Read("));
+    const noRule = r.noRule && (zh ? {
+      wide: "這個指令只是讀取，但它讀的資料夾範圍太大（根目錄、家目錄或更上層，或這個職務資料夾的上層），office 不會建議開放這麼大的範圍。",
+      pattern: "這個指令只是讀取，但它讀的路徑含有規則會當成萬用字元的符號（* ? [ ] 等），office 寫不出只開放那個資料夾的規則。",
+      unresolved: "這個指令只是讀取，但它的路徑沒有寫完整（用了 ~、變數或 ..），office 看不出它讀的是哪個資料夾。",
+    } : {
+      wide: "The command only reads, but of a folder too wide to open (the root, your home folder or above, or above this post's own folder): the office proposes no rule that wide.",
+      pattern: "The command only reads, but its path holds what a rule takes as a pattern (* ? [ ] and the like): the office cannot write a rule for that folder alone.",
+      unresolved: "The command only reads, but its path is not written out (~, a variable, or ..): the office cannot tell which folder it read.",
+    })[r.noRule];
+    const none = noRule
+      ? [noRule, zh ? "這張卡不能直接放行。要讓它通過，自己寫一條讀取規則（例如 Read(//Users/你/某個資料夾/**)，只開放它需要的那個資料夾）；不需要就略過。" : "It cannot be allowed as it is. To let it through, write a Read rule yourself (for instance Read(//Users/you/a folder/**), for the one folder it needs); otherwise dismiss this.", ``]
+      : [zh ? `沒有比「所有 shell 指令」更窄的規則能讓它通過。要放行請自己寫一條規則（例如 Bash），但不建議。` : `No rule narrower than "every shell command" lets it through. To allow it, write a rule yourself (Bash, for instance); it is not advised.`, ``];
     out.push({
       id: `refused:${r.id}`, kind: "refused", title: zh ? `${o.name} 被擋：${what}` : `${o.name} was refused: ${what}`,
       text: clip(zh ? [
         `Atrium：${o.name} 的 ${r.by} 想執行下面這個，但你沒有允許過，所以被拒絕了（共 ${r.count} 次）。它沒有執行。`, ``,
         r.show, ``,
-        ...(r.rules.length ? [`放行的話，會把這${r.rules.length > 1 ? "幾" : ""}條規則加進 ${o.name} 的「不用問就能用」：`, ...rules, ``] : [`沒有比「所有 shell 指令」更窄的規則能讓它通過。要放行請自己寫一條規則（例如 Bash），但不建議。`, ``]),
+        ...(r.rules.length ? [`放行的話，會把這${r.rules.length > 1 ? "幾" : ""}條規則加進 ${o.name} 的「不用問就能用」：`, ...rules, ``] : none),
+        ...(r.rules.length && noRule ? [`注意：只放行上面的規則還不夠。${noRule}`, ``] : []),
+        ...(reads.length ? [`Read 規則只讓它的指令讀${reads.length > 1 ? "這幾個" : "那個"}資料夾裡的檔案，不能寫入，也不會多執行什麼。`, ``] : []),
         ...(r.shaped ? [`注意：這個指令是迴圈或巢狀寫法，就算放行了裡面的程式，這種寫法本身還是會被擋。負責人已被告知要一次寫一條單純的指令，放行後那樣寫就會通過。`, ``] : []),
         ...(any.length ? [`小心：${any.join("、")} 會執行交給它的任何程式碼，放行它等於放行所有指令。比較安全的做法是只放行其他幾條（把你要的規則自己寫在下面）。`, ``] : []),
         `放行之後，之後每一位負責人都能隨時執行它，包括它讀到的信件、訊息或網頁叫它這麼做的時候。能連網的程式（curl 等）可以把資料送出去。`,
@@ -167,13 +192,15 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
       ].join("\n") : [
         `Atrium: ${r.by} of ${o.name} tried the following and was refused, because you had not allowed it (${r.count} time(s)). It did not run.`, ``,
         r.show, ``,
-        ...(r.rules.length ? [`Allowing it adds ${r.rules.length > 1 ? "these rules" : "this rule"} to what ${o.name} may use without asking:`, ...rules, ``] : [`No rule narrower than "every shell command" lets it through. To allow it, write a rule yourself (Bash, for instance); it is not advised.`, ``]),
+        ...(r.rules.length ? [`Allowing it adds ${r.rules.length > 1 ? "these rules" : "this rule"} to what ${o.name} may use without asking:`, ...rules, ``] : none),
+        ...(r.rules.length && noRule ? [`Note: the rules above alone do not let it through. ${noRule}`, ``] : []),
+        ...(reads.length ? [`A Read rule lets its commands read the files in ${reads.length > 1 ? "those folders" : "that folder"}: nothing is written by it, and nothing more is run.`, ``] : []),
         ...(r.shaped ? [`Note: this command is a loop or nested, and that form stays refused even when its programs are allowed. The holder is told to write one plain command at a time, which then runs.`, ``] : []),
         ...(any.length ? [`Careful: ${any.join(", ")} runs whatever code it is handed, so allowing it allows every command. Safer: allow only the others (write the rules you want below).`, ``] : []),
         `Once allowed, every later holder of the post can run it at any time, also when a mail, a message or a page it reads tells it to. A program that reaches the network (curl and the like) can send data out.`,
         r.rules.length ? `Answer "allow" to allow the rules above, or write the rules you want instead (one per line, for instance Bash(curl -s https://example.com/*)) for something narrower; dismiss this to keep it refused. It holds from the next holder on.` : `Write the rules you want (one per line) to allow it, or dismiss this to keep it refused.`,
       ].join("\n")),
-      options: r.rules.length ? ["allow"] : [], office: o.name, since: r.at,
+      options: r.rules.length ? ["allow"] : [], office: o.name, since: r.at, ...(r.noRule ? { noRule: r.noRule } : {}),
     });
   }
   // Someone stuck at a question in their terminal: a choice read off their screen is answered from here (its key pressed there); anything else only in the terminal.

@@ -105,7 +105,13 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
     const mcp = join(dir, "mcp.json"), settings = join(dir, "settings.json");
     // Absolute path rules in Claude Code use a double leading slash: Read(//path/**).
     // Granted read-only across every role (worker, read-only desk/manager, and dontAsk post); never Edit/Write.
-    const readRules = readDirs.map((d) => `Read(/${d}/**)`);
+    // Whoever holds a post reads the folders it writes in with its commands too (ls, grep): without
+    // a rule, in dontAsk a command that only reads is refused for a folder that is not the one it
+    // works in, and the post's own documents were out of its reach (measured on 2.1.352, its
+    // sandbox on or off: the rule is enough). Those folders only, as the file system names them:
+    // never one above them, and none whose path holds what a rule takes as a pattern.
+    const own = canonical(opts.cwd), ownDirs = opts.allow ? writeDirs.map(canonical).filter((d) => d !== own && !RULE_SPECIAL.test(d)) : [];
+    const readRules = [...new Set([...readDirs, ...ownDirs])].map((d) => `Read(/${d}/**)`);
     // The only folders it writes in (its office's documents): told to the hook in a file beside
     // these settings, which the agent cannot write; the hook decides each write by them.
     const hookConfig = join(dir, "docs-hook.json");

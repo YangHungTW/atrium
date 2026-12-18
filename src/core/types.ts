@@ -873,6 +873,13 @@ export interface Refusal {
   rules: string[];
   /** A loop or the like: refused as a whole even when its programs are allowed. */
   shaped: boolean;
+  /**
+   * A command that only reads, of a folder that can be given no rule: `wide` (the root, the home
+   * folder or above, above its own folder), `pattern` (its path holds what a rule takes as a
+   * pattern), `unresolved` (not written out: ~, a variable, a way up). Allowing `rules` alone
+   * would not let it through.
+   */
+  noRule?: "wide" | "pattern" | "unresolved";
   /** Who tried last, how often it was tried, and when last. */
   by: string;
   count: number;

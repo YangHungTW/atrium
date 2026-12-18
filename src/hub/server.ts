@@ -19,6 +19,7 @@ import { homedir, hostname, networkInterfaces } from "node:os";
 import { DEFAULT_TRUST, Hub } from "./hub.ts";
 import { Store } from "./store.ts";
 import { defaultProjectsRoot, ProjectError } from "./projects.ts";
+import { RuleError } from "./refused.ts";
 import { loadPrices } from "./prices.ts";
 import { checkAccount, SIGN_IN } from "./accounts.ts";
 import { modelsOf } from "./models.ts";
@@ -1315,7 +1316,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         const status = e instanceof UploadError || e instanceof ProjectError ? e.status : 400;
         if (status === 408 || status === 413) res.setHeader("connection", "close");
         (res as ServerResponse & { refused?: string }).refused = String(e.message).slice(0, 300);
-        json(res, status, { error: e.message, ...(e instanceof ProjectError ? { why: e.why } : {}) });
+        json(res, status, { error: e.message, ...(e instanceof ProjectError || e instanceof RuleError ? { why: e.why } : {}) });
       }
     }
   });
