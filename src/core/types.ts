@@ -367,6 +367,14 @@ export interface PlanItem {
    * The user sees them when approving the plan; the worker and the check items get them.
    */
   accept?: string[];
+  /**
+   * What the item uses outside its own working directory that two cannot use at once, by name
+   * (a port, a local database, a simulator: "port:5173"). The office starts it only while no
+   * other item, of any plan, that names one of them is queued or running.
+   */
+  uses?: string[];
+  /** The names in `uses` another item held when this one was last looked at: why it has not started. */
+  waitsOn?: string[];
   status: PlanItemStatus;
   taskId?: string;
   summary?: string;

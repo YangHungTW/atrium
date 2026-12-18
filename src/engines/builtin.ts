@@ -25,6 +25,8 @@ export interface BuiltinHost extends Pick<Framework, "gate"> {
   attachmentsOf(taskId: string): Attachment[] | undefined;
   assign(input: { assigneeId: string; title: string; body: string; createdBy: string; planId?: string; itemId?: string; forTask: string | null; attachments?: Attachment[] }): Task;
   savePlan(plan: Plan): void;
+  /** Every plan the hub holds: what an item uses outside its directory is one for all of them. */
+  plans(): Plan[];
   remember(plan: Plan, what: PlanEvent["what"], item?: string, text?: string): void;
   /** New work on a plan whose pull request is open goes to that pull request (a git push: the hub's). */
   pushPr(plan: Plan): void;
@@ -58,6 +60,31 @@ export class BuiltinEngine {
   // item blocks its dependents; the manager hears once, when the whole plan is done or stuck.
 
   schedule(plan: Plan): void {
+    this.#advance(plan);
+    this.#wake(plan);
+  }
+
+  /**
+   * What `item` names in `uses` and another item, of any plan, holds now: queued or running
+   * (its command, when it has one, is run before it leaves "running").
+   */
+  #held(item: PlanItem): string[] {
+    if (!item.uses?.length) return [];
+    const taken = new Set(this.#host.plans().flatMap((p) => p.items).filter((i) => i !== item && (i.status === "queued" || i.status === "running")).flatMap((i) => i.uses ?? []));
+    return item.uses.filter((u) => taken.has(u));
+  }
+
+  /** After `plan` moved: the other plans with an item that waited for something in use get their turn. */
+  #waking = false;
+  #wake(plan: Plan): void {
+    if (this.#waking) return;
+    this.#waking = true;
+    try {
+      for (const p of this.#host.plans()) if (p !== plan && p.status === "running" && p.items.some((i) => i.status === "planned" && i.waitsOn?.length)) this.#advance(p);
+    } finally { this.#waking = false; }
+  }
+
+  #advance(plan: Plan): void {
     if (plan.status !== "running") return;
     const byId = new Map(plan.items.map((i) => [i.id, i]));
     let changed = true;
@@ -70,6 +97,10 @@ export class BuiltinEngine {
         const deps = item.dependsOn.map((d) => byId.get(d)!);
         if (deps.some((d) => FAILED.has(d.status))) { item.status = "blocked"; changed = true; continue; }
         if (!deps.every((d) => d.status === "done")) continue;
+        // Two items cannot both have the port, the database, the simulator: it waits for whoever has it.
+        const held = this.#held(item);
+        if (held.length) { item.waitsOn = held; continue; }
+        item.waitsOn = undefined;
         const to = this.#host.byName(item.to, plan);
         if (!to || to.role !== "worker") { item.status = "failed"; item.summary = `no worker named ${item.to}`; changed = true; continue; }
         plan.dirs ??= [];
@@ -140,6 +171,7 @@ export class BuiltinEngine {
     if (plan.gateRun?.status === "running") Object.assign(plan.gateRun, { status: "cancelled", endedAt: Date.now() });
     plan.status = "cancelled";
     this.#host.savePlan(plan);
+    this.#wake(plan);
     const m = this.#host.employee(plan.proposedBy);
     if (by === "user" && m) this.#host.assign({ assigneeId: m.id, title: `Plan "${plan.title}" cancelled`, createdBy: "hub", forTask: plan.forTask ?? null, body: `# Plan cancelled by the user\nPlan "${plan.title}" was stopped. Items still running will finish; nothing else from it will be assigned. Wait for the user's next instruction.` });
   }
@@ -314,6 +346,9 @@ export function itemBody(plan: Plan, item: PlanItem): string {
       : "",
     item.kind === "work" && item.verifyRun?.status === "failed"
       ? `IMPORTANT: your earlier work on this item is still here, but the office ran that command on it and it ${item.verifyRun.timedOut ? "was killed after the time limit" : `exited ${item.verifyRun.exitCode}`}. Fix the cause (not the command), run it until it exits 0, then report_done. Its output (last lines):\n${tail(item.verifyRun.output, 2000)}`
+      : "",
+    item.uses?.length
+      ? `For this item you have ${item.uses.join(", ")}: nobody else in the office uses ${item.uses.length > 1 ? "them" : "it"} until your turn ends. Use nothing of that kind that is not named here (another port, another database), and stop what you started on ${item.uses.length > 1 ? "them" : "it"} before you report_done.`
       : "",
     item.kind === "check" ? "Also check the change against the project's own rules: read what it has of CLAUDE.md, AGENTS.md, CONTRIBUTING.md and its lint or format configuration, run its lint command if it has one, and look at how the surrounding code is written. A change that breaks a stated rule, fails the lint or does not fit the code around it is a FAIL: name the rule and the place." : "",
     item.kind === "work" ? "Follow the project's own rules (CLAUDE.md, AGENTS.md, CONTRIBUTING.md, its lint and format configuration) and the style of the code around your change; the check reads the change against them." : "",

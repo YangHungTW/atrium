@@ -783,6 +783,31 @@ test("a check passes only with an explicit PASS: FAIL or no verdict fails the it
   assert.equal(passed.status, "done");
 });
 
+test("uses: an item that names what it needs outside its directory waits while another plan's item has it, and starts when that one ends", async () => {
+  const { hub, adapters } = makeHub();
+  const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });
+  const a = await hub.hire({ platform: "claude", cwd: "/tmp", name: "Mika" });
+  await hub.hire({ platform: "codex", cwd: "/tmp", name: "Jun" });
+  const [, mika, jun] = adapters;
+  hub.submitPlan(m.id, "Front", [{ id: "ui", to: "Mika", title: "Page", body: "p", accept: ["ok"], uses: [" Port:5173 ", "port:5173"] }]);
+  hub.submitPlan(m.id, "Back", [{ id: "api", to: "Jun", title: "Route", body: "r", accept: ["ok"], uses: "port:5173, DB:dev" }]);
+  const [front, back] = hub.snapshot().plans;
+  assert.deepEqual(front.items[0].uses, ["port:5173"], "one spelling, each name once");
+  assert.deepEqual(back.items[0].uses, ["port:5173", "db:dev"]);
+  hub.resolvePlan(front.id, true);
+  hub.resolvePlan(back.id, true);
+  assert.equal(front.items[0].status, "running");
+  assert.equal(back.items[0].status, "planned");
+  assert.deepEqual(back.items[0].waitsOn, ["port:5173"]);
+  assert.equal(jun.prompts.length, 0, "Jun is free, and still not started");
+  assert.match(mika.prompts[0], /For this item you have port:5173: nobody else in the office uses it/);
+  hub.reportDone(a.id, "page done"); mika.finish();
+  assert.equal(front.status, "done");
+  assert.equal(back.items[0].status, "running");
+  assert.equal(back.items[0].waitsOn, undefined);
+  assert.match(jun.prompts[0], /For this item you have port:5173, db:dev: nobody else in the office uses them/);
+});
+
 test("a check's first FAIL sends the work back to its author with the findings, and the check runs again; the manager hears only after a second FAIL", async () => {
   const { hub, adapters } = makeHub();
   const m = await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager", name: "Nadia" });

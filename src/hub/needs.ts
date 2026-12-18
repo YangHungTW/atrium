@@ -470,7 +470,7 @@ export function readPlanAnswer(text: string): { approved: boolean; gate?: string
 export function planCard(plan: Plan, names: (to: string) => string, zh = false): string {
   const items = plan.items.map((i) => {
     const deps = i.dependsOn.length ? (zh ? `（在 ${i.dependsOn.join("、")} 之後）` : ` (after ${i.dependsOn.join(", ")})`) : "";
-    const accept = [...(i.accept ?? []).map((a) => `    ✓ ${a}`), ...(i.verify ? [`    $ ${i.verify}`] : [])].join("\n");
+    const accept = [...(i.accept ?? []).map((a) => `    ✓ ${a}`), ...(i.verify ? [`    $ ${i.verify}`] : []), ...(i.uses?.length ? [zh ? `    ⇄ 獨占：${i.uses.join("、")}` : `    ⇄ alone on: ${i.uses.join(", ")}`] : [])].join("\n");
     return `• ${i.id}${i.kind === "check" ? (zh ? " [檢查]" : " [check]") : ""} → ${names(i.to)}: ${i.title}${deps}${accept ? `\n${accept}` : ""}`;
   });
   if (zh) return clip([

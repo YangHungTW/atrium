@@ -36,6 +36,7 @@ function host(over: Partial<BuiltinHost> & { workers?: Employee[]; exits?: Recor
       if (queued) queued.status = "queued";
       return { id: `t${did.assigned.length}` } as never; },
     savePlan: () => { did.saved++; },
+    plans: () => plans,
     remember: (_p, what, i) => { did.remembered.push(`${what}:${i ?? ""}`); },
     pushPr: () => { did.pushed++; },
     cancelQueued: (p) => { did.cancelledTasks.push(p.id); },
@@ -58,6 +59,43 @@ test("the flow is in src/engines/builtin.ts; git and gh stay in the hub", () => 
   assert.match(hub, /^ {2}#schedule\(plan: Plan\): void \{\n {4}this\.#flow\(plan\)\.schedule\(plan\);\n {2}\}$/m, "the hub only hands scheduling to the engine");
   for (const name of ["landPlan(", "openPr(", "#pushPr(", "mergePr(", "followPrs(", "landDesk(", "#integrate("]) assert.ok(hub.includes(`  ${name}`), `${name} stays in the hub`);
   assert.doesNotMatch(builtin, /from "\.\.\/hub\/(git|gate)\.ts"|from "node:child_process"|tryGit|scratchWorktree|runCommand|#gh\(/, "the engine runs no git, gh or command itself");
+});
+
+test("items that use the same thing outside their directories run one at a time, across plans; the one that waited starts when it is free", () => {
+  const { engine, did, track } = host();
+  const first = track(plan([item("a", { uses: ["port:5173"] }), item("b", { uses: ["port:5173", "db:dev"], to: "Bob" }), item("c", { uses: ["db:test"], to: "Bob" })]));
+  const other = track(plan([item("x", { uses: ["db:dev"] }), item("y", { uses: ["port:5173"] })], { id: "p2" }));
+  engine.schedule(first);
+  assert.deepEqual(did.assigned.map((a) => a.itemId), ["a", "c"], "b waits for a's port; c uses something else");
+  assert.deepEqual(first.items[1].waitsOn, ["port:5173"]);
+  engine.schedule(other);
+  assert.deepEqual(did.assigned.map((a) => a.itemId), ["a", "c", "x"], "x has the database nobody holds; y waits for the port, which another plan's item has");
+  assert.deepEqual(other.items[1].waitsOn, ["port:5173"]);
+  assert.match(did.assigned[0].body, /For this item you have port:5173: nobody else in the office uses it until your turn ends/);
+
+  // a ends: the port is free, but b also needs the database x holds; y, in the other plan, gets the port.
+  first.items[0].status = "done";
+  engine.schedule(first);
+  assert.deepEqual(did.assigned.map((a) => a.itemId), ["a", "c", "x", "y"]);
+  assert.deepEqual(first.items[1].waitsOn, ["db:dev"], "as it was when b was looked at: an item starts only when all it names is free, and holds nothing while it waits");
+  assert.equal(other.items[1].waitsOn, undefined);
+
+  // Both end: b starts, woken by the other plan's move.
+  other.items[0].status = "done";
+  other.items[1].status = "done";
+  engine.schedule(other);
+  assert.deepEqual(did.assigned.map((a) => a.itemId).filter(Boolean), ["a", "c", "x", "y", "b"]);
+  assert.equal(first.items[1].waitsOn, undefined);
+  assert.equal(other.status, "done");
+
+  // A cancelled plan gives back what its waiting items were to use.
+  const held = track(plan([item("h", { uses: ["sim"] })], { id: "p3" })), waits = track(plan([item("w", { uses: ["sim"] })], { id: "p4" }));
+  engine.schedule(held);
+  engine.schedule(waits);
+  assert.deepEqual(waits.items[0].waitsOn, ["sim"]);
+  held.items[0].status = "planned"; // as the hub's cancelQueued leaves a queued item for cancelPlan
+  engine.cancelPlan(held, "manager");
+  assert.equal(waits.items[0].status, "queued");
 });
 
 test("schedule assigns what is ready, up to the cap; a failure blocks what rests on it; the manager hears once", () => {

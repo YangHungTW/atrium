@@ -61,6 +61,8 @@ test("verify: the hub runs the item's command when the turn ends; only exit 0 ma
   const plan = hub.snapshot().plans[0];
   assert.equal(plan.items[0].verify, "test -f notes.md");
   assert.match(planCard(plan, (n) => n), /✓ notes\.md exists\n    \$ test -f notes\.md\n[\s\S]*commands the office runs itself/);
+  assert.match(planCard({ ...plan, items: [{ ...plan.items[0], uses: ["port:5173", "db:dev"] }] }, (n) => n), /\$ test -f notes\.md\n    ⇄ alone on: port:5173, db:dev\n/);
+  assert.match(planCard({ ...plan, items: [{ ...plan.items[0], uses: ["port:5173"] }] }, (n) => n, true), /⇄ 獨占：port:5173\n/);
   hub.resolvePlan(plan.id, true);
   assert.match(mika.prompts[0], /the office itself runs `test -f notes\.md` in your working directory, and the item is done only if it exits 0/);
 

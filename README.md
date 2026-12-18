@@ -201,6 +201,12 @@ dependents, the coordinator hears once):
 - Every item has an `id`, a worker, and `depends_on` (other item ids). An item is assigned as
   soon as all its dependencies are `done`; independent items run in parallel, at most 4 of
   one plan in flight at a time.
+- An item may say what it `uses` outside its own directory that two cannot have at once
+  (`uses: ["port:5173"]`, `["db:dev"]`, `["ios-simulator"]`). Every worker has its own copy of
+  the files, but they share the computer: such an item starts only while no other item, of
+  any plan, that names one of the same things is queued or running, and it is told what it
+  has. The names are the manager's and are compared as written (lower case); you see them on
+  the plan before you approve it. The plan's gate takes no part in this.
 - Only `done` satisfies a dependency. A `failed` (or cancelled) item marks everything
   downstream `blocked`; items that do not depend on it keep going.
 - An item with `check: true` is a checkpoint: its body says what to verify and the worker is
