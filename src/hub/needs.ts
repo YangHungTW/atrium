@@ -2,8 +2,9 @@
 // a finished plan to land, a worker's question, an agent stuck at a question in its terminal.
 // The Herdr app's Atrium mod reads it from the hub and posts the answers back. Nothing is
 // kept here: the list is read off the hub.
-import { handoffWhyText, type Hub } from "./hub.ts";
-import type { HandoffWhy, Plan, ReminderSettings } from "../core/types.ts";
+import { handoffWhyText, type Hold, type Hub } from "./hub.ts";
+import { PLATFORM_LABEL } from "./persona.ts";
+import type { Employee, HandoffWhy, Plan, ReminderSettings } from "../core/types.ts";
 import { gateOutdated, nothingToLand } from "./review.ts";
 import { testNote, testsWeakened } from "./verify.ts";
 import type { DeskBranch } from "./hub.ts";
@@ -33,7 +34,7 @@ function proofLines(b: DeskBranch, zh: boolean): string[] {
 export interface Need {
   /** `plan:<id>`, `land:<id>`, `question:<id>` or `waiting:<employee id>:<since>`. */
   id: string;
-  kind: "plan" | "land" | "question" | "waiting" | "stuck" | "pr" | "setup" | "referral" | "refused" | "doc" | "branch";
+  kind: "plan" | "land" | "question" | "waiting" | "stuck" | "pr" | "setup" | "referral" | "refused" | "doc" | "branch" | "held";
   /** One line for a list. */
   title: string;
   /** All of it, for the user to decide on. */
@@ -188,6 +189,17 @@ export function needs(hub: Hub, now = Date.now()): Need[] {
       text: zh ? `${w.employee.name} 已經在終端機裡等了 ${Math.max(1, Math.round((now - w.since) / 60_000))} 分鐘${task ? `，正在做「${task.title}」` : ""}。這是只有你能在那裡回答的問題（權限、選擇）：打開它的終端機回答。在那之前它的工作不會往下走。` : `${w.employee.name} has been waiting for an answer in its terminal for ${Math.max(1, Math.round((now - w.since) / 60_000))} min${task ? `, on "${task.title}"` : ""}. It is a question only you can answer there (a permission, a choice): open its tab and answer it. Nothing else of its work moves until then.`,
       options: [], office: hub.officeName(w.employee), since: w.since,
       }),
+    });
+  }
+  // Work that waits only because of the user's own limits: at once when its platform is switched off (it never
+  // starts until the user changes that), after HELD_ALERT_MIN when a limit on how much runs at once holds it.
+  for (const h of hub.held()) {
+    if (h.hold.why !== "off" && now - h.since < HELD_ALERT_MIN * 60_000) continue;
+    out.push({
+      id: `held:${h.employee.id}:${h.task.id}:${h.hold.why}`, kind: "held",
+      title: zh ? `${h.employee.name} 的工作沒有開始` : `${h.employee.name}'s work has not started`,
+      text: heldCard(h.employee.name, h.employee.platform, h.task.title, h.hold, Math.max(1, Math.round((now - h.since) / 60_000)), zh),
+      options: [], office: hub.officeName(h.employee), since: h.since,
     });
   }
   // A manager whose office has no projects can hire nobody and plan nothing, and would not say so by itself.
@@ -404,12 +416,31 @@ export async function answerNeed(hub: Hub, id: string, text: string): Promise<vo
     hub.docs.seen(root, path);
   } else if (need.kind === "setup") {
     throw new Error("give the office its projects in its settings: there is nothing to answer here");
+  } else if (need.kind === "held") {
+    throw new Error("change the limit or switch the platform on in the settings, or dismiss this: there is nothing to answer here");
   } else if (need.kind === "waiting") {
     if (!need.options.length) throw new Error("answer it in the agent's own terminal: the office read no choice off its screen");
     await hub.pressChoice(ref.slice(0, ref.lastIndexOf(":")), text);
   } else {
     await hub.reply(ref, text, "user");
   }
+}
+
+/** How long work may wait behind a limit on how much runs at once before the user hears of it (a platform switched off: at once). */
+export const HELD_ALERT_MIN = 30;
+
+/** What a held card says: whose work, why it does not start, for how long, and the setting that lets it go. */
+export function heldCard(who: string, platform: Employee["platform"], task: string, hold: Hold, minutes: number, zh = false): string {
+  const label = PLATFORM_LABEL[platform];
+  if (hold.why === "off") return zh
+    ? `${who} 有工作在排隊（「${task}」），但 ${label} 在設定裡被關掉了，所以不會開始，已經等了 ${minutes} 分鐘。在設定裡打開 ${label}，或把這件工作交給別人。`
+    : `${who} has work queued ("${task}"), but ${label} is switched off in the settings, so it will not start; it has waited ${minutes} min. Switch ${label} on in the settings, or give the work to someone else.`;
+  const which = zh
+    ? { office: `整個 office 同時最多 ${hold.limit} 個`, platform: `${label} 同時最多 ${hold.limit} 個`, share: `這間辦公室同時最多 ${hold.limit} 個` }[hold.why]
+    : { office: `at most ${hold.limit} at once in the whole office`, platform: `at most ${hold.limit} at once on ${label}`, share: `at most ${hold.limit} at once for this office` }[hold.why];
+  return zh
+    ? `${who} 的工作（「${task}」）已經排隊 ${minutes} 分鐘，因為同時進行的工作到了上限（${which}）。等前面的做完它就會開始；不想等的話，在設定裡調高上限。`
+    : `${who}'s work ("${task}") has been queued for ${minutes} min because a limit on how much runs at once is reached (${which}). It starts when work ahead of it ends; raise the limit in the settings not to wait.`;
 }
 
 // ---- what a plan looks like to the user, and what their answer means ----------------------

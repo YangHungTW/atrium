@@ -47,7 +47,7 @@ const read = async (url) => {
 /** The office page, at one of its tabs: "needs" (what waits), "set" (the settings, the offices, hiring). */
 const officePage = (hub, tab) => `${hub}/app#${tab}`;
 
-const KIND = { plan: "PLAN", land: "LAND", question: "ASKS", waiting: "WAITS", stuck: "STUCK", pr: "PR", setup: "SET UP", referral: "PASS ON", refused: "REFUSED" };
+const KIND = { plan: "PLAN", land: "LAND", question: "ASKS", waiting: "WAITS", stuck: "STUCK", pr: "PR", setup: "SET UP", referral: "PASS ON", refused: "REFUSED", held: "HELD" };
 const PLATFORMS = ["claude", "codex", "agy", "pi"];
 const ROLES = ["manager", "worker", "checker"];
 
