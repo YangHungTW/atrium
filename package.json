@@ -9,7 +9,7 @@
     "prestart": "node scripts/check-node.mjs",
     "start": "node src/hub/server.ts",
     "pretest": "node scripts/check-node.mjs",
-    "test": "node --test --test-timeout=300000 \"test/**/*.test.ts\""
+    "test": "node scripts/test.mjs"
   },
   "license": "MIT"
 }

@@ -1,0 +1,300 @@
+// What the browser tests (test/e2e-*.test.ts) share: a real hub in this process (fake agents, throwaway
+// data, a port the system gives, so no two files meet and none is the office's 4800), the browser,
+// signing in, opening the page, and how the page's parts are found.
+//
+// The browser is the office's own Playwright (data/tools/playwright of this install, found through
+// git even from a worktree) driving Chrome, or its own Chromium.
+//
+// Environment:
+//   ATRIUM_E2E_PAGE   the path of the page under test on the test hub (default /app). A page served
+//                     at another path that keeps the same names is given the same tests unchanged;
+//                     a path the hub does not serve fails every test that opens it.
+//   ATRIUM_E2E=require, or CI set (not 0 or false): no Playwright on this computer is a failure.
+//                     With neither, the tests are skipped and say how to make them run.
+//   ATRIUM_PLAYWRIGHT a playwright-core folder to use instead; when set, it is the only place looked in.
+import { after, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Hub } from "../src/hub/hub.ts";
+import { Store } from "../src/hub/store.ts";
+import { Login } from "../src/hub/login.ts";
+import { Uploads } from "../src/hub/uploads.ts";
+import { Terminals } from "../src/hub/term.ts";
+import { createHubHttpServer } from "../src/hub/server.ts";
+import { Secrets } from "../src/hub/secrets.ts";
+import { OAuth, callbackUrls } from "../src/hub/oauth.ts";
+import { Google } from "../src/hub/google.ts";
+import { Connections, type Kind } from "../src/hub/connect.ts";
+import { emitter } from "../src/adapters/jsonrpc.ts";
+import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
+import { git } from "../src/hub/git.ts";
+import { tmp } from "./repo.ts";
+
+/** The path of the page under test (ATRIUM_E2E_PAGE), /app unless said. */
+export const PAGE = process.env.ATRIUM_E2E_PAGE || "/app";
+
+/** playwright-core of this install: the office's own copy, in the checkout this worktree belongs to; or ATRIUM_PLAYWRIGHT's, and then no other. */
+function playwright(): any {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const tries = [process.env.ATRIUM_PLAYWRIGHT];
+  if (!process.env.ATRIUM_PLAYWRIGHT) {
+    tries.push(join(here, "..", "data", "tools", "playwright", "node_modules", "playwright-core"));
+    try {
+      const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: here, encoding: "utf8" }).trim();
+      tries.push(join(dirname(common), "data", "tools", "playwright", "node_modules", "playwright-core"));
+    } catch {}
+  }
+  for (const p of tries) if (p && existsSync(join(p, "package.json"))) return createRequire(join(p, "package.json"))(resolve(p));
+  return undefined;
+}
+
+export class Fake implements AgentAdapter {
+  platform: Platform;
+  events = emitter<AgentEvent>();
+  #attach?: () => { argv: string[]; env: Record<string, string> };
+  constructor(platform: Platform, attach?: () => { argv: string[]; env: Record<string, string> }) { this.platform = platform; this.#attach = attach; }
+  on(l: (e: AgentEvent) => void) { return this.events.on(l); }
+  async start() { this.events.emit({ type: "status", status: "idle" }); }
+  async prompt() { this.events.emit({ type: "status", status: "working" }); }
+  async interrupt() {}
+  answer() {}
+  attach() { return this.#attach?.(); }
+  async stop() {}
+  finish() { this.events.emit({ type: "done", stopReason: "end_turn" }); this.events.emit({ type: "status", status: "idle" }); }
+}
+
+const PASSWORD = "test-password-1";
+
+/** A small MCP server for a connection: it says its tools after `listMs` (a restart is seen going), reads mail, could send it. */
+export function mcpServer(dir: string, listMs: number): string {
+  const file = join(dir, "mcp.mjs");
+  writeFileSync(file, `
+import { createInterface } from "node:readline";
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.id === undefined) return;
+  if (m.method === "initialize") return out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "0" } } });
+  if (m.method === "tools/list") return setTimeout(() => out({ jsonrpc: "2.0", id: m.id, result: { tools: [
+    { name: "mail_search", description: "Find mail.", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+    { name: "mail_send", description: "Send a mail.", inputSchema: { type: "object" } },
+  ] } }), ${listMs});
+  if (m.method === "tools/call") return out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "ok" }] } });
+});
+`);
+  return file;
+}
+
+/**
+ * A hub with a project whose worker left a branch waiting, a routine's report that wants an answer, and nothing else.
+ * `desk`: also a request the front desk answered three times since. `stale.now`: whether its code changed on disk since it started.
+ * `refused`: also a post (市場) whose holder was refused three commands: one with a folder to read, one with no rule to offer, one whose rules are not enough.
+ */
+export async function office(opts: { liveTerm?: boolean; noKai?: boolean; conns?: boolean; google?: boolean; desk?: boolean; stale?: { now: boolean }; refused?: boolean } = {}) {
+  const dir = tmp("atrium-e2e-"), projects = join(dir, "p"), shop = join(projects, "shop");
+  mkdirSync(shop, { recursive: true });
+  const g = (...args: string[]) => git(shop, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+  g("init", "-q", "-b", "main");
+  writeFileSync(join(shop, "a.txt"), "1\n"); g("add", "-A"); g("commit", "-qm", "one");
+  if (!opts.noKai) {
+    g("checkout", "-qb", "atrium/desk-kai-11112222"); writeFileSync(join(shop, "b.txt"), "kai\n"); g("add", "-A"); g("commit", "-qm", "Kai's old idea");
+    g("checkout", "-q", "main");
+  }
+  const store = new Store(join(dir, "a.sqlite")), now = Date.now();
+  store.saveTask({
+    id: "r1", title: "Routine: 看信", body: "b", createdBy: "routine", status: "done", assigneeId: "gone", assigneeName: "Yusuf", assigneeRole: "post", cwd: "/",
+    createdAt: now - 60_000, updatedAt: now - 50_000, summary: "三封新信", report: { routineId: "r1", from: "信箱", summary: "房東問續約", tags: ["信箱"], needs: "回覆房東續約日期" },
+  } as any);
+  if (opts.desk) {
+    const desk = { status: "done", assigneeId: "gone-desk", assigneeName: "Dana", assigneeRole: "desk", officeId: "main", cwd: "/" };
+    store.saveTask({ ...desk, id: "q1", title: "修購物車", body: "# Instruction from the user\n修購物車", createdBy: "user", createdAt: now - 40_000, updatedAt: now - 39_000, summary: "交給店的團隊了" } as any);
+    for (const [i, said] of ["還在查", "找到原因了", "修好了，到待辦合併"].entries())
+      store.saveTask({ ...desk, id: `f${i}`, title: `Answer: ${i}`, body: "b", createdBy: "hub", forTask: "q1", createdAt: now - 30_000 + i * 1000, updatedAt: now - 29_500 + i * 1000, summary: said } as any);
+  }
+  if (opts.liveTerm) {
+    store.saveEmployee({
+      id: "e-menu", name: "Menu", role: "desk", gender: "female", seed: "menu", platform: "claude",
+      status: "idle", cwd: shop, officeId: "main", createdAt: now - 60_000, updatedAt: now - 60_000,
+    });
+  }
+  const menuAttach = opts.liveTerm
+    ? () => ({ argv: ["/bin/sh", "-c", 'printf "Choose an option:\\r\\n  1. Option A\\r\\n  2. Option B\\r\\n  3. Option C\\r\\n> "; exec cat'], env: {} })
+    : undefined;
+  if (opts.refused) {
+    const was = { officeId: "p1", tool: "Bash", shaped: false, by: "Yusuf", count: 1 };
+    store.set("offices", [{ id: "g1", name: "助理", projects: [], group: true }, { id: "p1", name: "市場", projects: [], standing: true, within: "g1", goal: "掌握市場脈動", allow: ["WebSearch"] }]);
+    store.set("refusals", [
+      { ...was, id: "aaaa1111", show: "ls -t /Users/u/shared/reports", rules: ["Read(//Users/u/shared/reports/**)"], at: now - 3 * 3600_000 },
+      { ...was, id: "bbbb2222", show: 'grep -rl "半碼" /etc', rules: [], noRule: "wide", at: now - 2 * 3600_000 },
+      { ...was, id: "cccc3333", show: "curl -s https://a.example/q | jq . /Users/u/shared/*.json", rules: ["Bash(curl *)", "Bash(jq *)"], noRule: "pattern", at: now - 3600_000 },
+    ]);
+  }
+  const uploads = new Uploads({ dir: join(dir, "up"), store });
+  const terminals = new Terminals();
+  const adapters: Fake[] = [];
+  const hub = new Hub({ store, uploads, projectsRoot: projects, worktreeRoot: join(dir, "wt"), postsRoot: join(dir, "posts"), docsRoot: join(dir, "docs"), hubUrl: "http://x", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p, menuAttach); adapters.push(a); return a; } });
+  await hub.restore();
+  hub.saveOffice({ name: "Shop", projects: ["shop"] });
+  hub.updateSettings({ language: "zh-TW" });
+  const login = new Login(join(dir, "login.json"));
+  login.setPassword(PASSWORD);
+  const hosts = new Set<string>();
+  // Google's card needs the hub's own callback, so its port is known before: a free one, asked of the system.
+  const port = opts.google ? await new Promise<number>((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => r(p)); }); }) : 0;
+  let connections: Connections | undefined;
+  if (opts.google) {
+    const secrets = new Secrets(join(dir, "data")), callbacks = callbackUrls(port, undefined);
+    const oauth = new OAuth({ secrets, redirects: callbacks, log: () => {} });
+    const google = new Google({ secrets, callbacks, fetch: (async () => { throw new Error("no network in a test"); }) as any, oauth: { headers: (id, url) => oauth.headers(id, url), renew: (id, used) => oauth.renew(id, used) } });
+    connections = new Connections({ store, file: () => ({}), kinds: [], callMs: 5000, oauth, google, log: () => {} });
+  }
+  // Connections: one that starts (its tools said after 700 ms) and one that never does.
+  if (opts.conns) {
+    const script = mcpServer(dir, 700);
+    const kinds: Kind[] = [
+      { id: "mail", label: "Fake mail", note: "", fields: [], launch: () => ({ command: process.execPath, args: [script] }) },
+      { id: "broken", label: "Broken", note: "", fields: [], launch: () => ({ command: process.execPath, args: ["-e", "process.exit(3)"] }) },
+    ];
+    // A minute for the server to answer, not the few seconds it needs alone: with every test file running
+    // at once, a program can wait some ten seconds before macOS lets it start. No test here waits this out.
+    connections = new Connections({ store, file: () => ({}), kinds, callMs: 60_000 });
+    await connections.add({ source: "kind:mail", name: "mail", everyone: true });
+    await connections.add({ source: "kind:broken", name: "broken", everyone: true });
+  }
+  const server = createHubHttpServer({ hub, login, uploads, terminals, hosts, hubUrl: `http://127.0.0.1:${port}`, port, connections, callbacks: opts.google ? callbackUrls(port, undefined) : undefined, ...(opts.stale ? { isStale: () => opts.stale!.now } : {}) });
+  await new Promise<void>((r) => server.listen(port, "127.0.0.1", () => r()));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  hosts.add(url.slice(7));
+  return { hub, shop, url, store, terminals, adapters, dir, connections, close: () => { terminals.closeAll(); connections?.close(); return new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); }); } };
+}
+
+let sharedChrome: Promise<any> | undefined;
+after(async () => { if (sharedChrome) await (await sharedChrome).close().catch(() => {}); });
+
+/** Whether a computer without a browser fails the tests: asked for (ATRIUM_E2E=require), or a CI's run (CI set, not 0 or false). */
+const mustRun = () => process.env.ATRIUM_E2E === "require" || !["", "0", "false"].includes((process.env.CI ?? "").toLowerCase());
+
+/**
+ * The browser every test of a file shares, or undefined once the test is skipped: there is no Playwright here
+ * and nothing says the tests must run. Where they must (see mustRun), that is a failure, not a skip.
+ */
+export async function browser(t: TestContext) {
+  const pw = playwright();
+  if (!pw) {
+    const where = process.env.ATRIUM_PLAYWRIGHT ? `ATRIUM_PLAYWRIGHT=${process.env.ATRIUM_PLAYWRIGHT}` : "data/tools/playwright";
+    if (mustRun()) throw new Error(`找不到 Playwright（${where}），瀏覽器測試不能跑，而這裡要求一定要跑（ATRIUM_E2E=require 或 CI）。no Playwright for the browser tests: start the hub once (npm start installs it), or set ATRIUM_PLAYWRIGHT to a playwright-core folder`);
+    t.skip(`這台電腦找不到 Playwright（${where}），瀏覽器測試沒有跑。要讓它真的跑：先用 npm start 啟動 hub 一次（它會把 Playwright 裝進 data/tools/playwright），或把 ATRIUM_PLAYWRIGHT 設成 playwright-core 的資料夾；加上 ATRIUM_E2E=require（或 CI=1）時，找不到就算失敗而不是跳過。`);
+    return undefined;
+  }
+  sharedChrome ??= pw.chromium.launch({ channel: "chrome" }).catch(() => pw.chromium.launch());
+  return await sharedChrome;
+}
+
+/** Signs the page's browser in to the test hub with the office's password. */
+export async function signIn(page: any, o: { url: string }) {
+  const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
+  assert.equal(r.status(), 200, await r.text());
+}
+
+/**
+ * Opens an address in the page, as page.goto does, and fails when the hub does not serve it: a page path
+ * (ATRIUM_E2E_PAGE) that is not there is said at once, not found out by every wait running to its end.
+ * (Going to another #part of the page already open asks the hub nothing, and has no answer to look at.)
+ */
+export async function go(page: any, url: string, opts?: object) {
+  const r = await page.goto(url, opts);
+  if (r && !r.ok()) throw new Error(`${new URL(url).pathname} 回了 ${r.status()}：測試 hub 沒有這個頁面（ATRIUM_E2E_PAGE=${PAGE}）`);
+  return r;
+}
+
+// ---- waiting: for what is to happen, never for a length of time ----
+/**
+ * Until something of the hub's own (it runs in this process) is so. It is looked at every few
+ * milliseconds, which is how the look is paced and not what is waited for; past `ms` it fails and says what.
+ */
+export async function until(so: () => unknown, what: string | (() => string), ms = 10_000) {
+  for (const end = Date.now() + ms; !so();) {
+    if (Date.now() > end) throw new Error(`${typeof what === "string" ? what : what()}: not within ${ms} ms`);
+    await new Promise((r) => setTimeout(r, 15));
+  }
+}
+/** The page has drawn what it has: two frames of its own. */
+export const frames = (page: any) => page.evaluate(() => new Promise<void>((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
+/**
+ * The page has read the hub and drawn what it read: the mark at the top says LIVE (連線中… before). After
+ * this, a thing that is not on the page is not there, rather than not drawn yet.
+ */
+export async function hasRead(page: any) {
+  await page.getByText("LIVE", { exact: true }).first().waitFor({ state: "attached" });
+  await frames(page);
+}
+/**
+ * The page reads the hub again, once `poke` made the hub say something changed, and has drawn it: what is
+ * looked at after this has been through one more reading and drawing of the page.
+ */
+export async function readsAgain(page: any, poke: () => unknown, part: "state" | "needs" | "reports" = "state") {
+  const got = page.waitForResponse((r: any) => new URL(r.url()).pathname === `/api/${part}`);
+  await poke();
+  await (await got).finished();
+  await frames(page);
+}
+/**
+ * Counts what the page asks of the hub, from now on (the streams it keeps open, /api/live and a terminal's,
+ * are not questions). `answered()`: everything it asked has been answered and drawn, and it asked nothing
+ * more while drawing: a view that reads several things and draws after each has come to rest.
+ */
+export function asks(page: any) {
+  const open = new Set<any>();
+  page.on("request", (q: any) => {
+    if (q.resourceType() === "eventsource") return;
+    // A new document: what the one before it still asked dies with it, answered or not.
+    if (q.isNavigationRequest() && q.frame() === page.mainFrame()) open.clear();
+    open.add(q);
+  });
+  for (const over of ["requestfinished", "requestfailed"]) page.on(over, (q: unknown) => open.delete(q));
+  const still = () => `the page's questions answered (still open: ${[...open].map((q) => `${q.method()} ${new URL(q.url()).pathname}`).join(", ")})`;
+  return {
+    async answered() {
+      do { await until(() => open.size === 0, still, 30_000); await frames(page); } while (open.size);
+    },
+  };
+}
+/**
+ * The page's own clock is moved on by `ms`, and every timer of the page due in that time runs now (its 3 s
+ * heartbeat, its clocks, a toast's end): nobody waits. For a page opened after `page.clock.install()`.
+ */
+export const passes = (page: any, ms: number) => page.clock.runFor(ms);
+/**
+ * Whatever the page asked of the hub before now has left the browser and been seen by the test: the page
+ * asks one more thing and is answered. For "nothing was sent": a send from before would have been seen first.
+ */
+export const roundTrip = (page: any) => page.evaluate(() => fetch("/api/state", { cache: "no-store" }).then((r) => r.status));
+
+// ---- how the page is found ----
+// By what a person, or a screen reader, is told: a part's name (aria-label), a heading, a button's words,
+// the text itself. Never by how the page is written (its classes and ids), so that a page written another
+// way that keeps these names passes the same tests. Where nothing of the kind names a thing, the selector
+// that is left says why beside it.
+/** The bar at the side (wide) and the tabs at the bottom (a phone): each is on the page at every width, one of them hidden. */
+export const sideBar = (page: any) => page.getByRole("navigation", { name: "主選單", includeHidden: true });
+export const tabBar = (page: any) => page.getByRole("navigation", { name: "分頁", includeHidden: true });
+/** The three columns: the floor (a tab's own view), what is opened (wide: the middle; narrower: a sheet), and what waits on the user. */
+export const floorOf = (page: any) => page.getByRole("region", { name: "主欄" });
+export const focusOf = (page: any) => page.getByRole("region", { name: "詳情", includeHidden: true });
+export const rightOf = (page: any) => page.getByRole("complementary", { name: "等你的事", includeHidden: true });
+/** The cards of 待辦 that can be seen: a card is an article, named by its title. */
+export const needCards = (page: any) => page.getByRole("article").filter({ visible: true });
+/** One row of 設定, by its label. */
+export const setRow = (page: any, name: string | RegExp) => page.getByRole("group", { name, exact: true });
+/**
+ * How a line that says what came of a press went: well ("ok") or not ("bad"). The page says it by the line's
+ * colour alone (no word and no role tells the two apart), so this reads the class that colours it.
+ */
+export const toneOf = (l: any) => l.evaluate((e: Element) => (e.classList.contains("bad") ? "bad" : e.classList.contains("ok") ? "ok" : ""));
+/** Nothing wider than the screen. */
+export const noSideways = (page: any) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);

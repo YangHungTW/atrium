@@ -43,6 +43,49 @@ without a list of spaces gets the panel to the right of the office picture or of
 `npm start` and `npm test` first check that Node is new enough: an older one cannot run the
 `.ts` files (`ERR_UNKNOWN_FILE_EXTENSION`).
 
+### Tests
+
+`npm test` runs every `test/**/*.test.ts`, the files side by side. Most read the code or drive the
+hub in the test's own process. The ones named `test/e2e-*.test.ts` use the page in a real browser
+(the office's own Playwright, which the hub installs into `data/tools/playwright` the first time
+it starts) against a hub of their own: fake agents, throwaway data, and a port the system gives,
+so no two files meet and none touches the office on 4800. What they share is in `test/e2e.ts`.
+There is one file for each part of the page:
+
+| File | What it uses |
+| --- | --- |
+| `e2e-app` | the whole page: one walk through every tab, and its columns at each width |
+| `e2e-desk` | the front desk's box: Enter, an input method, a phone |
+| `e2e-person` | a person's view: the live terminal |
+| `e2e-needs` | 待辦: selecting a card's text, a refused command's card |
+| `e2e-plan` | a plan that clashes with what landed before it |
+| `e2e-connections` | Google's card, a connection restarted |
+| `e2e-settings` | a duty's sandbox |
+
+```sh
+node --test test/e2e-needs.test.ts                        # one part
+node --test test/e2e-*.test.ts                            # every part, nothing else
+node --test --test-name-pattern="refused" test/e2e-needs.test.ts   # one test of a part
+ATRIUM_E2E_PAGE=/next node --test test/e2e-*.test.ts      # the same tests on a page served at another path
+```
+
+- `ATRIUM_E2E_PAGE` is the path of the page the tests open on their hub (default `/app`). They
+  find things by what a person is told (a part's name, a button's words, the text), not by how
+  the page is written, so a page at another path that keeps those names is given the same tests
+  unchanged. A path the hub does not serve fails every test that opens it, and says so.
+- Without Playwright on the computer the browser tests are **skipped**, and each says so and how
+  to make it run. `ATRIUM_E2E=require`, or `CI` set (to anything but `0` or `false`), makes that a
+  **failure** instead: a run that was to prove the page works cannot pass without having opened it.
+- **A gate** (see [Acceptance criteria and the gate](#acceptance-criteria-and-the-gate)) that is
+  to prove a change to the page carries it: `ATRIUM_E2E=require npm test`, or for the browser
+  tests alone `ATRIUM_E2E=require node --test test/e2e-*.test.ts`. A gate runs in a worktree of
+  tracked files only; the tests find the Playwright of the checkout it belongs to through git.
+- `ATRIUM_PLAYWRIGHT` names a `playwright-core` folder to use instead; when it is set, it is the
+  only place looked in.
+- The tests wait for what is to happen (a thing on the page, an answer of the hub), not for a
+  length of time. On a busy computer (a load of 7 or more) the ones that measure time can still
+  run past their limit: look at `uptime` first.
+
 Environment variables: `ATRIUM_PORT` (default 4800), `ATRIUM_DATA` (default `./data`),
 `ATRIUM_PROJECTS` (the folder your projects live in; default: the first that exists of
 `~/Projects`, `~/projects`, `~/code`, `~/src`, `~/dev`, `~/Developer`, `~/workspace`, else your
