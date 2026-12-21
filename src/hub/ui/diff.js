@@ -140,12 +140,12 @@ export function diffUi({ S, render, planAct, reread, closeBtn, openPlan }) {
       h("div", { class: "planview" },
         f.stale ? h("div", { class: "banner" }, "計畫有新的進展，這裡是之前的內容。", h("button", { class: "btn sm", onclick: () => { f.stale = false; reread(); } }, "看最新的")) : null,
         v.resolving
-          ? h("div", { class: "banner clash" },
+          ? h("div", { class: "banner clash", role: "group", "aria-label": "衝突" },
               h("div", {}, `${v.resolving.by} 正在解衝突，完成後會自動接續重跑關卡或恢復可合併`),
               conflictFiles.length ? h("div", { class: "clash-files" }, `衝突檔案：${conflictFiles.join("、")}`) : null,
               h("div", { class: "clash-acts" }, h("button", { class: "btn sm", disabled: true }, "解衝突中…")))
           : hasClash
-            ? h("div", { class: "banner clash" },
+            ? h("div", { class: "banner clash", role: "group", "aria-label": "衝突" },
                 h("div", {}, "與目前 checkout 有衝突，請先解衝突後再合併"),
                 conflictFiles.length ? h("div", { class: "clash-files" }, `衝突檔案：${conflictFiles.join("、")}`) : null,
                 v.canResolve ? h("div", { class: "clash-acts" }, h("button", { class: "btn sm primary", disabled: !!S.busy, onclick: resolvePlan }, "解衝突")) : null)

@@ -172,6 +172,30 @@ async function browser(t: TestContext) {
   return await sharedChrome;
 }
 
+// ---- how the page is found ----
+// By what a person, or a screen reader, is told: a part's name (aria-label), a heading, a button's words,
+// the text itself. Never by how the page is written (its classes and ids), so that a page written another
+// way that keeps these names passes the same tests. Where nothing of the kind names a thing, the selector
+// that is left says why beside it.
+/** The bar at the side (wide) and the tabs at the bottom (a phone): each is on the page at every width, one of them hidden. */
+const sideBar = (page: any) => page.getByRole("navigation", { name: "主選單", includeHidden: true });
+const tabBar = (page: any) => page.getByRole("navigation", { name: "分頁", includeHidden: true });
+/** The three columns: the floor (a tab's own view), what is opened (wide: the middle; narrower: a sheet), and what waits on the user. */
+const floorOf = (page: any) => page.getByRole("region", { name: "主欄" });
+const focusOf = (page: any) => page.getByRole("region", { name: "詳情", includeHidden: true });
+const rightOf = (page: any) => page.getByRole("complementary", { name: "等你的事", includeHidden: true });
+/** The cards of 待辦 that can be seen: a card is an article, named by its title. */
+const needCards = (page: any) => page.getByRole("article").filter({ visible: true });
+/** One row of 設定, by its label. */
+const setRow = (page: any, name: string | RegExp) => page.getByRole("group", { name, exact: true });
+/**
+ * How a line that says what came of a press went: well ("ok") or not ("bad"). The page says it by the line's
+ * colour alone (no word and no role tells the two apart), so this reads the class that colours it.
+ */
+const toneOf = (l: any) => l.evaluate((e: Element) => (e.classList.contains("bad") ? "bad" : e.classList.contains("ok") ? "ok" : ""));
+/** Nothing wider than the screen. */
+const noSideways = (page: any) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
 test("/app in a real browser: what is pressed is done, and still so after the page is loaded again", async (t) => {
   const b = await browser(t);
   if (!b) return;
@@ -188,46 +212,46 @@ test("/app in a real browser: what is pressed is done, and still so after the pa
 
     await t.test("it loads with no error on the page", async () => {
       await open("");
-      await page.locator("article.need").first().waitFor();
+      await page.getByRole("article").first().waitFor();
       assert.deepEqual(errors, []);
     });
 
     await t.test("前台: a request's earlier news is one row under it; opened, it stays open when the page draws again", async () => {
       await open("");
-      const row = page.locator("button.fold");
+      const row = page.getByRole("button", { name: /更早的 3 則進度$/ });
       await row.waitFor();
       assert.equal(await row.innerText(), "更早的 3 則進度");
-      const chat = page.locator("#chatlist");
+      const chat = page.getByRole("group", { name: "和前台的對話" });
       assert.equal(await chat.getByText("還在查").count(), 0, "folded");
-      assert.match(await chat.locator(".msg").last().innerText(), /修好了，到待辦合併/, "the newest answer shown, last");
+      assert.match(await chat.innerText(), /修好了，到待辦合併\s*回覆\s*$/, "the newest answer shown, last");
       await row.click();
       await chat.getByText("還在查").waitFor();
       // Drawn again (the reply box opens under the newest answer), and a poll later: still open.
-      await chat.locator(".msg").last().getByRole("button", { name: "回覆" }).click();
+      await chat.getByRole("button", { name: "回覆" }).last().click();
       await page.waitForTimeout(3500);
-      assert.equal(await page.locator("button.fold").innerText(), "收起更早的 3 則進度");
+      assert.equal(await row.innerText(), "收起更早的 3 則進度");
       assert.equal(await chat.getByText("還在查").count(), 1);
       // A phone: the front desk's tab, the row a finger high, nothing wider than the screen.
       await page.setViewportSize({ width: 390, height: 844 });
       await open("#chat"); await page.reload(); await page.waitForLoadState("networkidle");
-      const box = await page.locator("button.fold").boundingBox();
+      const box = await row.boundingBox();
       assert.ok(box && box.height >= 44 && box.x >= 0 && box.x + box.width <= 390, JSON.stringify(box));
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.getElementById("chatlist")!.scrollWidth <= document.getElementById("chatlist")!.clientWidth));
+      assert.ok(await noSideways(page) && await chat.evaluate((e: Element) => e.scrollWidth <= e.clientWidth));
       await page.setViewportSize({ width: 1440, height: 900 });
     });
 
     await t.test("the hub's code changed on disk: a line says so on every tab; not restartable from here, it leads to 設定", async () => {
       await open("");
-      assert.equal(await page.locator("#hubbar .banner").count(), 0, "nothing while the code is the one it runs");
+      const bar = page.getByRole("status").filter({ hasText: "hub 的程式更新了" });
+      assert.equal(await bar.count(), 0, "nothing while the code is the one it runs");
       stale.now = true;
       // Loaded again, not only a hash changed: what the hub says is read anew at once.
       await open("#plan"); await page.reload(); await page.waitForLoadState("networkidle");
-      const bar = page.locator("#hubbar .banner");
       await bar.getByText("hub 的程式更新了，重啟後才會生效").waitFor();
       // Started by hand, not by launchd: it says so, and where to go.
       await bar.getByText("這個 hub 不是由 launchd 啟動的").waitFor();
       await bar.getByRole("button", { name: "到設定" }).click();
-      await page.locator(".setrow", { has: page.locator(".lbl", { hasText: /^重啟 hub$/ }) }).waitFor();
+      await setRow(page, "重啟 hub").waitFor();
       for (const [w, high] of [[390, 844], [1440, 900]]) {
         await page.setViewportSize({ width: w, height: high });
         assert.ok(await bar.isVisible(), `seen at ${w}px`);
@@ -236,65 +260,69 @@ test("/app in a real browser: what is pressed is done, and still so after the pa
       stale.now = false;
       await open(""); await page.reload(); await page.waitForLoadState("networkidle");
       await page.waitForTimeout(500);
-      assert.equal(await page.locator("#hubbar .banner").count(), 0, "gone once the hub runs what is on disk");
+      assert.equal(await bar.count(), 0, "gone once the hub runs what is on disk");
     });
 
     await t.test("待辦: a left worker's branch is deleted after the second press, and stays gone", async () => {
       await open("#needs");
-      const card = page.locator("article.need", { hasText: "Kai" }).first();
+      const card = page.getByRole("article").filter({ hasText: "Kai" }).first();
       await card.waitFor();
-      await card.locator("button", { hasText: "刪除分支" }).click();
-      await card.locator("button.danger").first().click(); // "delete it for good?"
-      await page.locator("article.need", { hasText: "Kai" }).waitFor({ state: "detached", timeout: 10_000 });
+      await card.getByRole("button", { name: "刪除分支", exact: true }).click();
+      await card.getByRole("button", { name: "確定刪除？", exact: true }).click(); // the same button, asking once more
+      await card.waitFor({ state: "detached", timeout: 10_000 });
       await open("#needs");
       await page.waitForTimeout(500);
-      assert.equal(await page.locator("article.need", { hasText: "Kai" }).count(), 0, "gone after a reload");
+      assert.equal(await card.count(), 0, "gone after a reload");
       assert.equal(git(o.shop, ["branch", "--list", "atrium/desk-kai-*"]).trim(), "", "and in git");
     });
 
     await t.test("回報: a report that wanted an answer, marked answered, stays answered", async () => {
       await open("#reports");
-      const owed = page.locator(".owedrow:visible");
+      // What a report asks of the user stands under 待回覆, each with its own button to mark it answered.
+      const owed = page.getByRole("region", { name: "待回覆" }).filter({ visible: true }).getByRole("button", { name: "✓ 標示已回覆" });
       await owed.first().waitFor();
-      await owed.first().locator("> .btn").click();
-      await page.waitForFunction(() => !document.querySelector(".owedrow"), undefined, { timeout: 10_000 }).catch(() => {});
+      await owed.first().click();
+      await owed.first().waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
       await open("#reports");
       await page.waitForTimeout(500);
-      assert.equal(await page.locator(".owedrow:visible").count(), 0, "not owed after a reload");
+      assert.equal(await owed.count(), 0, "not owed after a reload");
       assert.ok(JSON.stringify(o.store.get("read") ?? []).includes("did:r1"), "kept by the hub");
     });
 
     await t.test("設定: a skill written on the page is kept, and turned off it stays off", async () => {
       await open("#set");
-      await page.locator(".setrow", { has: page.locator(".lbl", { hasText: /^Skill$/ }) }).getByRole("button", { name: "管理" }).click();
+      await setRow(page, "Skill").getByRole("button", { name: "管理" }).click();
       await page.getByRole("button", { name: /新增 skill|New skill/ }).click();
       await page.getByLabel("名稱，例如 mail-triage", { exact: true }).fill("e2e-skill");
       await page.getByLabel("一句話：什麼時候用", { exact: true }).fill("When testing the page.");
       await page.getByLabel("步驟", { exact: true }).fill("Press things, then reload.");
+      // The button under the box, not another 新增 of the view: the box's own parent holds both (no name tells them apart).
       await page.getByLabel("步驟", { exact: true }).locator("xpath=..").getByRole("button", { name: /^(Add|新增)$/ }).click();
       await page.waitForTimeout(800);
       assert.ok(o.hub.skills.some((k) => k.name === "e2e-skill"), "the hub has it");
       await open("#set");
-      await page.locator(".setrow", { has: page.locator(".lbl", { hasText: /^Skill$/ }) }).getByRole("button", { name: "管理" }).click();
+      await setRow(page, "Skill").getByRole("button", { name: "管理" }).click();
+      // A skill is a line that opens (details and its summary, the elements themselves): no class, no id.
       const it = page.locator("details", { hasText: "e2e-skill" }).first();
       await it.locator("summary").click();
       await it.getByRole("button", { name: "停用" }).click();
       await page.waitForTimeout(800);
       await open("#set");
-      await page.locator(".setrow", { has: page.locator(".lbl", { hasText: /^Skill$/ }) }).getByRole("button", { name: "管理" }).click();
-      await page.locator("details", { hasText: "e2e-skill" }).first().waitFor();
-      assert.match(await page.locator("details", { hasText: "e2e-skill" }).first().locator("summary").innerText(), /停用/, "off after a reload");
+      await setRow(page, "Skill").getByRole("button", { name: "管理" }).click();
+      await it.waitFor();
+      assert.match(await it.locator("summary").innerText(), /停用/, "off after a reload");
       assert.equal(o.hub.skills.find((k) => k.name === "e2e-skill")?.off, true);
     });
 
     await t.test("設定: who reviews work outside plans is Claude at first, and a platform chosen stays chosen", async () => {
       await open("#set");
-      const pick = page.getByLabel("計畫外的工作由誰審查", { exact: true });
+      // The row and the list in it are called the same: the list is meant.
+      const pick = page.getByRole("combobox", { name: "計畫外的工作由誰審查", exact: true });
       assert.equal(await pick.inputValue(), "claude");
       await pick.selectOption("codex");
       await page.waitForTimeout(800);
       await open("#set");
-      assert.equal(await page.getByLabel("計畫外的工作由誰審查", { exact: true }).inputValue(), "codex", "after a reload");
+      assert.equal(await pick.inputValue(), "codex", "after a reload");
       assert.equal(o.hub.settings.reviewer.platform, "codex");
     });
 
@@ -326,35 +354,43 @@ test("live terminal at 1440, 1024 and 390: xterm stays inside .termhost when foc
           const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
           assert.equal(r.status(), 200, await r.text());
           await page.goto(`${o.url}/app#board`, { waitUntil: "domcontentloaded" });
-          await page.waitForFunction(() => document.getElementById("boot")?.classList.contains("gone"), undefined, { timeout: 10_000 });
-          await page.locator('.node[data-id="e-menu"]').click();
+          // A person on the floor is a button that says their name; it can be pressed once the office is drawn.
+          await page.getByRole("button", { name: /Menu/ }).click({ timeout: 10_000 });
           if (phone) {
             await page.getByRole("button", { name: "看 terminal" }).click();
             await page.getByRole("button", { name: "即時" }).click();
           }
-          await page.waitForFunction(() => document.getElementById("termstate")?.textContent === "即時，可以直接打字", undefined, { timeout: 10_000 });
-          await page.waitForFunction(() => (document.querySelector(".termhost .xterm-rows")?.textContent ?? "").includes("2. Option B"), undefined, { timeout: 10_000 });
-          // Wait for the drawer/sheet slide-in transition (.col.focus.open, 220ms) to finish before checking viewport bounds.
-          await page.waitForFunction(() => {
-            const r = document.getElementById("focus")!.getBoundingClientRect();
-            return r.left >= -1 && r.right <= window.innerWidth + 1 && r.top >= -1 && r.bottom <= window.innerHeight + 1;
-          }, undefined, { timeout: 5_000 });
+          await page.getByText("即時，可以直接打字", { exact: true }).waitFor({ timeout: 10_000 });
+          // The terminal's own box is the page's (named 即時 terminal); what is inside it is xterm's, written by xterm
+          // and the same under any page: its classes (.xterm-rows, .xterm-screen, .xterm, .xterm-helper-textarea) are the
+          // only way to its rows, its screen and where it takes keys.
+          const host = page.getByRole("group", { name: "即時 terminal" }), keys = page.getByRole("group", { name: "terminal 按鍵" });
+          await host.locator(".xterm-rows").filter({ hasText: "2. Option B" }).waitFor({ timeout: 10_000 });
+          // Wait for the drawer/sheet slide-in transition (220ms) to finish before checking viewport bounds.
+          await focusOf(page).evaluate((el: Element) => new Promise<void>((ok, no) => {
+            const till = Date.now() + 5_000;
+            (function look() {
+              const r = el.getBoundingClientRect();
+              if (r.left >= -1 && r.right <= window.innerWidth + 1 && r.top >= -1 && r.bottom <= window.innerHeight + 1) return ok();
+              if (Date.now() > till) return no(new Error("the opened view did not come into the screen"));
+              requestAnimationFrame(look);
+            })();
+          }));
 
-          const geom = () => page.evaluate(() => {
-            const host = document.querySelector(".termhost")!.getBoundingClientRect();
-            const scr = document.querySelector(".termhost .xterm-screen")!.getBoundingClientRect();
-            const xterm = document.querySelector(".termhost .terminal.xterm")!;
-            const rows = document.querySelectorAll(".termhost .xterm-rows > div").length;
-            const text = document.querySelector(".termhost .xterm-rows")?.textContent ?? "";
-            const keyHeights = [...document.querySelectorAll(".termkeys button")].map((e) => e.getBoundingClientRect().height);
+          const geom = async () => ({ ...await host.evaluate((el: Element) => {
+            const host = el.getBoundingClientRect();
+            const scr = el.querySelector(".xterm-screen")!.getBoundingClientRect();
+            const xterm = el.querySelector(".terminal.xterm")!;
+            const rows = el.querySelectorAll(".xterm-rows > div").length;
+            const text = el.querySelector(".xterm-rows")?.textContent ?? "";
             return {
               focused: xterm.classList.contains("focus"),
               host: { left: host.left, right: host.right, top: host.top, bottom: host.bottom, width: host.width, height: host.height },
               scr: { left: scr.left, right: scr.right, top: scr.top, bottom: scr.bottom, width: scr.width, height: scr.height },
-              rows, text, keyHeights,
+              rows, text,
               scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
             };
-          });
+          }), keyHeights: await keys.getByRole("button").evaluateAll((all: Element[]) => all.map((e) => e.getBoundingClientRect().height)) });
 
           const g = await geom();
           assert.ok(g.focused, "xterm itself has .focus class (which previously collided with side-panel .focus)");
@@ -373,14 +409,15 @@ test("live terminal at 1440, 1024 and 390: xterm stays inside .termhost when foc
             const before = sent.length;
             await Promise.all([
               page.waitForResponse((res: any) => res.url().endsWith("/api/term/in") && res.status() === 200),
-              page.locator(".termkeys button", { hasText: new RegExp(`^${label}$`) }).click(),
+              keys.getByRole("button", { name: label, exact: true }).click(),
             ]);
             assert.equal(sent.slice(before).join(""), want, `key ${label} bytes`);
           }
 
-          // Blurring then clicking .termhost restores focus to .xterm-helper-textarea and keeps xterm visible.
+          // Blurring then clicking the terminal's box restores focus to where xterm takes keys and keeps xterm visible.
+          // (That field is xterm's own, known by xterm's class xterm-helper-textarea: it has no name or role of the page's.)
           await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-          await page.locator(".termhost").click();
+          await host.click();
           const afterClick = await page.evaluate(() => ({
             active: document.activeElement?.className ?? "",
             scrollWidth: document.documentElement.scrollWidth,
@@ -416,14 +453,21 @@ test("/app's columns at each width: the front desk the widest, then 待辦, then
       assert.equal(r.status(), 200, await r.text());
       return page;
     };
-    const open = async (page: any, hash: string) => { await page.goto(`${o.url}/app${hash}`); await page.waitForLoadState("networkidle"); await page.locator("#floorhead h2").waitFor({ state: "attached" }); }; // a phone hides the head, not the page
+    const open = async (page: any, hash: string) => { await page.goto(`${o.url}/app${hash}`); await page.waitForLoadState("networkidle"); await floorOf(page).getByRole("heading", { level: 2, includeHidden: true }).first().waitFor({ state: "attached" }); }; // a phone hides the head, not the page
     // The columns' widths, which tab the page says it shows, and whatever is wider than its box (the page or a column).
-    const measure = (page: any) => page.evaluate(() => {
-      const w = (s: string) => document.querySelector(s)!.getBoundingClientRect().width;
-      const over = [document.documentElement, ...document.querySelectorAll(".floor, .focus, .right, .col-body")]
-        .filter((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1).map((e) => e === document.documentElement ? "page" : e.className);
-      return { tab: document.getElementById("app")!.dataset.tab, floor: w(".floor"), focus: w(".focus"), right: w(".right"), over };
-    });
+    const TAB: Record<string, string> = { board: "工作中", plan: "計畫", docs: "文件", set: "設定" };
+    /** The tab the bar at the side marks as the one shown (aria-current). */
+    const shown = (page: any, tab: string) => sideBar(page).getByRole("button", { name: TAB[tab], exact: true, includeHidden: true }).and(page.locator('[aria-current="page"]'));
+    const measure = async (page: any) => {
+      const cols = { floor: floorOf(page), focus: focusOf(page), right: rightOf(page) };
+      const w = (l: any) => l.evaluate((e: Element) => e.getBoundingClientRect().width);
+      // Each column and the boxes right inside it (the ones that scroll): none holds anything wider than itself.
+      const over: string[] = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) ? ["page"] : [];
+      for (const [k, col] of Object.entries(cols))
+        over.push(...await col.evaluate((el: Element, k: string) => [el, ...el.children].filter((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1).map((e) => (e === el ? k : `in ${k}`)), k));
+      const now: string = (await sideBar(page).locator('[aria-current="page"]').textContent())?.trim() ?? "", tab = Object.keys(TAB).find((k) => TAB[k] === now) ?? now;
+      return { tab, floor: await w(cols.floor), focus: await w(cols.focus), right: await w(cols.right), over };
+    };
 
     for (const [width, height, floor, focus, right] of [[1280, 800, 280, 568, 360], [1440, 900, 288, 677, 403], [1920, 1080, 340, 988, 520]]) {
       await t.test(`${width}×${height}, 工作中: 前臺 ${focus} > 待辦 ${right} > 工作中 ${floor}`, async () => {
@@ -437,14 +481,17 @@ test("/app's columns at each width: the front desk the widest, then 待辦, then
         assert.deepEqual(m.over, [], "nothing wider than its box");
         if (width < 1920) {
           // The person's card: the name (all of it, the chip too) ends before the time on its right begins.
-          const quiet = page.locator(".quietbtn");
+          const quiet = page.getByRole("button", { name: /^安靜：/ });
           if (await quiet.count()) await quiet.first().click();
-          await page.locator(".node", { hasText: "Bartholomew" }).waitFor();
-          const cards = await page.evaluate(() => [...document.querySelectorAll(".floor .node")].map((n) => {
-            const nm = n.querySelector(".nm")!, ro = n.querySelector(":scope > .ro"), chip = nm.querySelector(".chip");
-            const right = Math.max(nm.getBoundingClientRect().right, ...[...nm.querySelectorAll("*")].map((e) => e.getBoundingClientRect().right));
-            return { name: n.textContent, right, ro: ro?.getBoundingClientRect().left ?? null, chip: chip?.getBoundingClientRect().width ?? null, nmScroll: nm.scrollWidth - nm.clientWidth };
-          }));
+          // A person on the floor: a button with a face (an image that says their state), their name, their role's chip and their time.
+          const people = floorOf(page).getByRole("button").filter({ has: page.getByRole("img") });
+          await people.filter({ hasText: "Bartholomew" }).waitFor();
+          const cards = [];
+          for (const p of await people.all()) {
+            const right = (l: any) => l.evaluate((e: Element) => e.getBoundingClientRect().right);
+            const name = p.getByText(/Featherstonehaugh$/), chip = p.getByText("lead", { exact: true }), time = p.getByText(/^(待命|z\s)/);
+            cards.push({ name: await p.textContent(), right: Math.max(await right(name), await right(chip)), ro: await time.count() ? (await time.boundingBox())!.x : null, chip: (await chip.boundingBox())?.width ?? null });
+          }
           const lead = cards.find((c) => c.name!.includes("Bartholomew"))!;
           assert.ok(lead.ro !== null && lead.chip! > 20, `the lead shows its chip and its time: ${JSON.stringify(lead)}`);
           for (const c of cards) if (c.ro !== null) assert.ok(c.right <= c.ro + 0.5, `${width}px: the name runs over the time by ${c.right - c.ro}px: ${JSON.stringify(c)}`);
@@ -458,15 +505,15 @@ test("/app's columns at each width: the front desk the widest, then 待辦, then
       await open(page, "#board");
       const board = await measure(page);
       for (const tab of ["plan", "docs", "set"]) {
-        await page.locator(`#nav button[data-tab="${tab}"]`).click();
-        await page.waitForFunction((k: string) => document.getElementById("app")!.dataset.tab === k, tab);
+        await sideBar(page).getByRole("button", { name: TAB[tab], exact: true }).click();
+        await shown(page, tab).waitFor();
         const m = await measure(page);
         assert.ok(m.floor >= 500 && m.floor > board.floor + 150, `${tab}: the floor ${m.floor}`);
         assert.ok(Math.abs(m.focus - 520) <= 2 && Math.abs(m.right - 340) <= 2, `${tab}: ${JSON.stringify(m)}`);
         assert.deepEqual(m.over, [], `${tab}: nothing wider than its box`);
       }
-      await page.locator('#nav button[data-tab="board"]').click();
-      await page.waitForFunction(() => document.getElementById("app")!.dataset.tab === "board");
+      await sideBar(page).getByRole("button", { name: TAB.board, exact: true }).click();
+      await shown(page, "board").waitFor();
       const back = await measure(page);
       assert.ok(back.focus > back.right && back.right > back.floor, JSON.stringify(back));
       assert.ok(Math.abs(back.floor - board.floor) <= 2, "the same as before");
@@ -477,23 +524,25 @@ test("/app's columns at each width: the front desk the widest, then 待辦, then
       const page = await at(1024, 768);
       await open(page, "#board");
       const m = await measure(page);
-      assert.ok(await page.locator('#nav button[data-tab="chat"]').isVisible(), "前台 in the bar");
+      assert.ok(await sideBar(page).getByRole("button", { name: "前台", exact: true }).isVisible(), "前台 in the bar");
       assert.ok(Math.abs(m.right - 320) <= 2 && Math.abs(m.floor - (1024 - 72 - 320)) <= 2, JSON.stringify(m));
-      const sheet = await page.evaluate(() => ({ open: document.getElementById("focus")!.classList.contains("open"), left: document.getElementById("focus")!.getBoundingClientRect().left }));
+      // Not opened: all of it is past the right edge, and nothing lies over the floor for it (an opened sheet shades the page behind it).
+      const sheet = { left: await focusOf(page).evaluate((e: Element) => e.getBoundingClientRect().left), open: !await floorOf(page).evaluate((e: Element) => e.contains(document.elementFromPoint(300, 400))) };
       assert.ok(!sheet.open && sheet.left >= 1024, `the sheet waits off the right edge: ${JSON.stringify(sheet)}`);
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
+      assert.ok(await noSideways(page), "no sideways scroll");
       await page.context().close();
     });
 
     await t.test("390×844: one column, no sideways scroll, every tab at the bottom 44px or more", async () => {
       const page = await at(390, 844, true);
       await open(page, "#board");
-      const m = await page.evaluate(() => ({
-        scroll: document.documentElement.scrollWidth,
-        floor: document.querySelector(".floor")!.getBoundingClientRect().width,
-        hidden: [".nav", ".right"].map((s) => getComputedStyle(document.querySelector(s)!).display),
-        tabs: [...document.querySelectorAll("#tabbar button, #tabbar a")].map((e) => e.getBoundingClientRect().height),
-      }));
+      const display = (l: any) => l.evaluate((e: Element) => getComputedStyle(e).display);
+      const m = {
+        scroll: await page.evaluate(() => document.documentElement.scrollWidth),
+        floor: await floorOf(page).evaluate((e: Element) => e.getBoundingClientRect().width),
+        hidden: [await display(sideBar(page)), await display(rightOf(page))],
+        tabs: await tabBar(page).getByRole("button").or(tabBar(page).getByRole("link")).evaluateAll((all: Element[]) => all.map((e) => e.getBoundingClientRect().height)),
+      };
       assert.ok(m.scroll <= 390, `scrollWidth ${m.scroll}`);
       assert.equal(Math.round(m.floor), 390, "the floor is the screen's width");
       assert.deepEqual(m.hidden, ["none", "none"]);
@@ -564,67 +613,62 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
     const desk = await openAt(1440, 900);
     deskCtx = desk.ctx;
     await desk.page.goto(`${o.url}/app`, { waitUntil: "domcontentloaded", timeout: 60_000 });
-    const cardA = desk.page.locator("#right .need", { hasText: "計畫甲" });
-    const cardB = desk.page.locator("#right .need", { hasText: "計畫乙" });
+    const cardA = rightOf(desk.page).getByRole("article").filter({ hasText: "計畫甲" });
+    const cardB = rightOf(desk.page).getByRole("article").filter({ hasText: "計畫乙" });
+    // The line above a plan's change and above its items when it clashes with the checkout, and the plan's own buttons under it.
+    const clashOf = (page: any) => page.getByRole("group", { name: "衝突", exact: true }), actsOf = (page: any) => page.getByRole("group", { name: "計畫的動作", exact: true });
+    const resolveIn = (l: any) => l.getByRole("button", { name: "解衝突", exact: true });
     try {
       await cardA.waitFor({ timeout: 60_000 });
     } catch (err) {
-      const diag = await desk.page.evaluate(() => ({
-        boot: document.getElementById("boot")?.textContent,
-        bootRuns: document.getElementById("boot")?.dataset.runs,
-        right: document.getElementById("right")?.textContent?.slice(0, 400),
-        floor: document.getElementById("floor")?.textContent?.slice(0, 300),
-      })).catch((e: any) => String(e));
+      // What the page shows instead, to say why (the mark that covers it while it starts, the columns).
+      const diag = await desk.page.evaluate(() => document.body.innerText.slice(0, 900)).catch((e: any) => String(e));
       const nr = await desk.page.request.get(`${o.url}/api/needs`).then(async (r: any) => ({ status: r.status(), body: (await r.text()).slice(0, 400) })).catch((e: any) => String(e));
       console.error("[conflict diag]", JSON.stringify({ diag, nr, errors: desk.errors }));
       throw err;
     }
     await cardB.waitFor({ timeout: 60_000 });
-    await cardA.locator("button", { hasText: "合併" }).click();
+    await cardA.getByRole("button", { name: "合併", exact: true }).click();
     await cardA.waitFor({ state: "detached", timeout: 40_000 });
 
     // Plan B card proactively updates to conflict state with filename, 解衝突 button, and no 合併 button.
-    await cardB.locator(".chip", { hasText: "有衝突" }).waitFor({ timeout: 40_000 });
+    await cardB.getByText("有衝突", { exact: true }).waitFor({ timeout: 40_000 });
     assert.match(await cardB.textContent() ?? "", /a\.txt/);
-    assert.equal(await cardB.locator(".opts button", { hasText: "合併" }).count(), 0, "Merge hidden on conflicted plan card");
-    await cardB.locator(".opts button.primary", { hasText: "解衝突" }).waitFor();
+    assert.equal(await cardB.getByRole("button", { name: /合併/ }).count(), 0, "Merge hidden on conflicted plan card");
+    await resolveIn(cardB).waitFor();
 
     // 2. Open full diff view (看改動) and plan detail view (回到計畫): both list a.txt, offer 解衝突, and hide 合併.
-    await cardB.locator(".opts a", { hasText: "看改動" }).click();
-    await desk.page.locator(".banner.clash").waitFor({ timeout: 20_000 });
-    assert.match(await desk.page.locator(".banner.clash").textContent() ?? "", /a\.txt/);
-    await desk.page.locator(".banner.clash button", { hasText: "解衝突" }).waitFor();
+    await cardB.getByRole("link", { name: "看改動" }).click();
+    await clashOf(desk.page).waitFor({ timeout: 20_000 });
+    assert.match(await clashOf(desk.page).textContent() ?? "", /a\.txt/);
+    await resolveIn(clashOf(desk.page)).waitFor();
 
-    await desk.page.locator(".planhead button", { hasText: "回到計畫" }).click();
-    await desk.page.locator(".planacts").waitFor({ timeout: 20_000 });
-    assert.match(await desk.page.locator(".banner.clash").textContent() ?? "", /a\.txt/);
-    assert.equal(await desk.page.locator(".planacts button", { hasText: "合併" }).count(), 0, "Merge hidden in conflicted plan detail");
-    await desk.page.locator(".planacts button.primary", { hasText: "解衝突" }).waitFor();
+    await desk.page.getByRole("button", { name: "回到計畫", exact: true }).click();
+    await actsOf(desk.page).waitFor({ timeout: 20_000 });
+    assert.match(await clashOf(desk.page).textContent() ?? "", /a\.txt/);
+    assert.equal(await actsOf(desk.page).getByRole("button", { name: /合併/ }).count(), 0, "Merge hidden in conflicted plan detail");
+    await resolveIn(actsOf(desk.page)).waitFor();
 
     // 3. Phone 390×844: conflict card and plan detail show filename & reason, buttons >= 44px, no sideways scroll.
     const mob = await openAt(390, 844, true);
     mobCtx = mob.ctx;
     await mob.page.goto(`${o.url}/app#needs`, { waitUntil: "domcontentloaded", timeout: 60_000 });
-    const mobCardB = mob.page.locator("#floor .need", { hasText: "計畫乙" });
-    await mobCardB.locator(".opts button.primary", { hasText: "解衝突" }).waitFor({ timeout: 60_000 });
-    const mobCardMetrics = await mob.page.evaluate(() => {
-      const card = [...document.querySelectorAll("#floor .need")].find((el) => el.textContent?.includes("計畫乙"))!;
-      const btn = [...card.querySelectorAll(".opts button")].find((b) => b.textContent?.trim() === "解衝突")!;
-      return { scroll: document.documentElement.scrollWidth, text: card.textContent ?? "", btnH: btn.getBoundingClientRect().height };
-    });
+    const mobCardB = floorOf(mob.page).getByRole("article").filter({ hasText: "計畫乙" });
+    await resolveIn(mobCardB).waitFor({ timeout: 60_000 });
+    const high = (l: any) => l.evaluate((e: Element) => e.getBoundingClientRect().height);
+    const mobCardMetrics = { scroll: await mob.page.evaluate(() => document.documentElement.scrollWidth), text: await mobCardB.textContent() ?? "", btnH: await high(resolveIn(mobCardB)) };
     assert.ok(mobCardMetrics.scroll <= 390, `phone needs scrollWidth=${mobCardMetrics.scroll}`);
     assert.match(mobCardMetrics.text, /a\.txt/);
     assert.ok(mobCardMetrics.btnH >= 44, `phone resolve button height=${mobCardMetrics.btnH}`);
 
-    await mobCardB.locator(".opts a", { hasText: "看改動" }).click();
-    await mob.page.locator(".banner.clash").waitFor({ timeout: 20_000 });
-    await mob.page.locator(".planhead button", { hasText: "回到計畫" }).click();
-    await mob.page.locator(".planacts button.primary", { hasText: "解衝突" }).waitFor({ timeout: 20_000 });
-    const mobPlanMetrics = await mob.page.evaluate(() => {
-      const b1 = document.querySelector(".banner.clash button")!.getBoundingClientRect().height;
-      const b2 = [...document.querySelectorAll(".planacts button")].find((b) => b.textContent?.trim() === "解衝突")!.getBoundingClientRect().height;
-      return { scroll: document.documentElement.scrollWidth, b1, b2, text: document.querySelector(".banner.clash")!.textContent ?? "" };
-    });
+    await mobCardB.getByRole("link", { name: "看改動" }).click();
+    await clashOf(mob.page).waitFor({ timeout: 20_000 });
+    await mob.page.getByRole("button", { name: "回到計畫", exact: true }).click();
+    await resolveIn(actsOf(mob.page)).waitFor({ timeout: 20_000 });
+    const mobPlanMetrics = {
+      scroll: await mob.page.evaluate(() => document.documentElement.scrollWidth),
+      b1: await high(clashOf(mob.page).getByRole("button").first()), b2: await high(resolveIn(actsOf(mob.page))), text: await clashOf(mob.page).textContent() ?? "",
+    };
     assert.ok(mobPlanMetrics.scroll <= 390, `phone plan scrollWidth=${mobPlanMetrics.scroll}`);
     assert.match(mobPlanMetrics.text, /a\.txt/);
     assert.ok(mobPlanMetrics.b1 >= 44 && mobPlanMetrics.b2 >= 44, `phone plan buttons ${mobPlanMetrics.b1}/${mobPlanMetrics.b2}`);
@@ -633,11 +677,11 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
     mobCtx = undefined;
 
     // 4. Click 解衝突 on desktop: switches to 解衝突中… (disabled), then after branch resolves & turn ends, auto-reruns gate and restores 合併.
-    await desk.page.locator(".planacts button.primary", { hasText: "解衝突" }).click();
-    await desk.page.locator(".planacts button[disabled]", { hasText: "解衝突中…" }).waitFor({ timeout: 40_000 });
-    assert.match(await desk.page.locator(".banner.clash").textContent() ?? "", /Nadia/);
-    await cardB.locator(".chip", { hasText: "解衝突中" }).waitFor({ timeout: 40_000 });
-    await cardB.locator(".opts button[disabled]", { hasText: "解衝突中…" }).waitFor();
+    await resolveIn(actsOf(desk.page)).click();
+    await actsOf(desk.page).getByRole("button", { name: "解衝突中…", exact: true, disabled: true }).waitFor({ timeout: 40_000 });
+    assert.match(await clashOf(desk.page).textContent() ?? "", /Nadia/);
+    await cardB.getByText("解衝突中", { exact: true }).waitFor({ timeout: 40_000 });
+    await cardB.getByRole("button", { name: "解衝突中…", exact: true, disabled: true }).waitFor();
 
     // Resolve Plan B branch against shop's HEAD in a scratch worktree and end Nadia's turn.
     const head = headOf(o.shop);
@@ -653,11 +697,11 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
     await waitDone(planB);
 
     // SSE pushes updated clean state: 合併 button reappears in both 待辦 and 計畫詳情 (confirm shows 確定合併).
-    await cardB.locator(".opts button", { hasText: "合併" }).waitFor({ timeout: 40_000 });
-    const mergeBtn = desk.page.locator(".planacts button", { hasText: "合併" });
+    await cardB.getByRole("button", { name: "合併", exact: true }).waitFor({ timeout: 40_000 });
+    const mergeBtn = actsOf(desk.page).getByRole("button", { name: "合併", exact: true });
     await mergeBtn.waitFor({ timeout: 40_000 });
     await mergeBtn.click();
-    await desk.page.locator(".planacts button", { hasText: "確定合併" }).waitFor();
+    await actsOf(desk.page).getByRole("button", { name: "確定合併", exact: true }).waitFor();
     assert.deepEqual(desk.errors, []);
   } finally {
     await mobCtx?.close().catch(() => {});
@@ -684,12 +728,14 @@ test("/app's boxes: Enter sends, Shift+Enter is a new line, Ctrl+Enter sends, an
       return { page, sent, errors };
     };
     // Each POST answered before the next step looks: the box is emptied once the hub has it.
-    const settled = (page: any, sent: string[], n: number) => page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")!.value === "", undefined, { timeout: 10_000 }).then(() => assert.equal(sent.length, n));
+    // The box work is handed over in, and its button: both are called 交辦.
+    const boxOf = (page: any) => page.getByRole("textbox", { name: "交辦", exact: true });
+    const settled = async (page: any, sent: string[], n: number) => { await page.waitForFunction((a: HTMLTextAreaElement) => a.value === "", await boxOf(page).elementHandle(), { timeout: 10_000 }); assert.equal(sent.length, n); };
 
     await t.test("1440×900: Enter sends once, Shift+Enter is a new line, Ctrl+Enter sends, blank sends nothing", async () => {
       const { page, sent, errors } = await at(1440, 900);
       await page.goto(`${o.url}/app`); await page.waitForLoadState("networkidle");
-      const box = page.locator(".composer textarea");
+      const box = boxOf(page);
       assert.equal(await box.getAttribute("enterkeyhint") ?? await box.evaluate((e: HTMLTextAreaElement) => e.enterKeyHint), "send");
       await box.click(); await box.pressSequentially("first"); await box.press("Enter");
       await settled(page, sent, 1);
@@ -711,10 +757,9 @@ test("/app's boxes: Enter sends, Shift+Enter is a new line, Ctrl+Enter sends, an
     await t.test("1440×900: an input method's Enter does not send (composing, keyCode 229, Safari's just after compositionend); the next Enter does", async () => {
       const { page, sent, errors } = await at(1440, 900);
       await page.goto(`${o.url}/app`); await page.waitForLoadState("networkidle");
-      const box = page.locator(".composer textarea");
+      const box = boxOf(page);
       await box.click(); await box.fill("中文");
-      const held = await page.evaluate(() => {
-        const a = document.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+      const held = await box.evaluate((a: HTMLTextAreaElement) => {
         const enter = (props: KeyboardEventInit) => { const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...props }); a.dispatchEvent(e); return e.defaultPrevented; };
         const out: boolean[] = [];
         a.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
@@ -742,16 +787,16 @@ test("/app's boxes: Enter sends, Shift+Enter is a new line, Ctrl+Enter sends, an
     await t.test("390×844 phone: Enter is a new line, the button sends, the hint is hidden, nothing slides sideways", async () => {
       const { page, sent, errors } = await at(390, 844, true);
       await page.goto(`${o.url}/app#chat`); await page.waitForLoadState("networkidle");
-      const box = page.locator("#floordock .composer textarea");
+      const box = boxOf(page);
       await box.waitFor();
       assert.equal(await box.evaluate((e: HTMLTextAreaElement) => e.enterKeyHint), "enter");
       await box.tap(); await box.pressSequentially("on a phone"); await box.press("Enter"); await box.pressSequentially("two lines");
       await page.waitForTimeout(300);
       assert.equal(await box.inputValue(), "on a phone\ntwo lines", "Enter: a new line");
       assert.equal(sent.length, 0, "not sent by Enter");
-      assert.equal(await page.locator("#floordock .composer .ro.send").evaluate((e: Element) => getComputedStyle(e).display), "none", "no key hint on a phone");
+      assert.equal(await page.getByText(/送出 · .*換行/).evaluate((e: Element) => getComputedStyle(e).display), "none", "no key hint on a phone");
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 390), "no sideways scroll");
-      await page.locator("#floordock .composer button.primary").tap();
+      await page.getByRole("button", { name: "交辦", exact: true }).tap();
       await settled(page, sent, 1);
       assert.deepEqual(sent, ["on a phone\ntwo lines"]);
       assert.deepEqual(errors, []);
@@ -787,15 +832,19 @@ test("Google's card: the client JSON uploaded by a button or pasted; what is wro
         if (existsSync(kept)) rmSync(kept);
         const openCard = async () => {
           await page.goto(`${o.url}/app#set`); await page.waitForLoadState("networkidle");
-          const card = page.locator(".conn.gclient");
+          const card = page.getByRole("group", { name: /^Google/ });
           // Loaded again, a phone opens the view it was on (the add-connection sheet) by itself.
-          if (!(await card.isVisible())) await page.locator(".setrow", { has: page.locator(".lbl", { hasText: "新增連線" }) }).locator("button").click();
+          if (!(await card.isVisible())) await setRow(page, "新增連線").getByRole("button").click();
           await card.waitFor();
-          await card.locator("button", { hasText: "上傳 client JSON" }).scrollIntoViewIfNeeded();
+          await card.getByRole("button", { name: "上傳 client JSON", exact: true }).scrollIntoViewIfNeeded();
           return card;
         };
         const card = await openCard();
-        const said = card.locator(".gsaid");
+        // What the card answers: an alert when it refuses, a status when it took it.
+        const said = card.getByRole("alert").or(card.getByRole("status"));
+        // The browser's own file field: the element itself (it has no name, and is not shown).
+        const file = card.locator("input[type=file]");
+        const connect = (l: any) => l.getByRole("button", { name: "連線", exact: true });
         const inSight = async () => {
           await page.waitForTimeout(200);
           const box = await said.boundingBox();
@@ -805,37 +854,40 @@ test("Google's card: the client JSON uploaded by a button or pasted; what is wro
         assert.match(await card.innerText(), /需要你準備東西/);
         assert.ok((await card.innerText()).includes(callback), "the redirect URI to add, before any client");
         assert.match(await card.innerText(), /桌面（Desktop）類型免設/);
-        assert.equal(await card.locator("button", { hasText: /^連線$/ }).isDisabled(), true);
-        assert.equal(await card.locator("input[type=file]").isHidden(), true, "the browser's own file field is not shown");
+        assert.equal(await connect(card).isDisabled(), true);
+        assert.equal(await file.isHidden(), true, "the browser's own file field is not shown");
         // Not JSON: said in the card at once (the hub not asked), in Chinese.
         let asked = 0;
         page.on("request", (q: any) => { if (q.url().endsWith("/api/connections/google-client")) asked++; });
-        await card.locator("input[type=file]").setInputFiles(join(files, "broken.json"));
+        await file.setInputFiles(join(files, "broken.json"));
         await said.waitFor();
         assert.match(await said.innerText(), /這不是 JSON/);
         assert.equal(asked, 0, "not sent");
         await inSight();
         // A web client without the office's callback: the hub refuses, the card says why in Chinese.
-        await card.locator("input[type=file]").setInputFiles(join(files, "no-redirect.json"));
-        await page.waitForFunction(() => /重新導向 URI/.test(document.querySelector(".gclient .gsaid")?.textContent ?? ""), undefined, { timeout: 10_000 });
+        await file.setInputFiles(join(files, "no-redirect.json"));
+        await said.filter({ hasText: /重新導向 URI/ }).waitFor({ timeout: 10_000 });
         assert.equal(asked, 1);
         assert.match(await said.innerText(), /這份 client JSON 沒有重新導向 URI/);
         assert.doesNotMatch(await said.innerText(), /[A-Za-z]{4,} [a-z]{3,} [a-z]{3,}/, "no English sentence");
         await inSight();
         // The right one, from a file: kept; 連線 can be pressed, 需要你準備東西 gone.
-        await card.locator("input[type=file]").setInputFiles(join(files, "client_secret.json"));
-        await page.waitForFunction(() => /client 存好了/.test(document.querySelector(".gclient .gsaid")?.textContent ?? ""), undefined, { timeout: 10_000 });
+        await file.setInputFiles(join(files, "client_secret.json"));
+        await said.filter({ hasText: /client 存好了/ }).waitFor({ timeout: 10_000 });
         await inSight();
         const text = await card.innerText();
         assert.match(text, /client 上傳了/);
         assert.ok(text.includes("1234567890-abc.apps.googleusercontent.com"));
         assert.doesNotMatch(text, /需要你準備東西/);
-        assert.equal(await card.locator("button", { hasText: /^連線$/ }).isDisabled(), false);
+        assert.equal(await connect(card).isDisabled(), false);
         // Pasted: the same, from the box.
         rmSync(kept);
-        await card.locator("textarea").fill(web([callback]));
-        await card.locator("button", { hasText: "儲存 JSON" }).click();
-        await page.waitForFunction(() => /client 存好了/.test(document.querySelector(".gclient .gsaid")?.textContent ?? "") && !document.querySelector(".gclient textarea")?.value, undefined, { timeout: 10_000 });
+        const paste = card.getByRole("textbox");
+        await paste.fill(web([callback]));
+        await card.getByRole("button", { name: "儲存 JSON", exact: true }).click();
+        await said.filter({ hasText: /client 存好了/ }).waitFor({ timeout: 10_000 });
+        await page.waitForFunction((a: HTMLTextAreaElement) => !a.isConnected || !a.value, await paste.elementHandle(), { timeout: 10_000 });
+        assert.equal(await paste.inputValue(), "", "the box is emptied once it is kept");
         assert.ok(existsSync(kept), "kept by the hub");
         assert.equal(statSync(kept).mode & 0o777, 0o600);
         // Loaded again: still kept.
@@ -843,10 +895,10 @@ test("Google's card: the client JSON uploaded by a button or pasted; what is wro
         const again = await openCard();
         assert.match(await again.innerText(), /client 上傳了/);
         assert.doesNotMatch(await again.innerText(), /需要你準備東西/);
-        assert.equal(await again.locator("button", { hasText: /^連線$/ }).isDisabled(), false);
+        assert.equal(await connect(again).isDisabled(), false);
         if (phone) {
           for (const name of ["上傳 client JSON", "儲存 JSON", "連線"]) {
-            const h = (await again.locator("button", { hasText: new RegExp(`^${name}$`) }).boundingBox())!.height;
+            const h = (await again.getByRole("button", { name, exact: true }).boundingBox())!.height;
             assert.ok(h >= 44, `${name}: ${h}px high`);
           }
         }
@@ -879,76 +931,72 @@ test("待辦 text stays selectable and copyable across 3s heartbeat, unrelated S
       return { ctx, page, errors };
     };
 
-    // 1. Desktop 1440×900: drag-select text in #right .need, survive 3.5s heartbeat + unrelated SSE, defer real 待辦 update until selection clears.
+    // 1. Desktop 1440×900: drag-select text in a card of 待辦 (the right column), survive 3.5s heartbeat + unrelated SSE, defer real 待辦 update until selection clears.
     const desk = await at(1440, 900);
     deskCtx = desk.ctx;
     await desk.page.goto(`${o.url}/app`, { waitUntil: "domcontentloaded", timeout: 60_000 });
-    const kaiCard = desk.page.locator("#right .need", { hasText: "Kai" }).first();
+    const kaiCard = rightOf(desk.page).getByRole("article").filter({ hasText: "Kai" }).first();
     await kaiCard.waitFor({ timeout: 30_000 });
 
-    const bodyBox = await kaiCard.locator(".x").boundingBox();
+    const bodyBox = await kaiCard.getByText(/^Kai 在計畫之外做的工作/).boundingBox();
     assert.ok(bodyBox, "need card body has bounding box");
     await desk.page.mouse.move(bodyBox!.x + 4, bodyBox!.y + 8);
     await desk.page.mouse.down();
     await desk.page.mouse.move(bodyBox!.x + Math.min(200, bodyBox!.width - 4), bodyBox!.y + 8, { steps: 6 });
     await desk.page.mouse.up();
-    const initialSel = await desk.page.evaluate(() => {
-      (window as any).__kaiCard = document.querySelector("#right .need");
-      return window.getSelection()?.toString() ?? "";
-    });
+    // The card as it is now: the same element later means it was not drawn again.
+    const kaiNode = await kaiCard.elementHandle(), firstCard = rightOf(desk.page).getByRole("article").first();
+    const selected = (page: any) => page.evaluate(() => window.getSelection()?.toString() ?? "");
+    const initialSel = await selected(desk.page);
     assert.ok(initialSel.length >= 4, `mouse drag selected text (${JSON.stringify(initialSel)})`);
 
     // Cross the 3000ms beat() heartbeat AND an unrelated SSE update (settings change).
     o.hub.updateSettings({ language: "zh-TW" });
     await desk.page.waitForTimeout(3600);
-    const afterBeat = await desk.page.evaluate(() => ({
-      sel: window.getSelection()?.toString() ?? "",
-      connected: (window as any).__kaiCard?.isConnected ?? false,
-      same: (window as any).__kaiCard === document.querySelector("#right .need"),
-    }));
+    const afterBeat = {
+      sel: await selected(desk.page),
+      connected: await kaiNode.evaluate((n: Element) => n.isConnected),
+      same: await firstCard.evaluate((n: Element, was: Element) => n === was, kaiNode),
+    };
     assert.equal(afterBeat.sel, initialSel, "selection survives 3.5s heartbeat + unrelated SSE");
-    assert.equal(afterBeat.connected, true, "original .need DOM node stayed connected");
-    assert.equal(afterBeat.same, true, "original .need DOM node was not replaced");
+    assert.equal(afterBeat.connected, true, "the card's own element stayed on the page");
+    assert.equal(afterBeat.same, true, "the card's own element was not replaced");
 
     // Now push a REAL new 待辦 (lead asks the user a question): while selection is active, DOM stays untouched; once selection clears, it flushes automatically.
     o.hub.askManager(lead.id, "請確認部署順序");
     await desk.page.waitForTimeout(450);
-    const duringSel = await desk.page.evaluate(() => ({
-      sel: window.getSelection()?.toString() ?? "",
-      connected: (window as any).__kaiCard?.isConnected ?? false,
-      hasNewNeed: [...document.querySelectorAll("#right .need")].some((el) => el.textContent?.includes("請確認部署順序")),
-    }));
+    const asked = rightOf(desk.page).getByRole("article").filter({ hasText: "請確認部署順序" });
+    const duringSel = { sel: await selected(desk.page), connected: await kaiNode.evaluate((n: Element) => n.isConnected), hasNewNeed: await asked.count() > 0 };
     assert.equal(duringSel.sel, initialSel, "selection stays intact even when a real new 待辦 arrives");
     assert.equal(duringSel.connected, true, "card DOM stays intact during selection");
     assert.equal(duringSel.hasNewNeed, false, "redraw deferred while user is selecting text");
 
     // Clear selection: selectionchange automatically flushes pendingRedraw and renders the new 待辦.
     await desk.page.evaluate(() => { window.getSelection()?.removeAllRanges(); });
-    await desk.page.locator("#right .need", { hasText: "請確認部署順序" }).waitFor({ timeout: 15_000 });
+    await asked.waitFor({ timeout: 15_000 });
 
     // Report row relative time ticks in-place without rebuilding DOM; live employee face state updates via reportsKey.
-    const agoCheck = await desk.page.evaluate(async () => {
-      const row = document.querySelector("#right-reports .report")!;
-      const ago = row.querySelector<HTMLElement>(".ago[data-at]")!;
-      const before = ago.textContent;
-      ago.dataset.at = String(Date.now() - 5 * 60_000);
-      await new Promise((ok) => setTimeout(ok, 1200));
-      return { before, after: ago.textContent, sameRow: row === document.querySelector("#right-reports .report"), connected: row.isConnected };
-    });
+    // A report is a button in the right column; how long ago it came is the short "1m" in it. The page's clock is
+    // put four minutes on (the report is about one old), its timers left running: the row says 5m within a second.
+    const row = rightOf(desk.page).getByRole("button").filter({ hasText: "房東問續約" }).first(), ago = row.getByText(/^\d+[mhd]$/);
+    const rowNode = await row.elementHandle(), before = await ago.textContent();
+    await desk.page.clock.setFixedTime(Date.now() + 4 * 60_000);
+    await desk.page.waitForTimeout(1200);
+    const agoCheck = { before, after: await ago.textContent(), sameRow: await row.evaluate((n: Element, was: Element) => n === was, rowNode), connected: await rowNode.evaluate((n: Element) => n.isConnected) };
     assert.equal(agoCheck.after, "5m", `report relative time ticked in-place (before=${agoCheck.before})`);
     assert.equal(agoCheck.sameRow, true, "report row DOM node was not replaced by relative time tick");
     assert.equal(agoCheck.connected, true);
 
-    // Run a real routine by Nadia so her report appears in #right-reports, then switch Nadia from idle -> working (with no new report) and verify her avatar class updates via reportsKey.
+    // Run a real routine by Nadia so her report appears among the reports, then switch Nadia from idle -> working (with no new report) and verify her face says so (its state is its name).
     const rt = o.hub.saveRoutine({ name: "巡檢", text: "巡檢系統", at: "09:00", office: shop.id });
     o.hub.runRoutines(new Date(), rt.id);
     o.hub.answerUser(lead.id, "系統正常", false, { summary: "系統正常" });
     o.adapters[0].finish();
-    const nadiaRow = desk.page.locator("#right-reports .report", { hasText: "系統正常" });
+    const nadiaRow = rightOf(desk.page).getByRole("button").filter({ hasText: "系統正常" });
     await nadiaRow.waitFor({ timeout: 15_000 });
-    await nadiaRow.locator(".av.s-idle").waitFor({ timeout: 10_000 });
+    await nadiaRow.getByRole("img", { name: "待命", exact: true }).waitFor({ timeout: 10_000 });
     o.adapters[0].events.emit({ type: "status", status: "working" });
-    await nadiaRow.locator(".av.s-working").waitFor({ timeout: 15_000 });
+    await nadiaRow.getByRole("img", { name: "工作中", exact: true }).waitFor({ timeout: 15_000 });
     o.adapters[0].events.emit({ type: "status", status: "idle" });
 
     assert.deepEqual(desk.errors, []);
@@ -959,33 +1007,27 @@ test("待辦 text stays selectable and copyable across 3s heartbeat, unrelated S
     const mob = await at(390, 844, true);
     mobCtx = mob.ctx;
     await mob.page.goto(`${o.url}/app#needs`, { waitUntil: "domcontentloaded", timeout: 60_000 });
-    const mobCard = mob.page.locator("#floor .need", { hasText: "Kai" }).first();
+    const mobCard = floorOf(mob.page).getByRole("article").filter({ hasText: "Kai" }).first();
     await mobCard.waitFor({ timeout: 30_000 });
+    const mobNode = await mobCard.elementHandle();
 
-    const mobBefore = await mob.page.evaluate(() => {
-      const card = [...document.querySelectorAll("#floor .need")].find((el) => el.textContent?.includes("Kai"))!;
+    // The card's title, all of it, marked.
+    const mobBefore = await mobCard.getByText("合併 Kai 的工作：Kai's old idea", { exact: true }).evaluate((title: Element) => {
       const r = document.createRange();
-      r.selectNodeContents(card.querySelector(".t")!);
+      r.selectNodeContents(title);
       const s = window.getSelection()!;
       s.removeAllRanges();
       s.addRange(r);
-      (window as any).__mobKaiCard = card;
       return s.toString();
     });
     assert.ok(mobBefore.includes("Kai"), `phone selected text (${JSON.stringify(mobBefore)})`);
 
     o.hub.updateSettings({ language: "zh-TW" });
     await mob.page.waitForTimeout(500);
-    const mobAfter = await mob.page.evaluate(() => {
-      const card = (window as any).__mobKaiCard as Element;
-      const btnHeights = [...card.querySelectorAll(".opts .btn")].map((btn) => btn.getBoundingClientRect().height);
-      return {
-        sel: window.getSelection()?.toString() ?? "",
-        connected: card.isConnected,
-        scroll: document.documentElement.scrollWidth,
-        btnHeights,
-      };
-    });
+    // The card's answers (its buttons; 看全部, 忽略 and 用自己的話 are links in words, not answers).
+    const btnHeights: number[] = [];
+    for (const name of ["合併", "請團隊判斷", "刪除分支"]) btnHeights.push((await mobCard.getByRole("button", { name, exact: true }).boundingBox())!.height);
+    const mobAfter = { sel: await selected(mob.page), connected: await mobNode.evaluate((n: Element) => n.isConnected), scroll: await mob.page.evaluate(() => document.documentElement.scrollWidth), btnHeights };
     assert.equal(mobAfter.sel, mobBefore, "phone 待辦 selection survives unrelated SSE");
     assert.equal(mobAfter.connected, true, "phone 待辦 DOM node stays connected");
     assert.ok(mobAfter.scroll <= 390, `phone scrollWidth=${mobAfter.scroll}`);
@@ -1018,12 +1060,13 @@ test("a connection restarted by force: 重連 says 重連中… while it goes, t
           const r = await page.request.post(`${o.url}/api/login`, { headers: { origin: o.url }, data: { password: PASSWORD } });
           assert.equal(r.status(), 200, await r.text());
           const settings = async () => { await page.goto(`${o.url}/app#set`); await page.waitForLoadState("networkidle"); };
-          const row = (name: string) => page.locator(".setrow.click", { has: page.locator(".lbl", { hasText: new RegExp(`^${name}( · |$)`) }) });
+          const row = (name: string) => setRow(page, new RegExp(`^${name}( · |$)`));
+          // A connection's own view is what is opened (the middle, or a phone's sheet); 這條連線 heads the part with its buttons.
           const openCard = async () => {
             await settings();
-            const card = page.locator("#focusbody .planview");
-            if (!(await card.locator("h3", { hasText: "這條連線" }).isVisible())) await row("mail").locator("button", { hasText: "管理" }).click();
-            await card.locator("h3", { hasText: "這條連線" }).waitFor();
+            const card = focusOf(page), part = card.getByRole("heading", { name: "這條連線", exact: true });
+            if (!(await part.isVisible())) await row("mail").getByRole("button", { name: "管理", exact: true }).click();
+            await part.waitFor();
             return card;
           };
           const fits = async () => assert.ok(await page.evaluate((w: number) => document.documentElement.scrollWidth <= w, width), "nothing slides sideways");
@@ -1033,20 +1076,25 @@ test("a connection restarted by force: 重連 says 重連中… while it goes, t
           const before = mail().checkedAt!;
           const restart = card.getByRole("button", { name: "重連", exact: true });
           assert.equal(await restart.isEnabled(), true);
-          assert.equal(await card.locator(".whynot").count(), 0, "nothing to say why while it can be pressed");
+          assert.equal(await card.getByText(/才能重連$/).count(), 0, "nothing to say why while it can be pressed");
           await restart.click();
           const going = card.getByRole("button", { name: "重連中…" });
           await going.waitFor();
           assert.equal(await going.isDisabled(), true, "pressed once only");
-          const said = card.locator(".connsaid.ok");
+          const said = card.getByRole("status").filter({ hasText: "重連" });
           await said.waitFor();
           assert.equal(await said.textContent(), "重連好了：開了 1/2 個工具");
+          assert.equal(await toneOf(said), "ok", "said as something that went well");
           assert.ok(await said.evaluate((e: Element) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; }), "said where it was pressed, in sight");
           assert.ok(await restart.isEnabled());
           const after = mail().checkedAt!;
           assert.ok(after > before, "listed again");
           if (phone) {
-            for (const btn of await card.locator(".conn .btn.sm:visible").all()) {
+            // The buttons of the connection's parts: every one of the view but the sheet's own 關閉 at its top.
+            const btns = (await card.getByRole("button").filter({ visible: true }).all());
+            assert.ok(btns.length > 3, `its buttons are there (${btns.length})`);
+            for (const btn of btns) {
+              if (await btn.getAttribute("aria-label") === "關閉") continue;
               const h = (await btn.boundingBox())!.height;
               assert.ok(h >= 44, `${await btn.textContent()}: ${h}px high`);
             }
@@ -1059,8 +1107,8 @@ test("a connection restarted by force: 重連 says 重連中… while it goes, t
           assert.equal(mail().checkedAt, after);
           const seen = await page.evaluate(async () => (await (await fetch("/api/connections")).json()).connections.find((c: any) => c.name === "mail").checkedAt);
           assert.equal(seen, after, "the page reads when it was checked");
-          assert.match(await page.locator("#focusbody .planhead .meta").textContent() ?? "", /檢查/);
-          assert.ok(await again.locator(".conn").first().isVisible());
+          assert.ok(await again.getByText(/\S檢查$/).first().isVisible(), "when it was checked is said under its name");
+          assert.ok(await again.getByRole("heading", { name: "這條連線", exact: true }).isVisible());
 
           // Turned off: 重連 (and 測試) cannot be pressed, and why is said beside them, whole and in sight.
           conns.update(mail().id, { enabled: false });
@@ -1068,7 +1116,7 @@ test("a connection restarted by force: 重連 says 重連中… while it goes, t
           const off = await openCard();
           assert.equal(await off.getByRole("button", { name: "重連", exact: true }).isDisabled(), true);
           assert.equal(await off.getByRole("button", { name: "測試", exact: true }).isDisabled(), true);
-          const why = off.locator(".whynot");
+          const why = off.getByText(/才能重連$/);
           assert.equal(await why.textContent(), "關著：先打開才能重連");
           await why.scrollIntoViewIfNeeded();
           assert.ok(await why.evaluate((e: Element) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth && e.scrollWidth <= e.clientWidth; }), "whole, not cut");
@@ -1077,18 +1125,21 @@ test("a connection restarted by force: 重連 says 重連中… while it goes, t
 
           // The settings' row of one that does not start: 重連 there, and what it came to said on the row, in Chinese.
           await settings();
-          if (phone && await page.locator("#focusbody .planview").isVisible()) await page.locator("#focus.open .close, #focus.open button[aria-label='關閉']").first().click();
+          if (phone && await focusOf(page).getByRole("heading", { name: "這條連線", exact: true }).isVisible()) await focusOf(page).getByRole("button", { name: "關閉", exact: true }).click();
           const broken = row("broken");
           await broken.waitFor();
           assert.equal(await row("mail").getByRole("button", { name: "重連", exact: true }).count(), 0, "one that works has none on its row");
           await broken.getByRole("button", { name: "重連", exact: true }).click();
-          const note = broken.locator(".connsaid.bad");
+          const note = broken.getByRole("status");
           await note.waitFor();
+          assert.equal(await toneOf(note), "bad", "said as something that went wrong");
           assert.match(await note.textContent() ?? "", /[一-鿿]/, "in Chinese");
           assert.doesNotMatch(await note.textContent() ?? "", /process exited|did not start/);
-          assert.notEqual(await page.locator("#focusbody .planhead h2").textContent().catch(() => null), "broken", "pressing 重連 on the row does not open it");
+          assert.equal(await focusOf(page).getByRole("heading", { level: 2, name: "broken", exact: true }).count(), 0, "pressing 重連 on the row does not open it");
           if (phone) {
-            for (const btn of await broken.locator(".ctl .btn.sm").all()) assert.ok((await btn.boundingBox())!.height >= 44);
+            const btns = await broken.getByRole("button").all();
+            assert.ok(btns.length >= 2, "重連 and 管理 on its row");
+            for (const btn of btns) assert.ok((await btn.boundingBox())!.height >= 44);
           }
           await fits();
           assert.deepEqual(errors, []);
@@ -1126,13 +1177,16 @@ test("a remote connection restarted: what the service said is in Chinese and mar
           });
           await page.goto(`${o.url}/app#set`);
           await page.waitForLoadState("networkidle");
-          await page.locator(".setrow.click", { has: page.locator(".lbl", { hasText: /^mail( · |$)/ }) }).locator("button", { hasText: "管理" }).click();
-          const card = page.locator("#focusbody .planview");
-          await card.locator("h3", { hasText: "這條連線" }).waitFor();
+          await setRow(page, /^mail( · |$)/).getByRole("button", { name: "管理", exact: true }).click();
+          const card = focusOf(page);
+          await card.getByRole("heading", { name: "這條連線", exact: true }).waitFor();
+          // What came of the restart: the one status line of the connection's view.
+          const saidIn = card.getByRole("status");
           const press = async () => {
             await card.getByRole("button", { name: "重連", exact: true }).click();
-            const said = card.locator(".connsaid.bad");
+            const said = saidIn;
             await said.waitFor();
+            assert.equal(await toneOf(said), "bad", "said as something that went wrong");
             await said.scrollIntoViewIfNeeded();
             assert.ok(await said.evaluate((e: Element) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }), "said in the card, in sight");
             return (await said.textContent()) ?? "";
@@ -1150,7 +1204,7 @@ test("a remote connection restarted: what the service said is in Chinese and mar
           assert.equal(signIn, "重連了，但服務說要重新登入：請按上方的「重新授權」重新登入");
           const again = card.getByRole("button", { name: "重新授權", exact: true });
           assert.ok(await again.isVisible(), "重新授權 is there");
-          assert.ok((await again.boundingBox())!.y < (await card.locator(".connsaid.bad").boundingBox())!.y, "above what was said");
+          assert.ok((await again.boundingBox())!.y < (await saidIn.boundingBox())!.y, "above what was said");
           assert.ok(await page.evaluate((w: number) => document.documentElement.scrollWidth <= w, width), "nothing slides sideways");
           assert.deepEqual(errors, []);
         } finally { await ctx.close(); }
@@ -1176,13 +1230,16 @@ test("a duty's sandbox in its settings: a switch 44px high, the hosts its comman
         assert.equal(r.status(), 200, await r.text());
         const errors: string[] = [];
         page.on("pageerror", (e: Error) => errors.push(e.message));
-        const part = page.locator(".conn", { has: page.locator("h3", { hasText: "指令沙箱" }) });
-        const open = async (name: string, id: string) => {
+        // A duty's view is headed by its name; its part 指令沙箱 holds the switch, the hosts and 儲存.
+        const part = page.getByRole("group", { name: "指令沙箱", exact: true }), turn = part.getByRole("switch", { name: "讓這個職務的指令在沙箱裡跑", exact: true });
+        const headed = (name: string) => focusOf(page).getByRole("heading", { level: 2, name, exact: true });
+        const open = async (name: string) => {
           await page.goto(`${o.url}/app#set`); await page.waitForLoadState("networkidle");
           // Loaded again, a phone opens the view it was on by itself: this duty's, or the one before it, which is closed first.
-          if (!(await page.locator(`[data-sandbox="${id}"]`).isVisible()) && await page.locator("#focus.open [data-sandbox]").isVisible()) await page.locator('#focus button[aria-label="關閉"]').click();
-          if (!(await page.locator(`[data-sandbox="${id}"]`).isVisible())) await page.locator(`button.offrow[aria-label="管理 ${name}"]`).click();
-          await page.locator(`[data-sandbox="${id}"]`).waitFor();
+          if (!(await headed(name).isVisible()) && await turn.isVisible()) await focusOf(page).getByRole("button", { name: "關閉", exact: true }).click();
+          if (!(await headed(name).isVisible())) await page.getByRole("button", { name: `管理 ${name}`, exact: true }).click();
+          await headed(name).waitFor();
+          await turn.waitFor();
           await page.waitForLoadState("networkidle"); // what the view reads of the hub is in, and it is drawn for the last time
           await page.waitForTimeout(300);
         };
@@ -1192,8 +1249,8 @@ test("a duty's sandbox in its settings: a switch 44px high, the hosts its comman
           const box = await l.boundingBox();
           assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.width > 0 && (!press || box.height >= 44), JSON.stringify(box));
         };
-        await open("市場", market.id);
-        const turn = part.locator("[data-sandbox]"), hosts = part.locator("textarea"), save = part.locator("button", { hasText: /^儲存$/ });
+        await open("市場");
+        const hosts = part.getByRole("textbox", { name: "沙箱裡可以連的網域", exact: true }), save = part.getByRole("button", { name: "儲存", exact: true });
         assert.deepEqual([await turn.getAttribute("role"), await turn.getAttribute("aria-checked"), await turn.isDisabled()], ["switch", "false", false], "off until the user turns it on");
         for (const l of [turn, save]) await fits(l, true);
         await fits(hosts);
@@ -1201,18 +1258,20 @@ test("a duty's sandbox in its settings: a switch 44px high, the hosts its comman
         const text = await part.innerText();
         assert.match(text, /只能寫進它自己的文件資料夾和職務資料夾，只能連下面列出的網域/);
         assert.match(text, /留空就是指令完全不能連網/);
-        assert.equal(await part.locator("[data-sandbox-why]").count(), 0, "Claude Code: nothing in the way");
-        for (const l of await part.locator(".note").all()) await fits(l);
+        const why = part.getByText(/沙箱只有 Claude Code 才有，所以不能打開/);
+        assert.equal(await why.count(), 0, "Claude Code: nothing in the way");
+        // Every line of the part (its notes too) is inside the page's width: none is cut or runs off.
+        assert.deepEqual(await part.evaluate((el: Element, w: number) => [...el.querySelectorAll("*")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.left < 0 || r.right > w); }).map((e) => (e.textContent ?? "").slice(0, 30)), width), []);
 
         await turn.click();
-        await page.locator('[data-sandbox][aria-checked="true"]').waitFor();
+        await part.getByRole("switch", { checked: true }).waitFor();
         assert.equal(post().sandbox, true);
         // A pattern is refused: said beside the field, in Chinese, in sight; nothing kept.
         await hosts.fill("ok.example.com\n*.example.com");
         // Pressed as a browser does that leaves the cursor in the box (Safari): the answer is shown all the same.
         await hosts.focus();
         await save.evaluate((el: HTMLElement) => el.click());
-        const said = part.locator("[data-sandbox-said]");
+        const said = part.getByText(/^這不是一般的主機名稱/);
         await said.waitFor();
         assert.match(await said.innerText(), /這不是一般的主機名稱：\*\.example\.com。不能有萬用字元、空白或控制字元/);
         await fits(said);
@@ -1222,19 +1281,18 @@ test("a duty's sandbox in its settings: a switch 44px high, the hosts its comman
         assert.equal(await hosts.inputValue(), "ok.example.com\n*.example.com", "what was typed is still there to mend");
         await hosts.fill("Finance.Example.com\n news.example.com ");
         await save.click();
-        await page.waitForFunction(() => !document.querySelector("[data-sandbox-said]"));
+        await said.waitFor({ state: "detached" });
         assert.deepEqual(post().sandboxDomains, ["finance.example.com", "news.example.com"]);
 
         // Loaded again: on, with its hosts.
-        await open("市場", market.id);
+        await open("市場");
         assert.equal(await turn.getAttribute("aria-checked"), "true");
         assert.equal(await hosts.inputValue(), "finance.example.com\nnews.example.com");
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing slides sideways");
 
         // Another platform's duty: the switch cannot be turned on, and why is beside it.
-        await open("信件", mail.id);
+        await open("信件");
         assert.deepEqual([await turn.getAttribute("aria-checked"), await turn.isDisabled()], ["false", true]);
-        const why = part.locator("[data-sandbox-why]");
         assert.match(await why.innerText(), /負責人用的是 Codex：沙箱只有 Claude Code 才有，所以不能打開/);
         await fits(why);
         await fits(turn, true);
@@ -1258,59 +1316,61 @@ test("a refused command's card: 放行 on the card when there is a rule to offer
         assert.equal(r.status(), 200, await r.text());
         const errors: string[] = [];
         page.on("pageerror", (e: Error) => errors.push(e.message));
-        const open = async () => { await page.goto(`${o.url}/app${phone ? "#needs" : ""}`); await page.waitForLoadState("networkidle"); await page.locator("article.need:visible").first().waitFor(); };
-        const card = (title: string) => page.locator("article.need:visible", { has: page.locator(".t", { hasText: title }) });
+        const open = async () => { await page.goto(`${o.url}/app${phone ? "#needs" : ""}`); await page.waitForLoadState("networkidle"); await needCards(page).first().waitFor(); };
+        const card = (title: string) => page.getByRole("article", { name: title, exact: true }).filter({ visible: true });
         /** In sight once brought to the middle: inside the page's width, and above the phone's tab bar. */
         const inSight = async (l: any) => {
           await l.evaluate((el: Element) => el.scrollIntoView({ block: "center" }));
-          const box = await l.boundingBox(), bar = phone ? await page.locator("nav.tabbar").boundingBox() : null;
+          const box = await l.boundingBox(), bar = phone ? await tabBar(page).boundingBox() : null;
           assert.ok(box && box.width > 0 && box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= (bar ? bar.y : height), `${JSON.stringify(box)} above ${JSON.stringify(bar)}`);
         };
         const post = () => o.hub.offices.find((x) => x.id === "p1")!;
         await open();
 
         // No rule to offer: said on the card itself, folded text or not, with the box to write a rule in open.
-        const none = card("市場 被擋：shell"), told = none.locator(".rule.no");
-        assert.equal(await none.locator("button", { hasText: "看全部" }).count(), 1, "its text is still folded");
+        // What allowing a card opens, or why it cannot be allowed, is a note on the card; what the hub did not take, an alert.
+        const none = card("市場 被擋：shell"), told = none.getByRole("note");
+        assert.equal(await none.getByRole("button", { name: "看全部", exact: true }).count(), 1, "its text is still folded");
         assert.match(await told.innerText(), /這張不能直接放行[\s\S]*範圍太大（根目錄、家目錄或更上層[\s\S]*要讓它通過：在下面寫一條規則（例如 Read\(\/\/Users\/你\/資料夾\/\*\*\)[\s\S]*「不用問就能用」[\s\S]*按「忽略」/);
         await inSight(told);
-        assert.equal(await none.locator("button", { hasText: /^(放行|allow)$/ }).count(), 0, "no button that could only be refused");
-        const box = none.locator("textarea");
+        assert.equal(await none.getByRole("button", { name: /^(放行|allow)$/ }).count(), 0, "no button that could only be refused");
+        const box = none.getByRole("textbox"), send = none.getByRole("button", { name: "送出", exact: true });
         assert.equal(await box.getAttribute("placeholder"), "寫一條規則，例如 Read(//資料夾/**)");
         await inSight(box);
 
         // What is no rule: why, in Chinese, on the card beside its buttons; it stays, and so does what was typed.
         await box.fill("Retry");
-        await none.locator("button", { hasText: /^送出$/ }).click();
-        const fail = none.locator(".fail");
+        await send.click();
+        const fail = none.getByRole("alert");
         await fail.waitFor();
         assert.equal(await fail.innerText(), "「Retry」不是規則的寫法。規則要像 Read(//資料夾/**)、Bash(curl *) 或 WebSearch 這樣寫，一行一條。");
         await page.waitForTimeout(3500); // past a toast's 2.2 s and the page's next reading of the hub
         assert.equal(await fail.innerText(), "「Retry」不是規則的寫法。規則要像 Read(//資料夾/**)、Bash(curl *) 或 WebSearch 這樣寫，一行一條。", "still there");
-        assert.equal(await none.locator("textarea").inputValue(), "Retry", "what was typed is still there to mend");
+        assert.equal(await box.inputValue(), "Retry", "what was typed is still there to mend");
         await inSight(fail);
-        assert.equal(await page.locator(".toast.show").count(), 0, "not said in a toast that goes away");
+        // The toast is a status line of the page's own, which keeps its last words once it is gone: this was never among them.
+        assert.equal(await page.getByRole("status").filter({ hasText: /不是規則的寫法|送出了/ }).count(), 0, "not said in a toast that goes away");
         assert.deepEqual(post().allow, ["WebSearch"], "nothing was allowed");
         // "allow" where there is none to allow: its own words, not the hub's English.
-        await none.locator("textarea").fill("放行");
-        await none.locator("button", { hasText: /^送出$/ }).click();
-        await page.waitForFunction(() => [...document.querySelectorAll("article.need .fail")].some((f) => f.textContent!.startsWith("這張卡沒有可以直接放行的規則")));
+        await box.fill("放行");
+        await send.click();
+        await fail.filter({ hasText: /^這張卡沒有可以直接放行的規則/ }).waitFor();
         assert.equal(await fail.innerText(), "這張卡沒有可以直接放行的規則。請寫一條規則再送出，例如 Read(//Users/你/資料夾/**)。");
         assert.doesNotMatch(await none.innerText(), /no rule to allow|not a tool name/);
-        assert.equal(await none.locator("textarea").inputValue(), "放行");
+        assert.equal(await box.inputValue(), "放行");
 
         // Rules that are not enough: the button is there, and the card says so.
         const short = card("市場 被擋：curl, jq");
-        assert.match(await short.locator(".rule").innerText(), /Bash\(curl \*\)[\s\S]*Bash\(jq \*\)[\s\S]*只放行上面的還不夠：它的路徑裡有規則會當成萬用字元的符號/);
+        assert.match(await short.getByRole("note").innerText(), /Bash\(curl \*\)[\s\S]*Bash\(jq \*\)[\s\S]*只放行上面的還不夠：它的路徑裡有規則會當成萬用字元的符號/);
 
         // A folder to read: which one is said on the card, 放行 is a button, and pressed the card is gone for good.
         const read = card("市場 被擋：讀取 reports");
-        assert.match(await read.locator(".rule").innerText(), /放行只開放它的指令讀取這個資料夾（不能寫入）：\s*\/Users\/u\/shared\/reports/);
-        const allow = read.locator("button", { hasText: /^放行$/ });
+        assert.match(await read.getByRole("note").innerText(), /放行只開放它的指令讀取這個資料夾（不能寫入）：\s*\/Users\/u\/shared\/reports/);
+        const allow = read.getByRole("button", { name: "放行", exact: true });
         await inSight(allow);
         if (phone) assert.ok((await allow.boundingBox())!.height >= 44, "a finger high");
         await allow.click();
-        await page.waitForFunction(() => ![...document.querySelectorAll("article.need .t")].some((x) => x.textContent!.includes("讀取 reports")));
+        await page.getByRole("article", { name: /讀取 reports/ }).first().waitFor({ state: "detached" });
         assert.deepEqual(post().allow, ["WebSearch", "Read(//Users/u/shared/reports/**)"]);
         await open();
         assert.equal(await card("市場 被擋：讀取 reports").count(), 0, "still gone after the page is loaded again");

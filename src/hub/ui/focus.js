@@ -9,7 +9,7 @@ export const loading = (text = "讀取中…") => h("div", { class: "loading", r
 export const note = (...kids) => h("div", { class: "note" }, ...kids);
 export const bad = (...kids) => h("div", { class: "note bad" }, ...kids);
 export const line = (...kids) => h("div", { class: "line" }, ...kids);
-export const part = (title, ...kids) => h("div", { class: "conn" }, h("h3", {}, title), ...kids);
+export const part = (title, ...kids) => h("div", { class: "conn", role: "group", "aria-label": typeof title === "string" ? title : null }, h("h3", {}, title), ...kids);
 
 /** An input (or a textarea, a select) that keeps what is typed in `map`, so drawing again loses nothing; `first` is shown until then. */
 export function field(map, key, attrs = {}, tag = "input", first = "", kids = []) {

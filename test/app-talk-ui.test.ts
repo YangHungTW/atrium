@@ -212,7 +212,7 @@ function fn(head: string, args: string[], ...values: unknown[]) {
 
 test("narrower than wide, the front desk is a tab of the floor: no sheet, no scrim, no close; its tab is lit", () => {
   // The tab goes where every tab goes, and is lit as every tab is.
-  assert.match(APP, /const tab = \(k, label\) => h\("button", \{ class: S\.tab === k \? "on" : "", "data-tab": k, onclick: \(\) => go\(k\) \}/);
+  assert.match(APP, /const tab = \(k, label\) => h\("button", \{ class: S\.tab === k \? "on" : "", "data-tab": k, "aria-current": S\.tab === k \? "page" : null, onclick: \(\) => go\(k\) \}/);
   assert.doesNotMatch(APP, /onclick: openChat \}/, "nothing opens it as a sheet");
   assert.doesNotMatch(APP, /"aria-label": "對話", onclick: openChat/, "and the top row has no second way to it");
   // On the floor, with the hand-off box right under it.
@@ -358,7 +358,7 @@ test("the conversation read further up stays where it is when the keyboard opens
 });
 
 test("the conversation starts with where every project stands, from the office's own state; a question's answers stand one to a row on its card", () => {
-  assert.match(APP, /nowStrip\(f\),\n    h\("div", \{ class: "chat", id: "chatlist" \}, msgs\)/);
+  assert.match(APP, /nowStrip\(f\),\n    h\("div", \{ class: "chat", id: "chatlist", role: "group", "aria-label": "和前台的對話" \}, msgs\)/);
   assert.match(APP, /const PLAN_NOW = \{ proposed: "計畫等你核准", gating: "跑關卡（測試）中", blocked: "計畫卡住了" \};/);
   assert.match(APP, /stacked = n\.kind === "question" \|\| n\.kind === "waiting"/);
   assert.match(APP, /\.composer:focus-within textarea \{ max-height: 84px;/, "typing keeps the box small, the conversation in sight");
@@ -549,7 +549,7 @@ test("live terminal: no bare .focus rule clashes with xterm's own .focus; tappin
   const css = APP.slice(APP.indexOf("<style>"), APP.indexOf("</style>")).replace(/\/\*[\s\S]*?\*\//g, "");
   assert.doesNotMatch(css, /(?<!\.col)\.focus\b/, "xterm puts .focus on .terminal.xterm: every rule for the side panel must qualify .col.focus");
   assert.match(css, /\.termhost \{[^}]*min-height: 220px;/, "enough room for an interactive choice menu");
-  assert.match(APP, /h\("div", \{ class: "termhost", onclick: \(\) => term\.focus\(\) \}\)/, "tapping the terminal focuses xterm");
+  assert.match(APP, /h\("div", \{ class: "termhost", role: "group", "aria-label": "即時 terminal", onclick: \(\) => term\.focus\(\) \}\)/, "tapping the terminal focuses xterm");
   assert.match(APP, /\.composer, \.termhost"\)/, "tapping the terminal on a phone does not blur it first");
   for (const [k, code] of [["1", 49], ["2", 50], ["3", 51]] as const) assert.ok(APP.includes(`["${k}", [${code}]]`), `key ${k} in TERM_KEYS`);
   assert.match(css, /@media \(max-width: 760px\)[\s\S]*\.termkeys \.btn\.sm \{ min-height: 44px;/, "phone key buttons stay 44px high");

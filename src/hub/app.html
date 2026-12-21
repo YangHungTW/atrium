@@ -498,13 +498,13 @@ dialog.look img { display: block; max-width: 100%; max-height: 76vh; margin: 0 a
   <!-- inside .app: .app is fixed (its own stacking layer), so a shade outside it would cover the sheet too -->
   <div class="scrim" id="scrim"></div>
   <header class="phead"><img class="mark" src="/icon.svg" alt="" width="28" height="28"><h1>Atrium</h1><span class="live" id="plive"></span><span id="pcounts"></span><span id="ppush"></span><span id="pacts"></span></header>
-  <aside class="nav" id="nav"></aside>
-  <section class="col floor"><div class="col-head" id="floorhead"></div><div id="hubbar"></div><div class="col-body" id="floor"></div><div id="floordock"></div></section>
-  <section class="col focus" id="focus"><div id="focusbody" style="display:flex;flex-direction:column;flex:1;min-height:0"></div><div id="dock"></div></section>
-  <aside class="col right"><div class="col-head" id="righthead"></div><div class="col-body" id="right" style="gap:10px"></div></aside>
-  <nav class="tabbar" id="tabbar"></nav>
+  <aside class="nav" id="nav" role="navigation" aria-label="主選單"></aside>
+  <section class="col floor" aria-label="主欄"><div class="col-head" id="floorhead"></div><div id="hubbar"></div><div class="col-body" id="floor"></div><div id="floordock"></div></section>
+  <section class="col focus" id="focus" aria-label="詳情"><div id="focusbody" style="display:flex;flex-direction:column;flex:1;min-height:0"></div><div id="dock"></div></section>
+  <aside class="col right" aria-label="等你的事"><div class="col-head" id="righthead"></div><div class="col-body" id="right" style="gap:10px"></div></aside>
+  <nav class="tabbar" id="tabbar" aria-label="分頁"></nav>
 </div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 <div class="palscrim" id="palscrim" hidden></div>
 <div class="palette" id="palette" role="dialog" aria-label="指令面板" hidden></div>
 
@@ -793,14 +793,14 @@ function needCard(n, { full = false } = {}) {
   };
   enterToSend(area, () => area.value.trim() && send(area.value.trim()), { touch: touchy });
   const long = text && (text.length > 140 || text.split("\n").length > 3), stacked = n.kind === "question" || n.kind === "waiting";
-  return h("article", { class: `need${URGENT.has(n.kind) ? " urgent" : ""}` },
+  return h("article", { class: `need${URGENT.has(n.kind) ? " urgent" : ""}`, "aria-label": needTitle(n) },
     h("div", { class: "top" }, h("span", { class: `chip ${cls}` }, label), h("span", { class: "office" }, n.office || ""), n.since ? h("span", { class: "ro" }, h("b", { class: "tick", "data-since": n.since }, clock(n.since))) : null),
     h("div", { class: "t" }, needTitle(n)),
     text ? h("div", { class: `x${expanded || full ? " open" : ""}` }, n.body ? [n.around?.[0], md(n.body, { links: false }), n.around?.[1]] : text) : null,
     long && !full && !isPlanClash ? h("button", { class: "linkbtn", style: "align-self:flex-start", onclick: () => { expanded ? S.open.delete(n.id) : S.open.add(n.id); render(); } }, expanded ? "收起" : "看全部") : null,
-    ref?.blocked ? h("div", { class: "rule no", "data-norule": n.noRule ?? "none" }, h("b", {}, "這張不能直接放行"), h("span", {}, ref.why),
+    ref?.blocked ? h("div", { class: "rule no", role: "note", "data-norule": n.noRule ?? "none" }, h("b", {}, "這張不能直接放行"), h("span", {}, ref.why),
       h("span", {}, "要讓它通過：在下面寫一條規則（例如 Read(//Users/你/資料夾/**)，只開放它需要的那個資料夾），或到這個職務的設定，加進「不用問就能用」。不需要的話按「忽略」，它會維持被擋。")) : null,
-    ref && !ref.blocked ? h("div", { class: "rule" },
+    ref && !ref.blocked ? h("div", { class: "rule", role: "note" },
       ref.folders.length ? [h("span", {}, `放行只開放它的指令讀取${ref.folders.length > 1 ? "這幾個" : "這個"}資料夾（不能寫入）：`), ref.folders.map((d) => h("code", {}, d))] : null,
       ref.others.length ? [h("span", {}, `放行會讓這個職務之後不用問就能用${ref.others.length > 1 ? "這幾條" : "這條"}規則：`), ref.others.map((r) => h("code", {}, r))] : null,
       ref.short ? h("span", { class: "bad" }, `只放行上面的還不夠：${ref.why}`) : null) : null,
@@ -999,7 +999,7 @@ function closeTerm() {
 function termFor(id) {
   if (T.id === id) return T.host;
   closeTerm();
-  const host = h("div", { class: "termhost", onclick: () => term.focus() });
+  const host = h("div", { class: "termhost", role: "group", "aria-label": "即時 terminal", onclick: () => term.focus() });
   const term = new Terminal({ fontSize: 13, fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', cursorBlink: true, scrollback: 5000, macOptionIsMeta: true, theme: { background: "#0b0e12" } });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -1154,7 +1154,7 @@ function viewPerson(f) {
           T.state === "ended" ? h("button", { class: "btn sm", onclick: () => { closeTerm(); render(); } }, "重新連線") : null, back, mode)
       : h("div", { class: "tools" }, h("span", { class: "sp" }, S.raw ? "terminal 原樣" : "terminal 整理過"), h("button", { class: "btn sm", onclick: () => { S.raw = !S.raw; render(); } }, S.raw ? "好讀" : "原樣"), back, mode),
     scr,
-    f.live && !f.talk ? h("div", { class: "termkeys" }, TERM_KEYS.map(([label, bytes]) => h("button", { class: "btn sm", onmousedown: (e) => e.preventDefault(), onclick: () => { T.keys?.(bytes); T.term?.focus(); } }, label))) : null,
+    f.live && !f.talk ? h("div", { class: "termkeys", role: "group", "aria-label": "terminal 按鍵" }, TERM_KEYS.map(([label, bytes]) => h("button", { class: "btn sm", onmousedown: (e) => e.preventDefault(), onclick: () => { T.keys?.(bytes); T.term?.focus(); } }, label))) : null,
     h("div", { class: "sayrow" }, say, h("button", { class: "btn sm", onclick: talk }, "說")),
   ];
 }
@@ -1245,12 +1245,12 @@ function viewPlan(f) {
     h("div", { class: "planview" },
       items.length ? segments({ items: items.map((i) => ({ status: itemStatus(i, p) })) }) : null,
       v.resolving
-        ? h("div", { class: "banner clash" },
+        ? h("div", { class: "banner clash", role: "group", "aria-label": "衝突" },
             h("div", {}, `${v.resolving.by} 正在解衝突，完成後會自動接續重跑關卡或恢復可合併`),
             conflictFiles.length ? h("div", { class: "clash-files" }, `衝突檔案：${conflictFiles.join("、")}`) : null,
             h("div", { class: "clash-acts" }, h("button", { class: "btn sm", disabled: true }, "解衝突中…")))
         : hasClash
-          ? h("div", { class: "banner clash" },
+          ? h("div", { class: "banner clash", role: "group", "aria-label": "衝突" },
               h("div", {}, "與目前 checkout 有衝突，請先解衝突後再合併"),
               conflictFiles.length ? h("div", { class: "clash-files" }, `衝突檔案：${conflictFiles.join("、")}`) : null,
               v.canResolve ? h("div", { class: "clash-acts" }, h("button", { class: "btn sm primary", disabled: !!S.busy, onclick: resolvePlan }, "解衝突")) : null)
@@ -1259,7 +1259,7 @@ function viewPlan(f) {
       files.length ? h("div", { class: "sec" }, `改了什麼 · ${t.files} 個檔案 +${t.add} −${t.del}${t.flagged ? ` · ${t.flagged} 個要留意` : ""}`) : null,
       files.length ? h("div", { class: "files" }, files.slice(0, 60).map((x) => h("div", {}, h("span", { class: "f" }, x.path, x.flags.length ? " ⚑" : ""), h("span", { class: "a" }, `+${x.add}`), h("span", { class: "d" }, `−${x.del}`)))) : null,
       files.length > 60 ? h("div", { class: "ro" }, `還有 ${files.length - 60} 個檔案，在完整改動裡`) : null),
-    h("div", { class: "planacts" }, acts),
+    h("div", { class: "planacts", role: "group", "aria-label": "計畫的動作" }, acts),
   ];
 }
 
@@ -1323,7 +1323,7 @@ function viewChat(f, onFloor = false) {
     onFloor ? null
       : h("div", { class: "who-head plain" }, h("div", { class: "nm" }, h("span", {}, "前台")), h("div", { class: "btns" }, closeBtn()), h("div", { class: "meta" }, "你和前台、各 lead")),
     nowStrip(f),
-    h("div", { class: "chat", id: "chatlist" }, msgs),
+    h("div", { class: "chat", id: "chatlist", role: "group", "aria-label": "和前台的對話" }, msgs),
   ];
 }
 const PLAN_NOW = { proposed: "計畫等你核准", gating: "跑關卡（測試）中", blocked: "計畫卡住了" };
@@ -1549,7 +1549,7 @@ function stepper(value, min, max, set, label) {
     h("b", {}, String(value)),
     h("button", { class: "btn sm", disabled: !!S.busy || value >= max, "aria-label": "增加", onclick: () => set(Math.min(max, value + (value >= 60 ? 10 : 1))) }, "+"));
 }
-const row = (label, sub, ctl, why) => h("div", { class: "setrow" }, h("div", { class: "lbl" }, label), sub ? h("div", { class: "sub" }, sub) : null, h("div", { class: "ctl" }, ...[ctl].flat().filter(Boolean)), why ? h("div", { class: "why" }, why) : null);
+const row = (label, sub, ctl, why) => h("div", { class: "setrow", role: "group", "aria-label": typeof label === "string" ? label : null }, h("div", { class: "lbl" }, label), sub ? h("div", { class: "sub" }, sub) : null, h("div", { class: "ctl" }, ...[ctl].flat().filter(Boolean)), why ? h("div", { class: "why" }, why) : null);
 const grp = (title, ...rows) => h("section", { class: "setgrp" }, h("div", { class: "sec" }, title), ...rows.flat().filter(Boolean));
 const ago = (t) => { if (!t) return ""; const m = Math.round((Date.now() - t) / 60000); return tr(m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`); };
 
@@ -2044,7 +2044,7 @@ function viewAddConn(f) {
       // What to add in Google Cloud: the redirect URIs kept, or this Mac's own callback before any is.
       const uris = kept?.redirects?.length ? kept.redirects : D.localUrl ? [`${D.localUrl}/oauth/callback`] : [];
       const said = f.google;
-      return h("div", { class: "conn gclient" }, h("h3", {}, tr(e.label), count(n), kept ? h("span", { class: "st ok" }, kept.desktop ? "client 設好了（只能在這台 Mac 上授權）" : "client 上傳了") : null), meta(kept ? { ...e, setup: null } : e), kept ? null : needs(e), away(e),
+      return h("div", { class: "conn gclient", role: "group", "aria-label": tr(e.label) }, h("h3", {}, tr(e.label), count(n), kept ? h("span", { class: "st ok" }, kept.desktop ? "client 設好了（只能在這台 Mac 上授權）" : "client 上傳了") : null), meta(kept ? { ...e, setup: null } : e), kept ? null : needs(e), away(e),
         h("div", { class: "note" }, "由 office 自己回答（每個 agent 都能用）：讀你的行事曆和 Drive 檔案，只向 Google 要讀取權限。需要一個 Google Cloud 的 OAuth client：沿用 Gmail 連線那份，或上傳一份 JSON（Web application 或桌面應用程式都可以）。"),
         uris.length ? h("div", { class: "note guris" }, "重新導向 URI：", ...uris.map((u) => h("code", {}, u)), h("div", {}, "Web 類型的 client 要在 Google Cloud 加入上面的重新導向 URI；桌面（Desktop）類型免設。")) : null,
         kept ? h("div", { class: "note" }, "client_id：", h("code", {}, kept.clientId)) : null,
@@ -2170,7 +2170,7 @@ const TABS = [["board", "工作中"], ["needs", "待辦"], ["chat", "前台"], [
 function drawNav() {
   const count = (k) => (k === "needs" ? S.needs.length : k === "reports" ? allReports().filter((r) => r.owed).length || S.unread : 0);
   const badge = (k) => (count(k) ? h("span", { class: "badge" }, String(count(k))) : null);
-  const tab = (k, label) => h("button", { class: S.tab === k ? "on" : "", "data-tab": k, onclick: () => go(k) }, icon(I[k]), label, badge(k));
+  const tab = (k, label) => h("button", { class: S.tab === k ? "on" : "", "data-tab": k, "aria-current": S.tab === k ? "page" : null, onclick: () => go(k) }, icon(I[k]), label, badge(k));
   const away = (label, ic, href) => h("a", { href, title: label }, icon(I[ic]), label);
   $("nav").replaceChildren(h("img", { class: "mark", src: "/icon.svg", alt: "Atrium" }),
     // Wide, 待辦 is the right column and the front desk the middle: the bar names only what is not on the screen already.

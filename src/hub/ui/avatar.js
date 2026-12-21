@@ -16,13 +16,16 @@ export function faceUrl(seed) {
   return urls.get(key);
 }
 
+/** What a face's ring says, for who cannot see it. */
+const STATE = { working: "工作中", waiting: "等你", idle: "待命", offline: "離線" };
+
 /**
  * A face for a member of buildBoard(): .av with its state's ground and ring, and the badge.
  * `check`: the person checks (a green ring instead of cyan). `size` in px.
  */
 export function face(m, { size, badge = true } = {}) {
   const check = (m.tag ?? "").startsWith("檢查");
-  return h("div", { class: `av s-${m.state}${check ? " check" : ""}`, style: size ? `width:${size}px;height:${size}px` : null },
+  return h("div", { class: `av s-${m.state}${check ? " check" : ""}`, role: "img", "aria-label": STATE[m.state] ?? m.state, style: size ? `width:${size}px;height:${size}px` : null },
     h("img", { src: faceUrl(m.seed ?? m.id), alt: "", draggable: "false" }),
     badge && m.platform ? h("span", { class: `pf pf-${m.platform}`, title: platformTitle(m.platform, m.model) }, PLATFORMS[m.platform]?.mark ?? "?") : null);
 }
