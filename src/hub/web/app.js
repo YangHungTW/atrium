@@ -1,6 +1,6 @@
 // The page: the frame (shell.js) given what the browser knows (the address, the width, the clock), the
 // office as the hub tells it (office.js), and which page /app is with the two presses that change it.
-import { html, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "./lib.js";
+import { html, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "./lib.js";
 import { buildBoard } from "../ui/board-model.js";
 import { Shell } from "./shell.js";
 import { useOffice } from "./office.js";
@@ -30,7 +30,11 @@ function useNow() {
 function useTwo(signedOut) {
   const [two, setTwo] = useState({ page: null, why: null, asking: false, busy: null, cannot: null });
   const put = (patch) => setTwo((t) => ({ ...t, ...patch }));
+  const asked = useRef(false);
   useEffect(() => {
+    // Found signed out after it was asked: the hub would only say 401 again, so it is not asked (signed out, the page asks nothing by itself).
+    if (signedOut && asked.current) return void put({ page: null, why: "signin" });
+    asked.current = true;
     let gone = false;
     // Not read is said as not read, with why: never as "the old page", which it may not be. Read again once signed in.
     fetch("/api/settings").then(async (r) => { if (!gone) put(r.ok ? { page: (await r.json()).settings?.appPage === "new" ? "new" : "old", why: null } : { page: null, why: r.status === 401 ? "signin" : "error" }); }).catch(() => { if (!gone) put({ page: null, why: "error" }); });

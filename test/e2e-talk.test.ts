@@ -224,6 +224,35 @@ test("/app2 in a browser that is not signed in (1440 and 390): the row above say
   } finally { await o.close(); }
 });
 
+test("/app2 not signed in, the office's 401 coming after the page is drawn: which page /app is is asked once, not again on being found signed out", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page } = await open(b, o, width, height, { phone, signedIn: false });
+        try {
+          const asked: string[] = [];
+          page.on("request", (q: any) => { const u = new URL(q.url()); if (u.pathname.startsWith("/api/")) asked.push(u.pathname); });
+          // The hub's answer about the office is held back: the page is drawn, and has asked for the setting, before it learns it is signed out.
+          await page.route(/\/api\/state(\?|$)/, async (r: any) => { await new Promise((ok) => setTimeout(ok, 400)); await r.continue(); });
+          await go(page, `${o.url}/app2`);
+          await floorOf(page).getByText("這個瀏覽器還沒有登入，讀不到辦公室。").waitFor();
+          await twoBar(page).getByText("還沒登入，所以讀不到 /app 開的是哪個畫面。").waitFor();
+          await page.evaluate(() => new Promise<void>((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
+          assert.deepEqual(asked.filter((p) => p === "/api/settings"), ["/api/settings"], "the setting is asked for once");
+          // Signed in and asked again: now it is read.
+          await signIn(page, o);
+          await floorOf(page).getByRole("button", { name: "再試一次" }).click();
+          await twoBar(page).getByText("還沒登入，所以讀不到 /app 開的是哪個畫面。").waitFor({ state: "detached" });
+          assert.equal(asked.filter((p) => p === "/api/settings").length, 2, "read again once signed in");
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
 test("/app2 in a browser that is not signed in (1440 and 390): told 401, the page asks the hub nothing more until asked to, then goes on by itself", async (t) => {
   const b = await browser(t);
   if (!b) return;
