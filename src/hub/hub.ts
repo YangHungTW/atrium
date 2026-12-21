@@ -3212,7 +3212,7 @@ export class Hub {
     const q = this.#questions.get(questionId);
     if (!q) throw new Error(`unknown question ${questionId}`);
     this.#closeQuestion(q);
-    await this.#tell(q.employeeId, text, [this.#markOf(q.id, `the ${by}`), `Answer from the ${by} to your question "${q.text}":\n${text}`, ...this.#attachmentsBlock(attachments)].join("\n"));
+    await this.#tell(q.employeeId, text, [this.#markOf(q.id, `the ${by}`, q.text.length), `Answer from the ${by} to your question "${q.text}":\n${text}`, ...this.#attachmentsBlock(attachments)].join("\n"));
   }
 
   /** A question nobody waits for an answer to any more: kept as it was asked, for a reply that quotes it later. */
@@ -4727,14 +4727,15 @@ Do not ask for it again unless something has changed.` });
    * The line before a message of the office's: which message it is (the first 8 of its task's id, or of the question's for an
    * answer) and from whom. On a line of its own right before the heading or the words, written one way only: the page tells by
    * it who sent what (src/hub/talk.ts reads it), and the one it is for is asked nothing by it. What the user says from the page
-   * (say) has none.
+   * (say) has none. `question`: before an answer to a question, how long the question quoted in the next line is, so that
+   * where the answer's own words begin is counted and not guessed from what the question holds (talk.ts quotedOf reads it).
    */
-  #markOf(id: string, from: string): string {
+  #markOf(id: string, from: string, question?: number): string {
     // An id not written as the hub's own are (a task's given from outside) still gets 8 of 0-9a-f, the same each time.
     const ref = /^[0-9a-f]{8}/.test(id) ? id.slice(0, 8) : createHash("sha256").update(id).digest("hex").slice(0, 8);
     // A name cannot close the line or break it: square brackets become round ones, a line break a space.
     const name = from.replace(/\[/g, "(").replace(/\]/g, ")").replace(/\s+/g, " ").trim().slice(0, 80) || "the office";
-    return `[Atrium message ${ref} from ${name}]`;
+    return `[Atrium message ${ref} from ${name}${question === undefined ? "" : `; question of ${question} characters`}]`;
   }
   /** Who a task is from, as the line before it says: the colleague by name, else the user, a routine, or the office itself. */
   #senderOf(createdBy: string): string {

@@ -28,7 +28,8 @@ export type Item =
   | { id: string; at: number; kind: "you"; text: string; textMore?: number }
   /**
    * What the office sent in: work, a meeting, a report, a question, a colleague's message, an answer. `noteChars`: how long the office's notes around it are (part(…, "note")).
-   * `head`: of an answer, how many characters of `text` (and of its part "text") are the hub's line before the answer's own words.
+   * `head`: of an answer, how many characters of `text` (and of its part "text") are the hub's line before the answer's own words. Counted
+   * from the length the hub gave for the question; of a hub from before it did, found by how that line ends.
    * `ref`: the message's number, and `sender`: who it is from when that is no colleague by name, both as the hub wrote them in the line before it (a hub from before that line wrote neither).
    */
   | { id: string; at: number; kind: "office"; what: OfficeKind; title?: string; fromName?: string; ref?: string; sender?: Sender; text: string; textMore?: number; head?: number; noteChars: number }
@@ -166,15 +167,31 @@ function opening(after: string, known?: string): { name: string; length: number 
 }
 const ANSWER = /^Answer from the ([^\n"]{1,40}?) to your question "/;
 /**
+ * After the sender in the hub's line before an answer to a question: how long the question quoted in the answer's first line is
+ * (hub.ts #markOf writes it, from the question as it was asked). Only after one of the two an answer is from, and all of it read.
+ */
+const QUOTED = /^the (?:user|manager); question of (\d{1,9}) characters$/;
+const quotedOf = (from: string) => { const m = from.length <= 60 ? QUOTED.exec(from) : null; return m ? { quoted: Number(m[1]) } : {}; };
+/**
  * How much of an answer, as an item carries it, is the line the hub puts before the answer's own words (who answered, and the
  * question in quotes: it begins "Answer from the … to your question" and ends `":`): `head`, so that a card can leave it out. Of a hub that numbers its messages only, and
- * counted in the text as it is given (keys out, cut). A question that holds `":` and a line break itself is cut there.
+ * counted in the text as it is given (keys out, cut). Where the question ends is counted from its length, when the hub's line
+ * gave it (`quoted`): what the question or the answer holds changes nothing then, and a length that does not end on `":` and a
+ * line break gives no head (all of it is shown). Without one (a hub from before the length) it is where `":` and a line break
+ * first come: a question that holds them itself is cut there, as it was.
  */
 function headOf(o: FromOffice, text: string): { head?: number } {
   // Only an answer to a question, which begins with that line: another office's answer ("# Answer from …") has a heading, taken off already.
   // (That one comes with the office's notes around it; an answer to a question comes alone.)
   const line = o.what === "answer" && o.ref && o.note === "" ? ANSWER.exec(text) : null;
   if (!line) return {};
+  if (o.quoted !== undefined) {
+    const raw = ANSWER.exec(o.text), end = raw ? raw[0].length + o.quoted : -1;
+    if (end < 0 || !o.text.startsWith('":\n', end)) return {};
+    // Counted in the words as written, given in the words as shown: the same line with its keys out, when that is still how the shown text begins.
+    const shown = redact(o.text.slice(0, end + 3));
+    return text.startsWith(shown) || shown.startsWith(text) ? { head: shown.length } : {};
+  }
   const at = text.indexOf('":\n', line[0].length);
   return at < 0 ? {} : { head: at + 3 };
 }
@@ -199,7 +216,8 @@ function askedOf(result: string): { asked: "user" } | { asked: "manager"; to: st
   return /[\n\r\u2028\u2029]/.test(who) || who.trim() !== who ? undefined : { asked: "manager", to: redact(who) };
 }
 
-export interface FromOffice { what: OfficeKind; title?: string; fromName?: string; ref?: string; sender?: Sender; text: string; note: string }
+/** `quoted`: of an answer to a question, how long the question in its first line is, when the hub's line before it said (quotedOf). */
+export interface FromOffice { what: OfficeKind; title?: string; fromName?: string; ref?: string; sender?: Sender; text: string; note: string; quoted?: number }
 /**
  * What the office sent in, told from what the user typed: both are "user messages" in the record,
  * and only the words tell them apart. `text`: a user message as recorded. Undefined: the user's own.
@@ -210,7 +228,7 @@ export function fromOffice(text: string): FromOffice | undefined {
   // An answer comes alone, with no notes around it; from a hub that marks its messages, with the line before it.
   const first = markIn(said), marked = first?.index === 0 ? said.slice(first[0].length + 1) : said;
   const answer = ANSWER.exec(marked);
-  if (answer) return { what: "answer", fromName: answer[1], ...(marked === said ? {} : { ref: first![1] }), text: marked, note: "" };
+  if (answer) return { what: "answer", fromName: answer[1], ...(marked === said ? {} : { ref: first![1], ...quotedOf(first![2]) }), text: marked, note: "" };
   if (/^# Go on\n/.test(said)) return { what: "continue", text: said.slice(8).trim(), note: "" };
   // Without the office's notes before it, it is the user's own: a line of theirs that looks like the hub's too.
   if (!NOTE_HEAD.test(said)) return undefined;

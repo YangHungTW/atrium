@@ -223,12 +223,12 @@ test("an answer is said to come from whoever gave it: the user on the card, the 
   const first = hub.snapshot().questions[0];
   await answerNeed(hub, needs(hub).find((n) => n.kind === "question")!.id, "SQLite");
   // Before it, the hub's line: which message (the question's id) and from whom.
-  assert.equal(adapters[0].prompts.at(-1)!, `[Atrium message ${first.id.slice(0, 8)} from the user]\nAnswer from the user to your question "Which database?":\nSQLite`);
+  assert.equal(adapters[0].prompts.at(-1)!, `[Atrium message ${first.id.slice(0, 8)} from the user; question of 15 characters]\nAnswer from the user to your question "Which database?":\nSQLite`);
   hub.askManager(w.id, "Which port?");
   const q = hub.snapshot().questions[0];
   assert.match(hub.answerQuestion(m!.id, q.id, "5432"), /Answer delivered to Kai/);
   await new Promise((r) => setImmediate(r));
-  assert.equal(adapters[1].prompts.at(-1)!, `[Atrium message ${q.id.slice(0, 8)} from the manager]\nAnswer from the manager to your question "Which port?":\n5432`);
+  assert.equal(adapters[1].prompts.at(-1)!, `[Atrium message ${q.id.slice(0, 8)} from the manager; question of 11 characters]\nAnswer from the manager to your question "Which port?":\n5432`);
 });
 
 test("replying to an open question in the conversation answers it; one answered already goes to whoever leads its office now", async () => {
@@ -239,7 +239,7 @@ test("replying to an open question in the conversation answers it; one answered 
   assert.equal(needs(hub).filter((n) => n.kind === "question").length, 1);
   const t = await hub.instructReply("1 SQLite, 2 5432", { question: q.id, part: 1 });
   // Delivered as the answer, with the question, from the user: no new turn of work is queued for it.
-  assert.equal(adapters[0].prompts.at(-1)!, `[Atrium message ${q.id.slice(0, 8)} from the user]\nAnswer from the user to your question "Two things:\n1. Which database?\n2. Which port?":\n1 SQLite, 2 5432`);
+  assert.equal(adapters[0].prompts.at(-1)!, `[Atrium message ${q.id.slice(0, 8)} from the user; question of 45 characters]\nAnswer from the user to your question "Two things:\n1. Which database?\n2. Which port?":\n1 SQLite, 2 5432`);
   assert.equal(adapters[0].prompts.length, before + 1);
   assert.equal(hub.snapshot().questions.length, 0);
   assert.deepEqual(needs(hub).filter((n) => n.kind === "question"), []);

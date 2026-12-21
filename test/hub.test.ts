@@ -1351,13 +1351,13 @@ test("each of the fifteen tools that hand words on is answered, when the office 
   const answered = once(taken(hub.answerQuestion(yuna.id, question.id, "only the big ones"), "answer_question"), "answer_question");
   assert.equal(answered, question.id.slice(0, 8), "an answer has the question's number");
   await wait();
-  assert.equal(of(wim.id).prompts.at(-1), `[Atrium message ${answered} from the manager]\nAnswer from the manager to your question "small boxes too?":\nonly the big ones`);
+  assert.equal(of(wim.id).prompts.at(-1), `[Atrium message ${answered} from the manager; question of 16 characters]\nAnswer from the manager to your question "small boxes too?":\nonly the big ones`);
   const ofUser = once(taken(hub.askManager(yuna.id, "which shelf?"), "ask_user"), "ask_user");
   const mine = hub.snapshot().questions.find((q) => q.employeeId === yuna.id)!;
   assert.equal(ofUser, mine.id.slice(0, 8), "asked of the user: the question's number");
   await hub.reply(mine.id, "the top one", "user");
   await wait();
-  assert.equal(of(yuna.id).prompts.at(-1), `[Atrium message ${ofUser} from the user]\nAnswer from the user to your question "which shelf?":\nthe top one`, "and the answer comes back with it");
+  assert.equal(of(yuna.id).prompts.at(-1), `[Atrium message ${ofUser} from the user; question of 12 characters]\nAnswer from the user to your question "which shelf?":\nthe top one`, "and the answer comes back with it");
   of(wim.id).finish(); of(yuna.id).finish();
   await wait();
 
