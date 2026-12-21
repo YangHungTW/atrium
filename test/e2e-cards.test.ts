@@ -97,8 +97,10 @@ test("/app2, a person's conversation (1440 and 390): messages between people are
           // 2. A tool that hands words to someone is a card, and no line of a tool; another tool is a line as before.
           assert.deepEqual(await log.getByRole("group", { name: /^工具 / }).evaluateAll((all: Element[]) => all.map((e) => e.getAttribute("aria-label"))), ["工具 Bash"]);
           assert.equal(await log.getByText(/mcp__office__/).count(), 0, "the tool's own name is nowhere");
-          assert.equal(await cardOf(page, CARDS[4]).getByText("內文不在這裡，完整內容在 Sora 的終端機。").count(), 1, "what is not here is said");
-          assert.equal(await cardOf(page, CARDS[2]).getByText("只有開頭一行，完整內容在 Sora 的終端機。").count(), 1);
+          // What went out has its words (the hub gives them now): nothing is said to be in the terminal only.
+          assert.equal(await cardOf(page, CARDS[4]).getByText("只數大箱子，28 箱。").count(), 1, "the words that went out are on the card");
+          assert.equal(await cardOf(page, CARDS[2]).getByText("小箱子要一起數嗎？").count(), 1);
+          assert.equal(await log.getByText(/完整內容在 Sora 的終端機/).count(), 0, "nothing is said to be elsewhere");
           assert.equal(await cardOf(page, CARDS[4]).getByText("工具已回覆").count(), 1);
           assert.equal(await log.getByText("已送出").count(), 0, "never said to have arrived");
           // What is no message is as it was: the user's own, their own words.

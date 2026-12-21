@@ -536,3 +536,195 @@ test("「送出中…」 and 「辦公室沒有收下」 can be read on the card
     assert.ok(contrast(muted[k], waitCard[k]) >= 4.5, `where the reason is, ${k ? "light" : "dark"}: ${contrast(muted[k], waitCard[k]).toFixed(2)}`);
   }
 });
+
+// ---- from a card to its message where it arrived ("links" in MOVED) ----
+import { linkOf, whyNoLink } from "../src/hub/web/card.js";
+import { TalkLinked, sameLinked } from "../src/hub/web/talk-card.js";
+import { LINK, partKey } from "../src/hub/web/talk-store.js";
+
+const OUT = { id: "m.0", at: AT, kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 37, to: "Mio", text: "清單放在 docs。", ref: "0a1b2c3d", taken: true };
+const linked = (it: object, more: object = {}) => markup(html`<${TalkLinked} item=${{ at: AT, ...it }} name="Sora" jump=${() => {}} ...${more} />`);
+const button = (name: string) => `<div class="fold card-link"><button type="button" class="btn sm">到 ${name} 的對話看這一則</button></div>`;
+
+test("which cards have somewhere to go: a message that went out, that the office took and numbered, for someone who has a conversation", () => {
+  const link = (it: any) => linkOf(it, cardOf(it, "Sora"));
+  assert.deepEqual(link(OUT), { ref: "0a1b2c3d", name: "Mio" });
+  // No number, not taken, still running, the tool failed, a hub from before the numbers: nowhere to go.
+  for (const [what, it] of Object.entries({ "no number": { ...OUT, ref: undefined }, "not taken": { ...OUT, ref: undefined, taken: false }, "a number, not said to be taken": { ...OUT, taken: undefined }, running: { ...OUT, state: "running" }, failed: { ...OUT, state: "error" },
+    "before the numbers": { id: "m.0", at: AT, kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 17 }, "a number that is none": { ...OUT, ref: "0a1b2c3" }, "a number of nine": { ...OUT, ref: "0a1b2c3d4" }, "a number that is no text": { ...OUT, ref: 12345678 } })) assert.equal(link(it), null, what);
+  // By tool: those whose words arrive with someone; not what is for the user, the office, or kept with the office.
+  const to: Record<string, string | null> = { send_message: "Mio", assign_task: "Mio", ask_office: "Mio", give_to_team: "Mio", give_to_post: "Mio", ask_manager: "負責人", answer_question: "提問的人", convene_meeting: "團隊", propose: "會議", reply_office: "提出要求的辦公室",
+    ask_user: null, answer_user: null, report_done: null, hand_over: null, submit_plan: null };
+  assert.deepEqual(Object.keys(to).sort(), [...SENDS.keys()].sort());
+  for (const [name, who] of Object.entries(to)) assert.deepEqual(link({ ...OUT, name: `mcp__office__${name}` }), who ? { ref: "0a1b2c3d", name: who } : null, name);
+  // For the user or the office: nobody's conversation. (Nobody named is the office.)
+  assert.equal(link({ ...OUT, to: "" }), null);
+  assert.equal(link({ ...OUT, to: "辦公室" }), null);
+  assert.equal(link({ ...OUT, to: "你" }), null);
+  // What came in is where it arrived already; what is no card has no way anywhere.
+  const came = { id: "b.0", at: AT, kind: "office", what: "task", title: "數箱子", text: "內文", noteChars: 0, ref: "4cf2be8e", fromName: "Mio" };
+  assert.equal(link(came), null);
+  for (const none of [{ id: "y", kind: "you", text: "x", ref: "0a1b2c3d" }, { ...OUT, name: "mcp__other__send_message" }, { ...OUT, name: "Bash" }, null, undefined]) assert.equal(linkOf(none as any, cardOf(none as any, "Sora")), null);
+  assert.equal(linkOf(OUT, null), null);
+});
+
+test("the button: only on a card with somewhere to go, named with whose conversation it leads to; while it is looked for, and why it could not be gone to, on the card", () => {
+  const head1 = head("Sora", "Mio", "同事訊息"), body = `<div class="tx">清單放在 docs。</div><div class="card-state">辦公室已收下</div>`, result = fold("看工具回覆（37 字）");
+  assert.equal(linked(OUT), `<article class="ti card c-out s-ok" aria-label="Sora 給 Mio 的同事訊息">${head1}${body}${button("Mio")}${result}</article>`);
+  assert.equal(linked({ ...OUT, name: "mcp__office__ask_manager", to: undefined }), `<article class="ti card c-out s-ok" aria-label="Sora 給 負責人 的提問">${head("Sora", "負責人", "提問")}${body}${button("負責人")}${result}</article>`);
+  // Asked: the button waits. Could not: the reason under it, and the button to press again.
+  assert.equal(linked(OUT, { link: { loading: true } }), `<article class="ti card c-out s-ok" aria-label="Sora 給 Mio 的同事訊息">${head1}${body}<div class="fold card-link"><button type="button" class="btn sm" disabled="">尋找中…</button></div>${result}</article>`);
+  assert.equal(linked(OUT, { link: { error: "在 Mio 的對話裡找不到（可能太舊或還沒送到）" } }),
+    `<article class="ti card c-out s-ok" aria-label="Sora 給 Mio 的同事訊息">${head1}${body}<div class="fold card-link"><button type="button" class="btn sm">到 Mio 的對話看這一則</button><span class="fold-err" role="alert">在 Mio 的對話裡找不到（可能太舊或還沒送到）</span></div>${result}</article>`);
+  assert.equal(linked(OUT, { link: {} }), linked(OUT), "found before: as never pressed");
+  // No number, not taken, for the user, what came in, what is no card: no button, and each to the letter what it is without "links".
+  for (const it of [{ ...OUT, ref: undefined, taken: false }, { ...OUT, ref: undefined, taken: undefined }, { ...OUT, name: "mcp__office__answer_user" }, { ...OUT, name: "mcp__office__report_done" }, { ...OUT, to: "" }, { ...OUT, state: "running" },
+    { id: "b.0", kind: "office", what: "task", title: "數箱子", text: "內文", noteChars: 0, ref: "4cf2be8e", fromName: "Mio" }, ...EVERY]) {
+    assert.equal(linked(it), entry(it), JSON.stringify(it).slice(0, 80));
+    assert.ok(!linked(it).includes("card-link"));
+  }
+  // Without the way given (no "links"), a card that has somewhere to go is as it was.
+  assert.equal(markup(html`<${TalkLinked} item=${OUT} name="Sora" />`), entry(OUT));
+  assert.ok(!entry(OUT).includes("的對話看這一則"));
+  // Drawn again when what came of looking is another; else as any item.
+  assert.equal((TalkLinked as any).compare, sameLinked);
+  const jump = () => {}, a = { item: OUT, name: "Sora", jump, link: undefined };
+  assert.equal(sameLinked(a, { ...a }), true);
+  assert.equal(sameLinked(a, { ...a, link: { loading: true } }), false);
+  assert.equal(sameLinked(a, { ...a, jump: () => {} }), false);
+  assert.equal(sameLinked(a, { ...a, item: { ...OUT } }), false);
+});
+
+test("why a message could not be gone to, by what the hub answered: not found, not signed in, a hub that has no such question yet, no answer", () => {
+  assert.equal(whyNoLink(404, "no message with that number is in anyone's conversation here", "Mio"), "在 Mio 的對話裡找不到（可能太舊或還沒送到）");
+  assert.equal(whyNoLink(401, "sign in first", "Mio"), "這個瀏覽器還沒有登入，所以查不到這一則在哪裡。先登入，再回來按一次。");
+  // A hub from before the question answers its address as a person's who is not there (server.ts): that is said, not "not found".
+  const old = "hub 更新後還沒有重開，所以還不能跳過去。重開 hub 之後再按一次。";
+  assert.equal(whyNoLink(404, "they are not in the office any more", "Mio"), old);
+  assert.equal(whyNoLink(404, undefined, "Mio"), old);
+  assert.equal(whyNoLink(404, { error: "x" } as any, "Mio"), old);
+  assert.equal(whyNoLink(400, "ref is the 8 characters (0-9, a-f) a message is known by", "Mio"), old);
+  assert.equal(whyNoLink(0, undefined, "Mio"), "連不到 hub，沒有跳過去。再按一次。");
+  assert.equal(whyNoLink(500, "x", "Mio"), "hub 回了 500，沒有跳過去。再按一次。");
+  // What each of the hub's says is what src/hub/server.ts has.
+  const server = readFileSync(join(HERE, "..", "src", "hub", "server.ts"), "utf8");
+  assert.ok(server.includes(`json(res, 404, { error: "no message with that number is in anyone's conversation here" })`) && server.includes(`url.pathname === "/api/person/talk/find"`));
+  assert.ok(server.includes(`return json(res, 404, { error: "they are not in the office any more" });`));
+  // A megabyte in any of them: at once.
+  const BIG = "x".repeat(1024 * 1024), start = performance.now();
+  assert.equal(whyNoLink(404, BIG, "Mio"), old);
+  assert.equal(whyNoLink(404, `no message with that number${BIG}`, BIG), `在 ${BIG} 的對話裡找不到（可能太舊或還沒送到）`);
+  assert.equal(linkOf({ ...OUT, ref: BIG }, cardOf(OUT, "Sora")), null);
+  assert.equal(linkOf({ ...OUT, name: `mcp__office__${BIG}` }, cardOf(OUT, "Sora")), null);
+  assert.deepEqual(linkOf({ ...OUT, to: BIG }, cardOf({ ...OUT, to: BIG }, "Sora")), { ref: "0a1b2c3d", name: BIG });
+  assert.ok(performance.now() - start < 1000);
+});
+
+test("nothing is asked of the hub before the button is pressed; pressed, one question, and what comes of it: found, not found, not signed in, a hub without the question, no answer", async () => {
+  const asked: string[] = [];
+  let answer: () => any = () => ({ status: 200, body: { employeeId: "mio", name: "Mio", item: "u-1.0" } });
+  const win = { fetch: async (url: string) => { asked.push(url); if (url.includes("/talk/find")) { const a = answer(); if (!a) throw new Error("offline"); return { status: a.status, ok: a.status === 200, json: async () => { if (a.body === undefined) throw new Error("no json"); return a.body; } }; }
+    return { status: 200, ok: true, json: async () => ({ source: "claude", cursor: "s:1", reset: true, more: false, skipped: 0, items: [OUT, { ...OUT, id: "m.1", ref: "1b2c3d4e" }] }) }; }, sessionStorage: { getItem: () => null, setItem() {} } };
+  const store = new TalkStore(win as any, "sora");
+  await store.load();
+  // Read and drawn, with its buttons: the conversation was asked for, and nothing else.
+  const page = () => markup(html`<${TalkView} person=${sora} talk=${store.now} on=${{ jump: () => {} }} />`);
+  assert.equal(page().split("到 Mio 的對話看這一則").length - 1, 2);
+  assert.deepEqual(asked, ["/api/person/sora/talk"]);
+  assert.equal(store.now.parts[partKey("m.0", LINK)], undefined);
+  // Found: who and which item, one question, by the number; nothing is left on the card.
+  const going = store.find("m.0", "0a1b2c3d", "Mio", whyNoLink);
+  assert.deepEqual(store.now.parts[partKey("m.0", LINK)], { loading: true });
+  assert.equal(await store.find("m.0", "0a1b2c3d", "Mio", whyNoLink), null, "pressed again while it is asked: not asked twice");
+  assert.deepEqual(await going, { employeeId: "mio", name: "Mio", item: "u-1.0" });
+  assert.deepEqual(asked.slice(1), ["/api/person/talk/find?ref=0a1b2c3d"]);
+  assert.deepEqual(store.now.parts[partKey("m.0", LINK)], {});
+  assert.equal(store.now.parts[partKey("m.1", LINK)], undefined, "the other card is not touched");
+  // Each way it cannot be gone to: null, and the reason with that item, drawn on its card; the other card as it was.
+  const cases: [() => any, string, boolean][] = [
+    [() => ({ status: 404, body: { error: "no message with that number is in anyone's conversation here" } }), "在 Mio 的對話裡找不到（可能太舊或還沒送到）", false],
+    [() => ({ status: 401, body: { error: "sign in first" } }), "這個瀏覽器還沒有登入，所以查不到這一則在哪裡。先登入，再回來按一次。", true],
+    [() => ({ status: 404, body: { error: "they are not in the office any more" } }), "hub 更新後還沒有重開，所以還不能跳過去。重開 hub 之後再按一次。", false],
+    [() => ({ status: 404, body: undefined }), "hub 更新後還沒有重開，所以還不能跳過去。重開 hub 之後再按一次。", false],
+    [() => null, "連不到 hub，沒有跳過去。再按一次。", false],
+    [() => ({ status: 200, body: { nobody: true } }), "hub 回了 502，沒有跳過去。再按一次。", false],
+    [() => ({ status: 200, body: undefined }), "hub 回了 502，沒有跳過去。再按一次。", false],
+  ];
+  for (const [how, why, signIn] of cases) {
+    const s = new TalkStore(win as any, "sora");
+    await s.load();
+    answer = how;
+    assert.equal(await s.find("m.1", "1b2c3d4e", "Mio", whyNoLink), null, why);
+    assert.deepEqual(s.now.parts[partKey("m.1", LINK)], { error: why });
+    assert.equal(s.now.signIn, signIn, why);
+    const drawn = markup(html`<${TalkView} person=${sora} talk=${s.now} on=${{ jump: () => {} }} />`);
+    assert.ok(drawn.includes(`<button type="button" class="btn sm">到 Mio 的對話看這一則</button><span class="fold-err" role="alert">${why}</span></div>`), why);
+    assert.equal(drawn.split('role="alert"').length - 1, signIn ? 2 : 1, "on that card alone (signed out, the row above says where to sign in)");
+    if (signIn) assert.ok(drawn.includes(`<a href="/login?next=%2Fapp2">去登入</a>`));
+    // Pressed again once it can: found, and the reason is gone.
+    answer = () => ({ status: 200, body: { employeeId: "mio", name: "Mio" } });
+    assert.deepEqual(await s.find("m.1", "1b2c3d4e", "Mio", whyNoLink), { employeeId: "mio", name: "Mio" });
+    assert.deepEqual(s.now.parts[partKey("m.1", LINK)], {});
+  }
+  // Found with someone who is not on the page: said on the card too.
+  store.noLink("m.0", "這一則在 Mio 的對話裡，但 Mio 現在不在這個畫面上，開不了。");
+  assert.ok(page().includes(`<span class="fold-err" role="alert">這一則在 Mio 的對話裡，但 Mio 現在不在這個畫面上，開不了。</span>`));
+});
+
+test("come to from another's card: that item is set apart and said to be it; one that is not in what is read is said so; nothing else moves", () => {
+  const items = [{ id: "u-0.0", at: AT, kind: "said", text: "好。" }, { id: "u-1.0", at: AT, kind: "office", what: "message", fromName: "Sora", text: "清單放在 docs。", noteChars: 0, ref: "0a1b2c3d" }, OUT];
+  const plainPage = view({ source: "claude", items });
+  const at = (mark: object | null) => markup(html`<${TalkView} person=${{ id: "mio", name: "Mio", platform: "claude" }} talk=${{ ...NO_TALK, source: "claude", items }} on=${{ jump: () => {} }} mark=${mark} />`);
+  const none = at(null), card = `<article class="ti card c-in" aria-label="Sora 給 Mio 的同事訊息">${head("Sora", "Mio", "同事訊息")}<div class="tx">清單放在 docs。</div></article>`;
+  assert.ok(none.includes(card) && !none.includes("marked"));
+  const marked = at({ who: "mio", item: "u-1.0" });
+  assert.equal(marked, none.replace(card, `<div class="marked" role="group" aria-label="從訊息卡跳過來看的這一則" tabindex="-1"><div class="marked-note">從訊息卡跳過來看的是這一則</div>${card}</div>`));
+  // Whose conversation is known, not which item; or the item is not in what is read: said, and nothing is set apart.
+  const note = `<div class="talk-note" role="status">要看的那一則在 Mio 的對話裡，但不在目前讀到的範圍（太舊，或還沒寫進紀錄）。</div>`;
+  for (const mark of [{ who: "mio" }, { who: "mio", item: "gone.0" }, { who: "mio", item: null }]) {
+    const page = at(mark);
+    assert.ok(page.includes(note) && !page.includes('class="marked"'), JSON.stringify(mark));
+    assert.equal(page.replace(note, ""), none);
+  }
+  // While the conversation is not read yet nothing is said of it.
+  assert.ok(!markup(html`<${TalkView} person=${sora} talk=${NO_TALK} on=${{ jump: () => {} }} mark=${{ who: "sora", item: "u-1.0" }} />`).includes("要看的那一則"));
+  assert.ok(plainPage.length > 0);
+});
+
+test("without \"links\" in MOVED the page is to the letter what it was with the cards alone: no button, nothing set apart, whatever is given; with it again, the buttons", () => {
+  assert.ok(MOVED.includes("links"));
+  assert.equal(PARTS.links, "跳到對方的對話");
+  const items = [OUT, { ...OUT, id: "m.1", ref: undefined, taken: false }, { id: "u-1.0", at: AT, kind: "office", what: "message", fromName: "Mio", text: "好。", noteChars: 0, ref: "0a1b2c3d" }, ...EVERY];
+  const talk = { ...NO_TALK, source: "claude", items, parts: { [partKey("m.0", LINK)]: { error: "在 Mio 的對話裡找不到（可能太舊或還沒送到）" } } };
+  const draw = () => markup(html`<${TalkView} person=${sora} talk=${talk} on=${{ jump: () => {} }} mark=${{ who: "sora", item: "u-1.0" }} />`);
+  const withLinks = draw();
+  const at = MOVED.indexOf("links");
+  MOVED.splice(at, 1);
+  let without = "";
+  try { without = draw(); } finally { MOVED.splice(at, 0, "links"); }
+  // As the cards alone drew it: each item as TalkEntry draws it, in the page as it was.
+  const LOG = '<div class="talk-box"><div class="talk" role="log" aria-label="Sora 的對話">';
+  assert.ok(without.startsWith(`${LOG}${items.map((i) => entry(i)).join("")}</div></div><div class="say"`), "each item is the card (or the item) it was");
+  assert.equal(without, view({ source: "claude", items }), "and the whole page is what it is with nothing of the links given");
+  assert.doesNotMatch(without, /card-link|的對話看這一則|marked|要看的那一則|找不到（可能太舊/);
+  // With it: the button on the one card that has somewhere to go, its reason, and the item come to set apart.
+  assert.equal(draw(), withLinks);
+  assert.equal(withLinks.split("到 Mio 的對話看這一則").length - 1, 1);
+  assert.ok(withLinks.includes('<span class="fold-err" role="alert">在 Mio 的對話裡找不到（可能太舊或還沒送到）</span>') && withLinks.includes('<div class="marked" role="group"'));
+  // And "links" without "cards" is nothing: there are no cards to have buttons.
+  const c = MOVED.indexOf("cards");
+  MOVED.splice(c, 1);
+  try { assert.doesNotMatch(draw(), /card-link|marked|class="ti card/); } finally { MOVED.splice(c, 0, "cards"); }
+  // Both are read each time the conversation is drawn: a page's file is read from disk at every request, so no restart.
+  assert.match(readFileSync(join(HERE, "..", "src", "hub", "web", "talk.js"), "utf8"), /const links = MOVED\.includes\("cards"\) && MOVED\.includes\("links"\)/);
+});
+
+test("the button is a finger's size on a phone, and the page's files keep their rules", () => {
+  const shell = readFileSync(join(HERE, "..", "src", "hub", "web", "shell.css"), "utf8"), theme = readFileSync(join(HERE, "..", "src", "hub", "ui", "theme.css"), "utf8");
+  // It is a .fold's button: on a phone those are as high as --tap, which is 44px or more.
+  assert.ok(linked(OUT).includes('<div class="fold card-link"><button type="button" class="btn sm">'));
+  assert.match(shell, /@media \(max-width: 760px\) \{[\s\S]*?\.fold \.btn, [^{]*\{ min-height: var\(--tap\); \}/);
+  const tap = /--tap: (\d+)px/.exec(shell + theme);
+  assert.ok(tap && Number(tap[1]) >= 44, `--tap is ${tap?.[1]}px`);
+  for (const f of ["card.js", "talk-card.js", "talk.js", "talk-store.js"]) assert.ok(!/innerHTML|alert\(|confirm\(|prompt\(/.test(readFileSync(join(HERE, "..", "src", "hub", "web", f), "utf8")), f);
+});

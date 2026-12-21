@@ -25,9 +25,9 @@ function Part({ name, at, views, ...given }) {
   return html`<${Boundary} what=${TITLES[name]} at=${at}>${View ? html`<${View} ...${given} />` : html`<${NotYet} what=${TITLES[name]} at=${at} />`}<//>`;
 }
 /** A person's panel: their conversation once that is written again (in a boundary of its own: broken, it alone says so), else that it is not yet. */
-function Panel({ person, views }) {
+function Panel({ person, views, jump, mark }) {
   const View = MOVED.includes("talk") ? views.talk : null, what = `${person.name} 的${View ? PARTS.talk : "面板"}`;
-  return html`<${Boundary} key=${person.id} what=${what} at="board">${View ? html`<${View} person=${person} at="board" />` : html`<div class="col-body"><${NotYet} what=${what} at="board" /></div>`}<//>`;
+  return html`<${Boundary} key=${person.id} what=${what} at="board">${View ? html`<${View} person=${person} at="board" jump=${jump} mark=${mark} />` : html`<div class="col-body"><${NotYet} what=${what} at="board" /></div>`}<//>`;
 }
 /** The platforms' badges, named: beside 工作中's title. */
 const Legend = () => html`<div class="legend">${["claude", "agy", "pi"].map((pf) => html`<span key=${pf}><span class=${`pf pf-${pf}`}>${PLATFORMS[pf].mark}</span>${PLATFORMS[pf].name}</span>`)}</div>`;
@@ -38,8 +38,9 @@ const Legend = () => html`<div class="legend">${["claude", "agy", "pi"].map((pf)
  * `views`: the components of the parts written again, by tab. `board`: buildBoard()'s answer for the office (null: not read).
  * `person`: the person pressed on the floor (a member of the board), whose panel takes the middle; `on.person(m)`, `on.closePerson()`.
  * `on.retry()`: asked again after signing in (signed out, the page asks nothing by itself).
+ * `on.jump({ employeeId, item })`: from a card to its message in another's conversation (true: their panel is opened); `mark`: { who, item }, what was come to so.
  */
-export function Shell({ tab, at, wide, phone, office, board = null, person = null, now, two, on, views = {} }) {
+export function Shell({ tab, at, wide, phone, office, board = null, person = null, mark = null, now, two, on, views = {} }) {
   const shown = shownTab(tab, wide), place = shown === tab && at ? at : shown;
   const given = { office, board, now, phone, on };
   return html`<div class="page">
@@ -60,7 +61,7 @@ export function Shell({ tab, at, wide, phone, office, board = null, person = nul
       </section>
       <section class=${`col focus${person && !wide ? " open" : ""}`} aria-label="詳情">
         ${person ? html`<div class="who-head plain"><div class="nm"><span>${person.name}</span></div><button type="button" class="btn sm" onClick=${on.closePerson}>關閉</button></div>
-          <${Panel} person=${person} views=${views} />`
+          <${Panel} person=${person} views=${views} jump=${on.jump} mark=${mark && mark.who === person.id ? mark : null} />`
         : wide ? html`<div class="who-head plain"><div class="nm"><span>前台</span></div><div class="meta">你和前台、各 lead</div></div>
           <div class="col-body"><${Part} name="chat" at="chat" views=${views} ...${given} /></div>` : null}
       </section>

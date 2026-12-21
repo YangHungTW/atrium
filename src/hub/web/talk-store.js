@@ -8,6 +8,8 @@ import { useEffect, useMemo, useSyncExternalStore } from "./lib.js";
 export const EVERY = 2000;
 /** Before the hub has answered. `source`: null (not read yet), "claude" (read), "none" (no record: `why`). */
 export const NO_TALK = Object.freeze({ source: null, why: null, items: [], more: false, skipped: 0, parts: Object.freeze({}), summary: null, error: null, signIn: false, gone: false });
+/** The name, in `parts`, of what came of looking for where a message arrived (find): { loading } while asked, { error } when it could not be gone to. */
+export const LINK = "link";
 /** The name of one part of one item, in `parts`. */
 export const partKey = (id, what) => `${id} ${what}`;
 
@@ -70,6 +72,29 @@ export class TalkStore {
       put({ open: true, text: String(p.text ?? ""), cut: p.cut || 0 });
     } catch { put({ open: true, error: "連不到 hub，再按一次" }); }
   }
+
+  /**
+   * Where the message with the number `ref` arrived (GET /api/person/talk/find): asked only when pressed. Resolves with
+   * { employeeId, name, item? } when the hub knows; else with null, and why is kept with the item `id` (parts, LINK) for its card to say.
+   * `name`: whom the card says it is for. `why(status, error, name)`: the reason in the user's words (card.js).
+   */
+  async find(id, ref, name, why) {
+    const key = partKey(id, LINK), put = (p) => this.#set({ parts: Object.freeze({ ...this.#now.parts, [key]: Object.freeze(p) }) });
+    if (this.#now.parts[key]?.loading) return null;
+    put({ loading: true });
+    let status = 0, body = null;
+    try {
+      const r = await this.#win.fetch(`/api/person/talk/find?ref=${encodeURIComponent(ref)}`);
+      status = r.status;
+      body = await r.json().catch(() => null);
+    } catch { status = 0; }
+    if (status === 200 && body && typeof body.employeeId === "string") { put({}); return body; }
+    if (status === 401) this.#set({ signIn: true });
+    put({ error: why(status === 200 ? 502 : status, body?.error, name) });
+    return null;
+  }
+  /** Says with the item `id` why its message could not be gone to after all (whoever has it is not on the page). */
+  noLink(id, error) { this.#set({ parts: Object.freeze({ ...this.#now.parts, [partKey(id, LINK)]: Object.freeze({ error }) }) }); }
 
   /** Reads now and then every 2 s while the page is seen; not while signed out or once they are gone. Returns how to stop. */
   start() {

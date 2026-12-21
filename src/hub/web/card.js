@@ -43,6 +43,30 @@ export const TAKEN = "辦公室已收下", NOT_TAKEN = "辦公室沒有收下";
 /** Who sent a message when it is no colleague, as the hub's line before it says: in the user's words. */
 export const SENDER = { user: YOU, manager: LEAD, routine: "例行工作", office: OFFICE_NAME };
 /**
+ * The office's tools whose words arrive in someone's conversation as a message (the others are for the user on the page, or kept
+ * with the office): only for these is there somewhere to go to. report_done's goes to "辦公室", which is nobody to go to.
+ */
+const ARRIVES = new Set(["send_message", "assign_task", "ask_office", "give_to_team", "give_to_post", "ask_manager", "answer_question", "convene_meeting", "propose", "reply_office"]);
+/**
+ * Where a message that went out can be looked at where it arrived: { ref, name }, the number the office gave it and whom the card
+ * says it is for. Null: it has no number (not taken, still running, a hub from before the numbers), it is no such message, or it
+ * is for the user or the office, who have no conversation to go to. `card`: what cardOf read of `item`.
+ */
+export function linkOf(item, card) {
+  if (card?.way !== "out" || item?.state !== "ok" || item.taken !== true || typeof item.ref !== "string" || item.ref.length !== 8) return null;
+  if (!ARRIVES.has(item.name.slice(OFFICE_TOOL.length)) || card.to === YOU || card.to === OFFICE_NAME) return null;
+  return { ref: item.ref, name: card.to };
+}
+/** Why a message could not be gone to, in the user's words, by what the hub answered. `status`: 0 when it did not answer; `error`: what it said. */
+export function whyNoLink(status, error, name) {
+  if (status === 401) return "這個瀏覽器還沒有登入，所以查不到這一則在哪裡。先登入，再回來按一次。";
+  // A hub from before this question has no such address: it takes "talk" for a person, and says they are gone.
+  if (status === 404 && typeof error === "string" && error.startsWith("no message with that number")) return `在 ${name} 的對話裡找不到（可能太舊或還沒送到）`;
+  if (status === 404 || status === 400) return "hub 更新後還沒有重開，所以還不能跳過去。重開 hub 之後再按一次。";
+  return status ? `hub 回了 ${status}，沒有跳過去。再按一次。` : "連不到 hub，沒有跳過去。再按一次。";
+}
+
+/**
  * The kinds that come from the one who wrote them. Every other is passed on by the office or said by it: a report,
  * a meeting's results, another office's answer, "go on", and a kind this does not know (a later hub's).
  */
