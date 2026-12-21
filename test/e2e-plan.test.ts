@@ -10,9 +10,11 @@ import { tmp } from "./repo.ts";
 import { PAGE, office, browser, go, signIn, until, floorOf, rightOf } from "./e2e.ts";
 
 // Its own time: some 60 steps in two browsers, each through the hub in this process, whose git runs
-// synchronously. Alone it takes about 5 s; in the whole npm test, beside the other files, it was seen
-// to take 305–352 s with every step moving (none stuck), past the 300 s each test is given. Each wait
-// keeps its own limit (20–60 s), so one that truly hangs still fails there.
+// synchronously. Alone it takes about 5 s; in the whole npm test, beside the other files, about 50 s
+// (it was 110–350 s, with every step moving and none stuck, while it shared a file with the other
+// browser tests and npm's PATH slowed every git: see scripts/test.mjs). It keeps the room it was given
+// then, past the 300 s each test has. Each wait keeps its own limit (20–60 s), so one that truly hangs
+// still fails there.
 test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情/改動, one-click 解衝突 resolves & auto-reruns gate, 390px phone stays clean", { timeout: 600_000 }, async (t) => {
   const o = await office({ noKai: true });
   let deskCtx: any;

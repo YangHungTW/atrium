@@ -45,7 +45,11 @@ without a list of spaces gets the panel to the right of the office picture or of
 
 ### Tests
 
-`npm test` runs every `test/**/*.test.ts`, the files side by side. Most read the code or drive the
+`npm test` runs every `test/**/*.test.ts`, the files side by side (`npm test -- <files or options>`
+runs those instead). It starts them through `scripts/test.mjs`, which first drops from `PATH` the
+folders that are not there: npm puts nine in front of it, and on macOS every program started by
+name (git, thousands of times) is held back by each one tried in vain, which made the whole run
+take twice as long under npm as under `node --test` itself. Most tests read the code or drive the
 hub in the test's own process. The ones named `test/e2e-*.test.ts` use the page in a real browser
 (the office's own Playwright, which the hub installs into `data/tools/playwright` the first time
 it starts) against a hub of their own: fake agents, throwaway data, and a port the system gives,
