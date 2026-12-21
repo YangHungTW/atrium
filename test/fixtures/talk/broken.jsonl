@@ -1,0 +1,6 @@
+{this is not json
+{"type": "a-kind-from-a-later-version", "sessionId": "aaaaaaaa-1111-4222-8333-444444444444", "payload": "x"}
+{"parentUuid": null, "isSidechain": false, "type": "user", "message": {"role": "user", "content": 12345}, "uuid": "u-strange", "timestamp": "2027-01-15T08:04:00.000Z", "sessionId": "aaaaaaaa-1111-4222-8333-444444444444", "cwd": "/work/shop", "version": "2.1.353"}
+{"parentUuid": null, "isSidechain": false, "type": "assistant", "message": {"role": "assistant", "content": [{"type": "hologram", "data": "x"}, {"type": "text", "text": "這一句看得懂。"}]}, "uuid": "a-strange", "timestamp": "2027-01-15T08:04:10.000Z", "sessionId": "aaaaaaaa-1111-4222-8333-444444444444", "cwd": "/work/shop", "version": "2.1.353"}
+{"parentUuid": null, "type": "user", "message": {"role": "user", "content": "沒有編號的一行"}, "timestamp": "2027-01-15T08:16:39.000Z"}
+{"parentUuid": null, "isSidechain": false, "type": "user", "message": {"role": "user", "content": "最後一句是你打的"}, "uuid": "u-last", "timestamp": "2027-01-15T08:04:20.000Z", "sessionId": "aaaaaaaa-1111-4222-8333-444444444444", "cwd": "/work/shop", "version": "2.1.353", "origin": {"kind": "human"}}

@@ -1,12 +1,14 @@
 // What people say: the hub keeps it and marks what is meant for the user, the agy adapter
 // hands over whole messages instead of chunks, and the browser's model counts what is unopened.
+// And a colleague's whole conversation, read from Claude Code's own record of it (src/hub/talk.ts): below.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, mkdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reportsOf } from "../src/hub/reports.ts";
 import { Hub, type HubEvent } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
+import { ITEMS_MAX, KEEP, PART_MAX, TEXT_MAX, Talks, fromOffice, redact, type Item, type Whose } from "../src/hub/talk.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Decision, Platform, Said, StartOptions } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
@@ -121,4 +123,236 @@ test("the store keeps only the newest rows", () => {
   assert.deepEqual(store.listSaid().map((s) => s.text), ["t3", "t4", "t5"]);
   store.forgetSaid("a");
   assert.deepEqual(store.listSaid(), []);
+});
+
+// ---- a colleague's conversation read from Claude Code's record of it (src/hub/talk.ts) ----
+// What is given and what never is, only what is new at a second reading, a record that is broken or
+// huge, keys taken out, and which file may be read at all. The records are made up (test/fixtures/talk):
+// none is a real one.
+const FIX = join(import.meta.dirname, "fixtures", "talk");
+const SID = "aaaaaaaa-1111-4222-8333-444444444444", CWD = "/work/shop";
+const T0 = 1_800_000_000_000;
+/** A home folder of its own, with `fixture` as the record of SID where Claude Code would keep it for CWD. */
+function home(fixture?: string) {
+  const root = tmp("atrium-talk-"), dir = join(root, ".claude", "projects", "-work-shop"), path = join(dir, `${SID}.jsonl`);
+  mkdirSync(dir, { recursive: true });
+  if (fixture) copyFileSync(join(FIX, fixture), path);
+  return { root, dir, path, talks: new Talks({ home: root }), who: { id: "e1", platform: "claude", session: SID, cwd: CWD } as Whose };
+}
+let n = 0;
+const line = (type: "user" | "assistant", content: unknown, uuid: string, more: object = {}) =>
+  `${JSON.stringify({ parentUuid: null, isSidechain: false, type, message: { role: type, content }, uuid, timestamp: new Date(T0 + ++n * 1000).toISOString(), sessionId: SID, ...more })}\n`;
+
+test("a made-up record: each item, field for field", async () => {
+  const { talks, who, path } = home("conversation.jsonl");
+  const t = await talks.read(who);
+  const at = (k: number) => T0 + k * 10_000;
+  const note = (text: string) => text.length;
+  const worker = `You are Sora, an engineer in the Atrium office, running on Claude Code.\nColleagues:\n- Mio (Claude Code, manager, idle, project /work/shop)\nOffice tools (MCP server "office"): list_colleagues, send_message(to, text), report_done(summary).\nWork in /work/shop.`;
+  const tail = `Deleting files: what this task made, you delete as you need.\nWhen finished call report_done with a short summary.\n\nLanguage: the user reads Traditional Chinese.`;
+  const lead = `You are Mio, the lead of the team for the project shop in Atrium (the program the user runs their agents with), running on Claude Code in read-only mode.\nRules:\n- one worker per task.`;
+  const expected: Item[] = [
+    { id: "u-task.0", at: at(1), kind: "office", what: "task", title: "盤點庫存", text: "把倉庫裡的箱子數一遍，寫成清單。\n第二行說明。", noteChars: note(`${worker}\n\n${tail}`) },
+    { id: "a-1.1", at: at(2), kind: "said", text: "我先看一下倉庫。" },
+    { id: "a-1.2", at: at(2), kind: "tool", name: "Bash", line: "ls -la /work/shop/warehouse", state: "ok", resultChars: 17 },
+    { id: "a-2.0", at: at(4), kind: "said", text: "有三箱。" },
+    { id: "a-2.1", at: at(4), kind: "tool", name: "Read", line: "/work/shop/warehouse/list.md", state: "error", resultChars: 20 },
+    { id: "a-2.2", at: at(4), kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 17 },
+    { id: "u-you.0", at: at(6), kind: "you", text: "只要數大箱子就好" },
+    { id: "u-answer.0", at: at(7), kind: "office", what: "answer", fromName: "manager", text: `Answer from the manager to your question "小箱子要不要算":\n不用，只算大箱子。`, noteChars: 0 },
+    { id: "u-message.0", at: at(8), kind: "office", what: "message", fromName: "Mio", text: "清單放在 docs 資料夾。", noteChars: note(`${worker}\n\n${tail}`) },
+    { id: "u-report.0", at: at(9), kind: "office", what: "report", fromName: "Kai", text: `Task "數箱子" ended with status: done.\nSummary: 三箱。`, noteChars: note(lead) },
+    { id: "u-meeting.0", at: at(10), kind: "office", what: "meeting", title: "怎麼分工", text: "The manager wants a proposal from you.", noteChars: note(lead) },
+    { id: "u-question.0", at: at(11), kind: "office", what: "question", fromName: "Kai", text: "question_id: q1\n\n可以刪舊清單嗎", noteChars: note(lead) },
+    { id: "u-other.0", at: at(12), kind: "office", what: "other", title: "Handover", text: "上一位留下的筆記。", noteChars: note(lead) },
+    { id: "u-goon.0", at: at(13), kind: "office", what: "continue", text: "The user changed the model you run on, which cut your turn short; this is the same conversation.", noteChars: 0 },
+    { id: "u-compact.0", at: at(15), kind: "compact" },
+    { id: "a-err.0", at: at(16), kind: "error", text: "API Error: 529 overloaded" },
+    { id: "u-image.0", at: at(17), kind: "you", text: "看這張圖\n［圖片］" },
+    { id: "a-long.0", at: at(22), kind: "said", text: "長".repeat(TEXT_MAX), textMore: 100 },
+  ];
+  assert.deepEqual(t.items, expected);
+  assert.deepEqual({ source: t.source, why: t.why, reset: t.reset, more: t.more, skipped: t.skipped }, { source: "claude", why: undefined, reset: false, more: false, skipped: 0 });
+  assert.equal(t.cursor, `${SID}:${readFileSync(path).length}`, "the conversation and the byte the reading ended at");
+  // The parts that are asked for one by one.
+  assert.deepEqual(await talks.part(who, "a-1.2", "result"), { text: "box-a\nbox-b\nbox-c" });
+  assert.deepEqual(await talks.part(who, "a-2.2", "result"), { text: "Delivered to Mio." }, "the result that is its own, of two in one line");
+  assert.deepEqual(await talks.part(who, "u-task.0", "note"), { text: `${worker}\n\n${tail}` });
+  assert.deepEqual(await talks.part(who, "u-task.0", "text"), { text: "把倉庫裡的箱子數一遍，寫成清單。\n第二行說明。" });
+  assert.deepEqual(await talks.part(who, "a-long.0", "text"), { text: "長".repeat(4100) });
+  assert.equal(await talks.part(who, "a-1.1", "result"), undefined, "what it said has no result");
+  assert.equal(await talks.part(who, "u-you.0", "note"), undefined);
+  assert.equal(await talks.part(who, "nobody.0", "text"), undefined);
+});
+
+test("thinking, the copies of what was sent to the model and what is not the conversation: in nothing that is given", async () => {
+  const { talks, who } = home("conversation.jsonl");
+  const record = readFileSync(join(FIX, "conversation.jsonl"), "utf8");
+  const never = [...new Set(record.match(/[A-Z-]+-NEVER-SENT/g))];
+  assert.deepEqual(never.sort(), ["ACCOUNT-UUID-NEVER-SENT", "ATTACHMENT-NEVER-SENT", "BRIDGE-NEVER-SENT", "COPY-OF-RESULT-NEVER-SENT", "COPY-OF-THINKING-NEVER-SENT", "FILE-HISTORY-NEVER-SENT", "IMAGE-BYTES-NEVER-SENT", "META-NEVER-SENT", "NOTIFICATION-NEVER-SENT", "ONLY-THINKING-NEVER-SENT", "ORG-UUID-NEVER-SENT", "PRIVATE-THINKING-NEVER-SENT", "SIDECHAIN-NEVER-SENT", "SUMMARY-OF-EARLIER-NEVER-SENT", "TOOL-USE-RESULT-COPY-NEVER-SENT"], "the record has them all");
+  const t = await talks.read(who);
+  let out = JSON.stringify(t);
+  for (const item of t.items) for (const what of ["text", "note", "result"] as const) out += JSON.stringify(await talks.part(who, item.id, what) ?? "");
+  for (const word of never) assert.ok(!out.includes(word), `${word} is given`);
+  assert.ok(!/thinking|signature|accountUuid|base64/.test(out));
+  assert.ok(out.includes("box-a") && out.includes("You are Sora"), "and what may be asked for is there");
+});
+
+test("two lines more: with the cursor only those two; a tool's result changes its item; a record cut short starts over", async () => {
+  const { talks, who, path } = home("conversation.jsonl");
+  const first = await talks.read(who);
+  assert.deepEqual((await talks.read(who, first.cursor)).items, [], "nothing new");
+  appendFileSync(path, line("user", "再數一次", "n-1") + line("assistant", [{ type: "text", text: "好。" }, { type: "tool_use", id: "tu-9", name: "Bash", input: { command: "ls" } }], "n-2"));
+  const second = await talks.read(who, first.cursor);
+  assert.deepEqual(second.items.map((i) => [i.id, i.kind]), [["n-1.0", "you"], ["n-2.0", "said"], ["n-2.1", "tool"]], "the two lines, and nothing from before");
+  assert.deepEqual([second.reset, second.more, (second.items[2] as any).state], [false, false, "running"]);
+  assert.ok(Number(second.cursor.split(":")[1]) > Number(first.cursor.split(":")[1]));
+  // A line that is not whole yet waits; when it is, the tool it answers is given again, changed.
+  const result = line("user", [{ type: "tool_result", tool_use_id: "tu-9", content: "a\nb" }], "n-3");
+  appendFileSync(path, result.slice(0, 40));
+  const half = await talks.read(who, second.cursor);
+  assert.deepEqual([half.items, half.cursor, half.skipped], [[], second.cursor, 0], "half a line is not read, nor counted as broken");
+  appendFileSync(path, result.slice(40));
+  const third = await talks.read(who, second.cursor);
+  assert.deepEqual(third.items.map((i: any) => [i.id, i.state, i.resultChars]), [["n-2.1", "ok", 3]]);
+  // Without a cursor: all of it, and no reset to speak of.
+  const all = await talks.read(who);
+  assert.deepEqual([all.reset, all.items.length], [false, first.items.length + 3]);
+  // A cursor of another conversation, or one that is no cursor: everything again.
+  for (const bad of ["bbbbbbbb-1111-4222-8333-444444444444:10", "nonsense", `${SID}:999999999`]) {
+    const again = await talks.read(who, bad);
+    assert.deepEqual([again.reset, again.items.length], [true, all.items.length], bad);
+  }
+  // The record got shorter than what was read of it (written anew): read from its start.
+  truncateSync(path, 0);
+  writeFileSync(path, line("user", "新的開始", "z-1"));
+  const cut = await talks.read(who, third.cursor);
+  assert.equal(cut.reset, true);
+  assert.deepEqual(cut.items.map((i) => i.id), ["z-1.0"]);
+});
+
+test("a broken line and a kind that is not known are counted and left out: the rest is read", async () => {
+  const { talks, who } = home("broken.jsonl");
+  const t = await talks.read(who);
+  assert.equal(t.source, "claude");
+  assert.deepEqual(t.items.map((i: any) => [i.id, i.kind, i.text]), [["a-strange.1", "said", "這一句看得懂。"], ["u-last.0", "you", "最後一句是你打的"]]);
+  assert.equal(t.skipped, 5, "not JSON, an unknown kind of line, content that is no text, an unknown part of a message, a line with no id");
+  // A record that cannot be read at all (a folder in its place) says so, and throws nothing.
+  const none = home();
+  mkdirSync(none.path);
+  assert.deepEqual(await none.talks.read(none.who), { source: "none", why: "no-file", cursor: "", reset: false, more: false, skipped: 0, items: [] });
+});
+
+test("a result of 1 MB is not kept: its item has only its length, and it is given by part, cut", async () => {
+  const { talks, who, path } = home();
+  const big = "結果".repeat(262_144) + "END-OF-BIG"; // 524,298 characters, more than 1.5 MB as bytes
+  writeFileSync(path, line("assistant", [{ type: "tool_use", id: "tu-big", name: "Bash", input: { command: "cat big.txt" } }], "b-1")
+    + line("user", [{ type: "tool_result", tool_use_id: "tu-big", content: big }], "b-2")
+    + line("assistant", [{ type: "text", text: "讀完了。" }], "b-3"));
+  assert.ok(Buffer.byteLength(big) > 1_000_000);
+  const t = await talks.read(who);
+  assert.deepEqual(t.items, [
+    { id: "b-1.0", at: T0 + (n - 2) * 1000, kind: "tool", name: "Bash", line: "cat big.txt", state: "ok", resultChars: big.length },
+    { id: "b-3.0", at: T0 + n * 1000, kind: "said", text: "讀完了。" },
+  ]);
+  assert.ok(JSON.stringify(t).length < 1000, "what is given holds none of the result");
+  // Nor does what the reader keeps: everything it holds, written out, is small.
+  assert.ok(talks.held(who.id) > 100 && talks.held(who.id) < 1000, `${talks.held(who.id)} characters held`);
+  const part = (await talks.part(who, "b-1.0", "result"))!;
+  assert.deepEqual([part.text.length, part.cut], [PART_MAX, big.length - PART_MAX]);
+  assert.ok(part.text.startsWith("結果結果") && !part.text.includes("END-OF-BIG"));
+  // Many lines: only the last KEEP are kept and ITEMS_MAX given at once, with `more`.
+  const many = home();
+  writeFileSync(many.path, Array.from({ length: KEEP + 50 }, (_x, i) => line("user", `第 ${i} 句`, `m-${i}`)).join(""));
+  const m = await many.talks.read(many.who);
+  assert.deepEqual([m.items.length, m.more, m.items.at(-1)!.id, m.items[0].id], [ITEMS_MAX, true, `m-${KEEP + 49}.0`, `m-${KEEP + 50 - ITEMS_MAX}.0`]);
+  assert.equal(await many.talks.part(many.who, "m-0.0", "text"), undefined, "what is no longer kept is not given by part");
+});
+
+test("what looks like a key is taken out of everything given; a long path and a commit's id are not", async () => {
+  // Made here and not written in a file of the repository: nothing in it has the shape of a key.
+  const a = (s: string, k: number) => s.repeat(k);
+  const keys: Record<string, string> = {
+    openai: `sk-${a("Ab1", 12)}`, anthropic: `sk-ant-api03-${a("Cd2_", 10)}`, github: `ghp_${a("Ef3", 12)}`, pat: `github_pat_${a("Gh4_", 10)}`,
+    slack: `xoxb-${a("1234", 3)}-${a("Ij5", 6)}`, aws: `AKIA${a("Q7", 8)}`, google: `AIza${a("Kl6", 12)}`, jwt: `eyJ${a("Mn7", 6)}.${a("Op8", 8)}.${a("Qr9", 8)}`,
+    bearer: a("St0", 10), named: a("Uv1x", 6), password: `hunter2-${a("Wx", 4)}`, json: a("Yz3", 6), flag: a("Ab5", 6), pem: a("MIIEvQ", 12),
+  };
+  const text = [
+    `OPENAI ${keys.openai} and ${keys.anthropic}`, `gh ${keys.github} ${keys.pat}`, `slack ${keys.slack} aws ${keys.aws} google ${keys.google}`, `jwt ${keys.jwt}`,
+    `Authorization: Bearer ${keys.bearer}`, `API_KEY=${keys.named}`, `db_password: "${keys.password}"`, `{"client_secret": "${keys.json}"}`, `curl --token ${keys.flag} https://example.test`,
+    `-----BEGIN RSA PRIVATE KEY-----\n${keys.pem}\n-----END RSA PRIVATE KEY-----`,
+  ].join("\n");
+  const plain = [
+    "/Users/someone/Projects/atrium/data/worktrees/theo-c3004170/src/hub/a-very-long-file-name-for-a-module.ts",
+    "commit 2b67a70c1e5d4f3a9b8c7d6e5f4a3b2c1d0e9f8a", "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "aaaaaaaa-1111-4222-8333-444444444444", "the token is read from process.env.GITHUB_TOKEN", "TOKEN=$GITHUB_TOKEN", "secret_file: ./config/secret.json", "https://example.test/a/b/c?page=2&sort=token",
+    "node --test test/keys.test.ts test/loop.test.ts", "max_tokens: 4096",
+  ].join("\n");
+  assert.equal(redact(plain), plain, "nothing of this is a key");
+  const { talks, who, path } = home();
+  writeFileSync(path, line("user", `你看\n${text}\n${plain}`, "k-1")
+    + line("assistant", [{ type: "text", text: `我看到 ${text}` }, { type: "tool_use", id: "tu-k", name: "Bash", input: { command: `curl -H "Authorization: Bearer ${keys.bearer}" https://example.test/${keys.github}` } }], "k-2")
+    + line("user", [{ type: "tool_result", tool_use_id: "tu-k", content: `${text}\n${plain}` }], "k-3")
+    + line("user", `You are Sora, an engineer in the Atrium office, running on Claude Code.\nAPI_KEY=${keys.named}\n\n# Task: 用 ${keys.openai}\n${text}\n\nDeleting files: ${keys.github}`, "k-4"));
+  const t = await talks.read(who);
+  assert.deepEqual(t.items.map((i) => i.kind), ["you", "said", "tool", "office"]);
+  let out = JSON.stringify(t);
+  for (const item of t.items) for (const what of ["text", "note", "result"] as const) out += JSON.stringify(await talks.part(who, item.id, what) ?? "");
+  for (const [name, key] of Object.entries(keys)) assert.ok(!out.includes(key), `${name} is given`);
+  assert.ok(out.includes("［已遮蔽］"));
+  for (const kept of plain.split("\n")) assert.ok(out.includes(JSON.stringify(kept).slice(1, -1)), `${kept} was taken out`);
+});
+
+test("only the record of the id that is known, a plain file under Claude Code's folder: else nothing is read", async () => {
+  const { talks, who, root, dir, path } = home("conversation.jsonl");
+  const none = (why: string, reset = false) => ({ source: "none", why, cursor: "", reset, more: false, skipped: 0, items: [] });
+  assert.equal((await talks.read(who)).source, "claude");
+  // Outside the folder: a file the id would reach if it were taken as a path.
+  writeFileSync(join(root, "outside.jsonl"), readFileSync(path));
+  writeFileSync(join(root, ".claude", "projects", "top.jsonl"), readFileSync(path));
+  for (const session of ["../../../outside", "..", "../top", `../-work-shop/${SID}`, `${SID}/../${SID}`, "/etc/passwd", `${SID}.jsonl`, "not-a-uuid", "aaaaaaaa-1111-4222-8333-44444444444g", "", undefined])
+    assert.deepEqual(await talks.read({ ...who, id: "e2", session }), none("no-session"), String(session));
+  assert.deepEqual(await talks.part({ ...who, id: "e2", session: "../../../outside" }, "u-you.0", "text"), undefined);
+  // Not .jsonl: the same id under another ending is not its record.
+  const other = "bbbbbbbb-1111-4222-8333-444444444444";
+  writeFileSync(join(dir, `${other}.json`), readFileSync(path));
+  writeFileSync(join(dir, other), readFileSync(path));
+  assert.deepEqual(await talks.read({ ...who, id: "e3", session: other }), none("no-file"));
+  // A link, to a record outside or to one inside: not read.
+  const linked = "cccccccc-1111-4222-8333-444444444444";
+  symlinkSync(join(root, "outside.jsonl"), join(dir, `${linked}.jsonl`));
+  assert.deepEqual(await talks.read({ ...who, id: "e4", session: linked }), none("no-file"));
+  const inside = "dddddddd-1111-4222-8333-444444444444";
+  symlinkSync(path, join(dir, `${inside}.jsonl`));
+  assert.deepEqual(await talks.read({ ...who, id: "e5", session: inside }), none("no-file"));
+  // A folder of records that is itself a link out of Claude Code's folder.
+  const away = join(root, "away"), far = "eeeeeeee-1111-4222-8333-444444444444";
+  mkdirSync(away);
+  writeFileSync(join(away, `${far}.jsonl`), readFileSync(path));
+  symlinkSync(away, join(root, ".claude", "projects", "-linked"));
+  assert.deepEqual(await talks.read({ ...who, id: "e6", session: far, cwd: "/linked" }), none("no-file"));
+  // Another platform, no conversation yet, no record yet; a cursor then says to start over.
+  assert.deepEqual(await talks.read({ ...who, id: "e7", platform: "codex" }), none("platform"));
+  assert.deepEqual(await talks.read({ ...who, id: "e8", session: "ffffffff-1111-4222-8333-444444444444" }, `${SID}:10`), none("no-file", true));
+  // Started in another directory than the hub has for them: found by its id in Claude Code's folder.
+  assert.equal((await talks.read({ ...who, id: "e9", cwd: "/somewhere/else" })).items.length, 18);
+});
+
+test("what the office sent in is told from what the user typed", () => {
+  assert.equal(fromOffice("幫我看一下這個"), undefined);
+  assert.equal(fromOffice("# Task: 這是我自己打的標題\n內容"), undefined, "a heading alone is the user's own");
+  assert.equal(fromOffice("You are right, do it"), undefined);
+  const desk = fromOffice(`You are Ava, the front desk of Atrium (the program that runs teams), running on Claude Code in read-only mode.\nRules.\n\n# Request from the user\n幫我訂位\n\nLanguage: the user reads Traditional Chinese.`)!;
+  assert.deepEqual([desk.what, desk.title, desk.fromName, desk.text], ["request", undefined, undefined, "幫我訂位"]);
+  assert.ok(desk.note.startsWith("You are Ava") && desk.note.endsWith("Traditional Chinese."));
+  const post = fromOffice(`You hold nothing`);
+  assert.equal(post, undefined);
+  const holder = fromOffice(`You are Rin. You hold the post "市場" in Atrium, running on Claude Code.\nThe goal.\n\n# Routine: 每天早上\n看盤`)!;
+  assert.deepEqual([holder.what, holder.title, holder.text], ["other", "Routine: 每天早上", "看盤"]);
+  const answer = fromOffice(`You are Ava, the front desk of Atrium, running on Claude Code.\n\n# Answer from shop (Mio)\n做好了`)!;
+  assert.deepEqual([answer.what, answer.fromName, answer.text], ["answer", "shop", "做好了"]);
+  const later = fromOffice(`You are Mio, the manager of the office in Atrium, running on Claude Code.\nRules.\n\n# Gate passed\n可以往下做了`)!;
+  assert.deepEqual([later.what, later.title, later.text], ["other", "Gate passed", "可以往下做了"], "a heading of another version of the hub");
+  const bare = fromOffice(`You are Mio, the manager of the office in Atrium, running on Claude Code.\nno heading here`)!;
+  assert.deepEqual([bare.what, bare.text, bare.note.length > 0], ["other", "", true]);
 });

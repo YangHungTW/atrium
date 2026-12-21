@@ -1,0 +1,316 @@
+// A colleague's whole conversation, read from Claude Code's own record of it (the file
+// ~/.claude/projects/<the directory it was started in>/<Employee.session>.jsonl), for a page that shows
+// it without their terminal: what the user typed, what the office sent in, what they said on the way,
+// and each tool they used as one line. Read only, and only Claude Code's.
+//
+// What leaves here is less than the record holds. Never: their thinking, the copies of what was sent to
+// the model (which repeat the thinking and every tool's result), the history of files, pictures, whose
+// account it is. Only when asked for by item (part()): a tool's result, the office's notes around a
+// message, a long text in full. And everything that leaves has what looks like a key taken out (redact).
+//
+// The record only grows, and can be large (a line of 700 KB and a file of 138 MB were seen): it is read
+// as a stream, once, and then only from where the last reading ended to the last whole line. A tool's
+// result and the office's notes are not kept in memory, only where their line is.
+//
+// The format is Claude Code's own and may change with it: a line that is not understood is left out and
+// counted (`skipped`), never a reason to read nothing.
+import { createReadStream, lstatSync, openSync, readSync, closeSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, sep } from "node:path";
+import { claudeRecord } from "../adapters/launch.ts";
+
+export type OfficeKind = "task" | "meeting" | "results" | "report" | "question" | "message" | "answer" | "request" | "reply" | "continue" | "other";
+/** One thing in the conversation. `id`: the record's line (its uuid) and the part of it, the same at every reading. `at`: when, in ms. */
+export type Item =
+  /** What the user typed to them. `textMore`: how many characters of it were left out (part(…, "text") has them). */
+  | { id: string; at: number; kind: "you"; text: string; textMore?: number }
+  /** What the office sent in: work, a meeting, a report, a question, a colleague's message, an answer. `noteChars`: how long the office's notes around it are (part(…, "note")). */
+  | { id: string; at: number; kind: "office"; what: OfficeKind; title?: string; fromName?: string; text: string; textMore?: number; noteChars: number }
+  /** What they said. */
+  | { id: string; at: number; kind: "said"; text: string; textMore?: number }
+  /** A tool they used: its name, one line of what it was given, how it went, and how long its result is (part(…, "result")). */
+  | { id: string; at: number; kind: "tool"; name: string; line: string; state: "running" | "ok" | "error"; resultChars: number }
+  /** Here the conversation was made shorter (compacted): what came before is a summary to them. */
+  | { id: string; at: number; kind: "compact" }
+  /** The model could not be reached, or refused. */
+  | { id: string; at: number; kind: "error"; text: string };
+
+export interface Talk {
+  /** "none": there is no record to read, and `why`. */
+  source: "claude" | "none";
+  why?: "platform" | "no-session" | "no-file" | "unreadable";
+  /** Where this reading ended (the conversation and a place in its record): given back as `after`, the next reading has only what is new. */
+  cursor: string;
+  /** `after` did not fit (another conversation, a record that got shorter, too much since): `items` is everything again. */
+  reset: boolean;
+  /** There is more before the first item than is given. */
+  more: boolean;
+  /** Lines of the record that were not understood, and left out. */
+  skipped: number;
+  /** Oldest first. With `after`: what is new since, and what changed since (a tool whose result came: the same id again). */
+  items: Item[];
+}
+export type PartKind = "text" | "note" | "result";
+/** Who is read: what the hub knows of an employee. `cwd`: where their agent was started (their worktree, else their folder). */
+export interface Whose { id: string; platform: string; session?: string; cwd: string }
+
+export const TEXT_MAX = 4000, LINE_MAX = 160, ITEMS_MAX = 200, PART_MAX = 100_000, KEEP = 500;
+const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PICTURE = "［圖片］", HIDDEN = "［已遮蔽］";
+
+// ---- what looks like a key ----
+const SECRET_NAME = String.raw`[\w.-]*(?:api[_-]?key|apikey|secret|token|passwd|password|private[_-]?key|access[_-]?key)[\w.-]*`;
+const KEYS: [RegExp, string | ((...m: string[]) => string)][] = [
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, HIDDEN],
+  [/\bsk-[A-Za-z0-9_-]{16,}/g, HIDDEN],
+  [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, HIDDEN],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, HIDDEN],
+  [/\bxox[abeoprs]-[A-Za-z0-9-]{10,}/g, HIDDEN],
+  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, HIDDEN],
+  [/\bAIza[0-9A-Za-z_-]{30,}/g, HIDDEN],
+  [/\beyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?/g, HIDDEN],
+  [/\b(Bearer|Basic)\s+[\w.~+/=-]{12,}/gi, (_m, how) => `${how} ${HIDDEN}`],
+  // A value named as one: KEY=…, "token": "…", --password …. Not a word that only says where one is (a path, a name of a variable).
+  [new RegExp(String.raw`(["']?${SECRET_NAME}["']?\s*[:=]\s*)(["']?)([^\s"',;&]{6,})`, "gi"), (m, name, quote, value) => (/^(?:\$|process\.env|os\.environ|true|false|null|none|undefined)/i.test(value) || /^[./~]/.test(value) ? m : `${name}${quote}${HIDDEN}`)],
+  [new RegExp(String.raw`(--?${SECRET_NAME}[ =])([^\s"']{6,})`, "gi"), (_m, name) => `${name}${HIDDEN}`],
+];
+/**
+ * `text` with what looks like a key taken out: the shapes the well-known ones have, and a value given
+ * to a name that says it is one. As well as it can and no promise: a password with no shape is not
+ * seen. A long path and a commit's id are left as they are.
+ */
+export function redact(text: string): string {
+  let out = text;
+  for (const [shape, to] of KEYS) out = out.replace(shape, to as any);
+  return out;
+}
+
+// ---- what the office sent in ----
+/** The four ways the office's notes begin, one a role (hub.ts #briefing). */
+const NOTE_HEAD = /^You are [^\n]{1,80}?(?:, the front desk of Atrium|\. You hold the post "|, the lead of the team for the project |, the manager of |, an engineer in the Atrium office)/;
+/** The headings the hub puts over what it sends in: the first one in a message says what it is. */
+const HEADING = /^# (Task|Meeting results|Meeting|Report from|Question from|Request from the user|Instruction from the user|Request from|Reply from|Answer from|Replying to|Routine|Handover|Briefing|Review before it is landed|Plan rejected by the user|Not passed on|The user on the stuck plan|The user on the document|Yours|Go on)\b[ :]*([^\n]*)$/m;
+/** Where the office's notes take up again after the message (a worker's rules, the connections, the language). */
+const NOTE_TAIL = /\n\n(?:Deleting files: |Connections \(|Language: )/;
+const KIND: Record<string, OfficeKind> = { "Task": "task", "Meeting": "meeting", "Meeting results": "results", "Report from": "report", "Question from": "question", "Request from the user": "request", "Instruction from the user": "request", "Request from": "request", "Replying to": "request", "Reply from": "reply", "Answer from": "answer", "Go on": "continue" };
+/** A name as the hub writes it after "from": up to the platform in brackets or the colon. */
+const nameIn = (rest: string) => /^([^(:\n]{1,80}?)\s*(?:\(|:|$)/.exec(rest)?.[1]?.trim() || undefined;
+
+export interface FromOffice { what: OfficeKind; title?: string; fromName?: string; text: string; note: string }
+/**
+ * What the office sent in, told from what the user typed: both are "user messages" in the record,
+ * and only the words tell them apart. `text`: a user message as recorded. Undefined: the user's own.
+ */
+export function fromOffice(text: string): FromOffice | undefined {
+  // Pasted in, it is wrapped; so is what the user said from the page, which is why the wrapping says nothing.
+  const said = text.replace(/^\s*<pasted_content[^>]*>\n?/, "").replace(/\n?<\/pasted_content[^>]*>\s*$/, "");
+  const answer = /^Answer from the ([^\n"]{1,40}?) to your question "/.exec(said);
+  if (answer) return { what: "answer", fromName: answer[1], text: said, note: "" };
+  if (/^# Go on\n/.test(said)) return { what: "continue", text: said.slice(8).trim(), note: "" };
+  if (!NOTE_HEAD.test(said)) return undefined;
+  // A heading this does not know (the hub's of another version) is still where the message begins.
+  const h = HEADING.exec(said) ?? /^# ()([^\n]{1,120})$/m.exec(said);
+  if (!h) return { what: "other", text: "", note: said };
+  const head = said.slice(0, h.index), after = said.slice(h.index + h[0].length).replace(/^\n/, "");
+  const tail = NOTE_TAIL.exec(after), body = (tail ? after.slice(0, tail.index) : after).trim(), note = [head.trim(), tail ? after.slice(tail.index).trim() : ""].filter(Boolean).join("\n\n");
+  const what = KIND[h[1]] ?? "other", rest = h[2].trim(), name = [h[1], rest].filter(Boolean).join(h[1] && rest ? ": " : "");
+  // A worker's message from a colleague is a task by its heading: "# Task: Message from Mio".
+  const colleague = what === "task" ? /^Message from (.{1,80})$/.exec(rest) : null;
+  if (colleague) return { what: "message", fromName: colleague[1].trim(), text: body.replace(/^Message from your colleague [^\n]*:\n/, ""), note };
+  const named = ["report", "question", "reply", "answer"].includes(what) || h[1] === "Request from";
+  return { what, ...(what === "other" ? { title: name } : !named && rest ? { title: rest } : {}), ...(named ? { fromName: nameIn(rest) } : {}), text: h[1] === "Replying to" ? `${h[0]}\n${body}` : body, note };
+}
+
+// ---- the record's lines ----
+/** What a tool's result (or a message) says, as text: its text parts, a picture named and not sent. */
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((b: any) => (b?.type === "text" && typeof b.text === "string" ? b.text : b?.type === "image" ? PICTURE : "")).filter(Boolean).join("\n");
+}
+/** One line for what a tool was given: its command, its file, whom it is for; else the first thing it was given that is words. */
+function lineOf(input: unknown): string {
+  const i = input && typeof input === "object" ? input as Record<string, unknown> : {};
+  const first = ["command", "file_path", "path", "pattern", "url", "query", "to", "title", "name", "question", "summary", "description", "prompt"].map((k) => i[k]).find((v) => typeof v === "string" && v.trim())
+    ?? Object.values(i).find((v) => typeof v === "string" && v.trim()) ?? "";
+  const line = redact(String(first).trim().split("\n")[0]);
+  return line.length > LINE_MAX ? `${line.slice(0, LINE_MAX - 1)}…` : line;
+}
+/** `text` as an item carries it: keys out, and no longer than TEXT_MAX with how much more there is. */
+function cut(text: string): { text: string; textMore?: number } {
+  const all = redact(text.trim());
+  return all.length > TEXT_MAX ? { text: all.slice(0, TEXT_MAX), textMore: all.length - TEXT_MAX } : { text: all };
+}
+/** The kinds of line that are no part of the conversation: jumped over without a look inside. Another kind is not understood (skipped). */
+const NOT_TALK = new Set(["mode", "permission-mode", "session-owner", "atis-latch", "api-request-route", "api-request-shape", "api-request-blob", "api-request", "file-history-snapshot", "file-history-delta", "attachment", "data-flow-records", "last-prompt", "ai-title", "call-started", "tools-used", "derived-from", "queue-operation", "summary", "custom-title", "tag", "progress", "bridge-session", "pr-link", "cost-state", "data-flow-incomplete"]);
+/** The user's own commands to Claude Code in the terminal and what it printed for them, and what Claude Code tells the agent itself: no part of the conversation. */
+const LOCAL = /^\s*(?:<command-name>|<command-message>|<local-command-|<bash-input>|<bash-stdout>|<bash-stderr>|<task-notification>|<system-reminder>|Caveat: The messages below were generated by the user while running local commands)/;
+
+/** Where a line of the record is: its first byte and how many it has. */
+type Where = [start: number, bytes: number];
+interface Kept { item: Item; /** The place in the record after the line that made it, or last changed it. */ rev: number; line: Where; /** Of a tool: the line its result is in, and the result's id there. */ result?: Where; use?: string }
+interface Reading { session: string; path: string; offset: number; kept: Kept[]; dropped: number; skipped: number; uses: Map<string, Kept> }
+
+/** What one line of the record adds to a reading. */
+function take(r: Reading, line: string, where: Where): void {
+  const end = where[0] + where[1] + 1;
+  if (!line.trim()) return;
+  // The kind of most lines is the first thing in them: what is no part of the conversation is not opened (it is most of the file).
+  const lead = /^\{"type":"([^"]*)"/.exec(line);
+  if (lead && lead[1] !== "user" && lead[1] !== "assistant" && lead[1] !== "system") { if (!NOT_TALK.has(lead[1])) r.skipped++; return; }
+  let m: any;
+  try { m = JSON.parse(line); } catch { r.skipped++; return; }
+  if (!m || typeof m !== "object" || typeof m.type !== "string") { r.skipped++; return; }
+  if (m.type !== "user" && m.type !== "assistant") { if (m.type !== "system" && !NOT_TALK.has(m.type)) r.skipped++; return; }
+  // A sub-agent's own lines and what Claude Code says to itself are not the conversation.
+  if (m.isSidechain || m.isMeta) return;
+  const uuid = typeof m.uuid === "string" && m.uuid ? m.uuid : "", at = Date.parse(m.timestamp ?? "") || 0, content = m.message?.content;
+  if (!uuid || (typeof content !== "string" && !Array.isArray(content))) { r.skipped++; return; }
+  const add = (n: number, item: object, more: Partial<Kept> = {}) => { const k = { item: { id: `${uuid}.${n}`, at, ...item } as Item, rev: end, line: where, ...more }; r.kept.push(k); return k; };
+  if (m.type === "user") {
+    if (m.isCompactSummary) return void add(0, { kind: "compact" });
+    let strange = false;
+    for (const b of Array.isArray(content) ? content : []) {
+      if (b?.type !== "tool_result") { if (b?.type !== "text" && b?.type !== "image") strange = true; continue; }
+      const k = r.uses.get(String(b.tool_use_id));
+      if (!k || k.item.kind !== "tool") continue; // its tool is from before what is kept
+      Object.assign(k.item, { state: b.is_error ? "error" : "ok", resultChars: textOf(b.content).length });
+      k.rev = end; k.result = where;
+      r.uses.delete(String(b.tool_use_id));
+    }
+    if (strange) r.skipped++;
+    const said = textOf(Array.isArray(content) ? content.filter((b: any) => b?.type !== "tool_result") : content);
+    if (!said.trim() || LOCAL.test(said)) return;
+    const office = fromOffice(said);
+    if (!office) return void add(0, { kind: "you", ...cut(said) });
+    return void add(0, { kind: "office", what: office.what, ...(office.title ? { title: redact(office.title).slice(0, LINE_MAX) } : {}), ...(office.fromName ? { fromName: redact(office.fromName) } : {}), ...cut(office.text), noteChars: office.note.length });
+  }
+  if (m.isApiErrorMessage) return void add(0, { kind: "error", ...cut(textOf(content)) });
+  let strange = false;
+  (Array.isArray(content) ? content : [{ type: "text", text: content }]).forEach((b: any, n: number) => {
+    if (b?.type === "text" && typeof b.text === "string") { if (b.text.trim()) add(n, { kind: "said", ...cut(b.text) }); }
+    else if (b?.type === "tool_use" && typeof b.id === "string") r.uses.set(b.id, add(n, { kind: "tool", name: String(b.name ?? ""), line: lineOf(b.input), state: "running", resultChars: 0 }, { use: b.id }));
+    else if (b?.type !== "thinking" && b?.type !== "redacted_thinking") strange = true; // thinking is never sent
+  });
+  if (strange) r.skipped++;
+}
+
+/** Reads the record from `r.offset` to its last whole line, as a stream: a line cut off at the end waits for the next reading. */
+async function readOn(r: Reading): Promise<void> {
+  let rest: Buffer[] = [], held = 0, start = r.offset;
+  const whole = (line: Buffer) => { take(r, line.toString("utf8"), [start, line.length]); start += line.length + 1; r.offset = start; };
+  for await (const chunk of createReadStream(r.path, { start: r.offset, highWaterMark: 1 << 20 }) as AsyncIterable<Buffer>) {
+    let from = 0;
+    for (let nl = chunk.indexOf(10, from); nl >= 0; nl = chunk.indexOf(10, from)) {
+      const piece = chunk.subarray(from, nl);
+      whole(held ? Buffer.concat([...rest, piece], held + piece.length) : piece);
+      rest = []; held = 0; from = nl + 1;
+    }
+    if (from < chunk.length) { rest.push(chunk.subarray(from)); held += chunk.length - from; }
+  }
+  // Only so many are kept: the oldest go (the page is told there is more before).
+  if (r.kept.length > KEEP) { const gone = r.kept.splice(0, r.kept.length - KEEP); r.dropped += gone.length; for (const k of gone) if (k.use) r.uses.delete(k.use); }
+}
+
+/** One line of the record, read by its place. */
+function lineAt(path: string, [start, bytes]: Where): string {
+  const fd = openSync(path, "r");
+  try { const buf = Buffer.alloc(bytes); readSync(fd, buf, 0, bytes, start); return buf.toString("utf8"); } finally { closeSync(fd); }
+}
+
+/** The conversations of the office's people, as read so far: one reading a person, gone on with at each asking. */
+export class Talks {
+  #home?: string;
+  #readings = new Map<string, Reading>();
+  #busy = new Map<string, Promise<unknown>>();
+  /** `home`: the home folder Claude Code keeps its records under (`.claude/projects`), when not the user's own (tests). */
+  constructor(opts: { home?: string } = {}) { this.#home = opts.home; }
+
+  /**
+   * The record of `who`'s conversation, when it may be read: Claude Code's, named by an id and nothing
+   * else (no path), a plain file (no link) that really lies under Claude Code's folder of records.
+   */
+  #record(who: Whose): { path: string } | { why: NonNullable<Talk["why"]> } {
+    if (who.platform !== "claude") return { why: "platform" };
+    if (!who.session || !SESSION.test(who.session)) return { why: "no-session" };
+    const path = claudeRecord(who.cwd, who.session, this.#home);
+    if (!path) return { why: "no-file" };
+    try {
+      if (!path.endsWith(`${sep}${who.session}.jsonl`) || !lstatSync(path).isFile()) return { why: "no-file" };
+      const projects = realpathSync(join(this.#home ? join(this.#home, ".claude") : process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects"));
+      if (!realpathSync(path).startsWith(projects + sep)) return { why: "no-file" };
+    } catch { return { why: "no-file" }; }
+    return { path };
+  }
+
+  /** How much of `id`'s conversation is held in memory, in characters: the items, and no result or note of theirs. */
+  held(id: string): number { return JSON.stringify(this.#readings.get(id)?.kept ?? []).length; }
+
+  /** One thing at a time a person: a second asking waits for the reading under way, and goes on from it. */
+  #one<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.#busy.get(id) ?? Promise.resolve()).then(work, work);
+    this.#busy.set(id, next.catch(() => {}));
+    return next;
+  }
+
+  async #reading(who: Whose): Promise<Reading | { why: NonNullable<Talk["why"]> }> {
+    const rec = this.#record(who);
+    if ("why" in rec) { this.#readings.delete(who.id); return rec; }
+    let r = this.#readings.get(who.id);
+    try {
+      // Another conversation, another file, or a record shorter than what was read of it: from its start.
+      if (!r || r.session !== who.session || r.path !== rec.path || lstatSync(rec.path).size < r.offset) r = { session: who.session!, path: rec.path, offset: 0, kept: [], dropped: 0, skipped: 0, uses: new Map() };
+      this.#readings.set(who.id, r);
+      await readOn(r);
+    } catch { this.#readings.delete(who.id); return { why: "unreadable" }; }
+    return r;
+  }
+
+  /**
+   * `who`'s conversation: all of it (the last ITEMS_MAX things), or with `after` (a `cursor` given
+   * before) what is new since and what changed since.
+   */
+  read(who: Whose, after?: string): Promise<Talk> {
+    return this.#one(who.id, async () => {
+      const r = await this.#reading(who);
+      if ("why" in r) return { source: "none", why: r.why, cursor: "", reset: Boolean(after), more: false, skipped: 0, items: [] };
+      const at = /^([0-9a-f-]{36}):(\d+)$/i.exec(after ?? ""), since = at && at[1] === r.session && Number(at[2]) <= r.offset ? Number(at[2]) : -1;
+      const fresh = since < 0 ? [] : r.kept.filter((k) => k.rev > since);
+      // Nothing to go on from, or more since than is given at once: everything again (its last ITEMS_MAX).
+      const reset = Boolean(after) && (since < 0 || fresh.length > ITEMS_MAX), all = since < 0 || reset;
+      const given = all ? r.kept.slice(-ITEMS_MAX) : fresh;
+      return { source: "claude", cursor: `${r.session}:${r.offset}`, reset, more: all && (r.dropped > 0 || r.kept.length > given.length), skipped: r.skipped, items: given.map((k) => ({ ...k.item })) };
+    });
+  }
+
+  /**
+   * One part of one item, in full (up to PART_MAX characters; `cut`: how many more there are): a long
+   * "text", the office's "note" around a message, a tool's "result". Read from the record's line, keys
+   * taken out. Undefined: that item is not in the conversation as it is read now, or has no such part.
+   */
+  part(who: Whose, id: string, what: PartKind): Promise<{ text: string; cut?: number } | undefined> {
+    return this.#one(who.id, async () => {
+      const r = await this.#reading(who);
+      if ("why" in r) return undefined;
+      const k = r.kept.find((x) => x.item.id === id);
+      if (!k) return undefined;
+      let text: string | undefined;
+      try {
+        if (what === "result") {
+          if (k.item.kind !== "tool" || !k.result) return undefined;
+          const b = (JSON.parse(lineAt(r.path, k.result)).message?.content ?? []).find((x: any) => x?.type === "tool_result" && x.tool_use_id === k.use);
+          text = b ? textOf(b.content) : undefined;
+        } else {
+          const content = JSON.parse(lineAt(r.path, k.line)).message?.content, n = Number(id.slice(id.lastIndexOf(".") + 1));
+          if (k.item.kind === "office") { const o = fromOffice(textOf(Array.isArray(content) ? content.filter((b: any) => b?.type !== "tool_result") : content)); text = what === "note" ? o?.note : o?.text; }
+          else if (what === "note") return undefined;
+          else if (k.item.kind === "you" || k.item.kind === "error") text = textOf(Array.isArray(content) ? content.filter((b: any) => b?.type !== "tool_result") : content);
+          else if (k.item.kind === "said") text = typeof content === "string" ? content : content?.[n]?.type === "text" ? content[n].text : undefined;
+        }
+      } catch { return undefined; }
+      if (typeof text !== "string") return undefined;
+      const all = redact(text.trim());
+      return all.length > PART_MAX ? { text: all.slice(0, PART_MAX), cut: all.length - PART_MAX } : { text: all };
+    });
+  }
+}
