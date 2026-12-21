@@ -1,9 +1,21 @@
 // What the user says to one person on /app2 (src/hub/web/say-store.js), with a window of the test's
 // own: what is sent to the hub and when nothing is, what became of each thing said (being sent, taken,
 // in the conversation, not sent and why, late), that nothing is sent twice by itself, and the draft.
-// No browser and nothing drawn here.
+// Then the box itself and the rows of what waits, drawn in node from the very files the page is served
+// (src/hub/web/say.js, in talk.js's panel): its names (the old page's), why it cannot be used and what
+// to do right above it, that its content is not React's, what stands in its place when it broke, the
+// panel as it was without "say" in MOVED, and the numbers of a phone's keyboard (keyboard.js).
+// No browser here: typing, Enter and the keyboard itself are test/e2e-say.test.ts's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
+import { html } from "../src/hub/web/lib.js";
+import { TalkView } from "../src/hub/web/talk.js";
+import { NO_TALK } from "../src/hub/web/talk-store.js";
+import { SayBox, SayBroke, SaidRows, whyNoSay } from "../src/hub/web/say.js";
+import { keyboardOf, KEYBOARD_MIN } from "../src/hub/web/keyboard.js";
+import { MOVED, PARTS } from "../src/hub/web/place.js";
 import { SayStore, SAY_MAX, LATE, SAID_STATE, NOTHING_SAID, same, whyNotSaid, ofTurns } from "../src/hub/web/say-store.js";
 import { TalkStore } from "../src/hub/web/talk-store.js";
 
@@ -243,4 +255,117 @@ test("say: 1 MB with no white space is compared within a second, against many it
   assert.ok(ms < 1000, `took ${Math.round(ms)} ms`);
   assert.equal(there.length, 1);
   assert.ok(win.calls.some((c) => c.path === "/api/person/sora/talk"), "the conversation was read meanwhile");
+});
+
+const sora = { id: "sora", name: "Sora", platform: "claude", state: "idle" };
+const markup = (what: unknown) => renderToStaticMarkup(what as any);
+const view = (talk: object, person: object = sora, say?: object) => markup(html`<${TalkView} person=${person} talk=${{ ...NO_TALK, ...talk }} say=${say} />`);
+const ROW = '<div class="say-row"><textarea rows="1" placeholder="對 Sora 說…" aria-label="對 Sora 說…"></textarea><button type="button" class="btn sm">說</button></div>';
+const OFF = '<div class="say-row"><textarea rows="1" placeholder="對 Sora 說…" aria-label="對 Sora 說…" disabled=""></textarea><button type="button" class="btn sm" disabled="">說</button></div>';
+const SAY = '<div class="say" role="group" aria-label="對 Sora 說話">';
+const read = { source: "claude", items: [{ id: "a.0", at: 1, kind: "said", text: "好" }] };
+
+test("the box: under the conversation, named as on the old page (對 Sora 說…, 說); its content is not React's; nothing says to go to the old page to answer", () => {
+  assert.ok(MOVED.includes("say"));
+  assert.equal(PARTS.say, "對一個人說話");
+  for (const [talk, person] of [[read, sora], [read, { ...sora, state: "working" }], [read, { ...sora, state: "waiting" }], [{}, sora], [{ source: "none", why: "platform", summary: { turns: [], more: false } }, { ...sora, platform: "codex" }], [{ ...read, error: "連不到 hub" }, sora]] as const) {
+    const page = view(talk, person);
+    assert.ok(page.endsWith(`${SAY}${ROW}</div>`), JSON.stringify(talk));
+    assert.doesNotMatch(page, /還不能回話|請到舊畫面|talk-foot/);
+  }
+  // Not a controlled box: no value, no text of its own in the markup, whatever the draft is (it is put in once the box is on the page).
+  const drafted = markup(html`<${SayBox} person=${sora} on=${{ draft: () => "寫到一半", send: () => ({ ok: true }) }} />`);
+  assert.equal(drafted, `${SAY}${ROW}</div>`);
+  assert.doesNotMatch(drafted, /value=|寫到一半/);
+  const code = readFileSync(new URL("../src/hub/web/say.js", import.meta.url), "utf8");
+  assert.doesNotMatch(code, /<textarea[^>]*\b(value|defaultValue|onChange)=/, "the textarea is given no value by React");
+  assert.match(code, /import \{ enterToSend \} from "\.\.\/ui\/dom\.js";/, "Enter is the old page's own rule");
+  assert.match(code, /enterToSend\(el, \(\) => doing\.current\(\), \{ touch: touchy \}\)/);
+});
+
+test("the box when nothing can be said: it cannot be used, and why and what to do stand right above it", () => {
+  const cases: [object, object, string][] = [
+    [{ ...read, signIn: true }, sora, '<div class="say-why" role="note">這個瀏覽器還沒有登入，所以不能說話。<a href="/login?next=%2Fapp2">去登入</a>登入後回到這一頁就可以說。</div>'],
+    [{ gone: true }, sora, '<div class="say-why" role="note">Sora 已經不在辦公室，沒有人收得到。要找別人，關掉這一頁，在「工作中」點那個人。</div>'],
+    [read, { ...sora, state: "offline" }, '<div class="say-why" role="note">Sora 離線中，現在送不進去。等 Sora 回到待命再說；急的話到舊畫面看 Sora 的終端機。</div>'],
+    [{ error: "連不到 hub" }, sora, '<div class="say-why" role="note">連不到 hub，現在送不出去。連上後這裡會自己恢復，寫到一半的字會留著。</div>'],
+  ];
+  for (const [talk, person, why] of cases) {
+    const page = view(talk, person);
+    assert.ok(page.endsWith(`${SAY}${why}${OFF}</div>`), why);
+  }
+  assert.equal(new Set(cases.map(([talk, person]) => whyNoSay(person as any, { ...NO_TALK, ...talk } as any)!.text)).size, 4, "four reasons, each its own");
+  // Someone at work, or waiting for the user, is spoken to all the same; so is one whose conversation the hub cannot read.
+  for (const state of ["idle", "working", "waiting"]) assert.equal(whyNoSay({ ...sora, state }, { ...NO_TALK, ...read } as any), null, state);
+  assert.equal(whyNoSay({ ...sora, platform: "codex" }, { ...NO_TALK, source: "none", why: "platform" } as any), null);
+});
+
+test("the box says why what was typed was not sent, and that something said was not sent when the reader may be far from it", () => {
+  const box = (props: object) => markup(html`<${SayBox} person=${sora} ...${props} />`);
+  assert.equal(box({ failed: 2 }), `${SAY}<div class="say-why bad" role="status">有 2 則沒送出，在對話最下面。<button type="button" class="btn sm">去看</button></div>${ROW}</div>`);
+  assert.equal(box({ failed: 0 }), `${SAY}${ROW}</div>`);
+  // In the panel: the count is of the rows that failed.
+  const rows = [{ key: "said-1", text: "一", state: "failed", why: "連不到 hub，沒有送出。連上後按「重送」。" }, { key: "said-2", text: "二", state: "held" }];
+  assert.match(view(read, sora, { rows }), /有 1 則沒送出，在對話最下面。/);
+});
+
+test("what was said and waits is at the end of the conversation, with what became of it; not sent has 重送 and 放回輸入框, and nothing else sends", () => {
+  const rows = (list: object[], person: object = sora) => markup(html`<${SaidRows} rows=${list} person=${person} />`);
+  const head = (state: string, bad = "") => `<article class="ti you pending s-${state}" aria-label="你剛說的"><div class="who"><b>你</b><span class="chip${bad}" role="status">`;
+  assert.equal(rows([{ key: "k", text: "先跑測試", state: "sending" }]), `${head("sending")}送出中…</span></div><div class="tx">先跑測試</div></article>`);
+  assert.equal(rows([{ key: "k", text: "先跑測試", state: "held" }]), `${head("held")}hub 收下了，還沒進對話</span></div><div class="tx">先跑測試</div></article>`);
+  assert.equal(rows([{ key: "k", text: "先跑測試", state: "held" }], { ...sora, state: "working" }), `${head("held")}hub 收下了，還沒進對話</span></div><div class="tx">先跑測試</div><div class="said-more">Sora 正在忙，這一輪結束後才會讀到。</div></article>`);
+  assert.equal(rows([{ key: "k", text: "先跑測試", state: "late" }]), `${head("late")}等了一分鐘，還沒在對話裡看到</span></div><div class="tx">先跑測試</div><div class="said-more">可能還在排隊，沒有再送一次。到舊畫面可以看 Sora 的終端機。</div><div class="said-acts"><a class="btn sm" href="/app1#board">開舊畫面的這一頁</a><button type="button" class="btn sm">收掉這一列</button></div></article>`);
+  assert.equal(rows([{ key: "k", text: "先跑測試", state: "failed", why: "Sora 正在換模型，沒有送出。等一下再按「重送」。" }]), `${head("failed", " bad")}沒送出</span></div><div class="tx">先跑測試</div><div class="said-more" role="alert">Sora 正在換模型，沒有送出。等一下再按「重送」。</div><div class="said-acts"><button type="button" class="btn sm">重送</button><button type="button" class="btn sm">放回輸入框</button></div></article>`);
+  assert.match(rows([{ key: "k", text: "x", state: "failed", why: "沒登入", signIn: true }]), /<div class="said-acts"><a class="btn sm" href="\/login\?next=%2Fapp2">去登入<\/a><button type="button" class="btn sm">重送<\/button>/);
+  for (const state of ["sending", "held", "late"]) assert.doesNotMatch(rows([{ key: "k", text: "x", state }]), /重送|放回輸入框/, state);
+  // A long one is not drawn whole while it waits.
+  assert.match(rows([{ key: "k", text: "字".repeat(4_010), state: "held" }]), /<div class="tx">字{4000}…（還有 10 字）<\/div>/);
+  assert.equal(rows([]), "");
+  // In the panel they come after everything read, inside the conversation; and after the summary where there is no record.
+  const page = view(read, sora, { rows: [{ key: "said-1", text: "先跑測試", state: "held" }] });
+  assert.match(page, /<div class="tx">好<\/div><\/article><article class="ti you pending s-held" aria-label="你剛說的">.*<\/article><\/div><\/div><div class="say"/);
+  const none = view({ source: "none", why: "platform", summary: { turns: [{ kind: "you", at: 1, text: "嗨" }], more: false } }, sora, { rows: [{ key: "said-1", text: "先跑測試", state: "held" }] });
+  assert.match(none, /<div class="tx">嗨<\/div><\/article><article class="ti you pending s-held"/);
+});
+
+test("the box broke: what stands in its place says the conversation goes on, with the way to answer from the old page; it is in a boundary of its own", () => {
+  assert.equal(markup(html`<${SayBroke} name="Sora" at="board" again=${() => {}} />`), '<div class="say say-broke" role="alert" aria-label="對 Sora 說話出錯"><span>輸入框出錯了，上面的對話不受影響。</span><a class="btn" href="/app1#board">開舊畫面回話</a><button type="button" class="btn">再試一次</button></div>');
+  const talk = readFileSync(new URL("../src/hub/web/talk.js", import.meta.url), "utf8");
+  assert.match(talk, /<\/div><\/div>\n\s*\$\{speaks \? html`<\$\{Boundary\} what=\$\{`\$\{name\} 的\$\{PARTS\.say\}`\} at=\$\{at\} instead=\$\{\(_, again\) => html`<\$\{SayBroke\} name=\$\{name\} at=\$\{at\} again=\$\{again\} \/>`\}>\s*<\$\{SayBox\} /, "the box alone is inside it: the list is outside");
+  const boundary = readFileSync(new URL("../src/hub/web/boundary.js", import.meta.url), "utf8");
+  assert.match(boundary, /return this\.props\.instead \? this\.props\.instead\(this\.state\.error, again\) : html`<\$\{Broke\} /);
+});
+
+test("without \"say\" in MOVED the panel is as it was: no box, one line that says where to answer, with the way there", () => {
+  const FOOT = '<div class="talk-foot" role="note"><span>新畫面還不能回話。要對 Sora 說話，請到舊畫面。</span><a class="btn" href="/app1#board">開舊畫面的這一頁</a></div>';
+  const LOG = '<div class="talk-box"><div class="talk" role="log" aria-label="Sora 的對話">';
+  const at = MOVED.indexOf("say");
+  MOVED.splice(at, 1);
+  try {
+    assert.equal(view({}), `${LOG}<div class="talk-note" role="status">讀取對話中…</div></div></div>${FOOT}`);
+    for (const talk of [{}, { source: "claude" }, { source: "none", why: "platform" }, { signIn: true }]) {
+      const page = view(talk, sora, { rows: [{ key: "said-1", text: "先跑測試", state: "held" }] });
+      assert.ok(page.endsWith(FOOT));
+      assert.doesNotMatch(page, /<textarea|<input|<form|pending/);
+    }
+  } finally { MOVED.splice(at, 0, "say"); }
+  assert.ok(view({}).endsWith(`${SAY}${ROW}</div>`), "and with it, the box again");
+  // What starts the page holds it to what can be seen only where there is a box to type in.
+  assert.match(readFileSync(new URL("../src/hub/web/main.js", import.meta.url), "utf8"), /if \(MOVED\.includes\("say"\)\) trackKeyboard\(window, document\);/);
+});
+
+test("a phone's keyboard, in numbers: the page is held to what can be seen, and open is a box typed in on a small screen with the view clearly shorter", () => {
+  assert.deepEqual(keyboardOf({ full: 844, height: 844, top: 0, small: true, typing: true }), { height: 844, top: 0, open: false });
+  assert.deepEqual(keyboardOf({ full: 844, height: 480, top: 0, small: true, typing: true }), { height: 480, top: 0, open: true });
+  assert.deepEqual(keyboardOf({ full: 844, height: 479.6, top: 120.4, small: true, typing: true }), { height: 480, top: 120, open: true }, "iOS pushed the page up: where the view starts is kept too");
+  assert.equal(keyboardOf({ full: 844, height: 480, small: true, typing: false }).open, false, "nothing typed in: the view is short for another reason");
+  assert.equal(keyboardOf({ full: 900, height: 480, small: false, typing: true }).open, false, "a wide screen has no keyboard of its own");
+  assert.equal(keyboardOf({ full: 844, height: 844 - KEYBOARD_MIN, small: true, typing: true }).open, false, "the browser's own bar going is not a keyboard");
+  assert.equal(keyboardOf({ full: 844, height: 844 - KEYBOARD_MIN - 1, small: true, typing: true }).open, true);
+  // The page is placed by those numbers, and by the whole screen until they are known.
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
+  assert.match(css, /\.page \{ position: fixed; left: 0; right: 0; top: var\(--vv-top, 0px\); height: var\(--vvh, 100%\);/);
+  assert.match(css, /\.say textarea \{[^}]*font-size: 16px;/, "a phone does not zoom in on the box");
+  assert.match(css, /\.kb-open \.col\.focus \{ top: 0; height: 100%;/);
 });

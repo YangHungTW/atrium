@@ -336,12 +336,12 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           await floorOf(old).getByRole("button", { name: new RegExp(name) }).waitFor();
           assert.deepEqual(await people(page), await people(old));
 
-          // A person pressed: their conversation, read only (test/e2e-talk.test.ts). One cannot answer here: it says so in sight, with the way to the old page; closed, the floor is as it was.
+          // A person pressed: their conversation (test/e2e-talk.test.ts), and under it, in sight, the button that speaks to them (test/e2e-say.test.ts); closed, the floor is as it was.
           await floorOf(page).getByRole("button", { name: /Mio/ }).click();
           const panel = focusOf(page);
           await panel.getByRole("log", { name: "Mio 的對話" }).waitFor();
-          const link = panel.getByRole("note").getByRole("link", { name: "開舊畫面的這一頁" });
-          assert.equal(await link.getAttribute("href"), "/app1#board");
+          const link = panel.getByRole("button", { name: "說", exact: true });
+          await panel.getByRole("textbox", { name: "對 Mio 說…" }).waitFor();
           await page.waitForFunction((e: Element) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth; }, await link.elementHandle());
           assert.ok(await noSideways(page));
           await focusOf(page).getByRole("button", { name: "關閉" }).click();

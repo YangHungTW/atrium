@@ -26,7 +26,8 @@ const sora = { id: "sora", name: "Sora", platform: "claude" };
 const markup = (what: unknown) => renderToStaticMarkup(what as any);
 const item = (it: object, parts?: object) => markup(html`<${TalkItem} item=${{ at: AT, ...it }} name="Sora" parts=${parts} />`);
 const view = (talk: object, person: object = sora) => markup(html`<${TalkView} person=${person} talk=${{ ...NO_TALK, ...talk }} />`);
-const FOOT = '<div class="talk-foot" role="note"><span>新畫面還不能回話。要對 Sora 說話，請到舊畫面。</span><a class="btn" href="/app1#board">開舊畫面的這一頁</a></div>';
+// Under the conversation: the box that speaks to them (test/web-say.test.ts has the whole of it, and the line that stood here before it).
+const BOX = '<div class="say" role="group" aria-label="對 Sora 說話"><div class="say-row"><textarea rows="1" placeholder="對 Sora 說…" aria-label="對 Sora 說…"></textarea><button type="button" class="btn sm">說</button></div></div>';
 const LOG = '<div class="talk-box"><div class="talk" role="log" aria-label="Sora 的對話">';
 
 test("each of the six kinds of item, as it is drawn", () => {
@@ -136,7 +137,8 @@ test("nothing to read, four ways: each says why in Chinese, shows what the hub k
     assert.ok(page.includes(`<article class="ti office" aria-label="交辦"><div class="who"><span class="chip">你交辦的</span>${TIME}</div><div class="tx">數箱子</div></article>`), why);
     assert.ok(page.includes(`<article class="ti you" aria-label="你說的"><div class="who"><b>你</b>${TIME}</div><div class="tx">只數大的</div></article>`), why);
     assert.ok(page.includes(`<b>${person.name}</b><span class="chip">回報</span>${TIME}</div><div class="tx">三箱</div>`), why);
-    assert.equal(page.match(/開舊畫面的這一頁/g)?.length, 2, "in the reason, and where one would answer");
+    assert.equal(page.match(/開舊畫面的這一頁/g)?.length, 1, "in the reason; one answers in the box under it");
+    assert.ok(page.endsWith(BOX.replaceAll("Sora", person.name)), `${why}: they are spoken to all the same`);
   }
   assert.equal(said.size, 4, "four reasons, each its own");
   assert.match(view({ source: "none", why: "no-file", summary: null }), /<div class="talk-note" role="status">讀取摘要中…<\/div>/);
@@ -145,16 +147,17 @@ test("nothing to read, four ways: each says why in Chinese, shows what the hub k
   const read = view({ source: "claude", items: [{ id: "a.0", at: AT, kind: "you", text: "嗨" }], skipped: 3, more: true });
   assert.ok(read.startsWith(`${LOG}<div class="talk-note">更早的對話沒有顯示，只有最近的 1 則。</div><div class="talk-note">有 3 行看不懂，已經略過。</div><article class="ti you"`));
   assert.doesNotMatch(view({ source: "claude", items: [{ id: "a.0", at: AT, kind: "you", text: "嗨" }] }), /看不懂|更早的/);
-  // No box to type in: one line that says where to answer, with the way there. Always.
-  for (const talk of [{}, { source: "claude" }, { source: "none", why: "platform" }, { signIn: true }]) {
+  // Under each: the one box that speaks to them, and nothing else to type in (signed out, it is there and cannot be used: test/web-say.test.ts).
+  for (const talk of [{}, { source: "claude" }, { source: "none", why: "platform" }]) {
     const page = view(talk);
-    assert.ok(page.endsWith(FOOT));
-    assert.doesNotMatch(page, /<textarea|<input|<form/);
+    assert.ok(page.endsWith(BOX));
+    assert.equal(page.match(/<textarea/g)?.length, 1);
+    assert.doesNotMatch(page, /<input|<form|還不能回話/);
   }
 });
 
 test("while it is read nothing says failed; signed out and a hub that does not answer are said, with what to do", () => {
-  assert.equal(view({}), `${LOG}<div class="talk-note" role="status">讀取對話中…</div></div></div>${FOOT}`);
+  assert.equal(view({}), `${LOG}<div class="talk-note" role="status">讀取對話中…</div></div></div>${BOX}`);
   assert.doesNotMatch(view({}), /失敗/);
   assert.match(view({ signIn: true }), /<div class="banner" role="alert">這個瀏覽器還沒有登入，讀不到對話。<a href="\/login\?next=%2Fapp2">去登入<\/a>，登入後回到這一頁按<button type="button" class="btn sm">再試一次<\/button><\/div>/);
   const offline = view({ source: "claude", items: [{ id: "a.0", at: AT, kind: "you", text: "嗨" }], error: "連不到 hub" });

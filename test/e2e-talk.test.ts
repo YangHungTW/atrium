@@ -109,13 +109,12 @@ test("/app2, a person pressed (1440 and 390): their whole conversation; a line m
           rec.add(rec.line("user", [{ type: "text", text: more }]));
           await log.getByText(more).waitFor({ timeout: 5_000 });
           await until(async () => (await scroll(log)).fromBottom < 2, "the list follows the end", 3_000).catch(async () => assert.ok((await scroll(log)).fromBottom < 2, "the list follows the end"));
-          // Nothing is said from here: one line says so, in sight, with the way to the old page. Nothing sideways.
-          const note = focusOf(page).getByRole("note");
-          assert.match(await note.innerText(), /新畫面還不能回話。要對 Sora 說話，請到舊畫面。/);
-          const link = note.getByRole("link", { name: "開舊畫面的這一頁" }), box = (await link.boundingBox())!;
-          assert.equal(await link.getAttribute("href"), "/app1#board");
+          // Under it, the box that speaks to them, in sight, named as on the old page (test/e2e-say.test.ts has what it does). Nothing sideways.
+          assert.equal(await focusOf(page).getByText(/還不能回話/).count(), 0);
+          const say = focusOf(page).getByRole("button", { name: "說", exact: true }), box = (await say.boundingBox())!;
+          await focusOf(page).getByRole("textbox", { name: "對 Sora 說…" }).waitFor();
           assert.ok(box.height >= 44 && box.y >= 0 && box.y + box.height <= height && box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
-          assert.equal(await focusOf(page).getByRole("textbox").count(), 0, "no box to type in yet");
+          assert.equal(await focusOf(page).getByRole("textbox").count(), 1, "the one box, and no other to type in");
           assert.ok(await noSideways(page));
           if (phone) for (const btn of await focusOf(page).getByRole("button").filter({ visible: true }).all()) assert.ok((await btn.boundingBox())!.height >= 44, `${await btn.innerText()}: a finger's height`);
 

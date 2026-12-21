@@ -16,7 +16,10 @@ export function Broke({ what, error, at, again }) {
   </div>`;
 }
 
-/** Wraps one part (`what`: its name; `at`: its place in the old page). What it catches is told to the hub's log, as the old page tells its own. */
+/**
+ * Wraps one part (`what`: its name; `at`: its place in the old page). What it catches is told to the hub's log, as the old page tells its own.
+ * `instead(error, again)`: what a part that has words of its own for being broken shows in its place.
+ */
 export class Boundary extends Component {
   state = { error: null };
   static getDerivedStateFromError(error) { return { error }; }
@@ -27,6 +30,7 @@ export class Boundary extends Component {
   }
   render() {
     if (!this.state.error) return this.props.children;
-    return html`<${Broke} what=${this.props.what} error=${this.state.error} at=${this.props.at} again=${() => this.setState({ error: null })} />`;
+    const again = () => this.setState({ error: null });
+    return this.props.instead ? this.props.instead(this.state.error, again) : html`<${Broke} what=${this.props.what} error=${this.state.error} at=${this.props.at} again=${again} />`;
   }
 }

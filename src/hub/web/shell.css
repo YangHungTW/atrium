@@ -5,7 +5,8 @@
 html, body { height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; }
 svg.i { width: 18px; height: 18px; flex: none; }
 [hidden] { display: none !important; }
-.page { position: fixed; inset: 0; display: flex; flex-direction: column; }
+/* Held to the part of the screen that can be seen (keyboard.js: --vvh, --vv-top), so that an open keyboard does not cover the box being typed in; the whole screen until those are known. */
+.page { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vvh, 100%); display: flex; flex-direction: column; }
 
 /* ---- the row above: this is the new page, which page /app is, and the way back ---- */
 .twobar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: max(6px, env(safe-area-inset-top)) 14px 6px; border-bottom: 1px solid var(--line); background: var(--plan-bg); font-size: 12.5px; }
@@ -119,6 +120,20 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .talk-none b { color: var(--text); font-size: 15px; } .talk-none .btn, .talk-foot .btn { min-height: var(--tap); }
 .talk-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 18px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
 .talk-foot span { flex: 1 1 14em; min-width: 0; }
+/* The box that speaks to them (say.js): why it cannot, right above it; and what was said and waits, at the conversation's end. 16px: a phone does not zoom in on it. */
+.say { flex: none; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 18px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.say-row { display: flex; gap: 8px; align-items: flex-end; min-width: 0; }
+.say textarea { flex: 1; min-width: 0; min-height: var(--tap); max-height: 30dvh; field-sizing: content; resize: none; padding: 10px 12px; font: inherit; font-size: 16px; line-height: 1.4; color: var(--text); background: var(--bg); border: 1px solid var(--line2); border-radius: 10px; }
+.say textarea:focus-visible { outline: 2px solid var(--work); outline-offset: 1px; }
+.say textarea:disabled { opacity: .55; }
+.say .btn { min-height: var(--tap); min-width: var(--tap); }
+.say-why { font-size: 12.5px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; } .say-why.bad { color: var(--wait); }
+.say-why a { margin: 0 4px; color: inherit; text-decoration: underline; } .say-why .btn { margin-left: 6px; }
+.say-broke { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 12.5px; color: var(--wait); } .say-broke span { flex: 1 1 14em; min-width: 0; }
+.ti.pending { border-style: dashed; } .ti.pending .chip { border: 1px solid var(--line2); border-radius: 999px; padding: 0 8px; font-size: 11.5px; color: var(--text); margin-left: auto; }
+.ti.pending.s-failed { border-color: var(--wait-line); background: var(--wait-card); } .ti.pending .chip.bad { color: var(--wait); border-color: var(--wait-line); }
+.said-more { margin-top: 6px; font-size: 12.5px; color: var(--muted); } .s-failed .said-more { color: var(--wait); }
+.said-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .said-acts .btn { min-height: var(--tap); }
 .ti { min-width: 0; max-width: 100%; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
 .ti .who { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .ti .who b { color: var(--text); font-weight: 600; } .ti .who .ttl { color: var(--text); min-width: 0; } .ti .who time { font: 11px var(--mono); color: var(--dim); margin-left: auto; }
@@ -141,6 +156,10 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .fold-err, .fold-cut { font-size: 12px; color: var(--muted); } .fold-err { color: var(--wait); }
 .banner .btn { margin-left: 6px; }
 @media (max-width: 760px) {
-  .talk-box { padding: 12px; } .talk-foot { padding-left: 12px; padding-right: 12px; }
+  .talk-box { padding: 12px; } .talk-foot, .say { padding-left: 12px; padding-right: 12px; }
+  /* The keyboard open (keyboard.js): the row above and the tabs go, and the person's sheet takes all that can be seen, the box on the keyboard's edge. */
+  .kb-open .twobar, .kb-open .tabbar { display: none; }
+  .kb-open .col.focus { top: 0; height: 100%; border-radius: 0; padding-bottom: 0; }
+  .kb-open .say { padding-bottom: 10px; }
   .fold .btn, .banner .btn, .who-head .btn { min-height: var(--tap); }
 }

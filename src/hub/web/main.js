@@ -5,9 +5,14 @@ import { html } from "./lib.js";
 import { Office } from "./office.js";
 import { App } from "./app.js";
 import { VIEWS } from "./views.js";
+import { MOVED } from "./place.js";
+import { trackKeyboard } from "./keyboard.js";
 
 // The page is written in Chinese: what it shows of the hub's own English is in Chinese too, as on the old page.
 if (typeof I18N !== "undefined") I18N.lang = "zh-TW";
+
+// Where there is a box to type in, a phone's keyboard must not cover it: the page is held to what can be seen.
+if (MOVED.includes("say")) trackKeyboard(window, document);
 
 const office = new Office(window);
 office.start();
