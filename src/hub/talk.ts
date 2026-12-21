@@ -33,8 +33,14 @@ export type Item =
   | { id: string; at: number; kind: "office"; what: OfficeKind; title?: string; fromName?: string; ref?: string; sender?: Sender; text: string; textMore?: number; noteChars: number }
   /** What they said. */
   | { id: string; at: number; kind: "said"; text: string; textMore?: number }
-  /** A tool they used: its name, one line of what it was given, how it went, and how long its result is (part(…, "result")). */
-  | { id: string; at: number; kind: "tool"; name: string; line: string; state: "running" | "ok" | "error"; resultChars: number }
+  /**
+   * A tool they used: its name, one line of what it was given, how it went, and how long its result is (part(…, "result")).
+   * Of the office's own tools that hand words to someone (SENDS), also what was handed: `to` whom (a name, as given), its `title`,
+   * its words in `text` (`textMore`, part(…, "text")), and what the office answered: `ref`, the number it gave the message, and
+   * `taken`, true with a number and false when it answered without one (it did not take it). No `taken`: not known (it has not
+   * answered, the tool itself failed, or it is of a hub from before the numbers).
+   */
+  | { id: string; at: number; kind: "tool"; name: string; line: string; state: "running" | "ok" | "error"; resultChars: number; to?: string; title?: string; text?: string; textMore?: number; ref?: string; taken?: boolean }
   /** Here the conversation was made shorter (compacted): what came before is a summary to them. */
   | { id: string; at: number; kind: "compact" }
   /** The model could not be reached, or refused. */
@@ -180,10 +186,41 @@ function lineOf(input: unknown): string {
   const line = redact(String(first).trim().split("\n")[0]);
   return line.length > LINE_MAX ? `${line.slice(0, LINE_MAX - 1)}…` : line;
 }
+/** How the office's own tools are named in the record: the MCP server "office". Another server's tool of the same name is not one. */
+const OFFICE_TOOL = "mcp__office__";
+/**
+ * The office's tools that hand words to someone, and where each has them, by the name of what it is given (never by the order):
+ * `to` whom it is for, `title`, and the words themselves. A plan's words are its items, a line each.
+ */
+const SENDS: Record<string, { to?: string; title?: string; text: string }> = {
+  send_message: { to: "to", text: "text" }, assign_task: { to: "to", title: "title", text: "body" }, ask_office: { to: "office", text: "request" },
+  give_to_team: { to: "project", text: "request" }, give_to_post: { to: "post", text: "request" }, ask_manager: { text: "question" }, ask_user: { text: "question" },
+  answer_user: { text: "text" }, report_done: { text: "summary" }, propose: { text: "text" }, hand_over: { text: "notes" }, convene_meeting: { title: "topic", text: "brief" },
+  submit_plan: { title: "title", text: "items" }, answer_question: { text: "text" }, reply_office: { text: "text" },
+};
+const sendOf = (name: unknown) => (typeof name === "string" && name.startsWith(OFFICE_TOOL) && Object.hasOwn(SENDS, name.slice(OFFICE_TOOL.length)) ? SENDS[name.slice(OFFICE_TOOL.length)] : undefined);
+/** What such a tool was given, as words: whom it is for, its title, and all of what it says (not yet cut, keys still in). */
+function sentOf(name: unknown, input: unknown): { to?: string; title?: string; text: string } | undefined {
+  const how = sendOf(name);
+  if (!how) return undefined;
+  const i = input && typeof input === "object" ? input as Record<string, unknown> : {};
+  const word = (k?: string) => (k && typeof i[k] === "string" && (i[k] as string).trim() ? (i[k] as string).trim() : undefined);
+  const items = how.text === "items" && Array.isArray(i.items) ? i.items.filter((x) => x && typeof x === "object").map((x: any) => `- ${typeof x.title === "string" ? x.title.trim().split("\n")[0] : ""}${typeof x.to === "string" && x.to.trim() ? ` (${x.to.trim().split("\n")[0]})` : ""}`).join("\n") : undefined;
+  return { to: word(how.to), title: word(how.title), text: (how.text === "items" ? items : word(how.text)) ?? "" };
+}
+/** The number the office gave a message, as it ends its answer to the tool that sent it: "(message 0a1b2c3d)". Only the answer's end is looked at. */
+const refOf = (result: string) => /\(message ([0-9a-f]{8})\)$/.exec(result.slice(-40).trimEnd())?.[1];
 /** `text` as an item carries it: keys out, and no longer than TEXT_MAX with how much more there is. */
 function cut(text: string): { text: string; textMore?: number } {
   const all = redact(text.trim());
   return all.length > TEXT_MAX ? { text: all.slice(0, TEXT_MAX), textMore: all.length - TEXT_MAX } : { text: all };
+}
+/** What an item carries of what a tool handed to someone: whom it is for and its title as one line each, its words cut. Nothing for another tool. */
+function handed(name: unknown, input: unknown): object {
+  const sent = sentOf(name, input);
+  if (!sent) return {};
+  const one = (v?: string) => { const l = redact(v!.split("\n")[0]); return l.length > LINE_MAX ? `${l.slice(0, LINE_MAX - 1)}…` : l; };
+  return { ...(sent.to ? { to: one(sent.to) } : {}), ...(sent.title ? { title: one(sent.title) } : {}), ...cut(sent.text) };
 }
 /** The kinds of line that are no part of the conversation: jumped over without a look inside. Another kind is not understood (skipped). */
 const NOT_TALK = new Set(["mode", "permission-mode", "session-owner", "atis-latch", "api-request-route", "api-request-shape", "api-request-blob", "api-request", "file-history-snapshot", "file-history-delta", "attachment", "data-flow-records", "last-prompt", "ai-title", "call-started", "tools-used", "derived-from", "queue-operation", "summary", "custom-title", "tag", "progress", "bridge-session", "pr-link", "cost-state", "data-flow-incomplete", "agent-name"]);
@@ -193,7 +230,15 @@ const LOCAL = /^\s*(?:<command-name>|<command-message>|<local-command-|<bash-inp
 /** Where a line of the record is: its first byte and how many it has. */
 type Where = [start: number, bytes: number];
 interface Kept { item: Item; /** The place in the record after the line that made it, or last changed it. */ rev: number; line: Where; /** Of a tool: the line its result is in, and the result's id there. */ result?: Where; use?: string }
-interface Reading { session: string; path: string; offset: number; kept: Kept[]; dropped: number; skipped: number; uses: Map<string, Kept> }
+interface Reading {
+  session: string; path: string; offset: number; kept: Kept[]; dropped: number; skipped: number; uses: Map<string, Kept>;
+  /**
+   * The hub this conversation is with numbers its messages: one came in with the hub's line before it, or a tool that sent one was
+   * answered with a number. From then on an answer without a number says the office did not take it; before, it says nothing (a hub
+   * from before the numbers answered every message so).
+   */
+  numbers?: boolean;
+}
 
 /** What one line of the record adds to a reading. */
 function take(r: Reading, line: string, where: Where): void {
@@ -218,7 +263,9 @@ function take(r: Reading, line: string, where: Where): void {
       if (b?.type !== "tool_result") { if (b?.type !== "text" && b?.type !== "image") strange = true; continue; }
       const k = r.uses.get(String(b.tool_use_id));
       if (!k || k.item.kind !== "tool") continue; // its tool is from before what is kept
-      Object.assign(k.item, { state: b.is_error ? "error" : "ok", resultChars: textOf(b.content).length });
+      const result = textOf(b.content), ref = sendOf(k.item.name) && !b.is_error ? refOf(result) : undefined;
+      if (ref) r.numbers = true;
+      Object.assign(k.item, { state: b.is_error ? "error" : "ok", resultChars: result.length }, ref ? { ref, taken: true } : sendOf(k.item.name) && !b.is_error && r.numbers ? { taken: false } : {});
       k.rev = end; k.result = where;
       r.uses.delete(String(b.tool_use_id));
     }
@@ -227,13 +274,14 @@ function take(r: Reading, line: string, where: Where): void {
     if (!said.trim() || LOCAL.test(said)) return;
     const office = fromOffice(said);
     if (!office) return void add(0, { kind: "you", ...cut(said) });
+    if (office.ref) r.numbers = true;
     return void add(0, { kind: "office", what: office.what, ...(office.title ? { title: redact(office.title).slice(0, LINE_MAX) } : {}), ...(office.fromName ? { fromName: redact(office.fromName) } : {}), ...(office.ref ? { ref: office.ref } : {}), ...(office.sender ? { sender: office.sender } : {}), ...cut(office.text), noteChars: office.note.length });
   }
   if (m.isApiErrorMessage) return void add(0, { kind: "error", ...cut(textOf(content)) });
   let strange = false;
   (Array.isArray(content) ? content : [{ type: "text", text: content }]).forEach((b: any, n: number) => {
     if (b?.type === "text" && typeof b.text === "string") { if (b.text.trim()) add(n, { kind: "said", ...cut(b.text) }); }
-    else if (b?.type === "tool_use" && typeof b.id === "string") r.uses.set(b.id, add(n, { kind: "tool", name: String(b.name ?? ""), line: lineOf(b.input), state: "running", resultChars: 0 }, { use: b.id }));
+    else if (b?.type === "tool_use" && typeof b.id === "string") r.uses.set(b.id, add(n, { kind: "tool", name: String(b.name ?? ""), line: lineOf(b.input), state: "running", resultChars: 0, ...handed(b.name, b.input) }, { use: b.id }));
     else if (b?.type !== "thinking" && b?.type !== "redacted_thinking") strange = true; // thinking is never sent
   });
   if (strange) r.skipped++;
@@ -350,6 +398,7 @@ export class Talks {
           else if (what === "note") return undefined;
           else if (k.item.kind === "you" || k.item.kind === "error") text = textOf(Array.isArray(content) ? content.filter((b: any) => b?.type !== "tool_result") : content);
           else if (k.item.kind === "said") text = typeof content === "string" ? content : content?.[n]?.type === "text" ? content[n].text : undefined;
+          else if (k.item.kind === "tool") text = content?.[n]?.type === "tool_use" ? sentOf(content[n].name, content[n].input)?.text : undefined;
         }
       } catch { return undefined; }
       if (typeof text !== "string") return undefined;

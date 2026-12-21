@@ -157,7 +157,8 @@ test("a made-up record: each item, field for field", async () => {
     { id: "a-1.2", at: at(2), kind: "tool", name: "Bash", line: "ls -la /work/shop/warehouse", state: "ok", resultChars: 17 },
     { id: "a-2.0", at: at(4), kind: "said", text: "有三箱。" },
     { id: "a-2.1", at: at(4), kind: "tool", name: "Read", line: "/work/shop/warehouse/list.md", state: "error", resultChars: 20 },
-    { id: "a-2.2", at: at(4), kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 17 },
+    // A tool of the office's that hands words to someone: also whom it is for and what it says. Its answer has no number (a hub from before them): whether it was taken is not said.
+    { id: "a-2.2", at: at(4), kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 17, to: "Mio", text: "清單好了" },
     { id: "u-you.0", at: at(6), kind: "you", text: "只要數大箱子就好" },
     { id: "u-answer.0", at: at(7), kind: "office", what: "answer", fromName: "manager", text: `Answer from the manager to your question "小箱子要不要算":\n不用，只算大箱子。`, noteChars: 0 },
     { id: "u-message.0", at: at(8), kind: "office", what: "message", fromName: "Mio", text: "清單放在 docs 資料夾。", noteChars: note(`${worker}\n\n${tail}`) },
@@ -529,4 +530,149 @@ test("a megabyte with no space in it where the line and a colleague's untitled m
   const at = performance.now(), t = await big.talks.read(big.who);
   assert.ok(performance.now() - at < 3000, `${Math.round(performance.now() - at)} ms to read them`);
   assert.deepEqual(t.items.map((i: any) => [i.kind, i.what, i.ref, i.text.length, i.textMore]), [["office", "other", "0a1b2c3d", TEXT_MAX, N - TEXT_MAX], ["office", "other", undefined, 0, undefined]]);
+});
+
+// ---- what a tool of the office's handed to someone: to whom, its words, its number, whether it was taken ----
+const use = (id: string, name: string, input: object) => ({ type: "tool_use", id, name, input });
+const result = (id: string, content: string, more: object = {}) => ({ type: "tool_result", tool_use_id: id, content, ...more });
+const MARKED = `You are Sora, an engineer in the Atrium office, running on Claude Code.\nWork in /work/shop.\n\n[Atrium message 4cf2be8e from Mio]\n# Task: 數箱子\n數一遍。`;
+
+test("each of the fifteen tools that hand words to someone: whom it is for, its title and its words, by the names of what it was given and not their order", async () => {
+  const items = [{ id: "t1", to: "Sora", title: "數箱子", body: "數一遍" }, { title: "驗收\n第二行", to: "Iris", body: "看", check: true }, "not an item", { body: "no title" }];
+  // name: what it is given (in the order its schema has them), and what an item has of it.
+  const cases: Record<string, [Record<string, unknown>, object]> = {
+    send_message: [{ to: "Mio", text: "清單好了\n第二行" }, { to: "Mio", text: "清單好了\n第二行" }],
+    assign_task: [{ to: "Sora", title: "數箱子", body: "把箱子數一遍。" }, { to: "Sora", title: "數箱子", text: "把箱子數一遍。" }],
+    ask_office: [{ office: "Market", request: "今天的收盤價" }, { to: "Market", text: "今天的收盤價" }],
+    give_to_team: [{ project: "shop", request: "修購物車" }, { to: "shop", text: "修購物車" }],
+    give_to_post: [{ post: "Mail", request: "回房東" }, { to: "Mail", text: "回房東" }],
+    ask_manager: [{ question: "要數小箱子嗎？", options: ["要", "不要"] }, { text: "要數小箱子嗎？" }],
+    ask_user: [{ question: "要數小箱子嗎？", options: ["要", "不要"] }, { text: "要數小箱子嗎？" }],
+    answer_user: [{ text: "一共三箱。\n清單在 list.md。", quiet: false, summary: "三箱", tags: ["庫存"], needs: "看清單" }, { text: "一共三箱。\n清單在 list.md。" }],
+    report_done: [{ summary: "數完了，三箱。", verdict: "pass", screenshots: ["/tmp/a.png"] }, { text: "數完了，三箱。" }],
+    propose: [{ text: "分兩批數" }, { text: "分兩批數" }],
+    hand_over: [{ notes: "清單在 notes.md" }, { text: "清單在 notes.md" }],
+    convene_meeting: [{ topic: "要不要分兩批", brief: "倉庫太大，一次數不完。" }, { title: "要不要分兩批", text: "倉庫太大，一次數不完。" }],
+    submit_plan: [{ title: "盤點庫存", items, gate: "npm test" }, { title: "盤點庫存", text: "- 數箱子 (Sora)\n- 驗收 (Iris)\n-" }],
+    answer_question: [{ question_id: "q-3f9a1c77", text: "只數大箱子。" }, { text: "只數大箱子。" }],
+    reply_office: [{ request: "r-77c1a9f3", text: "收盤 17,250。" }, { text: "收盤 17,250。" }],
+  };
+  assert.equal(Object.keys(cases).length, 15);
+  // Every one is a tool the office has, and takes what is read of it here (src/hub/office-mcp.ts).
+  const mcp = readFileSync(join(import.meta.dirname, "..", "src", "hub", "office-mcp.ts"), "utf8");
+  for (const [name, [input]] of Object.entries(cases)) { const at = mcp.indexOf(`name: "${name}"`); assert.ok(at > 0, name); for (const k of Object.keys(input)) assert.ok(mcp.slice(at, at + 6000).includes(`${k}:`), `${name} takes ${k}`); }
+  const { talks, who, path } = home();
+  const forward = Object.entries(cases).map(([name, [input]], k) => use(`f${k}`, `mcp__office__${name}`, input));
+  const backward = Object.entries(cases).map(([name, [input]], k) => use(`b${k}`, `mcp__office__${name}`, Object.fromEntries(Object.entries(input).reverse())));
+  writeFileSync(path, line("assistant", forward, "fw") + line("assistant", backward, "bw"));
+  const t = await talks.read(who), only = (i: any) => { const { id, at, kind, name, line, state, resultChars, ...rest } = i; return rest; };
+  assert.equal(t.items.length, 30);
+  for (const [k, [name, [, has]]] of Object.entries(cases).entries()) {
+    assert.deepEqual(only(t.items[k]), has, `${name}: as its schema orders them`);
+    assert.deepEqual(only(t.items[15 + k]), has, `${name}: the other way round`);
+    assert.deepEqual([(t.items[k] as any).name, (t.items[k] as any).state, (t.items[k] as any).resultChars], [`mcp__office__${name}`, "running", 0]);
+    // Its words in full are the same part as any long text.
+    assert.deepEqual(await talks.part(who, `bw.${k}`, "text"), { text: (has as any).text }, `${name}: its part`);
+  }
+  // A number that says nothing to a reader is in no field but the line (which was there before).
+  for (const k of [13, 14]) assert.ok(!JSON.stringify(only(t.items[k])).match(/q-3f9a1c77|r-77c1a9f3/));
+  // Whom it is for and the title are a line each; what is not words, or missing, is left out; a tool given nothing has empty words.
+  writeFileSync(path, line("assistant", [use("x1", "mcp__office__send_message", { to: "Mio\nand more", text: 7 }), use("x2", "mcp__office__assign_task", { to: "  ", title: `${"題".repeat(200)}`, body: "b" }), use("x3", "mcp__office__report_done", {}), use("x4", "mcp__office__submit_plan", { title: "t", items: "not a list" }), use("x5", "mcp__office__ask_manager", null as any)], "odd"));
+  const odd = (await home2(path)).items.map(only);
+  assert.deepEqual(odd, [{ to: "Mio", text: "" }, { title: `${"題".repeat(159)}…`, text: "b" }, { text: "" }, { title: "t", text: "" }, { text: "" }]);
+});
+/** Another reading of a record written anew at `path` (a reading under way would go on from where it was). */
+async function home2(path: string) {
+  const h = home();
+  copyFileSync(path, h.path);
+  return h.talks.read(h.who);
+}
+
+test("the words a tool handed on: keys taken out, cut at the limit with how much more, and all of them when asked for", async () => {
+  const { talks, who, path } = home();
+  const key = `sk-${"Ab1x".repeat(8)}`, long = `${"長".repeat(TEXT_MAX + 100)}`;
+  writeFileSync(path, line("assistant", [use("k1", "mcp__office__send_message", { to: `Mio token=${key}`, text: `用這把 ${key} 登入\nAPI_KEY=${"Cd2y".repeat(6)}` }), use("k2", "mcp__office__report_done", { summary: long }), use("k3", "mcp__office__assign_task", { to: "Sora", title: `password: ${"Ef3z".repeat(6)}`, body: `${long}${key}` })], "keys"));
+  const [a, b, c] = (await talks.read(who)).items as any[];
+  assert.ok(!JSON.stringify([a, b, c]).includes(key) && !JSON.stringify([a, c]).match(/Cd2yCd2y|Ef3zEf3z/), "no key in anything given");
+  assert.deepEqual([a.to, a.text], ["Mio token=［已遮蔽］", "用這把 ［已遮蔽］ 登入\nAPI_KEY=［已遮蔽］"]);
+  assert.deepEqual([b.text.length, b.textMore, b.text === long.slice(0, TEXT_MAX)], [TEXT_MAX, 100, true]);
+  assert.deepEqual(await talks.part(who, "keys.1", "text"), { text: long });
+  const whole = (await talks.part(who, "keys.2", "text"))!;
+  assert.ok(whole.text.startsWith(long) && whole.text.endsWith("［已遮蔽］") && !whole.text.includes(key));
+  assert.equal(c.textMore, whole.text.length - TEXT_MAX);
+  // A megabyte of words: its item has the first of them, the part the rest up to its own limit.
+  const mb = "x".repeat(1_000_000);
+  writeFileSync(path, line("assistant", [use("m1", "mcp__office__send_message", { to: "Mio", text: mb })], "mb"));
+  const big = home(); copyFileSync(path, big.path);
+  assert.deepEqual((await big.talks.read(big.who)).items.map((i: any) => [i.text.length, i.textMore]), [[TEXT_MAX, 1_000_000 - TEXT_MAX]]);
+  assert.deepEqual([(await big.talks.part(big.who, "mb.0", "text"))!.text.length, (await big.talks.part(big.who, "mb.0", "text"))!.cut], [PART_MAX, 1_000_000 - PART_MAX]);
+  assert.ok(big.talks.held("e1") < 3 * TEXT_MAX * 4, "and only that is held");
+});
+
+test("what the office answered a tool that sent something: its number; without one, not taken, but only of a hub that gives numbers", async () => {
+  const sent = (id: string) => use(id, "mcp__office__send_message", { to: "Mio", text: "嗨" });
+  const state = async (lines: string) => { const h = home(); writeFileSync(h.path, lines); return (await h.talks.read(h.who)).items.filter((i) => i.kind === "tool").map((i: any) => [i.state, i.ref, i.taken]); };
+  // A hub from before the numbers (no line before its messages, no number in its answers): nothing is said of any.
+  assert.deepEqual(await state(line("user", MARKED.replace("[Atrium message 4cf2be8e from Mio]\n", ""), "u") + line("assistant", [sent("a"), sent("b")], "s") + line("user", [result("a", "Delivered to Mio."), result("b", "No colleague named Mio.")], "r")),
+    [["ok", undefined, undefined], ["ok", undefined, undefined]]);
+  // A hub that puts its line before a message gives numbers: taken with one, not taken without, nothing while it runs or when the tool itself failed.
+  assert.deepEqual(await state(line("user", MARKED, "u") + line("assistant", [sent("a"), sent("b"), sent("c"), sent("d")], "s") + line("user", [result("a", "Delivered to Mio. (message 0a1b2c3d)"), result("b", "No colleague named Mio."), result("d", "office tool failed: the hub could not be reached", { is_error: true })], "r")),
+    [["ok", "0a1b2c3d", true], ["ok", undefined, false], ["running", undefined, undefined], ["error", undefined, undefined]]);
+  // An answer with a number says as much by itself: what is answered after it without one was not taken; what was answered before it stays unknown.
+  assert.deepEqual(await state(line("assistant", [sent("a"), sent("b"), sent("c")], "s") + line("user", [result("a", "Delivered to Mio.")], "r1") + line("user", [result("b", "Delivered to Mio. (message 1b2c3d4e)\n")], "r2") + line("user", [result("c", "The relay limit is reached.")], "r3")),
+    [["ok", undefined, undefined], ["ok", "1b2c3d4e", true], ["ok", undefined, false]]);
+  // The number is the end of the answer, written as the hub writes it: nothing else is one. (assign_task's "(task …)" in the middle is not.)
+  for (const [answer, ref] of [["Delivered. (message 0a1b2c3d)", "0a1b2c3d"], ["Assigned to Sora (task 9f8e7d6c). Their report will arrive later. (message 9f8e7d6c)", "9f8e7d6c"], ["(message 0a1b2c3d)", "0a1b2c3d"], ["Delivered. (message 0a1b2c3d)  \n", "0a1b2c3d"],
+    ["Delivered. (message 0a1b2c3d) and then more", undefined], ["Delivered. (message 0A1B2C3D)", undefined], ["Delivered. (message 0a1b2c3)", undefined], ["Delivered. (message 0a1b2c3d4)", undefined], ["Assigned to Sora (task 9f8e7d6c).", undefined], ["Delivered. message 0a1b2c3d", undefined], ["", undefined]] as const)
+    assert.deepEqual((await state(line("user", MARKED, "u") + line("assistant", [sent("a")], "s") + line("user", [result("a", answer)], "r")))[0], ["ok", ref, ref ? true : false], JSON.stringify(answer));
+  // The answer came later than the first reading: the same item again, with its number.
+  const h = home();
+  writeFileSync(h.path, line("user", MARKED, "u") + line("assistant", [sent("a")], "s"));
+  const first = await h.talks.read(h.who);
+  assert.deepEqual((first.items[1] as any).taken, undefined);
+  appendFileSync(h.path, line("user", [result("a", "Delivered to Mio. (message 0a1b2c3d)")], "r"));
+  assert.deepEqual((await h.talks.read(h.who, first.cursor)).items.map((i: any) => [i.id, i.state, i.ref, i.taken, i.to, i.text]), [["s.0", "ok", "0a1b2c3d", true, "Mio", "嗨"]]);
+});
+
+test("another tool is as it was: Bash, another server's tool of the same name, the office's tools that hand nothing on; whatever they are answered", async () => {
+  const { talks, who, path } = home();
+  const names = ["Bash", "mcp__other__send_message", "send_message", "mcp__office__list_colleagues", "mcp__office__read_skill", "mcp__office__use_connection", "mcp__office__", "mcp__office__constructor", "mcp__office__toString", "mcp__office__send_message2", "MCP__OFFICE__send_message"];
+  writeFileSync(path, line("user", MARKED, "u") + line("assistant", names.map((name, k) => use(`t${k}`, name, { to: "Mio", text: "嗨", command: "ls" })), "s") + line("user", names.map((_, k) => result(`t${k}`, k % 2 ? "ok (message 0a1b2c3d)" : "ok")), "r"));
+  const t = await talks.read(who);
+  assert.deepEqual(t.items.slice(1), names.map((name, k) => ({ id: `s.${k}`, at: (t.items[1] as any).at, kind: "tool", name, line: "ls", state: "ok", resultChars: k % 2 ? 21 : 2 })));
+  for (const k of names.keys()) assert.equal(await talks.part(who, `s.${k}`, "text"), undefined, `${names[k]}: no words of its own to give`);
+});
+
+test("a megabyte with no space in it in what a tool handed on and in what it was answered: within a second each, and another reading goes on as ever", async () => {
+  const N = 1_000_000, rep = (s: string) => s.repeat(Math.ceil(N / s.length)).slice(0, N);
+  const inputs: Record<string, [string, object, string]> = {
+    "its words": ["mcp__office__send_message", { to: "Mio", text: rep("a") }, "Delivered. (message 0a1b2c3d)"],
+    "whom it is for": ["mcp__office__send_message", { to: rep("M"), text: "嗨" }, "ok"],
+    "its title": ["mcp__office__assign_task", { to: "Sora", title: rep("t"), body: "b" }, "ok"],
+    "its name": [`mcp__office__${rep("send_message")}`, { to: "Mio", text: "嗨" }, "ok"],
+    "the server's name, again and again": [rep("mcp__office__"), { to: "Mio", text: "嗨" }, "ok"],
+    "an answer of a megabyte with the number at its end": ["mcp__office__send_message", { to: "Mio", text: "嗨" }, `${rep("x")} (message 0a1b2c3d)`],
+    "an answer that is the number's start, again and again": ["mcp__office__send_message", { to: "Mio", text: "嗨" }, rep("(message ")],
+    "an answer of brackets": ["mcp__office__send_message", { to: "Mio", text: "嗨" }, rep("(")],
+    "an answer of digits": ["mcp__office__send_message", { to: "Mio", text: "嗨" }, `(message ${rep("0a1b2c3d")})`],
+    "a plan of very many items": ["mcp__office__submit_plan", { title: "t", items: Array.from({ length: 20_000 }, () => ({ title: "i".repeat(50), to: "Sora" })) }, "ok"],
+  };
+  const other = home("conversation.jsonl"), reading = other.talks.read(other.who);
+  const got: unknown[] = [];
+  for (const [what, [name, input, answer]] of Object.entries(inputs)) {
+    const h = home();
+    writeFileSync(h.path, line("user", MARKED, "u") + line("assistant", [use("a", name, input)], "s") + line("user", [result("a", answer)], "r"));
+    const at = performance.now(), t = await h.talks.read(h.who);
+    await h.talks.part(h.who, "s.0", "text");
+    assert.ok(performance.now() - at < 1000, `${what}: ${Math.round(performance.now() - at)} ms`);
+    const i: any = t.items[1];
+    got.push([what, i.text?.length, i.textMore, i.to?.length, i.title?.length, i.ref, i.taken]);
+  }
+  assert.equal((await reading).items.length, 18, "the other reading came back whole");
+  assert.deepEqual(got, [
+    ["its words", TEXT_MAX, N - TEXT_MAX, 3, undefined, "0a1b2c3d", true], ["whom it is for", 1, undefined, 160, undefined, undefined, false], ["its title", 1, undefined, 4, 160, undefined, false],
+    ["its name", undefined, undefined, undefined, undefined, undefined, undefined], ["the server's name, again and again", undefined, undefined, undefined, undefined, undefined, undefined],
+    ["an answer of a megabyte with the number at its end", 1, undefined, 3, undefined, "0a1b2c3d", true], ["an answer that is the number's start, again and again", 1, undefined, 3, undefined, undefined, false],
+    ["an answer of brackets", 1, undefined, 3, undefined, undefined, false], ["an answer of digits", 1, undefined, 3, undefined, undefined, false], ["a plan of very many items", TEXT_MAX, 20_000 * 60 - 1 - TEXT_MAX, undefined, 1, undefined, false],
+  ]);
 });
