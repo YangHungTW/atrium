@@ -316,7 +316,7 @@ test("whoever gets a reply reads what it answers before the user's words: desk, 
   const block = ["# Replying to", `The user is replying to Rina's answer of 2026-12-08 12:03 about their request "the shop's cart", to question 2 of it:`, ...quoteText(long).split("\n").map((l) => `> ${l}`), "Read the user's message below as their reply to that (question 2).", "", ""].join("\n");
   for (const [who, body] of [[desk, "# Request from the user\n2 A"], [post, "# Request from the user (through the front desk)\n2 A"], [m, "# Instruction from the user\n2 A"], [wim, "# Instruction from the user\n2 A"]] as const) {
     const a = adapterOf(who.id);
-    hub.assign({ assigneeId: who.id, title: "2 A", body });
+    const p = hub.assign({ assigneeId: who.id, title: "2 A", body });
     await tick();
     const plain = a.prompts.at(-1)!;
     await end(who.id);
@@ -325,7 +325,10 @@ test("whoever gets a reply reads what it answers before the user's words: desk, 
     const quoted = a.prompts.at(-1)!;
     await end(who.id);
     assert.ok(quoted.includes(block + body), `${who.role}: the quote stands just before the user's words`);
-    assert.equal(quoted.replace(block, ""), plain, `${who.role}: the quote is all that is added`);
+    // Each has the hub's line with its own message's number before it: but for that number, the quote is all that is added.
+    const mark = (id: string) => `\n\n[Atrium message ${id.slice(0, 8)} from the user]\n`;
+    assert.ok(plain.includes(mark(p.id)) && quoted.includes(mark(t.id)) && p.id.slice(0, 8) !== t.id.slice(0, 8), `${who.role}: each its own number`);
+    assert.equal(quoted.replace(block, ""), plain.replace(mark(p.id), mark(t.id)), `${who.role}: the quote is all that is added`);
     assert.ok(!plain.includes("# Replying to"), `${who.role}: nothing without a quote`);
     assert.equal(t.body, body, "the task keeps only what the user typed");
     // The long quote is its head and tail, and says how much was left out.

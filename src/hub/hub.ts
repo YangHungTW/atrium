@@ -3169,7 +3169,7 @@ export class Hub {
     const q = this.#questions.get(questionId);
     if (!q) throw new Error(`unknown question ${questionId}`);
     this.#closeQuestion(q);
-    await this.#tell(q.employeeId, text, [`Answer from the ${by} to your question "${q.text}":\n${text}`, ...this.#attachmentsBlock(attachments)].join("\n"));
+    await this.#tell(q.employeeId, text, [this.#markOf(q.id, `the ${by}`), `Answer from the ${by} to your question "${q.text}":\n${text}`, ...this.#attachmentsBlock(attachments)].join("\n"));
   }
 
   /** A question nobody waits for an answer to any more: kept as it was asked, for a reply that quotes it later. */
@@ -4516,6 +4516,7 @@ Do not ask for it again unless something has changed.` });
         `- A question you can answer from what list_projects shows (who is working on what, which projects exist) you answer yourself.`,
         `- End every turn with answer_user(text): one or two sentences in the user's language saying what you did with the request (which project, which team has it) or what you need. The user reads that on the office page, not this terminal.`,
         ``,
+        this.#markOf(t.id, this.#senderOf(t.createdBy)),
         ...this.#replyBlock(t),
         t.body,
         ...this.#attachmentsBlock(t.attachments),
@@ -4550,6 +4551,7 @@ Do not ask for it again unless something has changed.` });
         `- End every turn with answer_user(text): Markdown in the user's language, the conclusion first, then what needs their decision, each with enough to decide without opening anything else. No tables wider than three columns. With quiet: true when there is nothing they need to read now (a routine that found nothing new); one line is enough then.`,
         `- A routine's answer is shown to the user as a card that stays closed until they open it. Give with it: summary, the whole finding in one sentence of at most 60 characters (a fact, not "here is the report"); tags, one to three words of your own choosing that tell this report from the others (a subject, a name, a source), each a word or two; and needs, only when the user has to do or decide something, one line saying what and by when. When you could not do the routine at all (a tool or a connection was refused, nothing could be read), give undone, why in one line, with needs for what the user has to do about it: a quiet answer would tell them you looked and found nothing new. In the text itself: headings for the parts, what needs them first, and no list item longer than two lines; what explains an item goes in a sentence under it.`,
         ``,
+        this.#markOf(t.id, this.#senderOf(t.createdBy)),
         ...this.#replyBlock(t),
         t.body,
         ...this.#attachmentsBlock(t.attachments),
@@ -4591,6 +4593,7 @@ Do not ask for it again unless something has changed.` });
         `- A worker asks whether it may delete something (answer_question): you may say yes when it is inside the worker's own project folder, you know what it is and the work needs it gone; name the paths you agree to. High risk is the user's (ask_user), never yours: ${HIGH_RISK}.`,
         `Other permissions for risky actions are approved by the user, not by you.`,
         ``,
+        this.#markOf(t.id, this.#senderOf(t.createdBy)),
         ...this.#replyBlock(t),
         t.body,
         ...this.#attachmentsBlock(t.attachments),
@@ -4605,6 +4608,7 @@ Do not ask for it again unless something has changed.` });
       `Work in ${e.worktree ?? t.cwd}.`,
       ...this.#worktreeNotes(e, t),
       ``,
+      this.#markOf(t.id, this.#senderOf(t.createdBy)),
       `# Task: ${t.title}`,
       ...this.#replyBlock(t),
       t.body,
@@ -4617,6 +4621,24 @@ Do not ask for it again unless something has changed.` });
       `When finished call report_done with a short summary. If you are blocked on a decision, call ask_manager and stop.`,
       `If this is a message from a colleague that needs no action from you, do not reply to it; just call report_done("acknowledged") and stop.`,
     ].join("\n");
+  }
+
+  /**
+   * The line before a message of the office's: which message it is (the first 8 of its task's id, or of the question's for an
+   * answer) and from whom. On a line of its own right before the heading or the words, written one way only: the page tells by
+   * it who sent what (src/hub/talk.ts reads it), and the one it is for is asked nothing by it. What the user says from the page
+   * (say) has none.
+   */
+  #markOf(id: string, from: string): string {
+    // An id not written as the hub's own are (a task's given from outside) still gets 8 of 0-9a-f, the same each time.
+    const ref = /^[0-9a-f]{8}/.test(id) ? id.slice(0, 8) : createHash("sha256").update(id).digest("hex").slice(0, 8);
+    // A name cannot close the line or break it: square brackets become round ones, a line break a space.
+    const name = from.replace(/\[/g, "(").replace(/\]/g, ")").replace(/\s+/g, " ").trim().slice(0, 80) || "the office";
+    return `[Atrium message ${ref} from ${name}]`;
+  }
+  /** Who a task is from, as the line before it says: the colleague by name, else the user, a routine, or the office itself. */
+  #senderOf(createdBy: string): string {
+    return this.#employees.get(createdBy)?.name ?? (createdBy === "user" ? "the user" : createdBy === "routine" ? "a routine" : "the office");
   }
 
   /**
