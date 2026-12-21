@@ -101,6 +101,36 @@ export function appPage(): string {
     .replace('src="/i18n.js"', `src="/i18n.js?v=${v(join(here, "i18n.js"))}"`)
     .replace("</head>", () => `<script type="importmap" id="files">${JSON.stringify({ imports })}</script>\n</head>`);
 }
+// The office's page written again in React, beside the one above until the user changes over: /app2 is
+// always it, /app1 always the page above, and /app the one the settings say (appPage: the page above
+// unless "new"). Its own modules are the files of src/hub/web/, served at /web/ whatever they are named
+// (a new one needs nothing here); React and htm are files kept in vendor/react/ (see its README).
+const APP2_PAGE = join(here, "app2.html");
+const WEB_DIR = join(here, "web");
+const WEB_TYPES: Record<string, string> = { js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
+/** The three files of vendor/react/ a page is served, and no other. */
+const REACT_FILES = ["react.js", "react-dom-client.js", "htm.js"];
+/** The files of src/hub/web/ a page may be served, by their path under it: lower-case names, in folders of lower-case names. */
+const WEB_FILE = /^(?:[a-z0-9-]+\/)*[a-z0-9-]+\.(js|css)$/;
+function webFiles(dir = WEB_DIR, under = ""): string[] {
+  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? webFiles(join(dir, e.name), `${under}${e.name}/`) : e.isFile() && WEB_FILE.test(`${under}${e.name}`) ? [`${under}${e.name}`] : [])).sort();
+}
+/**
+ * /app2 with the version of each of its files in their addresses, as appPage() does for /app: React's
+ * three files (which a browser may then keep for good: another version is another address), every file
+ * of /web/, and what it shares with the page above (/ui/, the board's model).
+ */
+export function app2Page(): string {
+  const v = (file: string) => createHash("sha1").update(readFileSync(file)).digest("hex").slice(0, 10);
+  const imports: Record<string, string> = { "/ui/board-model.js": `/ui/board-model.js?v=${v(BOARD_MODEL)}` };
+  for (const f of REACT_FILES) imports[`/vendor/react/${f}`] = `/vendor/react/${f}?v=${v(join(VENDOR, "react", f))}`;
+  for (const f of webFiles()) if (f.endsWith(".js")) imports[`/web/${f}`] = `/web/${f}?v=${v(join(WEB_DIR, f))}`;
+  for (const f of readdirSync(UI_DIR)) if (/^[a-z0-9-]+\.js$/.test(f)) imports[`/ui/${f}`] = `/ui/${f}?v=${v(join(UI_DIR, f))}`;
+  return readFileSync(APP2_PAGE, "utf8")
+    .replace('href="/ui/theme.css"', `href="/ui/theme.css?v=${v(join(UI_DIR, "theme.css"))}"`)
+    .replace("</head>", () => `<script type="importmap" id="files">${JSON.stringify({ imports })}</script>\n</head>`);
+}
 const LOGIN_PAGE = join(here, "login.html");
 // What lets a phone keep the office on its home screen as an app: the mark, in the sizes the
 // systems ask for, and the manifest; and the QR code generator and its drawing (/qr.js), which the
@@ -449,7 +479,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
   /** What may be asked before two-step verification is bound, where it must be first: signing in and out, the password, and binding it. */
   const setsUp = (url: URL) => url.pathname === "/api/login" || url.pathname.startsWith("/api/login/");
   /** The pages, which are sent to the sign-in page (to bind two-step verification) while it must come first. */
-  const PAGES = new Set(["/", "/app", "/m"]);
+  const PAGES = new Set(["/", "/app", "/app1", "/app2", "/m"]);
 
   // ---- signing a remote OAuth connection in at the hub's own callback ----------------------------
   // POST /api/connections/oauth/ticket gives a ticket (once, TICKET_MS) for the session that asks;
@@ -1007,10 +1037,13 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (req.method === "GET" && url.pathname.startsWith("/vendor/")) {
         // What the pages draw with: the terminal emulator (vendor/xterm) and the avatars (vendor/dicebear), a file by its plain name.
         // (The QR codes, vendor/qrcode, are one of the files the sign-in page needs: served before signing in, with the icons.)
-        const name = /^\/vendor\/(xterm|dicebear)\/([a-z-]+\.(js|css))$/.exec(url.pathname);
-        const file = name && join(VENDOR, name[1], name[2]);
+        // And React, for /app2 (vendor/react): its three files and nothing else of that folder.
+        const name = /^\/vendor\/(xterm|dicebear|react)\/([a-z-]+\.(js|css))$/.exec(url.pathname);
+        const file = name && (name[1] !== "react" || REACT_FILES.includes(name[2])) && join(VENDOR, name[1], name[2]);
         if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "not found" });
-        res.writeHead(200, { "content-type": VENDOR_TYPES[name![3]], "cache-control": "max-age=86400" });
+        // Asked for by its version (?v=, as /app2's import map does): what is at that address never changes.
+        const forGood = name![1] === "react" && /^[0-9a-f]{10}$/.test(url.searchParams.get("v") ?? "");
+        res.writeHead(200, { "content-type": VENDOR_TYPES[name![3]], "cache-control": forGood ? "max-age=31536000, immutable" : "max-age=86400" });
         return void res.end(readFileSync(file));
       }
       if (req.method === "GET" && url.pathname.startsWith("/api/term/")) {
@@ -1057,9 +1090,23 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         return json(res, 200, connectView(local));
       }
       // The office as one page, for every width; /m was its phone half and now leads there.
+      // It is the page the settings say (appPage), read at each request: changed over, and back, with no restart.
       if (req.method === "GET" && url.pathname === "/app") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
-        return void res.end(appPage());
+        return void res.end(hub.settings.appPage === "new" ? app2Page() : appPage());
+      }
+      // /app1 is always the page as it was and /app2 always the one written again, whatever the settings say.
+      if (req.method === "GET" && (url.pathname === "/app1" || url.pathname === "/app2")) {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
+        return void res.end(url.pathname === "/app2" ? app2Page() : appPage());
+      }
+      // /app2's own modules and styles: any file of src/hub/web/, read from the disk each time (a change is live at once).
+      if (req.method === "GET" && url.pathname.startsWith("/web/")) {
+        const name = WEB_FILE.exec(url.pathname.slice(5));
+        const file = name && join(WEB_DIR, name[0]);
+        if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "not found" });
+        res.writeHead(200, { "content-type": WEB_TYPES[name![1]], "cache-control": "no-store" });
+        return void res.end(readFileSync(file));
       }
       // The service worker that shows pushes; at the root so that it may serve every page of the office.
       if (req.method === "GET" && url.pathname === "/sw.js") {

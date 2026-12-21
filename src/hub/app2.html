@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#07090f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Atrium">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="/m/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<title>Atrium</title>
+<link rel="stylesheet" href="/ui/theme.css">
+<script>
+// The theme chosen in the settings (atrium-theme: light or dark; none follows the system), before anything is drawn.
+try { const t = localStorage.getItem("atrium-theme"); if (t === "light" || t === "dark") { document.documentElement.classList.add(`t-${t}`); if (t === "light") document.querySelector('meta[name="theme-color"]').content = "#f3f5fa"; } } catch {}
+</script>
+<style>
+/* The office's page written again in React (the page as it was is app.html, at /app1). What is here is
+   what stands before React has drawn, and when it cannot: the page's ground, a line that says it is
+   being read, and a way to the page as it was that needs no script. */
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 16px/1.6 var(--sans); -webkit-text-size-adjust: 100%; }
+#root { min-height: 100%; display: flex; flex-direction: column; }
+.boot { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); text-align: center; }
+.boot .say { color: var(--muted); }
+.boot .old { display: inline-flex; align-items: center; justify-content: center; min-height: var(--tap); padding: 0 18px; border: 1px solid var(--line2); border-radius: 10px; background: var(--card); color: var(--text); text-decoration: none; }
+.boot .old:focus-visible { outline: 2px solid var(--work); outline-offset: 2px; }
+.boot .why { max-width: 32em; color: var(--dim); font-size: 14px; }
+</style>
+</head>
+<body>
+<!-- React draws into #root and takes the place of what is in it. Until then, and with no script at all, this stands. -->
+<div id="root">
+  <main class="boot">
+    <img src="/icon-loading.svg" alt="" width="96" height="96">
+    <div class="say" role="status">讀取中…</div>
+    <a class="old" href="/app1">開舊畫面</a>
+    <div class="why">這是改寫中的新畫面。還沒搬過來的功能，都在舊畫面裡。</div>
+  </main>
+</div>
+</body>
+</html>

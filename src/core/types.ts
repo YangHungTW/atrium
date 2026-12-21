@@ -767,6 +767,11 @@ export interface Settings {
    * user passing it on. Absent: the teams named in DEFAULT_TRUST (src/hub/hub.ts).
    */
   officeTrust?: string[];
+  /**
+   * Which page /app is: absent, the page as it was (src/hub/app.html, always at /app1); "new", the one
+   * written again in React (src/hub/app2.html, always at /app2). Read at each request.
+   */
+  appPage?: "new";
 }
 
 export interface ReminderSettings {

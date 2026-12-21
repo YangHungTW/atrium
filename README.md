@@ -90,6 +90,24 @@ ATRIUM_E2E_PAGE=/next node --test test/e2e-*.test.ts      # the same tests on a 
   length of time. On a busy computer (a load of 7 or more) the ones that measure time can still
   run past their limit: look at `uptime` first.
 
+### The page, twice for a while
+
+The office's page is being written again in React, a part at a time, beside the page as it is:
+
+- `/app1` is always the page as it was (`src/hub/app.html` and `src/hub/ui/`, which are left as
+  they are until the new page has taken over), and `/app2` always the new one
+  (`src/hub/app2.html`, its modules in `src/hub/web/`, served at `/web/` whatever they are named).
+- `/app` is the one the settings say: the old page, until `appPage` is `"new"`. It is read at each
+  request, so changing over and back needs no restart: `POST /api/settings` with
+  `{ "appPage": "new" }` or `{ "appPage": "old" }` (a decision like any other setting: it needs
+  the user's session), and `GET /api/settings` says it as `settings.appPage` (absent for the old
+  page). Bookmarks, the home-screen icon and pushes all name `/app` and follow it.
+- React 19 and htm are files in `src/hub/vendor/react/` (its README says where they came from and
+  how they are made): no npm dependency, no build. Components are written with htm's tagged
+  templates and import React through `src/hub/web/lib.js`. `/app2` gives every file its version in
+  an import map, as `/app` does; React's files, asked for by version, are kept by the browser for good.
+- The browser tests run on either page: `ATRIUM_E2E_PAGE=/app2` (see [Tests](#tests)).
+
 Environment variables: `ATRIUM_PORT` (default 4800), `ATRIUM_DATA` (default `./data`),
 `ATRIUM_PROJECTS` (the folder your projects live in; default: the first that exists of
 `~/Projects`, `~/projects`, `~/code`, `~/src`, `~/dev`, `~/Developer`, `~/workspace`, else your

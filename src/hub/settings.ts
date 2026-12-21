@@ -101,6 +101,12 @@ export function mergeSettings(current: Settings, patch: any): Settings {
     else if (k === "language") { if (v !== "en" && v !== "zh-TW") throw new Error("language must be en or zh-TW"); next.language = v; }
     else if (k === "teamIdleMin") next.teamIdleMin = int(v, k, 0, 24 * 60);
     else if (k === "reminders") mergeReminders(next.reminders, v);
+    else if (k === "appPage") {
+      // "old" is the default, kept as nothing at all: settings stored before there were two pages say the same.
+      if (v === "new") next.appPage = "new";
+      else if (v === "old" || v === null) delete next.appPage;
+      else throw new Error("appPage must be old or new");
+    }
     else if (k === "officeTrust") {
       // null: back to the default (DEFAULT_TRUST); which ids are teams is the hub's to check.
       if (v === null) delete next.officeTrust;
