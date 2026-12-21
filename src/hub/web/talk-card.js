@@ -1,7 +1,9 @@
 // A message between people in a person's conversation, as a card: its first line says from whom to
 // whom, what it is and when (card.js reads that from the hub's item). What came in keeps its text and
 // the office's notes as talk-item.js draws them (long text and notes a button until pressed). What
-// went out has only the one line the hub gives of it, and says so: the whole of it is in their terminal.
+// went out has its words too when the hub gives them (long ones a button, as any text), and what the
+// office did with it; from a hub that gives one line of it only, that line, and that the whole of it is
+// in their terminal.
 //
 // Each card is caught on its own: one that breaks says so in its place, and the conversation goes on.
 // Without "cards" in MOVED (place.js) nothing here is drawn: every item is talk-item.js's, as before.
@@ -29,11 +31,13 @@ export function TalkCard({ item, card, name, parts = {}, open }) {
     ${item.text ? html`<${Text} item=${item} p=${parts.text} press=${press("text")} />` : null}
     ${item.noteChars ? html`<${Fold} p=${parts.note} show=${`看辦公室說明（${count(item.noteChars)} 字）`} hide="收起辦公室說明" press=${press("note")} />` : null}
   </article>`;
-  return html`<article class=${`ti card c-out s-${item.state}`} aria-label=${label}>
+  // Its words, when the hub gave them: nothing is said to be elsewhere then. Not taken: said in words, with where the reason is.
+  const words = card.full && item.text ? html`<${Text} item=${item} p=${parts.text} press=${press("text")} />` : card.line ? html`<div class="tx">${card.line}</div>` : null;
+  return html`<article class=${`ti card c-out s-${item.state}${card.taken === false ? " s-refused" : ""}`} aria-label=${label}>
     <${Head} card=${card} at=${item.at} />
-    ${card.line ? html`<div class="tx">${card.line}</div>` : null}
-    <div class="card-more">${card.line ? "只有開頭一行" : "內文不在這裡"}，完整內容在 ${name} 的終端機。</div>
-    <div class="card-state">${card.state}</div>
+    ${words}
+    ${card.full && item.text ? null : html`<div class="card-more">${card.line ? "只有開頭一行" : "內文不在這裡"}，完整內容在 ${name} 的終端機。</div>`}
+    <div class="card-state">${card.taken === false ? html`<b>${card.state}</b><span class="card-why">原因在工具回覆裡，按「看工具回覆」看。</span>` : card.state}</div>
     ${item.state !== "running" ? html`<${Fold} p=${parts.result} show=${`看工具回覆（${count(item.resultChars)} 字）`} hide="收起工具回覆" press=${press("result")} />` : null}
   </article>`;
 }

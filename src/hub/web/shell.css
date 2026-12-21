@@ -153,7 +153,14 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .ti.card.c-out { border-color: var(--work); }
 .ti.card.c-out.s-error { border-color: var(--wait-line); background: var(--wait-card); }
 .card-more, .card-state { margin-top: 4px; font-size: 12px; color: var(--muted); }
-.card-state { font-family: var(--mono); } .s-running .card-state { color: var(--work); } .s-error .card-state { color: var(--wait); }
+/* "送出中…" is small text on the card's own ground: a colour of its own, 4.5 to 1 or more on --card in both themes (--work on white is not). Dark and light as theme.css tells them apart. */
+:root, html.t-dark, .t-dark { --sending: #53e3f0; }
+@media (prefers-color-scheme: light) { :root { --sending: #087482; } }
+.t-light { --sending: #087482; }
+.card-state { font-family: var(--mono); } .s-running .card-state { color: var(--sending); } .s-error .card-state { color: var(--wait); }
+/* Not taken by the office: said in words (bold, with where the reason is); the colour only repeats it. */
+.ti.card.c-out.s-refused { border-color: var(--wait-line); background: var(--wait-card); }
+.s-refused .card-state { color: var(--wait); } .card-state .card-why { margin-left: 8px; color: var(--muted); font-family: inherit; }
 .ti.card-broke { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-radius: 10px; background: var(--wait-card); border: 1px solid var(--wait-line); color: var(--wait); font-size: 12.5px; }
 .ti.card-broke span { flex: 1 1 14em; min-width: 0; }
 .ti.tool { padding: 6px 10px; border-left: 2px solid var(--line2); }

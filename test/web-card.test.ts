@@ -320,3 +320,219 @@ test("a card is drawn again only when its own item or parts are others, and is c
   assert.ok(!/fetch\(|document\.|window\.|innerHTML/.test(src));
   assert.equal(typeof TalkCard, "function");
 });
+
+// ---- what a hub that numbers its messages gives besides (talk.ts: sender and ref of what came in; to, title, text, ref, taken of what went out) ----
+import { TAKEN, NOT_TAKEN, SENDER } from "../src/hub/web/card.js";
+import { Talks } from "../src/hub/talk.ts";
+import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+
+const sent = (name: string, more: object) => of({ kind: "tool", name: `mcp__office__${name}`, line: "", state: "ok", resultChars: 30, ...more });
+
+test("who sent what came in, as the hub's line before it says: the user is 你, the manager 負責人, a routine 例行工作, the office 辦公室; a name comes first", () => {
+  assert.deepEqual(SENDER, { user: "你", manager: "負責人", routine: "例行工作", office: "辦公室" });
+  // A task is no longer only the office's: whoever gave it.
+  assert.deepEqual(office({ what: "task", title: "盤點庫存", ref: "4cf2be8e", fromName: "Mio" }), came("Mio", "交辦", false, "盤點庫存"));
+  assert.deepEqual(office({ what: "task", title: "加一行", ref: "61f2476c", sender: "user" }), came("你", "交辦", false, "加一行"));
+  assert.deepEqual(office({ what: "task", title: "Briefing", ref: "61f2476c", sender: "office" }), came("辦公室", "交辦", false, "Briefing"));
+  assert.deepEqual(office({ what: "task", title: "看盤", ref: "61f2476c", sender: "routine" }), came("例行工作", "交辦", false, "看盤"));
+  assert.deepEqual(office({ what: "other", title: "Routine: 每天早上", ref: "2c3d4e5f", sender: "routine" }), came("例行工作", "例行工作", true, "每天早上"));
+  assert.deepEqual(office({ what: "meeting", title: "怎麼分", sender: "manager" }), came("負責人", "會議", false, "怎麼分"));
+  assert.deepEqual(office({ what: "request", ref: "1b2c3d4e", sender: "user" }), came("你", "使用者的要求", false));
+  // The heading's name stays whose it is from; that the office passed it on is said by the card's kind, as before.
+  assert.deepEqual(office({ what: "report", fromName: "Sora", sender: "office", ref: "0a1b2c3d" }), came("Sora", "回報", true));
+  assert.deepEqual(office({ what: "answer", fromName: "shop", sender: "office", ref: "0a1b2c3d" }), came("shop", "回答", true));
+  // An answer: the lead's, with its number; the user's own is still no card.
+  assert.deepEqual(office({ what: "answer", fromName: "manager", ref: "94f949c1" }), came("負責人", "回答", false));
+  assert.equal(office({ what: "answer", fromName: "user", ref: "94f949c1" }), null);
+  // A colleague's message with no heading (to a lead, the front desk, a post's holder): a message from them, as any.
+  assert.deepEqual(office({ what: "message", fromName: "Kai", ref: "8daf0865" }), came("Kai", "同事訊息", false));
+  assert.deepEqual(office({ what: "message", fromName: "Kai" }), came("Kai", "同事訊息", false));
+  // Words with neither heading nor a colleague's opening, from a colleague: theirs, passed on as the office's kind.
+  assert.deepEqual(office({ what: "other", fromName: "Kai", ref: "3d4e5f60" }), came("Kai", "辦公室訊息", true));
+  // A sender this does not know (a later hub's), or one that is no word: as without it. Nothing of an object's own is taken for one.
+  for (const sender of ["later", "", "constructor", "toString", "__proto__", 7, null, {}]) assert.deepEqual(office({ what: "task", title: "數箱子", sender }), came("辦公室", "交辦", false, "數箱子"), JSON.stringify(sender));
+  assert.deepEqual(office({ what: "request", sender: "later" }), came("你", "使用者的要求", false));
+  // The number is nowhere in what is read: it is the hub's to find a message by.
+  assert.ok(!JSON.stringify(office({ what: "task", title: "t", ref: "4cf2be8e", sender: "user" })).includes("4cf2be8e"));
+});
+
+test("what went out, from a hub that gives it by name: whom it is for and its title are the hub's, never the line; each of the fifteen", () => {
+  const full = (to: string, kind: string, more: object = {}) => went(to, kind, { full: true, ...more });
+  const cases: Record<string, [object, object]> = {
+    send_message: [{ to: "Mio", text: "清單好了", line: "Mio" }, full("Mio", "同事訊息")],
+    assign_task: [{ to: "Sora", title: "數箱子", text: "把箱子數一遍。", line: "Sora" }, full("Sora", "交辦", { title: "數箱子" })],
+    ask_office: [{ to: "Market", text: "今天的收盤價", line: "Market" }, full("Market", "跨辦公室的要求")],
+    give_to_team: [{ to: "shop", text: "修購物車", line: "shop" }, full("shop", "轉交給團隊")],
+    give_to_post: [{ to: "Mail", text: "回房東", line: "Mail" }, full("Mail", "轉交給崗位")],
+    ask_manager: [{ text: "要數小箱子嗎？", line: "要數小箱子嗎？" }, full("負責人", "提問")],
+    ask_user: [{ text: "要數小箱子嗎？", line: "要數小箱子嗎？" }, full("你", "提問")],
+    answer_user: [{ text: "一共三箱。", line: "一共三箱。" }, full("你", "回答")],
+    report_done: [{ text: "數完了，三箱。", line: "數完了，三箱。" }, full("辦公室", "回報")],
+    propose: [{ text: "分兩批數", line: "分兩批數" }, full("會議", "會議提案")],
+    hand_over: [{ text: "清單在 notes.md", line: "清單在 notes.md" }, full("接手的人", "交接")],
+    convene_meeting: [{ title: "要不要分兩批", text: "倉庫太大。", line: "要不要分兩批" }, full("團隊", "召開會議", { title: "要不要分兩批" })],
+    submit_plan: [{ title: "盤點庫存", text: "- 數箱子 (Sora)", line: "盤點庫存" }, full("你", "計畫", { title: "盤點庫存" })],
+    answer_question: [{ text: "只數大箱子。", line: "q-3f9a1c77" }, full("提問的人", "回答")],
+    reply_office: [{ text: "收盤 17,250。", line: "r-77c1a9f3" }, full("提出要求的辦公室", "跨辦公室的回覆")],
+  };
+  assert.deepEqual(Object.keys(cases).sort(), [...SENDS.keys()].sort());
+  for (const [name, [it, card]] of Object.entries(cases)) assert.deepEqual(sent(name, it), card, name);
+  // Nobody named: the hub's line is then the first words the tool was given, which are the message. They are not whom it is for.
+  assert.deepEqual(sent("send_message", { to: "", text: "清單好了", line: "清單好了" }), full("辦公室", "同事訊息"));
+  assert.deepEqual(sent("send_message", { text: "清單好了", line: "清單好了" }), full("辦公室", "同事訊息"));
+  assert.deepEqual(sent("assign_task", { title: "數箱子", text: "數一遍", line: "數箱子" }), full("辦公室", "交辦", { title: "數箱子" }));
+  assert.deepEqual(sent("give_to_team", { to: 7, text: "", line: "x" }), full("辦公室", "轉交給團隊"));
+  // A tool whose words are for someone it does not name takes no name from what it was given.
+  assert.deepEqual(sent("ask_manager", { to: "Mio", text: "幾箱？", line: "Mio" }), full("負責人", "提問"));
+  // Nothing of the line is in what is read, whatever it was.
+  for (const name of SENDS.keys()) assert.ok(!JSON.stringify(sent(name, { text: "內文", line: "LINE-OF-THE-TOOL" })).includes("LINE-OF-THE-TOOL"), name);
+});
+
+test("what the office did with a message that went out: taken with a number, not taken when it answered without one, else only that the tool answered", () => {
+  assert.deepEqual([TAKEN, NOT_TAKEN], ["辦公室已收下", "辦公室沒有收下"]);
+  const state = (more: object) => { const c: any = sent("send_message", { to: "Mio", text: "嗨", ...more }); return [c.state, c.taken]; };
+  assert.deepEqual(state({ ref: "0a1b2c3d", taken: true }), ["辦公室已收下", true]);
+  assert.deepEqual(state({ taken: false }), ["辦公室沒有收下", false]);
+  // Neither: a hub from before the numbers, or one whose answer says nothing of it. As it was.
+  assert.deepEqual(state({}), ["工具已回覆", undefined]);
+  assert.deepEqual(state({ ref: "0a1b2c3d" }), ["工具已回覆", undefined], "a number alone is not the hub's word that it was taken");
+  for (const taken of ["yes", 1, 0, null, "false"]) assert.deepEqual(state({ taken }), ["工具已回覆", undefined], JSON.stringify(taken));
+  // While it runs, and when the tool itself failed, that is what is said, whatever else stands there.
+  assert.deepEqual(state({ state: "running" }), ["送出中…", undefined]);
+  assert.deepEqual(state({ state: "running", taken: false }), ["送出中…", undefined]);
+  assert.deepEqual(state({ state: "error" }), ["工具出錯，沒有送出", undefined]);
+  assert.deepEqual(state({ state: "error", taken: true }), ["工具出錯，沒有送出", undefined]);
+  // From a hub that gives no words (as before): what it says of taking is not asked.
+  assert.deepEqual(tool("mcp__office__send_message", "Mio"), went("Mio", "同事訊息"));
+  assert.deepEqual(of({ kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 3, taken: false, ref: "0a1b2c3d" }), went("Mio", "同事訊息"));
+});
+
+test("the cards with what the later hub gives, to the letter: taken, not taken, answered; the words in full, long ones a button; who gave a task", () => {
+  const out = { id: "m.0", kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 37, to: "Mio", text: "清單放在 docs 資料夾。\n第二行。" };
+  const body = `<div class="tx">清單放在 docs 資料夾。\n第二行。</div>`;
+  // Taken: its words, no line about the terminal, and that the office took it.
+  assert.equal(entry({ ...out, ref: "0a1b2c3d", taken: true }),
+    `<article class="ti card c-out s-ok" aria-label="Sora 給 Mio 的同事訊息">${head("Sora", "Mio", "同事訊息")}${body}<div class="card-state">辦公室已收下</div>${fold("看工具回覆（37 字）")}</article>`);
+  // Not taken: said in words, in bold, with where the reason is; the class only repeats it.
+  assert.equal(entry({ ...out, taken: false }),
+    `<article class="ti card c-out s-ok s-refused" aria-label="Sora 給 Mio 的同事訊息">${head("Sora", "Mio", "同事訊息")}${body}<div class="card-state"><b>辦公室沒有收下</b><span class="card-why">原因在工具回覆裡，按「看工具回覆」看。</span></div>${fold("看工具回覆（37 字）")}</article>`);
+  // Neither (a hub from before the numbers that already gives the words): the tool answered.
+  assert.equal(entry(out),
+    `<article class="ti card c-out s-ok" aria-label="Sora 給 Mio 的同事訊息">${head("Sora", "Mio", "同事訊息")}${body}<div class="card-state">工具已回覆</div>${fold("看工具回覆（37 字）")}</article>`);
+  // Still being sent: its words are there already; no answer to look at.
+  assert.equal(entry({ ...out, state: "running", resultChars: 0 }),
+    `<article class="ti card c-out s-running" aria-label="Sora 給 Mio 的同事訊息">${head("Sora", "Mio", "同事訊息")}${body}<div class="card-state">送出中…</div></article>`);
+  // A title and words; nobody named and words: the words are the words.
+  assert.equal(entry({ id: "m.1", kind: "tool", name: "mcp__office__assign_task", line: "Ren", state: "ok", resultChars: 90, to: "Ren", title: "數箱子", text: "把箱子數一遍。", ref: "9f8e7d6c", taken: true }),
+    `<article class="ti card c-out s-ok" aria-label="Sora 給 Ren 的交辦">${head("Sora", "Ren", "交辦", "數箱子")}<div class="tx">把箱子數一遍。</div><div class="card-state">辦公室已收下</div>${fold("看工具回覆（90 字）")}</article>`);
+  assert.equal(entry({ id: "m.2", kind: "tool", name: "mcp__office__send_message", line: "清單好了", state: "ok", resultChars: 24, to: "", text: "清單好了", taken: false }),
+    `<article class="ti card c-out s-ok s-refused" aria-label="Sora 給 辦公室 的同事訊息">${head("Sora", "辦公室", "同事訊息")}<div class="tx">清單好了</div><div class="card-state"><b>辦公室沒有收下</b><span class="card-why">原因在工具回覆裡，按「看工具回覆」看。</span></div>${fold("看工具回覆（24 字）")}</article>`);
+  // No words were given to the tool: that is said as before (there is nothing to show), with what the office did.
+  assert.equal(entry({ id: "m.3", kind: "tool", name: "mcp__office__report_done", line: "", state: "ok", resultChars: 9, text: "", taken: false }),
+    `<article class="ti card c-out s-ok s-refused" aria-label="Sora 給 辦公室 的回報">${head("Sora", "辦公室", "回報")}<div class="card-more">內文不在這裡，完整內容在 Sora 的終端機。</div><div class="card-state"><b>辦公室沒有收下</b><span class="card-why">原因在工具回覆裡，按「看工具回覆」看。</span></div>${fold("看工具回覆（9 字）")}</article>`);
+  // Long words: the first of them and the button any long text has; pressed, all of them; the answer its own button.
+  const long = { ...out, id: "m.4", text: "長".repeat(4000), textMore: 1234, ref: "0a1b2c3d", taken: true };
+  assert.equal(entry(long),
+    `<article class="ti card c-out s-ok" aria-label="Sora 給 Mio 的同事訊息">${head("Sora", "Mio", "同事訊息")}<div class="tx">${"長".repeat(4000)}</div>${fold("看全文（還有 1,234 字）")}<div class="card-state">辦公室已收下</div>${fold("看工具回覆（37 字）")}</article>`);
+  const opened = entry(long, { text: { open: true, text: "全文在這裡" }, result: { open: true, text: "Delivered to Mio. (message 0a1b2c3d)" } });
+  assert.ok(opened.includes(`<div class="tx">全文在這裡</div><div class="fold"><button type="button" class="btn sm" aria-expanded="true">收起全文</button></div><div class="card-state">辦公室已收下</div>`));
+  assert.ok(opened.includes(`<pre class="part">Delivered to Mio. (message 0a1b2c3d)</pre>`) && !opened.includes("長長"));
+  // The number is not on the card (it is for finding the message), nor the tool's name or its line.
+  for (const m of [entry({ ...out, ref: "0a1b2c3d", taken: true }), entry({ id: "q.9", kind: "office", what: "task", title: "數箱子", text: "內文", noteChars: 0, ref: "4cf2be8e", sender: "user" })]) assert.ok(!/0a1b2c3d|4cf2be8e|mcp__office__/.test(m));
+  // What came in, with who gave it.
+  assert.equal(entry({ id: "b.1", kind: "office", what: "task", title: "盤點庫存", text: "把箱子數一遍。", noteChars: 0, ref: "4cf2be8e", fromName: "Mio" }),
+    `<article class="ti card c-in" aria-label="Mio 給 Sora 的交辦">${head("Mio", "Sora", "交辦", "盤點庫存")}<div class="tx">把箱子數一遍。</div></article>`);
+  assert.equal(entry({ id: "b.2", kind: "office", what: "task", title: "加一行", text: "在最後加一行。", noteChars: 0, ref: "61f2476c", sender: "user" }),
+    `<article class="ti card c-in" aria-label="你 給 Sora 的交辦">${head("你", "Sora", "交辦", "加一行")}<div class="tx">在最後加一行。</div></article>`);
+  assert.equal(entry({ id: "b.3", kind: "office", what: "message", fromName: "Kai", text: "shop 專案整理好了。", noteChars: 266, ref: "8daf0865" }),
+    `<article class="ti card c-in" aria-label="Kai 給 Sora 的同事訊息">${head("Kai", "Sora", "同事訊息")}<div class="tx">shop 專案整理好了。</div>${fold("看辦公室說明（266 字）")}</article>`);
+});
+
+test("an item without what the later hub gives is drawn to the letter as the cards were before it; and the made-up records, read by the hub's own reader, are all drawn", async () => {
+  // As the page stood before this (the same strings the tests of the three cards above have): a hub that was not restarted yet gives these.
+  const before: [object, string][] = [
+    [{ id: "m.0", kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 17 }, `<article class="ti card c-out s-ok" aria-label="Sora 給 Mio 的同事訊息">${head("Sora", "Mio", "同事訊息")}<div class="card-more">內文不在這裡，完整內容在 Sora 的終端機。</div><div class="card-state">工具已回覆</div>${fold("看工具回覆（17 字）")}</article>`],
+    [{ id: "m.1", kind: "tool", name: "mcp__office__ask_manager", line: "要數小箱子嗎？", state: "running", resultChars: 0 }, `<article class="ti card c-out s-running" aria-label="Sora 給 負責人 的提問">${head("Sora", "負責人", "提問")}<div class="tx">要數小箱子嗎？</div><div class="card-more">只有開頭一行，完整內容在 Sora 的終端機。</div><div class="card-state">送出中…</div></article>`],
+    [{ id: "m.2", kind: "tool", name: "mcp__office__submit_plan", line: "盤點庫存", state: "error", resultChars: 9 }, `<article class="ti card c-out s-error" aria-label="Sora 給 你 的計畫">${head("Sora", "你", "計畫", "盤點庫存")}<div class="card-more">內文不在這裡，完整內容在 Sora 的終端機。</div><div class="card-state">工具出錯，沒有送出</div>${fold("看工具回覆（9 字）")}</article>`],
+    [{ id: "b.0", kind: "office", what: "task", title: "盤點庫存", text: "把箱子數一遍。", noteChars: 0 }, `<article class="ti card c-in" aria-label="辦公室 給 Sora 的交辦">${head("辦公室", "Sora", "交辦", "盤點庫存")}<div class="tx">把箱子數一遍。</div></article>`],
+    [{ id: "o.5", kind: "office", what: "other", text: "", noteChars: 300 }, `<article class="ti card c-relay" aria-label="辦公室 給 Sora 的辦公室訊息">${head("辦公室", "Sora", "辦公室訊息")}${fold("看辦公室說明（300 字）")}</article>`],
+  ];
+  for (const [it, was] of before) assert.equal(entry(it), was, (it as any).id);
+  // What a later hub leaves out when it has nothing to say (undefined) is the same as not there.
+  for (const [it, was] of before) assert.equal(entry({ ...it, ref: undefined, sender: undefined, taken: undefined, to: undefined, title: (it as any).title, textMore: undefined }), was);
+  // The three made-up records, read as the hub reads them now: every item is drawn, each office tool as one card.
+  for (const f of ["conversation.jsonl", "marked.jsonl"]) {
+    const home = mkdtempSync(join(tmpdir(), "atrium-web-card-")), dir = join(home, ".claude", "projects", "-work-shop"), sid = "aaaaaaaa-1111-4222-8333-444444444444";
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(join(HERE, "fixtures", "talk", f), join(dir, `${sid}.jsonl`));
+    const { items } = await new Talks({ home }).read({ id: "e1", platform: "claude", session: sid, cwd: "/work/shop" });
+    const page = view({ source: "claude", items });
+    assert.equal(page.split('class="ti ').length - 1, items.length, `${f}: every item once`);
+    assert.ok(!page.includes("[Atrium message") || f === "marked.jsonl", f);
+    if (f === "conversation.jsonl") assert.match(page, /<article class="ti card c-out s-ok" aria-label="Sora 給 Mio 的同事訊息"><div class="who">.*?<\/div><div class="tx">清單好了<\/div><div class="card-state">工具已回覆<\/div>/, "its send_message, now with its words, and (a hub from before the numbers) only that the tool answered");
+    if (f === "marked.jsonl") {
+      const labels = [...page.matchAll(/<article class="ti card ([^"]+)" aria-label="([^"]+)"/g)].map((m) => `${m[1]}|${m[2]}`);
+      assert.deepEqual(labels, ["c-in|Mio 給 Sora 的交辦", "c-in|你 給 Sora 的交辦", "c-in|Mio 給 Sora 的同事訊息", "c-in|負責人 給 Sora 的回答", "c-in|Kai 給 Sora 的同事訊息", "c-relay|Sora 給 Sora 的回報", "c-in|你 給 Sora 的使用者的要求", "c-relay|例行工作 給 Sora 的例行工作", "c-relay|Kai 給 Sora 的辦公室訊息", "c-in|Kai 給 Sora 的同事訊息", "c-in|Kai 給 Sora 的同事訊息", "c-in|Ava 給 Sora 的同事訊息", "c-in|Mio 給 Sora 的同事訊息"]);
+      // The user's own look-alikes are the user's; the hub's line is only where the user typed it.
+      assert.equal(page.split('class="ti you"').length - 1, 3);
+      assert.equal(page.split("[Atrium message").length - 1, 3, "in the user's own two and in the words a colleague passed on");
+    }
+  }
+});
+
+test("without \"cards\" in MOVED what the later hub gives changes nothing: a tool is a tool's line and an office message the office's, as before the cards", () => {
+  const items = [
+    { id: "m.0", at: AT, kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 37, to: "Mio", text: "清單放在 docs。", ref: "0a1b2c3d", taken: true },
+    { id: "m.1", at: AT, kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 24, to: "Mio", text: "嗨", taken: false },
+    { id: "b.2", at: AT, kind: "office", what: "task", title: "加一行", text: "在最後加一行。", noteChars: 0, ref: "61f2476c", sender: "user" },
+  ];
+  const at = MOVED.indexOf("cards");
+  MOVED.splice(at, 1);
+  let without = "";
+  try { without = view({ source: "claude", items }); } finally { MOVED.splice(at, 0, "cards"); }
+  assert.ok(without.includes(`<div class="ti tool s-ok" role="group" aria-label="工具 mcp__office__send_message"><div class="tool-line"><span class="tn">mcp__office__send_message</span><code>Mio</code><span class="ts">完成</span></div>${fold("看結果（37 字）")}</div>`));
+  assert.ok(without.includes(`<article class="ti office" aria-label="辦公室送來的交辦"><div class="who"><span class="chip">交辦</span><span class="ttl">加一行</span>${TIME}</div><div class="tx">在最後加一行。</div></article>`));
+  assert.ok(!/class="ti card|辦公室已收下|辦公室沒有收下|清單放在 docs。|card-why/.test(without), "nothing of the cards");
+  assert.ok(without.includes(items.map((i) => plain(i)).join("")), "each as talk-item.js draws it alone");
+  assert.ok(view({ source: "claude", items }).includes("辦公室已收下"), "and with it again, the cards");
+});
+
+test("a megabyte with no space in it in what the later hub gives: read and drawn within a second", () => {
+  const BIG = "x".repeat(1024 * 1024);
+  const start = performance.now();
+  const cards: any[] = [sent("send_message", { to: BIG, text: "嗨" }), sent("send_message", { to: "Mio", text: BIG }), sent("assign_task", { to: "Mio", title: BIG, text: BIG, taken: false }), sent("send_message", { to: "Mio", text: "嗨", ref: BIG, taken: true }),
+    office({ what: "task", sender: BIG }), office({ what: "task", sender: "user", ref: BIG, fromName: BIG }), sent("send_message", { to: "", text: BIG, line: BIG })];
+  const drawn = [entry({ id: "m.0", kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 3, to: BIG, text: BIG, taken: false }), entry({ id: "b.0", kind: "office", what: "task", title: BIG, text: BIG, noteChars: 0, sender: "user", ref: "0a1b2c3d" })];
+  const took = performance.now() - start;
+  assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+  assert.deepEqual([cards[0].to, cards[1].to, cards[2].title, cards[2].state, cards[3].state, cards[4].from, cards[5].from, cards[6].to], [BIG, "Mio", BIG, "辦公室沒有收下", "辦公室已收下", "辦公室", BIG, "辦公室"]);
+  assert.ok(drawn[0].length > 2 * BIG.length && drawn[1].includes('aria-label="你 給 Sora 的交辦"'));
+});
+
+test("「送出中…」 and 「辦公室沒有收下」 can be read on the card's own ground: 4.5 to 1 or more, light and dark, worked out from the stylesheets", () => {
+  const shell = readFileSync(join(HERE, "..", "src", "hub", "web", "shell.css"), "utf8"), theme = readFileSync(join(HERE, "..", "src", "hub", "ui", "theme.css"), "utf8");
+  const lum = (hex: string) => { const [r, g, b] = [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const contrast = (a: string, b: string) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  assert.ok(Math.abs(contrast("#000000", "#ffffff") - 21) < 0.01 && Math.abs(contrast("#777777", "#ffffff") - 4.48) < 0.01, "the reckoning itself");
+  // The page's colours by theme, as theme.css has them: dark first, light in the media rule and under .t-light.
+  const value = (css: string, name: string) => [...css.matchAll(new RegExp(`${name}: (#[0-9a-f]{6});`, "g"))].map((m) => m[1]);
+  const card = value(theme, "--card"), waitCard = value(theme, "--wait-card"), wait = value(theme, "--wait"), work = value(theme, "--work");
+  assert.deepEqual([card, waitCard, wait, work], [["#0d1220", "#ffffff", "#ffffff"], ["#1a0f17", "#fff5f6", "#fff5f6"], ["#ff5d73", "#d62845", "#d62845"], ["#53e3f0", "#0a8fa0", "#0a8fa0"]]);
+  // "送出中…": a colour of its own, set the three ways theme.css sets a theme, and used for it.
+  const sending = [...shell.matchAll(/--sending: (#[0-9a-f]{6});/g)].map((m) => m[1]);
+  assert.equal(sending.length, 3);
+  assert.ok(shell.includes(":root, html.t-dark, .t-dark { --sending: ") && shell.includes("@media (prefers-color-scheme: light) { :root { --sending: ") && shell.includes(".t-light { --sending: "));
+  assert.ok(shell.includes(".s-running .card-state { color: var(--sending); }"));
+  assert.ok(/\.ti\.card \{[^}]*background: var\(--card\);/.test(shell), "the card's ground is --card");
+  for (const k of [0, 1, 2]) assert.ok(contrast(sending[k], card[k]) >= 4.5, `sending, ${k ? "light" : "dark"}: ${contrast(sending[k], card[k]).toFixed(2)}`);
+  // What it was: the working colour, which on a white card is under 4.5 (why it has its own now).
+  assert.ok(contrast(work[1], card[1]) < 4.5 && contrast(work[1], card[1]) > 3.5);
+  // Not taken: the warning colour on the warning ground the card then has, and the words beside it (--muted).
+  assert.ok(shell.includes(".ti.card.c-out.s-refused { border-color: var(--wait-line); background: var(--wait-card); }") && shell.includes(".s-refused .card-state { color: var(--wait); }"));
+  const muted = value(theme, "--muted");
+  for (const k of [0, 1, 2]) {
+    assert.ok(contrast(wait[k], waitCard[k]) >= 4.5, `not taken, ${k ? "light" : "dark"}: ${contrast(wait[k], waitCard[k]).toFixed(2)}`);
+    assert.ok(contrast(muted[k], waitCard[k]) >= 4.5, `where the reason is, ${k ? "light" : "dark"}: ${contrast(muted[k], waitCard[k]).toFixed(2)}`);
+  }
+});

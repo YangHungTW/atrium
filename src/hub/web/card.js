@@ -3,8 +3,9 @@
 //
 // What came in is what the office sent (the hub tells its kind and, where the heading names one, who
 // it is from). What went out is one of the office's own tools that hands words to someone: the hub
-// gives its name and one line of what it was given, never the whole of it. Whoever is not named in
-// what the hub gives is not guessed: it is "辦公室".
+// gives its name and one line of what it was given; a hub that numbers its messages gives more: whom
+// it is for, its title and its words, and whether the office took it. Whoever is not named in what the
+// hub gives is not guessed: it is "辦公室". An item without what the later hub gives is read as before it.
 import { officeName } from "./talk-item.js";
 
 export const OFFICE_NAME = "辦公室", LEAD = "負責人", YOU = "你";
@@ -37,6 +38,10 @@ export const SENDS = new Map([
  * refused (nobody of that name, too long) as it answers one it took: "ok" says only that it answered.
  */
 export const SENT_STATE = { running: "送出中…", ok: "工具已回覆", error: "工具出錯，沒有送出" };
+/** What the office did with a message it answered about, when the hub says (it gave the message a number, or answered without one). */
+export const TAKEN = "辦公室已收下", NOT_TAKEN = "辦公室沒有收下";
+/** Who sent a message when it is no colleague, as the hub's line before it says: in the user's words. */
+export const SENDER = { user: YOU, manager: LEAD, routine: "例行工作", office: OFFICE_NAME };
 /**
  * The kinds that come from the one who wrote them. Every other is passed on by the office or said by it: a report,
  * a meeting's results, another office's answer, "go on", and a kind this does not know (a later hub's).
@@ -48,7 +53,9 @@ const DIRECT = new Set(["task", "meeting", "question", "message", "request", "re
  * Null: not a message between people (drawn as before). Else
  * { way: "in" | "out", relay, from, to, kind, title, line, state }:
  * `relay`: the office passed it on or says it itself (in only). `line`: how what went out begins (out
- * only, "" when the hub's line is whom it is for, its title or a number). `state`: one of SENT_STATE (out only).
+ * only, "" when the hub's line is whom it is for, its title or a number). `state`: one of SENT_STATE (out only),
+ * or TAKEN / NOT_TAKEN when the hub says which. Out, from a hub that gives the words themselves, also
+ * `full: true` (the item's own text is all of it, and `line` is ""), and `taken` when the hub says.
  */
 export function cardOf(item, name) {
   if (item?.kind === "office") {
@@ -58,13 +65,23 @@ export function cardOf(item, name) {
     const said = officeName(item), lead = answer && item.fromName === "manager";
     return {
       way: "in", relay: !(DIRECT.has(item.what) || lead),
-      from: lead ? LEAD : user ? YOU : item.fromName || OFFICE_NAME, to: name, kind: said.kind, title: said.title, line: "", state: "",
+      // A name the heading or the message gives comes first; else who the hub's line says sent it; else as before that line.
+      from: lead ? LEAD : item.fromName || (Object.hasOwn(SENDER, item.sender ?? "") ? SENDER[item.sender] : user ? YOU : OFFICE_NAME), to: name, kind: said.kind, title: said.title, line: "", state: "",
     };
   }
   if (item?.kind !== "tool" || typeof item.name !== "string" || !item.name.startsWith(OFFICE_TOOL)) return null;
   const tool = SENDS.get(item.name.slice(OFFICE_TOOL.length));
   if (!tool) return null;
   const line = typeof item.line === "string" ? item.line : "";
+  // A hub that gives the words gives whom they are for and the title by name: the line (which is the first thing the tool was given that is words) is not asked.
+  if (typeof item.text === "string") {
+    const known = item.state === "ok" && typeof item.taken === "boolean";
+    return {
+      way: "out", relay: false, from: name, to: tool.line === "to" ? (typeof item.to === "string" && item.to) || OFFICE_NAME : tool.to, kind: tool.kind,
+      title: typeof item.title === "string" ? item.title : "", line: "", state: known ? (item.taken ? TAKEN : NOT_TAKEN) : SENT_STATE[item.state] ?? SENT_STATE.ok,
+      full: true, ...(known ? { taken: item.taken } : {}),
+    };
+  }
   return {
     way: "out", relay: false, from: name, to: tool.line === "to" ? line || OFFICE_NAME : tool.to, kind: tool.kind,
     title: tool.line === "title" ? line : "", line: tool.line === "text" ? line : "", state: SENT_STATE[item.state] ?? SENT_STATE.ok,
