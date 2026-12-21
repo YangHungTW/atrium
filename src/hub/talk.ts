@@ -28,9 +28,10 @@ export type Item =
   | { id: string; at: number; kind: "you"; text: string; textMore?: number }
   /**
    * What the office sent in: work, a meeting, a report, a question, a colleague's message, an answer. `noteChars`: how long the office's notes around it are (part(…, "note")).
+   * `head`: of an answer, how many characters of `text` (and of its part "text") are the hub's line before the answer's own words.
    * `ref`: the message's number, and `sender`: who it is from when that is no colleague by name, both as the hub wrote them in the line before it (a hub from before that line wrote neither).
    */
-  | { id: string; at: number; kind: "office"; what: OfficeKind; title?: string; fromName?: string; ref?: string; sender?: Sender; text: string; textMore?: number; noteChars: number }
+  | { id: string; at: number; kind: "office"; what: OfficeKind; title?: string; fromName?: string; ref?: string; sender?: Sender; text: string; textMore?: number; head?: number; noteChars: number }
   /** What they said. */
   | { id: string; at: number; kind: "said"; text: string; textMore?: number }
   /**
@@ -40,7 +41,7 @@ export type Item =
    * `taken`, true with a number and false when it answered without one (it did not take it). No `taken`: not known (it has not
    * answered, the tool itself failed, or it is of a hub from before the numbers).
    */
-  | { id: string; at: number; kind: "tool"; name: string; line: string; state: "running" | "ok" | "error"; resultChars: number; to?: string; title?: string; text?: string; textMore?: number; ref?: string; taken?: boolean }
+  | { id: string; at: number; kind: "tool"; name: string; line: string; state: "running" | "ok" | "error"; resultChars: number; to?: string; title?: string; text?: string; textMore?: number; ref?: string; taken?: boolean; asked?: "user" | "manager" }
   /** Here the conversation was made shorter (compacted): what came before is a summary to them. */
   | { id: string; at: number; kind: "compact" }
   /** The model could not be reached, or refused. */
@@ -164,6 +165,36 @@ function opening(after: string, known?: string): { name: string; length: number 
   return m ? { name: m[1].trim(), length: m[0].length } : undefined;
 }
 const ANSWER = /^Answer from the ([^\n"]{1,40}?) to your question "/;
+/**
+ * How much of an answer, as an item carries it, is the line the hub puts before the answer's own words (who answered, and the
+ * question in quotes: it ends `":`): `head`, so that a card can leave it out. Of a hub that numbers its messages only, and
+ * counted in the text as it is given (keys out, cut). A question that holds `":` and a line break itself is cut there.
+ */
+function headOf(o: FromOffice, text: string): { head?: number } {
+  if (o.what !== "answer" || !o.ref) return {};
+  const at = text.indexOf('":\n');
+  return at < 0 ? {} : { head: at + 3 };
+}
+/**
+ * What the hub answers ask_manager with (hub.ts askManager writes them from here, so the two cannot differ): the question went to
+ * the user (the office has no lead, or theirs is gone), or to the lead, by name. The number follows, as after every message taken.
+ */
+const ASKED_REST = "you will receive the answer as a new message. Finish your reply and stop.";
+export const ASKED_USER = `The user has been asked; ${ASKED_REST}`;
+const ASKED_MANAGER = ` (the manager) has been asked; ${ASKED_REST}`;
+export const askedManager = (name: string) => `${name}${ASKED_MANAGER}`;
+/**
+ * Whom a question asked with ask_manager went to, by what the office answered the tool: all of the answer is one of the two, to
+ * the letter, before its number. Anything else (a refusal, a hub that words it otherwise) says nothing. Nothing is searched along it.
+ */
+function askedOf(result: string): { asked: "user" } | { asked: "manager"; to: string } | undefined {
+  const said = result.trimEnd().slice(0, -" (message 00000000)".length);
+  if (said === ASKED_USER) return { asked: "user" };
+  const name = said.length - ASKED_MANAGER.length;
+  if (name < 1 || name > 80 || !said.endsWith(ASKED_MANAGER)) return undefined;
+  const who = said.slice(0, name);
+  return /[\n\r\u2028\u2029]/.test(who) || who.trim() !== who ? undefined : { asked: "manager", to: redact(who) };
+}
 
 export interface FromOffice { what: OfficeKind; title?: string; fromName?: string; ref?: string; sender?: Sender; text: string; note: string }
 /**
@@ -308,7 +339,8 @@ function take(r: Reading, line: string, where: Where): void {
       if (!k || k.item.kind !== "tool") continue; // its tool is from before what is kept
       const result = textOf(b.content), ref = sendOf(k.item.name) && !b.is_error ? refOf(result) : undefined;
       if (ref) r.numbers = true;
-      Object.assign(k.item, { state: b.is_error ? "error" : "ok", resultChars: result.length }, ref ? { ref, taken: true } : sendOf(k.item.name) && !b.is_error && r.numbers ? { taken: false } : {});
+      Object.assign(k.item, { state: b.is_error ? "error" : "ok", resultChars: result.length }, ref ? { ref, taken: true } : sendOf(k.item.name) && !b.is_error && r.numbers ? { taken: false } : {},
+        ref && k.item.name === `${OFFICE_TOOL}ask_manager` ? askedOf(result) ?? {} : {});
       k.rev = end; k.result = where;
       r.uses.delete(String(b.tool_use_id));
     }
@@ -318,7 +350,8 @@ function take(r: Reading, line: string, where: Where): void {
     const office = fromOffice(said);
     if (!office) return void add(0, { kind: "you", ...cut(said) });
     if (office.ref) r.numbers = true;
-    return void add(0, { kind: "office", what: office.what, ...(office.title ? { title: redact(office.title).slice(0, LINE_MAX) } : {}), ...(office.fromName ? { fromName: redact(office.fromName) } : {}), ...(office.ref ? { ref: office.ref } : {}), ...(office.sender ? { sender: office.sender } : {}), ...cut(office.text), noteChars: office.note.length });
+    const shown = cut(office.text);
+    return void add(0, { kind: "office", what: office.what, ...(office.title ? { title: redact(office.title).slice(0, LINE_MAX) } : {}), ...(office.fromName ? { fromName: redact(office.fromName) } : {}), ...(office.ref ? { ref: office.ref } : {}), ...(office.sender ? { sender: office.sender } : {}), ...shown, ...headOf(office, shown.text), noteChars: office.note.length });
   }
   if (m.isApiErrorMessage) return void add(0, { kind: "error", ...cut(textOf(content)) });
   let strange = false;

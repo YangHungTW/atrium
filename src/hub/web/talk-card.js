@@ -35,12 +35,14 @@ const Link = ({ to, p, press }) => html`<div class="fold card-link">
  * `card`: what card.js read of `item`. `name`: whose conversation it is. `parts`, `open`: as talk-item.js has them.
  * `jump(id, ref, name)`: given only with "links" in MOVED; then a message that has somewhere to go has its button, `link` what came of pressing it.
  */
+/** How much of an answer's text is the hub's line before the answer itself, when the hub says (a whole number inside the text): left out of the card. */
+const headOf = (item) => (item.what === "answer" && Number.isInteger(item.head) && item.head > 0 && item.head < item.text.length ? item.head : 0);
 export function TalkCard({ item, card, name, parts = {}, open, jump, link }) {
   const press = (what) => () => open?.(item.id, what);
   const label = `${card.from} 給 ${card.to} 的${card.kind}`, to = jump ? linkOf(item, card) : null;
   if (card.way === "in") return html`<article class=${`ti card ${card.relay ? "c-relay" : "c-in"}`} aria-label=${label}>
     <${Head} card=${card} at=${item.at} />
-    ${item.text ? html`<${Text} item=${item} p=${parts.text} press=${press("text")} />` : null}
+    ${item.text ? html`<${Text} item=${item} p=${parts.text} press=${press("text")} skip=${headOf(item)} />` : null}
     ${item.noteChars ? html`<${Fold} p=${parts.note} show=${`看辦公室說明（${count(item.noteChars)} 字）`} hide="收起辦公室說明" press=${press("note")} />` : null}
   </article>`;
   // Its words, when the hub gave them: nothing is said to be elsewhere then. Not taken: said in words, with where the reason is.

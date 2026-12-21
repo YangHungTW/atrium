@@ -54,8 +54,23 @@ const ARRIVES = new Set(["send_message", "assign_task", "ask_office", "give_to_t
  */
 export function linkOf(item, card) {
   if (card?.way !== "out" || item?.state !== "ok" || item.taken !== true || typeof item.ref !== "string" || item.ref.length !== 8) return null;
+  // A question asked with ask_manager goes to the lead, or to the user when the office has none: only the hub knows which, and
+  // only one it says went to the lead has a conversation to go to.
+  if (item.name === `${OFFICE_TOOL}ask_manager` && item.asked !== "manager") return null;
   if (!ARRIVES.has(item.name.slice(OFFICE_TOOL.length)) || card.to === YOU || card.to === OFFICE_NAME) return null;
   return { ref: item.ref, name: card.to };
+}
+/** Whom a question asked with ask_manager went to, when the hub says: the user, or the lead by name. Undefined: not said (as before). */
+const askedOf = (item) => (item.name !== `${OFFICE_TOOL}ask_manager` ? undefined : item.asked === "user" ? YOU : item.asked === "manager" ? (typeof item.to === "string" && item.to) || LEAD : undefined);
+/** What a card says when its message turned out to be in the very conversation it is in: there is nowhere else to go. */
+export const whyHere = (name) => `這一則沒有送到別人的對話：hub 查到的是 ${name} 自己的對話，所以沒有跳過去。`;
+/**
+ * What a card says when its message was found but cannot be gone to: null when `jump` went there. `found`: what the hub answered
+ * ({ employeeId, name, item }); `here`: whose conversation the card is in; `name`: whom the card says it is for.
+ */
+export function whyNotGone(found, here, name, jump) {
+  if (found.employeeId === here.id) return whyHere(here.name);
+  return jump?.(found) ? null : `這一則在 ${found.name ?? name} 的對話裡，但 ${found.name ?? name} 現在不在這個畫面上，開不了。`;
 }
 /** Why a message could not be gone to, in the user's words, by what the hub answered. `status`: 0 when it did not answer; `error`: what it said. */
 export function whyNoLink(status, error, name) {
@@ -101,7 +116,7 @@ export function cardOf(item, name) {
   if (typeof item.text === "string") {
     const known = item.state === "ok" && typeof item.taken === "boolean";
     return {
-      way: "out", relay: false, from: name, to: tool.line === "to" ? (typeof item.to === "string" && item.to) || OFFICE_NAME : tool.to, kind: tool.kind,
+      way: "out", relay: false, from: name, to: tool.line === "to" ? (typeof item.to === "string" && item.to) || OFFICE_NAME : askedOf(item) ?? tool.to, kind: tool.kind,
       title: typeof item.title === "string" ? item.title : "", line: "", state: known ? (item.taken ? TAKEN : NOT_TAKEN) : SENT_STATE[item.state] ?? SENT_STATE.ok,
       full: true, ...(known ? { taken: item.taken } : {}),
     };

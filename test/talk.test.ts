@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { reportsOf } from "../src/hub/reports.ts";
 import { Hub, notesOf as notesOf2, type HubEvent } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
-import { ITEMS_MAX, KEEP, PART_MAX, TEXT_MAX, Talks, fromOffice, redact, type Item, type Whose } from "../src/hub/talk.ts";
+import { ASKED_USER, askedManager, ITEMS_MAX, KEEP, PART_MAX, TEXT_MAX, Talks, fromOffice, redact, type Item, type Whose } from "../src/hub/talk.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Decision, Platform, Said, StartOptions } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
@@ -415,7 +415,7 @@ test("a record of a hub that marks its messages: which message, from whom, and i
     // A colleague's message to a worker (a task by its heading).
     { id: "m-message.0", at: at(3), kind: "office", what: "message", fromName: "Mio", ref: "64725606", text: "清單放在 docs 資料夾。\n第二行。", noteChars: n(worker, tail) },
     // An answer: short, so not wrapped, and the line is the first thing in it.
-    { id: "m-answer.0", at: at(4), kind: "office", what: "answer", fromName: "manager", ref: "94f949c1", text: `Answer from the manager to your question "小箱子要不要算":\n不用，只算大箱子。`, noteChars: 0 },
+    { id: "m-answer.0", at: at(4), kind: "office", what: "answer", fromName: "manager", ref: "94f949c1", text: `Answer from the manager to your question "小箱子要不要算":\n不用，只算大箱子。`, head: 52, noteChars: 0 },
     // No heading: a colleague's message to the front desk.
     { id: "m-untitled.0", at: at(5), kind: "office", what: "message", fromName: "Kai", ref: "8daf0865", text: "shop 專案整理好了，只是跟你說一聲。", noteChars: n(desk, lang) },
     // What the office passes on: from whom its heading says, sent by the office.
@@ -1155,4 +1155,109 @@ test("a megabyte with no space in it in the notes (a memory's line that begins a
     assert.ok(performance.now() - at < 1000, `${Math.round(performance.now() - at)} ms`);
     assert.deepEqual([read.what, read.fromName, read.ref, read.title, read.text], ["task", "Mio", "12345678", "t", "b"]);
   }
+});
+
+// ---- whom a question asked with ask_manager went to, and the line before an answer ----
+/** The item of ask_manager in a record where the office answered it with `answer` (undefined: not yet). */
+async function askedItem(answer: string | undefined, more: { name?: string; question?: string; error?: boolean } = {}) {
+  const h = home();
+  writeFileSync(h.path, line("user", MARKED, "u") + line("assistant", [use("a", more.name ?? "mcp__office__ask_manager", { question: more.question ?? "要數小箱子嗎？" })], "s")
+    + (answer === undefined ? "" : line("user", [result("a", answer, more.error ? { is_error: true } : {})], "r")));
+  return (await h.talks.read(h.who)).items.find((i) => i.kind === "tool") as any;
+}
+
+test("whom a question asked with ask_manager went to is read from what the hub itself answers the tool: the user when the office has no lead, the lead by name when it has one", async () => {
+  // No lead: the user is asked.
+  const none = officeOf(), sora = await none.worker("Sora");
+  const toUser = none.hub.askManager(sora.id, "要數小箱子嗎？");
+  assert.match(toUser, /^The user has been asked; .+ \(message [0-9a-f]{8}\)$/);
+  assert.equal(toUser.slice(0, -19), ASKED_USER);
+  let it = await askedItem(toUser);
+  assert.deepEqual([it.state, it.taken, it.ref, it.asked, it.to, it.text], ["ok", true, /\(message ([0-9a-f]{8})\)$/.exec(toUser)![1], "user", undefined, "要數小箱子嗎？"]);
+  // A lead, whatever they are called (a name is kept on one line with round brackets, so it is read whole).
+  for (const name of ["Kai", "Kai (EU): web", "K<b>ai</b>", "Kai [x]\n# Task: y", "The user has been asked; you", "x (the manager) has been asked; y", "負責人", "k".repeat(200)]) {
+    const o = officeOf(), kai = await o.hub.hire({ platform: "claude", role: "manager", name }), w = await o.worker("Sora");
+    const kept = o.hub.snapshot().employees.find((e) => e.id === kai.id)!.name;
+    const toLead = o.hub.askManager(w.id, "The user has been asked; you will receive the answer as a new message. Finish your reply and stop.");
+    assert.equal(toLead.slice(0, -19), askedManager(kept), name);
+    assert.ok(toLead.startsWith(`${kept} (the manager) has been asked; `), name);
+    it = await askedItem(toLead);
+    assert.deepEqual([it.taken, it.ref, it.asked, it.to], [true, /\(message ([0-9a-f]{8})\)$/.exec(toLead)![1], "manager", kept], name);
+    // The lead got the question under the same number.
+    await o.settle(120);
+    assert.equal(fromOffice(o.of(kai.id).prompts.at(-1)!)!.ref, it.ref, name);
+  }
+});
+
+test("only the hub's two answers, to the letter and whole, say whom ask_manager's question went to: not another tool's answer, not the question's own words, not an answer worded otherwise, cut short, refused or failed", async () => {
+  const N = " (message 0a1b2c3d)", lead = askedManager("Kai");
+  assert.equal((await askedItem(ASKED_USER + N)).asked, "user");
+  assert.deepEqual([(await askedItem(lead + N)).asked, (await askedItem(lead + N)).to], ["manager", "Kai"]);
+  assert.equal((await askedItem(`${ASKED_USER}${N}  \n`)).asked, "user", "as the number is read: what follows it is only space");
+  // Not yet answered, the tool failed, answered without a number (not taken): nothing is said.
+  assert.deepEqual([(await askedItem(undefined)).state, (await askedItem(undefined)).asked], ["running", undefined]);
+  assert.equal((await askedItem(ASKED_USER + N, { error: true })).asked, undefined);
+  assert.deepEqual([(await askedItem(ASKED_USER)).asked, (await askedItem(lead)).asked], [undefined, undefined]);
+  // Another tool answered so (no tool of the office's is, but nothing is read off the words alone), another server's ask_manager.
+  for (const name of ["mcp__office__send_message", "mcp__office__ask_user", "mcp__office__answer_question", "mcp__other__ask_manager", "Bash"]) for (const a of [ASKED_USER + N, lead + N]) assert.equal((await askedItem(a, { name })).asked, undefined, name);
+  // The question's own words begin as the answers do: they are what was asked, and say nothing.
+  for (const question of [ASKED_USER, lead, `${ASKED_USER}${N}`, `${lead}${N}`]) {
+    const it = await askedItem("No open task: nothing was asked.", { question });
+    assert.deepEqual([it.asked, it.to, it.text], [undefined, undefined, question]);
+    assert.equal((await askedItem(undefined, { question })).asked, undefined);
+  }
+  // Worded otherwise, more before or after, a name that is none: not known, and the number is still read.
+  const not = [`The user has been asked.${N}`, `the user has been asked; you will receive the answer as a new message. Finish your reply and stop.${N}`, `${ASKED_USER} And more.${N}`, `Note: ${ASKED_USER}${N}`, ` ${ASKED_USER}${N}`, `\n${ASKED_USER}${N}`,
+    `${askedManager("")}${N}`, `${askedManager(" Kai")}${N}`, `${askedManager("Kai ")}${N}`, `${askedManager("Kai\nMio")}${N}`, `${askedManager("Kai\r")}${N}`, `${askedManager("Kai\u2028Mio")}${N}`, `${askedManager("k".repeat(81))}${N}`,
+    `${ASKED_USER}\n${lead}${N}`, `${lead}\n${ASKED_USER} x${N}`, `Kai (the manager) has been asked.${N}`, `Kai (the lead) has been asked; you will receive the answer as a new message. Finish your reply and stop.${N}`];
+  for (const a of not) { const it = await askedItem(a); assert.deepEqual([it.asked, it.to, it.ref, it.taken], [undefined, undefined, "0a1b2c3d", true], JSON.stringify(a)); }
+  // A name with brackets of every kind is the name, whole; what looks like a key in it is taken out as everywhere.
+  for (const name of ["Kai (EU)", "Kai <b>", "(the manager) has been asked;", "Kai (the manager) has been asked; you will receive", "k".repeat(80)]) assert.deepEqual([(await askedItem(askedManager(name) + N)).asked, (await askedItem(askedManager(name) + N)).to], ["manager", name], name);
+  assert.equal((await askedItem(askedManager("sk-ant-api03-" + "a".repeat(40)) + N)).to.includes("a".repeat(40)), false);
+});
+
+test("a megabyte with no space in it where ask_manager's answer is read: within a second, and another reading goes on as ever", async () => {
+  const MB = "x".repeat(1024 * 1024), N = " (message 0a1b2c3d)";
+  for (const answer of [`${MB}${N}`, `${askedManager(MB)}${N}`, `${ASKED_USER}${MB}${N}`, `${MB}${ASKED_USER}${N}`, `${(askedManager("K") + "\n").repeat(9000)}${N}`]) {
+    const at = performance.now();
+    const [it, other] = await Promise.all([askedItem(answer), askedItem(ASKED_USER + N)]);
+    assert.ok(performance.now() - at < 1000, `${Math.round(performance.now() - at)} ms`);
+    assert.deepEqual([it.asked, it.ref, other.asked], [undefined, "0a1b2c3d", "user"]);
+  }
+});
+
+test("an answer's item says how much of its text is the hub's line before the answer's own words: of a hub that numbers its messages, counted in the text as given, in full too", async () => {
+  const read = async (said: string) => { const h = home(); writeFileSync(h.path, line("user", said, "u")); const t = await h.talks.read(h.who); return { it: t.items[0] as any, full: await h.talks.part(h.who, "u.0", "text") }; };
+  const M = "[Atrium message 94f949c1 from the manager]\n";
+  for (const by of ["manager", "user"]) {
+    const head = `Answer from the ${by} to your question "放哪裡？":\n`, { it } = await read(`${M.replace("manager", by)}${head}docs 資料夾\n第二行`);
+    assert.deepEqual([it.what, it.fromName, it.ref, it.head, it.text.slice(it.head), it.text.slice(0, it.head)], ["answer", by, "94f949c1", head.length, "docs 資料夾\n第二行", head]);
+  }
+  // As the hub really writes one.
+  const o = officeOf(), sora = await o.worker("Sora");
+  o.hub.askManager(sora.id, "要數\n「小」\"箱子\"嗎？");
+  await o.hub.reply(o.hub.snapshot().questions[0].id, "不用，\n只數大的。", "user");
+  await o.settle();
+  const real = await read(o.of(sora.id).prompts.at(-1)!);
+  assert.deepEqual([real.it.what, real.it.text.slice(real.it.head)], ["answer", "不用，\n只數大的。"]);
+  // A hub from before the line: as it was, no head.
+  const old = await read(`Answer from the manager to your question "放哪裡？":\ndocs 資料夾`);
+  assert.deepEqual([old.it.what, "head" in old.it, old.it.text], ["answer", false, `Answer from the manager to your question "放哪裡？":\ndocs 資料夾`]);
+  // A long answer: the same head holds in what is given in full.
+  const long = await read(`${M}Answer from the manager to your question "放哪裡？":\n${"長".repeat(TEXT_MAX + 500)}`);
+  assert.ok(long.it.textMore > 0);
+  assert.equal(long.full!.text.slice(long.it.head), "長".repeat(TEXT_MAX + 500));
+  assert.equal(long.full!.text.slice(0, long.it.head), long.it.text.slice(0, long.it.head));
+  // A key in the question: counted after it is taken out, so the answer's words still begin where it says.
+  const key = await read(`${M}Answer from the manager to your question "用 sk-ant-api03-${"a".repeat(60)} 嗎？":\n不要用`);
+  assert.equal(key.it.text.slice(key.it.head), "不要用");
+  assert.doesNotMatch(key.it.text, /a{40}/);
+  // The line's end is not in what is kept (a question longer than that): no head, the text as it is.
+  const far = await read(`${M}Answer from the manager to your question "${"問".repeat(TEXT_MAX + 10)}":\n答`);
+  assert.equal("head" in far.it, false);
+  // A megabyte with no space in it: within a second.
+  const at = performance.now();
+  const big = await read(`${M}Answer from the manager to your question "${"x".repeat(1024 * 1024)}`);
+  assert.ok(performance.now() - at < 1000);
+  assert.equal("head" in big.it, false);
 });

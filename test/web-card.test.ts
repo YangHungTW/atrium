@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cardOf, SENDS, SENT_STATE, OFFICE_TOOL, OFFICE_NAME, LEAD, YOU } from "../src/hub/web/card.js";
+import { cardOf, whyHere, whyNotGone, SENDS, SENT_STATE, OFFICE_TOOL, OFFICE_NAME, LEAD, YOU } from "../src/hub/web/card.js";
 import { OFFICE, HEADINGS } from "../src/hub/web/talk-item.js";
 import { TalkStore, NO_TALK } from "../src/hub/web/talk-store.js";
 import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
@@ -553,7 +553,7 @@ test("which cards have somewhere to go: a message that went out, that the office
   for (const [what, it] of Object.entries({ "no number": { ...OUT, ref: undefined }, "not taken": { ...OUT, ref: undefined, taken: false }, "a number, not said to be taken": { ...OUT, taken: undefined }, running: { ...OUT, state: "running" }, failed: { ...OUT, state: "error" },
     "before the numbers": { id: "m.0", at: AT, kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 17 }, "a number that is none": { ...OUT, ref: "0a1b2c3" }, "a number of nine": { ...OUT, ref: "0a1b2c3d4" }, "a number that is no text": { ...OUT, ref: 12345678 } })) assert.equal(link(it), null, what);
   // By tool: those whose words arrive with someone; not what is for the user, the office, or kept with the office.
-  const to: Record<string, string | null> = { send_message: "Mio", assign_task: "Mio", ask_office: "Mio", give_to_team: "Mio", give_to_post: "Mio", ask_manager: "負責人", answer_question: "提問的人", convene_meeting: "團隊", propose: "會議", reply_office: "提出要求的辦公室",
+  const to: Record<string, string | null> = { send_message: "Mio", assign_task: "Mio", ask_office: "Mio", give_to_team: "Mio", give_to_post: "Mio", ask_manager: null, answer_question: "提問的人", convene_meeting: "團隊", propose: "會議", reply_office: "提出要求的辦公室",
     ask_user: null, answer_user: null, report_done: null, hand_over: null, submit_plan: null };
   assert.deepEqual(Object.keys(to).sort(), [...SENDS.keys()].sort());
   for (const [name, who] of Object.entries(to)) assert.deepEqual(link({ ...OUT, name: `mcp__office__${name}` }), who ? { ref: "0a1b2c3d", name: who } : null, name);
@@ -571,7 +571,7 @@ test("which cards have somewhere to go: a message that went out, that the office
 test("the button: only on a card with somewhere to go, named with whose conversation it leads to; while it is looked for, and why it could not be gone to, on the card", () => {
   const head1 = head("Sora", "Mio", "同事訊息"), body = `<div class="tx">清單放在 docs。</div><div class="card-state">辦公室已收下</div>`, result = fold("看工具回覆（37 字）");
   assert.equal(linked(OUT), `<article class="ti card c-out s-ok" aria-label="Sora 給 Mio 的同事訊息">${head1}${body}${button("Mio")}${result}</article>`);
-  assert.equal(linked({ ...OUT, name: "mcp__office__ask_manager", to: undefined }), `<article class="ti card c-out s-ok" aria-label="Sora 給 負責人 的提問">${head("Sora", "負責人", "提問")}${body}${button("負責人")}${result}</article>`);
+  assert.equal(linked({ ...OUT, name: "mcp__office__ask_manager", to: undefined, asked: "manager" }), `<article class="ti card c-out s-ok" aria-label="Sora 給 負責人 的提問">${head("Sora", "負責人", "提問")}${body}${button("負責人")}${result}</article>`);
   // Asked: the button waits. Could not: the reason under it, and the button to press again.
   assert.equal(linked(OUT, { link: { loading: true } }), `<article class="ti card c-out s-ok" aria-label="Sora 給 Mio 的同事訊息">${head1}${body}<div class="fold card-link"><button type="button" class="btn sm" disabled="">尋找中…</button></div>${result}</article>`);
   assert.equal(linked(OUT, { link: { error: "在 Mio 的對話裡找不到（可能太舊或還沒送到）" } }),
@@ -727,4 +727,73 @@ test("the button is a finger's size on a phone, and the page's files keep their 
   const tap = /--tap: (\d+)px/.exec(shell + theme);
   assert.ok(tap && Number(tap[1]) >= 44, `--tap is ${tap?.[1]}px`);
   for (const f of ["card.js", "talk-card.js", "talk.js", "talk-store.js"]) assert.ok(!/innerHTML|alert\(|confirm\(|prompt\(/.test(readFileSync(join(HERE, "..", "src", "hub", "web", f), "utf8")), f);
+});
+
+// ---- whom ask_manager's question went to, the way to it, and an answer's card ----
+const ASKED = { id: "q.0", at: AT, kind: "tool", name: "mcp__office__ask_manager", line: "要數小箱子嗎？", state: "ok", resultChars: 117, text: "要數小箱子嗎？", ref: "0a1b2c3d", taken: true };
+
+test("a question asked with ask_manager: for the user when the hub says so, with no way to go; for the lead by name, with the way; not said: as before, and no way that could lead elsewhere", () => {
+  const who = (it: object) => { const c = cardOf(it, "Sora")!; return [c.from, c.to, c.kind, linkOf(it, c)]; };
+  assert.deepEqual(who({ ...ASKED, asked: "user" }), ["Sora", "你", "提問", null]);
+  assert.deepEqual(who({ ...ASKED, asked: "manager", to: "Kai" }), ["Sora", "Kai", "提問", { ref: "0a1b2c3d", name: "Kai" }]);
+  assert.deepEqual(who({ ...ASKED, asked: "manager" }), ["Sora", "負責人", "提問", { ref: "0a1b2c3d", name: "負責人" }]);
+  // A lead called as the user is drawn, or as the office: still the lead's conversation by what the hub says... but the card's words for the user and the office have nowhere to go, as for every tool.
+  assert.deepEqual(who({ ...ASKED, asked: "manager", to: "K<b>ai (EU): x" }), ["Sora", "K<b>ai (EU): x", "提問", { ref: "0a1b2c3d", name: "K<b>ai (EU): x" }]);
+  // Not said (a hub from before this, an answer worded otherwise), or said as nothing known: for "負責人" as before, and no button.
+  for (const more of [{}, { asked: undefined }, { asked: "lead" }, { asked: true }, { asked: "" }, { to: "Kai" }]) assert.deepEqual(who({ ...ASKED, ...more }), ["Sora", "負責人", "提問", null], JSON.stringify(more));
+  // Still being sent, not taken, failed: no way, whatever is said.
+  for (const more of [{ state: "running", ref: undefined, taken: undefined }, { taken: false, ref: undefined }, { state: "error" }, { ref: undefined }]) for (const asked of ["user", "manager", undefined]) assert.equal(who({ ...ASKED, asked, ...more })[3], null, JSON.stringify(more));
+  assert.equal(cardOf({ ...ASKED, state: "running", ref: undefined, taken: undefined, resultChars: 0 }, "Sora")!.to, "負責人");
+  // `asked` of another tool says nothing.
+  assert.deepEqual(who({ ...ASKED, name: "mcp__office__ask_user", asked: "manager", to: "Kai" }), ["Sora", "你", "提問", null]);
+  assert.deepEqual(who({ ...OUT, asked: "user" }), ["Sora", "Mio", "同事訊息", { ref: "0a1b2c3d", name: "Mio" }]);
+  // Drawn: for the user, no button; for the lead, the button with the lead's name; and with no "links", none.
+  const body = `<div class="tx">要數小箱子嗎？</div><div class="card-state">辦公室已收下</div>`, result = fold("看工具回覆（117 字）");
+  assert.equal(linked({ ...ASKED, asked: "user" }), `<article class="ti card c-out s-ok" aria-label="Sora 給 你 的提問">${head("Sora", "你", "提問")}${body}${result}</article>`);
+  assert.equal(linked({ ...ASKED, asked: "manager", to: "Kai" }), `<article class="ti card c-out s-ok" aria-label="Sora 給 Kai 的提問">${head("Sora", "Kai", "提問")}${body}${button("Kai")}${result}</article>`);
+  assert.equal(linked(ASKED), `<article class="ti card c-out s-ok" aria-label="Sora 給 負責人 的提問">${head("Sora", "負責人", "提問")}${body}${result}</article>`);
+  assert.equal(entry({ ...ASKED, asked: "manager", to: "Kai" }), `<article class="ti card c-out s-ok" aria-label="Sora 給 Kai 的提問">${head("Sora", "Kai", "提問")}${body}${result}</article>`);
+  // An item of a hub from before the words were given (no text): to the letter as it was, whatever else it carries.
+  const old = { id: "m.1", kind: "tool", name: "mcp__office__ask_manager", line: "要數小箱子嗎？", state: "ok", resultChars: 9 };
+  assert.deepEqual(cardOf({ ...old, asked: "user" }, "Sora"), cardOf(old, "Sora"));
+});
+
+test("a message found in the very conversation its card is in, or with someone who is not on the board: the card says why; else the page goes there", () => {
+  const sora = { id: "e-sora", name: "Sora" };
+  let went: any = null;
+  const jump = (f: any) => { went = f; return true; };
+  assert.equal(whyNotGone({ employeeId: "e-mio", name: "Mio", item: "x.0" }, sora, "Mio", jump), null);
+  assert.deepEqual(went, { employeeId: "e-mio", name: "Mio", item: "x.0" });
+  // Found with themselves, with the item or without: nothing is gone to, and the card says so.
+  went = null;
+  for (const found of [{ employeeId: "e-sora", name: "Sora", item: "a.0" }, { employeeId: "e-sora", name: "Sora" }]) {
+    assert.equal(whyNotGone(found, sora, "負責人", jump), "這一則沒有送到別人的對話：hub 查到的是 Sora 自己的對話，所以沒有跳過去。");
+    assert.equal(went, null);
+  }
+  assert.equal(whyHere("Sora"), "這一則沒有送到別人的對話：hub 查到的是 Sora 自己的對話，所以沒有跳過去。");
+  assert.equal(whyNotGone({ employeeId: "e-gone", name: "Mio" }, sora, "Mio", () => false), "這一則在 Mio 的對話裡，但 Mio 現在不在這個畫面上，開不了。");
+  assert.equal(whyNotGone({ employeeId: "e-gone" }, sora, "Mio", undefined), "這一則在 Mio 的對話裡，但 Mio 現在不在這個畫面上，開不了。");
+  // The conversation asks through it (the page's own source: the reason reaches the card).
+  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "src", "hub", "web", "talk.js"), "utf8");
+  assert.match(src, /const why = found \? whyNotGone\(found, person, name, jump\) : null;\s+if \(why\) store\.noLink\(id, why\);/);
+  // On the card: the reason under the button.
+  assert.match(linked({ ...ASKED, asked: "manager", to: "Kai" }, { link: { error: whyHere("Sora") } }), /<span class="fold-err" role="alert">這一則沒有送到別人的對話：hub 查到的是 Sora 自己的對話，所以沒有跳過去。<\/span>/);
+});
+
+test("an answer's card has the answer's own words, not the hub's line before them, in full too; without what the later hub gives, and where it is no card, to the letter as before", () => {
+  const line1 = `Answer from the manager to your question "放哪裡？":\n`, it = { id: "a.0", kind: "office", what: "answer", fromName: "manager", sender: "manager", ref: "94f949c1", text: `${line1}docs 資料夾`, noteChars: 0 };
+  const card = (tx: string, more = "") => `<article class="ti card c-in" aria-label="負責人 給 Sora 的回答">${head("負責人", "Sora", "回答")}<div class="tx">${tx}</div>${more}</article>`;
+  assert.equal(entry({ ...it, head: line1.length }), card("docs 資料夾"));
+  // Before the hub said how long the line is: as it was.
+  assert.equal(entry(it), card(`Answer from the manager to your question &quot;放哪裡？&quot;:\ndocs 資料夾`));
+  // A head that is no place in the text: nothing is left out.
+  for (const h of [0, -1, 1.5, "52", null, it.text.length, it.text.length + 1, 1e9]) assert.equal(entry({ ...it, head: h }), entry(it), String(h));
+  // Opened in full: the same line is left out of what the hub gave.
+  const long = { ...it, head: line1.length, text: `${line1}開頭`, textMore: 50 };
+  assert.match(entry(long, { text: { open: true, text: `${line1}開頭和後面全部` } }), /<div class="tx">開頭和後面全部<\/div>/);
+  assert.match(entry(long), /<div class="tx">開頭<\/div>/);
+  // Only an answer; and drawn with no card (no "cards", or the user's own answer), nothing is left out.
+  assert.match(entry({ id: "t.0", kind: "office", what: "task", title: "數箱子", fromName: "Kai", text: "把箱子數一遍。", head: 3, noteChars: 0 }), /<div class="tx">把箱子數一遍。<\/div>/);
+  assert.match(plain({ ...it, head: line1.length }), /Answer from the manager to your question &quot;放哪裡？&quot;:\ndocs 資料夾/);
+  assert.match(entry({ ...it, fromName: "user", sender: "user", head: line1.length, text: it.text.replace("manager", "user") }), /Answer from the user to your question/);
 });

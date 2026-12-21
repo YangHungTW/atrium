@@ -38,9 +38,10 @@ export function Fold({ p, show, hide, press }) {
   </div>`;
 }
 /** A text, and when the hub kept some of it back, the button that fetches all of it in its place. */
-export function Text({ item, p, press }) {
+export function Text({ item, p, press, skip = 0 }) {
   const full = p?.open && p.text != null;
-  return html`<div class="tx">${full ? p.text : item.text}</div>
+  // `skip`: how much of the text's start is not shown (a card leaves out the hub's line before an answer), in full too.
+  return html`<div class="tx">${(full ? p.text : item.text).slice(skip)}</div>
     ${item.textMore ? html`<div class="fold">
       <button type="button" class="btn sm" aria-expanded=${full ? "true" : "false"} disabled=${!!p?.loading} onClick=${press}>${p?.loading ? "讀取中…" : full ? "收起全文" : `看全文（還有 ${count(item.textMore)} 字）`}</button>
       ${p?.open && p.error ? html`<span class="fold-err" role="alert">${p.error}</span>` : null}

@@ -265,6 +265,13 @@ they said, any other tool, where the conversation was made shorter, an error of 
   written one space further in, so that it is not taken for where the message begins; nothing else
   in the notes moves, and the message is as it was sent. A colleague's name that holds a round
   bracket or a colon (`Mio (EU)`, `Mio: web`) is read whole, from the hub's line.
+  A question asked with ask_manager goes to the office's lead, or to the user when it has none:
+  the card says which by what the hub answered the tool (`The user has been asked; …` or
+  `<name> (the manager) has been asked; …`, written and read from the same words in
+  `src/hub/talk.ts`). For the user it is `你` and has no button; for the lead it has the lead's
+  name and the button; when the hub did not say, it is `負責人` with no button. A message found in
+  the very conversation its card is in is not gone to, and the card says so. An answer's card
+  leaves out the hub's line before the answer (`Answer from the … to your question "…":`).
 - **Not done yet.** A message and its answers are not drawn as one thread; an answer does not
   lead back to its question; the same words are still drawn once in each conversation; and from
   a card that came in there is no way back to it in its sender's conversation.

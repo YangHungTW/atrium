@@ -23,7 +23,7 @@ import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll
 import { checkoutAhead, gateOutdated, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
-import { beginsMessage, Talks, type PartKind, type Talk } from "./talk.ts";
+import { ASKED_USER, askedManager, beginsMessage, Talks, type PartKind, type Talk } from "./talk.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
 import { runCommand, Turns, type CommandResult } from "./gate.ts";
 import { testChanges, testNote, testsWeakened, type BranchCheck, type BranchReview, type TestChanges } from "./verify.ts";
@@ -4353,14 +4353,14 @@ Do not ask for it again unless something has changed.` });
     const offered = optionsOf(options);
     if (!m || from.role !== "worker" || m.status === "error" || m.status === "offline") {
       // Asked of the user, on the page: the number is the question's, which the answer comes back with.
-      return this.#took("The user has been asked; you will receive the answer as a new message. Finish your reply and stop.", this.#ask(employeeId, question, false, offered).id);
+      return this.#took(ASKED_USER, this.#ask(employeeId, question, false, offered).id);
     }
     const q = this.#ask(employeeId, question, true, offered);
     const asked = this.assign({
       assigneeId: m.id, title: `Question from ${from.name}`, createdBy: from.id,
       body: `# Question from ${from.name} (${PLATFORM_LABEL[from.platform]})\nquestion_id: ${q.id}\n\n${question}${offered ? `\n\nThe answers ${from.name} offers: ${offered.map((o) => `"${o}"`).join(", ")}` : ""}\n\nAnswer with answer_question, or ask_user (with the options, when they still fit) if only the user can decide.`,
     });
-    return this.#took(`${m.name} (the manager) has been asked; you will receive the answer as a new message. Finish your reply and stop.`, asked.id);
+    return this.#took(askedManager(m.name), asked.id);
   }
 
   #ask(employeeId: string, text: string, forManager = false, options?: string[]): Question {

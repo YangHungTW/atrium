@@ -10,7 +10,7 @@ import { MOVED, PARTS, oldPage } from "./place.js";
 import { Boundary } from "./boundary.js";
 import { TalkItem, timeOf } from "./talk-item.js";
 import { TalkEntry, TalkLinked } from "./talk-card.js";
-import { whyNoLink } from "./card.js";
+import { whyNoLink, whyNotGone } from "./card.js";
 import { partKey, useTalk, LINK } from "./talk-store.js";
 import { SayStore, NOTHING_SAID, ofTurns } from "./say-store.js";
 import { SayBox, SayBroke, SaidRows, whyNoSay } from "./say.js";
@@ -91,8 +91,10 @@ export function Talk({ person, at, jump, mark = null }) {
   // A card's way to its message: the hub is asked where it arrived, and the page goes there; when it cannot, the card says why.
   const go = useCallback(async (id, ref, name) => {
     const found = await store.find(id, ref, name, whyNoLink);
-    if (found && !jump?.(found)) store.noLink(id, `這一則在 ${found.name ?? name} 的對話裡，但 ${found.name ?? name} 現在不在這個畫面上，開不了。`);
-  }, [store, jump]);
+    // Found in this very conversation, or with someone not on the board: nothing would move, so the card says why.
+    const why = found ? whyNotGone(found, person, name, jump) : null;
+    if (why) store.noLink(id, why);
+  }, [store, jump, person.id, person.name]);
   const shown = useRef(null);
   const toEnd = useCallback(() => { const el = box.current; stuck.current = true; if (el) el.scrollTop = el.scrollHeight; }, []);
   const sayOn = useMemo(() => ({
