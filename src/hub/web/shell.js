@@ -15,6 +15,8 @@ function Live({ office, now }) {
   const off = office.error || office.signIn;
   return html`<span class="live"><span class=${`led k-${off ? "wait" : "work"}${off ? "" : " blink"}`} aria-hidden="true"></span><span class="livetext">${liveText(office, now)}</span></span>`;
 }
+/** How many are at work (of the board), then how many things wait: beside the title, wide and on a phone alike. */
+const Working = ({ board }) => (board?.counts.working ? html`<span class="chip c-work">${board.counts.working} 運作</span>` : null);
 const Waiting = ({ office }) => (office.needs.length ? html`<span class="chip c-wait">${office.needs.length} 等你</span>` : null);
 
 /** One part of the page: the component that draws it once it is written again, else that it is not yet. */
@@ -40,12 +42,12 @@ export function Shell({ tab, at, wide, phone, office, board = null, person = nul
       <div class=${`scrim${person && !wide ? " open" : ""}`} onClick=${on.closePerson}></div>
       <header class="phead">
         <img class="mark" src="/icon.svg" alt="" width="28" height="28" /><h1>Atrium</h1>
-        <${Live} office=${office} now=${now} /><span class="pcounts"><${Waiting} office=${office} /></span>
+        <${Live} office=${office} now=${now} /><span class="pcounts"><${Working} board=${board} /><${Waiting} office=${office} /></span>
         <span class="pacts"><button type="button" class="btn" aria-label="重新整理" onClick=${on.reload}><${Icon} name="reload" /></button></span>
       </header>
       <${SideBar} tab=${shown} wide=${wide} office=${office} go=${on.go} reload=${on.reload} />
       <section class="col floor" aria-label="主欄">
-        <div class="col-head"><h2>${TITLES[shown]}</h2><${Live} office=${office} now=${now} />${board?.counts.working ? html`<span class="chip c-work">${board.counts.working} 運作</span>` : null}<${Waiting} office=${office} />${shown === "board" ? html`<${Legend} />` : null}</div>
+        <div class="col-head"><h2>${TITLES[shown]}</h2><${Live} office=${office} now=${now} /><${Working} board=${board} /><${Waiting} office=${office} />${shown === "board" ? html`<${Legend} />` : null}</div>
         ${office.signIn ? html`<div class="banner" style=${{ margin: "12px" }}>這個瀏覽器還沒有登入，讀不到辦公室。<a href="/login?next=%2Fapp2">去登入</a></div>` : null}
         ${office.error && !office.signIn ? html`<div class="banner" style=${{ margin: "12px" }}>${office.error}：連上後會自己更新。</div>` : null}
         <div class="col-body"><${Part} key=${shown} name=${shown} at=${place} views=${views} ...${given} /></div>

@@ -272,7 +272,7 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           /** Everyone on a page's floor: what their face says of their state, and all their card says (the clock's digits apart: the two pages are not read in the same second). */
           const people = async (p: any) => {
             const out = [];
-            for (const one of await floorOf(p).getByRole("button").filter({ has: p.getByRole("img") }).all()) out.push({ state: await one.getByRole("img").getAttribute("aria-label"), says: (await one.innerText()).replace(/\d+:\d\d/, "m:ss").replace(/\s+/g, " ").trim(), face: await one.getByRole("img").locator("img").evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), badge: await one.getByRole("img").innerText() });
+            for (const one of await floorOf(p).getByRole("button").filter({ has: p.getByRole("img") }).all()) out.push({ state: await one.getByRole("img").getAttribute("aria-label"), says: (await one.innerText()).replace(/\d+:\d\d/, "m:ss").replace(/\s+/g, " ").trim(), face: await one.getByRole("img").locator("img") /* the picture in the face has no name of its own (the face says the state): found as the image it is */.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), badge: await one.getByRole("img").innerText() });
             return out;
           };
           await floorOf(page).getByRole("button", { name: /Sora/ }).waitFor();
@@ -285,28 +285,35 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           const floorText = (p: any) => floorOf(p).innerText().then((x: string) => x.replace(/\d+:\d\d/g, "m:ss").replace(/\s+/g, " ").trim());
           assert.equal(await floorText(page), await floorText(old));
           if (!phone) assert.match(await floorText(page), /^工作中 LIVE 1 運作 1 等你 C ?Claude Code G ?Antigravity π ?Pi /);
+          // A phone has no title on the floor: how many work and how many things wait are beside the page's name at the top, as on the old page.
+          // (That row has no name or role of its own on either page: it is found as what holds the page's name.)
+          const top = (p: any) => p.getByRole("heading", { name: "Atrium", level: 1, includeHidden: true }).locator("xpath=..").innerText().then((x: string) => x.replace(/\s+/g, " ").trim());
+          if (phone) assert.deepEqual([await top(page), await top(old)], ["Atrium 1 運作 1 等你", "Atrium 1 運作 1 等你"]);
           assert.ok(await noSideways(page), "no sideways scroll");
 
           // The clock goes on by itself: a later time, with nothing read from the hub in between.
           const clock = floorOf(page).getByRole("button", { name: /Sora/ }).getByText(/^\d+:\d\d$/), first = await clock.innerText();
           assert.match(first, /^1:\d\d$/);
-          await page.waitForFunction(([id, t]: string[]) => document.querySelector(`[data-id="${id}"] .tick`)?.textContent !== t, [sora.id, first]);
+          await floorOf(page).getByRole("button", { name: /Sora/ }).getByText(/^\d+:\d\d$/).filter({ hasNotText: first }).waitFor();
           const secs = (x: string) => Number(x.split(":")[0]) * 60 + Number(x.split(":")[1]);
           assert.ok(secs(await clock.innerText()) > secs(first), "later");
 
           // The hub changes (someone is hired): the floor follows with no reload. Mio's card is the very one it was, the text selected in it still selected, the floor not scrolled.
-          const mark = await page.evaluate(() => {
-            const row = [...document.querySelectorAll("button.node")].find((e) => e.textContent!.includes("Mio"))!, name = row.querySelector(".nm span")!;
+          const mio = floorOf(page).getByRole("button", { name: /Mio/ }), mioName = mio.getByText("Mio", { exact: true });
+          await mio.evaluate((row: Element) => { Object.assign(window, { __row: row, __here: true }); });
+          const mark = await mioName.evaluate((name: Element) => {
             const r = document.createRange(); r.selectNodeContents(name);
             getSelection()!.removeAllRanges(); getSelection()!.addRange(r);
-            Object.assign(window, { __row: row, __name: name.firstChild, __here: true });
+            Object.assign(window, { __name: name.firstChild });
             return getSelection()!.toString();
           });
           assert.equal(mark, "Mio");
           const name = `Nova${++n}`;
           await o.hub.hire({ platform: "claude", role: "worker", name, office: shop.id, cwd: o.shop });
-          await floorOf(page).getByRole("button", { name: new RegExp(name) }).waitFor();
-          const after = await page.evaluate(() => { const w = window as any, row = [...document.querySelectorAll("button.node")].find((e) => e.textContent!.includes("Mio"))!; return { here: w.__here === true, sameRow: row === w.__row, sameText: row.querySelector(".nm span")!.firstChild === w.__name, selected: getSelection()!.toString() }; });
+          // At once, because the hub said it changed: the page asks on its own only every 30 seconds while that line is open, so a
+          // page that no longer listens would show the new card too, half a minute late. A few seconds is all it gets here.
+          await floorOf(page).getByRole("button", { name: new RegExp(name) }).waitFor({ timeout: 5_000 });
+          const after = { here: await page.evaluate(() => (window as any).__here === true), sameRow: await mio.evaluate((row: Element) => row === (window as any).__row), sameText: await mioName.evaluate((e: Element) => e.firstChild === (window as any).__name), selected: await page.evaluate(() => getSelection()!.toString()) };
           assert.deepEqual(after, { here: true, sameRow: true, sameText: true, selected: "Mio" });
           // And the old page, loaded again, says the same of the new state.
           await old.reload(); await hasRead(old);

@@ -151,6 +151,9 @@ test("in the frame: 工作中 is written again, with how many work and the platf
   const page = shell({});
   assert.match(page, /<div class="col-head"><h2>工作中<\/h2><span class="live">.*?LIVE<\/span><\/span><span class="chip c-work">3 運作<\/span><span class="chip c-wait">1 等你<\/span><div class="legend"><span><span class="pf pf-claude">C<\/span>Claude Code<\/span><span><span class="pf pf-agy">G<\/span>Antigravity<\/span><span><span class="pf pf-pi">π<\/span>Pi<\/span><\/div><\/div>/);
   assert.equal(b.counts.working, 3);
+  // A phone has no such title: the same two numbers are beside the page's name, at the top.
+  assert.match(page, /<header class="phead">.*?<span class="pcounts"><span class="chip c-work">3 運作<\/span><span class="chip c-wait">1 等你<\/span><\/span>/);
+  assert.match(shell({ board: null }), /<span class="pcounts"><span class="chip c-wait">1 等你<\/span><\/span>/);
   assert.match(page, /<div class="col-body"><div class="hud k-idle" style="padding:8px"><button type="button" class="node k-idle" data-id="ines">/);
   assert.doesNotMatch(page, /aria-label="工作中還沒搬到新畫面"/);
   for (const what of ["前台", "待辦", "回報"]) assert.ok(page.includes(`aria-label="${what}還沒搬到新畫面"`), what);
