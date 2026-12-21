@@ -1,0 +1,139 @@
+// What waits on the user for a decision or an answer, as a few lines the front desk can be shown
+// after the user's words: so that words that name nothing ("好", "合併了") can be told to answer the
+// one thing that waits, and asked about when more than one does. Read off what waits on the user
+// (needs.ts) and nothing kept: only what stays where it is until the user acts, not what only tells
+// them something. Each thing is one line, of a few fields, short: a name or a title cannot make it
+// two lines, nor a line that looks like a message's beginning or a heading.
+import { createHash } from "node:crypto";
+import { needs, type Need } from "./needs.ts";
+import type { Hub } from "./hub.ts";
+
+/** How many are listed at most, how long the sentence of each is at most, and all the lines together. */
+export const WAITING_MAX = 6, WAITING_SAY_MAX = 80, WAITING_TEXT_MAX = 1200;
+/** How much of an office's or a person's name is written. */
+const NAME_MAX = 24;
+/** How much of what a name or a title holds is looked at before it is cut to its place: a megabyte costs what this much does. */
+const READ_MAX = 400;
+
+/** What is written first in a line: what kind of thing waits. */
+export type WaitingKind = "plan" | "question" | "referral" | "refusal" | "branch" | "office" | "document";
+
+export interface WaitingItem {
+  /** The need it is (Need.id), to answer it by. */
+  id: string;
+  kind: WaitingKind;
+  /** The 8 of 0-9a-f it is known by: the start of the id of what waits (a plan's, a question's: the number its messages have), or 8 that are always the same for it. */
+  ref: string;
+  /** The office it comes from, cleaned and cut; "" when none is known. */
+  office: string;
+  /** One sentence of what waits, WAITING_SAY_MAX at most. */
+  say: string;
+  /** Since when it has waited, when that is known. */
+  since?: number;
+  /** All of it, in one line: kind, number, office, sentence, how long it has waited. */
+  line: string;
+}
+
+export interface WaitingList {
+  /** What is listed: WAITING_MAX at most, what began to wait last first. */
+  items: WaitingItem[];
+  /** How many more wait and are not listed. */
+  more: number;
+  /** The lines: one for each item and, when more wait, one that says how many. WAITING_TEXT_MAX together at most. */
+  lines: string[];
+}
+
+/** Whether a need stays where it is until the user acts on it; not one that only tells them (work held back by their own limits, a card with nothing to press while its team is at it). */
+export function decides(n: Need): boolean {
+  if (n.kind === "held") return false;
+  // Nothing to land, or its conflicts being resolved: no button.
+  if (n.kind === "land") return n.options.length > 0;
+  // Being resolved or judged (no button), or being verified (it changes by itself; only "land anyway" is offered).
+  if (n.kind === "branch") return n.options.some((o) => o === "land" || o === "send back" || o === "resolve");
+  return true;
+}
+
+/**
+ * Words of somebody's (a name, a title, a question) as they may stand inside a line: on one line (every line break and every
+ * character that is none to read becomes a space), with no square bracket (round ones, as the hub writes a name in its own line
+ * before a message), no angle bracket, no double quote (the line puts its own around them), not the dot the fields are parted
+ * by, and no # at their start. Only the first READ_MAX of them are looked at.
+ */
+export function inLine(words: unknown, max: number): string {
+  const s = String(words ?? "").slice(0, READ_MAX)
+    .replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029\ufeff]+/g, " ")
+    .replace(/\[/g, "(").replace(/\]/g, ")").replace(/</g, "‹").replace(/>/g, "›").replace(/"/g, "'").replace(/·/g, "-")
+    .trim().replace(/^#+/, (m) => "＃".repeat(m.length));
+  // Cut, and never in the middle of a character written as two.
+  return s.length > max ? `${s.slice(0, Math.max(0, max - 1)).replace(/[\ud800-\udbff]$/, "").trimEnd()}…` : s.replace(/[\ud800-\udbff]$/, "");
+}
+
+/** A sentence with somebody's words in quotes in it: the words are cut so that all of it is WAITING_SAY_MAX at most and the quotes close. */
+function quoting(before: string, words: unknown, after = ""): string {
+  const room = WAITING_SAY_MAX - before.length - after.length - 2, said = inLine(words, Math.max(1, room));
+  return said ? `${before}"${said}"${after}` : `${before.replace(/:? $/, "")}${after}`;
+}
+
+/** The 8 of 0-9a-f something is known by: the start of its id when that is so written (as the hub numbers a message), else 8 that are always the same for it. */
+function refOf(id: string): string {
+  return /^[0-9a-f]{8}/.test(id) ? id.slice(0, 8) : createHash("sha256").update(id.slice(0, 4096)).digest("hex").slice(0, 8);
+}
+
+/** How long something has waited, in a few letters. */
+function waited(since: number | undefined, now: number): string {
+  if (typeof since !== "number" || !Number.isFinite(since)) return "waiting, since unknown";
+  const min = Math.max(0, Math.floor((now - since) / 60_000));
+  return min < 1 ? "waiting under a minute" : min < 60 ? `waiting ${min} min` : min < 48 * 60 ? `waiting ${Math.round(min / 60)} h` : `waiting ${Math.round(min / 1440)} d`;
+}
+
+/** What the list is read off besides the needs: the plans' titles, who asked a question, the people's names. */
+export interface WaitingFrom {
+  plans: { id: string; title: string }[];
+  questions: { id: string; employeeId: string }[];
+  employees: { id: string; name: string }[];
+}
+
+/** One need as an item, without its line. */
+function itemOf(n: Need, from: WaitingFrom): Omit<WaitingItem, "line"> {
+  // The id of what waits: after the kind and up to the next colon (a plan's, a question's, a person's); a branch and a document have none, and are known by all of it.
+  const rest = n.id.slice(n.id.indexOf(":") + 1), next = rest.indexOf(":"), own = n.kind === "branch" || n.kind === "doc" ? n.id : next < 0 ? rest : rest.slice(0, next);
+  const base = { id: n.id, ref: refOf(own), office: inLine(n.office, NAME_MAX), ...(typeof n.since === "number" ? { since: n.since } : {}) };
+  const plan = () => from.plans.find((p) => p.id === own)?.title ?? "";
+  const who = (id: string | undefined) => inLine(from.employees.find((e) => e.id === id)?.name, NAME_MAX) || "an agent";
+  switch (n.kind) {
+    case "plan": return { ...base, kind: "plan", say: quoting("plan ", plan(), " waits for the user to approve it") };
+    case "land": return { ...base, kind: "plan", say: quoting("plan ", plan(), n.options.includes("land") ? " is finished and waits for the user to land it" : n.options.includes("resolve") ? " is finished and clashes with the user's files" : " is finished; its gate is to be run again") };
+    case "stuck": return { ...base, kind: "plan", say: quoting("plan ", plan(), " is stuck and waits for the user") };
+    case "pr": return { ...base, kind: "plan", say: quoting("the pull request of plan ", plan(), n.id.endsWith(":ready") ? " waits for the user to merge it" : " is stuck and needs the user") };
+    case "question": return { ...base, kind: "question", say: quoting(`${who(from.questions.find((q) => q.id === own)?.employeeId)} asks: `, n.text) };
+    case "waiting": return { ...base, kind: "question", say: n.options.length ? quoting(`${who(own)} waits for the user's pick: `, n.text) : `${who(own)} waits for the user in its terminal` };
+    case "referral": return { ...base, kind: "referral", say: quoting("waits for the user to pass it on or not: ", n.body ?? n.text) };
+    case "refused": return { ...base, kind: "refusal", say: quoting("a command was refused; the user allows it or not: ", n.rules?.join(", ") ?? "") };
+    case "branch": return { ...base, kind: "branch", say: quoting("work on ", n.branch?.branch, n.options.includes("land") ? " waits for the user to land it" : n.options.includes("resolve") ? " clashes with the user's files" : " did not pass its check") };
+    case "setup": return { ...base, kind: "office", say: "has no projects and waits for the user to give it some" };
+    case "doc": return { ...base, kind: "document", say: quoting("waits for the user to look at it: ", n.doc?.path.slice(-READ_MAX).split("/").pop()) };
+    // A kind this does not know (a later one): still something that waits, said by its title.
+    default: return { ...base, kind: "question", say: quoting("waits for the user: ", n.title) };
+  }
+}
+
+/**
+ * The list, of needs as needs() gives them: those that are the user's to decide, what began to wait last first (what the user
+ * most likely speaks of; one with no time known last), WAITING_MAX at most and WAITING_TEXT_MAX of text, the rest counted.
+ */
+export function waitingList(all: Need[], from: WaitingFrom, now = Date.now()): WaitingList {
+  const mine = all.filter(decides).map((n, at) => ({ n, at })).sort((a, b) => (b.n.since ?? -Infinity) - (a.n.since ?? -Infinity) || a.at - b.at);
+  const items: WaitingItem[] = mine.slice(0, WAITING_MAX).map(({ n }) => {
+    const it = itemOf(n, from);
+    return { ...it, line: [`${it.kind} ${it.ref}`, ...(it.office ? [it.office] : []), it.say, waited(it.since, now)].join(" · ") };
+  });
+  const rest = (more: number) => (more ? [`(${more} more ${more === 1 ? "waits" : "wait"} on the user and ${more === 1 ? "is" : "are"} not listed)`] : []);
+  const lines = () => [...items.map((i) => i.line), ...rest(mine.length - items.length)];
+  while (items.length && lines().join("\n").length > WAITING_TEXT_MAX) items.pop();
+  return { items, more: mine.length - items.length, lines: lines() };
+}
+
+/** The list as the hub has it now. */
+export function waitingOn(hub: Hub, now = Date.now()): WaitingList {
+  return waitingList(needs(hub, now), hub.snapshot(), now);
+}
