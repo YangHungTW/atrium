@@ -67,6 +67,7 @@ There is one file for each part of the page:
 | `e2e-settings` | a duty's sandbox |
 | `e2e-app2` | the page written again in React (`/app2`): its frame, changing `/app` over and back, what stands when it fails, and 工作中 beside the old page's while the hub changes |
 | `e2e-talk` | `/app2` only: a person's whole conversation from a made-up record, kept up to date with nothing drawn again; no record, a broken part, a slow load, a browser not signed in |
+| `e2e-say` | saying something to a person from their panel, on both pages: sent once, an input method, a phone; and on `/app2` what became of what was said, what is half written, why it was not sent, the box broken, a colleague offline |
 
 ```sh
 node --test test/e2e-needs.test.ts                        # one part
@@ -74,14 +75,16 @@ node --test test/e2e-*.test.ts                            # every part, nothing 
 node --test --test-name-pattern="refused" test/e2e-needs.test.ts   # one test of a part
 ATRIUM_E2E_PAGE=/next node --test test/e2e-*.test.ts      # the same tests on a page served at another path
 ATRIUM_E2E_PAGE=/app2 node --test test/e2e-*.test.ts      # on the page written again: what it has runs, the rest is skipped by name
-node --test test/web-shell.test.ts test/web-board.test.ts test/web-talk.test.ts # the new page's parts drawn in node, no browser
+node --test test/web-shell.test.ts test/web-board.test.ts test/web-talk.test.ts test/web-say.test.ts # the new page's parts drawn in node, no browser
 ```
 
 - **The new page (`/app2`)** has three kinds of test. Its parts are drawn in node and compared as
   HTML (`test/web-shell.test.ts` the frame, `test/web-board.test.ts` 工作中, `test/web-talk.test.ts`
-  a person's conversation). `test/e2e-app2.test.ts` and `test/e2e-talk.test.ts` use it in a browser. And a test of what both pages have is written
+  a person's conversation, `test/web-say.test.ts` the box that speaks to them). `test/e2e-app2.test.ts`,
+  `test/e2e-talk.test.ts` and `test/e2e-say.test.ts` use it in a browser. And a test of what both pages have is written
   `for (const PAGE of PAGES) test(...)` (`PAGES` of `test/e2e.ts`): `npm test` runs it on `/app`
-  and on `/app2`, each in its turn (today the columns at each width, in `e2e-app`). A test of a part
+  and on `/app2`, each in its turn (today the columns at each width, in `e2e-app`, and saying
+  something to a person, in `e2e-say`). A test of a part
   the new page does not have yet begins with `if (!moved(t, "needs")) return;`: on `/app` that is
   nothing, and with `ATRIUM_E2E_PAGE=/app2` the test is **skipped** and says
   「這一塊還沒搬到新畫面」 with the part's name, so nothing passes there without having looked.
@@ -133,9 +136,10 @@ The office's page is being written again in React, a part at a time, beside the 
   `/ui/board-model.js` makes of the hub's state, the one the old page and Herdr's panel draw, with
   the old page's own `ui/signals.js`, `ui/people.js` and `ui/needs.js` for tones, badges and
   clocks.
-- A person pressed opens their whole conversation, read only (`talk.js`, `talk-item.js`,
-  `talk-store.js`; "talk" in `MOVED`): see below. Their terminal and the box to answer in are
-  still the old page's ("person", not moved).
+- A person pressed opens their whole conversation (`talk.js`, `talk-item.js`,
+  `talk-store.js`; "talk" in `MOVED`), with the box that speaks to them under it (`say.js`,
+  `say-store.js`, `keyboard.js`; "say" in `MOVED`): see below. Their terminal, and the button
+  that stops them, are still the old page's ("person", not moved).
 - The browser tests run on either page: `ATRIUM_E2E_PAGE=/app2` (see [Tests](#tests)).
 
 ### A person's whole conversation
@@ -172,6 +176,37 @@ The office's page is being written again in React, a part at a time, beside the 
   its hub a home folder of its own, and `o.record(employeeId)` the record of someone hired on
   Claude Code: `rec.add(rec.line("user", "…"), rec.line("assistant", [{ type: "text", text: "…" }]))`
   puts lines at its end, as a conversation going on does (`test/e2e-talk.test.ts`).
+
+### Saying something to a person
+
+Under the conversation on `/app2` is the box the old page has in a person's panel, with the same
+names (對 <name> 說…, 說): what is typed there goes to that person's terminal.
+
+- **How it is sent.** `POST /api/say` with `{ employeeId, text }`, the address the old page
+  uses; nothing of the hub was changed for it, and nothing in the other's terminal is cleared
+  before. Enter sends and Shift+Enter is a new line; on a phone Enter is a new line and 說 sends;
+  an Enter that picks a word in an input method (注音) never sends (the old page's own rule,
+  `ui/dom.js`). The box's content is the browser's, not React's: the page reading the conversation
+  again every 2 s does not touch what is half written, which is also kept a person
+  (`sessionStorage`) over a reload until the hub has taken it. 20,000 characters at most.
+- **What became of it.** What was said stands at the end of the conversation until it is in it:
+  送出中…, then hub 收下了，還沒進對話 (the hub answers once it has the words, within 5 s; said to
+  someone at work they wait for the end of the turn, and the row says so), and then the row is gone,
+  because the words are in the conversation as read (a "you" item that came after the sending,
+  with the same text; where there is no record, in what the hub itself kept). 沒送出 says why in
+  Chinese (not signed in, changing models, no hub) with 重送 and 放回輸入框; nothing is ever sent
+  again by itself. A minute on and still not seen: it says so, and offers the old page's terminal.
+- **When nothing can be said** (they are offline or gone, the browser is signed out, the hub
+  cannot be reached), the box cannot be used and why and what to do stand right above it.
+- **Going back.** Take `"say"` out of `MOVED` (`src/hub/web/place.js`): the panel is as it was
+  before, with one line that says to answer on the old page. A file of `/web/` is read from disk
+  on every request, so no restart. The box is in a boundary of its own (`boundary.js`): broken, it
+  alone says so, with a link to answer on the old page, and the conversation above goes on.
+- **Not done here.** The hub's own word on what it took: whether it still waits its turn (排隊中)
+  or could not be sent after all (沒送到) is known to the hub alone today and is not shown; and
+  the button that stops someone. Both come with later parts.
+- **Tests.** `test/web-say.test.ts` (the store with a window of its own; the box drawn in node)
+  and `test/e2e-say.test.ts` (both pages in a browser; `ATRIUM_E2E_PAGE=/app1` or `/app2` for one).
 
 Environment variables: `ATRIUM_PORT` (default 4800), `ATRIUM_DATA` (default `./data`),
 `ATRIUM_PROJECTS` (the folder your projects live in; default: the first that exists of

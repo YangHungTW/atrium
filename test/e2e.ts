@@ -34,7 +34,7 @@ import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
 import { git } from "../src/hub/git.ts";
 import { tmp } from "./repo.ts";
-import { MOVED, TITLES } from "../src/hub/web/place.js";
+import { MOVED, PARTS, TITLES } from "../src/hub/web/place.js";
 
 /** The path of the page under test (ATRIUM_E2E_PAGE), /app unless said. */
 export const PAGE = process.env.ATRIUM_E2E_PAGE || "/app";
@@ -52,7 +52,7 @@ export function moved(t: TestContext, ...parts: string[]) {
   if (PAGE === "/app" || PAGE === "/app1") return true;
   const not = parts.filter((x) => !MOVED.includes(x));
   if (!not.length) return true;
-  t.skip(`這一塊還沒搬到新畫面（${PAGE}）：${not.map((x) => TITLES[x] ?? (x === "person" ? "個人面板" : x)).join("、")}`);
+  t.skip(`這一塊還沒搬到新畫面（${PAGE}）：${not.map((x) => TITLES[x] ?? PARTS[x] ?? (x === "person" ? "個人面板" : x)).join("、")}`);
   return false;
 }
 
