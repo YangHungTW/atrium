@@ -121,10 +121,14 @@ const MARK = /^\[Atrium message ([0-9a-f]{8}) from ([^\]\n\r\u2028\u2029]{1,80})
 /**
  * The hub's own line in what was sent in, and where: the one at the very start (an answer's), else the first line after an empty
  * one, when no message has begun before it. The hub puts its line there, after the office's notes and right before the message,
- * and lets no line of the notes look like it (hub.ts notesOf). So a line like it elsewhere is somebody's words and says nothing:
+ * and lets no line of the notes look like it, nor like the line a message begins with (hub.ts notesOf). So a line like it elsewhere is somebody's words and says nothing:
  * inside the notes (a name that held a line break, in a record from before names were cleaned), or further down in a message,
  * also one of a hub from before the line (its heading, or "Message from your colleague", comes first: nothing after it is looked at).
  */
+/** Whether a line is one a message begins with: a heading the hub puts over what it sends, or how a colleague's message with no heading opens. */
+export function beginsMessage(line: string): boolean {
+  return line.startsWith("Message from your colleague ") || (line.startsWith("# ") && HEADING.exec(line)?.index === 0);
+}
 function markIn(said: string): { index: number; 0: string; 1: string; 2: string } | undefined {
   for (let at = 0, before = ""; at <= said.length;) {
     const end = said.indexOf("\n", at), stop = end < 0 ? said.length : end;
@@ -133,7 +137,7 @@ function markIn(said: string): { index: number; 0: string; 1: string; 2: string 
       // Only a line short enough to be the hub's is matched: a long one costs nothing.
       const m = stop - at <= 200 && said.startsWith("[Atrium message ", at) ? MARK.exec(said.slice(at, stop)) : null;
       if (m) return { index: at, 0: m[0], 1: m[1], 2: m[2] };
-      if (at > 0 && (said.startsWith("Message from your colleague ", at) || (said.startsWith("# ", at) && HEADING.exec(said.slice(at, stop))?.index === 0))) return undefined;
+      if (at > 0 && (said.startsWith("Message from your colleague ", at) || said.startsWith("# ", at)) && beginsMessage(said.slice(at, stop))) return undefined;
     }
     if (end < 0) break;
     before = stop - at <= 1 ? said.slice(at, stop) : "x";
@@ -146,6 +150,19 @@ const SENDERS: Record<string, Sender> = { "the user": "user", "the manager": "ma
 const COLLEAGUE = /^Message from your colleague ([^\n(:]{1,80}?) \([^\n()]{1,40}\):\n/;
 /** The same, found in a message of a hub from before the line: where the office's notes end with an empty line. */
 const COLLEAGUE_AFTER_NOTES = /\n\nMessage from your colleague [^\n(:]{1,80}? \([^\n()]{1,40}\):\n/;
+/**
+ * How a colleague's message with no heading opens, and how long that line is. `known`: the name the hub's line gave, which is
+ * taken whole when the opening is of that name (a name may hold a round bracket or a colon, where the name is else cut).
+ */
+function opening(after: string, known?: string): { name: string; length: number } | undefined {
+  const own = known ? `Message from your colleague ${known} (` : "";
+  if (own && after.startsWith(own)) {
+    const end = after.indexOf("\n", own.length);
+    if (end > 0 && end - own.length <= 42 && /^[^\n()]{1,40}\):$/.test(after.slice(own.length, end))) return { name: known!, length: end + 1 };
+  }
+  const m = COLLEAGUE.exec(after);
+  return m ? { name: m[1].trim(), length: m[0].length } : undefined;
+}
 const ANSWER = /^Answer from the ([^\n"]{1,40}?) to your question "/;
 
 export interface FromOffice { what: OfficeKind; title?: string; fromName?: string; ref?: string; sender?: Sender; text: string; note: string }
@@ -167,11 +184,13 @@ export function fromOffice(text: string): FromOffice | undefined {
   if (first) {
     // The message begins right after the line, whatever it begins with: a heading there is its own, one further down is of its words.
     const from = first[2].trim(), who = SENDERS[from] ? { ref: first[1], sender: SENDERS[from] } : { ref: first[1], fromName: from };
+    // A colleague's name is known from the line, so it is read whole where the message names them too.
+    const known = SENDERS[from] ? undefined : from;
     const head = said.slice(0, first.index), after = said.slice(first.index + first[0].length).replace(/^\n/, "");
     const h = HEADING.exec(after) ?? UNKNOWN_HEADING.exec(after);
-    if (h?.index === 0) return { ...who, ...headed(h, parts(head, after.slice(h[0].length).replace(/^\n/, ""))) };
-    const colleague = COLLEAGUE.exec(after), { body, note } = parts(head, colleague ? after.slice(colleague[0].length) : after);
-    return colleague ? { what: "message", ...who, fromName: colleague[1].trim(), text: body, note } : { what: "other", ...who, text: body, note };
+    if (h?.index === 0) return { ...who, ...headed(h, parts(head, after.slice(h[0].length).replace(/^\n/, "")), known) };
+    const colleague = opening(after, known), { body, note } = parts(head, colleague ? after.slice(colleague.length) : after);
+    return colleague ? { what: "message", ...who, fromName: colleague.name, text: body, note } : { what: "other", ...who, text: body, note };
   }
   // A heading this does not know (the hub's of another version) is still where the message begins: one written as the hub
   // writes its own (English words, the first with a capital), not any line with a # (the notes hold the user's own texts too).
@@ -185,14 +204,14 @@ export function fromOffice(text: string): FromOffice | undefined {
   return { what: "message", fromName: COLLEAGUE.exec(body)![1].trim(), text: body.replace(COLLEAGUE, ""), note };
 }
 const UNKNOWN_HEADING = /^# ()([A-Z][a-z]+(?: [a-z]+){0,5}(?:(?::| \(| from )[^\n]{0,120})?)$/m;
-/** A message by its heading (`h`: HEADING's or UNKNOWN_HEADING's match), with its words and the notes around it. */
-function headed(h: RegExpExecArray, { body, note }: { body: string; note: string }): FromOffice {
+/** A message by its heading (`h`: HEADING's or UNKNOWN_HEADING's match), with its words and the notes around it. `known`: its sender's name by the hub's line, read whole when the heading names them. */
+function headed(h: RegExpExecArray, { body, note }: { body: string; note: string }, known?: string): FromOffice {
   const what = KIND[h[1]] ?? "other", rest = h[2].trim(), name = [h[1], rest].filter(Boolean).join(h[1] && rest ? ": " : "");
   // A worker's message from a colleague is a task by its heading: "# Task: Message from Mio".
   const colleague = what === "task" ? /^Message from (.{1,80})$/.exec(rest) : null;
   if (colleague) return { what: "message", fromName: colleague[1].trim(), text: body.replace(/^Message from your colleague [^\n]*:\n/, ""), note };
   const named = ["report", "question", "reply", "answer"].includes(what) || h[1] === "Request from";
-  return { what, ...(what === "other" ? { title: name } : !named && rest ? { title: rest } : {}), ...(named ? { fromName: nameIn(rest) } : {}), text: h[1] === "Replying to" ? `${h[0]}\n${body}` : body, note };
+  return { what, ...(what === "other" ? { title: name } : !named && rest ? { title: rest } : {}), ...(named ? { fromName: known && rest.startsWith(known) && /^(?: \(|:|$)/.test(rest.slice(known.length)) ? known : nameIn(rest) } : {}), text: h[1] === "Replying to" ? `${h[0]}\n${body}` : body, note };
 }
 
 // ---- the record's lines ----

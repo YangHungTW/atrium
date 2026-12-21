@@ -23,7 +23,7 @@ import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll
 import { checkoutAhead, gateOutdated, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
-import { Talks, type PartKind, type Talk } from "./talk.ts";
+import { beginsMessage, Talks, type PartKind, type Talk } from "./talk.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
 import { runCommand, Turns, type CommandResult } from "./gate.ts";
 import { testChanges, testNote, testsWeakened, type BranchCheck, type BranchReview, type TestChanges } from "./verify.ts";
@@ -299,14 +299,24 @@ export function cleanName(name: unknown): string {
 }
 /** What the office writes for who a message is from when it is no colleague (src/hub/talk.ts reads them, SENDERS): nobody is called so. */
 const NOT_A_NAME = new Set(["the user", "the manager", "a routine", "the office"]);
+/** An office's or a post's name as it is kept: cleaned as a colleague's, 40 at most, and none of NOT_A_NAME as it stands (in quotes then). */
+function officeName(name: string): string {
+  const clean = cleanName(name).slice(0, 40).trim();
+  return NOT_A_NAME.has(clean.toLowerCase()) ? `"${clean}"` : clean;
+}
 /**
  * What an agent is sent, as its lines: the office's notes, an empty line, then the message. The notes (all before that empty
- * line) are given with no line in them that could be taken for the line the hub puts before the message: such a line (in a
- * memory, a goal, a name from before names were cleaned) begins with a round bracket instead. The message is as it was.
+ * line) are given with no line in them that could be taken for the line the hub puts before the message, or for the line a
+ * message begins with (a heading of the hub's, "Message from your colleague"): in a memory, a goal, a skill's line, a name from
+ * before names were cleaned. The first begins with a round bracket instead, the second a space further in. The message is as it was.
  */
 export function notesOf(lines: string[]): string[] {
   const end = lines.indexOf("");
-  return lines.map((l, i) => ((end < 0 || i < end) && l.includes("[Atrium message ") ? l.replace(/^\[Atrium message /gm, "(Atrium message ") : l));
+  const note = (l: string) => {
+    const one = l.includes("[Atrium message ") ? l.replace(/^\[Atrium message /gm, "(Atrium message ") : l;
+    return one.includes("# ") || one.includes("Message from your colleague ") ? one.split("\n").map((line) => (beginsMessage(line) ? ` ${line}` : line)).join("\n") : one;
+  };
+  return lines.map((l, i) => (end < 0 || i < end ? note(l) : l));
 }
 
 /** The first line of what the user asks of an agent: the front desk is asked, an office is instructed. */
@@ -469,7 +479,8 @@ export class Hub {
     this.#handoffs = opts.store.get<Handoff[]>("handoffs") ?? [];
     this.#answered = opts.store.get<Answered[]>("answered") ?? [];
     this.#via = new Map(Object.entries(opts.store.get<Record<string, string>>("deskVia") ?? {}));
-    for (const o of opts.store.get<Office[]>("offices") ?? []) if (o?.id && o.id !== MAIN_OFFICE) this.#offices.set(o.id, o);
+    // An office's name is written into what its agents are sent, a heading's line too: one kept from before names were cleaned is cleaned here.
+    for (const o of opts.store.get<Office[]>("offices") ?? []) if (o?.id && o.id !== MAIN_OFFICE) this.#offices.set(o.id, typeof o.name === "string" ? { ...o, name: officeName(o.name) || o.name } : o);
     // Kept from before: what only looked in the post's own folders (its notes, its documents) is nothing to
     // decide by now, and a command that only reads, kept with no rule to offer, is read again for the folders it read.
     this.#refusals = (opts.store.get<Refusal[]>("refusals") ?? []).flatMap((r) => {
@@ -797,8 +808,10 @@ export class Hub {
     if (input.id && !was) throw new Error(`no office ${input.id}`);
     const next: Office = was ? structuredClone(was) : { id: randomUUID().slice(0, 8), name: "", projects: [] };
     if (input.name !== undefined || !was) {
-      const name = String(input.name ?? "").trim().slice(0, 40);
+      // Cut as ever, then on one line with no square bracket, as a colleague's name is: it is written into what agents are sent.
+      const name = cleanName(String(input.name ?? "").trim().slice(0, 40));
       if (!name) throw new Error("an office needs a name");
+      if (NOT_A_NAME.has(name.toLowerCase())) throw new Error(`no office or post can be called "${name}": that is what the office writes for who a message is from`);
       const twin = [...this.#offices.values()].find((o) => o.id !== next.id && o.name.toLowerCase() === name.toLowerCase());
       if (twin) throw new Error(`there is already an office called ${twin.name}`);
       next.name = name;

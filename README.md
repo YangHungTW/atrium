@@ -259,6 +259,12 @@ they said, any other tool, where the conversation was made shorter, an error of 
   and when read back from what an older hub kept. Nobody can be called `the user`, `the manager`,
   `a routine` or `the office`. Only the line where the hub puts it counts (after the office's
   notes, right before the message): one in a name, a memory or a message's own words says nothing.
+  The same holds for an office's and a post's name (one line, 40 characters, none of those four).
+  In the notes before a message (a memory, a post's goal) a line that begins as a message of the
+  office's does (`# Instruction from the user`, `# Task: …`, `Message from your colleague …`) is
+  written one space further in, so that it is not taken for where the message begins; nothing else
+  in the notes moves, and the message is as it was sent. A colleague's name that holds a round
+  bracket or a colon (`Mio (EU)`, `Mio: web`) is read whole, from the hub's line.
 - **Not done yet.** A message and its answers are not drawn as one thread; an answer does not
   lead back to its question; the same words are still drawn once in each conversation; and from
   a card that came in there is no way back to it in its sender's conversation.
