@@ -1,0 +1,90 @@
+// One person's whole conversation as the hub reads it (GET /api/person/<id>/talk), kept up to date
+// while their panel is open: every 2 s only what is new since (the cursor), put into what is held so
+// that an item that did not change stays the very same object (and so the very same nodes on the page).
+// The parts that are asked for one by one (a tool's result, the office's note, a long text in full)
+// are fetched when pressed and kept. Nothing is drawn here; a test gives it a window of its own.
+import { useEffect, useMemo, useSyncExternalStore } from "./lib.js";
+
+export const EVERY = 2000;
+/** Before the hub has answered. `source`: null (not read yet), "claude" (read), "none" (no record: `why`). */
+export const NO_TALK = Object.freeze({ source: null, why: null, items: [], more: false, skipped: 0, parts: Object.freeze({}), summary: null, error: null, signIn: false, gone: false });
+/** The name of one part of one item, in `parts`. */
+export const partKey = (id, what) => `${id} ${what}`;
+
+export class TalkStore {
+  #win; #id; #now = NO_TALK; #heard = new Set(); #cursor = ""; #asking = null; #timer = null;
+  /** `win`: fetch, timers, the document (the browser's window, or a test's). `id`: the person. */
+  constructor(win, id) { this.#win = win; this.#id = id; }
+  subscribe = (fn) => { this.#heard.add(fn); return () => this.#heard.delete(fn); };
+  snapshot = () => this.#now;
+  get now() { return this.#now; }
+  #set(patch) { this.#now = Object.freeze({ ...this.#now, ...patch }); for (const fn of this.#heard) fn(); }
+  #url(rest = "") { return `/api/person/${encodeURIComponent(this.#id)}${rest}`; }
+
+  /** Reads what is new (everything, the first time). One at a time: asked again meanwhile, it is the same reading. */
+  load() {
+    return (this.#asking ??= (async () => {
+      try {
+        const r = await this.#win.fetch(this.#url(`/talk${this.#cursor ? `?after=${encodeURIComponent(this.#cursor)}` : ""}`));
+        if (r.status === 401) return this.#set({ signIn: true });
+        if (r.status === 404) return this.#set({ gone: true });
+        if (!r.ok) throw new Error();
+        const t = await r.json(), patch = { source: t.source, why: t.why ?? null, skipped: t.skipped ?? 0, error: null, signIn: false, gone: false };
+        if (t.source !== "claude") {
+          this.#cursor = "";
+          // No record to read: what the hub itself kept of the conversation stands in for it.
+          const s = await this.#win.fetch(this.#url());
+          Object.assign(patch, { items: [], more: false, summary: s.ok ? await s.json() : this.#now.summary });
+        } else {
+          const fresh = !this.#cursor || t.reset;
+          this.#cursor = t.cursor;
+          if (fresh) Object.assign(patch, { items: t.items, more: !!t.more, summary: null });
+          else if (t.items.length) {
+            // Put in by id: one that came again (a tool whose result arrived) takes its own place, a new one goes last.
+            const items = [...this.#now.items], at = new Map(items.map((x, i) => [x.id, i]));
+            for (const x of t.items) { if (at.has(x.id)) items[at.get(x.id)] = x; else { at.set(x.id, items.length); items.push(x); } }
+            patch.items = items;
+          }
+        }
+        this.#set(patch);
+      } catch { this.#set({ error: "連不到 hub" }); }
+    })().finally(() => { this.#asking = null; }));
+  }
+
+  /**
+   * One part of one item: pressed the first time it is fetched and shown, pressed again it is put away,
+   * and again shown (it is kept). `what`: "text", "note" or "result".
+   */
+  async part(id, what) {
+    const key = partKey(id, what), had = this.#now.parts[key];
+    const put = (p) => this.#set({ parts: Object.freeze({ ...this.#now.parts, [key]: Object.freeze(p) }) });
+    if (had?.loading) return;
+    if (had && had.text != null) return put({ ...had, open: !had.open });
+    put({ open: true, loading: true });
+    try {
+      const r = await this.#win.fetch(this.#url(`/talk/part?item=${encodeURIComponent(id)}&what=${what}`));
+      if (r.status === 401) { this.#set({ signIn: true }); return put({ open: true, error: "這個瀏覽器還沒有登入" }); }
+      if (r.status === 404) return put({ open: true, error: "這一段已經不在對話紀錄裡了" });
+      if (!r.ok) throw new Error();
+      const p = await r.json();
+      put({ open: true, text: String(p.text ?? ""), cut: p.cut || 0 });
+    } catch { put({ open: true, error: "連不到 hub，再按一次" }); }
+  }
+
+  /** Reads now and then every 2 s while the page is seen; not while signed out or once they are gone. Returns how to stop. */
+  start() {
+    const win = this.#win, doc = win.document;
+    this.load();
+    this.#timer = win.setInterval(() => { if (!doc.hidden && !this.#now.signIn && !this.#now.gone) this.load(); }, EVERY);
+    return () => { win.clearInterval(this.#timer); this.#timer = null; };
+  }
+  /** After signing in: asks once more, and goes on if that was answered. */
+  retry() { this.#set({ signIn: false }); return this.load(); }
+}
+
+/** The conversation of the person with this id, read while the component that asks is on the page. */
+export function useTalk(id) {
+  const store = useMemo(() => new TalkStore(globalThis, id), [id]);
+  useEffect(() => store.start(), [store]);
+  return [useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot), store];
+}

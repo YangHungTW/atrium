@@ -5,7 +5,9 @@
 export const TABS = [["board", "工作中"], ["needs", "待辦"], ["chat", "前台"], ["reports", "回報"], ["plan", "計畫"], ["docs", "文件"]];
 export const TITLES = { board: "工作中", needs: "待辦", reports: "回報", plan: "計畫", docs: "文件", set: "設定", chat: "前台" };
 /** The tabs written again so far: every other one says so and leads to the old page. A part moved adds its tab here. */
-export const MOVED = ["board"];
+export const MOVED = ["board", "talk"];
+/** What is written again and is no tab, by its name in MOVED: "talk" is a person's conversation, in their panel (read only; their terminal is "person", not yet). */
+export const PARTS = { talk: "個人對話" };
 
 /** The tab an address names (#plan/<id> is 計畫; #ask is the front desk's, as on the old page); 工作中 when it names none. */
 export function tabOf(hash) {

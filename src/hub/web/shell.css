@@ -110,3 +110,37 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .legend .pf { position: static; display: inline-grid; margin-right: 4px; vertical-align: -3px; width: 14px; height: 14px; font-size: 8.5px; }
 .quietbtn { width: 100%; text-align: left; background: transparent; border: 1px dashed var(--line2); border-radius: 10px; padding: 10px 12px; color: var(--muted); font-size: 13px; display: flex; gap: 8px; min-height: 44px; align-items: center; }
 .quietbtn span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A person's conversation (talk.js, talk-item.js): the list scrolls by itself; the line below it stays. */
+.talk-box { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 18px; }
+.talk { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.talk-note { font-size: 12.5px; color: var(--muted); text-align: center; padding: 4px 0; }
+.talk-none { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 18px 12px; font-size: 13.5px; color: var(--muted); border: 1px dashed var(--line2); border-radius: 10px; overflow-wrap: anywhere; }
+.talk-none b { color: var(--text); font-size: 15px; } .talk-none .btn, .talk-foot .btn { min-height: var(--tap); }
+.talk-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 18px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+.talk-foot span { flex: 1 1 14em; min-width: 0; }
+.ti { min-width: 0; max-width: 100%; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.ti .who { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.ti .who b { color: var(--text); font-weight: 600; } .ti .who .ttl { color: var(--text); min-width: 0; } .ti .who time { font: 11px var(--mono); color: var(--dim); margin-left: auto; }
+.ti .tx { white-space: pre-wrap; color: var(--text); }
+.ti.you, .ti.office, .ti.said { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); }
+.ti.you { align-self: flex-end; max-width: 92%; border-color: var(--work); background: color-mix(in srgb, var(--work) 9%, var(--card)); }
+.ti.office { border-style: dashed; border-color: var(--line2); background: var(--card2); }
+.ti.office .chip { border: 1px solid var(--line2); border-radius: 999px; padding: 0 8px; font-size: 11.5px; color: var(--text); }
+.ti.tool { padding: 6px 10px; border-left: 2px solid var(--line2); }
+.ti.tool.s-running { border-left-color: var(--work); } .ti.tool.s-error { border-left-color: var(--wait); }
+.tool-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; font: 12px var(--mono); }
+.tool-line .tn { color: var(--text); font-weight: 600; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-line code { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-line .ts { flex: none; color: var(--dim); } .s-running .ts { color: var(--work); } .s-error .ts { color: var(--wait); }
+.ti.compact { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+.ti.compact::before, .ti.compact::after { content: ""; flex: 1; border-top: 1px solid var(--line2); }
+.ti.error { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 10px; background: var(--wait-card); border: 1px solid var(--wait-line); color: var(--wait); }
+.fold { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 6px; min-width: 0; }
+.fold .part { align-self: stretch; margin: 0; padding: 8px 10px; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono); color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.fold-err, .fold-cut { font-size: 12px; color: var(--muted); } .fold-err { color: var(--wait); }
+.banner .btn { margin-left: 6px; }
+@media (max-width: 760px) {
+  .talk-box { padding: 12px; } .talk-foot { padding-left: 12px; padding-right: 12px; }
+  .fold .btn, .banner .btn, .who-head .btn { min-height: var(--tap); }
+}

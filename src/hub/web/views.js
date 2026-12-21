@@ -1,5 +1,6 @@
 // The parts of the page written again, by their tab: what shell.js draws in a part's place. A part is
 // moved by adding its component here and its tab to MOVED (place.js); until then it says it is not yet.
 import { Board } from "./board.js";
+import { Talk } from "./talk.js";
 
-export const VIEWS = { board: Board };
+export const VIEWS = { board: Board, talk: Talk };

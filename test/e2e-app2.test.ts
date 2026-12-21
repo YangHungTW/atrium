@@ -33,7 +33,7 @@ test("/app2's frame at 1440 and 390: the ways around, the columns or the tabs, b
           await go(page, `${o.url}/app2`);
           await hasRead(page);
           // The line that said it was being read, and the link for when it fails, are gone: the program took their place.
-          assert.equal(await page.getByRole("link", { name: "載入失敗，開舊畫面" }).count(), 0);
+          assert.equal(await page.getByRole("link", { name: "開舊畫面", exact: true }).count(), 0);
           await twoBar(page).getByText("這是新畫面（改寫中）").waitFor();
           await twoBar(page).getByText("/app 現在開的是：舊畫面").waitFor();
           const bar = phone ? tabBar(page) : sideBar(page), other = phone ? sideBar(page) : tabBar(page);
@@ -157,9 +157,13 @@ test("/app changed over to the new page is asked in the page; 回舊畫面 makes
         try {
           await go(out.page, `${o.url}/app2#plan`);
           const bar = twoBar(out.page);
-          await bar.getByText("/app 現在開的是：舊畫面").waitFor();
-          await bar.getByRole("button", { name: "把 /app 換成新畫面" }).click();
-          await bar.getByRole("group", { name: "確認換成新畫面" }).getByRole("button", { name: "確定換成新畫面" }).click();
+          // It does not know which page /app is, and says why (not "the old page"); what it cannot do is not offered.
+          await bar.getByText("還沒登入，所以讀不到 /app 開的是哪個畫面。").waitFor();
+          assert.equal(await bar.getByText(/現在開的是/).count(), 0);
+          assert.equal(await bar.getByRole("link", { name: "去登入" }).getAttribute("href"), "/login?next=%2Fapp2");
+          assert.equal(await bar.getByRole("button", { name: "把 /app 換成新畫面" }).isDisabled(), true);
+          // 回舊畫面 cannot put the setting back either: it says so, with what to do, and stays; the link beside it opens the old page, changing nothing.
+          await bar.getByRole("link", { name: "回舊畫面", exact: true }).click();
           const why = bar.getByRole("alert");
           await why.waitFor();
           assert.match(await why.innerText(), /^這個瀏覽器還沒有登入，所以不能改 \/app 開哪個畫面。先開舊畫面，照畫面上的指示登入，再回來按一次。\s*只開舊畫面（不改 \/app）$/);
@@ -167,9 +171,6 @@ test("/app changed over to the new page is asked in the page; 回舊畫面 makes
           assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height, `in sight: ${JSON.stringify(box)}`);
           assert.equal(o.hub.settings.appPage, undefined, "nothing changed");
           assert.ok(await noSideways(out.page));
-          // 回舊畫面 cannot put the setting back either: it says so and stays; the link beside it opens the old page, changing nothing.
-          await bar.getByRole("link", { name: "回舊畫面", exact: true }).click();
-          await why.waitFor();
           assert.equal(pathOf(out.page), "/app2#plan");
           await why.getByRole("link", { name: "只開舊畫面（不改 /app）" }).click();
           await out.page.waitForURL((u: URL) => u.pathname === "/app1");
@@ -180,22 +181,37 @@ test("/app changed over to the new page is asked in the page; 回舊畫面 makes
   } finally { await o.close(); }
 });
 
-test("/app2 when its program does not load: after a few seconds a link that needs no script leads to the old page; when one part breaks, that part alone says so (1440 and 390)", async (t) => {
+test("/app2 when its program is slow or does not load: after a few seconds a link that needs no script leads to the old page, and failed is said only when it did; when one part breaks, that part alone says so (1440 and 390)", async (t) => {
   const b = await browser(t);
   if (!b) return;
   const o = await office();
   try {
     for (const [width, height, phone] of WIDTHS) {
       await t.test(`${width}×${height}`, async () => {
-        // The module the page starts with cannot be fetched.
+        // The module the page starts with is slow (it never comes here): the page says it is still loading and, after a few seconds,
+        // offers the old page. It does not say failed: nothing has.
+        const slow = await open(b, o, width, height, { phone });
+        try {
+          await slow.page.route(/\/web\/main\.js(\?|$)/, () => { /* never answered */ });
+          await slow.page.goto(`${o.url}/app2#plan`, { waitUntil: "commit" });
+          const link = slow.page.getByRole("link", { name: "開舊畫面", exact: true });
+          await slow.page.getByRole("status").getByText("讀取中…").waitFor();
+          assert.equal(await link.isVisible(), false, "not at once: the program has its time");
+          await link.waitFor({ state: "visible", timeout: 15_000 });
+          await slow.page.getByText("還在載入…").waitFor();
+          assert.equal(await slow.page.getByText(/載入失敗/).isVisible(), false, "still loading is not failed");
+          const box = (await link.boundingBox())!;
+          assert.ok(box.height >= 44 && box.y + box.height <= height && box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
+        } finally { await slow.ctx.close(); }
+
+        // The module the page starts with cannot be fetched: that is said at once, with the way to the old page.
         const lost = await open(b, o, width, height, { phone });
         try {
           await lost.page.route(/\/web\/main\.js(\?|$)/, (r: any) => r.abort());
           await go(lost.page, `${o.url}/app2#plan`);
-          const link = lost.page.getByRole("link", { name: "載入失敗，開舊畫面" });
-          await lost.page.getByRole("status").getByText("讀取中…").waitFor();
-          assert.equal(await link.isVisible(), false, "not at once: the program has its time");
-          await link.waitFor({ state: "visible", timeout: 15_000 });
+          const link = lost.page.getByRole("link", { name: "開舊畫面", exact: true });
+          await lost.page.getByText(/^載入失敗/).waitFor({ state: "visible", timeout: 3_000 });
+          await link.waitFor({ state: "visible", timeout: 3_000 });
           const box = (await link.boundingBox())!;
           assert.ok(box.height >= 44 && box.y + box.height <= height && box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
           assert.equal(await twoBar(lost.page).count(), 0, "nothing of the program is on the page");
@@ -243,7 +259,7 @@ test("/app2 when its program does not load: after a few seconds a link that need
   } finally { await o.close(); }
 });
 
-test("/app2's 工作中 beside the old page's at the same time (1440 and 390): the same people, states, faces and clocks; it follows the hub with no reload, a selection kept; a person pressed has no panel yet", async (t) => {
+test("/app2's 工作中 beside the old page's at the same time (1440 and 390): the same people, states, faces and clocks; it follows the hub with no reload, a selection kept; a person pressed opens their conversation", async (t) => {
   const b = await browser(t);
   if (!b) return;
   const o = await office();
@@ -320,17 +336,16 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           await floorOf(old).getByRole("button", { name: new RegExp(name) }).waitFor();
           assert.deepEqual(await people(page), await people(old));
 
-          // A person pressed: their panel is not written again. It says so in sight, with the way to the old page; closed, the floor is as it was.
+          // A person pressed: their conversation, read only (test/e2e-talk.test.ts). One cannot answer here: it says so in sight, with the way to the old page; closed, the floor is as it was.
           await floorOf(page).getByRole("button", { name: /Mio/ }).click();
-          const panel = focusOf(page).getByRole("group", { name: "Mio 的面板還沒搬到新畫面" });
-          await panel.waitFor();
-          await panel.getByText("這一頁還沒搬到新畫面", { exact: true }).waitFor();
-          const link = panel.getByRole("link", { name: "開舊畫面的這一頁" });
+          const panel = focusOf(page);
+          await panel.getByRole("log", { name: "Mio 的對話" }).waitFor();
+          const link = panel.getByRole("note").getByRole("link", { name: "開舊畫面的這一頁" });
           assert.equal(await link.getAttribute("href"), "/app1#board");
           await page.waitForFunction((e: Element) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth; }, await link.elementHandle());
           assert.ok(await noSideways(page));
           await focusOf(page).getByRole("button", { name: "關閉" }).click();
-          await panel.waitFor({ state: "detached" });
+          await panel.getByRole("log", { name: "Mio 的對話" }).waitFor({ state: "detached" });
           await floorOf(page).getByRole("button", { name: /Mio/ }).click({ trial: true });
           assert.deepEqual(errors, []);
         } finally { await ctx.close(); }

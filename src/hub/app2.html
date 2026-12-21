@@ -13,21 +13,26 @@
 <link rel="stylesheet" href="/ui/theme.css">
 <script>
 // The theme chosen in the settings (atrium-theme: light or dark; none follows the system), before anything is drawn.
+// The page's program did not load, or broke before it drew: said at once (html.boot-failed), not after a wait.
+addEventListener("error", (e) => { if ((e.target === window || e.target?.tagName === "SCRIPT") && document.querySelector(".boot2")) document.documentElement.classList.add("boot-failed"); }, true);
 try { const t = localStorage.getItem("atrium-theme"); if (t === "light" || t === "dark") { document.documentElement.classList.add(`t-${t}`); if (t === "light") document.querySelector('meta[name="theme-color"]').content = "#f3f5fa"; } } catch {}
 </script>
 <link rel="stylesheet" href="/web/shell.css">
 <style>
 /* The office's page written again in React (the page as it was is app.html, at /app1). This file stays
    thin: what stands before React has drawn, and when it cannot: the page's ground, a line that says it
-   is being read, and, after a few seconds, a way to the page as it was that needs no script. The rest
-   is the modules of /web/ (one component a file) and /web/shell.css. */
+   is being read, after a few seconds a way to the page as it was that needs no script (the program may
+   still be on its way: it does not say failed), and that it failed only when it did (the script above)
+   or after 30 s. The rest is the modules of /web/ (one component a file) and /web/shell.css. */
 #root { height: 100%; }
 .boot2 { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); text-align: center; color: var(--muted); font-size: 13px; }
 /* Shown only once the page's program has had its time (it takes this away when it runs): by a style alone, no script. */
-.boot2 .failed { display: flex; flex-direction: column; align-items: center; gap: 10px; visibility: hidden; opacity: 0; animation: boot2-late .3s 5s forwards; }
-.boot2 .failed a { display: inline-flex; align-items: center; justify-content: center; min-height: var(--tap); padding: 0 18px; border: 1px solid var(--line2); border-radius: 8px; background: var(--card2); color: var(--text); font-size: 15px; text-decoration: none; }
-.boot2 .failed a:focus-visible { outline: 2px solid var(--work); outline-offset: 2px; }
-.boot2 .failed span { max-width: 30em; color: var(--dim); }
+.boot2 .late { display: flex; flex-direction: column; align-items: center; gap: 10px; visibility: hidden; opacity: 0; animation: boot2-late .3s 5s forwards; }
+.boot2 .failed { visibility: hidden; opacity: 0; animation: boot2-late .3s 30s forwards; }
+.boot-failed .boot2 .late, .boot-failed .boot2 .failed { animation-delay: 0s; } .boot-failed .boot2 .still, .boot-failed .boot2 [role="status"] { display: none; }
+.boot2 .late a { display: inline-flex; align-items: center; justify-content: center; min-height: var(--tap); padding: 0 18px; border: 1px solid var(--line2); border-radius: 8px; background: var(--card2); color: var(--text); font-size: 15px; text-decoration: none; }
+.boot2 .late a:focus-visible { outline: 2px solid var(--work); outline-offset: 2px; }
+.boot2 .late span { max-width: 30em; color: var(--dim); }
 @keyframes boot2-late { to { visibility: visible; opacity: 1; } }
 </style>
 </head>
@@ -37,10 +42,12 @@ try { const t = localStorage.getItem("atrium-theme"); if (t === "light" || t ===
   <main class="boot2">
     <img src="/icon-loading.svg" alt="" width="96" height="96">
     <div role="status">讀取中…</div>
-    <div class="failed">
-      <a href="/app1">載入失敗，開舊畫面</a>
-      <span>新畫面的程式沒有跑起來。舊畫面的功能都還在。</span>
+    <div class="late">
+      <span class="still">還在載入…</span>
+      <a href="/app1">開舊畫面</a>
+      <span class="failed">載入失敗：新畫面的程式沒有跑起來。舊畫面的功能都還在。</span>
     </div>
+    <noscript><style>.boot2 .late, .boot2 .failed { animation-delay: 0s; } .boot2 [role="status"], .boot2 .still { display: none; }</style></noscript>
   </main>
 </div>
 <script src="/i18n.js"></script>

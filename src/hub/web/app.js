@@ -27,14 +27,15 @@ function useNow() {
  * /api/settings): a decision of the user's, which the hub takes only with their session. What it does
  * not take is said in the user's words (whyNot), and nothing is changed then.
  */
-function useTwo() {
-  const [two, setTwo] = useState({ page: null, asking: false, busy: null, cannot: null });
+function useTwo(signedOut) {
+  const [two, setTwo] = useState({ page: null, why: null, asking: false, busy: null, cannot: null });
   const put = (patch) => setTwo((t) => ({ ...t, ...patch }));
   useEffect(() => {
     let gone = false;
-    fetch("/api/settings").then(async (r) => { if (!gone) put(r.ok ? { page: (await r.json()).settings?.appPage === "new" ? "new" : "old" } : { page: "old" }); }).catch(() => { if (!gone) put({ page: "old" }); });
+    // Not read is said as not read, with why: never as "the old page", which it may not be. Read again once signed in.
+    fetch("/api/settings").then(async (r) => { if (!gone) put(r.ok ? { page: (await r.json()).settings?.appPage === "new" ? "new" : "old", why: null } : { page: null, why: r.status === 401 ? "signin" : "error" }); }).catch(() => { if (!gone) put({ page: null, why: "error" }); });
     return () => { gone = true; };
-  }, []);
+  }, [signedOut]);
   /** Asks the hub for the change; resolves to whether it was taken. */
   const change = useCallback(async (to) => {
     put({ busy: to, cannot: null });
@@ -55,14 +56,15 @@ function useTwo() {
 
 export function App({ office, views }) {
   const at = useHash(), wide = useMedia("(min-width: 1280px)"), phone = useMedia("(max-width: 760px)");
-  const [two, twoOn] = useTwo();
+
   const go = useCallback((tab) => { if (tabOf(location.hash) !== tab || location.hash.slice(1) !== tab) location.hash = tab; }, []);
   const reload = useCallback(() => location.reload(), []);
   const read = useOffice(office), [who, setWho] = useState(null);
+  const [two, twoOn] = useTwo(read.signIn);
   // The board of what the hub said, as the old page makes it.
   const board = useMemo(() => (read.state ? onTheFloor(buildBoard({ state: read.state, needs: read.needs })) : null), [read.state, read.needs]);
   // The person pressed, as the board has them now (gone from it: their panel closes).
   const person = who && board ? [...board.desk, ...board.offices.flatMap((c) => c.members), ...board.quiet.flatMap((c) => c.members)].find((m) => m.id === who) ?? null : null;
-  const on = { ...twoOn, go: (tab) => { setWho(null); go(tab); }, reload, person: (m) => setWho(m.id), closePerson: () => setWho(null) };
+  const on = { ...twoOn, go: (tab) => { setWho(null); go(tab); }, reload, retry: () => void office.retry(), person: (m) => setWho(m.id), closePerson: () => setWho(null) };
   return html`<${Shell} tab=${tabOf(at)} at=${at} wide=${wide} phone=${phone} office=${read} board=${board} person=${person} now=${useNow()} two=${two} on=${on} views=${views} />`;
 }

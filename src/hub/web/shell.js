@@ -2,7 +2,7 @@
 // above, the bar at the side, the three columns (wide) or the one column with tabs (a phone), each part
 // in a boundary of its own. A part written again is named in `views`; every other says it is not yet.
 import { html } from "./lib.js";
-import { TITLES, MOVED, shownTab, liveText } from "./place.js";
+import { TITLES, MOVED, PARTS, shownTab, liveText } from "./place.js";
 import { Icon } from "./icon.js";
 import { SideBar, TabBar } from "./nav.js";
 import { TwoBar } from "./two-bar.js";
@@ -24,6 +24,11 @@ function Part({ name, at, views, ...given }) {
   const View = MOVED.includes(name) ? views[name] : null;
   return html`<${Boundary} what=${TITLES[name]} at=${at}>${View ? html`<${View} ...${given} />` : html`<${NotYet} what=${TITLES[name]} at=${at} />`}<//>`;
 }
+/** A person's panel: their conversation once that is written again (in a boundary of its own: broken, it alone says so), else that it is not yet. */
+function Panel({ person, views }) {
+  const View = MOVED.includes("talk") ? views.talk : null, what = `${person.name} 的${View ? PARTS.talk : "面板"}`;
+  return html`<${Boundary} key=${person.id} what=${what} at="board">${View ? html`<${View} person=${person} at="board" />` : html`<div class="col-body"><${NotYet} what=${what} at="board" /></div>`}<//>`;
+}
 /** The platforms' badges, named: beside 工作中's title. */
 const Legend = () => html`<div class="legend">${["claude", "agy", "pi"].map((pf) => html`<span key=${pf}><span class=${`pf pf-${pf}`}>${PLATFORMS[pf].mark}</span>${PLATFORMS[pf].name}</span>`)}</div>`;
 
@@ -32,6 +37,7 @@ const Legend = () => html`<div class="legend">${["claude", "agy", "pi"].map((pf)
  * `office`: the office as read (office.js). `two`, `on`: the row above (two-bar.js), and `on.go(tab)`, `on.reload()`.
  * `views`: the components of the parts written again, by tab. `board`: buildBoard()'s answer for the office (null: not read).
  * `person`: the person pressed on the floor (a member of the board), whose panel takes the middle; `on.person(m)`, `on.closePerson()`.
+ * `on.retry()`: asked again after signing in (signed out, the page asks nothing by itself).
  */
 export function Shell({ tab, at, wide, phone, office, board = null, person = null, now, two, on, views = {} }) {
   const shown = shownTab(tab, wide), place = shown === tab && at ? at : shown;
@@ -48,13 +54,13 @@ export function Shell({ tab, at, wide, phone, office, board = null, person = nul
       <${SideBar} tab=${shown} wide=${wide} office=${office} go=${on.go} reload=${on.reload} />
       <section class="col floor" aria-label="主欄">
         <div class="col-head"><h2>${TITLES[shown]}</h2><${Live} office=${office} now=${now} /><${Working} board=${board} /><${Waiting} office=${office} />${shown === "board" ? html`<${Legend} />` : null}</div>
-        ${office.signIn ? html`<div class="banner" style=${{ margin: "12px" }}>這個瀏覽器還沒有登入，讀不到辦公室。<a href="/login?next=%2Fapp2">去登入</a></div>` : null}
+        ${office.signIn ? html`<div class="banner" style=${{ margin: "12px" }}>這個瀏覽器還沒有登入，讀不到辦公室。<a href="/login?next=%2Fapp2">去登入</a>，登入後回到這一頁會自己恢復，或按<button type="button" class="btn sm" onClick=${on.retry}>再試一次</button></div>` : null}
         ${office.error && !office.signIn ? html`<div class="banner" style=${{ margin: "12px" }}>${office.error}：連上後會自己更新。</div>` : null}
         <div class="col-body"><${Part} key=${shown} name=${shown} at=${place} views=${views} ...${given} /></div>
       </section>
       <section class=${`col focus${person && !wide ? " open" : ""}`} aria-label="詳情">
         ${person ? html`<div class="who-head plain"><div class="nm"><span>${person.name}</span></div><button type="button" class="btn sm" onClick=${on.closePerson}>關閉</button></div>
-          <div class="col-body"><${Boundary} what=${`${person.name} 的面板`} at="board"><${NotYet} what=${`${person.name} 的面板`} at="board" /><//></div>`
+          <${Panel} person=${person} views=${views} />`
         : wide ? html`<div class="who-head plain"><div class="nm"><span>前台</span></div><div class="meta">你和前台、各 lead</div></div>
           <div class="col-body"><${Part} name="chat" at="chat" views=${views} ...${given} /></div>` : null}
       </section>

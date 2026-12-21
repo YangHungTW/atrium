@@ -1,0 +1,314 @@
+// A person's conversation on /app2, drawn in node from the very files the page is served: each kind of
+// item, what the office sent in told from what the user typed, the parts that are a button until
+// pressed, the four ways there is nothing to read, and how the list is kept (what did not change is the
+// same object). And what the page says while it loads and while it is signed out. No browser here: the
+// nodes that stay, the scrolling and the presses are test/e2e-talk.test.ts's.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
+import { html } from "../src/hub/web/lib.js";
+import { TalkItem, OFFICE, TOOL_STATE } from "../src/hub/web/talk-item.js";
+import { Talk, TalkView, whyNone } from "../src/hub/web/talk.js";
+import { TalkStore, NO_TALK, EVERY, partKey } from "../src/hub/web/talk-store.js";
+import { Shell } from "../src/hub/web/shell.js";
+import { TwoBar } from "../src/hub/web/two-bar.js";
+import { Office, NOTHING } from "../src/hub/web/office.js";
+import { VIEWS } from "../src/hub/web/views.js";
+import { MOVED, PARTS } from "../src/hub/web/place.js";
+
+const HUB = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "hub");
+const AT = new Date(2027, 0, 15, 9, 5).getTime(), ISO = new Date(AT).toISOString();
+const TIME = `<time dateTime="${ISO}">09:05</time>`;
+const sora = { id: "sora", name: "Sora", platform: "claude" };
+const markup = (what: unknown) => renderToStaticMarkup(what as any);
+const item = (it: object, parts?: object) => markup(html`<${TalkItem} item=${{ at: AT, ...it }} name="Sora" parts=${parts} />`);
+const view = (talk: object, person: object = sora) => markup(html`<${TalkView} person=${person} talk=${{ ...NO_TALK, ...talk }} />`);
+const FOOT = '<div class="talk-foot" role="note"><span>新畫面還不能回話。要對 Sora 說話，請到舊畫面。</span><a class="btn" href="/app1#board">開舊畫面的這一頁</a></div>';
+const LOG = '<div class="talk-box"><div class="talk" role="log" aria-label="Sora 的對話">';
+
+test("each of the six kinds of item, as it is drawn", () => {
+  assert.equal(item({ id: "a.0", kind: "you", text: "只要數大箱子" }),
+    `<article class="ti you" aria-label="你說的"><div class="who"><b>你</b>${TIME}</div><div class="tx">只要數大箱子</div></article>`);
+  assert.equal(item({ id: "b.0", kind: "office", what: "task", title: "盤點庫存", text: "把箱子數一遍。", noteChars: 1234 }),
+    `<article class="ti office" aria-label="辦公室送來的交辦"><div class="who"><span class="chip">交辦</span><span class="ttl">盤點庫存</span>${TIME}</div><div class="tx">把箱子數一遍。</div><div class="fold"><button type="button" class="btn sm" aria-expanded="false">看辦公室說明（1,234 字）</button></div></article>`);
+  assert.equal(item({ id: "c.0", kind: "said", text: "有三箱。" }),
+    `<article class="ti said" aria-label="Sora 說的"><div class="who"><b>Sora</b>${TIME}</div><div class="tx">有三箱。</div></article>`);
+  assert.equal(item({ id: "d.0", kind: "tool", name: "Bash", line: "ls -la /work/shop", state: "ok", resultChars: 17 }),
+    '<div class="ti tool s-ok" role="group" aria-label="工具 Bash"><div class="tool-line"><span class="tn">Bash</span><code>ls -la /work/shop</code><span class="ts">完成</span></div><div class="fold"><button type="button" class="btn sm" aria-expanded="false">看結果（17 字）</button></div></div>');
+  assert.equal(item({ id: "e.0", kind: "compact" }), '<div class="ti compact" role="separator" aria-label="這之前的對話被壓縮過"><span>這之前的對話被壓縮過</span></div>');
+  assert.equal(item({ id: "f.0", kind: "error", text: "API Error: 529 overloaded" }), '<div class="ti error" role="group" aria-label="模型出錯"><b>模型出錯</b><span>API Error: 529 overloaded</span></div>');
+  // A tool still running has no result to ask for; one that failed says so.
+  assert.equal(item({ id: "d.1", kind: "tool", name: "Read", line: "/a/b.md", state: "running", resultChars: 0 }),
+    '<div class="ti tool s-running" role="group" aria-label="工具 Read"><div class="tool-line"><span class="tn">Read</span><code>/a/b.md</code><span class="ts">執行中</span></div></div>');
+  assert.match(item({ id: "d.2", kind: "tool", name: "Read", line: "/a/b.md", state: "error", resultChars: 20 }), /class="ti tool s-error".*<span class="ts">失敗<\/span>.*看結果（20 字）/);
+  assert.deepEqual(TOOL_STATE, { running: "執行中", ok: "完成", error: "失敗" });
+  // What a person wrote is text on the page, never markup.
+  assert.match(item({ id: "g.0", kind: "you", text: '<img src=x onerror="1"> & <b>' }), /<div class="tx">&lt;img src=x onerror=&quot;1&quot;&gt; &amp; &lt;b&gt;<\/div>/);
+});
+
+test("what the office sent in is not drawn as the user's: its kind in Chinese, and the name when there is one", () => {
+  const kinds = Object.keys(OFFICE);
+  assert.deepEqual(kinds.sort(), ["answer", "continue", "meeting", "message", "other", "question", "reply", "report", "request", "results", "task"], "every kind the hub has");
+  for (const what of kinds) {
+    const drawn = item({ id: "o.0", kind: "office", what, text: "內容", noteChars: 0 });
+    assert.match(OFFICE[what as keyof typeof OFFICE], /^[\u4e00-\u9fff]+$/, what);
+    assert.ok(drawn.startsWith(`<article class="ti office" aria-label="辦公室送來的${OFFICE[what as keyof typeof OFFICE]}"><div class="who"><span class="chip">${OFFICE[what as keyof typeof OFFICE]}</span>`), what);
+    assert.doesNotMatch(drawn, /class="ti you"|<b>你<\/b>|aria-label="你說的"/, `${what} is not the user's`);
+    assert.doesNotMatch(drawn, /class="fold"/, "no note, no button for it");
+  }
+  assert.equal(new Set(Object.values(OFFICE)).size, kinds.length, "each kind has its own word");
+  // A name in the heading (a report from Kai, a message from Mio, the manager's answer) is shown; a title too.
+  assert.match(item({ id: "o.1", kind: "office", what: "report", fromName: "Kai", text: "三箱。", noteChars: 10 }), /<span class="chip">回報<\/span><b>Kai<\/b><time/);
+  assert.match(item({ id: "o.2", kind: "office", what: "message", fromName: "Mio", text: "清單好了", noteChars: 10 }), /<span class="chip">同事訊息<\/span><b>Mio<\/b>/);
+  assert.match(item({ id: "o.3", kind: "office", what: "other", title: "Handover", fromName: "Kai", text: "x", noteChars: 0 }), /<span class="chip">辦公室訊息<\/span><b>Kai<\/b><span class="ttl">Handover<\/span>/);
+  assert.match(item({ id: "o.4", kind: "office", what: "a-kind-of-later", text: "x", noteChars: 0 }), /<span class="chip">辦公室訊息<\/span>/, "a kind it does not know is still the office's");
+  // Only its notes, no words of its own: no empty text.
+  assert.doesNotMatch(item({ id: "o.5", kind: "office", what: "other", text: "", noteChars: 300 }), /class="tx"/);
+});
+
+test("the office's notes, a tool's result and a long text are a button until pressed: their content is not on the page before", async () => {
+  const NOTE = "You are Sora, an engineer in the Atrium office.", RESULT = "box-a\nbox-b", LONG = "長".repeat(4100);
+  const items = [
+    { id: "u.0", at: AT, kind: "office", what: "task", title: "數箱子", text: "把箱子數一遍。", noteChars: NOTE.length },
+    { id: "a.1", at: AT, kind: "said", text: LONG.slice(0, 4000), textMore: 100 },
+    { id: "a.2", at: AT, kind: "tool", name: "Bash", line: "ls", state: "ok", resultChars: RESULT.length },
+  ];
+  const asked: string[] = [];
+  const answers: Record<string, object> = { note: { text: NOTE }, result: { text: RESULT, cut: 7 }, text: { text: LONG } };
+  const win = { fetch: async (path: string) => { asked.push(path); const what = /what=(\w+)/.exec(path)?.[1]; return what ? { status: 200, ok: true, json: async () => answers[what] } : { status: 200, ok: true, json: async () => ({ source: "claude", cursor: "s:1", reset: false, more: false, skipped: 0, items }) }; } };
+  const store = new TalkStore(win, "sora");
+  await store.load();
+  const page = () => view(store.now);
+  const before = page();
+  assert.deepEqual([...before.matchAll(/<button[^>]*aria-expanded="(\w+)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]]), [["false", `看辦公室說明（${NOTE.length} 字）`], ["false", "看全文（還有 100 字）"], ["false", `看結果（${RESULT.length} 字）`]]);
+  assert.ok(!before.includes(NOTE) && !before.includes("box-a") && !before.includes(LONG) && !before.includes('class="part"'), "nothing of them is in the page");
+  assert.deepEqual(asked, ["/api/person/sora/talk"], "and the hub was not asked for them");
+  // Pressed: the hub is asked for that part of that item, and it is shown where the button is.
+  await store.part("a.2", "result");
+  assert.deepEqual(asked.slice(1), ["/api/person/sora/talk/part?item=a.2&what=result"]);
+  assert.ok(page().includes('<button type="button" class="btn sm" aria-expanded="true">收起結果</button><pre class="part">box-a\nbox-b</pre><span class="fold-cut">後面還有 7 字沒有顯示。</span>'));
+  assert.ok(!page().includes(NOTE), "the others stay put away");
+  await store.part("u.0", "note");
+  assert.ok(page().includes(`<button type="button" class="btn sm" aria-expanded="true">收起辦公室說明</button><pre class="part">${NOTE}</pre>`));
+  await store.part("a.1", "text");
+  assert.ok(page().includes(`<div class="tx">${LONG}</div><div class="fold"><button type="button" class="btn sm" aria-expanded="true">收起全文</button></div>`));
+  // Pressed again: put away, its text off the page, and shown again without asking the hub a second time.
+  await store.part("a.2", "result");
+  assert.ok(!page().includes("box-a") && page().includes(`看結果（${RESULT.length} 字）`));
+  await store.part("a.2", "result");
+  assert.ok(page().includes("box-a"));
+  assert.equal(asked.length, 4);
+  // A part the hub no longer has, and a hub that does not answer: said beside the button.
+  win.fetch = async () => ({ status: 404, ok: false, json: async () => ({}) }) as any;
+  await store.part("gone.0", "result");
+  assert.deepEqual(store.now.parts[partKey("gone.0", "result")], { open: true, error: "這一段已經不在對話紀錄裡了" });
+  assert.match(item({ id: "gone.0", kind: "tool", name: "Bash", line: "ls", state: "ok", resultChars: 3 }, { result: store.now.parts[partKey("gone.0", "result")] }), /<span class="fold-err" role="alert">這一段已經不在對話紀錄裡了<\/span>/);
+  assert.match(item({ id: "w.0", kind: "tool", name: "Bash", line: "ls", state: "ok", resultChars: 3 }, { result: { open: true, loading: true } }), /<button type="button" class="btn sm" aria-expanded="true" disabled="">讀取中…<\/button><\/div>/);
+});
+
+test("nothing to read, four ways: each says why in Chinese, shows what the hub kept, and leads to the old page", () => {
+  const OLD = '<a class="btn" href="/app1#board">開舊畫面的這一頁</a>';
+  const said = new Set<string>();
+  for (const [why, person, words] of [
+    ["platform", { id: "k", name: "Kai", platform: "codex" }, /^Kai 用的是 Codex，完整對話目前只讀得到 Claude Code 的。$/],
+    ["no-session", sora, /^hub 還不知道 Sora 這場對話的編號/],
+    ["no-file", sora, /^找不到 Sora 這場對話的紀錄檔/],
+    ["unreadable", sora, /^Sora 這場對話的紀錄檔讀不出來。$/],
+  ] as const) {
+    const text = whyNone(why, person);
+    assert.match(text, words, why);
+    assert.match(text, /[\u4e00-\u9fff]/);
+    said.add(text.replace(/Kai|Sora/g, ""));
+    const summary = { turns: [{ kind: "asked", from: "user", at: AT, text: "數箱子" }, { kind: "you", at: AT, text: "只數大的" }, { kind: "answer", at: AT, text: "三箱" }, { kind: "said", at: AT, text: "好" }], more: false };
+    const page = markup(html`<${TalkView} person=${person} talk=${{ ...NO_TALK, source: "none", why, summary }} />`);
+    assert.ok(page.includes(`<div class="talk-none" role="group" aria-label="讀不到完整對話"><b>讀不到完整對話</b><span>${text}</span><span>下面是 hub 自己記下的摘要。</span>${OLD}</div>`), why);
+    // The summary the hub kept: work given (not the user's own words unless they are), what was said, the answer.
+    assert.ok(page.includes(`<article class="ti office" aria-label="交辦"><div class="who"><span class="chip">你交辦的</span>${TIME}</div><div class="tx">數箱子</div></article>`), why);
+    assert.ok(page.includes(`<article class="ti you" aria-label="你說的"><div class="who"><b>你</b>${TIME}</div><div class="tx">只數大的</div></article>`), why);
+    assert.ok(page.includes(`<b>${person.name}</b><span class="chip">回報</span>${TIME}</div><div class="tx">三箱</div>`), why);
+    assert.equal(page.match(/開舊畫面的這一頁/g)?.length, 2, "in the reason, and where one would answer");
+  }
+  assert.equal(said.size, 4, "four reasons, each its own");
+  assert.match(view({ source: "none", why: "no-file", summary: null }), /<div class="talk-note" role="status">讀取摘要中…<\/div>/);
+  assert.match(view({ source: "none", why: "no-file", summary: { turns: [], more: false } }), /hub 這邊也還沒有和 Sora 的對話。/);
+  // Read, with lines that were not understood, and with more before what is shown.
+  const read = view({ source: "claude", items: [{ id: "a.0", at: AT, kind: "you", text: "嗨" }], skipped: 3, more: true });
+  assert.ok(read.startsWith(`${LOG}<div class="talk-note">更早的對話沒有顯示，只有最近的 1 則。</div><div class="talk-note">有 3 行看不懂，已經略過。</div><article class="ti you"`));
+  assert.doesNotMatch(view({ source: "claude", items: [{ id: "a.0", at: AT, kind: "you", text: "嗨" }] }), /看不懂|更早的/);
+  // No box to type in: one line that says where to answer, with the way there. Always.
+  for (const talk of [{}, { source: "claude" }, { source: "none", why: "platform" }, { signIn: true }]) {
+    const page = view(talk);
+    assert.ok(page.endsWith(FOOT));
+    assert.doesNotMatch(page, /<textarea|<input|<form/);
+  }
+});
+
+test("while it is read nothing says failed; signed out and a hub that does not answer are said, with what to do", () => {
+  assert.equal(view({}), `${LOG}<div class="talk-note" role="status">讀取對話中…</div></div></div>${FOOT}`);
+  assert.doesNotMatch(view({}), /失敗/);
+  assert.match(view({ signIn: true }), /<div class="banner" role="alert">這個瀏覽器還沒有登入，讀不到對話。<a href="\/login\?next=%2Fapp2">去登入<\/a>，登入後回到這一頁按<button type="button" class="btn sm">再試一次<\/button><\/div>/);
+  const offline = view({ source: "claude", items: [{ id: "a.0", at: AT, kind: "you", text: "嗨" }], error: "連不到 hub" });
+  assert.match(offline, /<div class="banner" role="status">連不到 hub：連上後會自己更新。<\/div>.*<div class="tx">嗨<\/div>/, "what was read stays");
+  assert.match(view({ source: "claude", items: [] }), /這場對話還沒有內容。/);
+});
+
+/** A window for a store: what was asked, timers a test fires itself, a line of changes that can be looked at. */
+function fakeWin(answer: (path: string) => { status: number; body?: object }) {
+  const asked: string[] = [], timers: (() => void)[] = [], lines: { url: string; closed: boolean }[] = [], heard: Record<string, (() => void)[]> = {};
+  const win = {
+    asked, lines, heard,
+    fetch: async (path: string) => { asked.push(path); const a = answer(path); return { status: a.status, ok: a.status === 200, json: async () => a.body ?? {} }; },
+    setInterval: (fn: () => void) => timers.push(fn), clearInterval: () => {}, setTimeout: (fn: () => void) => { fn(); return 1; },
+    document: { hidden: false, addEventListener() {}, removeEventListener() {} },
+    addEventListener: (name: string, fn: () => void) => { (heard[name] ??= []).push(fn); }, removeEventListener() {},
+    EventSource: class { url: string; closed = false; onerror: unknown; constructor(url: string) { this.url = url; lines.push(this); } addEventListener() {} close() { this.closed = true; } },
+    tick: async (times = 1) => { for (let i = 0; i < times; i++) { for (const fn of timers) fn(); await new Promise((r) => setTimeout(r, 0)); } },
+  };
+  return win;
+}
+
+test("kept up to date every 2 s with the cursor: only what is new is asked for, and what did not change is the very same object", async () => {
+  assert.equal(EVERY, 2000);
+  const a = { id: "a.0", at: AT, kind: "you", text: "數箱子" }, tool = { id: "b.1", at: AT, kind: "tool", name: "Bash", line: "ls", state: "running", resultChars: 0 };
+  let next: object = { source: "claude", cursor: "s:10", reset: false, more: false, skipped: 0, items: [a, tool] };
+  const win = fakeWin(() => ({ status: 200, body: next }));
+  const store = new TalkStore(win, "so ra");
+  let heard = 0;
+  store.subscribe(() => heard++);
+  assert.equal(store.snapshot(), NO_TALK);
+  const stop = store.start();
+  await win.tick(0); await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(win.asked, ["/api/person/so%20ra/talk"]);
+  assert.deepEqual([store.now.source, store.now.items], ["claude", [a, tool]]);
+  // Nothing new: the same list, the very same array (nothing is drawn again).
+  next = { source: "claude", cursor: "s:10", reset: false, more: false, skipped: 0, items: [] };
+  const first = store.now.items;
+  await win.tick();
+  assert.deepEqual(win.asked[1], "/api/person/so%20ra/talk?after=s%3A10");
+  assert.equal(store.now.items, first);
+  // The tool's result came, and one more thing was said: the tool's item is another in its own place, the new one last, the first untouched.
+  const done = { ...tool, state: "ok", resultChars: 5 }, c = { id: "c.0", at: AT, kind: "said", text: "有三箱" };
+  next = { source: "claude", cursor: "s:20", reset: false, more: false, skipped: 0, items: [done, c] };
+  await win.tick();
+  assert.deepEqual(store.now.items, [a, done, c]);
+  assert.equal(store.now.items[0], first[0], "what did not change is the same object");
+  assert.equal(win.asked.at(-1), "/api/person/so%20ra/talk?after=s%3A10");
+  // The hub says to start over (another conversation, a record cut short): what is held is replaced.
+  next = { source: "claude", cursor: "t:5", reset: true, more: true, skipped: 2, items: [c] };
+  await win.tick();
+  assert.deepEqual([store.now.items, store.now.more, store.now.skipped], [[c], true, 2]);
+  // A page that is not looked at asks nothing.
+  win.document.hidden = true;
+  const n = win.asked.length;
+  await win.tick(3);
+  assert.equal(win.asked.length, n);
+  win.document.hidden = false;
+  // No record: the summary the hub kept is fetched in its place.
+  next = { source: "none", why: "no-file", cursor: "", reset: true, more: false, skipped: 0, items: [] };
+  win.fetch = (async (path: string) => { win.asked.push(path); return { status: 200, ok: true, json: async () => (path.includes("/talk") ? next : { turns: [{ kind: "you", at: AT, text: "嗨" }], more: false }) }; }) as any;
+  await win.tick();
+  assert.deepEqual([store.now.source, store.now.why, store.now.items, store.now.summary], ["none", "no-file", [], { turns: [{ kind: "you", at: AT, text: "嗨" }], more: false }]);
+  assert.equal(win.asked.at(-1), "/api/person/so%20ra");
+  // Signed out: said, and not asked again by itself; 再試一次 asks once.
+  win.fetch = (async (path: string) => { win.asked.push(path); return { status: 401, ok: false, json: async () => ({}) }; }) as any;
+  await win.tick();
+  assert.equal(store.now.signIn, true);
+  const m = win.asked.length;
+  await win.tick(5);
+  assert.equal(win.asked.length, m, "no asking every 2 s while signed out");
+  await store.retry();
+  assert.equal(win.asked.length, m + 1);
+  // The memo of an item: drawn again only when the item or its own parts are others.
+  const same = (TalkItem as any).compare;
+  assert.equal(same({ item: a, name: "Sora", parts: {} }, { item: a, name: "Sora", parts: {} }), true);
+  assert.equal(same({ item: tool, name: "Sora", parts: {} }, { item: done, name: "Sora", parts: {} }), false);
+  assert.equal(same({ item: a, name: "Sora", parts: {} }, { item: a, name: "Sora", parts: { text: { open: true } } }), false);
+  stop();
+});
+
+test("before the page's program runs: reading, then a way to the old page that does not say failed; failed only when it did, or after 30 s", () => {
+  const page = readFileSync(join(HUB, "app2.html"), "utf8");
+  const boot = /<main class="boot2">([\s\S]*?)<\/main>/.exec(page)![1];
+  assert.match(boot, /<div role="status">讀取中…<\/div>\s*<div class="late">\s*<span class="still">還在載入…<\/span>\s*<a href="\/app1">開舊畫面<\/a>\s*<span class="failed">載入失敗：新畫面的程式沒有跑起來。舊畫面的功能都還在。<\/span>\s*<\/div>/);
+  // The word is in one place only, which is not the link, and which a style keeps out of sight for 30 s.
+  assert.equal(page.match(/失敗/g)?.length, 1);
+  assert.doesNotMatch(/<a [^>]*>[^<]*<\/a>/.exec(boot)![0], /失敗/);
+  assert.match(page, /\.boot2 \.late \{[^}]*visibility: hidden;[^}]*animation: boot2-late \.3s 5s forwards; \}/, "the link to the old page after 5 s");
+  assert.match(page, /\.boot2 \.failed \{ visibility: hidden; opacity: 0; animation: boot2-late \.3s 30s forwards; \}/, "that it failed, only after 30 s");
+  // When the program really did not load or broke, the script in the head says so at once.
+  assert.match(page, /addEventListener\("error", \(e\) => \{ if \(\(e\.target === window \|\| e\.target\?\.tagName === "SCRIPT"\) && document\.querySelector\("\.boot2"\)\) document\.documentElement\.classList\.add\("boot-failed"\); \}, true\);/);
+  assert.match(page, /\.boot-failed \.boot2 \.late, \.boot-failed \.boot2 \.failed \{ animation-delay: 0s; \}/);
+  // With no script at all the link is there at once.
+  assert.match(boot, /<noscript><style>\.boot2 \.late, \.boot2 \.failed \{ animation-delay: 0s; \}/);
+});
+
+test("signed out: the row above says why it cannot say which page /app is, and the office is asked nothing again until asked to", async () => {
+  const on = { go() {}, reload() {}, ask() {}, cancel() {}, toNew() {}, toOld() {}, retry() {} };
+  const bar = (two: object) => markup(html`<${TwoBar} two=${{ page: null, why: null, asking: false, busy: null, cannot: null, ...two }} on=${on} at="board" />`);
+  const out = bar({ why: "signin" });
+  assert.match(out, /<span class="is">還沒登入，所以讀不到 \/app 開的是哪個畫面。<a href="\/login\?next=%2Fapp2">去登入<\/a>，登入後回到這一頁。<\/span>/);
+  assert.doesNotMatch(out, /現在開的是|舊畫面<\/b>/, "it does not say /app is the old page: it does not know");
+  assert.match(out, /<button type="button" class="btn sm" disabled="">把 \/app 換成新畫面<\/button>/);
+  assert.match(bar({ why: "error" }), /hub 沒有回答，所以讀不到 \/app 開的是哪個畫面。/);
+  assert.match(bar({ page: "old" }), /\/app 現在開的是：<b>舊畫面<\/b>/);
+  // In the page: why the office cannot be read, and 再試一次.
+  const shell = markup(html`<${Shell} tab="board" at="" wide=${true} phone=${false} office=${{ ...NOTHING, signIn: true }} now=${AT} two=${{ page: null, why: "signin", asking: false, busy: null, cannot: null }} on=${on} views=${VIEWS} />`);
+  assert.match(shell, /這個瀏覽器還沒有登入，讀不到辦公室。<a href="\/login\?next=%2Fapp2">去登入<\/a>，登入後回到這一頁會自己恢復，或按<button type="button" class="btn sm">再試一次<\/button>/);
+  // The office: a 401 ends the line of changes and the asking every few seconds.
+  let status = 401;
+  const win = fakeWin((path) => ({ status, body: path === "/api/state" ? { employees: [] } : {} }));
+  const office = new Office(win);
+  const stop = office.start();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual([office.now.signIn, office.now.live], [true, false]);
+  assert.deepEqual(win.lines.map((l) => [l.url, l.closed]), [["/api/live", true]], "the line is closed, not left to try again");
+  const asked = win.asked.length;
+  assert.equal(asked, 3);
+  const realNow = Date.now;
+  try {
+    // An hour of the clock's ticks: nothing is asked.
+    let now = realNow();
+    Date.now = () => now;
+    for (let i = 0; i < 60; i++) { now += 60_000; await win.tick(); }
+    assert.equal(win.asked.length, asked, "no round every 3 s while signed out");
+    // Come back to the page still signed out: asked once, and no more.
+    for (const fn of win.heard.focus ?? []) fn();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(win.asked.length, asked + 3);
+    assert.equal(win.lines.length, 1);
+    // Signed in meanwhile: 再試一次 (or coming back) reads the office, and the line of changes is taken up again.
+    status = 200;
+    await office.retry();
+    assert.deepEqual([office.now.signIn, office.now.state], [false, { employees: [] }]);
+    assert.deepEqual(win.lines.map((l) => l.closed), [true, false]);
+    const then = win.asked.length;
+    now += 60_000; await win.tick();
+    assert.equal(win.asked.length, then + 3, "and it asks by itself again");
+  } finally { Date.now = realNow; stop(); }
+});
+
+test("in the frame: the conversation is its own part, in a boundary of its own; the new files are under the pages' rules", () => {
+  assert.ok(MOVED.includes("talk") && !MOVED.includes("person"), "the conversation is moved; the terminal's panel is not");
+  assert.equal(PARTS.talk, "個人對話");
+  assert.equal(VIEWS.talk, Talk);
+  const shell = readFileSync(join(HUB, "web", "shell.js"), "utf8");
+  assert.match(shell, /function Panel\(\{ person, views \}\) \{[\s\S]*?<\$\{Boundary\} key=\$\{person\.id\} what=\$\{what\} at="board">\$\{View \? html`<\$\{View\} person=\$\{person\} at="board" \/>`/);
+  // Broken, that part alone says so (the words are boundary.js's, as for every part).
+  const on = { go() {}, reload() {}, ask() {}, cancel() {}, toNew() {}, toOld() {}, retry() {}, person() {}, closePerson() {} };
+  const frame = markup(html`<${Shell} tab="board" at="" wide=${true} phone=${false} office=${{ ...NOTHING, state: {}, lastOk: AT }} person=${sora} now=${AT} two=${{ page: "old", asking: false, busy: null, cannot: null }} on=${on} views=${VIEWS} />`);
+  assert.match(frame, /<section class="col focus" aria-label="詳情"><div class="who-head plain"><div class="nm"><span>Sora<\/span><\/div><button type="button" class="btn sm">關閉<\/button><\/div>\s*<div class="talk-box"><div class="talk" role="log" aria-label="Sora 的對話">/);
+  // The two rules every page's files are held to (test/connect-page.test.ts, test/i18n.test.ts) read the whole folder: the new files are in it, and keep them.
+  const web = readdirSync(join(HUB, "web")).filter((f) => f.endsWith(".js"));
+  for (const f of ["talk.js", "talk-item.js", "talk-store.js"]) {
+    assert.ok(web.includes(f), f);
+    const code = readFileSync(join(HUB, "web", f), "utf8");
+    assert.doesNotMatch(code, /\.innerHTML\s*=|innerHTML|outerHTML|insertAdjacentHTML|document\.write|dangerouslySetInnerHTML/, f);
+    assert.doesNotMatch(code, /\b(confirm|alert|prompt)\(/, f);
+    assert.deepEqual([...code.matchAll(/from "([^"]*vendor\/react[^"]*)"/g)], [], `${f}: React comes through lib.js`);
+    assert.match(code, /from "\.\/lib\.js"/, f);
+  }
+  for (const rule of ["connect-page.test.ts", "i18n.test.ts"]) assert.match(readFileSync(join(HUB, "..", "..", "test", rule), "utf8"), /readdirSync\((fileURLToPath\()?new URL\("\.\.\/src\/hub\/web\/", import\.meta\.url\)\)?\)\.filter\(\(f\) => f\.endsWith\("\.js"\)\)/, rule);
+});

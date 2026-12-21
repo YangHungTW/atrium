@@ -141,7 +141,8 @@ test("/app2: the new page with its files' versions in an import map, the page's 
   assert.equal(r.headers["content-security-policy"], PAGE_CSP);
   assert.equal(r.headers["cache-control"], "no-store");
   assert.equal(page, app2Page());
-  assert.match(page, /<a href="\/app1">載入失敗，開舊畫面<\/a>/);
+  // The way to the old page says nothing of failing: the program may still be on its way (test/web-talk.test.ts).
+  assert.match(page, /<a href="\/app1">開舊畫面<\/a>/);
   assert.match(page, /role="status">讀取中…</);
   assert.match(page, /<html lang="zh-Hant">/);
   assert.match(page, /href="\/ui\/theme\.css\?v=[0-9a-f]{10}"/);

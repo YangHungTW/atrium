@@ -14,7 +14,7 @@ import { NotYet } from "../src/hub/web/not-yet.js";
 import { Boundary, Broke } from "../src/hub/web/boundary.js";
 import { TwoBar, askText } from "../src/hub/web/two-bar.js";
 import { Office, NOTHING } from "../src/hub/web/office.js";
-import { TABS, TITLES, MOVED, tabOf, shownTab, sideTabs, oldPage, countOf, liveText, whyNot } from "../src/hub/web/place.js";
+import { TABS, TITLES, MOVED, PARTS, tabOf, shownTab, sideTabs, oldPage, countOf, liveText, whyNot } from "../src/hub/web/place.js";
 
 const HUB = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "hub");
 const NOW = 1_800_000_000_000;
@@ -103,7 +103,7 @@ test("the row above: this is the new page, which page /app is, the way back; cha
   const asking = bar({ asking: true });
   assert.ok(asking.includes(`<div class="ask" role="group" aria-label="確認換成新畫面"><span>${askText()}</span><button type="button" class="btn sm primary">確定換成新畫面</button><button type="button" class="btn sm">先不要</button></div>`));
   assert.match(askText(), /隨時可以按「回舊畫面」換回來/);
-  assert.match(askText(), MOVED.length ? new RegExp(`現在只搬了${MOVED.map((t) => `「${TITLES[t]}」`).join("、")}`) : /現在還沒有分頁搬完，「工作中」正在搬/);
+  assert.match(askText(), MOVED.length ? new RegExp(`現在只搬了${MOVED.map((t) => `「${(TITLES as any)[t] ?? (PARTS as any)[t]}」`).join("、")}`) : /現在還沒有分頁搬完，「工作中」正在搬/);
   // Not taken: why and what to do, beside the buttons, with a way to the old page that changes nothing.
   for (const status of [0, 401, 403, 500]) {
     const said = bar({ cannot: whyNot(status) });
@@ -176,9 +176,10 @@ test("the new page's files keep the pages' rules: no markup put in as a string, 
   assert.match(page, /<script src="\/i18n\.js"><\/script>\n<script type="module" src="\/web\/main\.js"><\/script>\n<\/body>/);
   assert.equal(page.match(/<script/g)?.length, 3, "the theme, the translations, and the one line that starts the page");
   assert.ok(page.split("\n").length < 60, "the page stays thin");
-  // The way to the old page that needs no script: in the page itself, shown by a style after a few seconds.
-  assert.match(page, /<div class="failed">\s*<a href="\/app1">載入失敗，開舊畫面<\/a>/);
-  assert.match(page, /\.boot2 \.failed \{[^}]*visibility: hidden;[^}]*animation: boot2-late \.3s 5s forwards; \}/);
+  // The way to the old page that needs no script: in the page itself, shown by a style after a few seconds; it does not say
+  // failed, which is said only when it did or much later (test/web-talk.test.ts has the whole of it).
+  assert.match(page, /<div class="late">\s*<span class="still">還在載入…<\/span>\s*<a href="\/app1">開舊畫面<\/a>/);
+  assert.match(page, /\.boot2 \.late \{[^}]*visibility: hidden;[^}]*animation: boot2-late \.3s 5s forwards; \}/);
   assert.match(page, /@keyframes boot2-late \{ to \{ visibility: visible; opacity: 1; \} \}/);
   // The old page's files are not the new page's to change, and do not know of it.
   for (const f of ["app.html", ...readdirSync(join(HUB, "ui")).map((f) => `ui/${f}`)]) assert.doesNotMatch(readFileSync(join(HUB, f), "utf8"), /\/web\/|app2/, f);

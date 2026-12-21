@@ -143,8 +143,8 @@ test("what the hub says changed is what the page draws: another state, another b
   assert.doesNotMatch(draw(HUB, {}, { needs: [{ id: "n1" }] }), /件事等你決定/);
 });
 
-test("in the frame: 工作中 is written again, with how many work and the platforms beside its title; a person pressed has no panel yet and says so", () => {
-  assert.deepEqual(MOVED, ["board"]);
+test("in the frame: 工作中 is written again, with how many work and the platforms beside its title; a person pressed opens their conversation in the middle", () => {
+  assert.deepEqual(MOVED, ["board", "talk"]);
   assert.equal(VIEWS.board, Board);
   const two = { page: "old", asking: false, busy: null, cannot: null }, on = { go() {}, reload() {}, ask() {}, cancel() {}, toNew() {}, toOld() {}, person() {}, closePerson() {} };
   const b = boardOf(HUB), shell = (props: object) => markup(html`<${Shell} tab="board" at="" wide=${true} phone=${false} office=${office(HUB, { needs: [{ id: "n1" }] })} board=${b} now=${NOW} two=${two} on=${on} views=${VIEWS} ...${props} />`);
@@ -158,18 +158,20 @@ test("in the frame: 工作中 is written again, with how many work and the platf
   assert.doesNotMatch(page, /aria-label="工作中還沒搬到新畫面"/);
   for (const what of ["前台", "待辦", "回報"]) assert.ok(page.includes(`aria-label="${what}還沒搬到新畫面"`), what);
   assert.doesNotMatch(shell({ tab: "plan", at: "plan" }), /class="legend"|data-id="ines"/);
-  // A person pressed: their panel is not written again; it says so in the middle, with the way to the old page and a way to close it.
+  // A person pressed: their conversation takes the middle (test/web-talk.test.ts), with a way to close it. Before the hub has answered it says it is reading.
   const mio = b.offices[0].members.find((m: any) => m.name === "Mio");
   const wide = shell({ person: mio });
-  assert.match(wide, /<section class="col focus" aria-label="詳情"><div class="who-head plain"><div class="nm"><span>Mio<\/span><\/div><button type="button" class="btn sm">關閉<\/button><\/div>\s*<div class="col-body"><div class="notyet" role="group" aria-label="Mio 的面板還沒搬到新畫面"><b>這一頁還沒搬到新畫面<\/b><span>「Mio 的面板」還在舊畫面裡，功能都和原來一樣。<\/span><a class="btn" href="\/app1#board">開舊畫面的這一頁<\/a><\/div><\/div><\/section>/);
+  assert.match(wide, /<section class="col focus" aria-label="詳情"><div class="who-head plain"><div class="nm"><span>Mio<\/span><\/div><button type="button" class="btn sm">關閉<\/button><\/div>\s*<div class="talk-box"><div class="talk" role="log" aria-label="Mio 的對話"><div class="talk-note" role="status">讀取對話中…<\/div><\/div><\/div>/);
+  // A frame given no component for it says it is not written again, as every part does.
+  assert.match(shell({ person: mio, views: { board: Board } }), /<div class="col-body"><div class="notyet" role="group" aria-label="Mio 的面板還沒搬到新畫面"><b>這一頁還沒搬到新畫面<\/b><span>「Mio 的面板」還在舊畫面裡，功能都和原來一樣。<\/span><a class="btn" href="\/app1#board">開舊畫面的這一頁<\/a><\/div><\/div>/);
   assert.doesNotMatch(wide, /aria-label="前台還沒搬到新畫面"/);
   // Narrower, the middle is a sheet over the page: open with the person, the page behind it shaded.
   const narrow = shell({ person: mio, wide: false });
   assert.match(narrow, /<div class="scrim open"><\/div>/);
   assert.match(narrow, /<section class="col focus open" aria-label="詳情"><div class="who-head plain"><div class="nm"><span>Mio<\/span>/);
   assert.match(shell({ wide: false }), /<div class="scrim"><\/div>.*<section class="col focus" aria-label="詳情"><\/section>/s);
-  // What changing /app over says is moved is this tab.
-  assert.match(askText(), /^現在只搬了「工作中」，其他分頁會請你開舊畫面的那一頁。/);
+  // What changing /app over says is moved: this tab, and a person's conversation.
+  assert.match(askText(), /^現在只搬了「工作中」、「個人對話」，其他分頁會請你開舊畫面的那一頁。/);
 });
 
 test("the board is the shared one's, and the old page's own files are as they were", () => {
