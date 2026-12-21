@@ -9,6 +9,7 @@ import { html, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSync
 import { MOVED, PARTS, oldPage } from "./place.js";
 import { Boundary } from "./boundary.js";
 import { TalkItem, timeOf } from "./talk-item.js";
+import { TalkEntry } from "./talk-card.js";
 import { partKey, useTalk } from "./talk-store.js";
 import { SayStore, NOTHING_SAID, ofTurns } from "./say-store.js";
 import { SayBox, SayBroke, SaidRows, whyNoSay } from "./say.js";
@@ -42,7 +43,7 @@ function Summary({ summary, name }) {
  */
 export function TalkView({ person, talk, on = {}, at = "board", box, scrolled, say = {} }) {
   const name = person.name, old = html`<a class="btn" href=${oldPage(at)}>開舊畫面的這一頁</a>`;
-  const rows = say.rows ?? NOTHING_SAID.rows, speaks = MOVED.includes("say");
+  const rows = say.rows ?? NOTHING_SAID.rows, speaks = MOVED.includes("say"), Each = MOVED.includes("cards") ? TalkEntry : TalkItem;
   const partsOf = (id) => ({ text: talk.parts[partKey(id, "text")], note: talk.parts[partKey(id, "note")], result: talk.parts[partKey(id, "result")] });
   return html`<div class="talk-box" ref=${box} onScroll=${scrolled}><div class="talk" role="log" aria-label=${`${name} 的對話`}>
     ${talk.signIn ? html`<div class="banner" role="alert">這個瀏覽器還沒有登入，讀不到對話。<a href="/login?next=%2Fapp2">去登入</a>，登入後回到這一頁按<button type="button" class="btn sm" onClick=${on.retry}>再試一次</button></div>` : null}
@@ -55,7 +56,7 @@ export function TalkView({ person, talk, on = {}, at = "board", box, scrolled, s
     ${talk.source === "claude" && talk.more ? html`<div class="talk-note">更早的對話沒有顯示，只有最近的 ${talk.items.length} 則。</div>` : null}
     ${talk.source === "claude" && talk.skipped ? html`<div class="talk-note">有 ${talk.skipped} 行看不懂，已經略過。</div>` : null}
     ${talk.source === "claude" && !talk.items.length ? html`<div class="talk-note">這場對話還沒有內容。</div>` : null}
-    ${talk.source === "claude" ? talk.items.map((item) => html`<${TalkItem} key=${item.id} item=${item} name=${name} parts=${partsOf(item.id)} open=${on.part} />`) : null}
+    ${talk.source === "claude" ? talk.items.map((item) => html`<${Each} key=${item.id} item=${item} name=${name} parts=${partsOf(item.id)} open=${on.part} />`) : null}
     ${speaks ? html`<${SaidRows} rows=${rows} person=${person} on=${say.on} at=${at} />` : null}
   </div></div>
   ${speaks ? html`<${Boundary} what=${`${name} 的${PARTS.say}`} at=${at} instead=${(_, again) => html`<${SayBroke} name=${name} at=${at} again=${again} />`}>

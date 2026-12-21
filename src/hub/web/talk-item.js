@@ -2,7 +2,8 @@
 // else: what the user typed, what the office sent in (never drawn as the user's), what they said, a
 // tool they used as one line, where the conversation was made shorter, an error of the model's. What is
 // long, the office's notes and a tool's result are a button until pressed: their text is not on the
-// page before (the hub is asked for it then).
+// page before (the hub is asked for it then). With "cards" in MOVED (place.js) a message between people is
+// talk-card.js's instead, which draws its text and its buttons with what is here.
 import { html, memo } from "./lib.js";
 
 /** What the office sent in, by its kind, in the user's words. */
@@ -20,14 +21,14 @@ export const TOOL_STATE = { running: "執行中", ok: "完成", error: "失敗" 
 const two = (n) => String(n).padStart(2, "0");
 /** The time of day of `at` (ms), as the reader's clock has it. */
 export const timeOf = (at) => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
-const When = ({ at }) => (at ? html`<time dateTime=${new Date(at).toISOString()}>${timeOf(at)}</time>` : null);
-const count = (n) => Number(n).toLocaleString("en-US");
+export const When = ({ at }) => (at ? html`<time dateTime=${new Date(at).toISOString()}>${timeOf(at)}</time>` : null);
+export const count = (n) => Number(n).toLocaleString("en-US");
 
 /**
  * A part kept back until asked for. `p`: what the store has of it (undefined: never pressed).
  * `show`, `hide`: the button's words. Its text is in the page only while it is open.
  */
-function Fold({ p, show, hide, press }) {
+export function Fold({ p, show, hide, press }) {
   const open = !!p?.open;
   return html`<div class="fold">
     <button type="button" class="btn sm" aria-expanded=${open ? "true" : "false"} disabled=${!!p?.loading} onClick=${press}>${p?.loading ? "讀取中…" : open && p?.text != null ? hide : show}</button>
@@ -37,7 +38,7 @@ function Fold({ p, show, hide, press }) {
   </div>`;
 }
 /** A text, and when the hub kept some of it back, the button that fetches all of it in its place. */
-function Text({ item, p, press }) {
+export function Text({ item, p, press }) {
   const full = p?.open && p.text != null;
   return html`<div class="tx">${full ? p.text : item.text}</div>
     ${item.textMore ? html`<div class="fold">
@@ -51,7 +52,7 @@ function Text({ item, p, press }) {
  * `item`: one of the hub's six kinds. `name`: whose conversation it is. `parts`: what was fetched of
  * this item, { text, note, result } (each as talk-store.js keeps it). `open(id, what)`: a part pressed.
  */
-function Item({ item, name, parts = {}, open }) {
+export function Item({ item, name, parts = {}, open }) {
   const press = (what) => () => open?.(item.id, what);
   if (item.kind === "you") return html`<article class="ti you" aria-label="你說的">
     <div class="who"><b>你</b><${When} at=${item.at} /></div><${Text} item=${item} p=${parts.text} press=${press("text")} />
@@ -74,4 +75,5 @@ function Item({ item, name, parts = {}, open }) {
   return null;
 }
 /** Drawn again only when its own item or its own parts are others: every other item's nodes stay as they are. */
-export const TalkItem = memo(Item, (a, b) => a.item === b.item && a.name === b.name && a.open === b.open && a.parts?.text === b.parts?.text && a.parts?.note === b.parts?.note && a.parts?.result === b.parts?.result);
+export const sameItem = (a, b) => a.item === b.item && a.name === b.name && a.open === b.open && a.parts?.text === b.parts?.text && a.parts?.note === b.parts?.note && a.parts?.result === b.parts?.result;
+export const TalkItem = memo(Item, sameItem);

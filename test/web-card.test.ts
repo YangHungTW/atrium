@@ -1,6 +1,7 @@
 // Which things of a person's conversation are a message between people, and from whom to whom
 // (src/hub/web/card.js): read in node from the very file the page is served, from items as the hub
-// gives them (src/hub/talk.ts). Nothing is drawn here.
+// gives them (src/hub/talk.ts). And how such a message is drawn as a card (talk-card.js), what stays as
+// it was, and the page without "cards" in MOVED. The nodes that stay and a card that breaks are a browser's to show.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -8,7 +9,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cardOf, SENDS, SENT_STATE, OFFICE_TOOL, OFFICE_NAME, LEAD, YOU } from "../src/hub/web/card.js";
 import { OFFICE, HEADINGS } from "../src/hub/web/talk-item.js";
-import { TalkStore } from "../src/hub/web/talk-store.js";
+import { TalkStore, NO_TALK } from "../src/hub/web/talk-store.js";
+import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
+import { html } from "../src/hub/web/lib.js";
+import { TalkItem, sameItem } from "../src/hub/web/talk-item.js";
+import { TalkEntry, TalkCard, CardBroke } from "../src/hub/web/talk-card.js";
+import { TalkView } from "../src/hub/web/talk.js";
+import { MOVED, PARTS } from "../src/hub/web/place.js";
 import { fromOffice } from "../src/hub/talk.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -86,7 +93,7 @@ test("the fifteen tools of the office that hand words to someone, each: whom it 
     // The line is whom it is for.
     send_message: ["Mio", went("Mio", "同事訊息")],
     assign_task: ["Mio", went("Mio", "交辦")],
-    ask_office: ["Market", went("Market", "給別的辦公室的要求")],
+    ask_office: ["Market", went("Market", "跨辦公室的要求")],
     give_to_team: ["shop", went("shop", "轉交給團隊")],
     give_to_post: ["Mail", went("Mail", "轉交給崗位")],
     // The line is how it begins.
@@ -101,7 +108,7 @@ test("the fifteen tools of the office that hand words to someone, each: whom it 
     submit_plan: ["盤點庫存", went("你", "計畫", { title: "盤點庫存" })],
     // The line is a number that says nothing to a reader: it is nowhere in what comes back.
     answer_question: ["q-3f9a1c77", went("提問的人", "回答")],
-    reply_office: ["r-77c1a9f3", went("提出要求的辦公室", "給別的辦公室的回覆")],
+    reply_office: ["r-77c1a9f3", went("提出要求的辦公室", "跨辦公室的回覆")],
   };
   assert.equal(SENDS.size, 15);
   assert.deepEqual(Object.keys(cases).sort(), [...SENDS.keys()].sort());
@@ -180,4 +187,136 @@ test("card.js as a page's file: nothing of the browser's, no rule that could try
   assert.deepEqual([...src.matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1]), ["./talk-item.js"]);
   assert.equal(LEAD, "負責人");
   assert.equal(YOU, "你");
+});
+
+// ---- drawn (talk-card.js) ----
+const ISO = new Date(AT).toISOString(), TIME = `<time dateTime="${ISO}">09:05</time>`;
+const markup = (what: unknown) => renderToStaticMarkup(what as any);
+const entry = (it: object, parts?: object) => markup(html`<${TalkEntry} item=${{ at: AT, ...it }} name="Sora" parts=${parts} />`);
+const plain = (it: object, parts?: object) => markup(html`<${TalkItem} item=${{ at: AT, ...it }} name="Sora" parts=${parts} />`);
+const sora = { id: "sora", name: "Sora", platform: "claude" };
+const view = (talk: object) => markup(html`<${TalkView} person=${sora} talk=${{ ...NO_TALK, ...talk }} />`);
+const head = (from: string, to: string, kind: string, title = "") => `<div class="who"><span class="ft"><b>${from}</b><span class="arrow" aria-hidden="true">→</span><b>${to}</b></span><span class="chip">${kind}</span>${title ? `<span class="ttl">${title}</span>` : ""}${TIME}</div>`;
+const fold = (words: string) => `<div class="fold"><button type="button" class="btn sm" aria-expanded="false">${words}</button></div>`;
+const EVERY = [
+  { id: "y.0", kind: "you", text: "只要數大箱子" },
+  { id: "q.0", kind: "office", what: "question", fromName: "Mio", text: "小箱子要數嗎？", noteChars: 40 },
+  { id: "r.0", kind: "office", what: "report", fromName: "Mio", text: "三箱。", noteChars: 0 },
+  { id: "s.0", kind: "said", text: "有三箱。" },
+  { id: "t.0", kind: "tool", name: "Bash", line: "ls -la /work/shop", state: "ok", resultChars: 17 },
+  { id: "m.0", kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 17 },
+  { id: "c.0", kind: "compact" },
+  { id: "e.0", kind: "error", text: "API Error: 529" },
+].map((i) => ({ at: AT, ...i }));
+
+test("the three cards as they are drawn: the first line is from → to, the kind, the time; its name says from whom to whom", () => {
+  // From someone: their name, their words, the office's notes a button.
+  assert.equal(entry({ id: "q.0", kind: "office", what: "question", fromName: "Mio", text: "小箱子要數嗎？", noteChars: 1234 }),
+    `<article class="ti card c-in" aria-label="Mio 給 Sora 的提問">${head("Mio", "Sora", "提問")}<div class="tx">小箱子要數嗎？</div>${fold("看辦公室說明（1,234 字）")}</article>`);
+  assert.equal(entry({ id: "b.0", kind: "office", what: "task", title: "盤點庫存", text: "把箱子數一遍。", noteChars: 0 }),
+    `<article class="ti card c-in" aria-label="辦公室 給 Sora 的交辦">${head("辦公室", "Sora", "交辦", "盤點庫存")}<div class="tx">把箱子數一遍。</div></article>`);
+  // Passed on by the office.
+  assert.equal(entry({ id: "r.0", kind: "office", what: "report", fromName: "Mio", text: "三箱。", noteChars: 0 }),
+    `<article class="ti card c-relay" aria-label="Mio 給 Sora 的回報">${head("Mio", "Sora", "回報")}<div class="tx">三箱。</div></article>`);
+  // Only its notes, no words of its own: no empty text.
+  assert.equal(entry({ id: "o.5", kind: "office", what: "other", text: "", noteChars: 300 }),
+    `<article class="ti card c-relay" aria-label="辦公室 給 Sora 的辦公室訊息">${head("辦公室", "Sora", "辦公室訊息")}${fold("看辦公室說明（300 字）")}</article>`);
+  // Sent by this person: whom it is for; what is not here is said, and that the tool answered (not that it arrived).
+  assert.equal(entry({ id: "m.0", kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: 17 }),
+    `<article class="ti card c-out s-ok" aria-label="Sora 給 Mio 的同事訊息">${head("Sora", "Mio", "同事訊息")}<div class="card-more">內文不在這裡，完整內容在 Sora 的終端機。</div><div class="card-state">工具已回覆</div>${fold("看工具回覆（17 字）")}</article>`);
+  // Its one line, said to be one line; while it runs there is no answer to look at.
+  assert.equal(entry({ id: "m.1", kind: "tool", name: "mcp__office__ask_manager", line: "要數小箱子嗎？", state: "running", resultChars: 0 }),
+    `<article class="ti card c-out s-running" aria-label="Sora 給 負責人 的提問">${head("Sora", "負責人", "提問")}<div class="tx">要數小箱子嗎？</div><div class="card-more">只有開頭一行，完整內容在 Sora 的終端機。</div><div class="card-state">送出中…</div></article>`);
+  assert.equal(entry({ id: "m.2", kind: "tool", name: "mcp__office__submit_plan", line: "盤點庫存", state: "error", resultChars: 9 }),
+    `<article class="ti card c-out s-error" aria-label="Sora 給 你 的計畫">${head("Sora", "你", "計畫", "盤點庫存")}<div class="card-more">內文不在這裡，完整內容在 Sora 的終端機。</div><div class="card-state">工具出錯，沒有送出</div>${fold("看工具回覆（9 字）")}</article>`);
+  // A number is nowhere on the card.
+  assert.ok(!entry({ id: "m.3", kind: "tool", name: "mcp__office__answer_question", line: "q-3f9a1c77", state: "ok", resultChars: 2 }).includes("q-3f9a1c77"));
+  // The three are told apart by more than their look: the name and the first line say it; the classes differ too.
+  const kinds = [entry(EVERY[1]), entry(EVERY[2]), entry(EVERY[5])].map((m) => /^<article class="([^"]+)" aria-label="([^"]+)"/.exec(m)!.slice(1));
+  assert.deepEqual(kinds, [["ti card c-in", "Mio 給 Sora 的提問"], ["ti card c-relay", "Mio 給 Sora 的回報"], ["ti card c-out s-ok", "Sora 給 Mio 的同事訊息"]]);
+});
+
+test("what is no message is drawn to the letter as before: the user's, their own words, another tool, the shortening, an error; and the user's own answer", () => {
+  const same = [EVERY[0], EVERY[3], EVERY[4], EVERY[6], EVERY[7], { id: "t.1", kind: "tool", name: "mcp__other__send_message", line: "Mio", state: "running", resultChars: 0 },
+    { id: "t.2", kind: "tool", name: "mcp__office__list_colleagues", line: "", state: "ok", resultChars: 80 }, { id: "a.0", kind: "office", what: "answer", fromName: "user", text: "三箱", noteChars: 0 },
+    { id: "y.1", kind: "you", text: "長".repeat(4000), textMore: 100 }];
+  for (const it of same) assert.equal(entry(it), plain(it), (it as any).id);
+  for (const it of same) assert.equal(entry(it, { text: { open: true, text: "全文" }, result: { open: true, text: "box-a", cut: 3 } }), plain(it, { text: { open: true, text: "全文" }, result: { open: true, text: "box-a", cut: 3 } }), (it as any).id);
+  // And those are the page's as it stood before the cards, word for word.
+  assert.equal(entry(EVERY[0]), `<article class="ti you" aria-label="你說的"><div class="who"><b>你</b>${TIME}</div><div class="tx">只要數大箱子</div></article>`);
+  assert.equal(entry(EVERY[3]), `<article class="ti said" aria-label="Sora 說的"><div class="who"><b>Sora</b>${TIME}</div><div class="tx">有三箱。</div></article>`);
+  assert.equal(entry(EVERY[4]), `<div class="ti tool s-ok" role="group" aria-label="工具 Bash"><div class="tool-line"><span class="tn">Bash</span><code>ls -la /work/shop</code><span class="ts">完成</span></div>${fold("看結果（17 字）")}</div>`);
+  assert.equal(entry(EVERY[6]), `<div class="ti compact" role="separator" aria-label="這之前的對話被壓縮過"><span>這之前的對話被壓縮過</span></div>`);
+  assert.equal(entry(EVERY[7]), `<div class="ti error" role="group" aria-label="模型出錯"><b>模型出錯</b><span>API Error: 529</span></div>`);
+});
+
+test("a tool that hands words to someone is one card and no line of a tool; the conversation holds each thing once, in its order", () => {
+  const page = view({ source: "claude", items: EVERY });
+  assert.equal(page.split("mcp__office__send_message").length - 1, 0, "the tool's name is not on the page");
+  assert.deepEqual([...page.matchAll(/aria-label="工具 ([^"]+)"/g)].map((m) => m[1]), ["Bash"], "the only line of a tool is the tool that is none of them");
+  assert.equal(page.split('aria-label="Sora 給 Mio 的同事訊息"').length - 1, 1);
+  assert.deepEqual([...page.matchAll(/<(?:article|div) class="(ti [^"]+)"/g)].map((m) => m[1]), ["ti you", "ti card c-in", "ti card c-relay", "ti said", "ti tool s-ok", "ti card c-out s-ok", "ti compact", "ti error"]);
+  assert.ok(page.includes(EVERY.map((i) => entry(i)).join("")), "each as it is drawn alone");
+});
+
+test("the office's notes, a tool's answer and a long text of a card are a button until pressed: the hub is not asked before", async () => {
+  const NOTE = "You are Sora, an engineer in the Atrium office.", RESULT = "Message sent to Mio.", LONG = "長".repeat(4100);
+  const items = [
+    { id: "u.0", at: AT, kind: "office", what: "question", fromName: "Mio", text: LONG.slice(0, 4000), textMore: 100, noteChars: NOTE.length },
+    { id: "a.2", at: AT, kind: "tool", name: "mcp__office__send_message", line: "Mio", state: "ok", resultChars: RESULT.length },
+  ];
+  const asked: string[] = [];
+  const answers: Record<string, object> = { note: { text: NOTE }, result: { text: RESULT, cut: 7 }, text: { text: LONG } };
+  const win = { fetch: async (path: string) => { asked.push(path); const what = /what=(\w+)/.exec(path)?.[1]; return what ? { status: 200, ok: true, json: async () => answers[what] } : { status: 200, ok: true, json: async () => ({ source: "claude", cursor: "s:1", reset: true, more: false, skipped: 0, items }) }; } };
+  const store = new TalkStore(win as any, "sora");
+  await store.load();
+  const before = view(store.now);
+  assert.deepEqual([...before.matchAll(/<button[^>]*aria-expanded="(\w+)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]]), [["false", "看全文（還有 100 字）"], ["false", `看辦公室說明（${NOTE.length} 字）`], ["false", `看工具回覆（${RESULT.length} 字）`]]);
+  assert.ok(!before.includes(NOTE) && !before.includes(RESULT) && !before.includes(LONG) && !before.includes('class="part"'), "nothing of them is in the page");
+  assert.deepEqual(asked, ["/api/person/sora/talk"], "and the hub was not asked for them");
+  await store.part("u.0", "note");
+  await store.part("a.2", "result");
+  await store.part("u.0", "text");
+  assert.deepEqual(asked.slice(1), ["/api/person/sora/talk/part?item=u.0&what=note", "/api/person/sora/talk/part?item=a.2&what=result", "/api/person/sora/talk/part?item=u.0&what=text"]);
+  const after = view(store.now);
+  assert.ok(after.includes(`<pre class="part">${NOTE}</pre>`) && after.includes(`<pre class="part">${RESULT}</pre>`) && after.includes(`<div class="tx">${LONG}</div>`));
+  assert.deepEqual([...after.matchAll(/<button[^>]*aria-expanded="(\w+)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]]), [["true", "收起全文"], ["true", "收起辦公室說明"], ["true", "收起工具回覆"]]);
+  assert.ok(after.includes("後面還有 7 字沒有顯示。"));
+});
+
+test("without \"cards\" in MOVED every item is drawn as before the cards, to the letter; with it again, the cards", () => {
+  assert.ok(MOVED.includes("cards"));
+  assert.equal(PARTS.cards, "訊息卡");
+  const talk = { source: "claude", items: EVERY, parts: { "q.0 note": { open: true, text: "You are Sora." }, "m.0 result": { open: true, text: "sent" } } };
+  const withCards = view(talk);
+  const at = MOVED.indexOf("cards");
+  MOVED.splice(at, 1);
+  let without = "";
+  try { without = view(talk); } finally { MOVED.splice(at, 0, "cards"); }
+  const LOG = '<div class="talk-box"><div class="talk" role="log" aria-label="Sora 的對話">';
+  const parts = (id: string) => ({ note: (talk.parts as any)[`${id} note`], result: (talk.parts as any)[`${id} result`] });
+  assert.ok(without.startsWith(`${LOG}${EVERY.map((i) => plain(i, parts(i.id))).join("")}</div></div><div class="say"`), "each item is talk-item.js's");
+  assert.doesNotMatch(without, /class="ti card|card-more|card-state|→/);
+  // As the page stood: the office's as one kind with its name after, the tool as a line with its own name.
+  assert.ok(without.includes(`<article class="ti office" aria-label="辦公室送來的提問"><div class="who"><span class="chip">提問</span><b>Mio</b>${TIME}</div><div class="tx">小箱子要數嗎？</div>`));
+  assert.ok(without.includes(`<div class="ti tool s-ok" role="group" aria-label="工具 mcp__office__send_message"><div class="tool-line"><span class="tn">mcp__office__send_message</span><code>Mio</code><span class="ts">完成</span></div>`));
+  assert.equal(view(talk), withCards, "and with it again, the cards");
+  assert.match(withCards, /class="ti card c-in"/);
+  // The switch is read each time the conversation is drawn (a page's file is read from disk at every request: no restart).
+  assert.match(readFileSync(join(HERE, "..", "src", "hub", "web", "talk.js"), "utf8"), /Each = MOVED\.includes\("cards"\) \? TalkEntry : TalkItem;/);
+});
+
+test("a card is drawn again only when its own item or parts are others, and is caught on its own when it breaks", () => {
+  assert.equal((TalkEntry as any).compare, sameItem);
+  assert.equal((TalkItem as any).compare, sameItem);
+  const it = EVERY[1], open = () => {}, p = { text: undefined, note: undefined, result: undefined };
+  assert.equal(sameItem({ item: it, name: "Sora", open, parts: p }, { item: it, name: "Sora", open, parts: { ...p } }), true);
+  assert.equal(sameItem({ item: it, name: "Sora", open, parts: p }, { item: { ...it }, name: "Sora", open, parts: p }), false);
+  assert.equal(sameItem({ item: it, name: "Sora", open, parts: p }, { item: it, name: "Sora", open, parts: { ...p, note: { open: true } } }), false);
+  const src = readFileSync(join(HERE, "..", "src", "hub", "web", "talk-card.js"), "utf8");
+  assert.match(src, /<\$\{Boundary\} what="訊息卡" instead=\$\{\(_, again\) => html`<\$\{CardBroke\} again=\$\{again\} \/>`\}><\$\{TalkCard\} /);
+  assert.equal(markup(html`<${CardBroke} again=${() => {}} />`), '<div class="ti card-broke" role="alert" aria-label="這一則訊息出錯"><span>這一則訊息畫不出來，其他對話不受影響。</span><button type="button" class="btn sm">再試一次</button></div>');
+  // What a card is given is all it draws from: no reading of the page, no fetch of its own.
+  assert.ok(!/fetch\(|document\.|window\.|innerHTML/.test(src));
+  assert.equal(typeof TalkCard, "function");
 });

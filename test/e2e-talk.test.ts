@@ -62,7 +62,8 @@ test("/app2, a person pressed (1440 and 390): their whole conversation; a line m
           const log = talkOf(page, "Sora");
           // What was typed, what the office sent in (as the office's, with its kind), what they said, each tool as a line; where it was made shorter, a line.
           await log.getByText("大箱子一共 28 箱。").waitFor();
-          const task = log.getByRole("article", { name: "辦公室送來的交辦" });
+          // The office's is a card that says from whom to whom (test/web-card.test.ts has each kind; nobody is named for a task, so it is the office's).
+          const task = log.getByRole("article", { name: "辦公室 給 Sora 的交辦" });
           await task.getByText("盤點庫存").waitFor();
           assert.equal(await task.getByText("把倉庫裡的箱子數一遍，寫成清單。").count(), 1);
           assert.equal(await log.getByRole("article", { name: "你說的" }).getByText("只要數大箱子就好").count(), 1);
@@ -147,8 +148,10 @@ test("/app2 when the conversation breaks while it is drawn (1440 and 390): that 
           // The module that draws an item throws for what Sora said (and only then).
           await page.route(/\/web\/talk-item\.js(\?|$)/, (r: any) => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: `
             import { html } from "./lib.js";
-            export const timeOf = () => "";
-            export function TalkItem({ item }) { if (item.kind === "said") throw new Error("對話壞了"); return html\`<div>\${item.kind}</div>\`; }` }));
+            export const timeOf = () => "", count = String, sameItem = () => false, officeName = () => ({ kind: "", title: "" });
+            export const When = () => null, Text = () => null, Fold = () => null;
+            export function Item({ item }) { if (item.kind === "said") throw new Error("對話壞了"); return html\`<div>\${item.kind}</div>\`; }
+            export const TalkItem = Item;` }));
           await floor(page, o);
           await floorOf(page).getByRole("button", { name: /Sora/ }).click();
           const broke = focusOf(page).getByRole("alert", { name: "Sora 的個人對話出錯" });

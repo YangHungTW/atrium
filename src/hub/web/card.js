@@ -18,7 +18,7 @@ export const OFFICE_TOOL = "mcp__office__";
 export const SENDS = new Map([
   ["send_message", { kind: "同事訊息", line: "to" }],
   ["assign_task", { kind: "交辦", line: "to" }],
-  ["ask_office", { kind: "給別的辦公室的要求", line: "to" }],
+  ["ask_office", { kind: "跨辦公室的要求", line: "to" }],
   ["give_to_team", { kind: "轉交給團隊", line: "to" }],
   ["give_to_post", { kind: "轉交給崗位", line: "to" }],
   ["ask_manager", { kind: "提問", line: "text", to: LEAD }],
@@ -30,7 +30,7 @@ export const SENDS = new Map([
   ["convene_meeting", { kind: "召開會議", line: "title", to: "團隊" }],
   ["submit_plan", { kind: "計畫", line: "title", to: YOU }],
   ["answer_question", { kind: "回答", line: "id", to: "提問的人" }],
-  ["reply_office", { kind: "給別的辦公室的回覆", line: "id", to: "提出要求的辦公室" }],
+  ["reply_office", { kind: "跨辦公室的回覆", line: "id", to: "提出要求的辦公室" }],
 ]);
 /**
  * What is known of a message that went out, by the tool's state. The office answers a message it
