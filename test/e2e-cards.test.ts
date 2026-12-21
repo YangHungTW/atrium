@@ -5,12 +5,17 @@
 // not named is the office, a card stays the node it was while the conversation grows and when its
 // tool's answer comes, the office's notes are fetched when pressed, nothing is cut or sideways on a
 // phone, a card that breaks says so alone, and the box under it all still sends.
+// And with what a hub that numbers its messages gives (two people, one message that went out of one's
+// conversation and came into the other's under the same number): the whole of what went out, who gave a
+// task, a message the office did not take, the way from a card to the same message where it arrived,
+// and a colleague's message with no heading, as a lead gets it.
 // Things are found by what a person is told: a role and its name, a text. Never by how the page is written.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { MOVED } from "../src/hub/web/place.js";
-import { office, browser, signIn, go, hasRead, until, soon, noSideways, floorOf, focusOf } from "./e2e.ts";
+import { office, browser, signIn, go, hasRead, until, soon, frames, noSideways, floorOf, focusOf } from "./e2e.ts";
 
 type O = Awaited<ReturnType<typeof office>>;
 const AT = "/app2";
@@ -52,20 +57,73 @@ async function team() {
   );
   return { o, sora, rec };
 }
-const logOf = (page: any) => focusOf(page).getByRole("log", { name: "Sora 的對話" });
+const talkOf = (page: any, who: string) => focusOf(page).getByRole("log", { name: `${who} 的對話` });
+const logOf = (page: any) => talkOf(page, "Sora");
 const cardOf = (page: any, name: string) => logOf(page).getByRole("article", { name, exact: true });
-const boxOf = (page: any) => focusOf(page).getByRole("textbox", { name: "對 Sora 說…" });
-/** 工作中 with Sora pressed and their conversation read. On a phone their panel slides up: it is up once the box under it no longer moves. */
-async function sora(page: any, o: O, height: number) {
+const boxOf = (page: any, who = "Sora") => focusOf(page).getByRole("textbox", { name: `對 ${who} 說…` });
+/** The panel of `who` is up (on a phone it slides up): the box under it no longer moves, and is on the screen. */
+async function up(page: any, height: number, who = "Sora") {
+  let was = -1;
+  await soon(async () => { const r = await boxOf(page, who).boundingBox(), y = r ? r.y + r.height : -1, still = y === was; was = y; return still && y > 0 && y <= height; }, "the person's panel is up");
+}
+/** `who` pressed on the floor (found by their name alone: another's line may name them), their conversation read as far as `words`. */
+async function press(page: any, height: number, who: string, words: string) {
+  await floorOf(page).getByRole("button").filter({ has: page.getByText(who, { exact: true }) }).click();
+  await talkOf(page, who).getByText(words).first().waitFor({ state: "attached" });
+  await up(page, height, who);
+}
+/** 工作中 with Sora pressed and their conversation read. */
+async function sora(page: any, o: O, height: number, words = "大箱子一共 28 箱。") {
   await go(page, `${o.url}${AT}#board`);
   await hasRead(page);
   const unfold = floorOf(page).getByRole("button", { name: /展開/ });
   if (await unfold.count()) await unfold.first().click();
-  await floorOf(page).getByRole("button", { name: /Sora/ }).click();
-  await logOf(page).getByText("大箱子一共 28 箱。").waitFor();
-  let was = -1;
-  await soon(async () => { const r = await boxOf(page).boundingBox(), y = r ? r.y + r.height : -1, still = y === was; was = y; return still && y > 0 && y <= height; }, "the person's panel is up");
+  await press(page, height, "Sora", words);
 }
+
+/** What went out whole: longer than the one line a card had of it (160 characters), on more lines than one. */
+const WHOLE = `只數大箱子，一共 28 箱。\n${"第 1 區到第 9 區的清單放在 docs 資料夾，小箱子另外記在最後一頁。".repeat(6)}\n有問題再跟我說。`;
+const TO_LEAD = "第 3 區有兩個破箱，先放在門口。";
+/** A number no message has: the office's answer names it, and nobody's conversation has it. */
+const NOWHERE = "ffffffff";
+const LINK = /的對話看這一則$/;
+/**
+ * Sora, Mio and Rin (the lead), on a hub that numbers its messages. Sora's messages to Mio and to Rin went through the hub itself
+ * (send_message), so each has the number the hub gave it, and the hub knows in whose conversation it is; the records of the three
+ * are made up with those numbers: it went out of Sora's, and came into Mio's (far from both ends) and into Rin's (no heading over it).
+ */
+async function pair() {
+  const o = await office();
+  const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+  const sora = await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
+  const mio = await o.hub.hire({ platform: "claude", role: "worker", name: "Mio", office: shop.id, cwd: o.shop });
+  const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id });
+  const numbered = (answer: string) => { const n = / \(message ([0-9a-f]{8})\)$/.exec(answer); assert.ok(n, `the hub's answer ends with the message's number: ${answer}`); return n[1]; };
+  const toMio = o.hub.sendMessage(sora.id, "Mio", WHOLE), toRin = o.hub.sendMessage(sora.id, "Rin", TO_LEAD);
+  const ref = numbered(toMio), refLead = numbered(toRin);
+  const rs = o.record(sora.id), rm = o.record(mio.id), rr = o.record(rin.id);
+  rs.add(
+    rs.line("user", `${rs.NOTE}\n\n[Atrium message 4cf2be8e from Mio]\n# Task: 盤點庫存\n把倉庫裡的箱子數一遍，寫成清單。`),
+    rs.line("user", `${rs.NOTE}\n\n[Atrium message 61f2476c from the user]\n# Task: 加一行\n在 notes.txt 最後加一行。`),
+    rs.line("assistant", [{ type: "text", text: "我先從第 1 區開始數。" },
+      { type: "tool_use", id: "t1", name: "mcp__office__send_message", input: { to: "Mio", text: WHOLE } },
+      { type: "tool_use", id: "t2", name: "mcp__office__send_message", input: { to: "Mio", text: "這一則很舊了。" } },
+      { type: "tool_use", id: "t3", name: "mcp__office__send_message", input: { to: "Nobody", text: "你在嗎？" } },
+      { type: "tool_use", id: "t4", name: "mcp__office__send_message", input: { to: "Rin", text: TO_LEAD } }]),
+    rs.line("user", [{ type: "tool_result", tool_use_id: "t1", content: toMio }, { type: "tool_result", tool_use_id: "t2", content: `Delivered to Mio. (message ${NOWHERE})` },
+      { type: "tool_result", tool_use_id: "t3", content: "No colleague named Nobody." }, { type: "tool_result", tool_use_id: "t4", content: toRin }]),
+  );
+  const zones = (rec: typeof rm, from: number) => Array.from({ length: 14 }, (_, k) => rec.line("assistant", [{ type: "text", text: `第 ${from + k} 區數完了。\n這一區有十二箱。\n沒有別的。` }]));
+  const MIO = "You are Mio, an engineer in the Atrium office, running on Claude Code.\nColleagues:\n- Sora (Claude Code, worker)\nWork in /work/shop.";
+  rm.add(...zones(rm, 1), rm.line("user", `${MIO}\n\n[Atrium message ${ref} from Sora]\n# Task: Message from Sora\nMessage from your colleague Sora (Claude Code):\n${WHOLE}`), ...zones(rm, 15));
+  const LEAD = "You are Rin, the lead of the team for the project shop in Atrium (the program the user runs their agents with), running on Claude Code in read-only mode.\nRules:\n- one worker per task.";
+  rr.add(rr.line("assistant", [{ type: "text", text: "我在看大家的進度。" }]), rr.line("user", `${LEAD}\n\n[Atrium message ${refLead} from Sora]\nMessage from your colleague Sora (Claude Code):\n${TO_LEAD}\n\nLanguage: the user reads Traditional Chinese.`));
+  return { o, sora, ref, refLead };
+}
+/** Is `l` where a person sees it: inside the screen, and what is drawn at its middle is its own (nothing lies over it)? */
+const seen = (l: any) => l.evaluate((e: Element) => { const r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && !!at && e.contains(at); });
+/** Screenshots are taken only when asked for: ATRIUM_E2E_SHOTS is the folder they go to (each named by its width and its colours). */
+const SHOTS = process.env.ATRIUM_E2E_SHOTS;
 
 test("/app2, a person's conversation (1440 and 390): messages between people are cards that say from whom to whom", async (t) => {
   const b = await browser(t);
@@ -103,6 +161,10 @@ test("/app2, a person's conversation (1440 and 390): messages between people are
           assert.equal(await log.getByText(/完整內容在 Sora 的終端機/).count(), 0, "nothing is said to be elsewhere");
           assert.equal(await cardOf(page, CARDS[4]).getByText("工具已回覆").count(), 1);
           assert.equal(await log.getByText("已送出").count(), 0, "never said to have arrived");
+          // A conversation from before the hub numbered its messages (this one): as the cards were, with none of what the numbers bring.
+          assert.equal(await log.getByRole("button", { name: LINK }).count(), 0, "no way to another's conversation: nothing has a number");
+          assert.equal(await log.getByText(/辦公室已收下|辦公室沒有收下/).count(), 0, "nothing is said to be taken or not: it is not known");
+          assert.equal(await log.getByRole("article", { name: /^你 給 / }).count(), 0, "who gave the task is not known: the office, as before");
           // What is no message is as it was: the user's own, their own words.
           assert.equal(await log.getByRole("article", { name: "你說的" }).getByText("只要數大箱子就好").count(), 1);
           assert.equal(await log.getByRole("article", { name: "Sora 說的" }).getByText("大箱子一共 28 箱。").count(), 1);
@@ -199,5 +261,126 @@ test("/app2, a person's conversation (1440 and 390): messages between people are
         } finally { await ctx.close(); }
       });
     } finally { await o.close(); }
+
+    // With what a hub that numbers its messages gives: two people and their lead, one message under one number in two conversations.
+    const two = await pair();
+    try {
+      await t.test(`${width}×${height}: what went out whole; who gave a task; not taken; from a card to the message where it arrived; not found; a lead's message with no heading; the box as ever`, async () => {
+        const finds: string[] = [], o = two.o;
+        // The browser itself notes the hub's 404 for the number nobody has: that one is asked for here.
+        const { ctx, page, errors } = await open(b, o, width, height, phone, async (p) => p.on("request", (r: any) => { if (r.url().includes("/talk/find")) finds.push(new URL(r.url()).search); }));
+        try {
+          await sora(page, o, height, "我先從第 1 區開始數。");
+          const log = logOf(page);
+          // Who gave a task is on its card: a colleague by name, the user as 你.
+          for (const [name, from, title] of [["Mio 給 Sora 的交辦", "Mio", "盤點庫存"], ["你 給 Sora 的交辦", "你", "加一行"]]) {
+            assert.equal(await cardOf(page, name).count(), 1, name);
+            assert.deepEqual((await cardOf(page, name).innerText()).split("\n").filter(Boolean).slice(0, 5), [from, "→", "Sora", "交辦", title], name);
+          }
+          assert.equal(await log.getByRole("article", { name: "辦公室 給 Sora 的交辦" }).count(), 0, "no task is said to be the office's");
+          assert.equal(await log.getByText(/Atrium message|4cf2be8e|61f2476c/).count(), 0, "the line the hub puts before a message is not shown");
+          // What went out is on its card whole (every line of it), and the office took it.
+          const toMio = log.getByRole("article", { name: "Sora 給 Mio 的同事訊息", exact: true });
+          assert.equal(await toMio.count(), 2);
+          const went = toMio.filter({ hasText: "只數大箱子，一共 28 箱。" }), old = toMio.filter({ hasText: "這一則很舊了。" });
+          assert.ok(WHOLE.length > 160 && (await went.innerText()).includes(WHOLE), "the whole of what went out");
+          assert.equal(await went.getByText("辦公室已收下").count(), 1);
+          assert.equal(await log.getByText(/完整內容在 Sora 的終端機/).count(), 0, "nothing is said to be elsewhere");
+          // What the office did not take says so, and where the reason is; the reason itself when pressed. It leads nowhere.
+          const refused = cardOf(page, "Sora 給 Nobody 的同事訊息");
+          assert.equal(await refused.getByText("辦公室沒有收下").count(), 1);
+          assert.equal(await refused.getByText("原因在工具回覆裡，按「看工具回覆」看。").count(), 1);
+          assert.equal(await refused.getByText("辦公室已收下").count(), 0);
+          assert.equal(await refused.getByRole("button", { name: LINK }).count(), 0, "what was not taken arrived nowhere");
+          await refused.getByRole("button", { name: /^看工具回覆（\d+ 字）$/ }).click();
+          await refused.getByText("No colleague named Nobody.").waitFor();
+          // The way to where a message arrived: on the cards the office took and numbered, named with whose conversation; nothing asked before a press.
+          const toRin = cardOf(page, "Sora 給 Rin 的同事訊息");
+          for (const [card, name] of [[went, "到 Mio 的對話看這一則"], [old, "到 Mio 的對話看這一則"], [toRin, "到 Rin 的對話看這一則"]] as const) assert.equal(await card.getByRole("button", { name, exact: true }).count(), 1, name);
+          assert.equal(await log.getByRole("button", { name: LINK }).count(), 3, "and on no other card");
+          if (phone) for (const btn of await log.getByRole("button").filter({ visible: true }).all()) assert.ok((await btn.boundingBox())!.height >= 44, `${await btn.innerText()}: a finger's height`);
+          assert.ok(await noSideways(page));
+          assert.deepEqual(finds, [], "nothing asked of the hub before a press");
+          // Something half typed to Sora: it must be there after going to another and back.
+          const draft = `還沒打完的草稿 ${width}`;
+          await boxOf(page).fill(draft);
+          // Not found: the card says so, and the page stays in Sora's conversation.
+          await old.getByRole("button", { name: LINK }).click();
+          await old.getByRole("alert").getByText("在 Mio 的對話裡找不到（可能太舊或還沒送到）").waitFor();
+          assert.deepEqual(finds, [`?ref=${NOWHERE}`]);
+          assert.equal(await talkOf(page, "Mio").count(), 0, "not gone anywhere");
+          assert.equal(await went.getByRole("alert").count(), 0, "said on that card alone");
+          assert.equal(await boxOf(page).inputValue(), draft);
+          if (SHOTS) {
+            mkdirSync(SHOTS, { recursive: true });
+            await went.scrollIntoViewIfNeeded();
+            for (const scheme of ["dark", "light"]) { await page.emulateMedia({ colorScheme: scheme }); await page.screenshot({ path: join(SHOTS, `theo-c2cards-${width}-${scheme}.png`) }); }
+            await page.emulateMedia({ colorScheme: null });
+          }
+          // Found: Mio's conversation takes the panel, and that message (far from both its ends) is where it is seen, set apart and said to be it.
+          await went.getByRole("button", { name: LINK }).click();
+          const there = talkOf(page, "Mio").getByRole("group", { name: "從訊息卡跳過來看的這一則" });
+          await there.waitFor();
+          await up(page, height, "Mio");
+          assert.deepEqual(finds, [`?ref=${NOWHERE}`, `?ref=${two.ref}`], "one question, by the message's number");
+          const came = there.getByRole("article", { name: "Sora 給 Mio 的同事訊息", exact: true });
+          assert.equal(await came.count(), 1);
+          assert.ok((await came.innerText()).includes(WHOLE), "the same words, where they arrived");
+          assert.equal(await there.getByText("從訊息卡跳過來看的是這一則").count(), 1);
+          await soon(() => seen(there), "the message come to is on the screen, with nothing over it");
+          assert.equal(await talkOf(page, "Mio").getByRole("group", { name: "從訊息卡跳過來看的這一則" }).count(), 1, "that one alone");
+          assert.equal(await talkOf(page, "Mio").getByText("第 28 區數完了。").count(), 1, "the conversation around it is all there");
+          assert.equal(await seen(talkOf(page, "Mio").getByText("第 28 區數完了。")), false, "its end is not what is shown");
+          // Read again (every 2 s), the place is kept.
+          const y = (await there.boundingBox())!.y;
+          await page.waitForResponse((r: any) => new URL(r.url()).pathname.endsWith("/talk") && r.status() === 200);
+          await frames(page);
+          assert.ok(Math.abs((await there.boundingBox())!.y - y) < 2, "not moved by the next reading");
+          assert.equal(await boxOf(page, "Mio").inputValue(), "", "Sora's draft is not Mio's");
+          // Back to Sora: the draft is there, the reason of the other card too, and nothing is set apart.
+          if (phone) await focusOf(page).getByRole("button", { name: "關閉" }).click();
+          await press(page, height, "Sora", "我先從第 1 區開始數。");
+          await soon(async () => (await boxOf(page).inputValue()) === draft, "what was half typed to Sora is there again");
+          assert.equal(await log.getByRole("group", { name: "從訊息卡跳過來看的這一則" }).count(), 0);
+          // To the lead: a colleague's message with no heading over it is a card from its sender, with its words (not 辦公室訊息, its words under a button).
+          await toRin.getByRole("button", { name: LINK }).click();
+          const lead = talkOf(page, "Rin").getByRole("group", { name: "從訊息卡跳過來看的這一則" }).getByRole("article", { name: "Sora 給 Rin 的同事訊息", exact: true });
+          await lead.waitFor();
+          await up(page, height, "Rin");
+          assert.deepEqual((await lead.innerText()).split("\n").filter(Boolean).slice(0, 4), ["Sora", "→", "Rin", "同事訊息"]);
+          assert.equal(await lead.getByText(TO_LEAD, { exact: true }).count(), 1, "its words are on the card");
+          assert.equal(await lead.getByRole("button", { name: /^看辦公室說明（\d+ 字）$/ }).count(), 1, "the office's notes around it are a button");
+          assert.equal(await talkOf(page, "Rin").getByText(/the lead of the team|Language: the user reads/).count(), 0);
+          assert.equal(await talkOf(page, "Rin").getByRole("article", { name: /辦公室訊息/ }).count(), 0);
+          await soon(() => seen(lead), "the lead's message is on the screen");
+          assert.deepEqual(finds.slice(2), [`?ref=${two.refLead}`]);
+          // Opened by hand, a conversation has nothing set apart.
+          if (phone) await focusOf(page).getByRole("button", { name: "關閉" }).click();
+          await press(page, height, "Mio", "第 28 區數完了。");
+          assert.equal(await talkOf(page, "Mio").getByRole("article", { name: "Sora 給 Mio 的同事訊息", exact: true }).count(), 1);
+          assert.equal(await talkOf(page, "Mio").getByRole("group", { name: "從訊息卡跳過來看的這一則" }).count(), 0);
+          // The box as ever: back with Sora, the draft is sent, the hub hears it once, and it waits at the end.
+          if (phone) await focusOf(page).getByRole("button", { name: "關閉" }).click();
+          await press(page, height, "Sora", "我先從第 1 區開始數。");
+          await soon(async () => (await boxOf(page).inputValue()) === draft, "the draft, after two others");
+          const heard = () => o.hub.snapshot().said.filter((s) => s.fromUser && s.employeeId === two.sora.id).map((s) => s.text), before = heard().length;
+          await focusOf(page).getByRole("button", { name: "說", exact: true }).click();
+          await until(() => heard().length === before + 1, "the hub heard it");
+          assert.equal(heard().at(-1), draft);
+          await log.getByRole("article", { name: "你剛說的" }).getByText(draft).waitFor();
+          assert.equal(await boxOf(page).inputValue(), "");
+          // Reloaded: the cards and their ways are there again, and nothing is asked until pressed.
+          finds.length = 0;
+          await page.reload();
+          await sora(page, o, height, "我先從第 1 區開始數。");
+          assert.equal(await logOf(page).getByRole("button", { name: LINK }).count(), 3);
+          assert.equal(await logOf(page).getByText("辦公室沒有收下").count(), 1);
+          assert.deepEqual(finds, []);
+          // Nothing went wrong in the page: only the 404 the hub answered for the number nobody has.
+          assert.deepEqual(errors.filter((e) => !e.includes(`/api/person/talk/find?ref=${NOWHERE}`)), []);
+          assert.equal(errors.length, 1, "and that one once");
+        } finally { await ctx.close(); }
+      });
+    } finally { await two.o.close(); }
   }
 });

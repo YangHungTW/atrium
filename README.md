@@ -226,24 +226,56 @@ they said, any other tool, where the conversation was made shorter, an error of 
   `propose`, `convene_meeting`, `submit_plan`, `hand_over`, `ask_office`, `reply_office`,
   `give_to_team`, `give_to_post`; only as the MCP server `office` names them, never another
   server's tool of the same name). It is one card and no line of a tool, with the tool's answer a
-  button under it. It says 送出中…, then 工具已回覆: never that it arrived, because the office
-  answers a message it refused the same way.
-- **Only what the hub already gives** (`GET /api/person/<id>/talk`, unchanged; no hub code was
-  touched and nothing needs a restart). So, not done here:
-  - A card that went out has one line at most (whom it is for, or how it begins, 160 characters):
-    the whole of it is in their terminal, and the card says so.
-  - Who gave a task is not in the record: the card says 辦公室, and guesses nobody.
-  - No way from a card to the same message in the other person's conversation, the same words are
-    not yet drawn once for both, and a message the office refused looks like one it took.
-  - A message with no heading, as the front desk and a post's holder get from a colleague, is
-    still only 辦公室訊息 with its words under the notes' button.
-  These need the hub to write down what it sends; they come with the next part.
-- **Going back.** Take `"cards"` out of `MOVED` (`src/hub/web/place.js`): every item is drawn as
-  it was before the cards, to the letter. No restart. Each card is in a boundary of its own:
-  broken, that card alone says so, and the conversation and the box under it go on.
-- **Tests.** `test/web-card.test.ts` (which item is a message and from whom to whom; each card as
-  drawn; the page without `"cards"`; a megabyte with no space in it within a second) and
-  `test/e2e-cards.test.ts` (`/app2` in a browser, wide and on a phone).
+  button under it, and the whole of what was sent on it (the first 4,000 characters, the rest by
+  a button).
+- **Taken or not.** A card that went out says 送出中…, then 辦公室已收下 when the office's
+  answer ends with the message's number, or 辦公室沒有收下 (set apart, with where the reason is:
+  the tool's answer) when it answered without one. It never says that the other person read it.
+  In a conversation from before the numbers it says 工具已回覆, as it did: there the office
+  answered a message it refused the same way, and nothing is guessed.
+- **Who gave a task** is on its card: a colleague by name, 你 for the user, 負責人, 例行工作. A
+  task from before the numbers says 辦公室, as it did.
+- **A message with no heading**, as the front desk, a lead and a post's holder get from a
+  colleague, is a card from its sender with its words (before: 辦公室訊息, its words under the
+  notes' button).
+- **To the same message where it arrived.** A card that went out to someone who has a
+  conversation, and that the office took, has a button named with whose it is (到 Mio 的對話看這一則).
+  Pressed, and only then, the hub is asked where the number is
+  (`GET /api/person/talk/find?ref=`); that person's panel opens with the message brought into
+  sight and set apart (從訊息卡跳過來看的是這一則). What is half typed to the first person stays
+  theirs. When it cannot be gone to, the card says why and what to do: not found (too old, or not
+  there yet), not signed in, a hub that has not been restarted since the update, no answer.
+  A card for the user or the office has no button, nor has what came in (it is where it arrived).
+- **The line the hub writes.** Every message the hub hands to an agent begins, before its
+  heading, with one line: `[Atrium message 4cf2be8e from Mio]` (8 characters of 0-9 and a-f, then
+  a colleague's name, or `the user`, `the manager`, `a routine`, `the office`). The record of a
+  conversation is all the page reads, and it did not say who sent a message or which message it
+  was: this line does, so a task names who gave it, and the same message is found in two
+  conversations by its number. The answer of a tool that hands words to someone ends with the
+  same number, `(message 4cf2be8e)`: that is how a card knows it was taken. The agent sees the
+  line; the page never shows it. A name's brackets are written round, so no name can end the line.
+- **Not done yet.** A message and its answers are not drawn as one thread; an answer does not
+  lead back to its question; the same words are still drawn once in each conversation; and from
+  a card that came in there is no way back to it in its sender's conversation.
+- **Going back**, each by itself and none needing the others:
+  - Take `"links"` out of `MOVED` (`src/hub/web/place.js`): no button on any card, the rest as it
+    is. Take `"cards"` out: every item is drawn as it was before the cards, to the letter.
+    Neither needs a restart.
+  - The line is one commit of its own (`hub 送訊息時在標題前加一行編號和寄件人`), and the number in
+    the tools' answers with the question the button asks is the next: revert both together, and
+    restart the hub. The page then draws what an older hub gives, as above.
+  Each card is in a boundary of its own: broken, that card alone says so, and the conversation
+  and the box under it go on.
+- **Needs one restart.** The page's files are live once merged, the hub's code only after
+  `scripts/restart-hub.sh`. Until then the cards are as before the numbers (工具已回覆, 辦公室, no
+  button). After it, only messages sent from then on have a number: older ones stay as they were.
+- **Tests.** `test/talk.test.ts` and `test/hub.test.ts` (the line, the numbers, where a number
+  is), `test/web-card.test.ts` (which item is a message and from whom to whom; each card as
+  drawn; the button and what comes of pressing it; the page without `"links"` and without
+  `"cards"`; a megabyte with no space in it within a second) and `test/e2e-cards.test.ts`
+  (`/app2` in a browser, wide and on a phone: a conversation from before the numbers, and two
+  people with one message under one number; `ATRIUM_E2E_SHOTS=<folder>` also takes its
+  screenshots, dark and light).
 
 Environment variables: `ATRIUM_PORT` (default 4800), `ATRIUM_DATA` (default `./data`),
 `ATRIUM_PROJECTS` (the folder your projects live in; default: the first that exists of
