@@ -1,0 +1,72 @@
+// Which things of a person's conversation are a message between people, and from whom to whom: read
+// from an item of the hub's (src/hub/talk.ts) and nothing else. Nothing is drawn here.
+//
+// What came in is what the office sent (the hub tells its kind and, where the heading names one, who
+// it is from). What went out is one of the office's own tools that hands words to someone: the hub
+// gives its name and one line of what it was given, never the whole of it. Whoever is not named in
+// what the hub gives is not guessed: it is "辦公室".
+import { officeName } from "./talk-item.js";
+
+export const OFFICE_NAME = "辦公室", LEAD = "負責人", YOU = "你";
+/** How the office's own tools are named in Claude Code's record: the MCP server "office". Another server's tool of the same name is not one. */
+export const OFFICE_TOOL = "mcp__office__";
+/**
+ * The office's tools that hand words to someone, and what the hub's one line of each is:
+ * "to" whom it is for, "text" how it begins, "title" its title, "id" a number that says nothing here.
+ * `to`: whom it is for when the line does not say. `kind`: what it is called.
+ */
+export const SENDS = new Map([
+  ["send_message", { kind: "同事訊息", line: "to" }],
+  ["assign_task", { kind: "交辦", line: "to" }],
+  ["ask_office", { kind: "給別的辦公室的要求", line: "to" }],
+  ["give_to_team", { kind: "轉交給團隊", line: "to" }],
+  ["give_to_post", { kind: "轉交給崗位", line: "to" }],
+  ["ask_manager", { kind: "提問", line: "text", to: LEAD }],
+  ["ask_user", { kind: "提問", line: "text", to: YOU }],
+  ["answer_user", { kind: "回答", line: "text", to: YOU }],
+  ["report_done", { kind: "回報", line: "text", to: OFFICE_NAME }],
+  ["propose", { kind: "會議提案", line: "text", to: "會議" }],
+  ["hand_over", { kind: "交接", line: "text", to: "接手的人" }],
+  ["convene_meeting", { kind: "召開會議", line: "title", to: "團隊" }],
+  ["submit_plan", { kind: "計畫", line: "title", to: YOU }],
+  ["answer_question", { kind: "回答", line: "id", to: "提問的人" }],
+  ["reply_office", { kind: "給別的辦公室的回覆", line: "id", to: "提出要求的辦公室" }],
+]);
+/**
+ * What is known of a message that went out, by the tool's state. The office answers a message it
+ * refused (nobody of that name, too long) as it answers one it took: "ok" says only that it answered.
+ */
+export const SENT_STATE = { running: "送出中…", ok: "工具已回覆", error: "工具出錯，沒有送出" };
+/**
+ * The kinds that come from the one who wrote them. Every other is passed on by the office or said by it: a report,
+ * a meeting's results, another office's answer, "go on", and a kind this does not know (a later hub's).
+ */
+const DIRECT = new Set(["task", "meeting", "question", "message", "request", "reply"]);
+
+/**
+ * `item`: one of the hub's six kinds. `name`: whose conversation it is.
+ * Null: not a message between people (drawn as before). Else
+ * { way: "in" | "out", relay, from, to, kind, title, line, state }:
+ * `relay`: the office passed it on or says it itself (in only). `line`: how what went out begins (out
+ * only, "" when the hub's line is whom it is for, its title or a number). `state`: one of SENT_STATE (out only).
+ */
+export function cardOf(item, name) {
+  if (item?.kind === "office") {
+    const answer = item.what === "answer", user = item.what === "request" && !item.fromName;
+    // The user's own answer to their question is the user's: it stays their own, not a card.
+    if (answer && item.fromName === "user") return null;
+    const said = officeName(item), lead = answer && item.fromName === "manager";
+    return {
+      way: "in", relay: !(DIRECT.has(item.what) || lead),
+      from: lead ? LEAD : user ? YOU : item.fromName || OFFICE_NAME, to: name, kind: said.kind, title: said.title, line: "", state: "",
+    };
+  }
+  if (item?.kind !== "tool" || typeof item.name !== "string" || !item.name.startsWith(OFFICE_TOOL)) return null;
+  const tool = SENDS.get(item.name.slice(OFFICE_TOOL.length));
+  if (!tool) return null;
+  const line = typeof item.line === "string" ? item.line : "";
+  return {
+    way: "out", relay: false, from: name, to: tool.line === "to" ? line || OFFICE_NAME : tool.to, kind: tool.kind,
+    title: tool.line === "title" ? line : "", line: tool.line === "text" ? line : "", state: SENT_STATE[item.state] ?? SENT_STATE.ok,
+  };
+}
