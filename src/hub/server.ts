@@ -129,6 +129,9 @@ export function app2Page(): string {
   for (const f of readdirSync(UI_DIR)) if (/^[a-z0-9-]+\.js$/.test(f)) imports[`/ui/${f}`] = `/ui/${f}?v=${v(join(UI_DIR, f))}`;
   return readFileSync(APP2_PAGE, "utf8")
     .replace('href="/ui/theme.css"', `href="/ui/theme.css?v=${v(join(UI_DIR, "theme.css"))}"`)
+    .replace('src="/i18n.js"', `src="/i18n.js?v=${v(join(here, "i18n.js"))}"`)
+    // The page's own styles and the module it starts with, which no import map reaches (they are named in the page itself).
+    .replace(/(href|src)="\/web\/([a-z0-9/-]+\.(?:css|js))"/g, (all, attr, f) => (WEB_FILE.test(f) && statSync(join(WEB_DIR, f), { throwIfNoEntry: false })?.isFile() ? `${attr}="/web/${f}?v=${v(join(WEB_DIR, f))}"` : all))
     .replace("</head>", () => `<script type="importmap" id="files">${JSON.stringify({ imports })}</script>\n</head>`);
 }
 const LOGIN_PAGE = join(here, "login.html");

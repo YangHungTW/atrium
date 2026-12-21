@@ -1,0 +1,42 @@
+// Where the page is: its tabs, which of them are written again, and the same place in the page as it
+// was. No drawing here, and nothing of the browser's: a test asks these directly.
+
+/** The phone's tabs, in their order; 設定 comes after them. */
+export const TABS = [["board", "工作中"], ["needs", "待辦"], ["chat", "前台"], ["reports", "回報"], ["plan", "計畫"], ["docs", "文件"]];
+export const TITLES = { board: "工作中", needs: "待辦", reports: "回報", plan: "計畫", docs: "文件", set: "設定", chat: "前台" };
+/** The tabs written again so far: every other one says so and leads to the old page. A part moved adds its tab here. */
+export const MOVED = [];
+
+/** The tab an address names (#plan/<id> is 計畫; #ask is the front desk's, as on the old page); 工作中 when it names none. */
+export function tabOf(hash) {
+  const t = String(hash ?? "").replace(/^#/, "").split("/")[0];
+  return t === "ask" ? "chat" : TITLES[t] ? t : "board";
+}
+/** Wide, 待辦 and 回報 are the right column and the front desk the middle: on the screen already, so the floor shows 工作中. */
+export const shownTab = (tab, wide) => (wide && (tab === "needs" || tab === "reports" || tab === "chat") ? "board" : tab);
+/** The tabs of the bar at the side: wide, only what is not on the screen already. */
+export const sideTabs = (wide) => (wide ? ["board", "plan", "docs"] : ["board", "needs", "chat", "plan", "docs"]);
+/** The same place in the page as it was: /app1 with what follows # unchanged (a tab, or a plan by its id). */
+export function oldPage(hash) {
+  const at = String(hash ?? "").replace(/^#/, "");
+  return at ? `/app1#${at}` : "/app1";
+}
+/** How many wait on a tab: the cards of 待辦; the reports that want an answer, else the unread ones. */
+export function countOf(tab, office) {
+  if (tab === "needs") return office.needs.length;
+  if (tab === "reports") return office.reports.filter((r) => r.owed).length || office.unread;
+  return 0;
+}
+/** What the mark at the top says of the line to the hub. */
+export function liveText(office, now) {
+  if (office.error || office.signIn) return "離線";
+  const ago = office.lastOk ? Math.round((now - office.lastOk) / 1000) : null;
+  return ago == null ? "連線中…" : ago < 6 || office.live ? "LIVE" : `${ago} 秒前`;
+}
+/** Why /app could not be changed over, and what to do, in the user's words: by what the hub answered (or that it did not). */
+export function whyNot(status) {
+  if (!status) return "連不到 hub，所以沒有改。等上面的燈回到 LIVE 再按一次。";
+  if (status === 401) return "這個瀏覽器還沒有登入，所以不能改 /app 開哪個畫面。先開舊畫面，照畫面上的指示登入，再回來按一次。";
+  if (status === 403) return "hub 拒絕了這次更改：從這個網址或這台裝置不能改設定。請在裝 Atrium 的那台 Mac 上，用瀏覽器開這一頁再按一次。";
+  return `hub 回了 ${status}，沒有改。再按一次；還是不行就先用舊畫面。`;
+}

@@ -364,7 +364,9 @@ test("every text of Market's skills has its Chinese, on the Market page and the 
 
 test("the pages put no markup of a plugin's, a skill's or anyone's on the page, and they are served with their CSP", () => {
   const ui = readdirSync(fileURLToPath(new URL("../src/hub/ui/", import.meta.url))).filter((f) => f.endsWith(".js")).map((f) => `ui/${f}`);
-  for (const page of ["app.html", "login.html", ...ui]) assert.doesNotMatch(hubFile(page), /\.innerHTML\s*=|outerHTML|insertAdjacentHTML|document\.write/, page);
+  // And the page written again in React, with its modules: React's own way of putting a string in as markup is not used either.
+  const web = readdirSync(fileURLToPath(new URL("../src/hub/web/", import.meta.url))).filter((f) => f.endsWith(".js")).map((f) => `web/${f}`);
+  for (const page of ["app.html", "login.html", ...ui, "app2.html", ...web]) assert.doesNotMatch(hubFile(page), /\.innerHTML\s*=|outerHTML|insertAdjacentHTML|document\.write|dangerouslySetInnerHTML/, page);
   const server = readFileSync(fileURLToPath(new URL("../src/hub/server.ts", import.meta.url)), "utf8");
   assert.match(server, /url\.pathname === "\/app"\) \{\n\s+res\.writeHead\(200, \{ "content-type": "text\/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP \}\);/);
 });

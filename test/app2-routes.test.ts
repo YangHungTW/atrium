@@ -141,13 +141,17 @@ test("/app2: the new page with its files' versions in an import map, the page's 
   assert.equal(r.headers["content-security-policy"], PAGE_CSP);
   assert.equal(r.headers["cache-control"], "no-store");
   assert.equal(page, app2Page());
-  assert.match(page, /<a class="old" href="\/app1">開舊畫面<\/a>/);
+  assert.match(page, /<a href="\/app1">載入失敗，開舊畫面<\/a>/);
   assert.match(page, /role="status">讀取中…</);
   assert.match(page, /<html lang="zh-Hant">/);
   assert.match(page, /href="\/ui\/theme\.css\?v=[0-9a-f]{10}"/);
   // The import map: React's three files, every module of /web/, and what the page shares with the old one, each by what is in it.
   const { imports } = JSON.parse(/<script type="importmap" id="files">(.*)<\/script>\n<\/head>/.exec(page)![1]) as { imports: Record<string, string> };
   const v = (file: string) => sha1(readFileSync(join(HUB_DIR, file))).slice(0, 10);
+  // What the page itself names (its styles, the translations, the module it starts with) has its version too.
+  assert.match(page, new RegExp(`<link rel="stylesheet" href="/web/shell\\.css\\?v=${v("web/shell.css")}">`));
+  assert.match(page, new RegExp(`<script type="module" src="/web/main\\.js\\?v=${v("web/main.js")}"></script>`));
+  assert.match(page, new RegExp(`<script src="/i18n\\.js\\?v=${v("i18n.js")}"></script>`));
   for (const f of ["react.js", "react-dom-client.js", "htm.js"]) assert.equal(imports[`/vendor/react/${f}`], `/vendor/react/${f}?v=${v(`vendor/react/${f}`)}`);
   assert.equal(imports["/web/lib.js"], `/web/lib.js?v=${v("web/lib.js")}`);
   assert.equal(imports["/ui/dom.js"], `/ui/dom.js?v=${v("ui/dom.js")}`);

@@ -1,0 +1,61 @@
+// The page: the frame (shell.js) given what the browser knows (the address, the width, the clock), the
+// office as the hub tells it (office.js), and which page /app is with the two presses that change it.
+import { html, useCallback, useEffect, useState, useSyncExternalStore } from "./lib.js";
+import { Shell } from "./shell.js";
+import { useOffice } from "./office.js";
+import { tabOf, oldPage, whyNot } from "./place.js";
+
+/** Whether a media query holds, kept up to date. */
+function useMedia(query) {
+  const [q] = useState(() => matchMedia(query));
+  return useSyncExternalStore((fn) => { q.addEventListener("change", fn); return () => q.removeEventListener("change", fn); }, () => q.matches);
+}
+/** What follows # in the address, kept up to date ("back" goes back a tab, as on the old page). */
+function useHash() {
+  return useSyncExternalStore((fn) => { addEventListener("hashchange", fn); addEventListener("popstate", fn); return () => { removeEventListener("hashchange", fn); removeEventListener("popstate", fn); }; }, () => location.hash.slice(1));
+}
+/** The time, once a second: the clocks tick here, not on the hub. */
+function useNow() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  return now;
+}
+
+/**
+ * Which page /app is (the hub's setting appPage, read from GET /api/settings), and changing it (POST
+ * /api/settings): a decision of the user's, which the hub takes only with their session. What it does
+ * not take is said in the user's words (whyNot), and nothing is changed then.
+ */
+function useTwo() {
+  const [two, setTwo] = useState({ page: null, asking: false, busy: null, cannot: null });
+  const put = (patch) => setTwo((t) => ({ ...t, ...patch }));
+  useEffect(() => {
+    let gone = false;
+    fetch("/api/settings").then(async (r) => { if (!gone) put(r.ok ? { page: (await r.json()).settings?.appPage === "new" ? "new" : "old" } : { page: "old" }); }).catch(() => { if (!gone) put({ page: "old" }); });
+    return () => { gone = true; };
+  }, []);
+  /** Asks the hub for the change; resolves to whether it was taken. */
+  const change = useCallback(async (to) => {
+    put({ busy: to, cannot: null });
+    let status = 0;
+    try { status = (await fetch("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ appPage: to }), signal: AbortSignal.timeout(20_000) })).status; } catch {}
+    if (status === 200) { put({ busy: null, asking: false, page: to }); return true; }
+    put({ busy: null, asking: false, cannot: whyNot(status) });
+    return false;
+  }, []);
+  return [two, {
+    ask: () => put({ asking: true, cannot: null }),
+    cancel: () => put({ asking: false }),
+    toNew: () => void change("new"),
+    /** Back to the old page: /app is the old page again, then the same place in it. Not taken: said, and the link beside it still opens the old page. */
+    toOld: (e) => { e.preventDefault(); const to = e.currentTarget.getAttribute("href"); void change("old").then((ok) => { if (ok) location.assign(to); }); },
+  }];
+}
+
+export function App({ office, views }) {
+  const at = useHash(), wide = useMedia("(min-width: 1280px)"), phone = useMedia("(max-width: 760px)");
+  const [two, twoOn] = useTwo();
+  const go = useCallback((tab) => { if (tabOf(location.hash) !== tab || location.hash.slice(1) !== tab) location.hash = tab; }, []);
+  const reload = useCallback(() => location.reload(), []);
+  return html`<${Shell} tab=${tabOf(at)} at=${at} wide=${wide} phone=${phone} office=${useOffice(office)} now=${useNow()} two=${two} on=${{ ...twoOn, go, reload }} views=${views} />`;
+}

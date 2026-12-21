@@ -2,7 +2,7 @@
 // texts (what waits on the user, what an agent is told) follow the same setting.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defaultSettings, mergeSettings } from "../src/hub/settings.ts";
 import { landCard, planCard } from "../src/hub/needs.ts";
@@ -42,7 +42,9 @@ test("i18n: what the pages show with a name or a number in it has a Chinese text
 });
 
 test("i18n: every page loads the translations, and asks nothing with the browser's dialogs", () => {
-  for (const page of ["app.html", "login.html"]) {
+  // The page written again in React (app2.html) with its modules (web/): they ask nothing with the browser's dialogs either.
+  for (const f of readdirSync(new URL("../src/hub/web/", import.meta.url)).filter((f) => f.endsWith(".js"))) assert.doesNotMatch(file(`web/${f}`), /\b(confirm|alert|prompt)\(/, `web/${f}: no browser dialogs`);
+  for (const page of ["app.html", "login.html", "app2.html"]) {
     assert.match(file(page), /<script src="\/i18n\.js(\?v=[\w]+)?"><\/script>/, page);
     // (login.html has a confirm() of its own, which binds the code: not the browser's.)
     const own = /(function|const|let) confirm\b/.test(file(page));

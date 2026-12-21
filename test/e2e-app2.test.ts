@@ -1,0 +1,242 @@
+// /app2 in a real browser: the page written again in React, its frame. What is found is found as in the
+// other browser tests, by what a person is told (test/e2e.ts): the frame carries the old page's names.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { office, browser, signIn, go, hasRead, noSideways, sideBar, tabBar, floorOf, focusOf, rightOf } from "./e2e.ts";
+
+const WIDTHS = [[1440, 900, false], [390, 844, true]] as const;
+/** A page of its own, signed in (or not), that keeps what goes wrong on it. */
+async function open(b: any, o: { url: string }, width: number, height: number, opts: { phone?: boolean; signedIn?: boolean; colorScheme?: "dark" | "light" } = {}) {
+  const ctx = await b.newContext({ viewport: { width, height }, hasTouch: !!opts.phone, isMobile: !!opts.phone, colorScheme: opts.colorScheme ?? "dark" });
+  const page = await ctx.newPage(), errors: string[] = [];
+  page.on("pageerror", (e: Error) => errors.push(String(e)));
+  page.on("console", (m: any) => { if (m.type() === "error" && !/\/favicon\.ico$/.test(m.location()?.url ?? "")) errors.push(`${m.text()} @ ${m.location()?.url}`); });
+  if (opts.signedIn !== false) await signIn(page, o);
+  return { ctx, page, errors };
+}
+const twoBar = (page: any) => page.getByRole("region", { name: "新舊畫面" });
+const notYet = (l: any, what: string) => l.getByRole("group", { name: `${what}還沒搬到新畫面` });
+const pathOf = (page: any) => { const u = new URL(page.url()); return u.pathname + u.hash; };
+const ground = (page: any) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+
+test("/app2's frame at 1440 and 390: the ways around, the columns or the tabs, both themes, nothing sideways, no error; a tab not moved yet leads to the same place in the old page", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ desk: true, refused: true });
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await open(b, o, width, height, { phone });
+        try {
+          await go(page, `${o.url}/app2`);
+          await hasRead(page);
+          // The line that said it was being read, and the link for when it fails, are gone: the program took their place.
+          assert.equal(await page.getByRole("link", { name: "載入失敗，開舊畫面" }).count(), 0);
+          await twoBar(page).getByText("這是新畫面（改寫中）").waitFor();
+          await twoBar(page).getByText("/app 現在開的是：舊畫面").waitFor();
+          const bar = phone ? tabBar(page) : sideBar(page), other = phone ? sideBar(page) : tabBar(page);
+          assert.ok(await bar.isVisible() && !(await other.isVisible()), "one of the two ways around is shown");
+          assert.deepEqual(await bar.getByRole("button").allInnerTexts().then((all: string[]) => all.map((x) => x.replace(/\s*\d+$/, "").trim())), phone ? ["工作中", "待辦", "前台", "回報", "計畫", "文件", "設定"] : ["工作中", "計畫", "文件", "重整", "設定"]);
+          assert.equal(await bar.locator('[aria-current="page"]').innerText().then((x: string) => x.trim()), "工作中"); // the tab shown is marked so, not named: found by the mark
+          // What waits is counted from the hub's own answers: three refused commands and Kai's branch.
+          if (phone) assert.equal(await bar.getByRole("button", { name: /^待辦/ }).innerText().then((x: string) => x.replace(/\s+/g, "")), "待辦4");
+          // The columns: wide, the floor, the front desk in the middle, what waits at the right, in that order; a phone, the floor alone.
+          const boxes = await Promise.all([floorOf(page), focusOf(page), rightOf(page)].map(async (l) => ((await l.isVisible()) ? l.boundingBox() : null)));
+          if (phone) assert.deepEqual(boxes.map((x) => !!x), [true, false, false]);
+          else {
+            const [floor, focus, right] = boxes as { x: number; width: number }[];
+            assert.ok(floor.x < focus.x && focus.x < right.x, JSON.stringify(boxes));
+            assert.ok(focus.width > right.width && right.width > floor.width, `the front desk the widest, then 待辦, then 工作中: ${JSON.stringify(boxes.map((x) => x!.width))}`);
+            assert.ok(Math.abs(floor.width - 288) <= 2 && Math.abs(right.width - 403) <= 2, "the old page's widths at 1440");
+            await focusOf(page).getByText("你和前台、各 lead").waitFor();
+            await rightOf(page).getByText("等你的事", { exact: true }).waitFor();
+            for (const what of ["待辦", "回報"]) assert.equal(await notYet(rightOf(page), what).getByRole("link", { name: "開舊畫面的這一頁" }).getAttribute("href"), `/app1#${what === "待辦" ? "needs" : "reports"}`);
+          }
+          assert.ok(await noSideways(page), "no sideways scroll");
+
+          // Another tab: shown at once, marked, in the address; not moved yet, it says so in sight and leads to the old page's same place.
+          await bar.getByRole("button", { name: "計畫", exact: true }).click();
+          await notYet(floorOf(page), "計畫").waitFor();
+          assert.equal(pathOf(page), "/app2#plan");
+          assert.equal(await bar.locator('[aria-current="page"]').innerText().then((x: string) => x.trim()), "計畫");
+          await floorOf(page).getByText("這一頁還沒搬到新畫面", { exact: true }).waitFor();
+          const link = notYet(floorOf(page), "計畫").getByRole("link", { name: "開舊畫面的這一頁" }), box = (await link.boundingBox())!;
+          assert.ok(box.y >= 0 && box.y + box.height <= height && box.x >= 0 && box.x + box.width <= width, `in sight: ${JSON.stringify(box)}`);
+          assert.ok(box.height >= 44, `a finger's height: ${box.height}`);
+          assert.ok(await noSideways(page));
+          // "Back" goes back a tab; loaded again, the tab is the one in the address.
+          await page.goBack();
+          await notYet(floorOf(page), "工作中").waitFor();
+          await page.goForward();
+          await page.reload();
+          await notYet(floorOf(page), "計畫").waitFor();
+
+          // Light and dark: the system's, and the one the old page's setting keeps for this device (atrium-theme).
+          const dark = await ground(page);
+          await page.emulateMedia({ colorScheme: "light" });
+          const light = await ground(page);
+          assert.notEqual(light, dark, "the system's light theme is another ground");
+          await page.evaluate(() => localStorage.setItem("atrium-theme", "dark"));
+          await page.reload();
+          await notYet(floorOf(page), "計畫").waitFor();
+          assert.equal(await ground(page), dark, "the device's own choice holds against the system's");
+          await page.evaluate(() => localStorage.removeItem("atrium-theme"));
+          await page.emulateMedia({ colorScheme: "dark" });
+
+          // The old page's same place.
+          await notYet(floorOf(page), "計畫").getByRole("link", { name: "開舊畫面的這一頁" }).click();
+          await page.waitForURL((u: URL) => u.pathname === "/app1");
+          assert.equal(pathOf(page), "/app1#plan");
+          await hasRead(page);
+          assert.equal(await twoBar(page).count(), 0, "the old page");
+          assert.equal(await (phone ? tabBar(page) : sideBar(page)).locator('[aria-current="page"]').innerText().then((x: string) => x.trim()), "計畫");
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app changed over to the new page is asked in the page; 回舊畫面 makes /app the old page again and goes to its same place; what cannot be done is said beside the buttons (1440 and 390)", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        o.hub.updateSettings({ appPage: "old" });
+        const { ctx, page, errors } = await open(b, o, width, height, { phone });
+        let dialogs = 0;
+        page.on("dialog", (d: any) => { dialogs++; void d.dismiss(); });
+        try {
+          await go(page, `${o.url}/app2#docs`);
+          await hasRead(page);
+          const bar = twoBar(page), change = bar.getByRole("button", { name: "把 /app 換成新畫面" }), ask = bar.getByRole("group", { name: "確認換成新畫面" });
+          await bar.getByText("/app 現在開的是：舊畫面").waitFor();
+          // Asked first, in the page: what is moved so far, and that the way back stays. 先不要 changes nothing.
+          await change.click();
+          await ask.waitFor();
+          assert.match(await ask.innerText(), /其他分頁會請你開舊畫面的那一頁。換了以後，\/app 開的就是這個新畫面；隨時可以按「回舊畫面」換回來。/);
+          const askBox = (await ask.boundingBox())!;
+          assert.ok(askBox.x >= 0 && askBox.x + askBox.width <= width && askBox.y >= 0 && askBox.y + askBox.height <= height, `in sight: ${JSON.stringify(askBox)}`);
+          assert.equal(o.hub.settings.appPage, undefined, "nothing changed by asking");
+          await ask.getByRole("button", { name: "先不要" }).click();
+          await ask.waitFor({ state: "detached" });
+          assert.equal(o.hub.settings.appPage, undefined);
+          await change.click();
+          await ask.getByRole("button", { name: "確定換成新畫面" }).click();
+          await bar.getByText("/app 現在開的是：新畫面").waitFor();
+          assert.equal(o.hub.settings.appPage, "new");
+          assert.equal(await change.count(), 0, "nothing left to change over");
+          assert.ok(await noSideways(page));
+          // /app is this page now, also loaded again.
+          await go(page, `${o.url}/app#docs`);
+          await hasRead(page);
+          await twoBar(page).getByText("/app 現在開的是：新畫面").waitFor();
+          await page.reload();
+          await twoBar(page).getByText("/app 現在開的是：新畫面").waitFor();
+
+          // 回舊畫面: the setting is the old page again, and the old page opens at the same place.
+          await twoBar(page).getByRole("link", { name: "回舊畫面", exact: true }).click();
+          await page.waitForURL((u: URL) => u.pathname === "/app1");
+          assert.equal(pathOf(page), "/app1#docs");
+          assert.equal(o.hub.settings.appPage, undefined, "the setting was put back");
+          await hasRead(page);
+          assert.equal(await (phone ? tabBar(page) : sideBar(page)).locator('[aria-current="page"]').innerText().then((x: string) => x.trim()), "文件");
+          await go(page, `${o.url}/app`);
+          await hasRead(page);
+          assert.equal(await twoBar(page).count(), 0, "/app is the old page");
+          assert.equal(dialogs, 0, "never the browser's own dialog");
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+
+        // A browser that is not signed in: the hub does not take the change; why, and what to do, beside the buttons, in sight.
+        const out = await open(b, o, width, height, { phone, signedIn: false });
+        try {
+          await go(out.page, `${o.url}/app2#plan`);
+          const bar = twoBar(out.page);
+          await bar.getByText("/app 現在開的是：舊畫面").waitFor();
+          await bar.getByRole("button", { name: "把 /app 換成新畫面" }).click();
+          await bar.getByRole("group", { name: "確認換成新畫面" }).getByRole("button", { name: "確定換成新畫面" }).click();
+          const why = bar.getByRole("alert");
+          await why.waitFor();
+          assert.match(await why.innerText(), /^這個瀏覽器還沒有登入，所以不能改 \/app 開哪個畫面。先開舊畫面，照畫面上的指示登入，再回來按一次。\s*只開舊畫面（不改 \/app）$/);
+          const box = (await why.boundingBox())!;
+          assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height, `in sight: ${JSON.stringify(box)}`);
+          assert.equal(o.hub.settings.appPage, undefined, "nothing changed");
+          assert.ok(await noSideways(out.page));
+          // 回舊畫面 cannot put the setting back either: it says so and stays; the link beside it opens the old page, changing nothing.
+          await bar.getByRole("link", { name: "回舊畫面", exact: true }).click();
+          await why.waitFor();
+          assert.equal(pathOf(out.page), "/app2#plan");
+          await why.getByRole("link", { name: "只開舊畫面（不改 /app）" }).click();
+          await out.page.waitForURL((u: URL) => u.pathname === "/app1");
+          assert.equal(pathOf(out.page), "/app1#plan");
+        } finally { await out.ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2 when its program does not load: after a few seconds a link that needs no script leads to the old page; when one part breaks, that part alone says so (1440 and 390)", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        // The module the page starts with cannot be fetched.
+        const lost = await open(b, o, width, height, { phone });
+        try {
+          await lost.page.route(/\/web\/main\.js(\?|$)/, (r: any) => r.abort());
+          await go(lost.page, `${o.url}/app2#plan`);
+          const link = lost.page.getByRole("link", { name: "載入失敗，開舊畫面" });
+          await lost.page.getByRole("status").getByText("讀取中…").waitFor();
+          assert.equal(await link.isVisible(), false, "not at once: the program has its time");
+          await link.waitFor({ state: "visible", timeout: 15_000 });
+          const box = (await link.boundingBox())!;
+          assert.ok(box.height >= 44 && box.y + box.height <= height && box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
+          assert.equal(await twoBar(lost.page).count(), 0, "nothing of the program is on the page");
+          await link.click();
+          await lost.page.waitForURL((u: URL) => u.pathname === "/app1");
+          await hasRead(lost.page);
+        } finally { await lost.ctx.close(); }
+
+        // One part throws while it is drawn (計畫's, and only it): that part says so; the ways around and the other parts go on.
+        const { ctx, page, errors } = await open(b, o, width, height, { phone });
+        try {
+          await page.route(/\/web\/not-yet\.js(\?|$)/, (r: any) => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: `
+            import { html } from "./lib.js";
+            export function NotYet({ what }) { if (what === "計畫") throw new Error("這一塊壞了"); return html\`<div role="group" aria-label=\${what + "還沒搬到新畫面"}>\${what}</div>\`; }` }));
+          await go(page, `${o.url}/app2`);
+          await hasRead(page);
+          const bar = phone ? tabBar(page) : sideBar(page);
+          await notYet(floorOf(page), "工作中").waitFor();
+          await bar.getByRole("button", { name: "計畫", exact: true }).click();
+          const broke = floorOf(page).getByRole("alert", { name: "計畫出錯" });
+          await broke.waitFor();
+          assert.match(await broke.innerText(), /^這一塊出錯\s*「計畫」畫不出來，其他部分不受影響。舊畫面的功能都還在。\s*這一塊壞了\s*回舊畫面\s*再試一次$/);
+          assert.equal(await broke.getByRole("link", { name: "回舊畫面" }).getAttribute("href"), "/app1#plan");
+          const box = (await broke.boundingBox())!;
+          assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height, `in sight: ${JSON.stringify(box)}`);
+          // The rest of the page is as it was: the row above, the bar with the tab marked, and wide the other columns' parts.
+          await twoBar(page).getByText("這是新畫面（改寫中）").waitFor();
+          assert.equal(await bar.locator('[aria-current="page"]').innerText().then((x: string) => x.trim()), "計畫");
+          if (!phone) for (const what of ["待辦", "回報"]) await notYet(rightOf(page), what).waitFor();
+          assert.ok(await noSideways(page));
+          // And goes on working: another tab is drawn, and the broken one says so again when gone back to.
+          await bar.getByRole("button", { name: "文件", exact: true }).click();
+          await notYet(floorOf(page), "文件").waitFor();
+          assert.equal(await floorOf(page).getByRole("alert").count(), 0);
+          await bar.getByRole("button", { name: "計畫", exact: true }).click();
+          await broke.waitFor();
+          await broke.getByRole("link", { name: "回舊畫面" }).click();
+          await page.waitForURL((u: URL) => u.pathname === "/app1");
+          assert.equal(pathOf(page), "/app1#plan");
+          // The one error of the page is the one thrown (React says it, and the page tells the hub's log).
+          assert.ok(errors.length > 0 && errors.every((e) => /這一塊壞了/.test(e)), JSON.stringify(errors));
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});

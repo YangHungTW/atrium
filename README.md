@@ -65,6 +65,7 @@ There is one file for each part of the page:
 | `e2e-plan` | a plan that clashes with what landed before it |
 | `e2e-connections` | Google's card, a connection restarted |
 | `e2e-settings` | a duty's sandbox |
+| `e2e-app2` | the page written again in React (`/app2`): its frame, changing `/app` over and back, what stands when it fails |
 
 ```sh
 node --test test/e2e-needs.test.ts                        # one part
@@ -106,6 +107,13 @@ The office's page is being written again in React, a part at a time, beside the 
   how they are made): no npm dependency, no build. Components are written with htm's tagged
   templates and import React through `src/hub/web/lib.js`. `/app2` gives every file its version in
   an import map, as `/app` does; React's files, asked for by version, are kept by the browser for good.
+- A part at a time: `src/hub/web/` has one component a file, drawn from what it is given
+  (`shell.js` is the frame; `office.js` reads the hub as the old page does; `place.js` says which
+  tabs are written again, `MOVED`). A tab that is not says so and leads to the same place in
+  `/app1`; a part that breaks says so alone (`boundary.js`); and if the page's program does not
+  load at all, `app2.html` itself shows a link to `/app1` after a few seconds, with no script. The
+  row above the page says which page `/app` is, changes it over (asked in the page) and back.
+  `test/web-shell.test.ts` draws the frame in node; `test/e2e-app2.test.ts` uses it in a browser.
 - The browser tests run on either page: `ATRIUM_E2E_PAGE=/app2` (see [Tests](#tests)).
 
 Environment variables: `ATRIUM_PORT` (default 4800), `ATRIUM_DATA` (default `./data`),
