@@ -15,6 +15,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createReadStream, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { homedir, hostname, networkInterfaces } from "node:os";
 import { DEFAULT_TRUST, Hub } from "./hub.ts";
 import { Store } from "./store.ts";
@@ -1074,6 +1075,17 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if (!live.add(res, (fn) => req.on("close", fn))) return json(res, 429, { error: "too many pages are listening; this one asks every few seconds instead" });
         return;
       }
+      // Their whole conversation, read from their CLI's own record of it, and one part of it in full: for whoever may read /api/person/<id>.
+      const talk = req.method === "GET" ? /^\/api\/person\/([^/]+)\/talk(\/part)?$/.exec(url.pathname) : null;
+      if (talk) {
+        const id = decodeURIComponent(talk[1]);
+        if (!hub.snapshot().employees.some((e) => e.id === id)) return json(res, 404, { error: "they are not in the office any more" });
+        if (!talk[2]) return json(res, 200, await hub.talk(id, url.searchParams.get("after") || undefined));
+        const what = url.searchParams.get("what") ?? "";
+        if (what !== "text" && what !== "note" && what !== "result") return json(res, 400, { error: "what is one of text, note, result" });
+        const part = await hub.talkPart(id, url.searchParams.get("item") ?? "", what);
+        return part ? json(res, 200, part) : json(res, 404, { error: "that part is not in the conversation any more" });
+      }
       if (req.method === "GET" && url.pathname.startsWith("/api/person/")) {
         const id = decodeURIComponent(url.pathname.slice(12)), s = hub.snapshot();
         if (!s.employees.some((e) => e.id === id)) return json(res, 404, { error: "they are not in the office any more" });
@@ -1108,8 +1120,14 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         const name = WEB_FILE.exec(url.pathname.slice(5));
         const file = name && join(WEB_DIR, name[0]);
         if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return json(res, 404, { error: "not found" });
-        res.writeHead(200, { "content-type": WEB_TYPES[name![1]], "cache-control": "no-store" });
-        return void res.end(readFileSync(file));
+        // Kept by the browser but asked about each time (no-cache): unchanged, it is not sent again; changed, it is new at once.
+        // Smaller on the way when the browser takes gzip. The two forms have each their own ETag.
+        const body = readFileSync(file), gzip = /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""));
+        const etag = `"${createHash("sha1").update(body).digest("base64url")}${gzip ? ".gz" : ""}"`;
+        const headers = { etag, "cache-control": "no-cache", vary: "accept-encoding" };
+        if (String(req.headers["if-none-match"] ?? "").split(",").some((t) => t.trim() === etag)) { res.writeHead(304, headers); return void res.end(); }
+        res.writeHead(200, { "content-type": WEB_TYPES[name![1]], ...headers, ...(gzip ? { "content-encoding": "gzip" } : {}) });
+        return void res.end(gzip ? gzipSync(body) : body);
       }
       // The service worker that shows pushes; at the root so that it may serve every page of the office.
       if (req.method === "GET" && url.pathname === "/sw.js") {

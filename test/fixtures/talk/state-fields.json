@@ -1,0 +1,23 @@
+{
+  "state": [
+    "employees",
+    "faces",
+    "hub",
+    "offices",
+    "plans",
+    "questions",
+    "tasks"
+  ],
+  "employee": [
+    "createdAt",
+    "cwd",
+    "gender",
+    "id",
+    "name",
+    "platform",
+    "role",
+    "seed",
+    "session",
+    "status"
+  ]
+}

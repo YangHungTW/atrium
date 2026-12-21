@@ -23,6 +23,7 @@ import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll
 import { checkoutAhead, gateOutdated, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
+import { Talks, type PartKind, type Talk } from "./talk.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
 import { runCommand, Turns, type CommandResult } from "./gate.ts";
 import { testChanges, testNote, testsWeakened, type BranchCheck, type BranchReview, type TestChanges } from "./verify.ts";
@@ -2849,6 +2850,30 @@ export class Hub {
   attachOf(employeeId: string): { argv: string[]; env: Record<string, string> } | undefined {
     this.#mustEmployee(employeeId);
     return this.#adapters.get(employeeId)?.attach?.();
+  }
+
+  /** The conversations as read so far from Claude Code's records of them (talk.ts): made when one is first asked for. */
+  #talks?: Talks;
+  #talkOf(employeeId: string) {
+    const e = this.#mustEmployee(employeeId);
+    this.#talks ??= new Talks({ home: this.#opts.claudeHome });
+    return { talks: this.#talks, who: { id: e.id, platform: e.platform, session: e.session, cwd: e.worktree ?? e.cwd } };
+  }
+
+  /**
+   * An employee's whole conversation, read from their CLI's own record of it (Claude Code's only): what
+   * was typed to them, what the office sent in, what they said, each tool as a line. `after`: the
+   * `cursor` of a reading before, for only what is new since. Read only; no thinking, keys taken out.
+   */
+  talk(employeeId: string, after?: string): Promise<Talk> {
+    const { talks, who } = this.#talkOf(employeeId);
+    return talks.read(who, after);
+  }
+
+  /** One part of one item of that conversation in full: a long text, the office's note around a message, a tool's result. Undefined: not there (any more). */
+  talkPart(employeeId: string, item: string, what: PartKind): Promise<{ text: string; cut?: number } | undefined> {
+    const { talks, who } = this.#talkOf(employeeId);
+    return talks.part(who, item, what);
   }
 
   /** What an employee's terminal shows now, as text, for a screen that is not the terminal itself. */

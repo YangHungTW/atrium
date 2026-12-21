@@ -169,7 +169,8 @@ test("/web/ sends the files of src/hub/web/ from the disk each time, and nothing
   assert.equal(lib.status, 200);
   assert.ok(lib.body.equals(readFileSync(join(HUB_DIR, "web", "lib.js"))));
   assert.equal(lib.headers["content-type"], "text/javascript; charset=utf-8");
-  assert.equal(lib.headers["cache-control"], "no-store", "read again at each request: a change is live at once");
+  // Asked about at each request and read again from the disk (a change is live at once); unchanged, it is not sent again (test/talk-routes.test.ts).
+  assert.equal(lib.headers["cache-control"], "no-cache");
   assert.ok((await ask("/web/lib.js?v=0123456789")).body.equals(lib.body));
   for (const path of [
     "/web/../server.ts", "/web/../app.html", "/web/../login.html", "/web/../../core/types.ts", "/web/../ui/dom.ts",
