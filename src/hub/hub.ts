@@ -287,6 +287,28 @@ function stamp(at: number): string {
 }
 
 /** A quoted message as it is put on a reply's card: one line, cut at QUOTE_EXCERPT characters. */
+/**
+ * A colleague's name as it is kept and written: on one line (whatever breaks a line or cannot be seen becomes a space, runs of
+ * them one), square brackets round ones (the line before a message closes with one), 80 at most. A name is written into what
+ * every agent of the office is sent, so it is cleaned where it comes in, where it is read back from the store and where it is
+ * written: one that held a line break could put lines of its own there.
+ */
+export function cleanName(name: unknown): string {
+  // Cut first: nothing is done along a name of any length.
+  return String(name ?? "").slice(0, 400).replace(/[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]+/g, " ").replace(/\[/g, "(").replace(/\]/g, ")").trim().slice(0, 80).trim();
+}
+/** What the office writes for who a message is from when it is no colleague (src/hub/talk.ts reads them, SENDERS): nobody is called so. */
+const NOT_A_NAME = new Set(["the user", "the manager", "a routine", "the office"]);
+/**
+ * What an agent is sent, as its lines: the office's notes, an empty line, then the message. The notes (all before that empty
+ * line) are given with no line in them that could be taken for the line the hub puts before the message: such a line (in a
+ * memory, a goal, a name from before names were cleaned) begins with a round bracket instead. The message is as it was.
+ */
+export function notesOf(lines: string[]): string[] {
+  const end = lines.indexOf("");
+  return lines.map((l, i) => ((end < 0 || i < end) && l.includes("[Atrium message ") ? l.replace(/^\[Atrium message /gm, "(Atrium message ") : l));
+}
+
 /** The first line of what the user asks of an agent: the front desk is asked, an office is instructed. */
 function userHeader(role: Role): string {
   return role === "desk" ? "# Request from the user" : "# Instruction from the user";
@@ -1583,6 +1605,10 @@ export class Hub {
     // Agents that outlive the hub (Herdr) are still on their turn: it is followed to its end, not closed.
     const resumed = new Set<string>();
     for (const e of this.#opts.store.listEmployees()) {
+      // A name kept before names were cleaned: on one line from here on (kept so when it is next saved). One called as the office
+      // writes itself (refused since) is a colleague still: the name stands in quotes, and is never read as the user's.
+      e.name = cleanName(e.name) || e.name;
+      if (NOT_A_NAME.has(e.name.toLowerCase())) e.name = `"${e.name}"`;
       const running = this.#opts.turnsSurviveRestart ? [...this.#tasks.values()].find((t) => t.assigneeId === e.id && t.status === "running") : undefined;
       await this.#spawn({ ...e, officeId: e.officeId ?? undefined, status: "starting", currentTaskId: running?.id });
       if (running) { this.#adapters.get(e.id)?.resumeTurn?.(running.id); resumed.add(running.id); this.#given.set(e.id, running.id); this.#turnStart.set(e.id, Date.now()); }
@@ -1654,6 +1680,10 @@ export class Hub {
   /** Hiring itself. Everything it checks is checked without waiting, so two hires at once cannot both pass. */
   async #hire(input: { platform: Platform; cwd?: string; model?: string; name?: string; role?: Role; office?: string; at?: string; officeId?: string; reviews?: Employee["reviews"] }): Promise<Employee> {
     const role = input.role ?? "worker";
+    // Every way of hiring comes through here (the page, a lead's hire_worker, the office's own): the name is cleaned once, for all.
+    const named = input.name === undefined || input.name === null ? "" : cleanName(input.name);
+    if (NOT_A_NAME.has(named.toLowerCase())) throw new Error(`nobody can be called "${named}": that is what the office writes for who a message is from when it is no colleague. Choose another name, or leave it out to get one.`);
+    input = { ...input, name: named || undefined };
     const root = this.#opts.projectsRoot, given = input.cwd?.trim();
     if (input.at) return this.#hireAt(input as typeof input & { at: string });
     if (!given && !(role !== "worker" && root)) throw new Error(role !== "worker" ? `a ${role === "desk" ? "front desk" : "manager"} needs a folder to start in (no projects root is set)` : "which project? give its name or path");
@@ -4543,10 +4573,10 @@ Do not ask for it again unless something has changed.` });
   }
 
   #briefing(e: Employee, t: Task): string {
-    const colleagues = this.listColleagues(e.id).map((c) => `- ${c.name} (${c.platform}, ${c.role}, ${c.status}, project ${c.project})`).join("\n") || "- (nobody else yet)";
+    const colleagues = this.listColleagues(e.id).map((c) => `- ${cleanName(c.name)} (${c.platform}, ${c.role}, ${c.status}, project ${c.project})`).join("\n") || "- (nobody else yet)";
     if (e.role === "desk") {
       const root = this.#opts.projectsRoot;
-      return [
+      return notesOf([
         `You are ${e.name}, the front desk of Atrium (the program that runs teams of coding agents on the user's projects), running on ${PLATFORM_LABEL[e.platform]} in read-only mode. The user tells you what they want, often spoken and loosely put, and names no team. Your whole job: understand the request, find the project it belongs to, and give it to that project's team. You do not plan, analyse code, design or solve anything yourself, and never through sub-agents of your own.`,
         `Every project has its own team: a lead who plans, hires workers, lets them discuss, has the result verified and reports back to you: you tell the user (a message "# Answer from …" brings it). A team is made and staffed when you give it its first request, and let go when it has been quiet.`,
         `Besides projects there are posts: lasting duties of the user's that are no software (reading the mail, watching the news, keeping a list). A post has a goal, a memory of its own and one holder who does the work alone; like a team it is staffed when work comes.`,
@@ -4570,7 +4600,7 @@ Do not ask for it again unless something has changed.` });
         ...this.#replyBlock(t),
         t.body,
         ...this.#attachmentsBlock(t.attachments),
-      ].join("\n");
+      ]).join("\n");
     }
     if (e.role === "manager" && this.#postOf(e)) {
       const own = this.#postOf(e)!, home = own.within ? this.#offices.get(own.within) : undefined;
@@ -4579,7 +4609,7 @@ Do not ask for it again unless something has changed.` });
         .map((x) => `- ${new Date(x.updatedAt).toISOString().slice(0, 16).replace("T", " ")} UTC, on "${x.title}":\n${x.summary!.slice(0, 1500)}`);
       let kept: string[] = [];
       try { kept = readdirSync(e.cwd).filter((f) => !f.startsWith(".")).sort().slice(0, 40); } catch { /* not made yet */ }
-      return [
+      return notesOf([
         `You are ${e.name}. You hold the post "${own.name}"${home ? ` of the office "${home.name}"` : ""} in Atrium (the program the user runs their agents with), running on ${PLATFORM_LABEL[e.platform]}. A post is a lasting duty of the user's that is no software project. You do its work yourself, with the tools this session has (its MCP servers, the web, the shell); nobody else works here.`,
         ...(home?.goal ? [`What the user says to everyone in the office "${home.name}":\n${home.goal}`] : []),
         `The goal of this post, in the user's words:\n${own.goal}`,
@@ -4605,11 +4635,11 @@ Do not ask for it again unless something has changed.` });
         ...this.#replyBlock(t),
         t.body,
         ...this.#attachmentsBlock(t.attachments),
-      ].join("\n");
+      ]).join("\n");
     }
     if (e.role === "manager") {
       const own = this.#offices.get(this.#officeId(e))!, team = Boolean(own.team);
-      return [
+      return notesOf([
         `You are ${e.name}, ${team ? `the lead of the team for the project ${own.projects.join(", ")}` : `the manager of ${this.#offices.size > 1 ? `the office "${this.officeName(e)}"` : "the office"}`} in Atrium (the program that runs this office; a project may carry the same name), running on ${PLATFORM_LABEL[e.platform]} in read-only mode: you plan and delegate, you never edit files yourself.`,
         `Team:\n${colleagues}`,
         ...(this.#offices.size > 1 && !team ? [`Your office is one of ${this.#offices.size}; each has its own manager, workers and projects. Yours are the projects list_projects shows under projects: you hire, assign and plan only there, and your team above is only your office's. Before you look into a project, check whose it is: one listed under other_offices is not yours to start, analyse or plan, however readable its folder is. Say so to the user in your first answer, naming the office that has it.`] : []),
@@ -4647,9 +4677,9 @@ Do not ask for it again unless something has changed.` });
         ...this.#replyBlock(t),
         t.body,
         ...this.#attachmentsBlock(t.attachments),
-      ].join("\n");
+      ]).join("\n");
     }
-    return [
+    return notesOf([
       `You are ${e.name}, an engineer in the Atrium office, running on ${PLATFORM_LABEL[e.platform]}.`,
       `Colleagues:\n${colleagues}`,
       ...this.#memoryFor(e),
@@ -4670,7 +4700,7 @@ Do not ask for it again unless something has changed.` });
       ...(e.reviews ? [] : [`Before report_done, prove it: run the project's tests on what you changed. Never delete, skip or loosen a test to make it pass (the office runs the check itself and flags a test taken out); if a test is wrong, say why. If your work changes what a person sees or does in a page or an app, start it (a free port, throwaway data, never the user's), use it in the browser through the office's browser tools, reload and check that the result is still there, take a screenshot in that same session, look at it yourself, and give it to report_done(screenshots).`]),
       `When finished call report_done with a short summary. If you are blocked on a decision, call ask_manager and stop.`,
       `If this is a message from a colleague that needs no action from you, do not reply to it; just call report_done("acknowledged") and stop.`,
-    ].join("\n");
+    ]).join("\n");
   }
 
   /**

@@ -117,7 +117,30 @@ const nameIn = (rest: string) => /^([^(:\n]{1,80}?)\s*(?:\(|:|$)/.exec(rest)?.[1
  * (a colleague's name, or one of SENDERS). What follows it is the message: a heading, an answer, or words with no heading.
  * Looked for from the start of a line only, and everything in it is counted: nothing is tried again along a long line.
  */
-const MARK = /^\[Atrium message ([0-9a-f]{8}) from ([^\]\n]{1,80})\]$/m;
+const MARK = /^\[Atrium message ([0-9a-f]{8}) from ([^\]\n\r\u2028\u2029]{1,80})\]$/;
+/**
+ * The hub's own line in what was sent in, and where: the one at the very start (an answer's), else the first line after an empty
+ * one, when no message has begun before it. The hub puts its line there, after the office's notes and right before the message,
+ * and lets no line of the notes look like it (hub.ts notesOf). So a line like it elsewhere is somebody's words and says nothing:
+ * inside the notes (a name that held a line break, in a record from before names were cleaned), or further down in a message,
+ * also one of a hub from before the line (its heading, or "Message from your colleague", comes first: nothing after it is looked at).
+ */
+function markIn(said: string): { index: number; 0: string; 1: string; 2: string } | undefined {
+  for (let at = 0, before = ""; at <= said.length;) {
+    const end = said.indexOf("\n", at), stop = end < 0 ? said.length : end;
+    // Only a line short enough to be the hub's is read at all: a long one costs nothing.
+    if (at === 0 || before === "") {
+      // Only a line short enough to be the hub's is matched: a long one costs nothing.
+      const m = stop - at <= 200 && said.startsWith("[Atrium message ", at) ? MARK.exec(said.slice(at, stop)) : null;
+      if (m) return { index: at, 0: m[0], 1: m[1], 2: m[2] };
+      if (at > 0 && (said.startsWith("Message from your colleague ", at) || (said.startsWith("# ", at) && HEADING.exec(said.slice(at, stop))?.index === 0))) return undefined;
+    }
+    if (end < 0) break;
+    before = stop - at <= 1 ? said.slice(at, stop) : "x";
+    at = end + 1;
+  }
+  return undefined;
+}
 const SENDERS: Record<string, Sender> = { "the user": "user", "the manager": "manager", "a routine": "routine", "the office": "office" };
 /** How a colleague's message begins when it has no heading over it (what a lead, the front desk and a post's holder get): who, and on what they run. */
 const COLLEAGUE = /^Message from your colleague ([^\n(:]{1,80}?) \([^\n()]{1,40}\):\n/;
@@ -134,7 +157,7 @@ export function fromOffice(text: string): FromOffice | undefined {
   // Pasted in, it is wrapped; so is what the user said from the page, which is why the wrapping says nothing.
   const said = text.replace(/^\s*<pasted_content[^>]*>\n?/, "").replace(/\n?<\/pasted_content[^>]*>\s*$/, "");
   // An answer comes alone, with no notes around it; from a hub that marks its messages, with the line before it.
-  const first = MARK.exec(said), marked = first?.index === 0 ? said.slice(first[0].length + 1) : said;
+  const first = markIn(said), marked = first?.index === 0 ? said.slice(first[0].length + 1) : said;
   const answer = ANSWER.exec(marked);
   if (answer) return { what: "answer", fromName: answer[1], ...(marked === said ? {} : { ref: first![1] }), text: marked, note: "" };
   if (/^# Go on\n/.test(said)) return { what: "continue", text: said.slice(8).trim(), note: "" };
@@ -153,9 +176,10 @@ export function fromOffice(text: string): FromOffice | undefined {
   // A heading this does not know (the hub's of another version) is still where the message begins: one written as the hub
   // writes its own (English words, the first with a capital), not any line with a # (the notes hold the user's own texts too).
   const h = HEADING.exec(said) ?? UNKNOWN_HEADING.exec(said);
-  if (h) return headed(h, parts(said.slice(0, h.index), said.slice(h.index + h[0].length).replace(/^\n/, "")));
-  // No heading at all: a colleague's message to a lead, the front desk or a post's holder begins with who it is from.
+  // No heading before it: a colleague's message to a lead, the front desk or a post's holder begins with who it is from
+  // (a heading further down is of the colleague's words, and says nothing of whose the message is).
   const colleague = COLLEAGUE_AFTER_NOTES.exec(said);
+  if (h && !(colleague && colleague.index < h.index)) return headed(h, parts(said.slice(0, h.index), said.slice(h.index + h[0].length).replace(/^\n/, "")));
   if (!colleague) return { what: "other", text: "", note: said };
   const { body, note } = parts(said.slice(0, colleague.index), said.slice(colleague.index + 2));
   return { what: "message", fromName: COLLEAGUE.exec(body)![1].trim(), text: body.replace(COLLEAGUE, ""), note };

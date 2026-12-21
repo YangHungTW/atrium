@@ -254,6 +254,11 @@ they said, any other tool, where the conversation was made shorter, an error of 
   conversations by its number. The answer of a tool that hands words to someone ends with the
   same number, `(message 4cf2be8e)`: that is how a card knows it was taken. The agent sees the
   line; the page never shows it. A name's brackets are written round, so no name can end the line.
+  A colleague's name is kept on one line (whatever breaks a line becomes a space), with round
+  brackets and 80 characters at most, wherever it is given: on the page, by a lead's hire_worker,
+  and when read back from what an older hub kept. Nobody can be called `the user`, `the manager`,
+  `a routine` or `the office`. Only the line where the hub puts it counts (after the office's
+  notes, right before the message): one in a name, a memory or a message's own words says nothing.
 - **Not done yet.** A message and its answers are not drawn as one thread; an answer does not
   lead back to its question; the same words are still drawn once in each conversation; and from
   a card that came in there is no way back to it in its sender's conversation.
