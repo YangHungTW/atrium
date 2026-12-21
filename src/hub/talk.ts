@@ -167,12 +167,15 @@ function opening(after: string, known?: string): { name: string; length: number 
 const ANSWER = /^Answer from the ([^\n"]{1,40}?) to your question "/;
 /**
  * How much of an answer, as an item carries it, is the line the hub puts before the answer's own words (who answered, and the
- * question in quotes: it ends `":`): `head`, so that a card can leave it out. Of a hub that numbers its messages only, and
+ * question in quotes: it begins "Answer from the … to your question" and ends `":`): `head`, so that a card can leave it out. Of a hub that numbers its messages only, and
  * counted in the text as it is given (keys out, cut). A question that holds `":` and a line break itself is cut there.
  */
 function headOf(o: FromOffice, text: string): { head?: number } {
-  if (o.what !== "answer" || !o.ref) return {};
-  const at = text.indexOf('":\n');
+  // Only an answer to a question, which begins with that line: another office's answer ("# Answer from …") has a heading, taken off already.
+  // (That one comes with the office's notes around it; an answer to a question comes alone.)
+  const line = o.what === "answer" && o.ref && o.note === "" ? ANSWER.exec(text) : null;
+  if (!line) return {};
+  const at = text.indexOf('":\n', line[0].length);
   return at < 0 ? {} : { head: at + 3 };
 }
 /**

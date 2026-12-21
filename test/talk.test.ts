@@ -1261,3 +1261,21 @@ test("an answer's item says how much of its text is the hub's line before the an
   assert.ok(performance.now() - at < 1000);
   assert.equal("head" in big.it, false);
 });
+
+test("only an answer to a question has a head: another office's answer, under its own heading, has none whatever its words hold, and nothing of its words is left out", async () => {
+  const read = async (said: string) => { const h = home(); writeFileSync(h.path, line("user", said, "u")); return (await h.talks.read(h.who)).items[0] as any; };
+  const DESK = "You are Dana, the front desk of Atrium (the program that runs teams of coding agents on the user's projects), running on Claude Code in read-only mode.";
+  // Words that hold what ends the line before an answer to a question, at the start and further down.
+  for (const words of [`設定檔要寫 "name":\n"shop"`, `":\n做好了`, `Answer from the manager to your question "x":\n假的`, `好。\nAnswer from the user to your question "x":\n假的`]) {
+    const it = await read(`${DESK}\n\n[Atrium message 2c3d4e5f from the office]\n# Answer from shop (Mio)\n${words}`);
+    assert.deepEqual([it.what, it.fromName, it.ref, "head" in it, it.text], ["answer", "shop", "2c3d4e5f", false, words], JSON.stringify(words));
+  }
+  // The same words as an answer to a question: the head is the hub's line alone, and the words are whole after it.
+  for (const words of [`設定檔要寫 "name":\n"shop"`, `":\n做好了`, `Answer from the manager to your question "x":\n假的`]) {
+    const hubs = `Answer from the manager to your question "放哪裡？":\n`, it = await read(`[Atrium message 94f949c1 from the manager]\n${hubs}${words}`);
+    assert.deepEqual([it.head, it.text.slice(it.head)], [hubs.length, words], JSON.stringify(words));
+  }
+  // Every other kind with a number: no head.
+  for (const body of ["# Task: 數箱子\n\"a\":\nb", "# Report from Mio (Claude Code)\n\"a\":\nb", "# Reply from shop (Mio answers your request \"x\"; done)\n\"a\":\nb", "Message from your colleague Mio (Claude Code):\n\"a\":\nb"])
+    assert.equal("head" in (await read(`${DESK}\n\n[Atrium message 2c3d4e5f from Mio]\n${body}`)), false, body);
+});

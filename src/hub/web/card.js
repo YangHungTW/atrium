@@ -99,13 +99,15 @@ const DIRECT = new Set(["task", "meeting", "question", "message", "request", "re
 export function cardOf(item, name) {
   if (item?.kind === "office") {
     const answer = item.what === "answer", user = item.what === "request" && !item.fromName;
-    // The user's own answer to their question is the user's: it stays their own, not a card.
-    if (answer && item.fromName === "user") return null;
+    // The user's own answer to their question: a card from 你 when the hub says where the answer's own words begin (a hub
+    // that numbers its messages, for an answer with its line before it); else it stays as it was, the user's own and not a card.
+    const mine = answer && item.fromName === "user" && Number.isInteger(item.head) && item.head > 0;
+    if (answer && item.fromName === "user" && !mine) return null;
     const said = officeName(item), lead = answer && item.fromName === "manager";
     return {
-      way: "in", relay: !(DIRECT.has(item.what) || lead),
+      way: "in", relay: !(DIRECT.has(item.what) || lead || mine),
       // A name the heading or the message gives comes first; else who the hub's line says sent it; else as before that line.
-      from: lead ? LEAD : item.fromName || (Object.hasOwn(SENDER, item.sender ?? "") ? SENDER[item.sender] : user ? YOU : OFFICE_NAME), to: name, kind: said.kind, title: said.title, line: "", state: "",
+      from: lead ? LEAD : mine ? YOU : item.fromName || (Object.hasOwn(SENDER, item.sender ?? "") ? SENDER[item.sender] : user ? YOU : OFFICE_NAME), to: name, kind: said.kind, title: said.title, line: "", state: "",
     };
   }
   if (item?.kind !== "tool" || typeof item.name !== "string" || !item.name.startsWith(OFFICE_TOOL)) return null;

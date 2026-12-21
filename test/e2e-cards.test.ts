@@ -384,3 +384,115 @@ test("/app2, a person's conversation (1440 and 390): messages between people are
     } finally { await two.o.close(); }
   }
 });
+
+/**
+ * Nori, who asked three things with ask_manager, each through the hub itself: one while the office had no lead (it went to the user,
+ * who answered), one once Rin led it (it went to Rin, who answered), and one whose card says Rin but whose number the hub finds in
+ * Nori's own conversation (the first question's). A fourth is still being sent.
+ */
+async function asks() {
+  const { ASKED_USER, askedManager } = await import("../src/hub/talk.ts");
+  const o = await office();
+  const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+  const nori = await o.hub.hire({ platform: "claude", role: "worker", name: "Nori", office: shop.id, cwd: o.shop });
+  const numbered = (answer: string) => { const n = / \(message ([0-9a-f]{8})\)$/.exec(answer); assert.ok(n, `the hub's answer ends with the message's number: ${answer}`); return n[1]; };
+  const toUser = o.hub.askManager(nori.id, Q_USER), own = numbered(toUser);
+  assert.equal(toUser, `${ASKED_USER} (message ${own})`);
+  const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id });
+  const toRin = o.hub.askManager(nori.id, Q_LEAD), ref = numbered(toRin);
+  assert.equal(toRin, `${askedManager("Rin")} (message ${ref})`);
+  const rn = o.record(nori.id), rr = o.record(rin.id);
+  rn.add(
+    rn.line("user", `${rn.NOTE}\n\n[Atrium message 61f2476c from the user]\n# Task: 問候語\n先問清楚再加一行。`),
+    rn.line("assistant", [{ type: "text", text: "我先問清楚。" }, { type: "tool_use", id: "a1", name: "mcp__office__ask_manager", input: { question: Q_USER } }]),
+    rn.line("user", [{ type: "tool_result", tool_use_id: "a1", content: toUser }]),
+    rn.line("user", `[Atrium message ${own} from the user]\nAnswer from the user to your question "${Q_USER}":\n用中文。`),
+    rn.line("assistant", [{ type: "tool_use", id: "a2", name: "mcp__office__ask_manager", input: { question: Q_LEAD } }]),
+    rn.line("user", [{ type: "tool_result", tool_use_id: "a2", content: toRin }]),
+    rn.line("user", `[Atrium message 0c0c0c0c from the manager]\nAnswer from the manager to your question "${Q_LEAD}":\n只數大箱子。`),
+    rn.line("assistant", [{ type: "tool_use", id: "a3", name: "mcp__office__ask_manager", input: { question: Q_OWN } }]),
+    rn.line("user", [{ type: "tool_result", tool_use_id: "a3", content: `${askedManager("Rin")} (message ${own})` }]),
+    rn.line("assistant", [{ type: "text", text: "問完了，等回答。" }, { type: "tool_use", id: "a4", name: "mcp__office__ask_manager", input: { question: Q_RUNNING } }]),
+  );
+  const LEAD = "You are Rin, the lead of the team for the project shop in Atrium (the program the user runs their agents with), running on Claude Code in read-only mode.\nRules:\n- one worker per task.";
+  rr.add(rr.line("assistant", [{ type: "text", text: "我在看大家的進度。" }]), rr.line("user", `${LEAD}\n\n[Atrium message ${ref} from Nori]\n# Question from Nori (Claude Code)\nquestion_id: q-1\n\n${Q_LEAD}`));
+  return { o, nori };
+}
+const Q_USER = "notes.txt 的問候語要用中文還是英文？", Q_LEAD = "小箱子要一起數嗎？", Q_OWN = "這一題的編號在我自己的對話裡。", Q_RUNNING = "這一題還在送出。";
+
+test("/app2, a question asked with ask_manager (1440 and 390): for the user with no way to go and their answer a card from 你; for the lead by name, with the way; found in one's own conversation, the card says why; an answer's card has the answer alone", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  if (process.env.ATRIUM_E2E_PAGE && process.env.ATRIUM_E2E_PAGE !== AT) return void t.skip(`訊息卡只有新畫面有（${AT}）；舊畫面 ${process.env.ATRIUM_E2E_PAGE} 沒有這一塊`);
+  if (!MOVED.includes("cards") || !MOVED.includes("links")) return void t.skip("訊息卡或跳轉關掉了（src/hub/web/place.js 的 MOVED 沒有 cards 或 links）");
+  for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+    const { o } = await asks();
+    try {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await open(b, o, width, height, phone);
+        try {
+          await go(page, `${o.url}${AT}#board`);
+          await hasRead(page);
+          const unfold = floorOf(page).getByRole("button", { name: /展開/ });
+          if (await unfold.count()) await unfold.first().click();
+          await press(page, height, "Nori", "問完了，等回答。");
+          const log = talkOf(page, "Nori"), card = (name: string) => log.getByRole("article", { name, exact: true });
+          // Asked of the user: 你, taken, and no way anywhere. Their answer: a card from 你 with the answer alone.
+          const toUser = card("Nori 給 你 的提問");
+          assert.equal(await toUser.count(), 1);
+          assert.deepEqual((await toUser.innerText()).split("\n").filter(Boolean).slice(0, 4), ["Nori", "→", "你", "提問"]);
+          assert.equal(await toUser.getByText(Q_USER, { exact: true }).count(), 1);
+          assert.equal(await toUser.getByText("辦公室已收下").count(), 1);
+          assert.equal(await toUser.getByRole("button", { name: LINK }).count(), 0);
+          const mine = card("你 給 Nori 的回答");
+          assert.equal(await mine.count(), 1);
+          assert.deepEqual((await mine.innerText()).split("\n").filter(Boolean).slice(0, 4), ["你", "→", "Nori", "回答"]);
+          assert.equal(await mine.getByText("用中文。", { exact: true }).count(), 1, "the answer alone is its words");
+          // Asked of the lead: by name, with the way; the lead's answer has the answer alone.
+          const toRin = card("Nori 給 Rin 的提問"), asked = toRin.filter({ hasText: Q_LEAD }), own = toRin.filter({ hasText: Q_OWN });
+          assert.equal(await toRin.count(), 2);
+          for (const c of [asked, own]) assert.equal(await c.getByRole("button", { name: "到 Rin 的對話看這一則", exact: true }).count(), 1);
+          const leads = card("負責人 給 Nori 的回答");
+          assert.deepEqual((await leads.innerText()).split("\n").filter(Boolean).slice(0, 4), ["負責人", "→", "Nori", "回答"]);
+          assert.equal(await leads.getByText("只數大箱子。", { exact: true }).count(), 1, "the answer alone is its words");
+          assert.equal(await log.getByText(/Answer from the|to your question|Atrium message/).count(), 0, "the hub's lines are on no card");
+          // Still being sent: nobody is known yet, and there is no way.
+          const running = card("Nori 給 負責人 的提問");
+          assert.equal(await running.count(), 1);
+          assert.equal(await running.getByText("送出中…").count(), 1);
+          assert.equal(await running.getByRole("button", { name: LINK }).count(), 0);
+          assert.equal(await log.getByRole("button", { name: LINK }).count(), 2, "a way on the two for Rin, and on no other card");
+          if (phone) for (const btn of await log.getByRole("button").filter({ visible: true }).all()) assert.ok((await btn.boundingBox())!.height >= 44, `${await btn.innerText()}: a finger's height`);
+          assert.ok(await noSideways(page));
+          // Found in Nori's own conversation: nothing moves, and the card says why.
+          await own.getByRole("button", { name: LINK }).click();
+          await own.getByRole("alert").getByText("這一則沒有送到別人的對話：hub 查到的是 Nori 自己的對話，所以沒有跳過去。").waitFor();
+          assert.equal(await talkOf(page, "Rin").count(), 0, "not gone anywhere");
+          assert.equal(await log.getByRole("group", { name: "從訊息卡跳過來看的這一則" }).count(), 0, "and nothing is set apart");
+          assert.ok(await noSideways(page));
+          if (SHOTS) {
+            mkdirSync(SHOTS, { recursive: true });
+            await toUser.scrollIntoViewIfNeeded();
+            for (const scheme of ["dark", "light"]) { await page.emulateMedia({ colorScheme: scheme }); await page.screenshot({ path: join(SHOTS, `theo-c2asks-${width}-${scheme}.png`) }); }
+            await page.emulateMedia({ colorScheme: null });
+          }
+          // After a reload it is all there again, as it was.
+          await page.reload();
+          await hasRead(page);
+          const again = floorOf(page).getByRole("button", { name: /展開/ });
+          if (await again.count()) await again.first().click();
+          await press(page, height, "Nori", "問完了，等回答。");
+          assert.equal(await card("Nori 給 你 的提問").count(), 1);
+          assert.equal(await card("你 給 Nori 的回答").count(), 1);
+          assert.equal(await log.getByRole("button", { name: LINK }).count(), 2);
+          // To the lead: Rin's conversation, the question set apart.
+          await card("Nori 給 Rin 的提問").filter({ hasText: Q_LEAD }).getByRole("button", { name: LINK }).click();
+          const there = talkOf(page, "Rin").getByRole("group", { name: "從訊息卡跳過來看的這一則" });
+          await there.getByRole("article", { name: "Nori 給 Rin 的提問", exact: true }).getByText(Q_LEAD).waitFor();
+          await soon(() => seen(there), "the question is where it is seen");
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    } finally { await o.close(); }
+  }
+});

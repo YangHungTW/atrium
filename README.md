@@ -271,7 +271,10 @@ they said, any other tool, where the conversation was made shorter, an error of 
   `src/hub/talk.ts`). For the user it is `你` and has no button; for the lead it has the lead's
   name and the button; when the hub did not say, it is `負責人` with no button. A message found in
   the very conversation its card is in is not gone to, and the card says so. An answer's card
-  leaves out the hub's line before the answer (`Answer from the … to your question "…":`).
+  leaves out the hub's line before the answer (`Answer from the … to your question "…":`); only
+  an answer to a question has that line (another office's answer, under `# Answer from …`, is
+  whole). The user's own answer is a card from `你` when the hub says where its words begin;
+  from a hub before that it is the plain row it was.
 - **Not done yet.** A message and its answers are not drawn as one thread; an answer does not
   lead back to its question; the same words are still drawn once in each conversation; and from
   a card that came in there is no way back to it in its sender's conversation.

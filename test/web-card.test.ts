@@ -795,5 +795,16 @@ test("an answer's card has the answer's own words, not the hub's line before the
   // Only an answer; and drawn with no card (no "cards", or the user's own answer), nothing is left out.
   assert.match(entry({ id: "t.0", kind: "office", what: "task", title: "數箱子", fromName: "Kai", text: "把箱子數一遍。", head: 3, noteChars: 0 }), /<div class="tx">把箱子數一遍。<\/div>/);
   assert.match(plain({ ...it, head: line1.length }), /Answer from the manager to your question &quot;放哪裡？&quot;:\ndocs 資料夾/);
-  assert.match(entry({ ...it, fromName: "user", sender: "user", head: line1.length, text: it.text.replace("manager", "user") }), /Answer from the user to your question/);
+  // The user's own answer, of a hub that says where its words begin: a card from 你, the answer alone.
+  const mine = { ...it, fromName: "user", sender: undefined, text: it.text.replace("manager", "user"), head: line1.length - 3 };
+  assert.equal(entry(mine), `<article class="ti card c-in" aria-label="你 給 Sora 的回答">${head("你", "Sora", "回答")}<div class="tx">docs 資料夾</div></article>`);
+  assert.deepEqual(cardOf(mine, "Sora"), { way: "in", relay: false, from: "你", to: "Sora", kind: "回答", title: "", line: "", state: "" });
+  // Without it (a hub from before it), or one that is no place: no card, to the letter as it was drawn.
+  for (const [what, less] of Object.entries({ "no head": { head: undefined }, "a head that is none": { head: 0 }, "a head below none": { head: -3 }, "a head that is no number": { head: "49" }, "a head that is no whole number": { head: 4.5 } })) {
+    assert.equal(cardOf({ ...mine, ...less }, "Sora"), null, what);
+    assert.equal(entry({ ...mine, ...less }), plain({ ...mine, ...less }), what);
+    assert.match(entry({ ...mine, ...less }), /Answer from the user to your question/, what);
+  }
+  // It leads nowhere, and without "cards" it is the row it was.
+  assert.doesNotMatch(linked(mine), /的對話看這一則/);
 });
