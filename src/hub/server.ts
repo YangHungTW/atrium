@@ -1075,6 +1075,14 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         if (!live.add(res, (fn) => req.on("close", fn))) return json(res, 429, { error: "too many pages are listening; this one asks every few seconds instead" });
         return;
       }
+      // Where a message is, by the number the office gave it (the line before it, a tool's answer): whose conversation, which item.
+      // Before the addresses of one person: "talk" is nobody's id. The number is 8 of 0-9a-f, looked at by its length first.
+      if (req.method === "GET" && url.pathname === "/api/person/talk/find") {
+        const ref = url.searchParams.get("ref") ?? "";
+        if (ref.length !== 8 || !/^[0-9a-f]{8}$/.test(ref)) return json(res, 400, { error: "ref is the 8 characters (0-9, a-f) a message is known by" });
+        const found = await hub.findMessage(ref);
+        return found ? json(res, 200, found) : json(res, 404, { error: "no message with that number is in anyone's conversation here" });
+      }
       // Their whole conversation, read from their CLI's own record of it, and one part of it in full: for whoever may read /api/person/<id>.
       const talk = req.method === "GET" ? /^\/api\/person\/([^/]+)\/talk(\/part)?$/.exec(url.pathname) : null;
       if (talk) {

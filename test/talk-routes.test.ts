@@ -222,3 +222,108 @@ test("/web/: smaller when the browser takes gzip, not sent again when unchanged,
   }
   assert.equal((await ask("/web/nothing.js", { headers: { "accept-encoding": "gzip" } })).status, 404);
 });
+
+// ---- where a message is, by its number ----
+test("GET /api/person/talk/find?ref=: whose conversation the message with that number came into and which item of it; 404 when none has it, 400 when it is not a number, 401 when not signed in; /api/state is as it was", async (t) => {
+  const { hub, ask, signed, cookie, line, write } = await office(t);
+  const idle = await hub.hire({ platform: "claude", name: "Nia", cwd: tmp("atrium-talk-routes-p-") });
+  const mona = await hub.hire({ platform: "claude", role: "manager", name: "Mona", cwd: tmp("atrium-talk-routes-p-") }), sora = await hub.hire({ platform: "claude", name: "Sora", cwd: tmp("atrium-talk-routes-p-") }), codex = await hub.hire({ platform: "codex", name: "Cody", cwd: tmp("atrium-talk-routes-p-") });
+  const sessionOf = (id: string) => hub.snapshot().employees.find((e) => e.id === id)!.session!;
+  const before = (await signed("/api/state")).body.toString();
+
+  // A message sent with a tool: its answer has the number, and the hub's line before it where it arrives has the same.
+  const answer = hub.sendMessage(mona.id, "Sora", "清單放在 docs。");
+  const ref = / \(message ([0-9a-f]{8})\)$/.exec(answer)![1];
+  const task = hub.snapshot().tasks.find((x) => x.assigneeId === sora.id)!;
+  assert.equal(ref, task.id.slice(0, 8));
+  // Not yet in what Claude Code kept of the conversation: the person, and no item.
+  assert.deepEqual((await signed(`/api/person/talk/find?ref=${ref}`)).json, { employeeId: sora.id, name: "Sora" });
+  // As Claude Code keeps it: after something else, the message with the line.
+  write(sessionOf(sora.id), line("user", `${NOTE}\n\n[Atrium message 0a1b2c3d from Mona]\n# Task: 別的\n別的事。`, "u-0") + line("assistant", [{ type: "text", text: "好。" }], "a-0")
+    + line("user", `${NOTE}\n\n[Atrium message ${ref} from Mona]\n# Task: Message from Mona\nMessage from your colleague Mona (Claude Code):\n清單放在 docs。`, "u-1"));
+  // The same number typed by the user, and standing in another's conversation as words: neither is the message.
+  write(sessionOf(mona.id), line("user", `[Atrium message ${ref} from Mona]\n我自己打的`, "m-1") + line("assistant", [{ type: "tool_use", id: "tu-1", name: "mcp__office__send_message", input: { to: "Sora", text: "清單放在 docs。" } }], "m-2") + line("user", [{ type: "tool_result", tool_use_id: "tu-1", content: answer }], "m-3"));
+  const found = await signed(`/api/person/talk/find?ref=${ref}`);
+  assert.equal(found.status, 200);
+  assert.deepEqual(found.json, { employeeId: sora.id, name: "Sora", item: "u-1.0" });
+  assert.deepEqual([found.headers["content-type"], found.headers["cache-control"]], ["application/json", "no-store"]);
+  // And that item is the message: the conversation gives it under the same id, with the number; the sender's tool has it too.
+  const there = (await signed(`/api/person/${sora.id}/talk`)).json.items.find((i: any) => i.id === "u-1.0");
+  assert.deepEqual([there.kind, there.what, there.fromName, there.ref, there.text], ["office", "message", "Mona", ref, "清單放在 docs。"]);
+  const sent = (await signed(`/api/person/${mona.id}/talk`)).json.items.find((i: any) => i.kind === "tool");
+  assert.deepEqual([sent.to, sent.text, sent.ref, sent.taken], ["Sora", "清單放在 docs。", ref, true]);
+
+  // To someone who is not on Claude Code: who it came to, and no item (nothing of theirs is read).
+  const other = / \(message ([0-9a-f]{8})\)$/.exec(hub.sendMessage(mona.id, "Cody", "嗨"))![1];
+  assert.deepEqual((await signed(`/api/person/talk/find?ref=${other}`)).json, { employeeId: codex.id, name: "Cody" });
+  // An answer to a question: the question's number, with whoever asked.
+  hub.askManager(mona.id, "幾箱？");
+  const q = hub.snapshot().questions[0];
+  assert.deepEqual((await signed(`/api/person/talk/find?ref=${q.id.slice(0, 8)}`)).json, { employeeId: mona.id, name: "Mona" });
+  await hub.reply(q.id, "三箱", "user");
+  // In her record: the tool she asked with, answered with that number, then the answer. The message is the answer, not the tool.
+  write(sessionOf(mona.id), line("assistant", [{ type: "tool_use", id: "tu-2", name: "mcp__office__ask_user", input: { question: "幾箱？" } }], "m-q") + line("user", [{ type: "tool_result", tool_use_id: "tu-2", content: `The user has been asked. (message ${q.id.slice(0, 8)})` }], "m-r")
+    + line("user", `[Atrium message ${q.id.slice(0, 8)} from the user]\nAnswer from the user to your question "幾箱？":\n三箱`, "m-4"));
+  assert.equal((await signed(`/api/person/${mona.id}/talk`)).json.items.find((i: any) => i.id === "m-q.0").ref, q.id.slice(0, 8));
+  assert.deepEqual((await signed(`/api/person/talk/find?ref=${q.id.slice(0, 8)}`)).json, { employeeId: mona.id, name: "Mona", item: "m-4.0" }, "still found once it is answered");
+
+  // No message has it: 404. (A number that only stands in a record, typed or made up, is nobody's message.)
+  for (const none of ["0a1b2c3d", "ffffffff", "00000000"]) {
+    const r = await signed(`/api/person/talk/find?ref=${none}`);
+    assert.deepEqual([r.status, r.json], [404, { error: "no message with that number is in anyone's conversation here" }], none);
+  }
+  // Whoever it came to has left: 404.
+  await hub.fire(codex.id);
+  assert.equal((await signed(`/api/person/talk/find?ref=${other}`)).status, 404);
+  // Not a number: 400, whatever it is.
+  for (const bad of ["", ref.slice(0, 7), `${ref}0`, ref.toUpperCase() === ref ? "0A1B2C3D" : ref.toUpperCase(), "0a1b2c3g", `${ref.slice(0, 7)}%0A`, "%20".repeat(8), `${ref}&ref=${ref}`.slice(0, 7), "../../x1", task.id]) {
+    const r = await signed(`/api/person/talk/find?ref=${bad}`);
+    assert.deepEqual([r.status, r.json], [400, { error: "ref is the 8 characters (0-9, a-f) a message is known by" }], JSON.stringify(bad));
+  }
+  assert.equal((await signed("/api/person/talk/find")).status, 400, "no ref at all");
+  // Not signed in: 401, for a number that is there and for one that is not, and nothing of either is told.
+  for (const any of [ref, "ffffffff", "x"]) {
+    const r = await ask(`/api/person/talk/find?ref=${any}`);
+    assert.equal(r.status, 401, any);
+    assert.ok(!r.body.toString().includes(sora.id) && !r.body.toString().includes("Sora"));
+  }
+  assert.equal((await ask(`/api/person/${sora.id}/talk`)).status, 401, "as the conversation itself");
+  // The addresses of one person are as they were: nobody is called "talk".
+  assert.deepEqual((await signed("/api/person/talk")).json, { error: "they are not in the office any more" });
+  assert.equal((await signed("/api/person/talk/talk")).status, 404);
+  assert.equal((await signed(`/api/person/${sora.id}/talk`)).status, 200);
+  // Only read: writing to it is no address.
+  const posted = await ask(`/api/person/talk/find?ref=${ref}`, { cookie, body: {} });
+  assert.ok(posted.status >= 400 && !posted.body.toString().includes(sora.id), `a POST is ${posted.status}`);
+
+  // /api/state: asking where a message is changes nothing in it, and it has the fields it had; a task's id is written as ever.
+  const state = await signed("/api/state");
+  assert.deepEqual(Object.keys(state.json).sort(), STATE_FIELDS);
+  assert.deepEqual(Object.keys(state.json.employees.find((e: any) => e.id === idle.id)).sort(), EMPLOYEE_FIELDS);
+  for (const x of state.json.tasks) assert.match(x.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  const again = await signed("/api/state");
+  for (let k = 0; k < 5; k++) await signed(`/api/person/talk/find?ref=${ref}`);
+  assert.equal((await signed("/api/state")).body.toString(), again.body.toString(), "byte for byte the same after asking");
+  assert.ok(before.length > 0 && !before.includes("(message ") && !again.body.toString().includes("(message "), "no tool's answer is in it");
+});
+
+test("a megabyte with no space in it as the number: answered within a second, and another request goes on as ever", async (t) => {
+  const { hub, signed } = await office(t);
+  const sora = await hub.hire({ platform: "claude", name: "Sora", cwd: tmp("atrium-talk-routes-p-") });
+  const state = signed("/api/state");
+  // As much as the server takes in an address (Node refuses a longer one itself, before any of this is run), and a megabyte.
+  for (const [n, statuses] of [[8_000, [400]], [1_000_000, [400, 431]]] as const) for (const fill of ["a", "0a1b2c3d", "%0A", "("]) {
+    const at = performance.now();
+    const r = await signed(`/api/person/talk/find?ref=${fill.repeat(Math.ceil(n / fill.length)).slice(0, n)}`).catch((err) => ({ status: err?.code === "ECONNRESET" || err?.code === "EPIPE" ? 431 : 0 }));
+    assert.ok(performance.now() - at < 1000, `${n} of ${fill}: ${Math.round(performance.now() - at)} ms`);
+    assert.ok((statuses as readonly number[]).includes(r.status), `${n} of ${fill}: refused (${r.status})`);
+  }
+  assert.equal((await state).status, 200, "the other request came back");
+  assert.equal((await signed(`/api/person/${sora.id}/talk`)).status, 200, "and the next one is answered");
+  // In the hub itself (no address in between): a megabyte is told from a number by its length.
+  for (const fill of ["a", "0a1b2c3d", "(", "\n"]) {
+    const at = performance.now();
+    assert.equal(await hub.findMessage(fill.repeat(1_000_000 / fill.length)), undefined);
+    assert.ok(performance.now() - at < 1000);
+  }
+});

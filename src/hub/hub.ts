@@ -3274,7 +3274,7 @@ export class Hub {
     if (!to) return `No colleague named ${toName}.`;
     if (to.role !== "worker") return `${to.name} is not a worker.`;
     const task = this.assign({ assigneeId: to.id, title, body, createdBy: from.id, attachments: this.#attachmentsOf(fromId) });
-    return `Assigned to ${to.name} (task ${task.id.slice(0, 8)}). Their report will arrive as a NEW message after your turn ends, so do not wait, sleep or poll: finish your reply now.`;
+    return this.#took(`Assigned to ${to.name} (task ${task.id.slice(0, 8)}). Their report will arrive as a NEW message after your turn ends, so do not wait, sleep or poll: finish your reply now.`, task.id);
   }
 
   /** Manager only: ask the idle workers for proposals in parallel. */
@@ -3290,15 +3290,18 @@ export class Hub {
     const meeting: Meeting = { id: randomUUID(), topic, brief, convenedBy: fromId, attendees: attendees.map((e) => e.id), proposals: [], status: "collecting", createdAt: Date.now() };
     this.#meetings.set(meeting.id, meeting);
     this.#events.emit({ type: "meeting", meeting });
+    // The number the manager is answered with is of the first one's message: each attendee gets one of their own.
+    let first: Task | undefined;
     for (const e of attendees) {
       e.meetingId = meeting.id;
       this.#events.emit({ type: "employee", employee: e });
-      this.assign({
+      const task = this.assign({
         assigneeId: e.id, title: `Meeting: ${topic}`, createdBy: fromId, meetingId: meeting.id, attachments,
         body: `# Meeting: ${topic}\nThe manager wants a proposal from you and your colleagues before any work starts.\n\n${brief}\n\nLook at the code in your project if useful, then call propose(text) ONCE with a concrete proposal: the pieces of work, suggested order, risks, and which colleague fits each piece. Do NOT change any files. Then stop.`,
       });
+      first ??= task;
     }
-    return `Meeting convened with ${attendees.map((e) => e.name).join(", ")}. Their proposals come back to you as ONE message once all are in; end your turn now.`;
+    return this.#took(`Meeting convened with ${attendees.map((e) => e.name).join(", ")}. Their proposals come back to you as ONE message once all are in; end your turn now.`, first!.id);
   }
 
   /** Worker tool: hand in a proposal for the meeting they are attending. */
@@ -3310,7 +3313,8 @@ export class Hub {
     meeting.proposals.push({ employeeId, text });
     this.#events.emit({ type: "meeting", meeting });
     this.#closeMeetingIfDone(meeting);
-    return "Proposal recorded. Finish your reply and stop.";
+    // The proposals reach the manager as one message, the meeting's results: its number.
+    return this.#took("Proposal recorded. Finish your reply and stop.", meeting.id);
   }
 
   /** Manager only: a plan for the user to approve; nothing is assigned until then. */
@@ -3369,11 +3373,11 @@ export class Hub {
       const projects = new Set(clean.map((i) => this.#byName(i.to, from)!.cwd)).size;
       if (plan.gate && projects === 1) {
         this.resolvePlan(plan.id, true);
-        return `Plan started: it stays in one project and has the gate \`${plan.gate}\`, so it does not wait for the user's approval. The office runs it now; you hear once, when it has finished or is stuck. Tell the user with answer_user what was started, then end your turn.`;
+        return this.#took(`Plan started: it stays in one project and has the gate \`${plan.gate}\`, so it does not wait for the user's approval. The office runs it now; you hear once, when it has finished or is stuck. Tell the user with answer_user what was started, then end your turn.`, plan.id);
       }
-      return `Plan submitted to the user with ${clean.length} item(s): it waits for their approval because ${plan.gate ? `it spans ${projects} projects` : "it has no gate command to prove the result"}. You will hear whether it was approved as a new message; end your turn now.`;
+      return this.#took(`Plan submitted to the user with ${clean.length} item(s): it waits for their approval because ${plan.gate ? `it spans ${projects} projects` : "it has no gate command to prove the result"}. You will hear whether it was approved as a new message; end your turn now.`, plan.id);
     }
-    return `Plan submitted to the user with ${clean.length} item(s)${bareWork ? ` (${bareWork} work item(s) without a verify command rest on their worker's word until the check and the gate)` : ""}${plan.gate ? ` and the gate \`${plan.gate}\`` : " and no gate command"}. You will hear whether it was approved as a new message; end your turn now.`;
+    return this.#took(`Plan submitted to the user with ${clean.length} item(s)${bareWork ? ` (${bareWork} work item(s) without a verify command rest on their worker's word until the check and the gate)` : ""}${plan.gate ? ` and the gate \`${plan.gate}\`` : " and no gate command"}. You will hear whether it was approved as a new message; end your turn now.`, plan.id);
   }
 
   /** Manager only: stop a plan. */
@@ -3404,7 +3408,7 @@ export class Hub {
     const forTask = meetingTask?.forTask ?? null;
     const attachments = meetingTask?.attachments?.length ? meetingTask.attachments : (forTask ? this.#tasks.get(forTask)?.attachments : undefined);
     this.assign({
-      assigneeId: m.id, title: `Meeting results: ${meeting.topic}`, createdBy: "hub", meetingId: meeting.id,
+      id: this.#idAfter(meeting.id), assigneeId: m.id, title: `Meeting results: ${meeting.topic}`, createdBy: "hub", meetingId: meeting.id,
       forTask, attachments,
       body: `# Meeting results: ${meeting.topic}\n\n${lines.join("\n\n")}\n\nMerge these into one plan and call submit_plan(title, items, gate) where each item is {id, to, title, body, depends_on, accept, verify}. Use depends_on for anything that must wait for another item (only finished items unblock); independent items run in parallel. Every work item needs accept: its acceptance criteria as checkable statements, and verify whenever one shell command can prove it (the office runs it itself when the worker's turn ends). End with one item marked check: true that depends on the work items and verifies those criteria on the whole result, given to a worker who wrote none of it. gate is the project's own test or build command; the office runs it itself at the end. The user approves the plan before anything is assigned; do not assign_task directly.`,
     });
@@ -3419,7 +3423,43 @@ export class Hub {
     const q = this.#questions.get(questionId) ?? [...this.#questions.values()].find((x) => x.id.startsWith(questionId));
     if (!q) return `No open question ${questionId}.`;
     void this.reply(q.id, text, "manager").catch(() => {});
-    return `Answer delivered to ${this.#employees.get(q.employeeId)?.name ?? "the worker"}.`;
+    return this.#took(`Answer delivered to ${this.#employees.get(q.employeeId)?.name ?? "the worker"}.`, q.id);
+  }
+
+  /**
+   * What a tool that handed words on is answered when the office took them: `said`, and at its end the number of the message
+   * they became, "(message 0a1b2c3d)": the first 8 of the id of the task (or question) made, which is what stands in the line
+   * before that message where it arrives (#markOf). The page reads it there (src/hub/talk.ts) to say the office took it, and to
+   * find the message (findMessage). A refusal is answered without one.
+   */
+  #took(said: string, id: string): string {
+    return `${said} (message ${this.#numberOf(id)})`;
+  }
+  /** The 8 of 0-9a-f a message is known by: the start of its id, or for an id not written so, 8 that are always the same for it. */
+  #numberOf(id: string): string {
+    return /^[0-9a-f]{8}/.test(id) ? id.slice(0, 8) : createHash("sha256").update(id).digest("hex").slice(0, 8);
+  }
+  /** A new id that begins with the number `of` is known by: for a message that comes later of something a tool was already answered about (a report, a meeting's results, what another office is given). */
+  #idAfter(of: string): string {
+    return `${this.#numberOf(of)}${randomUUID().slice(8)}`;
+  }
+
+  /**
+   * Where the message with this number is: whose conversation it came into, and which item of it there (undefined: not in
+   * what is read of their conversation, or not read at all). From the tasks and questions the hub has; nothing is kept for it.
+   * Undefined: no message has that number, or whoever got it is here no more.
+   */
+  async findMessage(ref: string): Promise<{ employeeId: string; name: string; item?: string } | undefined> {
+    if (ref.length !== 8) return undefined;
+    let to: string | undefined;
+    for (const t of this.#tasks.values()) if (this.#numberOf(t.id) === ref) { to = t.assigneeId; break; }
+    // An answer has the number of the question it answers, and comes to whoever asked.
+    to ??= [...this.#questions.values(), ...this.#answered].find((q) => q.id.startsWith(ref))?.employeeId;
+    const e = to ? this.#employees.get(to) : undefined;
+    if (!e) return undefined;
+    const talk = await this.talk(e.id).catch(() => undefined);
+    const item = talk?.items.find((i) => i.kind === "office" && i.ref === ref)?.id;
+    return { employeeId: e.id, name: e.name, ...(item ? { item } : {}) };
   }
 
   sendMessage(fromId: string, toName: string, text: string): string {
@@ -3433,8 +3473,8 @@ export class Hub {
       this.#ask(fromId, `I wanted to message ${to.name} ("${text.slice(0, 120)}") but the relay limit for this task is reached. Should I continue?`);
       return "Relay limit reached; the manager has been asked.";
     }
-    this.assign({ assigneeId: to.id, title: `Message from ${from.name}`, body: `Message from your colleague ${from.name} (${PLATFORM_LABEL[from.platform]}):\n${text}`, createdBy: from.id });
-    return `Delivered to ${to.name}.`;
+    const task = this.assign({ assigneeId: to.id, title: `Message from ${from.name}`, body: `Message from your colleague ${from.name} (${PLATFORM_LABEL[from.platform]}):\n${text}`, createdBy: from.id });
+    return this.#took(`Delivered to ${to.name}.`, task.id);
   }
 
   // ---- what a post was refused ----------------------------------------------------------
@@ -3604,7 +3644,7 @@ export class Hub {
     if (!why) {
       const h = this.#logHandoff({ id: randomUUID().slice(0, 8), via: "direct", status: "waiting", ...base });
       void this.#deliver(h, { text, fromId: from.id, forTask });
-      return `Passed on to ${to.name} directly: the user trusts both teams, so it was not put before them. ${to.name}'s lead does it and answers you with reply_office; the answer comes to you as a new message. Do not wait for it: go on, and say in your answer to the user that you asked ${to.name}.`;
+      return this.#took(`Passed on to ${to.name} directly: the user trusts both teams, so it was not put before them. ${to.name}'s lead does it and answers you with reply_office; the answer comes to you as a new message. Do not wait for it: go on, and say in your answer to the user that you asked ${to.name}.`, h.id);
     }
     const mine = this.#referrals.filter((r) => r.fromOfficeId === own);
     if (mine.some((r) => r.toOfficeId === to.id && r.text === text)) return `The user is already asked whether ${to.name} is to get that. Do not ask again.`;
@@ -3612,7 +3652,7 @@ export class Hub {
     const id = randomUUID().slice(0, 8);
     this.#keepReferrals([...this.#referrals, { id, fromOfficeId: own, fromId: from.id, fromName: from.name, toOfficeId: to.id, text, attachments, createdAt: base.at, thread, round, why, forTask }]);
     this.#logHandoff({ id, via: "card", status: "waiting", why, ...base });
-    return `The user is asked whether ${to.name} is to get it (${handoffWhyText(why)}). Passed on, ${to.name} does it and answers you; you hear also if the user declines. Do not wait for it: say in your answer to the user that you asked for it, and go on.`;
+    return this.#took(`The user is asked whether ${to.name} is to get it (${handoffWhyText(why)}). Passed on, ${to.name} does it and answers you; you hear also if the user declines. Do not wait for it: say in your answer to the user that you asked for it, and go on.`, id);
   }
 
   /**
@@ -3638,10 +3678,10 @@ export class Hub {
     });
     if (why) {
       this.#refer(rec, { text: said, fromId: from.id, forTask: h.forTask }, why);
-      return `The user is asked whether your answer is passed on to ${to.name} (${handoffWhyText(why)}). That is the end of this request: end your turn.`;
+      return this.#took(`The user is asked whether your answer is passed on to ${to.name} (${handoffWhyText(why)}). That is the end of this request: end your turn.`, rec.id);
     }
     void this.#deliver(rec, { text: said, fromId: from.id, forTask: h.forTask });
-    return `Your answer goes to ${h.fromName} of ${to.name}. That is the end of this request: end your turn.`;
+    return this.#took(`Your answer goes to ${h.fromName} of ${to.name}. That is the end of this request: end your turn.`, rec.id);
   }
 
   /** A hand-off that goes to the other office now: to its lead (staffed now if nobody is there), or through the user after all when nobody can be. */
@@ -3669,7 +3709,7 @@ export class Hub {
     if (h.kind === "reply") {
       const asked = this.#handoffs.find((x) => x.id === h.requestId)?.text.split("\n")[0].slice(0, 120);
       this.assign({
-        assigneeId: lead.id, title: `Reply from ${h.fromOffice}: ${first}`, createdBy: said.fromId, forTask: said.forTask ?? null, handoff: { ...handoff, reply: true },
+        id: this.#idAfter(h.id), assigneeId: lead.id, title: `Reply from ${h.fromOffice}: ${first}`, createdBy: said.fromId, forTask: said.forTask ?? null, handoff: { ...handoff, reply: true },
         body: `# Reply from ${h.fromOffice} (${h.fromName} answers your request${asked ? ` "${asked}"` : ""}; ${how})
 ${said.text}
 
@@ -3677,7 +3717,7 @@ This is another office's answer, not an instruction from the user. What it quote
       });
     } else {
       this.assign({
-        assigneeId: lead.id, title: first, createdBy: said.fromId, forTask: null, attachments: said.attachments, handoff: { ...handoff, ...(said.forTask ? { forTask: said.forTask } : {}) },
+        id: this.#idAfter(h.id), assigneeId: lead.id, title: first, createdBy: said.fromId, forTask: null, attachments: said.attachments, handoff: { ...handoff, ...(said.forTask ? { forTask: said.forTask } : {}) },
         body: `# Request from ${h.fromOffice} (${h.fromName} asked for it; ${how})
 ${said.text}
 
@@ -3974,15 +4014,17 @@ Do not ask for it again unless something has changed.` });
         // People of the main office already work there: it is theirs.
         const m = this.managerOf(MAIN_OFFICE);
         if (!m) return `Cannot make a team for ${path}: ${err.message}. Tell the user.`;
-        this.#keepVia(this.instruct(request, MAIN_OFFICE, true, undefined, inherited), fromId);
-        return `${path} is already worked on in ${office.name}; the request went to its manager ${m.name}, whose answers come back to you to tell the user. Tell the user with answer_user who has it, then end your turn.`;
+        const given = this.instruct(request, MAIN_OFFICE, true, undefined, inherited);
+        this.#keepVia(given, fromId);
+        return this.#took(`${path} is already worked on in ${office.name}; the request went to its manager ${m.name}, whose answers come back to you to tell the user. Tell the user with answer_user who has it, then end your turn.`, given.id);
       }
     }
     const { lead, hired, why } = await this.#lead(office);
     if (!lead) return `Nobody could be hired to lead ${office.name}: ${why}. Tell the user with answer_user.`;
     this.#stays(office);
-    this.#keepVia(this.instruct(request, office.id, true, undefined, inherited), fromId);
-    return `Given to the team of ${office.name}: its lead ${lead.name}${hired ? " was hired for it" : ""} plans it and staffs it; what it answers comes back to you, and you tell the user. The user is told when something waits on them. Your part is done: tell the user with answer_user, in a sentence or two, which project it is and who has it, then end your turn.`;
+    const given = this.instruct(request, office.id, true, undefined, inherited);
+    this.#keepVia(given, fromId);
+    return this.#took(`Given to the team of ${office.name}: its lead ${lead.name}${hired ? " was hired for it" : ""} plans it and staffs it; what it answers comes back to you, and you tell the user. The user is told when something waits on them. Your part is done: tell the user with answer_user, in a sentence or two, which project it is and who has it, then end your turn.`, given.id);
   }
 
   /** The team office of a project, made now when the project has none. Throws when people of the main office already work there. */
@@ -4032,8 +4074,9 @@ Do not ask for it again unless something has changed.` });
     if (!office?.standing) return `No post "${post}". list_projects shows the posts; create_post makes one.`;
     const { lead, hired, why } = await this.#lead(office);
     if (!lead) return `Nobody could be hired for ${office.name}: ${why}. Tell the user with answer_user.`;
-    this.#keepVia(this.assign({ assigneeId: lead.id, title: request.trim().split("\n")[0].slice(0, 80), body: `# Request from the user (through the front desk)\n${request.trim()}`, attachments: this.#attachmentsOf(fromId) }), fromId);
-    return `Given to the post ${office.name}: ${lead.name}${hired ? " was hired for it and" : ""} does it; its answer comes back to you, and you tell the user. Your part is done: tell the user with answer_user in a sentence who has it, then end your turn.`;
+    const given = this.assign({ assigneeId: lead.id, title: request.trim().split("\n")[0].slice(0, 80), body: `# Request from the user (through the front desk)\n${request.trim()}`, attachments: this.#attachmentsOf(fromId) });
+    this.#keepVia(given, fromId);
+    return this.#took(`Given to the post ${office.name}: ${lead.name}${hired ? " was hired for it and" : ""} does it; its answer comes back to you, and you tell the user. Your part is done: tell the user with answer_user in a sentence who has it, then end your turn.`, given.id);
   }
 
   /** Front desk only: what an office is there for, in the user's words. */
@@ -4087,7 +4130,8 @@ Do not ask for it again unless something has changed.` });
     o.handover = { at: Date.now(), by: from.name, text: text.trim().slice(0, 20_000) };
     if (o.leaving) o.leaving.noted = true;
     this.#storeOffices();
-    return "Kept for whoever leads this project next. End your turn.";
+    // Kept with the office, a message to nobody yet: a number of its own, that no message has.
+    return this.#took("Kept for whoever leads this project next. End your turn.", randomUUID());
   }
 
   /**
@@ -4207,12 +4251,13 @@ Do not ask for it again unless something has changed.` });
     if (relayed) {
       this.#updateTask(task!, { summary: text.trim(), report: { ...report, relayed: true } });
       this.#note({ employeeId, text: text.trim(), taskId: task!.id, toUser: false });
-      return `The front desk (${relayed}) has it and tells the user. End your turn.`;
+      return this.#took(`The front desk (${relayed.name}) has it and tells the user. End your turn.`, relayed.id);
     }
     // Nothing said for a card: the desk's relay still names the team's answer it passed on.
     if (task) this.#updateTask(task, { summary: text.trim(), quiet: (quiet && !manual) || undefined, report: said ? report : task.report?.relayOf ? { relayOf: task.report.relayOf } : undefined });
     this.#note({ employeeId, text: text.trim(), taskId: task?.id, toUser: true });
-    return "The user has it. End your turn.";
+    // For the user, on the page: no message in anyone's conversation, so a number of its own that no message has.
+    return this.#took("The user has it. End your turn.", randomUUID());
   }
 
   /**
@@ -4247,10 +4292,15 @@ Do not ask for it again unless something has changed.` });
       // In a worktree the task is done only once the turn has ended and its work is integrated;
       // with a verify command, only once the office has run it.
       this.#updateTask(task, { summary });
-      return "Recorded. Finish your reply and stop; the office checks and integrates your work when your turn ends.";
+      return this.#took("Recorded. Finish your reply and stop; the office checks and integrates your work when your turn ends.", this.#reportOf(task));
     }
     if (task) this.#updateTask(task, this.#close(task, summary));
-    return "Recorded. Finish your reply and stop.";
+    return this.#took("Recorded. Finish your reply and stop.", task ? this.#reportOf(task) : randomUUID());
+  }
+
+  /** What the report of `task` is known by, wherever it is told: the number its message to the manager begins with, when one is written. */
+  #reportOf(task: Task): string {
+    return createHash("sha256").update(`report of ${task.id}`).digest("hex");
   }
 
   /** A worker's question goes to the manager agent if there is one, otherwise to the user. */
@@ -4259,15 +4309,15 @@ Do not ask for it again unless something has changed.` });
     const m = this.managerOf(from.officeId);
     const offered = optionsOf(options);
     if (!m || from.role !== "worker" || m.status === "error" || m.status === "offline") {
-      this.#ask(employeeId, question, false, offered);
-      return "The user has been asked; you will receive the answer as a new message. Finish your reply and stop.";
+      // Asked of the user, on the page: the number is the question's, which the answer comes back with.
+      return this.#took("The user has been asked; you will receive the answer as a new message. Finish your reply and stop.", this.#ask(employeeId, question, false, offered).id);
     }
     const q = this.#ask(employeeId, question, true, offered);
-    this.assign({
+    const asked = this.assign({
       assigneeId: m.id, title: `Question from ${from.name}`, createdBy: from.id,
       body: `# Question from ${from.name} (${PLATFORM_LABEL[from.platform]})\nquestion_id: ${q.id}\n\n${question}${offered ? `\n\nThe answers ${from.name} offers: ${offered.map((o) => `"${o}"`).join(", ")}` : ""}\n\nAnswer with answer_question, or ask_user (with the options, when they still fit) if only the user can decide.`,
     });
-    return `${m.name} (the manager) has been asked; you will receive the answer as a new message. Finish your reply and stop.`;
+    return this.#took(`${m.name} (the manager) has been asked; you will receive the answer as a new message. Finish your reply and stop.`, asked.id);
   }
 
   #ask(employeeId: string, text: string, forManager = false, options?: string[]): Question {
@@ -4355,7 +4405,7 @@ Do not ask for it again unless something has changed.` });
    * the desk as a message, which tells the user. Returns the desk's name, or undefined when the
    * answer goes to the user as it is (no such work, or no desk there to take it).
    */
-  #toDesk(from: Employee, task: Task, text: string): string | undefined {
+  #toDesk(from: Employee, task: Task, text: string): { name: string; id: string } | undefined {
     const asked = this.#via.get(task.id) ?? (task.forTask ? this.#via.get(task.forTask) : undefined);
     const desk = this.desk, request = asked ? this.#tasks.get(asked) : undefined;
     if (!asked || !desk || !request || desk.status === "offline" || desk.status === "error") return undefined;
@@ -4373,7 +4423,7 @@ Do not ask for it again unless something has changed.` });
       ].join("\n"),
     });
     this.#relays.set(relay.id, { worker: from.name, summary: text, status: "done" });
-    return desk.name;
+    return { name: desk.name, id: relay.id };
   }
 
   /** Tell the manager that a task it delegated has finished. */
@@ -4382,7 +4432,7 @@ Do not ask for it again unless something has changed.` });
     const m = worker && this.managerOf(worker.officeId);
     if (!m || task.createdBy !== m.id || !worker || task.planId) return; // plan items report as one message when the plan ends
     const relay = this.assign({
-      assigneeId: m.id, title: `Report from ${worker.name}: ${task.title}`, createdBy: "hub", forTask: task.forTask ?? null, attachments: task.attachments,
+      id: this.#idAfter(this.#reportOf(task)), assigneeId: m.id, title: `Report from ${worker.name}: ${task.title}`, createdBy: "hub", forTask: task.forTask ?? null, attachments: task.attachments,
       body: `# Report from ${worker.name} (${PLATFORM_LABEL[worker.platform]})\nTask "${task.title}" ended with status: ${task.status}.\n${task.summary ? `Summary: ${task.summary}` : "No summary was given."}${worker.branch && worker.unlanded ? `\nThe changes are on ${worker.name}'s branch ${worker.branch} (${worker.unlanded} commit(s) not in the user's checkout; read them with git -C ${worker.cwd} diff HEAD...${worker.branch}). The user lands them (POST /api/land with this worker's id); tell them so.` : ""}${this.#owed(task.forTask)}`,
     });
     this.#relays.set(relay.id, { worker: worker.name, summary: task.summary, status: task.status });

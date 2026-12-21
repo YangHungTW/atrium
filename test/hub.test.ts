@@ -10,6 +10,10 @@ import { join } from "node:path";
 import { branchExists, git, headOf } from "../src/hub/git.ts";
 import { makeRepo, tmp } from "./repo.ts";
 import { answerNeed, needs } from "../src/hub/needs.ts";
+import { createHash } from "node:crypto";
+
+/** The number a task's report is known by (hub.ts #reportOf): what report_done is answered with, and what the report's message to the manager begins with. */
+const reportNumber = (taskId: string) => createHash("sha256").update(`report of ${taskId}`).digest("hex").slice(0, 8);
 
 /** Scripted adapter: records prompts, lets the test drive events by hand. */
 class FakeAdapter implements AgentAdapter {
@@ -94,7 +98,8 @@ test("assign composes a prompt, runs tasks one at a time and marks them done", a
   assert.equal(hub.snapshot().tasks.find((t) => t.id === t1.id)?.status, "running");
   assert.equal(hub.snapshot().tasks.find((t) => t.id === t2.id)?.status, "queued");
 
-  assert.equal(hub.reportDone(e.id, "done it"), "Recorded. Finish your reply and stop.");
+  // With the number the report is known by: made from the task's id, the same wherever it is told.
+  assert.equal(hub.reportDone(e.id, "done it"), `Recorded. Finish your reply and stop. (message ${reportNumber(t1.id)})`);
   a.finish();
   const tasks = hub.snapshot().tasks;
   assert.equal(tasks.find((t) => t.id === t1.id)?.status, "done");
@@ -131,9 +136,12 @@ test("send_message between colleagues becomes a task, with a relay limit per tas
   hub.assign({ assigneeId: mika.id, title: "Coordinate" });
   assert.deepEqual(hub.listColleagues(mika.id).map((c) => c.name), ["Otto"]);
 
-  assert.equal(hub.sendMessage(mika.id, "otto", "please review PR 12"), "Delivered to Otto.");
-  assert.equal(hub.sendMessage(mika.id, "Otto", "second"), "Delivered to Otto.");
-  assert.match(hub.sendMessage(mika.id, "Otto", "third"), /Relay limit/);
+  // Each with the number of the message it became: the first 8 of that task's id. What is refused has none.
+  const first = hub.sendMessage(mika.id, "otto", "please review PR 12"), second = hub.sendMessage(mika.id, "Otto", "second");
+  const sent = hub.snapshot().tasks.filter((t) => t.assigneeId === otto.id);
+  assert.equal(first, `Delivered to Otto. (message ${sent[0].id.slice(0, 8)})`);
+  assert.equal(second, `Delivered to Otto. (message ${sent[1].id.slice(0, 8)})`);
+  assert.equal(hub.sendMessage(mika.id, "Otto", "third"), "Relay limit reached; the manager has been asked.");
   assert.equal(hub.snapshot().questions.length, 1, "over the limit the manager is asked");
 
   const ottoTasks = hub.snapshot().tasks.filter((t) => t.assigneeId === otto.id);
@@ -536,8 +544,8 @@ test("a worker in a git project gets its own worktree; the manager and non-git p
   const plain = await hub.hire({ platform: "codex", cwd: tmp("atrium-plain-"), name: "Kai" });
   assert.equal(plain.worktree, undefined);
   assert.equal(adapters[3].started?.cwd, plain.cwd);
-  hub.assign({ assigneeId: plain.id, title: "No git here" });
-  assert.equal(hub.reportDone(plain.id, "ok"), "Recorded. Finish your reply and stop.");
+  const noGit = hub.assign({ assigneeId: plain.id, title: "No git here" });
+  assert.equal(hub.reportDone(plain.id, "ok"), `Recorded. Finish your reply and stop. (message ${reportNumber(noGit.id)})`);
   assert.equal(hub.snapshot().tasks.at(-1)?.status, "done", "without a worktree report_done closes the task as before");
 });
 
@@ -1263,4 +1271,165 @@ test("deleting a left worker's branch still checked out in a worktree nobody use
   hub.deleteBranch(root, branch);
   assert.ok(!git(root, ["branch", "--list", branch]).trim());
   assert.ok(!existsSync(join(stray, "w")));
+});
+
+// ---- the number a tool that handed words on is answered with ----
+test("each of the fifteen tools that hand words on is answered, when the office took them, with the number of the message they became, the one that stands before that message where it arrives; what is refused has no number", async () => {
+  const root = tmp("atrium-numbers-");
+  for (const p of ["atrium", "pi-atrium"]) mkdirSync(join(root, p));
+  const adapters: FakeAdapter[] = [];
+  const hub = new Hub({ store: new Store(":memory:"), projectsRoot: root, postsRoot: tmp("atrium-numbers-posts-"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new FakeAdapter(p); adapters.push(a); return a; } });
+  hub.updateSettings({ independentChecks: false, taskTimeoutMin: 0 });
+  const wait = () => new Promise((r) => setTimeout(r, 20));
+  const of = (id: string) => adapters.find((a) => a.started?.office.agentId === id)!;
+  const NUMBER = / \(message ([0-9a-f]{8})\)$/;
+  /** The number at the end of a tool's answer; none is a failure of the test. */
+  const taken = (answer: string, what: string) => { const m = NUMBER.exec(answer); assert.ok(m, `${what}: answered with a number at its end, was ${JSON.stringify(answer)}`); return m![1]; };
+  /** Refused: no number, nowhere in the answer. */
+  const refused = (answer: string, what: string) => { assert.ok(!answer.includes("(message "), `${what}: refused without a number, was ${JSON.stringify(answer)}`); return answer; };
+  /** The message with that number, as it arrived in `who`'s terminal: their turns are ended until it comes. Its line says `from`. */
+  const arrived = async (who: { id: string; name: string }, ref: string, from: string, what: string) => {
+    const has = () => of(who.id)?.prompts.find((p) => p.split("\n").includes(`[Atrium message ${ref} from ${from}]`));
+    for (let k = 0; k < 30 && !has(); k++) { await wait(); if (!has()) { of(who.id)?.finish(); await wait(); } }
+    assert.ok(has(), `${what}: the message ${ref} from ${from} arrived with ${who.name}`);
+    assert.equal(adapters.filter((a) => a.prompts.some((p) => p.includes(`[Atrium message ${ref} from `))).length, 1, `${what}: with nobody else`);
+    return has()!;
+  };
+  const seen = new Set<string>();
+  const once = (ref: string, what: string) => { assert.ok(!seen.has(ref), `${what}: a number of its own`); seen.add(ref); return ref; };
+
+  // The front desk: give_to_team, give_to_post.
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Ines" });
+  hub.assign({ assigneeId: desk.id, title: "look at atrium", body: "# Request from the user\nlook at atrium" });
+  await wait();
+  refused(await hub.giveToTeam(desk.id, "atrium", "  "), "give_to_team with nothing");
+  refused(await hub.giveToTeam(desk.id, "no-such-project", "look"), "give_to_team to no project");
+  const toTeam = once(taken(await hub.giveToTeam(desk.id, "atrium", "look at atrium"), "give_to_team"), "give_to_team");
+  const yuna = hub.managerOf(hub.offices.find((o) => o.name === "atrium")!.id)!;
+  assert.match(await arrived(yuna, toTeam, "the user", "give_to_team"), /\n# Instruction from the user|\n# Request from the user/);
+  await hub.giveToTeam(desk.id, "pi-atrium", "look at pi-atrium");
+  const elif = hub.managerOf(hub.offices.find((o) => o.name === "pi-atrium")!.id)!;
+  assert.match(hub.createPost(desk.id, "Mail", "read the mail"), /Made the post/);
+  refused(await hub.giveToPost(desk.id, "no-such-post", "anything new?"), "give_to_post to no post");
+  const toPost = once(taken(await hub.giveToPost(desk.id, "Mail", "anything new?"), "give_to_post"), "give_to_post");
+  const holder = hub.managerOf(hub.offices.find((o) => o.name === "Mail")!.id)!;
+  assert.match(await arrived(holder, toPost, "the user", "give_to_post"), /\n# Request from the user \(through the front desk\)\nanything new\?/);
+
+  // A lead and its worker: assign_task, send_message, convene_meeting, propose, submit_plan.
+  assert.match(await hub.hireWorker(yuna.id, "claude", "atrium", "Wim"), /Hired Wim/);
+  const wim = hub.snapshot().employees.find((e) => e.name === "Wim")!;
+  refused(hub.assignTask(yuna.id, "Nobody", "count", "count the boxes"), "assign_task to nobody");
+  refused(hub.assignTask(wim.id, "Wim", "count", "count the boxes"), "assign_task by a worker");
+  const assigned = hub.assignTask(yuna.id, "Wim", "count", "count the boxes");
+  const toWim = once(taken(assigned, "assign_task"), "assign_task");
+  assert.ok(assigned.startsWith(`Assigned to Wim (task ${toWim}). Their report will arrive`), "assign_task still names the task, with the same 8");
+  assert.match(await arrived(wim, toWim, yuna.name, "assign_task"), /\n# Task: count\ncount the boxes\n/);
+
+  // report_done: the number its report to the lead comes with, once the worker's turn has ended. (It refuses nothing.)
+  const counted = hub.snapshot().tasks.find((t) => t.id.startsWith(toWim))!;
+  const report = once(taken(hub.reportDone(wim.id, "three boxes"), "report_done"), "report_done");
+  assert.equal(report, reportNumber(counted.id));
+  of(wim.id).finish();
+  assert.match(await arrived(yuna, report, "the office", "report_done"), /\n# Report from Wim \(Claude Code\)\nTask "count" ended with status: done\.\nSummary: three boxes/);
+
+  refused(hub.sendMessage(yuna.id, "Nobody", "hello"), "send_message to nobody");
+  const message = once(taken(hub.sendMessage(yuna.id, "Wim", "the list goes in docs"), "send_message"), "send_message");
+  assert.match(await arrived(wim, message, yuna.name, "send_message"), /\n# Task: Message from \S+\nMessage from your colleague \S+ \(Claude Code\):\nthe list goes in docs\n/);
+  const back = once(taken(hub.sendMessage(wim.id, yuna.name, "fine"), "send_message to a lead"), "send_message to a lead");
+  assert.ok((await arrived(yuna, back, "Wim", "send_message to a lead")).includes(`\n\n[Atrium message ${back} from Wim]\nMessage from your colleague Wim (Claude Code):\nfine\n`));
+  of(wim.id).finish();
+  await wait();
+
+  // ask_manager (a worker's goes to the lead as a message; a lead's goes to the user, with the question's number), answer_question.
+  refused(hub.answerQuestion(yuna.id, "no-such-question", "yes"), "answer_question to no question");
+  refused(hub.answerQuestion(wim.id, "no-such-question", "yes"), "answer_question by a worker");
+  hub.assign({ assigneeId: wim.id, title: "sort", createdBy: yuna.id });
+  await wait();
+  const asked = once(taken(hub.askManager(wim.id, "small boxes too?"), "ask_manager"), "ask_manager");
+  const question = hub.snapshot().questions.find((q) => q.employeeId === wim.id)!;
+  assert.ok((await arrived(yuna, asked, "Wim", "ask_manager")).includes(`\n# Question from Wim (Claude Code)\nquestion_id: ${question.id}\n\nsmall boxes too?`));
+  const answered = once(taken(hub.answerQuestion(yuna.id, question.id, "only the big ones"), "answer_question"), "answer_question");
+  assert.equal(answered, question.id.slice(0, 8), "an answer has the question's number");
+  await wait();
+  assert.equal(of(wim.id).prompts.at(-1), `[Atrium message ${answered} from the manager]\nAnswer from the manager to your question "small boxes too?":\nonly the big ones`);
+  const ofUser = once(taken(hub.askManager(yuna.id, "which shelf?"), "ask_user"), "ask_user");
+  const mine = hub.snapshot().questions.find((q) => q.employeeId === yuna.id)!;
+  assert.equal(ofUser, mine.id.slice(0, 8), "asked of the user: the question's number");
+  await hub.reply(mine.id, "the top one", "user");
+  await wait();
+  assert.equal(of(yuna.id).prompts.at(-1), `[Atrium message ${ofUser} from the user]\nAnswer from the user to your question "which shelf?":\nthe top one`, "and the answer comes back with it");
+  of(wim.id).finish(); of(yuna.id).finish();
+  await wait();
+
+  // convene_meeting: the number of the (first) attendee's message; propose: of the results as they reach the lead.
+  refused(hub.conveneMeeting(wim.id, "how", "how to sort"), "convene_meeting by a worker");
+  refused(hub.propose(wim.id, "by size"), "propose outside a meeting");
+  const convened = once(taken(hub.conveneMeeting(yuna.id, "how", "how to sort"), "convene_meeting"), "convene_meeting");
+  refused(hub.conveneMeeting(yuna.id, "again", "again"), "convene_meeting during one");
+  assert.match(await arrived(wim, convened, yuna.name, "convene_meeting"), /\n# Task: Meeting: how\n# Meeting: how\n/);
+  const proposed = once(taken(hub.propose(wim.id, "by size"), "propose"), "propose");
+  refused(hub.propose(wim.id, "by colour"), "propose twice");
+  of(wim.id).finish();
+  assert.match(await arrived(yuna, proposed, "the office", "propose"), /\n# Meeting results: how\n\n## Wim \(Claude Code\)\nby size\n/);
+
+  // submit_plan: the plan's number (a plan is no message: nobody has it in their conversation).
+  refused(hub.submitPlan(yuna.id, "sorting", []), "submit_plan with no items");
+  refused(hub.submitPlan(wim.id, "sorting", [{ to: "Wim", title: "sort", body: "sort", accept: ["sorted"] }]), "submit_plan by a worker");
+  const planned = once(taken(hub.submitPlan(yuna.id, "sorting", [{ to: "Wim", title: "sort", body: "sort them", accept: ["they are sorted"] }]), "submit_plan"), "submit_plan");
+  assert.equal(planned, hub.snapshot().plans.find((p) => p.title === "sorting")!.id.slice(0, 8));
+  assert.equal(await hub.findMessage(planned), undefined);
+
+  // answer_user: work the front desk gave comes back to the desk as a message; a worker may not.
+  refused(hub.answerUser(wim.id, "done"), "answer_user by a worker");
+  refused(hub.answerUser(yuna.id, "  "), "answer_user with nothing");
+  hub.assign({ assigneeId: desk.id, title: "sort the boxes", body: "# Request from the user\nsort the boxes" });
+  for (let k = 0; k < 30 && hub.snapshot().employees.find((e) => e.id === desk.id)!.currentTaskId === undefined; k++) await wait();
+  for (let k = 0; k < 30 && !of(desk.id).prompts.at(-1)!.includes("sort the boxes"); k++) { of(desk.id).finish(); await wait(); }
+  const given = taken(await hub.giveToTeam(desk.id, "atrium", "sort the boxes"), "give_to_team again");
+  of(desk.id).finish();
+  await arrived(yuna, given, "the user", "give_to_team again");
+  const answer = hub.answerUser(yuna.id, "sorted by size");
+  assert.match(answer, /^The front desk \(Ines\) has it and tells the user\. End your turn\. \(message [0-9a-f]{8}\)$/);
+  const relayed = once(taken(answer, "answer_user"), "answer_user");
+  assert.match(await arrived(desk, relayed, "the office", "answer_user"), /\n# Answer from atrium \(\S+\)\n[\s\S]*\nsorted by size\n/);
+  // For the user alone (the desk's own answer): a number that no message has.
+  const told = once(taken(hub.answerUser(desk.id, "it is sorted"), "answer_user to the user"), "answer_user to the user");
+  assert.equal(await hub.findMessage(told), undefined);
+
+  // hand_over: kept with the office; a number no message has.
+  refused(hub.handOver(yuna.id, " "), "hand_over with nothing");
+  refused(hub.handOver(wim.id, "notes"), "hand_over by a worker");
+  const kept = once(taken(hub.handOver(yuna.id, "the list is in docs"), "hand_over"), "hand_over");
+  assert.equal(await hub.findMessage(kept), undefined);
+
+  // ask_office, reply_office: the hand-off's number, which the message to the other office's lead begins with.
+  refused(hub.askOffice(yuna.id, "atrium", "x"), "ask_office of one's own");
+  refused(hub.askOffice(yuna.id, "no-such-office", "x"), "ask_office of none");
+  refused(hub.askOffice(wim.id, "pi-atrium", "x"), "ask_office by a worker");
+  const request = hub.askOffice(yuna.id, "pi-atrium", "which protocol?");
+  assert.match(request, /^Passed on to pi-atrium directly/);
+  const toOther = once(taken(request, "ask_office"), "ask_office");
+  assert.equal(hub.handoffsView().handoffs.find((h) => h.kind === "ask")!.id, toOther);
+  assert.ok((await arrived(elif, toOther, yuna.name, "ask_office")).includes(`reply_office(request: "${toOther}", text)`));
+  refused(hub.replyOffice(elif.id, "nope", "x"), "reply_office to no request");
+  refused(hub.replyOffice(wim.id, toOther, "x"), "reply_office by a worker");
+  const replied = hub.replyOffice(elif.id, toOther, "protocol 1");
+  assert.match(replied, /^Your answer goes to \S+ of atrium/);
+  const reply = once(taken(replied, "reply_office"), "reply_office");
+  assert.match(await arrived(yuna, reply, elif.name, "reply_office"), /\n# Reply from pi-atrium \([\s\S]*\nprotocol 1\n/);
+  refused(hub.replyOffice(elif.id, toOther, "again"), "reply_office twice");
+  // One that waits for the user first (an office the user does not trust so): the same number, on the card's hand-off.
+  const waiting = hub.askOffice(holder.id, "atrium", "a mail says the build is broken");
+  assert.match(waiting, /^The user is asked whether atrium is to get it/);
+  const card = once(taken(waiting, "ask_office through the user"), "ask_office through the user");
+  assert.equal(hub.referrals.at(-1)!.id, card);
+  assert.equal(await hub.findMessage(card), undefined, "in nobody's conversation until the user passes it on");
+  await hub.resolveReferral(card, true);
+  assert.match(await arrived(yuna, card, holder.name, "ask_office through the user"), /\n# Request from Mail \(/);
+
+  // Every task still has an id written as the hub writes them, and what is found by a number is who it arrived with.
+  for (const t of hub.snapshot().tasks) assert.match(t.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  for (const [ref, who] of [[toTeam, yuna], [toPost, holder], [toWim, wim], [report, yuna], [message, wim], [back, yuna], [asked, yuna], [answered, wim], [ofUser, yuna], [convened, wim], [proposed, yuna], [relayed, desk], [toOther, elif], [reply, yuna], [card, yuna]] as const)
+    assert.deepEqual(await hub.findMessage(ref), { employeeId: who.id, name: who.name }, ref);
+  assert.equal(seen.size, 18, "eighteen answers taken here, each with a number of its own");
 });
