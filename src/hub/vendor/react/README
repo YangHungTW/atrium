@@ -1,0 +1,40 @@
+Atrium's React, for the page at /app2: React 19.3.1 and htm 3.1.1, kept in the repository because
+Atrium has no npm dependencies and no build. The page's modules import these files as they are;
+components are written with htm's tagged templates, so nothing is compiled.
+
+  react.js             all of React as one ES module (its default and every name it has)
+  react-dom-client.js  createRoot, flushSync, createPortal; it imports ./react.js, the one React
+                       of the page (scheduler 0.28.0 is inside it)
+  htm.js               htm's dist/htm.module.js as published, nothing changed
+  LICENSE-react        MIT: react, react-dom and scheduler carry this same file
+  LICENSE-htm          Apache-2.0
+
+The production builds, minified; no eval and no new Function in any of them (the page's
+Content-Security-Policy allows neither), which test/vendor-react.test.ts holds them to, with the
+hashes below. react-dom's renderToStaticMarkup, for tests alone, is test/vendor/react-dom-server.js:
+it is not here because everything here can be served.
+
+From these npm packages (the integrity npm records for each):
+
+  react      19.3.1  sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==
+  react-dom  19.3.1  sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==
+  scheduler  0.28.0  sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw==
+  htm        3.1.1   sha512-983Vyg8NwUE7JkZ6NmOqpCZ+sh1bKv2iYTlUkzlWmA5JD2acKoxd4KVxbMmxX/85mtfdnDmTFoNKcg5DGAvxNQ==
+  esbuild    0.28.2  sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==  (makes the files, is in none)
+
+Made with (in an empty folder outside the repository; nothing is installed in the repository):
+
+  npm init -y
+  npm install --save-exact react@19.3.1 react-dom@19.3.1 htm@3.1.1 esbuild@0.28.2
+  node <the repository>/scripts/vendor-react.mjs <the repository>
+
+The same versions give the same bytes. For another version: change the numbers here, run it again,
+and write the new hashes below and in test/vendor/README.
+
+sha256:
+
+  3e7f59e12b5a7978a9b8e14a5335f848729b3d92b5d61cf3084e37f11b7b87fa  react.js
+  c2c74d4a07c2f0d109015d6f89d38320699e6f43a7a7ff9dff2c08df7fb1beeb  react-dom-client.js
+  ab33dd3f38059b9be4d5f5350128eefb2356639c4e0bbe9d9e8b3ba75847e9e4  htm.js
+  da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93  LICENSE-react
+  740725f7252e750af735d0028cc534970772f513331e9f68150fede8fb3ce00f  LICENSE-htm

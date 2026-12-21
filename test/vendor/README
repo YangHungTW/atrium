@@ -1,0 +1,18 @@
+For tests only: react-dom's renderToStaticMarkup, so that a test draws a component of the page to
+a string in node, with no browser. The hub serves nothing of test/, and this file is never sent
+to a page.
+
+  react-dom-server.js  react-dom 19.3.1, react-dom/server.node (the build for node: the browser's
+                       keeps a MessageChannel open, and a test that loaded it would never end).
+                       Its React is ../../src/hub/vendor/react/react.js, the one the page uses.
+  LICENSE-react        MIT
+
+From the npm package react-dom 19.3.1
+(sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==),
+made by scripts/vendor-react.mjs together with the files of src/hub/vendor/react/: its README has
+the commands.
+
+sha256:
+
+  aaa567a4305c954d5215fb909f77846951527462ca876c049b75b2247ede1c99  react-dom-server.js
+  da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93  LICENSE-react
