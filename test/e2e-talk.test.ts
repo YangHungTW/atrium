@@ -5,7 +5,7 @@
 // The old page has no such part: these run on /app2 alone. Things are found by what a person is told.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { office, browser, signIn, go, hasRead, until, noSideways, floorOf, focusOf } from "./e2e.ts";
+import { office, browser, signIn, go, hasRead, until, soon, noSideways, floorOf, focusOf } from "./e2e.ts";
 
 const WIDTHS = [[1440, 900, false], [390, 844, true]] as const;
 /** A page of its own, signed in (or not), that keeps what goes wrong on it. */
@@ -108,7 +108,7 @@ test("/app2, a person pressed (1440 and 390): their whole conversation; a line m
           const more = `再一句 ${width}`;
           rec.add(rec.line("user", [{ type: "text", text: more }]));
           await log.getByText(more).waitFor({ timeout: 5_000 });
-          await until(async () => (await scroll(log)).fromBottom < 2, "the list follows the end", 3_000).catch(async () => assert.ok((await scroll(log)).fromBottom < 2, "the list follows the end"));
+          await soon(async () => (await scroll(log)).fromBottom < 2, "the list follows the end", 3_000);
           // Under it, the box that speaks to them, in sight, named as on the old page (test/e2e-say.test.ts has what it does). Nothing sideways.
           assert.equal(await focusOf(page).getByText(/還不能回話/).count(), 0);
           const say = focusOf(page).getByRole("button", { name: "說", exact: true }), box = (await say.boundingBox())!;
@@ -260,4 +260,23 @@ test("/app2 in a browser that is not signed in (1440 and 390): told 401, the pag
       });
     }
   } finally { await o.close(); }
+});
+
+test("the two waits of these tests: until() looks at what the hub has and refuses a condition that answers a promise; soon() awaits what is asked of the browser", async () => {
+  // A condition that asks the browser answers a promise, which is always something: until() would wait for nothing.
+  await assert.rejects(until(async () => false, "nothing of the browser's"), /nothing of the browser's: until\(\) 的條件回了 Promise，會立刻被當成成立。.*改用 soon\(\)/);
+  await assert.rejects(until(() => Promise.resolve(true), () => "said late"), /^Error: said late: .*soon\(\)/);
+  await assert.rejects(until(() => Promise.reject(new Error("never looked at")), "a promise that fails"), /soon\(\)/);
+  // What is so is so at once; what becomes so is waited for; what never does fails and says what.
+  await until(() => true, "so");
+  let n = 0;
+  await until(() => ++n >= 3, "the third look");
+  assert.equal(n, 3);
+  await assert.rejects(until(() => false, "never", 40), /^Error: never: not within 40 ms$/);
+  await assert.rejects(until(() => 0, () => "nothing yet", 40), /^Error: nothing yet: not within 40 ms$/);
+  let m = 0;
+  await soon(async () => ++m >= 3, "the third answer");
+  assert.equal(m, 3);
+  await assert.rejects(soon(async () => false, "never of the browser", 40), /^Error: never of the browser: not within 40 ms$/);
+  await assert.rejects(soon(async () => { throw new Error("the page is gone"); }, "x"), /the page is gone/);
 });

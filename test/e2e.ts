@@ -254,7 +254,25 @@ export async function go(page: any, url: string, opts?: object) {
  * milliseconds, which is how the look is paced and not what is waited for; past `ms` it fails and says what.
  */
 export async function until(so: () => unknown, what: string | (() => string), ms = 10_000) {
-  for (const end = Date.now() + ms; !so();) {
+  const said = () => (typeof what === "string" ? what : what());
+  for (const end = Date.now() + ms; ;) {
+    const is = so();
+    // A promise is always something: taken for "it is so", nothing would be waited for and nothing looked at.
+    if (is && typeof (is as { then?: unknown }).then === "function") {
+      (is as Promise<unknown>).catch(() => {});
+      throw new Error(`${said()}: until() 的條件回了 Promise，會立刻被當成成立。要問瀏覽器的事（async 的條件）改用 soon()。 until() was given a condition that answers a promise: use soon() for what is asked of the browser`);
+    }
+    if (is) return;
+    if (Date.now() > end) throw new Error(`${said()}: not within ${ms} ms`);
+    await new Promise((r) => setTimeout(r, 15));
+  }
+}
+/**
+ * Until something of the page's is so: the condition asks the browser, so it is awaited each time it is
+ * looked at (until() is for what the hub itself has, and asks nothing of the browser). Past `ms` it fails and says what.
+ */
+export async function soon(so: () => Promise<unknown>, what: string | (() => string), ms = 10_000) {
+  for (const end = Date.now() + ms; !(await so());) {
     if (Date.now() > end) throw new Error(`${typeof what === "string" ? what : what()}: not within ${ms} ms`);
     await new Promise((r) => setTimeout(r, 15));
   }

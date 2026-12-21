@@ -9,7 +9,7 @@
 // Things are found by what a person is told: a role and its name, a text. Never by how the page is written.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PAGE, PAGES, moved, office, browser, signIn, go, hasRead, until, asks, roundTrip, noSideways, floorOf, focusOf } from "./e2e.ts";
+import { PAGE, PAGES, moved, office, browser, signIn, go, hasRead, until, soon, asks, roundTrip, noSideways, floorOf, focusOf } from "./e2e.ts";
 
 type O = Awaited<ReturnType<typeof office>>;
 const MB = 1024 * 1024;
@@ -58,13 +58,6 @@ const sayOf = (page: any) => focusOf(page).getByRole("button", { name: "說", ex
 const logOf = (page: any, name: string) => focusOf(page).getByRole("log", { name: `${name} 的對話` });
 /** What was said and is not in the conversation yet (the new page's). */
 const waiting = (page: any, name: string) => logOf(page, name).getByRole("article", { name: "你剛說的" });
-/** Until something of the page's is so (until() of test/e2e.ts is for what the hub itself has: it asks nothing of the browser). */
-async function soon(so: () => Promise<unknown>, what: string, ms = 10_000) {
-  for (const end = Date.now() + ms; !(await so());) {
-    if (Date.now() > end) throw new Error(`${what}: not within ${ms} ms`);
-    await new Promise((r) => setTimeout(r, 15));
-  }
-}
 /** A person's panel on a phone slides up: it is up once the box is inside what can be seen and no longer moves. */
 async function sheetUp(page: any, name: string, height: number) {
   let was = -1;
