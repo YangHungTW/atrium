@@ -3459,12 +3459,19 @@ export class Hub {
     this.#events.emit({ type: "meeting", meeting });
   }
 
-  /** Manager only: answer a worker's question (routed to the manager by askManager). */
+  /**
+   * Manager only: answer a worker's question (routed to the manager by askManager). Only a question asked in the manager's own
+   * office: another office's is refused in a line that says so and nothing of the question, which goes on waiting as it was.
+   * The question is named by its id, or by the number it is known by (the first 8 of it, or more): fewer names none.
+   */
   answerQuestion(fromId: string, questionId: string, text: string): string {
     const from = this.#mustEmployee(fromId);
     if (from.role !== "manager") return "Only the manager can answer questions.";
-    const q = this.#questions.get(questionId) ?? [...this.#questions.values()].find((x) => x.id.startsWith(questionId));
+    const mine = (x: Question) => { const asker = this.#employees.get(x.employeeId); return !asker || this.#officeId(asker) === this.#officeId(from); };
+    const begun = questionId.length >= 8 ? [...this.#questions.values()].filter((x) => x.id.startsWith(questionId)) : [];
+    const q = this.#questions.get(questionId) ?? begun.find(mine) ?? begun[0];
     if (!q) return `No open question ${questionId}.`;
+    if (!mine(q)) return "That question was not asked in your office: only the manager of the office it was asked in can answer it. Nothing was delivered, and it still waits for its answer.";
     void this.reply(q.id, text, "manager").catch(() => {});
     return this.#took(`Answer delivered to ${this.#employees.get(q.employeeId)?.name ?? "the worker"}.`, q.id);
   }
