@@ -1,7 +1,7 @@
 // Which model an agent runs on: what each CLI offers, chosen per place, and changed for someone who is there.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import { vendorArgs } from "../src/adapters/launch.ts";
@@ -25,10 +25,12 @@ class Fake implements AgentAdapter {
 const tick = () => new Promise((r) => setTimeout(r, 20));
 const SID = "5125d0ae-4d87-41d0-9196-f25a11a6dc14";
 function company() {
-  const root = tmp("atrium-models-"), adapters: Fake[] = [], store = new Store(":memory:");
+  const root = tmp("atrium-models-"), adapters: Fake[] = [], store = new Store(":memory:"), home = join(root, ".home");
   for (const p of ["shop", "blog"]) mkdirSync(join(root, p), { recursive: true });
-  const make = () => new Hub({ store, projectsRoot: root, postsRoot: join(root, ".posts"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
-  return { hub: make(), make, adapters, root, store };
+  const make = () => new Hub({ store, claudeHome: home, projectsRoot: root, postsRoot: join(root, ".posts"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  /** Claude Code's record of a conversation that was spoken in: what it is gone on with by (--resume). */
+  const spokenIn = (session: string) => { const dir = join(home, ".claude", "projects", "-models"); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, `${session}.jsonl`), "{}\n"); };
+  return { hub: make(), make, adapters, root, store, spokenIn };
 }
 const person = (hub: Hub, id: string) => hub.snapshot().employees.find((e) => e.id === id)!;
 
@@ -77,12 +79,20 @@ test("a place has its own platform and model: its lead, its workers, the front d
 });
 
 test("another model for someone working: after the work in hand, in the same conversation", async () => {
+  // Whose conversation the hub does not know until their tools name it (every platform but Claude Code, whose id the hub chooses): not while they have work.
+  const other = company(), codex = await other.hub.hire({ platform: "codex", role: "desk" });
+  other.hub.instruct("one");
+  await tick();
+  assert.throws(() => other.hub.setModel(codex.id, "gpt-x"), /would forget everything/);
+  other.hub.heardSession(codex.id, "--evil"); assert.equal(person(other.hub, codex.id).session, undefined);
   const { hub, adapters } = company();
   const desk = await hub.hire({ platform: "claude", role: "desk" });
   const t = hub.instruct("one");
   await tick();
-  assert.throws(() => hub.setModel(desk.id, "opus"), /would forget everything/);
-  hub.heardSession(desk.id, "--evil"); assert.equal(person(hub, desk.id).session, undefined);
+  // Claude Code's conversation is known from its start (test/talk-session.test.ts); what is no id does not take its place.
+  const chosen = person(hub, desk.id).session;
+  assert.equal(chosen, adapters[0].started!.session);
+  hub.heardSession(desk.id, "--evil"); assert.equal(person(hub, desk.id).session, chosen);
   hub.heardSession(desk.id, SID);
   hub.setModel(desk.id, "opus");
   assert.equal(person(hub, desk.id).nextModel, "opus"); assert.equal(adapters.length, 1);
@@ -142,10 +152,11 @@ test("a model chosen for a place goes to who holds it", async () => {
 });
 
 test("a restart of the hub starts nobody again: only a model that was waiting is changed to", async () => {
-  const { hub, make, adapters } = company();
+  const { hub, make, adapters, spokenIn } = company();
   const desk = await hub.hire({ platform: "claude", role: "desk" });
   hub.instruct("one"); await tick();
   hub.heardSession(desk.id, SID);
+  spokenIn(SID); // it was given work in that conversation: Claude Code has its record, which a hub started again goes by
   const b = make(); await b.restore(); await tick();
   assert.equal(adapters.length, 2, "its own terminal, and no second one");
   assert.equal(person(b, desk.id).session, SID);

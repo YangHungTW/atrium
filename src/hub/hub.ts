@@ -15,7 +15,7 @@ import { modelMatches, signInNeeded, spent } from "./quota.ts";
 import { missingReport } from "./reports.ts";
 import { ALL_PLATFORMS, loadSettings, mergeSettings } from "./settings.ts";
 import { emitter } from "../adapters/jsonrpc.ts";
-import { plainHost, unscopedWrite } from "../adapters/launch.ts";
+import { claudeRecord, plainHost, unscopedWrite } from "../adapters/launch.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
@@ -182,6 +182,8 @@ export interface HubOptions {
   builtinSkills?: () => Skill[];
   /** More folders every agent may read (what the office's own tools write: browser snapshots, Webwright runs). */
   readDirs?: string[];
+  /** The home folder Claude Code keeps its records of conversations under (`.claude/projects`). The user's own unless said (tests). */
+  claudeHome?: string;
   /** The names of the connections an office may use now. It is how the hub can say which ones a routine's new post lacks; it opens none. */
   reach?: (officeId: string) => string[];
   /** The connections whose service says they are not signed in now, by name: why, and since when. */
@@ -345,6 +347,8 @@ export class Hub {
   #desks = new Map<string, Desk>();
   /** Tasks that started on an item branch which already held an earlier attempt. */
   #resumed = new Set<string>();
+  /** Whose conversation their own office tools named since this hub started: it is there to go on with, wherever its record lies. */
+  #heardFrom = new Set<string>();
   /** The flow of every office's plans: the hub's own (src/engines/builtin.ts). */
   #builtin: BuiltinEngine;
   /** What everyone has used, by employee id; people who were fired stay in it. */
@@ -1681,7 +1685,7 @@ export class Hub {
       status: "starting", createdAt: Date.now(),
     };
     this.#opts.store.saveEmployee(employee);
-    await this.#spawn(employee);
+    await this.#spawn(employee, true);
     // Whoever holds a post is never talked to in its terminal and is hired for work that is already there: no briefing turn first.
     if (role !== "worker" && this.#opts.briefManager && !office.standing) {
       this.assign({
@@ -1702,7 +1706,7 @@ export class Hub {
       status: "starting", createdAt: Date.now(), ...(input.reviews ? { reviews: input.reviews } : {}),
     };
     this.#opts.store.saveEmployee(employee);
-    await this.#spawn(employee);
+    await this.#spawn(employee, true);
     return employee;
   }
 
@@ -1747,7 +1751,7 @@ export class Hub {
     for (const mt of this.#meetings.values()) if (mt.status === "collecting") this.#closeMeetingIfDone(mt);
   }
 
-  async #spawn(employee: Employee): Promise<void> {
+  async #spawn(employee: Employee, hired = false): Promise<void> {
     const adapter = this.#opts.createAdapter(employee.platform);
     this.#employees.set(employee.id, employee);
     this.#adapters.set(employee.id, adapter);
@@ -1755,7 +1759,7 @@ export class Hub {
     const deskError = this.#openDesk(employee);
     this.#events.emit({ type: "employee", employee });
     if (deskError) this.#events.emit({ type: "agent", employeeId: employee.id, event: { type: "log", message: `no worktree, working in the project directory: ${deskError}` } });
-    await this.#launch(employee, adapter);
+    await this.#launch(employee, adapter, undefined, hired);
   }
 
   /** What an agent's terminal says, while it is the one this employee runs in. */
@@ -1773,13 +1777,25 @@ export class Hub {
     return root && e.role !== "worker" ? ownFolder(root, this.officeName(e)) : undefined;
   }
 
-  /** Start its agent: a new conversation, or (`resume`) the one it had. */
-  async #launch(employee: Employee, adapter: AgentAdapter, resume?: string): Promise<void> {
-    const post = this.#postOf(employee), own = employee.cwd, docs = this.#docsDirOf(employee);
+  /** Start its agent: a new conversation, or (`resume`) the one it had. `hired`: for the first time, just hired. */
+  async #launch(employee: Employee, adapter: AgentAdapter, resume?: string, hired = false): Promise<void> {
+    const post = this.#postOf(employee), own = employee.cwd, docs = this.#docsDirOf(employee), cwd = employee.worktree ?? employee.cwd;
+    // Claude Code is told its conversation's id. A new colleague's is chosen here and kept at once, so their
+    // conversation is known before they first use an office tool (the page reads its record by this id).
+    // Only theirs: one the hub finds again when it starts (restore) may still be in its terminal, in a
+    // conversation whose id only its own tools can say, and is started as it always was.
+    let session: string | undefined;
+    if (employee.platform === "claude") {
+      // Chosen here but never spoken in, a conversation has no record to go on with: it is begun, under the same id.
+      if (resume && !this.#heardFrom.has(employee.id) && !claudeRecord(cwd, resume, this.#opts.claudeHome)) [session, resume] = [resume, undefined];
+      else if (!resume && hired) session = randomUUID();
+      if (session && session !== employee.session) { employee.session = session; this.#opts.store.saveEmployee(employee); }
+    }
     try {
       await adapter.start({
         resume,
-        cwd: employee.worktree ?? employee.cwd,
+        session,
+        cwd,
         model: employee.model,
         // Whoever holds a post does its work themselves, in the post's own folder; the rest is asked for or allowed by the user.
         readOnly: employee.role !== "worker" && !post,
@@ -1812,7 +1828,9 @@ export class Hub {
   /** The conversation an agent is in, as its office tools say it. */
   heardSession(id: string, session: unknown): void {
     const e = this.#employees.get(id);
-    if (!e || typeof session !== "string" || session === e.session || !/^[A-Za-z0-9][\w-]{7,79}$/.test(session)) return;
+    if (!e || typeof session !== "string" || !/^[A-Za-z0-9][\w-]{7,79}$/.test(session)) return;
+    this.#heardFrom.add(id);
+    if (session === e.session) return;
     e.session = session;
     this.#opts.store.saveEmployee(e);
   }

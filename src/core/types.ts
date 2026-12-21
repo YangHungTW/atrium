@@ -84,6 +84,11 @@ export interface StartOptions {
   model?: string;
   /** Go on with this conversation (Employee.session) in place of a new one. */
   resume?: string;
+  /**
+   * The id the new conversation takes, where the CLI is told one (Claude Code's --session-id): chosen by
+   * the hub, which so knows the conversation from its start. None: the adapter makes one up, as before.
+   */
+  session?: string;
   office: OfficeMcpConfig;
   /** When true the agent may read but not change anything (manager mode). */
   readOnly?: boolean;

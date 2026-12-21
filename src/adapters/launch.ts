@@ -1,7 +1,7 @@
 // How a vendor's own interactive CLI is started in a terminal: its name there, and the
 // arguments that give it the office tools and, for the manager, read-only mode.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -94,7 +94,8 @@ function bridgeEnv(dir: string, { office }: StartOptions): Record<string, string
 
 export function vendorArgs(platform: Platform, dir: string, opts: StartOptions): string[] {
   // These two are told the conversation's id; the other two choose one and tell the bridge with every call.
-  const session = platform === "claude" || platform === "pi" ? opts.resume ?? randomUUID() : undefined;
+  // A new conversation of Claude Code's takes the id the hub chose for it (opts.session), when it chose one.
+  const session = platform === "claude" || platform === "pi" ? opts.resume ?? (platform === "claude" ? opts.session : undefined) ?? randomUUID() : undefined;
   const env = { ...bridgeEnv(dir, opts), ...(session ? { ATRIUM_SESSION: session } : {}) };
   const canonical = (d: string) => { try { return realpathSync(d); } catch { return resolve(d); } };
   const readDirs = [...new Set((opts.readDirs ?? []).filter(Boolean).map(canonical))];
@@ -225,6 +226,24 @@ export function vendorArgs(platform: Platform, dir: string, opts: StartOptions):
  * office in its arguments. A terminal does not inherit the hub's environment, so these are
  * set on its command line.
  */
+/**
+ * Claude Code's own record of a conversation, when it has one: the file `<session>.jsonl` in the folder it
+ * keeps for the directory it was started in (`~/.claude/projects/<the path, every other character a ->`,
+ * as src/hub/refused.ts reads it), else in any folder there (the id is one of a kind). A conversation
+ * that was never spoken in has none, and cannot be gone on with (--resume). `home`: another home folder (tests).
+ */
+export function claudeRecord(cwd: string, session: string, home?: string): string | undefined {
+  if (!/^[A-Za-z0-9][\w-]{7,79}$/.test(session)) return undefined;
+  // Claude Code's own folder: ~/.claude, or where CLAUDE_CONFIG_DIR says (the agents are started with the hub's environment).
+  const projects = join(home ? join(home, ".claude") : process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects"), name = `${session}.jsonl`;
+  const isFile = (path: string) => { try { return statSync(path).isFile(); } catch { return false; } };
+  const own = join(projects, cwd.replace(/[^A-Za-z0-9]/g, "-"), name);
+  if (isFile(own)) return own;
+  let dirs: string[] = [];
+  try { dirs = readdirSync(projects); } catch { return undefined; }
+  return dirs.map((d) => join(projects, d, name)).find(isFile);
+}
+
 export function launchEnv(platform: Platform, dir: string, opts: StartOptions): Record<string, string> {
   return platform === "agy" ? bridgeEnv(dir, opts) : {};
 }
