@@ -189,7 +189,7 @@ test("thinking, the copies of what was sent to the model and what is not the con
   const { talks, who } = home("conversation.jsonl");
   const record = readFileSync(join(FIX, "conversation.jsonl"), "utf8");
   const never = [...new Set(record.match(/[A-Z-]+-NEVER-SENT/g))];
-  assert.deepEqual(never.sort(), ["ACCOUNT-UUID-NEVER-SENT", "ATTACHMENT-NEVER-SENT", "BRIDGE-NEVER-SENT", "COPY-OF-RESULT-NEVER-SENT", "COPY-OF-THINKING-NEVER-SENT", "FILE-HISTORY-NEVER-SENT", "IMAGE-BYTES-NEVER-SENT", "META-NEVER-SENT", "NOTIFICATION-NEVER-SENT", "ONLY-THINKING-NEVER-SENT", "ORG-UUID-NEVER-SENT", "PRIVATE-THINKING-NEVER-SENT", "SIDECHAIN-NEVER-SENT", "SUMMARY-OF-EARLIER-NEVER-SENT", "TOOL-USE-RESULT-COPY-NEVER-SENT"], "the record has them all");
+  assert.deepEqual(never.sort(), ["ACCOUNT-UUID-NEVER-SENT", "AGENT-NAME-NEVER-SENT", "ATTACHMENT-NEVER-SENT", "BRIDGE-NEVER-SENT", "COPY-OF-RESULT-NEVER-SENT", "COPY-OF-THINKING-NEVER-SENT", "FILE-HISTORY-NEVER-SENT", "IMAGE-BYTES-NEVER-SENT", "META-NEVER-SENT", "NOTIFICATION-NEVER-SENT", "ONLY-THINKING-NEVER-SENT", "ORG-UUID-NEVER-SENT", "PRIVATE-THINKING-NEVER-SENT", "SIDECHAIN-NEVER-SENT", "SUMMARY-OF-EARLIER-NEVER-SENT", "TOOL-USE-RESULT-COPY-NEVER-SENT"], "the record has them all");
   const t = await talks.read(who);
   let out = JSON.stringify(t);
   for (const item of t.items) for (const what of ["text", "note", "result"] as const) out += JSON.stringify(await talks.part(who, item.id, what) ?? "");
@@ -303,6 +303,36 @@ test("what looks like a key is taken out of everything given; a long path and a 
   for (const kept of plain.split("\n")) assert.ok(out.includes(JSON.stringify(kept).slice(1, -1)), `${kept} was taken out`);
 });
 
+test("a megabyte with no space in it (base64, a minified file) is gone through at once: no rule tries a stretch again from each place in it", async () => {
+  // Found by the check of this plan: 40,000 letters in a row took 0.7 s and a megabyte some eight minutes, in the hub's one thread.
+  const N = 1_000_000, rep = (s: string) => s.repeat(Math.ceil(N / s.length)).slice(0, N);
+  const hard: Record<string, string> = {
+    letters: rep("a"), mixed: rep("aB3xY9"), hex: rep("0123456789abcdef"), base64: rep("QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo+/"), underscores: rep("_"), dots: rep("."), hyphens: rep("-"), quotes: rep('"'),
+    "the words themselves": rep("token"), "words and what joins them": rep("secret.key-token_"), "a name with no value": rep("key="), "a name and spaces": `api_key${rep(" ")}`, "names far apart": rep("password:x "),
+    "flags": rep("--a"), "the start of a JWT, again and again": rep("eyJabcdefgh-"), "and with dots": rep("eyJabcdefgh."), "the start of other keys": rep("sk-") + rep("ghp_") + rep("xoxb-") + rep("AKIA"), "the head of a private key": rep("-----BEGIN A"), bearer: rep("Bearer "),
+  };
+  // A second for each is a hundred times what it takes (some 30 ms at most here), and a five-hundredth of what it took.
+  for (const [what, text] of Object.entries(hard)) {
+    const at = performance.now();
+    redact(text);
+    assert.ok(performance.now() - at < 1000, `${what}: ${Math.round(performance.now() - at)} ms for a megabyte`);
+  }
+  assert.equal(redact(hard.letters), hard.letters, "and what is no key is left as it is");
+  // As a tool's result, and as what was said: the part is given (cut), the item drawn, and the hub answers.
+  const { talks, who, path } = home();
+  writeFileSync(path, line("assistant", [{ type: "text", text: hard.mixed }, { type: "tool_use", id: "tu-run", name: "Bash", input: { command: `echo ${hard.hex}` } }], "r-1") + line("user", [{ type: "tool_result", tool_use_id: "tu-run", content: hard.letters }], "r-2"));
+  const at = performance.now(), t = await talks.read(who), part = (await talks.part(who, "r-1.1", "result"))!, text = (await talks.part(who, "r-1.0", "text"))!;
+  assert.ok(performance.now() - at < 3000, `${Math.round(performance.now() - at)} ms to read it and give two parts`);
+  assert.deepEqual(t.items.map((i: any) => [i.kind, i.text?.length, i.textMore, i.line?.length, i.resultChars]), [["said", TEXT_MAX, N - TEXT_MAX, undefined, undefined], ["tool", undefined, undefined, 160, N]]);
+  assert.deepEqual([part.text.length, part.cut, part.text === hard.letters.slice(0, PART_MAX)], [PART_MAX, N - PART_MAX, true]);
+  assert.deepEqual([text.text.length, text.cut], [PART_MAX, N - PART_MAX]);
+  // The names are still seen with whatever stands before the word, and as an option of a command.
+  const v = (s: string) => s.repeat(6);
+  for (const [text, key] of [[`MY_SERVICE_API_KEY=${v("Ab1x")}`, v("Ab1x")], [`aws.secret-access-key: "${v("Cd2y")}"`, v("Cd2y")], [`gh --auth-token ${v("Ef3z")} list`, v("Ef3z")], [`-password=${v("Gh4w")}`, v("Gh4w")], [`${"x".repeat(300)}_token = ${v("Ij5v")}`, v("Ij5v")]] as const) {
+    assert.ok(!redact(text).includes(key) && redact(text).includes("［已遮蔽］"), text.slice(0, 40));
+  }
+});
+
 test("only the record of the id that is known, a plain file under Claude Code's folder: else nothing is read", async () => {
   const { talks, who, root, dir, path } = home("conversation.jsonl");
   const none = (why: string, reset = false) => ({ source: "none", why, cursor: "", reset, more: false, skipped: 0, items: [] });
@@ -353,6 +383,9 @@ test("what the office sent in is told from what the user typed", () => {
   assert.deepEqual([answer.what, answer.fromName, answer.text], ["answer", "shop", "做好了"]);
   const later = fromOffice(`You are Mio, the manager of the office in Atrium, running on Claude Code.\nRules.\n\n# Gate passed\n可以往下做了`)!;
   assert.deepEqual([later.what, later.title, later.text], ["other", "Gate passed", "可以往下做了"], "a heading of another version of the hub");
+  // Not any line with a # in the notes: they hold the user's own texts (what they want remembered, a skill).
+  const memo = fromOffice(`You are Mio, the manager of the office in Atrium, running on Claude Code.\nWhat the user wants everyone to know:\n# atrium 的規矩\n# 2026 計畫\nno heading of the hub's here`)!;
+  assert.deepEqual([memo.what, memo.title, memo.text], ["other", undefined, ""]);
   const bare = fromOffice(`You are Mio, the manager of the office in Atrium, running on Claude Code.\nno heading here`)!;
   assert.deepEqual([bare.what, bare.text, bare.note.length > 0], ["other", "", true]);
 });

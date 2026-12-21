@@ -7,6 +7,15 @@ import { html, memo } from "./lib.js";
 
 /** What the office sent in, by its kind, in the user's words. */
 export const OFFICE = { task: "交辦", meeting: "會議", results: "會議結果", report: "回報", question: "提問", message: "同事訊息", answer: "回答", request: "使用者的要求", reply: "回覆", continue: "接著做", other: "辦公室訊息" };
+/** The office's messages that have no kind of their own (the hub says "other" and gives the heading as the title): by how the heading begins. */
+export const HEADINGS = [["Routine", "例行工作"], ["Briefing", "行前說明"], ["Handover", "交接"], ["Plan rejected by the user", "計畫被退回"], ["Review before it is landed", "合併前檢查"], ["Not passed on", "沒有轉交"], ["The user on the stuck plan", "使用者談卡住的計畫"], ["The user on the document", "使用者談文件"], ["Yours", "你的工作"]];
+/** Headings of the hub as it was before (a record is kept longer than a version of the hub). */
+const WAS = [["Gate passed", "檢查通過"], ["Gate failed", "檢查沒過"]];
+/** What an office message is called, and its title: a heading known here is said in Chinese and taken off the title. */
+export function officeName(item) {
+  const head = item.what === "other" && item.title ? [...HEADINGS, ...WAS].find(([en]) => item.title === en || item.title.startsWith(`${en}: `)) : null;
+  return head ? { kind: head[1], title: item.title.slice(head[0].length + 2) } : { kind: OFFICE[item.what] ?? OFFICE.other, title: item.title ?? "" };
+}
 export const TOOL_STATE = { running: "執行中", ok: "完成", error: "失敗" };
 const two = (n) => String(n).padStart(2, "0");
 /** The time of day of `at` (ms), as the reader's clock has it. */
@@ -47,8 +56,9 @@ function Item({ item, name, parts = {}, open }) {
   if (item.kind === "you") return html`<article class="ti you" aria-label="你說的">
     <div class="who"><b>你</b><${When} at=${item.at} /></div><${Text} item=${item} p=${parts.text} press=${press("text")} />
   </article>`;
-  if (item.kind === "office") return html`<article class="ti office" aria-label=${`辦公室送來的${OFFICE[item.what] ?? OFFICE.other}`}>
-    <div class="who"><span class="chip">${OFFICE[item.what] ?? OFFICE.other}</span>${item.fromName ? html`<b>${item.fromName}</b>` : null}${item.title ? html`<span class="ttl">${item.title}</span>` : null}<${When} at=${item.at} /></div>
+  const office = item.kind === "office" ? officeName(item) : null;
+  if (office) return html`<article class="ti office" aria-label=${`辦公室送來的${office.kind}`}>
+    <div class="who"><span class="chip">${office.kind}</span>${item.fromName ? html`<b>${item.fromName}</b>` : null}${office.title ? html`<span class="ttl">${office.title}</span>` : null}<${When} at=${item.at} /></div>
     ${item.text ? html`<${Text} item=${item} p=${parts.text} press=${press("text")} />` : null}
     ${item.noteChars ? html`<${Fold} p=${parts.note} show=${`看辦公室說明（${count(item.noteChars)} 字）`} hide="收起辦公室說明" press=${press("note")} />` : null}
   </article>`;

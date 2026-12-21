@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
 import { html } from "../src/hub/web/lib.js";
-import { TalkItem, OFFICE, TOOL_STATE } from "../src/hub/web/talk-item.js";
+import { TalkItem, OFFICE, TOOL_STATE, HEADINGS } from "../src/hub/web/talk-item.js";
 import { Talk, TalkView, whyNone } from "../src/hub/web/talk.js";
 import { TalkStore, NO_TALK, EVERY, partKey } from "../src/hub/web/talk-store.js";
 import { Shell } from "../src/hub/web/shell.js";
@@ -63,8 +63,15 @@ test("what the office sent in is not drawn as the user's: its kind in Chinese, a
   // A name in the heading (a report from Kai, a message from Mio, the manager's answer) is shown; a title too.
   assert.match(item({ id: "o.1", kind: "office", what: "report", fromName: "Kai", text: "三箱。", noteChars: 10 }), /<span class="chip">回報<\/span><b>Kai<\/b><time/);
   assert.match(item({ id: "o.2", kind: "office", what: "message", fromName: "Mio", text: "清單好了", noteChars: 10 }), /<span class="chip">同事訊息<\/span><b>Mio<\/b>/);
-  assert.match(item({ id: "o.3", kind: "office", what: "other", title: "Handover", fromName: "Kai", text: "x", noteChars: 0 }), /<span class="chip">辦公室訊息<\/span><b>Kai<\/b><span class="ttl">Handover<\/span>/);
+  assert.match(item({ id: "o.3", kind: "office", what: "other", title: "Something new", fromName: "Kai", text: "x", noteChars: 0 }), /<span class="chip">辦公室訊息<\/span><b>Kai<\/b><span class="ttl">Something new<\/span>/);
+  assert.match(item({ id: "o.9", kind: "office", what: "other", title: "Gate passed", text: "x", noteChars: 0 }), /<span class="chip">檢查通過<\/span><time/, "a heading of the hub as it was");
   assert.match(item({ id: "o.4", kind: "office", what: "a-kind-of-later", text: "x", noteChars: 0 }), /<span class="chip">辦公室訊息<\/span>/, "a kind it does not know is still the office's");
+  // What the hub has no kind for comes with its heading as the title: the headings the hub writes are said in Chinese, and taken off the title.
+  assert.match(item({ id: "o.6", kind: "office", what: "other", title: "Routine: 每天早上看信", text: "x", noteChars: 0 }), /^<article class="ti office" aria-label="辦公室送來的例行工作"><div class="who"><span class="chip">例行工作<\/span><span class="ttl">每天早上看信<\/span>/);
+  assert.match(item({ id: "o.7", kind: "office", what: "other", title: "Handover", text: "x", noteChars: 0 }), /<span class="chip">交接<\/span><time/);
+  assert.match(item({ id: "o.8", kind: "office", what: "other", title: "Routines of mine", text: "x", noteChars: 0 }), /<span class="chip">辦公室訊息<\/span><span class="ttl">Routines of mine<\/span>/, "only the heading itself, not what begins like it");
+  const hub = readFileSync(join(HUB, "hub.ts"), "utf8");
+  for (const [en, zh] of HEADINGS) { assert.ok(hub.includes(`# ${en}`), `${en} is a heading the hub writes`); assert.match(zh, /^[\u4e00-\u9fff]+$/); }
   // Only its notes, no words of its own: no empty text.
   assert.doesNotMatch(item({ id: "o.5", kind: "office", what: "other", text: "", noteChars: 300 }), /class="tx"/);
 });
@@ -153,6 +160,10 @@ test("while it is read nothing says failed; signed out and a hub that does not a
   const offline = view({ source: "claude", items: [{ id: "a.0", at: AT, kind: "you", text: "嗨" }], error: "連不到 hub" });
   assert.match(offline, /<div class="banner" role="status">連不到 hub：連上後會自己更新。<\/div>.*<div class="tx">嗨<\/div>/, "what was read stays");
   assert.match(view({ source: "claude", items: [] }), /這場對話還沒有內容。/);
+  // The hub answers that there is nobody to read (they left; or a hub from before this part, not started again): said, not left reading for ever.
+  const gone = view({ gone: true });
+  assert.ok(gone.includes('<div class="talk-none" role="group" aria-label="讀不到對話"><b>讀不到對話</b><span>hub 回答讀不到 Sora 的對話：Sora 已經不在辦公室，或 hub 更新後還沒有重開。</span><a class="btn" href="/app1#board">開舊畫面的這一頁</a></div>'));
+  assert.doesNotMatch(gone, /讀取對話中/);
 });
 
 /** A window for a store: what was asked, timers a test fires itself, a line of changes that can be looked at. */

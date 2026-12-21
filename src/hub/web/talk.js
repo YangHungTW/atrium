@@ -39,7 +39,8 @@ export function TalkView({ person, talk, on = {}, at = "board", box, scrolled })
   return html`<div class="talk-box" ref=${box} onScroll=${scrolled}><div class="talk" role="log" aria-label=${`${name} 的對話`}>
     ${talk.signIn ? html`<div class="banner" role="alert">這個瀏覽器還沒有登入，讀不到對話。<a href="/login?next=%2Fapp2">去登入</a>，登入後回到這一頁按<button type="button" class="btn sm" onClick=${on.retry}>再試一次</button></div>` : null}
     ${talk.error && !talk.signIn ? html`<div class="banner" role="status">${talk.error}：連上後會自己更新。</div>` : null}
-    ${talk.source === null && !talk.signIn && !talk.error ? html`<div class="talk-note" role="status">讀取對話中…</div>` : null}
+    ${talk.gone ? html`<div class="talk-none" role="group" aria-label="讀不到對話"><b>讀不到對話</b><span>hub 回答讀不到 ${name} 的對話：${name} 已經不在辦公室，或 hub 更新後還沒有重開。</span>${old}</div>` : null}
+    ${talk.source === null && !talk.signIn && !talk.error && !talk.gone ? html`<div class="talk-note" role="status">讀取對話中…</div>` : null}
     ${talk.source === "none" ? html`<div class="talk-none" role="group" aria-label="讀不到完整對話">
       <b>讀不到完整對話</b><span>${whyNone(talk.why, person)}</span><span>下面是 hub 自己記下的摘要。</span>${old}
     </div><${Summary} summary=${talk.summary} name=${name} />` : null}

@@ -148,6 +148,11 @@ test("a conversation: all of it, then with the cursor only what is new; each of 
   write(session, line("assistant", [{ type: "tool_use", id: "tu-2", name: "Bash", input: { command: "cat big" } }], "a-3") + line("user", [{ type: "tool_result", tool_use_id: "tu-2", content: "大".repeat(150_000) }], "u-4"));
   const big = await part("a-3.0", "result");
   assert.deepEqual([big.json.text.length, big.json.cut], [100_000, 50_000]);
+  // A megabyte with no space in it (base64, a minified file): given as fast, and the hub answers others meanwhile (it once held the whole hub for minutes).
+  write(session, line("assistant", [{ type: "tool_use", id: "tu-3", name: "Bash", input: { command: "base64 big" } }], "a-4") + line("user", [{ type: "tool_result", tool_use_id: "tu-3", content: "a".repeat(1_000_000) }], "u-5"));
+  const began = performance.now(), [run, state] = await Promise.all([part("a-4.0", "result"), signed("/api/state")]);
+  assert.deepEqual([run.status, run.json.text.length, run.json.cut, state.status], [200, 100_000, 900_000, 200]);
+  assert.ok(performance.now() - began < 3000, `${Math.round(performance.now() - began)} ms`);
 });
 
 test("what was there before is as it was: /api/person/<id>, the fields of /api/state, and /app and /app1 byte for byte", async (t) => {

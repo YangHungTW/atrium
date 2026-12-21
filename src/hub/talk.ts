@@ -59,7 +59,12 @@ const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const PICTURE = "［圖片］", HIDDEN = "［已遮蔽］";
 
 // ---- what looks like a key ----
-const SECRET_NAME = String.raw`[\w.-]*(?:api[_-]?key|apikey|secret|token|passwd|password|private[_-]?key|access[_-]?key)[\w.-]*`;
+// Every rule here is looked for in texts of a megabyte with no space in them (a tool's result: base64, a minified file), in
+// the hub's one thread: none may try a stretch again from each place in it. So nothing unbounded stands before what a rule
+// must find first, and what may follow a name is counted (a rule that took a second for 40,000 letters held the whole hub).
+const SECRET_WORD = String.raw`(?:api[_-]?key|apikey|secret|token|passwd|password|private[_-]?key|access[_-]?key)`;
+/** A name that says its value is one, from the word that says so on (what stands before the word is left as it is). */
+const SECRET_NAME = String.raw`${SECRET_WORD}[\w.-]{0,60}`;
 const KEYS: [RegExp, string | ((...m: string[]) => string)][] = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, HIDDEN],
   [/\bsk-[A-Za-z0-9_-]{16,}/g, HIDDEN],
@@ -68,11 +73,11 @@ const KEYS: [RegExp, string | ((...m: string[]) => string)][] = [
   [/\bxox[abeoprs]-[A-Za-z0-9-]{10,}/g, HIDDEN],
   [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, HIDDEN],
   [/\bAIza[0-9A-Za-z_-]{30,}/g, HIDDEN],
-  [/\beyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?/g, HIDDEN],
+  [/(?<![\w-])eyJ[\w-]{8,4000}\.[\w-]{8,}(?:\.[\w-]*)?/g, HIDDEN],
   [/\b(Bearer|Basic)\s+[\w.~+/=-]{12,}/gi, (_m, how) => `${how} ${HIDDEN}`],
   // A value named as one: KEY=…, "token": "…", --password …. Not a word that only says where one is (a path, a name of a variable).
-  [new RegExp(String.raw`(["']?${SECRET_NAME}["']?\s*[:=]\s*)(["']?)([^\s"',;&]{6,})`, "gi"), (m, name, quote, value) => (/^(?:\$|process\.env|os\.environ|true|false|null|none|undefined)/i.test(value) || /^[./~]/.test(value) ? m : `${name}${quote}${HIDDEN}`)],
-  [new RegExp(String.raw`(--?${SECRET_NAME}[ =])([^\s"']{6,})`, "gi"), (_m, name) => `${name}${HIDDEN}`],
+  [new RegExp(String.raw`(${SECRET_NAME}["']?\s{0,8}[:=]\s{0,8})(["']?)([^\s"',;&]{6,})`, "gi"), (m, name, quote, value) => (/^(?:\$|process\.env|os\.environ|true|false|null|none|undefined)/i.test(value) || /^[./~]/.test(value) ? m : `${name}${quote}${HIDDEN}`)],
+  [new RegExp(String.raw`((?<![\w.-])--?[\w.-]{0,60}?${SECRET_NAME}[ =])([^\s"']{6,})`, "gi"), (_m, name) => `${name}${HIDDEN}`],
 ];
 /**
  * `text` with what looks like a key taken out: the shapes the well-known ones have, and a value given
@@ -108,8 +113,9 @@ export function fromOffice(text: string): FromOffice | undefined {
   if (answer) return { what: "answer", fromName: answer[1], text: said, note: "" };
   if (/^# Go on\n/.test(said)) return { what: "continue", text: said.slice(8).trim(), note: "" };
   if (!NOTE_HEAD.test(said)) return undefined;
-  // A heading this does not know (the hub's of another version) is still where the message begins.
-  const h = HEADING.exec(said) ?? /^# ()([^\n]{1,120})$/m.exec(said);
+  // A heading this does not know (the hub's of another version) is still where the message begins: one written as the hub
+  // writes its own (English words, the first with a capital), not any line with a # (the notes hold the user's own texts too).
+  const h = HEADING.exec(said) ?? /^# ()([A-Z][a-z]+(?: [a-z]+){0,5}(?:(?::| \(| from )[^\n]{0,120})?)$/m.exec(said);
   if (!h) return { what: "other", text: "", note: said };
   const head = said.slice(0, h.index), after = said.slice(h.index + h[0].length).replace(/^\n/, "");
   const tail = NOTE_TAIL.exec(after), body = (tail ? after.slice(0, tail.index) : after).trim(), note = [head.trim(), tail ? after.slice(tail.index).trim() : ""].filter(Boolean).join("\n\n");
@@ -142,7 +148,7 @@ function cut(text: string): { text: string; textMore?: number } {
   return all.length > TEXT_MAX ? { text: all.slice(0, TEXT_MAX), textMore: all.length - TEXT_MAX } : { text: all };
 }
 /** The kinds of line that are no part of the conversation: jumped over without a look inside. Another kind is not understood (skipped). */
-const NOT_TALK = new Set(["mode", "permission-mode", "session-owner", "atis-latch", "api-request-route", "api-request-shape", "api-request-blob", "api-request", "file-history-snapshot", "file-history-delta", "attachment", "data-flow-records", "last-prompt", "ai-title", "call-started", "tools-used", "derived-from", "queue-operation", "summary", "custom-title", "tag", "progress", "bridge-session", "pr-link", "cost-state", "data-flow-incomplete"]);
+const NOT_TALK = new Set(["mode", "permission-mode", "session-owner", "atis-latch", "api-request-route", "api-request-shape", "api-request-blob", "api-request", "file-history-snapshot", "file-history-delta", "attachment", "data-flow-records", "last-prompt", "ai-title", "call-started", "tools-used", "derived-from", "queue-operation", "summary", "custom-title", "tag", "progress", "bridge-session", "pr-link", "cost-state", "data-flow-incomplete", "agent-name"]);
 /** The user's own commands to Claude Code in the terminal and what it printed for them, and what Claude Code tells the agent itself: no part of the conversation. */
 const LOCAL = /^\s*(?:<command-name>|<command-message>|<local-command-|<bash-input>|<bash-stdout>|<bash-stderr>|<task-notification>|<system-reminder>|Caveat: The messages below were generated by the user while running local commands)/;
 
