@@ -66,6 +66,7 @@ There is one file for each part of the page:
 | `e2e-connections` | Google's card, a connection restarted |
 | `e2e-settings` | a duty's sandbox |
 | `e2e-app2` | the page written again in React (`/app2`): its frame, changing `/app` over and back, what stands when it fails, and 工作中 beside the old page's while the hub changes |
+| `e2e-talk` | `/app2` only: a person's whole conversation from a made-up record, kept up to date with nothing drawn again; no record, a broken part, a slow load, a browser not signed in |
 
 ```sh
 node --test test/e2e-needs.test.ts                        # one part
@@ -73,12 +74,12 @@ node --test test/e2e-*.test.ts                            # every part, nothing 
 node --test --test-name-pattern="refused" test/e2e-needs.test.ts   # one test of a part
 ATRIUM_E2E_PAGE=/next node --test test/e2e-*.test.ts      # the same tests on a page served at another path
 ATRIUM_E2E_PAGE=/app2 node --test test/e2e-*.test.ts      # on the page written again: what it has runs, the rest is skipped by name
-node --test test/web-shell.test.ts test/web-board.test.ts # the new page's parts drawn in node, no browser
+node --test test/web-shell.test.ts test/web-board.test.ts test/web-talk.test.ts # the new page's parts drawn in node, no browser
 ```
 
 - **The new page (`/app2`)** has three kinds of test. Its parts are drawn in node and compared as
-  HTML (`test/web-shell.test.ts` the frame, `test/web-board.test.ts` 工作中). `test/e2e-app2.test.ts`
-  uses it in a browser. And a test of what both pages have is written
+  HTML (`test/web-shell.test.ts` the frame, `test/web-board.test.ts` 工作中, `test/web-talk.test.ts`
+  a person's conversation). `test/e2e-app2.test.ts` and `test/e2e-talk.test.ts` use it in a browser. And a test of what both pages have is written
   `for (const PAGE of PAGES) test(...)` (`PAGES` of `test/e2e.ts`): `npm test` runs it on `/app`
   and on `/app2`, each in its turn (today the columns at each width, in `e2e-app`). A test of a part
   the new page does not have yet begins with `if (!moved(t, "needs")) return;`: on `/app` that is
@@ -123,14 +124,54 @@ The office's page is being written again in React, a part at a time, beside the 
   (`shell.js` is the frame; `office.js` reads the hub as the old page does; `place.js` says which
   tabs are written again, `MOVED`). A tab that is not says so and leads to the same place in
   `/app1`; a part that breaks says so alone (`boundary.js`); and if the page's program does not
-  load at all, `app2.html` itself shows a link to `/app1` after a few seconds, with no script. The
-  row above the page says which page `/app` is, changes it over (asked in the page) and back.
+  is slow, `app2.html` itself shows a link to `/app1` after 5 seconds, with no script (it says
+  failed only when the program did not load, or after 30 seconds). The row above the page says
+  which page `/app` is, changes it over (asked in the page) and back. A browser that is not signed
+  in is told so, and the page asks the hub nothing more until 再試一次 or it is come back to.
   `test/web-shell.test.ts` draws the frame in node; `test/e2e-app2.test.ts` uses it in a browser.
 - 工作中 is written again, read only (`board.js`, `room.js`, `person.js`): it draws the board that
   `/ui/board-model.js` makes of the hub's state, the one the old page and Herdr's panel draw, with
   the old page's own `ui/signals.js`, `ui/people.js` and `ui/needs.js` for tones, badges and
-  clocks. A person pressed has no panel yet, and says so.
+  clocks.
+- A person pressed opens their whole conversation, read only (`talk.js`, `talk-item.js`,
+  `talk-store.js`; "talk" in `MOVED`): see below. Their terminal and the box to answer in are
+  still the old page's ("person", not moved).
 - The browser tests run on either page: `ATRIUM_E2E_PAGE=/app2` (see [Tests](#tests)).
+
+### A person's whole conversation
+
+`/app2` shows what a colleague on Claude Code was told and did, without their terminal:
+
+- **Where it is read from.** Claude Code's own record of the conversation:
+  `~/.claude/projects/<the directory it was started in, every character that is no letter or digit
+  made ->/<Employee.session>.jsonl` (or under `CLAUDE_CONFIG_DIR`; when the folder is not there,
+  the file is looked for by its name in every folder of `projects`). The hub chooses the id when
+  it hires someone on Claude Code (`--session-id`), so it knows the file from the start.
+  `src/hub/talk.ts` reads it as a stream, then only what was added since; it keeps the last 500
+  items a person and gives 200 at once. Only a plain file of that exact name under `projects` is
+  read: no path is taken from a request, and a link is not followed.
+- **What is given.** What the user typed, what the office sent in (told from the user's own words
+  by how the hub writes its messages, with its kind), what they said, each tool as one line, where
+  the conversation was compacted, an error of the model's. Never: thinking, the copies of what was
+  sent to the model, the history of files, pictures, whose account it is. What looks like a key is
+  taken out (well-known shapes and values named key, token, secret, password: as well as it can,
+  no promise).
+- **The two addresses**, for whoever may read `/api/person/<id>` (signed in):
+  - `GET /api/person/<id>/talk?after=<cursor>` answers `{ source, why?, cursor, reset, more,
+    skipped, items }`. `source` is `"claude"`, or `"none"` with `why`: `platform` (not on Claude
+    Code), `no-session`, `no-file`, `unreadable`; the page then shows what the hub itself kept
+    (`/api/person/<id>`). With `after`, only what is new or changed since; `reset` says to start
+    over. `skipped` counts lines that were not understood.
+  - `GET /api/person/<id>/talk/part?item=<id>&what=text|note|result` answers `{ text, cut? }`
+    (at most 100,000 characters): a long text in full, the office's notes around a message, a
+    tool's result. These are not sent, nor kept in memory, until asked for.
+- **A made-up record for a test.** Never a real one in the repository. In node:
+  `new Talks({ home })` (or the hub's `claudeHome`) with a file
+  `<home>/.claude/projects/<any folder>/<session>.jsonl`; `test/fixtures/talk/` has two, and
+  `test/talk.test.ts` shows each kind of line. In a browser test, `office()` of `test/e2e.ts` gives
+  its hub a home folder of its own, and `o.record(employeeId)` the record of someone hired on
+  Claude Code: `rec.add(rec.line("user", "…"), rec.line("assistant", [{ type: "text", text: "…" }]))`
+  puts lines at its end, as a conversation going on does (`test/e2e-talk.test.ts`).
 
 Environment variables: `ATRIUM_PORT` (default 4800), `ATRIUM_DATA` (default `./data`),
 `ATRIUM_PROJECTS` (the folder your projects live in; default: the first that exists of

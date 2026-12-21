@@ -16,7 +16,7 @@ import { after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,6 +88,24 @@ export class Fake implements AgentAdapter {
 
 const PASSWORD = "test-password-1";
 
+/**
+ * Claude Code's record of an employee's conversation, made up: the file the hub reads a person's whole
+ * conversation from (src/hub/talk.ts), in the test hub's own home folder (never the user's ~/.claude).
+ * `line()` makes one line as Claude Code writes it ("user" or "assistant", its content, and what else
+ * the line says); `add()` puts lines at the end of the file, as a conversation going on does. `NOTE`:
+ * how the office's notes around a worker's message begin, so that a message is told as the office's.
+ */
+export function record(hub: Hub, home: string, employeeId: string) {
+  const session = hub.snapshot().employees.find((e) => e.id === employeeId)?.session;
+  assert.ok(session, "the employee has a conversation (Claude Code's are known from their start)");
+  const dir = join(home, ".claude", "projects", "-made-up"), path = join(dir, `${session}.jsonl`);
+  mkdirSync(dir, { recursive: true });
+  let n = 0;
+  const started = Date.now() - 600_000;
+  const line = (type: "user" | "assistant", content: unknown, more: object = {}) => `${JSON.stringify({ parentUuid: null, isSidechain: false, type, message: { role: type, content }, uuid: `line-${++n}`, timestamp: new Date(started + n * 1000).toISOString(), ...more })}\n`;
+  return { path, line, add: (...lines: string[]) => appendFileSync(path, lines.join("")), NOTE: "You are Sora, an engineer in the Atrium office, running on Claude Code.\nColleagues:\n- Mio (Claude Code, manager)\nWork in /work/shop." };
+}
+
 /** A small MCP server for a connection: it says its tools after `listMs` (a restart is seen going), reads mail, could send it. */
 export function mcpServer(dir: string, listMs: number): string {
   const file = join(dir, "mcp.mjs");
@@ -155,7 +173,7 @@ export async function office(opts: { liveTerm?: boolean; noKai?: boolean; conns?
   const uploads = new Uploads({ dir: join(dir, "up"), store });
   const terminals = new Terminals();
   const adapters: Fake[] = [];
-  const hub = new Hub({ store, uploads, projectsRoot: projects, worktreeRoot: join(dir, "wt"), postsRoot: join(dir, "posts"), docsRoot: join(dir, "docs"), hubUrl: "http://x", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p, menuAttach); adapters.push(a); return a; } });
+  const hub = new Hub({ store, uploads, projectsRoot: projects, worktreeRoot: join(dir, "wt"), postsRoot: join(dir, "posts"), docsRoot: join(dir, "docs"), hubUrl: "http://x", officeScript: "/dev/null", claudeHome: join(dir, "home"), createAdapter: (p) => { const a = new Fake(p, menuAttach); adapters.push(a); return a; } });
   await hub.restore();
   hub.saveOffice({ name: "Shop", projects: ["shop"] });
   hub.updateSettings({ language: "zh-TW" });
@@ -188,7 +206,7 @@ export async function office(opts: { liveTerm?: boolean; noKai?: boolean; conns?
   await new Promise<void>((r) => server.listen(port, "127.0.0.1", () => r()));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   hosts.add(url.slice(7));
-  return { hub, shop, url, store, terminals, adapters, dir, connections, close: () => { terminals.closeAll(); connections?.close(); return new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); }); } };
+  return { hub, shop, url, store, terminals, adapters, dir, connections, record: (employeeId: string) => record(hub, join(dir, "home"), employeeId), close: () => { terminals.closeAll(); connections?.close(); return new Promise<void>((r) => { server.close(() => { store.close(); r(); }); server.closeAllConnections(); }); } };
 }
 
 let sharedChrome: Promise<any> | undefined;

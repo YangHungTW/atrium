@@ -1,0 +1,264 @@
+// A person's whole conversation on /app2, in a real browser (1440 and 390): read from a record of
+// Claude Code's that is made up here (test/e2e.ts, record()), kept up to date without the page drawing
+// what it had again, its long parts fetched only when pressed. And what the page says when there is no
+// record to read, when that part breaks, while its program is slow, and while the browser is signed out.
+// The old page has no such part: these run on /app2 alone. Things are found by what a person is told.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { office, browser, signIn, go, hasRead, until, noSideways, floorOf, focusOf } from "./e2e.ts";
+
+const WIDTHS = [[1440, 900, false], [390, 844, true]] as const;
+/** A page of its own, signed in (or not), that keeps what goes wrong on it. */
+async function open(b: any, o: { url: string }, width: number, height: number, opts: { phone?: boolean; signedIn?: boolean } = {}) {
+  const ctx = await b.newContext({ viewport: { width, height }, hasTouch: !!opts.phone, isMobile: !!opts.phone, colorScheme: "dark" });
+  const page = await ctx.newPage(), errors: string[] = [];
+  page.on("pageerror", (e: Error) => errors.push(String(e)));
+  page.on("console", (m: any) => { if (m.type() === "error" && !/\/favicon\.ico$/.test(m.location()?.url ?? "")) errors.push(`${m.text()} @ ${m.location()?.url}`); });
+  if (opts.signedIn !== false) await signIn(page, o);
+  return { ctx, page, errors };
+}
+const twoBar = (page: any) => page.getByRole("region", { name: "新舊畫面" });
+const talkOf = (page: any, name: string) => focusOf(page).getByRole("log", { name: `${name} 的對話` });
+/** The floor with its quiet office open, so that the people in it can be pressed. */
+async function floor(page: any, o: { url: string }) {
+  await go(page, `${o.url}/app2`);
+  await hasRead(page);
+  const unfold = floorOf(page).getByRole("button", { name: /展開/ });
+  if (await unfold.count()) await unfold.first().click();
+}
+/** The list's own scrolling: the element that scrolls is the log's parent, found from the log (it has no name of its own). */
+const scroll = (log: any) => log.evaluate((e: Element) => { const box = e.parentElement!; return { top: box.scrollTop, fromBottom: box.scrollHeight - box.scrollTop - box.clientHeight }; });
+const scrollTo = (log: any, top: number | "bottom") => log.evaluate((e: Element, to: number | "bottom") => { const box = e.parentElement!; box.scrollTop = to === "bottom" ? box.scrollHeight : to; return new Promise<void>((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok()))); }, top);
+
+/** A team with Sora (Claude Code, with a made-up record of a longer conversation) and Kody (Codex, with none to read). */
+async function team() {
+  const o = await office();
+  const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+  const sora = await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
+  const kody = await o.hub.hire({ platform: "codex", role: "worker", name: "Kody", office: shop.id, cwd: o.shop });
+  const rec = o.record(sora.id);
+  rec.add(rec.line("user", `${rec.NOTE}\n\n# Task: 盤點庫存\n把倉庫裡的箱子數一遍，寫成清單。\n\nDeleting files: what this task made you delete as you need.`));
+  for (let i = 1; i <= 12; i++) rec.add(
+    rec.line("assistant", [{ type: "thinking", thinking: "想法不該出現在頁面上" }, { type: "text", text: `第 ${i} 區看完了，這一區有 ${i + 1} 箱。` }, { type: "tool_use", id: `tool-${i}`, name: "Bash", input: { command: `ls /work/shop/zone-${i}` } }]),
+    rec.line("user", [{ type: "tool_result", tool_use_id: `tool-${i}`, content: `zone-${i}-box-a\nzone-${i}-box-b` }]),
+  );
+  rec.add(rec.line("user", "只要數大箱子就好"), rec.line("user", "壓縮摘要不該出現", { isCompactSummary: true }), rec.line("assistant", [{ type: "text", text: "大箱子一共 28 箱。" }]));
+  return { o, sora, kody, rec };
+}
+
+test("/app2, a person pressed (1440 and 390): their whole conversation; a line more comes within seconds with nothing drawn again; long parts only when pressed; no record says why", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const { o, rec } = await team();
+  // The record is one, and goes on from width to width: what a width added (one thing said, one typed) is there at the next.
+  let rounds = 0;
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await open(b, o, width, height, { phone }), added = rounds++;
+        try {
+          await floor(page, o);
+          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          const log = talkOf(page, "Sora");
+          // What was typed, what the office sent in (as the office's, with its kind), what they said, each tool as a line; where it was made shorter, a line.
+          await log.getByText("大箱子一共 28 箱。").waitFor();
+          const task = log.getByRole("article", { name: "辦公室送來的交辦" });
+          await task.getByText("盤點庫存").waitFor();
+          assert.equal(await task.getByText("把倉庫裡的箱子數一遍，寫成清單。").count(), 1);
+          assert.equal(await log.getByRole("article", { name: "你說的" }).getByText("只要數大箱子就好").count(), 1);
+          assert.equal(await log.getByRole("article", { name: "你說的" }).count(), 1 + added, "what the office sent in is not drawn as the user's");
+          assert.equal(await log.getByRole("article", { name: "Sora 說的" }).count(), 13 + added);
+          assert.equal(await log.getByRole("group", { name: "工具 Bash" }).count(), 12);
+          assert.equal(await log.getByRole("separator", { name: "這之前的對話被壓縮過" }).count(), 1);
+          assert.equal(await page.getByText(/想法不該出現|壓縮摘要不該出現/).count(), 0, "no thinking, no summary of a compaction");
+          assert.ok((await scroll(log)).fromBottom < 2, "opened at the end of the conversation");
+          // The office's notes and a tool's result are not on the page until pressed.
+          assert.equal(await page.getByText(/Colleagues:|zone-1-box-a/).count(), 0);
+          await scrollTo(log, 0);
+          const noteAsked = page.waitForRequest((q: any) => /\/talk\/part\?.*what=note/.test(q.url()));
+          await task.getByRole("button", { name: /^看辦公室說明（\d+ 字）$/ }).click();
+          await noteAsked;
+          await task.getByText(/Colleagues:/).waitFor();
+          const firstTool = log.getByRole("group", { name: "工具 Bash" }).first();
+          await firstTool.getByRole("button", { name: /^看結果（\d+ 字）$/ }).click();
+          await firstTool.getByText(/zone-1-box-a/).waitFor();
+          assert.equal(await firstTool.getByRole("button", { name: "收起結果" }).getAttribute("aria-expanded"), "true");
+
+          // The reader has scrolled up and selected something. One line more in the record: on the page within 5 s, with no reload,
+          // the item that was there the very node it was, its text still selected, the list where it was, what was opened still open.
+          const first = log.getByText("第 1 區看完了，這一區有 2 箱。");
+          await scrollTo(log, 60);
+          const before = await scroll(log);
+          assert.ok(before.fromBottom > 100, "scrolled up, away from the end");
+          await first.evaluate((e: Element) => {
+            const r = document.createRange(); r.selectNodeContents(e);
+            getSelection()!.removeAllRanges(); getSelection()!.addRange(r);
+            Object.assign(window, { __here: true, __node: e, __text: e.firstChild });
+          });
+          const said = `新的一句 ${width}`;
+          rec.add(rec.line("assistant", [{ type: "text", text: said }]));
+          await log.getByText(said).waitFor({ state: "attached", timeout: 5_000 });
+          const after = await first.evaluate((e: Element) => ({ here: (window as any).__here === true, sameNode: e === (window as any).__node, sameText: e.firstChild === (window as any).__text, selected: getSelection()!.toString() }));
+          assert.deepEqual(after, { here: true, sameNode: true, sameText: true, selected: "第 1 區看完了，這一區有 2 箱。" });
+          assert.equal((await scroll(log)).top, before.top, "the list did not move under the reader");
+          assert.equal(await firstTool.getByText(/zone-1-box-a/).isVisible(), true, "the result that was opened is still open");
+          assert.equal(await task.getByText(/Colleagues:/).isVisible(), true);
+          // A reader at the very end is taken along.
+          await scrollTo(log, "bottom");
+          const more = `再一句 ${width}`;
+          rec.add(rec.line("user", [{ type: "text", text: more }]));
+          await log.getByText(more).waitFor({ timeout: 5_000 });
+          await until(async () => (await scroll(log)).fromBottom < 2, "the list follows the end", 3_000).catch(async () => assert.ok((await scroll(log)).fromBottom < 2, "the list follows the end"));
+          // Nothing is said from here: one line says so, in sight, with the way to the old page. Nothing sideways.
+          const note = focusOf(page).getByRole("note");
+          assert.match(await note.innerText(), /新畫面還不能回話。要對 Sora 說話，請到舊畫面。/);
+          const link = note.getByRole("link", { name: "開舊畫面的這一頁" }), box = (await link.boundingBox())!;
+          assert.equal(await link.getAttribute("href"), "/app1#board");
+          assert.ok(box.height >= 44 && box.y >= 0 && box.y + box.height <= height && box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
+          assert.equal(await focusOf(page).getByRole("textbox").count(), 0, "no box to type in yet");
+          assert.ok(await noSideways(page));
+          if (phone) for (const btn of await focusOf(page).getByRole("button").filter({ visible: true }).all()) assert.ok((await btn.boundingBox())!.height >= 44, `${await btn.innerText()}: a finger's height`);
+
+          // Back to the floor, and someone who is not on Claude Code: why there is no whole conversation, what the hub kept, the way to the old page.
+          await focusOf(page).getByRole("button", { name: "關閉" }).click();
+          await log.waitFor({ state: "detached" });
+          await floorOf(page).getByRole("button", { name: /Kody/ }).click();
+          const none = talkOf(page, "Kody").getByRole("group", { name: "讀不到完整對話" });
+          await none.getByText("Kody 用的是 Codex，完整對話目前只讀得到 Claude Code 的。").waitFor();
+          await none.getByText("下面是 hub 自己記下的摘要。").waitFor();
+          assert.equal(await none.getByRole("link", { name: "開舊畫面的這一頁" }).getAttribute("href"), "/app1#board");
+          await talkOf(page, "Kody").getByText("hub 這邊也還沒有和 Kody 的對話。").waitFor();
+          assert.ok(await noSideways(page));
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2 when the conversation breaks while it is drawn (1440 and 390): that part alone says so, with the way back; the floor goes on", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const { o } = await team();
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page } = await open(b, o, width, height, { phone });
+        try {
+          // The module that draws an item throws for what Sora said (and only then).
+          await page.route(/\/web\/talk-item\.js(\?|$)/, (r: any) => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: `
+            import { html } from "./lib.js";
+            export const timeOf = () => "";
+            export function TalkItem({ item }) { if (item.kind === "said") throw new Error("對話壞了"); return html\`<div>\${item.kind}</div>\`; }` }));
+          await floor(page, o);
+          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          const broke = focusOf(page).getByRole("alert", { name: "Sora 的個人對話出錯" });
+          await broke.getByText("這一塊出錯", { exact: true }).waitFor();
+          assert.equal(await broke.getByRole("link", { name: "回舊畫面" }).getAttribute("href"), "/app1#board");
+          assert.equal(await page.getByText("這一塊出錯", { exact: true }).count(), 1, "that part alone");
+          // The rest of the page is as it was: the row above, the floor with its people, and the panel can be closed.
+          await twoBar(page).getByText("這是新畫面（改寫中）").waitFor();
+          await focusOf(page).getByRole("button", { name: "關閉" }).click();
+          await broke.waitFor({ state: "detached" });
+          await floorOf(page).getByRole("button", { name: /Kody/ }).click();
+          await talkOf(page, "Kody").getByRole("group", { name: "讀不到完整對話" }).waitFor();
+          assert.ok(await noSideways(page));
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2 while its program is slow (1440 and 390): still loading, with a way to the old page after a few seconds, and nothing says failed", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page } = await open(b, o, width, height, { phone });
+        try {
+          await page.route(/\/web\/main\.js(\?|$)/, () => { /* on its way, and never here */ });
+          await page.goto(`${o.url}/app2`, { waitUntil: "commit" });
+          await page.getByRole("status").getByText("讀取中…").waitFor();
+          const link = page.getByRole("link", { name: "開舊畫面", exact: true });
+          assert.equal(await link.isVisible(), false, "not at once");
+          await link.waitFor({ state: "visible", timeout: 15_000 });
+          await page.getByText("還在載入…").waitFor();
+          assert.equal(await page.getByText(/失敗/).filter({ visible: true }).count(), 0, "nothing failed, and nothing says so");
+          assert.doesNotMatch(await link.innerText(), /失敗/);
+          assert.equal(await link.getAttribute("href"), "/app1");
+          assert.ok(await noSideways(page));
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2 in a browser that is not signed in (1440 and 390): the row above says why it cannot tell which page /app is, not that it is the old one", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page } = await open(b, o, width, height, { phone, signedIn: false });
+        try {
+          await go(page, `${o.url}/app2`);
+          const bar = twoBar(page);
+          await bar.getByText("還沒登入，所以讀不到 /app 開的是哪個畫面。").waitFor();
+          assert.equal(await bar.getByText(/現在開的是/).count(), 0);
+          assert.equal(await bar.getByRole("link", { name: "去登入" }).getAttribute("href"), "/login?next=%2Fapp2");
+          assert.equal(await bar.getByRole("button", { name: "把 /app 換成新畫面" }).isDisabled(), true);
+          assert.equal(await bar.getByRole("link", { name: "回舊畫面", exact: true }).getAttribute("href"), "/app1#board");
+          assert.ok(await noSideways(page));
+          // Signed in and asked again: it knows, and says which.
+          await signIn(page, o);
+          await floorOf(page).getByRole("button", { name: "再試一次" }).click();
+          await bar.getByText("/app 現在開的是：舊畫面").waitFor();
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2 in a browser that is not signed in (1440 and 390): told 401, the page asks the hub nothing more until asked to, then goes on by itself", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page } = await open(b, o, width, height, { phone, signedIn: false });
+        try {
+          await page.clock.install(); // the page's timers are moved on by the test, not waited for
+          const asked: string[] = [];
+          page.on("request", (q: any) => { const u = new URL(q.url()); if (u.pathname.startsWith("/api/")) asked.push(u.pathname); });
+          await go(page, `${o.url}/app2`);
+          await floorOf(page).getByText("這個瀏覽器還沒有登入，讀不到辦公室。").waitFor();
+          await twoBar(page).getByText("還沒登入，所以讀不到 /app 開的是哪個畫面。").waitFor();
+          // The first round, each thing asked once: every one of them answered 401.
+          assert.deepEqual([...asked].sort(), ["/api/live", "/api/needs", "/api/reports", "/api/settings", "/api/state"]);
+          // Ten minutes of the page's clock: where it asked again every 3 s, it asks nothing.
+          await page.clock.runFor(10 * 60_000);
+          await page.evaluate(() => new Promise<void>((ok) => requestAnimationFrame(() => ok())));
+          assert.equal(asked.length, 5, `asked again while signed out: ${asked.slice(5).join(", ")}`);
+          // Signed in (as on the sign-in page), then 再試一次: read, and from then on kept up to date by itself (someone hired shows with no press).
+          await signIn(page, o);
+          await floorOf(page).getByRole("button", { name: "再試一次" }).click();
+          await page.getByText("LIVE", { exact: true }).first().waitFor({ state: "attached" });
+          await floorOf(page).getByText("這個瀏覽器還沒有登入，讀不到辦公室。").waitFor({ state: "detached" });
+          assert.ok(asked.filter((p) => p === "/api/live").length === 2, "the line of changes is taken up again");
+          // Someone is hired: the page, told of the change by the line it took up again, reads the office with no press.
+          // (The page's clock is the test's: what it does a moment after it is told is let run, until it has asked.)
+          const shop = o.hub.offices.find((x) => x.name === "Shop")!, read = () => asked.filter((p) => p === "/api/state").length, had = read();
+          await o.hub.hire({ platform: "claude", role: "worker", name: `Nova${width}`, office: shop.id, cwd: o.shop });
+          for (const end = Date.now() + 5_000; read() === had;) {
+            assert.ok(Date.now() < end, "the office is read again within 5 s of a change, with no press");
+            await page.clock.runFor(100);
+          }
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
