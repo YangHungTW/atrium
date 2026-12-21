@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PAGE, office, browser, go, signIn, focusOf, setRow, toneOf } from "./e2e.ts";
+import { PAGE, moved, office, browser, go, signIn, focusOf, setRow, toneOf } from "./e2e.ts";
 
 /** How long a connection restarted may take to say what came of it: its server is a program started again, which a busy computer holds back. */
 const SLOW = 90_000;
@@ -12,6 +12,7 @@ const SLOW = 90_000;
 test("Google's card: the client JSON uploaded by a button or pasted; what is wrong said in the card, in Chinese, in sight; kept after a reload", async (t) => {
   const b = await browser(t);
   if (!b) return;
+  if (!moved(t, "set")) return;
   const o = await office({ google: true });
   const files = join(o.dir, "json");
   mkdirSync(files, { recursive: true });
@@ -117,6 +118,7 @@ test("Google's card: the client JSON uploaded by a button or pasted; what is wro
 test("a connection restarted by force: 重連 says 重連中… while it goes, then what it came to in the card, kept after a reload; off, why is beside it; a row that does not start has its own 重連 (1440×900 & 390×844)", async (t) => {
   const b = await browser(t);
   if (!b) return;
+  if (!moved(t, "set")) return;
   const o = await office({ conns: true });
   const conns = o.connections!, mail = () => conns.list.find((c) => c.name === "mail")!;
   try {
@@ -223,6 +225,7 @@ test("a connection restarted by force: 重連 says 重連中… while it goes, t
 test("a remote connection restarted: what the service said is in Chinese and marked as its own, and one signed out is told to press 重新授權 above (1440×900 & 390×844)", async (t) => {
   const b = await browser(t);
   if (!b) return;
+  if (!moved(t, "set")) return;
   const o = await office({ conns: true });
   const REMOTE = { url: "https://mcp.example.com/mcp", transport: "http" };
   try {

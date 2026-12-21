@@ -8,6 +8,7 @@ import { SideBar, TabBar } from "./nav.js";
 import { TwoBar } from "./two-bar.js";
 import { NotYet } from "./not-yet.js";
 import { Boundary } from "./boundary.js";
+import { PLATFORMS } from "../ui/people.js";
 
 /** The mark of the line to the hub: a light, and LIVE, 連線中…, how long ago, or 離線. */
 function Live({ office, now }) {
@@ -17,22 +18,26 @@ function Live({ office, now }) {
 const Waiting = ({ office }) => (office.needs.length ? html`<span class="chip c-wait">${office.needs.length} 等你</span>` : null);
 
 /** One part of the page: the component that draws it once it is written again, else that it is not yet. */
-function Part({ name, at, views, office }) {
+function Part({ name, at, views, ...given }) {
   const View = MOVED.includes(name) ? views[name] : null;
-  return html`<${Boundary} what=${TITLES[name]} at=${at}>${View ? html`<${View} office=${office} />` : html`<${NotYet} what=${TITLES[name]} at=${at} />`}<//>`;
+  return html`<${Boundary} what=${TITLES[name]} at=${at}>${View ? html`<${View} ...${given} />` : html`<${NotYet} what=${TITLES[name]} at=${at} />`}<//>`;
 }
+/** The platforms' badges, named: beside 工作中's title. */
+const Legend = () => html`<div class="legend">${["claude", "agy", "pi"].map((pf) => html`<span key=${pf}><span class=${`pf pf-${pf}`}>${PLATFORMS[pf].mark}</span>${PLATFORMS[pf].name}</span>`)}</div>`;
 
 /**
  * `at`: what follows # in the address. `wide`, `phone`: the width's two steps (1280 and up; 760 and down).
  * `office`: the office as read (office.js). `two`, `on`: the row above (two-bar.js), and `on.go(tab)`, `on.reload()`.
- * `views`: the components of the parts written again, by tab.
+ * `views`: the components of the parts written again, by tab. `board`: buildBoard()'s answer for the office (null: not read).
+ * `person`: the person pressed on the floor (a member of the board), whose panel takes the middle; `on.person(m)`, `on.closePerson()`.
  */
-export function Shell({ tab, at, wide, phone, office, now, two, on, views = {} }) {
+export function Shell({ tab, at, wide, phone, office, board = null, person = null, now, two, on, views = {} }) {
   const shown = shownTab(tab, wide), place = shown === tab && at ? at : shown;
+  const given = { office, board, now, phone, on };
   return html`<div class="page">
     <${TwoBar} two=${two} on=${on} at=${place} />
     <div class="app" data-tab=${shown}>
-      <div class="scrim"></div>
+      <div class=${`scrim${person && !wide ? " open" : ""}`} onClick=${on.closePerson}></div>
       <header class="phead">
         <img class="mark" src="/icon.svg" alt="" width="28" height="28" /><h1>Atrium</h1>
         <${Live} office=${office} now=${now} /><span class="pcounts"><${Waiting} office=${office} /></span>
@@ -40,22 +45,24 @@ export function Shell({ tab, at, wide, phone, office, now, two, on, views = {} }
       </header>
       <${SideBar} tab=${shown} wide=${wide} office=${office} go=${on.go} reload=${on.reload} />
       <section class="col floor" aria-label="主欄">
-        <div class="col-head"><h2>${TITLES[shown]}</h2><${Live} office=${office} now=${now} /><${Waiting} office=${office} /></div>
+        <div class="col-head"><h2>${TITLES[shown]}</h2><${Live} office=${office} now=${now} />${board?.counts.working ? html`<span class="chip c-work">${board.counts.working} 運作</span>` : null}<${Waiting} office=${office} />${shown === "board" ? html`<${Legend} />` : null}</div>
         ${office.signIn ? html`<div class="banner" style=${{ margin: "12px" }}>這個瀏覽器還沒有登入，讀不到辦公室。<a href="/login?next=%2Fapp2">去登入</a></div>` : null}
         ${office.error && !office.signIn ? html`<div class="banner" style=${{ margin: "12px" }}>${office.error}：連上後會自己更新。</div>` : null}
-        <div class="col-body"><${Part} key=${shown} name=${shown} at=${place} views=${views} office=${office} /></div>
+        <div class="col-body"><${Part} key=${shown} name=${shown} at=${place} views=${views} ...${given} /></div>
       </section>
-      <section class="col focus" aria-label="詳情">
-        ${wide ? html`<div class="who-head plain"><div class="nm"><span>前台</span></div><div class="meta">你和前台、各 lead</div></div>
-          <div class="col-body"><${Part} name="chat" at="chat" views=${views} office=${office} /></div>` : null}
+      <section class=${`col focus${person && !wide ? " open" : ""}`} aria-label="詳情">
+        ${person ? html`<div class="who-head plain"><div class="nm"><span>${person.name}</span></div><button type="button" class="btn sm" onClick=${on.closePerson}>關閉</button></div>
+          <div class="col-body"><${Boundary} what=${`${person.name} 的面板`} at="board"><${NotYet} what=${`${person.name} 的面板`} at="board" /><//></div>`
+        : wide ? html`<div class="who-head plain"><div class="nm"><span>前台</span></div><div class="meta">你和前台、各 lead</div></div>
+          <div class="col-body"><${Part} name="chat" at="chat" views=${views} ...${given} /></div>` : null}
       </section>
       <aside class="col right" aria-label="等你的事">
         <div class="col-head"><div class="sec">等你的事</div></div>
         ${phone ? null : html`<div class="col-body" style=${{ gap: "10px" }}>
           <div class="sec">待辦 ${office.needs.length ? html`<b>${office.needs.length}</b>` : null}</div>
-          <${Part} name="needs" at="needs" views=${views} office=${office} />
+          <${Part} name="needs" at="needs" views=${views} ...${given} />
           <div class="sec">回報</div>
-          <${Part} name="reports" at="reports" views=${views} office=${office} />
+          <${Part} name="reports" at="reports" views=${views} ...${given} />
         </div>`}
       </aside>
       <${TabBar} tab=${shown} office=${office} go=${on.go} />

@@ -104,3 +104,9 @@ svg.i { width: 18px; height: 18px; flex: none; }
 }
 @media (max-width: 480px) { .phead .livetext { display: none; } }
 @media (prefers-reduced-motion: reduce) { .col.focus { transition: none; } }
+
+/* 工作中: the platforms' badges named beside its title, and the rooms where nothing happens, folded. */
+.legend { display: flex; gap: 12px; font-size: 11.5px; color: var(--muted); align-items: center; margin-left: auto; }
+.legend .pf { position: static; display: inline-grid; margin-right: 4px; vertical-align: -3px; width: 14px; height: 14px; font-size: 8.5px; }
+.quietbtn { width: 100%; text-align: left; background: transparent; border: 1px dashed var(--line2); border-radius: 10px; padding: 10px 12px; color: var(--muted); font-size: 13px; display: flex; gap: 8px; min-height: 44px; align-items: center; }
+.quietbtn span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

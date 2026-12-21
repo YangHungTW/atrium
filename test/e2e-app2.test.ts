@@ -17,6 +17,8 @@ async function open(b: any, o: { url: string }, width: number, height: number, o
 const twoBar = (page: any) => page.getByRole("region", { name: "新舊畫面" });
 const notYet = (l: any, what: string) => l.getByRole("group", { name: `${what}還沒搬到新畫面` });
 const pathOf = (page: any) => { const u = new URL(page.url()); return u.pathname + u.hash; };
+/** 工作中 as it is drawn: its people and rooms (buttons), or the line that says nobody is there. */
+const onFloor = (page: any) => floorOf(page).getByRole("button").or(floorOf(page).getByText("大家都很安靜")).first();
 const ground = (page: any) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
 test("/app2's frame at 1440 and 390: the ways around, the columns or the tabs, both themes, nothing sideways, no error; a tab not moved yet leads to the same place in the old page", async (t) => {
@@ -66,7 +68,7 @@ test("/app2's frame at 1440 and 390: the ways around, the columns or the tabs, b
           assert.ok(await noSideways(page));
           // "Back" goes back a tab; loaded again, the tab is the one in the address.
           await page.goBack();
-          await notYet(floorOf(page), "工作中").waitFor();
+          await onFloor(page).waitFor();
           await page.goForward();
           await page.reload();
           await notYet(floorOf(page), "計畫").waitFor();
@@ -211,7 +213,7 @@ test("/app2 when its program does not load: after a few seconds a link that need
           await go(page, `${o.url}/app2`);
           await hasRead(page);
           const bar = phone ? tabBar(page) : sideBar(page);
-          await notYet(floorOf(page), "工作中").waitFor();
+          await onFloor(page).waitFor();
           await bar.getByRole("button", { name: "計畫", exact: true }).click();
           const broke = floorOf(page).getByRole("alert", { name: "計畫出錯" });
           await broke.waitFor();
@@ -235,6 +237,95 @@ test("/app2 when its program does not load: after a few seconds a link that need
           assert.equal(pathOf(page), "/app1#plan");
           // The one error of the page is the one thrown (React says it, and the page tells the hub's log).
           assert.ok(errors.length > 0 && errors.every((e) => /這一塊壞了/.test(e)), JSON.stringify(errors));
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2's 工作中 beside the old page's at the same time (1440 and 390): the same people, states, faces and clocks; it follows the hub with no reload, a selection kept; a person pressed has no panel yet", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    await o.hub.hire({ platform: "claude", role: "manager", name: "Mio", office: shop.id, cwd: o.shop });
+    const sora = await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
+    let n = 0;
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await open(b, o, width, height, { phone });
+        try {
+          // Both pages are told the same of the hub: what it says, and (so that a clock runs) that Sora has been at work for 65 seconds.
+          const since = Date.now() - 65_000;
+          await ctx.route(/\/api\/state(\?|$)/, async (r: any) => {
+            const res = await r.fetch(), state = await res.json();
+            const e = state.employees.find((x: any) => x.id === sora.id);
+            Object.assign(e, { status: "working", currentTaskId: "tx" });
+            state.tasks.push({ id: "tx", title: "盤點庫存", status: "running", assigneeId: sora.id, officeId: shop.id, createdAt: since, updatedAt: since });
+            await r.fulfill({ response: res, json: state });
+          });
+          const old = await ctx.newPage();
+          await go(old, `${o.url}/app1#board`);
+          await go(page, `${o.url}/app2#board`);
+          await hasRead(old); await hasRead(page);
+          /** Everyone on a page's floor: what their face says of their state, and all their card says (the clock's digits apart: the two pages are not read in the same second). */
+          const people = async (p: any) => {
+            const out = [];
+            for (const one of await floorOf(p).getByRole("button").filter({ has: p.getByRole("img") }).all()) out.push({ state: await one.getByRole("img").getAttribute("aria-label"), says: (await one.innerText()).replace(/\d+:\d\d/, "m:ss").replace(/\s+/g, " ").trim(), face: await one.getByRole("img").locator("img").evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), badge: await one.getByRole("img").innerText() });
+            return out;
+          };
+          await floorOf(page).getByRole("button", { name: /Sora/ }).waitFor();
+          const [was, now] = [await people(old), await people(page)];
+          assert.deepEqual(now, was, "the same as the old page");
+          assert.ok(now.length >= 2 && now.every((x) => x.face), JSON.stringify(now));
+          assert.deepEqual(now.find((x) => x.says.includes("Sora")), { state: "工作中", says: "C Sora 開發 · 臨時 m:ss › 盤點庫存", face: true, badge: "C" });
+          assert.deepEqual(now.find((x) => x.says.includes("Mio")), { state: "待命", says: "C Mio lead 待命", face: true, badge: "C" });
+          // The rest of the floor too: the rooms, their names and what they say (and wide, the title with how many work and the platforms).
+          const floorText = (p: any) => floorOf(p).innerText().then((x: string) => x.replace(/\d+:\d\d/g, "m:ss").replace(/\s+/g, " ").trim());
+          assert.equal(await floorText(page), await floorText(old));
+          if (!phone) assert.match(await floorText(page), /^工作中 LIVE 1 運作 1 等你 C ?Claude Code G ?Antigravity π ?Pi /);
+          assert.ok(await noSideways(page), "no sideways scroll");
+
+          // The clock goes on by itself: a later time, with nothing read from the hub in between.
+          const clock = floorOf(page).getByRole("button", { name: /Sora/ }).getByText(/^\d+:\d\d$/), first = await clock.innerText();
+          assert.match(first, /^1:\d\d$/);
+          await page.waitForFunction(([id, t]: string[]) => document.querySelector(`[data-id="${id}"] .tick`)?.textContent !== t, [sora.id, first]);
+          const secs = (x: string) => Number(x.split(":")[0]) * 60 + Number(x.split(":")[1]);
+          assert.ok(secs(await clock.innerText()) > secs(first), "later");
+
+          // The hub changes (someone is hired): the floor follows with no reload. Mio's card is the very one it was, the text selected in it still selected, the floor not scrolled.
+          const mark = await page.evaluate(() => {
+            const row = [...document.querySelectorAll("button.node")].find((e) => e.textContent!.includes("Mio"))!, name = row.querySelector(".nm span")!;
+            const r = document.createRange(); r.selectNodeContents(name);
+            getSelection()!.removeAllRanges(); getSelection()!.addRange(r);
+            Object.assign(window, { __row: row, __name: name.firstChild, __here: true });
+            return getSelection()!.toString();
+          });
+          assert.equal(mark, "Mio");
+          const name = `Nova${++n}`;
+          await o.hub.hire({ platform: "claude", role: "worker", name, office: shop.id, cwd: o.shop });
+          await floorOf(page).getByRole("button", { name: new RegExp(name) }).waitFor();
+          const after = await page.evaluate(() => { const w = window as any, row = [...document.querySelectorAll("button.node")].find((e) => e.textContent!.includes("Mio"))!; return { here: w.__here === true, sameRow: row === w.__row, sameText: row.querySelector(".nm span")!.firstChild === w.__name, selected: getSelection()!.toString() }; });
+          assert.deepEqual(after, { here: true, sameRow: true, sameText: true, selected: "Mio" });
+          // And the old page, loaded again, says the same of the new state.
+          await old.reload(); await hasRead(old);
+          await floorOf(old).getByRole("button", { name: new RegExp(name) }).waitFor();
+          assert.deepEqual(await people(page), await people(old));
+
+          // A person pressed: their panel is not written again. It says so in sight, with the way to the old page; closed, the floor is as it was.
+          await floorOf(page).getByRole("button", { name: /Mio/ }).click();
+          const panel = focusOf(page).getByRole("group", { name: "Mio 的面板還沒搬到新畫面" });
+          await panel.waitFor();
+          await panel.getByText("這一頁還沒搬到新畫面", { exact: true }).waitFor();
+          const link = panel.getByRole("link", { name: "開舊畫面的這一頁" });
+          assert.equal(await link.getAttribute("href"), "/app1#board");
+          await page.waitForFunction((e: Element) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth; }, await link.elementHandle());
+          assert.ok(await noSideways(page));
+          await focusOf(page).getByRole("button", { name: "關閉" }).click();
+          await panel.waitFor({ state: "detached" });
+          await floorOf(page).getByRole("button", { name: /Mio/ }).click({ trial: true });
+          assert.deepEqual(errors, []);
         } finally { await ctx.close(); }
       });
     }

@@ -3,11 +3,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { git } from "../src/hub/git.ts";
-import { PAGE, office, browser, go, signIn, until, hasRead, readsAgain, sideBar, tabBar, floorOf, focusOf, rightOf, setRow, noSideways } from "./e2e.ts";
+import { PAGE, PAGES, moved, office, browser, go, signIn, until, hasRead, readsAgain, sideBar, tabBar, floorOf, focusOf, rightOf, setRow, noSideways } from "./e2e.ts";
 
 test("/app in a real browser: what is pressed is done, and still so after the page is loaded again", async (t) => {
   const b = await browser(t);
   if (!b) return;
+  if (!moved(t, "chat", "needs", "reports", "set")) return;
   const stale = { now: false }, o = await office({ desk: true, stale });
   let ctx: any;
   try {
@@ -141,7 +142,8 @@ test("/app in a real browser: what is pressed is done, and still so after the pa
   }
 });
 
-test("/app's columns at each width: the front desk the widest, then 待辦, then 工作中; nothing slides sideways", async (t) => {
+// What both pages have (the frame and 工作中): on the old page and on the one written again, each in its turn.
+for (const PAGE of PAGES) test(`${PAGE}'s columns at each width: the front desk the widest, then 待辦, then 工作中; nothing slides sideways`, async (t) => {
   const b = await browser(t);
   if (!b) return;
   const o = await office();

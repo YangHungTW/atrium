@@ -1,9 +1,10 @@
 // The page: the frame (shell.js) given what the browser knows (the address, the width, the clock), the
 // office as the hub tells it (office.js), and which page /app is with the two presses that change it.
-import { html, useCallback, useEffect, useState, useSyncExternalStore } from "./lib.js";
+import { html, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "./lib.js";
+import { buildBoard } from "../ui/board-model.js";
 import { Shell } from "./shell.js";
 import { useOffice } from "./office.js";
-import { tabOf, oldPage, whyNot } from "./place.js";
+import { tabOf, oldPage, whyNot, onTheFloor } from "./place.js";
 
 /** Whether a media query holds, kept up to date. */
 function useMedia(query) {
@@ -57,5 +58,11 @@ export function App({ office, views }) {
   const [two, twoOn] = useTwo();
   const go = useCallback((tab) => { if (tabOf(location.hash) !== tab || location.hash.slice(1) !== tab) location.hash = tab; }, []);
   const reload = useCallback(() => location.reload(), []);
-  return html`<${Shell} tab=${tabOf(at)} at=${at} wide=${wide} phone=${phone} office=${useOffice(office)} now=${useNow()} two=${two} on=${{ ...twoOn, go, reload }} views=${views} />`;
+  const read = useOffice(office), [who, setWho] = useState(null);
+  // The board of what the hub said, as the old page makes it.
+  const board = useMemo(() => (read.state ? onTheFloor(buildBoard({ state: read.state, needs: read.needs })) : null), [read.state, read.needs]);
+  // The person pressed, as the board has them now (gone from it: their panel closes).
+  const person = who && board ? [...board.desk, ...board.offices.flatMap((c) => c.members), ...board.quiet.flatMap((c) => c.members)].find((m) => m.id === who) ?? null : null;
+  const on = { ...twoOn, go: (tab) => { setWho(null); go(tab); }, reload, person: (m) => setWho(m.id), closePerson: () => setWho(null) };
+  return html`<${Shell} tab=${tabOf(at)} at=${at} wide=${wide} phone=${phone} office=${read} board=${board} person=${person} now=${useNow()} two=${two} on=${on} views=${views} />`;
 }

@@ -5,7 +5,7 @@
 export const TABS = [["board", "工作中"], ["needs", "待辦"], ["chat", "前台"], ["reports", "回報"], ["plan", "計畫"], ["docs", "文件"]];
 export const TITLES = { board: "工作中", needs: "待辦", reports: "回報", plan: "計畫", docs: "文件", set: "設定", chat: "前台" };
 /** The tabs written again so far: every other one says so and leads to the old page. A part moved adds its tab here. */
-export const MOVED = [];
+export const MOVED = ["board"];
 
 /** The tab an address names (#plan/<id> is 計畫; #ask is the front desk's, as on the old page); 工作中 when it names none. */
 export function tabOf(hash) {
@@ -40,3 +40,6 @@ export function whyNot(status) {
   if (status === 403) return "hub 拒絕了這次更改：從這個網址或這台裝置不能改設定。請在裝 Atrium 的那台 Mac 上，用瀏覽器開這一頁再按一次。";
   return `hub 回了 ${status}，沒有改。再按一次；還是不行就先用舊畫面。`;
 }
+
+/** The board as the floor shows it. Main is the hub's own fallback and no office of the user's: on the floor only while someone works there. */
+export const onTheFloor = (board) => ({ ...board, quiet: board.quiet.filter((c) => c.id !== "main" || c.members.length) });

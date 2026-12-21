@@ -2,11 +2,12 @@
 // In a real browser against a real hub (fake agents, throwaway data): see test/e2e.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PAGE, office, browser, go, signIn, focusOf } from "./e2e.ts";
+import { PAGE, moved, office, browser, go, signIn, focusOf } from "./e2e.ts";
 
 test("live terminal at 1440, 1024 and 390: xterm stays inside .termhost when focused, shows the 1/2/3 menu, keys send bytes, and tapping focuses it", async (t) => {
   const b = await browser(t);
   if (!b) return;
+  if (!moved(t, "person")) return;
   const o = await office({ liveTerm: true });
   try {
     for (const [width, height, phone] of [[1440, 900, false], [1024, 768, false], [390, 844, true]] as const) {

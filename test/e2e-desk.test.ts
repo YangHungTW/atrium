@@ -2,11 +2,12 @@
 // In a real browser against a real hub (fake agents, throwaway data): see test/e2e.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PAGE, office, browser, go, signIn, roundTrip } from "./e2e.ts";
+import { PAGE, moved, office, browser, go, signIn, roundTrip } from "./e2e.ts";
 
 test("/app's boxes: Enter sends, Shift+Enter is a new line, Ctrl+Enter sends, an input method's Enter is held; a phone's Enter is a new line", async (t) => {
   const b = await browser(t);
   if (!b) return;
+  if (!moved(t, "chat")) return;
   const o = await office();
   try {
     // Someone to hand the work to: without a lead the hub says so and keeps what was written.

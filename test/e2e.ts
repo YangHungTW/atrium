@@ -34,9 +34,27 @@ import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
 import { git } from "../src/hub/git.ts";
 import { tmp } from "./repo.ts";
+import { MOVED, TITLES } from "../src/hub/web/place.js";
 
 /** The path of the page under test (ATRIUM_E2E_PAGE), /app unless said. */
 export const PAGE = process.env.ATRIUM_E2E_PAGE || "/app";
+/**
+ * The pages a test of what both pages have is run on: the old page and the one written again in React,
+ * each in its turn (or the one ATRIUM_E2E_PAGE names). Such a test is written `for (const PAGE of PAGES) test(...)`.
+ */
+export const PAGES = process.env.ATRIUM_E2E_PAGE ? [PAGE] : ["/app", "/app2"];
+/**
+ * Whether the page under test has these parts (tabs of src/hub/web/place.js, or "person": a person's
+ * panel). The old page has them all. The new one has what it says is written again (MOVED): a test of
+ * anything else is skipped there by name, "這一塊還沒搬到新畫面", and never passes without having looked.
+ */
+export function moved(t: TestContext, ...parts: string[]) {
+  if (PAGE === "/app" || PAGE === "/app1") return true;
+  const not = parts.filter((x) => !MOVED.includes(x));
+  if (!not.length) return true;
+  t.skip(`這一塊還沒搬到新畫面（${PAGE}）：${not.map((x) => TITLES[x] ?? (x === "person" ? "個人面板" : x)).join("、")}`);
+  return false;
+}
 
 /** playwright-core of this install: the office's own copy, in the checkout this worktree belongs to; or ATRIUM_PLAYWRIGHT's, and then no other. */
 function playwright(): any {

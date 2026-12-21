@@ -65,14 +65,26 @@ There is one file for each part of the page:
 | `e2e-plan` | a plan that clashes with what landed before it |
 | `e2e-connections` | Google's card, a connection restarted |
 | `e2e-settings` | a duty's sandbox |
-| `e2e-app2` | the page written again in React (`/app2`): its frame, changing `/app` over and back, what stands when it fails |
+| `e2e-app2` | the page written again in React (`/app2`): its frame, changing `/app` over and back, what stands when it fails, and 工作中 beside the old page's while the hub changes |
 
 ```sh
 node --test test/e2e-needs.test.ts                        # one part
 node --test test/e2e-*.test.ts                            # every part, nothing else
 node --test --test-name-pattern="refused" test/e2e-needs.test.ts   # one test of a part
 ATRIUM_E2E_PAGE=/next node --test test/e2e-*.test.ts      # the same tests on a page served at another path
+ATRIUM_E2E_PAGE=/app2 node --test test/e2e-*.test.ts      # on the page written again: what it has runs, the rest is skipped by name
+node --test test/web-shell.test.ts test/web-board.test.ts # the new page's parts drawn in node, no browser
 ```
+
+- **The new page (`/app2`)** has three kinds of test. Its parts are drawn in node and compared as
+  HTML (`test/web-shell.test.ts` the frame, `test/web-board.test.ts` 工作中). `test/e2e-app2.test.ts`
+  uses it in a browser. And a test of what both pages have is written
+  `for (const PAGE of PAGES) test(...)` (`PAGES` of `test/e2e.ts`): `npm test` runs it on `/app`
+  and on `/app2`, each in its turn (today the columns at each width, in `e2e-app`). A test of a part
+  the new page does not have yet begins with `if (!moved(t, "needs")) return;`: on `/app` that is
+  nothing, and with `ATRIUM_E2E_PAGE=/app2` the test is **skipped** and says
+  「這一塊還沒搬到新畫面」 with the part's name, so nothing passes there without having looked.
+  A part is moved by adding its tab to `MOVED` (`src/hub/web/place.js`): its tests then run there.
 
 - `ATRIUM_E2E_PAGE` is the path of the page the tests open on their hub (default `/app`). They
   find things by what a person is told (a part's name, a button's words, the text), not by how
@@ -114,6 +126,10 @@ The office's page is being written again in React, a part at a time, beside the 
   load at all, `app2.html` itself shows a link to `/app1` after a few seconds, with no script. The
   row above the page says which page `/app` is, changes it over (asked in the page) and back.
   `test/web-shell.test.ts` draws the frame in node; `test/e2e-app2.test.ts` uses it in a browser.
+- 工作中 is written again, read only (`board.js`, `room.js`, `person.js`): it draws the board that
+  `/ui/board-model.js` makes of the hub's state, the one the old page and Herdr's panel draw, with
+  the old page's own `ui/signals.js`, `ui/people.js` and `ui/needs.js` for tones, badges and
+  clocks. A person pressed has no panel yet, and says so.
 - The browser tests run on either page: `ATRIUM_E2E_PAGE=/app2` (see [Tests](#tests)).
 
 Environment variables: `ATRIUM_PORT` (default 4800), `ATRIUM_DATA` (default `./data`),

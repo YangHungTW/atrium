@@ -48,7 +48,7 @@ test("the columns carry the old page's names, and wide a tab that is on the scre
   const page = draw({ tab: "needs", at: "needs" });
   for (const name of ['<section class="col floor" aria-label="主欄">', '<section class="col focus" aria-label="詳情">', '<aside class="col right" aria-label="等你的事">']) assert.ok(page.includes(name), name);
   assert.match(page, /<div class="app" data-tab="board">/);
-  assert.match(page, /<div class="col-head"><h2>工作中<\/h2><span class="live"><span class="led k-work blink" aria-hidden="true"><\/span><span class="livetext">LIVE<\/span><\/span><span class="chip c-wait">2 等你<\/span><\/div>/);
+  assert.match(page, /<div class="col-head"><h2>工作中<\/h2><span class="live"><span class="led k-work blink" aria-hidden="true"><\/span><span class="livetext">LIVE<\/span><\/span><span class="chip c-wait">2 等你<\/span><div class="legend">.*?<\/div><\/div>/);
   assert.match(page, /<div class="who-head plain"><div class="nm"><span>前台<\/span><\/div><div class="meta">你和前台、各 lead<\/div><\/div>/);
   assert.match(page, /<div class="sec">等你的事<\/div>/);
   // A phone: one column; the middle and the right column hold nothing (they are not shown).
@@ -170,7 +170,7 @@ test("the new page's files keep the pages' rules: no markup put in as a string, 
     assert.doesNotMatch(code, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|dangerouslySetInnerHTML/, f);
     assert.doesNotMatch(code, /\b(alert|confirm|prompt)\(/, f);
     // React comes through lib.js alone (main.js, which starts the page, also takes createRoot).
-    if (f.startsWith("web/") && f !== "web/lib.js") assert.deepEqual([...code.matchAll(/from "([^"]*vendor[^"]*)"/g)].map((m) => m[1]), f === "web/main.js" ? ["../vendor/react/react-dom-client.js"] : [], f);
+    if (f.startsWith("web/") && f !== "web/lib.js") assert.deepEqual([...code.matchAll(/from "([^"]*vendor\/react[^"]*)"/g)].map((m) => m[1]), f === "web/main.js" ? ["../vendor/react/react-dom-client.js"] : [], f);
   }
   const page = readFileSync(join(HUB, "app2.html"), "utf8");
   assert.match(page, /<script src="\/i18n\.js"><\/script>\n<script type="module" src="\/web\/main\.js"><\/script>\n<\/body>/);

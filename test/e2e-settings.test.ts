@@ -2,11 +2,12 @@
 // In a real browser against a real hub (fake agents, throwaway data): see test/e2e.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PAGE, office, browser, go, signIn, asks, focusOf } from "./e2e.ts";
+import { PAGE, moved, office, browser, go, signIn, asks, focusOf } from "./e2e.ts";
 
 test("a duty's sandbox in its settings: a switch 44px high, the hosts its commands may reach and what it holds back, said in Chinese; a refused host said beside the field; kept after a reload; off and said why for another platform (1440×900 & 390×844)", async (t) => {
   const b = await browser(t);
   if (!b) return;
+  if (!moved(t, "set")) return;
   const o = await office({ noKai: true });
   const market = o.hub.saveOffice({ name: "市場", standing: true, goal: "每天整理台股和美股的市場脈動。", lead: { platform: "claude" } });
   const mail = o.hub.saveOffice({ name: "信件", standing: true, goal: "看信，重要的才回報。", lead: { platform: "codex" } });

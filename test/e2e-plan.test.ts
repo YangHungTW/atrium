@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { Hub } from "../src/hub/hub.ts";
 import { commitAll, git, headOf, tryGit } from "../src/hub/git.ts";
 import { tmp } from "./repo.ts";
-import { PAGE, office, browser, go, signIn, until, floorOf, rightOf } from "./e2e.ts";
+import { PAGE, moved, office, browser, go, signIn, until, floorOf, rightOf } from "./e2e.ts";
 
 // Its own time: some 60 steps in two browsers, each through the hub in this process, whose git runs
 // synchronously. Alone it takes about 5 s; in the whole npm test, beside the other files, about 50 s
@@ -51,6 +51,7 @@ test("/app conflict flow: landing plan A pushes plan B conflict to 待辦/詳情
 
     const b = await browser(t);
     if (!b) return;
+  if (!moved(t, "needs", "plan")) return;
     const openAt = async (width: number, height: number, phone = false) => {
       const ctx = await b.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
       const page = await ctx.newPage();
