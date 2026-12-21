@@ -1,2 +1,3 @@
 Made-up records in the shape of Claude Code's conversation files (2.1.353), for test/talk.test.ts.
 Nothing here is from a real conversation, and nothing here has the shape of a key: the test makes those up as it runs.
+marked.jsonl: messages as a hub writes them that puts a line before each ([Atrium message <id> from <who>]), long ones wrapped as Claude Code wraps a paste and a short one not; the untitled message of a colleague from a hub before that line; and words of the user's own that look like the line.

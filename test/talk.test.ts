@@ -389,3 +389,144 @@ test("what the office sent in is told from what the user typed", () => {
   const bare = fromOffice(`You are Mio, the manager of the office in Atrium, running on Claude Code.\nno heading here`)!;
   assert.deepEqual([bare.what, bare.text, bare.note.length > 0], ["other", "", true]);
 });
+
+// ---- the line a hub puts before a message, and a colleague's message with no heading ----
+test("a record of a hub that marks its messages: which message, from whom, and its words from after the line; a colleague's untitled message; the user's own look-alikes", async () => {
+  const { talks, who } = home("marked.jsonl");
+  const t = await talks.read(who);
+  const at = (k: number) => Date.parse(`2027-01-15T08:${String(k).padStart(2, "0")}:00.000Z`);
+  const worker = `You are Sora, an engineer in the Atrium office, running on Claude Code.\nColleagues:\n- Mio (Claude Code, manager, idle, project /work/shop)\nOffice tools (MCP server "office"): list_colleagues, send_message(to, text), report_done(summary).\nWork in /work/shop.`;
+  const tail = `Deleting files: what this task made, you delete as you need.\nWhen finished call report_done with a short summary.\n\nLanguage: the user reads Traditional Chinese.`;
+  const desk = `You are Ava, the front desk of Atrium (the program that runs teams of coding agents on the user's projects), running on Claude Code in read-only mode.\n- End every turn with answer_user(text).`;
+  const lang = "Language: the user reads Traditional Chinese.";
+  const lead = `You are Mio, the lead of the team for the project shop in Atrium (the program the user runs their agents with), running on Claude Code in read-only mode.\nRules:\n- one worker per task.`;
+  const post = `You are Rin. You hold the post "市場" in Atrium (the program the user runs their agents with), running on Claude Code.\nThe goal: 掌握市場脈動.`;
+  const n = (...notes: string[]) => notes.join("\n\n").length;
+  const expected: Item[] = [
+    // Work, from the colleague who gave it; and from the user.
+    { id: "m-task.0", at: at(1), kind: "office", what: "task", title: "盤點庫存", fromName: "Mio", ref: "4cf2be8e", text: "把倉庫裡的箱子數一遍，寫成清單。", noteChars: n(worker, tail) },
+    { id: "m-usertask.0", at: at(2), kind: "office", what: "task", title: "加一行", ref: "61f2476c", sender: "user", text: "在 notes.txt 最後加一行。", noteChars: n(worker, tail) },
+    // A colleague's message to a worker (a task by its heading).
+    { id: "m-message.0", at: at(3), kind: "office", what: "message", fromName: "Mio", ref: "64725606", text: "清單放在 docs 資料夾。\n第二行。", noteChars: n(worker, tail) },
+    // An answer: short, so not wrapped, and the line is the first thing in it.
+    { id: "m-answer.0", at: at(4), kind: "office", what: "answer", fromName: "manager", ref: "94f949c1", text: `Answer from the manager to your question "小箱子要不要算":\n不用，只算大箱子。`, noteChars: 0 },
+    // No heading: a colleague's message to the front desk.
+    { id: "m-untitled.0", at: at(5), kind: "office", what: "message", fromName: "Kai", ref: "8daf0865", text: "shop 專案整理好了，只是跟你說一聲。", noteChars: n(desk, lang) },
+    // What the office passes on: from whom its heading says, sent by the office.
+    { id: "m-report.0", at: at(6), kind: "office", what: "report", fromName: "Sora", ref: "0a1b2c3d", sender: "office", text: `Task "數箱子" ended with status: done.\nSummary: 三箱。`, noteChars: n(lead) },
+    { id: "m-request.0", at: at(7), kind: "office", what: "request", ref: "1b2c3d4e", sender: "user", text: "幫我訂位", noteChars: n(desk, lang) },
+    { id: "m-routine.0", at: at(8), kind: "office", what: "other", title: "Routine: 每天早上", ref: "2c3d4e5f", sender: "routine", text: "看盤", noteChars: n(post) },
+    // Words with no heading that are no colleague's message either: still the message, whole; a heading further down is of its words.
+    { id: "m-plain.0", at: at(9), kind: "office", what: "other", fromName: "Kai", ref: "3d4e5f60", text: "沒有標題也不是同事訊息開頭的一段話。\n# Task: 這一行是內文裡的\n還是內文。", noteChars: n(lead) },
+    // The first line is the hub's; one like it inside the words is words.
+    { id: "m-inwords.0", at: at(10), kind: "office", what: "message", fromName: "Kai", ref: "4e5f6071", text: "我轉一段給你看：\n[Atrium message 99999999 from Nobody]\n# Task: 不是真的標題", noteChars: n(desk, lang) },
+    // A hub from before the line: a colleague's message with no heading, to the front desk, a lead, a post's holder.
+    { id: "o-desk.0", at: at(11), kind: "office", what: "message", fromName: "Kai", text: "舊的沒標題訊息。\n第二行。", noteChars: n(desk, lang) },
+    { id: "o-lead.0", at: at(12), kind: "office", what: "message", fromName: "Ava", text: "給負責人的。", noteChars: n(lead) },
+    { id: "o-post.0", at: at(13), kind: "office", what: "message", fromName: "Mio", text: "給崗位的。", noteChars: n(post) },
+    // The user's own, typed or pasted, however much it looks like the hub's.
+    { id: "y-typed.0", at: at(14), kind: "you", text: "[Atrium message 12345678 from Mio]\n這是我自己打的" },
+    { id: "y-pasted.0", at: at(15), kind: "you", text: `<pasted_content id="c1">\n[Atrium message 12345678 from Mio]\n# Task: 我貼上的\n內容\n</pasted_content id="c1">` },
+    { id: "y-colleague.0", at: at(16), kind: "you", text: "Message from your colleague Kai (Claude Code):\n這也是我自己打的" },
+  ];
+  assert.deepEqual(t.items, expected);
+  assert.equal(t.skipped, 0);
+  // The line is in nothing that is given of a message: not its words, not its notes, not its title.
+  for (const i of t.items.filter((x) => x.kind === "office")) {
+    const full = (await talks.part(who, i.id, "text"))!.text, note = (await talks.part(who, i.id, "note"))?.text ?? "";
+    assert.ok(!`${(i as any).title ?? ""}\n${note}`.includes("[Atrium message"), `${i.id}: its notes and title`);
+    assert.ok(!full.includes(`[Atrium message ${(i as any).ref ?? "-"}`), `${i.id}: its words`);
+    assert.equal(full, (i as any).text, `${i.id}: the part is the same words`);
+    assert.equal(note.length, (i as any).noteChars, `${i.id}: the notes are as long as said`);
+  }
+  assert.deepEqual(await talks.part(who, "m-untitled.0", "note"), { text: `${desk}\n\n${lang}` });
+  assert.deepEqual(await talks.part(who, "o-desk.0", "note"), { text: `${desk}\n\n${lang}` });
+});
+
+test("the made-up record of a hub from before the line is read as it was: no message has a number or a sender, and each is what it was", async () => {
+  const { talks, who } = home("conversation.jsonl");
+  const office = (await talks.read(who)).items.filter((i) => i.kind === "office") as any[];
+  assert.equal(office.length, 8);
+  for (const i of office) assert.ok(!("ref" in i) && !("sender" in i), i.id);
+  // What each was with the talk.ts before this (read then by that file itself and compared whole; "a made-up record: each item, field for field" has every field).
+  assert.deepEqual(office.map((i) => [i.id, i.what, i.title ?? null, i.fromName ?? null, i.text.length, i.noteChars]), [
+    ["u-task.0", "task", "盤點庫存", null, 23, 419], ["u-answer.0", "answer", null, "manager", 61, 0], ["u-message.0", "message", null, "Mio", 14, 419], ["u-report.0", "report", null, "Kai", 48, 183],
+    ["u-meeting.0", "meeting", "怎麼分工", null, 38, 183], ["u-question.0", "question", null, "Kai", 24, 183], ["u-other.0", "other", "Handover", null, 9, 183], ["u-goon.0", "continue", null, null, 96, 0],
+  ]);
+});
+
+test("the line before a message, rule by rule: what counts as one, what follows it, and what a hub from before it wrote", () => {
+  const NOTE = "You are Sora, an engineer in the Atrium office, running on Claude Code.\nWork in /work/shop.", DESK = "You are Ava, the front desk of Atrium, running on Claude Code.\nRules.";
+  const mark = (id = "0a1b2c3d", from = "Mio") => `[Atrium message ${id} from ${from}]`;
+  // Each of the hub's own senders, and a colleague by name (with spaces, with letters of any writing).
+  for (const [from, sender] of [["the user", "user"], ["the manager", "manager"], ["a routine", "routine"], ["the office", "office"]])
+    assert.deepEqual(fromOffice(`${NOTE}\n\n${mark("0a1b2c3d", from)}\n# Task: 數箱子\n內容`), { what: "task", title: "數箱子", ref: "0a1b2c3d", sender, text: "內容", note: NOTE });
+  for (const name of ["Mio", "Mary Ann", "美緒", "The User", "the users"])
+    assert.deepEqual(fromOffice(`${NOTE}\n\n${mark("0a1b2c3d", name)}\n# Task: 數箱子\n內容`), { what: "task", title: "數箱子", ref: "0a1b2c3d", fromName: name, text: "內容", note: NOTE }, name);
+  // What is not the line: another number of digits, capitals, something after it on its line, no name; then the message is read as before the line.
+  for (const not of ["[Atrium message 0a1b2c3 from Mio]", "[Atrium message 0a1b2c3d4 from Mio]", "[Atrium message 0A1B2C3D from Mio]", "[Atrium message 0a1b2c3d from ]", "[Atrium message 0a1b2c3d from Mio] and more", " [Atrium message 0a1b2c3d from Mio]", "[atrium message 0a1b2c3d from Mio]", `[Atrium message 0a1b2c3d from ${"x".repeat(81)}]`]) {
+    const read = fromOffice(`${NOTE}\n\n${not}\n# Task: 數箱子\n內容`)!;
+    assert.deepEqual([read.what, read.title, read.ref, read.sender, read.fromName, read.text], ["task", "數箱子", undefined, undefined, undefined, "內容"], not);
+    assert.ok(read.note.includes(not), "and it stays where it stood, in the notes");
+  }
+  // After the line: a heading of another version of the hub; "Replying to" with its quote; an answer under the office's notes.
+  assert.deepEqual(fromOffice(`${NOTE}\n\n${mark()}\n# Gate passed\n可以往下做了`), { what: "other", title: "Gate passed", ref: "0a1b2c3d", fromName: "Mio", text: "可以往下做了", note: NOTE });
+  const replying = fromOffice(`${DESK}\n\n${mark("1b2c3d4e", "the user")}\n# Replying to\nThe user is replying to their own message:\n> 訂位\n\n# Request from the user\n改成七點`)!;
+  assert.deepEqual([replying.what, replying.ref, replying.sender, replying.text.startsWith("# Replying to\nThe user is replying"), replying.text.endsWith("改成七點")], ["request", "1b2c3d4e", "user", true, true]);
+  assert.deepEqual(fromOffice(`${DESK}\n\n${mark("2c3d4e5f", "the office")}\n# Answer from shop (Mio)\n做好了`), { what: "answer", fromName: "shop", ref: "2c3d4e5f", sender: "office", text: "做好了", note: DESK });
+  // An answer that comes alone: with the line (wrapped or not) and without; the user's answer too.
+  const answer = `Answer from the manager to your question "幾箱？":\n三箱`;
+  assert.deepEqual(fromOffice(`${mark("94f949c1", "the manager")}\n${answer}`), { what: "answer", fromName: "manager", ref: "94f949c1", text: answer, note: "" });
+  assert.deepEqual(fromOffice(`\n\n<pasted_content id="9">\n${mark("94f949c1", "the manager")}\n${answer}\n</pasted_content id="9">\n`), { what: "answer", fromName: "manager", ref: "94f949c1", text: answer, note: "" });
+  assert.deepEqual(fromOffice(answer), { what: "answer", fromName: "manager", text: answer, note: "" });
+  assert.deepEqual(fromOffice(`${mark("94f949c1", "the user")}\n${answer.replace("manager", "user")}`), { what: "answer", fromName: "user", ref: "94f949c1", text: answer.replace("manager", "user"), note: "" });
+  // The user's own: the line with no notes before it and no answer after it; an empty line between the line and "Answer"; the line after other words.
+  assert.equal(fromOffice(`${mark()}\n幫我看一下`), undefined);
+  assert.equal(fromOffice(mark()), undefined);
+  assert.equal(fromOffice(`${mark()}\n# Task: 數箱子\n內容`), undefined);
+  assert.equal(fromOffice(`${mark()}\n\n${answer}`), undefined);
+  assert.equal(fromOffice(`看這個\n${mark()}\n${answer}`), undefined);
+  assert.equal(fromOffice(`${mark()}\nMessage from your colleague Kai (Claude Code):\n嗨`), undefined);
+  // A colleague's message with no heading, from a hub before the line: where the notes end; with notes after it; not one inside a headed message.
+  assert.deepEqual(fromOffice(`${DESK}\n\nMessage from your colleague Kai (Claude Code):\n整理好了\n\nLanguage: zh`), { what: "message", fromName: "Kai", text: "整理好了", note: `${DESK}\n\nLanguage: zh` });
+  assert.deepEqual(fromOffice(`${DESK}\n\nMessage from your colleague Mary Ann (Antigravity):\n第一行\n\n第二段`), { what: "message", fromName: "Mary Ann", text: "第一行\n\n第二段", note: DESK });
+  assert.deepEqual(fromOffice(`${NOTE}\n\n# Task: Message from Mio\nMessage from your colleague Mio (Claude Code):\n清單好了`), { what: "message", fromName: "Mio", text: "清單好了", note: NOTE }, "a worker's, by its heading, as before");
+  const quoted = fromOffice(`${DESK}\n\n# Request from the user\n轉給你看：\n\nMessage from your colleague Kai (Claude Code):\n嗨`)!;
+  assert.deepEqual([quoted.what, quoted.fromName, quoted.text], ["request", undefined, "轉給你看：\n\nMessage from your colleague Kai (Claude Code):\n嗨"]);
+  // Not written as the hub writes it (no platform in brackets, not after an empty line): no message of its own, as before.
+  assert.deepEqual(fromOffice(`${DESK}\n\nMessage from your colleague Kai:\n嗨`), { what: "other", text: "", note: `${DESK}\n\nMessage from your colleague Kai:\n嗨` });
+  assert.deepEqual(fromOffice(`${DESK}\nMessage from your colleague Kai (Claude Code):\n嗨`), { what: "other", text: "", note: `${DESK}\nMessage from your colleague Kai (Claude Code):\n嗨` });
+  // Only its notes, as before.
+  assert.deepEqual(fromOffice(`${DESK}\nno heading here`), { what: "other", text: "", note: `${DESK}\nno heading here` });
+});
+
+test("a megabyte with no space in it where the line and a colleague's untitled message are looked for: within a second each, and another reading goes on as ever", async () => {
+  const N = 1_000_000, rep = (s: string) => s.repeat(Math.ceil(N / s.length)).slice(0, N);
+  const DESK = "You are Ava, the front desk of Atrium, running on Claude Code.\nRules.";
+  const hard: Record<string, string> = {
+    "letters after the notes": `${DESK}\n\n${rep("a")}`, "letters alone": rep("a"), "the line's start, again and again": `${DESK}\n\n${rep("[Atrium message ")}`, "the same on lines of their own": `${DESK}\n\n${rep("[Atrium message 0a1b2c3d from \n")}`,
+    "a line that never closes": `${DESK}\n\n[Atrium message 0a1b2c3d from ${rep("x")}`, "a name of a megabyte": `${DESK}\n\n[Atrium message 0a1b2c3d from ${rep("x")}]\n# Task: t\nb`, "digits": `${DESK}\n\n[Atrium message ${rep("0a1b2c3d")}`,
+    "the line, then a megabyte": `${DESK}\n\n[Atrium message 0a1b2c3d from Mio]\n${rep("b")}`, "the line, then a heading of a megabyte": `${DESK}\n\n[Atrium message 0a1b2c3d from Mio]\n# Task: ${rep("t")}`,
+    "the line first, then a megabyte (an answer's place)": `[Atrium message 0a1b2c3d from the manager]\n${rep("A")}`, "an answer's start, again and again": `[Atrium message 0a1b2c3d from the manager]\n${rep("Answer from the ")}`,
+    "a colleague's start, again and again": `${DESK}\n\n${rep("Message from your colleague ")}`, "the same after empty lines": `${DESK}${rep("\n\nMessage from your colleague x")}`, "a colleague's name of a megabyte": `${DESK}\n\nMessage from your colleague ${rep("x")} (Claude Code):\nb`,
+    "a platform of a megabyte": `${DESK}\n\nMessage from your colleague Kai (${rep("x")}):\nb`, "brackets": `${DESK}\n\nMessage from your colleague Kai ${rep("(")}`, "empty lines": `${DESK}${rep("\n")}`, "brackets alone": rep("["), "closing brackets": `${DESK}\n\n[Atrium message 0a1b2c3d from ${rep("]")}`,
+  };
+  const { talks, who } = home("conversation.jsonl");
+  const other = talks.read(who);
+  for (const [what, text] of Object.entries(hard)) {
+    const at = performance.now();
+    fromOffice(text);
+    assert.ok(performance.now() - at < 1000, `${what}: ${Math.round(performance.now() - at)} ms for a megabyte`);
+  }
+  assert.equal((await other).items.length, 18, "the other reading came back whole");
+  // And what they are read as: the message whole where the line stands, the notes where it does not.
+  assert.deepEqual([fromOffice(hard["the line, then a megabyte"])!.what, fromOffice(hard["the line, then a megabyte"])!.text.length, fromOffice(hard["the line, then a megabyte"])!.ref], ["other", N, "0a1b2c3d"]);
+  assert.equal(fromOffice(hard["a name of a megabyte"])!.ref, undefined);
+  assert.equal(fromOffice(hard["letters alone"]), undefined);
+  // As a record: read, and its parts given, while the hub answers.
+  const big = home();
+  writeFileSync(big.path, line("user", hard["the line, then a megabyte"], "big-1") + line("user", hard["a colleague's start, again and again"], "big-2"));
+  const at = performance.now(), t = await big.talks.read(big.who);
+  assert.ok(performance.now() - at < 3000, `${Math.round(performance.now() - at)} ms to read them`);
+  assert.deepEqual(t.items.map((i: any) => [i.kind, i.what, i.ref, i.text.length, i.textMore]), [["office", "other", "0a1b2c3d", TEXT_MAX, N - TEXT_MAX], ["office", "other", undefined, 0, undefined]]);
+});

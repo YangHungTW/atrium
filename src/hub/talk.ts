@@ -19,13 +19,18 @@ import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { claudeRecord } from "../adapters/launch.ts";
 
+/** Who a message is from when it is not a colleague by name: as the hub's line before it says ("the user", "the manager", "a routine", "the office"). */
+export type Sender = "user" | "manager" | "routine" | "office";
 export type OfficeKind = "task" | "meeting" | "results" | "report" | "question" | "message" | "answer" | "request" | "reply" | "continue" | "other";
 /** One thing in the conversation. `id`: the record's line (its uuid) and the part of it, the same at every reading. `at`: when, in ms. */
 export type Item =
   /** What the user typed to them. `textMore`: how many characters of it were left out (part(…, "text") has them). */
   | { id: string; at: number; kind: "you"; text: string; textMore?: number }
-  /** What the office sent in: work, a meeting, a report, a question, a colleague's message, an answer. `noteChars`: how long the office's notes around it are (part(…, "note")). */
-  | { id: string; at: number; kind: "office"; what: OfficeKind; title?: string; fromName?: string; text: string; textMore?: number; noteChars: number }
+  /**
+   * What the office sent in: work, a meeting, a report, a question, a colleague's message, an answer. `noteChars`: how long the office's notes around it are (part(…, "note")).
+   * `ref`: the message's number, and `sender`: who it is from when that is no colleague by name, both as the hub wrote them in the line before it (a hub from before that line wrote neither).
+   */
+  | { id: string; at: number; kind: "office"; what: OfficeKind; title?: string; fromName?: string; ref?: string; sender?: Sender; text: string; textMore?: number; noteChars: number }
   /** What they said. */
   | { id: string; at: number; kind: "said"; text: string; textMore?: number }
   /** A tool they used: its name, one line of what it was given, how it went, and how long its result is (part(…, "result")). */
@@ -101,7 +106,20 @@ const KIND: Record<string, OfficeKind> = { "Task": "task", "Meeting": "meeting",
 /** A name as the hub writes it after "from": up to the platform in brackets or the colon. */
 const nameIn = (rest: string) => /^([^(:\n]{1,80}?)\s*(?:\(|:|$)/.exec(rest)?.[1]?.trim() || undefined;
 
-export interface FromOffice { what: OfficeKind; title?: string; fromName?: string; text: string; note: string }
+/**
+ * The line the hub puts right before a message, alone on its line: which message it is (8 hex digits of its id) and from whom
+ * (a colleague's name, or one of SENDERS). What follows it is the message: a heading, an answer, or words with no heading.
+ * Looked for from the start of a line only, and everything in it is counted: nothing is tried again along a long line.
+ */
+const MARK = /^\[Atrium message ([0-9a-f]{8}) from ([^\]\n]{1,80})\]$/m;
+const SENDERS: Record<string, Sender> = { "the user": "user", "the manager": "manager", "a routine": "routine", "the office": "office" };
+/** How a colleague's message begins when it has no heading over it (what a lead, the front desk and a post's holder get): who, and on what they run. */
+const COLLEAGUE = /^Message from your colleague ([^\n(:]{1,80}?) \([^\n()]{1,40}\):\n/;
+/** The same, found in a message of a hub from before the line: where the office's notes end with an empty line. */
+const COLLEAGUE_AFTER_NOTES = /\n\nMessage from your colleague [^\n(:]{1,80}? \([^\n()]{1,40}\):\n/;
+const ANSWER = /^Answer from the ([^\n"]{1,40}?) to your question "/;
+
+export interface FromOffice { what: OfficeKind; title?: string; fromName?: string; ref?: string; sender?: Sender; text: string; note: string }
 /**
  * What the office sent in, told from what the user typed: both are "user messages" in the record,
  * and only the words tell them apart. `text`: a user message as recorded. Undefined: the user's own.
@@ -109,16 +127,36 @@ export interface FromOffice { what: OfficeKind; title?: string; fromName?: strin
 export function fromOffice(text: string): FromOffice | undefined {
   // Pasted in, it is wrapped; so is what the user said from the page, which is why the wrapping says nothing.
   const said = text.replace(/^\s*<pasted_content[^>]*>\n?/, "").replace(/\n?<\/pasted_content[^>]*>\s*$/, "");
-  const answer = /^Answer from the ([^\n"]{1,40}?) to your question "/.exec(said);
-  if (answer) return { what: "answer", fromName: answer[1], text: said, note: "" };
+  // An answer comes alone, with no notes around it; from a hub that marks its messages, with the line before it.
+  const first = MARK.exec(said), marked = first?.index === 0 ? said.slice(first[0].length + 1) : said;
+  const answer = ANSWER.exec(marked);
+  if (answer) return { what: "answer", fromName: answer[1], ...(marked === said ? {} : { ref: first![1] }), text: marked, note: "" };
   if (/^# Go on\n/.test(said)) return { what: "continue", text: said.slice(8).trim(), note: "" };
+  // Without the office's notes before it, it is the user's own: a line of theirs that looks like the hub's too.
   if (!NOTE_HEAD.test(said)) return undefined;
+  const parts = (head: string, after: string) => { const tail = NOTE_TAIL.exec(after); return { body: (tail ? after.slice(0, tail.index) : after).trim(), note: [head.trim(), tail ? after.slice(tail.index).trim() : ""].filter(Boolean).join("\n\n") }; };
+  if (first) {
+    // The message begins right after the line, whatever it begins with: a heading there is its own, one further down is of its words.
+    const from = first[2].trim(), who = SENDERS[from] ? { ref: first[1], sender: SENDERS[from] } : { ref: first[1], fromName: from };
+    const head = said.slice(0, first.index), after = said.slice(first.index + first[0].length).replace(/^\n/, "");
+    const h = HEADING.exec(after) ?? UNKNOWN_HEADING.exec(after);
+    if (h?.index === 0) return { ...who, ...headed(h, parts(head, after.slice(h[0].length).replace(/^\n/, ""))) };
+    const colleague = COLLEAGUE.exec(after), { body, note } = parts(head, colleague ? after.slice(colleague[0].length) : after);
+    return colleague ? { what: "message", ...who, fromName: colleague[1].trim(), text: body, note } : { what: "other", ...who, text: body, note };
+  }
   // A heading this does not know (the hub's of another version) is still where the message begins: one written as the hub
   // writes its own (English words, the first with a capital), not any line with a # (the notes hold the user's own texts too).
-  const h = HEADING.exec(said) ?? /^# ()([A-Z][a-z]+(?: [a-z]+){0,5}(?:(?::| \(| from )[^\n]{0,120})?)$/m.exec(said);
-  if (!h) return { what: "other", text: "", note: said };
-  const head = said.slice(0, h.index), after = said.slice(h.index + h[0].length).replace(/^\n/, "");
-  const tail = NOTE_TAIL.exec(after), body = (tail ? after.slice(0, tail.index) : after).trim(), note = [head.trim(), tail ? after.slice(tail.index).trim() : ""].filter(Boolean).join("\n\n");
+  const h = HEADING.exec(said) ?? UNKNOWN_HEADING.exec(said);
+  if (h) return headed(h, parts(said.slice(0, h.index), said.slice(h.index + h[0].length).replace(/^\n/, "")));
+  // No heading at all: a colleague's message to a lead, the front desk or a post's holder begins with who it is from.
+  const colleague = COLLEAGUE_AFTER_NOTES.exec(said);
+  if (!colleague) return { what: "other", text: "", note: said };
+  const { body, note } = parts(said.slice(0, colleague.index), said.slice(colleague.index + 2));
+  return { what: "message", fromName: COLLEAGUE.exec(body)![1].trim(), text: body.replace(COLLEAGUE, ""), note };
+}
+const UNKNOWN_HEADING = /^# ()([A-Z][a-z]+(?: [a-z]+){0,5}(?:(?::| \(| from )[^\n]{0,120})?)$/m;
+/** A message by its heading (`h`: HEADING's or UNKNOWN_HEADING's match), with its words and the notes around it. */
+function headed(h: RegExpExecArray, { body, note }: { body: string; note: string }): FromOffice {
   const what = KIND[h[1]] ?? "other", rest = h[2].trim(), name = [h[1], rest].filter(Boolean).join(h[1] && rest ? ": " : "");
   // A worker's message from a colleague is a task by its heading: "# Task: Message from Mio".
   const colleague = what === "task" ? /^Message from (.{1,80})$/.exec(rest) : null;
@@ -189,7 +227,7 @@ function take(r: Reading, line: string, where: Where): void {
     if (!said.trim() || LOCAL.test(said)) return;
     const office = fromOffice(said);
     if (!office) return void add(0, { kind: "you", ...cut(said) });
-    return void add(0, { kind: "office", what: office.what, ...(office.title ? { title: redact(office.title).slice(0, LINE_MAX) } : {}), ...(office.fromName ? { fromName: redact(office.fromName) } : {}), ...cut(office.text), noteChars: office.note.length });
+    return void add(0, { kind: "office", what: office.what, ...(office.title ? { title: redact(office.title).slice(0, LINE_MAX) } : {}), ...(office.fromName ? { fromName: redact(office.fromName) } : {}), ...(office.ref ? { ref: office.ref } : {}), ...(office.sender ? { sender: office.sender } : {}), ...cut(office.text), noteChars: office.note.length });
   }
   if (m.isApiErrorMessage) return void add(0, { kind: "error", ...cut(textOf(content)) });
   let strange = false;
