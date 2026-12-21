@@ -68,6 +68,7 @@ There is one file for each part of the page:
 | `e2e-app2` | the page written again in React (`/app2`): its frame, changing `/app` over and back, what stands when it fails, and 工作中 beside the old page's while the hub changes |
 | `e2e-talk` | `/app2` only: a person's whole conversation from a made-up record, kept up to date with nothing drawn again; no record, a broken part, a slow load, a browser not signed in |
 | `e2e-say` | saying something to a person from their panel, on both pages: sent once, an input method, a phone; and on `/app2` what became of what was said, what is half written, why it was not sent, the box broken, a colleague offline |
+| `e2e-cards` | `/app2` only: the messages between people in a conversation as cards: found by from whom to whom, kept as the nodes they were, a card that breaks alone, a phone |
 
 ```sh
 node --test test/e2e-needs.test.ts                        # one part
@@ -207,6 +208,42 @@ names (對 <name> 說…, 說): what is typed there goes to that person's termin
   the button that stops someone. Both come with later parts.
 - **Tests.** `test/web-say.test.ts` (the store with a window of its own; the box drawn in node)
   and `test/e2e-say.test.ts` (both pages in a browser; `ATRIUM_E2E_PAGE=/app1` or `/app2` for one).
+
+### Messages between people, as cards
+
+In a person's conversation on `/app2`, what passed between people is a card whose first line says
+from whom to whom, what it is and when: `Mio → Sora 提問 09:05`. A reader of the screen hears the
+same as its name (Mio 給 Sora 的提問). Everything else is drawn as before: what you typed, what
+they said, any other tool, where the conversation was made shorter, an error of the model's.
+
+- **What came in** is what the office sent (a task, a question, a colleague's message, an answer,
+  a meeting, a reply): its words on the card, the office's notes around it a button until pressed,
+  as before. From the one who wrote it, it has a line at its left; what the office passes on or
+  says itself (a report, a meeting's results, another office's answer, 接著做) has a dashed frame.
+  The look only repeats what the first line says in words.
+- **What went out** is one of the office's own tools that hands words to someone (`send_message`,
+  `assign_task`, `ask_manager`, `ask_user`, `answer_question`, `answer_user`, `report_done`,
+  `propose`, `convene_meeting`, `submit_plan`, `hand_over`, `ask_office`, `reply_office`,
+  `give_to_team`, `give_to_post`; only as the MCP server `office` names them, never another
+  server's tool of the same name). It is one card and no line of a tool, with the tool's answer a
+  button under it. It says 送出中…, then 工具已回覆: never that it arrived, because the office
+  answers a message it refused the same way.
+- **Only what the hub already gives** (`GET /api/person/<id>/talk`, unchanged; no hub code was
+  touched and nothing needs a restart). So, not done here:
+  - A card that went out has one line at most (whom it is for, or how it begins, 160 characters):
+    the whole of it is in their terminal, and the card says so.
+  - Who gave a task is not in the record: the card says 辦公室, and guesses nobody.
+  - No way from a card to the same message in the other person's conversation, the same words are
+    not yet drawn once for both, and a message the office refused looks like one it took.
+  - A message with no heading, as the front desk and a post's holder get from a colleague, is
+    still only 辦公室訊息 with its words under the notes' button.
+  These need the hub to write down what it sends; they come with the next part.
+- **Going back.** Take `"cards"` out of `MOVED` (`src/hub/web/place.js`): every item is drawn as
+  it was before the cards, to the letter. No restart. Each card is in a boundary of its own:
+  broken, that card alone says so, and the conversation and the box under it go on.
+- **Tests.** `test/web-card.test.ts` (which item is a message and from whom to whom; each card as
+  drawn; the page without `"cards"`; a megabyte with no space in it within a second) and
+  `test/e2e-cards.test.ts` (`/app2` in a browser, wide and on a phone).
 
 Environment variables: `ATRIUM_PORT` (default 4800), `ATRIUM_DATA` (default `./data`),
 `ATRIUM_PROJECTS` (the folder your projects live in; default: the first that exists of
