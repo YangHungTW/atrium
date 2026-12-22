@@ -20,7 +20,7 @@ import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
 import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll, ensureWorktree, git, headOf, identity, keptGit, mergeInto, NAMES, onceGit, reading, removeWorktree, removeWorktreeAsync, repoOf, safeRef, scratchWorktreeAsync, tryGit, unmerged, type GitResult } from "./git.ts";
-import { checkoutAhead, gateOutdated, nothingToLand } from "./review.ts";
+import { checkoutAhead, gateOutdated, mergedOutside, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
 import { ASKED_USER, askedManager, beginsMessage, Talks, type Older, type PartKind, type Talk } from "./talk.ts";
@@ -3060,6 +3060,23 @@ export class Hub {
     this.#flow(plan).cancelPlan(plan, by);
     // A branch whose work was all in this plan's waits by itself again.
     this.#branchesMoved();
+  }
+
+  /**
+   * Finished plans the user merged themselves, outside the office (review.ts mergedOutside: the branch's last commit is in
+   * every folder's HEAD): marked landed, as after 合併, with no merge commit of the office's own to name. Looked at when what
+   * waits is listed, through what is kept of git: nothing is asked again while no branch moved.
+   */
+  noteMergedOutside(): void {
+    for (const p of this.#plans.values()) {
+      if (p.status !== "done" || p.landed?.at || !p.branch || !p.repos?.length || p.pr?.state === "open" || this.#planResolving.has(p.id)) continue;
+      if (!mergedOutside(p)) continue;
+      p.landed = { at: Date.now(), commits: { ...p.landed?.commits } };
+      console.log(`land: plan ${p.id.slice(0, 8)} (${p.branch}) is in ${p.repos.join(", ")} already, merged outside the office: marked landed`);
+      try { this.#writeLedger(p); } catch {}
+      this.#savePlan(p);
+      this.#refreshUnlanded();
+    }
   }
 
   /**

@@ -158,6 +158,64 @@ function aheadKept(root: string, branch: string): number {
   return r.ok ? Number(r.out) : ahead(root, "HEAD", branch);
 }
 
+/** Whether `rev` is in what the folder's HEAD holds, kept while neither moved. A commit the folder does not know is not. */
+const inHead = (root: string, rev: string): boolean => keptGit(root, ["merge-base", "--is-ancestor", rev, "HEAD"]).ok;
+const branchThere = (root: string, branch: string): boolean => keptGit(root, ["rev-parse", "--verify", "-q", `refs/heads/${branch}`]).ok;
+
+/**
+ * Whether merging `branch` into the folder would change nothing in it although the branch has commits the folder has not:
+ * what it changed is all there already under other commits (a squash merge, a cherry-pick, the same change made again).
+ * Asked of git merge-tree: nothing is touched.
+ */
+function bringsNothing(root: string, branch: string): boolean {
+  const merged = keptGit(root, ["merge-tree", "--write-tree", "--no-messages", "HEAD", branch]), tree = keptGit(root, ["rev-parse", "--verify", "-q", "HEAD^{tree}"]);
+  return merged.ok && tree.ok && Boolean(tree.out) && merged.out.split("\n")[0] === tree.out;
+}
+
+/**
+ * Whether the user merged this finished plan themselves, outside the office (git merge in a terminal): in every repository it has
+ * not landed in, its branch is there and the branch's last commit is in the folder's HEAD, and the plan did bring commits: an
+ * item's work moved the plan's branch when it was integrated (PlanItem.rounds), and each such commit is in a folder's HEAD too.
+ * A plan that changed nothing is not one (its branch was in the folder all along: nothingToLand says so). Only that: what a
+ * squash merge leaves has other commits and is not taken for it (contentThere).
+ */
+export function mergedOutside(plan: Pick<Plan, "branch" | "repos" | "landed" | "items">): boolean {
+  const branch = plan.branch, left = (plan.repos ?? []).filter((root) => !plan.landed?.commits[root]);
+  if (!branch || !left.length) return false;
+  const commits = [...new Set(plan.items.flatMap((i) => (i.status === "done" ? (i.rounds ?? []).map((r) => r.commit) : [])))];
+  if (!commits.length) return false;
+  if (!left.every((root) => branchThere(root, branch) && inHead(root, `refs/heads/${branch}`))) return false;
+  return commits.every((c) => (plan.repos ?? []).some((root) => inHead(root, c)));
+}
+
+/** The repositories (of those the plan has not landed in) whose folder holds everything the plan's branch has there: nothing is left to merge in them. */
+export function alreadyIn(plan: Pick<Plan, "branch" | "repos" | "landed">): string[] {
+  const branch = plan.branch;
+  return branch ? (plan.repos ?? []).filter((root) => !plan.landed?.commits[root] && branchThere(root, branch) && aheadKept(root, branch) === 0) : [];
+}
+
+/**
+ * Whether the plan's branch has commits its folders have not, and yet everything they change is in the folders already
+ * (in every repository left: nothing ahead, or merging would change nothing). The office does not take that for landed.
+ */
+export function contentThere(plan: Pick<Plan, "branch" | "repos" | "landed">): boolean {
+  const branch = plan.branch, left = (plan.repos ?? []).filter((root) => !plan.landed?.commits[root]);
+  if (!branch || !left.length || !left.every((root) => branchThere(root, branch))) return false;
+  const ahead = left.filter((root) => aheadKept(root, branch) > 0);
+  return ahead.length > 0 && ahead.every((root) => bringsNothing(root, branch));
+}
+
+/**
+ * Whether a plan merged on GitHub as a pull request is not in its folder here yet (the user has not pulled): GitHub's merge
+ * commit, or without one the branch's last commit, is not in the folder's HEAD. Asked for two weeks after the merge, no longer.
+ */
+export function notPulled(plan: Pick<Plan, "branch" | "landed" | "pr">, now = Date.now()): boolean {
+  const pr = plan.pr, at = plan.landed?.at;
+  if (pr?.state !== "merged" || !at || now - at > 14 * 24 * 3600_000) return false;
+  const rev = plan.landed!.commits[pr.repo] ?? (plan.branch && branchThere(pr.repo, plan.branch) ? `refs/heads/${plan.branch}` : undefined);
+  return rev ? !inHead(pr.repo, rev) : false;
+}
+
 export function nothingToLand(plan: Pick<Plan, "branch" | "repos" | "landed">, zh = false): string | undefined {
   const branch = plan.branch;
   const left = (plan.repos ?? []).filter((root) => !plan.landed?.commits[root]);
@@ -169,6 +227,9 @@ export function nothingToLand(plan: Pick<Plan, "branch" | "repos" | "landed">, z
   if (left.every((root) => aheadKept(root, branch) === 0)) return zh
     ? `這個計畫的分支 ${branch} 對專案 ${left.map(nameOf).join("、")} 沒有任何改動，沒有東西可以合併。如果項目的成果在別的分支上，請負責人把它整合到這個分支，再合併一次。`
     : `the plan's branch ${branch} has no change that ${left.join(", ")} does not already have: there is nothing to land. If the items' work is on another branch, ask the manager to bring it onto this one, then land again.`;
+  if (contentThere(plan)) return zh
+    ? `這個計畫的分支 ${branch} 改的東西，專案 ${left.map(nameOf).join("、")} 已經都有了，只是提交不一樣（多半是你在外面用 squash 合併，或另外提交過同樣的改動）。辦公室認不出這種合併，不會自動記成已合併；現在合併也不會帶進任何東西。`
+    : `everything the plan's branch ${branch} changes is in ${left.join(", ")} already, under other commits (most often a squash merge made outside the office, or the same change committed again). The office does not take that for landed, and landing now would bring nothing in.`;
   return undefined;
 }
 

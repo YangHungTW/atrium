@@ -5,7 +5,7 @@
 import { handoffWhyText, type Hold, type Hub } from "./hub.ts";
 import { PLATFORM_LABEL } from "./persona.ts";
 import type { Employee, HandoffWhy, Plan, Question, ReminderSettings, Task } from "../core/types.ts";
-import { gateOutdated, nameOf, nothingToLand } from "./review.ts";
+import { alreadyIn, contentThere, gateOutdated, nameOf, notPulled, nothingToLand } from "./review.ts";
 import { reading } from "./git.ts";
 import { testNote, testsWeakened, type BranchCheck } from "./verify.ts";
 import type { DeskBranch } from "./hub.ts";
@@ -108,6 +108,8 @@ function needsNow(hub: Hub, now: number): Need[] {
   const s = hub.snapshot();
   const out: Need[] = [];
   const zh = hub.settings.language === "zh-TW";
+  // A finished plan the user merged themselves is landed: it has no card (the snapshot's plans are the hub's own, so they show it at once).
+  hub.noteMergedOutside();
   for (const p of s.plans) {
     if (p.status === "proposed") out.push({ id: `plan:${p.id}`, kind: "plan", title: zh ? `核准計畫：${p.title}` : `Approve plan: ${p.title}`, text: planCard(p, (to) => to, zh), options: ["approve", "reject"], office: hub.officeName(p), since: p.updatedAt, ...(p.gate?.trim() ? { gate: p.gate } : {}), items: p.items.length });
     else if (p.pr?.state === "open") {
@@ -115,11 +117,14 @@ function needsNow(hub: Hub, now: number): Need[] {
       const ready = p.status === "done" && p.pr.mergeable === true && p.pr.review !== "changes_requested" && (p.pr.checks === "passing" || p.pr.checks === "none") && !p.pr.stuck;
       if (ready) out.push({ id: `pr:${p.id}:ready`, kind: "pr", title: zh ? `PR 可以合併：${p.title}` : `Merge pull request: ${p.title}`, text: prCard(p, true, zh), options: ["merge"], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
       else if (p.pr.stuck) out.push({ id: `pr:${p.id}:stuck:${p.pr.fixes}`, kind: "pr", title: zh ? `PR 卡住，要你看：${p.title}` : `Pull request needs you: ${p.title}`, text: prCard(p, false, zh), options: [], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
+    } else if (p.pr?.state === "merged" && !dismissed.has(`land:${p.id}:pull`) && notPulled(p)) {
+      // Merged on GitHub, and the folder here has not pulled it: told, with nothing to press (it goes when the folder has it, or when put aside).
+      out.push({ id: `land:${p.id}:pull`, kind: "land", title: zh ? `已經在 GitHub 合併，你的專案資料夾還沒拉下來：${p.title}` : `Merged on GitHub, not pulled here yet: ${p.title}`, text: notPulledCard(p, zh), options: [], review: `/review/${p.id}`, office: hub.officeName(p), since: p.landed!.at });
     } else if (p.status === "done" && p.branch && p.repos?.length && !p.landed?.at) {
       // Nothing to land: the user is told why and what to do, not offered a land that would bring nothing.
       const empty = nothingToLand(p, zh);
       if (empty) {
-        out.push({ id: `land:${p.id}`, kind: "land", title: zh ? `計畫做完了，沒有改動要合併：${p.title}` : `Nothing to land: ${p.title}`, text: emptyLandCard(p, empty, zh), options: [], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
+        out.push({ id: `land:${p.id}`, kind: "land", title: zh ? `計畫做完了，沒有改動要合併：${p.title}` : `Nothing to land: ${p.title}`, text: contentThere(p) ? thereCard(p, empty, zh) : emptyLandCard(p, empty, zh), options: [], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
         continue;
       }
       // Conflict resolution already dispatched to a team: hold buttons until it finishes.
@@ -142,7 +147,7 @@ function needsNow(hub: Hub, now: number): Need[] {
         continue;
       }
       const pr = !hub.cannotPr(p);
-      out.push({ id: `land:${p.id}`, kind: "land", title: zh ? `可以合併：${p.title}` : `Land plan: ${p.title}`, text: landCard(p, pr, zh), options: pr ? ["land", "open pr"] : ["land"], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
+      out.push({ id: `land:${p.id}`, kind: "land", title: zh ? `可以合併：${p.title}` : `Land plan: ${p.title}`, text: landCard(p, pr, zh, alreadyIn(p)), options: pr ? ["land", "open pr"] : ["land"], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
     }
   }
   // A plan that stopped short: the manager was told, but whether it goes on is the user's to see too.
@@ -692,16 +697,34 @@ export function emptyLandCard(plan: Plan, why: string, zh = false): string {
   return clip([`Atrium: plan "${plan.title}" is done, but it cannot be landed.`, why.charAt(0).toUpperCase() + why.slice(1), `Until then, nothing in your checkout has changed.`].join("\n"));
 }
 
-export function landCard(plan: Plan, pr = false, zh = false): string {
+/** A finished plan whose changes are in its folders already under other commits (review.ts contentThere): told, and how to be rid of the card. */
+export function thereCard(plan: Plan, why: string, zh = false): string {
+  if (zh) return clip([`Atrium：計畫「${plan.title}」完成了，它的改動看起來已經在你的專案資料夾裡。`, why, `不用再處理的話，把這張卡收掉就好；分支 ${plan.branch} 會留著。`].join("\n"));
+  return clip([`Atrium: plan "${plan.title}" is done, and what it changed seems to be in your checkout already.`, why.charAt(0).toUpperCase() + why.slice(1), `If nothing is left to do, put this card aside; the branch ${plan.branch} stays.`].join("\n"));
+}
+
+/** A plan merged on GitHub as a pull request that the folder here does not hold yet. */
+export function notPulledCard(plan: Plan, zh = false): string {
+  const pr = plan.pr!;
+  if (zh) return clip([`Atrium：「${plan.title}」的 PR 已經在 GitHub 合併，你的專案資料夾（${nameOf(pr.repo)}）還沒拉下來。`, pr.url, `在專案資料夾裡 git pull 之後，這張卡會自己消失。在那之前，你的專案資料夾裡沒有這個計畫的改動。`].join("\n"));
+  return clip([`Atrium: the pull request for "${plan.title}" is merged on GitHub, and your checkout of ${pr.repo} has not pulled it yet.`, pr.url, `This card goes by itself once you git pull there. Until then your checkout does not hold what the plan changed.`].join("\n"));
+}
+
+/** `there`: the repositories (of those left) whose folder holds everything the branch has already: said when others are still to be merged. */
+export function landCard(plan: Plan, pr = false, zh = false, there: string[] = []): string {
+  const left = (plan.repos ?? []).filter((root) => !plan.landed?.commits[root] && !there.includes(root));
+  const part = there.length && left.length;
   if (zh) return clip([
     `Atrium：計畫「${plan.title}」完成了${plan.gateRun?.status === "passed" ? "，也通過了關卡" : ""}。`,
     `成果在專案 ${plan.repos?.map(nameOf).join("、")} 的分支 ${plan.branch} 上，還沒進你的專案資料夾。`,
+    ...(part ? [`其中專案 ${there.map(nameOf).join("、")} 已經有這些改動了；還沒合併的是 ${left.map(nameOf).join("、")}。`] : []),
     `審查頁會把每個項目改了什麼和它的證明並排顯示；也可以從那裡附上意見把項目退回。`,
     ...(pr ? [`也可以不直接合併，改成推送分支並開 PR（之後辦公室會跟著它走完檢查和審查）。`] : []),
   ].join("\n"));
   return clip([
     `Atrium: plan "${plan.title}" is done${plan.gateRun?.status === "passed" ? " and passed its gate" : ""}.`,
     `Its work is on branch ${plan.branch} in ${plan.repos?.join(", ")}, not yet in your checkout.`,
+    ...(part ? [`${there.join(", ")} ${there.length === 1 ? "has" : "have"} it already; still to land: ${left.join(", ")}.`] : []),
     `Review shows what each item changed beside the proof for it; from there an item can be sent back with your comments.`,
     `Answer "land" to merge it into the checkout now${pr ? `, "open pr" to push the branch and open a pull request instead (the office then follows it through checks and review)` : ""}, or dismiss this to leave it on the branch.`,
   ].join("\n"));

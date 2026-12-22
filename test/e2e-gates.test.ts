@@ -783,7 +783,13 @@ test("/app2 待辦, a pull request (1440×900 and 390×844): 在 GitHub 合併 a
         await page.reload();
         await hasRead(page);
         await card(page, "PR 卡住，要你看：改結帳頁").waitFor();
-        assert.equal(await rightOf(page).getByRole("article", { name: /每週盤點/ }).count(), 0);
+        // Merged on GitHub, and this folder has not pulled it: the card to merge is gone, and one that only tells says so, with 知道了 to put it aside.
+        assert.equal(await rightOf(page).getByRole("article", { name: /^PR 可以合併：每週盤點/ }).count(), 0);
+        const pull = card(page, "已經在 GitHub 合併，你的專案資料夾還沒拉下來：每週盤點");
+        await pull.waitFor();
+        assert.match(await pull.innerText(), /「每週盤點」的 PR 已經在 GitHub 合併，你的專案資料夾（shop）還沒拉下來。/);
+        assert.deepEqual((await pull.getByRole("button").allInnerTexts()).map((x: string) => x.trim()).filter((x: string) => !/^(看全部|收起)$/.test(x)), ["知道了"]);
+        assert.equal(await rightOf(page).getByRole("article", { name: /每週盤點/ }).count(), 1);
         assert.deepEqual(errors, []);
       } finally { await ctx.close(); }
     }
