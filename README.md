@@ -66,6 +66,8 @@ There is one file for each part of the page:
 | `e2e-todo` | 待辦 on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `needs` is not in `MOVED`): its two parts and their numbers, every card a real hub makes with what can be pressed on it, a card decided on the old page saying so; answering on a card (a question, a plan, a hand-over, a stuck plan), putting one aside, 知道了 and 看過了, words half written and a selection while the list is read again, a card dealt with elsewhere, a phone; a card's own address (`#needs/<its id>`), one that names no card, and the row in a person's panel that leads to their cards; a plan's gate (換關卡 sends `gate:` and the command once and the plan runs with it, 不用關卡 at the second press, a command half written over a reload, 12 items all there unfolded with 共 12 個項目, a megabyte said to be too long) |
 | `e2e-gates` | what lets something through, on `/app2` only (skipped, saying so, on another page or while `needs` or `gates` is not in `MOVED`), against a real git repository: a finished plan's card (合併 lands in the project folder's main at the second press, 改開 PR says in Chinese why it was not opened when there is no GitHub, 重跑關卡 and 解衝突 are sent once, 略過), a branch's of its own (landed, deleted, one that did not pass sent back or landed anyway, verified again, one being verified, a clash resolved or judged, a clash that came after the page read it, 知道了 and 略過), a pull request's with gh stood in for (在 GitHub 合併 at the second press and once, refused in Chinese when nobody is signed in, the links, one that is stuck); for each, the same card in two tabs done once, a phone, a name that would be markup, D1's card again without `gates`; and a rule half written, a question that waits for its second press, a selection and the scroll kept while the list is read again. Its head says which looks a real hub cannot be brought to and how they are had |
 | `e2e-plan` | a plan that clashes with what landed before it |
+| `needs-git` | not a browser's: 待辦 read off a real git repository. What git said is kept while the folder's HEAD and its branches stand where they did, so listing again starts no git but the one that says where they are (counted, not timed); and in every look a card has, the kept answer is what git would say now |
+| `needs-words` | not a browser's: the words the office writes on a card, in Chinese, are the glossary's (專案資料夾, 負責人, 同事, 辦公室, 提交, 推送, 照樣合併), a card does not teach what to type, a project is named by its folder and never by its whole path, and an answer in the older words is still taken |
 | `e2e-connections` | Google's card, a connection restarted |
 | `e2e-settings` | a duty's sandbox |
 | `e2e-app2` | the page written again in React (`/app2`): its frame, changing `/app` over and back, what stands when it fails, and 工作中 beside the old page's while the hub changes |
@@ -558,7 +560,8 @@ now, under a heading that says whose words these are:
   approve or land, a stuck plan, a pull request, a question, someone waiting in a terminal, a
   hand-off, a refused command, a branch to land, an office with no projects, a document to look
   at. Not what only tells you something (work held back by your limits, a card with nothing to
-  press while its team is at it). At most 6, what began to wait last first, the rest as a number;
+  press while its team is at it). At most 6, what has waited longest first (the order 待辦 is
+  worth answering in), the rest as a number;
   a sentence of at most 80 characters each, 1,200 in all. A name or a title is cleaned before it
   is written (one line, no square or angle brackets, no `#` first), so that it cannot look like
   another message.
@@ -575,6 +578,33 @@ now, under a heading that says whose words these are:
   may stay, nothing else uses it. Messages sent before the revert then show the list after your
   words in the front desk's conversation (the older page reads that line no more); nothing else
   changes.
+
+### What a card and a notification say, and in which order
+
+Four things about 待辦 and the notifications that follow from it (`src/hub/needs.ts`,
+`src/hub/waiting.ts`, `src/hub/push.ts`):
+
+- **A check that ran out of time says so.** When the office's own check of a branch is stopped at
+  its time limit, the card's title begins 超過時間： ("Out of time: ") and its text says the command
+  was stopped at the limit, with the last it printed. It is not shown as a check that failed: nothing
+  was found wrong, the run did not end. A branch of a person's whose commits are all in a plan's
+  branch already gets no card of its own: it lands with the plan.
+- **A stuck plan says who it waits for.** 計畫卡住，等負責人處理：… ("Stuck, with its manager: …")
+  only tells: its manager has the failure and is at it, nothing can be landed, and there is nothing
+  for you to press. It becomes a card that is yours to decide only when the manager is done with it
+  and it is still stuck (計畫卡住，等你決定：…), or when it is its gate that failed. An item whose dependencies are all done is no longer left `blocked`.
+- **A notification is sent only for what is yours to decide** (the same `decides()` the list for
+  the front desk uses): a card that only tells is on the page and sends nothing, and is sent the
+  moment it turns into one you have to answer. Its link is `/app#needs`, the list and not the one
+  card: the older page takes everything after `#` as a tab's name, so a card's id there opens
+  nothing.
+- **What waits is listed oldest first**: in what the front desk is told (see above), what has
+  waited longest is number 1, and the six that are named are the six oldest.
+
+A plan you merged yourself outside the office (its branch's last commit is in the project
+folder's HEAD) is taken for landed at the next listing and has no card. A squash merge is not:
+its card says the changes seem to be there already and can be put aside. A pull request merged on
+GitHub that the folder has not pulled has a card that says so, for two weeks.
 
 ### Triage and meetings
 

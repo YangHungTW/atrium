@@ -2,7 +2,7 @@
 // project's team, which is made and staffed for it and let go, after a handover, when quiet.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { excerptOf, Hub, partOf, QUOTE_EXCERPT, QUOTE_TEXT, quoteText } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
@@ -164,7 +164,8 @@ test("a finished plan keeps its team until it is landed, or the user put away th
     const git = (...args: string[]) => assert.ok(tryGit(shop, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]).ok, args.join(" "));
     git("init", "-q", "-b", "main");
     git("commit", "-q", "--allow-empty", "-m", "one");
-    if (branch === "there") { git("switch", "-q", "-c", "atrium/plan-p1"); git("commit", "-q", "--allow-empty", "-m", "two"); git("switch", "-q", "main"); }
+    // Work of its own on the branch (a file the folder does not have): a commit that changes nothing is nothing to land.
+    if (branch === "there") { git("switch", "-q", "-c", "atrium/plan-p1"); writeFileSync(join(shop, "two.txt"), "two\n"); git("add", "-A"); git("commit", "-q", "-m", "two"); git("switch", "-q", "main"); }
     store.set("offices", [{ id: "shop", name: "shop", projects: [shop], team: true }]);
     store.savePlan({ id: "p1", title: "P", proposedBy: "x", officeId: "shop", status: "done", items: [], createdAt: 1, updatedAt: 1, branch: "atrium/plan-p1", repos: [shop], landed: { at: 0, commits: {} } } as any);
     const hub = new Hub({ store, projectsRoot: root, hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
