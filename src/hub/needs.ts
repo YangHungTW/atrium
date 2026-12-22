@@ -7,17 +7,35 @@ import { PLATFORM_LABEL } from "./persona.ts";
 import type { Employee, HandoffWhy, Plan, Question, ReminderSettings, Task } from "../core/types.ts";
 import { gateOutdated, nothingToLand } from "./review.ts";
 import { reading } from "./git.ts";
-import { testNote, testsWeakened } from "./verify.ts";
+import { testNote, testsWeakened, type BranchCheck } from "./verify.ts";
 import type { DeskBranch } from "./hub.ts";
 
+/** How the title of a branch's card begins (Chinese, English) when its check was stopped at the time limit: not the same as a check that failed. */
+export const OUT_OF_TIME = ["超過時間：", "Out of time: "] as const;
+
+/** A length of time as a card says it: seconds below a minute and a half, minutes above. */
+const lasted = (ms: number, zh: boolean) => (ms < 90_000 ? (zh ? `${Math.max(1, Math.round(ms / 1000))} 秒` : `${Math.max(1, Math.round(ms / 1000))} s`) : (zh ? `${Math.round(ms / 60_000)} 分鐘` : `${Math.round(ms / 60_000)} min`));
+
+/** The first words of a card whose check was stopped at the time limit: that it says nothing about the tests, what the limit is, and what can be done. */
+export function outOfTime(c: Pick<BranchCheck, "startedAt" | "endedAt">, limitMs: number, zh = false): string {
+  const ran = lasted((c.endedAt ?? c.startedAt) - c.startedAt, zh), limit = lasted(limitMs, zh);
+  return zh
+    ? `辦公室的檢查跑了 ${ran}還沒跑完，被停掉了。這不代表有測試沒過。時間上限是 ${limit}；可以按「重新驗收」再跑一次。`
+    : `The office's check ran for ${ran} without finishing and was stopped. This does not mean a test failed. The time limit is ${limit}; "recheck" runs it again.`;
+}
+
 /** What the office proved of a branch, in a few lines for its card: the check (with its output when it failed), the tests, the review. */
-function proofLines(b: DeskBranch, zh: boolean): string[] {
+export function proofLines(b: DeskBranch, zh: boolean): string[] {
   const out: string[] = [], c = b.check, r = b.review;
   const last = (s: string | undefined, n: number) => (s ?? "").trim().split("\n").slice(-n).join("\n");
   if (b.checkCommand === null) out.push(zh ? "檢查：這個專案還沒有檢查指令，office 沒有跑任何東西。回覆「檢查指令：<指令>」設定（例如 npm test）。" : `Check: this project has no check command yet; the office ran nothing. Answer "check: <command>" to set one (npm test, say).`);
   else if (!c) out.push(zh ? `檢查：\`${b.checkCommand}\` 排隊中，office 會自己跑。` : `Check: \`${b.checkCommand}\` is queued; the office runs it itself.`);
+  else if (c.status === "running" && c.queued) out.push(zh ? `檢查：\`${c.command}\` 排隊中，前面有別的指令在跑。` : `Check: \`${c.command}\` is queued behind another command the office is running.`);
   else if (c.status === "running") out.push(zh ? `檢查：office 正在跑 \`${c.command}\`…` : `Check: the office is running \`${c.command}\`…`);
-  else {
+  else if (c.status === "failed" && c.timedOut) {
+    out.push(zh ? `檢查：office 在 ${c.commit.slice(0, 7)} 上跑 \`${c.command}\`，超過時間被停掉。停掉前最後印出的：` : `Check: the office ran \`${c.command}\` on ${c.commit.slice(0, 7)} and stopped it at the time limit. The last it printed:`);
+    out.push("```", last(c.output, 15) || (zh ? "（沒有輸出）" : "(no output)"), "```");
+  } else {
     const how = c.timedOut ? (zh ? "超過時間被停掉" : "killed at the time limit") : `exit ${c.exitCode}`;
     out.push(zh ? `檢查：office 在 ${c.commit.slice(0, 7)} 上跑了 \`${c.command}\` → ${c.status === "passed" ? "✓ 通過" : `✗ 沒過（${how}）`}` : `Check: the office ran \`${c.command}\` on ${c.commit.slice(0, 7)} → ${c.status === "passed" ? "✓ passed" : `✗ failed (${how})`}`);
     out.push("```", last(c.output, c.status === "passed" ? 4 : 15), "```");
@@ -283,16 +301,19 @@ function needsNow(hub: Hub, now: number): Need[] {
     }
     // What the office proved of it decides the buttons: landing what is not proven is the user's call, asked plainly.
     const unproven = hub.unproven(b), failed = b.check?.status === "failed" || b.review?.status === "failed";
+    // Stopped at the time limit is not a test that failed: the card says which, in its title and its first words.
+    const late = Boolean(unproven) && b.check?.status === "failed" && Boolean(b.check.timedOut) && b.review?.status !== "failed";
     const proof = proofLines(b, zh);
     out.push({
       id: `branch:${b.root}\n${b.branch}`, kind: "branch", branch: { root: b.root, branch: b.branch }, office,
-      title: unproven ? (failed ? (zh ? `沒通過：${b.name} 的工作：${head}` : `Not passed: ${b.name}'s work: ${head}`) : (zh ? `驗證中：${b.name} 的工作：${head}` : `Being verified: ${b.name}'s work: ${head}`)) : (zh ? `合併 ${b.name} 的工作：${head}` : `Land ${b.name}'s work: ${head}`),
+      title: late ? `${OUT_OF_TIME[zh ? 0 : 1]}${zh ? `${b.name} 的工作` : `${b.name}'s work`}${zh ? "：" : ": "}${head}` : unproven ? (failed ? (zh ? `沒通過：${b.name} 的工作：${head}` : `Not passed: ${b.name}'s work: ${head}`) : (zh ? `驗證中：${b.name} 的工作：${head}` : `Being verified: ${b.name}'s work: ${head}`)) : (zh ? `合併 ${b.name} 的工作：${head}` : `Land ${b.name}'s work: ${head}`),
       text: clip([
+        ...(late ? [outOfTime(b.check!, hub.commandLimitMs, zh), ""] : []),
         zh ? `${b.name} 在計畫之外做的工作，在分支 ${b.branch}，有 ${b.ahead} 個 commit 還不在 ${b.root} 裡。` : `Work ${b.name} did outside a plan, on the branch ${b.branch}: ${b.ahead} commit(s) ${b.root} does not have yet.`,
         "", ...b.subjects.map((s) => `• ${s}`),
         ...(b.files.length ? ["", zh ? `改到的檔案：${b.files.join("、")}` : `Files: ${b.files.join(", ")}`] : []),
         ...(proof.length ? ["", ...proof] : []),
-        "", unproven
+        "", late ? (zh ? "按「重新驗收」再跑一次。也可以「退回」交給做的人看，或確定要的話「仍要合併」。" : `Answer "recheck" to run it again. Or "send back" to whoever did it, or "land anyway".`) : unproven
           ? (failed ? (zh ? "按「退回」把上面的結果交給做的人修，修好會再檢查一次。確定要的話也可以「仍要合併」。" : `Answer "send back" to give the above to whoever did it to fix; it is checked again after. Or "land anyway".`)
             : (zh ? "office 驗證完會更新這張卡。不想等的話可以「仍要合併」。" : `This card changes when the office has verified it. Or "land anyway" without waiting.`))
           : (zh ? "按「合併」把它合併進你的 checkout（和你現在的內容衝突時不會動任何東西，會告訴你哪些檔案）。不會 push。" : `Answer "land" to merge it into your checkout (refused, with nothing changed, if it clashes with what the checkout has). Nothing is pushed.`),

@@ -2082,6 +2082,8 @@ export class Hub {
         if (!count.ok) continue;
         const n = Number(count.out);
         if (!n) continue;
+        // All of it is in a plan's branch already (its items were integrated there): it lands with the plan, and a card of its own would show one thing as two.
+        if (this.#inPlan(root, branch)) continue;
         const e = [...this.#employees.values()].find((x) => x.branch === branch && this.#desks.get(x.id)?.root === root);
         const who = /^atrium\/(?:desk|leftover)-(.+)-[0-9a-f]{8}$/.exec(branch)?.[1] ?? branch;
         list.push({
@@ -2097,6 +2099,18 @@ export class Hub {
     this.#branches = { at: Date.now(), list };
     if (this.#opts.verifyBranches) queueMicrotask(() => this.#pumpVerify(list));
     return list;
+  }
+
+  /**
+   * The plan whose branch holds everything `branch` has, in `root`: one that is not cancelled and not landed there yet
+   * (running, stuck, or done and waiting to be landed). Asked of git through what is kept (git.ts keptGit): again only when a branch moved.
+   */
+  #inPlan(root: string, branch: string): Plan | undefined {
+    for (const p of this.#plans.values()) {
+      if (p.status === "cancelled" || !p.branch || p.branch === branch || !p.repos?.includes(root) || p.landed?.commits[root]) continue;
+      if (keptGit(root, ["merge-base", "--is-ancestor", `refs/heads/${branch}`, `refs/heads/${p.branch}`]).ok) return p;
+    }
+    return undefined;
   }
 
   // ---- verifying work done outside plans (verify.ts) ---------------------
@@ -2170,7 +2184,11 @@ export class Hub {
     const path = join(root, `check-${createHash("sha1").update(key).digest("hex").slice(0, 10)}`);
     // Its checkout is made once its turn has come, not held while it waits.
     const release = (await this.#turns.take())!;
-    if (started.queued) { delete started.queued; this.#keepVerify("branchChecks", key, started); this.#branchesMoved(); }
+    // Its start is logged as its end is: how long it waited for its turn and how long it ran can be read afterwards.
+    console.error(`[check] ${b.branch} at ${b.tip!.slice(0, 7)}: ${command} started${started.queued ? ` (waited ${Math.round((Date.now() - started.startedAt) / 1000)} s for its turn)` : ""}`);
+    const began = Date.now();
+    // (What it ran is counted from here, not from when it began to wait.)
+    if (started.queued) { delete started.queued; started.startedAt = began; this.#keepVerify("branchChecks", key, started); this.#branchesMoved(); }
     let done: BranchCheck;
     try {
       const commit = await scratchWorktreeAsync(b.root, path, b.tip!);
@@ -2183,7 +2201,7 @@ export class Hub {
       release();
       this.#checkingBranch = undefined;
     }
-    console.error(`[check] ${b.branch} at ${done.commit.slice(0, 7)}: ${command} → ${done.status}${done.timedOut ? " (time limit)" : ` (exit ${done.exitCode})`}`);
+    console.error(`[check] ${b.branch} at ${done.commit.slice(0, 7)}: ${command} → ${done.status}${done.timedOut ? " (time limit)" : ` (exit ${done.exitCode})`} after ${Math.round((Date.now() - began) / 1000)} s`);
     this.#keepVerify("branchChecks", key, done);
     this.#branchesMoved();
   }
@@ -2280,13 +2298,16 @@ export class Hub {
     this.#branchesMoved();
     return t;
   }
+  /** How long a command the office runs itself (a branch's check, a gate, an item's) may take before it is stopped, in ms. */
+  get commandLimitMs(): number { return this.#opts.gateTimeoutMs ?? 600_000; }
+
   /** Why a branch is not proven ready (its check or review not passed), or nothing when it is or nothing is asked of it. */
   unproven(b: DeskBranch): string | undefined {
     if (!this.#opts.verifyBranches) return undefined;
     if (b.checkCommand) {
       if (!b.check) return "its check has not run yet";
       if (b.check.status === "running") return "its check is running";
-      if (b.check.status === "failed") return `its check failed (${b.check.command})`;
+      if (b.check.status === "failed") return b.check.timedOut ? `its check was stopped at the time limit (${b.check.command})` : `its check failed (${b.check.command})`;
     }
     if (b.wantsReview) {
       if (!b.review || b.review.status === "running") return "its review is not done";
@@ -3037,7 +3058,8 @@ export class Hub {
     const plan = this.#plans.get(planId);
     if (!plan) throw new Error(`unknown plan ${planId}`);
     this.#flow(plan).cancelPlan(plan, by);
-    this.#noteInMain();
+    // A branch whose work was all in this plan's waits by itself again.
+    this.#branchesMoved();
   }
 
   /**

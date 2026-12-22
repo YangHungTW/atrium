@@ -147,6 +147,12 @@ test("titles: each look's title in the page's words, from the office's title in 
     const old = need(`stuck:${P}:1`, "stuck", { title, options: ["cancel plan"] });
     assert.deepEqual([shapeOf(old), decides(old), hubDecides(old), titleOf(old, NOW)], ["stuck", true, true, "計畫卡住：盤點"]);
   }
+  // A branch whose check was stopped at the time limit: the same look and buttons as one that failed, the user's to decide, and titled as what it is.
+  for (const title of ["超過時間：Sora 的工作：盤點腳本", "Out of time: Sora's work: 盤點腳本"]) {
+    const late = need(BRANCH, "branch", { title, options: ["send back", "land anyway", "recheck", "judge"] });
+    assert.deepEqual([shapeOf(late), decides(late), hubDecides(late), titleOf(late, NOW)], ["branch-failed", true, true, "超過時間：Sora 的工作：盤點腳本"]);
+    assert.deepEqual(actionsOf(late).map((a: { label: string }) => a.label), actionsOf(SAMPLES.find(([s]) => s === "branch-failed")![1]).map((a: { label: string }) => a.label));
+  }
   // A title the office words another way: shown as it is, on one line.
   assert.equal(titleOf(need(`land:${P}`, "land", { title: "Ready:\n盤點", options: ["land"] })), "Ready: 盤點");
   assert.equal(titleOf(need(`plan:${P}`, "plan", { title: "" })), "");

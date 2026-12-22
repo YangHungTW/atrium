@@ -162,7 +162,11 @@ export function titleOf(n, now = Date.now()) {
       break;
     case "refused": if ((rest = after(title, `${office} 被擋：`, `${office} was refused: `)) !== null) return `${office} 被擋下：${rest}`; break;
     case "branch-ready": if ((rest = after(title, "合併 ", "Land ")) !== null) return `合併 ${work(rest)}`; break;
-    case "branch-failed": if ((rest = after(title, "沒通過：", "Not passed: ")) !== null) return `沒通過：${work(rest)}`; break;
+    case "branch-failed":
+      if ((rest = after(title, "沒通過：", "Not passed: ")) !== null) return `沒通過：${work(rest)}`;
+      // Its check was stopped at the time limit (OUT_OF_TIME of src/hub/needs.ts): no test is said to have failed.
+      if ((rest = after(title, "超過時間：", "Out of time: ")) !== null) return `超過時間：${work(rest)}`;
+      break;
     case "branch-clash": if ((rest = after(title, "合併不了 ", "Cannot land ")) !== null) return `合併不了 ${work(rest)}`; break;
     case "branch-resolving": if ((rest = after(title, "解衝突中：", "Resolving: ")) !== null) return `團隊正在解衝突：${work(rest)}`; break;
     case "branch-judging": if ((rest = after(title, "團隊判斷中：", "Being judged: ")) !== null) return `團隊正在判斷 ${work(rest)}`; break;
