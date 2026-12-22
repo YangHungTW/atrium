@@ -58,16 +58,26 @@ export interface Talk {
   reset: boolean;
   /** There is more before the first item than is given. */
   more: boolean;
+  /** With `more`: where the first item given is in the record. Given back to older(), it has the page before that item. */
+  before?: string;
   /** Lines of the record that were not understood, and left out. */
   skipped: number;
   /** Oldest first. With `after`: what is new since, and what changed since (a tool whose result came: the same id again). */
   items: Item[];
 }
+/** The page before a place in the conversation (older()), oldest first. `more` and `before`: as a Talk's, of this page's first item. */
+export interface Older { items: Item[]; more: boolean; before?: string }
 export type PartKind = "text" | "note" | "result";
 /** Who is read: what the hub knows of an employee. `cwd`: where their agent was started (their worktree, else their folder). */
 export interface Whose { id: string; platform: string; session?: string; cwd: string }
 
 export const TEXT_MAX = 4000, LINE_MAX = 160, ITEMS_MAX = 200, PART_MAX = 100_000, KEEP = 500;
+/**
+ * Reading a page before a place (older()): how much of the record before it is read at first (four times as much each time it
+ * held too little), how far after it a tool's result is still looked for, and of how many items given so the place in the record
+ * is remembered (for part()).
+ */
+const BACK = 1 << 20, AHEAD = 2 << 20, OLD_MAX = 4000;
 const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PICTURE = "［圖片］", HIDDEN = "［已遮蔽］";
 
@@ -346,6 +356,10 @@ interface Reading {
    * from before the numbers answered every message so).
    */
   numbers?: boolean;
+  /** The place in the record after the line that said so (`numbers`): a page of before it is read as of a hub without numbers. */
+  numbersAt?: number;
+  /** Where the items given by older() are in the record, by id: the last OLD_MAX of them, for part(). */
+  old: Map<string, Kept>;
 }
 
 /** What one line of the record adds to a reading. */
@@ -397,21 +411,70 @@ function take(r: Reading, line: string, where: Where): void {
   if (strange) r.skipped++;
 }
 
-/** Reads the record from `r.offset` to its last whole line, as a stream: a line cut off at the end waits for the next reading. */
-async function readOn(r: Reading): Promise<void> {
-  let rest: Buffer[] = [], held = 0, start = r.offset;
-  const whole = (line: Buffer) => { take(r, line.toString("utf8"), [start, line.length]); start += line.length + 1; r.offset = start; };
-  for await (const chunk of createReadStream(r.path, { start: r.offset, highWaterMark: 1 << 20 }) as AsyncIterable<Buffer>) {
-    let from = 0;
-    for (let nl = chunk.indexOf(10, from); nl >= 0; nl = chunk.indexOf(10, from)) {
-      const piece = chunk.subarray(from, nl);
-      whole(held ? Buffer.concat([...rest, piece], held + piece.length) : piece);
-      rest = []; held = 0; from = nl + 1;
+/**
+ * The record's whole lines from the byte `from` on, as a stream, a megabyte at a time (between two the hub does its other work):
+ * `each` is given a line and where it starts, and answers false to stop. A line cut off at the end is not given.
+ */
+async function lines(path: string, from: number, each: (line: Buffer, start: number) => boolean | void): Promise<void> {
+  let rest: Buffer[] = [], held = 0, start = from;
+  for await (const chunk of createReadStream(path, { start: from, highWaterMark: 1 << 20 }) as AsyncIterable<Buffer>) {
+    let at = 0;
+    for (let nl = chunk.indexOf(10, at); nl >= 0; nl = chunk.indexOf(10, at)) {
+      const piece = chunk.subarray(at, nl), line = held ? Buffer.concat([...rest, piece], held + piece.length) : piece;
+      rest = []; held = 0; at = nl + 1;
+      const began = start;
+      start += line.length + 1;
+      if (each(line, began) === false) return;
     }
-    if (from < chunk.length) { rest.push(chunk.subarray(from)); held += chunk.length - from; }
+    if (at < chunk.length) { rest.push(chunk.subarray(at)); held += chunk.length - at; }
   }
+}
+
+/** Reads the record from `r.offset` to its last whole line: a line cut off at the end waits for the next reading. */
+async function readOn(r: Reading): Promise<void> {
+  await lines(r.path, r.offset, (line, start) => {
+    const had = r.numbers;
+    take(r, line.toString("utf8"), [start, line.length]);
+    r.offset = start + line.length + 1;
+    if (r.numbers && !had) r.numbersAt = r.offset;
+  });
   // Only so many are kept: the oldest go (the page is told there is more before).
   if (r.kept.length > KEEP) { const gone = r.kept.splice(0, r.kept.length - KEEP); r.dropped += gone.length; for (const k of gone) if (k.use) r.uses.delete(k.use); }
+}
+
+/** The block of its line an item was made of: the number its id ends with. */
+const blockOf = (id: string) => Number(id.slice(id.lastIndexOf(".") + 1));
+/** An item's place in the record, as `before` carries it: the conversation, where the item's line starts, and its block there. */
+const placeOf = (session: string, k: Kept) => `${session}:${k.line[0]}:${blockOf(k.item.id)}`;
+
+/**
+ * The items of `r`'s record before a place in it (the line that starts at the byte `at`, its block `block`), read from the
+ * record itself and not from what is kept: the last ITEMS_MAX of them, and whether there are more before. Only the stretch
+ * before the place is read: a megabyte, and four times as much while that holds too few (a long line, lines that are no part of
+ * the conversation), back to the record's start, where the conversation begins (also what came before it was made shorter).
+ * A tool's result is looked for a little past the place too, so a tool used right before it says how it went.
+ */
+async function before(r: Reading, at: number, block: number): Promise<{ page: Kept[]; more: boolean }> {
+  for (let back = BACK; ; back *= 4) {
+    const from = Math.max(0, at - back);
+    const t: Reading = { session: r.session, path: r.path, offset: from, kept: [], dropped: 0, skipped: 0, uses: new Map(), old: new Map() };
+    // From the byte before: the first line given is then what is left of the line that is cut there (nothing, when none is).
+    let first = from > 0;
+    await lines(r.path, first ? from - 1 : 0, (line, start) => {
+      if (first) { first = false; return; }
+      if (start > at && (!t.uses.size || start > at + AHEAD)) return false;
+      const had = t.kept.length;
+      if (r.numbersAt !== undefined && start + line.length + 1 >= r.numbersAt) t.numbers = true;
+      take(t, line.toString("utf8"), [start, line.length]);
+      // Of the place's own line only the blocks before it; past it nothing is new, only how a tool went.
+      if (start < at) return;
+      for (const k of t.kept.splice(had)) {
+        if (start === at && blockOf(k.item.id) < block) t.kept.push(k);
+        else if (k.use) t.uses.delete(k.use);
+      }
+    });
+    if (t.kept.length > ITEMS_MAX || from === 0) return { page: t.kept.slice(-ITEMS_MAX), more: t.kept.length > ITEMS_MAX };
+  }
 }
 
 /** One line of the record, read by its place. */
@@ -461,7 +524,7 @@ export class Talks {
     let r = this.#readings.get(who.id);
     try {
       // Another conversation, another file, or a record shorter than what was read of it: from its start.
-      if (!r || r.session !== who.session || r.path !== rec.path || lstatSync(rec.path).size < r.offset) r = { session: who.session!, path: rec.path, offset: 0, kept: [], dropped: 0, skipped: 0, uses: new Map() };
+      if (!r || r.session !== who.session || r.path !== rec.path || lstatSync(rec.path).size < r.offset) r = { session: who.session!, path: rec.path, offset: 0, kept: [], dropped: 0, skipped: 0, uses: new Map(), old: new Map() };
       this.#readings.set(who.id, r);
       await readOn(r);
     } catch { this.#readings.delete(who.id); return { why: "unreadable" }; }
@@ -480,8 +543,26 @@ export class Talks {
       const fresh = since < 0 ? [] : r.kept.filter((k) => k.rev > since);
       // Nothing to go on from, or more since than is given at once: everything again (its last ITEMS_MAX).
       const reset = Boolean(after) && (since < 0 || fresh.length > ITEMS_MAX), all = since < 0 || reset;
-      const given = all ? r.kept.slice(-ITEMS_MAX) : fresh;
-      return { source: "claude", cursor: `${r.session}:${r.offset}`, reset, more: all && (r.dropped > 0 || r.kept.length > given.length), skipped: r.skipped, items: given.map((k) => ({ ...k.item })) };
+      const given = all ? r.kept.slice(-ITEMS_MAX) : fresh, more = all && (r.dropped > 0 || r.kept.length > given.length);
+      return { source: "claude", cursor: `${r.session}:${r.offset}`, reset, more, ...(more && given.length ? { before: placeOf(r.session, given[0]) } : {}), skipped: r.skipped, items: given.map((k) => ({ ...k.item })) };
+    });
+  }
+
+  /**
+   * The page of `who`'s conversation before a place in it (`place`: the `before` a reading or a page gave): its ITEMS_MAX items
+   * before that one, read from the record (see before()), back to the conversation's first. Undefined: the place is not one of
+   * the conversation as it is read now (another conversation, no record), or the record could not be read.
+   */
+  older(who: Whose, place: string): Promise<Older | undefined> {
+    return this.#one(who.id, async () => {
+      const r = await this.#reading(who), at = /^([0-9a-f-]{36}):(\d{1,15}):(\d{1,6})$/i.exec(place);
+      if ("why" in r || !at || at[1] !== r.session || Number(at[2]) >= r.offset) return undefined;
+      let found: Awaited<ReturnType<typeof before>>;
+      try { found = await before(r, Number(at[2]), Number(at[3])); } catch { return undefined; }
+      // Only where each is, and what kind: its words are not held a second time.
+      for (const k of found.page) { r.old.delete(k.item.id); r.old.set(k.item.id, { ...k, item: { id: k.item.id, kind: k.item.kind } as Item }); }
+      for (const id of r.old.keys()) { if (r.old.size <= OLD_MAX) break; r.old.delete(id); }
+      return { items: found.page.map((k) => ({ ...k.item })), more: found.more, ...(found.more ? { before: placeOf(r.session, found.page[0]) } : {}) };
     });
   }
 
@@ -494,7 +575,7 @@ export class Talks {
     return this.#one(who.id, async () => {
       const r = await this.#reading(who);
       if ("why" in r) return undefined;
-      const k = r.kept.find((x) => x.item.id === id);
+      const k = r.kept.find((x) => x.item.id === id) ?? r.old.get(id);
       if (!k) return undefined;
       let text: string | undefined;
       try {

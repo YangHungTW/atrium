@@ -1450,3 +1450,144 @@ test("what the office added after the user's words is left out of them by the le
   for (const [what, text] of Object.entries(hard)) { const at = performance.now(); fromOffice(text); assert.ok(performance.now() - at < 1000, `${what}: ${Math.round(performance.now() - at)} ms for a megabyte`); }
   assert.equal(fromOffice(hard["words of a megabyte"])!.text.length, N);
 });
+
+// ---- the page before a place in the conversation (Talks.older, GET /api/person/<id>/talk?before=) ----
+// A reading gives the last ITEMS_MAX and where its first is (`before`); the page before that is read from the record itself,
+// and so on back to the conversation's first thing, whatever is still kept in memory and whatever was made shorter on the way.
+/** A record of `count` requests, each the user's words, what was said with a tool used, the tool's result, and a last word; `more(i)`: lines put after request i. */
+function asked(count: number, more: (i: number) => string = () => "") {
+  let text = "";
+  const ids: string[] = [];
+  for (let i = 1; i <= count; i++) {
+    text += line("user", `第 ${i} 則`, `q-${i}`) + line("assistant", [{ type: "thinking", thinking: "…" }, { type: "text", text: `看第 ${i} 則` }, use(`u-${i}`, "Bash", { command: `echo ${i}` })], `a-${i}`)
+      + line("user", [result(`u-${i}`, `第 ${i} 則的結果`)], `r-${i}`) + line("assistant", [{ type: "text", text: `第 ${i} 則做完了` }], `d-${i}`);
+    ids.push(`q-${i}.0`, `a-${i}.1`, `a-${i}.2`, `d-${i}.0`);
+    const extra = more(i);
+    if (extra) { text += extra; ids.push(...[...extra.matchAll(/"uuid":"([^"]+)"/g)].map((m) => `${m[1]}.0`)); }
+  }
+  return { text, ids };
+}
+/** Every page from the newest back to the first: the reading's, then older() by each page's `before`. */
+async function pagedBack(talks: Talks, who: Whose) {
+  const first = await talks.read(who), pages: Item[][] = [first.items];
+  let before = first.before, more = first.more;
+  for (let i = 0; more && i < 100; i++) {
+    assert.ok(before, "a page with more before it says where it begins");
+    const page = (await talks.older(who, before))!;
+    assert.ok(page, `the page before ${before}`);
+    assert.ok(page.items.length > 0 && page.items.length <= ITEMS_MAX, `${page.items.length} items in a page`);
+    pages.unshift(page.items);
+    ({ before, more } = page);
+  }
+  assert.equal(before, undefined, "the first page says no place before it");
+  return { first, pages, all: pages.flat() };
+}
+
+test("300 requests and the conversation made shorter once: paged back from the newest page, every item to the very first comes once, in the record's order", async () => {
+  const { talks, who, path } = home();
+  // Made here: nothing in the repository has the shape of a key.
+  const key = `sk-${"k1v2".repeat(8)}`;
+  const { text, ids } = asked(300, (i) => (i === 150 ? line("user", "先前的摘要", "c-150", { isCompactSummary: true }) : i === 300 ? line("assistant", [{ type: "text", text: "一" }], "z-1") + line("assistant", [{ type: "text", text: "二" }], "z-2") : i === 3 ? line("user", `鑰匙是 ${key}`, "k-3") : ""));
+  writeFileSync(path, text);
+  const { first, pages, all } = await pagedBack(talks, who);
+  assert.equal(ids.length, 300 * 4 + 4);
+  assert.deepEqual([first.items.length, first.more, pages.length], [ITEMS_MAX, true, Math.ceil(ids.length / ITEMS_MAX)]);
+  assert.deepEqual(all.map((i) => i.id), ids, "all of them, none twice and none left out, oldest first");
+  assert.equal(new Set(all.map((i) => i.id)).size, ids.length);
+  assert.deepEqual([all[0].kind, (all[0] as any).text], ["you", "第 1 則"]);
+  // The newest page began in the middle of a line (its tool, not what was said with it): the page before ends with that line's first half.
+  assert.deepEqual([first.items[0].id, pages.at(-2)!.at(-1)!.id], ["a-251.2", "a-251.1"]);
+  assert.match(first.before!, new RegExp(`^${SID}:\\d+:2$`));
+  // Each is what a reading of it gives: the shorter-made place, a tool with how it went (its result is on a later line, also over a page's edge), keys out.
+  assert.deepEqual(all.filter((i) => i.kind === "compact").map((i) => i.id), ["c-150.0"]);
+  assert.deepEqual([...new Set(all.filter((i) => i.kind === "tool").map((i: any) => `${i.state} ${i.resultChars > 0}`))], ["ok true"]);
+  const whole = home();
+  writeFileSync(whole.path, asked(40).text);
+  const same = await whole.talks.read(whole.who);
+  assert.deepEqual(all.filter((i) => i.id !== "k-3.0").slice(0, 160).map(({ at: _at, ...i }) => i), same.items.map(({ at: _at, ...i }) => i), "field for field as a reading gives them");
+  assert.deepEqual([same.more, same.before], [false, undefined], "nothing before: no place given");
+  const kept = all.find((i) => i.id === "k-3.0") as any;
+  assert.equal(kept.text, "鑰匙是 ［已遮蔽］");
+  assert.ok(!JSON.stringify(all).includes(key));
+  // A part of an item that was paged in is given too, though it is not among what is kept; keys out of it as well.
+  assert.deepEqual(await talks.part(who, "a-2.2", "result"), { text: "第 2 則的結果" });
+  assert.deepEqual(await talks.part(who, "k-3.0", "text"), { text: "鑰匙是 ［已遮蔽］" });
+  // More is said meanwhile: the place given before still has the same page before it.
+  const second = pages.at(-2)!;
+  appendFileSync(path, line("user", "又一則", "q-301"));
+  assert.equal((await talks.read(who, first.cursor)).items.length, 1);
+  assert.deepEqual((await talks.older(who, first.before!))!.items, second);
+  // A place that is not of this conversation as it is now, or is no place: nothing.
+  for (const bad of ["", "x", `${SID}:0`, `${SID}:-1:0`, `${SID}:99999999999:0`, `ffffffff-1111-4222-8333-444444444444:10:0`, `${first.before} `, `${SID}:1e3:0`]) assert.equal(await talks.older(who, bad), undefined, JSON.stringify(bad));
+  assert.deepEqual(await talks.older(who, `${SID}:0:0`), { items: [], more: false }, "before the first thing there is nothing");
+  // A place in the middle of a line reads no worse than a line that is not understood.
+  assert.ok((await talks.older(who, `${SID}:${Number(first.before!.split(":")[1]) + 7}:0`))!.items.length > 0);
+  assert.equal(await home().talks.older(who, first.before!), undefined, "no record");
+});
+
+test("a record of 50 MB with a megabyte with no space in it: each page before a place is back within a second, and the hub goes on with its other work meanwhile", async () => {
+  const { talks, who, path } = home();
+  // Most of a real record is what was sent to the model: lines that are no part of the conversation.
+  const filler = `${JSON.stringify({ type: "attachment", blob: "x".repeat(170_000) })}\n`, N = 1_000_000;
+  writeFileSync(path, "");
+  for (let i = 0; i < 6; i++) appendFileSync(path, asked(50, (k) => (i === 2 && k === 1 ? line("user", "A1b2".repeat(N / 4), "mega") : "") + filler).text.replaceAll(/"uuid":"([a-z]+)-/g, `"uuid":"$1${i}-`).replaceAll(/"(id|tool_use_id)":"u-/g, `"$1":"u${i}-`));
+  const size = readFileSync(path).length;
+  assert.ok(size > 50_000_000, `${size} bytes`);
+  const first = await talks.read(who);
+  assert.equal(first.more, true);
+  // While pages are read: how long the hub's one thread was held at a stretch, and whether a second reading was answered.
+  let longest = 0, last = performance.now();
+  const beat = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 5);
+  const ids: string[] = first.items.map((i) => i.id);
+  let before = first.before, pages = 0, slowest = 0;
+  try {
+    while (before) {
+      const at = performance.now(), [page, other] = await Promise.all([talks.older(who, before), talks.read({ ...who, id: "e2" }, first.cursor)]);
+      slowest = Math.max(slowest, performance.now() - at);
+      assert.deepEqual(other.items, [], "another reading is answered meanwhile");
+      ids.unshift(...page!.items.map((i) => i.id));
+      before = page!.before; pages++;
+    }
+  } finally { clearInterval(beat); }
+  assert.ok(slowest < 1000, `${Math.round(slowest)} ms for the slowest page`);
+  assert.ok(longest < 500, `the hub's thread was held ${Math.round(longest)} ms at a stretch`);
+  assert.deepEqual([ids.length, new Set(ids).size, ids[0], pages], [6 * 200 + 1, 6 * 200 + 1, "q0-1.0", 6]);
+  assert.ok(ids.includes("mega.0"), "the megabyte is among them");
+});
+
+test("GET /api/person/<id>/talk?before=: the page before a place for who is signed in, keys out; 401 and nothing of it for who is not; 409 for a place that is not the conversation's; /api/state answers meanwhile", async (t) => {
+  const dir = tmp("atrium-talk-older-"), root = join(dir, "home"), login = new Login(join(dir, "login.json")), hosts = new Set<string>(), store = new Store(":memory:");
+  const hub = new Hub({ store, projectsRoot: dir, postsRoot: join(dir, "posts"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", claudeHome: root, createAdapter: (p) => new FakeAdapter(p) });
+  login.setPassword("test-password-1");
+  const server = createHubHttpServer({ hub, login, uploads: new Uploads({ dir: join(dir, "uploads"), store }), hosts, hubUrl: "http://127.0.0.1:0" });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  t.after(() => new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); }));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  hosts.add(base.slice(7));
+  const signed = await fetch(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ password: "test-password-1" }) });
+  const cookie = signed.headers.getSetCookie().map((c) => c.split(";")[0]).join("; "), get = (path: string, as = cookie) => fetch(base + path, { headers: as ? { cookie: as } : {} });
+  const sora = await hub.hire({ platform: "claude", cwd: dir, name: "Sora" });
+  hub.heardSession(sora.id, SID);
+  const key = `sk-${"k1v2".repeat(8)}`, record = join(root, ".claude", "projects", "-made-up");
+  mkdirSync(record, { recursive: true });
+  writeFileSync(join(record, `${SID}.jsonl`), line("user", `鑰匙是 ${key}`, "k-0") + asked(60).text);
+  const url = `/api/person/${sora.id}/talk`, first = await (await get(url)).json();
+  assert.deepEqual([first.items.length, first.more, typeof first.before], [ITEMS_MAX, true, "string"]);
+  const place = `?before=${encodeURIComponent(first.before)}`;
+  // Not signed in, or with a session that is none: nothing of the conversation.
+  for (const as of ["", "atrium_session=not-a-session"]) {
+    const r = await get(url + place, as), body = await r.text();
+    assert.equal(r.status, 401, as);
+    assert.ok(!body.includes("第 1 則") && !body.includes("鑰匙") && !body.includes("items"), body);
+  }
+  const [page, state] = await Promise.all([get(url + place), get("/api/state")]);
+  assert.deepEqual([page.status, state.status], [200, 200]);
+  const older = await page.json();
+  assert.deepEqual([older.older, older.more, older.before, older.items.length, older.items[0], older.items[1].text], [true, false, undefined, 41, { id: "k-0.0", at: older.items[0].at, kind: "you", text: "鑰匙是 ［已遮蔽］" }, "第 1 則"]);
+  assert.ok(!JSON.stringify(older).includes(key));
+  assert.deepEqual([...older.items, ...first.items].map((i: Item) => i.id), ["k-0.0", ...asked(60).ids]);
+  // A place of another conversation, or none: 409, and the conversation itself is read as before.
+  for (const bad of [`ffffffff-1111-4222-8333-444444444444:10:0`, "nowhere"]) assert.equal((await get(`${url}?before=${encodeURIComponent(bad)}`)).status, 409, bad);
+  assert.equal((await get(`/api/person/nobody/talk${place}`)).status, 404);
+  assert.deepEqual((await (await get(`${url}?after=${encodeURIComponent(first.cursor)}`)).json()).items, []);
+});

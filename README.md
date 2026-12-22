@@ -166,7 +166,12 @@ The office's page is being written again in React, a part at a time, beside the 
     skipped, items }`. `source` is `"claude"`, or `"none"` with `why`: `platform` (not on Claude
     Code), `no-session`, `no-file`, `unreadable`; the page then shows what the hub itself kept
     (`/api/person/<id>`). With `after`, only what is new or changed since; `reset` says to start
-    over. `skipped` counts lines that were not understood.
+    over. `skipped` counts lines that were not understood. With `more`, `before` says where the
+    first item given is in the record.
+  - `GET /api/person/<id>/talk?before=<that place>` answers `{ older: true, items, more, before? }`:
+    the 200 items before that one, read from the record itself (only the stretch before the place,
+    not the whole file), back to the conversation's first thing, also what came before it was made
+    shorter. 409 when the place is not of the conversation as it is now. On /app2, 看更早的對話.
   - `GET /api/person/<id>/talk/part?item=<id>&what=text|note|result` answers `{ text, cut? }`
     (at most 100,000 characters): a long text in full, the office's notes around a message, a
     tool's result. These are not sent, nor kept in memory, until asked for.

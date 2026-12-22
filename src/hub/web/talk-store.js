@@ -6,8 +6,13 @@
 import { useEffect, useMemo, useSyncExternalStore } from "./lib.js";
 
 export const EVERY = 2000;
-/** Before the hub has answered. `source`: null (not read yet), "claude" (read), "none" (no record: `why`). `gaps`: the ids of the items before which some of the conversation is not held (joined). */
-export const NO_TALK = Object.freeze({ source: null, why: null, items: [], more: false, skipped: 0, parts: Object.freeze({}), summary: null, error: null, signIn: false, gone: false, gaps: Object.freeze([]) });
+/**
+ * Before the hub has answered. `source`: null (not read yet), "claude" (read), "none" (no record: `why`). `gaps`: the ids of the items before which some of the conversation is not held (joined).
+ * Of the conversation's earlier pages (older()). `before`: where the first item held is in the record, as the office gave it (null:
+ * it gave none, as an office not yet restarted does, so no earlier page can be asked for). `older`: { loading } while one is read,
+ * { error } when it could not be, with why and what to do. `whole`: read back to the conversation's very first thing.
+ */
+export const NO_TALK = Object.freeze({ source: null, why: null, items: [], more: false, skipped: 0, parts: Object.freeze({}), summary: null, error: null, signIn: false, gone: false, gaps: Object.freeze([]), before: null, older: null, whole: false });
 /** The name, in `parts`, of what came of looking for where a message arrived (find): { loading } while asked, { error } when it could not be gone to. */
 export const LINK = "link";
 /** The name of one part of one item, in `parts`. */
@@ -53,7 +58,7 @@ export class TalkStore {
           // Told to begin again with things on the page: they stay, and what is read now is joined to them.
           const fresh = !this.#cursor || (t.reset && !this.#now.items.length);
           this.#cursor = t.cursor;
-          if (fresh) Object.assign(patch, { items: t.items, more: !!t.more, summary: null, gaps: NO_TALK.gaps });
+          if (fresh) Object.assign(patch, { items: t.items, more: !!t.more, summary: null, gaps: NO_TALK.gaps, before: typeof t.before === "string" ? t.before : null, older: null, whole: false });
           else if (t.reset) {
             const { items, gap } = joined(this.#now.items, t.items);
             Object.assign(patch, { items, summary: null }, gap ? { gaps: Object.freeze([...this.#now.gaps, gap]) } : {});
@@ -67,6 +72,28 @@ export class TalkStore {
         this.#set(patch);
       } catch { this.#set({ error: "連不到 hub" }); }
     })().finally(() => { this.#asking = null; }));
+  }
+
+  /**
+   * The page before the first item held (GET …/talk?before=): put before what is held, each item once, and nothing held changes.
+   * One at a time; nothing is asked without a place to ask from. When it cannot be read, `older.error` says why and what to do.
+   */
+  async older() {
+    const place = this.#now.before, said = (error) => this.#set({ older: Object.freeze({ error }) });
+    if (!place || this.#now.older?.loading) return;
+    this.#set({ older: Object.freeze({ loading: true }) });
+    try {
+      const r = await this.#win.fetch(this.#url(`/talk?before=${encodeURIComponent(place)}`));
+      if (r.status === 401) { this.#set({ signIn: true }); return said("這個瀏覽器還沒有登入，讀不到更早的對話。登入後再按一次。"); }
+      if (r.status === 404) return said("讀不到更早的對話：對方已經不在辦公室了。");
+      if (r.status === 409) return said("讀不到更早的對話：對話已經換了一場，或紀錄檔被清掉了。重新整理這一頁再看。");
+      if (!r.ok) throw new Error();
+      const t = await r.json();
+      // An office that does not know the question answers with the newest page: nothing of it is put in.
+      if (t.older !== true || !Array.isArray(t.items)) return said("辦公室還沒有重開，還不能看更早的對話。重開之後再按一次。");
+      const have = new Set(this.#now.items.map((x) => x.id)), more = !!t.more && typeof t.before === "string";
+      this.#set({ items: [...t.items.filter((x) => !have.has(x.id)), ...this.#now.items], more, before: more ? t.before : null, whole: !more, older: null });
+    } catch { said("讀不到更早的對話：連不到辦公室。再按一次。"); }
   }
 
   /**

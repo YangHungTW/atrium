@@ -410,3 +410,83 @@ test("5,000 at once, and one of a megabyte with no space in it: joined well with
   assert.deepEqual([store.now.items.length, store.now.gaps], [10_001, ["u6001.0"]]);
   assert.ok(all < 1000, `the store in ${all} ms`);
 });
+
+// ---- the pages before what is held (TalkStore.older, GET …/talk?before=) ----
+test("看更早的對話: the page before is put before what is held, each item once, back to the first; while it is read and when it cannot be, the row says so and can be pressed again", async () => {
+  const OLDER = /<button type="button" class="btn sm">看更早的對話<\/button>/, NOTE = /更早的對話沒有顯示，只有最近的 (\d+) 則。/;
+  // An office that gives no place (one not yet restarted): the line as it was, and no button; asked, nothing is fetched.
+  const old = fakeWin(() => ({ status: 200, body: { source: "claude", cursor: "s:950", reset: false, more: true, skipped: 0, items: range(751, 950) } })), was = new TalkStore(old, "sora");
+  await was.load();
+  assert.deepEqual([was.now.before, was.now.older, was.now.whole], [null, null, false]);
+  assert.match(view(was.now), NOTE);
+  assert.doesNotMatch(view(was.now), /看更早的對話|已經是最早/);
+  await was.older();
+  assert.deepEqual(old.asked, ["/api/person/sora/talk"]);
+
+  let page: { status: number; body?: object } = { status: 200, body: { older: true, more: true, before: "s:300:1", items: range(551, 750) } }, wait: Promise<void> | null = null;
+  const win = fakeWin((path) => (path.includes("before=") ? page : { status: 200, body: { source: "claude", cursor: "s:950", reset: false, more: true, before: "s:700:0", skipped: 0, items: range(751, 950) } }));
+  const fetch = win.fetch;
+  win.fetch = async (path: string) => { if (wait && path.includes("before=")) await wait; return fetch(path); };
+  const store = new TalkStore(win, "so ra");
+  await store.load();
+  const held = store.now.items;
+  assert.deepEqual([store.now.before, NOTE.exec(view(store.now))?.[1]], ["s:700:0", "200"]);
+  assert.match(view(store.now), OLDER);
+  // While it is read: said so, the button cannot be pressed, and a second press asks nothing more.
+  let let_go = () => {};
+  wait = new Promise((r) => { let_go = r; });
+  const asking = store.older();
+  assert.deepEqual(store.now.older, { loading: true });
+  assert.match(view(store.now), /<button type="button" class="btn sm" disabled="" aria-busy="true">讀取更早的對話中…<\/button>/);
+  await store.older();
+  let_go(); wait = null;
+  await asking;
+  assert.deepEqual(win.asked.filter((p) => p.includes("before=")), ["/api/person/so%20ra/talk?before=s%3A700%3A0"]);
+  assert.deepEqual([store.now.items.length, store.now.items[0].id, store.now.more, store.now.before, store.now.older, store.now.whole], [400, "u551.0", true, "s:300:1", null, false]);
+  held.forEach((x: object, i: number) => assert.equal(store.now.items[200 + i], x, "what was held is the very same, after the page"));
+  assert.equal(NOTE.exec(view(store.now))?.[1], "400");
+  // What is new meanwhile goes last as ever, and the place to ask from stays.
+  const fresh = said(951);
+  win.fetch = async (path: string) => (path.includes("after=") ? { status: 200, ok: true, json: async () => ({ source: "claude", cursor: "s:951", reset: false, more: false, skipped: 0, items: [fresh] }) } : fetch(path));
+  await store.load();
+  assert.deepEqual([store.now.items.length, store.now.items.at(-1), store.now.more, store.now.before], [401, fresh, true, "s:300:1"]);
+  // It cannot be read: why and what to do, beside the button, which can be pressed again; nothing held changes.
+  const why: [number, object | undefined, RegExp][] = [
+    [500, undefined, /讀不到更早的對話：連不到辦公室。再按一次。/], [401, undefined, /這個瀏覽器還沒有登入，讀不到更早的對話。登入後再按一次。/], [404, undefined, /讀不到更早的對話：對方已經不在辦公室了。/],
+    [409, undefined, /讀不到更早的對話：對話已經換了一場，或紀錄檔被清掉了。重新整理這一頁再看。/], [200, { source: "claude", cursor: "s:951", reset: false, more: true, skipped: 0, items: range(752, 951) }, /辦公室還沒有重開，還不能看更早的對話。重開之後再按一次。/],
+  ];
+  for (const [status, body, says] of why) {
+    page = { status, body };
+    await store.older();
+    assert.match(store.now.older.error, says);
+    const drawn = view({ ...store.now, signIn: false });
+    assert.match(drawn, OLDER);
+    assert.match(drawn, new RegExp(`<span role="alert">${says.source}</span>`));
+    assert.deepEqual([store.now.items.length, store.now.before, store.now.whole], [401, "s:300:1", false], String(status));
+    assert.ok(!/hub/i.test(store.now.older.error), "said in the page's own words");
+  }
+  // Told 401, the page knows it is signed out, as when the conversation itself is: the next reading that is answered says otherwise.
+  assert.equal(store.now.signIn, true);
+  await store.load();
+  assert.deepEqual([store.now.signIn, store.now.items.length], [false, 401]);
+  // A page that overlaps what is held (the place moved meanwhile): each item once. And the last page: no button, a line says it is the first.
+  page = { status: 200, body: { older: true, more: false, items: range(1, 560) } };
+  await store.older();
+  assert.deepEqual([store.now.items.length, new Set(store.now.items.map((x: any) => x.id)).size, store.now.items[0].id, store.now.more, store.now.before, store.now.older, store.now.whole], [951, 951, "u1.0", false, null, null, true]);
+  const whole = view(store.now);
+  assert.match(whole, /<div class="talk-note">已經是最早的對話了。<\/div>/);
+  assert.doesNotMatch(whole, /看更早的對話|更早的對話沒有顯示/);
+  assert.ok(whole.indexOf("已經是最早的對話了。") < whole.indexOf("第 1 則"), "above the first thing");
+  const before = win.asked.length;
+  await store.older();
+  assert.equal(win.asked.length, before, "nothing more to ask for");
+  // The office says to begin again while earlier pages are held (k1): they stay, and so does where to ask from.
+  page = { status: 200, body: { older: true, more: true, before: "s:300:1", items: range(551, 750) } };
+  const other = new TalkStore(win, "sora");
+  win.fetch = fetch;
+  await other.load();
+  await other.older();
+  win.fetch = async () => ({ status: 200, ok: true, json: async () => ({ source: "claude", cursor: "s:2000", reset: true, more: true, before: "s:1800:0", skipped: 0, items: range(1500, 1699) }) });
+  await other.load();
+  assert.deepEqual([other.now.items.length, other.now.items[0].id, other.now.before, other.now.gaps], [600, "u551.0", "s:300:1", ["u1500.0"]]);
+});

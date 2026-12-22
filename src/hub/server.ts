@@ -1088,6 +1088,12 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (talk) {
         const id = decodeURIComponent(talk[1]);
         if (!hub.snapshot().employees.some((e) => e.id === id)) return json(res, 404, { error: "they are not in the office any more" });
+        // ?before=: the page before a place in it (what a reading gave as `before`), and no reading of what is new.
+        const before = talk[2] ? null : url.searchParams.get("before");
+        if (before) {
+          const older = await hub.talkOlder(id, before);
+          return older ? json(res, 200, { older: true, ...older }) : json(res, 409, { error: "that place is not in the conversation as it is now" });
+        }
         if (!talk[2]) return json(res, 200, await hub.talk(id, url.searchParams.get("after") || undefined));
         const what = url.searchParams.get("what") ?? "";
         if (what !== "text" && what !== "note" && what !== "result") return json(res, 400, { error: "what is one of text, note, result" });

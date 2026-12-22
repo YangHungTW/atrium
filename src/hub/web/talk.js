@@ -38,7 +38,7 @@ function Summary({ summary, name }) {
 
 /**
  * The panel, drawn from what it is given (a test draws it in node). `person`: a member of the board.
- * `talk`: the store's snapshot. `on`: { part(id, what), retry() }. `at`: the place in the old page.
+ * `talk`: the store's snapshot. `on`: { part(id, what), retry(), older() }. `at`: the place in the old page.
  * `box`, `scrolled`: the list's own scrolling (Talk's): what is below it, the box that speaks to them, stays in sight.
  * `say`: { rows, on, give }: what was said and is not in the conversation yet (the store's rows), and what the box and those rows do (say.js).
  * With "links" in MOVED: `on.jump(id, ref, name)` a card's way to its message where it arrived; `mark`: { item } the item come to
@@ -64,6 +64,11 @@ export function TalkView({ person, talk, on = {}, at = "board", box, scrolled, s
       <b>讀不到完整對話</b><span>${whyNone(talk.why, person)}</span><span>下面是 hub 自己記下的摘要。</span>${old}
     </div><${Summary} summary=${talk.summary} name=${name} />` : null}
     ${talk.source === "claude" && talk.more ? html`<div class="talk-note">更早的對話沒有顯示，只有最近的 ${talk.items.length} 則。</div>` : null}
+    ${talk.source === "claude" && talk.more && talk.before ? html`<div class="talk-older">
+      <button type="button" class="btn sm" disabled=${!!talk.older?.loading} aria-busy=${talk.older?.loading ? "true" : null} onClick=${on.older}>${talk.older?.loading ? "讀取更早的對話中…" : "看更早的對話"}</button>
+      ${talk.older?.error ? html`<span role="alert">${talk.older.error}</span>` : null}
+    </div>` : null}
+    ${talk.source === "claude" && talk.whole ? html`<div class="talk-note">已經是最早的對話了。</div>` : null}
     ${talk.source === "claude" && talk.skipped ? html`<div class="talk-note">有 ${talk.skipped} 行看不懂，已經略過。</div>` : null}
     ${talk.source === "claude" && !talk.items.length ? html`<div class="talk-note">這場對話還沒有內容。</div>` : null}
     ${come && !there ? html`<div class="talk-note" role="status">要看的那一則在 ${name} 的對話裡，但不在目前讀到的範圍（太舊，或還沒寫進紀錄）。</div>` : null}
@@ -86,10 +91,10 @@ export function Talk({ person, at, jump, mark = null }) {
   const [talk, store] = useTalk(person.id);
   const sayStore = useMemo(() => new SayStore(globalThis, person.id, { name: person.name }), [person.id]);
   const said = useSyncExternalStore(sayStore.subscribe, sayStore.snapshot, sayStore.snapshot);
-  const box = useRef(null), stuck = useRef(true), give = useRef(null), read = useRef(talk);
+  const box = useRef(null), stuck = useRef(true), give = useRef(null), read = useRef(talk), far = useRef(0), top = useRef(null);
   read.current = talk;
   const scrolled = useCallback((e) => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR; }, []);
-  const part = useCallback((id, what) => void store.part(id, what), [store]), retry = useCallback(() => void store.retry(), [store]);
+  const part = useCallback((id, what) => void store.part(id, what), [store]), retry = useCallback(() => void store.retry(), [store]), older = useCallback(() => void store.older(), [store]);
   // A card's way to its message: the hub is asked where it arrived, and the page goes there; when it cannot, the card says why.
   const go = useCallback(async (id, ref, name) => {
     const found = await store.find(id, ref, name, whyNoLink);
@@ -119,6 +124,16 @@ export function Talk({ person, at, jump, mark = null }) {
   useEffect(() => { const list = listOf(talk); if (list) sayStore.settle(list); }, [talk, sayStore]);
   // More was said: followed only by a reader who was at the bottom. One who scrolled up stays where they read, whoever spoke.
   useLayoutEffect(() => { const el = box.current; if (el && stuck.current) el.scrollTop = el.scrollHeight; }, [talk.items, talk.summary, said.rows]);
+  // An earlier page put before the first item: what was read stays where it was on the screen (as far from the list's end as before).
+  // How far that is, is measured at each drawing, after the above: so it is known as it was before the next one.
+  useLayoutEffect(() => {
+    const el = box.current, first = talk.items[0]?.id ?? null;
+    if (el) {
+      if (top.current && first !== top.current && !stuck.current) el.scrollTop = el.scrollHeight - far.current;
+      far.current = el.scrollHeight - el.scrollTop;
+    }
+    top.current = first;
+  });
   // Come here from another's card: once that item is on the page it is brought into sight, once; the reader's place is theirs again after.
   useLayoutEffect(() => {
     if (!mark || shown.current === mark) return;
@@ -137,5 +152,5 @@ export function Talk({ person, at, jump, mark = null }) {
     vv.addEventListener("resize", keep);
     return () => vv.removeEventListener("resize", keep);
   }, []);
-  return html`<${TalkView} person=${person} talk=${talk} on=${{ part, retry, jump: go }} at=${at} box=${box} scrolled=${scrolled} say=${{ rows: said.rows, on: sayOn, give }} mark=${mark} />`;
+  return html`<${TalkView} person=${person} talk=${talk} on=${{ part, retry, older, jump: go }} at=${at} box=${box} scrolled=${scrolled} say=${{ rows: said.rows, on: sayOn, give }} mark=${mark} />`;
 }

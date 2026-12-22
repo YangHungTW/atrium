@@ -5,7 +5,7 @@
 // The old page has no such part: these run on /app2 alone. Things are found by what a person is told.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { office, browser, signIn, go, hasRead, until, soon, noSideways, floorOf, focusOf } from "./e2e.ts";
+import { office, browser, signIn, go, hasRead, until, soon, frames, noSideways, floorOf, focusOf } from "./e2e.ts";
 
 const WIDTHS = [[1440, 900, false], [390, 844, true]] as const;
 /** A page of its own, signed in (or not), that keeps what goes wrong on it. */
@@ -396,6 +396,94 @@ test("/app2, more said at once than the office gives (1440 and 390): what was on
           const again = talkOf(page, "Sora");
           await again.getByText(/^更早的對話沒有顯示，只有最近的 200 則。$/).waitFor();
           assert.equal(await again.getByText(GAP).count(), 0);
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2, a conversation of 60 requests loaded again (1440 and 390): 看更早的對話 puts the page before on top with what was read staying where it was, back to the first thing said; an office that gives no place has only the line; a reading that fails says why beside the button", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const { o, rec } = await team();
+  const NOTE = /^更早的對話沒有顯示，只有最近的 \d+ 則。$/, FIRST = "第 1 則要求：先數大箱子。";
+  // 60 requests, each the user's words, what was said with a tool, its result and a last word: more than the office gives at once.
+  for (let i = 1; i <= 60; i++) rec.add(
+    rec.line("user", i === 1 ? FIRST : `第 ${i} 則要求。`),
+    rec.line("assistant", [{ type: "text", text: `看第 ${i} 則。` }, { type: "tool_use", id: `req-${i}`, name: "Bash", input: { command: `echo ${i}` } }]),
+    rec.line("user", [{ type: "tool_result", tool_use_id: `req-${i}`, content: `第 ${i} 則的結果` }]),
+    rec.line("assistant", [{ type: "text", text: `第 ${i} 則做完了。` }]),
+  );
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await open(b, o, width, height, { phone });
+        const person = async () => {
+          const unfold = floorOf(page).getByRole("button", { name: /展開/ });
+          if (await unfold.count()) await unfold.first().click();
+          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          await talkOf(page, "Sora").getByText(NOTE).waitFor();
+          return talkOf(page, "Sora");
+        };
+        try {
+          // An office that was not restarted answers as before, with no place to ask from: the line as it was, no button, nothing wrong.
+          const asIs = "**/api/person/*/talk";
+          await page.route(asIs, async (route: any) => { const r = await route.fetch(), body = await r.json(); delete body.before; await route.fulfill({ response: r, json: body }); });
+          await floor(page, o);
+          let log = await person();
+          assert.equal(await log.getByRole("button", { name: "看更早的對話" }).count(), 0, "no button without a place to ask from");
+          assert.equal(await log.getByText(FIRST).count(), 0);
+          assert.deepEqual(errors, []);
+          await page.unroute(asIs);
+          // Loaded again: the last 200, and the button under the line.
+          await page.reload();
+          await hasRead(page);
+          log = await person();
+          const older = log.getByRole("button", { name: "看更早的對話" });
+          await older.waitFor();
+          // (Of each request three are articles; its tool is a line.)
+          assert.equal(await log.getByRole("article").count(), 150);
+          assert.equal(await log.getByText(FIRST).count(), 0, "the first thing said is not on the page yet");
+          await scrollTo(log, 0);
+          // At 390 the panel slides in: where things are is measured once it has come to rest.
+          let tap = (await older.boundingBox())!;
+          await soon(async () => { await frames(page); const now = (await older.boundingBox())!, rests = now.y === tap.y; tap = now; return rests; }, "the panel has not come to rest");
+          assert.ok(tap.height >= (phone ? 44 : 24) && tap.x >= 0 && tap.x + tap.width <= width, JSON.stringify(tap));
+          // What is read now: the first item on the page, and where on the screen it is.
+          // (The node itself is held: "the first article" is another one once a page is put before it.)
+          const top = (await log.getByRole("article").first().elementHandle())!, words = await top.innerText(), was = (await top.boundingBox())!;
+          // The reading fails: why and what to do, beside the button, in sight; nothing on the page changed.
+          await page.route("**/talk?before=*", (route: any) => route.abort());
+          await older.click();
+          const why = log.getByRole("alert").filter({ hasText: "讀不到更早的對話：連不到辦公室。再按一次。" });
+          await why.waitFor();
+          const said = (await why.boundingBox())!;
+          assert.ok(said.y >= 0 && said.y + said.height <= height && said.x >= 0 && said.x + said.width <= width, JSON.stringify(said));
+          assert.equal(await log.getByRole("article").count(), 150);
+          assert.ok(await older.isEnabled(), "it can be pressed again");
+          await page.unroute("**/talk?before=*");
+          const failed = errors.splice(0);
+          assert.ok(failed.every((e) => /ERR_FAILED|Failed to load resource/.test(e)), failed.join("\n"));
+          // Pressed again it is read: the page before is on top, and what was read is where it was.
+          await older.click();
+          await log.getByText(FIRST).waitFor({ state: "attached", timeout: 5_000 });
+          await log.getByText("已經是最早的對話了。").waitFor();
+          const now = (await top.boundingBox())!;
+          assert.ok(Math.abs(now.y - was.y) <= 2, `the item read moved from ${was.y} to ${now.y}`);
+          assert.deepEqual(await top.evaluate((e: Element) => [e.isConnected, (e as HTMLElement).innerText]), [true, words], "the very node that was read, still on the page");
+          assert.ok((await scroll(log)).top > 500, "the earlier page is above, not in place of what was read");
+          assert.equal(await older.count(), 0, "nothing earlier to ask for");
+          assert.equal(await log.getByText(NOTE).count(), 0);
+          assert.equal(await log.getByRole("alert").count(), 0);
+          // All of it, once each, in the record's order: what the made-up team said before (15 articles), then the 60 requests.
+          const all = await log.getByRole("article").allInnerTexts();
+          assert.equal(all.length, 15 + 60 * 3, "everything in the record");
+          const asked = all.map((x) => /第 (\d+) 則要求/.exec(x)?.[1]).filter(Boolean).map(Number);
+          assert.deepEqual(asked, Array.from({ length: 60 }, (_, i) => i + 1));
+          assert.deepEqual(await log.getByText(FIRST, { exact: true }).count(), 1);
+          await scrollTo(log, 0);
+          assert.ok(await noSideways(page));
           assert.deepEqual(errors, []);
         } finally { await ctx.close(); }
       });
