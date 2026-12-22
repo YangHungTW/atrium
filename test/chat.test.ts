@@ -104,3 +104,33 @@ test("what was dealt with can be taken back: did:<id> only, and nothing else rea
   hub.markRead(["did:t1", "t1", "said:5"]);
   assert.deepEqual(hub.markUndone(["did:t1", "t1", "said:5"]), ["t1", "said:5"]);
 });
+
+// ---- what was said in words: the newest 5,000 of the whole office ------------------------------
+test("5,001 things said: 5,000 are kept, in the hub and in its database, without the oldest; opened again they are the same, in order; a database of 300 from before keeps its 300", async () => {
+  const path = join(tmp(), "atrium.sqlite");
+  const store = new Store(path), hub = hubOn(store);
+  const who = await hub.hire({ platform: "claude", role: "worker", name: "Vera", cwd: tmp() });
+  for (let i = 0; i <= 5000; i++) await hub.say(who.id, `said ${i}`);
+  const kept = hub.snapshot().said.map((s) => s.text);
+  assert.deepEqual([kept.length, kept[0], kept.at(-1)], [5000, "said 1", "said 5000"], "in the hub: the first one said is gone");
+  assert.deepEqual(store.listSaid().map((s) => s.text), kept, "in the database the same");
+  await hub.shutdown();
+  store.close();
+  const again = new Store(path), opened = hubOn(again);
+  assert.deepEqual(opened.snapshot().said.map((s) => s.text), kept, "opened again: 5,000, in the order they were said");
+  assert.ok(opened.snapshot().said.every((s, i, all) => i === 0 || s.at >= all[i - 1].at), "oldest first");
+  await opened.shutdown();
+  again.close();
+
+  // A database written while 300 were kept: all 300 are there when a hub of now opens it, and the next thing said drops none.
+  const old = join(tmp(), "atrium.sqlite"), before = new Store(old);
+  for (let i = 1; i <= 300; i++) before.saveSaid({ employeeId: "gone", text: `old ${i}`, at: i, toUser: true }, 300);
+  before.close();
+  const from = new Store(old), started = hubOn(from);
+  assert.deepEqual(started.snapshot().said.map((s) => s.text), Array.from({ length: 300 }, (_, i) => `old ${i + 1}`));
+  const vera = await started.hire({ platform: "claude", role: "worker", name: "Vera", cwd: tmp() });
+  await started.say(vera.id, "one more");
+  assert.deepEqual([from.listSaid().length, from.listSaid()[0].text, from.listSaid().at(-1)!.text], [301, "old 1", "one more"]);
+  await started.shutdown();
+  from.close();
+});

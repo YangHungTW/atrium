@@ -47,6 +47,15 @@ test("the last 100 turns unless more are asked for, 1000 at most; what is asked 
   assert.match(readFileSync(new URL("../src/hub/server.ts", import.meta.url), "utf8"), /return jsonTagged\(req, res, turnsWith\(s, id, keepOf\(url\.searchParams\.get\("turns"\)\)\)\);/);
 });
 
+test("with 5,000 things said in the office, 300 of them one person's, their conversation is read within 50 ms", () => {
+  const said = Array.from({ length: 5000 }, (_, i) => ({ employeeId: i % 50 < 3 ? "v" : `other${i % 7}`, at: i, text: `第 ${i} 則：${"說了一些話。".repeat(60)}`, toUser: true }));
+  assert.equal(said.filter((s) => s.employeeId === "v").length, 300);
+  turnsWith({ tasks: [], said } as never, "v"); // once before the clock: the first call also pays for the code being made ready
+  const began = performance.now(), got = turnsWith({ tasks: [], said } as never, "v", 1000), took = performance.now() - began;
+  assert.deepEqual([got.turns.length, got.more, got.turns[0].at, got.turns.at(-1)!.at], [300, false, 0, 4952]);
+  assert.ok(took < 50, `read in ${took.toFixed(1)} ms`);
+});
+
 test("what they are doing now is the last of what their program says since they were last spoken to", () => {
   assert.deepEqual(doingNow("> before\n\n● Old step\n\n> 看一下\n\n● Explored 5 files\n● Called 1 MCP tool\n", "agy"), ["Explored 5 files", "Called 1 MCP tool"]);
   assert.deepEqual(doingNow("", "agy"), []);
