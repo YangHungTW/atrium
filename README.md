@@ -196,15 +196,16 @@ The office's page is being written again in React, a part at a time, beside the 
 
 ### The old page, changed where the conversation was lost
 
-The old page (`/app1`) is left as it is but for six things, each a commit of its own, about what
+The old page (`/app1`) is left as it is but for seven things, each a commit of its own, about what
 the user said being pushed away or out of sight and how much of a conversation is kept:
 
 - **o1, in the order things were said** (`ui/talk.js`, `fold()`): the front desk's conversation
   stands in the order the user spoke; what a request leads to (answers, what was passed on, who is
   at work) stays under that sentence. Before, a request with a newer answer moved to the end and
   pushed what was just said up. **What it costs:** a new answer to an earlier request no longer
-  comes to the end of the conversation, so it may arrive out of sight; it still shows under 回報
-  and 待辦, and nothing else points to it.
+  comes to the end of the conversation: it stands under its own sentence, maybe out of sight.
+  回報 and 待辦 do not list it (回報 lists what routines brought; 待辦 has it only when the answer
+  itself asks something of the user). What tells of it is o7's row in the conversation.
 - **o2, 更早的對話 remembered** (`app.html`): how many requests were turned up is kept for the tab
   (`sessionStorage`, `atrium.chat.shown`), so a reload or closing a panel does not go back to 30;
   what the front desk passed to a team is not counted among them.
@@ -217,6 +218,11 @@ the user said being pushed away or out of sight and how much of a conversation i
   several things under one request is one line (處理中…　另有 N 件排隊); more room above what the
   user says. **What it costs:** after a long answer the page is not at its end, so the newest
   lines are a press of ↓ 最新 away; once pressed it stays at the end.
+- **o7, 較早的要求有新回答** (`app.html`): when an answer, or something asked of the user, comes to
+  a request that is not the last one and is not in sight, a row over the conversation's lower
+  left corner says so (較早的要求有 N 則新回答 for more than one); pressed, it goes to the first of
+  them, and it is gone once each has been in sight. New is what came since the page was loaded:
+  nothing is kept, so a reload clears it. The last request's own answer is o6's, not this row's.
 - **o4, a person's conversation, 100 turns** (`person.ts`, `server.ts`, `app.html`): `GET
   /api/person/<id>` gives the last 100 turns (40 before), `?turns=` up to 1,000; the panel has 更早
   at its top, a hundred more each press. Needs a restart of the hub.
@@ -226,13 +232,13 @@ the user said being pushed away or out of sight and how much of a conversation i
 
 Taking them back, with `git revert`:
 
-- What the page shows only (o1, o2, o3, o6): in the order o6, o3, o2, o1 (they change the same
+- What the page shows only (o1, o2, o3, o6, o7): in the order o7, o6, o3, o2, o1 (they change the same
   lines of `ui/talk.js` and `app.html`); a reload of the page is enough, no restart.
 - o4: revert, then restart the hub once.
 - o5: seldom needed, keeping 5,000 harms nothing. **Back up the database first** (the hub's
   `atrium.sqlite`): with 300 again, the first thing said after the restart deletes all but the
   newest 300, and what is deleted cannot be brought back.
-- All of them: o5, o4, o6, o3, o2, o1, then one restart.
+- All of them: o7, o5, o4, o6, o3, o2, o1, then one restart.
 
 ### A person's whole conversation
 

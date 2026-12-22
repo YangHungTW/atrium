@@ -314,6 +314,9 @@ svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start
 /* 最新: over the conversation's lower right corner while its end is out of sight; it takes no room of its own (so the end is where it was). */
 .chat > .tolatest { position: sticky; bottom: 0; height: 0; align-self: flex-end; flex: none; margin-top: -12px; }
 .chat > .tolatest .btn { position: absolute; right: 0; bottom: 8px; min-height: 44px; white-space: nowrap; box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
+/* 較早的要求有新回答: beside 最新, over the lower left corner, while an answer that came to an earlier request has not been in sight. No room of its own either. */
+.chat > .tonews { position: sticky; bottom: 0; height: 0; align-self: flex-start; flex: none; margin-top: -12px; }
+.chat > .tonews .btn { position: absolute; left: 0; bottom: 8px; min-height: 44px; white-space: nowrap; box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
 .msg .bub { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .msg.me .bub { background: var(--card2); }
 .msg .bub .txt { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
@@ -685,7 +688,7 @@ async function load(parts = ["state", "needs", "reports"]) {
       if (got.some(([, r]) => !r.ok)) throw new Error();
       for (const [k, r] of got) {
         const j = await r.json();
-        if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan("data"); planMoved(); }
+        if (k === "state") { S.state = j; knownNews(j); if (S.focus?.kind === "plan" && !S.busy) fetchPlan("data"); planMoved(); }
         else if (k === "needs") { S.needs = j.needs ?? []; S.pending = j.pending; S.reminders = j.reminders; }
         else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; keepDealt(); }
       }
@@ -1335,6 +1338,8 @@ function viewChat(f, onFloor = false) {
     earlier: (p) => h("button", { class: "msg passed fold", type: "button", "data-earlier": p.of, "aria-expanded": String(p.open), onclick: () => { S.unfolded[p.open ? "delete" : "add"](p.of); render(); } },
       p.open ? `收起更早的 ${p.n} 則進度` : `更早的 ${p.n} 則進度`),
   };
+  // An answer's row and a question's say which piece they are and of which request: what came to an earlier request is found by it (showNews).
+  for (const kind of NEWS_KINDS) { const row = draw[kind]; draw[kind] = (p) => { const el = row(p); el.dataset.piece = p.key; el.dataset.kind = kind; if (p.of) el.dataset.of = p.of; return el; }; }
   const msgs = fold(talk.pieces, { open: S.unfolded, keep: (p) => p.t.id === replier.to }).map((p) => draw[p.kind](p));
   // A choice someone's CLI waits on in their terminal (read off its screen): answered here, its key pressed there.
   const officeName = f.office ? (st.offices ?? []).find((o) => o.id === f.office)?.name : null;
@@ -1350,7 +1355,8 @@ function viewChat(f, onFloor = false) {
       : h("div", { class: "who-head plain" }, h("div", { class: "nm" }, h("span", {}, "前台")), h("div", { class: "btns" }, closeBtn()), h("div", { class: "meta" }, "你和前台、各 lead")),
     nowStrip(f),
     h("div", { class: "chat", id: "chatlist", role: "group", "aria-label": "和前台的對話" }, msgs,
-      h("div", { class: "tolatest", hidden: true }, h("button", { class: "btn sm", type: "button", onclick: (e) => { const list = e.currentTarget.closest(".chat"); list.scrollTop = list.scrollHeight; showLatest(list); } }, "↓ 最新"))),
+      h("div", { class: "tolatest", hidden: true }, h("button", { class: "btn sm", type: "button", onclick: (e) => { const list = e.currentTarget.closest(".chat"); list.scrollTop = list.scrollHeight; showLatest(list); } }, "↓ 最新")),
+      h("div", { class: "tonews", hidden: true }, h("button", { class: "btn sm", type: "button", onclick: (e) => toNews(e.currentTarget.closest(".chat")) }))),
   ];
 }
 const PLAN_NOW = { proposed: "計畫等你核准", gating: "跑關卡（測試）中", blocked: "計畫卡住了" };
@@ -2299,10 +2305,46 @@ function placeChat(list, same, atEnd, top, said) {
   const rests = !same || said.fresh || (said.saw && (atEnd || said.rested));
   list.scrollTop = rests ? restOf(list) : atEnd ? list.scrollHeight : top;
   showLatest(list);
+  showNews(list);
   return rests ? list.scrollTop : NaN;
 }
 const showLatest = (list) => { const b = list.querySelector(".tolatest"); if (b) b.hidden = atEndOf(list); };
-document.addEventListener("scroll", (e) => { if (e.target?.classList?.contains("chat")) showLatest(e.target); }, true);
+document.addEventListener("scroll", (e) => { if (e.target?.classList?.contains("chat")) { showLatest(e.target); showNews(e.target); } }, true);
+
+// ---- an answer that came to an earlier request ----
+// Requests stand in the order they were said, so what comes to an earlier one comes above the last, maybe out of sight: a row says so
+// until it has been in sight. New is what came after this page was loaded (`known`: what was there then); nothing is kept past a reload.
+const NEWS = { known: null, seen: new Set() };
+const NEWS_KINDS = ["answer", "question"];
+function knownNews(state) {
+  NEWS.known ??= new Set(conversation(state, { office: null, shown: Infinity }).pieces.map((p) => p.key));
+}
+/** The answers and questions in `list` that came to a request before the last one and have not been in sight, first to last; what is in sight now is seen. */
+function unseenNews(list) {
+  if (!NEWS.known) return [];
+  const last = saidLast(list)?.dataset.asked, box = list.getBoundingClientRect(), out = [];
+  for (const el of list.querySelectorAll(NEWS_KINDS.map((k) => `[data-kind="${k}"][data-of]`).join(","))) {
+    const key = el.dataset.piece;
+    if (NEWS.known.has(key) || NEWS.seen.has(key)) continue;
+    const r = el.getBoundingClientRect(), shows = Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top);
+    // The last request's own answer is not this row's (最新 and where the conversation rests are for it), now or once something is said after it.
+    if (el.dataset.of === last || shows >= Math.min(24, r.height)) NEWS.seen.add(key);
+    else out.push(el);
+  }
+  return out;
+}
+function showNews(list) {
+  const row = list.querySelector(".tonews"); if (!row) return;
+  const n = unseenNews(list).length;
+  row.hidden = !n;
+  if (n) row.firstChild.textContent = n > 1 ? `較早的要求有 ${n} 則新回答` : "較早的要求有新回答";
+}
+/** To the first of them, its top at the top of the conversation. */
+function toNews(list) {
+  const el = unseenNews(list)[0];
+  if (el) list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
+  showNews(list);
+}
 
 function render(why) {
   let deferred = false;

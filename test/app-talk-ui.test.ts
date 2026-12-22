@@ -838,3 +838,18 @@ test("someone with three things of one request (one being done, two waiting) is 
   assert.match(APP, /\[p\.key, p\.t\.status, p\.t\.updatedAt, p\.also, /, "drawn again when fewer wait");
   assert.match(APP, /\.chat > \.tolatest \.btn \{ position: absolute; right: 0; bottom: 8px; min-height: 44px;/);
 });
+
+// ---- an answer that came to an earlier request ----
+test("/app: a row over the conversation's lower left says an earlier request has a new answer; new is what came since the page was loaded, and nothing is kept past a reload", () => {
+  // What was there when the page first had the office's state is not new, however much of it is shown.
+  assert.match(APP, /if \(k === "state"\) \{ S\.state = j; knownNews\(j\);/);
+  assert.match(APP, /NEWS\.known \?\?= new Set\(conversation\(state, \{ office: null, shown: Infinity \}\)\.pieces\.map\(\(p\) => p\.key\)\);/);
+  assert.match(APP, /const NEWS = \{ known: null, seen: new Set\(\) \};\nconst NEWS_KINDS = \["answer", "question"\];/, "kept in the page only: an answer, and what is asked of the user");
+  // The last request's own is never this row's; what shows by 24px (or whole) has been seen.
+  assert.match(APP, /if \(el\.dataset\.of === last \|\| shows >= Math\.min\(24, r\.height\)\) NEWS\.seen\.add\(key\);\n    else out\.push\(el\);/);
+  assert.match(APP, /row\.firstChild\.textContent = n > 1 \? `較早的要求有 \$\{n\} 則新回答` : "較早的要求有新回答";/);
+  // Looked at again when the conversation is drawn and when it is scrolled; where the conversation rests is not its business.
+  assert.match(APP, /  showLatest\(list\);\n  showNews\(list\);\n  return rests \? list\.scrollTop : NaN;/);
+  assert.match(APP, /if \(e\.target\?\.classList\?\.contains\("chat"\)\) \{ showLatest\(e\.target\); showNews\(e\.target\); \}/);
+  assert.match(APP, /\.chat > \.tonews \.btn \{ position: absolute; left: 0; bottom: 8px; min-height: 44px;/, "a finger high, at the other corner from 最新");
+});

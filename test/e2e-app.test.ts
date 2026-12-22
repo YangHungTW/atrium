@@ -647,3 +647,140 @@ test("/app1, a person with 250 turns (390 and 1440): the hub gives 100 unless as
     await o.close();
   }
 });
+
+// Requests stand in the order they were said (o1), so an answer that comes to an earlier one comes above what the user said last,
+// maybe out of sight, and nothing else on the page tells of it (回報 lists routines only): a row in the conversation does.
+test("/app1, an answer comes to an earlier request (1440 and 390): 較早的要求有新回答 is there while it has not been in sight, and what the user said last stays where it was; pressed, the answer is in sight and the row is gone; two say 2 則; none for one that comes in sight, for the last request's own long answer, or after a reload", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ noKai: true });
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    const dana = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), danaAgent = o.adapters.at(-1)!;
+    const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id }), rinAgent = o.adapters.at(-1)!;
+    const busy = (id: string) => o.hub.snapshot().employees.find((e) => e.id === id)?.currentTaskId;
+    const deskAnswers = async (text: string) => { o.hub.answerUser(dana.id, text); danaAgent.finish(); await until(() => !busy(dana.id), "the desk is done"); };
+    /** The lead answers what it is on; the desk, given that answer, tells the user: it stands under the request it came from. */
+    const teamAnswers = async (text: string) => {
+      const was = busy(rin.id);
+      o.hub.answerUser(rin.id, text); rinAgent.finish();
+      await until(() => !!busy(dana.id) && busy(rin.id) !== was, "the answer is with the desk");
+      await deskAnswers(`Shop 回報：${text}`);
+    };
+    const lines = (n: number, what: string) => Array.from({ length: n }, (_, i) => `${what}第 ${i + 1} 行`).join("\n\n");
+    // Four requests, each passed to the team, which is still on the first: said before the page is opened.
+    for (const name of ["甲", "乙", "丙", "丁"]) {
+      o.hub.instruct(`${name}：請 Shop 做${name}這件事`);
+      await o.hub.giveToTeam(dana.id, "shop", `使用者說：做${name}這件事`);
+      await deskAnswers(`${name} 已轉給 Shop 的團隊。`);
+    }
+    const pages: any[] = [], errors: string[] = [];
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      const page = await (await b.newContext({ viewport: { width, height } })).newPage();
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      // (The browser asks for a favicon when a page is loaded again; the office has none.)
+      page.on("console", (m: any) => { if (m.type() === "error" && !/favicon/.test(m.location().url ?? "")) errors.push(`${m.text()} ${m.location().url}`); });
+      await signIn(page, o);
+      await go(page, `${o.url}/app1#chat`);
+      await page.getByText("丁 已轉給 Shop 的團隊。").waitFor();
+      pages.push(page);
+    }
+    const [wide, phone] = pages;
+    /** The list, what the user said last, the last row with each of `texts`, the two rows over the list's lower corners (their words and boxes, null when hidden), and how far from its end. */
+    const look = (page: any, texts: string[] = []) => page.evaluate((texts: string[]) => {
+      const list = document.querySelector(".chat") as HTMLElement, box = (e?: Element | null) => { const r = e?.getBoundingClientRect(); return r ? [Math.round(r.top), Math.round(r.bottom), Math.round(r.left), Math.round(r.right)] : null; };
+      const rows = [...list.querySelectorAll(".msg")] as HTMLElement[], over = (c: string) => { const w = list.querySelector(c) as HTMLElement, b = w.querySelector("button") as HTMLElement; return w.hidden ? null : { text: b.innerText.trim(), box: box(b)! }; };
+      return { list: box(list)!, said: box(rows.filter((r) => r.matches(".me")).at(-1))!, rows: texts.map((x) => box(rows.filter((r) => r.innerText.includes(x)).at(-1))), news: over(".tonews"), latest: over(".tolatest"), fromEnd: Math.round(list.scrollHeight - list.clientHeight - list.scrollTop) };
+    }, texts);
+    const inside = (m: any, r: number[] | null) => !!r && r[0] >= m.list[0] && r[1] <= m.list[1];
+    const settled = async (page: any, so: (m: any) => boolean, what: string, texts: string[] = []) => { let m: any; await soon(async () => so(m = await look(page, texts)), () => `${what}: ${JSON.stringify(m)}`); return m; };
+
+    await t.test("the last request's own long answer: no such row, 最新 only", async () => {
+      await phone.getByPlaceholder("說一件要做的事…").fill("戊：剛說的這一句");
+      await phone.getByRole("button", { name: "交辦" }).click();
+      for (const page of pages) await page.locator(".msg.me").filter({ hasText: "戊：剛說的這一句" }).waitFor();
+      await deskAnswers(lines(30, "戊的回答"));
+      for (const page of pages) {
+        await page.getByText("戊的回答第 30 行").waitFor({ state: "attached" });
+        const m = await settled(page, (x) => inside(x, x.said) && !!x.latest, "rests at what was said, 最新 there");
+        assert.equal(m.news, null, JSON.stringify(m));
+      }
+    });
+
+    await t.test("甲 is answered, above and out of sight: the row is there, beside 最新 and not over it, a finger high; what the user said last has not moved; pressed, the answer is in sight and the row is gone", async () => {
+      const was = await Promise.all(pages.map((page) => look(page)));
+      await teamAnswers("甲做完了");
+      for (const [i, page] of pages.entries()) {
+        await page.getByText("Shop 回報：甲做完了").waitFor({ state: "attached" });
+        const m = await settled(page, (x) => !!x.news, "the row is there", ["Shop 回報：甲做完了"]);
+        assert.equal(m.news.text, "較早的要求有新回答");
+        assert.ok(!inside(m, m.rows[0]), `the answer is out of sight: ${JSON.stringify(m)}`);
+        assert.ok(Math.abs(m.said[0] - was[i].said[0]) <= 2 && inside(m, m.said), `what was said last is where it was: ${JSON.stringify([was[i].said, m.said])}`);
+        const n = m.news.box, l = m.latest.box;
+        assert.ok(n[1] - n[0] >= 44 && n[0] >= m.list[0] && n[1] <= m.list[1] && n[2] >= m.list[2] && n[3] <= m.list[3], `a finger high, inside the list: ${JSON.stringify(m)}`);
+        assert.ok(m.latest && n[3] <= l[2], `beside 最新, not over it: ${JSON.stringify([n, l])}`);
+        assert.ok(await noSideways(page));
+        await page.getByRole("button", { name: "較早的要求有新回答" }).click();
+        const then = await settled(page, (x) => x.news === null && inside(x, x.rows[0]), "the answer in sight, the row gone", ["Shop 回報：甲做完了"]);
+        assert.ok(then.latest, "最新 is still there: the end is not in sight");
+      }
+    });
+
+    await t.test("乙 and 丙 are answered while the page is at its end: 2 則; pressed, it is at 乙's (the earlier), whose length leaves 丙's out of sight: one more; that one seen, the row is gone", async () => {
+      for (const page of pages) { await page.getByRole("button", { name: "↓ 最新" }).click(); await settled(page, (x) => x.fromEnd <= 8, "at its end"); }
+      await teamAnswers(lines(30, "乙做完了"));
+      await teamAnswers("丙做完了");
+      for (const page of pages) {
+        await page.getByText("Shop 回報：丙做完了").waitFor({ state: "attached" });
+        const m = await settled(page, (x) => x.news?.text === "較早的要求有 2 則新回答", "two of them");
+        assert.ok(m.fromEnd <= 8, `still at its end: ${JSON.stringify(m)}`);
+        await page.getByRole("button", { name: "較早的要求有 2 則新回答" }).click();
+        const at = await settled(page, (x) => x.news?.text === "較早的要求有新回答", "one more", ["Shop 回報：乙做完了第 1 行", "Shop 回報：丙做完了"]);
+        assert.ok(at.rows[0][0] >= at.list[0] && at.rows[0][0] < at.list[1] && !inside(at, at.rows[1]), `at 乙's answer, 丙's not in sight: ${JSON.stringify(at)}`);
+        await page.locator(".chat .msg").filter({ hasText: "Shop 回報：丙做完了" }).last().evaluate((e: Element) => e.scrollIntoView({ block: "center" }));
+        await settled(page, (x) => x.news === null, "both seen: gone");
+      }
+    });
+
+    await t.test("丁 is answered while its request is being read: it comes in sight, the page stays where it was, and there is no row", async () => {
+      const was: any[] = [];
+      for (const page of pages) {
+        await page.locator(".chat .msg.me").filter({ hasText: "丁：請 Shop 做丁這件事" }).evaluate((e: Element) => e.scrollIntoView({ block: "start" }));
+        await frames(page);
+        was.push(await look(page, ["丁：請 Shop 做丁這件事"]));
+      }
+      await teamAnswers("丁做完了");
+      for (const [i, page] of pages.entries()) {
+        await page.getByText("Shop 回報：丁做完了").waitFor();
+        await frames(page);
+        const m = await look(page, ["丁：請 Shop 做丁這件事", "Shop 回報：丁做完了"]);
+        assert.ok(inside(m, m.rows[1]) && m.news === null, JSON.stringify(m));
+        // Measured from the list's own top: 現況 above it loses a line when the team is done, and the list moves up with all that is in it.
+        assert.ok(Math.abs((m.rows[0][0] - m.list[0]) - (was[i].rows[0][0] - was[i].list[0])) <= 2, `the page stayed: ${JSON.stringify([was[i].list, was[i].rows[0], m.list, m.rows[0]])}`);
+      }
+    });
+
+    await t.test("loaded again: no row, whatever came before; nothing in the console", async () => {
+      // One more comes to an earlier request, out of sight (the page at its end), and the page is loaded again before it is looked at.
+      for (const page of pages) { await page.getByRole("button", { name: "↓ 最新" }).click(); await settled(page, (x) => x.fromEnd <= 8, "at its end"); }
+      o.hub.instruct("己：再一件給 Shop");
+      await o.hub.giveToTeam(dana.id, "shop", "使用者說：再一件");
+      await deskAnswers("己 已轉給 Shop 的團隊。");
+      o.hub.instruct("庚：最後說的這一句");
+      await deskAnswers(lines(30, "庚的回答"));
+      await teamAnswers("己做完了");
+      for (const page of pages) {
+        await settled(page, (x) => x.news?.text === "較早的要求有新回答", "the row, before the reload");
+        await page.reload(); await page.waitForLoadState("networkidle");
+        await page.getByText("庚的回答第 30 行").waitFor({ state: "attached" });
+        const m = await settled(page, (x) => inside(x, x.said) && !!x.latest, "rests at what was said last");
+        assert.equal(m.news, null, JSON.stringify(m));
+        assert.ok(await noSideways(page));
+      }
+      assert.deepEqual(errors, []);
+    });
+    for (const page of pages) await page.context().close();
+  } finally {
+    await o.close();
+  }
+});
