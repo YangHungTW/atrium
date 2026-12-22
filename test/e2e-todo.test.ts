@@ -156,9 +156,9 @@ test("/app2 待辦, answering on the card (1440×900): an answer reaches who ask
 
     // 3. A plan approved: it begins (Kai has its item), and its card goes.
     const a = card(page, "核准計畫：每週盤點");
-    assert.deepEqual(await a.getByRole("group", { name: "這張卡可以做的事" }).getByRole("button").allInnerTexts(), ["核准", "退回", "略過"]);
-    assert.equal(await a.getByText("要換關卡請到舊畫面。").count(), 1);
-    assert.equal(await a.getByRole("link", { name: "到舊畫面的待辦" }).getAttribute("href"), "/app1#needs");
+    assert.deepEqual(await a.getByRole("group", { name: "這張卡可以做的事" }).getByRole("button").allInnerTexts(), ["核准", "退回", "換關卡", "不用關卡", "略過"]);
+    // Another gate is asked for on the card itself: nothing leads to the old page for it. (What 換關卡 and 不用關卡 do: the tests of their own below.)
+    assert.deepEqual([await a.getByText(/要換關卡請到舊畫面/).count(), await a.getByRole("link", { name: "到舊畫面的待辦" }).count()], [0, 0]);
     await a.getByRole("button", { name: "核准" }).click();
     await a.waitFor({ state: "detached" });
     assert.equal(o.hub.snapshot().plans.find((p) => p.id === begun.id)!.status, "running");
@@ -246,7 +246,7 @@ test("/app2 待辦, putting a card aside (1440×900): 略過 asks once, and then
     assert.deepEqual(await sure.getByRole("button").allInnerTexts(), ["先不處理，這張卡收起來", "取消"]);
     // Taken back: the card's own buttons again, nothing sent.
     await sure.getByRole("button", { name: "取消" }).click();
-    assert.deepEqual(await a.getByRole("group", { name: "這張卡可以做的事" }).getByRole("button").allInnerTexts(), ["核准", "退回", "略過"]);
+    assert.deepEqual(await a.getByRole("group", { name: "這張卡可以做的事" }).getByRole("button").allInnerTexts(), ["核准", "退回", "換關卡", "不用關卡", "略過"]);
     assert.equal(sent.length, 0);
     await a.getByRole("button", { name: "略過" }).click();
     await a.getByRole("button", { name: "先不處理，這張卡收起來" }).click();
@@ -390,8 +390,8 @@ test("/app2 待辦 on a phone (390×844): every button is a finger's height, not
     await tall();
     assert.ok(await noSideways(page));
     assert.ok(await part.evaluate((e: Element) => e.scrollWidth <= e.clientWidth), "the list itself does not scroll sideways");
-    // Where it cannot be done here: said on the card, in sight without unfolding, with where to go.
-    assert.equal(await a.getByRole("note").innerText().then((x: string) => x.replace(/\s+/g, "")), "要換關卡請到舊畫面。到舊畫面的待辦");
+    // Another gate is asked for on the card: its two buttons are there, and nothing sends to the old page for it.
+    assert.deepEqual([await a.getByRole("button", { name: "換關卡" }).isVisible(), await a.getByRole("button", { name: "不用關卡" }).isVisible(), await a.getByRole("note").count(), await a.getByText(/到舊畫面/).count()], [true, true, 0, 0]);
     // A refused command with no rule to offer is decided here now: why it cannot be allowed as it is and what to do instead are in sight, with the box to write a rule in; no 放行 to press.
     const refused = card(page, "市場 被擋下：shell", true);
     assert.match(await refused.getByRole("note").innerText(), /^這張不能直接放行\s*它讀的資料夾範圍太大（根目錄、家目錄或更上層，或這個崗位資料夾的上層），辦公室不建議開放這麼大的範圍。\s*要讓它通過：在下面寫一條規則/);
@@ -623,7 +623,7 @@ test("/app2 待辦, the list whole (1440×900 and 390×844): 要你決定 and �
     // What each card is: its kind's chip, the beginning of its title, and what can be pressed on it (看全部 and the card's own address apart).
     const CARDS: [string, RegExp, string[]][] = [
       ["提問", /^Nadia 問你：清單要用哪一種格式？/, ["CSV", "JSON", "用自己的話"]],
-      ["計畫", /^核准計畫：每週盤點/, ["核准", "退回", "略過", "到舊畫面的待辦"]],
+      ["計畫", /^核准計畫：每週盤點/, ["核准", "退回", "換關卡", "不用關卡", "略過"]],
       ["卡住", /^計畫卡住：修測試/, ["取消計畫", "用自己的話"]],
       ["分支", /^合併 Kai 的工作：/, ["合併", "請團隊判斷", "刪除分支", "略過"]],
       ["被擋下", /^市場 被擋下：shell/, ["送出", "略過"]],
@@ -966,4 +966,128 @@ test("/app2 待辦, a refused command (1440×900): 放行 asks first and a doubl
       assert.deepEqual(errors, []);
     } finally { await ctx.close(); await o.close(); }
   }
+});
+
+// ---- a plan to approve: another gate, no gate, every item before it is approved ---------------
+
+test("/app2 待辦, a plan's gate (1440×900 and 390×844): 換關卡 opens a box, says what sending does, sends nothing empty, keeps a command half written over a reload, and sends gate: with the command once, after which the plan runs with that gate and its card does not come back; 不用關卡 asks first, a double press sends nothing, and then the plan runs with no gate; a plan of 12 items shows every one of them unfolded and says 共 12 個項目 beside 核准; a command with quotes, angle brackets and new lines is the gate to the letter, and a megabyte is said to be too long", { timeout: 300_000 }, async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, nadia } = await team();
+  const submit = (title: string, n = 1, gate: string | undefined = "make check") => {
+    o.hub.submitPlan(nadia.id, title, Array.from({ length: n }, (_, i) => ({ id: `t${i + 1}`, to: "Kai", title: `${title} 第 ${i + 1} 件`, body: "做。", accept: [`第 ${i + 1} 件做完了`], verify: `test -f shelf-${i + 1}.txt`, ...(i ? { depends_on: [`t${i}`] } : {}) })), gate);
+    return o.hub.snapshot().plans.find((p) => p.title === title)!;
+  };
+  const planNow = (id: string) => o.hub.snapshot().plans.find((p) => p.id === id)!;
+  const ODD = `npm test -- --grep "it's <b>all</b>" &&\n  echo '完成' > /dev/null`;
+  try {
+    for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+      const other = submit(`換一個關卡 ${width}`), none = submit(`不跑關卡 ${width}`), twelve = submit(`十二件事 ${width}`, 12, "npm run all"), odd = submit(`怪指令 ${width}`);
+      const { ctx, page, errors } = await open(b, o, width, height, { phone });
+      const at = `${o.url}${NEW}${phone ? "#needs" : ""}`, row = (c: any) => c.getByRole("group", { name: "這張卡可以做的事" }).getByRole("button").allInnerTexts();
+      const FIVE = ["核准", "退回", "換關卡", "不用關卡", "略過"];
+      try {
+        await go(page, at);
+        await hasRead(page);
+        const a = card(page, `核准計畫：換一個關卡 ${width}`, phone);
+        await a.waitFor();
+        const sent = presses(page);
+
+        // 1. 換關卡: the box, by its name, and what sending does, beside it. Empty: not sent, and said.
+        assert.deepEqual(await row(a), FIVE);
+        await a.getByRole("button", { name: "換關卡" }).click();
+        const box = a.getByRole("textbox", { name: "核准後要跑的關卡指令" });
+        await box.waitFor();
+        assert.equal(await a.getByRole("note").innerText(), "送出就是核准這份計畫，並改用這個關卡。");
+        assert.deepEqual(await row(a), ["核准", "退回", "送出", "不用關卡", "略過", "取消"]);
+        await a.getByRole("button", { name: "送出" }).click();
+        assert.equal(await a.getByRole("alert").innerText(), "還沒有寫指令");
+        await box.fill("   ");
+        await a.getByRole("button", { name: "送出" }).click();
+        assert.equal(await a.getByRole("alert").innerText(), "還沒有寫指令");
+        assert.deepEqual([sent.length, planNow(other.id).status, planNow(other.id).gate], [0, "proposed", "make check"]);
+        // Half written, and the page loaded again: the box is open with the words, and nothing was sent.
+        await box.fill("");
+        await box.pressSequentially("npm te");
+        await page.reload();
+        await hasRead(page);
+        await a.waitFor();
+        assert.equal(await box.inputValue(), "npm te");
+        assert.equal(await a.getByRole("note").innerText(), "送出就是核准這份計畫，並改用這個關卡。");
+        const sentNow = presses(page);
+        // Finished and sent (twice in a row: once): the plan runs, its gate is the command; the card goes and does not come back.
+        await box.pressSequentially("st");
+        await a.getByRole("button", { name: "送出" }).dblclick();
+        await a.waitFor({ state: "detached" });
+        await until(() => sentNow.length === 1 && sentNow[0].status !== undefined, "the hub answered");
+        assert.deepEqual([sentNow[0].path, sentNow[0].body, sentNow[0].status], ["/api/needs/answer", { id: `plan:${other.id}`, text: "gate: npm test" }, 200]);
+        assert.deepEqual([planNow(other.id).status, planNow(other.id).gate], ["running", "npm test"]);
+        await page.reload();
+        await hasRead(page);
+        const n = card(page, `核准計畫：不跑關卡 ${width}`, phone);
+        await n.waitFor();
+        assert.equal(await todo(page, phone).getByRole("article", { name: new RegExp(`換一個關卡 ${width}`) }).count(), 0);
+        assert.equal(await page.evaluate((key: string) => sessionStorage.getItem(key), `atrium.need.plan:${other.id}`), null, "nothing of the card is left in the browser");
+
+        // 2. 不用關卡: pressed twice in a row it only asks; taken back, the plan still waits with its gate; pressed again it runs with none.
+        const sent2 = presses(page);
+        await n.getByRole("button", { name: "不用關卡" }).dblclick();
+        await page.waitForTimeout(700);
+        assert.deepEqual([await row(n), sent2.length], [["核准", "退回", "換關卡", "確定核准而且不跑關卡？", "略過", "先不要"], 0]);
+        await n.getByRole("button", { name: "先不要" }).click();
+        assert.deepEqual([await row(n), sent2.length, planNow(none.id).status, planNow(none.id).gate], [FIVE, 0, "proposed", "make check"]);
+        await n.getByRole("button", { name: "不用關卡" }).click();
+        await page.waitForTimeout(700);
+        await n.getByRole("button", { name: "確定核准而且不跑關卡？" }).click();
+        await n.waitFor({ state: "detached" });
+        await until(() => sent2.length === 1 && sent2[0].status !== undefined, "the hub answered");
+        assert.deepEqual([sent2[0].body, sent2[0].status, planNow(none.id).status, planNow(none.id).gate], [{ id: `plan:${none.id}`, text: "gate: none" }, 200, "running", undefined]);
+
+        // 3. Twelve items: beside 核准, how many; unfolded, every one of them with whom it is for, what is accepted and its command, and the gate as it is now, none of it cut or scrolled inside the card.
+        const big = card(page, `核准計畫：十二件事 ${width}`, phone);
+        assert.equal(await big.getByText("共 12 個項目", { exact: true }).isVisible(), true);
+        const count = (await big.getByText("共 12 個項目", { exact: true }).boundingBox())!, approve = (await big.getByRole("button", { name: "核准" }).boundingBox())!;
+        assert.ok(approve.y - (count.y + count.height) <= 12 && Math.abs(approve.x - count.x) <= 2, `right above 核准: ${JSON.stringify([count, approve])}`);
+        await big.getByRole("button", { name: "看全部" }).click();
+        const words: string = await big.locator(".need-text").innerText();
+        for (let i = 1; i <= 12; i++) {
+          assert.ok(words.includes(`• t${i} → Kai: 十二件事 ${width} 第 ${i} 件`), `item ${i}: ${words.slice(0, 300)}`);
+          assert.ok(words.includes(`✓ 第 ${i} 件做完了`) && words.includes(`$ test -f shelf-${i}.txt`), `item ${i}: what is accepted and its command`);
+        }
+        assert.ok(words.trimEnd().endsWith("關卡（辦公室用你的權限對整體結果執行）：npm run all"), words.slice(-120));
+        assert.deepEqual(await big.locator(".need-text").evaluate((e: Element) => [e.scrollHeight <= e.clientHeight + 1, e.scrollWidth <= e.clientWidth + 1, getComputedStyle(e).overflow]), [true, true, "visible"], "nothing of the words is cut or scrolls inside the card");
+        // The last item and the gate can be brought into sight, and the buttons are under them.
+        await big.getByRole("button", { name: "核准" }).scrollIntoViewIfNeeded();
+        assert.ok(await big.getByRole("button", { name: "核准" }).isVisible());
+        assert.equal(planNow(twelve.id).status, "proposed");
+
+        // 4. A command with quotes, angle brackets and new lines: the plan's gate, to the letter. A megabyte: said to be too long, nothing sent, and the page still answers.
+        const d = card(page, `核准計畫：怪指令 ${width}`, phone);
+        const sent4 = presses(page);
+        await d.getByRole("button", { name: "換關卡" }).click();
+        const dbox = d.getByRole("textbox", { name: "核准後要跑的關卡指令" });
+        const from = Date.now();
+        await dbox.evaluate((e: HTMLTextAreaElement) => { e.value = "x".repeat(1 << 20); e.dispatchEvent(new Event("input", { bubbles: true })); });
+        await d.getByRole("button", { name: "送出" }).click();
+        assert.equal(await d.getByRole("alert").innerText(), "太長了：最多 20,000 字，現在有 1,048,576 字。");
+        assert.ok(Date.now() - from < 10_000, "the page was not held up");
+        assert.deepEqual([sent4.length, planNow(odd.id).status], [0, "proposed"]);
+        await dbox.fill(ODD);
+        assert.equal(await d.getByRole("alert").count(), 0, "written again, it is no longer said to be too long");
+        if (phone) {
+          // Everything that can be pressed on the card with its box open: a finger's height, inside the screen.
+          for (const x of await d.locator("button, textarea").evaluateAll((els: Element[]) => els.map((e) => { const r = e.getBoundingClientRect(); return { what: (e.textContent || e.getAttribute("aria-label") || "").slice(0, 12), h: Math.round(r.height), left: Math.round(r.left), right: Math.round(r.right) }; }))) assert.ok(x.h >= 44 && x.left >= 0 && x.right <= 390, JSON.stringify(x));
+          assert.ok(await noSideways(page));
+        }
+        await d.getByRole("button", { name: "送出" }).click();
+        await d.waitFor({ state: "detached" });
+        await until(() => sent4.length === 1 && sent4[0].status !== undefined, "the hub answered");
+        assert.deepEqual([sent4[0].body, sent4[0].status], [{ id: `plan:${odd.id}`, text: `gate: ${ODD}` }, 200]);
+        assert.deepEqual([planNow(odd.id).status, planNow(odd.id).gate], ["running", ODD]);
+        assert.equal(await todo(page, phone).locator("b", { hasText: "all" }).count(), 0);
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+  } finally { await o.close(); }
 });

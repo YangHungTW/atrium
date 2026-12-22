@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
-import { conflictPlanCard, emptyLandCard, heldCard, landCard, needs, outdatedLandCard, planCard, prCard, resolvingPlanCard, stuckCard, type Need } from "../src/hub/needs.ts";
+import { conflictPlanCard, emptyLandCard, heldCard, landCard, needs, outdatedLandCard, planCard, prCard, readPlanAnswer, resolvingPlanCard, stuckCard, type Need } from "../src/hub/needs.ts";
 import { decides as hubDecides } from "../src/hub/waiting.ts";
 import type { AgentAdapter, AgentEvent, Plan, Platform } from "../src/core/types.ts";
 import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
@@ -25,7 +25,7 @@ import { NO_TALK } from "../src/hub/web/talk-store.js";
 import { FOLD_CHARS, FOLD_LINES, KIND, NeedCard, shortOf, waited, whyWaited } from "../src/hub/web/need-card.js";
 import { ANSWER_MAX, GONE, NeedStore, UNTOUCHED, isGone, storeOf, whyNotTaken, DRAFT_KEY } from "../src/hub/web/need-store.js";
 // @ts-ignore a page module, plain JavaScript
-import { DECIDE, FIRST_MAX, OPTION_MAX, REJECT, SHAPES, TELL, TITLE_MAX, actionsOf, decides, gated, HERE, idOf, line, linkOf, shapeOf, textOf, titleOf, waiterOf, needsOf, namesCard } from "../src/hub/web/need-model.js";
+import { DECIDE, FIRST_MAX, OPTION_MAX, REJECT, SHAPES, TELL, TITLE_MAX, actionsOf, decides, gated, HERE, idOf, line, linkOf, shapeOf, textOf, titleOf, waiterOf, needsOf, namesCard, itemsOf, planCut, planPageOf } from "../src/hub/web/need-model.js";
 
 class Fake implements AgentAdapter {
   platform: Platform;
@@ -285,7 +285,7 @@ test("buttons: each kind's, in the page's words, with what each sends; 12 kinds"
   const skip = b("略過", null, { dismiss: true }), gotIt = b("知道了", null, { dismiss: true }), own = b("用自己的話", "", { own: true });
   const of = (shape: string) => actionsOf(SAMPLES.find(([s]) => s === shape)![1]);
   const all: Record<string, unknown[]> = {
-    "plan": [b("核准", "approve"), b("退回", "reject: ", { reason: true }), skip],
+    "plan": [b("核准", "approve"), b("退回", "reject: ", { reason: true }), b("換關卡", "gate: ", { gate: true }), b("不用關卡", "gate: none", { twice: true, sure: "確定核准而且不跑關卡？" }), skip],
     "stuck": [b("重跑關卡", "rerun gate"), b("取消計畫", "cancel plan", { danger: true, twice: true }), own],
     "question": [b("CSV", "CSV"), b("JSON", "JSON"), own],
     "waiting-choice": [b("Yes", "Yes"), b("No", "No")],
@@ -503,13 +503,13 @@ test("drawn: the list has 要你決定 above and 讓你知道 below, each with h
   assert.equal(list([null, 7, "x"] as never), '<div class="empty needs-none"><b>沒有要你決定的事</b></div>');
   // All 23 at once.
   const all = list(SAMPLES.map(([, n], i) => ({ ...n, id: `${n.id}#${i}` })));
-  assert.deepEqual([all.match(/<article /g)?.length, all.match(/class="need n-decide"/g)?.length, all.match(/class="need n-tell"/g)?.length, all.match(/role="note"/g)?.length], [23, 17, 6, 5]);
+  assert.deepEqual([all.match(/<article /g)?.length, all.match(/class="need n-decide"/g)?.length, all.match(/class="need n-tell"/g)?.length, all.match(/role="note"/g)?.length], [23, 17, 6, 4]);
   // The notes: none decided on the old page any more; the stuck pull request's (where it is dealt with), the refused command's own (what allowing opens), the plan's whose gate is run again first, the plan's to approve (its gate is changed on the old page) and the one that waits in a terminal.
-  assert.deepEqual([all.match(/合併和放行還沒搬到新畫面/g)?.length, all.match(/<div class="need-rule" role="note"/g)?.length, all.match(/<p class="need-rule" role="note">關卡是在分支比較舊的樣子上通過的/g)?.length, all.match(/要換關卡請到舊畫面。/g)?.length, all.match(/要在 Kai 的終端機裡回答。/g)?.length, all.match(/<p class="need-rule" role="note">到 GitHub 上看，或從審查頁把項目退回。/g)?.length], [undefined, 1, 1, 1, 1, 1]);
+  assert.deepEqual([all.match(/合併和放行還沒搬到新畫面/g)?.length, all.match(/<div class="need-rule" role="note"/g)?.length, all.match(/<p class="need-rule" role="note">關卡是在分支比較舊的樣子上通過的/g)?.length, all.match(/要換關卡請到舊畫面|到舊畫面的待辦/g)?.length, all.match(/要在 Kai 的終端機裡回答。/g)?.length, all.match(/<p class="need-rule" role="note">到 GitHub 上看，或從審查頁把項目退回。/g)?.length], [undefined, 1, 1, undefined, 1, 1]);
   // Without gates: nine decided on the old page, as before.
   withoutGates(() => {
     const before = list(SAMPLES.map(([, n], i) => ({ ...n, id: `${n.id}#${i}` })));
-    assert.deepEqual([before.match(/role="note"/g)?.length, before.match(/合併和放行還沒搬到新畫面/g)?.length, before.match(/need-rule/g)?.length ?? 0], [11, 9, 0]);
+    assert.deepEqual([before.match(/role="note"/g)?.length, before.match(/合併和放行還沒搬到新畫面/g)?.length, before.match(/need-rule/g)?.length ?? 0], [10, 9, 0]);
   });
 });
 
@@ -586,7 +586,7 @@ test("buttons as drawn: each look's, in the glossary's words; what cannot be don
   const store = new NeedStore(win());
   const drawn = Object.fromEntries(SAMPLES.map(([shape, n]) => [shape, pressable(acting(n, store))]));
   assert.deepEqual(drawn, {
-    "plan": ["核准", "退回", "略過", "到舊畫面的待辦"],
+    "plan": ["核准", "退回", "換關卡", "不用關卡", "略過"],
     "stuck": ["重跑關卡", "取消計畫", "用自己的話"],
     "question": ["CSV", "JSON", "用自己的話"],
     "waiting-choice": ["Yes", "No", "看 Kai 的對話", "到舊畫面開終端機"],
@@ -605,7 +605,7 @@ test("buttons as drawn: each look's, in the glossary's words; what cannot be don
   withoutGates(() => assert.doesNotMatch(acting(sample("branch-verifying"), store), /need-acts|<button/));
   // Options are one to a line; the office's own answers in a row. Where each link leads.
   assert.match(acting(sample("question"), store), /<div class="need-acts col" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">CSV<\/button>/);
-  assert.match(acting(sample("plan"), store), /<div class="need-acts" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">核准<\/button><button type="button" class="btn" aria-expanded="false">退回<\/button><button type="button" class="btn">略過<\/button><\/div><p class="need-how" role="note">要換關卡請到舊畫面。<a href="\/app1#needs">到舊畫面的待辦<\/a><\/p><\/article>$/);
+  assert.match(acting(sample("plan"), store), /<div class="need-acts" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">核准<\/button><button type="button" class="btn" aria-expanded="false">退回<\/button><button type="button" class="btn" aria-expanded="false">換關卡<\/button><button type="button" class="btn">不用關卡<\/button><button type="button" class="btn">略過<\/button><\/div><\/article>$/);
   assert.match(acting(sample("stuck"), store), /<button type="button" class="btn danger">取消計畫<\/button><button type="button" class="btn" aria-expanded="false">用自己的話<\/button>/);
   assert.match(acting(sample("waiting-terminal"), store), /<p class="need-note" role="note">要在 Kai 的終端機裡回答。<\/p><div class="need-acts" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">看 Kai 的對話<\/button><a class="btn" href="\/app1#board">到舊畫面開終端機<\/a><\/div><\/article>$/);
   assert.match(acting(sample("setup"), store), /<a class="btn" href="\/app1#set">去設定這間辦公室<\/a><\/div><\/article>$/);
@@ -625,9 +625,9 @@ test("a press: an answer goes to /api/needs/answer once, with the card's id; whi
   const going = store.press(n, act(n, "核准"));
   assert.deepEqual([store.of(n.id).sending, w.sent], ["核准", [{ path: "/api/needs/answer", body: { id: n.id, text: "approve" } }]]);
   // On its way: every button is off and keeps its word; pressed again (this one or another), nothing more is sent.
-  assert.deepEqual(pressable(acting(n, store)), ["(核准)", "(退回)", "(略過)", "到舊畫面的待辦"]);
+  assert.deepEqual(pressable(acting(n, store)), ["(核准)", "(退回)", "(換關卡)", "(不用關卡)", "(略過)"]);
   assert.match(acting(n, store), /<button type="button" class="btn" disabled="" aria-busy="true">核准<\/button>.*<div class="need-say" role="status">送出中…<\/div>/);
-  for (const label of ["核准", "退回", "略過"]) assert.equal(store.press(n, act(n, label)), undefined);
+  for (const label of ["核准", "退回", "換關卡", "不用關卡", "略過"]) assert.equal(store.press(n, act(n, label)), undefined);
   assert.equal(w.sent.length, 1);
   release(); await going;
   assert.deepEqual([store.of(n.id).sending, store.of(n.id).sent, store.of(n.id).locked, reread, w.sent.length], [null, "核准", true, 1, 1]);
@@ -704,9 +704,9 @@ test("a second press: 取消計畫 becomes 確定取消計畫？ and is sent on 
   assert.equal(s2.press(plan, skip), undefined);
   assert.deepEqual([s2.of(plan.id).ask, w2.sent.length], ["skip", 0]);
   assert.match(acting(plan, s2), /<div class="need-acts" role="group" aria-label="確認略過"><button type="button" class="btn primary">先不處理，這張卡收起來<\/button><button type="button" class="btn">取消<\/button><\/div>/);
-  assert.deepEqual(pressable(acting(plan, s2)), ["先不處理，這張卡收起來", "取消", "到舊畫面的待辦"]);
+  assert.deepEqual(pressable(acting(plan, s2)), ["先不處理，這張卡收起來", "取消"]);
   s2.cancel(plan.id);
-  assert.deepEqual(pressable(acting(plan, s2)), ["核准", "退回", "略過", "到舊畫面的待辦"]);
+  assert.deepEqual(pressable(acting(plan, s2)), ["核准", "退回", "換關卡", "不用關卡", "略過"]);
   s2.press(plan, skip);
   await s2.press(plan, skip);
   assert.deepEqual(w2.sent, [{ path: "/api/needs/dismiss", body: { id: plan.id } }]);
@@ -1020,4 +1020,160 @@ test("a person's cards: who waits in their terminal, whose work is held back, wh
   assert.match(draw(sora, waitsOf(sora, office, NOW)), /^<nav class="talk-needs" aria-label="Sora 有 1 件事等你"><b>Sora 有 1 件事等你<\/b><a href="#needs\/held%3Ae-sora%3At1%3Aoffice">Sora 的工作還沒開始：同時最多 6 位在工作<\/a><\/nav><div class="talk-box">/);
   assert.deepEqual([waitsOf(iris, office, NOW), waitsOf(kai, null, NOW), waitsOf(null, office, NOW)], [[], [], []]);
   assert.match(draw(iris, waitsOf(iris, office, NOW)), /^<div class="talk-box">/);
+});
+
+// ---- a plan to approve: another gate, no gate, and every item before it is approved -----------
+
+/** A plan of `n` items as the hub writes its card (planCard), in Chinese or English: each item with whom it is for, what is accepted and the command run on it. */
+const planOf = (n: number, zh = true, more: object = {}) => {
+  const items = Array.from({ length: n }, (_, i) => ({ id: `t${i + 1}`, title: `第 ${i + 1} 件：盤點 <b>貨架</b>`, to: i % 2 ? "Bo" : "Ada", kind: i === n - 1 ? "check" : "work", status: "pending", dependsOn: i ? [`t${i}`] : [], accept: [`第 ${i + 1} 件做完了`], verify: `test -f shelf-${i + 1}.txt` }));
+  const plan = { ...PLAN, id: "p12", title: "十二件事", status: "proposed", gate: "npm test", items, ...more } as unknown as Plan;
+  return need("plan:9c3a1feb-aaaa-4bbb-8ccc-0123456789ab", "plan", { title: `${zh ? "核准計畫：" : "Approve plan: "}十二件事`, text: planCard(plan, (to) => to, zh), options: ["approve", "reject"] });
+};
+
+test("a plan's items are counted in its words, as the hub writes them: 12 of 12, in either language, a check among them; not when the hub cut the words short, nor when there is nothing to count", () => {
+  for (const zh of [true, false]) {
+    for (const n of [1, 2, 12]) assert.equal(itemsOf(planOf(n, zh)), n, `${n} ${zh}`);
+    assert.equal(planCut(planOf(12, zh)), false);
+  }
+  // A line of an item's own that looks like the beginning of an item is not one: what is accepted and the command are set in from the margin.
+  assert.equal(itemsOf(planOf(3, true, { items: [{ id: "a", title: "x", to: "Ada", kind: "work", status: "pending", dependsOn: [], accept: ["• b → Bo: 假的"], verify: "echo '• c → d: 假的'" }] })), 1);
+  // Cut short by the hub (its cards are at most 3,900 characters): not counted, and said to be cut.
+  const long = planOf(80);
+  assert.ok(long.text!.endsWith("\n… (cut)"), long.text!.slice(-30));
+  assert.deepEqual([planCut(long), itemsOf(long)], [true, null]);
+  // Nothing to count, another kind, nothing at all.
+  for (const n of [need("plan:p1", "plan", { text: "沒有項目的字" }), need("plan:p1", "plan", {}), { ...planOf(3), kind: "land" }, null, undefined, 7, {}]) assert.equal(itemsOf(n as never), null);
+  assert.equal(planPageOf(planOf(1)), "/review/9c3a1feb-aaaa-4bbb-8ccc-0123456789ab");
+  for (const id of ["plan:", "plan:a/b", "plan:a\nb", "land:p1", "plan:<x>", `plan:${"a".repeat(200)}`, "", 7]) assert.equal(planPageOf({ kind: "plan", id } as never), null, String(id));
+  // A megabyte of words: counted at once.
+  const from = performance.now();
+  assert.equal(itemsOf(need("plan:p1", "plan", { text: "• a → b: x\n".repeat(1 << 17) })), 1 << 17);
+  assert.ok(performance.now() - from < 500);
+});
+
+test("a plan of 12 items: unfolded, every item is in the card's words with whom it is for, what is accepted and its command, and the gate as it is now; beside 核准 it says 共 12 個項目; one the hub cut short says so and where it is read whole, and has no number", () => {
+  const n = planOf(12), store = new NeedStore(win());
+  const open = markup(html`<${NeedCard} need=${n} now=${NOW} store=${store} s=${store.of(n.id)} current=${true} />`), folded = acting(n, store);
+  // Folded: its beginning and 看全部. Unfolded: all of it, as text.
+  assert.match(folded, /aria-expanded="false">看全部<\/button>/);
+  const words = /<div class="need-text">([\s\S]*?)<\/div>/.exec(open)![1];
+  for (let i = 1; i <= 12; i++) {
+    assert.ok(words.includes(esc(`• t${i}${i === 12 ? " [檢查]" : ""} → ${i % 2 ? "Ada" : "Bo"}: 第 ${i} 件：盤點 <b>貨架</b>`)), `item ${i}`);
+    assert.ok(words.includes(esc(`    ✓ 第 ${i} 件做完了\n    $ test -f shelf-${i}.txt`)), `item ${i}: what is accepted and its command`);
+  }
+  assert.ok(words.endsWith("關卡（辦公室用你的權限對整體結果執行）：npm test"), words.slice(-80));
+  assert.doesNotMatch(words, /<b>|回答 "approve"/);
+  // The number, right above the row that begins with 核准, folded or not.
+  for (const page of [open, folded]) assert.match(page, /<p class="need-how need-count">共 12 個項目<\/p><div class="need-acts" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">核准<\/button>/);
+  assert.match(acting(planOf(1), store), /共 1 個項目/);
+  // No gate: said in the words; the number all the same.
+  const none = markup(html`<${NeedCard} need=${planOf(2, true, { gate: undefined })} now=${NOW} store=${store} current=${true} />`);
+  assert.match(none, /沒有關卡指令：結果只憑工作者自己的回報和上面的指令。<\/div>/);
+  // Cut short by the hub: no number that would be wrong; said, with the plan's own page, in a tab of its own.
+  const cut = acting(planOf(80), store);
+  assert.doesNotMatch(cut, /need-count|個項目<\/p>/);
+  assert.match(cut, /<p class="need-how" role="note">這份計畫太長，卡上放不下全部的項目和關卡。核准前先看完整的計畫。<a href="\/review\/9c3a1feb-aaaa-4bbb-8ccc-0123456789ab" target="_blank" rel="noopener">看完整的計畫<\/a><\/p><div class="need-acts"/);
+  // Only read (no store): no number and no button, as before.
+  assert.doesNotMatch(markup(html`<${NeedCard} need=${n} now=${NOW} />`), /need-count|need-acts/);
+});
+
+test("換關卡: opens a box named 核准後要跑的關卡指令, with what sending does said beside it; nothing is sent empty; what is sent is gate: and the command as written (quotes, angle brackets, new lines), once, and the hub reads it as approved with that gate; one too long is said to be; none is not taken for a command", async () => {
+  const w = win(), store = new NeedStore(w), n = planOf(12), gate = () => act(n, "換關卡");
+  assert.deepEqual(gate(), { label: "換關卡", send: "gate: ", dismiss: false, danger: false, reason: false, own: false, twice: false, gate: true });
+  assert.equal(store.press(n, gate()), undefined);
+  assert.deepEqual([store.of(n.id).open, store.of(n.id).note, w.sent.length], [{ kind: "gate", label: "換關卡" }, null, 0]);
+  const opened = acting(n, store);
+  assert.match(opened, /<textarea class="need-box" rows="2" aria-label="核准後要跑的關卡指令" placeholder="例如 npm test"><\/textarea><p class="need-how" role="note">送出就是核准這份計畫，並改用這個關卡。<\/p><div class="need-acts" role="group" aria-label="這張卡可以做的事">/);
+  assert.deepEqual(pressable(opened), ["核准", "退回", "送出", "不用關卡", "略過", "取消"]);
+  assert.match(opened, /<button type="button" class="btn primary" aria-expanded="true">送出<\/button>/);
+  // Empty, or only spaces: not sent, and said.
+  for (const text of ["", "   \n\t "]) {
+    store.keepDraft(n.id, text, "gate");
+    assert.equal(store.press(n, gate()), undefined);
+    assert.deepEqual([store.of(n.id).note, w.sent.length], ["還沒有寫指令", 0]);
+  }
+  assert.match(acting(n, store), /<div class="need-say bad" role="alert">還沒有寫指令<\/div>/);
+  // What the hub would read as no gate at all is not sent as a command: that has a button of its own, asked once more.
+  for (const text of ["none", " NONE ", "無", "不要"]) {
+    store.keepDraft(n.id, text, "gate");
+    assert.equal(store.press(n, gate()), undefined);
+    assert.deepEqual([store.of(n.id).note, w.sent.length], ["這樣寫辦公室會當成不要關卡。不要關卡請按「不用關卡」。", 0], text);
+    assert.deepEqual(readPlanAnswer(`gate: ${text}`), { approved: true, gate: "" }, "which is how the hub reads it");
+  }
+  // Too long (a megabyte): said, at once, nothing sent.
+  const from = performance.now();
+  store.keepDraft(n.id, "x".repeat(1 << 20), "gate");
+  assert.equal(store.press(n, gate()), undefined);
+  assert.deepEqual([store.of(n.id).note, w.sent.length], ["太長了：最多 20,000 字，現在有 1,048,576 字。", 0]);
+  assert.ok(performance.now() - from < 500);
+  // As written: quotes, angle brackets, new lines. Sent once, whatever is pressed while it is on its way.
+  const ODD = `npm test -- --grep "it's <b>all</b>" &&\n  echo '完成' > /dev/null`;
+  store.keepDraft(n.id, `  ${ODD}\n`, "gate");
+  const going = store.press(n, gate());
+  for (const label of ["換關卡", "核准", "不用關卡", "略過"]) assert.equal(store.press(n, act(n, label)), undefined);
+  await going;
+  assert.deepEqual(w.sent, [{ path: "/api/needs/answer", body: { id: n.id, text: `gate: ${ODD}` } }]);
+  assert.deepEqual(readPlanAnswer(w.sent[0].body.text), { approved: true, gate: ODD }, "the hub: approved, with this gate, to the letter");
+  assert.deepEqual([store.draft(n.id, "gate"), store.of(n.id).open, store.of(n.id).sent], ["", null, "換關卡"]);
+  // A reason half written is never sent as a command, nor a command as a reason: each box has its own words.
+  const w2 = win(), s2 = new NeedStore(w2);
+  s2.press(n, act(n, "退回")); s2.keepDraft(n.id, "拆成兩份", "reason");
+  s2.press(n, gate());
+  assert.deepEqual([s2.draft(n.id, "gate"), s2.draft(n.id), s2.of(n.id).open], ["", "拆成兩份", { kind: "gate", label: "換關卡" }]);
+  assert.equal(s2.press(n, gate()), undefined);
+  assert.deepEqual([s2.of(n.id).note, w2.sent.length], ["還沒有寫指令", 0]);
+  s2.keepDraft(n.id, "npm test", "gate");
+  s2.press(n, act(n, "退回"));
+  await s2.press(n, act(n, "退回"));
+  assert.deepEqual(w2.sent, [{ path: "/api/needs/answer", body: { id: n.id, text: "reject: 拆成兩份" } }]);
+  // What the office does not take stays said, and the command stays written.
+  const w3 = win(() => ({ status: 400, body: { error: "gate too long" } })), s3 = new NeedStore(w3);
+  s3.press(n, gate()); s3.keepDraft(n.id, "npm test", "gate");
+  await s3.press(n, gate());
+  assert.deepEqual([s3.draft(n.id, "gate"), s3.of(n.id).open, !!s3.of(n.id).why], ["npm test", { kind: "gate", label: "換關卡" }, true]);
+});
+
+test("不用關卡: the first press asks 確定核准而且不跑關卡？; taken back, nothing is sent; the second press sends gate: none, once, which the hub reads as approved with no gate", async () => {
+  const w = win(), store = new NeedStore(w), n = planOf(2), none = () => act(n, "不用關卡");
+  assert.deepEqual(none(), { label: "不用關卡", send: "gate: none", dismiss: false, danger: false, reason: false, own: false, twice: true, sure: "確定核准而且不跑關卡？" });
+  assert.equal(store.press(n, none()), undefined);
+  assert.deepEqual([store.of(n.id).ask, w.sent.length], ["不用關卡", 0]);
+  assert.deepEqual(pressable(acting(n, store)), ["核准", "退回", "換關卡", "確定核准而且不跑關卡？", "略過", "先不要"]);
+  store.cancel(n.id);
+  assert.deepEqual([pressable(acting(n, store)), w.sent.length], [["核准", "退回", "換關卡", "不用關卡", "略過"], 0]);
+  // With the command's box open and a command half written: asked all the same, and the command is not what is sent.
+  store.press(n, act(n, "換關卡")); store.keepDraft(n.id, "npm test", "gate");
+  assert.equal(store.press(n, none()), undefined);
+  assert.equal(w.sent.length, 0);
+  const going = store.press(n, none());
+  assert.equal(store.press(n, none()), undefined);
+  await going;
+  assert.deepEqual(w.sent, [{ path: "/api/needs/answer", body: { id: n.id, text: "gate: none" } }]);
+  assert.deepEqual(readPlanAnswer("gate: none"), { approved: true, gate: "" });
+});
+
+test("a gate command half written outlives the page: it is there on a page loaded again, in its own box and open, beside a reason half written on the same card; sent or the card gone, nothing is left", async () => {
+  const storage = kept(), n = planOf(2), other = sample("plan");
+  const a = page(storage).store;
+  a.press(n, act(n, "退回")); a.keepDraft(n.id, "拆成兩份", "reason");
+  a.press(n, act(n, "換關卡")); a.keepDraft(n.id, `npm test -- "<b>"\n&& echo ok`, "gate");
+  a.press(other, act(other, "換關卡")); a.keepDraft(other.id, "make check", "gate"); a.cancel(other.id);
+  assert.deepEqual(JSON.parse(storage.map.get(`${DRAFT_KEY}${n.id}`)!), { text: "拆成兩份", open: { kind: "gate", label: "換關卡" }, gate: `npm test -- "<b>"\n&& echo ok` });
+  assert.deepEqual(JSON.parse(storage.map.get(`${DRAFT_KEY}${other.id}`)!), { text: "", open: null, gate: "make check" });
+  // Loaded again.
+  const b = page(storage);
+  assert.deepEqual([b.store.draft(n.id, "gate"), b.store.draft(n.id), b.store.of(n.id).open], [`npm test -- "<b>"\n&& echo ok`, "拆成兩份", { kind: "gate", label: "換關卡", back: true }]);
+  assert.deepEqual([b.store.draft(other.id, "gate"), b.store.of(other.id)], ["make check", UNTOUCHED]);
+  assert.match(acting(n, b.store), /aria-label="核准後要跑的關卡指令" placeholder="例如 npm test"><\/textarea><p class="need-how" role="note">送出就是核准這份計畫，並改用這個關卡。<\/p>/);
+  // Sent and taken: nothing of the card is left. A card that is no longer in the list: nothing of it either.
+  await b.store.press(n, act(n, "換關卡"));
+  assert.deepEqual(b.w.sent, [{ path: "/api/needs/answer", body: { id: n.id, text: `gate: npm test -- "<b>"\n&& echo ok` } }]);
+  assert.equal(storage.map.has(`${DRAFT_KEY}${n.id}`), false);
+  b.store.seen([]);
+  assert.deepEqual([...storage.map.keys()], []);
+  // What is kept there by something else under a card's name is nothing: no box of a kind a card has not.
+  storage.map.set(`${DRAFT_KEY}${n.id}`, JSON.stringify({ text: 7, gate: { a: 1 }, open: { kind: "gate", label: "x".repeat(41) } }));
+  const c = page(storage).store;
+  assert.deepEqual([c.draft(n.id, "gate"), c.draft(n.id), c.of(n.id)], ["", "", UNTOUCHED]);
 });

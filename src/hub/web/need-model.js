@@ -251,14 +251,35 @@ export function textOf(n) {
  * One button: `label` its word; `send` the answer it gives (POST /api/needs/answer), or null when it gives none;
  * `dismiss` it puts the card aside instead (POST /api/needs/dismiss); `danger` it cannot be taken back; `reason` the
  * user writes why first, and what is sent is `send` and then their words; `own` the user writes the answer itself,
- * sent as it is; `twice` it is pressed a second time before it is sent, and `sure` is what that second press says;
+ * sent as it is; `gate` the user writes a command, and what is sent is `send` and then the command; `twice` it is pressed a second time before it is sent, and `sure` is what that second press says;
  * `always` its box is there from the start (nothing else can be done on the card).
  */
 const button = (label, send, more = {}) => ({ label, send, dismiss: false, danger: false, reason: false, own: false, twice: false, ...more });
 const SKIP = (sure) => button("略過", null, { dismiss: true, ...(sure ? { sure } : {}) }), GOT_IT = () => button("知道了", null, { dismiss: true }), OWN = () => button("用自己的話", "", { own: true });
 /** A reason is sent after this, so that one that reads like a yes ("ok", "好") is not taken for one. */
 export const REJECT = "reject: ";
-/** A refused command's buttons, and what each asks before it is sent: allowing opens something to every later holder of the post. */
+/** A plan to approve: a gate command is sent after this (readPlanAnswer of src/hub/needs.ts: approved, with that gate; "none" for no gate). */
+export const GATE = "gate: ", NEW_GATE = "換關卡", NO_GATE = "不用關卡", SURE_NO_GATE = "確定核准而且不跑關卡？";
+/** What the office reads as no gate at all when it is written as the command. */
+export const MEANS_NO_GATE = /^(none|無|不要)$/i;
+/**
+ * How many items a plan to approve has, counted in the card's words (planCard of src/hub/needs.ts: an item begins a line with "• <id>", and
+ * then, after a mark that it is a check, " → "). Null when they cannot be counted: none is found, or the office cut the words short.
+ */
+export function itemsOf(n) {
+  if (n?.kind !== "plan") return null;
+  const text = str(n.text);
+  if (planCut(n)) return null;
+  const found = text.match(/^• \S{1,80}(?: \[[^\]\n]{1,12}\])? → /gm);
+  return found ? found.length : null;
+}
+/** Whether the office cut a plan's words short (clip of src/hub/needs.ts): not every item, or not its gate, is on the card. */
+export const planCut = (n) => n?.kind === "plan" && /\n… \(cut\)\n?$/.test(str(n.text).slice(-12));
+/** Where a plan is read whole: the office's own page for it, by the id the card has it under. Null when the id is no plan's. */
+export function planPageOf(n) {
+  const m = /^plan:([\w-]{1,80})$/.exec(str(n?.id).slice(0, 100));
+  return n?.kind === "plan" && m ? `/review/${m[1]}` : null;
+}
 /** A finished plan's: what landing and a pull request ask before they are sent (the first changes the user's project folder, the second pushes), and what putting the card aside means. */
 export const SURE_LAND = "確定合併進你的專案資料夾？", SURE_PR = "確定推送分支並開 PR？", SURE_STAY = "留在分支上，這張卡收起來";
 /** A branch's: what landing what did not pass, landing what is not verified yet and deleting ask before they are sent. */
@@ -275,7 +296,8 @@ export function actionsOf(n) {
   if (gated(n)) return [];
   const options = optionsOf(n);
   switch (shapeOf(n)) {
-    case "plan": return [button("核准", "approve"), button("退回", REJECT, { reason: true }), SKIP()];
+    // A plan to approve. Another gate, or none, approves it too: the first is written, the second asked once more.
+    case "plan": return [button("核准", "approve"), button("退回", REJECT, { reason: true }), button(NEW_GATE, GATE, { gate: true }), button(NO_GATE, `${GATE}none`, { twice: true, sure: SURE_NO_GATE }), SKIP()];
     case "stuck": return [...(options.includes("rerun gate") ? [button("重跑關卡", "rerun gate")] : []), button("取消計畫", "cancel plan", { danger: true, twice: true }), OWN()];
     case "question": return [...options.map((o) => button(line(o, OPTION_MAX) || o.slice(0, OPTION_MAX), o)), OWN()];
     case "waiting-choice": return options.map((o) => button(line(o, OPTION_MAX) || o.slice(0, OPTION_MAX), o));

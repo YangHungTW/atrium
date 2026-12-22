@@ -7,17 +7,17 @@
 // card aside to POST /api/needs/dismiss { id }: nothing else is asked of the office for a card that is
 // the user's to decide. A card is never sent twice: while one press is on its way no other is taken.
 // Nothing is drawn here; a test gives it a window of its own.
-import { decides } from "./need-model.js";
+import { decides, MEANS_NO_GATE } from "./need-model.js";
 
 /** How long the office is waited for (ms), and the most that is sent as an answer (characters). */
 export const ANSWER_WAIT = 20_000, ANSWER_MAX = 20_000;
 /** Said on a card that somebody (another tab, the front desk, the one who asked) dealt with before the press arrived. */
 export const GONE = "這張卡已經在別處處理掉了";
-export const NO_REASON = "要寫原因", NO_WORDS = "還沒有寫字";
-/** Where a card's half-written words are kept in sessionStorage: this and the card's id. The value: { text, open } as JSON. */
+export const NO_REASON = "要寫原因", NO_WORDS = "還沒有寫字", NO_COMMAND = "還沒有寫指令", NOT_A_COMMAND = "這樣寫辦公室會當成不要關卡。不要關卡請按「不用關卡」。";
+/** Where a card's half-written words are kept in sessionStorage: this and the card's id. The value: { text, open, gate } as JSON (`gate`: a gate command half written, which is no answer and is kept apart from one). */
 export const DRAFT_KEY = "atrium.need.";
 /**
- * A card nothing was done on. `open`: the box that is open, { kind: "reason" | "own", label } (the button it belongs to).
+ * A card nothing was done on. `open`: the box that is open, { kind: "reason" | "own" | "gate", label } (the button it belongs to).
  * (`back`: it was open on a page before this one and is open again: nothing takes the reader's place for it.)
  * `note`: what to do before it can be sent. `ask`: what waits for a second press, "skip" or a button's label.
  * `sending`: the label of the button on its way. `sent`: the label of what the office took; `locked` until the list is read again.
@@ -99,13 +99,13 @@ export function whyNotTaken(status, error, why) {
 function wasKept(value) {
   try {
     const j = JSON.parse(value), open = j?.open;
-    const box = open && (open.kind === "reason" || open.kind === "own") && typeof open.label === "string" && open.label.length <= 40 ? Object.freeze({ kind: open.kind, label: open.label, back: true }) : null;
-    return { text: typeof j?.text === "string" ? j.text : "", open: box };
-  } catch { return { text: "", open: null }; }
+    const box = open && (open.kind === "reason" || open.kind === "own" || open.kind === "gate") && typeof open.label === "string" && open.label.length <= 40 ? Object.freeze({ kind: open.kind, label: open.label, back: true }) : null;
+    return { text: typeof j?.text === "string" ? j.text : "", gate: typeof j?.gate === "string" ? j.gate : "", open: box };
+  } catch { return { text: "", gate: "", open: null }; }
 }
 
 export class NeedStore {
-  #win; #now = Object.freeze({}); #heard = new Set(); #drafts = new Map();
+  #win; #now = Object.freeze({}); #heard = new Set(); #drafts = new Map(); #gates = new Map();
   /** Called once the office took something (or said the card is gone): the list is to be read again. Set by whoever draws the list. */
   reread = null;
   /**
@@ -122,6 +122,7 @@ export class NeedStore {
         if (typeof key !== "string" || !key.startsWith(DRAFT_KEY)) continue;
         const id = key.slice(DRAFT_KEY.length), was = wasKept(kept.getItem(key));
         if (was.text) this.#drafts.set(id, was.text);
+        if (was.gate) this.#gates.set(id, was.gate);
         if (was.open) now[id] = Object.freeze({ ...UNTOUCHED, open: was.open });
       }
     } catch {}
@@ -142,18 +143,19 @@ export class NeedStore {
    * does not take them (no storage, or no room for them) leaves nothing of the card there, not words of before: they stay here.
    */
   #keep(id) {
-    const text = this.#drafts.get(id) ?? "", open = this.#now[id]?.open ?? null, key = `${DRAFT_KEY}${id}`;
+    const text = this.#drafts.get(id) ?? "", gate = this.#gates.get(id) ?? "", open = this.#now[id]?.open ?? null, key = `${DRAFT_KEY}${id}`;
     try {
-      if (text || open) this.#win.sessionStorage.setItem(key, JSON.stringify({ text, open: open && { kind: open.kind, label: open.label } }));
+      if (text || gate || open) this.#win.sessionStorage.setItem(key, JSON.stringify({ text, open: open && { kind: open.kind, label: open.label }, ...(gate ? { gate } : {}) }));
       else this.#win.sessionStorage.removeItem(key);
     } catch { try { this.#win.sessionStorage.removeItem(key); } catch {} }
   }
 
-  /** What is half written on a card. */
-  draft(id) { return this.#drafts.get(id) ?? ""; }
+  /** What is half written on a card: in its box of `kind` "gate" (a gate command), or in the one for a reason or an answer. The two are never mixed: a reason is not sent as a command. */
+  draft(id, kind = null) { return (kind === "gate" ? this.#gates : this.#drafts).get(id) ?? ""; }
   /** Keeps it. Nothing is drawn again for a letter typed, except that a note asking for words goes once there are some. */
-  keepDraft(id, text) {
-    if (text) this.#drafts.set(id, String(text)); else this.#drafts.delete(id);
+  keepDraft(id, text, kind = null) {
+    const kept = kind === "gate" ? this.#gates : this.#drafts;
+    if (text) kept.set(id, String(text)); else kept.delete(id);
     this.#keep(id);
     const s = this.of(id), words = !!String(text ?? "").trim(), asked = !!s.ask && s.ask !== "skip";
     // What was about to be sent is not what is written now: it is asked again. Why the last one was not taken stays while it says how to write this one.
@@ -176,18 +178,20 @@ export class NeedStore {
     }
     // What the office does not take of a plan to land says how the plan stands now: the list is read again, and the card is as the office has it.
     const again = need.kind === "land" || need.kind === "branch" || need.kind === "pr";
-    const written = a.reason || a.own;
+    const written = a.reason || a.own || a.gate;
     // Why the one before was not taken stays where it is while this is asked: were it taken away, what is under the pointer would move between two presses.
     if (!written && a.twice && s.ask !== a.label) return void this.#set(id, { ask: a.label, open: null, note: null });
     if (!written) return this.#post(id, a.label, "/api/needs/answer", { id, text: a.send }, again);
-    const text = this.draft(id).trim();
+    const kind = a.reason ? "reason" : a.gate ? "gate" : "own", text = this.draft(id, kind).trim();
     // The first press opens the box (with what was written before, if anything); only a press with the box open sends.
-    if (!a.always && s.open?.label !== a.label) return void this.#set(id, { open: { kind: a.reason ? "reason" : "own", label: a.label }, note: a.reason && !text ? NO_REASON : null, ask: null, why: null });
-    if (!text) return void this.#set(id, { note: a.reason ? NO_REASON : NO_WORDS });
+    if (!a.always && s.open?.label !== a.label) return void this.#set(id, { open: { kind, label: a.label }, note: a.reason && !text ? NO_REASON : null, ask: null, why: null });
+    if (!text) return void this.#set(id, { note: a.reason ? NO_REASON : a.gate ? NO_COMMAND : NO_WORDS });
+    // Written as the command, these words mean no gate at all: that is its own button, asked once more.
+    if (a.gate && MEANS_NO_GATE.test(text)) return void this.#set(id, { note: NOT_A_COMMAND });
     if (text.length > ANSWER_MAX) return void this.#set(id, { note: `太長了：最多 ${ANSWER_MAX.toLocaleString("en-US")} 字，現在有 ${text.length.toLocaleString("en-US")} 字。` });
     // What is written is asked once more, with the box as it is: why the one before was not taken stays beside it.
     if (a.twice && s.ask !== a.label) return void this.#set(id, { ask: a.label, note: null });
-    return this.#post(id, a.label, "/api/needs/answer", { id, text: a.reason ? `${a.send}${text}` : text });
+    return this.#post(id, a.label, "/api/needs/answer", { id, text: a.reason || a.gate ? `${a.send}${text}` : text });
   }
 
   async #post(id, label, path, body, again = false) {
@@ -202,7 +206,7 @@ export class NeedStore {
       return void this.#set(id, { sending: null, why: "連不到 Atrium，沒有送出。連上後再按一次。" });
     }
     if (r.ok) {
-      this.#drafts.delete(id);
+      this.#drafts.delete(id); this.#gates.delete(id);
       this.#set(id, { sending: null, sent: label, locked: true, open: null });
       this.#keep(id);
       return void this.reread?.();
@@ -242,10 +246,10 @@ export class NeedStore {
     const has = new Set(ids), next = {}, gone = [];
     let changed = false;
     for (const [id, s] of Object.entries(this.#now)) {
-      if (!has.has(id) && !s.sending) { this.#drafts.delete(id); gone.push(id); changed = true; continue; }
+      if (!has.has(id) && !s.sending) { this.#drafts.delete(id); this.#gates.delete(id); gone.push(id); changed = true; continue; }
       if (s.locked) { next[id] = Object.freeze({ ...s, locked: false }); changed = true; } else next[id] = s;
     }
-    for (const id of [...this.#drafts.keys()]) if (!has.has(id) && !this.#now[id]?.sending) { this.#drafts.delete(id); gone.push(id); }
+    for (const id of [...this.#drafts.keys(), ...this.#gates.keys()]) if (!has.has(id) && !this.#now[id]?.sending) { this.#drafts.delete(id); this.#gates.delete(id); gone.push(id); }
     if (changed) this.#now = Object.freeze(next);
     for (const id of gone) this.#keep(id);
     if (changed) for (const fn of this.#heard) fn();

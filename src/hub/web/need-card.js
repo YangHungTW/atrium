@@ -9,7 +9,7 @@
 // need-store.js's. A box's content is the browser's, never React's: drawn again, the card keeps its
 // nodes, so a word being picked in an input method and a selection are not touched.
 import { html, useEffect, useRef, useState } from "./lib.js";
-import { gated, gate, whole, decides, shapeOf, actionsOf, waiterOf, textOf, titleOf, linkOf, line, NAME_MAX } from "./need-model.js";
+import { gated, gate, whole, decides, shapeOf, actionsOf, waiterOf, textOf, titleOf, linkOf, itemsOf, planCut, planPageOf, line, NAME_MAX } from "./need-model.js";
 import { UNTOUCHED, GONE } from "./need-store.js";
 import { Gate } from "./need-gates.js";
 import { touchy } from "./keyboard.js";
@@ -55,6 +55,10 @@ export function shortOf(text) {
   return `${lines.slice(0, FOLD_CHARS)}…`;
 }
 
+/** Said beside the box a plan's other gate is written in: what sending it does. */
+export const GATE_SENDS = "送出就是核准這份計畫，並改用這個關卡。", GATE_BOX = "核准後要跑的關卡指令";
+/** Said on a plan whose words the office cut short: what is not on the card is read on the plan's own page before it is approved. */
+export const PLAN_CUT = "這份計畫太長，卡上放不下全部的項目和關卡。核准前先看完整的計畫。", PLAN_PAGE = "看完整的計畫";
 /** Where the old page has what this page has not yet: a terminal, the settings. */
 export const OLD_TERMINAL = "/app1#board", OLD_SETTINGS = "/app1#set";
 
@@ -68,13 +72,13 @@ export function Write({ need, open, store, busy, label: named = null, placeholde
   doing.current = () => store.press(need, actionsOf(need).find((a) => a.label === open.label) ?? {});
   useEffect(() => {
     const el = box.current;
-    el.value = store.draft(need.id);
+    el.value = store.draft(need.id, open.kind);
     enterToSend(el, () => doing.current(), { touch: touchy });
     // Opened by a press, it is written in at once. One that was open before the page was loaded again waits to be pressed into.
     if (!open.back) el.focus({ preventScroll: true });
   }, []);
   const label = named ?? (open.kind === "reason" ? `${open.label}的原因` : "用自己的話回答");
-  return html`<textarea ref=${box} class="need-box" rows="2" aria-label=${label} placeholder=${placeholder ?? (open.kind === "reason" ? "寫原因…" : "寫你的回答…")} disabled=${busy} onInput=${(e) => store.keepDraft(need.id, e.currentTarget.value)}></textarea>`;
+  return html`<textarea ref=${box} class="need-box" rows="2" aria-label=${label} placeholder=${placeholder ?? (open.kind === "reason" ? "寫原因…" : "寫你的回答…")} disabled=${busy} onInput=${(e) => store.keepDraft(need.id, e.currentTarget.value, open.kind)}></textarea>`;
 }
 
 /**
@@ -84,17 +88,22 @@ export function Write({ need, open, store, busy, label: named = null, placeholde
 function Acts({ need: n, s, store, on = {} }) {
   const shape = shapeOf(n), acts = actionsOf(n), busy = !!s.sending || s.locked, who = n.kind === "waiting" ? waiterOf(n) : null, name = who?.name || "對方";
   const press = (a) => () => store.press(n, a);
+  // A button that asks to be pressed again stands where it stood: the second press of a double press is not taken for the answer (as need-gates.js's Asked).
   // Options are somebody's words, one to a line; the office's own answers stand in a row.
   const column = shape === "question" || shape === "waiting-choice";
   const button = (a) => {
     const asked = a.twice && s.ask === a.label, opened = s.open?.label === a.label;
-    return html`<button key=${a.label} type="button" class=${`btn${a.danger ? " danger" : ""}${opened || asked ? " primary" : ""}`} disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} aria-expanded=${a.reason || a.own ? String(opened) : null} onClick=${press(a)}>${asked ? `確定${a.label}？` : opened && a.own ? "送出" : a.label}</button>`;
+    return html`<button key=${a.label} type="button" class=${`btn${a.danger ? " danger" : ""}${opened || asked ? " primary" : ""}`} disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} aria-expanded=${a.reason || a.own || a.gate ? String(opened) : null} onClick=${(e) => { if (!(asked && e?.detail > 1)) press(a)(); }}>${asked ? a.sure ?? `確定${a.label}？` : opened && (a.own || a.gate) ? "送出" : a.label}</button>`;
   };
   const skip = acts.find((a) => a.dismiss), any = acts.length || who || shape === "doc" || shape === "setup";
   if (!any) return null;
+  const gating = s.open?.kind === "gate", count = shape === "plan" ? itemsOf(n) : null, page = shape === "plan" && planCut(n) ? planPageOf(n) : null;
   return html`
     ${shape === "waiting-terminal" ? html`<p class="need-note" role="note">要在 ${name} 的終端機裡回答。</p>` : null}
-    ${s.open ? html`<${Write} key=${s.open.label} need=${n} open=${s.open} store=${store} busy=${busy} />` : null}
+    ${shape === "plan" && planCut(n) ? html`<p class="need-how" role="note">${PLAN_CUT}${page ? html`<a href=${page} target="_blank" rel="noopener">${PLAN_PAGE}</a>` : null}</p>` : null}
+    ${count ? html`<p class="need-how need-count">共 ${count} 個項目</p>` : null}
+    ${s.open ? html`<${Write} key=${s.open.label} need=${n} open=${s.open} store=${store} busy=${busy} label=${gating ? GATE_BOX : null} placeholder=${gating ? "例如 npm test" : null} />` : null}
+    ${gating ? html`<p class="need-how" role="note">${GATE_SENDS}</p>` : null}
     ${s.note ? html`<div class="need-say bad" role="alert">${s.note}</div>` : null}
     ${s.ask === "skip" ? html`<div class="need-acts" role="group" aria-label="確認略過">
       <button type="button" class="btn primary" disabled=${busy} onClick=${press(skip)}>先不處理，這張卡收起來</button><button type="button" class="btn" disabled=${busy} onClick=${() => store.cancel(n.id)}>取消</button>
@@ -109,8 +118,7 @@ function Acts({ need: n, s, store, on = {} }) {
     </div>`}
     ${s.sending ? html`<div class="need-say" role="status">送出中…</div>` : null}
     ${s.sent && !s.sending ? html`<div class="need-say" role="status">${s.locked ? `已送出「${s.sent}」` : `已送出「${s.sent}」，辦公室收下了。`}</div>` : null}
-    ${s.why ? html`<div class="need-say bad" role="alert">${s.why}</div>` : null}
-    ${shape === "plan" ? html`<p class="need-how" role="note">要換關卡請到舊畫面。<a href=${OLD_NEEDS}>到舊畫面的待辦</a></p>` : null}`;
+    ${s.why ? html`<div class="need-say bad" role="alert">${s.why}</div>` : null}`;
 }
 
 /**

@@ -62,7 +62,7 @@ There is one file for each part of the page:
 | `e2e-desk` | the front desk's box: Enter, an input method, a phone; what waits on you, added for the desk and shown nowhere; an answer to a question, refused from another office, and its card |
 | `e2e-person` | a person's view: the live terminal |
 | `e2e-needs` | 待辦: selecting a card's text, a refused command's card |
-| `e2e-todo` | 待辦 on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `needs` is not in `MOVED`): its two parts and their numbers, every card a real hub makes with what can be pressed on it, a card decided on the old page saying so; answering on a card (a question, a plan, a hand-over, a stuck plan), putting one aside, 知道了 and 看過了, words half written and a selection while the list is read again, a card dealt with elsewhere, a phone; a card's own address (`#needs/<its id>`), one that names no card, and the row in a person's panel that leads to their cards |
+| `e2e-todo` | 待辦 on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `needs` is not in `MOVED`): its two parts and their numbers, every card a real hub makes with what can be pressed on it, a card decided on the old page saying so; answering on a card (a question, a plan, a hand-over, a stuck plan), putting one aside, 知道了 and 看過了, words half written and a selection while the list is read again, a card dealt with elsewhere, a phone; a card's own address (`#needs/<its id>`), one that names no card, and the row in a person's panel that leads to their cards; a plan's gate (換關卡 sends `gate:` and the command once and the plan runs with it, 不用關卡 at the second press, a command half written over a reload, 12 items all there unfolded with 共 12 個項目, a megabyte said to be too long) |
 | `e2e-gates` | a pull request's card too, with gh stood in for (在 GitHub 合併 at the second press and once, refused in Chinese when nobody is signed in, the links, one that is stuck, a phone); a branch's card too (landed, deleted, one that did not pass sent back or landed anyway, one being verified, a clash resolved or judged, a clash that came after the page read it, two tabs, a phone, a name that would be markup); a finished plan's card on `/app2` only (skipped, saying so, on another page or while `needs` or `gates` is not in `MOVED`), against a real git repository with no GitHub: 合併 lands in the project folder's main at the second press, 改開 PR says in Chinese why it was not opened, 重跑關卡 and 解衝突 are sent once, the same card in two tabs lands once, a phone, and D1's card again without `gates` |
 | `e2e-plan` | a plan that clashes with what landed before it |
 | `e2e-connections` | Google's card, a connection restarted |
@@ -168,9 +168,13 @@ The office's page is being written again in React, a part at a time, beside the 
   two links, why in sight, and nothing to answer).
   The second press of a double press is never taken for the answer to a question. What the office
   does not take is said on the card in Chinese (the table beside `whyNotTaken` in
-  `need-store.js`), and the list is read again. Not yet: changing a plan's gate, which the
-  card of a plan to approve says and leads to `/app1#needs` for. Without "gates" every one of
-  these cards is decided on the old page and says so.
+  `need-store.js`), and the list is read again. Without "gates" every one of these cards is
+  decided on the old page and says so.
+- A plan to approve is approved with another gate on its card too: 換關卡 opens a box for the
+  command (sent as `gate: <command>`; kept half written like any other box, apart from a reason),
+  不用關卡 is asked once more (`gate: none`). Beside 核准 the card says how many items the plan
+  has, counted in the card's words; unfolded, every item and the gate are there. A plan the
+  office cut short says so and leads to the plan's own page.
 - A person's state is said in five ("states" in `MOVED`; `state.js`): 工作中 ◠, 等你 ?, 出問題 !,
   待命 –, 離線 ×, each a sign of its own shape and a word, with a line in Chinese of what they are
   at (their card's title while they wait; the office's English titles and the board's own words
