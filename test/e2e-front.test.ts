@@ -7,6 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { office, browser, go, signIn, until, soon, hasRead, readsAgain, floorOf, focusOf, noSideways } from "./e2e.ts";
 import { MOVED } from "../src/hub/web/place.js";
 
@@ -381,6 +382,126 @@ test(`${AT}: 交辦 pressed while a file is still going up sends nothing and say
       if (phone) await off.tap(); else await off.click();
       assert.equal((await gone).status(), 200);
       assert.equal(await trayOf(page).count(), 0);
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    }
+  } finally { await o.close(); }
+});
+
+// ---- under a row: the files a thing said carried, and the documents an answer shared ----
+/** A picture large enough to see: 40×30, one colour. */
+const sentOf = (page: any) => talkOf(page).locator(".sent-files");
+const fetched = (page: any) => { const seen: string[] = []; page.on("request", (q: any) => { const u = new URL(q.url()); if (q.method() === "GET" && u.pathname.startsWith("/api/uploads/")) seen.push(u.pathname); }); return seen; };
+
+for (const [width, height, phone] of WIDTHS) {
+  test(`${AT} ${width}×${height}: a picture and a text file sent are under what was said and still there on a page loaded again; the picture opens large and Esc gives the focus back to it; the text file is saved; neither is fetched again when the office is read again; one the office no longer has says so`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    const { o, answers } = await start();
+    try {
+      const { ctx, page, errors } = await open(b, o, width, height, phone), got = fetched(page);
+      const TEXT = "[x](y) <b>粗體 筆記.txt";
+      await choose(page, { name: "畫面.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") }, { name: TEXT, mimeType: "text/plain", buffer: Buffer.from("第一行\n第二行\n") });
+      await allUp(page, 2);
+      const box = boxOf(page);
+      if (phone) await box.tap(); else await box.click();
+      await box.pressSequentially("看這張圖和這個檔");
+      await press(page, phone);
+      const pic = sentOf(page).getByRole("button", { name: "放大 畫面.png", exact: true }), text = sentOf(page).getByRole("button", { name: `下載 ${TEXT}`, exact: true });
+      await pic.waitFor(); await text.waitFor();
+      const ids = o.hub.snapshot().tasks.find((x) => x.body.endsWith("看這張圖和這個檔"))!.attachments!.map((a: any) => a.id);
+      // Loaded again: both are there, and the picture is shown (fetched once for this page).
+      await page.reload(); await hasRead(page);
+      await pic.waitFor(); await text.waitFor();
+      await soon(() => pic.locator("img").evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), "the picture is shown");
+      assert.equal(await text.locator(".n").innerText(), TEXT, "the name as written");
+      assert.equal(await sentOf(page).locator("b, a, script").count(), 0);
+      for (const el of [pic, text]) { const r = (await el.boundingBox())!; assert.ok(r.height >= 44 && r.width >= 44, JSON.stringify(r)); }
+      assert.ok(await noSideways(page));
+      // The office read again, twice (the second time an answer has come): neither file is asked of the office again, and the picture is the same node.
+      await pic.locator("img").evaluate((i: any) => { i.dataset.same = "1"; });
+      const before = got.length;
+      assert.equal(got.filter((p) => p === `/api/uploads/${ids[0]}`).length, 2, "once for each time the page was loaded");
+      await readsAgain(page, () => o.hub.instruct("再一件，等一下做"));
+      await readsAgain(page, () => answers("兩個都看了"));
+      await talkOf(page).getByText("兩個都看了", { exact: true }).waitFor();
+      assert.equal(got.length, before, "nothing fetched again");
+      assert.equal(await pic.locator("img").getAttribute("data-same"), "1");
+
+      // Large: a dialog over the page with 下載 and 關閉; Esc closes it and the picture that was pressed has the focus again.
+      if (phone) await pic.tap(); else await pic.click();
+      const look = page.locator("dialog.sent-look");
+      await look.waitFor();
+      assert.equal(await look.evaluate((d: HTMLDialogElement) => d.open && d.matches(":modal")), true);
+      assert.deepEqual(await look.getByRole("button").allInnerTexts(), ["下載", "關閉"]);
+      await page.keyboard.press("Escape");
+      await soon(async () => (await look.count()) === 0, "Esc closes it");
+      assert.equal(await pic.evaluate((el: Element) => document.activeElement === el), true, "the focus is back on the picture");
+      // A press beside it closes it too, and so does 關閉; 下載 in it saves the picture.
+      await pic.click(); await look.waitFor();
+      await page.mouse.click(4, 4);
+      await soon(async () => (await look.count()) === 0, "a press beside it closes it");
+      await pic.click(); await look.waitFor();
+      const [saved] = await Promise.all([page.waitForEvent("download"), look.getByRole("button", { name: "下載", exact: true }).click()]);
+      assert.equal(saved.suggestedFilename(), "畫面.png");
+      if (SHOTS) for (const colorScheme of ["dark", "light"] as const) { await page.emulateMedia({ colorScheme }); await page.screenshot({ path: join(SHOTS, `e8-look-${width}-${colorScheme}.png`) }); }
+      await look.getByRole("button", { name: "關閉", exact: true }).click();
+      await soon(async () => (await look.count()) === 0, "關閉 closes it");
+      assert.equal(await pic.evaluate((el: Element) => document.activeElement === el), true);
+      if (SHOTS) for (const colorScheme of ["dark", "light"] as const) { await page.emulateMedia({ colorScheme }); await page.screenshot({ path: join(SHOTS, `e8-sent-${width}-${colorScheme}.png`) }); }
+
+      // The text file: pressed, it is saved by its name, with what was in it.
+      const [down] = await Promise.all([page.waitForEvent("download"), phone ? text.tap() : text.click()]);
+      assert.equal(down.suggestedFilename(), TEXT.replace(/[<>]/g, "_"), "by its name (the browser writes a file's name without angle brackets)");
+      assert.equal(readFileSync(await down.path(), "utf8"), "第一行\n第二行\n");
+
+      // The office no longer has them: the text file says so when it is pressed, the picture when it cannot be shown.
+      await page.route(/\/api\/uploads\/[^/]+$/, (route: any) => route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "attachment not found" }) }));
+      if (phone) await text.tap(); else await text.click();
+      await sentOf(page).getByText(`${TEXT}（已經不在了）`, { exact: true }).waitFor();
+      await page.reload(); await hasRead(page);
+      await sentOf(page).getByText("畫面.png（已經不在了）", { exact: true }).waitFor();
+      assert.equal(await sentOf(page).locator("img").count(), 0);
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    } finally { await o.close(); }
+  });
+}
+
+test(`${AT}: a document an answer shared is a card under it; pressed, it opens in a tab of its own at the address the office gives (390 and 1440)`, async (t) => {
+  const b = await browser(t);
+  if (!b || !here(t)) return;
+  const { o, desk, answers } = await start();
+  try {
+    // The office's own folder of documents, as the desk writes one while it is at work on what was asked.
+    const NAME = "結帳 [流程] 草稿.html";
+    o.hub.instruct("寫一份結帳流程");
+    await until(() => o.hub.snapshot().employees.find((e) => e.id === desk.id)!.currentTaskId, "the desk is at work");
+    mkdirSync(join(o.dir, "docs", "Shop", "flows"), { recursive: true });
+    writeFileSync(join(o.dir, "docs", "Shop", "flows", NAME), "<title>結帳流程</title><p>這是草稿的內文</p>");
+    const shared = o.hub.shareDoc(desk.id, join(o.dir, "docs", "Shop", "flows", NAME));
+    await answers("寫好了，在文件裡");
+    const docs = o.hub.snapshot().tasks.find((x) => x.body.endsWith("寫一份結帳流程"))!.report?.docs ?? [];
+    assert.equal(docs.length, 1, shared);
+    for (const [width, height, phone] of WIDTHS) {
+      const { ctx, page, errors } = await open(b, o, width, height, phone);
+      const card = talkOf(page).getByRole("button", { name: `打開文件 ${NAME}`, exact: true });
+      await card.waitFor();
+      assert.equal(await card.locator(".t").innerText(), NAME);
+      assert.ok((await card.locator(".p").innerText()).endsWith(`/${docs[0].path}`), "its path under its name");
+      assert.ok((await card.boundingBox())!.height >= 44);
+      assert.ok(await noSideways(page));
+      if (SHOTS && !phone) await page.screenshot({ path: join(SHOTS, `e8-doc-${width}.png`) });
+      const answered = page.waitForResponse((r: any) => new URL(r.url()).pathname === "/api/docs/open");
+      const [tab] = await Promise.all([ctx.waitForEvent("page"), phone ? card.tap() : card.click()]);
+      const given = (await (await answered).json()).url;
+      assert.match(given, /^\/doc\/[^/]+\/flows\//);
+      await tab.waitForURL((u: URL) => u.pathname.startsWith("/doc/"));
+      assert.equal(new URL(tab.url()).pathname, given, "the address the office gave");
+      assert.equal(new URL(tab.url()).origin, new URL(o.url).origin);
+      await tab.getByText("這是草稿的內文", { exact: true }).waitFor();
+      assert.equal(ctx.pages().length, 2, "a tab of its own: the conversation stays where it was");
+      await card.waitFor();
       assert.deepEqual(errors, []);
       await ctx.close();
     }

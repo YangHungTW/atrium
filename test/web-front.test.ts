@@ -1175,3 +1175,81 @@ test("the tray and the box with files: a chip each with the name as written, how
   assert.match(css, /\n\.fchip \.btn \{[^}]*min-height: var\(--tap\); min-width: var\(--tap\);/);
   assert.match(css, /\n\.fchip \.n \{[^}]*overflow-wrap: anywhere;/);
 });
+
+// ---- under a row: the files a thing said carried, and the documents an answer shared (front-files.js, front-item.js) ----
+const { SentFiles, DocCards, saveFile, openDoc, goneText, docName, docPlace, NO_TAB, DOC_GONE, NOT_REACHED, SIGN_IN } = await import("../src/hub/web/front-files.js");
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const noPreload = (markup: string) => markup.replace(/<link rel="preload"[^>]*\/>/g, "");
+const PIC = { id: "u-pic", name: `${ANGLE.replace(/\//g, "")}.png`, mime: "image/png", size: 2048 }, TXT = { id: "u-txt", name: `${SQUARE}.txt`, mime: "text/plain", size: 12 };
+
+test("the files a thing said carried: a picture is shown small and is a button to see it large, anything else a chip that is saved; names as written; each keyed by its id", () => {
+  assert.equal(drawn(SentFiles, { list: [] }), "");
+  assert.equal(drawn(SentFiles, {}), "");
+  const markup = noPreload(drawn(SentFiles, { list: [PIC, TXT] }));
+  assert.equal(markup, '<div class="sent-files">'
+    + `<button type="button" class="sent-pic" title="${esc(PIC.name)} · 2 KB" aria-label="放大 ${esc(PIC.name)}"><img src="/api/uploads/u-pic" alt="${esc(PIC.name)}" loading="lazy"/></button>`
+    + `<button type="button" class="sent-file" title="${esc(TXT.name)} · 12 B" aria-label="下載 ${esc(TXT.name)}"><span class="k" aria-hidden="true">TXT</span><span class="n">${esc(TXT.name)}</span><small>12 B</small></button></div>`);
+  // Nothing of a name is markup: the one picture is the page's own, and no dialog is there until a picture is pressed.
+  assert.deepEqual(tagsOf(markup).filter((x) => ["b", "a", "script", "dialog"].includes(x)), []);
+  assert.equal(tagsOf(markup).filter((x) => x === "img").length, 1);
+  assert.equal(goneText(TXT.name), `${TXT.name}（已經不在了）`);
+});
+
+test("a row of what was said has its files under its words, and is drawn again only when they are others; an answer has its documents under it", () => {
+  const said = task("r1", { body: `${OWN}看這兩個`, attachments: [PIC, TXT], createdAt: at(2026, 12, 22, 9, 0) });
+  const rows = talkOf(state([said])).rows, asked = rows.find((p: any) => p.kind === "asked");
+  const markup = noPreload(view(rows));
+  assert.match(markup, /<div class="tx">看這兩個<\/div><div class="sent-files"><button type="button" class="sent-pic"/);
+  // Files alone: no words, the files all the same.
+  const only = talkOf(state([task("r2", { body: OWN, title: "x", attachments: [TXT], createdAt: at(2026, 12, 22, 9, 0) })])).rows;
+  assert.match(noPreload(view(only)), /<\/div><div class="sent-files"><button type="button" class="sent-file"/);
+  // The same files in a list made anew (the office read again): the row stays, and so does the picture's node. Others: drawn again.
+  const again = talkOf(state([{ ...said, attachments: [{ ...PIC }, { ...TXT }] }])).rows.find((p: any) => p.kind === "asked");
+  assert.notEqual(again, asked);
+  assert.equal(sameRow(rowProps(asked, NOBODY), rowProps(again, NOBODY)), true);
+  const fewer = talkOf(state([{ ...said, attachments: [PIC] }])).rows.find((p: any) => p.kind === "asked");
+  assert.equal(sameRow(rowProps(asked, NOBODY), rowProps(fewer, NOBODY)), false);
+  // An answer's documents.
+  const docs = [{ root: "~/Atrium/docs/Shop", path: "flows/結帳 <流程>.html" }];
+  const done = task("r3", { body: `${OWN}寫流程`, summary: "寫好了", report: { docs }, createdAt: at(2026, 12, 22, 9, 0), updatedAt: at(2026, 12, 22, 9, 5) });
+  const answer = talkOf(state([done])).rows.find((p: any) => p.kind === "answer"), drawnAnswer = view([answer]);
+  assert.match(drawnAnswer, /<div class="doc-cards"><button type="button" class="doc-card" aria-label="打開文件 結帳 &lt;流程&gt;.html"><svg .*?<\/svg><span class="t">結帳 &lt;流程&gt;.html<\/span><span class="p">\/Atrium\/docs\/Shop\/flows\/結帳 &lt;流程&gt;.html<\/span><\/button><\/div><\/div><\/article><\/div>$/);
+  const more = talkOf(state([{ ...done, report: { docs: [...docs, { root: "shop", path: "docs/b.md" }] } }])).rows.find((p: any) => p.kind === "answer");
+  assert.equal(sameRow(rowProps(answer, NOBODY), rowProps(more, NOBODY)), false, "another document: drawn again");
+  assert.equal(sameRow(rowProps(answer, NOBODY), rowProps(talkOf(state([{ ...done, report: { docs: [{ ...docs[0] }] } }])).rows.find((p: any) => p.kind === "answer"), NOBODY)), true);
+  assert.equal(drawn(DocCards, { docs: [] }), "");
+  assert.deepEqual([docName({ root: "shop", path: "docs/b.md" }), docPlace({ root: "shop", path: "docs/b.md" }), docName({ root: "shop", path: "b.md" })], ["b.md", "shop/docs/b.md", "b.md"]);
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
+  for (const rule of [/\n\.sent-pic \{[^}]*min-height: var\(--tap\)/, /\n\.sent-file \{[^}]*min-height: var\(--tap\)/, /\n\.doc-card \{[^}]*min-height: var\(--tap\)/, /\ndialog\.sent-look \.btn \{[^}]*min-height: var\(--tap\)/]) assert.match(css, rule);
+});
+
+test("a document's card opens a tab at the press and sends it to the address the office gives; a file is saved by its name; why not is said in the page's words", async () => {
+  const tabs: any[] = [], asked: string[] = [];
+  const winOf = (answer: () => any, canOpen = true) => ({
+    open: canOpen ? (url: string, target: string) => { const tab = { first: url, target, location: url, closed: false, close() { this.closed = true; } }; tabs.push(tab); return tab; } : () => null,
+    fetch: async (path: string) => { asked.push(path); const a = answer(); if (a === "down") throw new Error("down"); return { ok: a.status === 200, status: a.status, json: async () => a.body ?? {}, blob: async () => a.blob }; },
+  });
+  const doc = { root: "~/Atrium/docs/Shop", path: "flows/結帳 流程.html" };
+  assert.equal(await openDoc(winOf(() => ({ status: 200, body: { url: "/doc/k1/flows/x.html" } })), doc), null);
+  assert.deepEqual([tabs[0].first, tabs[0].target, tabs[0].location, tabs[0].closed], ["about:blank", "_blank", "/doc/k1/flows/x.html", false]);
+  assert.equal(asked[0], `/api/docs/open?root=${encodeURIComponent(doc.root)}&path=${encodeURIComponent(doc.path)}`);
+  // Not opened: the tab is closed again, and why is said. An address that is not a document's is not gone to.
+  assert.equal(await openDoc(winOf(() => ({ status: 404, body: { error: "no such document: look again" } })), doc), DOC_GONE);
+  assert.equal(await openDoc(winOf(() => ({ status: 401 })), doc), SIGN_IN);
+  assert.equal(await openDoc(winOf(() => "down"), doc), NOT_REACHED);
+  assert.equal(await openDoc(winOf(() => ({ status: 200, body: { url: "https://elsewhere.example/x" } })), doc), "辦公室沒有打開這份文件（回了 200）。");
+  assert.deepEqual(tabs.slice(1).map((x) => [x.closed, x.location]), [[true, "about:blank"], [true, "about:blank"], [true, "about:blank"], [true, "about:blank"]]);
+  const n = asked.length;
+  assert.equal(await openDoc(winOf(() => ({ status: 200 }), false), doc), NO_TAB);
+  assert.equal(asked.length, n, "no tab: the office is not asked");
+  // A file: fetched from the office and handed over by its name; the office no longer has it: "gone".
+  const made: any[] = [], links: any[] = [];
+  const page = (answer: () => any) => ({ ...winOf(answer), URL: { createObjectURL: (b: any) => { made.push(b); return "blob:test/1"; }, revokeObjectURL() {} }, setTimeout() {},
+    document: { createElement: () => { const link: any = { clicked: 0, click() { this.clicked++; }, remove() { this.removed = true; } }; links.push(link); return link; }, body: { append() {} } } });
+  assert.equal(await saveFile(page(() => ({ status: 200, blob: "bytes" })), TXT), null);
+  assert.deepEqual([asked.at(-1), made, links[0].href, links[0].download, links[0].clicked, links[0].removed], ["/api/uploads/u-txt", ["bytes"], "blob:test/1", TXT.name, 1, true]);
+  assert.equal(await saveFile(page(() => ({ status: 404 })), TXT), "gone");
+  assert.equal(await saveFile(page(() => ({ status: 401 })), TXT), SIGN_IN);
+  assert.equal(await saveFile(page(() => "down"), TXT), NOT_REACHED);
+  assert.equal(links.length, 1);
+});

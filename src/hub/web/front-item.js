@@ -12,6 +12,7 @@
 import { html, memo, useEffect, useRef, useSyncExternalStore } from "./lib.js";
 import { sentStateOf } from "./front-model.js";
 import { Md, Answer } from "./md.js";
+import { SentFiles, DocCards } from "./front-files.js";
 import { faceUrl } from "./person.js";
 import { timeOf } from "./talk-item.js";
 import { line, OPTION_MAX } from "./need-model.js";
@@ -47,6 +48,7 @@ function Row({ p, face = null, here = false, on = {} }) {
       <div class="who">你 → ${p.name} · <${When} at=${p.at} /></div>
       ${t.replyTo?.excerpt ? html`<div class="quoted">${t.replyTo.excerpt}</div>` : null}
       ${p.text ? html`<div class="tx">${p.text}</div>` : null}
+      <${SentFiles} list=${t.attachments} />
       ${state ? html`<div class=${`state${p.cancelled ? " off" : ""}`} role="status">${state}</div>` : null}
     </div></article>`;
   }
@@ -54,6 +56,7 @@ function Row({ p, face = null, here = false, on = {} }) {
   if (p.kind === "answer") return html`<article class="fi" aria-label=${`${p.name} 的回答`} data-piece=${p.key} data-of=${p.of ?? null}>${who}<div class="bub">
     <div class="who"><span class="nm">${p.name}</span><${When} at=${p.at} /></div>
     ${t.summary ? html`<${Answer} text=${t.summary} report=${t.report} />` : html`<div class="none">${noAnswer(t)}</div>`}
+    <${DocCards} docs=${t.report?.docs} />
   </div></article>`;
   if (p.kind === "relayed") return html`<details class="fi passed relayed"><summary>${p.name} 回報了，前台整理給你 · 看原文</summary><div class="bub"><${Answer} text=${t.summary ?? ""} report=${t.report} /></div></details>`;
   if (p.kind === "going") return html`<div class="fi">${who}<button type="button" class="bub going" disabled=${!here} onClick=${() => on.person?.(t.assigneeId)}>
@@ -67,7 +70,8 @@ function Row({ p, face = null, here = false, on = {} }) {
 function drawnOf(p) {
   const t = p.t ?? {}, said = p.kind === "answer" || p.kind === "relayed";
   // An answer's words are no part of the row of what was asked: that row stays when they come.
-  return [p.key, p.kind, p.name, p.at, p.text, p.also, p.n, p.open, p.cancelled, p.of, t.id, t.assigneeId, t.status, t.title, t.replyTo?.excerpt, ...(said ? [t.summary, t.report?.missing, t.report?.spent?.until] : [])];
+  const files = p.kind === "asked" ? (t.attachments ?? []).map((a) => a.id).join("\n") : "", docs = p.kind === "answer" ? (t.report?.docs ?? []).map((d) => `${d.root}\n${d.path}`).join("\n") : "";
+  return [p.key, p.kind, p.name, p.at, p.text, p.also, p.n, p.open, p.cancelled, p.of, t.id, t.assigneeId, t.status, t.title, t.replyTo?.excerpt, files, docs, ...(said ? [t.summary, t.report?.missing, t.report?.spent?.until] : [])];
 }
 /** Drawn again only when what it shows is other than it was: every other row's nodes stay as they are. */
 export function sameRow(a, b) {

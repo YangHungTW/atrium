@@ -4,7 +4,12 @@
 // /api/state (hub.uploads); the rules are read here by the old page's own functions (ui/files.js), so a
 // file it would refuse is said before anything is sent. Those that are up are kept with what is being
 // written (front-store.js), and are there again once the page is loaded again.
-import { html, useSyncExternalStore } from "./lib.js";
+//
+// And what is under a row of the conversation: the files a thing said carried (SentFiles: a picture shown
+// small that opens large, anything else a chip that is saved), and the documents an answer shared
+// (DocCards: each opens in a tab of its own, at the address the office gives).
+import { html, useEffect, useRef, useState, useSyncExternalStore } from "./lib.js";
+import { Icon } from "./icon.js";
 import { unfit, sizeText, extOf, nameOf } from "../ui/files.js";
 
 export const ATTACH = "附檔", STILL_UP = "檔案還在傳，傳完再送出", NOT_UP = "有檔案沒有傳上去：再傳一次，或先拿掉";
@@ -133,3 +138,95 @@ export function FileTray({ files }) {
 export const acceptOf = (rules) => (rules?.extensions ? `image/*,${rules.extensions.map((x) => `.${x}`).join(",")}` : null);
 /** The files a paste or a drop carries: none when it carries only words. */
 export const carried = (data) => [...(data?.files ?? [])];
+
+// ---- under a row of the conversation ----
+
+export const SAVE = "下載", CLOSE = "關閉";
+/** What stands where a file was that the office no longer has. */
+export const goneText = (name) => `${name}（已經不在了）`;
+export const NO_TAB = "瀏覽器沒有讓這一頁開新分頁。允許這個網站開新視窗後再按一次。", DOC_GONE = "辦公室找不到這份文件：可能被搬走或刪掉了。", NOT_REACHED = "連不到 Atrium。連上後再按一次。", SIGN_IN = "還沒登入，登入後再按一次。";
+const pathOf = (a) => `/api/uploads/${encodeURIComponent(a.id)}`;
+
+/**
+ * Saves a file the office has, as the browser saves one: fetched, then handed over by its name.
+ * Answers null when it was, "gone" when the office no longer has it, else why it was not (in the page's words).
+ */
+export async function saveFile(win, a) {
+  let r;
+  try { r = await win.fetch(pathOf(a)); } catch { return NOT_REACHED; }
+  if (r.status === 404) return "gone";
+  if (!r.ok) return r.status === 401 ? SIGN_IN : `辦公室沒有給這個檔案（回了 ${r.status}）。`;
+  const doc = win.document, url = win.URL.createObjectURL(await r.blob()), link = doc.createElement("a");
+  link.href = url; link.download = a.name;
+  doc.body.append(link); link.click(); link.remove();
+  win.setTimeout(() => win.URL.revokeObjectURL(url), 60_000);
+  return null;
+}
+
+/** A picture, large, over the page: 下載 and 關閉 under it; Esc and a press beside it close it too. */
+function Look({ a, onSave, onClose }) {
+  const box = useRef(null);
+  useEffect(() => { const el = box.current; if (el && !el.open) el.showModal?.(); }, []);
+  return html`<dialog ref=${box} class="sent-look" aria-label=${a.name} onCancel=${(e) => { e.preventDefault(); onClose(box.current); }} onClick=${(e) => { if (e.target === box.current) onClose(box.current); }}>
+    <img src=${pathOf(a)} alt=${a.name} />
+    <div class="line"><span class="n">${a.name} · ${sizeText(a.size)}</span>
+      <button type="button" class="btn" onClick=${onSave}>${SAVE}</button>
+      <button type="button" class="btn primary" onClick=${() => onClose(box.current)}>${CLOSE}</button></div>
+  </dialog>`;
+}
+
+/**
+ * The files a thing said carried. `list`: the task's attachments ([{ id, name, mime, size }]). Each is keyed by its id: drawn
+ * again, a picture's node stays and is not fetched again. `win`: the browser's window (a test's).
+ */
+export function SentFiles({ list, win = globalThis }) {
+  const [gone, setGone] = useState(NO_FILES), [look, setLook] = useState(null), [note, setNote] = useState(null), pics = useRef({});
+  if (!list?.length) return null;
+  const lost = (id) => setGone((g) => (g.includes(id) ? g : [...g, id]));
+  const save = async (a) => { const why = await saveFile(win, a); if (why === "gone") { lost(a.id); setLook(null); } else setNote(why); };
+  // The picture that was pressed has the focus again once the large one is closed (while it is open, nothing under it can).
+  const close = (el) => { const id = look?.id; try { el?.close?.(); } catch {} setLook(null); pics.current[id]?.focus?.(); };
+  return html`<div class="sent-files">
+    ${list.map((a) => {
+      if (gone.includes(a.id)) return html`<span key=${a.id} class="sent-file gone">${goneText(a.name)}</span>`;
+      if (PICTURES.includes(a.mime)) return html`<button key=${a.id} ref=${(el) => { pics.current[a.id] = el; }} type="button" class="sent-pic" title=${`${a.name} · ${sizeText(a.size)}`} aria-label=${`放大 ${a.name}`} onClick=${() => { setNote(null); setLook(a); }}>
+        <img src=${pathOf(a)} alt=${a.name} loading="lazy" onError=${() => lost(a.id)} />
+      </button>`;
+      return html`<button key=${a.id} type="button" class="sent-file" title=${`${a.name} · ${sizeText(a.size)}`} aria-label=${`下載 ${a.name}`} onClick=${() => save(a)}>
+        <span class="k" aria-hidden="true">${extOf(a.name).toUpperCase()}</span><span class="n">${a.name}</span><small>${sizeText(a.size)}</small>
+      </button>`;
+    })}
+    ${note ? html`<div class="sent-note" role="alert">${note}</div>` : null}
+    ${look ? html`<${Look} key=${look.id} a=${look} onSave=${() => save(look)} onClose=${close} />` : null}
+  </div>`;
+}
+
+/**
+ * Opens a document in a tab of its own: the office gives its address (GET /api/docs/open, as the card in 待辦 does it). The tab
+ * is opened at the press itself (a browser lets a page open one only then) and sent there after. Answers null, or why it was not opened.
+ */
+export async function openDoc(win, doc) {
+  const tab = win.open?.("about:blank", "_blank") ?? null;
+  if (!tab) return NO_TAB;
+  const fail = (why) => { try { tab.close(); } catch {} return why; };
+  let r;
+  try { r = await win.fetch(`/api/docs/open?root=${encodeURIComponent(doc.root ?? "")}&path=${encodeURIComponent(doc.path ?? "")}`); } catch { return fail(NOT_REACHED); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || typeof j?.url !== "string" || !j.url.startsWith("/doc/")) return fail(r.status === 404 ? DOC_GONE : r.status === 401 ? SIGN_IN : `辦公室沒有打開這份文件（回了 ${r.status}）。`);
+  tab.location = j.url;
+  return null;
+}
+/** The name a document's card has: the file's. And where it is: its place, then its path. */
+export const docName = (doc) => String(doc.path ?? "").split("/").pop() || String(doc.path ?? "");
+export const docPlace = (doc) => `${String(doc.root ?? "").replace(/^~/, "")}/${doc.path ?? ""}`.replace(/\/{2,}/g, "/");
+/** The documents an answer shared (report.docs: [{ root, path }]), a card each. */
+export function DocCards({ docs, win = globalThis }) {
+  const [why, setWhy] = useState(null);
+  if (!docs?.length) return null;
+  return html`<div class="doc-cards">
+    ${docs.map((d) => html`<button key=${`${d.root}\n${d.path}`} type="button" class="doc-card" aria-label=${`打開文件 ${docName(d)}`} onClick=${async () => { setWhy(null); setWhy(await openDoc(win, d)); }}>
+      <${Icon} name="docs" /><span class="t">${docName(d)}</span><span class="p">${docPlace(d)}</span>
+    </button>`)}
+    ${why ? html`<div class="sent-note" role="alert">${why}</div>` : null}
+  </div>`;
+}
