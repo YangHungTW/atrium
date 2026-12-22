@@ -111,8 +111,8 @@ test("the row above: this is the new page, which page /app is, the way back; cha
     assert.match(whyNot(status), /[\u4e00-\u9fff]/);
   }
   assert.match(whyNot(401), /還沒有登入.*先開舊畫面.*登入.*再回來按一次/);
-  assert.match(whyNot(403), /hub 拒絕.*那台 Mac 上/);
-  assert.match(whyNot(0), /連不到 hub.*再按一次/);
+  assert.match(whyNot(403), /Atrium 拒絕.*那台 Mac 上/);
+  assert.match(whyNot(0), /連不到 Atrium.*再按一次/);
   assert.equal(new Set([0, 401, 403, 500].map(whyNot)).size, 4);
   // The frame has it above everything else.
   assert.match(draw({}), /^(<link rel="preload" as="image" href="\/icon\.svg"\/>)?<div class="page"><header class="twobar"/);
@@ -128,7 +128,7 @@ test("where the page is: the tab an address names, the same place in the old pag
   assert.equal(liveText(NOTHING, NOW), "連線中…");
   assert.equal(liveText(office, NOW), "LIVE");
   assert.equal(liveText({ ...office, live: false, lastOk: NOW - 42_000 }, NOW), "42 秒前");
-  assert.equal(liveText({ ...office, error: "連不到 hub" }, NOW), "離線");
+  assert.equal(liveText({ ...office, error: "連不到 Atrium" }, NOW), "離線");
   assert.equal(liveText({ ...office, signIn: true }, NOW), "離線");
 });
 
@@ -156,10 +156,10 @@ test("the office is read from the answers the old page reads, only the parts ask
   assert.deepEqual(o.now.needs, [{ id: "n1" }], "what was read stays");
   answer = () => ({ status: 500, ok: false, json: async () => ({}) });
   await o.load();
-  assert.equal(o.now.error, "連不到 hub");
+  assert.equal(o.now.error, "連不到 Atrium");
   // A drawing of it: said on the floor, with the way to sign in.
   assert.match(draw({ office: { ...office, signIn: true } }), /這個瀏覽器還沒有登入，讀不到辦公室。<a href="\/login\?next=%2Fapp2">去登入<\/a>/);
-  assert.match(draw({ office: { ...office, error: "連不到 hub" } }), /<div class="banner"[^>]*>連不到 hub：連上後會自己更新。<\/div>/);
+  assert.match(draw({ office: { ...office, error: "連不到 Atrium" } }), /<div class="banner"[^>]*>連不到 Atrium：連上後會自己更新。<\/div>/);
 });
 
 test("the new page's files keep the pages' rules: no markup put in as a string, no browser dialog, the translations loaded, a thin page, one React", () => {

@@ -13,7 +13,7 @@ export const SAY_WAIT = 20_000, LATE = 60_000;
 /** How much of a text is compared: the hub gives no more of an item than this (talk.ts). */
 const COMPARED = 4_000;
 /** The states of a thing said, in the user's words. "there" is the one a row leaves by: it is in the conversation then, not in `rows`. */
-export const SAID_STATE = { sending: "送出中…", held: "hub 收下了，還沒進對話", there: "已在對話裡", failed: "沒送出", late: "等了一分鐘，還沒在對話裡看到" };
+export const SAID_STATE = { sending: "送出中…", held: "辦公室收下了，還沒進對話", there: "已在對話裡", failed: "沒送出", late: "等了一分鐘，還沒在對話裡看到" };
 /** Before anything is said. */
 export const NOTHING_SAID = Object.freeze({ rows: Object.freeze([]) });
 
@@ -34,11 +34,11 @@ export function same(a, b) {
 export function whyNotSaid(status, error, name) {
   const said = String(error ?? "");
   if (status === 401) return "這個瀏覽器還沒有登入，所以沒有送出。先登入，再按「重送」。";
-  if (status === 413 || /request body exceeds/.test(said)) return "太長了，hub 沒有收下。分成幾則再送。";
+  if (status === 413 || /request body exceeds/.test(said)) return "太長了，辦公室沒有收下。分成幾則再送。";
   if (/is changing models right now/.test(said)) return `${name} 正在換模型，沒有送出。等一下再按「重送」。`;
   if (/^unknown employee/.test(said)) return `${name} 已經不在辦公室，沒有送出。`;
   if (/is still busy with its turn before/.test(said)) return `${name} 上一輪一直沒有結束，沒有送出。`;
-  return `hub 沒有收下（${said || `回了 ${status}`}）。可以按「重送」。`;
+  return `辦公室沒有收下（${said || `回了 ${status}`}）。可以按「重送」。`;
 }
 /** The summary's turns (GET /api/person/<id>) as settle() reads a list: the hub gives each thing said a time of its own. */
 export const ofTurns = (turns) => (turns ?? []).map((t) => ({ id: `turn ${t.kind} ${t.at}`, kind: t.kind, text: t.text }));
@@ -87,8 +87,8 @@ export class SayStore {
       r = await this.#win.fetch("/api/say", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ employeeId: this.#id, text: said }), signal });
     } catch (e) {
       // No answer in time: the hub may have taken it all the same, so the conversation is still watched for it.
-      if (e?.name === "TimeoutError") return fail(`hub ${SAY_WAIT / 1000} 秒沒有回應，不確定有沒有送出。先看對話裡有沒有出現，沒有再按「重送」。`, { unsure: true });
-      return fail("連不到 hub，沒有送出。連上後按「重送」。");
+      if (e?.name === "TimeoutError") return fail(`Atrium ${SAY_WAIT / 1000} 秒沒有回應，不確定有沒有送出。先看對話裡有沒有出現，沒有再按「重送」。`, { unsure: true });
+      return fail("連不到 Atrium，沒有送出。連上後按「重送」。");
     }
     if (!r.ok) {
       const j = await r.json().catch(() => ({}));

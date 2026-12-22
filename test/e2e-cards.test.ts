@@ -466,7 +466,7 @@ test("/app2, a question asked with ask_manager (1440 and 390): for the user with
           assert.ok(await noSideways(page));
           // Found in Nori's own conversation: nothing moves, and the card says why.
           await own.getByRole("button", { name: LINK }).click();
-          await own.getByRole("alert").getByText("這一則沒有送到別人的對話：hub 查到的是 Nori 自己的對話，所以沒有跳過去。").waitFor();
+          await own.getByRole("alert").getByText("這一則沒有送到別人的對話：辦公室查到的是 Nori 自己的對話，所以沒有跳過去。").waitFor();
           assert.equal(await talkOf(page, "Rin").count(), 0, "not gone anywhere");
           assert.equal(await log.getByRole("group", { name: "從訊息卡跳過來看的這一則" }).count(), 0, "and nothing is set apart");
           assert.ok(await noSideways(page));

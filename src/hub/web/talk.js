@@ -20,7 +20,7 @@ import { PLATFORMS } from "../ui/people.js";
 export function whyNone(why, person) {
   const name = person.name;
   if (why === "platform") return `${name} 用的是 ${PLATFORMS[person.platform]?.name ?? person.platform ?? "別的程式"}，完整對話目前只讀得到 Claude Code 的。`;
-  if (why === "no-session") return `hub 還不知道 ${name} 這場對話的編號，所以找不到紀錄。${name} 下一次用辦公室工具之後就會有。`;
+  if (why === "no-session") return `辦公室還不知道 ${name} 這場對話的編號，所以找不到紀錄。${name} 下一次用辦公室工具之後就會有。`;
   if (why === "no-file") return `找不到 ${name} 這場對話的紀錄檔：還沒開始講話，或紀錄已經被清掉。`;
   return `${name} 這場對話的紀錄檔讀不出來。`;
 }
@@ -28,7 +28,7 @@ const ASKED = { user: "你交辦的", routine: "例行工作", office: "辦公�
 /** What the hub itself kept of the conversation (GET /api/person/<id>): work given, what was said, the answers. */
 function Summary({ summary, name }) {
   if (!summary) return html`<div class="talk-note" role="status">讀取摘要中…</div>`;
-  if (!summary.turns?.length) return html`<div class="talk-note">hub 這邊也還沒有和 ${name} 的對話。</div>`;
+  if (!summary.turns?.length) return html`<div class="talk-note">辦公室這邊也還沒有和 ${name} 的對話。</div>`;
   return html`${summary.more ? html`<div class="talk-note">更早的沒有顯示。</div>` : null}
     ${summary.turns.map((t, i) => html`<article key=${`${t.at} ${i}`} class=${`ti ${t.kind === "you" ? "you" : t.kind === "asked" ? "office" : "said"}`} aria-label=${t.kind === "you" ? "你說的" : t.kind === "asked" ? "交辦" : `${name} 說的`}>
       <div class="who">${t.kind === "asked" ? html`<span class="chip">${ASKED[t.from] ?? "交辦"}</span>` : html`<b>${t.kind === "you" ? "你" : name}</b>`}${t.kind === "answer" ? html`<span class="chip">${t.failed ? "沒做完" : "回報"}</span>` : null}<time dateTime=${new Date(t.at).toISOString()}>${timeOf(t.at)}</time></div>
@@ -56,10 +56,10 @@ export function TalkView({ person, talk, on = {}, at = "board", box, scrolled, s
   return html`<div class="talk-box" ref=${box} onScroll=${scrolled}><div class="talk" role="log" aria-label=${`${name} 的對話`}>
     ${talk.signIn ? html`<div class="banner" role="alert">這個瀏覽器還沒有登入，讀不到對話。<a href="/login?next=%2Fapp2">去登入</a>，登入後回到這一頁按<button type="button" class="btn sm" onClick=${on.retry}>再試一次</button></div>` : null}
     ${talk.error && !talk.signIn ? html`<div class="banner" role="status">${talk.error}：連上後會自己更新。</div>` : null}
-    ${talk.gone ? html`<div class="talk-none" role="group" aria-label="讀不到對話"><b>讀不到對話</b><span>hub 回答讀不到 ${name} 的對話：${name} 已經不在辦公室，或 hub 更新後還沒有重開。</span>${old}</div>` : null}
+    ${talk.gone ? html`<div class="talk-none" role="group" aria-label="讀不到對話"><b>讀不到對話</b><span>Atrium 回答讀不到 ${name} 的對話：${name} 已經不在辦公室，或 Atrium 更新後還沒有重開。</span>${old}</div>` : null}
     ${talk.source === null && !talk.signIn && !talk.error && !talk.gone ? html`<div class="talk-note" role="status">讀取對話中…</div>` : null}
     ${talk.source === "none" ? html`<div class="talk-none" role="group" aria-label="讀不到完整對話">
-      <b>讀不到完整對話</b><span>${whyNone(talk.why, person)}</span><span>下面是 hub 自己記下的摘要。</span>${old}
+      <b>讀不到完整對話</b><span>${whyNone(talk.why, person)}</span><span>下面是辦公室自己記下的摘要。</span>${old}
     </div><${Summary} summary=${talk.summary} name=${name} />` : null}
     ${talk.source === "claude" && talk.more ? html`<div class="talk-note">更早的對話沒有顯示，只有最近的 ${talk.items.length} 則。</div>` : null}
     ${talk.source === "claude" && talk.skipped ? html`<div class="talk-note">有 ${talk.skipped} 行看不懂，已經略過。</div>` : null}

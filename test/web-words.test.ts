@@ -14,7 +14,12 @@ const WEB = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "hub", "w
 /** Chinese words no longer used, wherever they stand in what is shown. 檢查 alone is none: to look at something is still said so. */
 export const GONE = ["主管", "組長", "櫃台", "工作者", "職位", "排程", "連接", "忽略", "收掉", "閒置", "工作目錄", "合併前檢查", "檢查通過", "檢查沒過"];
 /** English words no longer used inside a Chinese sentence: only right beside Chinese (a space between or none), never as part of a longer word. */
-export const BESIDE = ["office", "agent", "terminal", "land", "gate", "lead", "checkout"];
+export const BESIDE = ["office", "agent", "terminal", "land", "gate", "lead", "checkout", "hub"];
+/**
+ * The program's own name for itself, shown to nobody: in a sentence it is Atrium (it cannot be reached, it must be started
+ * again) or 辦公室 (what it does for the user). Found wherever it stands as a word in what holds Chinese, a value beside it or not.
+ */
+export const NOWHERE = ["hub"];
 
 /** Chinese: its characters, and the punctuation written with them. */
 const ZH = "\\u3000-\\u303f\\u3400-\\u9fff\\uff00-\\uffef";
@@ -83,6 +88,11 @@ export function gone(source: string): string[] {
   const found: string[] = [];
   for (const whole of shown(withoutImports(source))) {
     if (!HAS_ZH.test(whole)) continue;
+    for (const w of NOWHERE) {
+      // Beside Chinese it is found below, as the others are: here, where a value or other words stand between.
+      const word = new RegExp(`(?<![A-Za-z0-9_$./-])${w}(?![A-Za-z0-9_$/-])`, "gi"), beside = new RegExp(`[${ZH}][ \\t]*${w}|${w}[ \\t]*[${ZH}]`, "i");
+      for (const m of whole.matchAll(word)) if (!beside.test(whole.slice(Math.max(0, m.index - 3), m.index + w.length + 3))) found.push(`${w}：${whole.slice(Math.max(0, m.index - 12), m.index + w.length + 12).replaceAll(GAP, "…").replace(/\s+/g, " ").trim()}`);
+    }
     for (const piece of whole.split(GAP)) {
       const around = (i: number, n: number) => piece.slice(Math.max(0, i - 12), i + n + 12).replace(/\s+/g, " ").trim();
       for (const w of GONE) for (let i = piece.indexOf(w); i >= 0; i = piece.indexOf(w, i + 1)) found.push(`${w}：${around(i, w.length)}`);
@@ -133,6 +143,23 @@ test("each word no longer used is found when shown, in a string or in a template
     assert.deepEqual(gone(`const ${w} = 1, s = "${w}";`), [], `${w} as a name, and alone in a string`);
     assert.deepEqual(gone(`const s = "中文 ${w}s 中文", t = "中文 my_${w} 中文", u = "中文 ${w}-1 中文", v = "中文 x.${w} 中文";`), [], `${w} inside a longer word`);
     assert.deepEqual(gone("const s = html`<b>中文${" + w + "}中文</b>`;"), [], `${w} as a value in a template`);
+  }
+});
+
+test("hub is shown nowhere in a sentence: found beside Chinese, beside a value, and among other words; not as a name, a path or an address", () => {
+  assert.equal(gone(`const s = "連不到 hub，沒有送出。";`).length, 1);
+  assert.equal(gone("const s = `hub ${wait / 1000} 秒沒有回應`;").length, 1, "a value between it and the Chinese");
+  assert.equal(gone("const s = `${name} 的對話：hub (v2) 讀不到`;").length, 1);
+  assert.equal(gone(`const s = "the Hub 沒有回答";`).length, 1, "in capitals");
+  assert.deepEqual(gone("const hub = 1, s = `${hub.url}：連上後會自己更新。`, t = \"hub\";"), [], "a name of the program's, and a string with no Chinese");
+  assert.deepEqual(gone(`const s = "見 src/hub/talk.ts 的說明", t = "開 https://github.com/x 看", u = "中文 hubs 中文", v = "中文 my-hub.local 中文";`), [], "a path, an address, a longer word");
+  // As the files were: each sentence that said hub is found where it stood.
+  const was = [["office.js", "連不到 Atrium", "連不到 hub"], ["say-store.js", "Atrium ${SAY_WAIT / 1000} 秒沒有回應", "hub ${SAY_WAIT / 1000} 秒沒有回應"], ["say-store.js", "辦公室收下了，還沒進對話", "hub 收下了，還沒進對話"],
+    ["talk.js", "辦公室自己記下的摘要", "hub 自己記下的摘要"], ["card.js", "重開 Atrium 之後", "重開 hub 之後"], ["two-bar.js", "Atrium 沒有回答", "hub 沒有回答"], ["place.js", "Atrium 拒絕了這次更改", "hub 拒絕了這次更改"]];
+  for (const [file, now, before] of was) {
+    const src = readFileSync(join(WEB, file), "utf8");
+    assert.ok(src.includes(now), `${file} has ${now}`);
+    assert.equal(gone(src.replace(now, before)).length, 1, `${file}: ${before}`);
   }
 });
 

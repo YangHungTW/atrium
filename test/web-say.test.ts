@@ -62,7 +62,7 @@ test("say: sent once to POST /api/say as { employeeId, text }, trimmed; the stat
   assert.deepEqual(store.settle([you("a", "先跑測試\n再回報"), { id: "b", kind: "said", text: "先跑測試 再回報" }, you("c", "先跑測試  再回報\n")]), [{ key: sent.key, id: "c" }]);
   assert.deepEqual(states(store), []);
   assert.deepEqual(seen, [["sending"], ["held"], []]);
-  assert.deepEqual([SAID_STATE.sending, SAID_STATE.held, SAID_STATE.there], ["送出中…", "hub 收下了，還沒進對話", "已在對話裡"]);
+  assert.deepEqual([SAID_STATE.sending, SAID_STATE.held, SAID_STATE.there], ["送出中…", "辦公室收下了，還沒進對話", "已在對話裡"]);
   assert.equal(win.calls.length, 1, "nothing more was asked of the hub");
   assert.ok(Object.isFrozen(store.now) && Object.isFrozen(store.now.rows));
 });
@@ -98,10 +98,10 @@ test("say: refused (401, 400 of each kind known, one unknown, 413) and no hub: n
     [{ status: 400, body: { error: "Sora is changing models right now: try again in a moment" } }, /Sora 正在換模型，沒有送出/, false],
     [{ status: 400, body: { error: "unknown employee sora" } }, /Sora 已經不在辦公室/, false],
     [{ status: 400, body: { error: "Sora is still busy with its turn before" } }, /Sora 上一輪一直沒有結束/, false],
-    [{ status: 400, body: { error: "something new" } }, /hub 沒有收下（something new）/, false],
-    [{ status: 500 }, /hub 沒有收下（回了 500）/, false],
+    [{ status: 400, body: { error: "something new" } }, /辦公室沒有收下（something new）/, false],
+    [{ status: 500 }, /辦公室沒有收下（回了 500）/, false],
     [{ status: 413, body: { error: "request body exceeds 1 MB" } }, /太長了/, false],
-    [new TypeError("fetch failed"), /連不到 hub，沒有送出/, false],
+    [new TypeError("fetch failed"), /連不到 Atrium，沒有送出/, false],
   ];
   for (const [answer, why, signIn] of cases) {
     let next: Answer = answer;
@@ -113,7 +113,8 @@ test("say: refused (401, 400 of each kind known, one unknown, 413) and no hub: n
     assert.match(row.why, why);
     assert.equal(row.signIn, signIn);
     assert.equal(row.text, "改一下標題");
-    assert.doesNotMatch(row.why.replace(/（.*）/, ""), /[a-z]{4,}/, "the reason is not the hub's English");
+    // Atrium is the program's name in the user's words (the glossary's), and the one word in Latin letters a reason may hold.
+    assert.doesNotMatch(row.why.replace(/（.*）/, "").replaceAll("Atrium", ""), /[a-z]{4,}/, "the reason is not the hub's English");
     assert.equal(store.draft(), "改一下標題", "the draft is still there after a sending that failed");
     // Nothing is sent again by itself: not as time passes, not as the conversation is read.
     assert.deepEqual(store.settle([you("z", "改一下標題")]), []);
@@ -233,7 +234,7 @@ test("say: the summary's turns are read as a list: a thing said after the sendin
 });
 
 test("say: whyNotSaid without a reason from the hub still says what it answered", () => {
-  assert.equal(whyNotSaid(502, undefined, "Sora"), "hub 沒有收下（回了 502）。可以按「重送」。");
+  assert.equal(whyNotSaid(502, undefined, "Sora"), "辦公室沒有收下（回了 502）。可以按「重送」。");
 });
 
 test("say: 1 MB with no white space is compared within a second, against many items, and what else is asked of the hub goes on", async () => {
@@ -268,7 +269,7 @@ const read = { source: "claude", items: [{ id: "a.0", at: 1, kind: "said", text:
 test("the box: under the conversation, named as on the old page (對 Sora 說…, 說); its content is not React's; nothing says to go to the old page to answer", () => {
   assert.ok(MOVED.includes("say"));
   assert.equal(PARTS.say, "對一個人說話");
-  for (const [talk, person] of [[read, sora], [read, { ...sora, state: "working" }], [read, { ...sora, state: "waiting" }], [{}, sora], [{ source: "none", why: "platform", summary: { turns: [], more: false } }, { ...sora, platform: "codex" }], [{ ...read, error: "連不到 hub" }, sora]] as const) {
+  for (const [talk, person] of [[read, sora], [read, { ...sora, state: "working" }], [read, { ...sora, state: "waiting" }], [{}, sora], [{ source: "none", why: "platform", summary: { turns: [], more: false } }, { ...sora, platform: "codex" }], [{ ...read, error: "連不到 Atrium" }, sora]] as const) {
     const page = view(talk, person);
     assert.ok(page.endsWith(`${SAY}${ROW}</div>`), JSON.stringify(talk));
     assert.doesNotMatch(page, /還不能回話|請到舊畫面|talk-foot/);
@@ -288,7 +289,7 @@ test("the box when nothing can be said: it cannot be used, and why and what to d
     [{ ...read, signIn: true }, sora, '<div class="say-why" role="note">這個瀏覽器還沒有登入，所以不能說話。<a href="/login?next=%2Fapp2">去登入</a>登入後回到這一頁就可以說。</div>'],
     [{ gone: true }, sora, '<div class="say-why" role="note">Sora 已經不在辦公室，沒有人收得到。要找別人，關掉這一頁，在「工作中」點那個人。</div>'],
     [read, { ...sora, state: "offline" }, '<div class="say-why" role="note">Sora 離線中，現在送不進去。等 Sora 回到待命再說；急的話到舊畫面看 Sora 的終端機。</div>'],
-    [{ error: "連不到 hub" }, sora, '<div class="say-why" role="note">連不到 hub，現在送不出去。連上後這裡會自己恢復，寫到一半的字會留著。</div>'],
+    [{ error: "連不到 Atrium" }, sora, '<div class="say-why" role="note">連不到 Atrium，現在送不出去。連上後這裡會自己恢復，寫到一半的字會留著。</div>'],
   ];
   for (const [talk, person, why] of cases) {
     const page = view(talk, person);
@@ -305,7 +306,7 @@ test("the box says why what was typed was not sent, and that something said was 
   assert.equal(box({ failed: 2 }), `${SAY}<div class="say-why bad" role="status">有 2 則沒送出，在對話最下面。<button type="button" class="btn sm">去看</button></div>${ROW}</div>`);
   assert.equal(box({ failed: 0 }), `${SAY}${ROW}</div>`);
   // In the panel: the count is of the rows that failed.
-  const rows = [{ key: "said-1", text: "一", state: "failed", why: "連不到 hub，沒有送出。連上後按「重送」。" }, { key: "said-2", text: "二", state: "held" }];
+  const rows = [{ key: "said-1", text: "一", state: "failed", why: "連不到 Atrium，沒有送出。連上後按「重送」。" }, { key: "said-2", text: "二", state: "held" }];
   assert.match(view(read, sora, { rows }), /有 1 則沒送出，在對話最下面。/);
 });
 
@@ -313,8 +314,8 @@ test("what was said and waits is at the end of the conversation, with what becam
   const rows = (list: object[], person: object = sora) => markup(html`<${SaidRows} rows=${list} person=${person} />`);
   const head = (state: string, bad = "") => `<article class="ti you pending s-${state}" aria-label="你剛說的"><div class="who"><b>你</b><span class="chip${bad}" role="status">`;
   assert.equal(rows([{ key: "k", text: "先跑測試", state: "sending" }]), `${head("sending")}送出中…</span></div><div class="tx">先跑測試</div></article>`);
-  assert.equal(rows([{ key: "k", text: "先跑測試", state: "held" }]), `${head("held")}hub 收下了，還沒進對話</span></div><div class="tx">先跑測試</div></article>`);
-  assert.equal(rows([{ key: "k", text: "先跑測試", state: "held" }], { ...sora, state: "working" }), `${head("held")}hub 收下了，還沒進對話</span></div><div class="tx">先跑測試</div><div class="said-more">Sora 正在忙，這一輪結束後才會讀到。</div></article>`);
+  assert.equal(rows([{ key: "k", text: "先跑測試", state: "held" }]), `${head("held")}辦公室收下了，還沒進對話</span></div><div class="tx">先跑測試</div></article>`);
+  assert.equal(rows([{ key: "k", text: "先跑測試", state: "held" }], { ...sora, state: "working" }), `${head("held")}辦公室收下了，還沒進對話</span></div><div class="tx">先跑測試</div><div class="said-more">Sora 正在忙，這一輪結束後才會讀到。</div></article>`);
   assert.equal(rows([{ key: "k", text: "先跑測試", state: "late" }]), `${head("late")}等了一分鐘，還沒在對話裡看到</span></div><div class="tx">先跑測試</div><div class="said-more">可能還在排隊，沒有再送一次。到舊畫面可以看 Sora 的終端機。</div><div class="said-acts"><a class="btn sm" href="/app1#board">開舊畫面的這一頁</a><button type="button" class="btn sm">清掉這一列</button></div></article>`);
   assert.equal(rows([{ key: "k", text: "先跑測試", state: "failed", why: "Sora 正在換模型，沒有送出。等一下再按「重送」。" }]), `${head("failed", " bad")}沒送出</span></div><div class="tx">先跑測試</div><div class="said-more" role="alert">Sora 正在換模型，沒有送出。等一下再按「重送」。</div><div class="said-acts"><button type="button" class="btn sm">重送</button><button type="button" class="btn sm">放回輸入框</button></div></article>`);
   assert.match(rows([{ key: "k", text: "x", state: "failed", why: "沒登入", signIn: true }]), /<div class="said-acts"><a class="btn sm" href="\/login\?next=%2Fapp2">去登入<\/a><button type="button" class="btn sm">重送<\/button>/);

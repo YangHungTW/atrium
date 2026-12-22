@@ -599,13 +599,13 @@ test("why a message could not be gone to, by what the hub answered: not found, n
   assert.equal(whyNoLink(404, "no message with that number is in anyone's conversation here", "Mio"), "在 Mio 的對話裡找不到（可能太舊或還沒送到）");
   assert.equal(whyNoLink(401, "sign in first", "Mio"), "這個瀏覽器還沒有登入，所以查不到這一則在哪裡。先登入，再回來按一次。");
   // A hub from before the question answers its address as a person's who is not there (server.ts): that is said, not "not found".
-  const old = "hub 更新後還沒有重開，所以還不能跳過去。重開 hub 之後再按一次。";
+  const old = "Atrium 更新後還沒有重開，所以還不能跳過去。重開 Atrium 之後再按一次。";
   assert.equal(whyNoLink(404, "they are not in the office any more", "Mio"), old);
   assert.equal(whyNoLink(404, undefined, "Mio"), old);
   assert.equal(whyNoLink(404, { error: "x" } as any, "Mio"), old);
   assert.equal(whyNoLink(400, "ref is the 8 characters (0-9, a-f) a message is known by", "Mio"), old);
-  assert.equal(whyNoLink(0, undefined, "Mio"), "連不到 hub，沒有跳過去。再按一次。");
-  assert.equal(whyNoLink(500, "x", "Mio"), "hub 回了 500，沒有跳過去。再按一次。");
+  assert.equal(whyNoLink(0, undefined, "Mio"), "連不到 Atrium，沒有跳過去。再按一次。");
+  assert.equal(whyNoLink(500, "x", "Mio"), "Atrium 回了 500，沒有跳過去。再按一次。");
   // What each of the hub's says is what src/hub/server.ts has.
   const server = readFileSync(join(HERE, "..", "src", "hub", "server.ts"), "utf8");
   assert.ok(server.includes(`json(res, 404, { error: "no message with that number is in anyone's conversation here" })`) && server.includes(`url.pathname === "/api/person/talk/find"`));
@@ -644,11 +644,11 @@ test("nothing is asked of the hub before the button is pressed; pressed, one que
   const cases: [() => any, string, boolean][] = [
     [() => ({ status: 404, body: { error: "no message with that number is in anyone's conversation here" } }), "在 Mio 的對話裡找不到（可能太舊或還沒送到）", false],
     [() => ({ status: 401, body: { error: "sign in first" } }), "這個瀏覽器還沒有登入，所以查不到這一則在哪裡。先登入，再回來按一次。", true],
-    [() => ({ status: 404, body: { error: "they are not in the office any more" } }), "hub 更新後還沒有重開，所以還不能跳過去。重開 hub 之後再按一次。", false],
-    [() => ({ status: 404, body: undefined }), "hub 更新後還沒有重開，所以還不能跳過去。重開 hub 之後再按一次。", false],
-    [() => null, "連不到 hub，沒有跳過去。再按一次。", false],
-    [() => ({ status: 200, body: { nobody: true } }), "hub 回了 502，沒有跳過去。再按一次。", false],
-    [() => ({ status: 200, body: undefined }), "hub 回了 502，沒有跳過去。再按一次。", false],
+    [() => ({ status: 404, body: { error: "they are not in the office any more" } }), "Atrium 更新後還沒有重開，所以還不能跳過去。重開 Atrium 之後再按一次。", false],
+    [() => ({ status: 404, body: undefined }), "Atrium 更新後還沒有重開，所以還不能跳過去。重開 Atrium 之後再按一次。", false],
+    [() => null, "連不到 Atrium，沒有跳過去。再按一次。", false],
+    [() => ({ status: 200, body: { nobody: true } }), "Atrium 回了 502，沒有跳過去。再按一次。", false],
+    [() => ({ status: 200, body: undefined }), "Atrium 回了 502，沒有跳過去。再按一次。", false],
   ];
   for (const [how, why, signIn] of cases) {
     const s = new TalkStore(win as any, "sora");
@@ -767,17 +767,17 @@ test("a message found in the very conversation its card is in, or with someone w
   // Found with themselves, with the item or without: nothing is gone to, and the card says so.
   went = null;
   for (const found of [{ employeeId: "e-sora", name: "Sora", item: "a.0" }, { employeeId: "e-sora", name: "Sora" }]) {
-    assert.equal(whyNotGone(found, sora, "負責人", jump), "這一則沒有送到別人的對話：hub 查到的是 Sora 自己的對話，所以沒有跳過去。");
+    assert.equal(whyNotGone(found, sora, "負責人", jump), "這一則沒有送到別人的對話：辦公室查到的是 Sora 自己的對話，所以沒有跳過去。");
     assert.equal(went, null);
   }
-  assert.equal(whyHere("Sora"), "這一則沒有送到別人的對話：hub 查到的是 Sora 自己的對話，所以沒有跳過去。");
+  assert.equal(whyHere("Sora"), "這一則沒有送到別人的對話：辦公室查到的是 Sora 自己的對話，所以沒有跳過去。");
   assert.equal(whyNotGone({ employeeId: "e-gone", name: "Mio" }, sora, "Mio", () => false), "這一則在 Mio 的對話裡，但 Mio 現在不在這個畫面上，開不了。");
   assert.equal(whyNotGone({ employeeId: "e-gone" }, sora, "Mio", undefined), "這一則在 Mio 的對話裡，但 Mio 現在不在這個畫面上，開不了。");
   // The conversation asks through it (the page's own source: the reason reaches the card).
   const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "src", "hub", "web", "talk.js"), "utf8");
   assert.match(src, /const why = found \? whyNotGone\(found, person, name, jump\) : null;\s+if \(why\) store\.noLink\(id, why\);/);
   // On the card: the reason under the button.
-  assert.match(linked({ ...ASKED, asked: "manager", to: "Kai" }, { link: { error: whyHere("Sora") } }), /<span class="fold-err" role="alert">這一則沒有送到別人的對話：hub 查到的是 Sora 自己的對話，所以沒有跳過去。<\/span>/);
+  assert.match(linked({ ...ASKED, asked: "manager", to: "Kai" }, { link: { error: whyHere("Sora") } }), /<span class="fold-err" role="alert">這一則沒有送到別人的對話：辦公室查到的是 Sora 自己的對話，所以沒有跳過去。<\/span>/);
 });
 
 test("an answer's card has the answer's own words, not the hub's line before them, in full too; without what the later hub gives, and where it is no card, to the letter as before", () => {

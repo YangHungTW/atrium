@@ -42,10 +42,10 @@ export function liveText(office, now) {
 }
 /** Why /app could not be changed over, and what to do, in the user's words: by what the hub answered (or that it did not). */
 export function whyNot(status) {
-  if (!status) return "連不到 hub，所以沒有改。等上面的燈回到 LIVE 再按一次。";
+  if (!status) return "連不到 Atrium，所以沒有改。等上面的燈回到 LIVE 再按一次。";
   if (status === 401) return "這個瀏覽器還沒有登入，所以不能改 /app 開哪個畫面。先開舊畫面，照畫面上的指示登入，再回來按一次。";
-  if (status === 403) return "hub 拒絕了這次更改：從這個網址或這台裝置不能改設定。請在裝 Atrium 的那台 Mac 上，用瀏覽器開這一頁再按一次。";
-  return `hub 回了 ${status}，沒有改。再按一次；還是不行就先用舊畫面。`;
+  if (status === 403) return "Atrium 拒絕了這次更改：從這個網址或這台裝置不能改設定。請在裝 Atrium 的那台 Mac 上，用瀏覽器開這一頁再按一次。";
+  return `Atrium 回了 ${status}，沒有改。再按一次；還是不行就先用舊畫面。`;
 }
 
 /** The board as the floor shows it. Main is the hub's own fallback and no office of the user's: on the floor only while someone works there. */

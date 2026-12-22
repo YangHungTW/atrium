@@ -124,7 +124,7 @@ test("nothing to read, four ways: each says why in Chinese, shows what the hub k
   const said = new Set<string>();
   for (const [why, person, words] of [
     ["platform", { id: "k", name: "Kai", platform: "codex" }, /^Kai 用的是 Codex，完整對話目前只讀得到 Claude Code 的。$/],
-    ["no-session", sora, /^hub 還不知道 Sora 這場對話的編號/],
+    ["no-session", sora, /^辦公室還不知道 Sora 這場對話的編號/],
     ["no-file", sora, /^找不到 Sora 這場對話的紀錄檔/],
     ["unreadable", sora, /^Sora 這場對話的紀錄檔讀不出來。$/],
   ] as const) {
@@ -134,7 +134,7 @@ test("nothing to read, four ways: each says why in Chinese, shows what the hub k
     said.add(text.replace(/Kai|Sora/g, ""));
     const summary = { turns: [{ kind: "asked", from: "user", at: AT, text: "數箱子" }, { kind: "you", at: AT, text: "只數大的" }, { kind: "answer", at: AT, text: "三箱" }, { kind: "said", at: AT, text: "好" }], more: false };
     const page = markup(html`<${TalkView} person=${person} talk=${{ ...NO_TALK, source: "none", why, summary }} />`);
-    assert.ok(page.includes(`<div class="talk-none" role="group" aria-label="讀不到完整對話"><b>讀不到完整對話</b><span>${text}</span><span>下面是 hub 自己記下的摘要。</span>${OLD}</div>`), why);
+    assert.ok(page.includes(`<div class="talk-none" role="group" aria-label="讀不到完整對話"><b>讀不到完整對話</b><span>${text}</span><span>下面是辦公室自己記下的摘要。</span>${OLD}</div>`), why);
     // The summary the hub kept: work given (not the user's own words unless they are), what was said, the answer.
     assert.ok(page.includes(`<article class="ti office" aria-label="交辦"><div class="who"><span class="chip">你交辦的</span>${TIME}</div><div class="tx">數箱子</div></article>`), why);
     assert.ok(page.includes(`<article class="ti you" aria-label="你說的"><div class="who"><b>你</b>${TIME}</div><div class="tx">只數大的</div></article>`), why);
@@ -144,7 +144,7 @@ test("nothing to read, four ways: each says why in Chinese, shows what the hub k
   }
   assert.equal(said.size, 4, "four reasons, each its own");
   assert.match(view({ source: "none", why: "no-file", summary: null }), /<div class="talk-note" role="status">讀取摘要中…<\/div>/);
-  assert.match(view({ source: "none", why: "no-file", summary: { turns: [], more: false } }), /hub 這邊也還沒有和 Sora 的對話。/);
+  assert.match(view({ source: "none", why: "no-file", summary: { turns: [], more: false } }), /辦公室這邊也還沒有和 Sora 的對話。/);
   // Read, with lines that were not understood, and with more before what is shown.
   const read = view({ source: "claude", items: [{ id: "a.0", at: AT, kind: "you", text: "嗨" }], skipped: 3, more: true });
   assert.ok(read.startsWith(`${LOG}<div class="talk-note">更早的對話沒有顯示，只有最近的 1 則。</div><div class="talk-note">有 3 行看不懂，已經略過。</div><article class="ti you"`));
@@ -162,12 +162,12 @@ test("while it is read nothing says failed; signed out and a hub that does not a
   assert.equal(view({}), `${LOG}<div class="talk-note" role="status">讀取對話中…</div></div></div>${BOX}`);
   assert.doesNotMatch(view({}), /失敗/);
   assert.match(view({ signIn: true }), /<div class="banner" role="alert">這個瀏覽器還沒有登入，讀不到對話。<a href="\/login\?next=%2Fapp2">去登入<\/a>，登入後回到這一頁按<button type="button" class="btn sm">再試一次<\/button><\/div>/);
-  const offline = view({ source: "claude", items: [{ id: "a.0", at: AT, kind: "you", text: "嗨" }], error: "連不到 hub" });
-  assert.match(offline, /<div class="banner" role="status">連不到 hub：連上後會自己更新。<\/div>.*<div class="tx">嗨<\/div>/, "what was read stays");
+  const offline = view({ source: "claude", items: [{ id: "a.0", at: AT, kind: "you", text: "嗨" }], error: "連不到 Atrium" });
+  assert.match(offline, /<div class="banner" role="status">連不到 Atrium：連上後會自己更新。<\/div>.*<div class="tx">嗨<\/div>/, "what was read stays");
   assert.match(view({ source: "claude", items: [] }), /這場對話還沒有內容。/);
   // The hub answers that there is nobody to read (they left; or a hub from before this part, not started again): said, not left reading for ever.
   const gone = view({ gone: true });
-  assert.ok(gone.includes('<div class="talk-none" role="group" aria-label="讀不到對話"><b>讀不到對話</b><span>hub 回答讀不到 Sora 的對話：Sora 已經不在辦公室，或 hub 更新後還沒有重開。</span><a class="btn" href="/app1#board">開舊畫面的這一頁</a></div>'));
+  assert.ok(gone.includes('<div class="talk-none" role="group" aria-label="讀不到對話"><b>讀不到對話</b><span>Atrium 回答讀不到 Sora 的對話：Sora 已經不在辦公室，或 Atrium 更新後還沒有重開。</span><a class="btn" href="/app1#board">開舊畫面的這一頁</a></div>'));
   assert.doesNotMatch(gone, /讀取對話中/);
 });
 
@@ -268,7 +268,7 @@ test("signed out: the row above says why it cannot say which page /app is, and t
   assert.match(out, /<span class="is">還沒登入，所以讀不到 \/app 開的是哪個畫面。<a href="\/login\?next=%2Fapp2">去登入<\/a>，登入後回到這一頁。<\/span>/);
   assert.doesNotMatch(out, /現在開的是|舊畫面<\/b>/, "it does not say /app is the old page: it does not know");
   assert.match(out, /<button type="button" class="btn sm" disabled="">把 \/app 換成新畫面<\/button>/);
-  assert.match(bar({ why: "error" }), /hub 沒有回答，所以讀不到 \/app 開的是哪個畫面。/);
+  assert.match(bar({ why: "error" }), /Atrium 沒有回答，所以讀不到 \/app 開的是哪個畫面。/);
   assert.match(bar({ page: "old" }), /\/app 現在開的是：<b>舊畫面<\/b>/);
   // In the page: why the office cannot be read, and 再試一次.
   const shell = markup(html`<${Shell} tab="board" at="" wide=${true} phone=${false} office=${{ ...NOTHING, signIn: true }} now=${AT} two=${{ page: null, why: "signin", asking: false, busy: null, cannot: null }} on=${on} views=${VIEWS} />`);

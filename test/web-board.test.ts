@@ -130,7 +130,7 @@ test("what the hub says changed is what the page draws: another state, another b
   // Not read yet: said so. Not reachable or signed out: the frame says that, the floor nothing.
   const none = (more: object) => markup(html`<${Board} board=${null} office=${{ ...NOTHING, ...more }} now=${NOW} />`);
   assert.equal(none({}), '<div class="loading" role="status"><img src="/icon-loading.svg" alt="" width="96" height="96"/><div>正在讀取辦公室的狀態</div></div>');
-  assert.deepEqual([none({ error: "連不到 hub" }), none({ signIn: true })], ["", ""]);
+  assert.deepEqual([none({ error: "連不到 Atrium" }), none({ signIn: true })], ["", ""]);
   // Nobody anywhere: said so.
   assert.match(draw({ offices: [{ id: "main", name: "Main" }], employees: [], tasks: [], plans: [] }), /^<div class="empty"><b>大家都在待命<\/b>/);
   // The front desk at work, alone: its own state lights it, and the floor is not called quiet; nothing is written out as null or undefined.

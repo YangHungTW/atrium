@@ -125,9 +125,9 @@ test("/app2, a person pressed (1440 and 390): their whole conversation; a line m
           await floorOf(page).getByRole("button", { name: /Kody/ }).click();
           const none = talkOf(page, "Kody").getByRole("group", { name: "讀不到完整對話" });
           await none.getByText("Kody 用的是 Codex，完整對話目前只讀得到 Claude Code 的。").waitFor();
-          await none.getByText("下面是 hub 自己記下的摘要。").waitFor();
+          await none.getByText("下面是辦公室自己記下的摘要。").waitFor();
           assert.equal(await none.getByRole("link", { name: "開舊畫面的這一頁" }).getAttribute("href"), "/app1#board");
-          await talkOf(page, "Kody").getByText("hub 這邊也還沒有和 Kody 的對話。").waitFor();
+          await talkOf(page, "Kody").getByText("辦公室這邊也還沒有和 Kody 的對話。").waitFor();
           assert.ok(await noSideways(page));
           assert.deepEqual(errors, []);
         } finally { await ctx.close(); }
