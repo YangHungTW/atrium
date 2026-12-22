@@ -946,7 +946,8 @@ test("/app2 待辦, a refused command (1440×900): 放行 asks first and a doubl
       assert.ok(await noSideways(page));
       const typed = await huge.evaluate(() => new Promise<number>((r) => { const at = performance.now(); requestAnimationFrame(() => requestAnimationFrame(() => r(performance.now() - at))); }));
       assert.ok(typed < 1000, `the page still draws: ${Math.round(typed)} ms`);
-      await page.unroute(/\/api\/needs(\?|$)/);
+      // (The page asks for the list every few seconds: one that is being answered here is let finish first, so that nothing answers it twice.)
+      await page.unrouteAll({ behavior: "wait" });
 
       // Without "gates" (place.js as the page gets it, the file untouched): the two that are left are D1's cards, to the letter.
       await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {

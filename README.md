@@ -61,9 +61,10 @@ There is one file for each part of the page:
 | `e2e-app` | the whole page: one walk through every tab, and its columns at each width |
 | `e2e-desk` | the front desk's box: Enter, an input method, a phone; what waits on you, added for the desk and shown nowhere; an answer to a question, refused from another office, and its card |
 | `e2e-person` | a person's view: the live terminal |
-| `e2e-needs` | 待辦: selecting a card's text, a refused command's card |
+| `e2e-needs` | 待辦: selecting a card's text (the old page's; on `/app2` skipped, saying so, until 回報 is moved: it reads a report beside the cards), a refused command's card |
+| `web-gates` | not a browser's: what lets something through, drawn in node and pressed through `need-store.js` with a window of the test's own. Every look of a refused command, a plan to land, a branch and a pull request with its buttons; what is asked once more and that nothing is sent before; what the office says when it does not take a press, every sentence read from its source, each said in Chinese; where 開 GitHub may lead; D1's cards again without `gates` |
 | `e2e-todo` | 待辦 on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `needs` is not in `MOVED`): its two parts and their numbers, every card a real hub makes with what can be pressed on it, a card decided on the old page saying so; answering on a card (a question, a plan, a hand-over, a stuck plan), putting one aside, 知道了 and 看過了, words half written and a selection while the list is read again, a card dealt with elsewhere, a phone; a card's own address (`#needs/<its id>`), one that names no card, and the row in a person's panel that leads to their cards; a plan's gate (換關卡 sends `gate:` and the command once and the plan runs with it, 不用關卡 at the second press, a command half written over a reload, 12 items all there unfolded with 共 12 個項目, a megabyte said to be too long) |
-| `e2e-gates` | a pull request's card too, with gh stood in for (在 GitHub 合併 at the second press and once, refused in Chinese when nobody is signed in, the links, one that is stuck, a phone); a branch's card too (landed, deleted, one that did not pass sent back or landed anyway, one being verified, a clash resolved or judged, a clash that came after the page read it, two tabs, a phone, a name that would be markup); a finished plan's card on `/app2` only (skipped, saying so, on another page or while `needs` or `gates` is not in `MOVED`), against a real git repository with no GitHub: 合併 lands in the project folder's main at the second press, 改開 PR says in Chinese why it was not opened, 重跑關卡 and 解衝突 are sent once, the same card in two tabs lands once, a phone, and D1's card again without `gates` |
+| `e2e-gates` | what lets something through, on `/app2` only (skipped, saying so, on another page or while `needs` or `gates` is not in `MOVED`), against a real git repository: a finished plan's card (合併 lands in the project folder's main at the second press, 改開 PR says in Chinese why it was not opened when there is no GitHub, 重跑關卡 and 解衝突 are sent once, 略過), a branch's of its own (landed, deleted, one that did not pass sent back or landed anyway, verified again, one being verified, a clash resolved or judged, a clash that came after the page read it, 知道了 and 略過), a pull request's with gh stood in for (在 GitHub 合併 at the second press and once, refused in Chinese when nobody is signed in, the links, one that is stuck); for each, the same card in two tabs done once, a phone, a name that would be markup, D1's card again without `gates`; and a rule half written, a question that waits for its second press, a selection and the scroll kept while the list is read again. Its head says which looks a real hub cannot be brought to and how they are had |
 | `e2e-plan` | a plan that clashes with what landed before it |
 | `e2e-connections` | Google's card, a connection restarted |
 | `e2e-settings` | a duty's sandbox |
@@ -94,8 +95,9 @@ node --test test/web-shell.test.ts test/web-board.test.ts test/web-talk.test.ts 
   「這一塊還沒搬到新畫面」 with the part's name, so nothing passes there without having looked.
   A part is moved by adding its tab to `MOVED` (`src/hub/web/place.js`): its tests then run there.
   待辦 is moved (its two parts, 要你決定 and 讓你知道, the numbers that count the first, and answering
-  on a card); the buttons that allow what was refused and that land are not there yet, so a test that
-  presses one of those names what it needs besides (`moved(t, "needs", "gates")`, see `PARTS`).
+  on a card), and so are the buttons that allow what was refused and that land ("gates"). A test
+  names every part it uses (`moved(t, "needs", "reports")`, see `PARTS`): the first test of
+  `e2e-needs` reads a report beside the cards, so on `/app2` it is skipped until 回報 is moved.
 
 - `ATRIUM_E2E_PAGE` is the path of the page the tests open on their hub (default `/app`). They
   find things by what a person is told (a part's name, a button's words, the text), not by how
@@ -155,8 +157,8 @@ The office's page is being written again in React, a part at a time, beside the 
   hand-over between offices, a document, 略過 and 知道了. What is half written, and a selection,
   outlive the list being read again. Every card has an address of its own (`/app2#needs/<its id,
   encoded>`), and a person's panel lists what of theirs waits, each a link to its card.
-- What lets something through is on the card too ("gates" in `MOVED`; `need-gates.js`), kind by
-  kind (`HERE` in `need-model.js`): a refused command (放行, rules of the user's own, 略過) and a
+- Allowing and landing are moved: what lets something through is decided on its card ("gates" in
+  `MOVED`; `need-gates.js`), kind by kind (`HERE` in `need-model.js`): a refused command (放行, rules of the user's own, 略過) and a
   finished plan (合併 into the project folder and 改開 PR, each asked once more before it is sent;
   重跑關卡 and 解衝突, sent at once; 看證明和改動 opens `/review/<the plan's id>` in a tab of its
   own), and a branch of its own outside a plan, by what the office offers (合併, 照樣合併 for one
@@ -168,8 +170,14 @@ The office's page is being written again in React, a part at a time, beside the 
   two links, why in sight, and nothing to answer).
   The second press of a double press is never taken for the answer to a question. What the office
   does not take is said on the card in Chinese (the table beside `whyNotTaken` in
-  `need-store.js`), and the list is read again. Without "gates" every one of these cards is
-  decided on the old page and says so.
+  `need-store.js`), and the list is read again.
+  Going back: take `"gates"` out of `MOVED` and every one of these cards says, to the letter as
+  before, that it is decided on the old page, with the way there (`/app1#needs`); or take one
+  kind out of `HERE` and only that kind does. Neither needs a restart, and nothing of the hub
+  changes: the old page's buttons were never taken away.
+  What still leads off this page from a card: 看證明和改動 (the hub's review page,
+  `/review/<id>`), 到舊畫面開終端機 for someone who waits in a terminal (`/app1#board`), and
+  去設定 for an office to set up or a limit that holds work (`/app1#set`).
 - A plan to approve is approved with another gate on its card too: 換關卡 opens a box for the
   command (sent as `gate: <command>`; kept half written like any other box, apart from a reason),
   不用關卡 is asked once more (`gate: none`). Beside 核准 the card says how many items the plan
@@ -182,7 +190,8 @@ The office's page is being written again in React, a part at a time, beside the 
 - **Going back.** Each part is one name in `MOVED` (`src/hub/web/place.js`), and the page is read
   from disk at every request, so taking a name out needs no restart: without `"states"` a person
   is drawn as before, to the letter; without `"needs"` 待辦 says it is not moved yet and leads to
-  `/app1#needs` (the numbers stay). The whole page goes back with 回舊畫面 (`appPage` `"old"`).
+  `/app1#needs` (the numbers stay); without `"gates"` the cards that allow and land are decided
+  on the old page again. The whole page goes back with 回舊畫面 (`appPage` `"old"`).
 - The browser tests run on either page: `ATRIUM_E2E_PAGE=/app2` (see [Tests](#tests)).
 
 ### A person's whole conversation

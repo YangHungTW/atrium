@@ -7,7 +7,7 @@ import { PAGE, moved, office, browser, go, signIn, frames, passes, readsAgain, t
 test("待辦 text stays selectable and copyable across 3s heartbeat, unrelated SSE, and deferred real updates (1440×900 & 390×844)", async (t) => {
   const b = await browser(t);
   if (!b) return;
-  if (!moved(t, "needs", "reports", "gates")) return;
+  if (!moved(t, "needs", "reports")) return;
   const o = await office();
   let deskCtx: any;
   let mobCtx: any;

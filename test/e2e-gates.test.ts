@@ -8,6 +8,19 @@
 // GitHub is not there: the project's origin is a bare repository beside it, and gh answers as it does when nobody is
 // signed in. So the branch is pushed and the pull request is not opened, which the card has to say.
 //
+// What is where: a finished plan, a branch of its own and a pull request are this file's; a refused command's card
+// (放行, 自己寫規則, 略過, allowed elsewhere, a phone, without gates) is test/e2e-todo.test.ts's, beside the other cards that are
+// answered in words, and here it is only what is written in while the list is read again. A plan's own gate (換關卡, 不用關卡)
+// is there too.
+//
+// What a real hub cannot be brought to here, and how it is had all the same:
+//  - a pull request that can be merged: gh is stood in for (it "opens" the request and says it merges cleanly); the card is
+//    the hub's own, and 在 GitHub 合併 is the hub's mergePr against that gh.
+//  - a pull request that is stuck: the hub writes that after sending work back three times for it; here its own note of why
+//    (pr.stuck) is set on the plan it holds, and the card is the hub's own from there.
+//  - every other look is the hub's own doing: a plan to land, one whose gate is run again, one that clashes, one being
+//    resolved; a branch to land, one that did not pass, one being verified, one that clashes, one being resolved, one being judged.
+//
 // Only /app2 has these buttons: with ATRIUM_E2E_PAGE naming another page every test here is skipped and says so (the old
 // page's are test/e2e-needs.test.ts and test/e2e-plan.test.ts), and so it is while "needs" or "gates" is not among what is
 // written again (place.js's MOVED).
@@ -17,7 +30,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commitAll, git, headOf, tryGit } from "../src/hub/git.ts";
 import { MOVED } from "../src/hub/web/place.js";
-import { PAGE, office, browser, signIn, go, hasRead, until, soon, noSideways, floorOf, rightOf } from "./e2e.ts";
+import { PAGE, office, browser, signIn, go, hasRead, until, soon, noSideways, floorOf, rightOf, readsAgain, frames, passes } from "./e2e.ts";
 import { tmp } from "./repo.ts";
 
 type O = Awaited<ReturnType<typeof office>>;
@@ -35,9 +48,10 @@ const ME = ["-c", "user.name=t", "-c", "user.email=t@t"];
 const LONG = "a_very_long_file_name_with_no_space_" + "y".repeat(60) + ".txt";
 
 /** A page of its own, signed in, that keeps what goes wrong in it. */
-async function open(b: any, o: O, width: number, height: number, opts: { phone?: boolean; ctx?: any; scheme?: string } = {}) {
+async function open(b: any, o: O, width: number, height: number, opts: { phone?: boolean; ctx?: any; scheme?: string; clock?: boolean } = {}) {
   const ctx = opts.ctx ?? await b.newContext({ viewport: { width, height }, hasTouch: !!opts.phone, isMobile: !!opts.phone, colorScheme: opts.scheme ?? "dark" });
   const page = await ctx.newPage(), errors: string[] = [];
+  if (opts.clock) await page.clock.install();
   page.on("pageerror", (e: Error) => errors.push(String(e)));
   // A refusal of the hub's is an answer, not an error of the page's: the browser's own line about it is left out, anything the page itself logs is kept.
   page.on("console", (m: any) => { if (m.type() === "error" && !/\/favicon\.ico$/.test(m.location()?.url ?? "") && !/Failed to load resource/.test(m.text())) errors.push(`${m.text()} @ ${m.location()?.url}`); });
@@ -48,8 +62,8 @@ async function open(b: any, o: O, width: number, height: number, opts: { phone?:
  * Shop (a git repository whose origin is a bare one beside it, and no GitHub) with its lead Nadia and Kai. `done` has Kai do a plan
  * of one item that writes one file, and waits until the plan is finished: its work is then on the plan's branch, not in the folder.
  */
-async function shop(gh: (args: string[], cwd: string) => { ok: boolean; out: string; err: string } = () => ({ ok: false, out: "", err: NO_GH })) {
-  const o = await office({ noKai: true, gh });
+async function shop(gh: (args: string[], cwd: string) => { ok: boolean; out: string; err: string } = () => ({ ok: false, out: "", err: NO_GH }), more: Parameters<typeof office>[0] = {}) {
+  const o = await office({ noKai: true, gh, ...more });
   o.hub.updateSettings({ independentChecks: false, language: "zh-TW" });
   const origin = join(tmp("atrium-e2e-origin-"), "shop.git");
   mkdirSync(origin, { recursive: true });
@@ -809,4 +823,186 @@ test("/app2 待辦, a pull request (1440×900 and 390×844): 在 GitHub 合併 a
       } finally { await ctx.close(); }
     }
   } finally { await o.close(); }
+});
+
+// ---- what is left: 重新驗收, 知道了, 略過 on each kind; and the list read again under what is being done ----
+
+test("/app2 待辦, a branch verified again and put aside (1440×900): 重新驗收 is sent once and the office runs its command again, the card telling so while it does and offering 合併 once it passes; 知道了 puts a card that only tells aside at once; 略過 asks first with what it means, a double press sends nothing, and then the card is gone, the branch still there and nothing landed; loaded again, none is back", { timeout: 300_000 }, async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, branch, inMain, exists, id } = await desk({ verifyBranches: true });
+  const { ctx, page, errors } = await open(b, o, 1440, 900);
+  // The command does what this file says: fail, wait, or pass.
+  const mode = join(o.dir, "check-mode"), say = (how: "fail" | "wait" | "pass") => writeFileSync(mode, how);
+  const CHECK = `while [ "$(cat '${mode}')" = wait ]; do sleep 0.1; done; [ "$(cat '${mode}')" = pass ] || { echo two tests failed; exit 3; }`;
+  const checks = () => Object.values(o.store.get<Record<string, { status: string }>>("branchChecks") ?? {});
+  try {
+    say("fail");
+    const MIRA = branch("atrium/desk-mira-22223333", "d.txt", "mira\n", "Mira 的草稿");
+    o.hub.setCheckCommand(o.shop, CHECK);
+    await until(() => o.hub.deskBranches.filter((x) => x.check?.status === "failed").length === 2, "the office ran the command on both and it failed", 60_000);
+    await go(page, `${o.url}${NEW}`);
+    await hasRead(page);
+    const failed = card(page, /^沒通過：Kai 的工作：Kai's old idea/), tells = rightOf(page).getByRole("region", { name: "讓你知道" });
+    await failed.waitFor({ timeout: 60_000 });
+    await card(page, /^沒通過：Mira 的工作：Mira 的草稿/).waitFor({ timeout: 60_000 });
+    const sent = presses(page);
+
+    // 重新驗收, pressed twice in a row: sent once. The office runs its command on the branch again: the card tells so while it does.
+    say("wait");
+    await press(failed, "重新驗收").dblclick();
+    const verifying = tells.getByRole("article", { name: /^辦公室正在驗證 Kai 的工作：Kai's old idea/ });
+    await verifying.waitFor({ timeout: 60_000 });
+    await until(() => sent.length === 1, "the hub answered");
+    assert.deepEqual([sent[0].path, sent[0].body, sent[0].status], ["/api/needs/answer", { id: id(KAI), text: "recheck" }, 200]);
+    assert.deepEqual(await acts(verifying), ["照樣合併", "知道了"]);
+    // It passes this time: the card is one to land, with nothing said of a check that failed.
+    say("pass");
+    const ready = card(page, /^合併 Kai 的工作：Kai's old idea/);
+    await ready.waitFor({ timeout: 60_000 });
+    // (What the office verified can be verified again from its card.)
+    const PASSED = ["合併", "重新驗收", "請團隊判斷", "刪除分支", "略過"];
+    assert.deepEqual(await acts(ready), PASSED);
+    assert.equal(await rightOf(page).getByRole("article", { name: /^沒通過：Kai 的工作/ }).count(), 0);
+    assert.equal(sent.length, 1, "nothing more was sent for it");
+
+    // 知道了, on a card that only tells (Mira's, verified again from the hub's side and waiting): put aside at once, nothing asked, nothing landed.
+    say("wait");
+    await until(() => !checks().some((c) => c.status === "running"), "no check is running", 30_000);
+    o.hub.recheckBranch(o.shop, MIRA);
+    const mira = tells.getByRole("article", { name: /^辦公室正在驗證 Mira 的工作：Mira 的草稿/ });
+    await mira.waitFor({ timeout: 60_000 });
+    await press(mira, "知道了").dblclick();
+    await mira.waitFor({ state: "detached" });
+    await until(() => sent.length === 2, "the hub answered");
+    assert.deepEqual([sent[1].path, sent[1].body, sent[1].status, inMain("d.txt").ok, exists(MIRA)], ["/api/needs/dismiss", { id: id(MIRA) }, 200, false, true]);
+
+    // 略過, on a card that is the user's to decide: asked first, with what it means; pressed twice in a row it only asks.
+    await press(ready, "略過").dblclick();
+    await page.waitForTimeout(700);
+    const sure = ready.getByRole("group", { name: "確認略過" });
+    if (!(await sure.count())) await press(ready, "略過").click();
+    assert.deepEqual([(await sure.getByRole("button").allInnerTexts()).map((x: string) => x.trim()).sort(), sent.length], [["取消", "留在分支上，這張卡收起來"].sort(), 2]);
+    await press(ready, "取消").click();
+    assert.deepEqual([await acts(ready), sent.length], [PASSED, 2]);
+    await press(ready, "略過").click();
+    await page.waitForTimeout(700);
+    await press(ready, "留在分支上，這張卡收起來").click();
+    await ready.waitFor({ state: "detached" });
+    await until(() => sent.length === 3, "the hub answered");
+    assert.deepEqual([sent[2].path, sent[2].body, sent[2].status, inMain("b.txt").ok, exists(KAI)], ["/api/needs/dismiss", { id: id(KAI) }, 200, false, true]);
+    // Loaded again: neither is back.
+    await page.reload();
+    await hasRead(page);
+    await soon(async () => (await rightOf(page).getByRole("article").count()) === 0, "no card is back");
+    assert.deepEqual(errors, []);
+  } finally {
+    // The command is let go and has ended before the office closes: nothing of it is left running.
+    say("pass");
+    await until(() => !checks().some((c) => c.status === "running"), "the check ended", 30_000).catch(() => {});
+    await new Promise((r) => setTimeout(r, 300));
+    await ctx.close(); await o.close();
+  }
+});
+
+test("/app2 待辦, while the list is read again (1440×900): a rule half written on a refused command's card, the box it is in, a question that waits for its second press, a selection and where the column is scrolled to are as they were after another card came, after the list was read, and after the page's own beat; then 略過 on a plan to land and on a pull request that is stuck asks first and puts the card aside, nothing landed and nothing merged", { timeout: 300_000 }, async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const calls: string[][] = [];
+  let opened = 6;
+  // (gh stood in for, as for the pull request above: one is opened and does not get there by itself.)
+  const { o, nadia, done, plan, inMain } = await shop((args) => {
+    calls.push(args);
+    if (args[1] === "create") return { ok: true, out: `https://github.com/acme/shop/pull/${++opened}`, err: "" };
+    if (args[1] === "view") return { ok: true, out: JSON.stringify({ state: "OPEN", mergeable: "MERGEABLE", reviewDecision: "APPROVED", statusCheckRollup: [], mergeCommit: null }), err: "" };
+    return { ok: false, out: "", err: NO_GH };
+  }, { refused: true });
+  const { ctx, page, errors } = await open(b, o, 1440, 900, { clock: true });
+  try {
+    const a = await done("每週盤點", "a.txt", "from plan A\n"), other = await done("改結帳頁", "c.txt", "from plan B\n");
+    o.hub.openPr(other.id);
+    o.hub.followPrs(Date.now() + 3_600_000);
+    plan("改結帳頁").pr!.stuck = "the office sent work back 3 times for this pull request and it is still not green";
+    await go(page, `${o.url}${NEW}`);
+    await hasRead(page);
+    const land = card(page, "可以合併：每週盤點"), stuck = card(page, "PR 卡住，要你看：改結帳頁"), curl = card(page, "市場 被擋下：curl, jq");
+    await land.waitFor({ timeout: 60_000 });
+    await stuck.waitFor();
+    await curl.waitFor();
+    const sent = presses(page);
+
+    // A question that waits for its second press (合併), a rule being written (自己寫規則), a selection dragged in another card's words, and the column scrolled.
+    await press(land, "合併").click();
+    const asked = await acts(land);
+    assert.deepEqual(asked.slice(0, 2), ["先不要", "確定合併進你的專案資料夾？"]);
+    await press(curl, "自己寫規則").click();
+    const box = curl.getByRole("textbox");
+    await box.pressSequentially("Bash(curl -s https://a.exam");
+    const column = rightOf(page).locator(".col-body"), words = stuck.locator(".need-text");
+    await words.scrollIntoViewIfNeeded();
+    const at = (await words.boundingBox())!;
+    await page.mouse.move(at.x + 2, at.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(at.x + Math.min(160, at.width - 4), at.y + 8, { steps: 6 });
+    await page.mouse.up();
+    const selected = () => page.evaluate(() => getSelection()?.toString() ?? "");
+    assert.ok((await selected()).length >= 4, `text was selected: ${JSON.stringify(await selected())}`);
+    await box.focus({ preventScroll: true });
+    await page.keyboard.type("ple/");
+    await column.evaluate((e: Element) => { e.scrollTop = 90; });
+    const nodes = { box: await box.elementHandle(), land: await land.elementHandle(), words: await words.elementHandle() };
+    const state = async () => ({
+      value: await box.inputValue(), focused: await nodes.box.evaluate((e: Element) => e === document.activeElement), selected: await selected(), asked: await acts(land),
+      same: [await box.evaluate((e: Element, was: Element) => e === was, nodes.box), await land.evaluate((e: Element, was: Element) => e === was, nodes.land), await words.evaluate((e: Element, was: Element) => e === was, nodes.words)],
+      scroll: await column.evaluate((e: Element) => e.scrollTop),
+    });
+    const was = await state();
+    assert.deepEqual([was.value, was.focused, was.asked, was.same, was.scroll], ["Bash(curl -s https://a.example/", true, asked, [true, true, true], 90]);
+
+    // 1. Another card comes (the lead asks something): the list is read and drawn again.
+    await readsAgain(page, () => { o.hub.askManager(nadia.id, "盤點要不要含退貨？"); }, "needs");
+    await card(page, /^Nadia 問你：盤點要不要含退貨？/).waitFor();
+    assert.deepEqual(await state(), was, "after another card came");
+    // 2. The list is read again with nothing changed in it.
+    await readsAgain(page, () => o.hub.updateSettings({ language: "zh-TW" }));
+    await readsAgain(page, () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))), "needs");
+    assert.deepEqual(await state(), was, "after the list was read again");
+    // 3. Seven seconds of the page's own beat.
+    await passes(page, 7000);
+    await frames(page);
+    assert.deepEqual(await state(), was, "after seven seconds of the page's own beat");
+    // The typing goes on where it was. Nothing was sent by any of it.
+    await page.keyboard.type("*)");
+    assert.deepEqual([await box.inputValue(), sent.length, inMain("a.txt").out], ["Bash(curl -s https://a.example/*)", 0, "1"]);
+
+    // 略過, on the plan to land: the question of before is taken back first; then asked with what it means, and put aside. Nothing is landed.
+    await press(land, "先不要").click();
+    await press(land, "略過").dblclick();
+    await page.waitForTimeout(700);
+    if (!(await land.getByRole("group", { name: "確認略過" }).count())) await press(land, "略過").click();
+    assert.deepEqual([(await land.getByRole("group", { name: "確認略過" }).getByRole("button").allInnerTexts()).map((x: string) => x.trim()).sort(), sent.length], [["取消", "留在分支上，這張卡收起來"].sort(), 0]);
+    await page.waitForTimeout(700);
+    await press(land, "留在分支上，這張卡收起來").click();
+    await land.waitFor({ state: "detached" });
+    await until(() => sent.length === 1, "the hub answered");
+    assert.deepEqual([sent[0].path, sent[0].body, sent[0].status, inMain("a.txt").out, plan("每週盤點").landed], ["/api/needs/dismiss", { id: `land:${a.id}` }, 200, "1", undefined]);
+    // 略過, on the pull request that is stuck: the same, in its own words. Nothing is merged.
+    await press(stuck, "略過").click();
+    assert.deepEqual([(await stuck.getByRole("group", { name: "確認略過" }).getByRole("button").allInnerTexts()).map((x: string) => x.trim()).sort(), sent.length], [["PR 留在 GitHub 上，這張卡收起來", "取消"].sort(), 1]);
+    await page.waitForTimeout(700);
+    await press(stuck, "PR 留在 GitHub 上，這張卡收起來").click();
+    await stuck.waitFor({ state: "detached" });
+    await until(() => sent.length === 2, "the hub answered");
+    assert.deepEqual([sent[1].path, sent[1].status, calls.filter((c) => c[1] === "merge").length, plan("改結帳頁").pr?.state], ["/api/needs/dismiss", 200, 0, "open"]);
+    assert.match(String(sent[1].body.id), new RegExp(`^pr:${other.id}:stuck`));
+    // The rule half written is still in its box. Loaded again: the two put aside are not back, and the rule is where it was.
+    assert.equal(await box.inputValue(), "Bash(curl -s https://a.example/*)");
+    await page.reload();
+    await hasRead(page);
+    await curl.waitFor();
+    assert.deepEqual([await rightOf(page).getByRole("article", { name: /每週盤點|改結帳頁/ }).count(), await curl.getByRole("textbox").inputValue()], [0, "Bash(curl -s https://a.example/*)"]);
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); await o.close(); }
 });
