@@ -15,7 +15,7 @@
 import { html } from "./lib.js";
 import { actionsOf, prUrlOf, reviewOf, rulesOf, shapeOf } from "./need-model.js";
 import { GONE } from "./need-store.js";
-import { Write } from "./need-card.js";
+import { Write, useAsked } from "./need-card.js";
 
 /** Why the rules the office proposes are not enough, or why it proposes none: by the hub's code (`noRule`; needs.ts says the same in the card's words). */
 export const NO_RULE_WHY = {
@@ -68,8 +68,8 @@ function Says({ need }) {
  * The question may stand where the button that asked it stood (the fourth of a row, say): the second press of a double press
  * (a click the browser counts as more than the first, `detail` above 1) is therefore not taken for the answer. From the keyboard `detail` is 0.
  */
-const Asked = ({ name, no, sure, busy, yes, cancel, danger = false }) => html`<div class="need-acts" role="group" aria-label=${name}>
-  <button type="button" class="btn" disabled=${busy} onClick=${cancel}>${no}</button><button type="button" class=${`btn primary${danger ? " danger" : ""}`} disabled=${busy} onClick=${(e) => { if (!(e?.detail > 1)) yes(); }}>${sure}</button>
+const Asked = ({ name, no, sure, busy, yes, cancel, asking, danger = false }) => html`<div class="need-acts" role="group" aria-label=${name} onKeyDown=${asking.keys}>
+  <button ref=${asking.out} type="button" class="btn" disabled=${busy} onClick=${cancel}>${no}</button><button type="button" class=${`btn primary${danger ? " danger" : ""}`} disabled=${busy} onClick=${(e) => { if (!(e?.detail > 1)) yes(); }}>${sure}</button>
 </div>`;
 /** What came of a press. */
 const Came = ({ s }) => html`
@@ -80,27 +80,28 @@ const Came = ({ s }) => html`
  * A card that lets something through, from its words down. `s`: the card's state in the store; without a store the card is only read (its note, no button).
  */
 export function Gate({ need: n, s, store = null }) {
+  const cancel = () => store?.cancel(n.id), asking = useAsked(store && !s.gone ? s.ask : null, cancel);
   if (s.gone) return html`<${Says} need=${n} /><div class="need-say bad" role="alert">${GONE}</div>`;
   if (!store) return html`<${Says} need=${n} />`;
   const acts = actionsOf(n), own = acts.find((a) => a.own), skip = acts.find((a) => a.dismiss), review = n.kind === "land" || n.kind === "pr" ? reviewOf(n) : null, github = n.kind === "pr" ? prUrlOf(n) : null;
-  const busy = !!s.sending || s.locked, press = (a) => () => store.press(n, a), cancel = () => store.cancel(n.id);
+  const busy = !!s.sending || s.locked, press = (a) => () => store.press(n, a);
   const writing = own && (own.always || s.open?.label === own.label), asked = acts.find((a) => a.twice && s.ask === a.label);
   const said = s.note ?? s.why;
   const button = (a) => (a === own
-    ? html`<button key=${a.label} type="button" class=${`btn${writing ? " primary" : ""}`} disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} aria-expanded=${a.always ? null : String(!!writing)} onClick=${press(a)}>${writing ? "送出" : a.label}</button>
+    ? html`<button key=${a.label} ref=${asking.at(a.label)} type="button" class=${`btn${writing ? " primary" : ""}`} disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} aria-expanded=${a.always ? null : String(!!writing)} onClick=${press(a)}>${writing ? "送出" : a.label}</button>
       ${writing && !a.always ? html`<button type="button" class="btn" disabled=${busy} onClick=${cancel}>取消</button>` : null}`
-    : html`<button key=${a.label} type="button" class=${`btn${a.danger ? " danger" : ""}`} disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} onClick=${press(a)}>${a.label}</button>`);
+    : html`<button key=${a.label} ref=${a.twice ? asking.at(a.label) : null} type="button" class=${`btn${a.danger ? " danger" : ""}`} disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} onClick=${press(a)}>${a.label}</button>`);
   return html`
     <${Says} need=${n} />
     ${writing ? html`<${Write} key=${own.label} need=${n} open=${s.open ?? { kind: "own", label: own.label, back: true }} store=${store} busy=${busy} label=${RULE_BOX_NAME} placeholder=${RULE_BOX} />` : null}
     ${said ? html`<div class="need-say bad" role="alert">${said}</div>` : null}
-    ${s.ask === "skip" ? html`<${Asked} name="確認略過" no="取消" sure=${skip.sure} busy=${busy} yes=${press(skip)} cancel=${cancel} />`
-    : asked ? html`<${Asked} name=${n.kind === "refused" ? "確認放行" : `確認${asked.label}`} no="先不要" sure=${asked.sure} busy=${busy} yes=${press(asked)} cancel=${cancel} danger=${asked.danger} />${asked.send === "delete branch" ? html`<p class="need-rule" role="note">${KEPT}</p>` : null}`
+    ${s.ask === "skip" ? html`<${Asked} name="確認略過" no="取消" sure=${skip.sure} busy=${busy} yes=${press(skip)} cancel=${cancel} asking=${asking} />`
+    : asked ? html`<${Asked} name=${n.kind === "refused" ? "確認放行" : `確認${asked.label}`} no="先不要" sure=${asked.sure} busy=${busy} yes=${press(asked)} cancel=${cancel} asking=${asking} danger=${asked.danger} />${asked.send === "delete branch" ? html`<p class="need-rule" role="note">${KEPT}</p>` : null}`
     : html`<div class="need-acts" role="group" aria-label="這張卡可以做的事">
       ${acts.filter((a) => !a.dismiss).map(button)}
       ${github ? html`<a class="btn" href=${github} target="_blank" rel="noopener noreferrer">${GITHUB}</a>` : null}
       ${review ? html`<a class="btn" href=${review} target="_blank" rel="noopener">${REVIEW}</a>` : null}
-      <button type="button" class="btn" disabled=${busy} aria-busy=${s.sending === skip.label ? "true" : null} onClick=${press(skip)}>${skip.label}</button>
+      <button ref=${asking.at("skip")} type="button" class="btn" disabled=${busy} aria-busy=${s.sending === skip.label ? "true" : null} onClick=${press(skip)}>${skip.label}</button>
     </div>`}
     <${Came} s=${s} />`;
 }

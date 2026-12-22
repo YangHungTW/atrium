@@ -20,6 +20,9 @@
 //    (pr.stuck) is set on the plan it holds, and the card is the hub's own from there.
 //  - every other look is the hub's own doing: a plan to land, one whose gate is run again, one that clashes, one being
 //    resolved; a branch to land, one that did not pass, one being verified, one that clashes, one being resolved, one being judged.
+//  - where the keyboard is while a button waits for its second press (the last test): every button that asks stands on one page,
+//    so the cards are samples in the hub's own shape, put in the place of what the hub's list holds, and what is pressed is
+//    answered by the test and counted. What each of those presses does at a real hub is the tests' above.
 //
 // Only /app2 has these buttons: with ATRIUM_E2E_PAGE naming another page every test here is skipped and says so (the old
 // page's are test/e2e-needs.test.ts and test/e2e-plan.test.ts), and so it is while "needs" or "gates" is not among what is
@@ -1018,4 +1021,109 @@ test("/app2 待辦, while the list is read again (1440×900): a rule half writte
     assert.deepEqual([await rightOf(page).getByRole("article", { name: /每週盤點|改結帳頁/ }).count(), await curl.getByRole("textbox").inputValue()], [0, "Bash(curl -s https://a.example/*)"]);
     assert.deepEqual(errors, []);
   } finally { await ctx.close(); await o.close(); }
+});
+
+/** Cards in the hub's own shape (src/hub/needs.ts), one of each that has a button asking to be pressed again. */
+const SAMPLES = (now: number) => [
+  { id: "refused:k1", kind: "refused", title: "Shop 被擋：curl", text: "Atrium：Shop 的 Kai 想執行下面這個。\n\ncurl https://example.com", options: ["allow"], office: "Shop", since: now - 60_000, rules: ["Bash(curl:*)"] },
+  { id: "land:pa", kind: "land", title: "合併計畫：甲案", text: "Atrium：計畫「甲案」完成了。", options: ["land", "open pr"], office: "Shop", since: now - 70_000, review: "/review/pa" },
+  { id: "land:pd", kind: "land", title: "合併計畫：丁案", text: "Atrium：計畫「丁案」完成了。", options: ["land"], office: "Shop", since: now - 80_000, review: "/review/pd" },
+  { id: "branch:/work/shop\natrium/desk-sora-11112222", kind: "branch", title: "沒通過：Sora 的工作：戊案", text: "Sora 在計畫之外做的工作，在分支 atrium/desk-sora-11112222，有 1 個 commit 還不在 /work/shop 裡。", options: ["send back", "land anyway", "recheck", "judge", "delete branch"], office: "Shop", since: now - 90_000, branch: { root: "/work/shop", branch: "atrium/desk-sora-11112222" } },
+  { id: "pr:pb:ready", kind: "pr", title: "合併 PR：乙案", text: "Atrium：「乙案」的 PR 準備好了。\nhttps://github.com/acme/shop/pull/7\n檢查：通過。審查：已核准。可以乾淨合併。", options: ["merge"], office: "Shop", since: now - 100_000, review: "/review/pb" },
+  { id: "plan:pc", kind: "plan", title: "計畫要你核准：丙案", text: "Atrium：Nadia 提了計畫「丙案」。\n1. 做一件事（給 Kai）\n關卡：npm test", options: ["approve", "reject"], office: "Shop", since: now - 110_000 },
+];
+const LATER = (now: number) => ({ id: "land:pe", kind: "land", title: "合併計畫：己案", text: "Atrium：計畫「己案」完成了。", options: ["land"], office: "Shop", since: now - 10_000, review: "/review/pe" });
+
+test("/app2 待辦, from the keyboard (1440×900 and 390×844): Enter on a button that asks (放行, 合併, 改開 PR, 照樣合併, 刪除分支, 在 GitHub 合併, 不用關卡, 略過) leaves the keyboard on the way out of the question, not on the page; Enter again sends nothing and the keyboard is back on the button that asked, and so after Escape; only Enter on the answer itself sends, once; a card that comes meanwhile moves nothing", { timeout: 300_000 }, async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, look } = await desk();
+  try {
+    for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+      const { ctx, page, errors } = await open(b, o, width, height, { phone });
+      try {
+        const now = Date.now(), sent: { path: string; body: any }[] = [];
+        let more = false;
+        await page.route(/\/api\/needs(\?|$)/, async (route: any) => {
+          const r = await route.fetch(), all = await r.json();
+          await route.fulfill({ response: r, json: { ...all, needs: [...SAMPLES(now), ...(more ? [LATER(now)] : [])] } });
+        });
+        await page.route(/\/api\/needs\/(answer|dismiss)$/, async (route: any) => {
+          sent.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
+          await route.fulfill({ json: { ok: true } });
+        });
+        await go(page, `${o.url}${NEW}${phone ? "#needs" : ""}`);
+        await hasRead(page);
+        const of = (name: RegExp) => todo(page, phone).getByRole("article", { name });
+        /** Where the keyboard is: the words of what has it, or "the page" when nothing has. */
+        const at = () => page.evaluate(() => { const e = document.activeElement; return !e || e === document.body ? "the page" : (e.textContent ?? "").trim(); });
+        const SKIP_HERE = "留在分支上，這張卡收起來", SKIP_PLAN = "先不處理，這張卡收起來";
+        // card, the button that asks, the way out of its question, the answer, and the keys from the way out to the answer.
+        const ASKS: [RegExp, string, string, string, string[]][] = [
+          [/curl/, "放行", "先不要", "確定照上面的規則放行？", ["Tab"]],
+          [/甲案/, "改開 PR", "先不要", "確定推送分支並開 PR？", ["Tab"]],
+          [/甲案/, "合併", "先不要", "確定合併進你的專案資料夾？", ["Tab"]],
+          [/戊案/, "照樣合併", "先不要", "還沒通過，確定照樣合併？", ["Tab"]],
+          [/戊案/, "刪除分支", "先不要", "確定刪除這個分支？", ["Tab"]],
+          [/乙案/, "在 GitHub 合併", "先不要", "確定在 GitHub 上合併這個 PR？", ["Tab"]],
+          [/丙案/, "略過", "取消", SKIP_PLAN, ["Shift+Tab"]],
+          [/丙案/, "不用關卡", "先不要", "確定核准而且不跑關卡？", ["Shift+Tab", "Shift+Tab"]],
+          [/丁案/, "略過", "取消", SKIP_HERE, ["Tab"]],
+        ];
+        const last = new Map(ASKS.map(([c, label]) => [String(c), label]));
+        for (const [name, label, out, sure, keys] of ASKS) {
+          const c = of(name), was = await acts(c), why = `${label} on ${name} at ${width}`;
+          await c.waitFor();
+          // Enter on the button: the question, and the keyboard on the way out of it.
+          await press(c, label).focus();
+          await page.keyboard.press("Enter");
+          await press(c, sure).waitFor();
+          assert.equal(await at(), out, why);
+          // Enter again: as it was, nothing sent, the keyboard on the button that asked.
+          await page.keyboard.press("Enter");
+          await press(c, label).waitFor();
+          await frames(page);
+          assert.deepEqual([await acts(c), await at(), sent.length], [was, label, 0], why);
+          // Asked again and left by Escape: the same.
+          await page.keyboard.press("Enter");
+          await press(c, sure).waitFor();
+          assert.equal(await at(), out, why);
+          if (name.source === "甲案" && label === "合併") {
+            // A card that comes while the question waits: the question, and the keyboard, are where they were.
+            more = true;
+            await readsAgain(page, look, "needs");
+            await of(/己案/).waitFor();
+            assert.deepEqual([await at(), await press(c, sure).count()], [out, 1], "another card came");
+            if (phone) await noSideways(page);
+          }
+          await page.keyboard.press("Escape");
+          await press(c, label).waitFor();
+          await frames(page);
+          assert.deepEqual([await acts(c), await at(), sent.length], [was, label, 0], `${why}, Escape`);
+        }
+        // Only Enter on the answer itself sends, and once: for the last button of each card (a card that was answered has nothing more to press).
+        let n = 0;
+        for (const [name, label, out, sure, keys] of ASKS) {
+          if (last.get(String(name)) !== label) continue;
+          const c = of(name), why = `${label} on ${name} at ${width}, sent`;
+          await press(c, label).focus();
+          await page.keyboard.press("Enter");
+          await press(c, sure).waitFor();
+          assert.equal(await at(), out, why);
+          for (const k of keys) await page.keyboard.press(k);
+          assert.deepEqual([await at(), sent.length], [sure, n], why);
+          await page.keyboard.press("Enter");
+          await until(() => sent.length === n + 1, why);
+          n += 1;
+        }
+        await frames(page);
+        assert.deepEqual(sent.map((x) => [x.path.split("/").pop(), x.body.id, x.body.text ?? null]), [
+          ["answer", "refused:k1", "allow"], ["answer", "land:pa", "land"], ["answer", "branch:/work/shop\natrium/desk-sora-11112222", "delete branch"],
+          ["answer", "pr:pb:ready", "merge"], ["answer", "plan:pc", "gate: none"], ["dismiss", "land:pd", null],
+        ]);
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+  } finally { await o.close(); }
 });
