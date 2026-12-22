@@ -219,6 +219,15 @@ The office's page is being written again in React, a part at a time, beside the 
   `Connections (` or `Deleting files: ` is their words.
 - **Going back**, a commit at a time, the newest first (each is one commit, named here by what its
   message begins with; `git log --grep` finds it):
+  (After them comes the commit that joins this to the pages of the to-do list and people's states,
+  「併入 main（D1…」: it is left as it is, never reverted, since reverting it would take those
+  pages out. Written before it, two of the commits below no longer revert cleanly: 「…缺口那一行加
+  「補上這一段」…」 and 「個人對話可以看更早的…」 each stop at the last line of
+  `src/hub/web/talk.js`, where the join put both sides' words into one line. There, keep the line
+  as it is now and take out only the one word the commit added to `on` (`fill, ` for the first,
+  `older, ` for the second), then `git revert --continue`. This note is a commit of its own,
+  「README：個人對話這幾個提交併入 main…」, the newest: it is reverted first. It and the six below
+  reverted in order leave the files as they are without this work.)
   - 「/app2 個人對話：缺口那一行加「補上這一段」…」(the page only, no restart): reverted, the line
     in the middle has no button again and what was left out is seen only on loading the page again.
   - 「個人對話：12/9 到 12/12 那種寫法的連線說明…」(`f2aecbe`; `talk.ts`, and two sentences of the
