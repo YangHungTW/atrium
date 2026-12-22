@@ -36,19 +36,29 @@ const ASK = need(`question:${FROM.questions[0].id}`, "question", { text: "優惠
 /** One line as it is written: its five fields, parted by " · ". */
 const SHAPE = /^(plan|question|referral|refusal|branch|office|document) [0-9a-f]{8} · (?:[^\n·]{1,24} · )?[^\n·]{1,80} · waiting(?: under a minute| \d+ (?:min|h|d)|, since unknown)$/;
 
-test("nothing waits: no item, no line; one thing, two things: a line each, what began to wait last first", () => {
+test("nothing waits: no item, no line; one thing, two things: a line each, what has waited longest first", () => {
   assert.deepEqual(waitingList([], FROM, NOW), { items: [], more: 0, lines: [] });
   const one = waitingList([LAND], FROM, NOW);
   assert.deepEqual(one.lines, [`plan 5e1f0a2c · Shop · plan "結帳頁改版" is finished and waits for the user to land it · waiting 2 h`]);
   assert.deepEqual(one.items, [{ id: LAND.id, kind: "plan", ref: "5e1f0a2c", office: "Shop", say: `plan "結帳頁改版" is finished and waits for the user to land it`, since: NOW - 120 * MIN, line: one.lines[0] }]);
   assert.equal(one.more, 0);
   const two = waitingList([LAND, ASK], FROM, NOW);
-  assert.deepEqual(two.lines, [`question c4a81f06 · Shop · Kai asks: "優惠碼要不要區分大小寫？" · waiting 15 min`, one.lines[0]]);
-  assert.deepEqual([two.items.map((i) => i.id), two.more], [[ASK.id, LAND.id], 0]);
+  assert.deepEqual(two.lines, [one.lines[0], `question c4a81f06 · Shop · Kai asks: "優惠碼要不要區分大小寫？" · waiting 15 min`]);
+  assert.deepEqual([two.items.map((i) => i.id), two.more], [[LAND.id, ASK.id], 0]);
   // The same whatever order they are given in; one whose time is not known comes last, in the order given.
   assert.deepEqual(waitingList([ASK, LAND], FROM, NOW).lines, two.lines);
   const setup = need("setup:o-docs", "setup", { office: "Docs" }), branch = need("branch:/work/shop\natrium/desk-kai-11112222", "branch", { options: ["land", "judge"], branch: { root: "/work/shop", branch: "atrium/desk-kai-11112222" } });
-  assert.deepEqual(waitingList([setup, LAND, branch, ASK], FROM, NOW).items.map((i) => i.id), [ASK.id, LAND.id, setup.id, branch.id]);
+  assert.deepEqual(waitingList([setup, LAND, branch, ASK], FROM, NOW).items.map((i) => i.id), [LAND.id, ASK.id, setup.id, branch.id]);
+  // An hour, five minutes, no time known: in that order, however they are given. Two that began together stay as they were given.
+  const hour = need("question:aaaaaaaa-1", "question", { since: NOW - 60 * MIN }), five = need("question:bbbbbbbb-2", "question", { since: NOW - 5 * MIN }), unknown = need("question:cccccccc-3", "question");
+  for (const given of [[hour, five, unknown], [unknown, five, hour], [five, unknown, hour], [unknown, hour, five]]) {
+    const l = waitingList(given, FROM, NOW);
+    assert.deepEqual(l.items.map((i) => i.id), [hour.id, five.id, unknown.id]);
+    assert.deepEqual(l.lines.map((x) => x.split(" · ").at(-1)), ["waiting 1 h", "waiting 5 min", "waiting, since unknown"]);
+  }
+  const twin = need("question:dddddddd-4", "question", { since: NOW - 5 * MIN }), other = need("question:eeeeeeee-5", "question");
+  assert.deepEqual(waitingList([unknown, twin, other, five, hour], FROM, NOW).items.map((i) => i.id), [hour.id, twin.id, five.id, unknown.id, other.id]);
+  assert.deepEqual(waitingList([five, twin], FROM, NOW).items.map((i) => i.id), [five.id, twin.id]);
 });
 
 test("each kind of thing that is the user's to decide has its line: kind, number, office, a sentence, how long", () => {
@@ -105,10 +115,12 @@ test("six are listed, the seventh and on only counted; a sentence is 80 at most 
   assert.equal(WAITING_MAX, 6);
   const six = waitingList(many(6), FROM, NOW);
   assert.deepEqual([six.items.length, six.more, six.lines.length], [6, 0, 6]);
-  assert.deepEqual(six.items.map((i) => i.ref), ["00000000", "00000001", "00000002", "00000003", "00000004", "00000005"]);
+  assert.deepEqual(six.items.map((i) => i.ref), ["00000005", "00000004", "00000003", "00000002", "00000001", "00000000"]);
   const seven = waitingList(many(7), FROM, NOW);
   assert.deepEqual([seven.items.length, seven.more, seven.lines.length, seven.lines[6]], [6, 1, 7, "(1 more waits on the user and is not listed)"]);
-  assert.deepEqual(seven.lines.slice(0, 6), six.lines);
+  // The six listed are the six that have waited longest: the one that began last is the one only counted.
+  assert.deepEqual(seven.items.map((i) => i.ref), ["00000006", "00000005", "00000004", "00000003", "00000002", "00000001"]);
+  assert.deepEqual(seven.lines.slice(1, 6), six.lines.slice(0, 5));
   const forty = waitingList(many(40), FROM, NOW);
   assert.deepEqual([forty.items.length, forty.more, forty.lines[6]], [6, 34, "(34 more wait on the user and are not listed)"]);
   // What only tells is counted nowhere.

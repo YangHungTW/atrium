@@ -121,11 +121,11 @@ function itemOf(n: Need, from: WaitingFrom): Omit<WaitingItem, "line"> {
 }
 
 /**
- * The list, of needs as needs() gives them: those that are the user's to decide, what began to wait last first (what the user
- * most likely speaks of; one with no time known last), WAITING_MAX at most and WAITING_TEXT_MAX of text, the rest counted.
+ * The list, of needs as needs() gives them: those that are the user's to decide, what has waited longest first (one with no time
+ * known last, and those that began together as needs() has them), WAITING_MAX at most and WAITING_TEXT_MAX of text, the rest counted.
  */
 export function waitingList(all: Need[], from: WaitingFrom, now = Date.now()): WaitingList {
-  const mine = all.filter(decides).map((n, at) => ({ n, at })).sort((a, b) => (b.n.since ?? -Infinity) - (a.n.since ?? -Infinity) || a.at - b.at);
+  const mine = all.filter(decides).map((n, at) => ({ n, at })).sort((a, b) => (a.n.since ?? Infinity) - (b.n.since ?? Infinity) || a.at - b.at);
   const items: WaitingItem[] = mine.slice(0, WAITING_MAX).map(({ n }) => {
     const it = itemOf(n, from);
     return { ...it, line: [`${it.kind} ${it.ref}`, ...(it.office ? [it.office] : []), it.say, waited(it.since, now)].join(" · ") };

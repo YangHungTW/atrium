@@ -9,6 +9,7 @@ import { turnsWith } from "./person.ts";
 import { reportsOf } from "./reports.ts";
 import { Live } from "./live.ts";
 import { Push, checkSubscription, pushNew } from "./push.ts";
+import { decides as theirsToDecide } from "./waiting.ts";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -1591,9 +1592,9 @@ function startMain(): void {
     setInterval(look, 30_000).unref();
   }
 
-  /** Push to the subscribed browsers what newly waits on the user (push.ts PUSHED): once per thing, nothing old at start. */
+  /** Push to the subscribed browsers what newly waits on the user and is theirs to decide (push.ts PUSHED, waiting.ts decides): once per thing, nothing old at start. */
   function watchPush(): void {
-    const told = new Set(needs(hub).map((n) => n.id));
+    const told = new Set(needs(hub).filter(theirsToDecide).map((n) => n.id));
     let timer: NodeJS.Timeout | undefined, busy = false;
     const look = async () => {
       timer = undefined;

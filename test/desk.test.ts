@@ -448,14 +448,15 @@ test("one thing waits on the user: the front desk reads it after the user's word
 test("more than one thing waits: they are numbered, and the front desk is told to ask which when it cannot tell, with \"something new\" among the answers", async () => {
   const { hub, m, say } = await deskAndTeam();
   const asked = hub.askManager(m.id, "要用哪個資料庫？"), ref = /\(message ([0-9a-f]{8})\)$/.exec(asked)![1];
+  await new Promise((r) => setTimeout(r, 5)); // the plan begins to wait after the question, not in the same millisecond (two that began together stay as needs() has them)
   hub.submitPlan(m.id, "結帳頁改版", [{ id: "t1", to: "Wim", title: "Add notes", body: "Add notes.md", accept: ["notes.md exists"] }]);
   const plan = hub.snapshot().plans[0];
   const { t, got } = await say("可以");
   const added = messageIn(got).slice(messageIn(got).indexOf(WAITING_HEAD)).split("\n");
   assert.equal(added.length, 5);
   assert.equal(added[0], WAITING_HEAD);
-  // What began to wait last comes first: the plan, submitted after the question was asked.
-  assert.deepEqual(added.slice(1, 3), [`1. plan ${plan.id.slice(0, 8)} · Main · plan "結帳頁改版" waits for the user to approve it · waiting under a minute`, `2. question ${ref} · Main · Mona asks: "要用哪個資料庫？" · waiting under a minute`]);
+  // What has waited longest comes first: the question, asked before the plan was submitted.
+  assert.deepEqual(added.slice(1, 3), [`1. question ${ref} · Main · Mona asks: "要用哪個資料庫？" · waiting under a minute`, `2. plan ${plan.id.slice(0, 8)} · Main · plan "結帳頁改版" waits for the user to approve it · waiting under a minute`]);
   assert.equal(added[3], MANY_TAIL);
   assert.equal(added[4], WAITING_OWN);
   assert.match(added[3], /ask_user, with one option for each they could mean and one for "something new"/);
