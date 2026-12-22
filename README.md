@@ -63,7 +63,7 @@ There is one file for each part of the page:
 | `e2e-person` | a person's view: the live terminal |
 | `e2e-needs` | 待辦: selecting a card's text, a refused command's card |
 | `e2e-todo` | 待辦 on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `needs` is not in `MOVED`): its two parts and their numbers, every card a real hub makes with what can be pressed on it, a card decided on the old page saying so; answering on a card (a question, a plan, a hand-over, a stuck plan), putting one aside, 知道了 and 看過了, words half written and a selection while the list is read again, a card dealt with elsewhere, a phone; a card's own address (`#needs/<its id>`), one that names no card, and the row in a person's panel that leads to their cards |
-| `e2e-gates` | a finished plan's card on `/app2` only (skipped, saying so, on another page or while `needs` or `gates` is not in `MOVED`), against a real git repository with no GitHub: 合併 lands in the project folder's main at the second press, 改開 PR says in Chinese why it was not opened, 重跑關卡 and 解衝突 are sent once, the same card in two tabs lands once, a phone, and D1's card again without `gates` |
+| `e2e-gates` | a branch's card too (landed, deleted, one that did not pass sent back or landed anyway, one being verified, a clash resolved or judged, a clash that came after the page read it, two tabs, a phone, a name that would be markup); a finished plan's card on `/app2` only (skipped, saying so, on another page or while `needs` or `gates` is not in `MOVED`), against a real git repository with no GitHub: 合併 lands in the project folder's main at the second press, 改開 PR says in Chinese why it was not opened, 重跑關卡 and 解衝突 are sent once, the same card in two tabs lands once, a phone, and D1's card again without `gates` |
 | `e2e-plan` | a plan that clashes with what landed before it |
 | `e2e-connections` | Google's card, a connection restarted |
 | `e2e-settings` | a duty's sandbox |
@@ -159,10 +159,14 @@ The office's page is being written again in React, a part at a time, beside the 
   kind (`HERE` in `need-model.js`): a refused command (放行, rules of the user's own, 略過) and a
   finished plan (合併 into the project folder and 改開 PR, each asked once more before it is sent;
   重跑關卡 and 解衝突, sent at once; 看證明和改動 opens `/review/<the plan's id>` in a tab of its
-  own). What the office does not take is said on the card in Chinese (the table beside
-  `whyNotTaken` in `need-store.js`), and the list is read again. Not yet: landing a branch, a pull
-  request, and changing a plan's gate; those cards say so and lead to `/app1#needs`. Without
-  "gates" every one of these cards does.
+  own), and a branch of its own outside a plan, by what the office offers (合併, 照樣合併 for one
+  that did not pass or is still being verified, and 刪除分支, each asked once more; 退回, 重新驗收,
+  請團隊判斷 and 解衝突, sent at once; what the office ran on it is in sight without unfolding).
+  The second press of a double press is never taken for the answer to a question. What the office
+  does not take is said on the card in Chinese (the table beside `whyNotTaken` in
+  `need-store.js`), and the list is read again. Not yet: a pull request, and changing a plan's
+  gate; those cards say so and lead to `/app1#needs`. Without "gates" every one of these cards
+  does.
 - A person's state is said in five ("states" in `MOVED`; `state.js`): 工作中 ◠, 等你 ?, 出問題 !,
   待命 –, 離線 ×, each a sign of its own shape and a word, with a line in Chinese of what they are
   at (their card's title while they wait; the office's English titles and the board's own words

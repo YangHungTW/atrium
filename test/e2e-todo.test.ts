@@ -625,7 +625,7 @@ test("/app2 待辦, the list whole (1440×900 and 390×844): 要你決定 and �
       ["提問", /^Nadia 問你：清單要用哪一種格式？/, ["CSV", "JSON", "用自己的話"]],
       ["計畫", /^核准計畫：每週盤點/, ["核准", "退回", "略過", "到舊畫面的待辦"]],
       ["卡住", /^計畫卡住：修測試/, ["取消計畫", "用自己的話"]],
-      ["分支", /^合併 Kai 的工作：/, ["到舊畫面處理"]],
+      ["分支", /^合併 Kai 的工作：/, ["合併", "請團隊判斷", "刪除分支", "略過"]],
       ["被擋下", /^市場 被擋下：shell/, ["送出", "略過"]],
       ["被擋下", /^市場 被擋下：curl, jq/, ["放行", "自己寫規則", "略過"]],
       ["被擋下", /^市場 被擋下：讀取 reports/, ["放行", "自己寫規則", "略過"]],
@@ -664,11 +664,13 @@ test("/app2 待辦, the list whole (1440×900 and 390×844): 要你決定 and �
           assert.doesNotMatch(await it.getByRole("note").innerText(), /還沒搬到新畫面/);
           assert.equal(await it.getByRole("link", { name: "到舊畫面處理" }).count(), 0);
         }
+        // (So is a branch of its own: no line about the old page, no way there, nothing to write in. What its buttons do is test/e2e-gates.test.ts's;
+        // the line and the way to the old page, to the letter, are there too, with gates taken out of MOVED. A real hub here makes no card that is still decided on the old page: a pull request's takes GitHub.)
         for (const title of [/^合併 Kai 的工作：/]) {
           const it = decide.getByRole("article", { name: title });
-          assert.equal(await it.getByRole("note").innerText(), "合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。");
-          assert.equal(await it.getByRole("link", { name: "到舊畫面處理" }).getAttribute("href"), "/app1#needs");
-          assert.deepEqual((await it.getByRole("button").allInnerTexts()).filter((x: string) => !/^(看全部|收起)$/.test(x.trim())), []);
+          assert.equal(await it.getByRole("note").count(), 0);
+          assert.equal(await it.getByRole("link", { name: "到舊畫面處理" }).count(), 0);
+          assert.deepEqual((await it.getByRole("button").allInnerTexts()).map((x: string) => x.trim()).filter((x: string) => !/^(看全部|收起)$/.test(x)), ["合併", "請團隊判斷", "刪除分支", "略過"]);
           assert.equal(await it.getByRole("textbox").count(), 0);
         }
         assert.equal(await decide.getByRole("article", { name: /^倉庫 還沒有專案/ }).getByRole("link", { name: "去設定這間辦公室" }).getAttribute("href"), "/app1#set");

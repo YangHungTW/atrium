@@ -1,5 +1,6 @@
 // A finished plan on the page written again (/app2 only): landed in the user's project folder, sent out as a pull request,
-// its gate run again, its conflicts given to its team — each from its card in 待辦, in a real browser against a real hub
+// its gate run again, its conflicts given to its team; and, further down, a branch of its own outside a plan: landed,
+// deleted, sent back, landed although it did not pass, judged, resolved. Each from its card in 待辦, in a real browser against a real hub
 // (fake agents, throwaway data and a throwaway git repository: test/e2e.ts). What came of a press is looked at where it
 // is: the project folder's own main, the plan as the hub holds it, what the plan's lead was given.
 // Things are found by what a person is told: a role and its name, a text. Never by how the page is written.
@@ -322,6 +323,354 @@ test("/app2 待辦, a finished plan on a phone (390×844) and without gates (144
         }
         // The clash's words are folded again, as every card's were.
         assert.equal(await card(page, TITLES[1]).getByRole("button", { name: "收起" }).count(), 0);
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+  } finally { await o.close(); }
+});
+
+// ---- a branch of its own, outside a plan ---------------------------------------------------
+// office() comes with one: atrium/desk-kai-11112222, one commit ("Kai's old idea", b.txt) by someone who has left.
+
+const KAI = "atrium/desk-kai-11112222";
+/** Shop as office() makes it (Kai's branch waiting) with Nadia leading it; `branch` makes one more like Kai's, `mine` is the user's own commit in the folder. */
+async function desk(opts: Parameters<typeof office>[0] = {}) {
+  const o = await office(opts);
+  const at = o.hub.offices.find((x) => x.name === "Shop")!;
+  const nadia = await o.hub.hire({ platform: "claude", role: "manager", name: "Nadia", office: at.id, cwd: o.shop });
+  const g = (...args: string[]) => git(o.shop, [...ME, ...args]);
+  const branch = (name: string, file: string, text: string, subject: string) => { g("checkout", "-qb", name, "main"); writeFileSync(join(o.shop, file), text); g("add", "-A"); g("commit", "-qm", subject); g("checkout", "-q", "main"); return name; };
+  const mine = (file: string, text: string) => { writeFileSync(join(o.shop, file), text); g("add", "-A"); g("commit", "-qm", `mine: ${file}`); };
+  const inMain = (file: string) => tryGit(o.shop, ["show", `main:${file}`]);
+  const exists = (name: string) => tryGit(o.shop, ["rev-parse", "--verify", "-q", `refs/heads/${name}`]).ok;
+  /** What Nadia was given since: the tasks, their words. */
+  const given = () => o.hub.snapshot().tasks.filter((x) => x.assigneeId === nadia.id).map((x) => `${x.title}\n${x.body}`).join("\n---\n");
+  /** The hub looks at the branches again now (it keeps what it found for some seconds). */
+  const look = () => { o.hub.recheckBranch(o.shop, "atrium/none"); };
+  const id = (name: string) => `branch:${o.shop}\n${name}`;
+  return { o, nadia, branch, mine, inMain, exists, given, look, id };
+}
+const B_BUTTONS = ["合併", "請團隊判斷", "刪除分支", "略過"];
+
+test("/app2 待辦, a branch of its own (1440×900): 合併 asks first, a double press sends nothing, the second press lands it in the project folder's main and the card is gone; 刪除分支 only asks, 先不要 leaves the branch, the second press deletes it and the office keeps where it pointed; loaded again, neither is back", { timeout: 300_000 }, async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, branch, inMain, exists, id } = await desk();
+  const { ctx, page, errors } = await open(b, o, 1440, 900);
+  try {
+    const MIRA = branch("atrium/desk-mira-22223333", "d.txt", "mira\n", "Mira 的草稿");
+    await go(page, `${o.url}${NEW}`);
+    await hasRead(page);
+    const kai = card(page, /^合併 Kai 的工作：Kai's old idea/), mira = card(page, /^合併 Mira 的工作：Mira 的草稿/);
+    await kai.waitFor();
+    await mira.waitFor();
+    const sent = presses(page);
+    // What the office offers, and nothing else: no check was run, so nothing to verify again; nothing to write in.
+    assert.deepEqual([await acts(kai), await acts(mira), await kai.getByRole("textbox").count(), await kai.getByRole("note").count()], [B_BUTTONS, B_BUTTONS, 0, 0]);
+
+    // 合併, pressed twice in a row: the first asks, the second lands on 先不要. Nothing is sent, nothing landed.
+    await press(kai, "合併").dblclick();
+    await soon(async () => (await acts(kai)).join() === B_BUTTONS.join(), "as it was");
+    assert.deepEqual([sent.length, inMain("b.txt").ok], [0, false]);
+    await press(kai, "合併").click();
+    assert.deepEqual([await acts(kai), sent.length, inMain("b.txt").ok], [["先不要", "確定合併進你的專案資料夾？"], 0, false]);
+    // The press that sends, twice in a row: one request, the card is gone, and main has Kai's commit.
+    await press(kai, "確定合併進你的專案資料夾？").dblclick();
+    await kai.waitFor({ state: "detached" });
+    await until(() => sent.length === 1, "the hub answered");
+    assert.deepEqual([sent[0].path, sent[0].body, sent[0].status], ["/api/needs/answer", { id: id(KAI), text: "land" }, 200]);
+    assert.deepEqual([inMain("b.txt").out, git(o.shop, ["rev-parse", "--abbrev-ref", "HEAD"])], ["kai", "main"]);
+    assert.match(git(o.shop, ["log", "--format=%s", "main"]), /^Kai's old idea$/m);
+
+    // 刪除分支: the first press only asks, in the look of what cannot be taken back, with what the office keeps said beside it.
+    const tip = headOf(o.shop, `refs/heads/${MIRA}`);
+    await press(mira, "刪除分支").click();
+    assert.deepEqual([await acts(mira), sent.length, exists(MIRA)], [["先不要", "確定刪除這個分支？"], 1, true]);
+    assert.equal(await mira.getByRole("note").innerText(), "刪掉之後，辦公室會記著這個分支指到哪裡，要的話還救得回來。");
+    // 先不要: as it was, the branch still there, nothing sent.
+    await press(mira, "先不要").click();
+    assert.deepEqual([await acts(mira), sent.length, exists(MIRA), await mira.getByRole("note").count()], [B_BUTTONS, 1, true, 0]);
+    // A double press on 刪除分支 does not delete either, although the question now stands where the button stood: the second press of the two is not taken for the answer.
+    await press(mira, "刪除分支").dblclick();
+    await page.waitForTimeout(700);
+    assert.deepEqual([sent.length, exists(MIRA), await acts(mira)], [1, true, ["先不要", "確定刪除這個分支？"]]);
+    // Asked, and pressed (twice in a row): one request, the branch is gone, and where it pointed is kept.
+    await press(mira, "確定刪除這個分支？").dblclick();
+    await mira.waitFor({ state: "detached" });
+    await until(() => sent.length === 2, "the hub answered");
+    assert.deepEqual([sent[1].path, sent[1].body, sent[1].status], ["/api/needs/answer", { id: id(MIRA), text: "delete branch" }, 200]);
+    assert.equal(exists(MIRA), false);
+    const kept = o.store.get<{ root: string; branch: string; tip: string }[]>("deletedBranches") ?? [];
+    assert.deepEqual(kept.map((k) => [k.root, k.branch, k.tip]), [[o.shop, MIRA, tip]], "it can be made again from this");
+    assert.equal(inMain("d.txt").ok, false, "deleted, not landed");
+
+    // Loaded again: neither is back.
+    await page.reload();
+    await hasRead(page);
+    await rightOf(page).getByText("沒有要你決定的事").waitFor();
+    assert.equal(await rightOf(page).getByRole("article", { name: /的工作/ }).count(), 0);
+    assert.equal(sent.length, 2);
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); await o.close(); }
+});
+
+test("/app2 待辦, a branch that did not pass (1440×900): what the office ran and what came of it is in sight without unfolding; 照樣合併 asks in the words of why and sends nothing until pressed again; 退回 is sent once with nothing to write, and the work goes to its team; one still being verified only tells, and is landed anyway at the second press", { timeout: 300_000 }, async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  {
+    const { o, branch, inMain, given, id } = await desk({ verifyBranches: true });
+    const { ctx, page, errors } = await open(b, o, 1440, 900);
+    try {
+      const MIRA = branch("atrium/desk-mira-22223333", "d.txt", "mira\n", "Mira 的草稿");
+      o.hub.setCheckCommand(o.shop, "echo two tests failed; exit 3");
+      await until(() => o.hub.deskBranches.filter((x) => x.check?.status === "failed").length === 2, "the office ran the command on both and it failed", 60_000);
+      await go(page, `${o.url}${NEW}`);
+      await hasRead(page);
+      const kai = card(page, /^沒通過：Kai 的工作：Kai's old idea/), mira = card(page, /^沒通過：Mira 的工作：Mira 的草稿/);
+      await kai.waitFor({ timeout: 60_000 });
+      await mira.waitFor();
+      const sent = presses(page), FAILED = ["退回", "照樣合併", "重新驗收", "請團隊判斷", "刪除分支", "略過"];
+      assert.deepEqual([await acts(kai), await acts(mira), await kai.getByRole("textbox").count()], [FAILED, FAILED, 0]);
+      // The proof: the command, that it failed and how, and its last lines, all in sight (the words are whole: 收起, not 看全部).
+      const words = kai.getByText(/檢查：office 在 [0-9a-f]{7} 上跑了/);
+      assert.match(await words.innerText(), /檢查：office 在 [0-9a-f]{7} 上跑了 `echo two tests failed; exit 3` → ✗ 沒過（exit 3）\n```\ntwo tests failed\n```/);
+      assert.ok(await words.evaluate((e: Element) => e.scrollHeight <= e.clientHeight + 1 && e.getBoundingClientRect().height > 0), "all of its words are shown");
+      assert.deepEqual([await kai.getByRole("button", { name: "收起" }).getAttribute("aria-expanded"), await kai.getByRole("button", { name: "看全部" }).count()], ["true", 0]);
+
+      // 照樣合併: asked, plainly; a double press sends nothing; then it lands what did not pass.
+      await press(kai, "照樣合併").dblclick();
+      await page.waitForTimeout(700);
+      assert.deepEqual([sent.length, inMain("b.txt").ok], [0, false]);
+      assert.deepEqual([await acts(kai), sent.length], [["先不要", "還沒通過，確定照樣合併？"], 0]);
+      await press(kai, "先不要").click();
+      assert.deepEqual([await acts(kai), sent.length, inMain("b.txt").ok], [FAILED, 0, false]);
+      await press(kai, "照樣合併").click();
+      await page.waitForTimeout(700); // (the answer is a press of its own, not the second of two in a row)
+      await press(kai, "還沒通過，確定照樣合併？").click();
+      await kai.waitFor({ state: "detached" });
+      await until(() => sent.length === 1, "the hub answered");
+      assert.deepEqual([sent[0].path, sent[0].body, sent[0].status, inMain("b.txt").out], ["/api/needs/answer", { id: id(KAI), text: "land anyway" }, 200, "kai"]);
+
+      // 退回, twice in a row: one request, no box. Mira has left, so her branch's team is given what failed, to fix; the card says the team has it.
+      await mira.waitFor();
+      await press(mira, "退回").dblclick();
+      await until(() => sent.length === 2, "the hub answered");
+      assert.deepEqual([sent[1].path, sent[1].body, sent[1].status], ["/api/needs/answer", { id: id(MIRA), text: "send back" }, 200]);
+      await until(() => /sent back your work on atrium\/desk-mira-22223333/.test(given()), () => `Nadia is given it: ${given().slice(-400)}`);
+      assert.match(given(), /The office ran `echo two tests failed; exit 3` on it and it exited 3\.[\s\S]*two tests failed/);
+      await card(page, /^團隊正在解衝突：Mira 的工作/).waitFor({ timeout: 60_000 });
+      assert.deepEqual([sent.length, inMain("d.txt").ok, await page.getByRole("textbox", { name: /原因|自己的話/ }).count()], [2, false, 0]);
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); await o.close(); }
+  }
+  {
+    // Still being verified (the command waits until this test lets it end): the card only tells, with the one way not to wait.
+    const { o, inMain, id } = await desk({ verifyBranches: true });
+    const { ctx, page, errors } = await open(b, o, 1440, 900);
+    const end = join(o.dir, "end-the-check"), WAITS = `while [ ! -f '${end}' ]; do sleep 0.1; done`;
+    const running = () => Object.values(o.store.get<Record<string, { status: string }>>("branchChecks") ?? {}).some((c) => c.status === "running");
+    try {
+      o.hub.setCheckCommand(o.shop, WAITS);
+      await until(() => o.hub.deskBranches.some((x) => x.check?.status === "running"), "the office is running it", 60_000);
+      await go(page, `${o.url}${NEW}`);
+      await hasRead(page);
+      const kai = rightOf(page).getByRole("region", { name: "讓你知道" }).getByRole("article", { name: /^辦公室正在驗證 Kai 的工作：Kai's old idea/ });
+      await kai.waitFor({ timeout: 60_000 });
+      const sent = presses(page);
+      assert.deepEqual(await acts(kai), ["照樣合併", "知道了"]);
+      const words = kai.getByText(/檢查：office 正在跑/);
+      assert.ok((await words.innerText()).includes(`檢查：office 正在跑 \`${WAITS}\`…`));
+      assert.ok(await words.evaluate((e: Element) => e.scrollHeight <= e.clientHeight + 1), "all of its words are shown");
+      await press(kai, "照樣合併").click();
+      assert.deepEqual([await acts(kai), sent.length, inMain("b.txt").ok], [["先不要", "還沒驗證完，確定照樣合併？"], 0, false]);
+      await page.waitForTimeout(700);
+      await press(kai, "還沒驗證完，確定照樣合併？").click();
+      await kai.waitFor({ state: "detached" });
+      await until(() => sent.length === 1, "the hub answered");
+      assert.deepEqual([sent[0].body, sent[0].status, inMain("b.txt").out], [{ id: id(KAI), text: "land anyway" }, 200, "kai"]);
+      assert.deepEqual(errors, []);
+    } finally {
+      // The command is let go and has ended before the office closes: nothing of it is left running.
+      writeFileSync(end, "");
+      await until(() => !running(), "the check ended", 30_000).catch(() => {});
+      await new Promise((r) => setTimeout(r, 300));
+      await ctx.close(); await o.close();
+    }
+  }
+});
+
+test("/app2 待辦, a branch that clashes with the folder (1440×900): the files are in sight; 解衝突 gives it to its team and the card says 團隊正在解衝突; 請團隊判斷 on another and it says 團隊正在判斷; landing one the folder came to clash with after the page read it: the office does not take it, the card says which files in Chinese, and nothing was changed", { timeout: 300_000 }, async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, branch, mine, inMain, given, look, id } = await desk();
+  const { ctx, page, errors } = await open(b, o, 1440, 900);
+  try {
+    const MIRA = branch("atrium/desk-mira-22223333", "b.txt", "mira\n", "Mira 的草稿"), LATE = branch("atrium/desk-omar-33334444", "late.txt", "omar\n", "Omar 的筆記");
+    mine("b.txt", "mine\n");
+    look();
+    await go(page, `${o.url}${NEW}`);
+    await hasRead(page);
+    const kai = card(page, /^合併不了 Kai 的工作：Kai's old idea/), mira = card(page, /^合併不了 Mira 的工作：Mira 的草稿/), omar = card(page, /^合併 Omar 的工作：Omar 的筆記/);
+    for (const c of [kai, mira, omar]) await c.waitFor({ timeout: 60_000 });
+    const sent = presses(page), CLASH = ["解衝突", "請團隊判斷", "刪除分支", "略過"];
+    assert.deepEqual([await acts(kai), await acts(mira), await acts(omar)], [CLASH, CLASH, B_BUTTONS]);
+    const words = kai.getByText(/衝突的檔案：/);
+    assert.match(await words.innerText(), /和 .* 現在的內容衝突，衝突的檔案：b\.txt。/);
+    assert.ok(await words.evaluate((e: Element) => e.scrollHeight <= e.clientHeight + 1 && e.getBoundingClientRect().height > 0), "all of its words are shown");
+
+    // 解衝突, twice in a row: one request; its team has it, and the card says so with nothing to press.
+    await press(kai, "解衝突").dblclick();
+    const resolving = card(page, /^團隊正在解衝突：Kai 的工作/);
+    await resolving.waitFor({ timeout: 60_000 });
+    await until(() => sent.length === 1, "the hub answered");
+    assert.deepEqual([sent[0].path, sent[0].body, sent[0].status, await acts(resolving)], ["/api/needs/answer", { id: id(KAI), text: "resolve" }, 200, []]);
+    assert.match(given(), /The user pressed 解衝突[\s\S]*atrium\/desk-kai-11112222[\s\S]*b\.txt/);
+    // 請團隊判斷 on the other.
+    await press(mira, "請團隊判斷").dblclick();
+    const judging = card(page, /^團隊正在判斷 Mira 的工作/);
+    await judging.waitFor({ timeout: 60_000 });
+    await until(() => sent.length === 2, "the hub answered");
+    assert.deepEqual([sent[1].body, sent[1].status, await acts(judging)], [{ id: id(MIRA), text: "judge" }, 200, []]);
+    assert.match(given(), /The user asks you to judge work Mira did[\s\S]*atrium\/desk-mira-22223333/);
+    assert.equal(inMain("b.txt").out, "mine", "nothing of the folder's was touched");
+
+    // The third could be landed when the page read it. The user then commits the same file in the folder; the page is not told (what it asks of the list is held).
+    let letGo!: () => void;
+    const held = new Promise<void>((r) => { letGo = r; });
+    await page.route(/\/api\/needs(\?|$)/, async (route: any) => { await held; await route.continue().catch(() => {}); });
+    mine("late.txt", "mine too\n");
+    const before = [headOf(o.shop), git(o.shop, ["status", "--porcelain"]), headOf(o.shop, `refs/heads/${LATE}`)];
+    await press(omar, "合併").click();
+    await press(omar, "確定合併進你的專案資料夾？").click();
+    const why = omar.getByRole("alert");
+    await why.waitFor();
+    assert.equal(await why.innerText(), "合併不了：它和你的專案資料夾現在的內容衝突（late.txt）。什麼都沒有改。要先解衝突，再合併。");
+    await until(() => sent.length === 3 && sent[2].said !== undefined, "the hub's answer was read");
+    assert.deepEqual([sent[2].body, sent[2].status], [{ id: id(LATE), text: "land" }, 400]);
+    assert.deepEqual([headOf(o.shop), git(o.shop, ["status", "--porcelain"]), headOf(o.shop, `refs/heads/${LATE}`), inMain("late.txt").out], [...before, "mine too"], "nothing was changed");
+    // The list read again: the card is the one that offers 解衝突.
+    letGo();
+    const now = card(page, /^合併不了 Omar 的工作：Omar 的筆記/);
+    await now.waitFor({ timeout: 60_000 });
+    assert.deepEqual([await acts(now), sent.length], [CLASH, 3]);
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); await o.close(); }
+});
+
+test("/app2 待辦, a branch open in two tabs, on a phone (390×844), with a name and a title that would be markup, and without gates (1440×900): landed in one tab, the other says 這張卡已經在別處處理掉了 and it is landed once; every button a finger's height and nothing sideways, the questions on the screen; the name as written and the card's address there and back; with gates taken out of MOVED, to the letter, D1's cards", { timeout: 300_000 }, async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, branch, mine, inMain, look, id } = await desk();
+  try {
+    // A name with angle brackets and a long word with no space in it, and a title the same. (A branch's name cannot hold a new line; its card's id does, between the folder and the name.)
+    const ODD = branch(`atrium/desk-<i>zed-${"w".repeat(120)}-44445555`, "odd.txt", "odd\n", `<b id=hit>粗</b><img src=x onerror="window.hit=1">${"長".repeat(90)}_${"q".repeat(120)}`);
+    const MIRA = branch("atrium/desk-mira-22223333", "m.txt", "mira\n", "Mira 的草稿");
+    {
+      // Two tabs.
+      const one = await open(b, o, 1440, 900), two = await open(b, o, 1440, 900, { ctx: one.ctx });
+      try {
+        for (const p of [one.page, two.page]) { await go(p, `${o.url}${NEW}`); await hasRead(p); await card(p, /^合併 Kai 的工作：/).waitFor({ timeout: 60_000 }); }
+        const first = card(one.page, /^合併 Kai 的工作：/), second = card(two.page, /^合併 Kai 的工作：/);
+        let letGo!: () => void;
+        const held = new Promise<void>((r) => { letGo = r; });
+        await two.page.route(/\/api\/needs(\?|$)/, async (route: any) => { await held; await route.continue().catch(() => {}); });
+        const sent1 = presses(one.page), sent2 = presses(two.page);
+        await press(second, "合併").click();
+        await press(second, "確定合併進你的專案資料夾？").waitFor();
+        await press(first, "合併").click();
+        await press(first, "確定合併進你的專案資料夾？").click();
+        await first.waitFor({ state: "detached" });
+        await until(() => sent1.length === 1, "the hub answered the first tab");
+        const at = headOf(o.shop), commits = git(o.shop, ["rev-list", "--count", "main"]);
+        assert.deepEqual([sent1[0].status, inMain("b.txt").out], [200, "kai"]);
+        await press(second, "確定合併進你的專案資料夾？").click();
+        const gone = second.getByRole("alert");
+        await gone.waitFor();
+        assert.equal(await gone.innerText(), "這張卡已經在別處處理掉了");
+        assert.deepEqual(await acts(second), []);
+        await until(() => sent2.length === 1 && sent2[0].said !== undefined, "the hub answered the second tab");
+        assert.deepEqual([sent2[0].body, sent2[0].status, sent2[0].said], [{ id: id(KAI), text: "land" }, 400, { error: "that no longer waits for an answer" }]);
+        assert.deepEqual([headOf(o.shop), git(o.shop, ["rev-list", "--count", "main"])], [at, commits], "landed once");
+        letGo();
+        await second.waitFor({ state: "detached" });
+        assert.deepEqual([sent1.length, sent2.length, one.errors, two.errors], [1, 1, [], []]);
+      } finally { await one.ctx.close(); }
+    }
+    // The user's own commit of Mira's file: hers clashes.
+    mine("m.txt", "mine\n");
+    look();
+    const TITLES = [/^合併 <i>zed-w{120} 的工作：<b id=hit>粗<\/b><img/, /^合併不了 Mira 的工作：Mira 的草稿/] as const;
+    {
+      const { ctx, page, errors } = await open(b, o, 390, 844, { phone: true });
+      try {
+        await go(page, `${o.url}${NEW}#needs`);
+        await hasRead(page);
+        const [odd, clash] = TITLES.map((x) => card(page, x, true));
+        for (const c of [odd, clash]) await c.waitFor({ timeout: 60_000 });
+        const sent = presses(page);
+        assert.deepEqual([await acts(odd), await acts(clash)], [B_BUTTONS, ["解衝突", "請團隊判斷", "刪除分支", "略過"]]);
+        // As written: nothing of the name or the title became markup, and the long words break instead of widening the page.
+        assert.deepEqual([await page.locator("#hit").count(), await odd.locator("i, b, img").count(), await page.evaluate(() => (window as any).hit ?? null)], [0, 0, null]);
+        assert.match(await odd.getByRole("heading").innerText(), /^合併 <i>zed-w{120} 的工作：<b id=hit>粗<\/b><img src=x onerror="window\.hit=1">長+/);
+        await odd.getByRole("button", { name: "看全部" }).tap();
+        assert.ok((await odd.innerText()).includes(`分支 ${ODD}`), "the branch's name, whole, in its words");
+        const fits = async () => {
+          const all = (await Promise.all([odd, clash].map((c) => c.locator("button, a.btn").evaluateAll((els: Element[]) => els.map((e) => { const r = e.getBoundingClientRect(); return { what: (e.textContent ?? "").trim().slice(0, 14), h: Math.round(r.height), left: Math.round(r.left), right: Math.round(r.right) }; }))))).flat();
+          assert.ok(all.length >= 6, JSON.stringify(all.map((x) => x.what)));
+          for (const x of all) assert.ok(x.h >= 44 && x.left >= 0 && x.right <= 390, JSON.stringify(x));
+          assert.ok(await noSideways(page));
+        };
+        await fits();
+        const onScreen = (l: any) => l.evaluate((e: Element) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight; });
+        for (const [c, label, name, no, sure] of [[odd, "合併", "確認合併", "先不要", "確定合併進你的專案資料夾？"], [odd, "刪除分支", "確認刪除分支", "先不要", "確定刪除這個分支？"], [clash, "刪除分支", "確認刪除分支", "先不要", "確定刪除這個分支？"], [clash, "略過", "確認略過", "取消", "留在分支上，這張卡收起來"]] as const) {
+          await press(c, label).scrollIntoViewIfNeeded();
+          await press(c, label).tap();
+          const asked = c.getByRole("group", { name });
+          await asked.waitFor();
+          assert.deepEqual([await onScreen(press(asked, sure)), await onScreen(press(asked, no))], [true, true], `${sure} and ${no} are on the screen`);
+          if (label === "刪除分支") assert.ok(await onScreen(c.getByRole("note")), "what the office keeps is on the screen too");
+          await fits();
+          await press(asked, no).tap();
+          await press(c, label).waitFor();
+        }
+        assert.equal(sent.length, 0, "asking sends nothing");
+        // The card's own address: its id has a new line and the angle brackets. Opened by it, that card is the one marked; the address read back is the id.
+        const link = await odd.getByRole("link", { name: "這張卡的網址" }).getAttribute("href");
+        assert.equal(decodeURIComponent(link!.slice("#needs/".length)), id(ODD));
+        assert.ok(link!.includes("%0A") && link!.includes("%3Ci%3E"), link!);
+        await go(page, `${o.url}${NEW}?again=1${link}`);
+        await hasRead(page);
+        const marked = card(page, TITLES[0], true);
+        await marked.waitFor({ timeout: 60_000 });
+        assert.equal(await marked.getAttribute("aria-current"), "true");
+        assert.equal(await page.evaluate(() => decodeURIComponent(location.hash.slice("#needs/".length))), id(ODD));
+        assert.equal(await card(page, TITLES[1], true).getAttribute("aria-current"), null);
+        assert.ok(await noSideways(page));
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+    {
+      // Without "gates" (place.js as the page gets it, the file untouched): D1's cards, to the letter.
+      const { ctx, page, errors } = await open(b, o, 1440, 900);
+      try {
+        await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
+          const r = await route.fetch(), text = await r.text(), now = '"states", "gates"];';
+          assert.ok(text.includes(now), "the list as place.js has it");
+          await route.fulfill({ response: r, body: text.replace(now, '"states"];') });
+        });
+        await go(page, `${o.url}${NEW}`);
+        await hasRead(page);
+        for (const title of TITLES) {
+          const it = card(page, title);
+          await it.waitFor({ timeout: 60_000 });
+          assert.equal(await it.getByRole("note").innerText(), D1);
+          assert.equal(await it.getByRole("link", { name: "到舊畫面處理" }).getAttribute("href"), "/app1#needs");
+          assert.deepEqual([await acts(it), await it.getByRole("button", { name: "收起" }).count()], [["到舊畫面處理"], 0]);
+        }
         assert.deepEqual(errors, []);
       } finally { await ctx.close(); }
     }

@@ -3,6 +3,8 @@
 // themselves. A refused command's: allowed as the office proposes, by rules of the user's own, or
 // left refused. A finished plan's: landed in the user's project folder, sent out as a pull request,
 // its gate run again, or its conflicts given to its team; and where its proof and changes are read.
+// A branch of its own, outside a plan: landed (also when it did not pass, asked plainly), sent back
+// to whoever did it, verified again, given to its team to judge or to resolve, or deleted.
 //
 // What is allowed holds for every later holder of the post, and what is landed is in the user's
 // project folder, so neither is sent at one press: the first asks, and the one that sends stands
@@ -26,6 +28,8 @@ export const RULE_BOX = "寫一條規則，例如 Read(//資料夾/**)", RULE_BO
 /** Said on a plan whose gate passed on an older state of its branch: why there is no 合併 to press. */
 export const GATE_FIRST = "關卡是在分支比較舊的樣子上通過的，現在還不能合併。按「重跑關卡」，通過後這張卡會換成可以合併。";
 export const REVIEW = "看證明和改動";
+/** Said beside the question before a branch is deleted: what the office keeps of it (src/hub/hub.ts deleteBranch; its card says the same). */
+export const KEPT = "刪掉之後，辦公室會記著這個分支指到哪裡，要的話還救得回來。";
 
 /**
  * What a refused command's card says in sight: the folders "allow" opens for reading (a Read rule, without what is written around the folder),
@@ -54,9 +58,13 @@ function Says({ need }) {
   return shapeOf(need) === "land-outdated" ? html`<p class="need-rule" role="note">${GATE_FIRST}</p>` : null;
 }
 
-/** What waits for a second press: said as a question beside the way out of it, which comes first. `name`: what is being confirmed, for a reader of the page. */
-const Asked = ({ name, no, sure, busy, yes, cancel }) => html`<div class="need-acts" role="group" aria-label=${name}>
-  <button type="button" class="btn" disabled=${busy} onClick=${cancel}>${no}</button><button type="button" class="btn primary" disabled=${busy} onClick=${yes}>${sure}</button>
+/**
+ * What waits for a second press: said as a question beside the way out of it, which comes first. `name`: what is being confirmed, for a reader of the page.
+ * The question may stand where the button that asked it stood (the fourth of a row, say): the second press of a double press
+ * (a click the browser counts as more than the first, `detail` above 1) is therefore not taken for the answer. From the keyboard `detail` is 0.
+ */
+const Asked = ({ name, no, sure, busy, yes, cancel, danger = false }) => html`<div class="need-acts" role="group" aria-label=${name}>
+  <button type="button" class="btn" disabled=${busy} onClick=${cancel}>${no}</button><button type="button" class=${`btn primary${danger ? " danger" : ""}`} disabled=${busy} onClick=${(e) => { if (!(e?.detail > 1)) yes(); }}>${sure}</button>
 </div>`;
 /** What came of a press. */
 const Came = ({ s }) => html`
@@ -76,17 +84,17 @@ export function Gate({ need: n, s, store = null }) {
   const button = (a) => (a === own
     ? html`<button key=${a.label} type="button" class=${`btn${writing ? " primary" : ""}`} disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} aria-expanded=${a.always ? null : String(!!writing)} onClick=${press(a)}>${writing ? "送出" : a.label}</button>
       ${writing && !a.always ? html`<button type="button" class="btn" disabled=${busy} onClick=${cancel}>取消</button>` : null}`
-    : html`<button key=${a.label} type="button" class="btn" disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} onClick=${press(a)}>${a.label}</button>`);
+    : html`<button key=${a.label} type="button" class=${`btn${a.danger ? " danger" : ""}`} disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} onClick=${press(a)}>${a.label}</button>`);
   return html`
     <${Says} need=${n} />
     ${writing ? html`<${Write} key=${own.label} need=${n} open=${s.open ?? { kind: "own", label: own.label, back: true }} store=${store} busy=${busy} label=${RULE_BOX_NAME} placeholder=${RULE_BOX} />` : null}
     ${said ? html`<div class="need-say bad" role="alert">${said}</div>` : null}
     ${s.ask === "skip" ? html`<${Asked} name="確認略過" no="取消" sure=${skip.sure} busy=${busy} yes=${press(skip)} cancel=${cancel} />`
-    : asked ? html`<${Asked} name=${n.kind === "refused" ? "確認放行" : `確認${asked.label}`} no="先不要" sure=${asked.sure} busy=${busy} yes=${press(asked)} cancel=${cancel} />`
+    : asked ? html`<${Asked} name=${n.kind === "refused" ? "確認放行" : `確認${asked.label}`} no="先不要" sure=${asked.sure} busy=${busy} yes=${press(asked)} cancel=${cancel} danger=${asked.danger} />${asked.send === "delete branch" ? html`<p class="need-rule" role="note">${KEPT}</p>` : null}`
     : html`<div class="need-acts" role="group" aria-label="這張卡可以做的事">
       ${acts.filter((a) => !a.dismiss).map(button)}
       ${review ? html`<a class="btn" href=${review} target="_blank" rel="noopener">${REVIEW}</a>` : null}
-      <button type="button" class="btn" disabled=${busy} onClick=${press(skip)}>${skip.label}</button>
+      <button type="button" class="btn" disabled=${busy} aria-busy=${s.sending === skip.label ? "true" : null} onClick=${press(skip)}>${skip.label}</button>
     </div>`}
     <${Came} s=${s} />`;
 }

@@ -44,7 +44,7 @@ const READ = "Read(//Users/u/shared/reports/**)", READ2 = "Read(//srv/data/**)",
 test("which: gates is among what is written again, and a refused command is the kind that is here; its buttons, with what each sends and asks", () => {
   assert.ok(MOVED.includes("gates"));
   assert.equal(PARTS.gates, "放行和合併");
-  assert.deepEqual(HERE, ["refused", "land"]);
+  assert.deepEqual(HERE, ["refused", "land", "branch"]);
   const b = (label: string, send: string | null, more = {}) => ({ label, send, dismiss: false, danger: false, reason: false, own: false, twice: false, ...more });
   const own = (always: boolean) => b("自己寫規則", "", { own: true, twice: true, sure: "確定照你寫的規則放行？", always }), skip = b("略過", null, { dismiss: true, sure: "維持不放行，這張卡收起來" });
   assert.deepEqual(actionsOf(refused("1", [CURL])), [b("放行", "allow", { twice: true, sure: "確定照上面的規則放行？" }), own(false), skip]);
@@ -410,20 +410,35 @@ test("what the office says when it does not land, open a pull request, run the g
     ...said(body(hub, "  rerunGate(planId: string", "\n  }\n")),
     ...said(body(hub, "  resolvePlanConflict(planId: string", "\n  }\n")).filter((x) => !/^Resolve conflicts/.test(x)),
     ...said(body(needsTs, `} else if (need.kind === "land") {`, `} else if (need.kind === "pr") {`)),
+    // A branch of its own.
+    ...["  landBranch(root: string", "  sendBackBranch(root: string", "  recheckBranch(root: string", "  judgeBranch(root: string", "  resolveBranch(root: string", "  deleteBranch(root: string", "  #waitingBranch(root: string", "  #land(root: string"].flatMap((head) => said(body(hub, head, "\n  }\n"))),
+    ...said(body(needsTs, `} else if (need.kind === "branch") {`, `} else if (need.kind === "doc") {`))
+      // (The last of them is a template within a template, `answer ${…`"${o}"`…}, or dismiss it`: read here as what it makes.)
+      .filter((x) => !x.startsWith(").join(")).map((x) => (x.startsWith("answer ${need.options") ? 'answer "land", "judge", or dismiss it' : x)),
   ];
-  assert.ok(sentences.length >= 20, `${sentences.length} sentences read: ${sentences.join(" | ")}`);
+  for (const want of ["x has nothing to land in x", "x is working on it; land it when the task has ended", "x is not proven yet: x. Land it anyway, or send it back", "x has nothing to fix: its check and review did not fail", "x is being checked now", "x is with its team already (x has it)", "x does not clash with the checkout: land it instead", "x still works on x: it can be deleted once they have left", "x is checked out in x, which has uncommitted changes: nothing was deleted", "its team has it: the card has its buttons again when they are done", 'answer "land", "judge", or dismiss it', "landing x did not bring its last commit x into x"]) assert.ok(sentences.includes(want), `${want}: ${sentences.join(" | ")}`);
+  assert.ok(sentences.length >= 34, `${sentences.length} sentences read: ${sentences.join(" | ")}`);
   for (const want of ["this plan is already landed", "its team is resolving conflicts on this plan already", "no pull request: the repository has no remote called origin", "this plan has no failed gate to run again", "the branch is pushed, but the pull request could not be opened: x"]) assert.ok(sentences.includes(want), want);
   for (const s of sentences) {
     const zh = whyNotTaken(400, s, undefined);
     assert.doesNotMatch(zh, /^辦公室沒有收下（/, `not in the table: ${s}`);
     // Nothing of the office's English but what it quotes of the world (an address, what gh said, file names: the "x" here).
-    assert.doesNotMatch(zh.replace(/（x）|x|origin/g, ""), /[a-z]{4,}/, `${s} → ${zh}`);
+    assert.doesNotMatch(zh.replace(/（x）|x|origin|its check failed/g, ""), /[a-z]{4,}/, `${s} → ${zh}`);
     assert.match(zh, /。$/, zh);
   }
   // Nothing to land (review.ts nothingToLand, as landPlan and cannotPr say it).
   assert.equal(whyNotTaken(400, "the plan's branch atrium/plan-1 has no change that /p/shop does not already have: there is nothing to land. If the items' work is on another branch, ask the manager to bring it onto this one, then land again."), "計畫的分支沒有你的專案資料夾還沒有的改動，沒有東西可以合併。");
   assert.equal(whyNotTaken(400, "no pull request: the plan's branch atrium/plan-1 does not exist in /p/shop: its work was never integrated there, so there is nothing to land."), "計畫的分支不見了，沒有東西可以合併。請負責人把項目的成果整合進分支，再按一次。");
   assert.equal(whyNotTaken(400, "your checkout of /p/shop moved on (to 1a2b3c4) after the gate passed, and the branch atrium/plan-1 does not hold that: the two together have not been through the gate."), "關卡通過之後，你的專案資料夾又有新的提交，兩邊合在一起還沒有跑過關卡。重跑關卡，通過後就能合併。");
+  // A branch that clashes with the folder at the press, as the office says it in either language: which files, that nothing was changed, and what to do.
+  const CLASHES = "合併不了：它和你的專案資料夾現在的內容衝突（a.txt、src/b <c>.js）。什麼都沒有改。要先解衝突，再合併。";
+  assert.equal(whyNotTaken(400, "無法合併 atrium/desk-kai-1：與目前 checkout 衝突的檔案：a.txt、src/b <c>.js。未更動任何內容。請先將目前 checkout 整合進分支並解決衝突，再重新合併。"), CLASHES);
+  assert.equal(whyNotTaken(400, "could not land atrium/desk-kai-1: it conflicts with what your checkout has now, in a.txt、src/b <c>.js. Nothing was changed. The branch has to take in the checkout first: ask the manager to bring it up to date, then land again."), CLASHES);
+  assert.equal(whyNotTaken(400, "atrium/desk-kai-1 is not proven yet: its check failed (npm test). Land it anyway, or send it back"), "這個分支還沒通過驗證（its check failed (npm test)）。可以按「照樣合併」，或按「退回」。");
+  assert.equal(whyNotTaken(400, "atrium/desk-kai-1 is with its team already (Nadia has it)"), "團隊已經在處理這個分支了（Nadia），好了這張卡會再有按鈕。");
+  assert.equal(whyNotTaken(400, "atrium/desk-kai-1 is with its team already (a team has it)"), "團隊已經在處理這個分支了（負責的團隊），好了這張卡會再有按鈕。");
+  assert.equal(whyNotTaken(400, "Kai still works on atrium/desk-kai-1: it can be deleted once they have left"), "Kai 還在用這個分支，等離開辦公室後才能刪除。");
+  assert.equal(whyNotTaken(400, 'answer "resolve", "judge", "delete branch", or dismiss it'), "這張卡現在不能這樣做了。等清單更新，再照卡上的按鈕按。");
   // What it quotes stays whole and is text.
   assert.equal(whyNotTaken(400, "this plan is out as a pull request (https://github.com/o/r/pull/7): merge it there"), "這個計畫已經開成 PR 了（https://github.com/o/r/pull/7），要在 GitHub 上合併。");
   assert.equal(whyNotTaken(400, "the branch is pushed, but the pull request could not be opened: gh: <not> logged in"), "分支已經推送了，但 PR 沒有開成（gh: <not> logged in）。確認這台電腦的 gh 已經登入 GitHub，再按一次。");
@@ -434,4 +449,143 @@ test("what the office says when it does not land, open a pull request, run the g
   // A megabyte of it: cut, at once.
   const from = performance.now(), long = whyNotTaken(400, `no pull request: ${"x".repeat(1 << 20)}`);
   assert.ok(performance.now() - from < 200 && long.length < 400, `${long.length}`);
+});
+
+// ---- a branch of its own, outside a plan ----
+
+const AT = "branch:/work/shop\natrium/desk-sora-11112222";
+type Branch = { id: string; kind: "branch"; title: string; text: string; options: string[]; office: string; since: number; branch: { root: string; branch: string } };
+/** A branch's card as the hub gives it (src/hub/needs.ts): its look is told from the answers it offers, and from its title where it offers none to decide by. */
+const branch = (title: string, options: string[], text = "Sora 在計畫之外做的工作，在分支 atrium/desk-sora-11112222，有 1 個 commit 還不在 /work/shop 裡。"): Branch => ({ id: AT, kind: "branch", title, text, options, office: "Shop", since: NOW - 60_000, branch: { root: "/work/shop", branch: "atrium/desk-sora-11112222" } });
+const PROOF = "Sora 在計畫之外做的工作，在分支 atrium/desk-sora-11112222，有 1 個 commit 還不在 /work/shop 裡。\n\n• 盤點腳本\n\n改到的檔案：stock.js\n\n檢查：office 在 1a2b3c4 上跑了 `npm test` → ✗ 沒過（exit 3）\n```\ntwo tests <b>failed</b>\n```\n\n按「退回」把上面的結果交給做的人修，修好會再檢查一次。確定要的話也可以「仍要合併」。";
+const B_READY = () => branch("合併 Sora 的工作：盤點腳本", ["land", "recheck", "judge", "delete branch"]), B_OWNED = () => branch("合併 Sora 的工作：盤點腳本", ["land", "judge"]);
+const B_FAILED = () => branch("沒通過：Sora 的工作：盤點腳本", ["send back", "land anyway", "recheck", "judge", "delete branch"], PROOF);
+const B_VERIFYING = () => branch("驗證中：Sora 的工作：盤點腳本", ["land anyway", "judge", "delete branch"], PROOF.replace("→ ✗ 沒過（exit 3）", "…"));
+const B_CLASH = () => branch("合併不了 Sora 的工作：盤點腳本", ["resolve", "judge", "delete branch"]);
+
+test("a branch's buttons, by its look and by what the office offers: 合併, 照樣合併 and 刪除分支 are asked once more, 退回, 重新驗收, 請團隊判斷 and 解衝突 are sent at once; nothing the office does not offer; no box to write in", () => {
+  const b = (label: string, send: string | null, more = {}) => ({ label, send, dismiss: false, danger: false, reason: false, own: false, twice: false, ...more });
+  const skip = b("略過", null, { dismiss: true, sure: "留在分支上，這張卡收起來" }), judge = b("請團隊判斷", "judge"), again = b("重新驗收", "recheck"), del = b("刪除分支", "delete branch", { danger: true, twice: true, sure: "確定刪除這個分支？" });
+  assert.deepEqual([B_READY(), B_OWNED(), B_FAILED(), B_VERIFYING(), B_CLASH()].map(shapeOf), ["branch-ready", "branch-ready", "branch-failed", "branch-verifying", "branch-clash"]);
+  assert.deepEqual(actionsOf(B_READY()), [b("合併", "land", { twice: true, sure: "確定合併進你的專案資料夾？" }), again, judge, del, skip]);
+  assert.deepEqual(actionsOf(B_OWNED()), [b("合併", "land", { twice: true, sure: "確定合併進你的專案資料夾？" }), judge, skip]);
+  assert.deepEqual(actionsOf(B_FAILED()), [b("退回", "send back"), b("照樣合併", "land anyway", { twice: true, sure: "還沒通過，確定照樣合併？" }), again, judge, del, skip]);
+  // Being verified, it only tells: landed without waiting, or noted. What else the office would take is not offered on a card that is not the user's to decide.
+  assert.deepEqual(actionsOf(B_VERIFYING()), [b("照樣合併", "land anyway", { twice: true, sure: "還沒驗證完，確定照樣合併？" }), b("知道了", null, { dismiss: true })]);
+  assert.deepEqual(actionsOf(B_CLASH()), [b("解衝突", "resolve"), judge, del, skip]);
+  for (const n of [B_READY(), B_OWNED(), B_FAILED(), B_VERIFYING(), B_CLASH()]) {
+    assert.deepEqual([gate(n), gated(n), actionsOf(n).some((a: { own: boolean; reason: boolean }) => a.own || a.reason)], [true, false, false], n.title);
+    withoutGates(() => { assert.deepEqual([gate(n), actionsOf(n)], [false, []], `${n.title}, without gates`); });
+  }
+  // With its team, or verified with nothing to press: no gate, as D1 drew it.
+  for (const n of [branch("解衝突中：Sora 的工作", []), branch("團隊判斷中：Sora 的工作", []), branch("驗證中：Sora 的工作：x", ["judge"])]) assert.deepEqual([gate(n), gated(n), actionsOf(n)], [false, false, []], n.title);
+});
+
+test("a branch drawn: what the office ran and what came of it is in sight on one that did not pass and one being verified, as text; a clash too; one to land is folded as any card; 刪除分支 looks dangerous; without gates, to the letter, D1's cards", () => {
+  const store = new NeedStore(win());
+  const ready = drawn(B_READY(), store), failed = drawn(B_FAILED(), store), verifying = drawn(B_VERIFYING(), store), clash = drawn(B_CLASH(), store);
+  assert.deepEqual([pressable(ready), pressable(failed), pressable(verifying), pressable(clash)], [["合併", "重新驗收", "請團隊判斷", "刪除分支", "略過"], ["退回", "照樣合併", "重新驗收", "請團隊判斷", "刪除分支", "略過"], ["照樣合併", "知道了"], ["解衝突", "請團隊判斷", "刪除分支", "略過"]]);
+  assert.ok(ready.endsWith('<div class="need-acts" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">合併</button><button type="button" class="btn">重新驗收</button><button type="button" class="btn">請團隊判斷</button><button type="button" class="btn danger">刪除分支</button><button type="button" class="btn">略過</button></div></article>'), ready.slice(-600));
+  // The proof: all of the card's words from the start (収起 to fold them), what would be markup as text. The line on what to answer in the office's own words stays as it names the buttons.
+  for (const page of [failed, verifying]) {
+    assert.match(page, /<div class="need-text">[^<]*檢查：office 在 1a2b3c4 上跑了 `npm test`[^<]*two tests &lt;b&gt;failed&lt;\/b&gt;[^<]*<\/div><button type="button" class="btn sm need-more" aria-expanded="true">收起<\/button>/);
+  }
+  assert.match(failed, /→ ✗ 沒過（exit 3）/);
+  assert.deepEqual([failed.includes("need-note"), failed.includes("<textarea"), verifying.includes('class="need n-tell"'), failed.includes('class="need n-decide"')], [false, false, true, true]);
+  // The same words on a branch that passed are folded, as any card's.
+  assert.match(drawn(branch("合併 Sora 的工作：盤點腳本", ["land", "judge"], PROOF), store), /aria-expanded="false">看全部<\/button>/);
+  // Only read: nothing to press but the fold.
+  for (const n of [B_READY(), B_FAILED(), B_VERIFYING(), B_CLASH()]) assert.deepEqual(pressable(drawn(n)), [], n.title);
+  // Without gates: D1's line for the three that are the user's to decide, nothing to press on the one that tells, all folded.
+  withoutGates(() => {
+    for (const n of [B_READY(), B_FAILED(), B_CLASH()]) {
+      const before = drawn(n, store);
+      assert.ok(before.endsWith(`${D1_NOTE}</article>`), before.slice(-300));
+      assert.deepEqual(pressable(before), ["到舊畫面處理"]);
+      assert.doesNotMatch(before, /need-rule|need-acts|aria-expanded="true"/);
+    }
+    const told = drawn(B_VERIFYING(), store);
+    assert.deepEqual(pressable(told), []);
+    assert.doesNotMatch(told, /need-acts|need-note|aria-expanded="true"/);
+  });
+});
+
+test("刪除分支: the first press only asks, with what the office keeps of it said beside; 先不要 puts the card back and nothing was sent; the second press sends delete branch once; 照樣合併 asks in the words of why; 退回 is sent at the one press with nothing to write", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; }), w = win(async () => { await held; return { status: 200, body: { ok: true } }; }), store = new NeedStore(w), n = B_FAILED();
+  const del = act(n, "刪除分支"), anyway = act(n, "照樣合併");
+  assert.equal(store.press(n, del), undefined);
+  assert.deepEqual([w.sent.length, store.of(n.id).ask], [0, "刪除分支"]);
+  const asked = drawn(n, store);
+  assert.ok(asked.endsWith('<div class="need-acts" role="group" aria-label="確認刪除分支"><button type="button" class="btn">先不要</button><button type="button" class="btn primary danger">確定刪除這個分支？</button></div><p class="need-rule" role="note">刪掉之後，辦公室會記著這個分支指到哪裡，要的話還救得回來。</p></article>'), asked.slice(-400));
+  store.cancel(n.id);
+  assert.deepEqual([pressable(drawn(n, store)), w.sent.length], [["退回", "照樣合併", "重新驗收", "請團隊判斷", "刪除分支", "略過"], 0]);
+  assert.doesNotMatch(drawn(n, store), /救得回來/);
+  // 照樣合併: its own question, and no word about deleting beside it.
+  store.press(n, anyway);
+  const sure = drawn(n, store);
+  assert.ok(sure.endsWith('<div class="need-acts" role="group" aria-label="確認照樣合併"><button type="button" class="btn">先不要</button><button type="button" class="btn primary">還沒通過，確定照樣合併？</button></div></article>'), sure.slice(-300));
+  // From one question to the other: nothing is sent by it.
+  store.press(n, del);
+  assert.deepEqual([store.of(n.id).ask, w.sent.length], ["刪除分支", 0]);
+  const going = store.press(n, del);
+  for (const a of [del, del, anyway, act(n, "退回"), act(n, "略過")]) assert.equal(store.press(n, a), undefined);
+  assert.deepEqual(w.sent, [{ path: "/api/needs/answer", body: { id: AT, text: "delete branch" } }]);
+  release();
+  await going;
+  assert.equal(w.sent.length, 1);
+
+  // The ones sent at once: one request each, whatever is pressed while it is on its way, and no box.
+  for (const [label, send] of [["退回", "send back"], ["重新驗收", "recheck"], ["請團隊判斷", "judge"]] as const) {
+    let go!: () => void;
+    const wait = new Promise<void>((r) => { go = r; }), w2 = win(async () => { await wait; return { status: 200, body: { ok: true } }; }), s2 = new NeedStore(w2), m = B_FAILED();
+    const sending = s2.press(m, act(m, label));
+    assert.ok(sending instanceof Promise, label);
+    assert.deepEqual([s2.of(m.id).open, drawn(m, s2).includes("<textarea")], [null, false], label);
+    s2.press(m, act(m, label)); s2.press(m, act(m, "刪除分支"));
+    go();
+    await sending;
+    assert.deepEqual(w2.sent, [{ path: "/api/needs/answer", body: { id: AT, text: send } }], label);
+  }
+  // Being verified: 照樣合併 asks in its own words; 知道了 puts the card aside at once (nothing is decided by it).
+  const w3 = win(), s3 = new NeedStore(w3), v = B_VERIFYING();
+  s3.press(v, act(v, "照樣合併"));
+  assert.ok(drawn(v, s3).endsWith('<button type="button" class="btn">先不要</button><button type="button" class="btn primary">還沒驗證完，確定照樣合併？</button></div></article>'));
+  await s3.press(v, act(v, "照樣合併"));
+  const w4 = win(), s4 = new NeedStore(w4), v2 = B_VERIFYING();
+  await s4.press(v2, act(v2, "知道了"));
+  assert.deepEqual([w3.sent, w4.sent], [[{ path: "/api/needs/answer", body: { id: AT, text: "land anyway" } }], [{ path: "/api/needs/dismiss", body: { id: AT } }]]);
+});
+
+test("a branch the office does not land because the folder clashes with it: the card says which files and that nothing was changed, in Chinese, and the list is read again; dealt with elsewhere, it says so", async () => {
+  const refusal = "無法合併 atrium/desk-sora-11112222：與目前 checkout 衝突的檔案：b.txt。未更動任何內容。請先將目前 checkout 整合進分支並解決衝突，再重新合併。";
+  const w = win(() => ({ status: 400, body: { error: refusal } })), store = new NeedStore(w), n = B_READY();
+  let reread = 0;
+  store.reread = () => { reread++; };
+  store.press(n, act(n, "合併"));
+  await store.press(n, act(n, "合併"));
+  const said = "合併不了：它和你的專案資料夾現在的內容衝突（b.txt）。什麼都沒有改。要先解衝突，再合併。";
+  assert.deepEqual([store.of(n.id).why, reread, w.sent.length], [said, 1, 1]);
+  assert.ok(drawn(n, store).includes(`<div class="need-say bad" role="alert">${said}</div><div class="need-acts" role="group" aria-label="這張卡可以做的事">`));
+  const w2 = win(() => ({ status: 400, body: { error: "that no longer waits for an answer" } })), s2 = new NeedStore(w2), m = B_CLASH();
+  await s2.press(m, act(m, "解衝突"));
+  const page = drawn(m, s2);
+  assert.ok(page.endsWith(`<div class="need-say bad" role="alert">${GONE}</div></article>`), page.slice(-200));
+  assert.deepEqual([pressable(page), s2.press(m, act(m, "請團隊判斷")), w2.sent.length], [[], undefined, 1]);
+});
+
+test("a branch's name and its commit's title with angle brackets, a new line and a long word with no space: drawn as written, and the card's address is its id there and back", async () => {
+  const { linkOf, idOf } = await import("../src/hub/web/need-model.js") as any;
+  const name = `atrium/<b id=hit>desk</b>-${"x".repeat(300)}`, id = `branch:/work/<i>shop</i>\n${name}`, subject = `<img src=x onerror="window.hit=1"> ${"長".repeat(200)}`;
+  const n = { ...branch(`合併不了 Sora 的工作：${subject}\n第二行`, ["resolve", "judge", "delete branch"], `Sora 在計畫之外做的工作，在分支 ${name}，有 1 個 commit。\n\n• ${subject}`), id, branch: { root: "/work/<i>shop</i>", branch: name } };
+  const store = new NeedStore(win()), page = drawn(n, store);
+  assert.doesNotMatch(page, /<b id=hit>|<img|<i>shop/);
+  assert.ok(page.includes(esc(`• ${subject}`).slice(0, 60)) && page.includes("&lt;b id=hit&gt;desk&lt;/b&gt;"));
+  // The title is one line.
+  assert.match(page, /<h3 class="need-title">合併不了 Sora 的工作：&lt;img src=x onerror=&quot;window.hit=1&quot;&gt; [^\n<]*<\/h3>/);
+  const link = linkOf(id);
+  assert.ok(link.startsWith("#needs/branch%3A%2Fwork%2F%3Ci%3Eshop%3C%2Fi%3E%0Aatrium%2F%3Cb%20id%3Dhit%3E"), link.slice(0, 120));
+  assert.ok(page.includes(`href="${esc(link)}"`));
+  assert.equal(decodeURIComponent(link.slice("#needs/".length)), id);
+  assert.equal(idOf(link), id);
 });

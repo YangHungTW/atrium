@@ -68,7 +68,7 @@ export function shapeOf(n) {
 }
 
 /** The kinds of card that let something through (allowing, landing, a pull request) whose buttons are on this page already; the others of them are decided on the old page. */
-export const HERE = ["refused", "land"];
+export const HERE = ["refused", "land", "branch"];
 /**
  * A card that lets something through and whose buttons are not on this page: the user's to decide, and decided on the old page.
  * That is every one of them while "gates" is not among what is written again (place.js MOVED), and after that the kinds not in HERE yet.
@@ -78,8 +78,14 @@ export function gated(n) {
   if (!(kind === "refused" || kind === "land" || kind === "branch" || kind === "pr") || !decides(n)) return false;
   return !(MOVED.includes("gates") && HERE.includes(kind));
 }
+/** Whether the buttons of this kind of card are on this page. */
+const here = (kind) => MOVED.includes("gates") && HERE.includes(kind);
+/** A branch the office is still verifying, which can be landed without waiting: it only tells, and has that one button all the same. */
+const unwaited = (n) => n?.kind === "branch" && shapeOf(n) === "branch-verifying" && optionsOf(n).includes("land anyway");
 /** A card that lets something through and has its buttons on this page: need-gates.js draws it from its words down. */
-export const gate = (n) => HERE.includes(n?.kind) && decides(n) && !gated(n);
+export const gate = (n) => here(n?.kind) && (decides(n) || unwaited(n));
+/** A card whose words hold what is decided by (the files that clash, what the office ran and what came of it): shown whole from the start, where it is decided here. */
+export const whole = (n) => gate(n) && ["land-clash", "branch-clash", "branch-failed", "branch-verifying"].includes(shapeOf(n));
 /** Where a plan's proof and changes are read (the hub's `review`, /review/<the plan's id>): as it is when it is that and nothing else, or null. */
 export const reviewOf = (n) => (typeof n?.review === "string" && n.review.length <= 200 && /^\/review\/[A-Za-z0-9_.~%-]+$/.test(n.review) ? n.review : null);
 /** The rules a refused command's card offers to allow (the hub's `rules`), as they are written; none when it offers none. */
@@ -243,6 +249,8 @@ export const REJECT = "reject: ";
 /** A refused command's buttons, and what each asks before it is sent: allowing opens something to every later holder of the post. */
 /** A finished plan's: what landing and a pull request ask before they are sent (the first changes the user's project folder, the second pushes), and what putting the card aside means. */
 export const SURE_LAND = "確定合併進你的專案資料夾？", SURE_PR = "確定推送分支並開 PR？", SURE_STAY = "留在分支上，這張卡收起來";
+/** A branch's: what landing what did not pass, landing what is not verified yet and deleting ask before they are sent. */
+export const SURE_ANYWAY = "還沒通過，確定照樣合併？", SURE_UNVERIFIED = "還沒驗證完，確定照樣合併？", SURE_DELETE = "確定刪除這個分支？";
 export const ALLOW = "放行", OWN_RULE = "自己寫規則", SURE_ALLOW = "確定照上面的規則放行？", SURE_OWN_RULE = "確定照你寫的規則放行？", SURE_KEEP_REFUSED = "維持不放行，這張卡收起來";
 
 /**
@@ -263,6 +271,23 @@ export function actionsOf(n) {
     case "land-ready": return [button("合併", "land", { twice: true, sure: SURE_LAND }), ...(options.includes("open pr") ? [button("改開 PR", "open pr", { twice: true, sure: SURE_PR })] : []), SKIP(SURE_STAY)];
     case "land-outdated": return [button("重跑關卡", "rerun gate"), SKIP(SURE_STAY)];
     case "land-clash": return [button("解衝突", "resolve"), SKIP(SURE_STAY)];
+    // Work on a branch of its own, outside a plan: what the office offers and nothing else. Landing and deleting are asked once more; the rest changes nothing of the user's.
+    case "branch-ready": case "branch-failed": case "branch-clash": case "branch-verifying": {
+      if (!gate(n)) return [];
+      const has = (o) => options.includes(o), failed = shapeOf(n) === "branch-failed", told = !decides(n);
+      return [
+        ...(has("resolve") ? [button("解衝突", "resolve")] : []),
+        ...(has("send back") ? [button("退回", "send back")] : []),
+        ...(has("land") ? [button("合併", "land", { twice: true, sure: SURE_LAND })] : []),
+        ...(has("land anyway") ? [button("照樣合併", "land anyway", { twice: true, sure: failed ? SURE_ANYWAY : SURE_UNVERIFIED })] : []),
+        ...(told ? [] : [
+          ...(has("recheck") ? [button("重新驗收", "recheck")] : []),
+          ...(has("judge") ? [button("請團隊判斷", "judge")] : []),
+          ...(has("delete branch") ? [button("刪除分支", "delete branch", { danger: true, twice: true, sure: SURE_DELETE })] : []),
+        ]),
+        told ? GOT_IT() : SKIP(SURE_STAY),
+      ];
+    }
     // What is allowed is what the card offers, or rules of the user's own (one to a line); with none to offer there is only the box.
     case "refused": {
       const offers = rulesOf(n).length > 0 && options.includes("allow");

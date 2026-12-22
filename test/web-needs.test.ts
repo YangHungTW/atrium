@@ -125,8 +125,8 @@ test("a pull request's look is read from how its id ends; a land or a branch car
 test("gated: a refusal, a plan to land, a branch and a pull request that are the user's to decide; what only tells is not", () => {
   const which = () => { const is = Object.fromEntries(SAMPLES.map(([shape, n]) => [shape, gated(n)])); return Object.keys(is).filter((s) => is[s]); };
   // The kinds whose buttons are on this page (HERE) are gated no longer; the others still are.
-  assert.deepEqual(HERE, ["refused", "land"]);
-  assert.deepEqual(which(), ["pr-ready", "pr-stuck", "branch-ready", "branch-failed", "branch-clash"]);
+  assert.deepEqual(HERE, ["refused", "land", "branch"]);
+  assert.deepEqual(which(), ["pr-ready", "pr-stuck"]);
   for (const [, n] of SAMPLES) if (gated(n)) assert.deepEqual(actionsOf(n), [], `${n.title}: no button here yet`);
   // Without "gates" among what is written again, every one of them is, as before.
   withoutGates(() => {
@@ -294,17 +294,23 @@ test("buttons: each kind's, in the page's words, with what each sends; 12 kinds"
     "doc": [b("看過了", "seen")],
     "setup": [],
     "held": [gotIt],
-    "land-empty": [gotIt], "land-resolving": [], "branch-resolving": [], "branch-judging": [], "branch-verifying": [],
+    "land-empty": [gotIt], "land-resolving": [], "branch-resolving": [], "branch-judging": [],
+    // A branch the office is still verifying only tells, and can be landed without waiting: asked once more.
+    "branch-verifying": [b("照樣合併", "land anyway", { twice: true, sure: "還沒驗證完，確定照樣合併？" }), gotIt],
     // Allowing is asked once more before it is sent, whichever way; the card put aside stays refused, and says so.
     "refused": [b("放行", "allow", { twice: true, sure: "確定照上面的規則放行？" }), b("自己寫規則", "", { own: true, twice: true, sure: "確定照你寫的規則放行？", always: false }), b("略過", null, { dismiss: true, sure: "維持不放行，這張卡收起來" })],
     // A finished plan: landing and a pull request are asked once more; the gate run again and the conflicts given to the team are sent at once. Put aside, it stays on its branch.
     "land-ready": [b("合併", "land", { twice: true, sure: "確定合併進你的專案資料夾？" }), b("改開 PR", "open pr", { twice: true, sure: "確定推送分支並開 PR？" }), b("略過", null, { dismiss: true, sure: "留在分支上，這張卡收起來" })],
     "land-outdated": [b("重跑關卡", "rerun gate"), b("略過", null, { dismiss: true, sure: "留在分支上，這張卡收起來" })],
     "land-clash": [b("解衝突", "resolve"), b("略過", null, { dismiss: true, sure: "留在分支上，這張卡收起來" })],
-    // Their buttons are on the old page until a branch and a pull request move here.
-    "pr-ready": [], "pr-stuck": [], "branch-ready": [], "branch-failed": [], "branch-clash": [],
+    // A branch of its own: what the office offers and nothing else. Landing (also what did not pass) and deleting are asked once more; the rest is sent at once.
+    "branch-ready": [b("合併", "land", { twice: true, sure: "確定合併進你的專案資料夾？" }), b("請團隊判斷", "judge"), b("略過", null, { dismiss: true, sure: "留在分支上，這張卡收起來" })],
+    "branch-failed": [b("退回", "send back"), b("照樣合併", "land anyway", { twice: true, sure: "還沒通過，確定照樣合併？" }), b("重新驗收", "recheck"), b("請團隊判斷", "judge"), b("略過", null, { dismiss: true, sure: "留在分支上，這張卡收起來" })],
+    "branch-clash": [b("解衝突", "resolve"), b("請團隊判斷", "judge"), b("刪除分支", "delete branch", { danger: true, twice: true, sure: "確定刪除這個分支？" }), b("略過", null, { dismiss: true, sure: "留在分支上，這張卡收起來" })],
+    // Their buttons are on the old page until a pull request moves here.
+    "pr-ready": [], "pr-stuck": [],
   };
-  for (const shape of ["land-ready", "land-outdated", "land-clash"]) withoutGates(() => assert.deepEqual(of(shape), [], `${shape} without gates: on the old page, as before`));
+  for (const shape of ["land-ready", "land-outdated", "land-clash", "branch-ready", "branch-failed", "branch-clash", "branch-verifying"]) withoutGates(() => assert.deepEqual(of(shape), [], `${shape} without gates: on the old page, as before`));
   withoutGates(() => assert.deepEqual(of("refused"), [], "without gates: on the old page, as before"));
   assert.deepEqual(Object.keys(all).sort(), [...SHAPES].sort(), "every look is in the table");
   for (const shape of SHAPES) assert.deepEqual(of(shape), all[shape], shape);
@@ -473,7 +479,9 @@ test("drawn: words of more than 3 lines or 140 characters are folded to their be
   assert.ok(refused.endsWith('<button type="button" class="btn sm need-more" aria-expanded="false">看全部</button><div class="need-rule no" role="note"><b>這張不能直接放行</b><span>沒有比「所有 shell 指令」更窄的規則能讓它通過。</span><span>要讓它通過：在下面寫一條規則（例如 Read(//Users/你/資料夾/**)，只開放它需要的那個資料夾），或到這個崗位的設定，加進「不用問就能用」。不需要的話按「略過」，它會維持被擋。</span></div></article>'), refused.slice(-400));
   withoutGates(() => assert.ok(card(need("refused:1", "refused", { title: "Shop 被擋：curl", options: ["allow"], text: "很長\n".repeat(30) })).endsWith(`<button type="button" class="btn sm need-more" aria-expanded="false">看全部</button>${NOTE}</article>`)));
   const branch = card(need("branch:e-1:atrium/desk-1", "branch", { title: "合併 Sora 的工作：x", options: ["land", "judge"], text: "很長\n".repeat(30) }));
-  assert.ok(branch.endsWith(`<button type="button" class="btn sm need-more" aria-expanded="false">看全部</button>${NOTE}</article>`));
+  // (Decided here now, and only read without a store: folded, and nothing under it. Without gates, D1's note as before.)
+  assert.ok(branch.endsWith(`<button type="button" class="btn sm need-more" aria-expanded="false">看全部</button></article>`));
+  withoutGates(() => assert.ok(card(need("branch:e-1:atrium/desk-1", "branch", { title: "合併 Sora 的工作：x", options: ["land", "judge"], text: "很長\n".repeat(30) })).endsWith(`<button type="button" class="btn sm need-more" aria-expanded="false">看全部</button>${NOTE}</article>`)));
   // 1 MB of words: folded, drawn at once.
   const from = performance.now(), big = card(need("question:1", "question", { title: "Kai 提問", text: "x".repeat(1 << 20) }));
   assert.ok(performance.now() - from < 1000 && big.length < 2000, `${big.length} characters`);
@@ -494,9 +502,9 @@ test("drawn: the list has 要你決定 above and 讓你知道 below, each with h
   assert.equal(list([null, 7, "x"] as never), '<div class="empty needs-none"><b>沒有要你決定的事</b></div>');
   // All 23 at once.
   const all = list(SAMPLES.map(([, n], i) => ({ ...n, id: `${n.id}#${i}` })));
-  assert.deepEqual([all.match(/<article /g)?.length, all.match(/class="need n-decide"/g)?.length, all.match(/class="need n-tell"/g)?.length, all.match(/role="note"/g)?.length], [23, 17, 6, 9]);
-  // The notes: five cards decided on the old page (a branch's and a pull request's), the refused command's own (what allowing opens), the plan's whose gate is run again first, the plan's to approve (its gate is changed on the old page) and the one that waits in a terminal.
-  assert.deepEqual([all.match(/合併和放行還沒搬到新畫面/g)?.length, all.match(/<div class="need-rule" role="note"/g)?.length, all.match(/<p class="need-rule" role="note">關卡是在分支比較舊的樣子上通過的/g)?.length, all.match(/要換關卡請到舊畫面。/g)?.length, all.match(/要在 Kai 的終端機裡回答。/g)?.length], [5, 1, 1, 1, 1]);
+  assert.deepEqual([all.match(/<article /g)?.length, all.match(/class="need n-decide"/g)?.length, all.match(/class="need n-tell"/g)?.length, all.match(/role="note"/g)?.length], [23, 17, 6, 6]);
+  // The notes: two cards decided on the old page (a pull request's), the refused command's own (what allowing opens), the plan's whose gate is run again first, the plan's to approve (its gate is changed on the old page) and the one that waits in a terminal.
+  assert.deepEqual([all.match(/合併和放行還沒搬到新畫面/g)?.length, all.match(/<div class="need-rule" role="note"/g)?.length, all.match(/<p class="need-rule" role="note">關卡是在分支比較舊的樣子上通過的/g)?.length, all.match(/要換關卡請到舊畫面。/g)?.length, all.match(/要在 Kai 的終端機裡回答。/g)?.length], [2, 1, 1, 1, 1]);
   // Without gates: nine decided on the old page, as before.
   withoutGates(() => {
     const before = list(SAMPLES.map(([, n], i) => ({ ...n, id: `${n.id}#${i}` })));
@@ -587,11 +595,13 @@ test("buttons as drawn: each look's, in the glossary's words; what cannot be don
     "setup": ["去設定這間辦公室"],
     "held": ["知道了", "去設定"],
     "land-empty": ["知道了"],
-    "land-resolving": [], "branch-resolving": [], "branch-judging": [], "branch-verifying": [],
+    "land-resolving": [], "branch-resolving": [], "branch-judging": [], "branch-verifying": ["照樣合併", "知道了"],
     "land-ready": ["合併", "改開 PR", "略過"], "land-outdated": ["重跑關卡", "略過"], "land-clash": ["解衝突", "略過"], "pr-ready": ["到舊畫面處理"], "pr-stuck": ["到舊畫面處理"], "refused": ["放行", "自己寫規則", "略過"],
-    "branch-ready": ["到舊畫面處理"], "branch-failed": ["到舊畫面處理"], "branch-clash": ["到舊畫面處理"],
+    "branch-ready": ["合併", "請團隊判斷", "略過"], "branch-failed": ["退回", "照樣合併", "重新驗收", "請團隊判斷", "略過"], "branch-clash": ["解衝突", "請團隊判斷", "刪除分支", "略過"],
   });
-  for (const shape of ["land-resolving", "branch-resolving", "branch-judging", "branch-verifying"]) assert.doesNotMatch(acting(sample(shape), store), /need-acts|<button/, shape);
+  for (const shape of ["land-resolving", "branch-resolving", "branch-judging"]) assert.doesNotMatch(acting(sample(shape), store), /need-acts|<button/, shape);
+  // (A branch being verified has 照樣合併 here; without gates it has nothing to press, as before.)
+  withoutGates(() => assert.doesNotMatch(acting(sample("branch-verifying"), store), /need-acts|<button/));
   // Options are one to a line; the office's own answers in a row. Where each link leads.
   assert.match(acting(sample("question"), store), /<div class="need-acts col" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">CSV<\/button>/);
   assert.match(acting(sample("plan"), store), /<div class="need-acts" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">核准<\/button><button type="button" class="btn" aria-expanded="false">退回<\/button><button type="button" class="btn">略過<\/button><\/div><p class="need-how" role="note">要換關卡請到舊畫面。<a href="\/app1#needs">到舊畫面的待辦<\/a><\/p><\/article>$/);

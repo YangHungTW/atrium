@@ -39,6 +39,20 @@ export const RESOLVING = "團隊已經在解這個計畫的衝突了，好了會
  * and anything not here is quoted as it is.
  */
 const NOT_LANDED = [
+  // A branch of its own (landBranch, sendBackBranch, recheckBranch, judgeBranch, resolveBranch, deleteBranch and what they share).
+  [/^無法合併 .{1,300}?：與目前 checkout 衝突的檔案：(.*?)。未更動任何內容。/s, (m) => `合併不了：它和你的專案資料夾現在的內容衝突（${m[1]}）。什麼都沒有改。要先解衝突，再合併。`],
+  [/^could not land .{1,300}?: it conflicts with what your checkout has now, in (.*?)\. Nothing was changed\./s, (m) => `合併不了：它和你的專案資料夾現在的內容衝突（${m[1]}）。什麼都沒有改。要先解衝突，再合併。`],
+  [/^.{1,300}? has nothing to land in /s, () => "這個分支已經沒有要合併的東西了，這張卡等一下就會消失。"],
+  [/^(.{1,80}?) is working on it; land it when the task has ended/s, (m) => `${m[1]} 還在這個分支上工作，等這件工作結束再合併。`],
+  [/^.{1,300}? is not proven yet: (.*)\. Land it anyway, or send it back/s, (m) => `這個分支還沒通過驗證（${m[1]}）。可以按「照樣合併」，或按「退回」。`],
+  [/^.{1,300}? has nothing to fix: /s, () => "這個分支的驗證沒有失敗，沒有東西要退回。"],
+  [/^.{1,300}? is being checked now/s, () => "辦公室正在驗證這個分支，等它跑完。"],
+  [/^.{1,300}? is with its team already \((.*?) has it\)/s, (m) => `團隊已經在處理這個分支了（${m[1] === "a team" ? "負責的團隊" : m[1]}），好了這張卡會再有按鈕。`],
+  [/^its team has it: /, () => "團隊已經在處理這個分支了，好了這張卡會再有按鈕。"],
+  [/^.{1,300}? does not clash with the checkout: land it instead/s, () => "這個分支現在沒有衝突了，可以直接合併。"],
+  [/^(.{1,80}?) still works on .{1,300}?: it can be deleted once they have left/s, (m) => `${m[1]} 還在用這個分支，等離開辦公室後才能刪除。`],
+  [/^.{1,300}? is checked out in (.{1,400}?), which has uncommitted changes: nothing was deleted/s, (m) => `這個分支還開在 ${m[1]}，裡面有沒提交的改動，所以什麼都沒有刪。`],
+  [/^answer ("[^"]{1,40}", )*"[^"]{1,40}", or dismiss it$/, () => "這張卡現在不能這樣做了。等清單更新，再照卡上的按鈕按。"],
   [/^its team is resolving conflicts on this plan already|^plan ".*" is already being resolved/s, () => RESOLVING],
   [/^this plan is already landed|^no pull request: it is already landed/, () => "這個計畫已經合併了，這張卡等一下就會消失。"],
   [/^this plan is out as a pull request \((.*?)\)|^no pull request: it already is one: (.*)$/s, (m) => `這個計畫已經開成 PR 了（${m[1] ?? m[2]}），要在 GitHub 上合併。`],
@@ -61,7 +75,7 @@ const NOT_LANDED = [
   [/^answer "land" to merge it here/, () => "這張卡只能合併、改開 PR 或略過。"],
   [/^unknown plan /, () => "辦公室找不到這個計畫了。"],
   [/^could not land .{1,200}? in .{1,300}?: (.*)$/s, (m) => `合併沒有成功（${m[1]}）。可以再按一次。`],
-  [/^landing .{1,200}? did not bring its last commit/, () => "合併之後，你的專案資料夾裡沒有計畫最後的提交，所以沒有記成已經合併。用 git log 看一下專案資料夾，再按一次「合併」。"],
+  [/^landing .{1,200}? did not bring its last commit/, () => "合併之後，你的專案資料夾裡沒有它最後的提交，所以沒有記成已經合併。用 git log 看一下專案資料夾，再按一次。"],
 ];
 /**
  * Why the office did not take it, in the user's words: by what it answered. Its own words, when it gave any, are quoted and cut.
@@ -157,7 +171,7 @@ export class NeedStore {
       return this.#post(id, a.label, "/api/needs/dismiss", { id });
     }
     // What the office does not take of a plan to land says how the plan stands now: the list is read again, and the card is as the office has it.
-    const again = need.kind === "land";
+    const again = need.kind === "land" || need.kind === "branch";
     const written = a.reason || a.own;
     // Why the one before was not taken stays where it is while this is asked: were it taken away, what is under the pointer would move between two presses.
     if (!written && a.twice && s.ask !== a.label) return void this.#set(id, { ask: a.label, open: null, note: null });
