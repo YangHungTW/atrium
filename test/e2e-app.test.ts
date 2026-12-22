@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { git } from "../src/hub/git.ts";
 import { MOVED } from "../src/hub/web/place.js";
-import { PAGE, PAGES, moved, office, browser, go, signIn, until, soon, hasRead, readsAgain, sideBar, tabBar, floorOf, focusOf, rightOf, setRow, noSideways } from "./e2e.ts";
+import { PAGE, PAGES, moved, office, browser, go, signIn, until, soon, frames, hasRead, readsAgain, sideBar, tabBar, floorOf, focusOf, rightOf, setRow, noSideways } from "./e2e.ts";
 
 test("/app in a real browser: what is pressed is done, and still so after the page is loaded again", async (t) => {
   const b = await browser(t);
@@ -564,6 +564,85 @@ test("/app1, a long answer and three things given out after what the user said (
       }
     });
     for (const page of pages) await page.context().close();
+  } finally {
+    await o.close();
+  }
+});
+
+// A person's conversation gave its last 40 turns and no way to the ones before. Now 100, and 更早 asks the hub for a hundred more.
+test("/app1, a person with 250 turns (390 and 1440): the hub gives 100 unless asked for more, 1000 at most; 更早 on their conversation shows 200 with what was at the top still in sight, and so it stays when read again; one with exactly 100 has no 更早, and 100 long turns are drawn within a second", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ noKai: true });
+  try {
+    const dana = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), danaAgent = o.adapters.at(-1)!;
+    const rin = await o.hub.hire({ platform: "claude", role: "worker", name: "Rin", cwd: o.shop });
+    const done = (id: string) => until(() => o.hub.snapshot().tasks.find((x) => x.id === id)?.status === "done", `task ${id} is done`);
+    // Dana: 125 things said and answered, 250 turns. Rin: 100 things said to them, 2,000 characters each, 100 turns exactly.
+    for (let i = 1; i <= 125; i++) { const task = o.hub.instruct(`第 ${i} 句`); o.hub.answerUser(dana.id, `第 ${i} 句的回答`); danaAgent.finish(); await done(task.id); }
+    const long = (what: string) => `${what}：${"很長的一段字，".repeat(285)}`.slice(0, 2000);
+    for (let i = 1; i <= 100; i++) await o.hub.say(rin.id, long(`長的第 ${i} 句`));
+
+    const first = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+    await signIn(first, o);
+    await t.test("GET /api/person/<id>: 100 and more: true; ?turns=200 gives 200; ?turns=1000 all 250 and more: false; 0, -5, abc are 100 and 1e9 is 1000", async () => {
+      await go(first, `${o.url}/app1#board`);
+      const got = (id: string, turns?: string) => first.evaluate(async ([id, turns]: (string | undefined)[]) => {
+        const r = await fetch(`/api/person/${id}${turns === undefined ? "" : `?turns=${turns}`}`), j = await r.json();
+        return [r.status, j.turns.length, j.more];
+      }, [id, turns]);
+      assert.deepEqual([await got(dana.id), await got(dana.id, "200"), await got(dana.id, "1000")], [[200, 100, true], [200, 200, true], [200, 250, false]]);
+      assert.deepEqual([await got(dana.id, "0"), await got(dana.id, "-5"), await got(dana.id, "abc"), await got(dana.id, "1e9")], [[200, 100, true], [200, 100, true], [200, 100, true], [200, 250, false]]);
+      assert.deepEqual(await got(rin.id), [200, 100, false]);
+    });
+    await first.context().close();
+
+    for (const [width, height] of [[390, 844], [1440, 900]]) {
+      await t.test(`${width}×${height}: 更早 on a person's conversation`, async () => {
+        const ctx = await b.newContext({ viewport: { width, height } }), page = await ctx.newPage(), errors: string[] = [];
+        page.on("pageerror", (e: Error) => errors.push(e.message));
+        await signIn(page, o);
+        await go(page, `${o.url}/app1#board`);
+        const turns = page.locator("#turns"), earlier = turns.getByRole("button", { name: "更早", exact: true });
+        const open = async (name: string) => {
+          await floorOf(page).getByRole("button").filter({ has: page.getByRole("img") }).filter({ hasText: name }).first().click();
+          // Wider than a phone a person opens on their terminal: 對話 is beside it.
+          if (width > 390) await page.getByRole("button", { name: "對話", exact: true }).click();
+        };
+        await open("Dana");
+        await turns.getByText("第 125 句的回答").waitFor();
+        assert.equal(await turns.locator(".msg:not(.now)").count(), 100);
+        const box = await earlier.boundingBox();
+        assert.ok(box && box.height >= 44, `更早 a finger high: ${JSON.stringify(box)}`);
+        assert.ok(await noSideways(page) && await turns.evaluate((e: Element) => e.scrollWidth <= e.clientWidth), "nothing wider than the screen");
+        // Read from the top: what is first there (the 76th thing said) is still in sight once the hundred before it are above it.
+        await turns.evaluate((e: Element) => { e.scrollTop = 0; });
+        const top = turns.locator(".msg:not(.now)").first();
+        assert.match(await top.innerText(), /第 76 句$/);
+        await earlier.click();
+        await soon(async () => await turns.locator(".msg:not(.now)").count() === 200, "200 turns");
+        const [list, was] = [await turns.boundingBox(), await turns.locator(".msg:not(.now)").filter({ hasText: /第 76 句$/ }).boundingBox()];
+        assert.ok(list && was && was.y >= list.y - 1 && was.y + was.height <= list.y + list.height, `what was at the top is in sight: ${JSON.stringify([list, was])}`);
+        // The page reads their conversation again every few seconds: still 200, and still asked for by that number.
+        await (await page.waitForRequest((q: any) => q.url().endsWith(`/api/person/${dana.id}?turns=200`), { timeout: 10_000 })).response();
+        await frames(page);
+        assert.equal(await turns.locator(".msg:not(.now)").count(), 200);
+        await earlier.click();
+        await soon(async () => await turns.locator(".msg:not(.now)").count() === 250, "all 250");
+        assert.equal(await earlier.count(), 0, "nothing earlier: no 更早");
+        await page.getByRole("button", { name: "關閉" }).click();
+
+        // Exactly 100 turns of 2,000 characters: no 更早, and drawn within a second of being opened.
+        const began = Date.now();
+        await open("Rin");
+        await soon(async () => await turns.locator(".msg:not(.now)").count() === 100, "Rin's 100 turns");
+        const took = Date.now() - began;
+        assert.ok(took < 1000, `drawn in ${took} ms`);
+        assert.equal(await earlier.count(), 0);
+        assert.deepEqual(errors, []);
+        await ctx.close();
+      });
+    }
   } finally {
     await o.close();
   }

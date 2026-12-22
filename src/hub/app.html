@@ -1087,7 +1087,8 @@ async function pollScreen() {
   const emp = (S.state?.employees ?? []).find((e) => e.id === f.id), busy = emp && emp.status !== "idle";
   if (f.talk) {
     try {
-      const r = await fetch(`/api/person/${encodeURIComponent(f.id)}`);
+      // `want`: how many turns, once 更早 was pressed (the hub gives its own number without it); asked for again each time, so it stays.
+      const r = await fetch(`/api/person/${encodeURIComponent(f.id)}${f.want ? `?turns=${f.want}` : ""}`);
       if (r.ok) { f.turns = await r.json(); f.lost = null; } else f.lost = r.status === 404 ? "這個人已經不在 office 了" : `hub 回了 ${r.status}`;
     } catch { f.lost = "連不到 hub"; }
   }
@@ -1096,14 +1097,15 @@ async function pollScreen() {
   if (f.talk && !busy) f.screen = null;
   if (S.focus === f) { drawScreen(); drawTurns(); clearTimeout(pollScreen.t); pollScreen.t = setTimeout(pollScreen, 2500); }
 }
+const TURNS_STEP = 100, TURNS_MOST = 1000; // 更早 in a person's conversation: so many more each time, and the most the hub gives (person.ts)
 /** The conversation with one person, drawn again only when something in it changed, so that it stays under the reader's finger. */
 function drawTurns() {
   const el = $("turns"), f = S.focus; if (!el || f?.kind !== "person" || !f.talk) return;
   const emp = (S.state?.employees ?? []).find((e) => e.id === f.id), m = everyone().find((x) => x.id === f.id);
   const now = emp && emp.status !== "idle" && emp.status !== "offline" ? (f.screen?.text ? doingNow(f.screen.text, emp.platform) : []) : null;
-  const key = JSON.stringify([f.lost, f.turns, now, m?.state]);
+  const key = JSON.stringify([f.lost, f.turns, now, m?.state, f.want]);
   if (el.drawn === key) return;
-  const first = !el.drawn || !f.shownOnce, atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8, top = el.scrollTop;
+  const first = !el.drawn || !f.shownOnce, atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8, top = el.scrollTop, high = el.scrollHeight;
   el.drawn = key;
   if (!f.turns) return el.replaceChildren(f.lost ? h("div", { class: "empty" }, f.lost) : loading());
   const who = { routine: "例行工作", office: "office 交給它" };
@@ -1111,13 +1113,19 @@ function drawTurns() {
     : t.kind === "asked" || t.kind === "you" ? h("div", { class: "msg me" }, h("div", { class: "bub" }, h("span", { class: "ro" }, `你 · ${dayTime(t.at)}`), h("div", { class: "txt" }, t.text)))
     : h("div", { class: "msg" }, h("div", { class: "bub" }, h("span", { class: "ro" }, `${m?.name ?? ""} · ${dayTime(t.at)}${t.quiet ? " · 沒有新的事" : ""}`), t.text ? answer(t.text) : h("div", { class: "ro" }, t.failed ? "沒有做完" : "結束了，沒有留下回報")));
   const { turns } = f.turns;
-  el.replaceChildren(...(turns.length ? turns.map(turn) : [h("div", { class: "empty" }, h("b", {}, "還沒有往來"), `在下面對 ${m?.name ?? "它"} 說一句話`)]),
+  // Earlier ones there are: 更早 asks for a hundred more (the hub gives a thousand at most; past that, a line says so).
+  const earlier = !f.turns.more ? null : (f.want ?? 0) >= TURNS_MOST ? h("div", { class: "ro", style: "align-self:center" }, "更早的沒有顯示")
+    : h("button", { class: "btn sm", type: "button", style: "align-self:center;min-height:44px", onclick: () => { f.want = Math.min(TURNS_MOST, turns.length + TURNS_STEP); f.older = turns.length; pollScreen(); } }, "更早");
+  el.replaceChildren(...(earlier ? [earlier] : []), ...(turns.length ? turns.map(turn) : [h("div", { class: "empty" }, h("b", {}, "還沒有往來"), `在下面對 ${m?.name ?? "它"} 說一句話`)]),
     ...(now ? [h("div", { class: `msg now k-${m?.state === "waiting" ? "wait" : "work"}`, role: "status" }, h("div", { class: "bub" }, h("span", { class: "ro" }, h("b", {}, m?.state === "waiting" ? "停下來等你回答" : "正在做…")),
       now.map((l) => h("div", { class: "ro" }, l)), m?.state === "waiting" ? h("button", { class: "btn sm", onclick: () => showScreen(f) }, "到 terminal 回答") : null))] : []));
   // Opened: at the last thing that was asked, its answer under it. After that it follows at the end, and else stays.
   const ask = first ? [...el.querySelectorAll(".msg.me, .msg.passed")].at(-1) : null;
   f.shownOnce = true;
-  el.scrollTop = ask ? el.scrollTop + ask.getBoundingClientRect().top - el.getBoundingClientRect().top - 12 : atEnd ? el.scrollHeight : top;
+  // 更早 brought more above: what was being read stays where it was.
+  const above = f.older != null && turns.length > f.older;
+  if (above) f.older = null;
+  el.scrollTop = above ? top + el.scrollHeight - high : ask ? el.scrollTop + ask.getBoundingClientRect().top - el.getBoundingClientRect().top - 12 : atEnd ? el.scrollHeight : top;
 }
 function showScreen(f) { f.talk = false; render(); pollScreen(); }
 function drawScreen() {

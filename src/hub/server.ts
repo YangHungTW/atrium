@@ -5,7 +5,7 @@
 // Every agent runs as its vendor's own interactive CLI in a terminal of herdr-core (`hc`), the
 // runtime under the Herdr app: it shows up in the app's window, and what needs the user is
 // shown by the Atrium mod (herdr-app/ in this repository).
-import { turnsWith } from "./person.ts";
+import { keepOf, turnsWith } from "./person.ts";
 import { reportsOf } from "./reports.ts";
 import { Live } from "./live.ts";
 import { Push, checkSubscription, pushNew } from "./push.ts";
@@ -1103,7 +1103,7 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       if (req.method === "GET" && url.pathname.startsWith("/api/person/")) {
         const id = decodeURIComponent(url.pathname.slice(12)), s = hub.snapshot();
         if (!s.employees.some((e) => e.id === id)) return json(res, 404, { error: "they are not in the office any more" });
-        return jsonTagged(req, res, turnsWith(s, id));
+        return jsonTagged(req, res, turnsWith(s, id, keepOf(url.searchParams.get("turns"))));
       }
       if (req.method === "GET" && url.pathname.startsWith("/api/screen/")) return json(res, 200, await hub.screenOf(decodeURIComponent(url.pathname.slice(12))));
       // The user's accounts and services: what is connected, who may use it, and which of its tools are open.

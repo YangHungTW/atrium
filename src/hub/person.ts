@@ -18,10 +18,16 @@ export interface Turn {
   quiet?: true;
 }
 
-const KEEP = 40, HEAD = /^# (?:Instruction|Request) from the user[^\n]*\n/;
+const KEEP = 100, MOST = 1000, HEAD = /^# (?:Instruction|Request) from the user[^\n]*\n/;
 
-/** The last turns with `id`, oldest first; `more` when there were earlier ones. */
-export function turnsWith(s: Pick<Snapshot, "tasks" | "said">, id: string): { turns: Turn[]; more: boolean } {
+/** How many turns are given: as asked (`?turns=` of GET /api/person/<id>) when that is a whole number from 1 on, at most MOST; else KEEP. */
+export function keepOf(asked: unknown): number {
+  const n = Number(asked);
+  return Number.isInteger(n) && n >= 1 ? Math.min(n, MOST) : KEEP;
+}
+
+/** The last `keep` turns with `id`, oldest first; `more` when there were earlier ones. */
+export function turnsWith(s: Pick<Snapshot, "tasks" | "said">, id: string, keep = KEEP): { turns: Turn[]; more: boolean } {
   const all: Turn[] = [], answers = new Map<string, string>();
   for (const t of s.tasks) {
     if (t.assigneeId !== id || t.status === "cancelled") continue;
@@ -39,5 +45,5 @@ export function turnsWith(s: Pick<Snapshot, "tasks" | "said">, id: string): { tu
     all.push({ kind: w.fromUser ? "you" : "said", at: w.at, text: w.text });
   }
   all.sort((a, b) => a.at - b.at);
-  return { turns: all.slice(-KEEP), more: all.length > KEEP };
+  return { turns: all.slice(-keep), more: all.length > keep };
 }
