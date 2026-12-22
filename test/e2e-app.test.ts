@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { git } from "../src/hub/git.ts";
+import { MOVED } from "../src/hub/web/place.js";
 import { PAGE, PAGES, moved, office, browser, go, signIn, until, hasRead, readsAgain, sideBar, tabBar, floorOf, focusOf, rightOf, setRow, noSideways } from "./e2e.ts";
 
 test("/app in a real browser: what is pressed is done, and still so after the page is loaded again", async (t) => {
@@ -184,7 +185,10 @@ for (const PAGE of PAGES) test(`${PAGE}'s columns at each width: the front desk 
         assert.deepEqual(m.over, [], "nothing wider than its box");
         if (width < 1920) {
           // The person's card: the name (all of it, the chip too) ends before the time on its right begins.
-          const quiet = page.getByRole("button", { name: /^安靜：/ });
+          // (The offices where nobody works are folded: 安靜 on the old page, 待命中的辦公室 on the new one since its words follow the glossary.)
+          const quiet = page.getByRole("button", { name: /^(安靜|待命中的辦公室)：/ });
+          // On the new page, since "states": the name and the chip have a row of their own and the state is on the next (test/web-states.test.ts), and the lead's chip says 負責人.
+          const states = PAGE === "/app2" && MOVED.includes("states");
           if (await quiet.count()) await quiet.first().click();
           // A person on the floor: a button with a face (an image that says their state), their name, their role's chip and their time.
           const people = floorOf(page).getByRole("button").filter({ has: page.getByRole("img") });
@@ -192,12 +196,17 @@ for (const PAGE of PAGES) test(`${PAGE}'s columns at each width: the front desk 
           const cards = [];
           for (const p of await people.all()) {
             const right = (l: any) => l.evaluate((e: Element) => e.getBoundingClientRect().right);
-            const name = p.getByText(/Featherstonehaugh$/), chip = p.getByText("lead", { exact: true }), time = p.getByText(/^(待命|z\s)/);
-            cards.push({ name: await p.textContent(), right: Math.max(await right(name), await right(chip)), ro: await time.count() ? (await time.boundingBox())!.x : null, chip: (await chip.boundingBox())?.width ?? null });
+            const name = p.getByText(/Featherstonehaugh$/), chip = p.getByText(states ? "負責人" : "lead", { exact: true }), time = p.getByText(/^(待命|z\s)/);
+            const box = await time.count() ? (await time.boundingBox())! : null;
+            cards.push({ name: await p.textContent(), right: Math.max(await right(name), await right(chip)), ro: box ? box.x : null, chip: (await chip.boundingBox())?.width ?? null, card: await right(p), under: box ? box.y - (await name.boundingBox())!.y : null });
           }
           const lead = cards.find((c) => c.name!.includes("Bartholomew"))!;
           assert.ok(lead.ro !== null && lead.chip! > 20, `the lead shows its chip and its time: ${JSON.stringify(lead)}`);
-          for (const c of cards) if (c.ro !== null) assert.ok(c.right <= c.ro + 0.5, `${width}px: the name runs over the time by ${c.right - c.ro}px: ${JSON.stringify(c)}`);
+          // The name and the chip never run over what is beside them: the time on their right, or (the state being under them) the card's own edge.
+          for (const c of cards) if (c.ro !== null) {
+            if (states) assert.ok(c.right <= c.card + 0.5 && c.under! >= 12, `${width}px: the name and the chip stay inside the card, the state under them: ${JSON.stringify(c)}`);
+            else assert.ok(c.right <= c.ro + 0.5, `${width}px: the name runs over the time by ${c.right - c.ro}px: ${JSON.stringify(c)}`);
+          }
         }
         await page.context().close();
       });

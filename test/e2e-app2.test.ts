@@ -2,6 +2,9 @@
 // other browser tests, by what a person is told (test/e2e.ts): the frame carries the old page's names.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { officeTitles } from "./office-titles.ts";
+/** How each of the office's English titles begins, the longest first. */
+const STARTS = [...new Set(officeTitles().map((x) => x.start))].sort((a, b) => b.length - a.length);
 import { office, browser, signIn, go, hasRead, noSideways, sideBar, tabBar, floorOf, focusOf, rightOf } from "./e2e.ts";
 
 const WIDTHS = [[1440, 900, false], [390, 844, true]] as const;
@@ -18,7 +21,7 @@ const twoBar = (page: any) => page.getByRole("region", { name: "新舊畫面" })
 const notYet = (l: any, what: string) => l.getByRole("group", { name: `${what}還沒搬到新畫面` });
 const pathOf = (page: any) => { const u = new URL(page.url()); return u.pathname + u.hash; };
 /** 工作中 as it is drawn: its people and rooms (buttons), or the line that says nobody is there. */
-const onFloor = (page: any) => floorOf(page).getByRole("button").or(floorOf(page).getByText("大家都很安靜")).first();
+const onFloor = (page: any) => floorOf(page).getByRole("button").or(floorOf(page).getByText("大家都在待命")).first();
 const ground = (page: any) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
 test("/app2's frame at 1440 and 390: the ways around, the columns or the tabs, both themes, nothing sideways, no error; a tab not moved yet leads to the same place in the old page", async (t) => {
@@ -50,11 +53,52 @@ test("/app2's frame at 1440 and 390: the ways around, the columns or the tabs, b
             assert.ok(floor.x < focus.x && focus.x < right.x, JSON.stringify(boxes));
             assert.ok(focus.width > right.width && right.width > floor.width, `the front desk the widest, then 待辦, then 工作中: ${JSON.stringify(boxes.map((x) => x!.width))}`);
             assert.ok(Math.abs(floor.width - 288) <= 2 && Math.abs(right.width - 403) <= 2, "the old page's widths at 1440");
-            await focusOf(page).getByText("你和前台、各 lead").waitFor();
-            await rightOf(page).getByText("等你的事", { exact: true }).waitFor();
-            for (const what of ["待辦", "回報"]) assert.equal(await notYet(rightOf(page), what).getByRole("link", { name: "開舊畫面的這一頁" }).getAttribute("href"), `/app1#${what === "待辦" ? "needs" : "reports"}`);
+            await focusOf(page).getByText("你和前台、各負責人").waitFor();
+            await rightOf(page).getByText("待辦", { exact: true }).waitFor();
+            // 回報 is not moved yet and leads to its place in the old page; 待辦 is, and says nothing of the kind.
+            assert.equal(await notYet(rightOf(page), "回報").getByRole("link", { name: "開舊畫面的這一頁" }).getAttribute("href"), "/app1#reports");
+            assert.equal(await notYet(rightOf(page), "待辦").count(), 0);
           }
           assert.ok(await noSideways(page), "no sideways scroll");
+
+          // 待辦: wide at the right, a phone in its tab. The three refused commands and Kai's branch are the user's to decide, so all four are
+          // in 要你決定 and counted; nothing only tells, so that part is not drawn. Allowing and landing are not on this page yet: each card says
+          // so in sight, without unfolding, with the way to the old page, and has no button that answers.
+          if (phone) await bar.getByRole("button", { name: /^待辦/ }).click();
+          const todo = (phone ? floorOf(page) : rightOf(page)).getByRole("region", { name: "要你決定" });
+          await todo.waitFor();
+          assert.equal(await todo.getByText("要你決定", { exact: true }).locator("..").innerText().then((x: string) => x.replace(/\s+/g, " ")), "要你決定 4");
+          assert.equal(await page.getByRole("region", { name: "讓你知道" }).count(), 0);
+          const cards = todo.getByRole("article");
+          assert.equal(await cards.count(), 4);
+          assert.deepEqual((await cards.evaluateAll((all: Element[]) => all.map((a) => a.getAttribute("aria-label")))).sort(), ["合併 Kai 的工作：Kai's old idea", "市場 被擋下：curl, jq", "市場 被擋下：shell", "市場 被擋下：讀取 reports"].sort());
+          for (let i = 0; i < 4; i++) {
+            const card = cards.nth(i), note = card.getByRole("note"), old = card.getByRole("link", { name: "到舊畫面處理" });
+            assert.equal(await note.innerText(), "合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。");
+            assert.ok(await note.isVisible() && await old.isVisible());
+            assert.equal(await old.getAttribute("href"), "/app1#needs");
+            assert.ok((await old.boundingBox())!.height >= 44, "a finger's height");
+            assert.deepEqual((await card.getByRole("button").allInnerTexts()).filter((x: string) => x !== "看全部"), [], "no button that answers or puts aside");
+          }
+          // The first card's note and its way to the old page are on the screen as the page opens.
+          for (const l of [cards.first().getByRole("note"), cards.first().getByRole("link", { name: "到舊畫面處理" })]) {
+            const box = (await l.boundingBox())!;
+            assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height, `in sight: ${JSON.stringify(box)}`);
+          }
+          // Long words are folded: all of them on a press, folded again on another; the note stays outside the fold.
+          const long = todo.getByRole("article", { name: "市場 被擋下：shell" }), more = long.getByRole("button", { name: "看全部" }), words = () => long.locator(".need-text").innerText();
+          const folded = await words();
+          assert.ok(folded.endsWith("…") && folded.split("\n").length <= 4, folded);
+          assert.equal(await more.getAttribute("aria-expanded"), "false");
+          await more.click();
+          await long.getByRole("button", { name: "收起" }).waitFor();
+          const whole = await words();
+          assert.ok(whole.length > folded.length && whole.includes('grep -rl "半碼" /etc') && !whole.includes('回答 "'), whole);
+          await long.getByRole("note").waitFor();
+          await long.getByRole("button", { name: "收起" }).click();
+          assert.equal(await words(), folded);
+          assert.equal(await long.getByRole("button", { name: "看全部" }).getAttribute("aria-expanded"), "false");
+          assert.ok(await noSideways(page), "no sideways scroll in 待辦");
 
           // Another tab: shown at once, marked, in the address; not moved yet, it says so in sight and leads to the old page's same place.
           await bar.getByRole("button", { name: "計畫", exact: true }).click();
@@ -240,7 +284,10 @@ test("/app2 when its program is slow or does not load: after a few seconds a lin
           // The rest of the page is as it was: the row above, the bar with the tab marked, and wide the other columns' parts.
           await twoBar(page).getByText("這是新畫面（改寫中）").waitFor();
           assert.equal(await bar.locator('[aria-current="page"]').innerText().then((x: string) => x.trim()), "計畫");
-          if (!phone) for (const what of ["待辦", "回報"]) await notYet(rightOf(page), what).waitFor();
+          if (!phone) {
+            await notYet(rightOf(page), "回報").waitFor();
+            await rightOf(page).getByRole("region", { name: "要你決定" }).or(rightOf(page).getByText("沒有要你決定的事")).first().waitFor();
+          }
           assert.ok(await noSideways(page));
           // And goes on working: another tab is drawn, and the broken one says so again when gone back to.
           await bar.getByRole("button", { name: "文件", exact: true }).click();
@@ -293,13 +340,21 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           };
           await floorOf(page).getByRole("button", { name: /Sora/ }).waitFor();
           const [was, now] = [await people(old), await people(page)];
-          assert.deepEqual(now, was, "the same as the old page");
+          // The same people, faces and badges as the old page. How a state is said is this page's own since "states" (test/web-states.test.ts): a sign and a word, and the glossary's words for the board's.
+          // Put back in the old page's words, each person reads on this page as on the old one, to the letter: the state the face says, all the card says, the face, the badge.
+          const asOld = (x: string) => x.replace(/ 負責人( |$)/, " lead$1").replace(/ – 待命/g, " 待命").replace("◠ 工作中 m:ss 盤點庫存", "m:ss › 盤點庫存");
+          const likeOld = (all: typeof now) => all.map((x) => ({ ...x, says: asOld(x.says) }));
+          assert.notDeepEqual(now, was);
+          assert.deepEqual(likeOld(now), was, "the same people as the old page");
+          assert.deepEqual(was.find((x) => x.says.includes("Mio")), { state: "待命", says: "C Mio lead 待命", face: true, badge: "C" }, "the old page is as it was");
           assert.ok(now.length >= 2 && now.every((x) => x.face), JSON.stringify(now));
-          assert.deepEqual(now.find((x) => x.says.includes("Sora")), { state: "工作中", says: "C Sora 開發 · 臨時 m:ss › 盤點庫存", face: true, badge: "C" });
-          assert.deepEqual(now.find((x) => x.says.includes("Mio")), { state: "待命", says: "C Mio lead 待命", face: true, badge: "C" });
+          assert.deepEqual(now.find((x) => x.says.includes("Sora")), { state: "工作中", says: "C Sora 開發 · 臨時 ◠ 工作中 m:ss 盤點庫存", face: true, badge: "C" });
+          assert.deepEqual(now.find((x) => x.says.includes("Mio")), { state: "待命", says: "C Mio 負責人 – 待命", face: true, badge: "C" });
           // The rest of the floor too: the rooms, their names and what they say (and wide, the title with how many work and the platforms).
           const floorText = (p: any) => floorOf(p).innerText().then((x: string) => x.replace(/\d+:\d\d/g, "m:ss").replace(/\s+/g, " ").trim());
-          assert.equal(await floorText(page), await floorText(old));
+          // The rest is the old page's to the letter: with this page's own words for the people put back to the old page's, the two floors read the same.
+          assert.notEqual(await floorText(page), await floorText(old));
+          assert.equal(asOld(await floorText(page)), await floorText(old));
           if (!phone) assert.match(await floorText(page), /^工作中 LIVE 1 運作 1 等你 C ?Claude Code G ?Antigravity π ?Pi /);
           // A phone has no title on the floor: how many work and how many things wait are beside the page's name at the top, as on the old page.
           // (That row has no name or role of its own on either page: it is found as what holds the page's name.)
@@ -334,7 +389,8 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           // And the old page, loaded again, says the same of the new state.
           await old.reload(); await hasRead(old);
           await floorOf(old).getByRole("button", { name: new RegExp(name) }).waitFor();
-          assert.deepEqual(await people(page), await people(old));
+          assert.deepEqual(likeOld(await people(page)), await people(old));
+          assert.equal((await people(page)).length, now.length + 1);
 
           // A person pressed: their conversation (test/e2e-talk.test.ts), and under it, in sight, the button that speaks to them (test/e2e-say.test.ts); closed, the floor is as it was.
           await floorOf(page).getByRole("button", { name: /Mio/ }).click();
@@ -347,6 +403,82 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           await focusOf(page).getByRole("button", { name: "關閉" }).click();
           await panel.getByRole("log", { name: "Mio 的對話" }).waitFor({ state: "detached" });
           await floorOf(page).getByRole("button", { name: /Mio/ }).click({ trial: true });
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2's 工作中, a person's state (1440 and 390): five states each said by a sign and a word, the face named by the word; no \"lead\", no \"檢查 #\" and no English title of the office's on the page", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ noKai: true });
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!, hire = (name: string, role = "worker") => o.hub.hire({ platform: "claude", role: role as never, name, office: shop.id, cwd: o.shop });
+    const lena = await hire("Lena", "manager"), wim = await hire("Wim"), kai = await hire("Kai"), mika = await hire("Mika"), erin = await hire("Erin"), otto = await hire("Otto"), vera = await hire("Vera"), hugo = await hire("Hugo");
+    await hire("Ida"); // free, and stays so
+    o.hub.askManager(lena.id, "要不要換供應商？");
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await open(b, o, width, height, { phone });
+        try {
+          // What the hub says, with each of them put in a state of their own: the hub's words for it, as its own tests make them.
+          const at = Date.now();
+          await ctx.route(/\/api\/state(\?|$)/, async (r: any) => {
+            const res = await r.fetch(), state = await res.json(), set = (id: string, more: object) => Object.assign(state.employees.find((x: any) => x.id === id), more);
+            set(lena.id, { status: "working", currentTaskId: "t-lena" }); set(wim.id, { status: "working", currentTaskId: "t-wim" }); set(kai.id, { status: "working", currentTaskId: "t-kai" });
+            set(mika.id, { status: "waiting", currentTaskId: "t-mika" }); set(erin.id, { status: "error" }); set(otto.id, { status: "offline" }); set(vera.id, { status: "idle", currentTaskId: "t-vera" });
+            const task = (id: string, title: string, who: string, more: object = {}) => ({ id, title, status: "running", assigneeId: who, officeId: shop.id, createdAt: at - 65_000, updatedAt: at - 65_000, ...more });
+            state.tasks.push(task("t-lena", "Plan finished: 看一下庫存", lena.id), task("t-wim", "Message from Lena", wim.id), task("t-kai", "看一遍盤點腳本", kai.id, { planId: "p-x", itemId: "i2" }), task("t-mika", "Question from Kai", mika.id), task("t-vera", "寫週報", vera.id));
+            state.plans.push({ id: "p-x", officeId: shop.id, title: "每週盤點", status: "running", updatedAt: at, items: [{ id: "i1", to: "Wim", kind: "work", status: "done" }, { id: "i2", to: "Kai", kind: "check", status: "running", taskId: "t-kai" }] });
+            await r.fulfill({ response: res, json: state });
+          });
+          await ctx.route(/\/api\/needs(\?|$)/, async (r: any) => {
+            const res = await r.fetch(), body = await res.json();
+            body.needs.push({ id: `waiting:${mika.id}:${at - 65_000}`, kind: "waiting", title: "Mika 在等你選", text: "要執行 npm test 嗎？", options: ["Yes", "No"], office: "Shop", since: at - 65_000 },
+              { id: `held:${hugo.id}:t9:office`, kind: "held", title: "Hugo 的工作沒有開始", text: "Atrium：Hugo 的工作已經排隊，因為同時進行的工作到了上限（整個 office 同時最多 6 個）。", options: [], office: "Shop" });
+            await r.fulfill({ response: res, json: body });
+          });
+          await go(page, `${o.url}/app2#board`);
+          await hasRead(page);
+          await floorOf(page).getByRole("button", { name: /Hugo/ }).waitFor();
+          const said: Record<string, { face: string | null; says: string }> = {};
+          for (const one of await floorOf(page).getByRole("button").filter({ has: page.getByRole("img") }).all()) {
+            const says = (await one.innerText()).replace(/\d+:\d\d/, "m:ss").replace(/\s+/g, " ").trim().replace(/^C /, "");
+            said[says.split(" ")[0]] = { face: await one.getByRole("img").getAttribute("aria-label"), says };
+          }
+          assert.deepEqual(said, {
+            Lena: { face: "工作中", says: "Lena 負責人 ◠ 工作中 m:ss 計畫做完了：看一下庫存" },
+            Mika: { face: "等你", says: "Mika 開發 · 臨時 ? 等你 m:ss Mika 等你選：要執行 npm test 嗎？" },
+            Erin: { face: "出問題", says: "Erin ! 出問題 終端機出錯停住了。點開看對話，或到舊畫面重新啟動。" },
+            Hugo: { face: "出問題", says: "Hugo ! 出問題 Hugo 的工作還沒開始：同時最多 6 位在工作" },
+            Kai: { face: "工作中", says: "Kai 驗收 #2 ◠ 工作中 m:ss 看一遍盤點腳本" },
+            Wim: { face: "工作中", says: "Wim 開發 · 臨時 ◠ 工作中 m:ss Lena 的訊息" },
+            Vera: { face: "工作中", says: "Vera 開發 · 臨時 ◠ 工作中 m:ss 辦公室驗證中：驗證、整合交出的工作" },
+            Ida: { face: "待命", says: "Ida – 待命" },
+            Otto: { face: "離線", says: "Otto × 離線" },
+          });
+          // The whole of 工作中, and (wide) what is beside it: nothing of the board's own words, no English title of the office's.
+          const floor = await floorOf(page).innerText();
+          for (const text of [floor, phone ? "" : await page.locator("body").innerText()]) {
+            assert.doesNotMatch(text, /\blead\b/i);
+            assert.doesNotMatch(text, /檢查 #|測試中/);
+            // No title of the office's own is left in English: how each begins is read out of the office's source (test/office-titles.ts).
+            assert.ok(STARTS.length >= 15, STARTS.join(" | "));
+            assert.doesNotMatch(text, new RegExp(`(^|[\\s›])(${STARTS.join("|")})(?![A-Za-z])`, "m"));
+          }
+          // The sign is for the eye: each state's is another character, and it is not read out (the word is).
+          const signs = await floorOf(page).locator(".st-sign").evaluateAll((all: Element[]) => all.map((e) => [e.textContent, e.getAttribute("aria-hidden"), getComputedStyle(e).animationName]));
+          assert.deepEqual([...new Set(signs.map((s) => s[0]))].sort(), ["!", "?", "×", "–", "◠"].sort());
+          assert.ok(signs.every((s) => s[1] === "true"));
+          // 工作中's sign turns, and no other does.
+          assert.ok(signs.every((s) => (s[0] === "◠") === (s[2] !== "none")), JSON.stringify(signs));
+          // The line under a name does not push the page sideways, however long the card's title.
+          assert.ok(await noSideways(page), "no sideways scroll");
+          // Loaded again: the same.
+          await page.reload(); await hasRead(page);
+          await floorOf(page).getByRole("button", { name: /Hugo/ }).getByText("出問題").waitFor();
           assert.deepEqual(errors, []);
         } finally { await ctx.close(); }
       });

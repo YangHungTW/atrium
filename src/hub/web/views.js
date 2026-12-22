@@ -2,5 +2,6 @@
 // moved by adding its component here and its tab to MOVED (place.js); until then it says it is not yet.
 import { Board } from "./board.js";
 import { Talk } from "./talk.js";
+import { Needs } from "./needs.js";
 
-export const VIEWS = { board: Board, talk: Talk };
+export const VIEWS = { board: Board, talk: Talk, needs: Needs };

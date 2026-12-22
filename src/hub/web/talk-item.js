@@ -9,9 +9,9 @@ import { html, memo } from "./lib.js";
 /** What the office sent in, by its kind, in the user's words. */
 export const OFFICE = { task: "交辦", meeting: "會議", results: "會議結果", report: "回報", question: "提問", message: "同事訊息", answer: "回答", request: "使用者的要求", reply: "回覆", continue: "接著做", other: "辦公室訊息" };
 /** The office's messages that have no kind of their own (the hub says "other" and gives the heading as the title): by how the heading begins. */
-export const HEADINGS = [["Routine", "例行工作"], ["Briefing", "行前說明"], ["Handover", "交接"], ["Plan rejected by the user", "計畫被退回"], ["Review before it is landed", "合併前檢查"], ["Not passed on", "沒有轉交"], ["The user on the stuck plan", "使用者談卡住的計畫"], ["The user on the document", "使用者談文件"], ["Yours", "你的工作"]];
+export const HEADINGS = [["Routine", "例行工作"], ["Briefing", "行前說明"], ["Handover", "交接"], ["Plan rejected by the user", "計畫被退回"], ["Review before it is landed", "合併前審查"], ["Not passed on", "沒有轉交"], ["The user on the stuck plan", "使用者談卡住的計畫"], ["The user on the document", "使用者談文件"], ["Yours", "你的工作"]];
 /** Headings of the hub as it was before (a record is kept longer than a version of the hub). */
-const WAS = [["Gate passed", "檢查通過"], ["Gate failed", "檢查沒過"]];
+const WAS = [["Gate passed", "關卡通過"], ["Gate failed", "關卡沒過"]];
 /** What an office message is called, and its title: a heading known here is said in Chinese and taken off the title. */
 export function officeName(item) {
   const head = item.what === "other" && item.title ? [...HEADINGS, ...WAS].find(([en]) => item.title === en || item.title.startsWith(`${en}: `)) : null;

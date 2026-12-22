@@ -77,6 +77,8 @@ export function App({ office, views }) {
     setMark({ who: found.employeeId, item: found.item });
     return true;
   };
-  const on = { ...twoOn, go: (tab) => { setWho(null); setMark(null); go(tab); }, reload, retry: () => void office.retry(), person: (m) => { setWho(m.id); setMark(null); }, closePerson: () => { setWho(null); setMark(null); }, jump };
+  // To a card from a person's panel: wide, 待辦 is beside the panel; narrower it is a tab of its own, under the panel, which closes.
+  const toNeed = () => { if (!wide) { setWho(null); setMark(null); } };
+  const on = { ...twoOn, toNeed, needs: () => void office.load(["needs"]), go: (tab) => { setWho(null); setMark(null); go(tab); }, reload, retry: () => void office.retry(), person: (m) => { setWho(m.id); setMark(null); }, closePerson: () => { setWho(null); setMark(null); }, jump };
   return html`<${Shell} tab=${tabOf(at)} at=${at} wide=${wide} phone=${phone} office=${read} board=${board} person=${person} mark=${mark} now=${useNow()} two=${two} on=${on} views=${views} />`;
 }

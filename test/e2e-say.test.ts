@@ -196,7 +196,7 @@ test("/app2, what was said (1440 and 390): it waits at the end of the conversati
           await person(page, o, "/app2", "Sora");
           const text = `先數第 ${++n} 排`, row = waiting(page, "Sora");
           await send(page, "Sora", text);
-          await row.getByText("hub 收下了，還沒進對話").waitFor();
+          await row.getByText("辦公室收下了，還沒進對話").waitFor();
           assert.match(await row.innerText(), new RegExp(text));
           assert.equal(await boxOf(page, "Sora").inputValue(), "");
           assert.equal(saidTo(o, sora.id).filter((x) => x === text).length, 1);
@@ -265,7 +265,7 @@ test("/app2, what was said (1440 and 390): it waits at the end of the conversati
           assert.equal(saidTo(o, sora.id).includes(text), false, "the hub took nothing");
           await page.unroute("**/api/say");
           await row.getByRole("button", { name: "重送" }).click();
-          await row.getByText("hub 收下了，還沒進對話").waitFor();
+          await row.getByText("辦公室收下了，還沒進對話").waitFor();
           await roundTrip(page);
           assert.equal(saidTo(o, sora.id).filter((x) => x === text).length, 1, "sent once");
           assert.ok(await noSideways(page));
@@ -391,7 +391,7 @@ test("/app2, what was said (1440 and 390): it waits at the end of the conversati
           await person(page, o, "/app2", "Sora");
           const text = `最後一句 ${++n}`;
           await send(page, "Sora", text);
-          await waiting(page, "Sora").getByText("hub 收下了，還沒進對話").waitFor();
+          await waiting(page, "Sora").getByText("辦公室收下了，還沒進對話").waitFor();
           rec.add(rec.line("user", text));
           await waiting(page, "Sora").waitFor({ state: "detached", timeout: 5_000 });
           await focusOf(page).getByRole("button", { name: "關閉" }).click();

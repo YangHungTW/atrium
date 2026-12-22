@@ -70,7 +70,7 @@ export class TalkStore {
           }
         }
         this.#set(patch);
-      } catch { this.#set({ error: "連不到 hub" }); }
+      } catch { this.#set({ error: "連不到 Atrium" }); }
     })().finally(() => { this.#asking = null; }));
   }
 
@@ -167,7 +167,7 @@ export class TalkStore {
       if (!r.ok) throw new Error();
       const p = await r.json();
       put({ open: true, text: String(p.text ?? ""), cut: p.cut || 0 });
-    } catch { put({ open: true, error: "連不到 hub，再按一次" }); }
+    } catch { put({ open: true, error: "連不到 Atrium，再按一次" }); }
   }
 
   /**

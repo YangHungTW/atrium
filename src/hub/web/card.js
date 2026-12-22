@@ -63,7 +63,7 @@ export function linkOf(item, card) {
 /** Whom a question asked with ask_manager went to, when the hub says: the user, or the lead by name. Undefined: not said (as before). */
 const askedOf = (item) => (item.name !== `${OFFICE_TOOL}ask_manager` ? undefined : item.asked === "user" ? YOU : item.asked === "manager" ? (typeof item.to === "string" && item.to) || LEAD : undefined);
 /** What a card says when its message turned out to be in the very conversation it is in: there is nowhere else to go. */
-export const whyHere = (name) => `這一則沒有送到別人的對話：hub 查到的是 ${name} 自己的對話，所以沒有跳過去。`;
+export const whyHere = (name) => `這一則沒有送到別人的對話：辦公室查到的是 ${name} 自己的對話，所以沒有跳過去。`;
 /**
  * What a card says when its message was found but cannot be gone to: null when `jump` went there. `found`: what the hub answered
  * ({ employeeId, name, item }); `here`: whose conversation the card is in; `name`: whom the card says it is for.
@@ -77,8 +77,8 @@ export function whyNoLink(status, error, name) {
   if (status === 401) return "這個瀏覽器還沒有登入，所以查不到這一則在哪裡。先登入，再回來按一次。";
   // A hub from before this question has no such address: it takes "talk" for a person, and says they are gone.
   if (status === 404 && typeof error === "string" && error.startsWith("no message with that number")) return `在 ${name} 的對話裡找不到（可能太舊或還沒送到）`;
-  if (status === 404 || status === 400) return "hub 更新後還沒有重開，所以還不能跳過去。重開 hub 之後再按一次。";
-  return status ? `hub 回了 ${status}，沒有跳過去。再按一次。` : "連不到 hub，沒有跳過去。再按一次。";
+  if (status === 404 || status === 400) return "Atrium 更新後還沒有重開，所以還不能跳過去。重開 Atrium 之後再按一次。";
+  return status ? `Atrium 回了 ${status}，沒有跳過去。再按一次。` : "連不到 Atrium，沒有跳過去。再按一次。";
 }
 
 /**

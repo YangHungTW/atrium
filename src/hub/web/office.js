@@ -42,7 +42,7 @@ export class Office {
         }
         Object.assign(patch, { error: null, signIn: false, lastOk: Date.now() });
         if (this.#now.signIn) this.#listen(); // signed in again: the line of changes is taken up again
-      } catch { patch.error = "連不到 hub"; }
+      } catch { patch.error = "連不到 Atrium"; }
       this.#set(patch);
     })().finally(() => { if (this.#loading === run) this.#loading = null; });
     this.#loading = run;

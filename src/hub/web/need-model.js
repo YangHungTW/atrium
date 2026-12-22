@@ -1,0 +1,279 @@
+// How one thing that waits on the user is read: which of its looks it has, whether it is the user's to
+// decide, its title, its words and its buttons. Read from one card of GET /api/needs (src/hub/needs.ts,
+// Need) and nothing else. Nothing is drawn here.
+//
+// The office writes a card for where only text goes (a chat): its words end with what to answer. A page
+// has buttons for that, so those sentences are left out here and every other word is kept as it is.
+// A title, an office's name and a card's words are text and only text: nothing in them is read as markup.
+
+/** The looks a card has that is the user's to decide: nothing goes on until they act. */
+export const DECIDE = ["plan", "land-ready", "land-outdated", "land-clash", "stuck", "pr-ready", "pr-stuck", "question", "waiting-choice", "waiting-terminal",
+  "referral", "refused", "branch-ready", "branch-failed", "branch-clash", "setup", "doc"];
+/** The looks of one that only tells: it goes on by itself, or there is nothing to do about it now. */
+export const TELL = ["land-empty", "land-resolving", "branch-resolving", "branch-judging", "branch-verifying", "held"];
+export const SHAPES = [...DECIDE, ...TELL];
+
+/** How much of a title, a name or a button's word is looked at and shown. */
+export const TITLE_MAX = 200, NAME_MAX = 60, FIRST_MAX = 60, OPTION_MAX = 120;
+
+const str = (v) => (typeof v === "string" ? v : "");
+const optionsOf = (n) => (Array.isArray(n?.options) ? n.options.filter((o) => typeof o === "string") : []);
+
+/** Words on one line: every run of line breaks, spaces and characters that are none to read is one space; `max` at most, "…" where cut. */
+export function line(s, max = TITLE_MAX) {
+  // Four times what is kept is enough to find it in: a run of spaces is not looked through to its end.
+  const t = str(s).slice(0, max * 4).replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
+/** Whether the card stays where it is until the user acts on it. The same as decides() of src/hub/waiting.ts: the test holds the two together. */
+export function decides(n) {
+  const options = optionsOf(n);
+  if (n?.kind === "held") return false;
+  if (n?.kind === "land") return options.length > 0;
+  if (n?.kind === "branch") return options.some((o) => o === "land" || o === "send back" || o === "resolve");
+  return true;
+}
+
+const begins = (title, ...heads) => heads.some((h) => title.startsWith(h));
+
+/**
+ * Which look the card has, one of SHAPES; null for a kind this page does not know. Told from its kind, the answers it
+ * offers, how a pull request's id ends, and (where the office offers no answer) how its title begins, in either language.
+ */
+export function shapeOf(n) {
+  const kind = n?.kind, options = optionsOf(n), has = (o) => options.includes(o), title = str(n?.title).slice(0, 40);
+  switch (kind) {
+    case "plan": case "stuck": case "question": case "referral": case "refused": case "setup": case "doc": case "held": return kind;
+    case "waiting": return options.length ? "waiting-choice" : "waiting-terminal";
+    case "pr": {
+      const id = str(n.id).slice(-40);
+      if (id.endsWith(":ready")) return "pr-ready";
+      if (/:stuck(:\d{1,9})?$/.test(id)) return "pr-stuck";
+      return has("merge") ? "pr-ready" : "pr-stuck";
+    }
+    case "land":
+      if (!options.length) return begins(title, "解衝突中", "Resolving") ? "land-resolving" : "land-empty";
+      return has("resolve") ? "land-clash" : has("rerun gate") ? "land-outdated" : "land-ready";
+    case "branch":
+      if (has("resolve")) return "branch-clash";
+      if (has("send back")) return "branch-failed";
+      if (has("land")) return "branch-ready";
+      if (has("land anyway") || begins(title, "驗證中", "Being verified")) return "branch-verifying";
+      return begins(title, "解衝突中", "Resolving") ? "branch-resolving" : "branch-judging";
+    default: return null;
+  }
+}
+
+/** A card of a kind whose buttons are not on this page yet (allowing, landing, a pull request): the user's to decide, and decided on the old page. */
+export function gated(n) {
+  return (n?.kind === "refused" || n?.kind === "land" || n?.kind === "branch" || n?.kind === "pr") && decides(n);
+}
+
+/** What stands after one of the beginnings the office gives a title, or null. */
+function after(title, ...heads) {
+  for (const h of heads) if (title.startsWith(h)) return title.slice(h.length);
+  return null;
+}
+/** A title that is a name and then fixed words ("Kai 提問"): the name, or null. */
+function before(title, ...tails) {
+  for (const t of tails) if (title.endsWith(t) && title.length > t.length) return title.slice(0, -t.length);
+  return null;
+}
+/** "Sora's work: fix" as the office writes it in English, in the page's words. */
+const work = (rest) => rest.replace(/^(.{1,80}?)'s work(?=: |$)/, "$1 的工作").replace(/^(.{1,80}? 的工作): /, "$1：");
+/** Who asks, before "問你": a name stands apart from it, nobody named does not. */
+const asker = (name) => (/^(有位 agent|an agent)$/.test(name) ? "有位同事" : `${name} `);
+/** The first line of a card's words, for a title. */
+const first = (n) => line(str(n?.text).slice(0, 4000).split("\n").find((l) => l.trim()) ?? "", FIRST_MAX);
+const withRest = (head, rest) => (rest ? `${head}：${rest}` : head);
+
+/**
+ * The card's title in the page's words, on one line. Put together from the office's title (either language) and, for a
+ * question, a pick and a document, the first line of its words. A title that is not known is the office's own.
+ */
+export function titleOf(n, now = Date.now()) {
+  const title = line(n?.title), office = line(n?.office, NAME_MAX), shape = shapeOf(n);
+  let rest, name;
+  switch (shape) {
+    case "plan": if ((rest = after(title, "核准計畫：", "Approve plan: ")) !== null) return `核准計畫：${rest}`; break;
+    case "land-ready": if ((rest = after(title, "合併計畫：", "Land plan: ")) !== null) return `可以合併：${rest}`; break;
+    case "land-outdated": if ((rest = after(title, "關卡要重跑才能合併：", "Run the gate again to land: ")) !== null) return `要重跑關卡才能合併：${rest}`; break;
+    case "land-clash": if ((rest = after(title, "合併不了計畫：", "Cannot land plan: ")) !== null) return `合併不了，和你的專案資料夾衝突：${rest}`; break;
+    case "land-empty": if ((rest = after(title, "沒有東西可以合併：", "Nothing to land: ")) !== null) return `計畫做完了，沒有改動要合併：${rest}`; break;
+    case "land-resolving": if ((rest = after(title, "解衝突中：", "Resolving: ")) !== null) return `團隊正在解衝突：${rest}`; break;
+    case "stuck": if ((rest = after(title, "卡住：", "Stuck: ")) !== null) return `計畫卡住：${rest}`; break;
+    case "pr-ready": if ((rest = after(title, "合併 PR：", "Merge pull request: ")) !== null) return `PR 可以合併：${rest}`; break;
+    case "pr-stuck": if ((rest = after(title, "PR 需要你：", "Pull request needs you: ")) !== null) return `PR 卡住，要你看：${rest}`; break;
+    case "question": if ((name = before(title, " 提問", " asks")) !== null) return withRest(`${asker(name)}問你`, first(n)); break;
+    case "waiting-choice": if ((name = before(title, " 在等你選", " waits for your pick")) !== null) return withRest(`${name} 等你選`, first(n)); break;
+    case "waiting-terminal":
+      if ((name = before(title, " 在終端機裡等你", " waits in its terminal")) !== null) {
+        const min = Number.isFinite(n.since) && Number.isFinite(now) ? Math.max(1, Math.round((now - n.since) / 60_000)) : 0;
+        return min ? `${name} 在終端機等你 ${min} 分鐘了` : `${name} 在終端機等你`;
+      }
+      break;
+    case "referral":
+      if ((rest = after(title, "轉交給 ", "Pass on to ")) !== null) return `${office || "有間辦公室"} 想轉交給 ${rest.replace(": ", "：")}`;
+      if ((rest = after(title, "回覆給 ", "Answer to ")) !== null) return `${office || "有間辦公室"} 回答 ${rest.replace(": ", "：")}`;
+      break;
+    case "refused": if ((rest = after(title, `${office} 被擋：`, `${office} was refused: `)) !== null) return `${office} 被擋下：${rest}`; break;
+    case "branch-ready": if ((rest = after(title, "合併 ", "Land ")) !== null) return `合併 ${work(rest)}`; break;
+    case "branch-failed": if ((rest = after(title, "沒通過：", "Not passed: ")) !== null) return `沒通過：${work(rest)}`; break;
+    case "branch-clash": if ((rest = after(title, "合併不了 ", "Cannot land ")) !== null) return `合併不了 ${work(rest)}`; break;
+    case "branch-resolving": if ((rest = after(title, "解衝突中：", "Resolving: ")) !== null) return `團隊正在解衝突：${work(rest)}`; break;
+    case "branch-judging": if ((rest = after(title, "團隊判斷中：", "Being judged: ")) !== null) return `團隊正在判斷 ${work(rest)}`; break;
+    case "branch-verifying": if ((rest = after(title, "驗證中：", "Being verified: ")) !== null) return `辦公室正在驗證 ${work(rest)}`; break;
+    case "setup":
+      if ((name = before(title, " 沒有專案", " has no projects")) !== null) {
+        // Who leads it is in the card's first words only: "Kai 負責 Shop，…".
+        const text = str(n.text).slice(0, 400), lead = [` 負責 ${name}，`, ` manages ${name}, `].map((m) => text.indexOf(m)).find((i) => i > 0);
+        return lead && lead <= NAME_MAX ? `${name} 還沒有專案，${line(text.slice(0, lead), NAME_MAX)} 沒辦法做事` : `${name} 還沒有專案`;
+      }
+      break;
+    case "doc":
+      if ((rest = after(title, "看文件：", "Look at: ")) !== null) {
+        const text = str(n.text).slice(0, 400).split("\n")[0], by = before(text, " 請你看這份文件。", " asks you to look at this document.");
+        return by !== null && by.length <= NAME_MAX ? `${by} 請你看文件：${rest}` : `請你看文件：${rest}`;
+      }
+      break;
+    case "held":
+      if ((name = before(title, " 的工作沒有開始", "'s work has not started")) !== null) {
+        const limit = /同時最多 (\d{1,6}) 個|at most (\d{1,6}) at once/.exec(str(n.text).slice(0, 4000));
+        return limit ? `${name} 的工作還沒開始：同時最多 ${limit[1] ?? limit[2]} 位在工作` : `${name} 的工作還沒開始`;
+      }
+      break;
+  }
+  return title;
+}
+
+/** Who waits in their terminal (a card of kind waiting): their name from the office's title, and their id from the card's; "" where it is not said. */
+export function waiterOf(n) {
+  const title = line(n?.title), id = str(n?.id).slice(0, 400), from = id.indexOf(":"), to = id.lastIndexOf(":");
+  return { name: before(title, " 在終端機裡等你", " waits in its terminal", " 在等你選", " waits for your pick") ?? "", id: n?.kind === "waiting" && to > from ? id.slice(from + 1, to) : "" };
+}
+
+// ---- the card's words ---------------------------------------------------------------------
+
+/** What the office says after "answer this": it means nothing where the answer is a button. Left out only when the sentence before it was. */
+const AFTER_ANSWER = [/其他任何文字都會交給主管，當成你對這個計畫的指示。/, /Anything else goes to the manager as your word on what to do with it\./, /Or "land anyway"\./];
+/** A sentence that begins with what to answer, in a line of the office's own: to its full stop. A dot inside an address or a rule ends none. */
+const ANSWER_ZH = /(^|。)回答 "[^。]*。/g, ANSWER_EN = /(^|\. )Answer "(?:[^.]|\.(?! |$))*\.(?: |$)/g;
+/** "press 解衝突 (or answer "resolve")": the button stays said, the word to answer goes. */
+const OR_ANSWER = /（或回答 "[^"（）\n]{1,40}"）/;
+
+/** One line of the office's own without its sentences on what to answer. */
+function unasked(l) {
+  let s = l.replace(OR_ANSWER, "");
+  const cut = s.replace(ANSWER_ZH, "$1").replace(ANSWER_EN, "$1");
+  if (cut !== s) { s = cut; for (const more of AFTER_ANSWER) s = s.replace(more, ""); }
+  return s === l ? l : s.trim();
+}
+/** Words without the line breaks they end with. */
+function unended(s) {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === "\n") end--;
+  return end === s.length ? s : s.slice(0, end);
+}
+/** The office's words with their last line read by unasked(): the one line where it says what to answer. A line that is left empty goes, with the empty lines before it. */
+function lastUnasked(text) {
+  const at = text.lastIndexOf("\n"), last = text.slice(at + 1), said = unasked(last);
+  if (said === last) return text;
+  return said ? text.slice(0, at + 1) + said : unended(text.slice(0, Math.max(0, at)));
+}
+
+/** The kinds whose words are the office's own and end with what to answer. A question's, a pick's and a document's are somebody's words: never touched. */
+const OFFICE_WORDS = new Set(["plan", "land", "stuck", "pr", "refused", "branch"]);
+
+/**
+ * The card's words for a page: the office's, without the sentences that say what to answer where only text goes and,
+ * on a plan, without the first line that asks what the title asks already. Every other line is as the office wrote it.
+ * A referral is its request, whole, between the office's words before and after it.
+ */
+export function textOf(n) {
+  const text = str(n?.text), kind = n?.kind;
+  if (kind === "referral") {
+    const around = Array.isArray(n.around) ? n.around.map(str) : null;
+    if (typeof n.body === "string" && around?.length === 2) return [around[0], n.body, lastUnasked(around[1])].filter(Boolean).join("\n\n");
+    // An office that gives the card in one: what to answer is its last line, or the one before why it waits.
+    const at = text.lastIndexOf("\n");
+    return at > 0 && text.slice(at + 1).startsWith("Why it waits on you: ") ? `${lastUnasked(text.slice(0, at))}${text.slice(at)}` : lastUnasked(text);
+  }
+  if (!OFFICE_WORDS.has(kind)) return text;
+  let out = lastUnasked(text);
+  if (kind === "plan") {
+    const title = str(n.title);
+    for (const [head, open, close] of [["核准計畫：", "Atrium：要核准計畫「", "」嗎？\n"], ["Approve plan: ", `Atrium: approve plan "`, `"?\n`]]) {
+      if (!title.startsWith(head)) continue;
+      const asks = open + title.slice(head.length) + close;
+      if (out.startsWith(asks)) { let from = asks.length; while (out[from] === "\n") from++; out = out.slice(from); }
+    }
+  }
+  return out;
+}
+
+// ---- the card's buttons -------------------------------------------------------------------
+
+/**
+ * One button: `label` its word; `send` the answer it gives (POST /api/needs/answer), or null when it gives none;
+ * `dismiss` it puts the card aside instead (POST /api/needs/dismiss); `danger` it cannot be taken back; `reason` the
+ * user writes why first, and what is sent is `send` and then their words; `own` the user writes the answer itself,
+ * sent as it is; `twice` it is pressed a second time before it is sent.
+ */
+const button = (label, send, more = {}) => ({ label, send, dismiss: false, danger: false, reason: false, own: false, twice: false, ...more });
+const SKIP = () => button("略過", null, { dismiss: true }), GOT_IT = () => button("知道了", null, { dismiss: true }), OWN = () => button("用自己的話", "", { own: true });
+/** A reason is sent after this, so that one that reads like a yes ("ok", "好") is not taken for one. */
+export const REJECT = "reject: ";
+
+/**
+ * The card's buttons that answer it or put it aside, in the order shown. What opens something else (a document, a
+ * terminal, the settings, GitHub) is a link and not here. A card whose buttons are not on this page yet (gated) has none.
+ */
+export function actionsOf(n) {
+  if (gated(n)) return [];
+  const options = optionsOf(n);
+  switch (shapeOf(n)) {
+    case "plan": return [button("核准", "approve"), button("退回", REJECT, { reason: true }), SKIP()];
+    case "stuck": return [...(options.includes("rerun gate") ? [button("重跑關卡", "rerun gate")] : []), button("取消計畫", "cancel plan", { danger: true, twice: true }), OWN()];
+    case "question": return [...options.map((o) => button(line(o, OPTION_MAX) || o.slice(0, OPTION_MAX), o)), OWN()];
+    case "waiting-choice": return options.map((o) => button(line(o, OPTION_MAX) || o.slice(0, OPTION_MAX), o));
+    case "referral": return [button("同意轉交", "approve"), button("不轉交", REJECT, { reason: true })];
+    case "doc": return [button("看過了", "seen")];
+    case "land-empty": case "held": return [GOT_IT()];
+    default: return [];
+  }
+}
+
+// ---- the card's address -------------------------------------------------------------------
+
+/**
+ * The cards that are one person's: they wait in their terminal, their work is held back, or they asked the question.
+ * A waiting or a held card names them in its id; a question's asker is in the office's state (`questions`, of GET /api/state).
+ */
+export function needsOf(personId, needs, questions) {
+  const who = str(personId), asked = Array.isArray(questions) ? questions : [];
+  if (!who || !Array.isArray(needs)) return [];
+  return needs.filter((n) => {
+    if (!n || typeof n !== "object") return false;
+    const id = str(n.id).slice(0, 400);
+    if (n.kind === "waiting") return waiterOf(n).id === who;
+    if (n.kind === "held") return id.split(":")[1] === who;
+    if (n.kind === "question") return asked.some((q) => q && typeof q.id === "string" && `question:${q.id}` === id && q.employeeId === who);
+    return false;
+  });
+}
+
+const AT = "#needs/";
+/** The card's address in the page: the part after the page's own. Null for an id that cannot be written in one. */
+export function linkOf(id) {
+  if (typeof id !== "string" || !id) return null;
+  try { return AT + encodeURIComponent(id); } catch { return null; }
+}
+/** Whether an address means to name a card (something follows #needs/), readable or not: one that names none is said not to be found. */
+export const namesCard = (hash) => { const h = str(hash).slice(0, AT.length + 1); return h.length > AT.length - (h.startsWith("#") ? 0 : 1) && (h.startsWith(AT) || h.startsWith(AT.slice(1))); };
+/** The id of the card an address names, or null: not a card's address, or one that is broken. */
+export function idOf(hash) {
+  const h = str(hash), from = h.startsWith(AT) ? AT.length : h.startsWith(AT.slice(1)) ? AT.length - 1 : -1;
+  if (from < 0 || h.length === from) return null;
+  try { return decodeURIComponent(h.slice(from)); } catch { return null; }
+}

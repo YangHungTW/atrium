@@ -23,7 +23,7 @@ export function whyNoSay(person, talk) {
   if (talk.signIn) return { text: "這個瀏覽器還沒有登入，所以不能說話。", link: ["/login?next=%2Fapp2", "去登入"], then: "登入後回到這一頁就可以說。" };
   if (talk.gone) return { text: `${name} 已經不在辦公室，沒有人收得到。要找別人，關掉這一頁，在「工作中」點那個人。` };
   if (person.state === "offline") return { text: `${name} 離線中，現在送不進去。等 ${name} 回到待命再說；急的話到舊畫面看 ${name} 的終端機。` };
-  if (talk.source === null && talk.error) return { text: "連不到 hub，現在送不出去。連上後這裡會自己恢復，寫到一半的字會留著。" };
+  if (talk.source === null && talk.error) return { text: "連不到 Atrium，現在送不出去。連上後這裡會自己恢復，寫到一半的字會留著。" };
   return null;
 }
 
@@ -37,7 +37,7 @@ export function SaidRows({ rows = [], person, on = {}, at = "board" }) {
     <div class="tx">${r.text.length > SHOWN ? `${r.text.slice(0, SHOWN)}…（還有 ${count(r.text.length - SHOWN)} 字）` : r.text}</div>
     ${r.state === "held" && person.state === "working" ? html`<div class="said-more">${person.name} 正在忙，這一輪結束後才會讀到。</div>` : null}
     ${r.state === "late" ? html`<div class="said-more">可能還在排隊，沒有再送一次。到舊畫面可以看 ${person.name} 的終端機。</div>
-      <div class="said-acts"><a class="btn sm" href=${oldPage(at)}>開舊畫面的這一頁</a><button type="button" class="btn sm" onClick=${() => on.forget?.(r.key)}>收掉這一列</button></div>` : null}
+      <div class="said-acts"><a class="btn sm" href=${oldPage(at)}>開舊畫面的這一頁</a><button type="button" class="btn sm" onClick=${() => on.forget?.(r.key)}>清掉這一列</button></div>` : null}
     ${r.state === "failed" ? html`<div class="said-more" role="alert">${r.why}</div>
       <div class="said-acts">${r.signIn ? html`<a class="btn sm" href="/login?next=%2Fapp2">去登入</a>` : null}<button type="button" class="btn sm" onClick=${() => on.resend?.(r.key)}>重送</button><button type="button" class="btn sm" onClick=${() => on.takeBack?.(r.key)}>放回輸入框</button></div>` : null}
   </article>`);

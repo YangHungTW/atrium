@@ -19,7 +19,7 @@ export function TwoBar({ two, on, at }) {
   return html`<header class="twobar" role="region" aria-label="新舊畫面">
     <span class="what">這是新畫面（改寫中）</span>
     ${two.page === null && two.why === "signin" ? html`<span class="is">還沒登入，所以讀不到 /app 開的是哪個畫面。<a href="/login?next=%2Fapp2">去登入</a>，登入後回到這一頁。</span>`
-    : two.page === null && two.why === "error" ? html`<span class="is">hub 沒有回答，所以讀不到 /app 開的是哪個畫面。</span>`
+    : two.page === null && two.why === "error" ? html`<span class="is">Atrium 沒有回答，所以讀不到 /app 開的是哪個畫面。</span>`
     : html`<span class="is">/app 現在開的是：<b>${is}</b></span>`}
     <div class="acts">
       ${two.page === "new" ? null : html`<button type="button" class="btn sm" disabled=${!!two.busy || two.asking || two.page === null} onClick=${on.ask}>把 /app 換成新畫面</button>`}

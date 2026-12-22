@@ -6,6 +6,8 @@ import { avatar } from "../vendor/dicebear/dicebear.js";
 import { tone, restOf } from "../ui/signals.js";
 import { PLATFORMS, platformTitle, tagClass } from "../ui/people.js";
 import { clock } from "../ui/needs.js";
+import { MOVED } from "./place.js";
+import { stateOf, tagOf } from "./state.js";
 
 const urls = new Map();
 /** The face's picture as a blob: URL (the pages' policy allows no data: images), made once a seed. */
@@ -18,10 +20,13 @@ export function faceUrl(seed) {
 /** What a face's ring says, for who cannot see it. */
 export const STATE = { working: "工作中", waiting: "等你", idle: "待命", offline: "離線" };
 
-/** A face for a member of buildBoard(): its state's ground and ring, and the platform's badge. */
-export function Face({ m }) {
+/**
+ * A face for a member of buildBoard(): its state's ground and ring, and the platform's badge.
+ * `st`: the person's state as state.js has it (with "states" in MOVED): the ring is that state's, and the face is named by its word.
+ */
+export function Face({ m, st = null }) {
   const check = (m.tag ?? "").startsWith("檢查");
-  return html`<div class=${`av s-${m.state}${check ? " check" : ""}`} role="img" aria-label=${STATE[m.state] ?? m.state}>
+  return html`<div class=${`av s-${st ? st.key : m.state}${check ? " check" : ""}`} role="img" aria-label=${st ? st.word : STATE[m.state] ?? m.state}>
     <img src=${faceUrl(m.seed ?? m.id)} alt="" draggable="false" />
     ${m.platform ? html`<span class=${`pf pf-${m.platform}`} title=${platformTitle(m.platform, m.model)}>${PLATFORMS[m.platform]?.mark ?? "?"}</span>` : null}
   </div>`;
@@ -38,8 +43,31 @@ function Readout({ m, now }) {
   return html`<span class="ro">${r.minutes == null ? "待命" : r.asleep ? `z  ${r.minutes}m` : `待命 ${r.minutes}m`}</span>`;
 }
 
-/** `m`: a member of buildBoard(). `now`: the time the clocks are read at. `open(m)`: pressed. */
-export function Person({ m, now, open }) {
+/**
+ * A person with their state said as state.js has it: beside the name a sign and a word (工作中, 等你, 出問題, 待命, 離線), the clock
+ * where one runs, and under them a line in Chinese of what they are at. The board's own words (lead, 檢查 #n) are put in the glossary's.
+ */
+function PersonNow({ m, now, open, needs, questions }) {
+  const st = stateOf(m, needs, questions, now), r = restOf(m, now), time = st.since ? clock(st.since, now) : "";
+  return html`<button type="button" class=${`node k-${tone(m)} st-${st.key}${r.asleep ? " asleep" : ""}`} data-id=${m.id} onClick=${open ? () => open(m) : null}>
+    <${Face} m=${m} st=${st} />
+    <span class="nm"><span>${m.name}</span>${m.tag ? html`<span class=${`chip ${tagClass(m)}`}>${tagOf(m.tag)}</span>` : null}</span>
+    <span class=${`st st-${st.key}`}><span class="st-sign" aria-hidden="true">${st.sign}</span><span class="st-word">${st.word}</span>${time ? html`<b class="tick">${time}</b>` : null}${st.free ? html`<span class="st-free">${st.free}</span>` : null}</span>
+    ${st.says ? html`<span class="act">${st.says}${st.key === "working" && m.state === "working" ? html`<span class="cursor" aria-hidden="true"></span>` : null}</span>` : null}
+  </button>`;
+}
+
+/**
+ * `m`: a member of buildBoard(). `now`: the time the clocks are read at. `open(m)`: pressed.
+ * `needs`, `questions`: the cards of 待辦 and who asked (state.js reads a person's state with them).
+ * `states`: whether the states are written again ("states" in MOVED); without it a person is drawn as before, to the letter.
+ */
+export function Person({ states = MOVED.includes("states"), ...given }) {
+  return states ? html`<${PersonNow} ...${given} />` : html`<${PersonWas} ...${given} />`;
+}
+
+/** A person as drawn before the states were written again. */
+function PersonWas({ m, now, open }) {
   const r = restOf(m, now);
   return html`<button type="button" class=${`node k-${tone(m)}${r.asleep ? " asleep" : ""}`} data-id=${m.id} onClick=${open ? () => open(m) : null}>
     <${Face} m=${m} />
