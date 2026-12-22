@@ -302,3 +302,19 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .fi .own .btn { min-height: var(--tap); min-width: var(--tap); }
 .fi .say { font-size: 12.5px; color: var(--muted); } .fi .say.bad { color: var(--wait); }
 @media (max-width: 760px) { .front { padding: 14px; } .fi { max-width: 100%; } .front-now, .front-only { margin-left: 14px; margin-right: 14px; } }
+
+/* The box the front desk is asked with (front-box.js), and what was asked and waits (the rows are .fi's). */
+.fbox { flex: none; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 18px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.fbox-row { display: flex; gap: 8px; align-items: flex-end; min-width: 0; }
+.fbox textarea { flex: 1; min-width: 0; min-height: var(--tap); max-height: 30dvh; field-sizing: content; resize: none; padding: 10px 12px; font: inherit; font-size: 16px; line-height: 1.4; color: var(--text); background: var(--bg); border: 1px solid var(--line2); border-radius: 10px; }
+.fbox textarea:focus-visible { outline: 2px solid var(--work); outline-offset: 1px; }
+.fbox .btn { min-height: var(--tap); min-width: var(--tap); }
+.fbox-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+.fbox-foot label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fbox-foot select { min-height: var(--tap); min-width: 0; max-width: 100%; font: inherit; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line2); border-radius: 8px; padding: 0 8px; }
+.fbox-keys { margin-left: auto; font: 11px var(--mono); color: var(--dim); }
+.fi.pending .bub { border-style: dashed; } .fi.pending.s-failed .bub { border-color: var(--wait-line); background: var(--wait-card); }
+.fi.pending .chip { color: var(--text); } .fi.pending .chip.bad { color: var(--wait); }
+.asked-acts { display: flex; flex-wrap: wrap; gap: 8px; } .asked-acts .btn { min-height: var(--tap); }
+@media (max-width: 760px), (pointer: coarse) { .fbox-keys { display: none; } }
+@media (max-width: 760px) { .fbox { padding-left: 12px; padding-right: 12px; } .kb-open .fbox { padding-bottom: 10px; } }

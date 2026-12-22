@@ -706,3 +706,230 @@ test("a question is drawn again when it is another or its own record in the stor
   store.press({ id: "question:other", kind: "question" }, OWN_WORDS);
   assert.equal(store.of("question:ask1"), mine);
 });
+
+// ---- the box the front desk is asked with, and its store (front-box.js, front-store.js) ----
+const { FrontStore, whyNotAsked, ASKED_STATE, NOTHING_ASKED, FRONT_DRAFT, ASK_WAIT } = await import("../src/hub/web/front-store.js");
+const { FrontBox, AskedRows, givenTo } = await import("../src/hub/web/front-box.js");
+type Said = { status: number; body?: unknown } | Error;
+/** A window of the test's own: fetch answers what `answer` says (an Error is thrown), every call is kept; sessionStorage is a Map (or throws). */
+function askWindow(answer: (n: number) => Said | Promise<Said> = () => ({ status: 200, body: { id: "t1" } }), opts: { kept?: Map<string, string>; noStorage?: boolean } = {}) {
+  const calls: { path: string; init: any; body: any }[] = [], kept = opts.kept ?? new Map<string, string>();
+  const no = () => { throw new Error("storage is off"); };
+  return {
+    calls, kept,
+    fetch: async (path: string, init?: any) => {
+      calls.push({ path, init, body: JSON.parse(init.body) });
+      const a = await answer(calls.length);
+      if (a instanceof Error) throw a;
+      return { status: a.status, ok: a.status >= 200 && a.status < 300, json: async () => a.body ?? {} };
+    },
+    sessionStorage: opts.noStorage ? { getItem: no, setItem: no, removeItem: no } : { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) },
+  };
+}
+const rowsOf = (s: any) => s.now.rows.map((r: any) => [r.state, r.why]);
+const refused = (status: number, error?: string) => () => ({ status, body: error ? { error } : {} });
+
+test("asked: sent once to POST /api/instruct as { text } (with office and attachmentIds only when there are any); sending, then taken with the id the office gave", async () => {
+  const w = askWindow((n) => ({ status: 200, body: { id: n === 1 ? "task-9" : "task-10", title: "修登入" } })), store = new FrontStore(w, { now: () => 1000 });
+  assert.equal(store.now, NOTHING_ASKED);
+  let heard = 0; store.subscribe(() => heard++);
+  const r = store.send("  修登入\n第二行  ");
+  assert.equal(r.ok, true);
+  assert.deepEqual(store.now.rows.map((x: any) => [x.key, x.text, x.office, x.state, x.id]), [[r.key, "修登入\n第二行", "", "sending", null]]);
+  assert.equal(ASKED_STATE.sending, "送出中…");
+  await r.done;
+  assert.equal(w.calls.length, 1);
+  assert.equal(w.calls[0].path, "/api/instruct");
+  assert.equal(w.calls[0].init.method, "POST");
+  assert.equal(w.calls[0].init.headers["content-type"], "application/json");
+  assert.deepEqual(w.calls[0].body, { text: "修登入\n第二行" }, "no office, no files, and no replyTo (not in this plan)");
+  assert.ok(w.calls[0].init.signal instanceof AbortSignal, `waited ${ASK_WAIT / 1000} s at most`);
+  assert.deepEqual(store.now.rows.map((x: any) => [x.state, x.id, x.why]), [["taken", "task-9", null]]);
+  assert.ok(heard >= 2);
+  // Given to an office by name, with files the office already has.
+  await store.send("另一件", { office: "店", attachmentIds: ["u1", "u2"] }).done;
+  assert.deepEqual(w.calls[1].body, { text: "另一件", office: "店", attachmentIds: ["u1", "u2"] });
+  // The conversation has the request now: its row leaves, the other stays.
+  assert.deepEqual(store.settle(["x", "task-9"]), [r.key]);
+  assert.deepEqual(store.now.rows.map((x: any) => x.text), ["另一件"]);
+  assert.deepEqual(store.settle(["x"]), []);
+});
+
+test("asked: not taken, each way: the row says 沒送出 and why in Chinese, whole; nothing is sent again by itself", async () => {
+  const cases: [string, () => Said, string, object?][] = [
+    ["401", refused(401, "sign in"), "這個瀏覽器還沒有登入，所以沒有送出。先登入，再按「重送」。", { signIn: true }],
+    ["413", refused(413), "太長了，辦公室沒有收下。分成幾則再送。"],
+    ["400 too long", refused(400, "request body exceeds 1048576 bytes"), "太長了，辦公室沒有收下。分成幾則再送。"],
+    ["no desk and no lead", refused(400, "no manager hired"), "還沒有前台，也沒有負責人可以接，沒有送出。先請一位，再按「重送」。"],
+    ["several offices", refused(400, "which office? 店, 實驗室"), "有好幾間辦公室，要先選交給誰，沒有送出。按「放回輸入框」，在「交給」選一間再交辦。"],
+    ["that office has no lead", refused(400, "店 has no manager yet"), "「店」還沒有負責人，沒有送出。先替那一間請一位，或按「放回輸入框」改交給別間。"],
+    ["no such office", refused(400, "no office 舊的店"), "找不到「舊的店」這間辦公室，沒有送出。按「放回輸入框」，在「交給」重選。"],
+    ["nothing said", refused(400, "say what you want or attach a file"), "沒有寫字，所以沒有送出。"],
+    ["something else", refused(500, "boom"), "辦公室沒有收下（boom）。可以按「重送」。"],
+    ["nothing said of why", refused(502), "辦公室沒有收下（回了 502）。可以按「重送」。"],
+    ["not reached", () => new TypeError("fetch failed"), "連不到 Atrium，沒有送出。連上後按「重送」。"],
+    ["no answer in time", () => Object.assign(new Error("timed out"), { name: "TimeoutError" }), "Atrium 20 秒沒有回應，不確定有沒有送出。先看對話裡有沒有出現，沒有再按「重送」。", { unsure: true }],
+  ];
+  for (const [name, answer, why, more] of cases) {
+    const w = askWindow(answer), store = new FrontStore(w);
+    const r = store.send("修登入");
+    assert.deepEqual(rowsOf(store), [["sending", null]], name);
+    await r.done;
+    assert.deepEqual(rowsOf(store), [["failed", why]], name);
+    assert.equal(ASKED_STATE[store.now.rows[0].state as "failed"], "沒送出");
+    assert.deepEqual([store.now.rows[0].signIn, store.now.rows[0].unsure], [!!(more as any)?.signIn, !!(more as any)?.unsure], name);
+    assert.equal(w.calls.length, 1, `${name}: sent once, and not again by itself`);
+    assert.equal(store.draft().text, "修登入", `${name}: the words are kept`);
+    if (!/boom|502/.test(why)) assert.doesNotMatch(why.replace(/Atrium/g, ""), /[a-z]{3,}/, "no word of the office's own left in it");
+  }
+  assert.equal(whyNotAsked(400, "x".repeat(300) + " has no manager yet"), `辦公室沒有收下（${"x".repeat(300)} has no manager yet）。可以按「重送」。`, "a name no office has is not read as one");
+  // Sent again only when asked, and then it is taken; what is not a failed row is not sent again.
+  const w = askWindow((n) => (n === 1 ? { status: 500, body: { error: "boom" } } : { status: 200, body: { id: "t2" } })), store = new FrontStore(w);
+  const r = store.send("修登入", { office: "店" });
+  await r.done;
+  const again = store.resend(r.key);
+  assert.deepEqual(rowsOf(store), [["sending", null]]);
+  assert.equal(store.resend(r.key), undefined, "not while it is on its way");
+  await again;
+  assert.deepEqual(w.calls.map((c) => c.body), [{ text: "修登入", office: "店" }, { text: "修登入", office: "店" }]);
+  assert.deepEqual(store.now.rows.map((x: any) => [x.state, x.id]), [["taken", "t2"]]);
+  assert.equal(store.resend(r.key), undefined);
+  assert.equal(store.takeBack(r.key), undefined);
+  assert.equal(w.calls.length, 2);
+  // Taken back to be written on: the row goes, the words and whom they were for are the draft.
+  const w2 = askWindow(refused(400, "which office? 店, 實驗室")), s2 = new FrontStore(w2), r2 = s2.send("修登入");
+  await r2.done;
+  assert.deepEqual(s2.takeBack(r2.key), { text: "修登入", office: "" });
+  assert.deepEqual(s2.now.rows, []);
+  assert.deepEqual(s2.draft(), { text: "修登入", office: "" });
+});
+
+test("asked: the draft (the words and whom they are for) outlives the page, and goes only once the office has taken it; a browser that keeps nothing breaks nothing", async () => {
+  const kept = new Map<string, string>();
+  const first = new FrontStore(askWindow(undefined, { kept }));
+  assert.deepEqual(first.draft(), { text: "", office: "" });
+  first.keepDraft("修登", "店");
+  assert.deepEqual(JSON.parse(kept.get("atrium.front.draft")!), { text: "修登", office: "店" });
+  assert.equal(FRONT_DRAFT, "atrium.front.draft");
+  // The page loaded again: another store, the same browser.
+  let release!: (a: Said) => void;
+  const w = askWindow(() => new Promise<Said>((r) => { release = r; }), { kept }), again = new FrontStore(w);
+  assert.deepEqual(again.draft(), { text: "修登", office: "店" });
+  // On its way it is still kept; loaded again meanwhile, the words are there.
+  const r = again.send("修登入", { office: "店" });
+  assert.deepEqual(new FrontStore(askWindow(undefined, { kept })).draft(), { text: "修登入", office: "店" });
+  await new Promise((f) => setImmediate(f));
+  release({ status: 200, body: { id: "t1" } });
+  await r.done;
+  assert.equal(kept.has("atrium.front.draft"), false, "taken: kept no longer");
+  assert.deepEqual(again.draft(), { text: "", office: "" });
+  // Something else written while it was on its way is not thrown away when the first is taken.
+  const w3 = askWindow(() => new Promise<Said>((f) => { release = f; }), { kept }), s3 = new FrontStore(w3), r3 = s3.send("第一件");
+  s3.keepDraft("第二件寫到一半", "");
+  await new Promise((f) => setImmediate(f));
+  release({ status: 200, body: { id: "t3" } });
+  await r3.done;
+  assert.deepEqual(s3.draft(), { text: "第二件寫到一半", office: "" });
+  s3.keepDraft("", "");
+  assert.equal(kept.has("atrium.front.draft"), false);
+  // Only whom it is for, and nothing written: kept too.
+  s3.keepDraft("", "店");
+  assert.deepEqual(s3.draft(), { text: "", office: "店" });
+  // What is kept there is not this: read as nothing.
+  for (const junk of ["{", "[1]", '"x"', '{"text":5,"office":{}}']) { kept.set("atrium.front.draft", junk); assert.deepEqual(s3.draft(), { text: "", office: "" }, junk); }
+  // No storage at all.
+  const off = askWindow(undefined, { noStorage: true }), s4 = new FrontStore(off);
+  assert.deepEqual(s4.draft(), { text: "", office: "" });
+  s4.keepDraft("修登入", "店");
+  const r4 = s4.send("修登入");
+  await r4.done;
+  assert.deepEqual(s4.now.rows.map((x: any) => x.state), ["taken"]);
+});
+
+test("asked: 交辦 pressed twice is sent once; nothing written, or only white space, is not sent", async () => {
+  let release!: (a: Said) => void;
+  const w = askWindow(() => new Promise<Said>((r) => { release = r; })), store = new FrontStore(w);
+  // The press itself, as the box makes it: what is in the box is sent and the box emptied; the second press finds it empty.
+  const box = { value: "修登入" }, press = () => { const r = store.send(box.value); if (r.ok) box.value = ""; return r; };
+  const a = press(), b = press();
+  assert.equal(a.ok, true);
+  assert.deepEqual(b, { ok: false, why: "" });
+  // And were the very same words sent again while the first are on their way (a box not yet emptied): that one, not another.
+  const c = store.send("修登入");
+  assert.equal(c.key, a.key);
+  assert.equal(store.now.rows.length, 1);
+  await new Promise((f) => setImmediate(f));
+  assert.equal(w.calls.length, 1, "fetch is called once");
+  release({ status: 200, body: { id: "t1" } });
+  await a.done; await c.done;
+  assert.equal(w.calls.length, 1);
+  // To another office they are another thing asked.
+  store.send("修登入", { office: "店" });
+  assert.equal(store.now.rows.length, 2);
+  // Nothing.
+  const w2 = askWindow(), s2 = new FrontStore(w2);
+  for (const nothing of ["", "   ", "\n\n", "\t \n", undefined, null]) assert.deepEqual(s2.send(nothing as any), { ok: false, why: "" });
+  assert.deepEqual(s2.now.rows, []);
+  assert.equal(w2.calls.length, 0);
+  assert.equal(w2.kept.size, 0);
+});
+
+test("asked: the samples are sent as written, to the character: several lines with an empty one, square brackets, angle brackets, a long run", async () => {
+  for (const text of SAMPLES) {
+    const w = askWindow(), store = new FrontStore(w);
+    await store.send(text, { office: text.split("\n")[0].slice(0, 40) }).done;
+    assert.equal(w.calls[0].body.text, text);
+    assert.equal(JSON.parse(w.calls[0].init.body).text.length, text.length);
+    assert.equal(w.calls[0].body.office, text.split("\n")[0].slice(0, 40));
+    assert.equal(store.now.rows[0].text, text);
+    // Not sent, it is shown as written and comes back as written.
+    const bad = askWindow(refused(500, text)), s2 = new FrontStore(bad), r = s2.send(text);
+    await r.done;
+    const m = drawn(AskedRows, { rows: s2.now.rows });
+    assert.doesNotMatch(m, /<(b|img|script)[\s>/]/i);
+    assert.ok(m.includes(`<div class="tx">${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div>`));
+    assert.equal(s2.takeBack(r.key).text, text);
+    assert.equal(s2.draft().text, text);
+  }
+});
+
+test("the box: a textarea named 交辦 whose content is not React's, the button 交辦, 交給 with the front desk and the offices that can be named, the keys' hint", () => {
+  const offices = [{ id: "main", name: "Main" }, { id: "shop", name: "店" }, { id: "lab", name: "實驗室" }, { id: "posts", name: "崗位", group: true }, { id: "idle", name: "待命的", standing: true }];
+  assert.deepEqual(givenTo(offices).map((o: any) => o.name), ["店", "實驗室"], "the old page's rule (app.html fillOffices)");
+  assert.deepEqual(givenTo(undefined), []);
+  const m = drawn(FrontBox, { offices, on: { draft: () => ({ text: "寫到一半", office: "實驗室" }) } });
+  assert.equal(m, '<div class="fbox" role="group" aria-label="交辦給前台"><div class="fbox-row">'
+    + '<textarea rows="1" placeholder="說一件要做的事…" aria-label="交辦" enterkeyhint="send"></textarea><button type="button" class="btn primary">交辦</button></div>'
+    + '<div class="fbox-foot"><label>交給<select><option value="">前台（自動分派）</option><option value="店">店</option><option value="實驗室" selected="">實驗室</option></select></label>'
+    + '<span class="fbox-keys" aria-hidden="true">↵ 送出 · ⇧↵ 換行</span></div></div>');
+  // What was half written is not in what React draws: the browser's box has it (put there once, when the box appears).
+  assert.ok(!m.includes("寫到一半"));
+  const src = readFileSync(new URL("../src/hub/web/front-box.js", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /<textarea[^>]*\svalue=/, "the box is given no value by React");
+  assert.doesNotMatch(src, /<textarea[^>]*\sdefaultValue=/);
+  assert.match(src, /enterToSend\(el, \(\) => doing\.current\(\), \{ touch: touchy \}\)/, "Enter by the old page's own rule");
+  // An office kept from before that is not there any more: the front desk.
+  assert.ok(drawn(FrontBox, { offices, on: { draft: () => ({ text: "", office: "收掉的那間" }) } }).includes('<option value="" selected="">前台（自動分派）</option>'));
+  assert.ok(drawn(FrontBox, {}).includes("<select><option value=\"\" selected=\"\">前台（自動分派）</option></select>"));
+  // Names with the samples in them are text.
+  for (const name of [SQUARE, ANGLE]) assert.ok(drawn(FrontBox, { offices: [{ id: "x", name }] }).includes(`>${name.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</option>`));
+  // The hint is not shown on a phone; the box is tall enough to press and its letters do not make a phone zoom.
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
+  assert.match(css, /@media \(max-width: 760px\), \(pointer: coarse\) \{ \.fbox-keys \{ display: none; \} \}/);
+  assert.match(css, /\n\.fbox textarea \{[^}]*min-height: var\(--tap\);[^}]*font-size: 16px;/);
+  assert.match(css, /\n\.fbox \.btn \{ min-height: var\(--tap\); min-width: var\(--tap\); \}/);
+});
+
+test("what was asked and waits: a row each with its state; not sent, why (role=alert) and 重送, 放回輸入框, and 去登入 when that is why", async () => {
+  assert.equal(drawn(AskedRows, { rows: [] }), "");
+  const w = askWindow((n) => (n === 1 ? { status: 200, body: { id: "t1" } } : n === 2 ? { status: 401, body: { error: "sign in" } } : new Promise<Said>(() => {}))), store = new FrontStore(w);
+  await store.send("第一件").done; await store.send("第二件", { office: "店" }).done; store.send("第三件\n第二行");
+  const rows = drawn(AskedRows, { rows: store.now.rows }).split(/(?=<article )/);
+  assert.equal(rows[0], '<article class="fi me pending s-taken" aria-label="你剛交辦的"><div class="bub"><div class="who">你 → 前台 · <span class="chip" role="status">辦公室收下了</span></div><div class="tx">第一件</div></div></article>');
+  assert.equal(rows[1], '<article class="fi me pending s-failed" aria-label="你剛交辦的"><div class="bub"><div class="who">你 → 店 · <span class="chip bad" role="status">沒送出</span></div><div class="tx">第二件</div>'
+    + '<div class="say bad" role="alert">這個瀏覽器還沒有登入，所以沒有送出。先登入，再按「重送」。</div>'
+    + '<div class="asked-acts"><a class="btn sm" href="/login?next=%2Fapp2">去登入</a><button type="button" class="btn sm">重送</button><button type="button" class="btn sm">放回輸入框</button></div></div></article>');
+  assert.equal(rows[2], '<article class="fi me pending s-sending" aria-label="你剛交辦的"><div class="bub"><div class="who">你 → 前台 · <span class="chip" role="status">送出中…</span></div><div class="tx">第三件\n第二行</div></div></article>');
+  // A very long one is shown in part while it waits, and says how much more there is.
+  assert.ok(drawn(AskedRows, { rows: [{ key: "k", text: "字".repeat(5000), office: "", state: "sending" }] }).includes(`${"字".repeat(4000)}…（還有 1,000 字）</div>`));
+});
