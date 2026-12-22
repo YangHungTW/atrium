@@ -233,6 +233,7 @@ test("a check stopped at the time limit (1 s, the command sleeps 5): the card is
     await until(() => card()?.options.includes("send back") ?? false);
     const late = card()!;
     assert.match(late.title, /^超過時間：Mika 的工作：/);
+    // How long it ran is measured: stopped at 1 s, a busy computer reports it a little later (2 in a whole run of the tests). The limit is the one given.
     assert.match(late.text, /^辦公室的驗證指令跑了 [12] 秒還沒跑完，被停掉了。這不代表有測試沒過。時間上限是 1 秒；可以按「重新驗收」再跑一次。\n\nMika 在計畫之外做的工作/);
     assert.match(late.text, /驗證：辦公室在 [0-9a-f]{7} 上跑 `echo counting; sleep 5`，超過時間被停掉。停掉前最後印出的：\n```\ncounting\n```/);
     assert.doesNotMatch(`${late.title}\n${late.text}`, /沒有通過|沒通過|沒過（|✗/);
@@ -242,7 +243,7 @@ test("a check stopped at the time limit (1 s, the command sleeps 5): the card is
     // In English.
     hub.updateSettings({ language: "en" });
     assert.match(card()!.title, /^Out of time: Mika's work: /);
-    assert.match(card()!.text, /^The office's check ran for 1 s without finishing and was stopped\. This does not mean a test failed\. The time limit is 1 s; "recheck" runs it again\./);
+    assert.match(card()!.text, /^The office's check ran for [12] s without finishing and was stopped\. This does not mean a test failed\. The time limit is 1 s; "recheck" runs it again\./);
     assert.doesNotMatch(card()!.text, /✗ failed|Not passed/);
     hub.updateSettings({ language: "zh-TW" });
 
