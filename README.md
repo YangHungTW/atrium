@@ -83,7 +83,7 @@ node --test test/web-shell.test.ts test/web-board.test.ts test/web-talk.test.ts 
 - **The new page (`/app2`)** has three kinds of test. Its parts are drawn in node and compared as
   HTML (`test/web-shell.test.ts` the frame, `test/web-board.test.ts` 工作中, `test/web-talk.test.ts`
   a person's conversation, `test/web-say.test.ts` the box that speaks to them, `test/web-needs.test.ts`
-  待辦: how a card is read, held to the hub's own `decides()`, how the list and a card are drawn, and what a press on a card does: `need-store.js`, with a window of the test's own). `test/e2e-app2.test.ts`,
+  待辦: how a card is read, held to the hub's own `decides()`, how the list and a card are drawn, and what a press on a card does: `need-store.js`, with a window of the test's own; `test/web-states.test.ts` the state a person is in: a sign and a word, and without `states` the drawing as it was). `test/e2e-app2.test.ts`,
   `test/e2e-talk.test.ts` and `test/e2e-say.test.ts` use it in a browser. And a test of what both pages have is written
   `for (const PAGE of PAGES) test(...)` (`PAGES` of `test/e2e.ts`): `npm test` runs it on `/app`
   and on `/app2`, each in its turn (today the columns at each width, in `e2e-app`, and saying

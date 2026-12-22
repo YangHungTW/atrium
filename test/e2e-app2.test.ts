@@ -337,13 +337,19 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           };
           await floorOf(page).getByRole("button", { name: /Sora/ }).waitFor();
           const [was, now] = [await people(old), await people(page)];
-          assert.deepEqual(now, was, "the same as the old page");
+          // The same people, faces and badges as the old page. How a state is said is this page's own since "states" (test/web-states.test.ts): a sign and a word, and the glossary's words for the board's.
+          const who = (all: typeof now) => all.map((x) => ({ name: /Sora|Mio|Nova\d+/.exec(x.says)?.[0], face: x.face, badge: x.badge }));
+          assert.deepEqual(who(now), who(was), "the same people as the old page");
+          assert.deepEqual(was.find((x) => x.says.includes("Mio")), { state: "待命", says: "C Mio lead 待命", face: true, badge: "C" }, "the old page is as it was");
           assert.ok(now.length >= 2 && now.every((x) => x.face), JSON.stringify(now));
-          assert.deepEqual(now.find((x) => x.says.includes("Sora")), { state: "工作中", says: "C Sora 開發 · 臨時 m:ss › 盤點庫存", face: true, badge: "C" });
-          assert.deepEqual(now.find((x) => x.says.includes("Mio")), { state: "待命", says: "C Mio lead 待命", face: true, badge: "C" });
+          assert.deepEqual(now.find((x) => x.says.includes("Sora")), { state: "工作中", says: "C Sora 開發 · 臨時 ◠ 工作中 m:ss 盤點庫存", face: true, badge: "C" });
+          assert.deepEqual(now.find((x) => x.says.includes("Mio")), { state: "待命", says: "C Mio 負責人 – 待命", face: true, badge: "C" });
           // The rest of the floor too: the rooms, their names and what they say (and wide, the title with how many work and the platforms).
           const floorText = (p: any) => floorOf(p).innerText().then((x: string) => x.replace(/\d+:\d\d/g, "m:ss").replace(/\s+/g, " ").trim());
-          assert.equal(await floorText(page), await floorText(old));
+          // The rest is the old page's to the letter: with this page's own words for the people put back to the old page's, the two floors read the same.
+          const asOld = (x: string) => x.replace("Mio 負責人", "Mio lead").replace(/ – 待命/g, " 待命").replace("◠ 工作中 m:ss 盤點庫存", "m:ss › 盤點庫存");
+          assert.notEqual(await floorText(page), await floorText(old));
+          assert.equal(asOld(await floorText(page)), await floorText(old));
           if (!phone) assert.match(await floorText(page), /^工作中 LIVE 1 運作 1 等你 C ?Claude Code G ?Antigravity π ?Pi /);
           // A phone has no title on the floor: how many work and how many things wait are beside the page's name at the top, as on the old page.
           // (That row has no name or role of its own on either page: it is found as what holds the page's name.)
@@ -378,7 +384,8 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           // And the old page, loaded again, says the same of the new state.
           await old.reload(); await hasRead(old);
           await floorOf(old).getByRole("button", { name: new RegExp(name) }).waitFor();
-          assert.deepEqual(await people(page), await people(old));
+          assert.deepEqual(who(await people(page)), who(await people(old)));
+          assert.equal((await people(page)).length, now.length + 1);
 
           // A person pressed: their conversation (test/e2e-talk.test.ts), and under it, in sight, the button that speaks to them (test/e2e-say.test.ts); closed, the floor is as it was.
           await floorOf(page).getByRole("button", { name: /Mio/ }).click();
@@ -391,6 +398,80 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           await focusOf(page).getByRole("button", { name: "關閉" }).click();
           await panel.getByRole("log", { name: "Mio 的對話" }).waitFor({ state: "detached" });
           await floorOf(page).getByRole("button", { name: /Mio/ }).click({ trial: true });
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2's 工作中, a person's state (1440 and 390): five states each said by a sign and a word, the face named by the word; no \"lead\", no \"檢查 #\" and no English title of the office's on the page", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ noKai: true });
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!, hire = (name: string, role = "worker") => o.hub.hire({ platform: "claude", role: role as never, name, office: shop.id, cwd: o.shop });
+    const lena = await hire("Lena", "manager"), wim = await hire("Wim"), kai = await hire("Kai"), mika = await hire("Mika"), erin = await hire("Erin"), otto = await hire("Otto"), vera = await hire("Vera"), hugo = await hire("Hugo");
+    await hire("Ida"); // free, and stays so
+    o.hub.askManager(lena.id, "要不要換供應商？");
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await open(b, o, width, height, { phone });
+        try {
+          // What the hub says, with each of them put in a state of their own: the hub's words for it, as its own tests make them.
+          const at = Date.now();
+          await ctx.route(/\/api\/state(\?|$)/, async (r: any) => {
+            const res = await r.fetch(), state = await res.json(), set = (id: string, more: object) => Object.assign(state.employees.find((x: any) => x.id === id), more);
+            set(lena.id, { status: "working", currentTaskId: "t-lena" }); set(wim.id, { status: "working", currentTaskId: "t-wim" }); set(kai.id, { status: "working", currentTaskId: "t-kai" });
+            set(mika.id, { status: "waiting", currentTaskId: "t-mika" }); set(erin.id, { status: "error" }); set(otto.id, { status: "offline" }); set(vera.id, { status: "idle", currentTaskId: "t-vera" });
+            const task = (id: string, title: string, who: string, more: object = {}) => ({ id, title, status: "running", assigneeId: who, officeId: shop.id, createdAt: at - 65_000, updatedAt: at - 65_000, ...more });
+            state.tasks.push(task("t-lena", "Report from Wim: 盤點腳本", lena.id), task("t-wim", "Message from Lena", wim.id), task("t-kai", "看一遍盤點腳本", kai.id, { planId: "p-x", itemId: "i2" }), task("t-mika", "Question from Kai", mika.id), task("t-vera", "寫週報", vera.id));
+            state.plans.push({ id: "p-x", officeId: shop.id, title: "每週盤點", status: "running", updatedAt: at, items: [{ id: "i1", to: "Wim", kind: "work", status: "done" }, { id: "i2", to: "Kai", kind: "check", status: "running", taskId: "t-kai" }] });
+            await r.fulfill({ response: res, json: state });
+          });
+          await ctx.route(/\/api\/needs(\?|$)/, async (r: any) => {
+            const res = await r.fetch(), body = await res.json();
+            body.needs.push({ id: `waiting:${mika.id}:${at - 65_000}`, kind: "waiting", title: "Mika 在等你選", text: "要執行 npm test 嗎？", options: ["Yes", "No"], office: "Shop", since: at - 65_000 },
+              { id: `held:${hugo.id}:t9:office`, kind: "held", title: "Hugo 的工作沒有開始", text: "Atrium：Hugo 的工作已經排隊，因為同時進行的工作到了上限（整個 office 同時最多 6 個）。", options: [], office: "Shop" });
+            await r.fulfill({ response: res, json: body });
+          });
+          await go(page, `${o.url}/app2#board`);
+          await hasRead(page);
+          await floorOf(page).getByRole("button", { name: /Hugo/ }).waitFor();
+          const said: Record<string, { face: string | null; says: string }> = {};
+          for (const one of await floorOf(page).getByRole("button").filter({ has: page.getByRole("img") }).all()) {
+            const says = (await one.innerText()).replace(/\d+:\d\d/, "m:ss").replace(/\s+/g, " ").trim().replace(/^C /, "");
+            said[says.split(" ")[0]] = { face: await one.getByRole("img").getAttribute("aria-label"), says };
+          }
+          assert.deepEqual(said, {
+            Lena: { face: "工作中", says: "Lena 負責人 ◠ 工作中 m:ss Wim 的回報：盤點腳本" },
+            Mika: { face: "等你", says: "Mika 開發 · 臨時 ? 等你 m:ss Mika 等你選：要執行 npm test 嗎？" },
+            Erin: { face: "出問題", says: "Erin ! 出問題 終端機出錯停住了。點開看對話，或到舊畫面重新啟動。" },
+            Hugo: { face: "出問題", says: "Hugo ! 出問題 Hugo 的工作還沒開始：同時最多 6 位在工作" },
+            Kai: { face: "工作中", says: "Kai 驗收 #2 ◠ 工作中 m:ss 看一遍盤點腳本" },
+            Wim: { face: "工作中", says: "Wim 開發 · 臨時 ◠ 工作中 m:ss Lena 的訊息" },
+            Vera: { face: "工作中", says: "Vera 開發 · 臨時 ◠ 工作中 m:ss 辦公室驗證中：驗證、整合交出的工作" },
+            Ida: { face: "待命", says: "Ida – 待命" },
+            Otto: { face: "離線", says: "Otto × 離線" },
+          });
+          // The whole of 工作中, and (wide) what is beside it: nothing of the board's own words, no English title of the office's.
+          const floor = await floorOf(page).innerText();
+          for (const text of [floor, phone ? "" : await page.locator("body").innerText()]) {
+            assert.doesNotMatch(text, /\blead\b/i);
+            assert.doesNotMatch(text, /檢查 #|測試中/);
+            assert.doesNotMatch(text, /(^|[\s›])(Report from|Question from|Message from|Meeting|Meeting results|Routine|Answer from|Reply from|Review|Fix|Briefing|Handover|Plan "|About|Not passed on to)\b/m);
+          }
+          // The sign is for the eye: each state's is another character, and it is not read out (the word is).
+          const signs = await floorOf(page).locator(".st-sign").evaluateAll((all: Element[]) => all.map((e) => [e.textContent, e.getAttribute("aria-hidden"), getComputedStyle(e).animationName]));
+          assert.deepEqual([...new Set(signs.map((s) => s[0]))].sort(), ["!", "?", "×", "–", "◠"].sort());
+          assert.ok(signs.every((s) => s[1] === "true"));
+          // 工作中's sign turns, and no other does.
+          assert.ok(signs.every((s) => (s[0] === "◠") === (s[2] !== "none")), JSON.stringify(signs));
+          // The line under a name does not push the page sideways, however long the card's title.
+          assert.ok(await noSideways(page), "no sideways scroll");
+          // Loaded again: the same.
+          await page.reload(); await hasRead(page);
+          await floorOf(page).getByRole("button", { name: /Hugo/ }).getByText("出問題").waitFor();
           assert.deepEqual(errors, []);
         } finally { await ctx.close(); }
       });

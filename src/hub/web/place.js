@@ -6,13 +6,14 @@ import { decides } from "./need-model.js";
 export const TABS = [["board", "工作中"], ["needs", "待辦"], ["chat", "前台"], ["reports", "回報"], ["plan", "計畫"], ["docs", "文件"]];
 export const TITLES = { board: "工作中", needs: "待辦", reports: "回報", plan: "計畫", docs: "文件", set: "設定", chat: "前台" };
 /** The tabs written again so far: every other one says so and leads to the old page. A part moved adds its tab here. */
-export const MOVED = ["board", "talk", "say", "cards", "links", "needs"];
+export const MOVED = ["board", "talk", "say", "cards", "links", "needs", "states"];
 /**
  * What is written again and is no tab, by its name in MOVED: "talk" is a person's conversation, in their panel (their terminal is "person", not yet);
  * "say" is the box under it that speaks to them. Without "say" the conversation is read only and says where to answer: the old page.
  * "cards" draws a message between people in it as a card (from whom to whom). Without "cards" each is drawn as it was: the office's as one kind, a tool as a line.
  * "links" gives a card of a message that went out, and that the office took, a button that leads to it where it arrived (the other's conversation). Without "links" the cards are as they were without it.
- * "states" (the six states a person is in) and "gates" (allowing what was refused, landing, a pull request: those cards' buttons) are not written again yet: named here for a test that needs one to say which.
+ * "states" says the state a person on the floor is in as state.js has it (a sign and a word, and a line in Chinese). Without "states" a person is drawn as before.
+ * "gates" (allowing what was refused, landing, a pull request: those cards' buttons) is not written again yet: named here for a test that needs it to say which.
  */
 export const PARTS = { talk: "個人對話", say: "對一個人說話", cards: "訊息卡", links: "跳到對方的對話", states: "人的狀態", gates: "放行和合併" };
 

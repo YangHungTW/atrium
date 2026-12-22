@@ -13,8 +13,9 @@ export function roomTone(card) {
 
 const GRID = { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(min(100%,240px),1fr))", gap: "8px", marginTop: "8px" };
 
+/** `needs`, `questions`: the cards of 待辦 and who asked, for each person's state (state.js). */
 /** `card`: an office of buildBoard(). `beats`: its heartbeat's samples. `fresh`: it has a report not read yet. `quiet`: one line. */
-export function Room({ card, beats = [], fresh = false, now, open, quiet = false }) {
+export function Room({ card, beats = [], fresh = false, now, open, quiet = false, needs, questions }) {
   const t = roomTone(card), plan = card.plan, levels = beats.length ? beats : [0];
   const head = html`<div class="hud-head"><span class=${`led k-${t}`} aria-hidden="true"></span><span class="hud-name">${card.name}</span>
     <span class="hud-plan">${plan ? plan.title : card.kind === "group" ? (card.posts ?? []).join(" · ") : quiet ? "待命" : ""}</span>
@@ -26,8 +27,8 @@ export function Room({ card, beats = [], fresh = false, now, open, quiet = false
   return html`<section class=${`hud k-${t}`}>${head}
     ${plan ? html`<div style=${{ marginTop: "9px" }}><div class="segs" role="img" aria-label=${`${(plan.items ?? []).filter((i) => i.status === "done").length}/${(plan.items ?? []).length}`}>${planSegments(plan).map((s, i) => html`<i key=${i} class=${s}></i>`)}</div></div>` : null}
     <div style=${{ margin: "8px 0 4px" }}><svg class=${`ecg${flat(levels) ? " flat" : ""}`} viewBox="0 0 160 24" preserveAspectRatio="none" aria-hidden="true"><path d=${heartbeat(levels, 160, 24)} /></svg></div>
-    ${leads.length ? html`<div style=${{ marginTop: "6px" }}>${leads.map((m) => html`<${Person} key=${m.id} m=${m} now=${now} open=${open} />`)}</div>` : null}
-    ${rest.length ? html`<div style=${GRID}>${rest.map((m) => html`<${Person} key=${m.id} m=${m} now=${now} open=${open} />`)}</div>` : null}
+    ${leads.length ? html`<div style=${{ marginTop: "6px" }}>${leads.map((m) => html`<${Person} key=${m.id} m=${m} now=${now} open=${open} needs=${needs} questions=${questions} />`)}</div>` : null}
+    ${rest.length ? html`<div style=${GRID}>${rest.map((m) => html`<${Person} key=${m.id} m=${m} now=${now} open=${open} needs=${needs} questions=${questions} />`)}</div>` : null}
     ${!card.members.length ? html`<div class="ro" style=${{ marginTop: "6px" }}>還沒有人</div>` : null}
   </section>`;
 }
