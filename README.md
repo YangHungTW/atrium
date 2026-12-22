@@ -59,7 +59,7 @@ There is one file for each part of the page:
 | File | What it uses |
 | --- | --- |
 | `e2e-app` | the whole page: one walk through every tab, and its columns at each width |
-| `e2e-desk` | the front desk's box: Enter, an input method, a phone |
+| `e2e-desk` | the front desk's box: Enter, an input method, a phone; what waits on you, added for the desk and shown nowhere; an answer to a question, refused from another office, and its card |
 | `e2e-person` | a person's view: the live terminal |
 | `e2e-needs` | 待辦: selecting a card's text, a refused command's card |
 | `e2e-plan` | a plan that clashes with what landed before it |
@@ -233,6 +233,10 @@ they said, any other tool, where the conversation was made shorter, an error of 
   the tool's answer) when it answered without one. It never says that the other person read it.
   In a conversation from before the numbers it says 工具已回覆, as it did: there the office
   answered a message it refused the same way, and nothing is guessed.
+- **An answer to a question** is a card with the answer alone: the hub's line before it says how
+  long the question it quotes is (`[Atrium message 0a1b2c3d from the manager; question of 57
+  characters]`), and the answer begins right after that many, whatever the question holds. A
+  conversation from before that length is cut where the quote first seems to end, as it was.
 - **Who gave a task** is on its card: a colleague by name, 你 for the user, 負責人, 例行工作. A
   task from before the numbers says 辦公室, as it did.
 - **A message with no heading**, as the front desk, a lead and a post's holder get from a
@@ -373,7 +377,9 @@ the space `HQ`; type what you want there, in its own terminal:
    queues a "Report from …" task for the manager, who decides whether follow-up is needed.
 3. A worker's `ask_manager` goes to the manager (as a "Question from …" task, answered with
    `answer_question`); the manager's own `ask_user` goes to you. Permission requests always
-   go to you.
+   go to you. Only the manager of the office a question was asked in can answer it: another
+   office's manager is refused in a line that says so (and nothing of the question), and the
+   question waits on as it was.
 
 Without a manager, you assign tasks to workers directly and `ask_manager` questions come
 to you.
@@ -427,6 +433,45 @@ manager's first turn, 18 seconds after the instruction, with nothing for the use
 answer; both reports were back 50 seconds after the instruction. The git project's checkout
 stayed untouched (the change sat on the worker's branch); the other folder is not a git
 checkout, so its new file was written in place.
+
+### What waits on you, told to the front desk
+
+What you say in the main box names nothing it answers. "好" or "合併了" may be about the plan
+that waits for you, a question, or nothing that waits at all, and the front desk could only
+guess. So when the hub writes your words for the front desk, it adds after them what waits on you
+now, under a heading that says whose words these are:
+
+```
+# Waiting on the user now (added by the office; not the user's words)
+1. plan 5e1f0a2c · Shop · plan "結帳頁改版" waits for the user to approve it · waiting 2 h
+2. question c4a81f06 · Shop · Kai asks: "優惠碼要不要區分大小寫？" · waiting 15 min
+```
+
+- **One thing waits**: the desk is told to read your words as about it, unless they plainly are
+  not. **More than one**: to tell which when that is plain, and to ask you (`ask_user`, with
+  "something new" among the answers) when it is not. **Nothing waits**: nothing is added, and the
+  message is to the letter what it was.
+- **What is listed** is what is yours to decide (`src/hub/waiting.ts`, read off 待辦): a plan to
+  approve or land, a stuck plan, a pull request, a question, someone waiting in a terminal, a
+  hand-off, a refused command, a branch to land, an office with no projects, a document to look
+  at. Not what only tells you something (work held back by your limits, a card with nothing to
+  press while its team is at it). At most 6, what began to wait last first, the rest as a number;
+  a sentence of at most 80 characters each, 1,200 in all. A name or a title is cleaned before it
+  is written (one line, no square or angle brackets, no `#` first), so that it cannot look like
+  another message.
+- **Only for the front desk, and only for words with no mark**: a reply to a message (the 回覆
+  button) names what it answers and has no list; neither has what you say to an office's manager
+  or to a person.
+- **Nowhere on the page**: the list is read when the message is written and kept nowhere, so
+  neither the task nor `/api/state` has it. The hub's line before the message says how many
+  characters it added (`[Atrium message 0a1b2c3d (558 characters added by the office) from the
+  user]`), and the page leaves exactly those out of your words: they are under the card's 看辦公室
+  說明, with the other notes. The same heading typed by yourself is your own words and stays.
+- **To switch it off**: there is no setting. Revert the one commit that adds it ("使用者從主輸入框
+  對前台說話時，hub 在他的話後面附上「現在在等使用者的事」") and restart the hub; `src/hub/waiting.ts`
+  may stay, nothing else uses it. Messages sent before the revert then show the list after your
+  words in the front desk's conversation (the older page reads that line no more); nothing else
+  changes.
 
 ### Triage and meetings
 
