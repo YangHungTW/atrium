@@ -36,19 +36,28 @@ function hub(port: number, status = 200, body: unknown = { result: "Recorded. Fi
   return { calls, listening, close: () => new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); }) };
 }
 
-/** Call one office tool through the bridge, as an agent would; resolves with its text and how long it took. */
-async function call(port: number, waitMs?: number): Promise<{ text: string; ms: number }> {
+/**
+ * Call one office tool through the bridge, as an agent would; resolves with its text and how long it took: `ms` since the bridge
+ * was started, `waited` since the bridge was up and was given the call (it answered a ping first). Starting the bridge is a
+ * program's start, seconds when the computer is busy with other tests, and no part of how long the bridge waits for the hub.
+ */
+async function call(port: number, waitMs?: number): Promise<{ text: string; ms: number; waited: number }> {
   const child = spawn(process.execPath, [BRIDGE], {
     env: { ...process.env, ATRIUM_HUB_URL: `http://127.0.0.1:${port}`, ATRIUM_AGENT_ID: "agent-1", ATRIUM_ROLE: "worker", ...(waitMs ? { ATRIUM_HUB_WAIT_MS: String(waitMs) } : {}) },
     stdio: ["pipe", "pipe", "ignore"],
   });
   const at = Date.now();
   const lines = createInterface({ input: child.stdout! });
-  const answer = new Promise<string>((resolve) => lines.on("line", (line) => { const m = JSON.parse(line); if (m.id === 1) resolve(m.result.content[0].text); }));
+  let up = () => {};
+  const isUp = new Promise<void>((r) => (up = r));
+  const answer = new Promise<string>((resolve) => lines.on("line", (line) => { const m = JSON.parse(line); if (m.id === 0) up(); if (m.id === 1) resolve(m.result.content[0].text); }));
+  child.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id: 0, method: "ping" }) + "\n");
+  await isUp;
+  const given = Date.now();
   child.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "report_done", arguments: { summary: "done" } } }) + "\n");
   const text = await answer;
   child.kill();
-  return { text, ms: Date.now() - at };
+  return { text, ms: Date.now() - at, waited: Date.now() - given };
 }
 
 test("the hub comes up 3 s late: the call is tried again until it gets through, once", async () => {
@@ -79,9 +88,10 @@ test("an answer of the hub's is passed on as it is and never sent again, whateve
 
 test("a hub that does not come back: the call ends with an error after the wait, not never", async () => {
   const port = await freePort();
-  const { text, ms } = await call(port, 2500);
+  // The wait is the bridge's own (2.5 s, tried each second: it gives up at about 2 s), timed from when it was given the call.
+  const { text, waited } = await call(port, 2500);
   assert.match(text, /^office tool failed: the hub could not be reached for 3 s \(ECONNREFUSED\)/);
-  assert.ok(ms >= 1500 && ms < 6000, `gave up after the wait (${ms} ms)`);
+  assert.ok(waited >= 1500 && waited < 4000, `gave up after the wait (${waited} ms)`);
 });
 
 test("by default the bridge waits a minute for the hub, and only for what never reached it", async () => {
