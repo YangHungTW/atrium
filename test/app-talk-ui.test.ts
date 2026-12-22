@@ -511,6 +511,41 @@ test("what wants an answer of the user is never folded; nor who is at work, nor 
   assert.deepEqual(keys(fold(two.pieces)), ["asked:a", "going:a", "asked:b", "answer:b", "answer:late", "asked:c", "going:c"]);
 });
 
+test("o8: an answer that says something is never folded, whatever comes after it under the same request; whom it was passed to and a line of progress are", () => {
+  const desk = { assigneeId: "d", assigneeName: "Dana", assigneeRole: "desk", officeId: "main" };
+  const list = Array.from({ length: 45 }, (_, i) => `班級 ${i + 1}`).join("\n");
+  const shape = (first: string, also: object[] = []) => conversation(state([
+    task("y", { ...desk, body: `${OWN}請 LINE 崗位整理清單`, createdAt: 1, updatedAt: 4, summary: "已轉給 LINE 崗位。" }),
+    task("p1", { body: undefined, assigneeName: "Vera", createdAt: 2, updatedAt: 10, summary: "原文一", report: { relayed: true } }),
+    task("p2", { body: undefined, assigneeName: "Vera", createdAt: 3, updatedAt: 20, summary: "原文二", report: { relayed: true } }),
+    task("b1", { ...desk, createdBy: "hub", forTask: "y", createdAt: 11, updatedAt: 12, summary: first, report: { relayOf: "p1" } }),
+    task("b2", { ...desk, createdBy: "hub", forTask: "y", createdAt: 21, updatedAt: 22, summary: "補充：還有一班下週才開。", report: { relayOf: "p2" } }),
+    ...also,
+  ]));
+  // The long list came first, a short word after it: both drawn, the list above, and only what is a line is in the row.
+  const rows = fold(shape(list).pieces);
+  assert.deepEqual(keys(rows), ["asked:y", "earlier:y", "answer:b1", "answer:b2"]);
+  assert.equal((rows.find((p: any) => p.kind === "earlier") as any).n, 5, "the two it was passed to, the line of progress, the two reports in the desk's words");
+  assert.deepEqual(keys(fold(shape(list).pieces, { open: new Set(["y"]) })), ["asked:y", "earlier:y", "passed:p1", "passed:p2", "answer:y", "relayed:p1", "answer:b1", "relayed:p2", "answer:b2"], "opened: all of it, in the order it came");
+  // One line, but a long one: it says something.
+  assert.ok(keys(fold(shape("好".repeat(61)).pieces)).includes("answer:b1"));
+  // A line of progress in its place: folded as it was.
+  assert.deepEqual(keys(fold(shape("還在整理").pieces)), ["asked:y", "earlier:y", "answer:b2"]);
+  assert.equal((fold(shape("好".repeat(60)).pieces).find((p: any) => p.kind === "earlier") as any).n, 6, "60 characters on one line is still a line");
+  // The report the desk put in its own words is marked once the desk has answered, so it may stand after the desk's answer:
+  // the desk's answer is still the newest, and drawn; the report is in the row with the rest.
+  const late = fold(conversation(state([
+    task("y", { ...desk, body: `${OWN}請 LINE 崗位整理清單`, createdAt: 1, updatedAt: 4, summary: "已轉給 LINE 崗位。" }),
+    task("p1", { body: undefined, assigneeName: "Vera", createdAt: 2, updatedAt: 13, summary: "原文一", report: { relayed: true } }),
+    task("b1", { ...desk, createdBy: "hub", forTask: "y", createdAt: 11, updatedAt: 12, summary: "補充：還有一班下週才開。", report: { relayOf: "p1" } }),
+  ])).pieces);
+  assert.deepEqual(keys(late), ["asked:y", "earlier:y", "answer:b1"]);
+  assert.equal((late.find((p: any) => p.kind === "earlier") as any).n, 3);
+  // Three that say something: all three, in the order they came.
+  const three = fold(shape(list, [task("b3", { ...desk, createdBy: "hub", forTask: "y", createdAt: 31, updatedAt: 32, summary: `${list}\n完` })]).pieces);
+  assert.deepEqual(keys(three), ["asked:y", "earlier:y", "answer:b1", "answer:b3"], "two lists, both there; the short word between them is a line: folded");
+});
+
 test("the earlier news opens in place, stays open across the redraws of the poll, and is a finger high on a phone", () => {
   assert.match(APP, /unfolded: new Set\(\), \/\/ the requests of the conversation whose earlier news is opened/);
   assert.match(APP, /const msgs = fold\(talk\.pieces, \{ open: S\.unfolded, keep: \(p\) => p\.t\.id === replier\.to \}\)\.map\(\(p\) => draw\[p\.kind\]\(p\)\);/);

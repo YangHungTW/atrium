@@ -784,3 +784,68 @@ test("/app1, an answer comes to an earlier request (1440 and 390): 較早的要�
     await o.close();
   }
 });
+
+// o8. The user lost a list: the desk had passed one request to a post twice, the long list came back first and a word came after it,
+// and under one request only the newest answer was drawn (the list was in 更早的 N 則進度). An answer that says something stays out.
+test("/app1, a long answer and then a short one under the same request (1440 and 390): both are drawn, the long one above, nothing to press; so too once loaded again; whom it was passed to stays folded", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ noKai: true });
+  try {
+    const dana = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), danaAgent = o.adapters.at(-1)!;
+    const busy = (id: string) => o.hub.snapshot().employees.find((e) => e.id === id)?.currentTaskId;
+    const deskAnswers = async (text: string) => { o.hub.answerUser(dana.id, text); danaAgent.finish(); await until(() => !busy(dana.id), "the desk is done"); };
+    const lines = (n: number, what: string) => Array.from({ length: n }, (_, i) => `${what}第 ${i + 1} 行`).join("\n\n");
+    for (let i = 1; i <= 3; i++) { o.hub.instruct(`更早的第 ${i} 句`); await deskAnswers(lines(4, `更早第 ${i} 句的回答`)); }
+    o.hub.createPost(dana.id, "LINE", "Keep LINE for me.", "助理");
+    const pages: any[] = [], errors: string[] = [];
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      const page = await (await b.newContext({ viewport: { width, height } })).newPage();
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      page.on("console", (m: any) => { if (m.type() === "error" && !/favicon/.test(m.location().url ?? "")) errors.push(`${m.text()} ${m.location().url}`); });
+      await signIn(page, o);
+      await go(page, `${o.url}/app1#chat`);
+      await page.getByText("更早第 3 句的回答第 4 行").waitFor();
+      pages.push(page);
+    }
+    // Said from the page; the desk gives the post two things while it is on it.
+    await pages[1].getByPlaceholder("說一件要做的事…").fill("請 LINE 崗位整理班級清單");
+    await pages[1].getByRole("button", { name: "交辦" }).click();
+    await until(() => !!busy(dana.id), "the desk is on it");
+    await o.hub.giveToPost(dana.id, "LINE", "使用者要一份班級清單");
+    const post = o.hub.managerOf(o.hub.offices.find((x) => x.name === "LINE")!.id)!, postAgent = o.adapters.at(-1)!;
+    await o.hub.giveToPost(dana.id, "LINE", "另外查下週有沒有新班");
+    await deskAnswers("已轉給 LINE 崗位。");
+    const postAnswers = async (text: string, desk: string) => {
+      await until(() => !!busy(post.id), "the post is on it");
+      const was = busy(post.id);
+      o.hub.answerUser(post.id, text); postAgent.finish();
+      await until(() => !!busy(dana.id) && busy(post.id) !== was, "the post's answer is with the desk");
+      await deskAnswers(desk);
+    };
+    await postAnswers(lines(45, "原文"), lines(45, "班級清單"));
+    await postAnswers("原文：還有一班下週才開。", "補充：還有一班下週才開。");
+    const look = (page: any) => page.evaluate(() => {
+      const list = document.querySelector(".chat") as HTMLElement, lb = list.getBoundingClientRect();
+      const rows = [...list.querySelectorAll(".msg")] as HTMLElement[], top = (x: string) => { const e = rows.filter((r) => r.innerText.includes(x)).at(-1); return e ? Math.round(e.getBoundingClientRect().top - lb.top) : null; };
+      return { said: top("請 LINE 崗位整理班級清單"), list: top("班級清單第 1 行"), end: top("班級清單第 45 行"), more: top("補充：還有一班下週才開。"), passed: rows.filter((r) => r.innerText.includes("使用者要一份班級清單")).length,
+        fold: rows.filter((r) => r.matches(".fold")).map((r) => r.innerText.trim()), height: Math.round(lb.height), sideways: list.scrollWidth > list.clientWidth };
+    });
+    const right = async (page: any, what: string) => {
+      let m: any;
+      await soon(async () => { m = await look(page); return m.more !== null && m.list !== null; }, () => `${what}: ${JSON.stringify(m)}`);
+      assert.ok(m.said < m.list && m.list < m.more, `${what}: the request, the list under it, the word after the list ${JSON.stringify(m)}`);
+      assert.equal(m.end, m.list, `${what}: the whole list is one answer`);
+      assert.deepEqual([m.passed, m.fold.at(-1), m.sideways], [0, "更早的 5 則進度", false], `${what}: whom it was passed to, the line of progress and the two reports in the desk's words are the row; the answers are not counted in it ${JSON.stringify(m)}`);
+      // o6: what the user said last is where reading starts.
+      assert.ok(m.said >= 0 && m.said < m.height, `${what}: what the user said last is in sight ${JSON.stringify(m)}`);
+    };
+    const there = (page: any) => page.locator(".chat .msg").filter({ hasText: "補充：還有一班下週才開。" }).last().waitFor({ state: "attached" });
+    for (const page of pages) { await there(page); await right(page, `open, ${page.viewportSize().width}`); }
+    for (const page of pages) { await page.reload(); await page.waitForLoadState("networkidle"); await there(page); await right(page, `loaded again, ${page.viewportSize().width}`); }
+    if (process.env.ATRIUM_SHOT) await pages[1].screenshot({ path: `${process.env.ATRIUM_SHOT}/o8-390.png` });
+    assert.deepEqual(errors, []);
+  } finally {
+    await o.close();
+  }
+});
