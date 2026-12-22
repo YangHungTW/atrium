@@ -844,7 +844,7 @@ test("/app: a row over the conversation's lower left says an earlier request has
   // What was there when the page first had the office's state is not new, however much of it is shown.
   assert.match(APP, /if \(k === "state"\) \{ S\.state = j; knownNews\(j\);/);
   assert.match(APP, /NEWS\.known \?\?= new Set\(conversation\(state, \{ office: null, shown: Infinity \}\)\.pieces\.map\(\(p\) => p\.key\)\);/);
-  assert.match(APP, /const NEWS = \{ known: null, seen: new Set\(\) \};\nconst NEWS_KINDS = \["answer", "question"\];/, "kept in the page only: an answer, and what is asked of the user");
+  assert.match(APP, /const NEWS = \{ known: null, seen: new Set\(\) \};\nconst NEWS_KINDS = \["answer", "question"\];/, "kept in the page only. (A question is of no request, conversation() gives it no `of`: it stands at the end and the row never counts it.)");
   // The last request's own is never this row's; what shows by 24px (or whole) has been seen.
   assert.match(APP, /if \(el\.dataset\.of === last \|\| shows >= Math\.min\(24, r\.height\)\) NEWS\.seen\.add\(key\);\n    else out\.push\(el\);/);
   assert.match(APP, /row\.firstChild\.textContent = n > 1 \? `較早的要求有 \$\{n\} 則新回答` : "較早的要求有新回答";/);

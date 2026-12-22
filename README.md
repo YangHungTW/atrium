@@ -218,11 +218,13 @@ the user said being pushed away or out of sight and how much of a conversation i
   several things under one request is one line (處理中…　另有 N 件排隊); more room above what the
   user says. **What it costs:** after a long answer the page is not at its end, so the newest
   lines are a press of ↓ 最新 away; once pressed it stays at the end.
-- **o7, 較早的要求有新回答** (`app.html`): when an answer, or something asked of the user, comes to
-  a request that is not the last one and is not in sight, a row over the conversation's lower
+- **o7, 較早的要求有新回答** (`app.html`): when an answer comes to a request that is not the last
+  one and is not in sight, a row over the conversation's lower
   left corner says so (較早的要求有 N 則新回答 for more than one); pressed, it goes to the first of
   them, and it is gone once each has been in sight. New is what came since the page was loaded:
   nothing is kept, so a reload clears it. The last request's own answer is o6's, not this row's.
+  A question asked of the user is no request's: it stands at the end of the conversation and has
+  its card in 待辦, and this row never counts it.
 - **o4, a person's conversation, 100 turns** (`person.ts`, `server.ts`, `app.html`): `GET
   /api/person/<id>` gives the last 100 turns (40 before), `?turns=` up to 1,000; the panel has 更早
   at its top, a hundred more each press. Needs a restart of the hub.
