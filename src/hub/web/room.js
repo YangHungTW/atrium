@@ -17,7 +17,7 @@ const GRID = { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(mi
 export function Room({ card, beats = [], fresh = false, now, open, quiet = false }) {
   const t = roomTone(card), plan = card.plan, levels = beats.length ? beats : [0];
   const head = html`<div class="hud-head"><span class=${`led k-${t}`} aria-hidden="true"></span><span class="hud-name">${card.name}</span>
-    <span class="hud-plan">${plan ? plan.title : card.kind === "group" ? (card.posts ?? []).join(" · ") : quiet ? "安靜" : ""}</span>
+    <span class="hud-plan">${plan ? plan.title : card.kind === "group" ? (card.posts ?? []).join(" · ") : quiet ? "待命" : ""}</span>
     ${fresh ? html`<span class="ro new">● 新回報</span>` : null}
     ${plan ? html`<span class="ro"><b>${`${plan.done}/${plan.total}`}</b></span>` : null}</div>`;
   if (quiet) return html`<section class="hud k-idle" style=${{ padding: "9px 12px" }}>${head}</section>`;

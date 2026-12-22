@@ -18,7 +18,7 @@ const twoBar = (page: any) => page.getByRole("region", { name: "新舊畫面" })
 const notYet = (l: any, what: string) => l.getByRole("group", { name: `${what}還沒搬到新畫面` });
 const pathOf = (page: any) => { const u = new URL(page.url()); return u.pathname + u.hash; };
 /** 工作中 as it is drawn: its people and rooms (buttons), or the line that says nobody is there. */
-const onFloor = (page: any) => floorOf(page).getByRole("button").or(floorOf(page).getByText("大家都很安靜")).first();
+const onFloor = (page: any) => floorOf(page).getByRole("button").or(floorOf(page).getByText("大家都在待命")).first();
 const ground = (page: any) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
 test("/app2's frame at 1440 and 390: the ways around, the columns or the tabs, both themes, nothing sideways, no error; a tab not moved yet leads to the same place in the old page", async (t) => {
@@ -50,7 +50,7 @@ test("/app2's frame at 1440 and 390: the ways around, the columns or the tabs, b
             assert.ok(floor.x < focus.x && focus.x < right.x, JSON.stringify(boxes));
             assert.ok(focus.width > right.width && right.width > floor.width, `the front desk the widest, then 待辦, then 工作中: ${JSON.stringify(boxes.map((x) => x!.width))}`);
             assert.ok(Math.abs(floor.width - 288) <= 2 && Math.abs(right.width - 403) <= 2, "the old page's widths at 1440");
-            await focusOf(page).getByText("你和前台、各 lead").waitFor();
+            await focusOf(page).getByText("你和前台、各負責人").waitFor();
             await rightOf(page).getByText("等你的事", { exact: true }).waitFor();
             for (const what of ["待辦", "回報"]) assert.equal(await notYet(rightOf(page), what).getByRole("link", { name: "開舊畫面的這一頁" }).getAttribute("href"), `/app1#${what === "待辦" ? "needs" : "reports"}`);
           }

@@ -65,7 +65,9 @@ test("what the office sent in is not drawn as the user's: its kind in Chinese, a
   assert.match(item({ id: "o.1", kind: "office", what: "report", fromName: "Kai", text: "三箱。", noteChars: 10 }), /<span class="chip">回報<\/span><b>Kai<\/b><time/);
   assert.match(item({ id: "o.2", kind: "office", what: "message", fromName: "Mio", text: "清單好了", noteChars: 10 }), /<span class="chip">同事訊息<\/span><b>Mio<\/b>/);
   assert.match(item({ id: "o.3", kind: "office", what: "other", title: "Something new", fromName: "Kai", text: "x", noteChars: 0 }), /<span class="chip">辦公室訊息<\/span><b>Kai<\/b><span class="ttl">Something new<\/span>/);
-  assert.match(item({ id: "o.9", kind: "office", what: "other", title: "Gate passed", text: "x", noteChars: 0 }), /<span class="chip">檢查通過<\/span><time/, "a heading of the hub as it was");
+  assert.match(item({ id: "o.9", kind: "office", what: "other", title: "Gate passed", text: "x", noteChars: 0 }), /<span class="chip">關卡通過<\/span><time/, "a heading of the hub as it was");
+  assert.match(item({ id: "o.10", kind: "office", what: "other", title: "Gate failed: npm test", text: "x", noteChars: 0 }), /^<article class="ti office" aria-label="辦公室送來的關卡沒過"><div class="who"><span class="chip">關卡沒過<\/span><span class="ttl">npm test<\/span>/);
+  assert.match(item({ id: "o.11", kind: "office", what: "other", title: "Review before it is landed: 結帳頁改版", text: "x", noteChars: 0 }), /^<article class="ti office" aria-label="辦公室送來的合併前審查"><div class="who"><span class="chip">合併前審查<\/span><span class="ttl">結帳頁改版<\/span>/);
   assert.match(item({ id: "o.4", kind: "office", what: "a-kind-of-later", text: "x", noteChars: 0 }), /<span class="chip">辦公室訊息<\/span>/, "a kind it does not know is still the office's");
   // What the hub has no kind for comes with its heading as the title: the headings the hub writes are said in Chinese, and taken off the title.
   assert.match(item({ id: "o.6", kind: "office", what: "other", title: "Routine: 每天早上看信", text: "x", noteChars: 0 }), /^<article class="ti office" aria-label="辦公室送來的例行工作"><div class="who"><span class="chip">例行工作<\/span><span class="ttl">每天早上看信<\/span>/);

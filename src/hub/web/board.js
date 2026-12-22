@@ -49,7 +49,7 @@ function roomOfOffice(state, officeId) {
  */
 export function Board({ board: b, office, now, phone, on = {} }) {
   const [quiet, setQuiet] = useState(false), beats = useBeats(b);
-  if (!b) return office.error || office.signIn ? null : html`<div class="loading" role="status"><img src="/icon-loading.svg" alt="" width="96" height="96" /><div>正在讀取 office 的狀態</div></div>`;
+  if (!b) return office.error || office.signIn ? null : html`<div class="loading" role="status"><img src="/icon-loading.svg" alt="" width="96" height="96" /><div>正在讀取辦公室的狀態</div></div>`;
   const fresh = new Set(office.reports.filter((r) => !r.read && r.officeId).map((r) => roomOfOffice(office.state, r.officeId)));
   const room = (c) => html`<${Room} key=${c.id} card=${c} beats=${beats.get(c.id)} fresh=${fresh.has(c.id)} now=${now} open=${on.person} />`;
   // The front desk is no office: its own state lights it, and while it is at work the floor is not quiet.
@@ -58,7 +58,7 @@ export function Board({ board: b, office, now, phone, on = {} }) {
     ${phone && office.needs.length ? html`<button type="button" class="banner" style=${{ textAlign: "left", display: "flex", minHeight: "44px", alignItems: "center" }} onClick=${() => on.go?.("needs")}><span style=${{ flex: 1 }}>${`${office.needs.length} 件事等你決定`}</span>›</button>` : null}
     ${b.desk.length ? html`<div class=${`hud k-${{ waiting: "wait", working: "work" }[desk] ?? "idle"}`} style=${{ padding: "8px" }}>${b.desk.map((m) => html`<${Person} key=${m.id} m=${m} now=${now} open=${on.person} />`)}</div>` : null}
     ${b.offices.map(room)}
-    ${!b.offices.length && !desk ? html`<div class="empty"><b>大家都很安靜</b>在舊畫面的交辦框說一件事，office 就會動起來</div>` : null}
-    ${b.quiet.length ? html`<button type="button" class="quietbtn" aria-expanded=${String(quiet)} onClick=${() => setQuiet(!quiet)}><span>${`安靜：${b.quiet.map((c) => c.name).join(" · ")}`}</span><span>${quiet ? "收起" : "展開"}</span></button>` : null}
+    ${!b.offices.length && !desk ? html`<div class="empty"><b>大家都在待命</b>在舊畫面的交辦框說一件事，辦公室就會動起來</div>` : null}
+    ${b.quiet.length ? html`<button type="button" class="quietbtn" aria-expanded=${String(quiet)} onClick=${() => setQuiet(!quiet)}><span>${`待命中的辦公室：${b.quiet.map((c) => c.name).join(" · ")}`}</span><span>${quiet ? "收起" : "展開"}</span></button>` : null}
     ${quiet ? b.quiet.map(room) : null}`;
 }

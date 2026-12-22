@@ -99,14 +99,14 @@ test("the rooms: the front desk first, an office with its plan, its progress and
   assert.match(page, /^<div class="hud k-idle" style="padding:8px"><button type="button" class="node k-idle" data-id="ines">/);
   assert.match(page, /<section class="hud k-wait"><div class="hud-head"><span class="led k-wait" aria-hidden="true"><\/span><span class="hud-name">atrium<\/span>\s*<span class="hud-plan">打字不中斷<\/span>\s*<span class="ro"><b>1\/4<\/b><\/span><\/div>\s*<div style="margin-top:9px"><div class="segs" role="img" aria-label="1\/4"><i class="active"><\/i><i class="active"><\/i><i class="done"><\/i><i class="todo"><\/i><\/div><\/div>\s*<div style="margin:8px 0 4px"><svg class="ecg flat" viewBox="0 0 160 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12L160\.0 12"><\/path><\/svg><\/div>\s*<div style="margin-top:6px"><button type="button" class="node k-work" data-id="nils">/);
   assert.match(page, /<div style="display:grid;grid-template-columns:repeat\(auto-fill,minmax\(min\(100%,240px\),1fr\)\);gap:8px;margin-top:8px"><button type="button" class="node k-wait" data-id="mika">/);
-  assert.match(page, /<button type="button" class="quietbtn" aria-expanded="false"><span>安靜：shop<\/span><span>展開<\/span><\/button>$/);
+  assert.match(page, /<button type="button" class="quietbtn" aria-expanded="false"><span>待命中的辦公室：shop<\/span><span>展開<\/span><\/button>$/);
   // A heartbeat with something in it is not flat; a room with news says so; one with nobody says so.
   const card = boardOf(HUB).offices[0];
   const room = markup(html`<${Room} card=${card} beats=${[0, 2, 0.3]} fresh=${true} now=${NOW} />`);
   assert.match(room, /<span class="ro new">● 新回報<\/span>/);
   assert.match(room, /<svg class="ecg" viewBox="0 0 160 24"[^>]*><path d="M0 12L53\.3 12L69\.3 12L77\.3 1\.0/);
   assert.match(markup(html`<${Room} card=${{ id: "e", name: "empty", kind: "team", members: [] }} now=${NOW} />`), /<div class="ro" style="margin-top:6px">還沒有人<\/div><\/section>$/);
-  assert.equal(markup(html`<${Room} card=${{ id: "q", name: "shop", kind: "team", members: [] }} quiet=${true} now=${NOW} />`), '<section class="hud k-idle" style="padding:9px 12px"><div class="hud-head"><span class="led k-idle" aria-hidden="true"></span><span class="hud-name">shop</span><span class="hud-plan">安靜</span></div></section>');
+  assert.equal(markup(html`<${Room} card=${{ id: "q", name: "shop", kind: "team", members: [] }} quiet=${true} now=${NOW} />`), '<section class="hud k-idle" style="padding:9px 12px"><div class="hud-head"><span class="led k-idle" aria-hidden="true"></span><span class="hud-name">shop</span><span class="hud-plan">待命</span></div></section>');
   assert.deepEqual([{ attention: "waiting" }, { attention: "working", members: [{ state: "working", tag: "檢查 #1" }] }, { attention: "working", members: [{ state: "working", tag: "開發 #1" }] }, { members: [] }].map(roomTone), ["wait", "check", "work", "idle"]);
   // A report not read yet lights its office's room (a post's report, its group's).
   const news = draw(HUB, {}, { reports: [{ id: "r", officeId: "o1" }, { id: "r2", officeId: "o2", read: true }] });
@@ -129,14 +129,14 @@ test("what the hub says changed is what the page draws: another state, another b
   assert.deepEqual([buildBoard({ state: HUB, now: NOW }).quiet.map((c: any) => c.name), boardOf(HUB).quiet.map((c: any) => c.name)], [["Main", "shop"], ["shop"]]);
   // Not read yet: said so. Not reachable or signed out: the frame says that, the floor nothing.
   const none = (more: object) => markup(html`<${Board} board=${null} office=${{ ...NOTHING, ...more }} now=${NOW} />`);
-  assert.equal(none({}), '<div class="loading" role="status"><img src="/icon-loading.svg" alt="" width="96" height="96"/><div>正在讀取 office 的狀態</div></div>');
+  assert.equal(none({}), '<div class="loading" role="status"><img src="/icon-loading.svg" alt="" width="96" height="96"/><div>正在讀取辦公室的狀態</div></div>');
   assert.deepEqual([none({ error: "連不到 hub" }), none({ signIn: true })], ["", ""]);
   // Nobody anywhere: said so.
-  assert.match(draw({ offices: [{ id: "main", name: "Main" }], employees: [], tasks: [], plans: [] }), /^<div class="empty"><b>大家都很安靜<\/b>/);
+  assert.match(draw({ offices: [{ id: "main", name: "Main" }], employees: [], tasks: [], plans: [] }), /^<div class="empty"><b>大家都在待命<\/b>/);
   // The front desk at work, alone: its own state lights it, and the floor is not called quiet; nothing is written out as null or undefined.
   const desk = draw({ offices: [{ id: "main", name: "Main" }], employees: [emp("Ines", "desk", undefined, { status: "working" })], tasks: [], plans: [] });
   assert.match(desk, /^<div class="hud k-work" style="padding:8px"><button type="button" class="node k-work" data-id="ines">.*<span class="ro"><b class="tick">…<\/b><\/span><\/button><\/div>$/);
-  assert.doesNotMatch(desk, /大家都很安靜/);
+  assert.doesNotMatch(desk, /大家都在待命/);
   for (const page of [desk, draw(HUB), draw(next)]) assert.doesNotMatch(page, /null|undefined/);
   // A phone has no column of 待辦 beside the floor: what waits is one line above it.
   assert.match(draw(HUB, { phone: true }, { needs: [{ id: "n1" }, { id: "n2" }] }), /^<button type="button" class="banner" style="text-align:left;display:flex;min-height:44px;align-items:center"><span style="flex:1">2 件事等你決定<\/span>›<\/button>/);

@@ -62,7 +62,7 @@ export function Shell({ tab, at, wide, phone, office, board = null, person = nul
       <section class=${`col focus${person && !wide ? " open" : ""}`} aria-label="詳情">
         ${person ? html`<div class="who-head plain"><div class="nm"><span>${person.name}</span></div><button type="button" class="btn sm" onClick=${on.closePerson}>關閉</button></div>
           <${Panel} person=${person} views=${views} jump=${on.jump} mark=${mark && mark.who === person.id ? mark : null} />`
-        : wide ? html`<div class="who-head plain"><div class="nm"><span>前台</span></div><div class="meta">你和前台、各 lead</div></div>
+        : wide ? html`<div class="who-head plain"><div class="nm"><span>前台</span></div><div class="meta">你和前台、各負責人</div></div>
           <div class="col-body"><${Part} name="chat" at="chat" views=${views} ...${given} /></div>` : null}
       </section>
       <aside class="col right" aria-label="等你的事">
