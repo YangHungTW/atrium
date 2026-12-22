@@ -178,11 +178,15 @@ The office's page is being written again in React, a part at a time, beside the 
 - **A page at a time, on /app2.** The hub gives the last 200 items; the page keeps what it was
   given and adds what comes after. When more than a page arrives at once (the hub then gives the
   last 200 of it and says `more`), what the page already has stays above, and where something was
-  left out between the two a line says so (這中間有一段對話沒有顯示。); loaded again, the page
+  left out between the two a line says so (這中間有一段對話沒有顯示。) with a button, 補上這一段:
+  pressed, it reads the 200 items before the first one that came (the same `?before=`, from the
+  `before` the hub gave with them) and puts them where the line is; the line goes once that page
+  reaches what the page had, and stays above what was put in, saying how many are in, while there
+  is more (已經補上 200 則，還沒補完。). Nothing on the page moves or is drawn again. Loaded again, the page
   has the last 200 and 看更早的對話 puts the 200 before them on top, as often as asked, back to
   the first thing said (已經是最早的對話了。). What is on top stays where it was read. A hub
-  not started again since this was added gives no `before`: the page then has the line and no
-  button.
+  not started again since this was added gives no `before`: the page then has the lines and no
+  button, and the one in the middle says to load the page again (重新整理這一頁就看得到。).
 - **The office's notes after a message.** What the hub adds after the words it passes on (a
   worker's rules, the connections, the language) is folded away with the notes before them (看
   辦公室說明). Only the message's last paragraphs are taken for them, each once, in the hub's order
@@ -192,8 +196,15 @@ The office's page is being written again in React, a part at a time, beside the 
   `Connections (` or `Deleting files: ` is their words.
 - **Going back**, a commit at a time, the newest first (each is one commit, named here by what its
   message begins with; `git log --grep` finds it):
-  - 「個人對話：使用者自己寫的…」(the notes after a message; `talk.ts` only): reverted, such a line
-    of the user's is folded away again from there on. The hub is started again.
+  - 「/app2 個人對話：缺口那一行加「補上這一段」…」(the page only, no restart): reverted, the line
+    in the middle has no button again and what was left out is seen only on loading the page again.
+  - 「個人對話：12/9 到 12/12 那種寫法的連線說明…」(`f2aecbe`; `talk.ts`, and two sentences of the
+    page): reverted, the connections' notes of a record written from 2026-12-09 to 12-12 show in
+    the message, and the two sentences say 辦公室 for Atrium again. The hub is started again. It is
+    reverted before the next one (`21ada45`), which it is written on: that one reverted alone
+    does not apply.
+  - 「個人對話：使用者自己寫的…」(`21ada45`; the notes after a message; `talk.ts` only): reverted,
+    such a line of the user's is folded away again from there on. The hub is started again.
   - 「個人對話可以看更早的…」(`?before=` and 看更早的對話): reverted, the page has only the line
     that says the earlier conversation is not shown. The hub is started again; a page still open
     from before says the office has not been started again when its button is pressed, and loaded

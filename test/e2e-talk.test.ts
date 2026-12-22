@@ -356,7 +356,8 @@ test("/app2, more said at once than the office gives (1440 and 390): what was on
           for (const once of [OPENED, `${tag}第 225 句。`]) assert.equal(await log.getByText(once, { exact: true }).count(), 1, `${once}: once`);
           // The line is between the last that was there and the first that came; the rest is in the record's order.
           const order = await log.evaluate((e: Element, [gap, tag]: string[]) => {
-            const all = [...e.children].map((c) => c.textContent ?? ""), at = all.findIndex((x) => x === gap);
+            // (The line is its sentence and the button that reads what is missing.)
+            const all = [...e.children].map((c) => c.textContent ?? ""), at = all.findIndex((x) => x.replace(/\s+/g, "") === `${gap}補上這一段`);
             const nums = all.filter((x) => x.includes(`${tag}第 `)).map((x) => Number(/第 (\d+) 句/.exec(x)![1]));
             return { before: all[at - 1]?.includes(`${tag}開場的一句。`) ?? null, after: /第 26 句/.test(all[at + 1] ?? ""), rising: nums.every((n, i) => i === 0 || n === nums[i - 1] + 1), n: nums.length };
           }, [GAP, tag]);
@@ -489,4 +490,103 @@ test("/app2, a conversation of 60 requests loaded again (1440 and 390): 看更�
       });
     }
   } finally { await o.close(); }
+});
+
+test("/app2, 100 things said with the page open, then 80 more at once (1440 and 390): 補上這一段 on the line puts the 30 between back where the line was, pressed twice it reads once, what is said meanwhile and a tool that ends are there too; all 180 on the page, once, in order", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const GAP = "這中間有一段對話沒有顯示。", HALF = "補之前打到一半的字", MEAN = "補到一半的時候說的一句。";
+  for (const [width, height, phone] of WIDTHS) {
+    await t.test(`${width}×${height}`, async () => {
+      // An office of its own for each width: the conversation begins the same way.
+      const { o, rec } = await team();
+      // Each thing the user says is four things in the record (three of them articles; the tool is a line).
+      const ask = (i: number) => [
+        rec.line("user", `第 ${i} 則要求。`),
+        rec.line("assistant", [{ type: "text", text: `看第 ${i} 則。` }, { type: "tool_use", id: `req-${i}`, name: "Bash", input: { command: `echo ${i}` } }]),
+        rec.line("user", [{ type: "tool_result", tool_use_id: `req-${i}`, content: `第 ${i} 則的結果` }]),
+        rec.line("assistant", [{ type: "text", text: `第 ${i} 則做完了。` }]),
+      ];
+      const upTo = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => from + k);
+      rec.add(...upTo(1, 100).flatMap(ask));
+      const { ctx, page, errors } = await open(b, o, width, height, { phone });
+      try {
+        await floor(page, o);
+        await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+        const log = talkOf(page, "Sora"), box = focusOf(page).getByRole("textbox", { name: "對 Sora 說…" });
+        const asked = async () => (await log.getByRole("article", { name: "你說的" }).allInnerTexts()).map((x) => /第 (\d+) 則要求。/.exec(x)?.[1]).filter(Boolean).map(Number);
+        await log.getByText("第 100 則做完了。").waitFor({ state: "attached" });
+        assert.deepEqual(await asked(), upTo(51, 100), "the page as opened: the last 200 things");
+        await box.fill(HALF);
+        // 80 more in one go (320 things): the office gives its last 200, so 101 to 130 are not on the page.
+        rec.add(...upTo(101, 180).flatMap(ask));
+        await log.getByText("第 180 則做完了。").waitFor({ state: "attached", timeout: 8_000 });
+        assert.deepEqual(await asked(), [...upTo(51, 100), ...upTo(131, 180)]);
+        const line = log.getByRole("note").filter({ hasText: GAP }), fill = line.getByRole("button", { name: "補上這一段" });
+        assert.equal(await line.count(), 1);
+        // The button: in sight when gone to, big enough for a finger, within the screen.
+        await fill.scrollIntoViewIfNeeded();
+        await frames(page);
+        let tap = (await fill.boundingBox())!;
+        await soon(async () => { await frames(page); const now = (await fill.boundingBox())!, rests = now.y === tap.y; tap = now; return rests; }, "the panel has not come to rest");
+        assert.ok(tap.height >= (phone ? 44 : 24) && tap.x >= 0 && tap.x + tap.width <= width && tap.y >= 0 && tap.y + tap.height <= height, JSON.stringify(tap));
+        const articles = await log.getByRole("article").count();
+        // It cannot be read: why and what to do beside the button, in sight; nothing on the page changed, and it can be pressed again.
+        await page.route("**/talk?before=*", (route: any) => route.abort());
+        await fill.click();
+        const why = line.getByRole("alert").filter({ hasText: "補不上這一段：連不到 Atrium。再按一次。" });
+        await why.waitFor();
+        const said = (await why.boundingBox())!;
+        assert.ok(said.y >= 0 && said.y + said.height <= height && said.x >= 0 && said.x + said.width <= width, JSON.stringify(said));
+        assert.equal(await log.getByRole("article").count(), articles);
+        assert.ok(await fill.isEnabled());
+        await page.unroute("**/talk?before=*");
+        const failed = errors.splice(0);
+        assert.ok(failed.every((e) => /ERR_FAILED|Failed to load resource/.test(e)), failed.join("\n"));
+        // Pressed, and the office slow to answer: said so, pressed again nothing more is asked; meanwhile Sora goes on (a sentence, a tool begun).
+        const reads: string[] = [];
+        let let_go = () => {};
+        const held = new Promise<void>((r) => { let_go = r; });
+        await page.route("**/talk?before=*", async (route: any) => { reads.push(route.request().url()); await held; await route.continue(); });
+        const at = await scroll(log), where = (await line.boundingBox())!;
+        await fill.click();
+        await line.getByRole("button", { name: "補上中…" }).waitFor();
+        assert.ok(await line.getByRole("button").isDisabled());
+        await line.getByRole("button").evaluate((e: HTMLElement) => { e.click(); e.click(); });
+        rec.add(rec.line("assistant", [{ type: "text", text: MEAN }, { type: "tool_use", id: "mid", name: "Bash", input: { command: "echo mid" } }]));
+        await log.getByText(MEAN).waitFor({ state: "attached", timeout: 5_000 });
+        assert.equal(await log.getByRole("group", { name: "工具 Bash" }).last().getByText("執行中").count(), 1);
+        assert.equal(await line.count(), 1, "still to be filled");
+        assert.equal(reads.length, 1, "read once");
+        let_go();
+        // Filled: the line is gone, the first of what was missing is where the line was, and the list did not move under the reader.
+        await log.getByText("第 101 則要求。").waitFor({ state: "attached", timeout: 5_000 });
+        assert.equal(await log.getByText(GAP).count(), 0);
+        assert.equal(reads.length, 1);
+        await frames(page);
+        const first = (await log.getByRole("article", { name: "你說的" }).filter({ hasText: "第 101 則要求。" }).boundingBox())!;
+        assert.equal((await scroll(log)).top, at.top, "the list is as far down as it was");
+        assert.ok(Math.abs(first.y - where.y) <= 12, `what was missing begins where the line was: ${first.y} and ${where.y}`);
+        assert.deepEqual(await asked(), upTo(51, 180), "every one of them, once, in order");
+        assert.equal(await log.getByText(MEAN, { exact: true }).count(), 1);
+        assert.equal(await box.inputValue(), HALF, "what was being typed is still in the box");
+        await page.unroute("**/talk?before=*");
+        // The tool begun meanwhile ends: said so, as ever.
+        rec.add(rec.line("user", [{ type: "tool_result", tool_use_id: "mid", content: "mid" }]), rec.line("assistant", [{ type: "text", text: "補完之後說的一句。" }]));
+        await log.getByText("補完之後說的一句。").waitFor({ state: "attached", timeout: 5_000 });
+        assert.equal(await log.getByRole("group", { name: "工具 Bash" }).last().getByText("完成").count(), 1);
+        // The earlier pages are still asked for above the first thing: with them, all 180 the user said are on the page.
+        for (let press = 0; press < 5 && !(await log.getByText("已經是最早的對話了。").count()); press++) {
+          const n = await log.getByRole("article").count();
+          await log.getByRole("button", { name: "看更早的對話" }).click();
+          await soon(async () => (await log.getByRole("article").count()) > n || (await log.getByText("已經是最早的對話了。").count()) > 0, "the page before did not come");
+        }
+        assert.deepEqual(await asked(), upTo(1, 180));
+        assert.equal(await log.getByRole("article").count(), 15 + 180 * 3 + 2, "everything in the record, once");
+        assert.equal(await log.getByRole("alert").count(), 0);
+        assert.ok(await noSideways(page));
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); await o.close(); }
+    });
+  }
 });

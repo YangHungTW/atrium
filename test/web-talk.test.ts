@@ -331,7 +331,8 @@ test("in the frame: the conversation is its own part, in a boundary of its own; 
 // ---- more new than is given at once: what was on the page stays ----
 const said = (i: number, text = `第 ${i} 則`) => ({ id: `u${i}.0`, at: AT + i, kind: i % 5 === 1 ? "you" : "said", text });
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => said(from + k));
-const GAP = '<div class="talk-note" role="note">這中間有一段對話沒有顯示。</div>';
+// (Read by a hub that gave no place for it, as these readings are: the line says how to see what is missing. With a place it has the button: further down.)
+const GAP = '<div class="talk-note" role="note">這中間有一段對話沒有顯示。重新整理這一頁就看得到。</div>';
 
 test("50 things on the page, then 225 new at once (the hub gives its last 200): the 50 are all there, a line says where some are missing, nothing is twice, in the record's order", async () => {
   const { joined } = await import("../src/hub/web/talk-store.js");
@@ -489,4 +490,234 @@ test("看更早的對話: the page before is put before what is held, each item 
   win.fetch = async () => ({ status: 200, ok: true, json: async () => ({ source: "claude", cursor: "s:2000", reset: true, more: true, before: "s:1800:0", skipped: 0, items: range(1500, 1699) }) });
   await other.load();
   assert.deepEqual([other.now.items.length, other.now.items[0].id, other.now.before, other.now.gaps], [600, "u551.0", "s:300:1", ["u1500.0"]]);
+});
+
+// ---- a gap is filled: what is missing is read a page at a time, from the place the office gave ----
+/** A hub with things 1 to `last`: what is new as `next()` says, and the page before a place "s:<n>:0" (the 200 things before the n-th). */
+function gapWin(next: () => object) {
+  const win = fakeWin((path) => {
+    const at = /before=s%3A(\d+)%3A0$/.exec(path);
+    if (!at) return { status: 200, body: next() };
+    const n = Number(at[1]), from = Math.max(1, n - 200);
+    return { status: 200, body: { older: true, more: from > 1, ...(from > 1 ? { before: `s:${from}:0` } : {}), items: range(from, n - 1) } };
+  });
+  return win;
+}
+const idsOf = (store: TalkStore) => (store.now.items as any[]).map((x) => x.id);
+const BUTTON = '<button type="button" class="btn sm">補上這一段</button>';
+
+test("100 things said, the page open, 80 more at once (320 things, the office gives its last 200): 補上這一段 puts the 30 between back, all 180 there once and in order, the line gone, nothing held changed", async () => {
+  // Each thing the user says is four things in the record: 1 to 400 held, 401 to 720 come at once, 401 to 520 are not given.
+  let next: object = { source: "claude", cursor: "s:400", reset: false, more: true, before: "s:201:0", skipped: 0, items: range(201, 400) };
+  const win = gapWin(() => next), store = new TalkStore(win, "sora");
+  await store.load();
+  next = { source: "claude", cursor: "s:720", reset: true, more: true, before: "s:521:0", skipped: 0, items: range(521, 720) };
+  await store.load();
+  const held = store.now.items as any[];
+  assert.deepEqual([held.length, store.now.gaps, store.now.fills], [400, ["u521.0"], { "u521.0": { key: "u521.0", place: "s:521:0", got: 0, loading: false, error: null } }]);
+  // The line has the button, between the last held and the first that came.
+  const drawn = view(store.now);
+  assert.match(drawn, new RegExp(`第 400 則</div></article><div class="talk-gap" role="note"><span>這中間有一段對話沒有顯示。</span>${BUTTON}</div><article class="ti you" aria-label="你說的">.{0,200}第 521 則`));
+  assert.doesNotMatch(drawn, /重新整理這一頁就看得到|>第 40[1-9] 則<|>第 520 則</);
+  // Pressed: the page before the 521st reaches what is held, so the gap is closed with what was between.
+  await store.fill("u521.0");
+  assert.deepEqual(win.asked.at(-1), "/api/person/sora/talk?before=s%3A521%3A0");
+  assert.deepEqual(idsOf(store), range(201, 720).map((x) => x.id), "every one, once, in the record's order");
+  assert.deepEqual([store.now.gaps, store.now.fills, store.now.filled], [[], {}, 1]);
+  held.forEach((x, i) => assert.equal(store.now.items[i < 200 ? i : i + 120], x, "what was held is the very same object"));
+  // The user's own (one in five here): none missing.
+  assert.equal((store.now.items as any[]).filter((x) => x.kind === "you").length, range(201, 720).filter((x) => x.kind === "you").length);
+  const whole = view(store.now);
+  assert.doesNotMatch(whole, /這中間|補上/);
+  for (const i of [400, 401, 460, 520, 521]) assert.equal(whole.split(`>第 ${i} 則<`).length, 2, `第 ${i} 則 once`);
+  // What is above the first thing is as it was: the earlier pages are still asked for there.
+  assert.deepEqual([store.now.more, store.now.before], [true, "s:201:0"]);
+  const asked = win.asked.length;
+  await store.fill("u521.0");
+  assert.equal(win.asked.length, asked, "no gap, nothing asked");
+});
+
+test("a gap of 1,750 things: a page at each press, how many are in so far beside the button, the line the same node's until the last press closes it", async () => {
+  let next: object = { source: "claude", cursor: "s:50", reset: false, more: false, skipped: 0, items: range(1, 50) };
+  const win = gapWin(() => next), store = new TalkStore(win, "sora");
+  await store.load();
+  next = { source: "claude", cursor: "s:2000", reset: true, more: true, before: "s:1801:0", skipped: 0, items: range(1801, 2000) };
+  await store.load();
+  const held = [...(store.now.items as any[])];
+  let presses = 0;
+  while (store.now.gaps.length) {
+    const gap = store.now.gaps[0];
+    await store.fill(gap);
+    presses++;
+    assert.ok(presses <= 9, "it comes to an end");
+    if (!store.now.gaps.length) break;
+    // Not closed yet: the gap is before what came now, 200 more are in, and the line says so; it is drawn with the key it had.
+    const now = store.now.gaps[0], f = store.now.fills[now];
+    assert.deepEqual([now, f, Object.keys(store.now.fills)], [`u${1801 - 200 * presses}.0`, { key: "u1801.0", place: `s:${1801 - 200 * presses}:0`, got: 200 * presses, loading: false, error: null }, [now]]);
+    assert.match(view(store.now), new RegExp(`第 50 則</div></article><div class="talk-gap" role="note"><span>這中間還有一段對話沒有顯示。</span>${BUTTON}<span role="status">已經補上 ${(200 * presses).toLocaleString("en")} 則，還沒補完。再按一次接著補。</span></div><article[^>]*>.{0,200}第 ${1801 - 200 * presses} 則`));
+    assert.equal(store.now.items.length, 250 + 200 * presses);
+  }
+  assert.deepEqual([presses, store.now.filled, store.now.fills], [9, 9, {}]);
+  assert.deepEqual(idsOf(store), range(1, 2000).map((x) => x.id));
+  held.forEach((x) => assert.ok((store.now.items as any[]).includes(x)));
+  assert.doesNotMatch(view(store.now), /這中間|補上/);
+});
+
+test("while a gap is being filled: pressed twice it is asked once; what is said meanwhile goes last, a tool that ends meanwhile says so, a second gap is its own; the answer still closes the first", async () => {
+  const tool = (state: string) => ({ id: "tool.0", at: AT, kind: "tool", name: "Bash", line: "ls", state, resultChars: state === "ok" ? 9 : 0 });
+  let next: object = { source: "claude", cursor: "s:400", reset: false, more: false, skipped: 0, items: [...range(1, 399), tool("running")] };
+  let wait: Promise<void> | null = null;
+  const win = fakeWin((path) => (path.includes("before=s%3A521") ? { status: 200, body: { older: true, more: true, before: "s:321:0", items: [...range(321, 399), tool("ok"), ...range(401, 520)] } } : path.includes("before=") ? { status: 200, body: { older: true, more: true, before: "s:1301:0", items: range(1301, 1500) } } : { status: 200, body: next }));
+  const fetch = win.fetch;
+  win.fetch = async (path: string) => { const r = fetch(path); if (wait && path.includes("before=")) await wait; return r; };
+  const store = new TalkStore(win, "sora");
+  await store.load();
+  next = { source: "claude", cursor: "s:720", reset: true, more: true, before: "s:521:0", skipped: 0, items: range(521, 720) };
+  await store.load();
+  let let_go = () => {};
+  wait = new Promise((r) => { let_go = r; });
+  const filling = store.fill("u521.0");
+  assert.equal(store.now.fills["u521.0"].loading, true);
+  assert.match(view(store.now), /<div class="talk-gap" role="note"><span>這中間有一段對話沒有顯示。<\/span><button type="button" class="btn sm" disabled="" aria-busy="true">補上中…<\/button><\/div>/);
+  await store.fill("u521.0");
+  await store.fill("u521.0");
+  assert.equal(win.asked.filter((p) => p.includes("before=")).length, 1, "asked once");
+  // Meanwhile they go on answering: two more things, then the tool… and then far more than a page at once (a second gap).
+  next = { source: "claude", cursor: "s:722", reset: false, more: false, skipped: 0, items: [said(721), said(722)] };
+  await store.load();
+  next = { source: "claude", cursor: "s:1700", reset: true, more: true, before: "s:1501:0", skipped: 0, items: range(1501, 1700) };
+  await store.load();
+  assert.deepEqual([store.now.gaps, store.now.fills["u521.0"].loading, store.now.fills["u1501.0"].loading], [["u521.0", "u1501.0"], true, false]);
+  let_go(); wait = null;
+  await filling;
+  // The first is closed: 1 to 722 with nothing twice, the tool as the page knows it (in its own place); the second gap is as it was.
+  const ids = idsOf(store);
+  assert.deepEqual(ids, [...range(1, 399).map((x) => x.id), "tool.0", ...range(401, 722).map((x) => x.id), ...range(1501, 1700).map((x) => x.id)]);
+  assert.deepEqual((store.now.items as any[])[399], tool("ok"));
+  assert.deepEqual([store.now.gaps, store.now.fills], [["u1501.0"], { "u1501.0": { key: "u1501.0", place: "s:1501:0", got: 0, loading: false, error: null } }]);
+  // And what is new after it still goes last.
+  next = { source: "claude", cursor: "s:1701", reset: false, more: false, skipped: 0, items: [said(1701)] };
+  await store.load();
+  assert.equal(idsOf(store).at(-1), "u1701.0");
+  // The second, pressed: its own page, put before its own item; pressed while the first press of it is read, once.
+  const before = win.asked.filter((p) => p.includes("before=")).length;
+  await Promise.all([store.fill("u1501.0"), store.fill("u1501.0")]);
+  assert.equal(win.asked.filter((p) => p.includes("before=")).length, before + 1);
+  assert.deepEqual([store.now.gaps, idsOf(store).slice(722, 724), idsOf(store).length], [["u1301.0"], ["u1301.0", "u1302.0"], 722 + 200 + 201]);
+});
+
+test("two gaps, and a page that reaches over what is held between them: each gap gets its own, in the record's order, nothing twice", async () => {
+  let next: object = { source: "claude", cursor: "s:50", reset: false, more: false, skipped: 0, items: range(1, 50) };
+  const win = gapWin(() => next), store = new TalkStore(win, "sora");
+  await store.load();
+  next = { source: "claude", cursor: "s:320", reset: true, more: true, before: "s:301:0", skipped: 0, items: range(301, 320) };
+  await store.load();
+  next = { source: "claude", cursor: "s:800", reset: true, more: true, before: "s:601:0", skipped: 0, items: range(601, 800) };
+  await store.load();
+  assert.deepEqual(store.now.gaps, ["u301.0", "u601.0"]);
+  await store.fill("u601.0");
+  assert.deepEqual(store.now.gaps, ["u301.0", "u401.0"]);
+  // The next page is 201 to 400: 301 to 320 are held, so only 321 to 400 are this gap's; 201 to 300 are the other's.
+  await store.fill("u401.0");
+  assert.deepEqual([store.now.gaps, idsOf(store)], [["u301.0"], [...range(1, 50), ...range(301, 800)].map((x) => x.id)]);
+  await store.fill("u301.0");
+  assert.deepEqual(store.now.gaps, ["u101.0"]);
+  await store.fill("u101.0");
+  assert.deepEqual([store.now.gaps, store.now.fills, idsOf(store)], [[], {}, range(1, 800).map((x) => x.id)]);
+});
+
+test("a gap that cannot be filled: why and what to do beside the button, which can be pressed again; nothing held changes; without a place to read from, the line says to load the page again", async () => {
+  let next: object = { source: "claude", cursor: "s:50", reset: false, more: false, skipped: 0, items: range(1, 50) }, page: { status: number; body?: object } | null = null;
+  const inner = gapWin(() => next), fetch = inner.fetch;
+  inner.fetch = async (path: string) => (page && path.includes("before=") ? (inner.asked.push(path), { status: page.status, ok: page.status === 200, json: async () => page!.body ?? {} }) : fetch(path));
+  const store = new TalkStore(inner, "sora");
+  await store.load();
+  next = { source: "claude", cursor: "s:500", reset: true, more: true, before: "s:301:0", skipped: 0, items: range(301, 500) };
+  await store.load();
+  const held = store.now.items;
+  const why: [number, object | undefined, string][] = [
+    [500, undefined, "補不上這一段：連不到 Atrium。再按一次。"], [401, undefined, "這個瀏覽器還沒有登入，補不上這一段。登入後再按一次。"], [404, undefined, "補不上這一段：對方已經不在辦公室了。"],
+    [409, undefined, "補不上這一段：對話已經換了一場，或紀錄檔被清掉了。重新整理這一頁再看。"],
+    [200, { source: "claude", cursor: "s:500", reset: false, more: true, skipped: 0, items: range(301, 500) }, "Atrium 還沒有重開，還不能補上這一段。重新整理這一頁就看得到。"],
+    [200, { older: true, more: true, before: "s:1:0", items: [] }, "補不上這一段：這一次沒有讀到東西。重新整理這一頁就看得到。"],
+  ];
+  for (const [status, body, says] of why) {
+    page = { status, body };
+    await store.fill("u301.0");
+    assert.deepEqual(store.now.fills["u301.0"], { key: "u301.0", place: "s:301:0", got: 0, loading: false, error: says });
+    assert.ok(view({ ...store.now, signIn: false }).includes(`<div class="talk-gap" role="note"><span>這中間有一段對話沒有顯示。</span>${BUTTON}<span role="alert">${says}</span></div>`), says);
+    assert.equal(store.now.items, held, `${status}: nothing held changed`);
+    assert.ok(!/hub|辦公室還|連不到辦公室/i.test(says), "said in the page's own words");
+  }
+  // Told 401 the page knows it is signed out; the next reading that is answered says otherwise. Then the press is answered: the reason goes with the gap.
+  assert.equal(store.now.signIn, true);
+  next = { source: "claude", cursor: "s:500", reset: false, more: false, skipped: 0, items: [] };
+  await store.load();
+  assert.equal(store.now.signIn, false);
+  page = null;
+  await store.fill("u301.0");
+  assert.deepEqual([store.now.gaps, store.now.fills["u101.0"].error, store.now.items.length], [["u101.0"], null, 450]);
+  // A fall of the net while it is read: said too.
+  inner.fetch = async (path: string) => { if (path.includes("before=")) throw new TypeError("fetch failed"); return fetch(path); };
+  await store.fill("u101.0");
+  assert.equal(store.now.fills["u101.0"].error, "補不上這一段：連不到 Atrium。再按一次。");
+  assert.match(view(store.now), /已經補上 200 則，還沒補完。再按一次接著補。<\/span><span role="alert">補不上這一段：連不到 Atrium。再按一次。<\/span>/);
+  // An office that gives no place for what it reads (not restarted): no button, the line says how; and a press that got here anyway asks nothing.
+  let old: object = { source: "claude", cursor: "s:50", reset: false, more: false, skipped: 0, items: range(1, 50) };
+  const oldWin = fakeWin(() => ({ status: 200, body: old })), other = new TalkStore(oldWin, "sora");
+  await other.load();
+  old = { source: "claude", cursor: "s:500", reset: true, more: true, skipped: 0, items: range(301, 500) };
+  await other.load();
+  assert.deepEqual([other.now.gaps, other.now.fills["u301.0"].place], [["u301.0"], null]);
+  assert.equal(view(other.now).split(GAP).length, 2);
+  assert.doesNotMatch(view(other.now), /補上這一段/);
+  const n = oldWin.asked.length;
+  await other.fill("u301.0");
+  await other.fill("nowhere");
+  assert.equal(oldWin.asked.length, n);
+  // A page loaded again holds no gap.
+  old = { source: "claude", cursor: "s:500", reset: false, more: true, before: "s:301:0", skipped: 0, items: range(301, 500) };
+  const again = new TalkStore(oldWin, "sora");
+  await again.load();
+  assert.deepEqual([again.now.gaps, again.now.fills], [[], {}]);
+});
+
+test("a gap whose item comes again further down a reading that begins again: the gap is before that reading's first now; the conversation begun again while a gap is read: the answer is put nowhere", async () => {
+  let next: object = { source: "claude", cursor: "s:50", reset: false, more: false, skipped: 0, items: range(1, 50) };
+  const win = gapWin(() => next), store = new TalkStore(win, "sora");
+  await store.load();
+  next = { source: "claude", cursor: "s:500", reset: true, more: true, before: "s:301:0", skipped: 0, items: range(301, 500) };
+  await store.load();
+  // Read again from 290: what stood after the gap came again, eleven before it too. The gap is before the 290th.
+  next = { source: "claude", cursor: "s:489", reset: true, more: true, before: "s:290:0", skipped: 0, items: range(290, 489) };
+  await store.load();
+  assert.deepEqual([store.now.gaps, store.now.fills, idsOf(store)], [["u290.0"], { "u290.0": { key: "u301.0", place: "s:290:0", got: 0, loading: false, error: null } }, [...range(1, 50), ...range(490, 500), ...range(290, 489)].map((x) => x.id)]);
+  // Signed out and in again with nothing held would begin anew; here, while the page is read the gap's item goes: nothing is put in, nothing breaks.
+  const fetch = win.fetch;
+  let let_go = () => {};
+  const wait = new Promise<void>((r) => { let_go = r; });
+  win.fetch = async (path: string) => { const r = fetch(path); if (path.includes("before=")) await wait; return r; };
+  const filling = store.fill("u290.0");
+  next = { source: "claude", cursor: "s:489", reset: true, more: true, before: "s:280:0", skipped: 0, items: range(280, 479) };
+  await store.load();
+  assert.deepEqual(store.now.gaps, ["u280.0"]);
+  const had = store.now.items;
+  let_go();
+  await filling;
+  assert.deepEqual([store.now.items, store.now.gaps, Object.keys(store.now.fills)], [had, ["u280.0"], ["u280.0"]]);
+});
+
+test("a gap filled with 10,000 held and a megabyte with no space in the page: put in well within a second", async () => {
+  const big = said(15_000, "字".repeat(1 << 20));
+  let next: object = { source: "claude", cursor: "s:1", reset: false, more: false, skipped: 0, items: range(1, 10_000) };
+  const win = fakeWin((path) => (path.includes("before=") ? { status: 200, body: { older: true, more: true, before: "s:14801:0", items: [...range(14_801, 14_999), big] } } : { status: 200, body: next }));
+  const store = new TalkStore(win, "sora");
+  await store.load();
+  next = { source: "claude", cursor: "s:2", reset: true, more: true, before: "s:15001:0", skipped: 0, items: range(15_001, 20_000) };
+  await store.load();
+  const t = performance.now();
+  await store.fill("u15001.0");
+  const took = performance.now() - t;
+  assert.deepEqual([store.now.items.length, store.now.gaps, store.now.items[10_199] === big, store.now.fills["u14801.0"].got], [15_200, ["u14801.0"], true, 200]);
+  assert.ok(took < 1000, `filled in ${took} ms`);
 });
