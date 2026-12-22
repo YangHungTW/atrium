@@ -2,7 +2,7 @@
 // above, the bar at the side, the three columns (wide) or the one column with tabs (a phone), each part
 // in a boundary of its own. A part written again is named in `views`; every other says it is not yet.
 import { html } from "./lib.js";
-import { TITLES, MOVED, PARTS, shownTab, liveText } from "./place.js";
+import { TITLES, MOVED, PARTS, shownTab, liveText, countOf } from "./place.js";
 import { Icon } from "./icon.js";
 import { SideBar, TabBar } from "./nav.js";
 import { TwoBar } from "./two-bar.js";
@@ -15,9 +15,9 @@ function Live({ office, now }) {
   const off = office.error || office.signIn;
   return html`<span class="live"><span class=${`led k-${off ? "wait" : "work"}${off ? "" : " blink"}`} aria-hidden="true"></span><span class="livetext">${liveText(office, now)}</span></span>`;
 }
-/** How many are at work (of the board), then how many things wait: beside the title, wide and on a phone alike. */
+/** How many are at work (of the board), then how many things wait on the user to decide: beside the title, wide and on a phone alike. */
 const Working = ({ board }) => (board?.counts.working ? html`<span class="chip c-work">${board.counts.working} 運作</span>` : null);
-const Waiting = ({ office }) => (office.needs.length ? html`<span class="chip c-wait">${office.needs.length} 等你</span>` : null);
+const Waiting = ({ office }) => { const n = countOf("needs", office); return n ? html`<span class="chip c-wait">${n} 等你</span>` : null; };
 
 /** One part of the page: the component that draws it once it is written again, else that it is not yet. */
 function Part({ name, at, views, ...given }) {
@@ -66,9 +66,8 @@ export function Shell({ tab, at, wide, phone, office, board = null, person = nul
           <div class="col-body"><${Part} name="chat" at="chat" views=${views} ...${given} /></div>` : null}
       </section>
       <aside class="col right" aria-label="等你的事">
-        <div class="col-head"><div class="sec">等你的事</div></div>
+        <div class="col-head"><div class="sec">待辦</div></div>
         ${phone ? null : html`<div class="col-body" style=${{ gap: "10px" }}>
-          <div class="sec">待辦 ${office.needs.length ? html`<b>${office.needs.length}</b>` : null}</div>
           <${Part} name="needs" at="needs" views=${views} ...${given} />
           <div class="sec">回報</div>
           <${Part} name="reports" at="reports" views=${views} ...${given} />

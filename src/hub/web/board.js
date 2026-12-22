@@ -4,6 +4,7 @@
 import { html, useEffect, useRef, useState } from "./lib.js";
 import { Person } from "./person.js";
 import { Room } from "./room.js";
+import { countOf } from "./place.js";
 
 const EVERY = 3000, BEATS = 30;
 
@@ -53,9 +54,9 @@ export function Board({ board: b, office, now, phone, on = {} }) {
   const fresh = new Set(office.reports.filter((r) => !r.read && r.officeId).map((r) => roomOfOffice(office.state, r.officeId)));
   const room = (c) => html`<${Room} key=${c.id} card=${c} beats=${beats.get(c.id)} fresh=${fresh.has(c.id)} now=${now} open=${on.person} />`;
   // The front desk is no office: its own state lights it, and while it is at work the floor is not quiet.
-  const desk = ["waiting", "working"].find((x) => b.desk.some((m) => m.state === x));
+  const desk = ["waiting", "working"].find((x) => b.desk.some((m) => m.state === x)), waits = countOf("needs", office);
   return html`
-    ${phone && office.needs.length ? html`<button type="button" class="banner" style=${{ textAlign: "left", display: "flex", minHeight: "44px", alignItems: "center" }} onClick=${() => on.go?.("needs")}><span style=${{ flex: 1 }}>${`${office.needs.length} 件事等你決定`}</span>›</button>` : null}
+    ${phone && waits ? html`<button type="button" class="banner" style=${{ textAlign: "left", display: "flex", minHeight: "44px", alignItems: "center" }} onClick=${() => on.go?.("needs")}><span style=${{ flex: 1 }}>${`${waits} 件事等你決定`}</span>›</button>` : null}
     ${b.desk.length ? html`<div class=${`hud k-${{ waiting: "wait", working: "work" }[desk] ?? "idle"}`} style=${{ padding: "8px" }}>${b.desk.map((m) => html`<${Person} key=${m.id} m=${m} now=${now} open=${on.person} />`)}</div>` : null}
     ${b.offices.map(room)}
     ${!b.offices.length && !desk ? html`<div class="empty"><b>大家都在待命</b>在舊畫面的交辦框說一件事，辦公室就會動起來</div>` : null}

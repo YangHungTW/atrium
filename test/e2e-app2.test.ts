@@ -51,10 +51,51 @@ test("/app2's frame at 1440 and 390: the ways around, the columns or the tabs, b
             assert.ok(focus.width > right.width && right.width > floor.width, `the front desk the widest, then 待辦, then 工作中: ${JSON.stringify(boxes.map((x) => x!.width))}`);
             assert.ok(Math.abs(floor.width - 288) <= 2 && Math.abs(right.width - 403) <= 2, "the old page's widths at 1440");
             await focusOf(page).getByText("你和前台、各負責人").waitFor();
-            await rightOf(page).getByText("等你的事", { exact: true }).waitFor();
-            for (const what of ["待辦", "回報"]) assert.equal(await notYet(rightOf(page), what).getByRole("link", { name: "開舊畫面的這一頁" }).getAttribute("href"), `/app1#${what === "待辦" ? "needs" : "reports"}`);
+            await rightOf(page).getByText("待辦", { exact: true }).waitFor();
+            // 回報 is not moved yet and leads to its place in the old page; 待辦 is, and says nothing of the kind.
+            assert.equal(await notYet(rightOf(page), "回報").getByRole("link", { name: "開舊畫面的這一頁" }).getAttribute("href"), "/app1#reports");
+            assert.equal(await notYet(rightOf(page), "待辦").count(), 0);
           }
           assert.ok(await noSideways(page), "no sideways scroll");
+
+          // 待辦: wide at the right, a phone in its tab. The three refused commands and Kai's branch are the user's to decide, so all four are
+          // in 要你決定 and counted; nothing only tells, so that part is not drawn. Allowing and landing are not on this page yet: each card says
+          // so in sight, without unfolding, with the way to the old page, and has no button that answers.
+          if (phone) await bar.getByRole("button", { name: /^待辦/ }).click();
+          const todo = (phone ? floorOf(page) : rightOf(page)).getByRole("region", { name: "要你決定" });
+          await todo.waitFor();
+          assert.equal(await todo.getByText("要你決定", { exact: true }).locator("..").innerText().then((x: string) => x.replace(/\s+/g, " ")), "要你決定 4");
+          assert.equal(await page.getByRole("region", { name: "讓你知道" }).count(), 0);
+          const cards = todo.getByRole("article");
+          assert.equal(await cards.count(), 4);
+          assert.deepEqual((await cards.evaluateAll((all: Element[]) => all.map((a) => a.getAttribute("aria-label")))).sort(), ["合併 Kai 的工作：Kai's old idea", "市場 被擋下：curl, jq", "市場 被擋下：shell", "市場 被擋下：讀取 reports"].sort());
+          for (let i = 0; i < 4; i++) {
+            const card = cards.nth(i), note = card.getByRole("note"), old = card.getByRole("link", { name: "到舊畫面處理" });
+            assert.equal(await note.innerText(), "合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。");
+            assert.ok(await note.isVisible() && await old.isVisible());
+            assert.equal(await old.getAttribute("href"), "/app1#needs");
+            assert.ok((await old.boundingBox())!.height >= 44, "a finger's height");
+            assert.deepEqual((await card.getByRole("button").allInnerTexts()).filter((x: string) => x !== "看全部"), [], "no button that answers or puts aside");
+          }
+          // The first card's note and its way to the old page are on the screen as the page opens.
+          for (const l of [cards.first().getByRole("note"), cards.first().getByRole("link", { name: "到舊畫面處理" })]) {
+            const box = (await l.boundingBox())!;
+            assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height, `in sight: ${JSON.stringify(box)}`);
+          }
+          // Long words are folded: all of them on a press, folded again on another; the note stays outside the fold.
+          const long = todo.getByRole("article", { name: "市場 被擋下：shell" }), more = long.getByRole("button", { name: "看全部" }), words = () => long.locator(".need-text").innerText();
+          const folded = await words();
+          assert.ok(folded.endsWith("…") && folded.split("\n").length <= 4, folded);
+          assert.equal(await more.getAttribute("aria-expanded"), "false");
+          await more.click();
+          await long.getByRole("button", { name: "收起" }).waitFor();
+          const whole = await words();
+          assert.ok(whole.length > folded.length && whole.includes('grep -rl "半碼" /etc') && !whole.includes('回答 "'), whole);
+          await long.getByRole("note").waitFor();
+          await long.getByRole("button", { name: "收起" }).click();
+          assert.equal(await words(), folded);
+          assert.equal(await long.getByRole("button", { name: "看全部" }).getAttribute("aria-expanded"), "false");
+          assert.ok(await noSideways(page), "no sideways scroll in 待辦");
 
           // Another tab: shown at once, marked, in the address; not moved yet, it says so in sight and leads to the old page's same place.
           await bar.getByRole("button", { name: "計畫", exact: true }).click();
@@ -240,7 +281,10 @@ test("/app2 when its program is slow or does not load: after a few seconds a lin
           // The rest of the page is as it was: the row above, the bar with the tab marked, and wide the other columns' parts.
           await twoBar(page).getByText("這是新畫面（改寫中）").waitFor();
           assert.equal(await bar.locator('[aria-current="page"]').innerText().then((x: string) => x.trim()), "計畫");
-          if (!phone) for (const what of ["待辦", "回報"]) await notYet(rightOf(page), what).waitFor();
+          if (!phone) {
+            await notYet(rightOf(page), "回報").waitFor();
+            await rightOf(page).getByRole("region", { name: "要你決定" }).or(rightOf(page).getByText("沒有要你決定的事")).first().waitFor();
+          }
           assert.ok(await noSideways(page));
           // And goes on working: another tab is drawn, and the broken one says so again when gone back to.
           await bar.getByRole("button", { name: "文件", exact: true }).click();

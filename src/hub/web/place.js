@@ -1,18 +1,20 @@
 // Where the page is: its tabs, which of them are written again, and the same place in the page as it
 // was. No drawing here, and nothing of the browser's: a test asks these directly.
+import { decides } from "./need-model.js";
 
 /** The phone's tabs, in their order; 設定 comes after them. */
 export const TABS = [["board", "工作中"], ["needs", "待辦"], ["chat", "前台"], ["reports", "回報"], ["plan", "計畫"], ["docs", "文件"]];
 export const TITLES = { board: "工作中", needs: "待辦", reports: "回報", plan: "計畫", docs: "文件", set: "設定", chat: "前台" };
 /** The tabs written again so far: every other one says so and leads to the old page. A part moved adds its tab here. */
-export const MOVED = ["board", "talk", "say", "cards", "links"];
+export const MOVED = ["board", "talk", "say", "cards", "links", "needs"];
 /**
  * What is written again and is no tab, by its name in MOVED: "talk" is a person's conversation, in their panel (their terminal is "person", not yet);
  * "say" is the box under it that speaks to them. Without "say" the conversation is read only and says where to answer: the old page.
  * "cards" draws a message between people in it as a card (from whom to whom). Without "cards" each is drawn as it was: the office's as one kind, a tool as a line.
  * "links" gives a card of a message that went out, and that the office took, a button that leads to it where it arrived (the other's conversation). Without "links" the cards are as they were without it.
+ * "states" (the six states a person is in) and "gates" (allowing what was refused, landing, a pull request: those cards' buttons) are not written again yet: named here for a test that needs one to say which.
  */
-export const PARTS = { talk: "個人對話", say: "對一個人說話", cards: "訊息卡", links: "跳到對方的對話" };
+export const PARTS = { talk: "個人對話", say: "對一個人說話", cards: "訊息卡", links: "跳到對方的對話", states: "人的狀態", gates: "放行和合併" };
 
 /** The tab an address names (#plan/<id> is 計畫; #ask is the front desk's, as on the old page); 工作中 when it names none. */
 export function tabOf(hash) {
@@ -28,9 +30,9 @@ export function oldPage(hash) {
   const at = String(hash ?? "").replace(/^#/, "");
   return at ? `/app1#${at}` : "/app1";
 }
-/** How many wait on a tab: the cards of 待辦; the reports that want an answer, else the unread ones. */
+/** How many wait on a tab: the cards of 待辦 that are the user's to decide (what only tells is not counted); the reports that want an answer, else the unread ones. */
 export function countOf(tab, office) {
-  if (tab === "needs") return office.needs.length;
+  if (tab === "needs") return office.needs.filter(decides).length;
   if (tab === "reports") return office.reports.filter((r) => r.owed).length || office.unread;
   return 0;
 }

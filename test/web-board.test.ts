@@ -144,7 +144,7 @@ test("what the hub says changed is what the page draws: another state, another b
 });
 
 test("in the frame: 工作中 is written again, with how many work and the platforms beside its title; a person pressed opens their conversation in the middle", () => {
-  assert.deepEqual(MOVED, ["board", "talk", "say", "cards", "links"]);
+  assert.deepEqual(MOVED, ["board", "talk", "say", "cards", "links", "needs"]);
   assert.equal(VIEWS.board, Board);
   const two = { page: "old", asking: false, busy: null, cannot: null }, on = { go() {}, reload() {}, ask() {}, cancel() {}, toNew() {}, toOld() {}, person() {}, closePerson() {} };
   const b = boardOf(HUB), shell = (props: object) => markup(html`<${Shell} tab="board" at="" wide=${true} phone=${false} office=${office(HUB, { needs: [{ id: "n1" }] })} board=${b} now=${NOW} two=${two} on=${on} views=${VIEWS} ...${props} />`);
@@ -156,7 +156,10 @@ test("in the frame: 工作中 is written again, with how many work and the platf
   assert.match(shell({ board: null }), /<span class="pcounts"><span class="chip c-wait">1 等你<\/span><\/span>/);
   assert.match(page, /<div class="col-body"><div class="hud k-idle" style="padding:8px"><button type="button" class="node k-idle" data-id="ines">/);
   assert.doesNotMatch(page, /aria-label="工作中還沒搬到新畫面"/);
-  for (const what of ["前台", "待辦", "回報"]) assert.ok(page.includes(`aria-label="${what}還沒搬到新畫面"`), what);
+  for (const what of ["前台", "回報"]) assert.ok(page.includes(`aria-label="${what}還沒搬到新畫面"`), what);
+  // 待辦 is written again (test/web-needs.test.ts): its one card is drawn at the right, and nothing says it is not yet.
+  assert.doesNotMatch(page, /aria-label="待辦還沒搬到新畫面"/);
+  assert.match(page, /<section class="needs-sec" aria-label="要你決定"><div class="sec"><span>要你決定<\/span><b>1<\/b><\/div><article class="need n-decide"/);
   assert.doesNotMatch(shell({ tab: "plan", at: "plan" }), /class="legend"|data-id="ines"/);
   // A person pressed: their conversation takes the middle (test/web-talk.test.ts), with a way to close it. Before the hub has answered it says it is reading.
   const mio = b.offices[0].members.find((m: any) => m.name === "Mio");
@@ -171,7 +174,7 @@ test("in the frame: 工作中 is written again, with how many work and the platf
   assert.match(narrow, /<section class="col focus open" aria-label="詳情"><div class="who-head plain"><div class="nm"><span>Mio<\/span>/);
   assert.match(shell({ wide: false }), /<div class="scrim"><\/div>.*<section class="col focus" aria-label="詳情"><\/section>/s);
   // What changing /app over says is moved: this tab, and a person's conversation.
-  assert.match(askText(), /^現在只搬了「工作中」、「個人對話」、「對一個人說話」、「訊息卡」、「跳到對方的對話」，其他分頁會請你開舊畫面的那一頁。/);
+  assert.match(askText(), /^現在只搬了「工作中」、「個人對話」、「對一個人說話」、「訊息卡」、「跳到對方的對話」、「待辦」，其他分頁會請你開舊畫面的那一頁。/);
 });
 
 test("the board is the shared one's, and the old page's own files are as they were", () => {

@@ -81,15 +81,19 @@ node --test test/web-shell.test.ts test/web-board.test.ts test/web-talk.test.ts 
 
 - **The new page (`/app2`)** has three kinds of test. Its parts are drawn in node and compared as
   HTML (`test/web-shell.test.ts` the frame, `test/web-board.test.ts` 工作中, `test/web-talk.test.ts`
-  a person's conversation, `test/web-say.test.ts` the box that speaks to them). `test/e2e-app2.test.ts`,
+  a person's conversation, `test/web-say.test.ts` the box that speaks to them, `test/web-needs.test.ts`
+  待辦: how a card is read, held to the hub's own `decides()`, and how the list and a card are drawn). `test/e2e-app2.test.ts`,
   `test/e2e-talk.test.ts` and `test/e2e-say.test.ts` use it in a browser. And a test of what both pages have is written
   `for (const PAGE of PAGES) test(...)` (`PAGES` of `test/e2e.ts`): `npm test` runs it on `/app`
   and on `/app2`, each in its turn (today the columns at each width, in `e2e-app`, and saying
   something to a person, in `e2e-say`). A test of a part
-  the new page does not have yet begins with `if (!moved(t, "needs")) return;`: on `/app` that is
+  the new page does not have yet begins with `if (!moved(t, "reports")) return;`: on `/app` that is
   nothing, and with `ATRIUM_E2E_PAGE=/app2` the test is **skipped** and says
   「這一塊還沒搬到新畫面」 with the part's name, so nothing passes there without having looked.
   A part is moved by adding its tab to `MOVED` (`src/hub/web/place.js`): its tests then run there.
+  待辦 is moved to be read (its two parts, 要你決定 and 讓你知道, and the numbers that count the first);
+  a card's buttons are not all there yet, so a test that presses one names what it needs besides
+  (`moved(t, "needs", "gates")`: `gates` is allowing what was refused and landing, see `PARTS`).
 
 - `ATRIUM_E2E_PAGE` is the path of the page the tests open on their hub (default `/app`). They
   find things by what a person is told (a part's name, a button's words, the text), not by how

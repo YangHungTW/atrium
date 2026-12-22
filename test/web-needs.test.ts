@@ -1,6 +1,8 @@
 // How the new page reads one thing that waits on the user (src/hub/web/need-model.js): which of its 23 looks it has,
 // whether it is the user's to decide (the same as the hub's own decides(), held together here), its title in the page's
 // words, the office's words without the sentences on what to answer where only text goes, its buttons, its address.
+// And how the page draws them (needs.js, need-card.js), in node from the very files it is served: the two parts of 待辦,
+// a card of each look, and the numbers that count only what is the user's to decide.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Hub } from "../src/hub/hub.ts";
@@ -9,6 +11,16 @@ import { emitter } from "../src/adapters/jsonrpc.ts";
 import { conflictPlanCard, emptyLandCard, heldCard, landCard, needs, outdatedLandCard, planCard, prCard, resolvingPlanCard, stuckCard, type Need } from "../src/hub/needs.ts";
 import { decides as hubDecides } from "../src/hub/waiting.ts";
 import type { AgentAdapter, AgentEvent, Plan, Platform } from "../src/core/types.ts";
+import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
+import { html } from "../src/hub/web/lib.js";
+import { buildBoard } from "../herdr-app/mods/atrium-board/model.js";
+import { Shell } from "../src/hub/web/shell.js";
+import { Board } from "../src/hub/web/board.js";
+import { VIEWS } from "../src/hub/web/views.js";
+import { NOTHING } from "../src/hub/web/office.js";
+import { MOVED, PARTS, countOf, onTheFloor } from "../src/hub/web/place.js";
+import { Needs } from "../src/hub/web/needs.js";
+import { FOLD_CHARS, FOLD_LINES, KIND, NeedCard, shortOf, waited, whyWaited } from "../src/hub/web/need-card.js";
 // @ts-ignore a page module, plain JavaScript
 import { DECIDE, FIRST_MAX, OPTION_MAX, REJECT, SHAPES, TELL, TITLE_MAX, actionsOf, decides, gated, idOf, line, linkOf, shapeOf, textOf, titleOf } from "../src/hub/web/need-model.js";
 
@@ -358,4 +370,138 @@ test("1 MB with no space in it, as a title, as words, as an office's name, as an
   assert.equal(textOf(need("question:1", "question", { text: "x".repeat(MB) })).length, MB);
   assert.equal(idOf(linkOf("字".repeat(MB / 4))), "字".repeat(MB / 4));
   console.log(`web-needs: ${runs} calls on 1 MB inputs, the slowest ${Math.round(slowest)} ms`);
+});
+
+// ---- drawn: the list and the card (needs.js, need-card.js), in node ---------------------------
+
+const NOTE = '<p class="need-note" role="note">合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。</p><a class="btn need-old" href="/app1#needs">到舊畫面處理</a>';
+/** Text as React writes it into a page. */
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
+const markup = (what: unknown) => renderToStaticMarkup(what).replace(/<link rel="preload" as="image" href="[^"]*"\/>/g, "");
+const card = (n: object, now = NOW) => markup(html`<${NeedCard} need=${n} now=${now} />`);
+const read = (needs: object[], more: object = {}) => ({ ...NOTHING, state: {}, needs, lastOk: NOW - 1000, live: true, ...more });
+const list = (needs: object[], more: object = {}) => markup(html`<${Needs} office=${read(needs, more)} now=${NOW} />`);
+
+test("drawn: each of the 23 looks is a card named by its title, with its kind, office and how long in its first line; one decided on the old page says so and has no button", () => {
+  const kinds: Record<string, string> = { plan: "計畫", land: "合併", stuck: "卡住", pr: "PR", question: "提問", waiting: "終端機", referral: "轉交", refused: "被擋下", branch: "分支", setup: "設定", doc: "文件", held: "排隊" };
+  assert.deepEqual(KIND, kinds);
+  for (const [shape, n, , title] of SAMPLES) {
+    const page = card({ ...n, since: NOW - 5 * MIN, text: n.text || "一行字" });
+    const head = `<article class="need ${DECIDE.includes(shape) ? "n-decide" : "n-tell"}" aria-label="${esc(title)}"><div class="need-meta"><span class="chip">${kinds[n.kind]}</span><span class="need-office">Shop</span><span class="need-since">等了 5 分鐘</span></div><h3 class="need-title">${esc(title)}</h3>`;
+    assert.ok(page.startsWith(head), `${shape}: ${page.slice(0, 300)}`);
+    assert.ok(page.endsWith("</article>"), shape);
+    // Where its buttons are not on this page yet: the note and the way to the old page, the last things on the card and outside what is folded.
+    assert.equal(page.endsWith(`${NOTE}</article>`), gated(n), `${shape}: the note`);
+    assert.equal(page.includes('role="note"'), gated(n), shape);
+    assert.doesNotMatch(page.replace(/<button type="button" class="btn sm need-more"[^>]*>看全部<\/button>/, ""), /<button|<input|<textarea/, `${shape}: nothing to answer with yet`);
+  }
+  // No office named, since when not known: neither is made up. A kind this page does not know: its own name, the office's title.
+  assert.equal(card(need("question:1", "question", { title: "Kai 提問", text: "好嗎？", office: "" })),
+    '<article class="need n-decide" aria-label="Kai 問你：好嗎？"><div class="need-meta"><span class="chip">提問</span></div><h3 class="need-title">Kai 問你：好嗎？</h3><div class="need-text">好嗎？</div></article>');
+  assert.match(card(need("new:1", "later" as never, { title: "Something new" })), /^<article class="need n-decide" aria-label="Something new"><div class="need-meta"><span class="chip">later<\/span>/);
+  assert.doesNotThrow(() => card({ id: "n1" }));
+  assert.deepEqual([waited(NOW - 20_000, NOW), waited(NOW - 59 * MIN, NOW), waited(NOW - 60 * MIN, NOW), waited(NOW - 47 * 60 * MIN, NOW), waited(NOW - 72 * 60 * MIN, NOW), waited(undefined, NOW), waited(NOW + MIN, NOW)],
+    ["剛剛", "等了 59 分鐘", "等了 1 小時", "等了 47 小時", "等了 3 天", "", "剛剛"]);
+});
+
+test("drawn: a title, an office's name and words with line breaks, brackets and markup are shown as their characters, never as markup", () => {
+  const odd = `# 標題\n[第二行](javascript:alert(1)) <img src=x onerror=alert(1)> <b>粗</b> &amp; "引"`;
+  for (const [shape, n] of SAMPLES) {
+    const page = card({ ...n, title: odd, office: odd, text: odd, body: odd, around: [odd, odd] });
+    assert.doesNotMatch(page, /<img|<b>|<a href="javascript|<script/, shape);
+    assert.ok(page.includes(`aria-label="${esc(titleOf({ ...n, title: odd, office: odd, text: odd }, NOW))}"`), shape);
+    assert.ok(page.includes(`<span class="need-office">${esc(line(odd, 60))}</span>`), `${shape}: the office's name on one line`);
+    assert.ok(page.includes("&lt;img src=x onerror=alert(1)&gt; &lt;b&gt;粗&lt;/b&gt; &amp;amp; &quot;引&quot;"), `${shape}: its words, character for character`);
+  }
+  // A card's words keep their line breaks (the style shows them): two lines are two lines.
+  assert.match(card(need("question:1", "question", { title: "Kai 提問", text: "第一行\n[x] 第二行" })), /<div class="need-text">第一行\n\[x\] 第二行<\/div><\/article>$/);
+  // A referral's request is text between the office's words; why it waits is said in the page's words under them.
+  const referral = need("referral:1", "referral", { title: "轉交給 Main：查發票", options: ["approve", "reject"], body: "查發票\n<b>急</b>", around: ["Atrium：Shop 的 Kai 想把這件事交給 Main：", `核准後，Main 會照這段文字去做。\n回答 "approve" 轉交；其他任何文字都會當成不轉交的理由，告訴 Kai。`], why: { code: "untrusted", office: "Shop" } as never });
+  assert.ok(card(referral).endsWith('<div class="need-why">「Shop」沒有開放直接交辦，所以先問你。</div></article>'));
+  assert.doesNotMatch(card(referral), /回答 &quot;|role="note"/);
+  assert.deepEqual([whyWaited(undefined), whyWaited({ code: "thread", round: 4, limit: 3 }), whyWaited({ code: "later" }), whyWaited({ code: "untrusted", office: "<i>x</i>\n" })],
+    ["", "同一件事來回 4 次了（上限 3），可能在繞圈子，所以先問你。", "先問過你。", "「<i>x</i>」沒有開放直接交辦，所以先問你。"]);
+});
+
+test("drawn: words of more than 3 lines or 140 characters are folded to their beginning with 看全部; shorter ones are whole and have no button", () => {
+  assert.deepEqual([FOLD_LINES, FOLD_CHARS], [3, 140]);
+  assert.equal(shortOf("一\n二\n三"), "一\n二\n三");
+  assert.equal(shortOf("一\n二\n三\n四"), "一\n二\n三\n…");
+  assert.equal(shortOf("字".repeat(140)), "字".repeat(140));
+  assert.equal(shortOf("字".repeat(141)), `${"字".repeat(140)}…`);
+  assert.equal(shortOf(`${"字".repeat(200)}\n二`), `${"字".repeat(140)}…`);
+  assert.equal(shortOf(""), "");
+  const three = card(need("question:1", "question", { title: "Kai 提問", text: "一\n二\n三" })), four = card(need("question:1", "question", { title: "Kai 提問", text: "一\n二\n三\n四" }));
+  assert.doesNotMatch(three, /<button/);
+  assert.ok(four.endsWith('<div class="need-text">一\n二\n三\n…</div><button type="button" class="btn sm need-more" aria-expanded="false">看全部</button></article>'));
+  // The note of a card decided on the old page is after the fold's button: never inside what is folded.
+  const refused = card(need("refused:1", "refused", { title: "Shop 被擋：curl", options: ["allow"], text: "很長\n".repeat(30) }));
+  assert.ok(refused.endsWith(`<button type="button" class="btn sm need-more" aria-expanded="false">看全部</button>${NOTE}</article>`));
+  // 1 MB of words: folded, drawn at once.
+  const from = performance.now(), big = card(need("question:1", "question", { title: "Kai 提問", text: "x".repeat(1 << 20) }));
+  assert.ok(performance.now() - from < 1000 && big.length < 2000, `${big.length} characters`);
+});
+
+test("drawn: the list has 要你決定 above and 讓你知道 below, each with how many; a part with nothing is not drawn; nothing at all says so, and only once the hub has answered", () => {
+  const of = (...shapes: string[]) => shapes.map((s, i) => ({ ...SAMPLES.find(([shape]) => shape === s)![1], id: `${s}:${i}` }));
+  const both = list(of("land-empty", "plan", "held", "question", "branch-judging"));
+  const parts = [...both.matchAll(/<section class="needs-sec( tell)?" aria-label="([^"]+)"><div class="sec"><span>([^<]+)<\/span><b>(\d+)<\/b><\/div>/g)].map((m) => [m[2], m[3], Number(m[4]), !!m[1]]);
+  assert.deepEqual(parts, [["要你決定", "要你決定", 2, false], ["讓你知道", "讓你知道", 3, true]]);
+  const titles = (page: string) => [...page.matchAll(/<article class="need (n-\w+)" aria-label="([^"]*)"/g)].map((m) => `${m[1]} ${m[2]}`);
+  assert.deepEqual(titles(both), ["n-decide 核准計畫：把盤點做成每週例行", "n-decide Offy 問你：清單要用哪一種格式？", "n-tell 計畫做完了，沒有改動要合併：盤點", "n-tell Sora 的工作還沒開始：同時最多 6 位在工作", "n-tell 團隊正在判斷 Sora 的工作"]);
+  assert.ok(both.startsWith('<div class="needs"><section class="needs-sec" aria-label="要你決定">') && both.endsWith("</article></section></div>"));
+  // Only one of the two: the other is not on the page, not even its name.
+  assert.deepEqual([list(of("plan")).includes("讓你知道"), list(of("held")).includes("要你決定"), list(of("held")).includes('<b>1</b>')], [false, false, true]);
+  assert.equal(list([]), '<div class="empty needs-none"><b>沒有要你決定的事</b></div>');
+  assert.equal(list([], { lastOk: 0 }), "", "not read yet: not said that nothing waits");
+  assert.equal(list([null, 7, "x"] as never), '<div class="empty needs-none"><b>沒有要你決定的事</b></div>');
+  // All 23 at once.
+  const all = list(SAMPLES.map(([, n], i) => ({ ...n, id: `${n.id}#${i}` })));
+  assert.deepEqual([all.match(/<article /g)?.length, all.match(/class="need n-decide"/g)?.length, all.match(/class="need n-tell"/g)?.length, all.match(/role="note"/g)?.length], [23, 17, 6, 9]);
+});
+
+test("in the frame: the numbers are how many are the user's to decide (2 of 5); 待辦 is drawn at the right, wide, and in its tab on a phone; without needs in MOVED the page says, to the letter, that it is not moved yet", () => {
+  const five = ["plan", "question", "land-empty", "held", "branch-judging"].map((s) => SAMPLES.find(([shape]) => shape === s)![1]);
+  const office = read(five, { state: { employees: [], offices: [], tasks: [], plans: [] } });
+  const two = { page: "old", asking: false, busy: null, cannot: null }, on = { go() {}, reload() {}, ask() {}, cancel() {}, toNew() {}, toOld() {}, person() {}, closePerson() {} };
+  const shell = (props: object) => markup(html`<${Shell} tab="board" at="" wide=${true} phone=${false} office=${office} now=${NOW} two=${two} on=${on} views=${VIEWS} ...${props} />`);
+  assert.equal(VIEWS.needs, Needs);
+  assert.deepEqual([countOf("needs", office), countOf("needs", read([])), countOf("needs", read(five.slice(2)))], [2, 0, 0]);
+  const wide = shell({});
+  assert.equal(wide.match(/<span class="chip c-wait">2 等你<\/span>/g)?.length, 2, "beside the title, and at the top of a phone");
+  assert.match(wide, /data-tab="needs"><svg.*?<\/svg>待辦<span class="badge">2<\/span>/);
+  assert.doesNotMatch(wide, /5 等你|<span class="badge">5<\/span>/);
+  // What only tells is not counted: three of them and nothing to decide is no number at all.
+  const told = markup(html`<${Shell} tab="board" at="" wide=${true} phone=${false} office=${read(five.slice(2))} now=${NOW} two=${two} on=${on} views=${VIEWS} />`);
+  assert.doesNotMatch(told, /等你<\/span>|data-tab="needs"><svg.*?<\/svg>待辦<span class="badge">/);
+  assert.match(told, /<section class="needs-sec tell" aria-label="讓你知道"><div class="sec"><span>讓你知道<\/span><b>3<\/b>/);
+  // A phone's line above the floor says the same number.
+  const board = onTheFloor(buildBoard({ state: office.state, needs: five, now: NOW }));
+  assert.match(markup(html`<${Board} board=${board} office=${office} now=${NOW} phone=${true} />`), /<span style="flex:1">2 件事等你決定<\/span>/);
+  assert.doesNotMatch(markup(html`<${Board} board=${board} office=${read(five.slice(2), { state: office.state })} now=${NOW} phone=${true} />`), /件事等你決定/);
+
+  // Wide: the right column is 待辦 (its two parts) and then 回報, which is not moved yet. The column keeps its name for what reads the page aloud.
+  const right = wide.slice(wide.indexOf('<aside class="col right"'));
+  assert.ok(right.startsWith('<aside class="col right" aria-label="等你的事"><div class="col-head"><div class="sec">待辦</div></div><div class="col-body" style="gap:10px"><div class="needs"><section class="needs-sec" aria-label="要你決定">'));
+  assert.match(right, /<\/section><\/div><div class="sec">回報<\/div><div class="notyet" role="group" aria-label="回報還沒搬到新畫面">/);
+  assert.doesNotMatch(wide, /待辦還沒搬到新畫面/);
+  // A phone: the tab 待辦 holds the list, and the right column holds nothing.
+  const phone = shell({ wide: false, phone: true, tab: "needs", at: "needs" });
+  assert.match(phone, /<div class="col-body"><div class="needs"><section class="needs-sec" aria-label="要你決定">/);
+  assert.equal(phone.match(/<article /g)?.length, 5);
+  assert.match(phone, /<aside class="col right" aria-label="等你的事"><div class="col-head"><div class="sec">待辦<\/div><\/div><\/aside>/);
+
+  // The switch: needs taken out of MOVED, and the page is as it was before 待辦 was moved. Put back after.
+  const NOT_YET = '<div class="notyet" role="group" aria-label="待辦還沒搬到新畫面"><b>這一頁還沒搬到新畫面</b><span>「待辦」還在舊畫面裡，功能都和原來一樣。</span><a class="btn" href="/app1#needs">開舊畫面的這一頁</a></div>';
+  const at = MOVED.indexOf("needs");
+  assert.ok(at >= 0, "needs is in MOVED");
+  MOVED.splice(at, 1);
+  try {
+    const back = shell({}), backPhone = shell({ wide: false, phone: true, tab: "needs", at: "needs" });
+    assert.ok(back.includes(`<div class="col-body" style="gap:10px">${NOT_YET}<div class="sec">回報</div>`), "wide: in the right column");
+    assert.ok(backPhone.includes(`<div class="col-body">${NOT_YET}</div>`), "a phone: in its tab");
+    for (const page of [back, backPhone]) assert.doesNotMatch(page, /<article |needs-sec|要你決定|讓你知道/);
+  } finally { MOVED.splice(at, 0, "needs"); }
+  assert.deepEqual(MOVED, ["board", "talk", "say", "cards", "links", "needs"]);
+  assert.deepEqual([PARTS.states, PARTS.gates], ["人的狀態", "放行和合併"]);
 });

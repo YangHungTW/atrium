@@ -7,7 +7,7 @@ import { PAGE, moved, office, browser, go, signIn, frames, passes, readsAgain, t
 test("待辦 text stays selectable and copyable across 3s heartbeat, unrelated SSE, and deferred real updates (1440×900 & 390×844)", async (t) => {
   const b = await browser(t);
   if (!b) return;
-  if (!moved(t, "needs")) return;
+  if (!moved(t, "needs", "reports", "gates")) return;
   const o = await office();
   let deskCtx: any;
   let mobCtx: any;
@@ -138,7 +138,7 @@ test("待辦 text stays selectable and copyable across 3s heartbeat, unrelated S
 test("a refused command's card: 放行 on the card when there is a rule to offer, and it is gone; with none, why and what to do in sight without unfolding; an answer the hub does not take is said in Chinese on the card, kept with what was typed (1440×900 & 390×844)", async (t) => {
   const b = await browser(t);
   if (!b) return;
-  if (!moved(t, "needs")) return;
+  if (!moved(t, "needs", "gates")) return;
   for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
     await t.test(`${width}×${height}`, async () => {
       const o = await office({ noKai: true, refused: true });
