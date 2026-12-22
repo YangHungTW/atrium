@@ -13,7 +13,8 @@ const going = (t) => t.status === "running" || t.status === "queued" || t.status
  * `offices`: those there is a conversation with, for choosing one. `more`: there are earlier requests.
  * A piece is { key, kind: "asked" | "passed" | "answer" | "relayed" | "going" | "question", t (its task), at, name, officeId, of?, about?, cancelled? };
  * `of`: the request of the user it follows from (see fold). A question still open (asked of the user, not of a lead)
- * also has `q`, and its `t` names only who asks; it follows from no request.
+ * also has `q`, and its `t` names only who asks; it follows from no request. Who is at work has one "going" under a request,
+ * however much of it they have: the one they are on (else the first that waits), with `also`, how many more of theirs wait there.
  */
 export function conversation(state, { office = null, shown = 30 } = {}) {
   const emps = new Map((state.employees ?? []).map((e) => [e.id, e])), rooms = new Map((state.offices ?? []).map((o) => [o.id, o]));
@@ -72,6 +73,14 @@ export function conversation(state, { office = null, shown = 30 } = {}) {
     const officeId = rooms.get(e.officeId ?? "main")?.within ?? e.officeId ?? "main";
     if (office && officeId !== office) continue;
     pieces.push({ key: `question:${q.id}`, kind: "question", q, t: { id: q.id, assigneeId: e.id }, at: q.createdAt, name: e.name, officeId });
+  }
+  const atWork = new Map();
+  for (const p of pieces) if (p.kind === "going") atWork.set(`${p.of}\n${p.t.assigneeId ?? p.name}`, [...(atWork.get(`${p.of}\n${p.t.assigneeId ?? p.name}`) ?? []), p]);
+  for (const all of atWork.values()) {
+    if (all.length < 2) continue;
+    const one = all.find((p) => p.t.status === "running") ?? all[0];
+    one.also = all.length - 1;
+    for (const p of all) if (p !== one) pieces.splice(pieces.indexOf(p), 1);
   }
   return { offices, more: first > 0, pieces: pieces.map((p, i) => [p, i]).sort((a, b) => (a[0].at === b[0].at ? a[1] - b[1] : a[0].at - b[0].at)).map(([p]) => p) };
 }

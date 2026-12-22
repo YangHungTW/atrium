@@ -256,7 +256,11 @@ test("the front desk's tab drawn again keeps the caret and where the conversatio
     "never under a box being typed in, and not at all when nothing it shows changed");
   assert.match(APP, /const talkFrom = talking \? drawnFrom\(\{ kind: "chat", \.\.\.S\.chat \}\) : null;/);
   assert.match(APP, /atEnd = !was \|\| was\.scrollTop \+ was\.clientHeight >= was\.scrollHeight - 8;\n    const key = talking/);
-  assert.match(APP, /if \(now\) now\.scrollTop = atEnd \|\| !same \? now\.scrollHeight : wasTop;/);
+  // Where it is put is placeChat's: at its end or where it was as before, but for what the user said last (in a browser: test/e2e-app.test.ts).
+  assert.match(APP, /same = floor\.dataset\.key === key, said = saidIn\(was, floor\.restTop\);/);
+  assert.match(APP, /if \(now\) floor\.restTop = placeChat\(now, same, atEnd, wasTop, said\);/);
+  assert.match(APP, /const rests = !same \|\| said\.fresh \|\| \(said\.saw && \(atEnd \|\| said\.rested\)\);\n  list\.scrollTop = rests \? restOf\(list\) : atEnd \? list\.scrollHeight : top;/);
+  assert.match(APP, /else if \(now\?\.classList\.contains\("chat"\)\) fb\.restTop = placeChat\(now, same, atEnd, top, said\);\n    else if \(now\) now\.scrollTop = same \? top : 0;/, "the wide middle's conversation alike");
   assert.match(APP, /chat: \{ office: null, shown: shownKept\(\) \}/, "which office's talk, and how much of it, stay across tabs");
 });
 
@@ -359,7 +363,7 @@ test("the conversation read further up stays where it is when the keyboard opens
 });
 
 test("the conversation starts with where every project stands, from the office's own state; a question's answers stand one to a row on its card", () => {
-  assert.match(APP, /nowStrip\(f\),\n    h\("div", \{ class: "chat", id: "chatlist", role: "group", "aria-label": "和前台的對話" \}, msgs\)/);
+  assert.match(APP, /nowStrip\(f\),\n    h\("div", \{ class: "chat", id: "chatlist", role: "group", "aria-label": "和前台的對話" \}, msgs,\n      h\("div", \{ class: "tolatest", hidden: true \}, h\("button", /);
   assert.match(APP, /const PLAN_NOW = \{ proposed: "計畫等你核准", gating: "跑關卡（測試）中", blocked: "計畫卡住了" \};/);
   assert.match(APP, /stacked = n\.kind === "question" \|\| n\.kind === "waiting"/);
   assert.match(APP, /\.composer:focus-within textarea \{ max-height: 84px;/, "typing keeps the box small, the conversation in sight");
@@ -815,4 +819,22 @@ test("a request in the user's own words that was cancelled stays where it was sa
   assert.deepEqual([many(29).more, many(29).pieces.filter((p: any) => p.kind === "asked").length, many(29).pieces[0].key], [false, 30, "asked:x"]);
   assert.deepEqual([many(30).more, many(30).pieces.filter((p: any) => p.kind === "asked").length, many(30).pieces[0].key], [true, 30, "asked:s0"]);
   assert.match(APP, /sentFiles\(p\.t\.attachments, toast\),\n      p\.cancelled \? h\("div", \{ class: "ro" \}, "已取消，沒有做"\) : null\)\),/);
+});
+
+// ---- who is at work under a request: a line a person ----
+test("someone with three things of one request (one being done, two waiting) is one line with how many more wait; two people are a line each; of another request, a line of its own", () => {
+  const worker = (id: string, who: string, x: object) => task(id, { createdBy: "kai", forTask: "lead", assigneeId: who, assigneeName: who, assigneeRole: "worker", summary: undefined, ...x });
+  const c = conversation(state([
+    task("q1", { body: `${OWN}做這三件`, assigneeId: "d", assigneeName: "Dana", assigneeRole: "desk", officeId: "main", createdAt: 1, updatedAt: 3 }),
+    task("lead", { body: undefined, createdAt: 2, updatedAt: 2, status: "running", summary: undefined }),
+    worker("w1", "iris", { status: "queued", createdAt: 4 }), worker("w2", "iris", { status: "running", createdAt: 5 }), worker("w3", "iris", { status: "queued", createdAt: 6 }),
+    worker("w4", "theo", { status: "running", createdAt: 7 }),
+    task("q2", { body: `${OWN}另一件`, status: "running", summary: undefined, createdAt: 8 }),
+  ]));
+  const going = c.pieces.filter((p: any) => p.kind === "going").map((p: any) => [p.key, p.of, p.also ?? 0]);
+  assert.deepEqual(going, [["going:lead", "q1", 0], ["going:w2", "q1", 2], ["going:w4", "q1", 0], ["going:q2", "q2", 0]], "the one being done stands for the three");
+  assert.deepEqual(c.pieces.filter((p: any) => p.kind === "passed").map((p: any) => p.key), ["passed:lead", "passed:w1", "passed:w2", "passed:w3", "passed:w4"], "what was passed on is all there, a line each");
+  assert.match(APP, /\$\{p\.t\.status === "running" \? "處理中…" : "排隊中"\}\$\{p\.also \? `　另有 \$\{p\.also\} 件排隊` : ""\}/);
+  assert.match(APP, /\[p\.key, p\.t\.status, p\.t\.updatedAt, p\.also, /, "drawn again when fewer wait");
+  assert.match(APP, /\.chat > \.tolatest \.btn \{ position: absolute; right: 0; bottom: 8px; min-height: 44px;/);
 });
