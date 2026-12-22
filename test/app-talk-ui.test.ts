@@ -58,7 +58,8 @@ test("who left keeps their name and office; a post's talk is with its group; who
   const all = conversation(s);
   assert.deepEqual(all.offices.map((o) => o.name).sort(), ["LINE", "Main", "店"]);
   assert.equal(all.pieces.at(-1)!.key, "going:b");
-  assert.deepEqual(conversation(s, { office: "shop" }).pieces.map((p) => [p.key, p.name]), [["asked:a", "Kai"], ["answer:a", "Kai"]]);
+  // What the user said and was cancelled (whoever had it left) is still there, as said: see the test of it below.
+  assert.deepEqual(conversation(s, { office: "shop" }).pieces.map((p) => [p.key, p.name]), [["asked:a", "Kai"], ["asked:gone", "Kai"], ["answer:a", "Kai"]]);
   const short = conversation(s, { shown: 1 });
   assert.ok(short.more); assert.deepEqual(short.pieces.map((p) => p.t.id), ["c", "c"]);
   assert.ok(!conversation(s).more);
@@ -790,4 +791,28 @@ test("the number of requests shown is kept by the tab: read once, 30 unless it i
   assert.deepEqual(["30", "40", "3000", null, "", "abc", "-5", "29", "3001", "1e9", "40.5", "Infinity", new Error("no storage")].map(kept), [30, 40, 3000, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30]);
   assert.match(APP, /function showEarlier\(f\) \{\n  f\.shown = S\.chat\.shown = Math\.min\(SHOWN_MOST, f\.shown \+ SHOWN_FIRST\);\n  try \{ sessionStorage\.setItem\(SHOWN, String\(f\.shown\)\); \} catch \{\}\n  render\(\);\n\}/);
   assert.match(APP, /if \(talk\.more\) msgs\.unshift\(h\("button", \{ class: "btn sm", style: "align-self:center", onclick: \(\) => showEarlier\(f\) \}, "更早的對話"\)\);/);
+});
+
+// ---- what the user said to someone who left before doing it ----
+test("a request in the user's own words that was cancelled stays where it was said, as cancelled: no answer, nobody at work; other cancelled work is not drawn", () => {
+  const desk = { assigneeId: "gone", assigneeName: "Dana", assigneeRole: "desk", officeId: "main" };
+  const c = conversation(state([
+    task("q1", { ...desk, body: `${OWN}第一句`, createdAt: 1, updatedAt: 2 }),
+    // Said while the desk was at work on it; the desk was let go: the hub cancels what it had (hub.ts fire()).
+    task("q2", { ...desk, body: `${OWN}還在做的那一句`, status: "cancelled", summary: undefined, createdAt: 3, updatedAt: 6 }),
+    // What the desk had passed on of it, cancelled with its lead; a plan's item cancelled with the plan; a follow-up nobody did.
+    task("lead", { body: undefined, status: "cancelled", createdAt: 4, updatedAt: 6 }),
+    task("item", { createdBy: "kai", planId: "p1", assigneeRole: "worker", status: "cancelled", createdAt: 4, updatedAt: 6 }),
+    task("f", { ...desk, createdBy: "hub", forTask: "q2", status: "cancelled", createdAt: 5, updatedAt: 6 }),
+    task("q3", { ...desk, assigneeId: "new", assigneeName: "Elif", body: `${OWN}換了前台之後說的`, createdAt: 7, updatedAt: 8 }),
+  ]));
+  assert.deepEqual(keys(fold(c.pieces)), ["asked:q1", "answer:q1", "asked:q2", "asked:q3", "answer:q3"], "in its place, with nothing under it; what was said after it is last");
+  const q2: any = c.pieces.find((p: any) => p.key === "asked:q2");
+  assert.deepEqual([q2.cancelled, q2.text, q2.name], [true, "還在做的那一句", "Dana"]);
+  assert.ok(c.pieces.every((p: any) => p.key === "asked:q2" || !("cancelled" in p)), "nothing else says cancelled");
+  // It is one of the requests shown: 30 said after it, and it is the earlier one.
+  const many = (n: number) => conversation(state([task("x", { ...desk, body: `${OWN}取消的`, status: "cancelled", createdAt: 1 }), ...Array.from({ length: n }, (_, i) => task(`s${i}`, { ...desk, body: `${OWN}s${i}`, createdAt: 10 + i, updatedAt: 11 + i }))]));
+  assert.deepEqual([many(29).more, many(29).pieces.filter((p: any) => p.kind === "asked").length, many(29).pieces[0].key], [false, 30, "asked:x"]);
+  assert.deepEqual([many(30).more, many(30).pieces.filter((p: any) => p.kind === "asked").length, many(30).pieces[0].key], [true, 30, "asked:s0"]);
+  assert.match(APP, /sentFiles\(p\.t\.attachments, toast\),\n      p\.cancelled \? h\("div", \{ class: "ro" \}, "已取消，沒有做"\) : null\)\),/);
 });

@@ -11,7 +11,7 @@ const going = (t) => t.status === "running" || t.status === "queued" || t.status
  * The conversation with everyone, or with one office (`office`, its id): the latest `shown` requests in the user's own
  * words, and all that was asked since the first of them (what the front desk passed on takes none of the `shown`).
  * `offices`: those there is a conversation with, for choosing one. `more`: there are earlier requests.
- * A piece is { key, kind: "asked" | "passed" | "answer" | "relayed" | "going" | "question", t (its task), at, name, officeId, of?, about? };
+ * A piece is { key, kind: "asked" | "passed" | "answer" | "relayed" | "going" | "question", t (its task), at, name, officeId, of?, about?, cancelled? };
  * `of`: the request of the user it follows from (see fold). A question still open (asked of the user, not of a lead)
  * also has `q`, and its `t` names only who asks; it follows from no request.
  */
@@ -23,7 +23,10 @@ export function conversation(state, { office = null, shown = 30 } = {}) {
   const officeOf = (t) => { const id = (t.assigneeRole ? t.officeId : holder(t)?.officeId) ?? "main"; return rooms.get(id)?.within ?? id; };
   const worker = (t) => (t.assigneeRole ?? holder(t)?.role) === "worker";
 
-  const tasks = (state.tasks ?? []).filter((t) => t.status !== "cancelled"), after = new Map();
+  // What was cancelled is not drawn: nobody did it. But for what the user said in their own words (whoever it was said to left
+  // before it was done): that stays where it was said, and says so (`cancelled`), with no answer and nobody at work under it.
+  const said = (t) => t.createdBy === "user" && OWN.test(t.body ?? "");
+  const tasks = (state.tasks ?? []).filter((t) => t.status !== "cancelled" || said(t)), after = new Map();
   for (const t of tasks) if (t.forTask) after.set(t.forTask, [...(after.get(t.forTask) ?? []), t]);
 
   const asked = tasks.filter((t) => t.createdBy === "user" && !worker(t));
@@ -52,9 +55,10 @@ export function conversation(state, { office = null, shown = 30 } = {}) {
   const reply = (t, about) => (going(t) ? add("going", t, Infinity) : add(t.report?.relayed ? "relayed" : "answer", t, t.updatedAt, about ? { about } : undefined));
   for (const t of shownList) {
     of = rootOf(t);
-    if (OWN.test(t.body ?? "")) add("asked", t, t.createdAt, { text: t.body.replace(OWN, "") }); else add("passed", t, t.createdAt);
+    const cancelled = t.status === "cancelled";
+    if (OWN.test(t.body ?? "")) add("asked", t, t.createdAt, { text: t.body.replace(OWN, ""), ...(cancelled ? { cancelled } : {}) }); else add("passed", t, t.createdAt);
     // The user's answer to an agent's question is kept as done with no report: nobody answers it.
-    if (!(t.replyTo?.kind === "question" && t.status === "done" && !t.summary)) reply(t);
+    if (!cancelled && !(t.replyTo?.kind === "question" && t.status === "done" && !t.summary)) reply(t);
     for (const f of after.get(t.id) ?? []) {
       if (worker(f)) { add("passed", f, f.createdAt); if (going(f)) add("going", f, Infinity); }
       else if (f.createdBy === "hub") reply(f, t.title);

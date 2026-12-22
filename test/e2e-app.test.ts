@@ -419,3 +419,47 @@ test("/app1, 40 things said (1440 and 390): 更早的對話 shows all 40, and so
     await o.close();
   }
 });
+
+// Letting the front desk go cancels what it was at work on (hub.ts fire()); the conversation used to draw nothing of what was cancelled,
+// so what the user had just said to it was gone from the page.
+test("/app1, the front desk let go while at work on what the user said (1440 and 390): loaded again, the words are where they were said, marked 已取消，沒有做, with nobody at work under them; what is said to the next desk is last", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ noKai: true });
+  try {
+    const dana = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), danaAgent = o.adapters.at(-1)!;
+    const done = (id: string) => until(() => o.hub.snapshot().tasks.find((x) => x.id === id)?.status === "done", `task ${id} is done`);
+    const first = o.hub.instruct("第一句：已經答完的");
+    o.hub.answerUser(dana.id, "第一句的回答"); danaAgent.finish();
+    await done(first.id);
+    const lost = o.hub.instruct("第二句：前台還在做就被解僱");
+    const pages: any[] = [];
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      const page = await (await b.newContext({ viewport: { width, height } })).newPage();
+      await signIn(page, o);
+      await go(page, `${o.url}/app1#chat`);
+      await page.locator(`[data-asked="${lost.id}"]`).waitFor();
+      await page.getByText("Dana · 處理中…").waitFor();
+      pages.push(page);
+    }
+    await o.hub.fire(dana.id);
+    assert.equal(o.hub.snapshot().tasks.find((x) => x.id === lost.id)!.status, "cancelled", "the hub cancels what the desk had");
+    const elif = await o.hub.hire({ platform: "claude", role: "desk", name: "Elif" }), elifAgent = o.adapters.at(-1)!;
+    const next = o.hub.instruct("第三句：對新前台說的");
+    o.hub.answerUser(elif.id, "第三句的回答"); elifAgent.finish();
+    await done(next.id);
+    for (const page of pages) {
+      await page.reload(); await page.waitForLoadState("networkidle");
+      await page.locator(`[data-asked="${next.id}"]`).waitFor();
+      const said = page.locator(`[data-asked="${lost.id}"]`);
+      assert.deepEqual((await said.innerText()).split("\n").map((x: string) => x.trim()).filter(Boolean).slice(1), ["第二句：前台還在做就被解僱", "已取消，沒有做"]);
+      // Top to bottom: each thing said, the answers of the two that were answered, and nothing else: nobody at work, no empty answer.
+      const rows = await page.locator(`[data-asked="${lost.id}"]`).locator("xpath=..").locator(".msg").evaluateAll((all: HTMLElement[]) => all.map((e) => (e.matches(".me") ? "你" : "答") + "：" + (e.querySelector(".txt, .md")?.textContent ?? e.innerText).trim().split("\n")[0]));
+      assert.deepEqual(rows, ["你：第一句：已經答完的", "答：第一句的回答", "你：第二句：前台還在做就被解僱", "你：第三句：對新前台說的", "答：第三句的回答"]);
+      assert.equal(await page.getByText("處理中…").count(), 0);
+    }
+    for (const page of pages) await page.context().close();
+  } finally {
+    await o.close();
+  }
+});

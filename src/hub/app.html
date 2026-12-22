@@ -1289,7 +1289,8 @@ function viewChat(f, onFloor = false) {
   const faceFor = (t) => face(here.get(t.assigneeId) ?? { id: t.assigneeId, seed: st.faces?.[t.assigneeId] ?? t.assigneeId, state: "idle" }, { badge: false });
   const draw = {
     asked: (p) => h("div", { class: "msg me", "data-asked": p.t.id }, h("div", { class: "bub" }, h("span", { class: "ro" }, `你 → ${p.name} · ${dayTime(p.at)}`),
-      p.t.replyTo?.excerpt ? h("div", { class: "quoted" }, p.t.replyTo.excerpt) : null, p.text ? h("div", { class: "txt" }, p.text) : null, sentFiles(p.t.attachments, toast))),
+      p.t.replyTo?.excerpt ? h("div", { class: "quoted" }, p.t.replyTo.excerpt) : null, p.text ? h("div", { class: "txt" }, p.text) : null, sentFiles(p.t.attachments, toast),
+      p.cancelled ? h("div", { class: "ro" }, "已取消，沒有做") : null)),
     passed: (p) => h("div", { class: "msg passed" }, `→ ${p.name}：${p.t.title}`),
     // An agent's question to the user: its answers as buttons, or the user's own words.
     question: (p) => {
