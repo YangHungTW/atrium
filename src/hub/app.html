@@ -2321,11 +2321,27 @@ document.addEventListener("scroll", (e) => { if (e.target?.classList?.contains("
 
 // ---- an answer that came to an earlier request ----
 // Requests stand in the order they were said, so what comes to an earlier one comes above the last, maybe out of sight: a row says so
-// until it has been in sight. New is what came after this page was loaded (`known`: what was there then); nothing is kept past a reload.
+// until it has been in sight. New is what came after this page was loaded (`known`: what was there then).
+// o10. What came and has not been in sight is kept for the tab (sessionStorage, the newest NEWS_MOST of them): a phone loads the page again
+// on its own, and the row is still there after it. A new tab has none; a value that cannot be read is none.
 const NEWS = { known: null, seen: new Set() };
 const NEWS_KINDS = ["answer", "question"];
+const NEWS_KEPT = "atrium.chat.news", NEWS_MOST = 500;
+function keptNews() {
+  try { const list = JSON.parse(sessionStorage.getItem(NEWS_KEPT) ?? "[]"); return Array.isArray(list) ? list.filter((x) => typeof x === "string" && x.length <= 200).slice(-NEWS_MOST) : []; } catch { return []; }
+}
+/** Written when the office's state comes and when something has been seen: what is neither known nor seen, of the whole conversation. */
+function keepNews(state) {
+  if (!NEWS.known || !state) return;
+  const fresh = conversation(state, { office: null, shown: Infinity }).pieces.filter((p) => NEWS_KINDS.includes(p.kind) && !NEWS.known.has(p.key) && !NEWS.seen.has(p.key)).map((p) => p.key).slice(-NEWS_MOST);
+  NEWS.saved = NEWS.seen.size;
+  try { if (fresh.length) sessionStorage.setItem(NEWS_KEPT, JSON.stringify(fresh)); else sessionStorage.removeItem(NEWS_KEPT); } catch {}
+}
 function knownNews(state) {
+  const first = !NEWS.known;
   NEWS.known ??= new Set(conversation(state, { office: null, shown: Infinity }).pieces.map((p) => p.key));
+  if (first) for (const key of keptNews()) NEWS.known.delete(key);
+  keepNews(state);
 }
 /** The answers and questions in `list` that came to a request before the last one and have not been in sight, first to last; what is in sight now is seen. */
 function unseenNews(list) {
@@ -2344,6 +2360,7 @@ function unseenNews(list) {
 function showNews(list) {
   const row = list.querySelector(".tonews"); if (!row) return;
   const n = unseenNews(list).length;
+  if (NEWS.seen.size !== NEWS.saved) keepNews(S.state);
   row.hidden = !n;
   if (n) row.firstChild.textContent = n > 1 ? `較早的要求有 ${n} 則新回答` : "較早的要求有新回答";
 }

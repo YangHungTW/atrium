@@ -876,11 +876,11 @@ test("someone with three things of one request (one being done, two waiting) is 
 });
 
 // ---- an answer that came to an earlier request ----
-test("/app: a row over the conversation's lower left says an earlier request has a new answer; new is what came since the page was loaded, and nothing is kept past a reload", () => {
+test("/app: a row over the conversation's lower left says an earlier request has a new answer; new is what came since the page was loaded (o10: what has not been in sight is kept for the tab)", () => {
   // What was there when the page first had the office's state is not new, however much of it is shown.
   assert.match(APP, /if \(k === "state"\) \{ S\.state = j; knownNews\(j\);/);
   assert.match(APP, /NEWS\.known \?\?= new Set\(conversation\(state, \{ office: null, shown: Infinity \}\)\.pieces\.map\(\(p\) => p\.key\)\);/);
-  assert.match(APP, /const NEWS = \{ known: null, seen: new Set\(\) \};\nconst NEWS_KINDS = \["answer", "question"\];/, "kept in the page only: an answer, and what is asked of the user");
+  assert.match(APP, /const NEWS = \{ known: null, seen: new Set\(\) \};\nconst NEWS_KINDS = \["answer", "question"\];/, "an answer, and what is asked of the user");
   // The last request's own is never this row's; what shows by 24px (or whole) has been seen.
   assert.match(APP, /if \(el\.dataset\.of === last \|\| shows >= Math\.min\(24, r\.height\)\) NEWS\.seen\.add\(key\);\n    else out\.push\(el\);/);
   assert.match(APP, /row\.firstChild\.textContent = n > 1 \? `較早的要求有 \$\{n\} 則新回答` : "較早的要求有新回答";/);
@@ -897,4 +897,20 @@ test("/app: while one office's conversation is all that is drawn, a row over the
   assert.match(APP, /\n\.nowstrip \{ margin-bottom: 12px; \}\n/);
   // 現況's lines are still buttons: what they did is kept.
   assert.match(APP, /const pick = \(id\) => \{ f\.office = f\.office === id \? null : id; render\(\); \};/);
+});
+
+// ---- o10: the row is still there after a reload ----
+test("/app: what came to an earlier request and has not been in sight is kept for the tab, 500 at most; read once when the page first has the office's state; a value that cannot be read is none", () => {
+  const src = /const NEWS_KEPT = "atrium\.chat\.news", NEWS_MOST = 500;\nfunction keptNews\(\) \{\n(.*)\n\}/.exec(APP)![1];
+  const kept = (value: string | null | Error) => new Function("sessionStorage", "NEWS_KEPT", "NEWS_MOST", src)({ getItem: () => { if (value instanceof Error) throw value; return value; } }, "atrium.chat.news", 500);
+  assert.deepEqual(kept('["answer:a","question:b"]'), ["answer:a", "question:b"]);
+  for (const bad of [null, "", "abc", "{", "{}", "5", "null", '"answer:a"', new Error("no storage")]) assert.deepEqual(kept(bad), [], String(bad));
+  assert.deepEqual(kept(JSON.stringify(["answer:a", 5, null, { key: "x" }, ["answer:b"], "x".repeat(201), "answer:c"])), ["answer:a", "answer:c"], "only words, none too long");
+  const many = Array.from({ length: 600 }, (_, i) => `answer:${i}`);
+  assert.deepEqual(kept(JSON.stringify(many)), many.slice(-500), "the newest 500");
+  // Known is what was there at the first state but for what was kept; written at each state and when something has been seen.
+  assert.match(APP, /function knownNews\(state\) \{\n  const first = !NEWS\.known;\n  NEWS\.known \?\?= [^\n]*\n  if \(first\) for \(const key of keptNews\(\)\) NEWS\.known\.delete\(key\);\n  keepNews\(state\);\n\}/);
+  assert.match(APP, /const fresh = conversation\(state, \{ office: null, shown: Infinity \}\)\.pieces\.filter\(\(p\) => NEWS_KINDS\.includes\(p\.kind\) && !NEWS\.known\.has\(p\.key\) && !NEWS\.seen\.has\(p\.key\)\)\.map\(\(p\) => p\.key\)\.slice\(-NEWS_MOST\);/);
+  assert.match(APP, /try \{ if \(fresh\.length\) sessionStorage\.setItem\(NEWS_KEPT, JSON\.stringify\(fresh\)\); else sessionStorage\.removeItem\(NEWS_KEPT\); \} catch \{\}/);
+  assert.match(APP, /const n = unseenNews\(list\)\.length;\n  if \(NEWS\.seen\.size !== NEWS\.saved\) keepNews\(S\.state\);/);
 });

@@ -650,7 +650,7 @@ test("/app1, a person with 250 turns (390 and 1440): the hub gives 100 unless as
 
 // Requests stand in the order they were said (o1), so an answer that comes to an earlier one comes above what the user said last,
 // maybe out of sight, and nothing else on the page tells of it (回報 lists routines only): a row in the conversation does.
-test("/app1, an answer comes to an earlier request (1440 and 390): 較早的要求有新回答 is there while it has not been in sight, and what the user said last stays where it was; pressed, the answer is in sight and the row is gone; two say 2 則; none for one that comes in sight, for the last request's own long answer, or after a reload", async (t) => {
+test("/app1, an answer comes to an earlier request (1440 and 390): 較早的要求有新回答 is there while it has not been in sight, and what the user said last stays where it was; pressed, the answer is in sight and the row is gone; two say 2 則; none for one that comes in sight or for the last request's own long answer; after a reload it is still there until seen (o10)", async (t) => {
   const b = await browser(t);
   if (!b) return;
   const o = await office({ noKai: true });
@@ -760,7 +760,7 @@ test("/app1, an answer comes to an earlier request (1440 and 390): 較早的要�
       }
     });
 
-    await t.test("loaded again: no row, whatever came before; nothing in the console", async () => {
+    await t.test("loaded again (o10): the row is still there; pressed, at that answer and gone; loaded once more, no row; a new tab has none; a value that cannot be read is none; nothing in the console", async () => {
       // One more comes to an earlier request, out of sight (the page at its end), and the page is loaded again before it is looked at.
       for (const page of pages) { await page.getByRole("button", { name: "↓ 最新" }).click(); await settled(page, (x) => x.fromEnd <= 8, "at its end"); }
       o.hub.instruct("己：再一件給 Shop");
@@ -773,9 +773,46 @@ test("/app1, an answer comes to an earlier request (1440 and 390): 較早的要�
         await settled(page, (x) => x.news?.text === "較早的要求有新回答", "the row, before the reload");
         await page.reload(); await page.waitForLoadState("networkidle");
         await page.getByText("庚的回答第 30 行").waitFor({ state: "attached" });
-        const m = await settled(page, (x) => inside(x, x.said) && !!x.latest, "rests at what was said last");
-        assert.equal(m.news, null, JSON.stringify(m));
+        // (Before o10: no row after a reload. A phone loads the page again on its own; what has not been in sight is kept for the tab.)
+        const m = await settled(page, (x) => inside(x, x.said) && !!x.latest && x.news?.text === "較早的要求有新回答", "rests at what was said last, the row still there");
         assert.ok(await noSideways(page));
+        // Kept for the tab: that answer's key (and whatever else came and was never drawn, a folded line of progress: it is no row's).
+        const keptRows = () => page.evaluate(() => (JSON.parse(sessionStorage.getItem("atrium.chat.news") ?? "[]") as string[]).map((k) => (document.querySelector(`[data-piece="${k}"]`) as HTMLElement)?.innerText.replace(/\s+/g, " ") ?? "").filter(Boolean));
+        assert.match((await keptRows()).join("|"), /^[^|]*Shop 回報：己做完了[^|]*$/, "kept: the one answer that waits to be seen");
+        await page.getByRole("button", { name: "較早的要求有新回答", exact: true }).click();
+        const at = await settled(page, (x) => x.news === null && inside({ list: x.list }, [x.rows[0]?.[0], Math.min(x.rows[0]?.[1], x.list[1]), 0, 0]), "at that answer, the row gone", ["Shop 回報：己做完了"]);
+        assert.ok(at.rows[0], JSON.stringify(at));
+        assert.deepEqual(await keptRows(), [], "seen: no longer kept");
+        await page.reload(); await page.waitForLoadState("networkidle");
+        await page.getByText("庚的回答第 30 行").waitFor({ state: "attached" });
+        await frames(page); await page.waitForTimeout(300);
+        assert.equal((await settled(page, (x) => inside(x, x.said), "loaded once more")).news, null, "seen: no row again");
+        // A value that cannot be read, or names nothing there is: none, and no error.
+        for (const bad of ["{", "5", JSON.stringify(["answer:nobody", 7, null]), "x".repeat(5000)]) {
+          await page.evaluate((v: string) => sessionStorage.setItem("atrium.chat.news", v), bad);
+          await page.reload(); await page.waitForLoadState("networkidle");
+          await page.getByText("庚的回答第 30 行").waitFor({ state: "attached" });
+          await frames(page); await page.waitForTimeout(200);
+          assert.equal((await settled(page, (x) => inside(x, x.said), `kept ${bad.slice(0, 20)}`)).news, null, bad.slice(0, 20));
+        }
+      }
+      // One more to an earlier request, not looked at; another tab opened then has no row (it was there when that tab was loaded).
+      for (const page of pages) { await page.getByRole("button", { name: "↓ 最新" }).click(); await settled(page, (x) => x.fromEnd <= 8, "at its end"); }
+      o.hub.instruct("辛：又一件給 Shop");
+      await o.hub.giveToTeam(dana.id, "shop", "使用者說：又一件");
+      await deskAnswers("辛 已轉給 Shop 的團隊。");
+      o.hub.instruct("壬：真的最後一句");
+      await deskAnswers(lines(30, "壬的回答"));
+      await teamAnswers("辛做完了");
+      for (const page of pages) {
+        await settled(page, (x) => x.news?.text === "較早的要求有新回答", "the row, in the tab that was open");
+        const other = await page.context().newPage();
+        other.on("pageerror", (e: Error) => errors.push(e.message));
+        await go(other, `${o.url}/app1#chat`);
+        await other.getByText("壬的回答第 30 行").waitFor({ state: "attached" });
+        await frames(other); await other.waitForTimeout(300);
+        assert.equal((await settled(other, (x) => inside(x, x.said), "a new tab")).news, null, "a new tab: no row");
+        await other.close();
       }
       assert.deepEqual(errors, []);
     });
