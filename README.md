@@ -197,15 +197,17 @@ The office's page is being written again in React, a part at a time, beside the 
   through it, `front-files.js` files): the conversation with the front desk and the leads, in the
   middle of a wide page and on the 前台 tab of a phone, read from `GET /api/state` by the old
   page's own `ui/talk.js`, with the box under it that asks (`POST /api/instruct` with `text`, and
-  `office` and `attachmentIds` when there are any; nothing else of the hub is used, and nothing of
-  it was changed).
+  `office` and `attachmentIds` when there are any). Beside those two it uses what the paragraphs
+  below name (`/api/uploads`, `/api/docs/open`, and `POST /api/needs/answer` through
+  `need-store.js`); nothing of the hub was changed.
   Over the conversation 現況 says where each office stands; a line pressed shows that office's
   conversation alone, and 看全部 shows all again. A question someone asks is a row with its
   answers as buttons and a box for the user's own words, and is the same record as its card in
   待辦 (`need-store.js`): answered in either, it leaves both. A choice a terminal waits on has the
   buttons alone. 處理中… under what was said is a button to that person's own conversation.
-  Files are chosen, pasted or dropped on the box, go up at once (`POST /api/uploads`) and are
-  named by their ids when it is sent; what the office would not take (too big, a kind it does not
+  Files are chosen, pasted or dropped on the box, go up at once (`POST /api/uploads`; one taken
+  off again is `DELETE /api/uploads/<id>`, and a picture sent is read from `GET /api/uploads/<id>`)
+  and are named by their ids when it is sent; what the office would not take (too big, a kind it does not
   take, too many) is said over the box and nothing is sent for it. Under what was said a picture
   is shown small and opens large, any other file is saved; a document an answer shared is a card
   that opens in a tab of its own (`GET /api/docs/open`).

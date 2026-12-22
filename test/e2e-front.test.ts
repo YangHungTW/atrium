@@ -1210,3 +1210,69 @@ test(`${AT}: several offices, no front desk and no one chosen: not sent, and why
     }
   } finally { await o.close(); }
 });
+
+test(`${AT}: 較早的要求有新回答 outlives one office shown alone: the answer not seen is not among that office's rows, and with 看全部 the row over the conversation is there again, on a page loaded again too, until the answer has been in sight (390 and 1440)`, async (t) => {
+  const b = await browser(t);
+  if (!b || !here(t)) return;
+  for (const [width, height, phone] of WIDTHS) {
+    const { o, desk, answers } = await start();
+    try {
+      const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+      const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id }), rinAgent = o.adapters.at(-1)! as any;
+      const busy = (id: string) => o.hub.snapshot().employees.find((e) => e.id === id)?.currentTaskId;
+      // An earlier request, given to Shop's team and still being done there; then two long answers under it.
+      o.hub.instruct("早先：請 Shop 做這件事"); await until(() => busy(desk.id), "the desk has it");
+      await o.hub.giveToTeam(desk.id, "shop", "使用者說：做這件事"); await answers("已轉給 Shop 的團隊。");
+      for (const name of ["之後一", "之後二"]) { o.hub.instruct(`${name}：隨便問一件`); await answers(lines(14, `${name}的回答`)); }
+      // Another office, Lab, with a project and a lead of its own, at work on something said to it by name: a line of 現況 the answer is not of.
+      mkdirSync(join(o.shop, "..", "lab", ".git"), { recursive: true });
+      o.hub.saveOffice({ name: "Lab", projects: ["lab"] });
+      await o.hub.hire({ platform: "claude", role: "manager", name: "Lena", office: o.hub.offices.find((x) => x.name === "Lab")!.id });
+      o.hub.instruct("請 Lab 看一件事", "Lab");
+      const { ctx, page, errors } = await open(b, o, width, height, phone);
+      const tapOn = (l: any) => (phone ? l.tap() : l.click());
+      const note = page.getByRole("button", { name: /^較早的要求有/ }), kept = () => page.evaluate(() => sessionStorage.getItem("atrium.front.news"));
+      const answer = talkOf(page).getByText("Shop 回報：早先那件做好了", { exact: true });
+      await talkOf(page).getByText("請 Lab 看一件事", { exact: true }).waitFor();
+      await until(() => busy(rin.id), "the lead is on it");
+      const was = busy(rin.id);
+      o.hub.answerUser(rin.id, "早先那件做好了"); rinAgent.finish();
+      await until(() => busy(rin.id) !== was, "the lead is done with it");
+      await answers("Shop 回報：早先那件做好了");
+      await note.waitFor();
+      assert.equal(await note.innerText(), "較早的要求有新回答");
+      const before = await kept();
+      assert.equal(JSON.parse(before!).length, 1);
+      // An office whose rows the answer is not among, shown alone: nothing of it is news, and what the tab keeps stays.
+      const lab = page.locator("details.front-now").getByRole("button", { name: /^Lab/ });
+      await tapOn(lab);
+      await page.getByRole("status").filter({ hasText: "只看 Lab 的對話，其他的沒有顯示" }).waitFor();
+      assert.deepEqual(await saidIn(page), ["請 Lab 看一件事"]);
+      assert.equal(await answer.count(), 0);
+      assert.equal(await note.count(), 0, "the answer is not among the rows shown, so nothing says it is");
+      assert.equal(await kept(), before, "and the tab keeps it as not seen");
+      // All again: it is said again, and the answer has still not been in sight.
+      await tapOn(page.getByRole("button", { name: "看全部", exact: true }));
+      await note.waitFor();
+      assert.equal(await note.innerText(), "較早的要求有新回答");
+      assert.equal(await kept(), before);
+      // Alone and all once more, then a page loaded again: still there.
+      await tapOn(lab);
+      await soon(async () => (await answer.count()) === 0, "alone again");
+      await page.reload(); await hasRead(page);
+      await note.waitFor();
+      assert.equal(await kept(), before, "loaded again while one office was shown alone: kept");
+      // Pressed: the answer is in sight, and that is the end of it.
+      await tapOn(note);
+      await soon(async () => (await note.count()) === 0, "seen");
+      assert.ok(await answer.isVisible());
+      assert.equal(await kept(), null);
+      await page.reload(); await hasRead(page);
+      await talkOf(page).getByText("請 Lab 看一件事", { exact: true }).waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(await note.count(), 0, "for good");
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    } finally { await o.close(); }
+  }
+});

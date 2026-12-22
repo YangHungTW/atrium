@@ -161,9 +161,10 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   const spot = useRef(null), put = useRef(-1), placed = useRef(false), away = useRef(false), had = useRef(0), [below, setBelow] = useState(false);
   if (!spot.current) spot.current = { ...UNMOVED, ...(kept.place ?? {}) };
   // The answers to earlier requests that have not been in sight (their keys), and the row over the conversation that says so.
-  // kept.news: which rows were there when the page first had the office's state, and which have been in sight since.
+  // kept.news: which rows were there when the page first had the office's state, which have been in sight since, and which
+  // wait to be (`wait`): one of those that is not among the rows shown now (one office alone is shown) waits on, and is said again once it is.
   const [news, setNews] = useState(NO_NEWS), note = useRef(null), chose = useRef(null);
-  if (!kept.news) kept.news = { known: null, seen: new Set() };
+  if (!kept.news) kept.news = { known: null, seen: new Set(), wait: new Set() };
   live.current = { on, change };
   const rowOn = useMemo(() => ({
     person: (id) => live.current.on.person?.({ id }),
@@ -200,13 +201,15 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     if (!el || !el.clientHeight || !talk) return;
     const keys = talk.rows.map((p) => p.key), was = chose.current, now = `${only?.id ?? ""}\n${view.shown}\n${view.open.size}`;
     // The first time: all that is there is known, but what the tab kept as not seen. What the reader then asks to see more of (earlier talk, a fold, one office) is no news either.
-    if (!n.known) { const waits = new Set(readNews(globalThis)); n.known = new Set(keys.filter((k) => !waits.has(k))); } else if (was !== null && was !== now) { const waits = new Set(news); for (const k of keys) if (!waits.has(k)) n.known.add(k); }
+    if (!n.known) { n.wait = new Set(readNews(globalThis)); n.known = new Set(keys.filter((k) => !n.wait.has(k))); } else if (was !== null && was !== now) { for (const k of keys) if (!n.wait.has(k)) n.known.add(k); }
     chose.current = now;
     const frame = el.getBoundingClientRect(), reach = noteReach(), fresh = newsOf(talk.rows, n.known, n.seen), is = new Set(fresh);
     // What is there and is no news as it comes (the last request's own answer, what the user says) never becomes news: only an answer that comes to a request that is not the last is.
-    for (const k of keys) if (!is.has(k)) n.known.add(k);
-    const left = fresh.filter((k) => { const row = rowOf(el, k); if (row && inSight(row.getBoundingClientRect(), frame, reach)) { n.seen.add(k); return false; } return true; });
-    keepNews(globalThis, left);
+    for (const k of keys) if (!is.has(k)) { n.known.add(k); n.wait.delete(k); }
+    for (const k of fresh) n.wait.add(k);
+    const left = fresh.filter((k) => { const row = rowOf(el, k); if (row && inSight(row.getBoundingClientRect(), frame, reach)) { n.seen.add(k); n.wait.delete(k); return false; } return true; });
+    // What the tab keeps: all that waits, the rows not shown now among them. What is said over the conversation: those of the rows shown.
+    keepNews(globalThis, [...n.wait]);
     setNews((had) => (had.length === left.length && had.every((k, i) => k === left[i]) ? had : left));
   };
   const took = (el, ours) => {
