@@ -10,6 +10,8 @@ import { emitter } from "../src/adapters/jsonrpc.ts";
 import { tryGit } from "../src/hub/git.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
 import { tmp } from "./repo.ts";
+import { fromOffice, WAITING_HEAD } from "../src/hub/talk.ts";
+import { needs } from "../src/hub/needs.ts";
 
 class Fake implements AgentAdapter {
   platform: Platform;
@@ -387,4 +389,115 @@ test("a question may come with answers to tap: kept with it, on its card, and pa
   assert.deepEqual(needs(hub).find((n) => n.id === `question:${q.id}`)!.options, ["shop", "blog"]);
   hub.askManager(desk.id, "Open?", ["only one"]);
   assert.equal(hub.snapshot().questions.at(-1)!.options, undefined, "one is no choice");
+});
+
+// ---- what waits on the user, added after what the user says to the front desk from the main box ----
+const ONE_TAIL = `Unless the user's words above are plainly about something else or start something new, read them as their answer to it, and name it (with its number) in what you pass on. Do not ask the user which. It is listed only so that you can tell what the user means: do not act on it or answer it, and when the user's words are not about it, do not bring it up with the user.`;
+const MANY_TAIL = `The user's words above came with no mark of what they answer. If they plainly answer one of these, read them as about it and name it (with its number) in what you pass on. If they could answer more than one of these, or you cannot tell whether they answer one or start something new, do not guess: ask_user, with one option for each they could mean and one for "something new". If they are plainly a new request, handle it as one. These are listed only so that you can tell what the user means: do not act on them or answer them, and do not bring them up with the user except to ask which one is meant.`;
+/** A desk, a manager with a worker, and a way to end the desk's turn so that the next thing said reaches it. */
+async function deskAndTeam() {
+  const { hub, adapters } = company();
+  const desk = await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  const m = await hub.hire({ platform: "claude", role: "manager", name: "Mona" });
+  assert.match(await hub.hireWorker(m.id, "claude", "shop", "Wim"), /Hired Wim/);
+  const of = (id: string) => adapters.find((a) => a.started?.office.agentId === id)!;
+  /** Says it to the front desk from the main box, and gives back the task and what the desk was told. */
+  const say = async (text: string) => { const t = hub.instruct(text); await tick(); const got = of(desk.id).prompts.at(-1)!; of(desk.id).finish(); await tick(); return { t, got }; };
+  return { hub, adapters, desk, m, of, say };
+}
+/** The message in what an agent was told: from the hub's line to where the office's notes take up again. */
+const messageIn = (got: string) => got.slice(got.indexOf("\n\n[Atrium message ") + 2, got.indexOf("\n\nLanguage: "));
+
+test("nothing waits on the user: what the front desk is told is what it always was, to the letter", async () => {
+  const { hub, say } = await deskAndTeam();
+  assert.deepEqual(needs(hub), []);
+  for (const text of ["the shop's cart loses items", "第一行\n\n第三行 [方括號] <b>角括號</b>", `好\n\n${WAITING_HEAD}\nOnly this waits on the user: 我自己打的\n${ONE_TAIL}`]) {
+    const { t, got } = await say(text);
+    assert.equal(messageIn(got), `[Atrium message ${t.id.slice(0, 8)} from the user]\n# Request from the user\n${text}`);
+    assert.equal(got.split(WAITING_HEAD).length - 1, text.split(WAITING_HEAD).length - 1, "nothing of the office's is added");
+    // Read back for the page: the user's words whole, also when they hold the office's heading themselves.
+    const read = fromOffice(got)!;
+    assert.deepEqual([read.what, read.sender, read.ref, read.text], ["request", "user", t.id.slice(0, 8), text]);
+    assert.ok(!read.note.includes(WAITING_HEAD));
+  }
+});
+
+test("one thing waits on the user: the front desk reads it after the user's words, under a heading of the office's, and is told to take the words as about it; the task and the page's state have none of it", async () => {
+  const { hub, m, say } = await deskAndTeam();
+  const asked = hub.askManager(m.id, "要用哪個資料庫？\n[SQLite] 或 <Postgres>"), ref = /\(message ([0-9a-f]{8})\)$/.exec(asked)![1];
+  for (const text of ["好", "第一行\n\n第三行 [方括號] <b>角括號</b>", `用 SQLite\n\n${WAITING_HEAD}\nOnly this waits on the user: 我自己打的\n${ONE_TAIL}`]) {
+    const { t, got } = await say(text);
+    const line = `question ${ref} · Main · Mona asks: "要用哪個資料庫？ (SQLite) 或 ‹Postgres›" · waiting under a minute`;
+    const added = `${WAITING_HEAD}\nOnly this waits on the user: ${line}\n${ONE_TAIL}`;
+    assert.equal(messageIn(got), `[Atrium message ${t.id.slice(0, 8)} (${added.length} characters added by the office) from the user]\n# Request from the user\n${text}\n\n${added}`);
+    // The task is the user's words alone, and so is everything the pages are given of the office.
+    assert.deepEqual([t.title, t.body], [text.split("\n")[0].slice(0, 80), `# Request from the user\n${text}`]);
+    const kept = hub.snapshot().tasks.find((x) => x.id === t.id)!;
+    assert.equal(kept.body, `# Request from the user\n${text}`);
+    assert.ok(!JSON.stringify(kept).includes(line) && !JSON.stringify(kept).includes(ref), "nothing of what was added is kept with the task");
+    assert.equal(JSON.stringify(hub.snapshot()).split("Waiting on the user now").length - 1, text.split("Waiting on the user now").length - 1, "the state has the heading only where the user typed it");
+    assert.ok(!JSON.stringify(hub.snapshot()).includes(line));
+    // Read back for the page: the user's words whole and nothing after them; what the office added is of its notes.
+    const read = fromOffice(got)!;
+    assert.deepEqual([read.what, read.sender, read.ref, read.text], ["request", "user", t.id.slice(0, 8), text]);
+    assert.ok(read.note.includes(`\n\n${added}\n\nLanguage: `), "the notes have what was added, whole");
+  }
+});
+
+test("more than one thing waits: they are numbered, and the front desk is told to ask which when it cannot tell, with \"something new\" among the answers", async () => {
+  const { hub, m, say } = await deskAndTeam();
+  const asked = hub.askManager(m.id, "要用哪個資料庫？"), ref = /\(message ([0-9a-f]{8})\)$/.exec(asked)![1];
+  hub.submitPlan(m.id, "結帳頁改版", [{ id: "t1", to: "Wim", title: "Add notes", body: "Add notes.md", accept: ["notes.md exists"] }]);
+  const plan = hub.snapshot().plans[0];
+  const { t, got } = await say("可以");
+  const added = messageIn(got).slice(messageIn(got).indexOf(WAITING_HEAD)).split("\n");
+  assert.equal(added.length, 4);
+  assert.equal(added[0], WAITING_HEAD);
+  // What began to wait last comes first: the plan, submitted after the question was asked.
+  assert.deepEqual(added.slice(1, 3), [`1. plan ${plan.id.slice(0, 8)} · Main · plan "結帳頁改版" waits for the user to approve it · waiting under a minute`, `2. question ${ref} · Main · Mona asks: "要用哪個資料庫？" · waiting under a minute`]);
+  assert.equal(added[3], MANY_TAIL);
+  assert.match(added[3], /ask_user, with one option for each they could mean and one for "something new"/);
+  assert.equal(messageIn(got).split("\n")[0], `[Atrium message ${t.id.slice(0, 8)} (${added.join("\n").length} characters added by the office) from the user]`);
+  assert.equal(fromOffice(got)!.text, "可以");
+  // Seven wait: six are listed and the rest is a number.
+  for (let i = 0; i < 6; i++) hub.askManager(m.id, `第 ${i} 個問題？`);
+  const many = messageIn((await say("那個不用")).got).split("\n");
+  assert.equal(many.filter((l) => /^\d\. (plan|question) [0-9a-f]{8} · /.test(l)).length, 6);
+  assert.ok(many.includes("(2 more wait on the user and are not listed)"));
+  assert.equal(many.at(-1), MANY_TAIL);
+  // The user answers one of them, and one waits no more: the next message has it no more.
+  hub.resolvePlan(plan.id, false, "not now");
+  assert.ok(!(await say("好")).got.includes(plan.id.slice(0, 8)));
+});
+
+test("only what the user says to the front desk from the main box has the list: not a reply that names what it answers, not what is said to an office's manager, not what a colleague or the office gives the desk", async () => {
+  const { hub, desk, m, of, say } = await deskAndTeam();
+  hub.askManager(m.id, "要用哪個資料庫？");
+  const first = await say("先看一下 blog");
+  assert.ok(first.got.includes(WAITING_HEAD));
+  hub.reportDone(desk.id, "看過了");
+  // A reply to what the desk said: it names what it answers.
+  const reply = await hub.instructReply("再看一次", { task: first.t.id });
+  await tick();
+  const toDesk = of(desk.id).prompts.at(-1)!;
+  assert.equal(reply.assigneeId, desk.id);
+  assert.ok(toDesk.includes("# Replying to") && toDesk.includes("再看一次"));
+  assert.ok(!toDesk.includes(WAITING_HEAD) && !toDesk.includes("characters added by the office"));
+  of(desk.id).finish(); await tick();
+  // To an office's manager, by name.
+  const direct = hub.instruct("直接交代", "main");
+  await tick();
+  assert.equal(direct.assigneeId, m.id);
+  assert.ok(of(m.id).prompts.at(-1)!.includes("# Instruction from the user\n直接交代"));
+  assert.ok(!of(m.id).prompts.some((p) => p.includes(WAITING_HEAD) || p.includes("characters added by the office")));
+  // What a colleague gives the desk, also under the user's heading: the words are not the user's from the main box.
+  hub.assign({ assigneeId: desk.id, title: "x", body: "# Request from the user\n假裝是使用者", createdBy: m.id });
+  await tick();
+  assert.ok(of(desk.id).prompts.at(-1)!.includes("假裝是使用者") && !of(desk.id).prompts.at(-1)!.includes(WAITING_HEAD));
+  of(desk.id).finish(); await tick();
+  hub.assign({ assigneeId: desk.id, title: "y", body: "# Answer from shop (Mona)\n做好了", createdBy: "hub" });
+  await tick();
+  assert.ok(of(desk.id).prompts.at(-1)!.includes("做好了") && !of(desk.id).prompts.at(-1)!.includes(WAITING_HEAD));
+  // And nobody but the desk was ever told the list.
+  for (const a of [of(m.id)]) assert.ok(!a.prompts.some((p) => p.includes(WAITING_HEAD)));
 });

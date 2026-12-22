@@ -25,6 +25,7 @@ import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
 import { ASKED_USER, askedManager, beginsMessage, Talks, type PartKind, type Talk } from "./talk.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
+import { waitingNote, waitingOn } from "./waiting.ts";
 import { runCommand, Turns, type CommandResult } from "./gate.ts";
 import { testChanges, testNote, testsWeakened, type BranchCheck, type BranchReview, type TestChanges } from "./verify.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
@@ -4595,7 +4596,7 @@ Do not ask for it again unless something has changed.` });
   #briefing(e: Employee, t: Task): string {
     const colleagues = this.listColleagues(e.id).map((c) => `- ${cleanName(c.name)} (${c.platform}, ${c.role}, ${c.status}, project ${c.project})`).join("\n") || "- (nobody else yet)";
     if (e.role === "desk") {
-      const root = this.#opts.projectsRoot;
+      const root = this.#opts.projectsRoot, waiting = this.#waitingNote(t);
       return notesOf([
         `You are ${e.name}, the front desk of Atrium (the program that runs teams of coding agents on the user's projects), running on ${PLATFORM_LABEL[e.platform]} in read-only mode. The user tells you what they want, often spoken and loosely put, and names no team. Your whole job: understand the request, find the project it belongs to, and give it to that project's team. You do not plan, analyse code, design or solve anything yourself, and never through sub-agents of your own.`,
         `Every project has its own team: a lead who plans, hires workers, lets them discuss, has the result verified and reports back to you: you tell the user (a message "# Answer from …" brings it). A team is made and staffed when you give it its first request, and let go when it has been quiet.`,
@@ -4616,10 +4617,11 @@ Do not ask for it again unless something has changed.` });
         `- A question you can answer from what list_projects shows (who is working on what, which projects exist) you answer yourself.`,
         `- End every turn with answer_user(text): one or two sentences in the user's language saying what you did with the request (which project, which team has it) or what you need. The user reads that on the office page, not this terminal.`,
         ``,
-        this.#markOf(t.id, this.#senderOf(t.createdBy)),
+        this.#markOf(t.id, this.#senderOf(t.createdBy), undefined, waiting.join("\n").length),
         ...this.#replyBlock(t),
         t.body,
         ...this.#attachmentsBlock(t.attachments),
+        ...(waiting.length ? ["", ...waiting] : []),
       ]).join("\n");
     }
     if (e.role === "manager" && this.#postOf(e)) {
@@ -4729,15 +4731,29 @@ Do not ask for it again unless something has changed.` });
    * it who sent what (src/hub/talk.ts reads it), and the one it is for is asked nothing by it. What the user says from the page
    * (say) has none. `question`: before an answer to a question, how long the question quoted in the next line is, so that
    * where the answer's own words begin is counted and not guessed from what the question holds (talk.ts quotedOf reads it).
+   * `added`: how many characters at the message's end are the office's and not the sender's (#waitingNote), so that the page
+   * shows the sender's words without them and takes nothing else for them (talk.ts reads it, before the sender's name).
    */
-  #markOf(id: string, from: string, question?: number): string {
+  #markOf(id: string, from: string, question?: number, added?: number): string {
     // An id not written as the hub's own are (a task's given from outside) still gets 8 of 0-9a-f, the same each time.
     const ref = /^[0-9a-f]{8}/.test(id) ? id.slice(0, 8) : createHash("sha256").update(id).digest("hex").slice(0, 8);
     // A name cannot close the line or break it: square brackets become round ones, a line break a space.
     const name = from.replace(/\[/g, "(").replace(/\]/g, ")").replace(/\s+/g, " ").trim().slice(0, 80) || "the office";
-    return `[Atrium message ${ref} from ${name}${question === undefined ? "" : `; question of ${question} characters`}]`;
+    return `[Atrium message ${ref}${added ? ` (${added} characters added by the office)` : ""} from ${name}${question === undefined ? "" : `; question of ${question} characters`}]`;
   }
   /** Who a task is from, as the line before it says: the colleague by name, else the user, a routine, or the office itself. */
+  /**
+   * What is added after what the user said to the front desk from the main box, which names nothing it answers: what waits on
+   * the user now (waiting.ts), for the desk to tell what the words are about. Read when the message is written, not kept with
+   * the task: neither its body nor the page's state has it. Nothing when nothing waits, for a reply (it names what it answers),
+   * for what the office itself or a colleague gives the desk; and nothing when the list cannot be read, so that the user's
+   * words go out as they always did.
+   */
+  #waitingNote(t: Task): string[] {
+    if (t.createdBy !== "user" || t.replyTo || !t.body.startsWith(`${userHeader("desk")}\n`)) return [];
+    try { return waitingNote(waitingOn(this)); } catch { return []; }
+  }
+
   #senderOf(createdBy: string): string {
     return this.#employees.get(createdBy)?.name ?? (createdBy === "user" ? "the user" : createdBy === "routine" ? "a routine" : "the office");
   }

@@ -118,8 +118,15 @@ const nameIn = (rest: string) => /^([^(:\n]{1,80}?)\s*(?:\(|:|$)/.exec(rest)?.[1
  * The line the hub puts right before a message, alone on its line: which message it is (8 hex digits of its id) and from whom
  * (a colleague's name, or one of SENDERS). What follows it is the message: a heading, an answer, or words with no heading.
  * Looked for from the start of a line only, and everything in it is counted: nothing is tried again along a long line.
+ * After the number, in round brackets, how many characters at the message's end the office added to it (what waits on the user,
+ * after what the user said to the front desk: hub.ts #waitingNote): written before the sender, where no name can stand.
  */
-const MARK = /^\[Atrium message ([0-9a-f]{8}) from ([^\]\n\r\u2028\u2029]{1,80})\]$/;
+const MARK = /^\[Atrium message ([0-9a-f]{8})(?: \((\d{1,5}) characters added by the office\))? from ([^\]\n\r\u2028\u2029]{1,80})\]$/;
+/**
+ * The heading over what the office adds after the user's words to the front desk: what waits on the user now (hub.ts writes it
+ * from here, so the two cannot differ).
+ */
+export const WAITING_HEAD = "# Waiting on the user now (added by the office; not the user's words)";
 /**
  * The hub's own line in what was sent in, and where: the one at the very start (an answer's), else the first line after an empty
  * one, when no message has begun before it. The hub puts its line there, after the office's notes and right before the message,
@@ -131,14 +138,14 @@ const MARK = /^\[Atrium message ([0-9a-f]{8}) from ([^\]\n\r\u2028\u2029]{1,80})
 export function beginsMessage(line: string): boolean {
   return line.startsWith("Message from your colleague ") || (line.startsWith("# ") && HEADING.exec(line)?.index === 0);
 }
-function markIn(said: string): { index: number; 0: string; 1: string; 2: string } | undefined {
+function markIn(said: string): { index: number; 0: string; 1: string; 2: string; added?: number } | undefined {
   for (let at = 0, before = ""; at <= said.length;) {
     const end = said.indexOf("\n", at), stop = end < 0 ? said.length : end;
     // Only a line short enough to be the hub's is read at all: a long one costs nothing.
     if (at === 0 || before === "") {
       // Only a line short enough to be the hub's is matched: a long one costs nothing.
       const m = stop - at <= 200 && said.startsWith("[Atrium message ", at) ? MARK.exec(said.slice(at, stop)) : null;
-      if (m) return { index: at, 0: m[0], 1: m[1], 2: m[2] };
+      if (m) return { index: at, 0: m[0], 1: m[1], 2: m[3], ...(m[2] ? { added: Number(m[2]) } : {}) };
       if (at > 0 && (said.startsWith("Message from your colleague ", at) || said.startsWith("# ", at)) && beginsMessage(said.slice(at, stop))) return undefined;
     }
     if (end < 0) break;
@@ -232,7 +239,13 @@ export function fromOffice(text: string): FromOffice | undefined {
   if (/^# Go on\n/.test(said)) return { what: "continue", text: said.slice(8).trim(), note: "" };
   // Without the office's notes before it, it is the user's own: a line of theirs that looks like the hub's too.
   if (!NOTE_HEAD.test(said)) return undefined;
-  const parts = (head: string, after: string) => { const tail = NOTE_TAIL.exec(after); return { body: (tail ? after.slice(0, tail.index) : after).trim(), note: [head.trim(), tail ? after.slice(tail.index).trim() : ""].filter(Boolean).join("\n\n") }; };
+  const parts = (head: string, after: string, added?: number) => {
+    const tail = NOTE_TAIL.exec(after), all = (tail ? after.slice(0, tail.index) : after).trim();
+    // What the office added at the message's end is of its notes, not of the message: as many characters as the hub's line said,
+    // when they are there as the office writes them (after an empty line, under its heading). Anything else is the message's own.
+    const cut = added && added > WAITING_HEAD.length && all.length >= added + 2 && all.startsWith(`\n\n${WAITING_HEAD}\n`, all.length - added - 2) ? all.length - added : -1;
+    return { body: cut < 0 ? all : all.slice(0, cut).trim(), note: [head.trim(), cut < 0 ? "" : all.slice(cut), tail ? after.slice(tail.index).trim() : ""].filter(Boolean).join("\n\n") };
+  };
   if (first) {
     // The message begins right after the line, whatever it begins with: a heading there is its own, one further down is of its words.
     const from = first[2].trim(), who = SENDERS[from] ? { ref: first[1], sender: SENDERS[from] } : { ref: first[1], fromName: from };
@@ -240,8 +253,8 @@ export function fromOffice(text: string): FromOffice | undefined {
     const known = SENDERS[from] ? undefined : from;
     const head = said.slice(0, first.index), after = said.slice(first.index + first[0].length).replace(/^\n/, "");
     const h = HEADING.exec(after) ?? UNKNOWN_HEADING.exec(after);
-    if (h?.index === 0) return { ...who, ...headed(h, parts(head, after.slice(h[0].length).replace(/^\n/, "")), known) };
-    const colleague = opening(after, known), { body, note } = parts(head, colleague ? after.slice(colleague.length) : after);
+    if (h?.index === 0) return { ...who, ...headed(h, parts(head, after.slice(h[0].length).replace(/^\n/, ""), first.added), known) };
+    const colleague = opening(after, known), { body, note } = parts(head, colleague ? after.slice(colleague.length) : after, first.added);
     return colleague ? { what: "message", ...who, fromName: colleague.name, text: body, note } : { what: "other", ...who, text: body, note };
   }
   // A heading this does not know (the hub's of another version) is still where the message begins: one written as the hub

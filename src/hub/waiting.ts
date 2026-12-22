@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { needs, type Need } from "./needs.ts";
 import type { Hub } from "./hub.ts";
+import { WAITING_HEAD } from "./talk.ts";
 
 /** How many are listed at most, how long the sentence of each is at most, and all the lines together. */
 export const WAITING_MAX = 6, WAITING_SAY_MAX = 80, WAITING_TEXT_MAX = 1200;
@@ -136,4 +137,25 @@ export function waitingList(all: Need[], from: WaitingFrom, now = Date.now()): W
 /** The list as the hub has it now. */
 export function waitingOn(hub: Hub, now = Date.now()): WaitingList {
   return waitingList(needs(hub, now), hub.snapshot(), now);
+}
+
+/**
+ * What the front desk is shown of the list, after what the user said to it with no mark of what it answers: nothing when nothing
+ * waits; else a heading that says whose words these are, the lines, and what to make of them. One thing: the user's words are
+ * read as about it unless they plainly are not. More: told apart when that is plain, asked about (ask_user, with "something new"
+ * among the options) when it is not. Either way listed only to tell what the user means: not to be acted on or answered, nor
+ * brought up with the user when their words are not about it (without that last, a desk mentions it more often than not).
+ */
+export function waitingNote(list: WaitingList): string[] {
+  if (!list.items.length) return [];
+  if (list.items.length === 1 && !list.more) return [
+    WAITING_HEAD,
+    `Only this waits on the user: ${list.lines[0]}`,
+    `Unless the user's words above are plainly about something else or start something new, read them as their answer to it, and name it (with its number) in what you pass on. Do not ask the user which. It is listed only so that you can tell what the user means: do not act on it or answer it, and when the user's words are not about it, do not bring it up with the user.`,
+  ];
+  return [
+    WAITING_HEAD,
+    ...list.lines.map((l, i) => (i < list.items.length ? `${i + 1}. ${l}` : l)),
+    `The user's words above came with no mark of what they answer. If they plainly answer one of these, read them as about it and name it (with its number) in what you pass on. If they could answer more than one of these, or you cannot tell whether they answer one or start something new, do not guess: ask_user, with one option for each they could mean and one for "something new". If they are plainly a new request, handle it as one. These are listed only so that you can tell what the user means: do not act on them or answer them, and do not bring them up with the user except to ask which one is meant.`,
+  ];
 }

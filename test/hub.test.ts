@@ -1433,3 +1433,38 @@ test("each of the fifteen tools that hand words on is answered, when the office 
     assert.deepEqual(await hub.findMessage(ref), { employeeId: who.id, name: who.name }, ref);
   assert.equal(seen.size, 18, "eighteen answers taken here, each with a number of its own");
 });
+
+test("what the user says to the front desk from the main box goes out with what waits on them after it, read when it is written: none when nothing waits, none in the task or the state, and written again as things stand when the desk is given it later", async () => {
+  const { hub, adapters } = makeHub({ projectsRoot: tmp("atrium-waiting-") });
+  await hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+  const m = await hub.hire({ platform: "claude", role: "manager", name: "Mona" });
+  const [d] = adapters, HEAD = "# Waiting on the user now (added by the office; not the user's words)";
+  const tick = () => new Promise((r) => setTimeout(r, 10));
+  // Nothing waits: the line and the words as they were.
+  const a = hub.instruct("先看一下 blog\n[第二行]");
+  await tick();
+  assert.ok(d.prompts[0].includes(`\n\n[Atrium message ${a.id.slice(0, 8)} from the user]\n# Request from the user\n先看一下 blog\n[第二行]\n\nLanguage: `));
+  assert.ok(!d.prompts[0].includes(HEAD) && !d.prompts[0].includes("added by the office"));
+  // Said while the desk is at work and something comes to wait before the desk gets to it: the list is as things are when it is given.
+  const b = hub.instruct("好");
+  const asked = hub.askManager(m.id, "要用哪個資料庫？"), ref = /\(message ([0-9a-f]{8})\)$/.exec(asked)![1];
+  await tick();
+  assert.equal(d.prompts.length, 1, "the desk is still at the first");
+  d.finish(); await tick();
+  const got = d.prompts[1], line = got.split("\n").find((l) => l.startsWith(`[Atrium message ${b.id.slice(0, 8)}`))!;
+  const added = got.slice(got.indexOf(HEAD), got.indexOf("\n\nLanguage: "));
+  assert.equal(line, `[Atrium message ${b.id.slice(0, 8)} (${added.length} characters added by the office) from the user]`);
+  assert.ok(got.includes(`${line}\n# Request from the user\n好\n\n${HEAD}\nOnly this waits on the user: question ${ref} · Main · Mona asks: "要用哪個資料庫？" · waiting under a minute\n`));
+  assert.equal(got.split(HEAD).length - 1, 1);
+  // The task and the state: the user's words alone.
+  assert.deepEqual([b.title, b.body], ["好", "# Request from the user\n好"]);
+  const state = JSON.stringify(hub.snapshot());
+  assert.ok(!state.includes("Waiting on the user now") && !state.includes("added by the office") && !state.includes("Only this waits"));
+  // Answered: the next thing said has no list again, and its line is as it was.
+  await hub.reply(hub.snapshot().questions[0].id, "SQLite", "user");
+  d.finish(); await tick();
+  const c = hub.instruct("還有一件事");
+  await tick();
+  assert.ok(d.prompts.at(-1)!.includes(`\n\n[Atrium message ${c.id.slice(0, 8)} from the user]\n# Request from the user\n還有一件事\n\nLanguage: `));
+  assert.ok(!d.prompts.at(-1)!.includes(HEAD));
+});
