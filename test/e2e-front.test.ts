@@ -8,8 +8,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { office, browser, go, signIn, until, soon, hasRead, readsAgain, floorOf, focusOf, noSideways } from "./e2e.ts";
+import { office, browser, go, signIn, until, soon, hasRead, readsAgain, floorOf, focusOf, rightOf, noSideways } from "./e2e.ts";
 import { MOVED } from "../src/hub/web/place.js";
+import { needs } from "../src/hub/needs.ts";
 
 const AT = "/app2";
 /** Where pictures of the page are put, when asked for (a folder that is there): nothing is written otherwise. */
@@ -947,3 +948,265 @@ for (const [width, height, phone] of WIDTHS) {
     } finally { await o.close(); }
   });
 }
+
+// ---- the rest of what the front desk's conversation does, a test each (390 and 1440 in every one) ----
+const rightTab = async (page: any, name: string) => page.getByRole("navigation").getByRole("button", { name: new RegExp(`^${name}`) }).tap();
+
+test(`${AT}: words of an answer that are marked stay marked while the office is read again twice, once with a new answer (390 and 1440)`, async (t) => {
+  const b = await browser(t);
+  if (!b || !here(t)) return;
+  const { o, answers } = await start();
+  try {
+    o.hub.instruct("幫我看首頁");
+    await answers("首頁看過了，沒有問題，可以放心");
+    for (const [width, height, phone] of WIDTHS) {
+      const { ctx, page, errors } = await open(b, o, width, height, phone);
+      const p = talkOf(page).locator("article .md p").filter({ hasText: "首頁看過了" }).first();
+      await p.waitFor();
+      const marked = await p.evaluate((el: HTMLElement) => { const range = document.createRange(); range.setStart(el.firstChild!, 2); range.setEnd(el.firstChild!, 9); const sel = getSelection()!; sel.removeAllRanges(); sel.addRange(range); (el as any).__same = true; return sel.toString(); });
+      assert.equal(marked, "看過了，沒有問");
+      await readsAgain(page, () => o.hub.instruct(`再一件（${width}）`));
+      await readsAgain(page, () => answers(`那一件也好了（${width}）`));
+      await talkOf(page).getByText(`那一件也好了（${width}）`, { exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => getSelection()!.toString()), marked, "the same words are marked");
+      assert.equal(await p.evaluate((el: any) => el.__same === true), true, "and the paragraph is the node it was");
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    }
+  } finally { await o.close(); }
+});
+
+test(`${AT}: 更早的對話 shows 30 requests more at each press, and is gone when all are shown (390 and 1440)`, async (t) => {
+  const b = await browser(t);
+  if (!b || !here(t)) return;
+  const { o, answers } = await start();
+  try {
+    for (let i = 1; i <= 65; i++) { o.hub.instruct(`第 ${i} 件`); await answers(`第 ${i} 件好了`); }
+    for (const [width, height, phone] of WIDTHS) {
+      const { ctx, page, errors } = await open(b, o, width, height, phone);
+      const shown = () => talkOf(page).locator("[data-asked]").count(), earlier = talkOf(page).getByRole("button", { name: "更早的對話", exact: true });
+      await soon(async () => (await shown()) === 30, "30 requests at first");
+      assert.deepEqual([(await saidIn(page))[0], (await saidIn(page)).at(-1)], ["第 36 件", "第 65 件"]);
+      await (phone ? earlier.tap() : earlier.click());
+      await soon(async () => (await shown()) === 60, "30 more");
+      await page.waitForTimeout(300);
+      assert.equal(await page.getByRole("button", { name: /^較早的要求有/ }).count(), 0, "what the reader asked to see more of is not 較早的要求有新回答");
+      assert.equal((await saidIn(page))[0], "第 6 件");
+      await (phone ? earlier.tap() : earlier.click());
+      await soon(async () => (await shown()) === 65, "the rest");
+      assert.equal(await earlier.count(), 0, "nothing earlier is left");
+      assert.equal((await saidIn(page))[0], "第 1 件");
+      assert.ok(await noSideways(page));
+      // The tab keeps how many are shown: loaded again, all 65 are there. What it kept is broken: 30, and nothing goes wrong.
+      await page.reload(); await hasRead(page);
+      await soon(async () => (await shown()) === 65, "loaded again: as many as were shown");
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("atrium.front.shown")), "90");
+      assert.equal(await page.getByRole("button", { name: /^較早的要求有/ }).count(), 0, "what the reader asked to see is no news");
+      for (const bad of ["壞掉的", "29", "40.5", "1e9"]) {
+        await page.evaluate((v: string) => sessionStorage.setItem("atrium.front.shown", v), bad);
+        await page.reload(); await hasRead(page);
+        await soon(async () => (await shown()) === 30, `${bad}: 30`);
+      }
+      await page.evaluate(() => sessionStorage.removeItem("atrium.front.shown"));
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    }
+  } finally { await o.close(); }
+});
+
+test(`${AT}: a line of 現況 pressed shows that office's conversation alone, and says so over it; 看全部 shows all again (390 and 1440)`, async (t) => {
+  const b = await browser(t);
+  if (!b || !here(t)) return;
+  const { o, desk, answers } = await start();
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id });
+    o.hub.instruct("只給前台的一件");
+    await answers("前台做好了");
+    // Said to Shop by name: its lead has it, and is at work on it.
+    o.hub.instruct("請 Shop 做的一件", "Shop");
+    assert.ok(desk.id);
+    for (const [width, height, phone] of WIDTHS) {
+      const { ctx, page, errors } = await open(b, o, width, height, phone);
+      const tapOn = (l: any) => (phone ? l.tap() : l.click());
+      await talkOf(page).getByText("請 Shop 做的一件", { exact: true }).waitFor();
+      const line = page.locator("details.front-now").getByRole("button", { name: /^Shop/ });
+      assert.ok((await line.boundingBox())!.height >= 44);
+      await tapOn(line);
+      const only = page.getByRole("status").filter({ hasText: "只看 Shop 的對話，其他的沒有顯示" });
+      await only.waitFor();
+      assert.equal(await line.getAttribute("aria-pressed"), "true");
+      assert.deepEqual(await saidIn(page), ["請 Shop 做的一件"], "Shop's alone");
+      assert.equal(await talkOf(page).getByText("前台做好了", { exact: true }).count(), 0);
+      const all = only.getByRole("button", { name: "看全部", exact: true });
+      assert.ok((await all.boundingBox())!.height >= 44);
+      await tapOn(all);
+      await soon(async () => (await saidIn(page)).length === 2, "all of it again");
+      assert.deepEqual(await saidIn(page), ["只給前台的一件", "請 Shop 做的一件"]);
+      assert.equal(await only.count(), 0);
+      assert.ok(await noSideways(page));
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    }
+  } finally { await o.close(); }
+});
+
+test(`${AT}: a question answered in the conversation is gone from 待辦 too, and one answered on its card in 待辦 is gone from the conversation (390 and 1440)`, async (t) => {
+  const b = await browser(t);
+  if (!b || !here(t)) return;
+  const { o } = await start();
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    const lead = await o.hub.hire({ platform: "claude", role: "manager", name: "Lead", office: shop.id, cwd: o.shop });
+    /** How many questions the office still has for the user: its own cards of 待辦. */
+    const waiting = () => needs(o.hub).filter((n: any) => n.kind === "question").length;
+    for (const [width, height, phone] of WIDTHS) {
+      const { ctx, page, errors } = await open(b, o, width, height, phone);
+      const tapOn = (l: any) => (phone ? l.tap() : l.click());
+      const inTalk = (text: string) => talkOf(page).getByRole("article", { name: "Lead 問你", exact: true }).filter({ hasText: text });
+      // (Its card of 待辦: in the column beside the conversation on a wide page, in the page's one column on a phone. A row of the conversation is none.)
+      const inTodo = (text: string) => (phone ? floorOf(page) : rightOf(page)).locator("article:not(.fi)").filter({ hasText: text });
+      const took: any[] = [];
+      page.on("request", (q: any) => { if (q.method() === "POST" && q.url().endsWith("/api/needs/answer")) took.push(JSON.parse(q.postData() || "{}")); });
+      // Answered in the conversation: its card of 待辦 goes.
+      const A = `優惠碼要不要區分大小寫？（${width}）`;
+      await readsAgain(page, () => { o.hub.askManager(lead.id, A, ["要", "不要"]); });
+      await inTalk(A).waitFor();
+      if (phone) { await rightTab(page, "待辦"); await inTodo(A).waitFor(); await rightTab(page, "前台"); await inTalk(A).waitFor(); } else await inTodo(A).waitFor();
+      const had = waiting();
+      await tapOn(inTalk(A).getByRole("button", { name: "不要", exact: true }));
+      await soon(async () => (await inTalk(A).count()) === 0, "gone from the conversation");
+      if (phone) await rightTab(page, "待辦");
+      await soon(async () => (await inTodo(A).count()) === 0, "and from 待辦");
+      assert.deepEqual(took.map((x) => x.answer ?? x.text ?? x.option), ["不要"], `the office was given the answer, once: ${JSON.stringify(took)}`);
+      assert.equal(waiting(), had - 1, "and has one question fewer to be answered");
+      // The other way: answered on its card, the row of the conversation goes.
+      const B = `要不要寄通知信？（${width}）`;
+      await readsAgain(page, () => { o.hub.askManager(lead.id, B, ["寄", "不寄"]); }, phone ? "needs" : undefined);
+      await inTodo(B).waitFor();
+      await tapOn(inTodo(B).getByRole("button", { name: "寄", exact: true }));
+      await soon(async () => (await inTodo(B).count()) === 0, "gone from 待辦");
+      if (phone) await rightTab(page, "前台");
+      await soon(async () => (await inTalk(B).count()) === 0, "and from the conversation");
+      await talkOf(page).waitFor();
+      assert.equal(took.length, 2, JSON.stringify(took));
+      assert.ok(JSON.stringify(took[1]).includes("寄"), JSON.stringify(took[1]));
+      assert.equal(waiting(), had - 1);
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    }
+  } finally { await o.close(); }
+});
+
+test(`${AT}: a choice someone's terminal waits on is a row of the conversation with the choices as buttons and no box of its own words; pressed, that choice is sent for that card (390 and 1440; the card is put into what the page reads of 待辦, a live terminal being more than a test has)`, async (t) => {
+  const b = await browser(t);
+  if (!b || !here(t)) return;
+  const { o, desk } = await start();
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      const ctx = await b.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone }), page = await ctx.newPage(), errors: string[] = [], answered: any[] = [];
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      const id = `waiting:${desk.id}:7`;
+      await page.route(/\/api\/needs(\?|$)/, async (route: any) => { const r = await route.fetch(), j = await r.json(); j.needs = [...(j.needs ?? []), { id, kind: "waiting", office: "Main", title: "Dana 在等你選", text: "要套用這個修改嗎？\n1. Yes\n2. No, <b>先不要</b>", options: ["Yes", "No, <b>先不要</b>"], since: Date.now() }]; await route.fulfill({ response: r, json: j }); });
+      await page.route(/\/api\/needs\/answer$/, async (route: any) => { answered.push(JSON.parse(route.request().postData() || "{}")); await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) }); });
+      await signIn(page, o);
+      await go(page, `${o.url}${AT}${phone ? "#chat" : ""}`);
+      await hasRead(page);
+      const card = talkOf(page).getByRole("article", { name: "Dana 在終端機裡等你選", exact: true });
+      await card.waitFor();
+      assert.deepEqual(await card.getByRole("group", { name: "可以選的回答" }).getByRole("button").allInnerTexts(), ["Yes", "No, <b>先不要</b>"]);
+      assert.equal(await card.getByRole("textbox").count(), 0, "a terminal takes one of its choices, not words");
+      assert.equal(await card.locator("b").count(), 0, "as written");
+      assert.match(await card.locator(".tx").innerText(), /^要套用這個修改嗎？/);
+      for (const el of await card.getByRole("button").all()) assert.ok((await el.boundingBox())!.height >= 44);
+      assert.ok(await noSideways(page));
+      const yes = card.getByRole("button", { name: "Yes", exact: true });
+      await (phone ? yes.tap() : yes.click());
+      await soon(async () => answered.length === 1, "the choice is sent");
+      assert.equal(answered[0].id, id);
+      assert.ok(JSON.stringify(answered[0]).includes("Yes"), JSON.stringify(answered[0]));
+      await page.waitForTimeout(200);
+      assert.equal(answered.length, 1, "once");
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    }
+  } finally { await o.close(); }
+});
+
+test(`${AT}: 處理中… under what was said is a button to who is at work on it: pressed, their own conversation opens (390 and 1440)`, async (t) => {
+  const b = await browser(t);
+  if (!b || !here(t)) return;
+  const { o } = await start();
+  try {
+    o.hub.instruct("請前台看一下");
+    for (const [width, height, phone] of WIDTHS) {
+      const { ctx, page, errors } = await open(b, o, width, height, phone);
+      const going = talkOf(page).getByRole("button", { name: /^Dana · 處理中…/ });
+      await going.waitFor();
+      assert.ok((await going.boundingBox())!.height >= 44);
+      await (phone ? going.tap() : going.click());
+      await page.getByRole("log", { name: "Dana 的對話" }).waitFor();
+      assert.ok(await page.getByRole("log", { name: "Dana 的對話" }).isVisible());
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    }
+  } finally { await o.close(); }
+});
+
+test(`${AT}: no front desk and one lead: what is said goes to that lead, and the row says to whom (390 and 1440)`, async (t) => {
+  const b = await browser(t);
+  if (!b || !here(t)) return;
+  const o = await office({ noKai: true });
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id });
+    for (const [width, height, phone] of WIDTHS) {
+      const { ctx, page, errors, sent } = await open(b, o, width, height, phone);
+      const words = `沒有前台時說的一句（${width}）`;
+      await type(boxOf(page), words, phone); await press(page, phone);
+      await talkOf(page).locator("[data-asked]").filter({ hasText: words }).getByText("你 → Rin ·").waitFor();
+      assert.deepEqual(sent.at(-1), { text: words }, "no office named: the office itself gives it to the one lead");
+      const task = o.hub.snapshot().tasks.find((x) => x.body.endsWith(words))!;
+      assert.equal(task.assigneeId, rin.id);
+      assert.equal(await tailOf(page).count(), 0);
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    }
+  } finally { await o.close(); }
+});
+
+test(`${AT}: several offices, no front desk and no one chosen: not sent, and why is said in Chinese; put back and given to one of them, it is sent (390 and 1440)`, async (t) => {
+  const b = await browser(t);
+  if (!b || !here(t)) return;
+  const o = await office({ noKai: true });
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id });
+    // A second office, with a project of its own (a folder git keeps) and a lead.
+    mkdirSync(join(o.shop, "..", "lab", ".git"), { recursive: true });
+    o.hub.saveOffice({ name: "Lab", projects: ["lab"] });
+    const lab = o.hub.offices.find((x) => x.name === "Lab")!;
+    await o.hub.hire({ platform: "claude", role: "manager", name: "Lena", office: lab.id });
+    for (const [width, height, phone] of WIDTHS) {
+      const { ctx, page, errors, sent } = await open(b, o, width, height, phone);
+      const tapOn = (l: any) => (phone ? l.tap() : l.click());
+      const words = `沒選交給誰的一句（${width}）`;
+      await type(boxOf(page), words, phone); await press(page, phone);
+      const row = tailOf(page).filter({ hasText: words });
+      await row.getByRole("status").getByText("沒送出", { exact: true }).waitFor();
+      const why = await row.getByRole("alert").innerText();
+      assert.equal(why, "有好幾間辦公室，要先選交給誰，沒有送出。按「放回輸入框」，在「交給」選一間再交辦。");
+      assert.doesNotMatch(why, /[A-Za-z]{3,}/, "no English of the office's in it");
+      assert.equal(o.hub.snapshot().tasks.filter((x) => x.body.endsWith(words)).length, 0);
+      await tapOn(row.getByRole("button", { name: "放回輸入框", exact: true }));
+      assert.equal(await boxOf(page).inputValue(), words);
+      await page.getByRole("combobox", { name: "交給" }).selectOption("Shop");
+      await press(page, phone);
+      await talkOf(page).locator("[data-asked]").filter({ hasText: words }).getByText("你 → Rin ·").waitFor();
+      assert.deepEqual(sent.at(-1), { text: words, office: "Shop" });
+      assert.equal(o.hub.snapshot().tasks.find((x) => x.body.endsWith(words))!.assigneeId, rin.id);
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    }
+  } finally { await o.close(); }
+});

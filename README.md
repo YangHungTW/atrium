@@ -73,6 +73,8 @@ There is one file for each part of the page:
 | `e2e-app2` | the page written again in React (`/app2`): its frame, changing `/app` over and back, what stands when it fails, and 工作中 beside the old page's while the hub changes |
 | `e2e-talk` | `/app2` only: a person's whole conversation from a made-up record, kept up to date with nothing drawn again; no record, a broken part, a slow load, a browser not signed in |
 | `e2e-say` | saying something to a person from their panel, on both pages: sent once, an input method, a phone; and on `/app2` what became of what was said, what is half written, why it was not sent, the box broken, a colleague offline |
+| `web-front` | not a browser's: the front desk's conversation on `/app2`, drawn in node and pressed through its stores with a window of the test's own. How the conversation is read (row for row as the old page reads it), an answer's Markdown (element for element as the old page's, and nothing written becomes an element), every kind of row, 現況, a question's card and a terminal's choices, the box and what became of what was asked, files, where the conversation rests, 較早的要求有新回答, and the page with and without `chat` in `MOVED` |
+| `e2e-front` | the front desk's conversation and its box, on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `chat` is not in `MOVED`), at 1440×900 and 390×844: a thing said and still there on a page loaded again, the samples as written; what is half written while the office is read again; files chosen, pasted and dropped, and those sent with what was said; a document an answer shared; where the conversation rests and 最新; 較早的要求有新回答; 送出中, 排隊中, 處理中, 沒送出; marked words; 更早的對話; one office alone; a question answered here or in 待辦; a terminal's choices; no front desk; several offices and no one chosen |
 | `e2e-cards` | `/app2` only: the messages between people in a conversation as cards: found by from whom to whom, kept as the nodes they were, a card that breaks alone, a phone |
 
 ```sh
@@ -88,7 +90,7 @@ node --test test/web-shell.test.ts test/web-board.test.ts test/web-talk.test.ts 
   HTML (`test/web-shell.test.ts` the frame, `test/web-board.test.ts` 工作中, `test/web-talk.test.ts`
   a person's conversation, `test/web-say.test.ts` the box that speaks to them, `test/web-needs.test.ts`
   待辦: how a card is read, held to the hub's own `decides()`, how the list and a card are drawn, and what a press on a card does: `need-store.js`, with a window of the test's own; `test/web-states.test.ts` the state a person is in: a sign and a word, and without `states` the drawing as it was). `test/e2e-app2.test.ts`,
-  `test/e2e-talk.test.ts` and `test/e2e-say.test.ts` use it in a browser. And a test of what both pages have is written
+  `test/e2e-talk.test.ts` and `test/e2e-say.test.ts` use it in a browser; 前台 has `test/web-front.test.ts` in node and `test/e2e-front.test.ts` in a browser. And a test of what both pages have is written
   `for (const PAGE of PAGES) test(...)` (`PAGES` of `test/e2e.ts`): `npm test` runs it on `/app`
   and on `/app2`, each in its turn (today the columns at each width, in `e2e-app`, and saying
   something to a person, in `e2e-say`). A test of a part
@@ -189,11 +191,50 @@ The office's page is being written again in React, a part at a time, beside the 
   待命 –, 離線 ×, each a sign of its own shape and a word, with a line in Chinese of what they are
   at (their card's title while they wait; the office's English titles and the board's own words
   put in the user's).
+- 前台 is written again ("chat" in `MOVED`, added on a line of its own, `MOVED.push("chat")`;
+  `front.js` the part, `front-item.js` a row, `front-model.js` how the conversation is read,
+  `md.js` an answer's Markdown, `front-box.js` and `front-store.js` the box and what is asked
+  through it, `front-files.js` files): the conversation with the front desk and the leads, in the
+  middle of a wide page and on the 前台 tab of a phone, read from `GET /api/state` by the old
+  page's own `ui/talk.js`, with the box under it that asks (`POST /api/instruct` with `text`, and
+  `office` and `attachmentIds` when there are any; nothing else of the hub is used, and nothing of
+  it was changed).
+  Over the conversation 現況 says where each office stands; a line pressed shows that office's
+  conversation alone, and 看全部 shows all again. A question someone asks is a row with its
+  answers as buttons and a box for the user's own words, and is the same record as its card in
+  待辦 (`need-store.js`): answered in either, it leaves both. A choice a terminal waits on has the
+  buttons alone. 處理中… under what was said is a button to that person's own conversation.
+  Files are chosen, pasted or dropped on the box, go up at once (`POST /api/uploads`) and are
+  named by their ids when it is sent; what the office would not take (too big, a kind it does not
+  take, too many) is said over the box and nothing is sent for it. Under what was said a picture
+  is shown small and opens large, any other file is saved; a document an answer shared is a card
+  that opens in a tab of its own (`GET /api/docs/open`).
+  What was just said stands at the end of the conversation (送出中…) until the conversation has
+  the request the office made of it, by the office's id for it and not by its words; one that
+  waits its turn is marked 排隊中 with who is busy; one not sent says why in Chinese, with 重送
+  and 放回輸入框, and is never sent again by itself.
+  Where the conversation rests: a reader who went up is left there; else what the user said last
+  no more than a view from the end, at the end, and further, at those words with 8px over them.
+  ↓ 最新 stands at the lower right while more is under what is in sight. An answer that comes to
+  a request that is not the last one, out of sight, is said in a row over the conversation
+  (較早的要求有新回答), which goes once it has been in sight.
+  The tab keeps (sessionStorage): what is half written and the files put up for it
+  (`atrium.front.draft`), the answers not seen (`atrium.front.news`) and how many requests are
+  shown after 更早的對話 (`atrium.front.shown`). Which office alone is shown, whether 現況 is
+  folded and which rows are unfolded last while the page is open, and are as at first on a page
+  loaded again.
+  Not here yet: answering one message in particular (the old page's 回覆) and taking back what
+  still waits its turn.
+  What still leads off this page from 前台: 開舊畫面交辦 when the box itself broke
+  (`/app1#chat`), 去登入 (`/login`), and a document's card (`/doc/…`, the hub's own page). 回報, 計畫, 文件 and 設定 are not moved:
+  each says so and leads to its place in `/app1`.
 - **Going back.** Each part is one name in `MOVED` (`src/hub/web/place.js`), and the page is read
   from disk at every request, so taking a name out needs no restart: without `"states"` a person
   is drawn as before, to the letter; without `"needs"` 待辦 says it is not moved yet and leads to
   `/app1#needs` (the numbers stay); without `"gates"` the cards that allow and land are decided
-  on the old page again. The whole page goes back with 回舊畫面 (`appPage` `"old"`).
+  on the old page again; without `"chat"` (take out the line `MOVED.push("chat");`) 前台 says it
+  is not moved yet and leads to `/app1#chat`, on a wide page and on a phone alike. The whole page
+  goes back with 回舊畫面 (`appPage` `"old"`).
 - The browser tests run on either page: `ATRIUM_E2E_PAGE=/app2` (see [Tests](#tests)).
 
 ### The old page, changed where the conversation was lost

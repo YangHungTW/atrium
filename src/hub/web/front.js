@@ -114,11 +114,16 @@ const rowOf = (el, key) => { for (const row of el.querySelectorAll("[data-piece]
 const shows = (el, row) => { if (!row) return true; const a = row.getBoundingClientRect(), b = el.getBoundingClientRect(); return a.bottom > b.top && a.top < b.bottom; };
 /** What the page keeps for as long as it is open, a window: the store of what was asked, and what the reader chose. It outlives the part (a person's panel takes its place and gives it back). */
 const KEPT = new WeakMap();
+/** Where the tab keeps how many requests are shown, and the most it keeps (the old page's rule: 30 unless it is a whole number from 30 to 3000). */
+export const FRONT_SHOWN = "atrium.front.shown", SHOWN_MOST = 3000;
+export function keptShown(win) {
+  try { const n = Number(win.sessionStorage.getItem(FRONT_SHOWN) || SHOWN); return Number.isInteger(n) && n >= SHOWN && n <= SHOWN_MOST ? n : SHOWN; } catch { return SHOWN; }
+}
 function keptOf(win) {
   if (!KEPT.has(win)) {
     const store = new FrontStore(win);
     // The files of the box: those that are up are kept with what is being written, and are there again on a page loaded again.
-    KEPT.set(win, { store, files: new Files(win, { keep: (list) => store.keepFiles(list), kept: store.draftFiles() }), view: Object.freeze({ office: null, nowOpen: true, shown: SHOWN, open: new Set() }) });
+    KEPT.set(win, { store, files: new Files(win, { keep: (list) => store.keepFiles(list), kept: store.draftFiles() }), view: Object.freeze({ office: null, nowOpen: true, shown: keptShown(win), open: new Set() }) });
   }
   return KEPT.get(win);
 }
@@ -163,7 +168,7 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   const rowOn = useMemo(() => ({
     person: (id) => live.current.on.person?.({ id }),
     fold: (of, open) => live.current.change((v) => { const next = new Set(v.open); if (open) next.add(of); else next.delete(of); return { open: next }; }),
-    earlier: () => live.current.change((v) => ({ shown: v.shown + SHOWN_STEP })),
+    earlier: () => live.current.change((v) => { const shown = Math.min(SHOWN_MOST, v.shown + SHOWN_STEP); try { globalThis.sessionStorage?.setItem(FRONT_SHOWN, String(shown)); } catch {} return { shown }; }),
     office: (id) => live.current.change({ office: id }),
     now: (open) => live.current.change({ nowOpen: open }),
   }), []);
@@ -195,7 +200,7 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     if (!el || !el.clientHeight || !talk) return;
     const keys = talk.rows.map((p) => p.key), was = chose.current, now = `${only?.id ?? ""}\n${view.shown}\n${view.open.size}`;
     // The first time: all that is there is known, but what the tab kept as not seen. What the reader then asks to see more of (earlier talk, a fold, one office) is no news either.
-    if (!n.known) { const waits = new Set(readNews(globalThis)); n.known = new Set(keys.filter((k) => !waits.has(k))); } else if (was !== null && was !== now) { const waits = new Set(newsOf(talk.rows, n.known, n.seen)); for (const k of keys) if (!waits.has(k) || !rowOf(el, k)) n.known.add(k); }
+    if (!n.known) { const waits = new Set(readNews(globalThis)); n.known = new Set(keys.filter((k) => !waits.has(k))); } else if (was !== null && was !== now) { const waits = new Set(news); for (const k of keys) if (!waits.has(k)) n.known.add(k); }
     chose.current = now;
     const frame = el.getBoundingClientRect(), reach = noteReach(), fresh = newsOf(talk.rows, n.known, n.seen), is = new Set(fresh);
     // What is there and is no news as it comes (the last request's own answer, what the user says) never becomes news: only an answer that comes to a request that is not the last is.
