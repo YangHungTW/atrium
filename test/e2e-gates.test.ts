@@ -1,0 +1,329 @@
+// A finished plan on the page written again (/app2 only): landed in the user's project folder, sent out as a pull request,
+// its gate run again, its conflicts given to its team — each from its card in 待辦, in a real browser against a real hub
+// (fake agents, throwaway data and a throwaway git repository: test/e2e.ts). What came of a press is looked at where it
+// is: the project folder's own main, the plan as the hub holds it, what the plan's lead was given.
+// Things are found by what a person is told: a role and its name, a text. Never by how the page is written.
+//
+// GitHub is not there: the project's origin is a bare repository beside it, and gh answers as it does when nobody is
+// signed in. So the branch is pushed and the pull request is not opened, which the card has to say.
+//
+// Only /app2 has these buttons: with ATRIUM_E2E_PAGE naming another page every test here is skipped and says so (the old
+// page's are test/e2e-needs.test.ts and test/e2e-plan.test.ts), and so it is while "needs" or "gates" is not among what is
+// written again (place.js's MOVED).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { commitAll, git, headOf, tryGit } from "../src/hub/git.ts";
+import { MOVED } from "../src/hub/web/place.js";
+import { PAGE, office, browser, signIn, go, hasRead, until, soon, noSideways, floorOf, rightOf } from "./e2e.ts";
+import { tmp } from "./repo.ts";
+
+type O = Awaited<ReturnType<typeof office>>;
+const NEW = "/app2";
+/** Whether these tests are for the page under test; when not, the test is skipped and says why. (No page named: they run, on /app2.) */
+function here(t: any) {
+  if (process.env.ATRIUM_E2E_PAGE && PAGE !== NEW) { t.skip(`只有新畫面（${NEW}）的卡上有合併的按鈕；ATRIUM_E2E_PAGE 是 ${PAGE}，舊畫面的在 test/e2e-needs.test.ts 和 test/e2e-plan.test.ts`); return false; }
+  for (const part of ["needs", "gates"]) if (!MOVED.includes(part)) { t.skip(`放行和合併還沒搬到新畫面（place.js 的 MOVED 沒有 ${part}）`); return false; }
+  return true;
+}
+const NO_GH = "gh: To get started with GitHub CLI, please run: gh auth login";
+const D1 = "合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。";
+const ME = ["-c", "user.name=t", "-c", "user.email=t@t"];
+// A file name with no place to break it. (ASCII: the hub's card writes a name with other letters as git quotes it, "\345\276\210…", which is the hub's to put right, not this page's.)
+const LONG = "a_very_long_file_name_with_no_space_" + "y".repeat(60) + ".txt";
+
+/** A page of its own, signed in, that keeps what goes wrong in it. */
+async function open(b: any, o: O, width: number, height: number, opts: { phone?: boolean; ctx?: any; scheme?: string } = {}) {
+  const ctx = opts.ctx ?? await b.newContext({ viewport: { width, height }, hasTouch: !!opts.phone, isMobile: !!opts.phone, colorScheme: opts.scheme ?? "dark" });
+  const page = await ctx.newPage(), errors: string[] = [];
+  page.on("pageerror", (e: Error) => errors.push(String(e)));
+  // A refusal of the hub's is an answer, not an error of the page's: the browser's own line about it is left out, anything the page itself logs is kept.
+  page.on("console", (m: any) => { if (m.type() === "error" && !/\/favicon\.ico$/.test(m.location()?.url ?? "") && !/Failed to load resource/.test(m.text())) errors.push(`${m.text()} @ ${m.location()?.url}`); });
+  if (!opts.ctx) await signIn(page, o);
+  return { ctx, page, errors };
+}
+/**
+ * Shop (a git repository whose origin is a bare one beside it, and no GitHub) with its lead Nadia and Kai. `done` has Kai do a plan
+ * of one item that writes one file, and waits until the plan is finished: its work is then on the plan's branch, not in the folder.
+ */
+async function shop() {
+  const o = await office({ noKai: true, gh: () => ({ ok: false, out: "", err: NO_GH }) });
+  o.hub.updateSettings({ independentChecks: false, language: "zh-TW" });
+  const origin = join(tmp("atrium-e2e-origin-"), "shop.git");
+  mkdirSync(origin, { recursive: true });
+  git(origin, ["init", "-q", "--bare"]);
+  git(o.shop, ["remote", "add", "origin", origin]);
+  const at = o.hub.offices.find((x) => x.name === "Shop")!;
+  const nadia = await o.hub.hire({ platform: "claude", role: "manager", name: "Nadia", office: at.id, cwd: o.shop });
+  const kai = await o.hub.hire({ platform: "claude", name: "Kai", office: at.id, cwd: o.shop });
+  const plan = (title: string) => o.hub.snapshot().plans.find((p) => p.title === title)!;
+  const done = async (title: string, file: string, text: string, gate?: string) => {
+    o.hub.submitPlan(nadia.id, title, [{ id: "t1", to: "Kai", title, body: `${title}.`, accept: ["做完了"] }], gate);
+    const p = plan(title);
+    o.hub.resolvePlan(p.id, true);
+    writeFileSync(join(kai.worktree!, file), text);
+    o.hub.reportDone(kai.id, `${title}：做完了`);
+    o.adapters[1].finish();
+    await until(() => plan(title).status === "done", () => `plan ${title} is done (it is ${plan(title).status})`, 60_000);
+    while (nadia.currentTaskId) o.adapters[0].finish();
+    return plan(title);
+  };
+  /** One more commit on a finished plan's branch: a gate that passed, passed on what is now an older state of it. */
+  const later = (p: { branch?: string }) => {
+    const wt = join(tmp("atrium-e2e-later-"), "w");
+    git(o.shop, ["worktree", "add", "-q", wt, p.branch!]);
+    writeFileSync(join(wt, "late.txt"), "after the gate\n");
+    commitAll(wt, "after the gate");
+    git(o.shop, ["worktree", "remove", "--force", wt]);
+  };
+  /** The user commits in their own project folder. */
+  const mine = (file: string, text: string) => { writeFileSync(join(o.shop, file), text); git(o.shop, [...ME, "add", "-A"]); git(o.shop, [...ME, "commit", "-qm", `mine: ${file}`]); };
+  const inMain = (file: string) => tryGit(o.shop, ["show", `main:${file}`]);
+  return { o, nadia, kai, plan, done, later, mine, inMain, origin };
+}
+/** 待辦 where it is at this width: the right column, wide; its tab on a phone. */
+const todo = (page: any, phone = false) => (phone ? floorOf(page) : rightOf(page));
+/** A card by its title. */
+const card = (page: any, title: string | RegExp, phone = false) => todo(page, phone).getByRole("article", { name: title });
+/** What can be pressed on a card, in order, links among them; the fold of its words apart. */
+const acts = async (c: any) => (await c.locator("button, a.btn").allInnerTexts()).map((x: string) => x.trim()).filter((x: string) => !/^(看全部|收起)$/.test(x));
+/** What the hub was sent for the cards, from now on: each press that reached it. (`said` is waited for only where the hub refuses: what it says to a press it takes is not always read before the page moves on.) */
+function presses(page: any) {
+  const seen: { path: string; body: any; status: number; said: any }[] = [];
+  page.on("response", async (r: any) => {
+    const path = new URL(r.url()).pathname;
+    if (r.request().method() !== "POST" || !path.startsWith("/api/needs/")) return;
+    const row = { path, body: r.request().postDataJSON(), status: r.status(), said: undefined as any };
+    seen.push(row);
+    row.said = await r.json().catch(() => null);
+  });
+  return seen;
+}
+const press = (c: any, name: string) => c.getByRole("button", { name, exact: true });
+
+test("/app2 待辦, a finished plan (1440×900): 重跑關卡 is sent once and the card has no 合併 until it passes; 改開 PR asks first and, with no GitHub, the card says why in Chinese; 合併 asks first, a double press sends nothing, the second press lands it in the project folder's main and the card is gone; the plan it now clashes with names its files in sight, and 解衝突 gives them to its team; loaded again, what was landed is not back", { timeout: 300_000 }, async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, nadia, done, later, plan, inMain, origin } = await shop();
+  const { ctx, page, errors } = await open(b, o, 1440, 900);
+  try {
+    const a = await done("每週盤點", "a.txt", "from plan A\n"), other = await done("改結帳頁", "a.txt", "from plan B\n", "true"), gated = await done("補說明", "c.txt", "說明\n", "true");
+    later(gated);
+    await go(page, `${o.url}${NEW}`);
+    await hasRead(page);
+    const ready = card(page, "可以合併：每週盤點"), outdated = card(page, "要重跑關卡才能合併：補說明");
+    await ready.waitFor();
+    await outdated.waitFor();
+    const sent = presses(page);
+    assert.deepEqual([await acts(ready), await acts(card(page, "可以合併：改結帳頁")), await acts(outdated)], [["合併", "改開 PR", "看證明和改動", "略過"], ["合併", "改開 PR", "看證明和改動", "略過"], ["重跑關卡", "看證明和改動", "略過"]]);
+
+    // The gate passed on an older state of the branch: the card says so in sight, has no 合併, and 重跑關卡 pressed twice in a row is one request.
+    assert.equal(await outdated.getByRole("note").innerText(), "關卡是在分支比較舊的樣子上通過的，現在還不能合併。按「重跑關卡」，通過後這張卡會換成可以合併。");
+    assert.equal(await press(outdated, "合併").count(), 0);
+    await press(outdated, "重跑關卡").dblclick();
+    await until(() => sent.length === 1, "the hub answered");
+    assert.deepEqual([sent[0].path, sent[0].body, sent[0].status], ["/api/needs/answer", { id: `land:${gated.id}`, text: "rerun gate" }, 200]);
+    // It passes (the gate is `true`), and the card is one that can be landed.
+    const passed = card(page, "可以合併：補說明");
+    await passed.waitFor({ timeout: 60_000 });
+    assert.deepEqual([await acts(passed), sent.length, plan("補說明").gateRun?.status], [["合併", "改開 PR", "看證明和改動", "略過"], 1, "passed"]);
+
+    // Where the proof and the changes are read: the hub's page for this plan, in a tab of its own, and it opens.
+    const link = ready.getByRole("link", { name: "看證明和改動" });
+    assert.deepEqual([await link.getAttribute("href"), await link.getAttribute("target")], [`/review/${a.id}`, "_blank"]);
+    const [review] = await Promise.all([ctx.waitForEvent("page"), link.click()]);
+    await review.waitForLoadState("domcontentloaded");
+    // (The hub sends that address on to the page that shows plans, /app#plan/<id>, which opens that plan.)
+    assert.match(review.url(), /\/app#plan(\/|$)/);
+    await review.getByText("每週盤點").first().waitFor({ timeout: 30_000 });
+    const asIs = await page.request.get(`${o.url}/review/${a.id}`, { maxRedirects: 0 });
+    assert.deepEqual([asIs.status(), asIs.headers().location], [302, `/app#plan/${a.id}`]);
+    const proof = await page.request.get(`${o.url}/api/review/${a.id}`);
+    assert.equal(proof.status(), 200);
+    await review.close();
+    assert.equal(sent.length, 1, "reading it sends nothing");
+
+    // 改開 PR: asked first. Pressed again, the branch is pushed and there is no GitHub to open it on: the card says so, in Chinese, and can still be pressed.
+    await press(ready, "改開 PR").click();
+    assert.deepEqual([await acts(ready), sent.length], [["先不要", "確定推送分支並開 PR？"], 1]);
+    assert.equal(tryGit(origin, ["rev-parse", "--verify", "-q", `refs/heads/${a.branch}`]).ok, false, "nothing pushed at the first press");
+    await press(ready, "確定推送分支並開 PR？").click();
+    const why = ready.getByRole("alert");
+    await why.waitFor();
+    assert.equal(await why.innerText(), `分支已經推送了，但 PR 沒有開成（${NO_GH}）。確認這台電腦的 gh 已經登入 GitHub，再按一次。`);
+    await until(() => sent.length === 2 && sent[1].said !== undefined, "the hub answered");
+    assert.deepEqual([sent[1].path, sent[1].body, sent[1].status, sent[1].said], ["/api/needs/answer", { id: `land:${a.id}`, text: "open pr" }, 400, { error: `the branch is pushed, but the pull request could not be opened: ${NO_GH}` }]);
+    await soon(async () => (await acts(ready)).join() === "合併,改開 PR,看證明和改動,略過", "the buttons are back");
+    assert.deepEqual([plan("每週盤點").pr ?? null, plan("每週盤點").landed?.at ?? 0, inMain("a.txt").out], [null, 0, "1"]);
+
+    // 合併, pressed twice in a row: the first asks, the second lands on 先不要 (why the pull request was not opened stays above, so nothing moved). Nothing is sent, nothing landed.
+    await press(ready, "合併").dblclick();
+    await soon(async () => (await acts(ready)).join() === "合併,改開 PR,看證明和改動,略過", "as it was");
+    assert.deepEqual([sent.length, inMain("a.txt").out], [2, "1"]);
+    assert.equal(await why.count(), 1, "the reason is still on the card");
+    // One press: asked, in the words of what it does; nothing sent yet.
+    await press(ready, "合併").click();
+    assert.deepEqual([await acts(ready), sent.length, inMain("a.txt").out], [["先不要", "確定合併進你的專案資料夾？"], 2, "1"]);
+    const before = headOf(o.shop);
+    // The press that sends, twice in a row: one request, the card is gone, and the project folder's main has the plan's work.
+    await press(ready, "確定合併進你的專案資料夾？").dblclick();
+    await ready.waitFor({ state: "detached" });
+    await until(() => sent.length === 3, "the hub answered");
+    assert.deepEqual([sent[2].path, sent[2].body, sent[2].status], ["/api/needs/answer", { id: `land:${a.id}`, text: "land" }, 200]);
+    const landed = plan("每週盤點").landed!;
+    assert.ok(landed.at > 0 && landed.commits[o.shop], "the hub has it as landed");
+    assert.deepEqual([inMain("a.txt").out, headOf(o.shop), git(o.shop, ["rev-parse", "--abbrev-ref", "HEAD"]), headOf(o.shop) !== before], ["from plan A", landed.commits[o.shop], "main", true]);
+
+    // The other plan changed the same file: its card is now one that cannot be landed, the file named in sight without unfolding anything.
+    const clash = card(page, "合併不了，和你的專案資料夾衝突：改結帳頁");
+    await clash.waitFor({ timeout: 60_000 });
+    assert.deepEqual(await acts(clash), ["解衝突", "看證明和改動", "略過"]);
+    const words = clash.getByText(/衝突的檔案：/);
+    assert.match(await words.innerText(), /衝突的檔案：\n• .*a\.txt/);
+    assert.ok(await words.evaluate((e: Element) => e.scrollHeight <= e.clientHeight + 1 && e.getBoundingClientRect().height > 0), "all of its words are shown");
+    assert.equal(await clash.getByRole("button", { name: "收起" }).getAttribute("aria-expanded"), "true");
+    assert.equal(await clash.getByRole("button", { name: "看全部" }).count(), 0);
+    // 解衝突, twice in a row: one request; the plan's lead is given the work, and the card says the team has it.
+    await press(clash, "解衝突").dblclick();
+    const resolving = card(page, "團隊正在解衝突：改結帳頁");
+    await resolving.waitFor({ timeout: 60_000 });
+    await until(() => sent.length === 4, "the hub answered");
+    assert.deepEqual([sent[3].path, sent[3].body, sent[3].status], ["/api/needs/answer", { id: `land:${other.id}`, text: "resolve" }, 200]);
+    assert.equal(o.hub.resolvingPlanOf(other.id)?.by, "Nadia");
+    const given = o.hub.snapshot().tasks.filter((x) => x.assigneeId === nadia.id).map((x) => `${x.title}\n${x.body}`).join("\n---\n");
+    assert.match(given, /改結帳頁[\s\S]*a\.txt|a\.txt[\s\S]*改結帳頁/, given.slice(-600));
+    assert.deepEqual(await acts(resolving), ["看證明和改動"].filter(() => false), "nothing to press while the team has it");
+    assert.equal(inMain("a.txt").out, "from plan A", "the folder is as the landing left it");
+
+    // Loaded again: what was landed is not back; the other two are as the office has them.
+    await page.reload();
+    await hasRead(page);
+    await card(page, "團隊正在解衝突：改結帳頁").waitFor();
+    // (The third plan's gate passed before the folder got the landing: it is to be run again, and the card has no 合併.)
+    const again = card(page, "要重跑關卡才能合併：補說明");
+    await again.waitFor();
+    assert.deepEqual(await acts(again), ["重跑關卡", "看證明和改動", "略過"]);
+    assert.equal(await rightOf(page).getByRole("article", { name: /每週盤點/ }).count(), 0);
+    assert.equal(sent.length, 4);
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); await o.close(); }
+});
+
+test("/app2 待辦, the same plan open in two tabs (1440×900): landed in one, then pressed in the other, that card says 這張卡已經在別處處理掉了 and has nothing left to press; it is landed once", { timeout: 300_000 }, async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, done, plan, inMain } = await shop();
+  const one = await open(b, o, 1440, 900), two = await open(b, o, 1440, 900, { ctx: one.ctx });
+  try {
+    const a = await done("每週盤點", "a.txt", "from plan A\n");
+    for (const p of [one.page, two.page]) { await go(p, `${o.url}${NEW}`); await hasRead(p); await card(p, "可以合併：每週盤點").waitFor(); }
+    const first = card(one.page, "可以合併：每週盤點"), second = card(two.page, "可以合併：每週盤點");
+    // The second tab is not told (what it asks of the list is held) and already asks whether to land.
+    let letGo!: () => void;
+    const held = new Promise<void>((r) => { letGo = r; });
+    await two.page.route(/\/api\/needs(\?|$)/, async (route: any) => { await held; await route.continue().catch(() => {}); });
+    const sent1 = presses(one.page), sent2 = presses(two.page);
+    await press(second, "合併").click();
+    await press(second, "確定合併進你的專案資料夾？").waitFor();
+    // Landed in the first.
+    await press(first, "合併").click();
+    await press(first, "確定合併進你的專案資料夾？").click();
+    await first.waitFor({ state: "detached" });
+    await until(() => sent1.length === 1, "the hub answered the first tab");
+    assert.equal(sent1[0].status, 200);
+    const at = headOf(o.shop), landed = plan("每週盤點").landed!.at, commits = git(o.shop, ["rev-list", "--count", "main"]);
+    assert.ok(landed > 0 && inMain("a.txt").out === "from plan A");
+    // Pressed in the second.
+    await press(second, "確定合併進你的專案資料夾？").click();
+    const gone = second.getByRole("alert");
+    await gone.waitFor();
+    assert.equal(await gone.innerText(), "這張卡已經在別處處理掉了");
+    assert.deepEqual(await acts(second), ["看證明和改動"].filter(() => false), "nothing left to press");
+    await until(() => sent2.length === 1 && sent2[0].said !== undefined, "the hub answered the second tab");
+    assert.deepEqual([sent2[0].path, sent2[0].body, sent2[0].status, sent2[0].said], ["/api/needs/answer", { id: `land:${a.id}`, text: "land" }, 400, { error: "that no longer waits for an answer" }]);
+    assert.deepEqual([headOf(o.shop), plan("每週盤點").landed!.at, git(o.shop, ["rev-list", "--count", "main"])], [at, landed, commits], "landed once");
+    letGo();
+    await second.waitFor({ state: "detached" });
+    assert.deepEqual([sent1.length, sent2.length], [1, 1]);
+    assert.deepEqual([one.errors, two.errors], [[], []]);
+  } finally { await one.ctx.close(); await o.close(); }
+});
+
+test("/app2 待辦, a finished plan on a phone (390×844) and without gates (1440×900): every button and the link are a finger's height and nothing scrolls sideways, for a plan to land, one whose gate is run again and one that clashes; the question and 先不要 are on the screen; with gates taken out of MOVED the three cards are, to the letter, D1's", { timeout: 300_000 }, async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, done, later, mine, inMain } = await shop();
+  try {
+    await done("每週盤點_沒有空白的很長標題_" + "x".repeat(60), "a.txt", "from plan A\n");
+    await done("改結帳頁", LONG, "from plan B\n");
+    later(await done("補說明", "c.txt", "說明\n", "true"));
+    // The user's own commit of the same new file: the second plan cannot be landed as it is.
+    mine(LONG, "mine\n");
+    const TITLES = [/^可以合併：每週盤點/, "合併不了，和你的專案資料夾衝突：改結帳頁", "要重跑關卡才能合併：補說明"] as const;
+    {
+      const { ctx, page, errors } = await open(b, o, 390, 844, { phone: true });
+      try {
+        await go(page, `${o.url}${NEW}#needs`);
+        await hasRead(page);
+        const [ready, clash, outdated] = TITLES.map((x) => card(page, x, true));
+        for (const c of [ready, clash, outdated]) await c.waitFor({ timeout: 60_000 });
+        const sent = presses(page);
+        assert.deepEqual([await acts(ready), await acts(clash), await acts(outdated)], [["合併", "改開 PR", "看證明和改動", "略過"], ["解衝突", "看證明和改動", "略過"], ["重跑關卡", "看證明和改動", "略過"]]);
+        /** Everything that can be pressed on the three cards: how high, and whether it is within the width. */
+        const measured = async () => (await Promise.all([ready, clash, outdated].map((c) => c.locator("button, a.btn").evaluateAll((els: Element[]) => els.map((e) => { const r = e.getBoundingClientRect(); return { what: (e.textContent ?? "").trim().slice(0, 14), h: Math.round(r.height), left: Math.round(r.left), right: Math.round(r.right) }; }))))).flat();
+        const fits = async (n: number) => {
+          const all = await measured();
+          assert.equal(all.length, n, JSON.stringify(all.map((x) => x.what)));
+          for (const x of all) assert.ok(x.h >= 44 && x.left >= 0 && x.right <= 390, JSON.stringify(x));
+          assert.ok(await noSideways(page));
+        };
+        // Ten buttons and links, and the fold of each card's words (the clash's shown whole: 收起).
+        await fits(13);
+        assert.deepEqual([await ready.getByRole("button", { name: "看全部" }).count(), await clash.getByRole("button", { name: "收起" }).count(), await outdated.getByRole("button", { name: "看全部" }).count()], [1, 1, 1]);
+        assert.match(await clash.getByText(/衝突的檔案：/).innerText(), /a_very_long_file_name_with_no_space_y{60}\.txt/);
+        /** Whether all of it is on the screen as it stands. */
+        const onScreen = (l: any) => l.evaluate((e: Element) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight; });
+        for (const [label, name, no, sure] of [["合併", "確認合併", "先不要", "確定合併進你的專案資料夾？"], ["改開 PR", "確認改開 PR", "先不要", "確定推送分支並開 PR？"], ["略過", "確認略過", "取消", "留在分支上，這張卡收起來"]]) {
+          await press(ready, label).scrollIntoViewIfNeeded();
+          await press(ready, label).tap();
+          const asked = ready.getByRole("group", { name });
+          await asked.waitFor();
+          assert.deepEqual(await acts(ready), [no, sure]);
+          assert.deepEqual([await onScreen(press(asked, sure)), await onScreen(press(asked, no))], [true, true], `${sure} and ${no} are on the screen`);
+          await fits(11);
+          await press(asked, no).tap();
+          await press(ready, label).waitFor();
+        }
+        assert.deepEqual([sent.length, inMain("a.txt").out], [0, "1"], "asking sends nothing");
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+    {
+      // Without "gates" (place.js as the page gets it, the file untouched): the three are D1's cards, to the letter.
+      const { ctx, page, errors } = await open(b, o, 1440, 900);
+      try {
+        await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
+          const r = await route.fetch(), text = await r.text(), now = '"states", "gates"];';
+          assert.ok(text.includes(now), "the list as place.js has it");
+          await route.fulfill({ response: r, body: text.replace(now, '"states"];') });
+        });
+        await go(page, `${o.url}${NEW}`);
+        await hasRead(page);
+        for (const title of TITLES) {
+          const it = card(page, title);
+          await it.waitFor({ timeout: 60_000 });
+          assert.equal(await it.getByRole("note").innerText(), D1);
+          assert.equal(await it.getByRole("link", { name: "到舊畫面處理" }).getAttribute("href"), "/app1#needs");
+          assert.deepEqual([await acts(it), await it.getByRole("link").count() - await it.getByRole("link", { name: "這張卡的網址" }).count()], [["到舊畫面處理"], 1]);
+        }
+        // The clash's words are folded again, as every card's were.
+        assert.equal(await card(page, TITLES[1]).getByRole("button", { name: "收起" }).count(), 0);
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+  } finally { await o.close(); }
+});

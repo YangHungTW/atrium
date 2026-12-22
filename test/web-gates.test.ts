@@ -6,9 +6,9 @@ import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
 import { html } from "../src/hub/web/lib.js";
 import { NeedCard } from "../src/hub/web/need-card.js";
-import { CANNOT, INSTEAD, NO_RULE_WHY, NOTHING_NARROWER, NOT_ENOUGH, RULE_BOX, refusedSays } from "../src/hub/web/need-gates.js";
-import { HERE, actionsOf, gated, rulesOf } from "../src/hub/web/need-model.js";
-import { GONE, NO_RULE, NeedStore, UNTOUCHED, isGone, notARule, whyNotTaken, DRAFT_KEY } from "../src/hub/web/need-store.js";
+import { CANNOT, GATE_FIRST, INSTEAD, NO_RULE_WHY, NOTHING_NARROWER, NOT_ENOUGH, RULE_BOX, refusedSays } from "../src/hub/web/need-gates.js";
+import { HERE, actionsOf, gate, gated, reviewOf, rulesOf, shapeOf, titleOf } from "../src/hub/web/need-model.js";
+import { GONE, NO_RULE, NeedStore, RESOLVING, UNTOUCHED, isGone, notARule, whyNotTaken, DRAFT_KEY } from "../src/hub/web/need-store.js";
 import { MOVED, PARTS } from "../src/hub/web/place.js";
 
 const NOW = Date.UTC(2026, 11, 22, 4, 0, 0);
@@ -44,7 +44,7 @@ const READ = "Read(//Users/u/shared/reports/**)", READ2 = "Read(//srv/data/**)",
 test("which: gates is among what is written again, and a refused command is the kind that is here; its buttons, with what each sends and asks", () => {
   assert.ok(MOVED.includes("gates"));
   assert.equal(PARTS.gates, "放行和合併");
-  assert.deepEqual(HERE, ["refused"]);
+  assert.deepEqual(HERE, ["refused", "land"]);
   const b = (label: string, send: string | null, more = {}) => ({ label, send, dismiss: false, danger: false, reason: false, own: false, twice: false, ...more });
   const own = (always: boolean) => b("自己寫規則", "", { own: true, twice: true, sure: "確定照你寫的規則放行？", always }), skip = b("略過", null, { dismiss: true, sure: "維持不放行，這張卡收起來" });
   assert.deepEqual(actionsOf(refused("1", [CURL])), [b("放行", "allow", { twice: true, sure: "確定照上面的規則放行？" }), own(false), skip]);
@@ -247,4 +247,191 @@ test("a rule and a command are text, whatever they hold: angle and square bracke
   assert.ok(took < 1000, `${Math.round(took)} ms`);
   assert.ok(a.includes(`<code>Bash(${big})</code>`) && a.includes(`<code>/${big}</code>`), "as written, whole");
   assert.deepEqual(pressable(b), ["送出", "略過"]);
+});
+
+// ---- a finished plan: landed, sent out as a pull request, its gate run again, its conflicts resolved ----
+
+const PLAN = "0f63f8de-4c0b-4a33-aa6b-3f87b8b745f7";
+type Land = { id: string; kind: "land"; title: string; text: string; options: string[]; office: string; since: number; review?: string };
+/** A finished plan's card as the hub gives it (src/hub/needs.ts): its look is told from the answers it offers. */
+const land = (options: string[], more: Partial<Land> = {}): Land => ({ id: `land:${PLAN}`, kind: "land", title: options.includes("resolve") ? "合併不了計畫：每週盤點" : options.includes("rerun gate") ? "關卡要重跑才能合併：每週盤點" : "合併計畫：每週盤點", text: "Atrium：計畫「每週盤點」完成了。", options, office: "Shop", since: NOW - 60_000, review: `/review/${PLAN}`, ...more });
+const READY = () => land(["land"]), WITH_PR = () => land(["land", "open pr"]), OUTDATED = () => land(["rerun gate"]), CLASH = () => land(["resolve"], { text: "Atrium：計畫「每週盤點」（分支 atrium/plan-0f63f8de）和目前 checkout 有衝突，現在無法直接合併。\n衝突的檔案：\n• shop：a.txt、src/盤點 <b>.js\n• lib：很長的檔名.md\n按「解衝突」派給團隊整合最新 checkout 並解決衝突。" });
+const LINK = `<a class="btn" href="/review/${PLAN}" target="_blank" rel="noopener">看證明和改動</a>`;
+const D1_NOTE = '<p class="need-note" role="note">合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。</p><a class="btn need-old" href="/app1#needs">到舊畫面處理</a>';
+
+test("a finished plan's buttons, by its look: 合併 and 改開 PR are asked once more, 重跑關卡 and 解衝突 are sent at once; 改開 PR only where the office offers it; 略過 says the work stays on its branch; where its proof is read", () => {
+  const b = (label: string, send: string | null, more = {}) => ({ label, send, dismiss: false, danger: false, reason: false, own: false, twice: false, ...more });
+  const merge = b("合併", "land", { twice: true, sure: "確定合併進你的專案資料夾？" }), pr = b("改開 PR", "open pr", { twice: true, sure: "確定推送分支並開 PR？" }), skip = b("略過", null, { dismiss: true, sure: "留在分支上，這張卡收起來" });
+  assert.deepEqual([shapeOf(READY()), shapeOf(WITH_PR()), shapeOf(OUTDATED()), shapeOf(CLASH())], ["land-ready", "land-ready", "land-outdated", "land-clash"]);
+  assert.deepEqual(actionsOf(READY()), [merge, skip]);
+  assert.deepEqual(actionsOf(WITH_PR()), [merge, pr, skip]);
+  assert.deepEqual(actionsOf(OUTDATED()), [b("重跑關卡", "rerun gate"), skip]);
+  assert.deepEqual(actionsOf(CLASH()), [b("解衝突", "resolve"), skip]);
+  for (const n of [READY(), WITH_PR(), OUTDATED(), CLASH()]) {
+    assert.deepEqual([gate(n), gated(n)], [true, false], n.title);
+    withoutGates(() => { assert.deepEqual([gate(n), gated(n), actionsOf(n)], [false, true, []], `${n.title}, without gates`); });
+  }
+  // What only tells (its team resolves, nothing to land) is no gate: as D1 drew it.
+  for (const n of [land([], { title: "解衝突中：每週盤點" }), land([], { title: "沒有東西可以合併：每週盤點" })]) assert.deepEqual([gate(n), gated(n)], [false, false]);
+  // Where the proof is read: the hub's own address and nothing else.
+  assert.equal(reviewOf(READY()), `/review/${PLAN}`);
+  for (const review of [undefined, null, 7, "", "/review/", "/review/a/b", "/review/a?x=1", "/review/a#b", "//evil.example/review/a", "javascript:alert(1)", "https://evil.example/review/a", "/app1", ` /review/${PLAN}`, `/review/${"a".repeat(300)}`]) assert.equal(reviewOf({ review }), null, String(review));
+});
+
+test("drawn, each look once: the buttons in the glossary's words with the way to the proof before 略過; a gate to run again says why there is no 合併; a clash has its files in sight; only read without a store; without gates, to the letter, D1's card", () => {
+  const store = new NeedStore(win());
+  const ready = drawn(READY(), store), both = drawn(WITH_PR(), store), outdated = drawn(OUTDATED(), store), clash = drawn(CLASH(), store);
+  assert.deepEqual([pressable(ready), pressable(both), pressable(outdated), pressable(clash)], [["合併", "看證明和改動", "略過"], ["合併", "改開 PR", "看證明和改動", "略過"], ["重跑關卡", "看證明和改動", "略過"], ["解衝突", "看證明和改動", "略過"]]);
+  assert.ok(both.endsWith(`<div class="need-acts" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">合併</button><button type="button" class="btn">改開 PR</button>${LINK}<button type="button" class="btn">略過</button></div></article>`), both.slice(-500));
+  assert.deepEqual([titleOf(READY()), titleOf(OUTDATED()), titleOf(CLASH())], ["可以合併：每週盤點", "要重跑關卡才能合併：每週盤點", "合併不了，和你的專案資料夾衝突：每週盤點"]);
+  // A gate to run again: one note, in sight, and no 合併.
+  assert.ok(outdated.includes(`<p class="need-rule" role="note">${GATE_FIRST}</p><div class="need-acts"`), outdated.slice(-500));
+  assert.equal(GATE_FIRST, "關卡是在分支比較舊的樣子上通過的，現在還不能合併。按「重跑關卡」，通過後這張卡會換成可以合併。");
+  assert.deepEqual([outdated.match(/role="note"/g)?.length, ready.includes('role="note"'), clash.includes('role="note"')], [1, false, false]);
+  assert.doesNotMatch(outdated, /<button[^>]*>合併</);
+  // A clash: its words are five lines, more than are shown folded, and they are whole from the start, the files as they are written.
+  assert.ok(clash.includes(`<div class="need-text">${esc(CLASH().text)}</div><button type="button" class="btn sm need-more" aria-expanded="true">收起</button>`), clash.slice(0, 900));
+  assert.ok(clash.includes("• shop：a.txt、src/盤點 &lt;b&gt;.js\n• lib：很長的檔名.md"));
+  // The same words on a card that is not a clash are folded, as any card's.
+  assert.match(drawn(land(["land"], { text: CLASH().text }), store), /aria-expanded="false">看全部<\/button>/);
+  // No address for the proof, or one that is not the hub's: no link, the buttons as they are.
+  assert.deepEqual([pressable(drawn(land(["land"], { review: undefined }), store)), pressable(drawn(land(["land"], { review: "javascript:alert(1)" }), store))], [["合併", "略過"], ["合併", "略過"]]);
+  // Only read: nothing to press but the fold.
+  for (const n of [READY(), OUTDATED(), CLASH()]) assert.deepEqual(pressable(drawn(n)), [], n.title);
+  // Without gates: D1's line and its way to the old page, the clash folded again, nothing of this.
+  withoutGates(() => {
+    for (const n of [READY(), WITH_PR(), OUTDATED(), CLASH()]) {
+      const before = drawn(n, store);
+      assert.ok(before.endsWith(`${D1_NOTE}</article>`), before.slice(-300));
+      assert.deepEqual(pressable(before), ["到舊畫面處理"]);
+      assert.doesNotMatch(before, /need-rule|need-acts|看證明和改動|aria-expanded="true"/);
+    }
+  });
+});
+
+test("合併: the first press asks, beside 先不要 and not where it was, and sends nothing; the second sends land, once, whatever is pressed while it is on its way; taken, the list is read again; 改開 PR the same with its own question; 略過 says what it means", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; }), w = win(async () => { await held; return { status: 200, body: { ok: true } }; }), store = new NeedStore(w), n = WITH_PR();
+  let reread = 0;
+  store.reread = () => { reread++; };
+  const merge = act(n, "合併"), pr = act(n, "改開 PR");
+  assert.equal(store.press(n, merge), undefined);
+  assert.deepEqual([w.sent.length, store.of(n.id).ask], [0, "合併"]);
+  const asked = drawn(n, store);
+  assert.ok(asked.endsWith('<div class="need-acts" role="group" aria-label="確認合併"><button type="button" class="btn">先不要</button><button type="button" class="btn primary">確定合併進你的專案資料夾？</button></div></article>'), asked.slice(-300));
+  store.cancel(n.id);
+  assert.deepEqual([pressable(drawn(n, store)), w.sent.length], [["合併", "改開 PR", "看證明和改動", "略過"], 0]);
+  // The other one asks its own question; pressing 合併 then asks that instead: nothing is sent by going from one to the other.
+  store.press(n, pr);
+  assert.ok(drawn(n, store).endsWith('<div class="need-acts" role="group" aria-label="確認改開 PR"><button type="button" class="btn">先不要</button><button type="button" class="btn primary">確定推送分支並開 PR？</button></div></article>'));
+  store.press(n, merge);
+  assert.deepEqual([store.of(n.id).ask, w.sent.length], ["合併", 0]);
+  const going = store.press(n, merge);
+  for (const a of [merge, merge, pr, act(n, "略過")]) assert.equal(store.press(n, a), undefined);
+  assert.deepEqual(w.sent, [{ path: "/api/needs/answer", body: { id: n.id, text: "land" } }]);
+  assert.deepEqual(pressable(drawn(n, store)), ["(合併)", "(改開 PR)", "看證明和改動", "(略過)"]);
+  release();
+  await going;
+  assert.deepEqual([w.sent.length, reread, store.of(n.id).sent, store.of(n.id).locked], [1, 1, "合併", true]);
+  store.seen([]);
+  assert.equal(store.of(n.id), UNTOUCHED);
+
+  const w2 = win(), s2 = new NeedStore(w2), m = WITH_PR();
+  s2.press(m, act(m, "改開 PR"));
+  await s2.press(m, act(m, "改開 PR"));
+  assert.deepEqual(w2.sent, [{ path: "/api/needs/answer", body: { id: m.id, text: "open pr" } }]);
+  // 略過.
+  const w3 = win(), s3 = new NeedStore(w3), k = READY();
+  s3.press(k, act(k, "略過"));
+  assert.ok(drawn(k, s3).endsWith('<div class="need-acts" role="group" aria-label="確認略過"><button type="button" class="btn">取消</button><button type="button" class="btn primary">留在分支上，這張卡收起來</button></div></article>'));
+  await s3.press(k, act(k, "略過"));
+  assert.deepEqual(w3.sent, [{ path: "/api/needs/dismiss", body: { id: k.id } }]);
+});
+
+test("重跑關卡 and 解衝突 are sent at the one press, once; what the office does not take is said in Chinese on the card and the list is read again, so the card is as the office has it now; landed elsewhere, the card says so", async () => {
+  for (const [n, label, send] of [[OUTDATED(), "重跑關卡", "rerun gate"], [CLASH(), "解衝突", "resolve"]] as const) {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; }), w = win(async () => { await held; return { status: 200, body: { ok: true } }; }), store = new NeedStore(w);
+    const going = store.press(n, act(n, label));
+    assert.ok(going instanceof Promise, label);
+    store.press(n, act(n, label)); store.press(n, act(n, label));
+    release();
+    await going;
+    assert.deepEqual(w.sent, [{ path: "/api/needs/answer", body: { id: n.id, text: send } }], label);
+  }
+  // Not taken: why, in the page's words; the list is read again at once.
+  const cases: [Land, string, string, string][] = [
+    [WITH_PR(), "改開 PR", "no pull request: the repository has no remote called origin", "這個專案沒有設定 origin 遠端，開不了 PR。可以改按「合併」，合併進你的專案資料夾。"],
+    [CLASH(), "解衝突", "its team is resolving conflicts on this plan already", RESOLVING],
+    [READY(), "合併", "answer \"rerun gate\" to run the gate on the branch as it is now; it can land once that passes", "關卡要先重跑，通過後才能合併。"],
+  ];
+  assert.equal(RESOLVING, "團隊已經在解這個計畫的衝突了，好了會再出現可以合併的卡。");
+  for (const [n, label, error, said] of cases) {
+    const w = win(() => ({ status: 400, body: { error } })), store = new NeedStore(w);
+    let reread = 0;
+    store.reread = () => { reread++; };
+    const a = act(n, label);
+    if (a.twice) store.press(n, a);
+    await store.press(n, a);
+    assert.deepEqual([store.of(n.id).why, reread, w.sent.length, store.of(n.id).gone], [said, 1, 1, false], label);
+    const page = drawn(n, store);
+    assert.ok(page.includes(`<div class="need-say bad" role="alert">${esc(said)}</div><div class="need-acts" role="group" aria-label="這張卡可以做的事">`), page.slice(-600));
+    assert.equal(page.match(/role="alert"/g)?.length, 1);
+    // Read again, the card is still there (its look may be another): it can be pressed again.
+    store.seen([n.id]);
+    assert.ok(pressable(drawn(n, store)).includes(label), label);
+  }
+  // Landed from another page before the press.
+  const w = win(() => ({ status: 400, body: { error: "that no longer waits for an answer" } })), store = new NeedStore(w), n = READY();
+  let reread = 0;
+  store.reread = () => { reread++; };
+  store.press(n, act(n, "合併"));
+  await store.press(n, act(n, "合併"));
+  const page = drawn(n, store);
+  assert.ok(page.endsWith(`<div class="need-say bad" role="alert">${GONE}</div></article>`), page.slice(-200));
+  assert.deepEqual([pressable(page), w.sent.length, reread], [[], 1, 1]);
+  for (const label of ["合併", "略過"]) assert.equal(store.press(n, act(n, label)), undefined);
+  assert.equal(w.sent.length, 1);
+});
+
+test("what the office says when it does not land, open a pull request, run the gate or have conflicts resolved: every sentence it has, read from its source, is said in Chinese; what it says in Chinese already, and anything unknown, is quoted", async () => {
+  const { readFileSync } = await import("node:fs");
+  const hub = readFileSync(new URL("../src/hub/hub.ts", import.meta.url), "utf8"), needsTs = readFileSync(new URL("../src/hub/needs.ts", import.meta.url), "utf8");
+  /** A function's own text in a source: from its first line to the first line that closes it at its depth. */
+  const body = (src: string, head: string, close: string) => { const at = src.indexOf(head); assert.ok(at >= 0, head); return src.slice(at, src.indexOf(close, at)); };
+  /** The English sentences it throws or returns: template holes filled as the hub would fill them. */
+  const said = (text: string) => text.split("\n").filter((l) => /throw new Error\(|refuse\(|\breturn [`"]/.test(l) && !/const refuse/.test(l))
+    .flatMap((l) => [...l.matchAll(/`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*"/g)].map((m) => m[0].slice(1, -1).replace(/\\"/g, '"').replace(/\$\{[^}]*\}/g, "x")))
+    .filter((x) => /^[a-z]/.test(x) && x.includes(" ") && !["rerun gate", "open pr"].includes(x)); // (those two are answers the hub reads, not what it says)
+  const sentences = [
+    ...said(body(hub, "  landPlan(planId: string", "\n  }\n")),
+    ...said(body(hub, "  cannotPr(plan: Plan)", "\n  }\n")).map((x) => `no pull request: ${x}`),
+    ...said(body(hub, "  openPr(planId: string", "\n  }\n")),
+    ...said(body(hub, "  rerunGate(planId: string", "\n  }\n")),
+    ...said(body(hub, "  resolvePlanConflict(planId: string", "\n  }\n")).filter((x) => !/^Resolve conflicts/.test(x)),
+    ...said(body(needsTs, `} else if (need.kind === "land") {`, `} else if (need.kind === "pr") {`)),
+  ];
+  assert.ok(sentences.length >= 20, `${sentences.length} sentences read: ${sentences.join(" | ")}`);
+  for (const want of ["this plan is already landed", "its team is resolving conflicts on this plan already", "no pull request: the repository has no remote called origin", "this plan has no failed gate to run again", "the branch is pushed, but the pull request could not be opened: x"]) assert.ok(sentences.includes(want), want);
+  for (const s of sentences) {
+    const zh = whyNotTaken(400, s, undefined);
+    assert.doesNotMatch(zh, /^辦公室沒有收下（/, `not in the table: ${s}`);
+    // Nothing of the office's English but what it quotes of the world (an address, what gh said, file names: the "x" here).
+    assert.doesNotMatch(zh.replace(/（x）|x|origin/g, ""), /[a-z]{4,}/, `${s} → ${zh}`);
+    assert.match(zh, /。$/, zh);
+  }
+  // Nothing to land (review.ts nothingToLand, as landPlan and cannotPr say it).
+  assert.equal(whyNotTaken(400, "the plan's branch atrium/plan-1 has no change that /p/shop does not already have: there is nothing to land. If the items' work is on another branch, ask the manager to bring it onto this one, then land again."), "計畫的分支沒有你的專案資料夾還沒有的改動，沒有東西可以合併。");
+  assert.equal(whyNotTaken(400, "no pull request: the plan's branch atrium/plan-1 does not exist in /p/shop: its work was never integrated there, so there is nothing to land."), "計畫的分支不見了，沒有東西可以合併。請負責人把項目的成果整合進分支，再按一次。");
+  assert.equal(whyNotTaken(400, "your checkout of /p/shop moved on (to 1a2b3c4) after the gate passed, and the branch atrium/plan-1 does not hold that: the two together have not been through the gate."), "關卡通過之後，你的專案資料夾又有新的提交，兩邊合在一起還沒有跑過關卡。重跑關卡，通過後就能合併。");
+  // What it quotes stays whole and is text.
+  assert.equal(whyNotTaken(400, "this plan is out as a pull request (https://github.com/o/r/pull/7): merge it there"), "這個計畫已經開成 PR 了（https://github.com/o/r/pull/7），要在 GitHub 上合併。");
+  assert.equal(whyNotTaken(400, "the branch is pushed, but the pull request could not be opened: gh: <not> logged in"), "分支已經推送了，但 PR 沒有開成（gh: <not> logged in）。確認這台電腦的 gh 已經登入 GitHub，再按一次。");
+  assert.equal(whyNotTaken(400, "the plan's branch atrium/plan-1 conflicts with the checkout of /p/shop in a.txt, b/c.js: resolve the conflicts first"), "計畫的分支和你的專案資料夾衝突（a.txt, b/c.js），要先解衝突。");
+  // Said in Chinese by the office (a guard's reason), or not known here: quoted, with that it can be pressed again.
+  assert.equal(whyNotTaken(400, "關卡通過之後分支又多了提交，要先重跑關卡。"), "辦公室沒有收下（關卡通過之後分支又多了提交，要先重跑關卡。）。可以再按一次。");
+  assert.equal(whyNotTaken(500, "boom"), "辦公室沒有收下（boom）。可以再按一次。");
+  // A megabyte of it: cut, at once.
+  const from = performance.now(), long = whyNotTaken(400, `no pull request: ${"x".repeat(1 << 20)}`);
+  assert.ok(performance.now() - from < 200 && long.length < 400, `${long.length}`);
 });

@@ -9,7 +9,7 @@
 // need-store.js's. A box's content is the browser's, never React's: drawn again, the card keeps its
 // nodes, so a word being picked in an input method and a selection are not touched.
 import { html, useEffect, useRef, useState } from "./lib.js";
-import { gated, decides, shapeOf, actionsOf, waiterOf, textOf, titleOf, linkOf, line, NAME_MAX } from "./need-model.js";
+import { gated, gate, decides, shapeOf, actionsOf, waiterOf, textOf, titleOf, linkOf, line, NAME_MAX } from "./need-model.js";
 import { UNTOUCHED, GONE } from "./need-store.js";
 import { Gate } from "./need-gates.js";
 import { touchy } from "./keyboard.js";
@@ -118,7 +118,10 @@ function Acts({ need: n, s, store, on = {} }) {
  * `current`: the address names this card: it is marked, its words are all shown, and it is brought into sight once (not again when the list is read).
  */
 export function NeedCard({ need: n, now, store = null, s = UNTOUCHED, on, current = false }) {
-  const [open, setOpen] = useState(current), el = useRef(null), link = linkOf(n.id);
+  // A plan that cannot be landed for conflicts has the files in its words: they are shown whole from the start, where the card is decided here.
+  const clash = gate(n) && shapeOf(n) === "land-clash";
+  const [open, setOpen] = useState(current || clash), el = useRef(null), link = linkOf(n.id);
+  useEffect(() => { if (clash) setOpen(true); }, [clash]);
   useEffect(() => {
     if (!current) return;
     setOpen(true);
@@ -133,7 +136,7 @@ export function NeedCard({ need: n, now, store = null, s = UNTOUCHED, on, curren
     ${short !== text ? html`<button type="button" class="btn sm need-more" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}>${open ? "收起" : "看全部"}</button>` : null}
     ${why ? html`<div class="need-why">${why}</div>` : null}
     ${gated(n) ? html`<p class="need-note" role="note">合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。</p><a class="btn need-old" href=${OLD_NEEDS}>到舊畫面處理</a>` : null}
-    ${!gated(n) && n.kind === "refused" ? html`<${Gate} need=${n} s=${s} store=${store} />`
+    ${gate(n) ? html`<${Gate} need=${n} s=${s} store=${store} />`
     : s.gone ? html`<div class="need-say bad" role="alert">${GONE}</div>` : store && !gated(n) ? html`<${Acts} need=${n} s=${s} store=${store} on=${on} />` : null}
   </article>`;
 }

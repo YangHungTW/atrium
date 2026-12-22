@@ -13,7 +13,8 @@
 // left outside a plan, refused commands, an office with no project, a document to look at, a hand-over between offices.
 // Not made here, and tested only as samples drawn in node (test/web-needs.test.ts): someone waiting in their terminal
 // (waiting: it takes a live terminal), work held back by a limit (held), a pull request (pr: it takes GitHub), and the other
-// looks of a plan's and a branch's card (ready to land, gate outdated, a clash, being resolved or judged, failed).
+// looks of a branch's card (ready to land, a clash, being resolved or judged, failed). A finished plan's card with something to
+// land (ready, gate outdated, a clash, being resolved) is test/e2e-gates.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { office, browser, signIn, go, hasRead, until, soon, frames, passes, readsAgain, noSideways, floorOf, rightOf, tabBar } from "./e2e.ts";

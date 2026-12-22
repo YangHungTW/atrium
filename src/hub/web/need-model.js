@@ -68,7 +68,7 @@ export function shapeOf(n) {
 }
 
 /** The kinds of card that let something through (allowing, landing, a pull request) whose buttons are on this page already; the others of them are decided on the old page. */
-export const HERE = ["refused"];
+export const HERE = ["refused", "land"];
 /**
  * A card that lets something through and whose buttons are not on this page: the user's to decide, and decided on the old page.
  * That is every one of them while "gates" is not among what is written again (place.js MOVED), and after that the kinds not in HERE yet.
@@ -78,6 +78,10 @@ export function gated(n) {
   if (!(kind === "refused" || kind === "land" || kind === "branch" || kind === "pr") || !decides(n)) return false;
   return !(MOVED.includes("gates") && HERE.includes(kind));
 }
+/** A card that lets something through and has its buttons on this page: need-gates.js draws it from its words down. */
+export const gate = (n) => HERE.includes(n?.kind) && decides(n) && !gated(n);
+/** Where a plan's proof and changes are read (the hub's `review`, /review/<the plan's id>): as it is when it is that and nothing else, or null. */
+export const reviewOf = (n) => (typeof n?.review === "string" && n.review.length <= 200 && /^\/review\/[A-Za-z0-9_.~%-]+$/.test(n.review) ? n.review : null);
 /** The rules a refused command's card offers to allow (the hub's `rules`), as they are written; none when it offers none. */
 export const rulesOf = (n) => (Array.isArray(n?.rules) ? n.rules.filter((r) => typeof r === "string" && r) : []);
 
@@ -237,6 +241,8 @@ const SKIP = (sure) => button("略過", null, { dismiss: true, ...(sure ? { sure
 /** A reason is sent after this, so that one that reads like a yes ("ok", "好") is not taken for one. */
 export const REJECT = "reject: ";
 /** A refused command's buttons, and what each asks before it is sent: allowing opens something to every later holder of the post. */
+/** A finished plan's: what landing and a pull request ask before they are sent (the first changes the user's project folder, the second pushes), and what putting the card aside means. */
+export const SURE_LAND = "確定合併進你的專案資料夾？", SURE_PR = "確定推送分支並開 PR？", SURE_STAY = "留在分支上，這張卡收起來";
 export const ALLOW = "放行", OWN_RULE = "自己寫規則", SURE_ALLOW = "確定照上面的規則放行？", SURE_OWN_RULE = "確定照你寫的規則放行？", SURE_KEEP_REFUSED = "維持不放行，這張卡收起來";
 
 /**
@@ -253,6 +259,10 @@ export function actionsOf(n) {
     case "waiting-choice": return options.map((o) => button(line(o, OPTION_MAX) || o.slice(0, OPTION_MAX), o));
     case "referral": return [button("同意轉交", "approve"), button("不轉交", REJECT, { reason: true })];
     case "doc": return [button("看過了", "seen")];
+    // A finished plan. Landing and a pull request are asked once more; running the gate again and asking the team to resolve change nothing of the user's.
+    case "land-ready": return [button("合併", "land", { twice: true, sure: SURE_LAND }), ...(options.includes("open pr") ? [button("改開 PR", "open pr", { twice: true, sure: SURE_PR })] : []), SKIP(SURE_STAY)];
+    case "land-outdated": return [button("重跑關卡", "rerun gate"), SKIP(SURE_STAY)];
+    case "land-clash": return [button("解衝突", "resolve"), SKIP(SURE_STAY)];
     // What is allowed is what the card offers, or rules of the user's own (one to a line); with none to offer there is only the box.
     case "refused": {
       const offers = rulesOf(n).length > 0 && options.includes("allow");

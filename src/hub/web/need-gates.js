@@ -1,13 +1,15 @@
 // The cards that let something through, where their buttons are on this page (need-model.js HERE):
 // what a press would open, said in sight without unfolding the office's words, and the buttons
-// themselves. So far a refused command's: allowed as the office proposes, by rules of the user's own,
-// or left refused.
+// themselves. A refused command's: allowed as the office proposes, by rules of the user's own, or
+// left refused. A finished plan's: landed in the user's project folder, sent out as a pull request,
+// its gate run again, or its conflicts given to its team; and where its proof and changes are read.
 //
-// What is allowed holds for every later holder of the post, so nothing here is sent at one press: the
-// first asks, and the one that sends stands beside 先不要, not where the first was (a double press
-// sends nothing). What a press does is need-store.js's, as for every card.
+// What is allowed holds for every later holder of the post, and what is landed is in the user's
+// project folder, so neither is sent at one press: the first asks, and the one that sends stands
+// beside 先不要, not where the first was (a double press sends nothing). What a press does is
+// need-store.js's, as for every card.
 import { html } from "./lib.js";
-import { actionsOf, rulesOf } from "./need-model.js";
+import { actionsOf, reviewOf, rulesOf, shapeOf } from "./need-model.js";
 import { GONE } from "./need-store.js";
 import { Write } from "./need-card.js";
 
@@ -21,6 +23,9 @@ export const NOTHING_NARROWER = "沒有比「所有 shell 指令」更窄的規�
 export const CANNOT = "這張不能直接放行", NOT_ENOUGH = "只放行上面的還不夠：";
 export const INSTEAD = "要讓它通過：在下面寫一條規則（例如 Read(//Users/你/資料夾/**)，只開放它需要的那個資料夾），或到這個崗位的設定，加進「不用問就能用」。不需要的話按「略過」，它會維持被擋。";
 export const RULE_BOX = "寫一條規則，例如 Read(//資料夾/**)", RULE_BOX_NAME = "自己寫規則，一行一條";
+/** Said on a plan whose gate passed on an older state of its branch: why there is no 合併 to press. */
+export const GATE_FIRST = "關卡是在分支比較舊的樣子上通過的，現在還不能合併。按「重跑關卡」，通過後這張卡會換成可以合併。";
+export const REVIEW = "看證明和改動";
 
 /**
  * What a refused command's card says in sight: the folders "allow" opens for reading (a Read rule, without what is written around the folder),
@@ -33,8 +38,8 @@ export function refusedSays(n) {
   return { folders, others, blocked: !rules.length, short: Boolean(rules.length && code), why };
 }
 
-/** The note: one, whatever it holds, so that a reader of the page is told all of it at once. A rule is text, however it is written. */
-function Says({ need }) {
+/** A refused command's note: one, whatever it holds, so that a reader of the page is told all of it at once. A rule is text, however it is written. */
+function Rules({ need }) {
   const says = refusedSays(need);
   if (says.blocked) return html`<div class="need-rule no" role="note"><b>${CANNOT}</b>${says.why ? html`<span>${says.why}</span>` : null}<span>${INSTEAD}</span></div>`;
   return html`<div class="need-rule" role="note">
@@ -43,31 +48,45 @@ function Says({ need }) {
     ${says.short ? html`<span class="bad">${NOT_ENOUGH}${says.why}</span>` : null}
   </div>`;
 }
+/** What the card says in sight, by its kind; nothing where its words and buttons say it all. */
+function Says({ need }) {
+  if (need.kind === "refused") return html`<${Rules} need=${need} />`;
+  return shapeOf(need) === "land-outdated" ? html`<p class="need-rule" role="note">${GATE_FIRST}</p>` : null;
+}
+
+/** What waits for a second press: said as a question beside the way out of it, which comes first. `name`: what is being confirmed, for a reader of the page. */
+const Asked = ({ name, no, sure, busy, yes, cancel }) => html`<div class="need-acts" role="group" aria-label=${name}>
+  <button type="button" class="btn" disabled=${busy} onClick=${cancel}>${no}</button><button type="button" class="btn primary" disabled=${busy} onClick=${yes}>${sure}</button>
+</div>`;
+/** What came of a press. */
+const Came = ({ s }) => html`
+  ${s.sending ? html`<div class="need-say" role="status">送出中…</div>` : null}
+  ${s.sent && !s.sending ? html`<div class="need-say" role="status">${s.locked ? `已送出「${s.sent}」` : `已送出「${s.sent}」，辦公室收下了。`}</div>` : null}`;
 
 /**
- * A refused command's card from its words down. `s`: the card's state in the store; without a store the card is only read (its note, no button).
+ * A card that lets something through, from its words down. `s`: the card's state in the store; without a store the card is only read (its note, no button).
  */
 export function Gate({ need: n, s, store = null }) {
   if (s.gone) return html`<${Says} need=${n} /><div class="need-say bad" role="alert">${GONE}</div>`;
   if (!store) return html`<${Says} need=${n} />`;
-  const acts = actionsOf(n), allow = acts.find((a) => a.send === "allow"), own = acts.find((a) => a.own), skip = acts.find((a) => a.dismiss);
+  const acts = actionsOf(n), own = acts.find((a) => a.own), skip = acts.find((a) => a.dismiss), review = n.kind === "land" ? reviewOf(n) : null;
   const busy = !!s.sending || s.locked, press = (a) => () => store.press(n, a), cancel = () => store.cancel(n.id);
   const writing = own && (own.always || s.open?.label === own.label), asked = acts.find((a) => a.twice && s.ask === a.label);
   const said = s.note ?? s.why;
+  const button = (a) => (a === own
+    ? html`<button key=${a.label} type="button" class=${`btn${writing ? " primary" : ""}`} disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} aria-expanded=${a.always ? null : String(!!writing)} onClick=${press(a)}>${writing ? "送出" : a.label}</button>
+      ${writing && !a.always ? html`<button type="button" class="btn" disabled=${busy} onClick=${cancel}>取消</button>` : null}`
+    : html`<button key=${a.label} type="button" class="btn" disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} onClick=${press(a)}>${a.label}</button>`);
   return html`
     <${Says} need=${n} />
     ${writing ? html`<${Write} key=${own.label} need=${n} open=${s.open ?? { kind: "own", label: own.label, back: true }} store=${store} busy=${busy} label=${RULE_BOX_NAME} placeholder=${RULE_BOX} />` : null}
     ${said ? html`<div class="need-say bad" role="alert">${said}</div>` : null}
-    ${s.ask === "skip" ? html`<div class="need-acts" role="group" aria-label="確認略過">
-      <button type="button" class="btn" disabled=${busy} onClick=${cancel}>取消</button><button type="button" class="btn primary" disabled=${busy} onClick=${press(skip)}>${skip.sure}</button>
-    </div>` : asked ? html`<div class="need-acts" role="group" aria-label="確認放行">
-      <button type="button" class="btn" disabled=${busy} onClick=${cancel}>先不要</button><button type="button" class="btn primary" disabled=${busy} onClick=${press(asked)}>${asked.sure}</button>
-    </div>` : html`<div class="need-acts" role="group" aria-label="這張卡可以做的事">
-      ${allow ? html`<button type="button" class="btn" disabled=${busy} aria-busy=${s.sending === allow.label ? "true" : null} onClick=${press(allow)}>${allow.label}</button>` : null}
-      <button type="button" class=${`btn${writing ? " primary" : ""}`} disabled=${busy} aria-busy=${s.sending === own.label ? "true" : null} aria-expanded=${own.always ? null : String(!!writing)} onClick=${press(own)}>${writing ? "送出" : own.label}</button>
-      ${writing && !own.always ? html`<button type="button" class="btn" disabled=${busy} onClick=${cancel}>取消</button>` : null}
+    ${s.ask === "skip" ? html`<${Asked} name="確認略過" no="取消" sure=${skip.sure} busy=${busy} yes=${press(skip)} cancel=${cancel} />`
+    : asked ? html`<${Asked} name=${n.kind === "refused" ? "確認放行" : `確認${asked.label}`} no="先不要" sure=${asked.sure} busy=${busy} yes=${press(asked)} cancel=${cancel} />`
+    : html`<div class="need-acts" role="group" aria-label="這張卡可以做的事">
+      ${acts.filter((a) => !a.dismiss).map(button)}
+      ${review ? html`<a class="btn" href=${review} target="_blank" rel="noopener">${REVIEW}</a>` : null}
       <button type="button" class="btn" disabled=${busy} onClick=${press(skip)}>${skip.label}</button>
     </div>`}
-    ${s.sending ? html`<div class="need-say" role="status">送出中…</div>` : null}
-    ${s.sent && !s.sending ? html`<div class="need-say" role="status">${s.locked ? `已送出「${s.sent}」` : `已送出「${s.sent}」，辦公室收下了。`}</div>` : null}`;
+    <${Came} s=${s} />`;
 }

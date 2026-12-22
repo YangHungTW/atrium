@@ -30,6 +30,39 @@ export const isGone = (status, error) => status === 400 && /no longer waits for 
 /** What the office says of rules it did not take, by its code (`why` of its answer; RuleError of src/hub/refused.ts). The old page's words (ui/needs.js refusalText). */
 export const NO_RULE = "這張卡沒有可以直接放行的規則。請寫一條規則再送出，例如 Read(//Users/你/資料夾/**)。";
 export const notARule = (typed) => `「${typed}」不是規則的寫法。規則要像 Read(//資料夾/**)、Bash(curl *) 或 WebSearch 這樣寫，一行一條。`;
+/** Said when a plan's team has its conflicts in hand already: the card is about to change to say so. */
+export const RESOLVING = "團隊已經在解這個計畫的衝突了，好了會再出現可以合併的卡。";
+/**
+ * What the office says when it does not land a plan, open its pull request, run its gate again or have its conflicts resolved, by how
+ * it begins (answerNeed of src/hub/needs.ts; landPlan, openPr, cannotPr, rerunGate and resolvePlanConflict of src/hub/hub.ts), and the
+ * same in the user's words: why, and what to do. What the office says in Chinese already (a guard's reasons, a checkout that moved)
+ * and anything not here is quoted as it is.
+ */
+const NOT_LANDED = [
+  [/^its team is resolving conflicts on this plan already|^plan ".*" is already being resolved/s, () => RESOLVING],
+  [/^this plan is already landed|^no pull request: it is already landed/, () => "這個計畫已經合併了，這張卡等一下就會消失。"],
+  [/^this plan is out as a pull request \((.*?)\)|^no pull request: it already is one: (.*)$/s, (m) => `這個計畫已經開成 PR 了（${m[1] ?? m[2]}），要在 GitHub 上合併。`],
+  [/^(no pull request: )?the plan is [a-z_ -]{1,30}; only a finished plan/, () => "這個計畫現在不是做完的狀態，做完才能合併或開 PR。"],
+  [/^this plan has no branch to (land|resolve)/, () => "這個計畫沒有分支，沒有東西可以合併。"],
+  [/^(no pull request: )?the plan's branch .{1,200}? does not exist in /s, () => "計畫的分支不見了，沒有東西可以合併。請負責人把項目的成果整合進分支，再按一次。"],
+  [/^(no pull request: )?the plan's branch .{1,200}? has no change that /s, () => "計畫的分支沒有你的專案資料夾還沒有的改動，沒有東西可以合併。"],
+  [/^no pull request: the repository has no remote called origin/, () => "這個專案沒有設定 origin 遠端，開不了 PR。可以改按「合併」，合併進你的專案資料夾。"],
+  [/^no pull request: a pull request is for a plan in one repository/, () => "這個計畫動到不只一個專案，開不了 PR。請按「合併」。"],
+  [/^no pull request: the project's checkout is on no branch/, () => "你的專案資料夾現在不在任何分支上，開不了 PR。先切到要合併進去的分支，再按一次。"],
+  [/^no pull request: (.*)$/s, (m) => `開不了 PR（${m[1]}）。`],
+  [/^the branch is pushed, but the pull request could not be opened: (.*)$/s, (m) => `分支已經推送了，但 PR 沒有開成（${m[1]}）。確認這台電腦的 gh 已經登入 GitHub，再按一次。`],
+  [/^your checkout of .{1,300}? moved on .{0,40}after the gate passed/s, () => "關卡通過之後，你的專案資料夾又有新的提交，兩邊合在一起還沒有跑過關卡。重跑關卡，通過後就能合併。"],
+  [/^the gate already passed on what would land/, () => "關卡已經在要合併的版本上通過了，不用重跑，可以直接合併。"],
+  [/^this plan has no failed gate to run again/, () => "這個計畫沒有要重跑的關卡。"],
+  [/^the plan's branch .{1,200}? conflicts with the checkout of .{1,300}? in (.*): resolve the conflicts first/s, (m) => `計畫的分支和你的專案資料夾衝突（${m[1]}），要先解衝突。`],
+  [/^plan ".*" does not clash with the checkout: land it instead/s, () => "這個計畫現在沒有衝突了，可以直接合併。"],
+  [/^answer "resolve" to ask the team/, () => "這個計畫和你的專案資料夾衝突，要先按「解衝突」。"],
+  [/^answer "rerun gate" to run the gate/, () => "關卡要先重跑，通過後才能合併。"],
+  [/^answer "land" to merge it here/, () => "這張卡只能合併、改開 PR 或略過。"],
+  [/^unknown plan /, () => "辦公室找不到這個計畫了。"],
+  [/^could not land .{1,200}? in .{1,300}?: (.*)$/s, (m) => `合併沒有成功（${m[1]}）。可以再按一次。`],
+  [/^landing .{1,200}? did not bring its last commit/, () => "合併之後，你的專案資料夾裡沒有計畫最後的提交，所以沒有記成已經合併。用 git log 看一下專案資料夾，再按一次「合併」。"],
+];
 /**
  * Why the office did not take it, in the user's words: by what it answered. Its own words, when it gave any, are quoted and cut.
  * `why`: the code it gave with them, when it gave one.
@@ -40,6 +73,7 @@ export function whyNotTaken(status, error, why) {
   if (why === "not-a-rule") return notARule(said.replace(/^not a tool name: /, ""));
   if (status === 401) return "這個瀏覽器還沒有登入，所以沒有送出。到舊畫面登入後再按一次。";
   if (status === 413 || /request body exceeds/.test(said)) return "太長了，辦公室沒有收下。寫短一點再送。";
+  for (const [begins, say] of NOT_LANDED) { const m = begins.exec(said); if (m) return say(m); }
   return `辦公室沒有收下（${said || `回了 ${status}`}）。可以再按一次。`;
 }
 
@@ -122,9 +156,12 @@ export class NeedStore {
       if (decides(need) && s.ask !== "skip") return void this.#set(id, { ask: "skip", open: null, note: null, why: null });
       return this.#post(id, a.label, "/api/needs/dismiss", { id });
     }
+    // What the office does not take of a plan to land says how the plan stands now: the list is read again, and the card is as the office has it.
+    const again = need.kind === "land";
     const written = a.reason || a.own;
-    if (!written && a.twice && s.ask !== a.label) return void this.#set(id, { ask: a.label, open: null, note: null, why: null, stays: false });
-    if (!written) return this.#post(id, a.label, "/api/needs/answer", { id, text: a.send });
+    // Why the one before was not taken stays where it is while this is asked: were it taken away, what is under the pointer would move between two presses.
+    if (!written && a.twice && s.ask !== a.label) return void this.#set(id, { ask: a.label, open: null, note: null });
+    if (!written) return this.#post(id, a.label, "/api/needs/answer", { id, text: a.send }, again);
     const text = this.draft(id).trim();
     // The first press opens the box (with what was written before, if anything); only a press with the box open sends.
     if (!a.always && s.open?.label !== a.label) return void this.#set(id, { open: { kind: a.reason ? "reason" : "own", label: a.label }, note: a.reason && !text ? NO_REASON : null, ask: null, why: null });
@@ -135,7 +172,7 @@ export class NeedStore {
     return this.#post(id, a.label, "/api/needs/answer", { id, text: a.reason ? `${a.send}${text}` : text });
   }
 
-  async #post(id, label, path, body) {
+  async #post(id, label, path, body, again = false) {
     this.#set(id, { sending: label, why: null, stays: false, note: null, ask: null });
     let r;
     try {
@@ -155,6 +192,7 @@ export class NeedStore {
     const j = await r.json().catch(() => ({}));
     if (isGone(r.status, j?.error)) { this.#set(id, { sending: null, gone: true, open: null }); return void this.reread?.(); }
     this.#set(id, { sending: null, why: whyNotTaken(r.status, j?.error, j?.why), stays: j?.why === "no-rule" || j?.why === "not-a-rule" });
+    if (again) this.reread?.();
   }
 
   /**

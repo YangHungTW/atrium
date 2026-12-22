@@ -131,7 +131,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
  * `desk`: also a request the front desk answered three times since. `stale.now`: whether its code changed on disk since it started.
  * `refused`: also a post (市場) whose holder was refused three commands: one with a folder to read, one with no rule to offer, one whose rules are not enough.
  */
-export async function office(opts: { liveTerm?: boolean; noKai?: boolean; conns?: boolean; google?: boolean; desk?: boolean; stale?: { now: boolean }; refused?: boolean } = {}) {
+export async function office(opts: { liveTerm?: boolean; noKai?: boolean; conns?: boolean; google?: boolean; desk?: boolean; stale?: { now: boolean }; refused?: boolean; gh?: (args: string[], cwd: string) => { ok: boolean; out: string; err: string } } = {}) {
   const dir = tmp("atrium-e2e-"), projects = join(dir, "p"), shop = join(projects, "shop");
   mkdirSync(shop, { recursive: true });
   const g = (...args: string[]) => git(shop, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
@@ -173,7 +173,7 @@ export async function office(opts: { liveTerm?: boolean; noKai?: boolean; conns?
   const uploads = new Uploads({ dir: join(dir, "up"), store });
   const terminals = new Terminals();
   const adapters: Fake[] = [];
-  const hub = new Hub({ store, uploads, projectsRoot: projects, worktreeRoot: join(dir, "wt"), postsRoot: join(dir, "posts"), docsRoot: join(dir, "docs"), hubUrl: "http://x", officeScript: "/dev/null", claudeHome: join(dir, "home"), createAdapter: (p) => { const a = new Fake(p, menuAttach); adapters.push(a); return a; } });
+  const hub = new Hub({ store, uploads, projectsRoot: projects, worktreeRoot: join(dir, "wt"), postsRoot: join(dir, "posts"), docsRoot: join(dir, "docs"), hubUrl: "http://x", officeScript: "/dev/null", claudeHome: join(dir, "home"), ...(opts.gh ? { gh: opts.gh } : {}), createAdapter: (p) => { const a = new Fake(p, menuAttach); adapters.push(a); return a; } });
   await hub.restore();
   hub.saveOffice({ name: "Shop", projects: ["shop"] });
   hub.updateSettings({ language: "zh-TW" });
