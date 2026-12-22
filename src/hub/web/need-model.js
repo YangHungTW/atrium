@@ -147,6 +147,12 @@ export function titleOf(n, now = Date.now()) {
   return title;
 }
 
+/** Who waits in their terminal (a card of kind waiting): their name from the office's title, and their id from the card's; "" where it is not said. */
+export function waiterOf(n) {
+  const title = line(n?.title), id = str(n?.id).slice(0, 400), from = id.indexOf(":"), to = id.lastIndexOf(":");
+  return { name: before(title, " 在終端機裡等你", " waits in its terminal", " 在等你選", " waits for your pick") ?? "", id: n?.kind === "waiting" && to > from ? id.slice(from + 1, to) : "" };
+}
+
 // ---- the card's words ---------------------------------------------------------------------
 
 /** What the office says after "answer this": it means nothing where the answer is a button. Left out only when the sentence before it was. */

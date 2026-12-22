@@ -62,6 +62,7 @@ There is one file for each part of the page:
 | `e2e-desk` | the front desk's box: Enter, an input method, a phone; what waits on you, added for the desk and shown nowhere; an answer to a question, refused from another office, and its card |
 | `e2e-person` | a person's view: the live terminal |
 | `e2e-needs` | 待辦: selecting a card's text, a refused command's card |
+| `e2e-todo` | 待辦 on `/app2` only: answering on a card (a question, a plan, a hand-over, a stuck plan), putting one aside, words half written and a selection while the list is read again, a card dealt with elsewhere, a phone |
 | `e2e-plan` | a plan that clashes with what landed before it |
 | `e2e-connections` | Google's card, a connection restarted |
 | `e2e-settings` | a duty's sandbox |
@@ -82,7 +83,7 @@ node --test test/web-shell.test.ts test/web-board.test.ts test/web-talk.test.ts 
 - **The new page (`/app2`)** has three kinds of test. Its parts are drawn in node and compared as
   HTML (`test/web-shell.test.ts` the frame, `test/web-board.test.ts` 工作中, `test/web-talk.test.ts`
   a person's conversation, `test/web-say.test.ts` the box that speaks to them, `test/web-needs.test.ts`
-  待辦: how a card is read, held to the hub's own `decides()`, and how the list and a card are drawn). `test/e2e-app2.test.ts`,
+  待辦: how a card is read, held to the hub's own `decides()`, how the list and a card are drawn, and what a press on a card does: `need-store.js`, with a window of the test's own). `test/e2e-app2.test.ts`,
   `test/e2e-talk.test.ts` and `test/e2e-say.test.ts` use it in a browser. And a test of what both pages have is written
   `for (const PAGE of PAGES) test(...)` (`PAGES` of `test/e2e.ts`): `npm test` runs it on `/app`
   and on `/app2`, each in its turn (today the columns at each width, in `e2e-app`, and saying

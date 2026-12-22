@@ -1,9 +1,17 @@
 // One thing that waits on the user, as a card: what kind it is, from which office and since when, its
 // title, the office's words (long ones folded until asked for) and, where its buttons are not on this
 // page yet, that it is decided on the old page. Read with need-model.js; every word of the office's or
-// of somebody's is text. Nothing is answered here yet: the buttons come with their own part.
-import { html, useState } from "./lib.js";
-import { gated, decides, textOf, titleOf, line, NAME_MAX } from "./need-model.js";
+// of somebody's is text.
+//
+// Its buttons are need-model.js's actionsOf(); what a press does, and everything that must outlive the
+// list being read again (what is half written, what is on its way, why it was not taken), is
+// need-store.js's. A box's content is the browser's, never React's: drawn again, the card keeps its
+// nodes, so a word being picked in an input method and a selection are not touched.
+import { html, useEffect, useRef, useState } from "./lib.js";
+import { gated, decides, shapeOf, actionsOf, waiterOf, textOf, titleOf, line, NAME_MAX } from "./need-model.js";
+import { UNTOUCHED, GONE } from "./need-store.js";
+import { touchy } from "./keyboard.js";
+import { enterToSend } from "../ui/dom.js";
 
 /** A card's kind, in a word. */
 export const KIND = { plan: "計畫", land: "合併", stuck: "卡住", pr: "PR", question: "提問", waiting: "終端機", referral: "轉交", refused: "被擋下", branch: "分支", setup: "設定", doc: "文件", held: "排隊" };
@@ -45,8 +53,65 @@ export function shortOf(text) {
   return `${lines.slice(0, FOLD_CHARS)}…`;
 }
 
-/** `need`: one card of GET /api/needs. `now`: the time its clock is read at. */
-export function NeedCard({ need: n, now }) {
+/** Where the old page has what this page has not yet: a terminal, the settings. */
+export const OLD_TERMINAL = "/app1#board", OLD_SETTINGS = "/app1#set";
+
+/**
+ * The box of a card: for a reason, or for an answer in the user's own words. Its content is put back from the store when it
+ * appears and kept there at every letter. Enter sends as the box under a conversation does (say.js): never while a word is
+ * being picked, and on a phone Enter is a new line and the button sends.
+ */
+function Write({ need, open, store, busy }) {
+  const box = useRef(null), doing = useRef(null);
+  doing.current = () => store.press(need, actionsOf(need).find((a) => a.label === open.label) ?? {});
+  useEffect(() => {
+    const el = box.current;
+    el.value = store.draft(need.id);
+    enterToSend(el, () => doing.current(), { touch: touchy });
+    el.focus({ preventScroll: true });
+  }, []);
+  const label = open.kind === "reason" ? `${open.label}的原因` : "用自己的話回答";
+  return html`<textarea ref=${box} class="need-box" rows="2" aria-label=${label} placeholder=${open.kind === "reason" ? "寫原因…" : "寫你的回答…"} disabled=${busy} onInput=${(e) => store.keepDraft(need.id, e.currentTarget.value)}></textarea>`;
+}
+
+/**
+ * What can be done on a card: its buttons, the box one of them opens, what waits for a second press, and what came of a press.
+ * Beside what cannot be done here, why and where it can. `s`: the card's state in the store. `on.person({ id })` opens a person's panel.
+ */
+function Acts({ need: n, s, store, on = {} }) {
+  const shape = shapeOf(n), acts = actionsOf(n), busy = !!s.sending || s.locked, who = n.kind === "waiting" ? waiterOf(n) : null, name = who?.name || "對方";
+  const press = (a) => () => store.press(n, a);
+  // Options are somebody's words, one to a line; the office's own answers stand in a row.
+  const column = shape === "question" || shape === "waiting-choice";
+  const button = (a) => {
+    const asked = a.twice && s.ask === a.label, opened = s.open?.label === a.label;
+    return html`<button key=${a.label} type="button" class=${`btn${a.danger ? " danger" : ""}${opened || asked ? " primary" : ""}`} disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} aria-expanded=${a.reason || a.own ? String(opened) : null} onClick=${press(a)}>${asked ? `確定${a.label}？` : opened && a.own ? "送出" : a.label}</button>`;
+  };
+  const skip = acts.find((a) => a.dismiss), any = acts.length || who || shape === "doc" || shape === "setup";
+  if (!any) return null;
+  return html`
+    ${shape === "waiting-terminal" ? html`<p class="need-note" role="note">要在 ${name} 的終端機裡回答。</p>` : null}
+    ${s.open ? html`<${Write} key=${s.open.label} need=${n} open=${s.open} store=${store} busy=${busy} />` : null}
+    ${s.note ? html`<div class="need-say bad" role="alert">${s.note}</div>` : null}
+    ${s.ask === "skip" ? html`<div class="need-acts" role="group" aria-label="確認略過">
+      <button type="button" class="btn primary" disabled=${busy} onClick=${press(skip)}>先不處理，這張卡收起來</button><button type="button" class="btn" disabled=${busy} onClick=${() => store.cancel(n.id)}>取消</button>
+    </div>` : html`<div class=${`need-acts${column ? " col" : ""}`} role="group" aria-label="這張卡可以做的事">
+      ${shape === "doc" ? html`<button type="button" class="btn" disabled=${busy} aria-busy=${s.sending === "打開文件" ? "true" : null} onClick=${() => store.openDoc(n)}>打開文件</button>` : null}
+      ${acts.map(button)}
+      ${s.open || (s.ask && s.ask !== "skip") ? html`<button type="button" class="btn" disabled=${busy} onClick=${() => store.cancel(n.id)}>${s.open ? "取消" : "先不要"}</button>` : null}
+      ${who?.id ? html`<button type="button" class="btn" onClick=${() => on.person?.({ id: who.id })}>看 ${name} 的對話</button>` : null}
+      ${who ? html`<a class="btn" href=${OLD_TERMINAL}>到舊畫面開終端機</a>` : null}
+      ${shape === "setup" ? html`<a class="btn" href=${OLD_SETTINGS}>去設定這間辦公室</a>` : null}
+      ${shape === "held" ? html`<a class="btn" href=${OLD_SETTINGS}>去設定</a>` : null}
+    </div>`}
+    ${s.sending ? html`<div class="need-say" role="status">送出中…</div>` : null}
+    ${s.sent && !s.sending ? html`<div class="need-say" role="status">${s.locked ? `已送出「${s.sent}」` : `已送出「${s.sent}」，辦公室收下了。`}</div>` : null}
+    ${s.why ? html`<div class="need-say bad" role="alert">${s.why}</div>` : null}
+    ${shape === "plan" ? html`<p class="need-how" role="note">要換關卡請到舊畫面。<a href=${OLD_NEEDS}>到舊畫面的待辦</a></p>` : null}`;
+}
+
+/** `need`: one card of GET /api/needs. `now`: the time its clock is read at. `store`: need-store.js's, and `s` this card's state in it; without a store the card is only read. */
+export function NeedCard({ need: n, now, store = null, s = UNTOUCHED, on }) {
   const [open, setOpen] = useState(false);
   const kind = KIND[n.kind] ?? line(n.kind, 20), title = titleOf(n, now) || kind, office = line(n.office, NAME_MAX), since = waited(n.since, now);
   const text = textOf(n), short = shortOf(text), why = n.kind === "referral" ? whyWaited(n.why) : "";
@@ -57,5 +122,6 @@ export function NeedCard({ need: n, now }) {
     ${short !== text ? html`<button type="button" class="btn sm need-more" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}>${open ? "收起" : "看全部"}</button>` : null}
     ${why ? html`<div class="need-why">${why}</div>` : null}
     ${gated(n) ? html`<p class="need-note" role="note">合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。</p><a class="btn need-old" href=${OLD_NEEDS}>到舊畫面處理</a>` : null}
+    ${s.gone ? html`<div class="need-say bad" role="alert">${GONE}</div>` : store && !gated(n) ? html`<${Acts} need=${n} s=${s} store=${store} on=${on} />` : null}
   </article>`;
 }

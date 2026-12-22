@@ -206,3 +206,14 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .need-why { font-size: 12.5px; color: var(--muted); }
 .need-note { margin: 0; align-self: stretch; padding-top: 8px; border-top: 1px dashed var(--line2); font-size: 12.5px; color: var(--text); }
 .need .btn { min-height: var(--tap); white-space: normal; text-align: center; }
+/* What can be done on a card: buttons in a row that wraps (options, which are somebody's words, one to a line), the box one of them opens, and what came of a press right under them. */
+.need-acts { display: flex; flex-wrap: wrap; gap: 8px; align-self: stretch; min-width: 0; }
+.need-acts.col { flex-direction: column; align-items: stretch; }
+.need-acts.col .btn { justify-content: flex-start; text-align: left; padding-top: 8px; padding-bottom: 8px; }
+.need .btn.danger { color: var(--wait); border-color: var(--wait-line); }
+.need .btn.danger.primary { background: var(--wait); border-color: var(--wait); color: #fff; }
+.need-box { align-self: stretch; min-width: 0; min-height: calc(var(--tap) * 1.5); max-height: 30dvh; field-sizing: content; resize: none; padding: 10px 12px; font: inherit; font-size: 16px; line-height: 1.4; color: var(--text); background: var(--card); border: 1px solid var(--line2); border-radius: 8px; }
+.need-box:focus-visible { outline: 2px solid var(--work); outline-offset: 1px; }
+.need-box:disabled { opacity: .55; }
+.need-say, .need-how { margin: 0; font-size: 12.5px; color: var(--muted); } .need-say.bad { color: var(--wait); }
+.need-how a { color: inherit; text-decoration: underline; margin-left: 4px; display: inline-flex; align-items: center; min-height: var(--tap); }

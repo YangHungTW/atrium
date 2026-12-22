@@ -21,8 +21,9 @@ import { NOTHING } from "../src/hub/web/office.js";
 import { MOVED, PARTS, countOf, onTheFloor } from "../src/hub/web/place.js";
 import { Needs } from "../src/hub/web/needs.js";
 import { FOLD_CHARS, FOLD_LINES, KIND, NeedCard, shortOf, waited, whyWaited } from "../src/hub/web/need-card.js";
+import { ANSWER_MAX, GONE, NeedStore, UNTOUCHED, isGone, storeOf, whyNotTaken } from "../src/hub/web/need-store.js";
 // @ts-ignore a page module, plain JavaScript
-import { DECIDE, FIRST_MAX, OPTION_MAX, REJECT, SHAPES, TELL, TITLE_MAX, actionsOf, decides, gated, idOf, line, linkOf, shapeOf, textOf, titleOf } from "../src/hub/web/need-model.js";
+import { DECIDE, FIRST_MAX, OPTION_MAX, REJECT, SHAPES, TELL, TITLE_MAX, actionsOf, decides, gated, idOf, line, linkOf, shapeOf, textOf, titleOf, waiterOf } from "../src/hub/web/need-model.js";
 
 class Fake implements AgentAdapter {
   platform: Platform;
@@ -393,7 +394,7 @@ test("drawn: each of the 23 looks is a card named by its title, with its kind, o
     // Where its buttons are not on this page yet: the note and the way to the old page, the last things on the card and outside what is folded.
     assert.equal(page.endsWith(`${NOTE}</article>`), gated(n), `${shape}: the note`);
     assert.equal(page.includes('role="note"'), gated(n), shape);
-    assert.doesNotMatch(page.replace(/<button type="button" class="btn sm need-more"[^>]*>看全部<\/button>/, ""), /<button|<input|<textarea/, `${shape}: nothing to answer with yet`);
+    assert.doesNotMatch(page.replace(/<button type="button" class="btn sm need-more"[^>]*>看全部<\/button>/, ""), /<button|<input|<textarea/, `${shape}: drawn without a store, a card is only read`);
   }
   // No office named, since when not known: neither is made up. A kind this page does not know: its own name, the office's title.
   assert.equal(card(need("question:1", "question", { title: "Kai 提問", text: "好嗎？", office: "" })),
@@ -457,7 +458,9 @@ test("drawn: the list has 要你決定 above and 讓你知道 below, each with h
   assert.equal(list([null, 7, "x"] as never), '<div class="empty needs-none"><b>沒有要你決定的事</b></div>');
   // All 23 at once.
   const all = list(SAMPLES.map(([, n], i) => ({ ...n, id: `${n.id}#${i}` })));
-  assert.deepEqual([all.match(/<article /g)?.length, all.match(/class="need n-decide"/g)?.length, all.match(/class="need n-tell"/g)?.length, all.match(/role="note"/g)?.length], [23, 17, 6, 9]);
+  assert.deepEqual([all.match(/<article /g)?.length, all.match(/class="need n-decide"/g)?.length, all.match(/class="need n-tell"/g)?.length, all.match(/role="note"/g)?.length], [23, 17, 6, 11]);
+  // The notes: nine cards decided on the old page, the plan's (its gate is changed there) and the one that waits in a terminal.
+  assert.deepEqual([all.match(/合併和放行還沒搬到新畫面/g)?.length, all.match(/要換關卡請到舊畫面。/g)?.length, all.match(/要在 Kai 的終端機裡回答。/g)?.length], [9, 1, 1]);
 });
 
 test("in the frame: the numbers are how many are the user's to decide (2 of 5); 待辦 is drawn at the right, wide, and in its tab on a phone; without needs in MOVED the page says, to the letter, that it is not moved yet", () => {
@@ -504,4 +507,244 @@ test("in the frame: the numbers are how many are the user's to decide (2 of 5); 
   } finally { MOVED.splice(at, 0, "needs"); }
   assert.deepEqual(MOVED, ["board", "talk", "say", "cards", "links", "needs"]);
   assert.deepEqual([PARTS.states, PARTS.gates], ["人的狀態", "放行和合併"]);
+});
+
+// ---- what is done on a card (need-store.js), and its buttons as drawn -------------------------
+
+type Sent = { path: string; body: any };
+/** A window of the test's own: what the page asks is kept, and answered as `answer` says (a status and what the office said, or a throw). */
+function win(answer: (path: string) => { status: number; body?: object } | Promise<{ status: number; body?: object }> = () => ({ status: 200, body: { ok: true } })) {
+  const sent: Sent[] = [], tabs: { location: string; closed: boolean; close(): void }[] = [];
+  const w = {
+    sent, tabs, popups: true,
+    fetch: async (path: string, init: { body?: string } = {}) => {
+      sent.push({ path, body: init.body ? JSON.parse(init.body) : undefined });
+      const a = await answer(path);
+      return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => a.body ?? {} };
+    },
+    open: () => { if (!w.popups) return null; const tab = { location: "about:blank", closed: false, close() { tab.closed = true; } }; tabs.push(tab); return tab; },
+  };
+  return w;
+}
+const sample = (shape: string) => SAMPLES.find(([s]) => s === shape)![1];
+const act = (n: Need, label: string) => actionsOf(n).find((a: { label: string }) => a.label === label)!;
+const acting = (n: object, store: InstanceType<typeof NeedStore>) => markup(html`<${NeedCard} need=${n} now=${NOW} store=${store} s=${store.of((n as Need).id)} />`);
+/** The words of a card's buttons and links, in order; a disabled one in round brackets. */
+const pressable = (page: string) => [...page.matchAll(/<(button|a)\b([^>]*)>([^<]*)<\/\1>/g)].filter((m) => !/need-more/.test(m[2])).map((m) => (/ disabled=""/.test(m[2]) ? `(${m[3]})` : m[3]));
+
+test("buttons as drawn: each look's, in the glossary's words; what cannot be done here says why and where; a card that only tells and has nothing to press has no row of buttons", () => {
+  const store = new NeedStore(win());
+  const drawn = Object.fromEntries(SAMPLES.map(([shape, n]) => [shape, pressable(acting(n, store))]));
+  assert.deepEqual(drawn, {
+    "plan": ["核准", "退回", "略過", "到舊畫面的待辦"],
+    "stuck": ["重跑關卡", "取消計畫", "用自己的話"],
+    "question": ["CSV", "JSON", "用自己的話"],
+    "waiting-choice": ["Yes", "No", "看 Kai 的對話", "到舊畫面開終端機"],
+    "waiting-terminal": ["看 Kai 的對話", "到舊畫面開終端機"],
+    "referral": ["同意轉交", "不轉交"],
+    "doc": ["打開文件", "看過了"],
+    "setup": ["去設定這間辦公室"],
+    "held": ["知道了", "去設定"],
+    "land-empty": ["知道了"],
+    "land-resolving": [], "branch-resolving": [], "branch-judging": [], "branch-verifying": [],
+    "land-ready": ["到舊畫面處理"], "land-outdated": ["到舊畫面處理"], "land-clash": ["到舊畫面處理"], "pr-ready": ["到舊畫面處理"], "pr-stuck": ["到舊畫面處理"], "refused": ["到舊畫面處理"],
+    "branch-ready": ["到舊畫面處理"], "branch-failed": ["到舊畫面處理"], "branch-clash": ["到舊畫面處理"],
+  });
+  for (const shape of ["land-resolving", "branch-resolving", "branch-judging", "branch-verifying"]) assert.doesNotMatch(acting(sample(shape), store), /need-acts|<button/, shape);
+  // Options are one to a line; the office's own answers in a row. Where each link leads.
+  assert.match(acting(sample("question"), store), /<div class="need-acts col" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">CSV<\/button>/);
+  assert.match(acting(sample("plan"), store), /<div class="need-acts" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">核准<\/button><button type="button" class="btn" aria-expanded="false">退回<\/button><button type="button" class="btn">略過<\/button><\/div><p class="need-how" role="note">要換關卡請到舊畫面。<a href="\/app1#needs">到舊畫面的待辦<\/a><\/p><\/article>$/);
+  assert.match(acting(sample("stuck"), store), /<button type="button" class="btn danger">取消計畫<\/button><button type="button" class="btn" aria-expanded="false">用自己的話<\/button>/);
+  assert.match(acting(sample("waiting-terminal"), store), /<p class="need-note" role="note">要在 Kai 的終端機裡回答。<\/p><div class="need-acts" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">看 Kai 的對話<\/button><a class="btn" href="\/app1#board">到舊畫面開終端機<\/a><\/div><\/article>$/);
+  assert.match(acting(sample("setup"), store), /<a class="btn" href="\/app1#set">去設定這間辦公室<\/a><\/div><\/article>$/);
+  assert.match(acting(sample("held"), store), /<button type="button" class="btn">知道了<\/button><a class="btn" href="\/app1#set">去設定<\/a><\/div><\/article>$/);
+  assert.deepEqual([waiterOf(sample("waiting-terminal")), waiterOf(sample("waiting-choice")).name, waiterOf(need("waiting:e-1:5", "waiting", { title: "別的" })), waiterOf(sample("plan"))],
+    [{ name: "Kai", id: "e-kai" }, "Kai", { name: "", id: "e-1" }, { name: "", id: "" }]);
+  // Nobody named: the note and the button still read as a sentence.
+  assert.match(acting(need("waiting:e-1:5", "waiting", { title: "別的" }), store), /要在 對方 的終端機裡回答。.*看 對方 的對話/);
+});
+
+test("a press: an answer goes to /api/needs/answer once, with the card's id; while it is on its way nothing else is taken; taken, the list is read again and the card can be pressed again only if it is still there", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; }), w = win(async () => { await held; return { status: 200, body: { ok: true } }; }), store = new NeedStore(w), n = sample("plan");
+  let reread = 0;
+  store.reread = () => { reread++; };
+  assert.equal(store.of(n.id), UNTOUCHED);
+  const going = store.press(n, act(n, "核准"));
+  assert.deepEqual([store.of(n.id).sending, w.sent], ["核准", [{ path: "/api/needs/answer", body: { id: n.id, text: "approve" } }]]);
+  // On its way: every button is off and keeps its word; pressed again (this one or another), nothing more is sent.
+  assert.deepEqual(pressable(acting(n, store)), ["(核准)", "(退回)", "(略過)", "到舊畫面的待辦"]);
+  assert.match(acting(n, store), /<button type="button" class="btn" disabled="" aria-busy="true">核准<\/button>.*<div class="need-say" role="status">送出中…<\/div>/);
+  for (const label of ["核准", "退回", "略過"]) assert.equal(store.press(n, act(n, label)), undefined);
+  assert.equal(w.sent.length, 1);
+  release(); await going;
+  assert.deepEqual([store.of(n.id).sending, store.of(n.id).sent, store.of(n.id).locked, reread, w.sent.length], [null, "核准", true, 1, 1]);
+  assert.match(acting(n, store), /<div class="need-say" role="status">已送出「核准」<\/div>/);
+  assert.equal(store.press(n, act(n, "核准")), undefined, "not again before the list is read");
+  // The list read again without the card: nothing is kept of it. With it still there (a stuck plan after its gate is run again): pressable again, and said so.
+  store.seen([]);
+  assert.equal(store.of(n.id), UNTOUCHED);
+  const stuck = sample("stuck"), s2 = new NeedStore(win());
+  await s2.press(stuck, act(stuck, "重跑關卡"));
+  s2.seen([stuck.id]);
+  assert.deepEqual([s2.of(stuck.id).locked, s2.of(stuck.id).sent], [false, "重跑關卡"]);
+  assert.deepEqual(pressable(acting(stuck, s2)), ["重跑關卡", "取消計畫", "用自己的話"]);
+  assert.match(acting(stuck, s2), /已送出「重跑關卡」，辦公室收下了。/);
+  // Each plain answer sends the office's own word.
+  for (const [shape, label, text] of [["referral", "同意轉交", "approve"], ["doc", "看過了", "seen"], ["question", "JSON", "JSON"], ["waiting-choice", "No", "No"]] as const) {
+    const w3 = win(), s3 = new NeedStore(w3), c = sample(shape);
+    await s3.press(c, act(c, label));
+    assert.deepEqual(w3.sent, [{ path: "/api/needs/answer", body: { id: c.id, text } }], shape);
+  }
+});
+
+test("a reason: 退回 and 不轉交 open a box and say 要寫原因 until something is written, then send it after \"reject: \"; in one's own words: the box, then what was written as it is", async () => {
+  for (const [shape, label] of [["plan", "退回"], ["referral", "不轉交"]] as const) {
+    const w = win(), store = new NeedStore(w), n = sample(shape), a = act(n, label);
+    assert.equal(store.press(n, a), undefined);
+    assert.deepEqual([store.of(n.id).open, store.of(n.id).note, w.sent.length], [{ kind: "reason", label }, "要寫原因", 0]);
+    assert.match(acting(n, store), new RegExp(`<textarea class="need-box" rows="2" aria-label="${label}的原因" placeholder="寫原因…"></textarea><div class="need-say bad" role="alert">要寫原因</div>`));
+    assert.ok(pressable(acting(n, store)).includes("取消"));
+    // Pressed again with nothing written, or only spaces: still not sent.
+    store.keepDraft(n.id, "   ");
+    assert.equal(store.press(n, a), undefined);
+    assert.deepEqual([store.of(n.id).note, w.sent.length], ["要寫原因", 0]);
+    store.keepDraft(n.id, " 好 ");
+    assert.equal(store.of(n.id).note, null, "the note goes once there are words");
+    await store.press(n, a);
+    // "好" alone would be read as a yes by the office: after "reject: " it is the reason.
+    assert.deepEqual(w.sent, [{ path: "/api/needs/answer", body: { id: n.id, text: "reject: 好" } }]);
+    assert.deepEqual([store.draft(n.id), store.of(n.id).open], ["", null]);
+  }
+  const w = win(), store = new NeedStore(w), q = sample("question"), own = act(q, "用自己的話");
+  store.press(q, own);
+  assert.deepEqual([store.of(q.id).open, store.of(q.id).note], [{ kind: "own", label: "用自己的話" }, null]);
+  assert.match(acting(q, store), /<textarea class="need-box" rows="2" aria-label="用自己的話回答" placeholder="寫你的回答…"><\/textarea>.*<button type="button" class="btn primary" aria-expanded="true">送出<\/button><button type="button" class="btn">取消<\/button>/);
+  store.press(q, own);
+  assert.deepEqual([store.of(q.id).note, w.sent.length], ["還沒有寫字", 0]);
+  store.keepDraft(q.id, "兩種都要\n先 CSV");
+  // Closed and opened again, on this box or after another button: what was written is still there, and is not sent by the press that opens it.
+  store.cancel(q.id);
+  assert.deepEqual([store.of(q.id).open, store.draft(q.id)], [null, "兩種都要\n先 CSV"]);
+  store.press(q, own);
+  assert.equal(w.sent.length, 0);
+  await store.press(q, own);
+  assert.deepEqual(w.sent, [{ path: "/api/needs/answer", body: { id: q.id, text: "兩種都要\n先 CSV" } }]);
+  // Too long: said, kept, not sent.
+  const w2 = win(), s2 = new NeedStore(w2);
+  s2.press(q, own); s2.keepDraft(q.id, "x".repeat(ANSWER_MAX + 1)); s2.press(q, own);
+  assert.deepEqual([s2.of(q.id).note, w2.sent.length, s2.draft(q.id).length], ["太長了：最多 20,000 字，現在有 20,001 字。", 0, ANSWER_MAX + 1]);
+});
+
+test("a second press: 取消計畫 becomes 確定取消計畫？ and is sent on the next; 略過 asks once and goes to /api/needs/dismiss; 知道了 puts aside at once", async () => {
+  const w = win(), store = new NeedStore(w), stuck = sample("stuck"), cancel = act(stuck, "取消計畫");
+  assert.equal(store.press(stuck, cancel), undefined);
+  assert.deepEqual([store.of(stuck.id).ask, w.sent.length], ["取消計畫", 0]);
+  assert.deepEqual(pressable(acting(stuck, store)), ["重跑關卡", "確定取消計畫？", "用自己的話", "先不要"]);
+  assert.match(acting(stuck, store), /<button type="button" class="btn danger primary">確定取消計畫？<\/button>/);
+  store.cancel(stuck.id);
+  assert.deepEqual([store.of(stuck.id).ask, pressable(acting(stuck, store))], [null, ["重跑關卡", "取消計畫", "用自己的話"]]);
+  store.press(stuck, cancel);
+  await store.press(stuck, cancel);
+  assert.deepEqual(w.sent, [{ path: "/api/needs/answer", body: { id: stuck.id, text: "cancel plan" } }]);
+
+  const w2 = win(), s2 = new NeedStore(w2), plan = sample("plan"), skip = act(plan, "略過");
+  assert.equal(s2.press(plan, skip), undefined);
+  assert.deepEqual([s2.of(plan.id).ask, w2.sent.length], ["skip", 0]);
+  assert.match(acting(plan, s2), /<div class="need-acts" role="group" aria-label="確認略過"><button type="button" class="btn primary">先不處理，這張卡收起來<\/button><button type="button" class="btn">取消<\/button><\/div>/);
+  assert.deepEqual(pressable(acting(plan, s2)), ["先不處理，這張卡收起來", "取消", "到舊畫面的待辦"]);
+  s2.cancel(plan.id);
+  assert.deepEqual(pressable(acting(plan, s2)), ["核准", "退回", "略過", "到舊畫面的待辦"]);
+  s2.press(plan, skip);
+  await s2.press(plan, skip);
+  assert.deepEqual(w2.sent, [{ path: "/api/needs/dismiss", body: { id: plan.id } }]);
+  // What only tells is put aside at the first press.
+  for (const shape of ["held", "land-empty"]) {
+    const w3 = win(), s3 = new NeedStore(w3), n = sample(shape);
+    await s3.press(n, act(n, "知道了"));
+    assert.deepEqual(w3.sent, [{ path: "/api/needs/dismiss", body: { id: n.id } }], shape);
+  }
+});
+
+test("not taken: why stays on the card with what was written; a card dealt with elsewhere says so, has no button and is not sent again; no answer in time is not said to have failed", async () => {
+  const q = sample("question"), own = act(q, "用自己的話");
+  // The office's own words for a card that no longer waits (measured against a real hub in test/e2e-todo.test.ts): 400 and this sentence.
+  assert.deepEqual([isGone(400, "that no longer waits for an answer"), isGone(400, "answer \"merge\" to merge the pull request"), isGone(500, "that no longer waits for an answer")], [true, false, false]);
+  const gone = win(() => ({ status: 400, body: { error: "that no longer waits for an answer" } })), s1 = new NeedStore(gone);
+  let reread = 0;
+  s1.reread = () => { reread++; };
+  await s1.press(q, act(q, "CSV"));
+  assert.deepEqual([s1.of(q.id).gone, s1.of(q.id).why, reread], [true, null, 1]);
+  assert.match(acting(q, s1), /<div class="need-say bad" role="alert">這張卡已經在別處處理掉了<\/div><\/article>$/);
+  assert.equal(GONE, "這張卡已經在別處處理掉了");
+  assert.deepEqual(pressable(acting(q, s1)), []);
+  assert.equal(s1.press(q, act(q, "CSV")), undefined);
+  assert.equal(gone.sent.length, 1);
+  s1.seen([]);
+  assert.equal(s1.of(q.id), UNTOUCHED);
+
+  // Refused for another reason: said in Chinese with the office's words quoted, the box and its words as they were, and it can be pressed again.
+  let status = 400;
+  const no = win(() => (status === 200 ? { status } : { status, body: { error: "answer it in the agent's own terminal" } })), s2 = new NeedStore(no);
+  s2.press(q, own); s2.keepDraft(q.id, "用 CSV");
+  await s2.press(q, own);
+  assert.deepEqual([s2.of(q.id).why, s2.of(q.id).open, s2.draft(q.id), s2.of(q.id).sending], ["辦公室沒有收下（answer it in the agent's own terminal）。可以再按一次。", { kind: "own", label: "用自己的話" }, "用 CSV", null]);
+  assert.match(acting(q, s2), /<div class="need-say bad" role="alert">辦公室沒有收下（answer it in the agent&#x27;s own terminal）。可以再按一次。<\/div>/);
+  status = 200;
+  await s2.press(q, own);
+  assert.deepEqual([no.sent.length, s2.of(q.id).why, s2.of(q.id).sent], [2, null, "用自己的話"]);
+  assert.deepEqual([whyNotTaken(401, "sign in"), whyNotTaken(413, ""), whyNotTaken(500, ""), whyNotTaken(400, "x".repeat(900)).length],
+    ["這個瀏覽器還沒有登入，所以沒有送出。到舊畫面登入後再按一次。", "太長了，辦公室沒有收下。寫短一點再送。", "辦公室沒有收下（回了 500）。可以再按一次。", 300 + "辦公室沒有收下（）。可以再按一次。".length]);
+
+  // The hub not reached: said, nothing kept as sent. No answer in 20 s: it may have been taken, so the list is read again and nothing is sent by itself.
+  const down = { fetch: async () => { throw new TypeError("fetch failed"); } }, s3 = new NeedStore(down);
+  await s3.press(q, act(q, "CSV"));
+  assert.deepEqual([s3.of(q.id).why, s3.of(q.id).sending, s3.of(q.id).sent], ["連不到 Atrium，沒有送出。連上後再按一次。", null, null]);
+  const slow = { fetch: async () => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); } }, s4 = new NeedStore(slow);
+  let again = 0;
+  s4.reread = () => { again++; };
+  await s4.press(q, act(q, "CSV"));
+  assert.deepEqual([s4.of(q.id).why, again], ["Atrium 20 秒沒有回應，不確定有沒有收下。等清單更新：這張卡還在的話再按一次。", 1]);
+});
+
+test("a document: 打開文件 asks the office for its address and opens it in a tab of its own; not found, or no tab allowed, is said on the card", async () => {
+  const doc = sample("doc");
+  const w = win((path) => ({ status: 200, body: { url: "/doc/k1/atrium/glossary.html", comments: [] } })), store = new NeedStore(w);
+  let reread = 0;
+  store.reread = () => { reread++; };
+  await store.openDoc(doc);
+  assert.deepEqual([w.sent, w.tabs.map((t) => [t.location, t.closed]), reread, store.of(doc.id).why], [[{ path: "/api/docs/open?root=%2Fdocs&path=atrium%2Fglossary.html", body: undefined }], [["/doc/k1/atrium/glossary.html", false]], 1, null]);
+  const lost = win(() => ({ status: 404, body: { error: "no such document: look again" } })), s2 = new NeedStore(lost);
+  await s2.openDoc(doc);
+  assert.deepEqual([s2.of(doc.id).why, lost.tabs.map((t) => t.closed), s2.of(doc.id).sending], ["辦公室找不到這份文件：可能被搬走或刪掉了。", [true], null]);
+  // An address that is not a document's is not gone to.
+  const odd = win(() => ({ status: 200, body: { url: "https://elsewhere.example/" } })), s3 = new NeedStore(odd);
+  await s3.openDoc(doc);
+  assert.deepEqual([odd.tabs.map((t) => [t.location, t.closed]), /^辦公室沒有收下/.test(s3.of(doc.id).why)], [[["about:blank", true]], true]);
+  const blocked = win(); blocked.popups = false;
+  const s4 = new NeedStore(blocked);
+  await s4.openDoc(doc);
+  assert.deepEqual([s4.of(doc.id).why, blocked.sent.length], ["瀏覽器沒有讓這一頁開新分頁。允許這個網站開新視窗後再按一次。", 0]);
+});
+
+test("the page has one store, and what is kept outlives the list: drawn again from another list, a card has its box, its words and its second press as they were", () => {
+  const a = {}, b = {};
+  assert.equal(storeOf(a), storeOf(a));
+  assert.notEqual(storeOf(a), storeOf(b));
+  const store = new NeedStore(win()), plan = sample("plan"), q = sample("question"), stuck = sample("stuck");
+  store.press(plan, act(plan, "退回")); store.keepDraft(plan.id, "拆成兩個");
+  store.press(stuck, act(stuck, "取消計畫"));
+  const draw = (needs: object[]) => markup(html`<${Needs} office=${read(needs)} now=${NOW} store=${store} />`);
+  const first = draw([plan, q, stuck]);
+  // Another card changed, one was added, the order is another, and the clock moved: the two that were touched are as they were.
+  const next = markup(html`<${Needs} office=${read([{ ...q, text: "換了一個問題？", options: ["A"] }, stuck, sample("held"), plan])} now=${NOW + 61_000} store=${store} />`);
+  for (const page of [first, next]) {
+    assert.match(page, /aria-label="退回的原因" placeholder="寫原因…"><\/textarea>/);
+    assert.match(page, /確定取消計畫？/);
+  }
+  assert.deepEqual([store.draft(plan.id), store.of(plan.id).open, store.of(stuck.id).ask], ["拆成兩個", { kind: "reason", label: "退回" }, "取消計畫"]);
+  // Read again without the plan: what was kept of it goes; the stuck plan's second press still waits.
+  store.seen([q.id, stuck.id]);
+  assert.deepEqual([store.draft(plan.id), store.of(plan.id), store.of(stuck.id).ask], ["", UNTOUCHED, "取消計畫"]);
+  assert.match(draw([q, stuck]), /確定取消計畫？/);
 });
