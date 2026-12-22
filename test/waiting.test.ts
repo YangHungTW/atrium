@@ -86,6 +86,11 @@ test("each kind of thing that is the user's to decide has its line: kind, number
     need("held:e-kai:t1:limit", "held", { since: NOW - 40 * MIN }), need(`land:${P}`, "land", { since: NOW }), need("branch:/w\nb1", "branch", { branch: { root: "/w", branch: "b1" } }),
     need("branch:/w\nb2", "branch", { options: ["land anyway", "judge"], branch: { root: "/w", branch: "b2" } }), need("branch:/w\nb3", "branch", { options: ["land anyway", "recheck", "judge", "delete branch"], branch: { root: "/w", branch: "b3" } }),
   ];
+  // A stuck plan its manager is putting right tells too (its title begins so, in either language); one that is the user's to decide, or titled any other way, is listed.
+  const theirs = [need(`stuck:${P}:1`, "stuck", { title: "卡住，等負責人處理：結帳頁改版", options: ["cancel plan"] }), need(`stuck:${P}:2`, "stuck", { title: "Stuck, with its manager: 結帳頁改版", options: ["cancel plan"] })];
+  for (const n of theirs) assert.equal(decides(n), false, n.title);
+  assert.deepEqual(waitingList(theirs, FROM, NOW), { items: [], more: 0, lines: [] });
+  for (const title of ["卡住，等你決定：結帳頁改版", "Stuck, yours to decide: 結帳頁改版", "卡住：結帳頁改版", "Stuck: 結帳頁改版", "", "結帳頁改版 卡住，等負責人處理："]) assert.equal(decides(need(`stuck:${P}:3`, "stuck", { title, options: ["cancel plan"] })), true, title);
   for (const n of told) assert.equal(decides(n), false, n.id);
   assert.deepEqual(waitingList(told, FROM, NOW), { items: [], more: 0, lines: [] });
   assert.deepEqual(waitingList([...told, ASK, ...told], FROM, NOW).items.map((i) => i.id), [ASK.id]);

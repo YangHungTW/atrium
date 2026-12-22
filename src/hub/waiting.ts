@@ -5,7 +5,7 @@
 // them something. Each thing is one line, of a few fields, short: a name or a title cannot make it
 // two lines, nor a line that looks like a message's beginning or a heading.
 import { createHash } from "node:crypto";
-import { needs, type Need } from "./needs.ts";
+import { STUCK_MANAGER, needs, type Need } from "./needs.ts";
 import type { Hub } from "./hub.ts";
 import { WAITING_HEAD } from "./talk.ts";
 
@@ -47,6 +47,8 @@ export interface WaitingList {
 /** Whether a need stays where it is until the user acts on it; not one that only tells them (work held back by their own limits, a card with nothing to press while its team is at it). */
 export function decides(n: Need): boolean {
   if (n.kind === "held") return false;
+  // A stuck plan its manager is putting right (so its title begins): told, not asked.
+  if (n.kind === "stuck") return !STUCK_MANAGER.some((h) => n.title.startsWith(h));
   // Nothing to land, or its conflicts being resolved: no button.
   if (n.kind === "land") return n.options.length > 0;
   // Being resolved or judged (no button), or being verified (it changes by itself; only "land anyway" is offered).

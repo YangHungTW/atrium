@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
-import { answerNeed, inQuiet, needs, pending, pendingView, reminder, Reminders, type Need } from "../src/hub/needs.ts";
+import { STUCK_MANAGER, STUCK_YOURS, answerNeed, inQuiet, needs, pending, pendingView, reminder, Reminders, stuckCard, stuckWithManager, type Need } from "../src/hub/needs.ts";
+import { decides } from "../src/hub/waiting.ts";
 import { defaultSettings, loadSettings, mergeSettings } from "../src/hub/settings.ts";
-import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
+import type { AgentAdapter, AgentEvent, Plan, Platform } from "../src/core/types.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -315,4 +316,60 @@ test("land card priority: nothingToLand > resolving > conflicts > gateOutdated >
   card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
   assert.deepEqual(card.options, []);
   assert.match(card.title, /^沒有東西可以合併：/);
+});
+
+// ---- a stuck plan: its manager's to put right, or the user's to decide -------------------------
+
+test("a stuck plan is its manager's while they are at it after an item failed; in every other case, and where it cannot be told, it is the user's to decide", () => {
+  const m = { id: "m1" };
+  const p = (over: Partial<Plan> = {}) => ({ id: "p1", title: "Notes", proposedBy: "m1", status: "blocked", createdAt: 0, updatedAt: 0, items: [{ id: "a", to: "Kai", title: "a", body: "", dependsOn: [], kind: "work", status: "failed", summary: "broke" }], ...over }) as Plan;
+  const task = (over: object) => ({ assigneeId: "w1", createdBy: "user", status: "running" as const, ...over });
+  const theirs = task({ assigneeId: "m1", createdBy: "hub" }), fix = task({ createdBy: "m1" });
+  // The manager reads the report (a task of theirs runs or waits), or a fix they gave out by hand is being done.
+  assert.equal(stuckWithManager(p(), m, [theirs], []), true);
+  assert.equal(stuckWithManager(p(), m, [{ ...theirs, status: "queued" }], []), true);
+  assert.equal(stuckWithManager(p(), m, [fix], []), true);
+  // The user's: the gate failed; nobody leads; the manager asked the user; the manager was told and stopped; only other plans' items of theirs run; no item failed (it cannot be told why it stopped).
+  const gate = { status: "failed", command: "npm test", startedAt: 0, results: [] } as Plan["gateRun"];
+  assert.equal(stuckWithManager(p({ gateRun: gate }), m, [theirs], []), false, "gate failed");
+  assert.equal(stuckWithManager(p(), undefined, [theirs], []), false, "no manager");
+  assert.equal(stuckWithManager(p(), m, [theirs], [{ employeeId: "m1" }]), false, "the manager asked the user");
+  assert.equal(stuckWithManager(p(), m, [theirs], [{ employeeId: "m1", forManager: true }, { employeeId: "w1" }]), true, "somebody else's question, or one for the manager, changes nothing");
+  assert.equal(stuckWithManager(p(), m, [], []), false, "told, and stopped");
+  assert.equal(stuckWithManager(p(), m, [{ ...theirs, status: "done" }, { ...fix, status: "failed" }], []), false, "what is over is not being at it");
+  assert.equal(stuckWithManager(p(), m, [task({ createdBy: "m1", planId: "p2" })], []), false, "an item of another plan of theirs");
+  assert.equal(stuckWithManager(p({ items: [{ ...p().items[0], status: "blocked" }] }), m, [theirs], []), false, "no item failed");
+
+  // The card says which in its first sentence, in both languages; the two begin differently.
+  assert.match(stuckCard(p(), true, true), /^Atrium：計畫「Notes」卡住了，等負責人處理；/);
+  assert.match(stuckCard(p(), true), /^Atrium：計畫「Notes」卡住了，等你決定；/);
+  assert.match(stuckCard(p(), false, true), /^Atrium: plan "Notes" is stuck and with its manager;/);
+  assert.match(stuckCard(p(), false), /^Atrium: plan "Notes" is stuck and yours to decide;/);
+  for (const zh of [true, false]) assert.match(stuckCard(p(), zh, true), /• a（Kai）失敗：broke|• a \(Kai\) failed: broke/);
+});
+
+test("in the office: the stuck plan's card is titled 等你決定 and counts while nobody is at it; 等負責人處理 and only told while its manager works on it; 等你決定 again once they ask the user", async () => {
+  const { hub, m } = await office();
+  hub.updateSettings({ language: "zh-TW" });
+  hub.submitPlan(m!.id, "Notes", ITEMS);
+  await answerNeed(hub, needs(hub)[0].id, "approve");
+  // (The plan as the hub holds it: stopped, its item failed.)
+  const plan = hub.snapshot().plans[0];
+  Object.assign(plan.items[0], { status: "failed", summary: "broke" });
+  plan.status = "blocked";
+  const card = () => needs(hub).find((n) => n.kind === "stuck")!;
+  const looks = () => { const n = card(); return [n.title, decides(n), n.options, n.text.split("\n")[0]]; };
+  // Its manager has nothing running: nobody is at it.
+  for (const t of hub.snapshot().tasks) if (t.assigneeId === m!.id) t.status = "done";
+  assert.deepEqual(looks(), ["卡住，等你決定：Notes", true, ["cancel plan"], "Atrium：計畫「Notes」卡住了，等你決定；目前什麼都不能合併。"]);
+  // The manager is given the report and works on it.
+  hub.assign({ assigneeId: m!.id, title: "Plan stuck: Notes", body: "…", createdBy: "hub" });
+  assert.deepEqual(looks(), ["卡住，等負責人處理：Notes", false, ["cancel plan"], "Atrium：計畫「Notes」卡住了，等負責人處理；目前什麼都不能合併。"]);
+  assert.ok(STUCK_MANAGER.some((h) => card().title.startsWith(h)) && !STUCK_YOURS.some((h) => card().title.startsWith(h)));
+  // They ask the user: the user's again.
+  hub.askManager(m!.id, "Cancel it, or try another way?");
+  assert.deepEqual(looks().slice(0, 2), ["卡住，等你決定：Notes", true]);
+  // In English.
+  hub.updateSettings({ language: "en" });
+  assert.equal(card().title, "Stuck, yours to decide: Notes");
 });

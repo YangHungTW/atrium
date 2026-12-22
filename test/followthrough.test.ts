@@ -75,7 +75,7 @@ test("a stuck plan is shown to the user, who can run its gate again or cancel it
   work();
   await until(() => p.status === "blocked");
   const n = needs(hub).find((x) => x.kind === "stuck")!;
-  assert.match(n.title, /Stuck: Notes/);
+  assert.equal(n.title, "Stuck, yours to decide: Notes", "its gate failed: whether it goes on is the user's");
   assert.match(n.text, /The gate `test -f GATE\.ok` failed/);
   assert.deepEqual(n.options, ["rerun gate", "cancel plan"]);
   assert.equal(n.review, `/review/${p.id}`);

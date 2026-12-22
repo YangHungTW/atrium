@@ -12,7 +12,7 @@ import { MOVED } from "./place.js";
 export const DECIDE = ["plan", "land-ready", "land-outdated", "land-clash", "stuck", "pr-ready", "pr-stuck", "question", "waiting-choice", "waiting-terminal",
   "referral", "refused", "branch-ready", "branch-failed", "branch-clash", "setup", "doc"];
 /** The looks of one that only tells: it goes on by itself, or there is nothing to do about it now. */
-export const TELL = ["land-empty", "land-resolving", "branch-resolving", "branch-judging", "branch-verifying", "held"];
+export const TELL = ["land-empty", "land-resolving", "branch-resolving", "branch-judging", "branch-verifying", "held", "stuck-manager"];
 export const SHAPES = [...DECIDE, ...TELL];
 
 /** How much of a title, a name or a button's word is looked at and shown. */
@@ -32,12 +32,16 @@ export function line(s, max = TITLE_MAX) {
 export function decides(n) {
   const options = optionsOf(n);
   if (n?.kind === "held") return false;
+  if (n?.kind === "stuck") return !withManager(n);
   if (n?.kind === "land") return options.length > 0;
   if (n?.kind === "branch") return options.some((o) => o === "land" || o === "send back" || o === "resolve");
   return true;
 }
 
 const begins = (title, ...heads) => heads.some((h) => title.startsWith(h));
+/** How the office begins the title of a stuck plan that its manager is putting right (STUCK_MANAGER of src/hub/needs.ts), and of one that is the user's to decide. */
+const STUCK_MANAGER = ["卡住，等負責人處理：", "Stuck, with its manager: "], STUCK_YOURS = ["卡住，等你決定：", "Stuck, yours to decide: "];
+const withManager = (n) => begins(str(n?.title).slice(0, 40), ...STUCK_MANAGER);
 
 /**
  * Which look the card has, one of SHAPES; null for a kind this page does not know. Told from its kind, the answers it
@@ -46,7 +50,8 @@ const begins = (title, ...heads) => heads.some((h) => title.startsWith(h));
 export function shapeOf(n) {
   const kind = n?.kind, options = optionsOf(n), has = (o) => options.includes(o), title = str(n?.title).slice(0, 40);
   switch (kind) {
-    case "plan": case "stuck": case "question": case "referral": case "refused": case "setup": case "doc": case "held": return kind;
+    case "stuck": return withManager(n) ? "stuck-manager" : "stuck";
+    case "plan": case "question": case "referral": case "refused": case "setup": case "doc": case "held": return kind;
     case "waiting": return options.length ? "waiting-choice" : "waiting-terminal";
     case "pr": {
       const id = str(n.id).slice(-40);
@@ -135,7 +140,12 @@ export function titleOf(n, now = Date.now()) {
     case "land-clash": if ((rest = after(title, "合併不了計畫：", "Cannot land plan: ")) !== null) return `合併不了，和你的專案資料夾衝突：${rest}`; break;
     case "land-empty": if ((rest = after(title, "沒有東西可以合併：", "Nothing to land: ")) !== null) return `計畫做完了，沒有改動要合併：${rest}`; break;
     case "land-resolving": if ((rest = after(title, "解衝突中：", "Resolving: ")) !== null) return `團隊正在解衝突：${rest}`; break;
-    case "stuck": if ((rest = after(title, "卡住：", "Stuck: ")) !== null) return `計畫卡住：${rest}`; break;
+    // (An office not restarted yet says only "卡住：": it is the user's to decide, as it was.)
+    case "stuck":
+      if ((rest = after(title, ...STUCK_YOURS)) !== null) return `計畫卡住，等你決定：${rest}`;
+      if ((rest = after(title, "卡住：", "Stuck: ")) !== null) return `計畫卡住：${rest}`;
+      break;
+    case "stuck-manager": if ((rest = after(title, ...STUCK_MANAGER)) !== null) return `計畫卡住，等負責人處理：${rest}`; break;
     case "pr-ready": if ((rest = after(title, "合併 PR：", "Merge pull request: ")) !== null) return `PR 可以合併：${rest}`; break;
     case "pr-stuck": if ((rest = after(title, "PR 需要你：", "Pull request needs you: ")) !== null) return `PR 卡住，要你看：${rest}`; break;
     case "question": if ((name = before(title, " 提問", " asks")) !== null) return withRest(`${asker(name)}問你`, first(n)); break;
@@ -298,7 +308,7 @@ export function actionsOf(n) {
   switch (shapeOf(n)) {
     // A plan to approve. Another gate, or none, approves it too: the first is written, the second asked once more.
     case "plan": return [button("核准", "approve"), button("退回", REJECT, { reason: true }), button(NEW_GATE, GATE, { gate: true }), button(NO_GATE, `${GATE}none`, { twice: true, sure: SURE_NO_GATE }), SKIP()];
-    case "stuck": return [...(options.includes("rerun gate") ? [button("重跑關卡", "rerun gate")] : []), button("取消計畫", "cancel plan", { danger: true, twice: true }), OWN()];
+    case "stuck": case "stuck-manager": return [...(options.includes("rerun gate") ? [button("重跑關卡", "rerun gate")] : []), button("取消計畫", "cancel plan", { danger: true, twice: true }), OWN()];
     case "question": return [...options.map((o) => button(line(o, OPTION_MAX) || o.slice(0, OPTION_MAX), o)), OWN()];
     case "waiting-choice": return options.map((o) => button(line(o, OPTION_MAX) || o.slice(0, OPTION_MAX), o));
     case "referral": return [button("同意轉交", "approve"), button("不轉交", REJECT, { reason: true })];

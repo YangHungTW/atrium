@@ -1,4 +1,4 @@
-// How the new page reads one thing that waits on the user (src/hub/web/need-model.js): which of its 23 looks it has,
+// How the new page reads one thing that waits on the user (src/hub/web/need-model.js): which of its 24 looks it has,
 // whether it is the user's to decide (the same as the hub's own decides(), held together here), its title in the page's
 // words, the office's words without the sentences on what to answer where only text goes, its buttons, its address.
 // And how the page draws them (needs.js, need-card.js), in node from the very files it is served: the two parts of 待辦,
@@ -48,7 +48,7 @@ const SAMPLES: [string, Need, string, string][] = [
   ["land-ready", need(`land:${P}`, "land", { title: "合併計畫：把盤點做成每週例行", options: ["land", "open pr"] }), "Land plan: 把盤點做成每週例行", "可以合併：把盤點做成每週例行"],
   ["land-outdated", need(`land:${P}`, "land", { title: "關卡要重跑才能合併：盤點", options: ["rerun gate"] }), "Run the gate again to land: 盤點", "要重跑關卡才能合併：盤點"],
   ["land-clash", need(`land:${P}`, "land", { title: "合併不了計畫：盤點", options: ["resolve"] }), "Cannot land plan: 盤點", "合併不了，和你的專案資料夾衝突：盤點"],
-  ["stuck", need(`stuck:${P}:1797895810000`, "stuck", { title: "卡住：盤點", options: ["rerun gate", "cancel plan"] }), "Stuck: 盤點", "計畫卡住：盤點"],
+  ["stuck", need(`stuck:${P}:1797895810000`, "stuck", { title: "卡住，等你決定：盤點", options: ["rerun gate", "cancel plan"] }), "Stuck, yours to decide: 盤點", "計畫卡住，等你決定：盤點"],
   ["pr-ready", need(`pr:${P}:ready`, "pr", { title: "合併 PR：盤點", options: ["merge"] }), "Merge pull request: 盤點", "PR 可以合併：盤點"],
   ["pr-stuck", need(`pr:${P}:stuck:2`, "pr", { title: "PR 需要你：盤點" }), "Pull request needs you: 盤點", "PR 卡住，要你看：盤點"],
   ["question", need("question:c4a81f06", "question", { title: "Offy 提問", text: "清單要用哪一種格式？\n（第二行）", options: ["CSV", "JSON"] }), "Offy asks", "Offy 問你：清單要用哪一種格式？"],
@@ -67,6 +67,7 @@ const SAMPLES: [string, Need, string, string][] = [
   ["branch-judging", need(BRANCH, "branch", { title: "團隊判斷中：Sora 的工作" }), "Being judged: Sora's work", "團隊正在判斷 Sora 的工作"],
   ["branch-verifying", need(BRANCH, "branch", { title: "驗證中：Sora 的工作：盤點腳本", options: ["land anyway", "judge"] }), "Being verified: Sora's work: 盤點腳本", "辦公室正在驗證 Sora 的工作：盤點腳本"],
   ["held", need("held:e-sora:t1:office", "held", { title: "Sora 的工作沒有開始", text: heldCard("Sora", "claude", "數箱子", { why: "office", limit: 6 } as never, 31, true) }), "Sora's work has not started", "Sora 的工作還沒開始：同時最多 6 位在工作"],
+  ["stuck-manager", need(`stuck:${P}:1797895810000`, "stuck", { title: "卡住，等負責人處理：盤點", options: ["cancel plan"] }), "Stuck, with its manager: 盤點", "計畫卡住，等負責人處理：盤點"],
 ];
 /** The same card as an office set to English gives it: its title, and the English words of the kinds whose words a title is read from. */
 const inEnglish = ([, n, title]: [string, Need, string, string]): Need => ({
@@ -76,9 +77,9 @@ const inEnglish = ([, n, title]: [string, Need, string, string]): Need => ({
   ...(n.kind === "held" ? { text: heldCard("Sora", "claude", "數箱子", { why: "office", limit: 6 } as never, 31) } : {}),
 });
 
-test("23 looks, a sample of each: the look is told, and whether it is the user's to decide is what the hub's own decides() says, card by card", () => {
-  assert.equal(SHAPES.length, 23);
-  assert.deepEqual([DECIDE.length, TELL.length, new Set(SHAPES).size], [17, 6, 23]);
+test("24 looks, a sample of each: the look is told, and whether it is the user's to decide is what the hub's own decides() says, card by card", () => {
+  assert.equal(SHAPES.length, 24);
+  assert.deepEqual([DECIDE.length, TELL.length, new Set(SHAPES).size], [17, 7, 24]);
   assert.deepEqual(SAMPLES.map(([shape]) => shape), SHAPES, "one sample of each look, in the order of the two tables");
   for (const sample of SAMPLES) {
     const [shape, n] = sample;
@@ -141,6 +142,11 @@ test("titles: each look's title in the page's words, from the office's title in 
     assert.equal(titleOf(n, NOW), title, shape);
     assert.equal(titleOf(inEnglish(sample), NOW), title, `${shape}, from English`);
   }
+  // A stuck plan as an office not started again since titles it: the user's to decide, as it was, under the title it had.
+  for (const title of ["卡住：盤點", "Stuck: 盤點"]) {
+    const old = need(`stuck:${P}:1`, "stuck", { title, options: ["cancel plan"] });
+    assert.deepEqual([shapeOf(old), decides(old), hubDecides(old), titleOf(old, NOW)], ["stuck", true, true, "計畫卡住：盤點"]);
+  }
   // A title the office words another way: shown as it is, on one line.
   assert.equal(titleOf(need(`land:${P}`, "land", { title: "Ready:\n盤點", options: ["land"] })), "Ready: 盤點");
   assert.equal(titleOf(need(`plan:${P}`, "plan", { title: "" })), "");
@@ -179,15 +185,16 @@ test("the office's words, both languages: the sentences on what to answer are go
     // [what, the card, its words as the office gives them, what the page shows: the same lines, less what is named]
     const cut = (s: string, from: number, to?: number) => lines(s).slice(from, to).join("\n"), lastIs = (s: string, last: string) => [...lines(s).slice(0, -1), last].join("\n");
     const plan = planCard(PLAN, (to) => to, zh), noGate = planCard({ ...PLAN, gate: undefined, items: [PLAN.items[0]] } as Plan, (to) => to, zh);
-    const stuck = stuckCard(GATED, zh), stuckNoGate = stuckCard(PLAN, zh), ready = prCard(WITH_PR(), true, zh), prStuck = prCard(WITH_PR("CI is red."), false, zh);
+    const stuck = stuckCard(GATED, zh), stuckNoGate = stuckCard(PLAN, zh), stuckTheirs = stuckCard(PLAN, zh, true), ready = prCard(WITH_PR(), true, zh), prStuck = prCard(WITH_PR("CI is red."), false, zh);
     const clash = conflictPlanCard(PLAN, CLASH, zh), outdated = outdatedLandCard(PLAN, zh ? "分支在關卡通過後又動過。" : "the branch moved after its gate passed.", zh);
     const land = landCard(PLAN, false, zh), landPr = landCard(PLAN, true, zh), empty = emptyLandCard(PLAN, zh ? "沒有改動。" : "nothing changed.", zh), resolving = resolvingPlanCard(PLAN, "Ada", CLASH, zh);
     const cards: [string, Need, string][] = [
       // The first line asks what the title asks, the last says what to answer: both go, with the empty line beside each.
       ["plan", need("plan:p1", "plan", { title: titled(["核准計畫：", "Approve plan: "]), text: plan, options: ["approve", "reject"] }), cut(plan, 2, -2)],
       ["plan, no gate", need("plan:p1", "plan", { title: titled(["核准計畫：", "Approve plan: "]), text: noGate, options: ["approve", "reject"] }), cut(noGate, 2, -2)],
-      ["stuck, gate failed", need("stuck:p1:1", "stuck", { title: titled(["卡住：", "Stuck: "]), text: stuck, options: ["rerun gate", "cancel plan"] }), cut(stuck, 0, -1)],
-      ["stuck, no gate", need("stuck:p1:1", "stuck", { title: titled(["卡住：", "Stuck: "]), text: stuckNoGate, options: ["cancel plan"] }), cut(stuckNoGate, 0, -1)],
+      ["stuck, gate failed", need("stuck:p1:1", "stuck", { title: titled(["卡住，等你決定：", "Stuck, yours to decide: "]), text: stuck, options: ["rerun gate", "cancel plan"] }), cut(stuck, 0, -1)],
+      ["stuck, no gate", need("stuck:p1:1", "stuck", { title: titled(["卡住，等你決定：", "Stuck, yours to decide: "]), text: stuckNoGate, options: ["cancel plan"] }), cut(stuckNoGate, 0, -1)],
+      ["stuck, with its manager", need("stuck:p1:1", "stuck", { title: titled(["卡住，等負責人處理：", "Stuck, with its manager: "]), text: stuckTheirs, options: ["cancel plan"] }), cut(stuckTheirs, 0, -1)],
       ["pr ready", need("pr:p1:ready", "pr", { title: titled(["合併 PR：", "Merge pull request: "]), text: ready, options: ["merge"] }), cut(ready, 0, -1)],
       ["pr stuck", need("pr:p1:stuck:2", "pr", { title: titled(["PR 需要你：", "Pull request needs you: "]), text: prStuck }), prStuck],
       // The button stays said and the word to answer goes; in English the sentence is all about the answer and goes whole.
@@ -206,7 +213,7 @@ test("the office's words, both languages: the sentences on what to answer are go
       assert.ok(textOf(n).length > 20, `${lang} ${what}: something is left to read`);
     }
     // What was taken out was there: the office does write these sentences, so the samples are not empty of them.
-    assert.equal(cards.filter(([, n]) => FOR_TEXT.some((re) => re.test(n.text))).length, 9, `${lang}: nine of the twelve say what to answer`);
+    assert.equal(cards.filter(([, n]) => FOR_TEXT.some((re) => re.test(n.text))).length, 10, `${lang}: ten of the thirteen say what to answer`);
     assert.match(plan, zh ? /^Atrium：要核准計畫「登入頁」嗎？\n\n/ : /^Atrium: approve plan "登入頁"\?\n\n/);
     assert.match(textOf(cards[0][1]), /^• a → Ada: 改表單\n    ✓ 能登入\n    \$ test -f form\.html\n• b/, `${lang}: the plan's words begin with its items`);
   }
@@ -294,6 +301,8 @@ test("buttons: each kind's, in the page's words, with what each sends; 12 kinds"
     "doc": [b("看過了", "seen")],
     "setup": [],
     "held": [gotIt],
+    // A stuck plan its manager is putting right only tells; the user can still stop it or say a word.
+    "stuck-manager": [b("取消計畫", "cancel plan", { danger: true, twice: true }), own],
     "land-empty": [gotIt], "land-resolving": [], "branch-resolving": [], "branch-judging": [],
     // A branch the office is still verifying only tells, and can be landed without waiting: asked once more.
     "branch-verifying": [b("照樣合併", "land anyway", { twice: true, sure: "還沒驗證完，確定照樣合併？" }), gotIt],
@@ -413,7 +422,7 @@ const card = (n: object, now = NOW) => markup(html`<${NeedCard} need=${n} now=${
 const read = (needs: object[], more: object = {}) => ({ ...NOTHING, state: {}, needs, lastOk: NOW - 1000, live: true, ...more });
 const list = (needs: object[], more: object = {}) => markup(html`<${Needs} office=${read(needs, more)} now=${NOW} />`);
 
-test("drawn: each of the 23 looks is a card named by its title, with its kind, office and how long in its first line; one decided on the old page says so and has no button", () => {
+test("drawn: each of the 24 looks is a card named by its title, with its kind, office and how long in its first line; one decided on the old page says so and has no button", () => {
   const kinds: Record<string, string> = { plan: "計畫", land: "合併", stuck: "卡住", pr: "PR", question: "提問", waiting: "終端機", referral: "轉交", refused: "被擋下", branch: "分支", setup: "設定", doc: "文件", held: "排隊" };
   assert.deepEqual(KIND, kinds);
   for (const [shape, n, , title] of SAMPLES) {
@@ -501,9 +510,9 @@ test("drawn: the list has 要你決定 above and 讓你知道 below, each with h
   assert.equal(list([]), '<div class="empty needs-none"><b>沒有要你決定的事</b></div>');
   assert.equal(list([], { lastOk: 0 }), "", "not read yet: not said that nothing waits");
   assert.equal(list([null, 7, "x"] as never), '<div class="empty needs-none"><b>沒有要你決定的事</b></div>');
-  // All 23 at once.
+  // All 24 at once.
   const all = list(SAMPLES.map(([, n], i) => ({ ...n, id: `${n.id}#${i}` })));
-  assert.deepEqual([all.match(/<article /g)?.length, all.match(/class="need n-decide"/g)?.length, all.match(/class="need n-tell"/g)?.length, all.match(/role="note"/g)?.length], [23, 17, 6, 4]);
+  assert.deepEqual([all.match(/<article /g)?.length, all.match(/class="need n-decide"/g)?.length, all.match(/class="need n-tell"/g)?.length, all.match(/role="note"/g)?.length], [24, 17, 7, 4]);
   // The notes: none decided on the old page any more; the stuck pull request's (where it is dealt with), the refused command's own (what allowing opens), the plan's whose gate is run again first, the plan's to approve (its gate is changed on the old page) and the one that waits in a terminal.
   assert.deepEqual([all.match(/合併和放行還沒搬到新畫面/g)?.length, all.match(/<div class="need-rule" role="note"/g)?.length, all.match(/<p class="need-rule" role="note">關卡是在分支比較舊的樣子上通過的/g)?.length, all.match(/要換關卡請到舊畫面|到舊畫面的待辦/g)?.length, all.match(/要在 Kai 的終端機裡回答。/g)?.length, all.match(/<p class="need-rule" role="note">到 GitHub 上看，或從審查頁把項目退回。/g)?.length], [undefined, 1, 1, undefined, 1, 1]);
   // Without gates: nine decided on the old page, as before.
@@ -595,6 +604,7 @@ test("buttons as drawn: each look's, in the glossary's words; what cannot be don
     "doc": ["打開文件", "看過了"],
     "setup": ["去設定這間辦公室"],
     "held": ["知道了", "去設定"],
+    "stuck-manager": ["取消計畫", "用自己的話"],
     "land-empty": ["知道了"],
     "land-resolving": [], "branch-resolving": [], "branch-judging": [], "branch-verifying": ["照樣合併", "知道了"],
     "land-ready": ["合併", "改開 PR", "略過"], "land-outdated": ["重跑關卡", "略過"], "land-clash": ["解衝突", "略過"], "pr-ready": ["在 GitHub 合併", "略過"], "pr-stuck": ["略過"], "refused": ["放行", "自己寫規則", "略過"],
@@ -975,7 +985,7 @@ test("drawn: the card the address names is marked (aria-current) with all its wo
   for (const hash of ["needs/question%3Agone", "needs/nothing", "needs/%", "needs/%E0%A4%A", "needs/" + "%41".repeat(350_000)]) {
     const page = at(hash);
     assert.ok(page.startsWith(`<div class="needs">${gone}<section class="needs-sec" aria-label="要你決定">`), hash.slice(0, 30));
-    assert.deepEqual([page.match(/<article /g)?.length, page.match(/aria-current/g)], [23, null], hash.slice(0, 30));
+    assert.deepEqual([page.match(/<article /g)?.length, page.match(/aria-current/g)], [24, null], hash.slice(0, 30));
   }
   // Nothing waits at all: said, and that nothing does. Before the office has answered: nothing is said, as without an address.
   assert.equal(at("needs/question%3Agone", []), `${gone}<div class="empty needs-none"><b>沒有要你決定的事</b></div>`);

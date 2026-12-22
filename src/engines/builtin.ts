@@ -85,8 +85,17 @@ export class BuiltinEngine {
   }
 
   #advance(plan: Plan): void {
-    if (plan.status !== "running") return;
     const byId = new Map(plan.items.map((i) => [i.id, i]));
+    // Blocked says "something it rests on did not get done". Where that no longer holds (what blocked it was retried
+    // and is done, or a plan was stored that way before retrying looked further than one step) it waits its turn
+    // again, and a plan that stopped only for such items goes on.
+    const free = (i: PlanItem) => i.status === "blocked" && !i.dependsOn.some((d) => FAILED.has(byId.get(d)!.status));
+    if (plan.status === "blocked" && plan.gateRun?.status !== "failed" && plan.items.some(free)) plan.status = "running";
+    if (plan.status !== "running") return;
+    for (let again = true; again;) {
+      again = false;
+      for (const i of plan.items) if (free(i)) { i.status = "planned"; again = true; }
+    }
     let changed = true;
     while (changed) {
       changed = false;
@@ -183,7 +192,8 @@ export class BuiltinEngine {
     const lines = plan.items.map((i) => {
       const w = this.#host.byName(i.to, plan);
       const who = w ? `${w.name}, ${PLATFORM_LABEL[w.platform]}` : i.to;
-      const why = i.status === "blocked" ? ` (needs ${i.dependsOn.filter((d) => FAILED.has(plan.items.find((x) => x.id === d)!.status)).join(", ")})` : "";
+      const needs = i.status === "blocked" ? i.dependsOn.filter((d) => FAILED.has(plan.items.find((x) => x.id === d)!.status)) : [];
+      const why = needs.length ? ` (needs ${needs.join(", ")})` : "";
       return `- ${i.id} ${i.kind === "check" ? "[check] " : ""}"${i.title}" (${who}): ${i.status}${why}${i.summary ? ` — ${i.summary}` : ""}`;
     });
     const stuck = plan.status === "blocked";
@@ -241,8 +251,10 @@ export class BuiltinEngine {
     if (item.status === "failed" && item.summary) item.body += `\n\nA previous attempt failed: ${item.summary}${note ? `\nNote from the manager: ${note}` : ""}`;
     else if (note) item.body += `\n\nNote from the manager: ${note}`;
     Object.assign(item, { status: "planned", taskId: undefined, summary: undefined, reworks: 0, verifyReworks: 0, checkReworks: 0, verifyRun: undefined });
-    // Dependents that were blocked only by this item get another chance.
-    for (const d of plan.items) if (d.status === "blocked" && d.dependsOn.includes(item.id)) { d.status = "planned"; }
+    // What it blocked gets another chance, however far down the line: what still rests on another failure is blocked again when the plan is looked at.
+    const byId = new Map(plan.items.map((i) => [i.id, i]));
+    const restsOn = (i: PlanItem, seen = new Set<string>()): boolean => i.dependsOn.some((d) => d === item.id || (!seen.has(d) && (seen.add(d), restsOn(byId.get(d)!, seen))));
+    for (const d of plan.items) if (d.status === "blocked" && restsOn(d)) d.status = "planned";
     plan.status = "running";
     this.schedule(plan);
     return `Item ${item.id} is back in the plan; you will hear once when the plan finishes or gets stuck again. End your turn now.`;

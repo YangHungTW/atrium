@@ -4,7 +4,7 @@
 // kept here: the list is read off the hub.
 import { handoffWhyText, type Hold, type Hub } from "./hub.ts";
 import { PLATFORM_LABEL } from "./persona.ts";
-import type { Employee, HandoffWhy, Plan, ReminderSettings } from "../core/types.ts";
+import type { Employee, HandoffWhy, Plan, Question, ReminderSettings, Task } from "../core/types.ts";
 import { gateOutdated, nothingToLand } from "./review.ts";
 import { reading } from "./git.ts";
 import { testNote, testsWeakened } from "./verify.ts";
@@ -125,7 +125,11 @@ function needsNow(hub: Hub, now: number): Need[] {
   for (const p of s.plans) {
     if (p.status !== "blocked") continue;
     const gate = p.gateRun?.status === "failed";
-    out.push({ id: `stuck:${p.id}:${p.updatedAt}`, kind: "stuck", title: zh ? `卡住：${p.title}` : `Stuck: ${p.title}`, text: stuckCard(p, zh), options: gate ? ["rerun gate", "cancel plan"] : ["cancel plan"], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
+    // Its manager's to put right while they are at it; the user's to decide in every other case, and where it cannot be told.
+    const m = s.employees.find((e) => e.id === p.proposedBy) ?? hub.managerOf(p.officeId);
+    const theirs = stuckWithManager(p, m, s.tasks, s.questions);
+    const head = (theirs ? STUCK_MANAGER : STUCK_YOURS)[zh ? 0 : 1];
+    out.push({ id: `stuck:${p.id}:${p.updatedAt}`, kind: "stuck", title: `${head}${p.title}`, text: stuckCard(p, zh, theirs), options: gate ? ["rerun gate", "cancel plan"] : ["cancel plan"], review: `/review/${p.id}`, office: hub.officeName(p), since: p.updatedAt });
   }
   for (const q of s.questions) {
     if (q.forManager) continue; // the manager answers it
@@ -530,11 +534,40 @@ export function planCard(plan: Plan, names: (to: string) => string, zh = false):
   ].join("\n"));
 }
 
-export function stuckCard(plan: Plan, zh = false): string {
+/** How the title of a stuck plan's card begins (Chinese, English) when its manager is putting it right, and when it is the user's to decide. waiting.ts and the page (web/need-model.js) tell the two apart by it. */
+export const STUCK_MANAGER = ["卡住，等負責人處理：", "Stuck, with its manager: "] as const;
+export const STUCK_YOURS = ["卡住，等你決定：", "Stuck, yours to decide: "] as const;
+
+/**
+ * Whether a stuck plan waits on its manager and not on the user: an item of it failed (not its gate: whether a result
+ * that does not pass is taken anyway is the user's), it has a manager, they have asked the user nothing that is still
+ * open, and they are at it: a task of theirs runs or waits, or one they gave out by hand does (a fix, after which they
+ * retry the item). A manager who was told and then stopped leaves it with the user; so does whatever cannot be told.
+ */
+export function stuckWithManager(plan: Plan, manager: Pick<Employee, "id"> | undefined, tasks: Pick<Task, "assigneeId" | "createdBy" | "status" | "planId">[], questions: Pick<Question, "employeeId" | "forManager">[]): boolean {
+  if (!manager || plan.gateRun?.status === "failed" || !plan.items.some((i) => i.status === "failed")) return false;
+  if (questions.some((q) => q.employeeId === manager.id && !q.forManager)) return false;
+  return tasks.some((t) => (t.status === "queued" || t.status === "running") && (t.assigneeId === manager.id || (t.createdBy === manager.id && !t.planId)));
+}
+
+export function stuckCard(plan: Plan, zh = false, withManager = false): string {
   const failed = plan.items.filter((i) => i.status === "failed");
   const gate = plan.gateRun?.status === "failed" ? plan.gateRun : undefined;
+  if (withManager) return clip((zh ? [
+    `Atrium：計畫「${plan.title}」卡住了，等負責人處理；目前什麼都不能合併。`,
+    ...failed.map((i) => `• ${i.id}（${i.to}）失敗：${(i.summary ?? "沒有說明原因").split("\n")[0].slice(0, 240)}`),
+    ``,
+    `負責人已經收到通知，正在處理：這張卡讓你知道，不用你做什麼。審閱頁可以看做了什麼、為什麼失敗。`,
+    `回答 "cancel plan" 取消，或用自己的話告訴負責人要怎麼處理；不回答也可以。`,
+  ] : [
+    `Atrium: plan "${plan.title}" is stuck and with its manager; nothing of it can be landed.`,
+    ...failed.map((i) => `• ${i.id} (${i.to}) failed: ${(i.summary ?? "no reason given").split("\n")[0].slice(0, 240)}`),
+    ``,
+    `The manager has been told and is on it: this is for you to know, there is nothing you have to do. Review shows what was done and why it failed.`,
+    `Answer "cancel plan" to stop it, or say in your own words what the manager should do with it; no answer is needed.`,
+  ]).join("\n"));
   if (zh) return clip([
-    `Atrium：計畫「${plan.title}」卡住了，目前什麼都不能合併。`,
+    `Atrium：計畫「${plan.title}」卡住了，等你決定；目前什麼都不能合併。`,
     ...failed.map((i) => `• ${i.id}（${i.to}）失敗：${(i.summary ?? "沒有說明原因").split("\n")[0].slice(0, 240)}`),
     ...(gate ? [`• 關卡 \`${gate.command}\` 失敗：${(gate.results.at(-1)?.output ?? "").trim().split("\n").slice(-3).join(" / ").slice(0, 300) || "沒有輸出"}`] : []),
     ``,
@@ -542,7 +575,7 @@ export function stuckCard(plan: Plan, zh = false): string {
     gate ? `回答 "rerun gate" 重跑關卡（或 "gate: <指令>" 改跑另一個），或 "cancel plan" 取消計畫。其他任何文字都會交給主管，當成你對這個計畫的指示。` : `回答 "cancel plan" 取消，或用自己的話告訴主管要怎麼處理，或是略過這張卡，交給主管處理。`,
   ].join("\n"));
   return clip([
-    `Atrium: plan "${plan.title}" is stuck and nothing of it can be landed.`,
+    `Atrium: plan "${plan.title}" is stuck and yours to decide; nothing of it can be landed.`,
     ...failed.map((i) => `• ${i.id} (${i.to}) failed: ${(i.summary ?? "no reason given").split("\n")[0].slice(0, 240)}`),
     ...(gate ? [`• The gate \`${gate.command}\` failed: ${(gate.results.at(-1)?.output ?? "").trim().split("\n").slice(-3).join(" / ").slice(0, 300) || "no output"}`] : []),
     ``,
