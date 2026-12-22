@@ -8,7 +8,8 @@ const OWN = /^# (Instruction|Request) from the user\n/;
 const going = (t) => t.status === "running" || t.status === "queued" || t.status === "assigned";
 
 /**
- * The conversation with everyone, or with one office (`office`, its id): the latest `shown` requests.
+ * The conversation with everyone, or with one office (`office`, its id): the latest `shown` requests in the user's own
+ * words, and all that was asked since the first of them (what the front desk passed on takes none of the `shown`).
  * `offices`: those there is a conversation with, for choosing one. `more`: there are earlier requests.
  * A piece is { key, kind: "asked" | "passed" | "answer" | "relayed" | "going" | "question", t (its task), at, name, officeId, of?, about? };
  * `of`: the request of the user it follows from (see fold). A question still open (asked of the user, not of a lead)
@@ -31,7 +32,9 @@ export function conversation(state, { office = null, shown = 30 } = {}) {
 
   // What the front desk passed on to a lead (a request with no words of the user's own) belongs to the user's request
   // the desk was on: for sure once its answer came back (the desk's relay names both), before that by when the desk was on it.
-  const shownList = list.slice(-shown), shownIds = new Set(shownList.map((t) => t.id)), relayFor = new Map();
+  // With no words of the user's at all (an office that only ever got what the desk passed on): the latest `shown` of what there is.
+  const own = list.filter((t) => OWN.test(t.body ?? "")), first = own.length > shown ? list.indexOf(own.at(-shown)) : own.length ? 0 : Math.max(0, list.length - shown);
+  const shownList = list.slice(first), shownIds = new Set(shownList.map((t) => t.id)), relayFor = new Map();
   for (const t of tasks) if (t.report?.relayOf && t.forTask) relayFor.set(t.report.relayOf, t.forTask);
   const desk = shownList.filter((t) => OWN.test(t.body ?? "") && (t.assigneeRole ?? holder(t)?.role) === "desk");
   const rootOf = (t) => {
@@ -66,7 +69,7 @@ export function conversation(state, { office = null, shown = 30 } = {}) {
     if (office && officeId !== office) continue;
     pieces.push({ key: `question:${q.id}`, kind: "question", q, t: { id: q.id, assigneeId: e.id }, at: q.createdAt, name: e.name, officeId });
   }
-  return { offices, more: list.length > shown, pieces: pieces.map((p, i) => [p, i]).sort((a, b) => (a[0].at === b[0].at ? a[1] - b[1] : a[0].at - b[0].at)).map(([p]) => p) };
+  return { offices, more: first > 0, pieces: pieces.map((p, i) => [p, i]).sort((a, b) => (a[0].at === b[0].at ? a[1] - b[1] : a[0].at - b[0].at)).map(([p]) => p) };
 }
 
 /** What follows from a request and is news of it: the latest of these, and what came after it, is never folded. */

@@ -184,7 +184,7 @@ test("an answer the front desk passed on is a line that opens to the original; t
 
 test("wide: the bar names only what is not on the screen; the middle rests on the conversation with the front desk", () => {
   assert.match(APP, /\.\.\.\(wide\.matches \? \[tab\("board", "工作中"\), tab\("plan", "計畫"\), tab\("docs", "文件"\)\] :/);
-  assert.match(APP, /if \(!S\.focus && wide\.matches\) S\.focus = \{ kind: "chat", office: null, shown: 30, rest: true \};/);
+  assert.match(APP, /if \(!S\.focus && wide\.matches\) S\.focus = \{ kind: "chat", office: null, shown: S\.chat\.shown, rest: true \};/);
   assert.match(APP, /const closeBtn = \(\) => \(S\.focus\?\.rest \? null :/, "the resting conversation is not closed");
   assert.match(APP, /focus: S\.focus && !S\.focus\.rest \?/, "nor is it a step of the history");
   assert.match(APP, /\.col\.focus \.x \{ display: inline-flex; \}/, "what else opens there closes, back to it");
@@ -256,7 +256,7 @@ test("the front desk's tab drawn again keeps the caret and where the conversatio
   assert.match(APP, /const talkFrom = talking \? drawnFrom\(\{ kind: "chat", \.\.\.S\.chat \}\) : null;/);
   assert.match(APP, /atEnd = !was \|\| was\.scrollTop \+ was\.clientHeight >= was\.scrollHeight - 8;\n    const key = talking/);
   assert.match(APP, /if \(now\) now\.scrollTop = atEnd \|\| !same \? now\.scrollHeight : wasTop;/);
-  assert.match(APP, /chat: \{ office: null, shown: 30 \}/, "which office's talk, and how much of it, stay across tabs");
+  assert.match(APP, /chat: \{ office: null, shown: shownKept\(\) \}/, "which office's talk, and how much of it, stay across tabs");
 });
 
 test("from the front desk's tab, a person or a report opens over it and closes back to it; back and forth goes through it", () => {
@@ -761,4 +761,33 @@ test("i18n: why a remote server is not reached (safe-net.ts, connect.ts's `{url}
   // What fills a gap is said only when it is a whole sentence of its own: a name stays a name.
   assert.equal(I18N.tr("Saving… is not reached: that is not a URL"), "連不到 儲存中…：這不是網址");
   assert.equal(I18N.tr("mail is not reached: that is not a URL"), "連不到 mail：這不是網址");
+});
+
+// ---- how much of the conversation is shown: so many of the user's own requests, kept by the tab ----
+test("what the front desk passed on takes none of the requests shown: 30 things said, each passed on, are all there with what was passed on under them", () => {
+  const desk = { assigneeId: "d", assigneeName: "Dana", assigneeRole: "desk", officeId: "main" };
+  const said = (n: number) => state(Array.from({ length: n }, (_, i) => [
+    task(`q${i}`, { ...desk, body: `${OWN}第 ${i} 句`, createdAt: i * 10 + 1, updatedAt: i * 10 + 3 }),
+    task(`lead${i}`, { body: undefined, createdAt: i * 10 + 2, updatedAt: i * 10 + 5, summary: "好" }),
+  ]).flat());
+  const c = conversation(said(30));
+  assert.deepEqual(c.pieces.filter((p: any) => p.kind === "asked").map((p: any) => p.t.id), Array.from({ length: 30 }, (_, i) => `q${i}`), "all 30, without 更早的對話");
+  assert.ok(!c.more, "exactly 30: nothing earlier");
+  for (let i = 0; i < 30; i++) assert.equal(c.pieces.find((p: any) => p.key === `passed:lead${i}`)!.of, `q${i}`, "passed on under its own request");
+  const more = conversation(said(31));
+  assert.ok(more.more, "31: there is an earlier one");
+  assert.deepEqual(more.pieces.filter((p: any) => p.kind === "asked").map((p: any) => p.t.id), Array.from({ length: 30 }, (_, i) => `q${i + 1}`));
+  assert.ok(!more.pieces.some((p: any) => p.t.id === "lead0"), "what was passed on of the request not shown is not shown either");
+  assert.equal(conversation(said(31), { shown: 60 }).pieces.filter((p: any) => p.kind === "asked").length, 31);
+  // Nothing in the user's own words (an office that only got what the desk passed on): the latest of what there is, as before.
+  const passed = state(Array.from({ length: 40 }, (_, i) => task(`p${i}`, { body: undefined, createdAt: i + 1, updatedAt: i + 2 })));
+  assert.deepEqual([conversation(passed).more, conversation(passed).pieces.filter((p: any) => p.kind === "passed").length], [true, 30]);
+});
+
+test("the number of requests shown is kept by the tab: read once, 30 unless it is a whole number from 30 to 3000; 更早的對話 writes it for the tab and the wide middle alike", () => {
+  const src = /const SHOWN = "atrium\.chat\.shown", SHOWN_FIRST = 30, SHOWN_MOST = 3000;\nfunction shownKept\(\) \{\n(.*)\n\}/.exec(APP)![1];
+  const kept = (value: string | null | Error) => new Function("sessionStorage", "SHOWN", "SHOWN_FIRST", "SHOWN_MOST", src)({ getItem: () => { if (value instanceof Error) throw value; return value; } }, "atrium.chat.shown", 30, 3000);
+  assert.deepEqual(["30", "40", "3000", null, "", "abc", "-5", "29", "3001", "1e9", "40.5", "Infinity", new Error("no storage")].map(kept), [30, 40, 3000, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30]);
+  assert.match(APP, /function showEarlier\(f\) \{\n  f\.shown = S\.chat\.shown = Math\.min\(SHOWN_MOST, f\.shown \+ SHOWN_FIRST\);\n  try \{ sessionStorage\.setItem\(SHOWN, String\(f\.shown\)\); \} catch \{\}\n  render\(\);\n\}/);
+  assert.match(APP, /if \(talk\.more\) msgs\.unshift\(h\("button", \{ class: "btn sm", style: "align-self:center", onclick: \(\) => showEarlier\(f\) \}, "更早的對話"\)\);/);
 });

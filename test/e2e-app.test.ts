@@ -361,3 +361,61 @@ test("/app1, the front desk's conversation (1440 and 390): requests in the order
     await o.close();
   }
 });
+
+// 更早的對話 once showed 30 more until the page was loaded again, or a view was opened over the conversation and closed: then 30 again.
+test("/app1, 40 things said (1440 and 390): 更早的對話 shows all 40, and so it stays when the page is loaded again and when a person's view is closed; a new tab shows 30, and so does a number the tab cannot have kept", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ noKai: true });
+  try {
+    const desk = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), deskAgent = o.adapters.at(-1)!;
+    for (let i = 1; i <= 40; i++) {
+      const task = o.hub.instruct(`第 ${i} 句`);
+      o.hub.answerUser(desk.id, `第 ${i} 句的回答`); deskAgent.finish();
+      await until(() => o.hub.snapshot().tasks.find((x) => x.id === task.id)?.status === "done", `request ${i} is answered`);
+    }
+    const said = (page: any) => page.locator("[data-asked]").count();
+    const earlier = (page: any) => page.getByRole("button", { name: "更早的對話", exact: true });
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await t.test(`${width}×${height}`, async () => {
+        const ctx = await b.newContext({ viewport: { width, height } }), page = await ctx.newPage(), errors: string[] = [];
+        page.on("pageerror", (e: Error) => errors.push(e.message));
+        // The person opened below is a fake program with no terminal to show: the page asks for it and is told 404, which is not this test's.
+        page.on("console", (m: any) => { if (m.type() === "error" && !/favicon|\/api\/term\//.test(m.location().url ?? "")) errors.push(`${m.text()} ${m.location().url}`); });
+        await signIn(page, o);
+        const open = async (p: any) => { await go(p, `${o.url}/app1#chat`); await p.getByText("第 40 句的回答").waitFor(); };
+        await open(page);
+        assert.equal(await said(page), 30, "30 at first");
+        await earlier(page).click();
+        await page.getByText("第 1 句的回答").waitFor();
+        assert.deepEqual([await said(page), await earlier(page).count()], [40, 0], "all 40, and nothing earlier to ask for");
+        await page.reload(); await page.waitForLoadState("networkidle");
+        await page.getByText("第 40 句的回答").waitFor();
+        assert.equal(await said(page), 40, "loaded again: still 40");
+        if (width >= 1440) {
+          // Wide, a person's view opens over the conversation in the middle; closed, the conversation is made anew.
+          await page.getByRole("button").filter({ has: page.getByRole("img") }).filter({ hasText: "Dana" }).first().click();
+          await page.getByRole("button", { name: "關閉" }).click();
+          await page.getByText("第 40 句的回答").waitFor();
+          assert.equal(await said(page), 40, "a view opened and closed: still 40");
+        }
+        // Another tab has kept nothing.
+        const other = await ctx.newPage();
+        await open(other);
+        assert.equal(await said(other), 30, "a new tab: 30");
+        await other.close();
+        // What the tab cannot have kept: 30, and no error.
+        for (const bad of ["abc", "-5", "1e9", "40.5", ""]) {
+          await page.evaluate((v: string) => sessionStorage.setItem("atrium.chat.shown", v), bad);
+          await page.reload(); await page.waitForLoadState("networkidle");
+          await page.getByText("第 40 句的回答").waitFor();
+          assert.deepEqual([await said(page), await earlier(page).count()], [30, 1], `kept ${JSON.stringify(bad)}`);
+        }
+        assert.deepEqual(errors, []);
+        await ctx.close();
+      });
+    }
+  } finally {
+    await o.close();
+  }
+});
