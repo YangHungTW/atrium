@@ -23,7 +23,7 @@ import { ALL, NOT_HERE, Needs } from "../src/hub/web/needs.js";
 import { TalkView, waitsOf } from "../src/hub/web/talk.js";
 import { NO_TALK } from "../src/hub/web/talk-store.js";
 import { FOLD_CHARS, FOLD_LINES, KIND, NeedCard, shortOf, waited, whyWaited } from "../src/hub/web/need-card.js";
-import { ANSWER_MAX, GONE, NeedStore, UNTOUCHED, isGone, storeOf, whyNotTaken } from "../src/hub/web/need-store.js";
+import { ANSWER_MAX, GONE, NeedStore, UNTOUCHED, isGone, storeOf, whyNotTaken, DRAFT_KEY } from "../src/hub/web/need-store.js";
 // @ts-ignore a page module, plain JavaScript
 import { DECIDE, FIRST_MAX, OPTION_MAX, REJECT, SHAPES, TELL, TITLE_MAX, actionsOf, decides, gated, idOf, line, linkOf, shapeOf, textOf, titleOf, waiterOf, needsOf, namesCard } from "../src/hub/web/need-model.js";
 
@@ -749,6 +749,139 @@ test("the page has one store, and what is kept outlives the list: drawn again fr
   store.seen([q.id, stuck.id]);
   assert.deepEqual([store.draft(plan.id), store.of(plan.id), store.of(stuck.id).ask], ["", UNTOUCHED, "取消計畫"]);
   assert.match(draw([q, stuck]), /確定取消計畫？/);
+});
+
+// ---- what is half written outlives the page (sessionStorage) ----------------------------------
+
+/** A browser's sessionStorage, of the test's own: what is kept, in a Map that outlives the window (a page loaded again has it). `room`: how many characters it takes in all. */
+function kept(room = Infinity) {
+  const map = new Map<string, string>();
+  const size = (but?: string) => [...map].reduce((n, [k, v]) => n + (k === but ? 0 : k.length + v.length), 0);
+  return {
+    map,
+    get length() { return map.size; },
+    key: (i: number) => [...map.keys()][i] ?? null,
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { if (size(k) + k.length + v.length > room) throw Object.assign(new Error("The quota has been exceeded."), { name: "QuotaExceededError" }); map.set(k, v); },
+    removeItem: (k: string) => void map.delete(k),
+  };
+}
+/** A page: a window with that storage, and its store. Made again with the same storage, it is the page loaded again. */
+const page = (storage: object, answer?: Parameters<typeof win>[0]) => { const w = Object.assign(win(answer), { sessionStorage: storage }); return { w, store: new NeedStore(w) }; };
+
+test("what is half written on a card outlives the page: the words and the box they are in are there on a page loaded again, each card's its own (an id with a new line and slashes too); nothing else of a card is", () => {
+  const storage = kept(), q = sample("question"), plan = sample("plan"), referral = sample("referral"), doc = sample("doc"), stuck = sample("stuck");
+  assert.match(doc.id, /\n/); assert.match(doc.id, /\//);
+  const a = page(storage).store;
+  a.press(q, act(q, "用自己的話")); a.keepDraft(q.id, "兩種都要\n先 CSV");
+  a.press(plan, act(plan, "退回")); a.keepDraft(plan.id, "拆成兩個");
+  a.press(referral, act(referral, "不轉交")); a.keepDraft(referral.id, "鑰匙不外借");
+  // (A card whose id holds a new line and slashes has no box of its own today: its words are kept by that id all the same.)
+  a.keepDraft(doc.id, "第二節 <b>要改</b>");
+  // A second press that waits is not kept: a page loaded again does not stand one press from cancelling a plan.
+  a.press(stuck, act(stuck, "取消計畫"));
+  assert.deepEqual([...storage.map.keys()].sort(), [q.id, plan.id, referral.id, doc.id].map((id) => `${DRAFT_KEY}${id}`).sort());
+  assert.equal(DRAFT_KEY, "atrium.need.");
+  // Loaded again: nothing was pressed on this page.
+  const b = page(storage).store;
+  assert.deepEqual([b.draft(q.id), b.of(q.id).open], ["兩種都要\n先 CSV", { kind: "own", label: "用自己的話", back: true }]);
+  assert.deepEqual([b.draft(plan.id), b.of(plan.id).open], ["拆成兩個", { kind: "reason", label: "退回", back: true }]);
+  assert.deepEqual([b.draft(referral.id), b.of(referral.id).open], ["鑰匙不外借", { kind: "reason", label: "不轉交", back: true }]);
+  assert.deepEqual([b.draft(doc.id), b.of(doc.id)], ["第二節 <b>要改</b>", UNTOUCHED]);
+  assert.deepEqual(b.of(stuck.id), UNTOUCHED);
+  // Drawn: the box is open on each, as it was; the words are put in it when it appears (need-card.js Write), from draft().
+  assert.match(acting(q, b), /<textarea class="need-box" rows="2" aria-label="用自己的話回答"/);
+  assert.match(acting(plan, b), /aria-label="退回的原因" placeholder="寫原因…">/);
+  assert.match(acting(referral, b), /aria-label="不轉交的原因" placeholder="寫原因…">/);
+  assert.doesNotMatch(acting(stuck, b), /確定取消計畫？/);
+  // The box closed with its words kept: on the page after, the words are there and the box is closed. Emptied and closed: nothing is left.
+  b.cancel(plan.id);
+  b.keepDraft(referral.id, ""); b.cancel(referral.id);
+  const c = page(storage).store;
+  assert.deepEqual([c.draft(plan.id), c.of(plan.id).open, c.draft(referral.id), c.of(referral.id)], ["拆成兩個", null, "", UNTOUCHED]);
+  assert.equal(storage.map.has(`${DRAFT_KEY}${referral.id}`), false);
+  // One card's words gone, the others' are as they were.
+  c.keepDraft(q.id, "");
+  c.cancel(q.id);
+  assert.deepEqual([c.draft(q.id), c.draft(plan.id), c.draft(doc.id)], ["", "拆成兩個", "第二節 <b>要改</b>"]);
+  assert.deepEqual([...storage.map.keys()].sort(), [plan.id, doc.id].map((id) => `${DRAFT_KEY}${id}`).sort());
+  // What is under a conversation's box (say-store.js) and anything else kept there is not this store's: neither read nor taken away.
+  storage.map.set("atrium.say.sora", "給 Sora 的話"); storage.map.set("other", "{}");
+  const d = page(storage).store;
+  d.seen([]);
+  assert.deepEqual([storage.map.get("atrium.say.sora"), storage.map.get("other"), d.draft("sora")], ["給 Sora 的話", "{}", ""]);
+});
+
+test("what was kept goes with its card: once the office took the answer, and once a list that was read no longer has the card; a page loaded again has nothing of it. Before a list is read nothing is gone", async () => {
+  const storage = kept(), q = sample("question"), plan = sample("plan"), referral = sample("referral");
+  const a = page(storage);
+  for (const [n, label, words] of [[q, "用自己的話", "兩種都要"], [plan, "退回", "拆成兩個"], [referral, "不轉交", "鑰匙不外借"]] as const) { a.store.press(n, act(n, label)); a.store.keepDraft(n.id, words); }
+  // Sent and taken: the question's is gone, the two others are there.
+  await a.store.press(q, act(q, "用自己的話"));
+  assert.deepEqual(a.w.sent, [{ path: "/api/needs/answer", body: { id: q.id, text: "兩種都要" } }]);
+  assert.deepEqual([...storage.map.keys()].sort(), [plan.id, referral.id].map((id) => `${DRAFT_KEY}${id}`).sort());
+  // The page loaded again, the list not read yet: nothing is taken for gone. (needs.js tells the store what the list has only once the office answered.)
+  const b = page(storage);
+  assert.equal(markup(html`<${Needs} office=${{ ...read([]), lastOk: 0 }} now=${NOW} store=${b.store} />`), "");
+  assert.deepEqual([b.store.draft(plan.id), b.store.draft(referral.id), b.store.draft(q.id)], ["拆成兩個", "鑰匙不外借", ""]);
+  // Read: the plan was dealt with elsewhere, the hand-over still waits.
+  b.store.seen([referral.id]);
+  assert.deepEqual([b.store.draft(plan.id), b.store.of(plan.id), b.store.draft(referral.id)], ["", UNTOUCHED, "鑰匙不外借"]);
+  assert.deepEqual([...storage.map.keys()], [`${DRAFT_KEY}${referral.id}`]);
+  const c = page(storage);
+  assert.deepEqual([c.store.draft(plan.id), c.store.of(plan.id), c.store.draft(q.id), c.store.of(q.id)], ["", UNTOUCHED, "", UNTOUCHED]);
+  // Not taken by the office: the words and the box stay, here and on a page loaded again.
+  const no = page(storage, () => ({ status: 500, body: { error: "boom" } }));
+  await no.store.press(referral, act(referral, "不轉交"));
+  assert.equal(no.w.sent.length, 1);
+  assert.match(no.store.of(referral.id).why!, /辦公室沒有收下/);
+  assert.deepEqual([page(storage).store.draft(referral.id), page(storage).store.of(referral.id).open], ["鑰匙不外借", { kind: "reason", label: "不轉交", back: true }]);
+  // Dealt with elsewhere at the press: said on the card; gone from what is kept once the list is read without it.
+  const gone = page(storage, () => ({ status: 400, body: { error: "that no longer waits for an answer" } }));
+  await gone.store.press(referral, act(referral, "不轉交"));
+  assert.equal(gone.store.of(referral.id).gone, true);
+  gone.store.seen([]);
+  assert.equal(storage.map.size, 0);
+});
+
+test("a browser that keeps nothing, has no room, or kept something that cannot be read: nothing is thrown, the words stay on this page; a megabyte with no space in it is kept and read back well within a second", async () => {
+  const q = sample("question"), plan = sample("plan"), own = act(q, "用自己的話");
+  // No storage at all, and one that throws at everything.
+  const no = () => { throw new Error("denied"); };
+  for (const storage of [undefined, { get length(): number { return no(); }, key: no, getItem: no, setItem: no, removeItem: no }]) {
+    const { store, w } = page(storage as object);
+    store.press(q, own); store.keepDraft(q.id, "還是留得住");
+    assert.deepEqual([store.draft(q.id), store.of(q.id).open], ["還是留得住", { kind: "own", label: "用自己的話" }]);
+    await store.press(q, own);
+    assert.deepEqual([w.sent.length, store.draft(q.id)], [1, ""]);
+    store.seen([]);
+  }
+  // No room for the words: they stay here, and what was kept of the card before does not come back as if it were the last.
+  const small = kept(200), a = page(small).store;
+  a.press(q, own); a.keepDraft(q.id, "短的");
+  assert.equal(JSON.parse(small.map.get(`${DRAFT_KEY}${q.id}`)!).text, "短的");
+  a.keepDraft(q.id, "長".repeat(500));
+  assert.deepEqual([a.draft(q.id).length, small.map.has(`${DRAFT_KEY}${q.id}`)], [500, false]);
+  assert.deepEqual(page(small).store.of(q.id), UNTOUCHED);
+  // Kept by something else under this name, or broken: read as nothing.
+  const odd = kept();
+  for (const [id, value] of [["a", "not json"], ["b", "null"], ["c", "[1,2]"], ["d", JSON.stringify({ text: 5, open: { kind: "own", label: 7 } })], ["e", JSON.stringify({ text: "有字", open: { kind: "script", label: "x" } })], ["f", JSON.stringify({ text: "", open: { kind: "own", label: "x".repeat(41) } })]]) odd.map.set(`${DRAFT_KEY}${id}`, value);
+  const o = page(odd).store;
+  assert.deepEqual(["a", "b", "c", "d", "e", "f"].map((id) => [o.draft(id), o.of(id).open]), [["", null], ["", null], ["", null], ["", null], ["有字", null], ["", null]]);
+  // A megabyte with no space in it: every letter kept, another card answered meanwhile, read back on the page after; too long to send, and said so.
+  const storage = kept(), big = "x".repeat(1 << 20), first = page(storage);
+  let at = performance.now();
+  first.store.press(q, own);
+  for (let i = 0; i < 20; i++) first.store.keepDraft(q.id, big.slice(0, big.length - 19 + i));
+  await first.store.press(plan, act(plan, "核准"));
+  assert.ok(performance.now() - at < 1000, `${Math.round(performance.now() - at)} ms to keep a megabyte twenty times`);
+  assert.deepEqual(first.w.sent, [{ path: "/api/needs/answer", body: { id: plan.id, text: "approve" } }]);
+  at = performance.now();
+  const again = page(storage).store;
+  assert.ok(again.draft(q.id) === big && performance.now() - at < 1000, `${Math.round(performance.now() - at)} ms to read it back`);
+  again.press(q, own);
+  assert.match(again.of(q.id).note!, /^太長了：最多 20,000 字，現在有 1,048,576 字。$/);
+  assert.equal(again.draft(q.id).length, 1 << 20, "nothing of the user's words is cut where they are kept");
 });
 
 // ---- a card's own address, and a person's cards from their panel ------------------------------

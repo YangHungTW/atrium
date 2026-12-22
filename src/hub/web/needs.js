@@ -35,7 +35,8 @@ export function Needs({ office, now, on = {}, store: given = null, hash = "" }) 
   const all = (Array.isArray(office.needs) ? office.needs : []).filter((n) => n && typeof n === "object");
   store.reread = on.needs ?? null;
   // The list as read now: what was kept of a card that is gone is dropped, and one the office took something on can be pressed again.
-  useEffect(() => { store.seen(all.map((n) => n.id)); }, [office.needs]);
+  // (Only once the office has answered: before that no card is in the list, and what a page before this one left half written is not gone.)
+  useEffect(() => { if (office.lastOk) store.seen(all.map((n) => n.id)); }, [office.needs, office.lastOk]);
   const want = idOf(hash), gone = office.lastOk && namesCard(hash) && !all.some((n) => n.id === want) ? html`<${NotHere} />` : null;
   if (!all.length) return office.lastOk ? html`${gone}<div class="empty needs-none"><b>${NONE}</b></div>` : null;
   return html`<div class="needs">

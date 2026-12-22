@@ -68,7 +68,8 @@ function Write({ need, open, store, busy }) {
     const el = box.current;
     el.value = store.draft(need.id);
     enterToSend(el, () => doing.current(), { touch: touchy });
-    el.focus({ preventScroll: true });
+    // Opened by a press, it is written in at once. One that was open before the page was loaded again waits to be pressed into.
+    if (!open.back) el.focus({ preventScroll: true });
   }, []);
   const label = open.kind === "reason" ? `${open.label}的原因` : "用自己的話回答";
   return html`<textarea ref=${box} class="need-box" rows="2" aria-label=${label} placeholder=${open.kind === "reason" ? "寫原因…" : "寫你的回答…"} disabled=${busy} onInput=${(e) => store.keepDraft(need.id, e.currentTarget.value)}></textarea>`;

@@ -1,7 +1,9 @@
 // What the user does on the cards of 待辦, kept apart from how they are drawn: for each card what is
 // half written, which box is open, what waits for a second press, what is being sent, and why the
 // office did not take it. The list is read again every few seconds and whenever something changes:
-// nothing kept here is lost by that. An answer goes to POST /api/needs/answer { id, text }, putting a
+// nothing kept here is lost by that. What is half written on a card, and the box it is written in, is kept
+// in sessionStorage too (as the box under a conversation keeps its own, say-store.js): a page loaded
+// again, or come back to from the old page, still has the words where they were. An answer goes to POST /api/needs/answer { id, text }, putting a
 // card aside to POST /api/needs/dismiss { id }: nothing else is asked of the office for a card that is
 // the user's to decide. A card is never sent twice: while one press is on its way no other is taken.
 // Nothing is drawn here; a test gives it a window of its own.
@@ -12,8 +14,11 @@ export const ANSWER_WAIT = 20_000, ANSWER_MAX = 20_000;
 /** Said on a card that somebody (another tab, the front desk, the one who asked) dealt with before the press arrived. */
 export const GONE = "這張卡已經在別處處理掉了";
 export const NO_REASON = "要寫原因", NO_WORDS = "還沒有寫字";
+/** Where a card's half-written words are kept in sessionStorage: this and the card's id. The value: { text, open } as JSON. */
+export const DRAFT_KEY = "atrium.need.";
 /**
  * A card nothing was done on. `open`: the box that is open, { kind: "reason" | "own", label } (the button it belongs to).
+ * (`back`: it was open on a page before this one and is open again: nothing takes the reader's place for it.)
  * `note`: what to do before it can be sent. `ask`: what waits for a second press, "skip" or a button's label.
  * `sending`: the label of the button on its way. `sent`: the label of what the office took; `locked` until the list is read again.
  * `why`: why it was not taken. `gone`: dealt with elsewhere.
@@ -30,19 +35,58 @@ export function whyNotTaken(status, error) {
   return `辦公室沒有收下（${said || `回了 ${status}`}）。可以再按一次。`;
 }
 
+/** What was kept of one card, read back: its words, and its open box when that is one a card has. Anything else is nothing. */
+function wasKept(value) {
+  try {
+    const j = JSON.parse(value), open = j?.open;
+    const box = open && (open.kind === "reason" || open.kind === "own") && typeof open.label === "string" && open.label.length <= 40 ? Object.freeze({ kind: open.kind, label: open.label, back: true }) : null;
+    return { text: typeof j?.text === "string" ? j.text : "", open: box };
+  } catch { return { text: "", open: null }; }
+}
+
 export class NeedStore {
   #win; #now = Object.freeze({}); #heard = new Set(); #drafts = new Map();
   /** Called once the office took something (or said the card is gone): the list is to be read again. Set by whoever draws the list. */
   reread = null;
-  /** `win`: fetch and open (the browser's window, or a test's). */
-  constructor(win) { this.#win = win; }
+  /**
+   * `win`: fetch, open and sessionStorage (the browser's window, or a test's). What a page before this one left half written is
+   * taken up: the words, and the box they were in, open again. A browser that gives no storage keeps them for this page only.
+   */
+  constructor(win) {
+    this.#win = win;
+    const now = {};
+    try {
+      const kept = win.sessionStorage;
+      for (let i = 0; i < kept.length; i++) {
+        const key = kept.key(i);
+        if (typeof key !== "string" || !key.startsWith(DRAFT_KEY)) continue;
+        const id = key.slice(DRAFT_KEY.length), was = wasKept(kept.getItem(key));
+        if (was.text) this.#drafts.set(id, was.text);
+        if (was.open) now[id] = Object.freeze({ ...UNTOUCHED, open: was.open });
+      }
+    } catch {}
+    this.#now = Object.freeze(now);
+  }
   subscribe = (fn) => { this.#heard.add(fn); return () => this.#heard.delete(fn); };
   snapshot = () => this.#now;
   /** One card's state. */
   of(id) { return this.#now[id] ?? UNTOUCHED; }
   #set(id, patch) {
+    const open = this.of(id).open;
     this.#now = Object.freeze({ ...this.#now, [id]: Object.freeze({ ...this.of(id), ...patch }) });
+    if (this.of(id).open !== open) this.#keep(id);
     for (const fn of this.#heard) fn();
+  }
+  /**
+   * A card's words and its open box, put where a page loaded again finds them; with neither, nothing is left there. A browser that
+   * does not take them (no storage, or no room for them) leaves nothing of the card there, not words of before: they stay here.
+   */
+  #keep(id) {
+    const text = this.#drafts.get(id) ?? "", open = this.#now[id]?.open ?? null, key = `${DRAFT_KEY}${id}`;
+    try {
+      if (text || open) this.#win.sessionStorage.setItem(key, JSON.stringify({ text, open: open && { kind: open.kind, label: open.label } }));
+      else this.#win.sessionStorage.removeItem(key);
+    } catch { try { this.#win.sessionStorage.removeItem(key); } catch {} }
   }
 
   /** What is half written on a card. */
@@ -50,6 +94,7 @@ export class NeedStore {
   /** Keeps it. Nothing is drawn again for a letter typed, except that a note asking for words goes once there are some. */
   keepDraft(id, text) {
     if (text) this.#drafts.set(id, String(text)); else this.#drafts.delete(id);
+    this.#keep(id);
     const s = this.of(id);
     if ((s.note || s.why) && String(text ?? "").trim()) this.#set(id, { note: null, why: null });
   }
@@ -92,6 +137,7 @@ export class NeedStore {
     if (r.ok) {
       this.#drafts.delete(id);
       this.#set(id, { sending: null, sent: label, locked: true, open: null });
+      this.#keep(id);
       return void this.reread?.();
     }
     const j = await r.json().catch(() => ({}));
@@ -122,18 +168,19 @@ export class NeedStore {
   /**
    * The list was read again; `ids`: the cards it has now. A card the office took something on can be pressed again if it is still
    * there (a stuck plan stays after its gate is run again). What was kept of a card that is gone is dropped, unless it is on its way.
+   * Only a list that was read says a card is gone: whoever draws the list calls this once the office has answered, not before.
    */
   seen(ids) {
-    const has = new Set(ids), next = {};
+    const has = new Set(ids), next = {}, gone = [];
     let changed = false;
     for (const [id, s] of Object.entries(this.#now)) {
-      if (!has.has(id) && !s.sending) { this.#drafts.delete(id); changed = true; continue; }
+      if (!has.has(id) && !s.sending) { this.#drafts.delete(id); gone.push(id); changed = true; continue; }
       if (s.locked) { next[id] = Object.freeze({ ...s, locked: false }); changed = true; } else next[id] = s;
     }
-    for (const id of [...this.#drafts.keys()]) if (!has.has(id) && !this.#now[id]?.sending) this.#drafts.delete(id);
-    if (!changed) return;
-    this.#now = Object.freeze(next);
-    for (const fn of this.#heard) fn();
+    for (const id of [...this.#drafts.keys()]) if (!has.has(id) && !this.#now[id]?.sending) { this.#drafts.delete(id); gone.push(id); }
+    if (changed) this.#now = Object.freeze(next);
+    for (const id of gone) this.#keep(id);
+    if (changed) for (const fn of this.#heard) fn();
   }
 }
 

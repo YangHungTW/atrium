@@ -708,3 +708,113 @@ test("/app2 待辦, the list whole (1440×900 and 390×844): 要你決定 and �
     } finally { await ctx.close(); }
   } finally { await o.close(); }
 });
+
+// ---- what is half written outlives the page ---------------------------------------------------
+
+test("/app2 待辦, what is half written on a card (1440×900 and 390×844): after loading again the words are there and the box is open, on a question, a plan's reason and a hand-over's; the same with 待辦 taken off the page and put back, and after the old page and back; sent or dealt with elsewhere, it is gone for good; a megabyte holds nothing up", async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, ask, plan, refer } = await team();
+  try {
+    for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+      // Each width its own cards, told apart by the width in their words: what the one before sent is gone.
+      const Q = `Nadia 問你：${width} 的清單要用哪一種格式？`, P = `核准計畫：每週盤點 ${width}`, R = new RegExp(`請把 ${width} 號倉庫的鑰匙交給我們`);
+      const KEPT = [[Q, "用自己的話回答", "兩種都要，\n先 CSV"], [P, "退回的原因", "拆成兩個 <b>項目</b>"], [R, "不轉交的原因", "鑰匙不外借"]] as const;
+      const question = ask(`${width} 的清單要用哪一種格式？`, ["CSV", "JSON"]), other = ask(`另一個問題 ${width}？`, ["好", "不好"]), thePlan = plan(`每週盤點 ${width}`), referral = refer(`請把 ${width} 號倉庫的鑰匙交給我們。`);
+      const { ctx, page, errors } = await open(b, o, width, height, { phone });
+      const at = `${o.url}${NEW}${phone ? "#needs" : ""}`;
+      const load = async (how: "go" | "reload" = "reload") => { if (how === "go") await go(page, at); else await page.reload(); await hasRead(page); await card(page, Q, phone).waitFor(); };
+      /** Every box on the page with what is in it, by its name. */
+      const boxes = async () => Object.fromEntries(await todo(page, phone).getByRole("textbox").evaluateAll((all: Element[]) => all.map((e) => [e.getAttribute("aria-label"), (e as HTMLTextAreaElement).value])));
+      const asKept = Object.fromEntries(KEPT.map(([, name, words]) => [name, words]));
+      try {
+        await load("go");
+        await card(page, Q, phone).getByRole("button", { name: "用自己的話" }).click();
+        await card(page, Q, phone).getByRole("textbox", { name: "用自己的話回答" }).fill(KEPT[0][2]);
+        await card(page, P, phone).getByRole("button", { name: "退回" }).click();
+        await card(page, P, phone).getByRole("textbox", { name: "退回的原因" }).pressSequentially(KEPT[1][2]);
+        await card(page, R, phone).getByRole("button", { name: "不轉交" }).click();
+        await card(page, R, phone).getByRole("textbox", { name: "不轉交的原因" }).pressSequentially(KEPT[2][2]);
+        assert.deepEqual(await boxes(), asKept);
+
+        // Loaded again: each box is open with its words, on its own card; nothing was sent, and no box took the reader's place.
+        const sent = presses(page);
+        await load();
+        assert.deepEqual(await boxes(), asKept);
+        for (const [title, name, words] of KEPT) assert.equal(await card(page, title, phone).getByRole("textbox", { name }).inputValue(), words, name);
+        assert.equal(await page.evaluate(() => document.activeElement?.tagName), "BODY", "nothing is focused by itself");
+        // The words are text: nothing of them became markup.
+        assert.equal(await todo(page, phone).locator("b", { hasText: "項目" }).count(), 0);
+
+        // 待辦 taken off the page (the list of what is written again without it: place.js as the page gets it, the file untouched) and put back.
+        const place = /\/web\/place\.js(\?|$)/;
+        // (The file is asked for anew at each loading while this stands, so the same one serves for putting it back: `without` says which.)
+        let without = true;
+        await page.route(place, async (route: any) => { if (!without) return route.continue(); const r = await route.fetch(), text = await r.text(); const MOVED_NOW = 'export const MOVED = ["board", "talk", "say", "cards", "links", "needs", "states"];'; assert.ok(text.includes(MOVED_NOW), "the list as place.js has it"); await route.fulfill({ response: r, body: text.replace(MOVED_NOW, MOVED_NOW.replace('"needs", ', "")) }); });
+        await page.reload();
+        await hasRead(page);
+        await todo(page, phone).getByRole("group", { name: "待辦還沒搬到新畫面" }).waitFor();
+        assert.equal(await todo(page, phone).getByRole("textbox").count(), 0);
+        without = false;
+        await load();
+        assert.deepEqual(await boxes(), asKept, "put back: the words are there");
+
+        // The old page and back.
+        await page.getByRole("region", { name: "新舊畫面" }).getByRole("link", { name: "回舊畫面", exact: true }).click();
+        await page.waitForURL((u: URL) => u.pathname === "/app1");
+        await hasRead(page);
+        await load("go");
+        assert.deepEqual(await boxes(), asKept, "back from the old page: the words are there");
+        assert.deepEqual(sent, [], "nothing was sent by any of it");
+
+        // Sent and taken: that card's words are gone, the two others' are as they were; loaded again, the same.
+        const q = card(page, Q, phone);
+        await q.getByRole("button", { name: "送出" }).click();
+        await q.waitFor({ state: "detached" });
+        assert.deepEqual(sent.map((x) => [x.path, x.body, x.status]), [["/api/needs/answer", { id: question, text: KEPT[0][2] }, 200]]);
+        const two = Object.fromEntries(KEPT.slice(1).map(([, name, words]) => [name, words]));
+        assert.deepEqual(await boxes(), two);
+        // Dealt with elsewhere (the plan approved by another page): once the list is read without it, its words are gone too.
+        await readsAgain(page, () => { o.hub.resolvePlan(thePlan.id, true); }, "needs");
+        await card(page, P, phone).waitFor({ state: "detached" });
+        assert.deepEqual(await boxes(), { [KEPT[2][1]]: KEPT[2][2] });
+        await page.reload();
+        await hasRead(page);
+        await card(page, R, phone).waitFor();
+        assert.deepEqual(await boxes(), { [KEPT[2][1]]: KEPT[2][2] });
+        assert.deepEqual(await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("atrium.need.")).length), 1, "what is kept is the one card's that still waits");
+
+        // A megabyte with no space in it in that box: a letter more is taken at once, another card is answered meanwhile, and it is there after loading again.
+        const box = card(page, R, phone).getByRole("textbox", { name: "不轉交的原因" }), big = "x".repeat(1 << 20);
+        await box.fill(big);
+        const typed = await box.evaluate((e: HTMLTextAreaElement) => { const at = performance.now(); e.value += "y"; e.dispatchEvent(new Event("input", { bubbles: true })); return performance.now() - at; });
+        assert.ok(typed < 1000, `a letter after a megabyte: ${Math.round(typed)} ms`);
+        const o2 = card(page, new RegExp(`另一個問題 ${width}`), phone);
+        await o2.getByRole("button", { name: "好", exact: true }).click();
+        await o2.waitFor({ state: "detached" });
+        assert.deepEqual([sent.at(-1)!.body, sent.at(-1)!.status], [{ id: other, text: "好" }, 200]);
+        await page.reload();
+        await hasRead(page);
+        await card(page, R, phone).waitFor();
+        const back = card(page, R, phone).getByRole("textbox", { name: "不轉交的原因" });
+        await back.waitFor();
+        assert.equal(await back.evaluate((e: HTMLTextAreaElement) => e.value.length), (1 << 20) + 1);
+        const read = await page.evaluate(() => { const at = performance.now(); for (const k of Object.keys(sessionStorage)) if (k.startsWith("atrium.need.")) JSON.parse(sessionStorage.getItem(k)!); return performance.now() - at; });
+        assert.ok(read < 1000, `read back: ${Math.round(read)} ms`);
+        // Too long to send: said, not sent; shortened, it goes with its reason, and nothing of the card is kept after.
+        const n = sent.length;
+        await card(page, R, phone).getByRole("button", { name: "不轉交" }).click();
+        await card(page, R, phone).getByText(/^太長了：最多 20,000 字/).waitFor();
+        assert.equal(sent.length, n);
+        await back.fill("鑰匙不外借");
+        await card(page, R, phone).getByRole("button", { name: "不轉交" }).click();
+        await card(page, R, phone).waitFor({ state: "detached" });
+        assert.deepEqual([sent.at(-1)!.body, sent.at(-1)!.status], [{ id: `referral:${referral.id}`, text: "reject: 鑰匙不外借" }, 200]);
+        assert.equal(await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("atrium.need.")).length), 0);
+        assert.ok(await noSideways(page));
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+  } finally { await o.close(); }
+});
