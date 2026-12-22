@@ -477,7 +477,15 @@ test("/app2 待辦, a branch that did not pass (1440×900): what the office ran 
       assert.deepEqual([sent[1].path, sent[1].body, sent[1].status], ["/api/needs/answer", { id: id(MIRA), text: "send back" }, 200]);
       await until(() => /sent back your work on atrium\/desk-mira-22223333/.test(given()), () => `Nadia is given it: ${given().slice(-400)}`);
       assert.match(given(), /The office ran `echo two tests failed; exit 3` on it and it exited 3\.[\s\S]*two tests failed/);
-      await card(page, /^團隊正在解衝突：Mira 的工作/).waitFor({ timeout: 60_000 });
+      const fixing = card(page, /^團隊正在修：Mira 的工作/);
+      await fixing.waitFor({ timeout: 60_000 });
+      assert.match(await fixing.innerText(), /你把分支 atrium\/desk-mira-22223333 退回了，Mira 已經離開，所以 .{1,20} 正在接手修。修好之後會再出現一張卡。/);
+      assert.deepEqual([await card(page, /解衝突：Mira 的工作/).count(), await fixing.getByRole("button").count()], [0, 0], "not said to be resolving conflicts, and nothing to press while the team has it");
+      // What the office holds of it: given to fix (not to resolve), and the card it writes, which in English begins "Being fixed".
+      assert.equal(o.hub.resolvingOf(o.shop, MIRA)?.kind, "fix");
+      const { needs: cards } = await import("../src/hub/needs.ts");
+      const written = (zh: boolean) => { o.hub.updateSettings({ language: zh ? "zh-TW" : "en" }); try { return cards(o.hub).find((n) => n.id === id(MIRA))!; } finally { o.hub.updateSettings({ language: "zh-TW" }); } };
+      assert.deepEqual([written(true).title, written(false).title, written(false).options], ["團隊正在修：Mira 的工作", "Being fixed: Mira's work", []]);
       assert.deepEqual([sent.length, inMain("d.txt").ok, await page.getByRole("textbox", { name: /原因|自己的話/ }).count()], [2, false, 0]);
       assert.deepEqual(errors, []);
     } finally { await ctx.close(); await o.close(); }

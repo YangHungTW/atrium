@@ -2293,7 +2293,7 @@ export class Hub {
       `Fix the code so that it does what was asked and the check passes. Never delete, skip or loosen a test to make it pass; if a test itself is wrong, say why in your report. When done, report_done: the office checks it again.`,
     ].join("\n");
     const e = b.employeeId ? this.#employees.get(b.employeeId) : undefined;
-    const t = e ? this.assign({ assigneeId: e.id, title: `Fix: ${b.subjects[0] ?? branch}`, createdBy: "user", body: text }) : this.#askTeam(b, "resolve", `${text}\n\n${b.name} has left: have a worker merge ${branch} into their worktree (git merge --no-ff ${branch}), fix it there, and report.`);
+    const t = e ? this.assign({ assigneeId: e.id, title: `Fix: ${b.subjects[0] ?? branch}`, createdBy: "user", body: text }) : this.#askTeam(b, "fix", `${text}\n\n${b.name} has left: have a worker merge ${branch} into their worktree (git merge --no-ff ${branch}), fix it there, and report.`);
     this.#keepVerify("branchReviews", `${root}\n${branch}`, undefined);
     this.#branchesMoved();
     return t;
@@ -2352,13 +2352,13 @@ export class Hub {
   }
 
   /** Branches given to a team (`<root>\n<branch>` → the request, and what for), so a button is pressed once. */
-  #resolving = new Map<string, { taskId: string; kind: "resolve" | "judge" }>();
-  /** The request a branch was given to its team with (to resolve, or to judge), while it is under way. */
-  resolvingOf(root: string, branch: string): { task: Task; kind: "resolve" | "judge" } | undefined {
+  #resolving = new Map<string, { taskId: string; kind: "resolve" | "fix" | "judge" }>();
+  /** The request a branch was given to its team with (to resolve its conflicts, to fix what was sent back when whoever made it has left, or to judge), while it is under way. */
+  resolvingOf(root: string, branch: string): { task: Task; kind: "resolve" | "fix" | "judge" } | undefined {
     const r = this.#resolving.get(`${root}\n${branch}`), t = r && this.#tasks.get(r.taskId);
     return t && (t.status === "queued" || t.status === "running") ? { task: t, kind: r!.kind } : undefined;
   }
-  #askTeam(b: DeskBranch, kind: "resolve" | "judge", text: string): Task {
+  #askTeam(b: DeskBranch, kind: "resolve" | "fix" | "judge", text: string): Task {
     const office = this.#offices.get(b.officeId), lead = office && this.managerOf(office.id);
     const t = this.instruct(text, lead ? office!.name : undefined);
     this.#resolving.set(`${b.root}\n${b.branch}`, { taskId: t.id, kind });

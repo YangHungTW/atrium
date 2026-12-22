@@ -416,3 +416,18 @@ test("a pull request that is stuck: the hub keeps why as a code and the card wri
   assert.equal(prCard(plan({}), false).split("\n").slice(2, 4).join("\n"), `${OLD}\nChecks: failing. Review: changes requested. It conflicts with its base.`);
   assert.equal(prCard(plan({ stuck: OLD }), false, true).split("\n")[2], OLD);
 });
+
+test("a plan to approve comes with its gate and the number of its items beside its words: 80 items are cut at a length and the two are still whole; none has no gate", async () => {
+  const { hub, m } = await office();
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${i + 1}`, to: "Kai", title: `Count shelf ${i + 1}`, body: "Count it.", accept: [`shelf ${i + 1} is counted`], verify: `test -f shelf-${i + 1}.txt` }));
+  hub.submitPlan(m!.id, "Eighty", many(80), "make check");
+  hub.submitPlan(m!.id, "Twelve", many(12), "make check");
+  hub.submitPlan(m!.id, "Notes", ITEMS);
+  const [long, twelve, none] = ["Eighty", "Twelve", "Notes"].map((t) => needs(hub).find((n) => n.title === `Approve plan: ${t}`)!);
+  assert.deepEqual([long.items, long.gate, long.text.endsWith("\n… (cut)"), long.text.length <= 3920, long.text.includes("make check")], [80, "make check", true, true, false], "the words are cut as before; the gate is not lost with them");
+  assert.deepEqual([twelve.items, twelve.gate, twelve.text.endsWith("make check\n\nAnswer \"approve\", or \"gate: <command>\" to approve with another gate (\"gate: none\" for none), or anything else to send it back with that as the reason.")], [12, "make check", true]);
+  assert.deepEqual([none.items, "gate" in none], [1, false]);
+  // The gate is the one of now: approving with another changes the plan, and a card of another kind has neither.
+  hub.askManager(m!.id, "Which one?");
+  for (const n of needs(hub).filter((x) => x.kind !== "plan")) assert.deepEqual(["gate" in n, "items" in n], [false, false], n.kind);
+});

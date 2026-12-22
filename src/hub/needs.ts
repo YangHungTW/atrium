@@ -69,6 +69,9 @@ export interface Need {
   review?: string;
   /** Since when it has waited on the user, when that is known. */
   since?: number;
+  /** A plan to approve: its gate as it is now (none when it has none), and how many items it has. Beside the words, which are cut at a length. */
+  gate?: string;
+  items?: number;
   /** A referral: why it was not passed on straight between offices (the page words it from the code). */
   why?: HandoffWhy;
   /** A referral: the matter it belongs to (Handoff.thread), to find its hand-offs by. */
@@ -106,7 +109,7 @@ function needsNow(hub: Hub, now: number): Need[] {
   const out: Need[] = [];
   const zh = hub.settings.language === "zh-TW";
   for (const p of s.plans) {
-    if (p.status === "proposed") out.push({ id: `plan:${p.id}`, kind: "plan", title: zh ? `核准計畫：${p.title}` : `Approve plan: ${p.title}`, text: planCard(p, (to) => to, zh), options: ["approve", "reject"], office: hub.officeName(p), since: p.updatedAt });
+    if (p.status === "proposed") out.push({ id: `plan:${p.id}`, kind: "plan", title: zh ? `核准計畫：${p.title}` : `Approve plan: ${p.title}`, text: planCard(p, (to) => to, zh), options: ["approve", "reject"], office: hub.officeName(p), since: p.updatedAt, ...(p.gate?.trim() ? { gate: p.gate } : {}), items: p.items.length });
     else if (p.pr?.state === "open") {
       // Out as a pull request: the user hears when it is ready to merge, or when the office cannot get it there.
       const ready = p.status === "done" && p.pr.mergeable === true && p.pr.review !== "changes_requested" && (p.pr.checks === "passing" || p.pr.checks === "none") && !p.pr.stuck;
@@ -281,9 +284,11 @@ function needsNow(hub: Hub, now: number): Need[] {
       const who = under.task.assigneeName ?? (zh ? "團隊" : "The team");
       out.push({
         id: `branch:${b.root}\n${b.branch}`, kind: "branch", branch: { root: b.root, branch: b.branch }, office, options: [],
-        title: under.kind === "resolve" ? (zh ? `${RESOLVING_ZH}${b.name} 的工作` : `Resolving: ${b.name}'s work`) : (zh ? `團隊正在判斷 ${b.name} 的工作` : `Being judged: ${b.name}'s work`),
+        title: under.kind === "resolve" ? (zh ? `${RESOLVING_ZH}${b.name} 的工作` : `Resolving: ${b.name}'s work`) : under.kind === "fix" ? (zh ? `團隊正在修：${b.name} 的工作` : `Being fixed: ${b.name}'s work`) : (zh ? `團隊正在判斷 ${b.name} 的工作` : `Being judged: ${b.name}'s work`),
         text: under.kind === "resolve"
           ? (zh ? `${who} 正在把分支 ${b.branch} 合進現在的內容、解決衝突（${b.clash.join("、")}）。好了之後會出現一張可以合併的卡。` : `${who} is merging ${b.branch} into what the project has now and resolving the conflicts (${b.clash.join(", ")}). A card to land it comes when it is done.`)
+          : under.kind === "fix"
+          ? (zh ? `你把分支 ${b.branch} 退回了，${b.name} 已經離開，所以 ${who} 正在接手修。修好之後會再出現一張卡。` : `You sent ${b.branch} back and ${b.name} has left, so ${who} is fixing it. A card comes when it is done.`)
           : (zh ? `${who} 正在看分支 ${b.branch} 還需不需要，會告訴你建議合併還是刪除。看完之後這張卡會回到可以按的樣子。` : `${who} is looking at whether ${b.branch} is still wanted and will tell you whether to land it or delete it. Then this card has its buttons again.`),
       });
       continue;

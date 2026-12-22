@@ -1,4 +1,4 @@
-// How the new page reads one thing that waits on the user (src/hub/web/need-model.js): which of its 24 looks it has,
+// How the new page reads one thing that waits on the user (src/hub/web/need-model.js): which of its 25 looks it has,
 // whether it is the user's to decide (the same as the hub's own decides(), held together here), its title in the page's
 // words, the office's words without the sentences on what to answer where only text goes, its buttons, its address.
 // And how the page draws them (needs.js, need-card.js), in node from the very files it is served: the two parts of 待辦,
@@ -25,7 +25,7 @@ import { NO_TALK } from "../src/hub/web/talk-store.js";
 import { FOLD_CHARS, FOLD_LINES, KIND, NeedCard, shortOf, waited, whyWaited } from "../src/hub/web/need-card.js";
 import { ANSWER_MAX, GONE, NeedStore, UNTOUCHED, isGone, storeOf, whyNotTaken, DRAFT_KEY } from "../src/hub/web/need-store.js";
 // @ts-ignore a page module, plain JavaScript
-import { DECIDE, FIRST_MAX, OPTION_MAX, REJECT, SHAPES, TELL, TITLE_MAX, actionsOf, decides, gated, HERE, idOf, line, linkOf, shapeOf, textOf, titleOf, waiterOf, needsOf, namesCard, itemsOf, planCut, planPageOf } from "../src/hub/web/need-model.js";
+import { DECIDE, FIRST_MAX, OPTION_MAX, REJECT, SHAPES, TELL, TITLE_MAX, actionsOf, decides, gated, HERE, idOf, line, linkOf, shapeOf, textOf, titleOf, waiterOf, needsOf, namesCard, itemsOf, planCut, planCounted, planGateOf, planPageOf } from "../src/hub/web/need-model.js";
 
 class Fake implements AgentAdapter {
   platform: Platform;
@@ -64,6 +64,7 @@ const SAMPLES: [string, Need, string, string][] = [
   ["land-empty", need(`land:${P}`, "land", { title: "沒有東西可以合併：盤點" }), "Nothing to land: 盤點", "計畫做完了，沒有改動要合併：盤點"],
   ["land-resolving", need(`land:${P}`, "land", { title: "解衝突中：盤點" }), "Resolving: 盤點", "團隊正在解衝突：盤點"],
   ["branch-resolving", need(BRANCH, "branch", { title: "解衝突中：Sora 的工作" }), "Resolving: Sora's work", "團隊正在解衝突：Sora 的工作"],
+  ["branch-fixing", need(BRANCH, "branch", { title: "團隊正在修：Sora 的工作" }), "Being fixed: Sora's work", "團隊正在修：Sora 的工作"],
   ["branch-judging", need(BRANCH, "branch", { title: "團隊判斷中：Sora 的工作" }), "Being judged: Sora's work", "團隊正在判斷 Sora 的工作"],
   ["branch-verifying", need(BRANCH, "branch", { title: "驗證中：Sora 的工作：盤點腳本", options: ["land anyway", "judge"] }), "Being verified: Sora's work: 盤點腳本", "辦公室正在驗證 Sora 的工作：盤點腳本"],
   ["held", need("held:e-sora:t1:office", "held", { title: "Sora 的工作沒有開始", text: heldCard("Sora", "claude", "數箱子", { why: "office", limit: 6 } as never, 31, true) }), "Sora's work has not started", "Sora 的工作還沒開始：同時最多 6 位在工作"],
@@ -77,9 +78,9 @@ const inEnglish = ([, n, title]: [string, Need, string, string]): Need => ({
   ...(n.kind === "held" ? { text: heldCard("Sora", "claude", "數箱子", { why: "office", limit: 6 } as never, 31) } : {}),
 });
 
-test("24 looks, a sample of each: the look is told, and whether it is the user's to decide is what the hub's own decides() says, card by card", () => {
-  assert.equal(SHAPES.length, 24);
-  assert.deepEqual([DECIDE.length, TELL.length, new Set(SHAPES).size], [17, 7, 24]);
+test("25 looks, a sample of each: the look is told, and whether it is the user's to decide is what the hub's own decides() says, card by card", () => {
+  assert.equal(SHAPES.length, 25);
+  assert.deepEqual([DECIDE.length, TELL.length, new Set(SHAPES).size], [17, 8, 25]);
   assert.deepEqual(SAMPLES.map(([shape]) => shape), SHAPES, "one sample of each look, in the order of the two tables");
   for (const sample of SAMPLES) {
     const [shape, n] = sample;
@@ -336,7 +337,7 @@ test("buttons: each kind's, in the page's words, with what each sends; 12 kinds"
     "held": [gotIt],
     // A stuck plan its manager is putting right only tells; the user can still stop it or say a word.
     "stuck-manager": [b("取消計畫", "cancel plan", { danger: true, twice: true }), own],
-    "land-empty": [gotIt], "land-resolving": [], "branch-resolving": [], "branch-judging": [],
+    "land-empty": [gotIt], "land-resolving": [], "branch-resolving": [], "branch-fixing": [], "branch-judging": [],
     // A branch the office is still verifying only tells, and can be landed without waiting: asked once more.
     "branch-verifying": [b("照樣合併", "land anyway", { twice: true, sure: "還沒驗證完，確定照樣合併？" }), gotIt],
     // Allowing is asked once more before it is sent, whichever way; the card put aside stays refused, and says so.
@@ -455,7 +456,7 @@ const card = (n: object, now = NOW) => markup(html`<${NeedCard} need=${n} now=${
 const read = (needs: object[], more: object = {}) => ({ ...NOTHING, state: {}, needs, lastOk: NOW - 1000, live: true, ...more });
 const list = (needs: object[], more: object = {}) => markup(html`<${Needs} office=${read(needs, more)} now=${NOW} />`);
 
-test("drawn: each of the 24 looks is a card named by its title, with its kind, office and how long in its first line; one decided on the old page says so and has no button", () => {
+test("drawn: each of the 25 looks is a card named by its title, with its kind, office and how long in its first line; one decided on the old page says so and has no button", () => {
   const kinds: Record<string, string> = { plan: "計畫", land: "合併", stuck: "卡住", pr: "PR", question: "提問", waiting: "終端機", referral: "轉交", refused: "被擋下", branch: "分支", setup: "設定", doc: "文件", held: "排隊" };
   assert.deepEqual(KIND, kinds);
   for (const [shape, n, , title] of SAMPLES) {
@@ -543,9 +544,9 @@ test("drawn: the list has 要你決定 above and 讓你知道 below, each with h
   assert.equal(list([]), '<div class="empty needs-none"><b>沒有要你決定的事</b></div>');
   assert.equal(list([], { lastOk: 0 }), "", "not read yet: not said that nothing waits");
   assert.equal(list([null, 7, "x"] as never), '<div class="empty needs-none"><b>沒有要你決定的事</b></div>');
-  // All 24 at once.
+  // All 25 at once.
   const all = list(SAMPLES.map(([, n], i) => ({ ...n, id: `${n.id}#${i}` })));
-  assert.deepEqual([all.match(/<article /g)?.length, all.match(/class="need n-decide"/g)?.length, all.match(/class="need n-tell"/g)?.length, all.match(/role="note"/g)?.length], [24, 17, 7, 4]);
+  assert.deepEqual([all.match(/<article /g)?.length, all.match(/class="need n-decide"/g)?.length, all.match(/class="need n-tell"/g)?.length, all.match(/role="note"/g)?.length], [25, 17, 8, 4]);
   // The notes: none decided on the old page any more; the stuck pull request's (where it is dealt with), the refused command's own (what allowing opens), the plan's whose gate is run again first, the plan's to approve (its gate is changed on the old page) and the one that waits in a terminal.
   assert.deepEqual([all.match(/合併和放行還沒搬到新畫面/g)?.length, all.match(/<div class="need-rule" role="note"/g)?.length, all.match(/<p class="need-rule" role="note">關卡是在分支比較舊的樣子上通過的/g)?.length, all.match(/要換關卡請到舊畫面|到舊畫面的待辦/g)?.length, all.match(/要在 Kai 的終端機裡回答。/g)?.length, all.match(/<p class="need-rule" role="note">到 GitHub 上看，或從審查頁把項目退回。/g)?.length], [undefined, 1, 1, undefined, 1, 1]);
   // Without gates: nine decided on the old page, as before.
@@ -639,11 +640,11 @@ test("buttons as drawn: each look's, in the glossary's words; what cannot be don
     "held": ["知道了", "去設定"],
     "stuck-manager": ["取消計畫", "用自己的話"],
     "land-empty": ["知道了"],
-    "land-resolving": [], "branch-resolving": [], "branch-judging": [], "branch-verifying": ["照樣合併", "知道了"],
+    "land-resolving": [], "branch-resolving": [], "branch-fixing": [], "branch-judging": [], "branch-verifying": ["照樣合併", "知道了"],
     "land-ready": ["合併", "改開 PR", "略過"], "land-outdated": ["重跑關卡", "略過"], "land-clash": ["解衝突", "略過"], "pr-ready": ["在 GitHub 合併", "略過"], "pr-stuck": ["略過"], "refused": ["放行", "自己寫規則", "略過"],
     "branch-ready": ["合併", "請團隊判斷", "略過"], "branch-failed": ["退回", "照樣合併", "重新驗收", "請團隊判斷", "略過"], "branch-clash": ["解衝突", "請團隊判斷", "刪除分支", "略過"],
   });
-  for (const shape of ["land-resolving", "branch-resolving", "branch-judging"]) assert.doesNotMatch(acting(sample(shape), store), /need-acts|<button/, shape);
+  for (const shape of ["land-resolving", "branch-resolving", "branch-fixing", "branch-judging"]) assert.doesNotMatch(acting(sample(shape), store), /need-acts|<button/, shape);
   // (A branch being verified has 照樣合併 here; without gates it has nothing to press, as before.)
   withoutGates(() => assert.doesNotMatch(acting(sample("branch-verifying"), store), /need-acts|<button/));
   // Options are one to a line; the office's own answers in a row. Where each link leads.
@@ -1018,7 +1019,7 @@ test("drawn: the card the address names is marked (aria-current) with all its wo
   for (const hash of ["needs/question%3Agone", "needs/nothing", "needs/%", "needs/%E0%A4%A", "needs/" + "%41".repeat(350_000)]) {
     const page = at(hash);
     assert.ok(page.startsWith(`<div class="needs">${gone}<section class="needs-sec" aria-label="要你決定">`), hash.slice(0, 30));
-    assert.deepEqual([page.match(/<article /g)?.length, page.match(/aria-current/g)], [24, null], hash.slice(0, 30));
+    assert.deepEqual([page.match(/<article /g)?.length, page.match(/aria-current/g)], [25, null], hash.slice(0, 30));
   }
   // Nothing waits at all: said, and that nothing does. Before the office has answered: nothing is said, as without an address.
   assert.equal(at("needs/question%3Agone", []), `${gone}<div class="empty needs-none"><b>沒有要你決定的事</b></div>`);
@@ -1119,6 +1120,33 @@ test("a plan of 12 items: unfolded, every item is in the card's words with whom 
   assert.match(cut, /<p class="need-how" role="note">這份計畫太長，卡上放不下全部的項目和關卡。核准前先看完整的計畫。<a href="\/review\/9c3a1feb-aaaa-4bbb-8ccc-0123456789ab" target="_blank" rel="noopener">看完整的計畫<\/a><\/p><div class="need-acts"/);
   // Only read (no store): no number and no button, as before.
   assert.doesNotMatch(markup(html`<${NeedCard} need=${n} now=${NOW} />`), /need-count|need-acts/);
+});
+
+test("a plan whose card comes with the number of its items and its gate (the office's own, beside the words): 80 items cut short say 共 80 個項目 and the gate, with where it is read whole; 12 are as they were; without the two the card is as before", () => {
+  const store = new NeedStore(win());
+  const with_ = (n: number, more: object = {}) => ({ ...planOf(n), items: n, gate: "npm test", ...more });
+  // 80, cut: the number and the gate are on the card, and the page of the whole plan is still linked. The note no longer says the gate is missing.
+  const long = with_(80);
+  assert.deepEqual([planCut(long), planCounted(long), itemsOf(long), planGateOf(long)], [true, true, 80, "npm test"]);
+  assert.match(acting(long, store), /<p class="need-how" role="note">這份計畫太長，卡上放不下全部的項目。核准前先看完整的計畫。<a href="\/review\/9c3a1feb-aaaa-4bbb-8ccc-0123456789ab" target="_blank" rel="noopener">看完整的計畫<\/a><\/p><p class="need-how need-count">共 80 個項目<\/p><p class="need-how need-gate">關卡：npm test<\/p><div class="need-acts"/);
+  // 80, cut, no gate: said so (the office gives the number always, the gate when there is one).
+  assert.match(acting(with_(80, { gate: undefined }), store), /<p class="need-how need-count">共 80 個項目<\/p><p class="need-how need-gate">沒有關卡指令<\/p><div class="need-acts"/);
+  // A gate of many lines, or with markup in it: one line, as text, at most 300 characters.
+  assert.match(acting(with_(80, { gate: "npm test &&\n  <b>make</b> check" }), store), /<p class="need-how need-gate">關卡：npm test &amp;&amp; &lt;b&gt;make&lt;\/b&gt; check<\/p>/);
+  assert.equal(planGateOf(with_(80, { gate: "x".repeat(5000) }))!.length, 300);
+  // 12, not cut: exactly the card of before (the gate is the last line of its words; it is not said twice).
+  assert.equal(acting(with_(12), store), acting(planOf(12), store));
+  assert.doesNotMatch(acting(with_(12), store), /need-gate|卡上放不下/);
+  // The office's number is the one shown, also where the words could be counted.
+  assert.equal(itemsOf({ ...planOf(12), items: 13 }), 13);
+  // Without the two (an office not started again yet): as before, for the long one and the short one.
+  assert.deepEqual([planCounted(planOf(80)), itemsOf(planOf(80)), planGateOf(planOf(80)), itemsOf(planOf(12))], [false, null, null, 12]);
+  assert.match(acting(planOf(80), store), /這份計畫太長，卡上放不下全部的項目和關卡。核准前先看完整的計畫。/);
+  assert.doesNotMatch(acting(planOf(80), store), /need-count|need-gate/);
+  // A number or a gate that is none: not taken (the words are counted, or nothing is said). Another kind of card has neither.
+  for (const items of [0, -1, 1.5, "80", null, NaN, Infinity, {}]) assert.deepEqual([planCounted({ ...planOf(80), items } as never), itemsOf({ ...planOf(80), items } as never)], [false, null], String(items));
+  for (const gate of ["", "  ", 7, null, {}, ["npm test"]]) assert.equal(planGateOf({ ...planOf(80), items: 80, gate } as never), null, String(gate));
+  assert.deepEqual([planCounted({ ...long, kind: "land" }), planGateOf({ ...long, kind: "land" })], [false, null]);
 });
 
 test("換關卡: opens a box named 核准後要跑的關卡指令, with what sending does said beside it; nothing is sent empty; what is sent is gate: and the command as written (quotes, angle brackets, new lines), once, and the hub reads it as approved with that gate; one too long is said to be; none is not taken for a command", async () => {

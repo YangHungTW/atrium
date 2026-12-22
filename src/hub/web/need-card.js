@@ -9,7 +9,7 @@
 // need-store.js's. A box's content is the browser's, never React's: drawn again, the card keeps its
 // nodes, so a word being picked in an input method and a selection are not touched.
 import { html, useEffect, useRef, useState } from "./lib.js";
-import { gated, gate, whole, decides, shapeOf, actionsOf, waiterOf, textOf, titleOf, linkOf, itemsOf, planCut, planPageOf, line, NAME_MAX } from "./need-model.js";
+import { gated, gate, whole, decides, shapeOf, actionsOf, waiterOf, textOf, titleOf, linkOf, itemsOf, planCut, planCounted, planGateOf, planPageOf, line, NAME_MAX } from "./need-model.js";
 import { UNTOUCHED, GONE } from "./need-store.js";
 import { Gate } from "./need-gates.js";
 import { touchy } from "./keyboard.js";
@@ -59,6 +59,8 @@ export function shortOf(text) {
 export const GATE_SENDS = "送出就是核准這份計畫，並改用這個關卡。", GATE_BOX = "核准後要跑的關卡指令";
 /** Said on a plan whose words the office cut short: what is not on the card is read on the plan's own page before it is approved. */
 export const PLAN_CUT = "這份計畫太長，卡上放不下全部的項目和關卡。核准前先看完整的計畫。", PLAN_PAGE = "看完整的計畫";
+/** The same, from an office that gives the number of items and the gate beside the words: those two are on the card whatever was cut. */
+export const PLAN_LONG = "這份計畫太長，卡上放不下全部的項目。核准前先看完整的計畫。", PLAN_GATE = "關卡：", PLAN_NO_GATE = "沒有關卡指令";
 /** Where the old page has what this page has not yet: a terminal, the settings. */
 export const OLD_TERMINAL = "/app1#board", OLD_SETTINGS = "/app1#set";
 
@@ -120,11 +122,14 @@ function Acts({ need: n, s, store, on = {} }) {
   };
   const skip = acts.find((a) => a.dismiss), any = acts.length || who || shape === "doc" || shape === "setup";
   if (!any) return null;
-  const gating = s.open?.kind === "gate", count = shape === "plan" ? itemsOf(n) : null, page = shape === "plan" && planCut(n) ? planPageOf(n) : null;
+  const gating = s.open?.kind === "gate", count = shape === "plan" ? itemsOf(n) : null, cut = shape === "plan" && planCut(n), page = cut ? planPageOf(n) : null;
+  // Cut short, with the office's own number: the gate is said here too (in words that were not cut it is their last line).
+  const told = cut && planCounted(n), planGate = told ? planGateOf(n) : null;
   return html`
     ${shape === "waiting-terminal" ? html`<p class="need-note" role="note">要在 ${name} 的終端機裡回答。</p>` : null}
-    ${shape === "plan" && planCut(n) ? html`<p class="need-how" role="note">${PLAN_CUT}${page ? html`<a href=${page} target="_blank" rel="noopener">${PLAN_PAGE}</a>` : null}</p>` : null}
+    ${cut ? html`<p class="need-how" role="note">${told ? PLAN_LONG : PLAN_CUT}${page ? html`<a href=${page} target="_blank" rel="noopener">${PLAN_PAGE}</a>` : null}</p>` : null}
     ${count ? html`<p class="need-how need-count">共 ${count} 個項目</p>` : null}
+    ${told ? html`<p class="need-how need-gate">${planGate ? `${PLAN_GATE}${planGate}` : PLAN_NO_GATE}</p>` : null}
     ${s.open ? html`<${Write} key=${s.open.label} need=${n} open=${s.open} store=${store} busy=${busy} label=${gating ? GATE_BOX : null} placeholder=${gating ? "例如 npm test" : null} />` : null}
     ${gating ? html`<p class="need-how" role="note">${GATE_SENDS}</p>` : null}
     ${s.note ? html`<div class="need-say bad" role="alert">${s.note}</div>` : null}

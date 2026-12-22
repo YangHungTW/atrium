@@ -12,7 +12,7 @@ import { MOVED } from "./place.js";
 export const DECIDE = ["plan", "land-ready", "land-outdated", "land-clash", "stuck", "pr-ready", "pr-stuck", "question", "waiting-choice", "waiting-terminal",
   "referral", "refused", "branch-ready", "branch-failed", "branch-clash", "setup", "doc"];
 /** The looks of one that only tells: it goes on by itself, or there is nothing to do about it now. */
-export const TELL = ["land-empty", "land-resolving", "branch-resolving", "branch-judging", "branch-verifying", "held", "stuck-manager"];
+export const TELL = ["land-empty", "land-resolving", "branch-resolving", "branch-fixing", "branch-judging", "branch-verifying", "held", "stuck-manager"];
 export const SHAPES = [...DECIDE, ...TELL];
 
 /** How much of a title, a name or a button's word is looked at and shown. */
@@ -67,6 +67,7 @@ export function shapeOf(n) {
       if (has("send back")) return "branch-failed";
       if (has("land")) return "branch-ready";
       if (has("land anyway") || begins(title, "辦公室正在驗證", "驗證中", "Being verified")) return "branch-verifying";
+      if (begins(title, "團隊正在修", "Being fixed")) return "branch-fixing";
       return begins(title, "團隊正在解衝突", "解衝突中", "Resolving") ? "branch-resolving" : "branch-judging";
     default: return null;
   }
@@ -171,6 +172,7 @@ export function titleOf(n, now = Date.now()) {
       break;
     case "branch-clash": if ((rest = after(title, "合併不了 ", "Cannot land ")) !== null) return `合併不了 ${work(rest)}`; break;
     case "branch-resolving": if ((rest = after(title, "團隊正在解衝突：", "解衝突中：", "Resolving: ")) !== null) return `團隊正在解衝突：${work(rest)}`; break;
+    case "branch-fixing": if ((rest = after(title, "團隊正在修：", "Being fixed: ")) !== null) return `團隊正在修：${work(rest)}`; break;
     case "branch-judging": if ((rest = after(title, "團隊正在判斷 ", "團隊判斷中：", "Being judged: ")) !== null) return `團隊正在判斷 ${work(rest)}`; break;
     case "branch-verifying": if ((rest = after(title, "辦公室正在驗證 ", "驗證中：", "Being verified: ")) !== null) return `辦公室正在驗證 ${work(rest)}`; break;
     case "setup":
@@ -279,11 +281,13 @@ export const GATE = "gate: ", NEW_GATE = "換關卡", NO_GATE = "不用關卡", 
 /** What the office reads as no gate at all when it is written as the command. */
 export const MEANS_NO_GATE = /^(none|無|不要)$/i;
 /**
- * How many items a plan to approve has, counted in the card's words (planCard of src/hub/needs.ts: an item begins a line with "• <id>", and
- * then, after a mark that it is a check, " → "). Null when they cannot be counted: none is found, or the office cut the words short.
+ * How many items a plan to approve has: the number the office gives with the card (`items`), and from an office that gives none, counted in
+ * the card's words (planCard of src/hub/needs.ts: an item begins a line with "• <id>", and then, after a mark that it is a check, " → ").
+ * Null when they cannot be counted: none is found, or the office cut the words short and gave no number.
  */
 export function itemsOf(n) {
   if (n?.kind !== "plan") return null;
+  if (planCounted(n)) return n.items;
   const text = str(n.text);
   if (planCut(n)) return null;
   const found = text.match(/^• \S{1,80}(?: \[[^\]\n]{1,12}\])? → /gm);
@@ -291,6 +295,11 @@ export function itemsOf(n) {
 }
 /** Whether the office cut a plan's words short (clip of src/hub/needs.ts): not every item, or not its gate, is on the card. */
 export const planCut = (n) => n?.kind === "plan" && /\n… \(cut\)\n?$/.test(str(n.text).slice(-12));
+/** Whether the office gave the number of a plan's items with its card (it then gives the gate too, when the plan has one). */
+export const planCounted = (n) => n?.kind === "plan" && Number.isSafeInteger(n.items) && n.items > 0;
+/** The gate of a plan to approve as the office gives it with the card, on one line; null when it gave none (no gate, or an office that does not say). */
+export const GATE_MAX = 300;
+export const planGateOf = (n) => (n?.kind === "plan" && typeof n.gate === "string" && n.gate.trim() ? line(n.gate, GATE_MAX) : null);
 /** Where a plan is read whole: the office's own page for it, by the id the card has it under. Null when the id is no plan's. */
 export function planPageOf(n) {
   const m = /^plan:([\w-]{1,80})$/.exec(str(n?.id).slice(0, 100));
