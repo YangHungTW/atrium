@@ -840,7 +840,7 @@ test("someone with three things of one request (one being done, two waiting) is 
 });
 
 // ---- an answer that came to an earlier request ----
-test("/app: a row over the conversation's lower left says an earlier request has a new answer; new is what came since the page was loaded, and nothing is kept past a reload", () => {
+test("/app: a row over the conversation's top says an earlier request has a new answer; new is what came since the page was loaded, and nothing is kept past a reload", () => {
   // What was there when the page first had the office's state is not new, however much of it is shown.
   assert.match(APP, /if \(k === "state"\) \{ S\.state = j; knownNews\(j\);/);
   assert.match(APP, /NEWS\.known \?\?= new Set\(conversation\(state, \{ office: null, shown: Infinity \}\)\.pieces\.map\(\(p\) => p\.key\)\);/);
@@ -851,5 +851,16 @@ test("/app: a row over the conversation's lower left says an earlier request has
   // Looked at again when the conversation is drawn and when it is scrolled; where the conversation rests is not its business.
   assert.match(APP, /  showLatest\(list\);\n  showNews\(list\);\n  return rests \? list\.scrollTop : NaN;/);
   assert.match(APP, /if \(e\.target\?\.classList\?\.contains\("chat"\)\) \{ showLatest\(e\.target\); showNews\(e\.target\); \}/);
-  assert.match(APP, /\.chat > \.tonews \.btn \{ position: absolute; left: 0; bottom: 8px; min-height: 44px;/, "a finger high, at the other corner from 最新");
+  // (It stood at the lower left, over 回覆 under the newest answer on a phone: it is over the conversation's top now, where the answer it tells of is.)
+  assert.match(APP, /\.chat > \.tonews \{ position: sticky; top: 0; order: -1; z-index: 1; height: 0; align-self: flex-start; flex: none; margin-bottom: -12px; \}\n\.chat > \.tonews \.btn \{ position: absolute; left: 0; top: 8px; min-height: 44px;/, "a finger high, over the top, taking no height");
+  // What the user said last rests under it; pressed, the answer comes under it too.
+  assert.match(APP, /  if \(rests && unseenNews\(list\)\.length\) \{ showNews\(list\); list\.scrollTop = restOf\(list, newsRoom\(list\)\); \}\n  showLatest\(list\);/);
+  assert.match(APP, /const newsRoom = \(list\) => \{ const row = list\.querySelector\("\.tonews"\); return row && !row\.hidden \? Math\.max\(0, Math\.round\(row\.firstChild\.getBoundingClientRect\(\)\.bottom - list\.getBoundingClientRect\(\)\.top\)\) : 0; \};/);
+  assert.match(APP, /getBoundingClientRect\(\)\.top - list\.getBoundingClientRect\(\)\.top - 8 - newsRoom\(list\);/);
+  // What the user sends from a box of the conversation: once it is drawn, the conversation rests at it wherever it was.
+  assert.match(APP, /post: async \(text, attachmentIds\) => \{ justSent\(\); await api\("\/api\/instruct", \{ text, office:/);
+  assert.match(APP, /post: async \(text, attachmentIds\) => \{ justSent\(\); const t = await api\("\/api\/instruct", \{ text, replyTo:/);
+  assert.match(APP, /function sentNow\(\) \{\n  if \(!SENT\.on \|\| lastAsked\(\) === SENT\.was\) return false;\n  queueMicrotask\(\(\) => \{ SENT\.on = false; \}\);\n  return true;\n\}/);
+  assert.match(APP, /const said = list && saidLast\(list\), sent = !!list && sentNow\(\);\n  if \(!said\) return \{ fresh: !list \|\| sent, saw: false, rested: false \};/);
+  assert.match(APP, /return \{ fresh: sent, saw: /);
 });

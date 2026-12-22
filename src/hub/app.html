@@ -315,8 +315,8 @@ svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start
 .chat > .tolatest { position: sticky; bottom: 0; height: 0; align-self: flex-end; flex: none; margin-top: -12px; }
 .chat > .tolatest .btn { position: absolute; right: 0; bottom: 8px; min-height: 44px; white-space: nowrap; box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
 /* 較早的要求有新回答: beside 最新, over the lower left corner, while an answer that came to an earlier request has not been in sight. No room of its own either. */
-.chat > .tonews { position: sticky; bottom: 0; height: 0; align-self: flex-start; flex: none; margin-top: -12px; }
-.chat > .tonews .btn { position: absolute; left: 0; bottom: 8px; min-height: 44px; white-space: nowrap; box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
+.chat > .tonews { position: sticky; top: 0; order: -1; z-index: 1; height: 0; align-self: flex-start; flex: none; margin-bottom: -12px; }
+.chat > .tonews .btn { position: absolute; left: 0; top: 8px; min-height: 44px; white-space: nowrap; box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
 .msg .bub { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .msg.me .bub { background: var(--card2); }
 .msg .bub .txt { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
@@ -959,7 +959,7 @@ const composer = (() => {
   const sel = h("select", { "aria-label": "交給誰" });
   const box = messageBox({
     cls: "composer", placeholder: "說一件要做的事…", label: "交辦", ic: I.ask, rest: [h("label", { class: "to" }, h("span", {}, "交給"), sel), h("span", { class: "ro send" }, h("span", { class: "kbd" }, "↵"), " 送出 · ", h("span", { class: "kbd" }, "⇧↵"), " 換行")],
-    post: async (text, attachmentIds) => { await api("/api/instruct", { text, office: sel.value || undefined, attachmentIds }); toast("交辦出去了"); load(); },
+    post: async (text, attachmentIds) => { justSent(); await api("/api/instruct", { text, office: sel.value || undefined, attachmentIds }); toast("交辦出去了"); load(); },
   });
   return { ...box, sel };
 })();
@@ -968,7 +968,7 @@ const replier = {
   to: null, name: "",
   ...messageBox({
     cls: "reply", placeholder: "回覆…", label: "送出", rest: [h("button", { class: "btn sm", type: "button", style: "margin-left:auto", onclick: () => { replier.to = null; replier.area.value = ""; replier.files.discard(); render(); } }, "取消")],
-    post: async (text, attachmentIds) => { const t = await api("/api/instruct", { text, replyTo: { task: replier.to }, attachmentIds }); toast(`回給 ${t?.assigneeName ?? replier.name} 了`); replier.to = null; replier.area.blur(); load(["state"]); },
+    post: async (text, attachmentIds) => { justSent(); const t = await api("/api/instruct", { text, replyTo: { task: replier.to }, attachmentIds }); toast(`回給 ${t?.assigneeName ?? replier.name} 了`); replier.to = null; replier.area.blur(); load(["state"]); },
   }),
 };
 // What was written and not sent, and the files already up, are still there after the page is loaded again.
@@ -2284,16 +2284,27 @@ document.addEventListener("selectionchange", flushRedraw);
 const saidLast = (list) => [...list.querySelectorAll(".msg.me")].at(-1);
 const atEndOf = (list) => list.scrollTop + list.clientHeight >= list.scrollHeight - 8;
 /** At its end; or, when what the user said last would then be above what can be seen, with that at the top: its answer is read from where it begins. */
-function restOf(list) {
+function restOf(list, room = 0) {
   const end = list.scrollHeight - list.clientHeight, said = saidLast(list);
-  return said ? Math.max(0, Math.min(end, list.scrollTop + said.getBoundingClientRect().top - list.getBoundingClientRect().top - 8)) : end;
+  return said ? Math.max(0, Math.min(end, list.scrollTop + said.getBoundingClientRect().top - list.getBoundingClientRect().top - 8 - room)) : end;
+}
+// What the user sends from a box of the conversation: once it is drawn (the office has it), the conversation rests at it wherever it was
+// (up at an earlier answer, say). `was`: the last thing said when it was sent; what others send never does this.
+const SENT = { on: false, was: null };
+const lastAsked = () => (S.state ? conversation(S.state, { office: null, shown: 1 }).pieces.findLast((p) => p.kind === "asked")?.t.id ?? null : null);
+function justSent() { SENT.on = true; SENT.was = lastAsked(); }
+/** Asked by both layouts in one drawing, so it holds until that drawing is over. */
+function sentNow() {
+  if (!SENT.on || lastAsked() === SENT.was) return false;
+  queueMicrotask(() => { SENT.on = false; });
+  return true;
 }
 /** Before the conversation is drawn again: whether what the user said last could be seen, and whether the list was where it was last put (`rest`). `fresh`: there was no conversation yet. */
 function saidIn(list, rest) {
-  const said = list && saidLast(list);
-  if (!said) return { fresh: !list, saw: false, rested: false };
+  const said = list && saidLast(list), sent = !!list && sentNow();
+  if (!said) return { fresh: !list || sent, saw: false, rested: false };
   const box = list.getBoundingClientRect(), r = said.getBoundingClientRect();
-  return { fresh: false, saw: r.bottom > box.top && r.top < box.bottom, rested: Math.abs(list.scrollTop - rest) <= 2 };
+  return { fresh: sent, saw: r.bottom > box.top && r.top < box.bottom, rested: Math.abs(list.scrollTop - rest) <= 2 };
 }
 /**
  * The conversation drawn again, put where it belongs: newly opened (or drawn for the first time), or at its end or where it rested with what the user
@@ -2304,6 +2315,8 @@ function saidIn(list, rest) {
 function placeChat(list, same, atEnd, top, said) {
   const rests = !same || said.fresh || (said.saw && (atEnd || said.rested));
   list.scrollTop = rests ? restOf(list) : atEnd ? list.scrollHeight : top;
+  // 較早的要求有新回答 stands over the conversation's top: what the user said last rests under it, whole.
+  if (rests && unseenNews(list).length) { showNews(list); list.scrollTop = restOf(list, newsRoom(list)); }
   showLatest(list);
   showNews(list);
   return rests ? list.scrollTop : NaN;
@@ -2316,6 +2329,8 @@ document.addEventListener("scroll", (e) => { if (e.target?.classList?.contains("
 // until it has been in sight. New is what came after this page was loaded (`known`: what was there then); nothing is kept past a reload.
 const NEWS = { known: null, seen: new Set() };
 const NEWS_KINDS = ["answer", "question"];
+/** How far down the conversation the row reaches while it is there (0 when it is not): what rests at the top rests under it. */
+const newsRoom = (list) => { const row = list.querySelector(".tonews"); return row && !row.hidden ? Math.max(0, Math.round(row.firstChild.getBoundingClientRect().bottom - list.getBoundingClientRect().top)) : 0; };
 function knownNews(state) {
   NEWS.known ??= new Set(conversation(state, { office: null, shown: Infinity }).pieces.map((p) => p.key));
 }
@@ -2339,10 +2354,10 @@ function showNews(list) {
   row.hidden = !n;
   if (n) row.firstChild.textContent = n > 1 ? `較早的要求有 ${n} 則新回答` : "較早的要求有新回答";
 }
-/** To the first of them, its top at the top of the conversation. */
+/** To the first of them, its top under where the row stands (there may be more, and the row stays for them). */
 function toNews(list) {
   const el = unseenNews(list)[0];
-  if (el) list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
+  if (el) list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - 8 - newsRoom(list);
   showNews(list);
 }
 

@@ -707,7 +707,7 @@ test("/app1, an answer comes to an earlier request (1440 and 390): 較早的要�
       }
     });
 
-    await t.test("甲 is answered, above and out of sight: the row is there, beside 最新 and not over it, a finger high; what the user said last has not moved; pressed, the answer is in sight and the row is gone", async () => {
+    await t.test("甲 is answered, above and out of sight: the row is there over the conversation's top, not over 最新, a finger high; what the user said last rests under it, whole; pressed, the answer is in sight and the row is gone", async () => {
       const was = await Promise.all(pages.map((page) => look(page)));
       await teamAnswers("甲做完了");
       for (const [i, page] of pages.entries()) {
@@ -715,10 +715,13 @@ test("/app1, an answer comes to an earlier request (1440 and 390): 較早的要�
         const m = await settled(page, (x) => !!x.news, "the row is there", ["Shop 回報：甲做完了"]);
         assert.equal(m.news.text, "較早的要求有新回答");
         assert.ok(!inside(m, m.rows[0]), `the answer is out of sight: ${JSON.stringify(m)}`);
-        assert.ok(Math.abs(m.said[0] - was[i].said[0]) <= 2 && inside(m, m.said), `what was said last is where it was: ${JSON.stringify([was[i].said, m.said])}`);
         const n = m.news.box, l = m.latest.box;
+        // (The row was at the lower left and what was said last did not move. It is over the top now, where what the user said last
+        // rests: that makes room for it, and stands whole right under it.)
+        assert.ok(m.said[0] > was[i].said[0] && inside(m, m.said) && m.said[0] >= n[1] && m.said[0] - n[1] <= 10, `what was said last is under the row, whole: ${JSON.stringify([was[i].said, m.said, n])}`);
+        assert.ok(n[0] - m.list[0] <= 24, `over the conversation's top: ${JSON.stringify([n, m.list])}`);
         assert.ok(n[1] - n[0] >= 44 && n[0] >= m.list[0] && n[1] <= m.list[1] && n[2] >= m.list[2] && n[3] <= m.list[3], `a finger high, inside the list: ${JSON.stringify(m)}`);
-        assert.ok(m.latest && n[3] <= l[2], `beside 最新, not over it: ${JSON.stringify([n, l])}`);
+        assert.ok(m.latest && n[1] <= l[0], `above 最新, not over it: ${JSON.stringify([n, l])}`);
         assert.ok(await noSideways(page));
         await page.getByRole("button", { name: "較早的要求有新回答" }).click();
         const then = await settled(page, (x) => x.news === null && inside(x, x.rows[0]), "the answer in sight, the row gone", ["Shop 回報：甲做完了"]);
@@ -780,6 +783,79 @@ test("/app1, an answer comes to an earlier request (1440 and 390): 較早的要�
       assert.deepEqual(errors, []);
     });
     for (const page of pages) await page.context().close();
+  } finally {
+    await o.close();
+  }
+});
+
+// The row 較早的要求有新回答 stood at the conversation's lower left, over 回覆 under the newest answer when the page was at its end (390).
+// And a sentence sent from up at an earlier answer was left out of sight.
+test("/app1, 較早的要求有新回答 with the page at its end (1440 and 390): 回覆 under the newest answer is whole and can be pressed, the row too; a sentence sent from up at the earlier answer is in sight", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ noKai: true });
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    const dana = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), danaAgent = o.adapters.at(-1)!;
+    const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id }), rinAgent = o.adapters.at(-1)!;
+    const busy = (id: string) => o.hub.snapshot().employees.find((e) => e.id === id)?.currentTaskId;
+    const deskAnswers = async (text: string) => { o.hub.answerUser(dana.id, text); danaAgent.finish(); await until(() => !busy(dana.id), "the desk is done"); };
+    const lines = (n: number, what: string) => Array.from({ length: n }, (_, i) => `${what}第 ${i + 1} 行`).join("\n\n");
+    for (let i = 1; i <= 3; i++) { o.hub.instruct(`更早的第 ${i} 句`); await deskAnswers(lines(6, `更早第 ${i} 句的回答`)); }
+    o.hub.instruct("甲：請 Shop 做甲這件事");
+    await o.hub.giveToTeam(dana.id, "shop", "使用者說：做甲這件事");
+    await deskAnswers("甲 已轉給 Shop 的團隊。");
+    // Between them, more than a screen of other talk: 甲's answer, when it comes, is out of sight from the end.
+    for (let i = 1; i <= 3; i++) { o.hub.instruct(`中間的第 ${i} 句`); await deskAnswers(lines(12, `中間第 ${i} 句的回答`)); }
+    o.hub.instruct("乙：另一件小事");
+    await deskAnswers("乙：好，記下了。");
+    const pages: any[] = [], errors: string[] = [];
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      const page = await (await b.newContext({ viewport: { width, height } })).newPage();
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      page.on("console", (m: any) => { if (m.type() === "error" && !/favicon/.test(m.location().url ?? "")) errors.push(`${m.text()} ${m.location().url}`); });
+      await signIn(page, o);
+      await go(page, `${o.url}/app1#chat`);
+      await page.getByText("乙：好，記下了。").waitFor();
+      pages.push(page);
+    }
+    // 甲 is answered: above, out of sight; the page is at its end, where 乙's short answer and its 回覆 are.
+    o.hub.answerUser(rin.id, lines(8, "甲做完了")); rinAgent.finish();
+    await until(() => !!busy(dana.id), "the answer is with the desk");
+    await deskAnswers(`Shop 回報：${lines(8, "甲做完了")}`);
+    const box = (l: any) => l.evaluate((e: Element) => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom), Math.round(r.left), Math.round(r.right)]; });
+    const within = (a: number[], b: number[]) => a[0] >= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] <= b[3], apart = (a: number[], b: number[]) => a[1] <= b[0] || b[1] <= a[0] || a[3] <= b[2] || b[3] <= a[2];
+    for (const page of pages) {
+      const why = `at ${page.viewportSize().width}`, chat = page.getByRole("group", { name: "和前台的對話" });
+      const row = chat.getByRole("button", { name: "較早的要求有新回答", exact: true }), reply = chat.locator(".msg").filter({ hasText: "乙：好，記下了。" }).getByRole("button", { name: "回覆", exact: true });
+      await row.waitFor();
+      const said = chat.locator(".msg.me").last();
+      const [list, r, rep, me] = [await box(chat), await box(row), await box(reply), await box(said)];
+      assert.ok(r[1] - r[0] >= 44 && within(r, list) && r[0] - list[0] <= 24, `${why}: the row, a finger high, over the conversation's top ${JSON.stringify([r, list])}`);
+      assert.ok(within(rep, list) && apart(rep, r), `${why}: 回覆 whole in the conversation, the row not over it ${JSON.stringify([rep, r, list])}`);
+      assert.ok(within(me, list) && apart(me, r), `${why}: what the user said last, whole, the row not over it ${JSON.stringify([me, r, list])}`);
+      assert.ok(await noSideways(page), why);
+      if (page.viewportSize().width === 390 && process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/top-390.png` });
+      // Pressed for real (a press that something else took would fail): the reply's box opens; put away again.
+      await reply.click({ timeout: 5000 });
+      await chat.getByPlaceholder("回覆…").waitFor();
+      await chat.getByRole("button", { name: "取消", exact: true }).click();
+      await reply.waitFor();
+      // The row, pressed: at that answer, and gone.
+      await row.click({ timeout: 5000 });
+      const answer = chat.locator(".msg").filter({ hasText: "甲做完了第 1 行" }).last();
+      await soon(async () => { const [a, l] = [await box(answer), await box(chat)]; return a[0] >= l[0] && a[0] < l[1] && await row.count() === 0; }, () => `${why}: at the answer, the row gone`);
+      // Said from there: the sentence is in sight, whole.
+      const text = `丙：在上面送出的一句（${page.viewportSize().width}）`;
+      await page.getByPlaceholder("說一件要做的事…").fill(text);
+      await page.getByRole("button", { name: "交辦" }).click();
+      const mine = chat.locator(".msg.me").filter({ hasText: text });
+      await mine.waitFor({ state: "attached" });
+      let seen: any;
+      await soon(async () => { seen = [await box(mine), await box(chat)]; return within([seen[0][0], seen[0][1], seen[1][2], seen[1][3]], seen[1]); }, () => `${why}: what was just sent is in sight ${JSON.stringify(seen)}`);
+      danaAgent.finish(); await until(() => !busy(dana.id), "the desk is done with it");
+    }
+    assert.deepEqual(errors, []);
   } finally {
     await o.close();
   }
