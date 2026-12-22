@@ -890,8 +890,11 @@ test("/app: a row over the conversation's top says an earlier request has a new 
   // (It stood at the lower left, over 回覆 under the newest answer on a phone: it is over the conversation's top now, where the answer it tells of is.)
   assert.match(APP, /\.chat > \.tonews \{ position: sticky; top: 0; order: -1; z-index: 1; height: 0; align-self: flex-start; flex: none; margin-bottom: -12px; \}\n\.chat > \.tonews \.btn \{ position: absolute; left: 0; top: 8px; min-height: 44px;/, "a finger high, over the top, taking no height");
   // What the user said last rests under it; pressed, the answer comes under it too.
-  assert.match(APP, /  if \(rests && unseenNews\(list\)\.length\) \{ showNews\(list\); list\.scrollTop = restOf\(list, newsRoom\(list\)\); \}\n  showLatest\(list\);/);
-  assert.match(APP, /const newsRoom = \(list\) => \{ const row = list\.querySelector\("\.tonews"\); return row && !row\.hidden \? Math\.max\(0, Math\.round\(row\.firstChild\.getBoundingClientRect\(\)\.bottom - list\.getBoundingClientRect\(\)\.top\)\) : 0; \};/);
+  // (It made room for the row whenever the row was there, also with the page at its end and the words clear of the row: 回覆 under the newest
+  // answer went out of sight. Now only where the row would stand over those words, and by what shows them whole.)
+  assert.match(APP, /  if \(rests && unseenNews\(list\)\.length\) \{ showNews\(list\); list\.scrollTop -= underNews\(list\); \}\n  showLatest\(list\);/);
+  assert.match(APP, /return s\.top < r\.bottom && s\.bottom > r\.top && s\.left < r\.right && s\.right > r\.left \? Math\.ceil\(r\.bottom \+ 8 - s\.top\) : 0;/);
+  assert.match(APP, /function newsRoom\(list, shown = false\) \{\n  const row = list\.querySelector\("\.tonews"\), was = row\?\.hidden;\n  if \(!row \|\| \(was && !shown\)\) return 0;\n  row\.hidden = false;[^\n]*\n  const room = Math\.max\(0, Math\.round\(row\.firstChild\.getBoundingClientRect\(\)\.bottom - list\.getBoundingClientRect\(\)\.top\)\);\n  row\.hidden = was;\n  return room;\n\}/);
   assert.match(APP, /getBoundingClientRect\(\)\.top - list\.getBoundingClientRect\(\)\.top - 8 - newsRoom\(list\);/);
   // What the user sends from a box of the conversation: once it is drawn, the conversation rests at it wherever it was.
   assert.match(APP, /post: async \(text, attachmentIds\) => \{ justSent\(\); await api\("\/api\/instruct", \{ text, office:/);
@@ -900,7 +903,8 @@ test("/app: a row over the conversation's top says an earlier request has a new 
   assert.match(APP, /const said = list && saidLast\(list\), sent = !!list && sentNow\(\);\n  if \(!said\) return \{ fresh: !list \|\| sent, saw: false, rested: false \};/);
   assert.match(APP, /return \{ fresh: sent, saw: /);
   // (The two together, o10 and the row at the top: loaded again, the room made for the row shows the end of the answer above it; under the row is not in sight.)
-  assert.match(APP, /const top = box\.top \+ newsRoom\(list\);/);
+  // (Measured with the row as if shown, also while it is not: the look that first shows the row counted what would be under it as seen.)
+  assert.match(APP, /const top = box\.top \+ newsRoom\(list, true\);/);
   assert.match(APP, /shows = Math\.min\(r\.bottom, box\.bottom\) - Math\.max\(r\.top, top\);/);
 });
 

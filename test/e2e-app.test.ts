@@ -707,7 +707,7 @@ test("/app1, an answer comes to an earlier request (1440 and 390): 較早的要�
       }
     });
 
-    await t.test("甲 is answered, above and out of sight: the row is there over the conversation's top, not over 最新, a finger high; what the user said last rests under it, whole; pressed, the answer is in sight and the row is gone", async () => {
+    await t.test("甲 is answered, above and out of sight: the row is there over the conversation's top, not over 最新, a finger high; what the user said last is whole and the row is not over it; pressed, the answer is in sight and the row is gone", async () => {
       const was = await Promise.all(pages.map((page) => look(page)));
       await teamAnswers("甲做完了");
       for (const [i, page] of pages.entries()) {
@@ -716,9 +716,10 @@ test("/app1, an answer comes to an earlier request (1440 and 390): 較早的要�
         assert.equal(m.news.text, "較早的要求有新回答");
         assert.ok(!inside(m, m.rows[0]), `the answer is out of sight: ${JSON.stringify(m)}`);
         const n = m.news.box, l = m.latest.box;
-        // (The row was at the lower left and what was said last did not move. It is over the top now, where what the user said last
-        // rests: that makes room for it, and stands whole right under it.)
-        assert.ok(m.said[0] > was[i].said[0] && inside(m, m.said) && m.said[0] >= n[1] && m.said[0] - n[1] <= 10, `what was said last is under the row, whole: ${JSON.stringify([was[i].said, m.said, n])}`);
+        // (The row was at the lower left and what was said last did not move. It is over the top left now. For a while what was said last
+        // always came down under it; now only where the row would stand over those words: beside the row, as here, they stay where they were.)
+        const over = (a: number[]) => a[0] < n[1] && a[1] > n[0] && a[2] < n[3] && a[3] > n[2];
+        assert.ok(inside(m, m.said) && !over(m.said) && (over(was[i].said) ? m.said[0] >= n[1] && m.said[0] - n[1] <= 10 : Math.abs(m.said[0] - was[i].said[0]) <= 2), `what was said last is whole, the row not over it, and it moved only if the row would have been: ${JSON.stringify([was[i].said, m.said, n])}`);
         assert.ok(n[0] - m.list[0] <= 24, `over the conversation's top: ${JSON.stringify([n, m.list])}`);
         assert.ok(n[1] - n[0] >= 44 && n[0] >= m.list[0] && n[1] <= m.list[1] && n[2] >= m.list[2] && n[3] <= m.list[3], `a finger high, inside the list: ${JSON.stringify(m)}`);
         assert.ok(m.latest && n[1] <= l[0], `above 最新, not over it: ${JSON.stringify([n, l])}`);
@@ -1009,6 +1010,106 @@ test("/app1, 較早的要求有新回答 with the page at its end (1440 and 390)
       let seen: any;
       await soon(async () => { seen = [await box(mine), await box(chat)]; return within([seen[0][0], seen[0][1], seen[1][2], seen[1][3]], seen[1]); }, () => `${why}: what was just sent is in sight ${JSON.stringify(seen)}`);
       danaAgent.finish(); await until(() => !busy(dana.id), "the desk is done with it");
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await o.close();
+  }
+});
+
+// The row made room for itself whenever it came, also with the page at its end: what was 45px from the end then had 回覆 under the newest
+// answer cut by the conversation's lower edge, and 最新 beside it. (The earlier tests had a screen of talk between the two requests.)
+test("/app1, 較早的要求有新回答 comes while the page is at its end, the earlier request right above the last (1440 and 390): nothing moves, 回覆 is whole and can be pressed, no 最新; a far one and the one right above are 2 則; words of the user's as wide as the page, at the top with a long answer under them, come down whole under the row", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ noKai: true });
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    const dana = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), danaAgent = o.adapters.at(-1)!;
+    const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id }), rinAgent = o.adapters.at(-1)!;
+    const busy = (id: string) => o.hub.snapshot().employees.find((e) => e.id === id)?.currentTaskId;
+    const deskAnswers = async (text: string) => { o.hub.answerUser(dana.id, text); danaAgent.finish(); await until(() => !busy(dana.id), "the desk is done"); };
+    const teamAnswers = async (text: string) => {
+      const was = busy(rin.id);
+      o.hub.answerUser(rin.id, text); rinAgent.finish();
+      await until(() => !!busy(dana.id) && busy(rin.id) !== was, "the answer is with the desk");
+      await deskAnswers(`Shop 回報：${text}`);
+    };
+    const toTeam = async (name: string) => { o.hub.instruct(`${name}：請 Shop 做${name}這件事`); await o.hub.giveToTeam(dana.id, "shop", `使用者說：做${name}這件事`); await deskAnswers(`${name} 已轉給 Shop 的團隊。`); };
+    const lines = (n: number, what: string) => Array.from({ length: n }, (_, i) => `${what}第 ${i + 1} 行`).join("\n\n");
+    const errors: string[] = [];
+    const box = (l: any) => l.evaluate((e: Element) => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom), Math.round(r.left), Math.round(r.right)]; });
+    const within = (a: number[], b: number[]) => a[0] >= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] <= b[3], apart = (a: number[], b: number[]) => a[1] <= b[0] || b[1] <= a[0] || a[3] <= b[2] || b[3] <= a[2];
+    // (At each width: an answer as long as leaves the page at its end with the last request's words in sight.)
+    for (const [width, height, n] of [[1440, 900, 14], [390, 844, 10]]) {
+      const why = `at ${width}`, w = String(width);
+      // 遠: far above. Then talk, then 近, then what is said last: 近's answer will come right above it.
+      await toTeam(`遠${w}`);
+      for (let i = 1; i <= 2; i++) { o.hub.instruct(`中間${w}的第 ${i} 句`); await deskAnswers(lines(14, `中間${w}第 ${i} 句的回答`)); }
+      await toTeam(`近${w}`);
+      o.hub.instruct(`末${w}：最後說的這一句`);
+      await deskAnswers(lines(n, `末${w}的回答`));
+      const page = await (await b.newContext({ viewport: { width, height } })).newPage();
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      page.on("console", (m: any) => { if (m.type() === "error" && !/favicon/.test(m.location().url ?? "")) errors.push(`${m.text()} ${m.location().url}`); });
+      await signIn(page, o);
+      await go(page, `${o.url}/app1#chat`);
+      const chat = page.getByRole("group", { name: "和前台的對話" }), row = chat.getByRole("button", { name: /^較早的要求有/ }), latest = chat.getByRole("button", { name: "↓ 最新", exact: true });
+      const reply = chat.locator(".msg").filter({ hasText: `末${w}的回答第 ${n} 行` }).getByRole("button", { name: "回覆", exact: true }), said = chat.locator(".msg.me").last().locator(".bub");
+      await reply.waitFor();
+      const at = () => chat.evaluate((e: Element) => [Math.round(e.scrollTop), Math.round(e.scrollHeight - e.clientHeight - e.scrollTop)]);
+      await frames(page);
+      const [top0, end0] = await at(), list0 = await box(chat), under0 = list0[1] - (await box(reply))[1];
+      let list = list0;
+      assert.ok(end0 <= 1 && within(await box(reply), list) && within(await box(said), list) && await latest.count() === 0, `${why}: before: at its end, the words and 回覆 in sight ${JSON.stringify([top0, end0, await box(reply), await box(said), list])}`);
+      // The far one is answered: the row, 1; nothing moves.
+      await teamAnswers(`遠${w}做完了`);
+      await chat.getByRole("button", { name: "較早的要求有新回答", exact: true }).waitFor();
+      // The one right above is answered: 2 則 (its end may show under the row: that is not having seen it); nothing moves.
+      await teamAnswers(lines(3, `近${w}做完了`));
+      await chat.getByRole("button", { name: "較早的要求有 2 則新回答", exact: true }).waitFor({ timeout: 8000 }).catch(async (e: Error) => { throw new Error(`${why}: no 2 則: ${JSON.stringify({ at: await at(), list: await box(chat), said: await box(said), near: await box(chat.locator(".msg").filter({ hasText: `近${w}做完了第 1 行` }).last()), rows: await chat.getByRole("button").allInnerTexts() })} ${e.message.slice(0, 80)}`); });
+      await frames(page);
+      // (The conversation itself grows and shrinks as the team's lines of work go and its answers come, and 現況 above it loses a line:
+      // where it is, is told from its end and from where 回覆 stands over the conversation's lower edge.)
+      list = await box(chat);
+      const [top1, end1] = await at(), [r, rep, me] = [await box(row), await box(reply), await box(said)];
+      assert.ok(end1 <= 1 && Math.abs((list[1] - rep[1]) - under0) <= 1, `${why}: it has not moved: ${JSON.stringify({ before: [top0, end0, under0], after: [top1, end1, list[1] - rep[1]] })}`);
+      assert.ok(within(rep, list) && apart(rep, r) && within(me, list) && apart(me, r), `${why}: 回覆 and what was said last whole, the row over neither ${JSON.stringify({ rep, me, r, list })}`);
+      assert.equal(await latest.count(), 0, `${why}: no 最新`);
+      console.log(`ADJACENT ${width}: from end ${end0} -> ${end1}, 回覆 above the lower edge ${under0} -> ${list[1] - rep[1]}, 回覆 ${rep[0]}–${rep[1]}, list ${list[0]}–${list[1]}, row ${r[0]}–${r[1]}`);
+      if (width === 390 && process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/adjacent-390.png` });
+      await reply.click({ timeout: 5000 });
+      await chat.getByPlaceholder("回覆…").waitFor();
+      await chat.getByRole("button", { name: "取消", exact: true }).click();
+      // Loaded again: still 2 則, still at its end with 回覆 whole.
+      await page.reload(); await page.waitForLoadState("networkidle");
+      await chat.getByRole("button", { name: "較早的要求有 2 則新回答", exact: true }).waitFor();
+      await frames(page);
+      assert.ok((await at())[1] <= 1 && within(await box(reply), await box(chat)), `${why}: loaded again ${JSON.stringify([await at(), await box(reply)])}`);
+      // Seen, both: the row is gone.
+      await row.click(); await frames(page);
+      if (await row.count()) { await row.click(); await frames(page); }
+      await soon(async () => await row.count() === 0, () => `${why}: the row is gone once both were in sight`);
+      // Words as wide as the page, eight lines of them, and 40 lines of answer: they rest at the top. An earlier request's answer comes: they are whole under the row.
+      await toTeam(`後${w}`);
+      // (Drawn while it is the last request's own, so it is no news later.)
+      await chat.getByText(`後${w} 已轉給 Shop 的團隊。`).waitFor({ state: "attached" }); await frames(page);
+      const wide = Array.from({ length: 8 }, (_, i) => `寬${w}第 ${i + 1} 行：${"這一行很長".repeat(3)}`).join("\n");
+      await page.getByPlaceholder("說一件要做的事…").fill(wide);
+      await page.getByRole("button", { name: "交辦" }).click();
+      await until(() => !!busy(dana.id), "the desk is on it");
+      await deskAnswers(lines(40, `寬${w}的回答`));
+      await chat.getByText(`寬${w}的回答第 40 行`).waitFor({ state: "attached" });
+      const mine = chat.locator(".msg.me").filter({ hasText: `寬${w}第 8 行` }).locator(".bub");
+      let rest: any;
+      await soon(async () => { rest = [await box(mine), await box(chat)]; return rest[0][0] >= rest[1][0] && rest[0][0] - rest[1][0] <= 40; }, () => `${why}: the wide words rest at the top ${JSON.stringify(rest)}`);
+      await teamAnswers(`後${w}做完了`);
+      await chat.getByRole("button", { name: "較早的要求有新回答", exact: true }).waitFor();
+      let seen: any;
+      await soon(async () => { seen = { me: await box(mine), r: await box(row), list: await box(chat) }; return seen.me[0] >= seen.list[0] && seen.me[1] <= seen.list[1] && apart(seen.me, seen.r); }, () => `${why}: the wide words are whole, the row not over them ${JSON.stringify(seen)}`);
+      if (seen.me[2] < seen.r[3]) assert.ok(seen.me[0] - seen.r[1] >= 0 && seen.me[0] - seen.r[1] <= 10, `${why}: right under the row, no further ${JSON.stringify(seen)}`);
+      assert.ok(await noSideways(page), why);
+      await page.context().close();
     }
     assert.deepEqual(errors, []);
   } finally {

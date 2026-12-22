@@ -222,7 +222,9 @@ the user said being pushed away or out of sight and how much of a conversation i
   lines are a press of ↓ 最新 away; once pressed it stays at the end.
 - **o7, 較早的要求有新回答** (`app.html`): when an answer comes to a request that is not the last
   one and is not in sight, a row over the conversation's top left says so (較早的要求有 N 則新回答
-  for more than one; it takes no height, and what the user said last rests under it, whole);
+  for more than one; it takes no height. Nothing moves when it comes, but where it would stand
+  over what the user said last: those words then come down just far enough to be whole under it.
+  What is under the row does not count as having been in sight);
   pressed, it goes to the first of them, and it is gone once each has been in sight. New is what
   came since the page was loaded (see o10 for a reload). The last request's own answer is o6's,
   not this row's.

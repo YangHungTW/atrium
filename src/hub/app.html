@@ -2323,8 +2323,9 @@ function saidIn(list, rest) {
 function placeChat(list, same, atEnd, top, said) {
   const rests = !same || said.fresh || (said.saw && (atEnd || said.rested));
   list.scrollTop = rests ? restOf(list) : atEnd ? list.scrollHeight : top;
-  // 較早的要求有新回答 stands over the conversation's top: what the user said last rests under it, whole.
-  if (rests && unseenNews(list).length) { showNews(list); list.scrollTop = restOf(list, newsRoom(list)); }
+  // 較早的要求有新回答 stands over the conversation's top left. Only where it would stand over what the user said last does the conversation
+  // move, and by no more than shows those words whole under it: at its end with them clear of the row, nothing moves (回覆 under the newest answer stays in sight).
+  if (rests && unseenNews(list).length) { showNews(list); list.scrollTop -= underNews(list); }
   showLatest(list);
   showNews(list);
   return rests ? list.scrollTop : NaN;
@@ -2340,7 +2341,14 @@ document.addEventListener("scroll", (e) => { if (e.target?.classList?.contains("
 const NEWS = { known: null, seen: new Set() };
 const NEWS_KINDS = ["answer", "question"];
 /** How far down the conversation the row reaches while it is there (0 when it is not): what rests at the top rests under it. */
-const newsRoom = (list) => { const row = list.querySelector(".tonews"); return row && !row.hidden ? Math.max(0, Math.round(row.firstChild.getBoundingClientRect().bottom - list.getBoundingClientRect().top)) : 0; };
+function newsRoom(list, shown = false) {
+  const row = list.querySelector(".tonews"), was = row?.hidden;
+  if (!row || (was && !shown)) return 0;
+  row.hidden = false; // `shown`: as if it were there
+  const room = Math.max(0, Math.round(row.firstChild.getBoundingClientRect().bottom - list.getBoundingClientRect().top));
+  row.hidden = was;
+  return room;
+}
 const NEWS_KEPT = "atrium.chat.news", NEWS_MOST = 500;
 function keptNews() {
   try { const list = JSON.parse(sessionStorage.getItem(NEWS_KEPT) ?? "[]"); return Array.isArray(list) ? list.filter((x) => typeof x === "string" && x.length <= 200).slice(-NEWS_MOST) : []; } catch { return []; }
@@ -2358,12 +2366,20 @@ function knownNews(state) {
   if (first) for (const key of keptNews()) NEWS.known.delete(key);
   keepNews(state);
 }
+/** How far what the user said last must come down to stand whole under the row, 8px off it; 0 when the row is not over it (not there, above or below it, or beside it). */
+function underNews(list) {
+  const row = list.querySelector(".tonews"), said = saidLast(list);
+  if (!row || row.hidden || !said) return 0;
+  const r = row.firstChild.getBoundingClientRect(), s = said.querySelector(".bub")?.getBoundingClientRect() ?? said.getBoundingClientRect();
+  return s.top < r.bottom && s.bottom > r.top && s.left < r.right && s.right > r.left ? Math.ceil(r.bottom + 8 - s.top) : 0;
+}
 /** The answers and questions in `list` that came to a request before the last one and have not been in sight, first to last; what is in sight now is seen. */
 function unseenNews(list) {
   if (!NEWS.known) return [];
   const last = saidLast(list)?.dataset.asked, box = list.getBoundingClientRect(), out = [];
   // What stands under the row itself has not been seen: the room made for the row (placeChat) brings the end of the answer above into it.
-  const top = box.top + newsRoom(list);
+  // (Measured also while the row is not shown: it is this very look that shows it, and what would then be under it was not seen either.)
+  const top = box.top + newsRoom(list, true);
   for (const el of list.querySelectorAll(NEWS_KINDS.map((k) => `[data-kind="${k}"][data-of]`).join(","))) {
     const key = el.dataset.piece;
     if (NEWS.known.has(key) || NEWS.seen.has(key)) continue;
