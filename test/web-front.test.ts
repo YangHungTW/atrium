@@ -338,3 +338,172 @@ test("no file of /app2 gives React markup to put in the page as it is", () => {
   assert.ok(files.includes("md.js") && files.length > 20);
   for (const f of files) assert.ok(!readFileSync(new URL(f, web), "utf8").includes("dangerously" + "SetInnerHTML"), f);
 });
+
+// ---- the rows of the conversation (front.js, front-item.js) ----
+const { FrontView, rowProps, TALK, EARLIER, EMPTY } = await import("../src/hub/web/front.js");
+const { FrontRow, sameRow, dayTime, earlierText, noAnswer } = await import("../src/hub/web/front-item.js");
+const NOBODY = { people: new Map(), faces: {} };
+// Drawn to a string, React puts a line before the page for every picture to fetch early: no part of the page, left out here.
+const view = (rows: any[], more: object = {}) => renderToStaticMarkup(createElement(FrontView, { rows, on: {}, ...NOBODY, ...more } as any)).replace(/^(<link rel="preload" as="image" href="blob:[^"]*"\/>)+/, "");
+/** The rows drawn, a piece of markup each (the first is what stands before them). */
+const drawnRows = (markup: string) => markup.split(/(?=<(?:article|div|details|button)[^>]* class="fi[ "])/).slice(1);
+const at = (y: number, mo: number, d: number, h: number, mi: number) => new Date(y, mo - 1, d, h, mi).getTime();
+
+test("the conversation is a group named 和前台的對話; with nothing said it says so, and how to begin; 更早的對話 only when there is more", () => {
+  const empty = view([]);
+  assert.match(empty, /^<div class="front" role="group" aria-label="和前台的對話">/);
+  assert.equal(TALK, "和前台的對話");
+  assert.equal(empty, '<div class="front" role="group" aria-label="和前台的對話"><div class="front-empty"><b>還沒有對話</b><span>在下面的框說一件要做的事，前台和各負責人的回答會出現在這裡</span></div></div>');
+  assert.deepEqual(EMPTY, ["還沒有對話", "在下面的框說一件要做的事，前台和各負責人的回答會出現在這裡"]);
+  assert.ok(!empty.includes("更早的對話"));
+  const more = view(talkOf(busy()).rows, { more: true });
+  assert.ok(more.startsWith('<div class="front" role="group" aria-label="和前台的對話"><button type="button" class="btn sm front-earlier">更早的對話</button>'));
+  assert.equal(EARLIER, "更早的對話");
+  assert.ok(!more.includes("還沒有對話"));
+});
+
+test("each kind of row drawn once, its words as they are to be: what the user said, whom it was passed to, an answer, the desk's relay, who is at work, the fold", () => {
+  const said = at(2026, 12, 22, 16, 36), answered = at(2026, 12, 22, 16, 41);
+  const s = state([
+    task("q1", { body: `${OWN}修登入`, createdAt: said, updatedAt: answered, summary: "已經**轉給**店的團隊，\n有結果再告訴你。", replyTo: { kind: "answer", id: "x", excerpt: "上次說的那件" } }),
+    task("lead", { body: "# Request from the user (through the front desk)\n修登入", title: "修登入", createdAt: said + 1, updatedAt: said + 2, assigneeId: "kai", assigneeName: "Kai", assigneeRole: "manager", officeId: "shop", summary: "收到", report: { relayed: true } }),
+    task("p1", { createdBy: "hub", forTask: "q1", createdAt: said + 3, updatedAt: said + 4, summary: "進度一" }),
+    task("p2", { createdBy: "hub", forTask: "q1", createdAt: said + 5, updatedAt: said + 6, summary: "進度二" }),
+    task("last", { createdBy: "hub", forTask: "q1", createdAt: said + 7, updatedAt: answered + 60_000, summary: "修好了" }),
+    task("w1", { createdBy: "kai", forTask: "lead", title: "改登入頁", assigneeId: "bo", assigneeName: "Bo", assigneeRole: "worker", officeId: "shop", status: "running", createdAt: answered + 61_000, updatedAt: answered + 61_000, summary: undefined }),
+    task("w2", { createdBy: "kai", forTask: "lead", title: "補測試", assigneeId: "bo", assigneeName: "Bo", assigneeRole: "worker", officeId: "shop", status: "queued", createdAt: answered + 62_000, updatedAt: answered + 62_000, summary: undefined }),
+    task("w3", { createdBy: "kai", forTask: "lead", title: "寫說明", assigneeId: "bo", assigneeName: "Bo", assigneeRole: "worker", officeId: "shop", status: "queued", createdAt: answered + 63_000, updatedAt: answered + 63_000, summary: undefined }),
+    task("q2", { body: `${OWN}另一件`, createdAt: answered + 70_000, updatedAt: answered + 70_000, status: "queued", summary: undefined }),
+    task("q3", { body: `${OWN}不做了`, createdAt: answered + 80_000, updatedAt: answered + 80_000, status: "cancelled", summary: undefined }),
+    task("q4", { body: `${OWN}沒回報的`, createdAt: answered + 90_000, updatedAt: answered + 90_000, status: "failed", summary: undefined }),
+    task("q5", { body: `${OWN}結束了`, createdAt: answered + 95_000, updatedAt: answered + 95_000, status: "done", summary: undefined }),
+  ]);
+  const open = talkOf(s, { open: new Set(["q1"]) }), shut = talkOf(s);
+  const people = new Map([["bo", { id: "bo", seed: 7, state: "working" }]]);
+  const markup = view(open.rows, { people }), rows = drawnRows(markup);
+  assert.deepEqual([...new Set(open.rows.map((p: any) => p.kind))].sort(), ["answer", "asked", "earlier", "going", "passed", "relayed"], "every kind of row there is");
+  assert.equal(rows.length, open.rows.length, "a row of the model, a row on the page");
+  const row = (key: string) => rows[keys(open.rows).indexOf(key)];
+  const words = (key: string) => wordsOf(row(key));
+
+  // What the user said: to whom and when, what it replied to, the words.
+  assert.equal(row("asked:q1"), `<article class="fi me" aria-label="你說的" data-asked="q1"><div class="bub"><div class="who">你 → Dana · <time dateTime="${new Date(said).toISOString()}">12/22 16:36</time></div><div class="quoted">上次說的那件</div><div class="tx">修登入</div></div></article>`);
+  assert.equal(wordsOf(row("asked:q1")), "你 → Dana · 12/22 16:36上次說的那件修登入");
+  assert.equal(dayTime(at(2026, 1, 5, 9, 7)), "1/5 09:07");
+  // Waiting its turn, and cancelled, are said under the words; being done is said by who does it, under it.
+  assert.match(row("asked:q2"), /<div class="tx">另一件<\/div><div class="state" role="status">排隊中<\/div>/);
+  assert.match(row("asked:q3"), /<div class="tx">不做了<\/div><div class="state off" role="status">已取消，沒有做<\/div>/);
+  assert.ok(!row("asked:q1").includes('role="status"') && !row("asked:q5").includes('role="status"'));
+  // Whom it was passed to.
+  assert.equal(row("passed:w1"), '<div class="fi passed">→ Bo：改登入頁</div>');
+  assert.equal(row("passed:lead"), '<div class="fi passed">→ Kai：修登入</div>');
+  // An answer: the face, who and when, the words as written.
+  assert.match(row("answer:q1"), /^<article class="fi" aria-label="Dana 的回答" data-piece="answer:q1" data-of="q1"><div class="av s-idle" aria-hidden="true"><img src="blob:[^"]+" alt="" draggable="false"\/><\/div><div class="bub"><div class="who"><span class="nm">Dana<\/span><time dateTime="[^"]+">12\/22 16:41<\/time><\/div><div class="md"><p>已經<strong>轉給<\/strong>店的團隊，<br\/>有結果再告訴你。<\/p><\/div><\/div><\/article>$/);
+  assert.equal(words("answer:q4"), "Dana12/22 16:42沒有做完");
+  assert.equal(words("answer:q5"), "Dana12/22 16:42結束了，沒有留下回報");
+  assert.deepEqual([noAnswer({ status: "failed" }), noAnswer({ status: "done" })], ["沒有做完", "結束了，沒有留下回報"]);
+  // The report the desk put in its own words: a line that opens to the original.
+  assert.equal(row("relayed:lead"), '<details class="fi passed relayed"><summary>Kai 回報了，前台整理給你 · 看原文</summary><div class="bub"><div class="md"><p>收到</p></div></div></details>');
+  // Who is at work: a button to them, with how many more of theirs wait; who is not on the floor cannot be opened.
+  assert.match(row("going:w1"), /^<div class="fi"><div class="av s-working" aria-hidden="true">.*<\/div><button type="button" class="bub going">Bo · 處理中…　另有 2 件排隊<\/button><\/div>$/);
+  assert.match(row("going:q2"), /<button type="button" class="bub going" disabled="">Dana · 排隊中<\/button>/);
+  // The fold: open here, shut there; shut, what it folds is not on the page.
+  assert.equal(row("earlier:q1"), `<button type="button" class="fi passed fold" data-earlier="q1" aria-expanded="true">收起更早的 ${open.rows.find((p: any) => p.kind === "earlier").n} 則進度</button>`);
+  const n = shut.rows.find((p: any) => p.kind === "earlier").n;
+  assert.ok(view(shut.rows).includes(`<button type="button" class="fi passed fold" data-earlier="q1" aria-expanded="false">更早的 ${n} 則進度</button>`));
+  assert.deepEqual([earlierText(5, false), earlierText(5, true)], ["更早的 5 則進度", "收起更早的 5 則進度"]);
+  assert.ok(n >= 2 && !view(shut.rows).includes("進度一") && markup.includes("進度一"));
+  // The page's own words, as the glossary has them.
+  assert.doesNotMatch(wordsOf(markup), /lead|hub|office|terminal/i);
+});
+
+test("the samples are drawn as written, in what the user said, what it replied to, an answer and a title: no element of theirs, every character there", () => {
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
+  for (const text of SAMPLES) {
+    const s = state([
+      task("q", { body: `${OWN}${text}`, title: text.split("\n")[0].slice(0, 80), createdAt: 10, updatedAt: 20, summary: text, replyTo: { kind: "answer", id: "x", excerpt: text } }),
+      task("w", { createdBy: "dana", forTask: "q", title: text.split("\n")[0], assigneeId: "bo", assigneeName: text.split("\n")[0], assigneeRole: "worker", status: "running", createdAt: 30, updatedAt: 30, summary: undefined }),
+    ]);
+    const markup = view(talkOf(s).rows), rows = drawnRows(markup), first = text.split("\n")[0];
+    assert.doesNotMatch(markup, /<(b|script|a)[\s>/]/i, first.slice(0, 20));
+    assert.deepEqual([...new Set(tagsOf(markup))].sort(), ["article", "br", "button", "div", "img", "p", "span", "time"].filter((t) => t !== "br" || text.includes("\n")).sort(), "the page's own elements and no other");
+    // The only pictures are the faces of the two rows that have one, each the page's own (a blob: address).
+    assert.deepEqual((markup.match(/<img [^>]*>/g) ?? []).map((i) => i.replace(/blob:[^"]*/, "blob:")), Array(2).fill('<img src="blob:" alt="" draggable="false"/>'));
+    // What the user said and what it replied to: the very characters, line ends too.
+    assert.ok(rows[0].includes(`<div class="quoted">${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div>`));
+    assert.equal(/<div class="tx">([^]*?)<\/div>/.exec(rows[0])![1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"), text);
+    // The answer: every line of it, in its order.
+    assert.equal(wordsOf(/<div class="md">([^]*)<\/div><\/div><\/article>/.exec(rows[1])![1].replace(/<br\/>|<\/p><p>/g, "\n")), text.replace(/\n+/g, "\n"));
+    // A title and a name: in whom it was passed to, and in who is at work.
+    assert.equal(wordsOf(rows[2]), `→ ${first}：${first}`);
+    assert.equal(wordsOf(rows[3]), `${first} · 處理中…`);
+  }
+  // A long run with no space breaks where it must, wherever in a row it is written.
+  for (const rule of [".fi {", ".fi .tx {", ".md {", ".front-empty {"]) assert.match(css.slice(css.indexOf(`\n${rule}`), css.indexOf("\n", css.indexOf(`\n${rule}`) + 1)), /overflow-wrap: anywhere/, rule);
+  assert.match(css, /\.fi \.tx \{ white-space: pre-wrap;/, "the lines of what was said are kept");
+  assert.match(css, /\.fi \{[^}]*min-width: 0; max-width: min\(92%, 760px\)/);
+  assert.match(css, /@media \(max-width: 760px\) \{[^}]*\}? ?\.?[^@]*\.fi \{ max-width: 100%; \}/);
+});
+
+test("two things said one right after the other: a row each, and the second stands further off what is above it than any other row does", () => {
+  // Said twice with no answer between: the first is being done, the second waits. Who does each stands under it, and there is no answer.
+  const s = state([task("a", { body: `${OWN}第一句`, createdAt: 1, updatedAt: 1, status: "running", summary: undefined }), task("b", { body: `${OWN}第二句`, createdAt: 2, updatedAt: 2, status: "queued", summary: undefined })]);
+  const rows = talkOf(s).rows, drawn = drawnRows(view(rows));
+  assert.deepEqual(keys(rows), ["asked:a", "going:a", "asked:b", "going:b"]);
+  const mine = drawn.filter((r) => r.startsWith('<article class="fi me"'));
+  assert.deepEqual(mine.map((r) => /<div class="tx">([^<]*)</.exec(r)![1]), ["第一句", "第二句"], "a row each");
+  assert.deepEqual(mine.map((r) => /data-asked="([^"]*)"/.exec(r)![1]), ["a", "b"]);
+  // With nothing at all between them (the first was cancelled before anyone began): the two rows, one right under the other.
+  const bare = state([task("a", { body: `${OWN}第一句`, createdAt: 1, updatedAt: 1, status: "cancelled", summary: undefined }), task("b", { body: `${OWN}第二句`, createdAt: 2, updatedAt: 2, status: "cancelled", summary: undefined })]);
+  assert.deepEqual(keys(talkOf(bare).rows), ["asked:a", "asked:b"]);
+  const two = drawnRows(view(talkOf(bare).rows));
+  assert.equal(two.length, 2);
+  assert.ok(two.every((r) => r.startsWith('<article class="fi me" aria-label="你說的"')), "the class the rule below is written for");
+  // Rows are 12px apart; what the user says, when it is not the first row, is 14px more than that from the row above.
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
+  assert.match(css, /\n\.front \{[^}]*flex-direction: column; gap: 12px;/);
+  assert.match(css, /\n\.front > \.fi\.me:not\(:first-child\) \{ margin-top: 14px; \}/);
+  assert.equal((css.match(/\.fi[^{\n]*\{[^}]*margin-top/g) ?? []).length, 1, "no other row is given room above it");
+});
+
+test("the same conversation read again draws no row again; one that changed is drawn again, alone", () => {
+  assert.equal((FrontRow as any).compare, sameRow, "a row is drawn again only when sameRow says it is another");
+  const on = { person() {}, fold() {}, earlier() {} }, people = new Map([["dana", { id: "dana", seed: 3, state: "working" }]]);
+  const given = (s: object, more: object = {}) => talkOf(s, { open: new Set(["q1"]) }).rows.filter((p: any) => p.kind !== "question").map((p: any) => rowProps(p, { people, faces: {}, on, ...more }));
+  /**
+   * The rows drawn when the conversation given before (`was`) is given so now, counted as React counts them for a memo
+   * component: a row of a key it has is drawn (its function called, here too) unless compare(what it had, what it has) holds.
+   * A row of a new key is drawn, and is not one drawn again.
+   */
+  const { type: Row, compare } = FrontRow as any;
+  let renders = 0;
+  const again = (was: any[], now: any[]) => now.filter((n) => { const w = was.find((x) => x.p.key === n.p.key); if (w && compare(w, n)) return false; Row(n); renders++; return !!w; }).map((n) => n.p.key);
+  const first = given(busy());
+  assert.ok(first.length >= 8);
+  // The very same rows, and rows made anew from what the office said again (other objects, the same words): none.
+  assert.deepEqual(again(first, first), []);
+  assert.equal(renders, 0, "the same rows a second time: no row's function is called");
+  const second = given(JSON.parse(JSON.stringify(busy())));
+  assert.ok(second.every((n, i) => n.p !== first[i].p), "made anew");
+  assert.deepEqual(again(first, second), []);
+  assert.equal(renders, 0, "nor when the office is read again and says the same");
+  // FrontView gives a row what rowProps says and its key: drawn whole twice, the page is the same to the character.
+  assert.equal(view(first.map((r) => r.p), { people, on }), view(second.map((r) => r.p), { people, on }));
+  // A row more at the end: the others are not drawn again.
+  const more = busy(); (more.tasks as any[]).push(task("q9", { body: `${OWN}新的一句`, createdAt: 500, updatedAt: 500, status: "queued", summary: undefined }));
+  assert.deepEqual(again(first, given(more)), []);
+  assert.equal(renders, 2, "the two new rows, drawn once each");
+  assert.equal(given(more).length, first.length + 2, "what was said, and who it waits for");
+  // An answer whose words changed, a request that ended, someone who began to work: that row, alone.
+  const changed = busy(); Object.assign((changed.tasks as any[]).find((t) => t.id === "f2"), { summary: "修好了，已經合併", updatedAt: 91 });
+  assert.deepEqual(again(first, given(changed)), ["answer:f2"]);
+  const ended = busy(); Object.assign((ended.tasks as any[]).find((t) => t.id === "q2"), { summary: "另一件好了，還補了測試", updatedAt: 71 });
+  assert.deepEqual(again(first, given(ended)), ["answer:q2"]);
+  const face = given(busy(), { people: new Map([["dana", { id: "dana", seed: 3, state: "idle" }]]) });
+  assert.deepEqual(again(first, face), first.filter((r) => r.face && r.p.t.assigneeId === "dana").map((r) => r.p.key), "the rows with that person's face");
+  // Other ways to be told of a press: every row is given them.
+  assert.equal(again(first, given(busy(), { on: { ...on } })).length, first.length);
+  // The fold shut and opened is another row; what it shows comes and goes with it.
+  const shut = talkOf(busy()).rows.filter((p: any) => p.kind !== "question").map((p: any) => rowProps(p, { people, faces: {}, on }));
+  assert.deepEqual(again(first, shut), keys(shut.map((r) => r.p)).filter((k) => k.startsWith("earlier:")));
+});
