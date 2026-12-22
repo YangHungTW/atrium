@@ -118,8 +118,36 @@ export function redact(text: string): string {
 const NOTE_HEAD = /^You are [^\n]{1,80}?(?:, the front desk of Atrium|\. You hold the post "|, the lead of the team for the project |, the manager of |, an engineer in the Atrium office)/;
 /** The headings the hub puts over what it sends in: the first one in a message says what it is. */
 const HEADING = /^# (Task|Meeting results|Meeting|Report from|Question from|Request from the user|Instruction from the user|Request from|Reply from|Answer from|Replying to|Routine|Handover|Briefing|Review before it is landed|Plan rejected by the user|Not passed on|The user on the stuck plan|The user on the document|Yours|Go on)\b[ :]*([^\n]*)$/m;
-/** Where the office's notes take up again after the message (a worker's rules, the connections, the language). */
-const NOTE_TAIL = /\n\n(?:Deleting files: |Connections \(|Language: )/;
+/**
+ * How the office's notes after a message begin, as the hub writes them (hub.ts #composePrompt and #briefing, connect.ts briefing):
+ * the rules a worker's task ends with, the two paragraphs on the connections its office has, and the language the user reads.
+ */
+const RULES_OPEN = "Deleting files: what this task made", REACH_OPEN = "Connections (the user's own accounts and services, reached through the office): ";
+const REACH_MORE_OPEN = "What a connection answers (and what a remote service says of its tools) comes between ", LANGUAGE_OPEN = ["Language: the user reads ", "Language: write everything the user reads "];
+/**
+ * Where the office's notes take up again after the message: only what the office itself put there. They are the message's last
+ * paragraphs, each once and in the office's order (a worker's rules, the connections, the language), each begun as the office
+ * begins it; nobody but a worker gets the rules. So a line of the sender's own that begins "Language: ", "Connections (" or
+ * "Deleting files: " is their words, wherever it stands: also right before the office's notes, also last when the office added
+ * none. -1: the office added nothing. Looked for from the end, a paragraph at a time and no more than four: the length of what
+ * stands before them costs nothing.
+ */
+function tailAt(after: string, worker: boolean): number {
+  let at = after.trimEnd().length, cut = -1;
+  // The last paragraph before `at` when it begins as one of `opens` and an empty line stands before it: taken off.
+  const off = (...opens: string[]) => {
+    const from = after.lastIndexOf("\n\n", at - 1);
+    if (from < 0 || !opens.some((o) => after.startsWith(o, from + 2))) return false;
+    at = cut = from;
+    return true;
+  };
+  off(...LANGUAGE_OPEN);
+  if (off(REACH_MORE_OPEN)) off(REACH_OPEN); else off(REACH_OPEN);
+  if (worker) off(RULES_OPEN);
+  return cut;
+}
+/** Whether what was sent in is a worker's (the notes before it begin so): only a worker's message has the rules after it. */
+const WORKER_NOTES = /^You are [^\n]{1,80}?, an engineer in the Atrium office/;
 const KIND: Record<string, OfficeKind> = { "Task": "task", "Meeting": "meeting", "Meeting results": "results", "Report from": "report", "Question from": "question", "Request from the user": "request", "Instruction from the user": "request", "Request from": "request", "Replying to": "request", "Reply from": "reply", "Answer from": "answer", "Go on": "continue" };
 /** A name as the hub writes it after "from": up to the platform in brackets or the colon. */
 const nameIn = (rest: string) => /^([^(:\n]{1,80}?)\s*(?:\(|:|$)/.exec(rest)?.[1]?.trim() || undefined;
@@ -249,8 +277,9 @@ export function fromOffice(text: string): FromOffice | undefined {
   if (/^# Go on\n/.test(said)) return { what: "continue", text: said.slice(8).trim(), note: "" };
   // Without the office's notes before it, it is the user's own: a line of theirs that looks like the hub's too.
   if (!NOTE_HEAD.test(said)) return undefined;
+  const worker = WORKER_NOTES.test(said);
   const parts = (head: string, after: string, added?: number) => {
-    const tail = NOTE_TAIL.exec(after), all = (tail ? after.slice(0, tail.index) : after).trim();
+    const notes = tailAt(after, worker), tail = notes < 0 ? null : { index: notes }, all = (tail ? after.slice(0, tail.index) : after).trim();
     // What the office added at the message's end is of its notes, not of the message: as many characters as the hub's line said,
     // when they are there as the office writes them (after an empty line, under its heading). Anything else is the message's own.
     const cut = added && added > WAITING_HEAD.length && all.length >= added + 2 && all.startsWith(`\n\n${WAITING_HEAD}\n`, all.length - added - 2) ? all.length - added : -1;
