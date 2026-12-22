@@ -7,6 +7,9 @@ export const TABS = [["board", "工作中"], ["needs", "待辦"], ["chat", "前�
 export const TITLES = { board: "工作中", needs: "待辦", reports: "回報", plan: "計畫", docs: "文件", set: "設定", chat: "前台" };
 /** The tabs written again so far: every other one says so and leads to the old page. A part moved adds its tab here. */
 export const MOVED = ["board", "talk", "say", "cards", "links", "needs", "states", "gates"];
+// The front desk's conversation and its box (front.js). On a line of its own: tests of the parts before it give the page
+// the line above with one name taken out, to the letter. Without this line the front desk says it is not moved yet.
+MOVED.push("chat");
 /**
  * What is written again and is no tab, by its name in MOVED: "talk" is a person's conversation, in their panel (their terminal is "person", not yet);
  * "say" is the box under it that speaks to them. Without "say" the conversation is read only and says where to answer: the old page.

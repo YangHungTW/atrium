@@ -3,5 +3,6 @@
 import { Board } from "./board.js";
 import { Talk } from "./talk.js";
 import { Needs } from "./needs.js";
+import { Front } from "./front.js";
 
-export const VIEWS = { board: Board, talk: Talk, needs: Needs };
+export const VIEWS = { board: Board, talk: Talk, needs: Needs, chat: Front };

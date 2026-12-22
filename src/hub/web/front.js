@@ -4,9 +4,20 @@
 //
 // Over it, 現況 (FrontNow): where every office stands, a line each; a line pressed shows that office's
 // conversation alone, and then a line over the conversation says so (OnlyOne), with the way back.
-import { html } from "./lib.js";
+//
+// Front is the part itself (the tab 前台; wide, the middle while no one's panel is open): it reads the
+// office it is given, keeps what the reader chose (one office alone, 現況 folded, what is unfolded) for
+// as long as the page is open, and has under the conversation the box the front desk is asked with
+// (front-box.js, front-store.js), in a boundary of its own.
+import { html, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "./lib.js";
 import { FrontRow, AskRow } from "./front-item.js";
 import { waiterOf } from "./need-model.js";
+import { talkOf, nowLines, SHOWN, SHOWN_STEP } from "./front-model.js";
+import { FrontStore } from "./front-store.js";
+import { FrontBox, AskedRows, ASK } from "./front-box.js";
+import { storeOf } from "./need-store.js";
+import { Boundary } from "./boundary.js";
+import { oldPage } from "./place.js";
 
 /** The old page's names, which the tests of both pages find these by. */
 export const TALK = "和前台的對話", EARLIER = "更早的對話";
@@ -57,13 +68,99 @@ export function rowProps(p, { people, faces, on } = {}) {
  * `rows`, `more`: talkOf()'s (front-model.js). `on`: { person(id), fold(of, open), earlier() }, the same object from one
  * drawing to the next (a row is drawn again when it is another). `people`, `faces`: see rowProps.
  * `store`: need-store.js's, which a question is answered through (without one it is only read).
+ * `tail`: what stands after the rows (what was asked and is not in the conversation yet); `waits`: there is some, so the conversation is not empty.
  */
-export function FrontView({ rows = [], more = false, on = {}, people = null, faces = null, store = null }) {
+export function FrontView({ rows = [], more = false, on = {}, people = null, faces = null, store = null, tail = null, waits = false }) {
   const drawn = rows.filter((p) => DRAWN.has(p.kind));
   return html`<div class="front" role="group" aria-label=${TALK}>
     ${more ? html`<button type="button" class="btn sm front-earlier" onClick=${on.earlier}>${EARLIER}</button>` : null}
     ${drawn.length ? drawn.map((p) => (p.kind === "question"
       ? html`<${AskRow} key=${p.key} p=${p} face=${rowProps(p, { people, faces }).face} store=${store} />`
-      : html`<${FrontRow} key=${p.key} ...${rowProps(p, { people, faces, on })} />`)) : html`<div class="front-empty"><b>${EMPTY[0]}</b><span>${EMPTY[1]}</span></div>`}
+      : html`<${FrontRow} key=${p.key} ...${rowProps(p, { people, faces, on })} />`)) : waits ? null : html`<div class="front-empty"><b>${EMPTY[0]}</b><span>${EMPTY[1]}</span></div>`}
+    ${tail}
+  </div>`;
+}
+
+// ---- the part on the page ----
+
+export const READING = "讀取對話中…", BOX_BROKE = "輸入框出錯了，上面的對話不受影響。", OLD_ASK = "開舊畫面交辦";
+/** How near the end of the conversation counts as at it (px): a reader there is kept there when more comes. */
+const NEAR = 40;
+/** What the page keeps for as long as it is open, a window: the store of what was asked, and what the reader chose. It outlives the part (a person's panel takes its place and gives it back). */
+const KEPT = new WeakMap();
+function keptOf(win) {
+  if (!KEPT.has(win)) KEPT.set(win, { store: new FrontStore(win), view: Object.freeze({ office: null, nowOpen: true, shown: SHOWN, open: new Set() }) });
+  return KEPT.get(win);
+}
+/** Why nothing can be asked now, and what to do: null when it can. `office`: the office as read (office.js). */
+export function whyNoAsk(office) {
+  if (office?.signIn) return { text: "這個瀏覽器還沒有登入，所以不能交辦。", link: ["/login?next=%2Fapp2", "去登入"], then: "登入後回到這一頁就可以交辦，寫到一半的字會留著。" };
+  if (office?.error) return { text: "連不到 Atrium，現在送不出去。連上後這裡會自己恢復，寫到一半的字會留著。" };
+  return null;
+}
+/** What stands in the box's place when it broke: the conversation above goes on; asked from the old page meanwhile. */
+export const BoxBroke = ({ again }) => html`<div class="fbox fbox-broke" role="alert" aria-label="交辦框出錯">
+  <span>${BOX_BROKE}</span><a class="btn" href=${oldPage("chat")}>${OLD_ASK}</a>
+  ${again ? html`<button type="button" class="btn" onClick=${again}>再試一次</button>` : null}
+</div>`;
+const everyone = (board) => (board ? [...(board.desk ?? []), ...(board.offices ?? []).flatMap((c) => c.members ?? []), ...(board.quiet ?? []).flatMap((c) => c.members ?? [])] : []);
+
+/**
+ * `office`: the office as read (office.js). `board`: buildBoard()'s answer (null: not read). `on.person({ id })` opens a person's panel.
+ * `kept`: what outlives the part (a test's own; the page's is one a window).
+ */
+export function Front({ office, board = null, on = {}, kept: given = null }) {
+  const kept = useMemo(() => given ?? keptOf(globalThis), [given]), store = kept.store, needStore = useMemo(() => storeOf(globalThis), []);
+  const asked = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  const [view, setView] = useState(kept.view), state = office?.state ?? null;
+  const change = (patch) => setView((v) => (kept.view = Object.freeze({ ...v, ...(typeof patch === "function" ? patch(v) : patch) })));
+  // One office alone, while the office still has it: one that is gone shows all again.
+  const only = view.office ? (state?.offices ?? []).find((o) => o.id === view.office) ?? null : null;
+  const talk = useMemo(() => (state ? talkOf(state, { office: only?.id ?? null, shown: view.shown, open: view.open }) : null), [state, only?.id, view.shown, view.open]);
+  const people = useMemo(() => new Map(everyone(board).map((m) => [m.id, m])), [board]);
+  const lines = useMemo(() => nowLines(board, office?.needs ?? []), [board, office?.needs]);
+  const rows = useMemo(() => (talk ? [...talk.rows, ...terminalRows(office?.needs, { people, only: only?.name ?? null })] : []), [talk, office?.needs, people, only?.name]);
+  // The rows are given the same ways to be told of a press at every drawing: a row is drawn again only when it is another.
+  const live = useRef(null), give = useRef(null), box = useRef(null), atEnd = useRef(true);
+  live.current = { on, change };
+  const rowOn = useMemo(() => ({
+    person: (id) => live.current.on.person?.({ id }),
+    fold: (of, open) => live.current.change((v) => { const next = new Set(v.open); if (open) next.add(of); else next.delete(of); return { open: next }; }),
+    earlier: () => live.current.change((v) => ({ shown: v.shown + SHOWN_STEP })),
+    office: (id) => live.current.change({ office: id }),
+    now: (open) => live.current.change({ nowOpen: open }),
+  }), []);
+  const boxOn = useMemo(() => ({
+    send: (text, to) => store.send(text, { office: to }),
+    draft: () => store.draft(),
+    keepDraft: (text, to) => store.keepDraft(text, to),
+    resend: (key) => void store.resend(key),
+    takeBack: (key) => { const was = store.takeBack(key); if (was) give.current?.put(was.text, was.office); },
+  }), [store]);
+  // Each time the office is read: what was asked and is in the conversation now leaves the rows after it.
+  useEffect(() => { if (state?.tasks) store.settle(state.tasks.map((t) => t.id)); }, [state, store]);
+  // More came: followed only by a reader who was at the end. One who scrolled up stays where they read.
+  useLayoutEffect(() => { const el = box.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [rows, asked.rows]);
+  // The room for the conversation changed (a phone's keyboard came or went): a reader at the end still sees the newest.
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver !== "function") return undefined;
+    const seen = new ResizeObserver(() => { if (atEnd.current) el.scrollTop = el.scrollHeight; });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
+  const cannot = whyNoAsk(office);
+  return html`<div class="front-part">
+    ${state ? html`<${FrontNow} lines=${lines} office=${only?.id ?? null} open=${view.nowOpen} on=${rowOn} />` : null}
+    ${only ? html`<${OnlyOne} name=${only.name} on=${rowOn} />` : null}
+    <div class="front-scroll" ref=${box} onScroll=${(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR; }}>
+      ${state ? html`<${FrontView} rows=${rows} more=${talk.more} on=${rowOn} people=${people} faces=${state.faces} store=${needStore} waits=${asked.rows.length > 0}
+          tail=${html`<${AskedRows} rows=${asked.rows} on=${boxOn} />`} />`
+      : html`<div class="front" role="group" aria-label=${TALK}><div class="talk-note" role="status">${READING}</div></div>`}
+    </div>
+    <${Boundary} what=${`${ASK}框`} at="chat" instead=${(error, again) => html`<${BoxBroke} again=${again} />`}>
+      ${cannot ? html`<div class="fbox-why" role="note">${cannot.text}${cannot.link ? html`<a href=${cannot.link[0]}>${cannot.link[1]}</a>` : null}${cannot.then ?? null}</div>` : null}
+      <fieldset class="fbox-set" disabled=${!!cannot}><${FrontBox} offices=${state?.offices ?? []} on=${boxOn} give=${give} /></fieldset>
+    <//>
   </div>`;
 }

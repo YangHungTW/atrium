@@ -13,6 +13,7 @@ if (typeof I18N !== "undefined") I18N.lang = "zh-TW";
 
 // Where there is a box to type in, a phone's keyboard must not cover it: the page is held to what can be seen.
 if (MOVED.includes("say")) trackKeyboard(window, document);
+else if (MOVED.includes("chat")) trackKeyboard(window, document);
 
 const office = new Office(window);
 office.start();

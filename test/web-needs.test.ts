@@ -598,7 +598,7 @@ test("in the frame: the numbers are how many are the user's to decide (2 of 5); 
     assert.ok(backPhone.includes(`<div class="col-body">${NOT_YET}</div>`), "a phone: in its tab");
     for (const page of [back, backPhone]) assert.doesNotMatch(page, /<article |needs-sec|要你決定|讓你知道/);
   } finally { MOVED.splice(at, 0, "needs"); }
-  assert.deepEqual(MOVED, ["board", "talk", "say", "cards", "links", "needs", "states", "gates"]);
+  assert.deepEqual(MOVED, ["board", "talk", "say", "cards", "links", "needs", "states", "gates", "chat"]);
   assert.deepEqual([PARTS.states, PARTS.gates], ["人的狀態", "放行和合併"]);
 });
 

@@ -933,3 +933,82 @@ test("what was asked and waits: a row each with its state; not sent, why (role=a
   // A very long one is shown in part while it waits, and says how much more there is.
   assert.ok(drawn(AskedRows, { rows: [{ key: "k", text: "字".repeat(5000), office: "", state: "sending" }] }).includes(`${"字".repeat(4000)}…（還有 1,000 字）</div>`));
 });
+
+// ---- the part on the page (front.js Front, in shell.js's frame; "chat" in MOVED of place.js) ----
+const { Front, BoxBroke, whyNoAsk, READING } = await import("../src/hub/web/front.js");
+const { Shell } = await import("../src/hub/web/shell.js");
+const { VIEWS } = await import("../src/hub/web/views.js");
+const { MOVED } = await import("../src/hub/web/place.js");
+const { NOTHING } = await import("../src/hub/web/office.js");
+const keptFor = () => ({ store: new FrontStore(askWindow()), view: Object.freeze({ office: null, nowOpen: true, shown: SHOWN, open: new Set() }) });
+const frontOf = (office: object, more: object = {}) => drawn(Front, { office: { ...NOTHING, ...office }, kept: keptFor(), ...more });
+
+test("the front desk on the page: 現況, the conversation and the box under it; before the office is read it says so; signed out or not reached, the box is held and says why", () => {
+  assert.ok(MOVED.includes("chat"));
+  assert.equal((VIEWS as any).chat, Front);
+  const s = state([task("q1", { body: `${OWN}修登入`, createdAt: 1, updatedAt: 2 })], { offices: [{ id: "main", name: "Main" }, { id: "shop", name: "店" }] });
+  const page = frontOf({ state: s, lastOk: 1 });
+  assert.match(page, /^<div class="front-part"><details class="front-now" open=""><summary>現況 · 沒有進行中的工作<\/summary><\/details><div class="front-scroll"><div class="front" role="group" aria-label="和前台的對話"><article class="fi me" aria-label="你說的" data-asked="q1">/);
+  // Under the conversation, and not in it: the box, with the offices that can be named.
+  assert.ok(page.endsWith('</div></div><fieldset class="fbox-set"><div class="fbox" role="group" aria-label="交辦給前台"><div class="fbox-row"><textarea rows="1" placeholder="說一件要做的事…" aria-label="交辦" enterkeyhint="send"></textarea><button type="button" class="btn primary">交辦</button></div>'
+    + '<div class="fbox-foot"><label>交給<select><option value="" selected="">前台（自動分派）</option><option value="店">店</option></select></label><span class="fbox-keys" aria-hidden="true">↵ 送出 · ⇧↵ 換行</span></div></div></fieldset></div>'));
+  assert.ok(!page.includes("disabled") && !page.includes("fbox-why"));
+  // Not read yet.
+  const reading = frontOf({});
+  assert.equal(READING, "讀取對話中…");
+  assert.ok(reading.startsWith('<div class="front-part"><div class="front-scroll"><div class="front" role="group" aria-label="和前台的對話"><div class="talk-note" role="status">讀取對話中…</div></div></div><fieldset class="fbox-set">'));
+  assert.ok(!reading.includes("還沒有對話") && !reading.includes("現況"));
+  // Signed out; not reached: why, right over the box, and everything in the box held.
+  const out = frontOf({ signIn: true });
+  assert.ok(out.includes('<div class="fbox-why" role="note">這個瀏覽器還沒有登入，所以不能交辦。<a href="/login?next=%2Fapp2">去登入</a>登入後回到這一頁就可以交辦，寫到一半的字會留著。</div><fieldset class="fbox-set" disabled="">'));
+  const off = frontOf({ state: s, error: "連不到 Atrium" });
+  assert.ok(off.includes('<div class="fbox-why" role="note">連不到 Atrium，現在送不出去。連上後這裡會自己恢復，寫到一半的字會留著。</div><fieldset class="fbox-set" disabled="">'));
+  assert.ok(off.includes('data-asked="q1"'), "what was read is still shown");
+  assert.equal(whyNoAsk({ ...NOTHING, state: s }), null);
+  // The box broke: that alone says so, with the way to ask from the old page.
+  assert.equal(drawn(BoxBroke, { again() {} }), '<div class="fbox fbox-broke" role="alert" aria-label="交辦框出錯"><span>輸入框出錯了，上面的對話不受影響。</span><a class="btn" href="/app1#chat">開舊畫面交辦</a><button type="button" class="btn">再試一次</button></div>');
+  assert.match(readFileSync(new URL("../src/hub/web/front.js", import.meta.url), "utf8"), /<\$\{Boundary\} what=\$\{`\$\{ASK\}框`\} at="chat" instead=/, "in a boundary of its own");
+  // What was asked and is not in the conversation yet stands at its end, inside it; then it is not empty.
+  const kept = keptFor(); kept.store.send("剛說的一句");
+  const waiting = frontOf({ state: state([]), lastOk: 1 }, { kept });
+  assert.ok(waiting.includes('<div class="front" role="group" aria-label="和前台的對話"><article class="fi me pending s-sending" aria-label="你剛交辦的">') && !waiting.includes("還沒有對話"));
+  // One office alone, kept from before: the line over the conversation, and only its rows.
+  const two = state([task("a", { body: `${OWN}給前台的`, createdAt: 1, updatedAt: 2 }), task("b", { body: "# Instruction from the user\n給店的", title: "給店的", createdAt: 3, updatedAt: 4, assigneeId: "kai", assigneeName: "Kai", assigneeRole: "manager", officeId: "shop" })], { offices: [{ id: "main", name: "Main" }, { id: "shop", name: "店" }] });
+  const one = keptFor(); one.view = Object.freeze({ ...one.view, office: "shop" });
+  const shop = frontOf({ state: two, lastOk: 1 }, { kept: one });
+  assert.ok(shop.includes('<div class="front-only" role="status"><span>只看 店 的對話，其他的沒有顯示</span><button type="button" class="btn sm">看全部</button></div><div class="front-scroll">'));
+  assert.ok(shop.includes("給店的") && !shop.includes("給前台的"));
+  // An office that is gone shows all again.
+  const gone = keptFor(); gone.view = Object.freeze({ ...gone.view, office: "closed" });
+  const all = frontOf({ state: two, lastOk: 1 }, { kept: gone });
+  assert.ok(!all.includes("front-only") && all.includes("給店的") && all.includes("給前台的"));
+  // The conversation scrolls by itself and the box stays: the frame's column gives its room to the part.
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
+  assert.match(css, /\n\.col-body:has\(> \.front-part\) \{ padding: 0; gap: 0; overflow: hidden; \}/);
+  assert.match(css, /\n\.front-scroll \{ flex: 1; min-height: 0; overflow-y: auto;/);
+  assert.match(css, /\.kb-open \.front-now, \.kb-open \.front-only \{ display: none; \}/);
+  assert.match(readFileSync(new URL("../src/hub/web/main.js", import.meta.url), "utf8"), /if \(MOVED\.includes\("say"\)\) trackKeyboard\(window, document\);\nelse if \(MOVED\.includes\("chat"\)\) trackKeyboard\(window, document\);/);
+});
+
+test("in the frame: wide, the front desk is the middle while no one's panel is open; narrower it is the tab 前台; without \"chat\" in MOVED it says, to the letter, that the page is not moved yet", () => {
+  const two = { page: "old", asking: false, busy: null, cannot: null }, on = { go() {}, reload() {}, ask() {}, cancel() {}, toNew() {}, toOld() {} };
+  const office = { ...NOTHING, state: state([task("q1", { body: `${OWN}修登入`, createdAt: 1, updatedAt: 2 })]), lastOk: 1, live: true };
+  const shell = (props: object) => drawn(Shell, { tab: "board", at: "", wide: true, phone: false, office, now: 10, two, on, views: VIEWS, ...props });
+  const NOT_YET = '<div class="notyet" role="group" aria-label="前台還沒搬到新畫面"><b>這一頁還沒搬到新畫面</b><span>「前台」還在舊畫面裡，功能都和原來一樣。</span><a class="btn" href="/app1#chat">開舊畫面的這一頁</a></div>';
+  const wide = shell({}), phone = shell({ wide: false, phone: true, tab: "chat", at: "chat" });
+  assert.match(wide, /<section class="col focus" aria-label="詳情"><div class="who-head plain"><div class="nm"><span>前台<\/span><\/div><div class="meta">你和前台、各負責人<\/div><\/div>\s*<div class="col-body"><div class="front-part">/);
+  assert.equal((wide.match(/aria-label="交辦"/g) ?? []).length, 1, "one box on the page");
+  assert.match(phone, /<section class="col floor" aria-label="主欄">.*<div class="col-body"><div class="front-part">.*aria-label="交辦".*<\/section><section class="col focus" aria-label="詳情"><\/section>/s);
+  assert.equal((phone.match(/aria-label="交辦"/g) ?? []).length, 1);
+  // Narrower on another tab: no front desk on the page at all.
+  assert.ok(!shell({ wide: false, phone: true, tab: "needs", at: "needs" }).includes("front-part"));
+  for (const page of [wide, phone]) assert.ok(!page.includes("前台還沒搬到新畫面"));
+  // The switch off: as it was before this part was written, to the letter; on again, the part.
+  const at = MOVED.indexOf("chat");
+  MOVED.splice(at, 1);
+  let offWide = "", offPhone = "";
+  try { offWide = shell({}); offPhone = shell({ wide: false, phone: true, tab: "chat", at: "chat" }); } finally { MOVED.splice(at, 0, "chat"); }
+  assert.ok(offWide.includes(`<div class="col-body">${NOT_YET}</div>`) && offPhone.includes(`<div class="col-body">${NOT_YET}</div>`));
+  for (const page of [offWide, offPhone]) assert.ok(!page.includes("front-part") && !page.includes('aria-label="交辦"') && !page.includes("和前台的對話"));
+  assert.equal(shell({}), wide);
+});

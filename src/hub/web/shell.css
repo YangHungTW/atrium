@@ -318,3 +318,17 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .asked-acts { display: flex; flex-wrap: wrap; gap: 8px; } .asked-acts .btn { min-height: var(--tap); }
 @media (max-width: 760px), (pointer: coarse) { .fbox-keys { display: none; } }
 @media (max-width: 760px) { .fbox { padding-left: 12px; padding-right: 12px; } .kb-open .fbox { padding-bottom: 10px; } }
+
+/* The front desk's part (front.js Front): 現況, the conversation, which scrolls by itself, and the box under it, which stays. */
+.col-body:has(> .front-part) { padding: 0; gap: 0; overflow: hidden; }
+.front-part { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.front-part > .front-now { margin-top: 12px; }
+.front-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.fbox-set { flex: none; min-width: 0; margin: 0; padding: 0; border: 0; } .fbox-set:disabled { opacity: .55; }
+.fbox-why { flex: none; padding: 8px 18px 0; font-size: 12.5px; line-height: 1.5; color: var(--wait); overflow-wrap: anywhere; } .fbox-why a { margin: 0 4px; color: inherit; text-decoration: underline; }
+.fbox-broke { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 12.5px; color: var(--wait); } .fbox-broke span { flex: 1 1 14em; min-width: 0; }
+@media (max-width: 760px) {
+  .fbox-why { padding-left: 12px; padding-right: 12px; }
+  /* The keyboard open: 現況 gives its room to the conversation, whose newest row stays in sight over the box. */
+  .kb-open .front-now, .kb-open .front-only { display: none; }
+}
