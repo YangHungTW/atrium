@@ -4,7 +4,7 @@
 // to edit the tests instead of the code (delete them, loosen assertions, skip them): such a change
 // is not refused, it is shown, so the user and the reviewer look at it first.
 import type { Platform } from "../core/types.ts";
-import { tryGit } from "./git.ts";
+import { keptGit, tryGit } from "./git.ts";
 
 /** The project's check command run on a branch's last commit, by the hub. */
 export interface BranchCheck {
@@ -63,18 +63,18 @@ export function testChanges(root: string, branch: string, base = "HEAD"): { test
   const range = `${base}...${branch}`;
   let lines = 0;
   const files: string[] = [], deleted: string[] = [];
-  for (const row of tryGit(root, ["diff", "--numstat", "--no-renames", range]).out.split("\n").filter(Boolean)) {
+  for (const row of keptGit(root, ["diff", "--numstat", "--no-renames", range]).out.split("\n").filter(Boolean)) {
     const [add, del, path] = row.split("\t");
     lines += (Number(add) || 0) + (Number(del) || 0);
     if (path && isTestPath(path)) files.push(path);
   }
-  for (const row of tryGit(root, ["diff", "--name-status", "--no-renames", range]).out.split("\n").filter(Boolean)) {
+  for (const row of keptGit(root, ["diff", "--name-status", "--no-renames", range]).out.split("\n").filter(Boolean)) {
     const [s, path] = row.split("\t");
     if (s === "D" && path && isTestPath(path)) deleted.push(path);
   }
   let removedAsserts = 0, addedAsserts = 0, addedSkips = 0;
   if (files.length) {
-    for (const l of tryGit(root, ["diff", "-U0", "--no-renames", range, "--", ...files.slice(0, 200)]).out.split("\n")) {
+    for (const l of keptGit(root, ["diff", "-U0", "--no-renames", range, "--", ...files.slice(0, 200)]).out.split("\n")) {
       if (l.startsWith("+++") || l.startsWith("---")) continue;
       if (l.startsWith("-") && ASSERT.test(l)) removedAsserts++;
       if (l.startsWith("+") && ASSERT.test(l)) addedAsserts++;

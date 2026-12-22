@@ -104,6 +104,9 @@ test("review: each item's own changes beside its proof, and the whole of what La
   assert.equal(r.manager, "Nadia");
   assert.equal(r.canLand, true);
   const [t1, t2, c1] = r.items;
+  // What /api/review gives of the plan itself: its gate as it is and how it ran, and of every item what is accepted and the command run on it.
+  assert.deepEqual([r.plan.gate, r.plan.gateRun?.status], ["test -f src/greet.js", "passed"]);
+  assert.deepEqual(r.items.map((i) => [i.id, i.accept, i.verify]), [["t1", ["greet('a') returns 'hello a'"], "test -f src/greet.js"], ["t2", ["README mentions greet()"], undefined], ["c1", [], undefined]]);
   assert.deepEqual(t1.rounds.map((x) => x.files.map((f) => f.path)), [["test/greet.test.js", "src/greet.js"]], "only what this item changed, the test first");
   assert.deepEqual(t1.rounds[0].files[0].flags, ["tests"]);
   assert.deepEqual(t1.proof, { command: true, check: true });

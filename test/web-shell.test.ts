@@ -46,11 +46,11 @@ test("the ways around: the bar at the side names what is not on the screen alrea
 
 test("the columns carry the old page's names, and wide a tab that is on the screen already shows 工作中", () => {
   const page = draw({ tab: "needs", at: "needs" });
-  for (const name of ['<section class="col floor" aria-label="主欄">', '<section class="col focus" aria-label="詳情">', '<aside class="col right" aria-label="等你的事">']) assert.ok(page.includes(name), name);
+  for (const name of ['<section class="col floor" aria-label="主欄">', '<section class="col focus" aria-label="詳情">', '<aside class="col right" aria-label="待辦">']) assert.ok(page.includes(name), name);
   assert.match(page, /<div class="app" data-tab="board">/);
   assert.match(page, /<div class="col-head"><h2>工作中<\/h2><span class="live"><span class="led k-work blink" aria-hidden="true"><\/span><span class="livetext">LIVE<\/span><\/span><span class="chip c-wait">2 等你<\/span><div class="legend">.*?<\/div><\/div>/);
   assert.match(page, /<div class="who-head plain"><div class="nm"><span>前台<\/span><\/div><div class="meta">你和前台、各負責人<\/div><\/div>/);
-  assert.match(page, /<aside class="col right" aria-label="等你的事"><div class="col-head"><div class="sec">待辦<\/div><\/div>/);
+  assert.match(page, /<aside class="col right" aria-label="待辦"><div class="col-head"><div class="sec">待辦<\/div><\/div>/);
   // A phone: one column; the middle and the right column hold nothing (they are not shown).
   const phone = draw({ wide: false, phone: true, tab: "docs", at: "docs" });
   assert.match(phone, /<div class="app" data-tab="docs">/);

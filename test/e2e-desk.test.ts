@@ -175,12 +175,15 @@ test("what waits on the user goes to the front desk after the user's words, and 
 
     await t.test("two things wait: the desk reads both after the user's words, numbered, and is told to ask which; the page has the user's words and no list, also read again", async () => {
       const asked = o.hub.askManager(lead.id, "優惠碼要不要區分大小寫？"), ref = / \(message ([0-9a-f]{8})\)$/.exec(asked)![1];
+      // The two begin to wait at different times (within one millisecond their order is the list's own).
+      await new Promise((r) => setTimeout(r, 5));
       o.hub.submitPlan(lead.id, "結帳頁改版", [{ id: "t1", to: "Wim", title: "Add notes", body: "Add notes.md", accept: ["notes.md exists"] }]);
       const plan = o.hub.snapshot().plans.find((p) => p.title === "結帳頁改版")!;
       await until(() => !o.hub.snapshot().employees.find((e) => e.id === desk.id)!.currentTaskId, "the front desk's turn is over");
       const got = await say("可以", 2), lines = got.slice(got.indexOf(WAITING_HEAD)).split("\n");
       assert.match(got, /\n\n\[Atrium message [0-9a-f]{8} \(\d+ characters added by the office\) from the user\]\n# Request from the user\n可以\n\n# Waiting on the user now \(added by the office; not the user's words\)\n1\. /);
-      assert.deepEqual(lines.slice(0, 3), [WAITING_HEAD, `1. plan ${plan.id.slice(0, 8)} · Shop · plan "結帳頁改版" waits for the user to approve it · waiting under a minute`, `2. question ${ref} · Shop · Lead asks: "優惠碼要不要區分大小寫？" · waiting under a minute`]);
+      // What has waited longest is first: the question was asked before the plan was proposed.
+      assert.deepEqual(lines.slice(0, 3), [WAITING_HEAD, `1. question ${ref} · Shop · Lead asks: "優惠碼要不要區分大小寫？" · waiting under a minute`, `2. plan ${plan.id.slice(0, 8)} · Shop · plan "結帳頁改版" waits for the user to approve it · waiting under a minute`]);
       assert.match(lines[3], /ask_user, with one option for each they could mean and one for "something new"/);
       assert.match(lines[3], /do not act on them or answer them, and do not bring them up with the user except to ask which one is meant\.$/);
       assert.equal(got.split(WAITING_HEAD).length - 1, 1);
@@ -207,7 +210,7 @@ test("what waits on the user goes to the front desk after the user's words, and 
       // Pressed: the office's notes around the second have what it added; around the first they have none.
       await cards.nth(1).getByRole("button", { name: /^看辦公室說明（[\d,]+ 字）$/ }).click();
       await cards.nth(1).getByText(/# Waiting on the user now \(added by the office; not the user's words\)/).waitFor();
-      assert.equal(await cards.nth(1).getByText(/1\. plan [0-9a-f]{8} · Shop · plan "結帳頁改版" waits for the user to approve it/).count(), 1);
+      assert.equal(await cards.nth(1).getByText(/2\. plan [0-9a-f]{8} · Shop · plan "結帳頁改版" waits for the user to approve it/).count(), 1);
       await cards.nth(0).getByRole("button", { name: /^看辦公室說明（[\d,]+ 字）$/ }).click();
       await cards.nth(0).getByText(/the front desk of Atrium/).waitFor();
       assert.equal(await cards.nth(0).getByText(/Waiting on the user now/).count(), 0);

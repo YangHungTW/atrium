@@ -8,6 +8,8 @@
 // POST to, so it is no way to make the hub reach anything else.
 
 import { createCipheriv, createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign, createHash } from "node:crypto";
+import { decides } from "./waiting.ts";
+import type { Need } from "./needs.ts";
 
 const b64u = (b: Buffer | Uint8Array) => Buffer.from(b).toString("base64url");
 const unb64u = (s: string) => Buffer.from(s, "base64url");
@@ -196,7 +198,7 @@ export const idOf = (endpoint: string) => createHash("sha256").update(endpoint).
 /** The kinds of what waits that are pushed: someone waits on an answer, or work waits on a decision. */
 export const PUSHED = new Set(["question", "waiting", "stuck", "plan", "land", "referral"]);
 
-const KIND_ZH: Record<string, string> = { question: "提問", waiting: "等你", stuck: "卡住", plan: "計畫要核准", land: "可以合併", referral: "轉交要你放行" };
+const KIND_ZH: Record<string, string> = { question: "提問", waiting: "等你", stuck: "卡住", plan: "計畫要核准", land: "可以合併", referral: "轉交要你同意" };
 const KIND_EN: Record<string, string> = { question: "Question", waiting: "Waiting for you", stuck: "Stuck", plan: "Plan to approve", land: "Ready to land", referral: "Referral to allow" };
 
 /** The notification for something that waits; undefined for kinds that are not pushed. */
@@ -212,11 +214,13 @@ export function messageOf(n: { id: string; kind: string; title: string; office?:
 /**
  * Push what waits on the user and was not there at the last look; `told` remembers what was looked
  * at (filled with what already waited when the hub started, so a restart pushes nothing old).
+ * Only what is the user's to decide (waiting.ts decides): a card that only tells them (a team resolving conflicts, a stuck
+ * plan its manager is putting right) is not pushed, and not remembered either, so it is pushed once it becomes theirs.
  */
-export async function pushNew(push: Pick<Push, "send" | "list">, list: { id: string; kind: string; title: string; office?: string }[], told: Set<string>, zh: boolean): Promise<number> {
+export async function pushNew(push: Pick<Push, "send" | "list">, list: Pick<Need, "id" | "kind" | "title" | "options" | "office">[], told: Set<string>, zh: boolean): Promise<number> {
   let n = 0;
   for (const need of list) {
-    if (told.has(need.id)) continue;
+    if (told.has(need.id) || !decides(need as Need)) continue;
     told.add(need.id);
     const m = messageOf(need, zh);
     if (!m || !push.list.length) continue;

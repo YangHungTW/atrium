@@ -10,10 +10,11 @@ import type { AgentAdapter, AgentEvent, Decision, Platform, StartOptions } from 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { branchExists, cachedClashes, clashes, clearClashCache, commitAll, git, headOf, tryGit } from "../src/hub/git.ts";
+import { branchExists, cachedClashes, clashes, clearClashCache, commitAll, git, gitWatch, headOf, tryGit } from "../src/hub/git.ts";
 import { makeRepo, tmp } from "./repo.ts";
-import { gateOutdated, reviewOf } from "../src/hub/review.ts";
-import { answerNeed, needs } from "../src/hub/needs.ts";
+import { alreadyIn, contentThere, gateOutdated, mergedOutside, notPulled, reviewOf } from "../src/hub/review.ts";
+import { answerNeed, landCard, needs, notPulledCard } from "../src/hub/needs.ts";
+import type { Plan } from "../src/core/types.ts";
 
 /** An agent that does what the test says: it only starts, takes a prompt, and ends its turn. */
 class FakeAdapter implements AgentAdapter {
@@ -251,7 +252,7 @@ test("landing plan A proactively rechecks plan B, emits plan+branches events, sw
     assert.deepEqual(hub.planClashes(planB), [{ repo: root, files: ["README.md"] }]);
 
     const card = needs(hub).find((n) => n.id === `land:${planB.id}`)!;
-    assert.equal(card.title, "合併不了計畫：計畫乙");
+    assert.equal(card.title, "合併不了，和你的專案資料夾衝突：計畫乙");
     assert.deepEqual(card.options, ["resolve"]);
     assert.match(card.text, /README\.md/);
     assert.throws(() => hub.landPlan(planB.id), /無法合併.*README\.md/);
@@ -355,4 +356,120 @@ test("landDesk and landBranch also proactively recheck remaining unlanded plans 
   assert.ok(seen.some((e) => e.type === "branches"), "branches event emitted after landDesk");
   assert.deepEqual(hub.planClashes(plan), [{ repo: root, files: ["README.md"] }]);
   assert.deepEqual(needs(hub).find((n) => n.id === `land:${plan.id}`)?.options, ["resolve"]);
+});
+
+// ---- merged by the user, outside the office ------------------------------------------------
+
+test("the user merges the plan's branch themselves (git merge): at the next listing the card is not there and the plan is landed; asked again it costs no git; a plan that changed nothing is not taken for merged", async () => {
+  const { hub, root, plan, m, adapters } = await finished();
+  assert.deepEqual(needs(hub).map((n) => [n.kind, n.title]), [["land", "Land plan: Readme"]]);
+  assert.equal(mergedOutside(plan), false, "not while the folder does not hold the branch's last commit");
+  const tip = headOf(root, plan.branch!);
+  git(root, ["merge", "-q", "--no-ff", "-m", "merged by hand", plan.branch!]);
+  assert.deepEqual(needs(hub), [], "no card");
+  assert.ok(plan.landed?.at, "landed");
+  assert.deepEqual([plan.status, plan.landed!.commits, tryGit(root, ["merge-base", "--is-ancestor", tip, "HEAD"]).ok, branchExists(root, plan.branch!)], ["done", {}, true, true], "as after 合併, with no merge commit of the office's own; the branch is the user's to delete");
+  assert.throws(() => hub.landPlan(plan.id), /already landed/);
+  assert.equal(reviewOf(plan).canLand, false);
+  // Listed again: the plan is landed, nothing of it is asked of git.
+  const seen: string[][] = [];
+  gitWatch.seen = (_dir, args) => { seen.push(args); };
+  try { assert.deepEqual(needs(hub), []); } finally { gitWatch.seen = undefined; }
+  assert.deepEqual(seen.filter((x) => x.includes(plan.branch!) || x.includes(`refs/heads/${plan.branch}`)), []);
+  // A fast-forward is the same to the office: the branch's last commit is the folder's.
+  hub.submitPlan(m.id, "More", [{ id: "more", to: "Mika", title: "More", body: "Add more", accept: ["ok"] }]);
+  const more = hub.snapshot().plans.find((p) => p.title === "More")!;
+  hub.resolvePlan(more.id, true);
+  const mika = hub.snapshot().employees.find((e) => e.name === "Mika")!;
+  writeFileSync(join(mika.worktree!, "more.md"), "more\n");
+  hub.reportDone(mika.id, "added");
+  adapters[1].finish();
+  assert.deepEqual([more.status, needs(hub).map((n) => n.title)], ["done", ["Land plan: More"]]);
+  git(root, ["merge", "-q", "--ff-only", more.branch!]);
+  assert.deepEqual([needs(hub), Boolean(more.landed?.at)], [[], true]);
+  // A plan whose item changed nothing: its branch was in the folder all along. That is not a merge: it is told there is nothing to land, as before.
+  hub.submitPlan(m.id, "Look", [{ id: "look", to: "Mika", title: "Look", body: "Only look", accept: ["ok"] }]);
+  const look = hub.snapshot().plans.find((p) => p.title === "Look")!;
+  hub.resolvePlan(look.id, true);
+  hub.reportDone(mika.id, "looked");
+  adapters[1].finish();
+  assert.deepEqual([look.status, mergedOutside(look), needs(hub).map((n) => [n.title, n.options]), look.landed?.at], ["done", false, [["Nothing to land: Look", []]], undefined]);
+});
+
+test("a squash merge is not taken for landed (other commits, the same content): the card says so, has nothing to land and can be put aside; pressing land is refused with the same words", async () => {
+  const { hub, root, plan } = await finished();
+  git(root, ["merge", "-q", "--squash", plan.branch!]);
+  git(root, ["commit", "-q", "-m", "Readme (squashed)"]);
+  assert.deepEqual([mergedOutside(plan), contentThere(plan), tryGit(root, ["merge-base", "--is-ancestor", plan.branch!, "HEAD"]).ok], [false, true, false]);
+  const [card] = needs(hub);
+  assert.deepEqual([needs(hub).length, card.id, card.kind, card.title, card.options, plan.landed?.at], [1, `land:${plan.id}`, "land", "Nothing to land: Readme", [], undefined]);
+  assert.match(card.text, /^Atrium: plan "Readme" is done, and what it changed seems to be in your checkout already\.\nEverything the plan's branch atrium\/plan-[0-9a-f]+ changes is in .+ already, under other commits \(most often a squash merge made outside the office, or the same change committed again\)\. The office does not take that for landed, and landing now would bring nothing in\.\nIf nothing is left to do, put this card aside; the branch atrium\/plan-[0-9a-f]+ stays\.$/);
+  hub.updateSettings({ language: "zh-TW" });
+  const zh = needs(hub)[0];
+  assert.equal(zh.title, "計畫做完了，沒有改動要合併：Readme");
+  assert.equal(zh.text, [`Atrium：計畫「Readme」完成了，它的改動看起來已經在你的專案資料夾裡。`,
+    `這個計畫的分支 ${plan.branch} 改的東西，專案 ${root.split("/").pop()} 已經都有了，只是提交不一樣（多半是你在外面用 squash 合併，或另外提交過同樣的改動）。辦公室認不出這種合併，不會自動記成已合併；現在合併也不會帶進任何東西。`,
+    `不用再處理的話，把這張卡收掉就好；分支 ${plan.branch} 會留著。`].join("\n"));
+  assert.throws(() => hub.landPlan(plan.id), /everything the plan's branch atrium\/plan-[0-9a-f]+ changes is in .+ already, under other commits/);
+  assert.equal(plan.landed?.at, undefined);
+  // Put aside (知道了 on the page): it does not come back, and the plan is not marked landed by that.
+  hub.dismiss(zh.id);
+  assert.deepEqual([needs(hub), plan.landed?.at], [[], undefined]);
+  // Content that differs is not that: a plan whose change is only partly in the folder still waits to be landed.
+  const other = await finished();
+  writeFileSync(join(other.root, "README.md"), "# Demo by Mika\nand more of my own\n");
+  commitAll(other.root, "mine, on the same line and more");
+  assert.equal(contentThere(other.plan), false);
+});
+
+test("a plan in two projects, merged by hand in one only: the card stays and says which project is still to be merged; merged in both it is landed", async () => {
+  const one = await finished();
+  const { hub, plan, root } = one, second = makeRepo();
+  // The same plan with a second repository, where its branch holds a commit of its own.
+  git(second, ["checkout", "-q", "-b", plan.branch!]);
+  writeFileSync(join(second, "second.md"), "second\n");
+  commitAll(second, "second");
+  git(second, ["checkout", "-q", "main"]);
+  plan.repos = [root, second];
+  hub.updateSettings({ language: "zh-TW" });
+  assert.deepEqual([alreadyIn(plan), needs(hub).map((n) => n.title)], [[], ["可以合併：Readme"]]);
+  assert.doesNotMatch(needs(hub)[0].text, /已經有這些改動/);
+  git(root, ["merge", "-q", "--no-ff", "-m", "merged by hand", plan.branch!]);
+  const [card] = needs(hub);
+  assert.deepEqual([needs(hub).length, card.title, card.options.includes("land"), plan.landed?.at, mergedOutside(plan), alreadyIn(plan)], [1, "可以合併：Readme", true, undefined, false, [root]]);
+  assert.ok(card.text.includes(`其中專案 ${root.split("/").pop()} 已經有這些改動了；還沒合併的是 ${second.split("/").pop()}。`), card.text);
+  assert.equal(landCard(plan, false, false, [root]).split("\n")[2], `${root} has it already; still to land: ${second}.`);
+  git(second, ["merge", "-q", "--no-ff", "-m", "merged by hand", plan.branch!]);
+  assert.deepEqual([needs(hub), Boolean(plan.landed?.at)], [[], true]);
+});
+
+test("a pull request merged on GitHub that the folder here has not pulled: a card says so, with nothing to press; pulled, it is gone; not asked for after two weeks, nor of a plan that never was a pull request", async () => {
+  const { hub, root, plan } = await finished();
+  const tip = headOf(root, plan.branch!), NOW = Date.now();
+  // As the hub records GitHub's merge (hub.ts followPrs): landed, with GitHub's merge commit, which this folder does not have.
+  const merged = (commit?: string) => { plan.pr = { url: "https://github.com/acme/demo/pull/7", repo: root, number: 7, state: "merged", checks: "passing", review: "approved", mergeable: true, checkedAt: NOW, fixes: 0 } as Plan["pr"]; plan.landed = { at: NOW, commits: commit ? { [root]: commit } : {} }; };
+  merged("0123456789abcdef0123456789abcdef01234567");
+  assert.equal(notPulled(plan), true);
+  hub.updateSettings({ language: "zh-TW" });
+  const [card] = needs(hub);
+  assert.deepEqual([needs(hub).length, card.id, card.kind, card.title, card.options], [1, `land:${plan.id}:pull`, "land", "已經在 GitHub 合併，你的專案資料夾還沒拉下來：Readme", []]);
+  assert.equal(card.text, [`Atrium：「Readme」的 PR 已經在 GitHub 合併，你的專案資料夾（${root.split("/").pop()}）還沒拉下來。`, "https://github.com/acme/demo/pull/7", "在專案資料夾裡 git pull 之後，這張卡會自己消失。在那之前，你的專案資料夾裡沒有這個計畫的改動。"].join("\n"));
+  assert.equal(notPulledCard(plan).split("\n")[0], `Atrium: the pull request for "Readme" is merged on GitHub, and your checkout of ${root} has not pulled it yet.`);
+  // GitHub gave no merge commit: the branch's last commit says it. Pulled (the folder holds it): no card.
+  merged();
+  assert.equal(notPulled(plan), true);
+  git(root, ["merge", "-q", "--no-ff", "-m", "what a pull brings", plan.branch!]);
+  assert.deepEqual([notPulled(plan), needs(hub)], [false, []]);
+  merged(headOf(root));
+  assert.deepEqual([notPulled(plan), needs(hub)], [false, []]);
+  merged(tip);
+  assert.equal(notPulled(plan), false);
+  // Put aside, it stays away; two weeks on it is not asked for; a plan that is not a merged pull request has none.
+  merged("0123456789abcdef0123456789abcdef01234567");
+  assert.equal(needs(hub).length, 1);
+  hub.dismiss(`land:${plan.id}:pull`);
+  assert.deepEqual(needs(hub), []);
+  assert.deepEqual([notPulled(plan, NOW + 13 * 24 * 3600_000), notPulled(plan, NOW + 15 * 24 * 3600_000)], [true, false]);
+  assert.equal(notPulled({ ...plan, pr: { ...plan.pr!, state: "open" } }), false);
+  assert.equal(notPulled({ ...plan, pr: undefined }), false);
 });

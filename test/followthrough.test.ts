@@ -75,7 +75,7 @@ test("a stuck plan is shown to the user, who can run its gate again or cancel it
   work();
   await until(() => p.status === "blocked");
   const n = needs(hub).find((x) => x.kind === "stuck")!;
-  assert.match(n.title, /Stuck: Notes/);
+  assert.equal(n.title, "Stuck, yours to decide: Notes", "its gate failed: whether it goes on is the user's");
   assert.match(n.text, /The gate `test -f GATE\.ok` failed/);
   assert.deepEqual(n.options, ["rerun gate", "cancel plan"]);
   assert.equal(n.review, `/review/${p.id}`);
@@ -291,6 +291,9 @@ test("a pull request is followed: failing checks, requested changes and conflict
   assert.ok(calls.some((c) => c[0] === "pr" && c[1] === "merge" && c[2] === "7"));
   assert.equal(p.pr!.state, "merged");
   assert.ok(p.landed?.at, "merged on GitHub counts as landed");
+  // Nothing is left to decide: the one card only tells that this folder has not pulled the merge yet, and it goes with the pull.
+  assert.deepEqual(needs(hub).map((n) => [n.id, n.kind, n.title, n.options]), [[`land:${p.id}:pull`, "land", "Merged on GitHub, not pulled here yet: Notes", []]]);
+  git(root, ["merge", "-q", "--no-ff", "-m", "what a pull brings", p.branch!]);
   assert.equal(needs(hub).length, 0);
   assert.throws(() => hub.reviseItem(p.id, "t1", "x"), /already landed/);
 });
@@ -318,5 +321,6 @@ test("a pull request the office cannot get green is handed to the user after thr
   const n = needs(hub).find((x) => x.kind === "pr")!;
   assert.match(n.title, /Pull request needs you: Notes/);
   assert.match(n.text, /sent work back 3 times for this pull request and it is still not green/);
+  assert.equal(p.pr!.stuck, "sent_back:3", "kept as a code: the card writes the sentence in its language");
   assert.deepEqual(n.options, []);
 });

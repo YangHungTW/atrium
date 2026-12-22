@@ -108,7 +108,8 @@ test("a request that waits for the user to pass it on is on its card whole: ten 
   const [card] = needs(o.hub).filter((n) => n.kind === "referral");
   assert.equal(card.body, TEN, "the request, not a word missing");
   assert.match(card.around![0], /yxr-nas 的 \S+ 想把這件事交給 atrium/);
-  assert.match(card.around![1], /回答 "approve" 轉交/);
+  // The card says what passing it on does, not what to type (the page has the button): test/needs-words.test.ts.
+  assert.match(card.around![1], /^同意轉交後，/);
   // What the page reads.
   const api = await get(o.server, "/api/needs");
   const shown = api.needs.find((n: any) => n.id === card.id);

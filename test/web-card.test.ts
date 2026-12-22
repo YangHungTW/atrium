@@ -108,7 +108,7 @@ test("the fifteen tools of the office that hand words to someone, each: whom it 
     submit_plan: ["盤點庫存", went("你", "計畫", { title: "盤點庫存" })],
     // The line is a number that says nothing to a reader: it is nowhere in what comes back.
     answer_question: ["q-3f9a1c77", went("提問的人", "回答")],
-    reply_office: ["r-77c1a9f3", went("提出要求的辦公室", "跨辦公室的回覆")],
+    reply_office: ["r-77c1a9f3", went("提出要求的辦公室", "跨辦公室的回答")],
   };
   assert.equal(SENDS.size, 15);
   assert.deepEqual(Object.keys(cases).sort(), [...SENDS.keys()].sort());
@@ -374,7 +374,7 @@ test("what went out, from a hub that gives it by name: whom it is for and its ti
     convene_meeting: [{ title: "要不要分兩批", text: "倉庫太大。", line: "要不要分兩批" }, full("團隊", "召開會議", { title: "要不要分兩批" })],
     submit_plan: [{ title: "盤點庫存", text: "- 數箱子 (Sora)", line: "盤點庫存" }, full("你", "計畫", { title: "盤點庫存" })],
     answer_question: [{ text: "只數大箱子。", line: "q-3f9a1c77" }, full("提問的人", "回答")],
-    reply_office: [{ text: "收盤 17,250。", line: "r-77c1a9f3" }, full("提出要求的辦公室", "跨辦公室的回覆")],
+    reply_office: [{ text: "收盤 17,250。", line: "r-77c1a9f3" }, full("提出要求的辦公室", "跨辦公室的回答")],
   };
   assert.deepEqual(Object.keys(cases).sort(), [...SENDS.keys()].sort());
   for (const [name, [it, card]] of Object.entries(cases)) assert.deepEqual(sent(name, it), card, name);

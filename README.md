@@ -66,6 +66,8 @@ There is one file for each part of the page:
 | `e2e-todo` | 待辦 on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `needs` is not in `MOVED`): its two parts and their numbers, every card a real hub makes with what can be pressed on it, a card decided on the old page saying so; answering on a card (a question, a plan, a hand-over, a stuck plan), putting one aside, 知道了 and 看過了, words half written and a selection while the list is read again, a card dealt with elsewhere, a phone; a card's own address (`#needs/<its id>`), one that names no card, and the row in a person's panel that leads to their cards; a plan's gate (換關卡 sends `gate:` and the command once and the plan runs with it, 不用關卡 at the second press, a command half written over a reload, 12 items all there unfolded with 共 12 個項目, a megabyte said to be too long) |
 | `e2e-gates` | what lets something through, on `/app2` only (skipped, saying so, on another page or while `needs` or `gates` is not in `MOVED`), against a real git repository: a finished plan's card (合併 lands in the project folder's main at the second press, 改開 PR says in Chinese why it was not opened when there is no GitHub, 重跑關卡 and 解衝突 are sent once, 略過), a branch's of its own (landed, deleted, one that did not pass sent back or landed anyway, verified again, one being verified, a clash resolved or judged, a clash that came after the page read it, 知道了 and 略過), a pull request's with gh stood in for (在 GitHub 合併 at the second press and once, refused in Chinese when nobody is signed in, the links, one that is stuck); for each, the same card in two tabs done once, a phone, a name that would be markup, D1's card again without `gates`; and a rule half written, a question that waits for its second press, a selection and the scroll kept while the list is read again. Its head says which looks a real hub cannot be brought to and how they are had |
 | `e2e-plan` | a plan that clashes with what landed before it |
+| `needs-git` | not a browser's: 待辦 read off a real git repository. What git said is kept while the folder's HEAD and its branches stand where they did, so listing again starts no git but the one that says where they are (counted, not timed); and in every look a card has, the kept answer is what git would say now |
+| `needs-words` | not a browser's: the words the office writes on a card, in Chinese, are the glossary's (專案資料夾, 負責人, 同事, 辦公室, 提交, 推送, 照樣合併), a card does not teach what to type, a project is named by its folder and never by its whole path, and an answer in the older words is still taken |
 | `e2e-connections` | Google's card, a connection restarted |
 | `e2e-settings` | a duty's sandbox |
 | `e2e-app2` | the page written again in React (`/app2`): its frame, changing `/app` over and back, what stands when it fails, and 工作中 beside the old page's while the hub changes |
@@ -196,7 +198,7 @@ The office's page is being written again in React, a part at a time, beside the 
 
 ### The old page, changed where the conversation was lost
 
-The old page (`/app1`) is left as it is but for seven things, each a commit of its own, about what
+The old page (`/app1`) is left as it is but for ten things, each a commit of its own, about what
 the user said being pushed away or out of sight and how much of a conversation is kept:
 
 - **o1, in the order things were said** (`ui/talk.js`, `fold()`): the front desk's conversation
@@ -221,13 +223,29 @@ the user said being pushed away or out of sight and how much of a conversation i
 - **o7, 較早的要求有新回答** (`app.html`): when an answer comes to a request that is not the last
   one and is not in sight, a row over the conversation's top left says so (較早的要求有 N 則新回答
   for more than one; it takes no height, and what the user said last rests under it, whole);
-  pressed, it goes to the first of them, and it is gone once each has been in sight. New is what came since the page was loaded:
-  nothing is kept, so a reload clears it. The last request's own answer is o6's, not this row's.
+  pressed, it goes to the first of them, and it is gone once each has been in sight. New is what
+  came since the page was loaded (see o10 for a reload). The last request's own answer is o6's,
+  not this row's.
   A question asked of the user is no request's: it stands at the end of the conversation and has
   its card in 待辦, and this row never counts it.
   With it: a sentence the user sends from a box of the conversation is brought in sight once it is
   drawn, wherever the page was (up at an earlier answer, say), resting as in o6; what others send
   moves nothing.
+- **o8, an answer is not folded away** (`ui/talk.js`, `fold()`): under one request, an answer that
+  says something (more than one line, or a line of over 60 characters) stays drawn whatever comes
+  after it, in the order it came. Before, only the newest answer was drawn and all before it went
+  into 更早的 N 則進度: a long list was hidden by one short word that came after it. Still folded:
+  whom it was passed to, the report the front desk put in its own words, and a line of progress
+  (「已轉給…」); N counts only those. **What it costs:** a request with many answers is long.
+- **o9, only one office's conversation, said so** (`app.html`): a line of 現況 is a button right
+  over the conversation; pressed, only that office's conversation is drawn and all else is gone
+  from the page. That is kept, but a row over the conversation now says 只看 <office> 的對話，其他的
+  沒有顯示 with 看全部 (44px high), and 現況 stands 12px off the conversation so a finger on its top
+  does not press a line. A reload shows all of it, as before.
+- **o10, the row is still there after a reload** (`app.html`): what came to an earlier request and
+  has not been in sight is kept for the tab (`sessionStorage`, `atrium.chat.news`, the newest 500),
+  so after a reload (a phone does one on its own) 較早的要求有新回答 is still there until seen. A new
+  tab has none; a value that cannot be read counts as none.
 - **o4, a person's conversation, 100 turns** (`person.ts`, `server.ts`, `app.html`): `GET
   /api/person/<id>` gives the last 100 turns (40 before), `?turns=` up to 1,000; the panel has 更早
   at its top, a hundred more each press. Needs a restart of the hub.
@@ -237,13 +255,13 @@ the user said being pushed away or out of sight and how much of a conversation i
 
 Taking them back, with `git revert`:
 
-- What the page shows only (o1, o2, o3, o6, o7): in the order o7, o6, o3, o2, o1 (they change the same
+- What the page shows only (o1, o2, o3, o6, o7, o8, o9, o10): in the order o10, o9, o8, o7, o6, o3, o2, o1 (they change the same
   lines of `ui/talk.js` and `app.html`); a reload of the page is enough, no restart.
 - o4: revert, then restart the hub once.
 - o5: seldom needed, keeping 5,000 harms nothing. **Back up the database first** (the hub's
   `atrium.sqlite`): with 300 again, the first thing said after the restart deletes all but the
   newest 300, and what is deleted cannot be brought back.
-- All of them: o7, o5, o4, o6, o3, o2, o1, then one restart.
+- All of them: o10, o9, o8, o7, o5, o4, o6, o3, o2, o1, then one restart.
 
 ### A person's whole conversation
 
@@ -609,7 +627,8 @@ now, under a heading that says whose words these are:
   approve or land, a stuck plan, a pull request, a question, someone waiting in a terminal, a
   hand-off, a refused command, a branch to land, an office with no projects, a document to look
   at. Not what only tells you something (work held back by your limits, a card with nothing to
-  press while its team is at it). At most 6, what began to wait last first, the rest as a number;
+  press while its team is at it). At most 6, what has waited longest first (the order 待辦 is
+  worth answering in), the rest as a number;
   a sentence of at most 80 characters each, 1,200 in all. A name or a title is cleaned before it
   is written (one line, no square or angle brackets, no `#` first), so that it cannot look like
   another message.
@@ -626,6 +645,33 @@ now, under a heading that says whose words these are:
   may stay, nothing else uses it. Messages sent before the revert then show the list after your
   words in the front desk's conversation (the older page reads that line no more); nothing else
   changes.
+
+### What a card and a notification say, and in which order
+
+Four things about 待辦 and the notifications that follow from it (`src/hub/needs.ts`,
+`src/hub/waiting.ts`, `src/hub/push.ts`):
+
+- **A check that ran out of time says so.** When the office's own check of a branch is stopped at
+  its time limit, the card's title begins 超過時間： ("Out of time: ") and its text says the command
+  was stopped at the limit, with the last it printed. It is not shown as a check that failed: nothing
+  was found wrong, the run did not end. A branch of a person's whose commits are all in a plan's
+  branch already gets no card of its own: it lands with the plan.
+- **A stuck plan says who it waits for.** 計畫卡住，等負責人處理：… ("Stuck, with its manager: …")
+  only tells: its manager has the failure and is at it, nothing can be landed, and there is nothing
+  for you to press. It becomes a card that is yours to decide only when the manager is done with it
+  and it is still stuck (計畫卡住，等你決定：…), or when it is its gate that failed. An item whose dependencies are all done is no longer left `blocked`.
+- **A notification is sent only for what is yours to decide** (the same `decides()` the list for
+  the front desk uses): a card that only tells is on the page and sends nothing, and is sent the
+  moment it turns into one you have to answer. Its link is `/app#needs`, the list and not the one
+  card: the older page takes everything after `#` as a tab's name, so a card's id there opens
+  nothing.
+- **What waits is listed oldest first**: in what the front desk is told (see above), what has
+  waited longest is number 1, and the six that are named are the six oldest.
+
+A plan you merged yourself outside the office (its branch's last commit is in the project
+folder's HEAD) is taken for landed at the next listing and has no card. A squash merge is not:
+its card says the changes seem to be there already and can be put aside. A pull request merged on
+GitHub that the folder has not pulled has a card that says so, for two weeks.
 
 ### Triage and meetings
 

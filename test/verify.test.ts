@@ -10,8 +10,9 @@ import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
 import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/core/types.ts";
-import { git } from "../src/hub/git.ts";
+import { git, mergeInto, tryGit } from "../src/hub/git.ts";
 import { answerNeed, needs } from "../src/hub/needs.ts";
+import { decides } from "../src/hub/waiting.ts";
 import { isTestPath, testChanges, testNote, testsWeakened } from "../src/hub/verify.ts";
 import { makeRepo, tmp } from "./repo.ts";
 
@@ -205,4 +206,118 @@ test("a worker is told to prove its work and never loosen a test; screenshots it
   const kept = hub.snapshot().tasks.find((x) => x.id === t.id)!;
   assert.equal(kept.attachments?.length, 1);
   assert.equal(kept.attachments![0].name, "shot.png");
+});
+
+// ---- a check stopped at the time limit is not a check that failed ----------------------------
+
+/** The hub's own log lines of branch checks while `fn` runs. */
+async function logged(fn: () => Promise<void>): Promise<string[]> {
+  const lines: string[] = [], was = console.error;
+  console.error = (...a: unknown[]) => { const l = a.join(" "); if (l.startsWith("[check] ")) lines.push(l); else was(...a); };
+  try { await fn(); } finally { console.error = was; }
+  return lines;
+}
+
+test("a check stopped at the time limit (1 s, the command sleeps 5): the card is titled 超過時間 and says no test is said to have failed; one that exits 1 is 沒通過 as before; the log has a line when each check starts and one when it ends", async () => {
+  const root = makeRepo(), adapters: Fake[] = [];
+  const hub = new Hub({ store: new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", worktreeRoot: tmp("atrium-wt-"), verifyBranches: true, gateTimeoutMs: 1000, createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  hub.updateSettings({ reviewer: { platform: "off", minLines: 80 }, language: "zh-TW" });
+  const a = await hub.hire({ platform: "claude", cwd: root, name: "Mika" });
+  const card = () => needs(hub).find((n) => n.kind === "branch");
+  const lines = await logged(async () => {
+    hub.setCheckCommand(root, "echo counting; sleep 5");
+    hub.assign({ assigneeId: a.id, title: "Add a changelog", body: "Please." });
+    writeFileSync(join(a.worktree!, "CHANGELOG.md"), "# Changes\n");
+    hub.reportDone(a.id, "done");
+    adapters[0].finish();
+    await until(() => card()?.options.includes("send back") ?? false);
+    const late = card()!;
+    assert.match(late.title, /^超過時間：Mika 的工作：/);
+    // How long it ran is measured: stopped at 1 s, a busy computer reports it a little later (2 in a whole run of the tests). The limit is the one given.
+    assert.match(late.text, /^辦公室的驗證指令跑了 [12] 秒還沒跑完，被停掉了。這不代表有測試沒過。時間上限是 1 秒；可以按「重新驗收」再跑一次。\n\nMika 在計畫之外做的工作/);
+    assert.match(late.text, /驗證：辦公室在 [0-9a-f]{7} 上跑 `echo counting; sleep 5`，超過時間被停掉。停掉前最後印出的：\n```\ncounting\n```/);
+    assert.doesNotMatch(`${late.title}\n${late.text}`, /沒有通過|沒通過|沒過（|✗/);
+    assert.deepEqual(late.options, ["send back", "land anyway", "recheck", "judge"], "the same buttons as a check that failed");
+    assert.equal(decides(late), true, "still the user's to decide");
+    assert.throws(() => hub.landBranch(root, a.branch!), /is not proven yet: its check was stopped at the time limit \(echo counting; sleep 5\)\. Land it anyway, or send it back/);
+    // In English.
+    hub.updateSettings({ language: "en" });
+    assert.match(card()!.title, /^Out of time: Mika's work: /);
+    assert.match(card()!.text, /^The office's check ran for [12] s without finishing and was stopped\. This does not mean a test failed\. The time limit is 1 s; "recheck" runs it again\./);
+    assert.doesNotMatch(card()!.text, /✗ failed|Not passed/);
+    hub.updateSettings({ language: "zh-TW" });
+
+    // The same branch with a command that really fails (exit 1): not passed, as before.
+    hub.setCheckCommand(root, "echo two tests failed; exit 1");
+    await until(() => card()?.title.startsWith("沒通過：") ?? false);
+    assert.match(card()!.text, /^Mika 在計畫之外做的工作/);
+    assert.match(card()!.text, /→ ✗ 沒過（exit 1）\n```\ntwo tests failed\n```/);
+    assert.doesNotMatch(card()!.text, /超過時間|這不代表/);
+    assert.deepEqual([card()!.options, decides(card()!)], [["send back", "land anyway", "recheck", "judge"], true]);
+  });
+  // Two lines for each of the two checks: when it started and when it ended, with how long it ran.
+  const tip = "[0-9a-f]{7}", b = a.branch!.replace(/[/]/g, "\\/");
+  assert.equal(lines.length, 4, lines.join("\n"));
+  assert.match(lines[0], new RegExp(`^\\[check\\] ${b} at ${tip}: echo counting; sleep 5 started$`));
+  assert.match(lines[1], new RegExp(`^\\[check\\] ${b} at ${tip}: echo counting; sleep 5 → failed \\(time limit\\) after [12] s$`));
+  assert.match(lines[2], new RegExp(`^\\[check\\] ${b} at ${tip}: echo two tests failed; exit 1 started$`));
+  assert.match(lines[3], new RegExp(`^\\[check\\] ${b} at ${tip}: echo two tests failed; exit 1 → failed \\(exit 1\\) after [01] s$`));
+});
+
+// ---- a worker's branch whose work is all in a plan's branch has no card of its own ------------
+
+/**
+ * A manager and two workers on one project. Mika did work outside any plan (her branch waits with a card of its own), and
+ * then a plan took it in: its branch holds every commit of hers, as when a manager brings a worker's branch into the plan.
+ * Kai's item of the plan still runs.
+ */
+async function planned() {
+  const root = makeRepo(), adapters: Fake[] = [];
+  const hub = new Hub({ store: new Store(":memory:"), hubUrl: "http://127.0.0.1:0", officeScript: "/dev/null", worktreeRoot: tmp("atrium-wt-"), verifyBranches: true, createAdapter: (p) => { const a = new Fake(p); adapters.push(a); return a; } });
+  hub.updateSettings({ reviewer: { platform: "off", minLines: 80 }, independentChecks: false });
+  const lead = await hub.hire({ platform: "claude", cwd: root, role: "manager", name: "Nadia" });
+  const mika = await hub.hire({ platform: "claude", cwd: root, name: "Mika" }), kai = await hub.hire({ platform: "claude", cwd: root, name: "Kai" });
+  const cards = () => needs(hub).filter((n) => n.kind === "branch").map((n) => n.title);
+  /** Mika does a task outside the plan: one more commit on her own branch. */
+  const outside = (title: string, file: string) => { hub.assign({ assigneeId: mika.id, title, body: "Please." }); writeFileSync(join(mika.worktree!, file), `${title}\n`); hub.reportDone(mika.id, "done"); adapters[1].finish(); };
+  outside("Add notes", "notes.md");
+  await until(() => cards().length === 1);
+  assert.match(cards()[0], /^Land Mika's work: Add notes/, "by itself it waits with its own card");
+  hub.submitPlan(lead.id, "Notes", [{ id: "t1", to: "Kai", title: "Add more", body: "Add more.md", accept: ["it exists"] }]);
+  const plan = hub.snapshot().plans[0];
+  hub.resolvePlan(plan.id, true);
+  await until(() => Boolean(plan.branch) && tryGit(root, ["rev-parse", "--verify", "-q", `refs/heads/${plan.branch}`]).ok);
+  assert.ok(mergeInto(root, plan.branch!, mika.branch!, "Bring Mika's notes into the plan").ok);
+  // (The list of branches is the hub's own for some seconds: checking the branch again reads it anew.)
+  const fresh = () => hub.recheckBranch(root, mika.branch!);
+  fresh();
+  /** Kai's item is done too: the plan is done and waits to be landed. */
+  const finish = async () => { writeFileSync(join(kai.worktree!, "more.md"), "more\n"); hub.reportDone(kai.id, "added"); adapters[2].finish(); await until(() => plan.status === "done"); };
+  return { hub, root, adapters, mika, kai, plan, cards, finish, outside, fresh };
+}
+
+test("a worker's branch whose commits are all in a plan's branch has no card of its own, while the plan runs and when it is done and not landed; one more commit the plan does not have, and it has its card", async () => {
+  const { hub, root, mika, plan, cards, finish, outside } = await planned();
+  const inPlan = () => tryGit(root, ["merge-base", "--is-ancestor", mika.branch!, plan.branch!]).ok;
+  assert.equal(plan.status, "running");
+  assert.ok(Number(tryGit(root, ["rev-list", "--count", `HEAD..${mika.branch}`]).out) > 0 && inPlan(), "her branch is ahead of the folder, and all of it is in the plan's branch");
+  assert.deepEqual(cards(), [], "no card for her branch: it lands with the plan");
+  assert.deepEqual(hub.deskBranches.map((b) => b.branch), [], "nor is it checked on its own");
+  await finish();
+  assert.deepEqual(needs(hub).filter((n) => n.kind === "land" || n.kind === "branch").map((n) => n.title), ["Land plan: Notes"], "done and not landed: the plan's card, and only that");
+
+  // Work of hers outside the plan, on the same branch: the plan's branch does not hold it, and it waits by itself.
+  outside("Fix a typo", "typo.md");
+  await until(() => cards().length === 1);
+  assert.equal(inPlan(), false);
+  assert.match(cards()[0], /^Land Mika's work: Fix a typo/);
+});
+
+test("the plan is cancelled: the branch whose work was all in it has its card again", async () => {
+  const { hub, mika, plan, cards } = await planned();
+  assert.deepEqual(cards(), []);
+  hub.cancelPlan(plan.id);
+  assert.equal(plan.status, "cancelled");
+  assert.match(cards().join("\n"), /^Land Mika's work: /);
+  assert.deepEqual(hub.deskBranches.filter((b) => !b.working).map((b) => b.branch), [mika.branch]);
 });

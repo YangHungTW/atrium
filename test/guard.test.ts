@@ -159,7 +159,7 @@ test("the branch moved after its gate passed: the card offers to run the gate ag
   const card = needs(hub).find((n) => n.id === `land:${plan.id}`);
   assert.ok(card, "the user is still told about the plan");
   assert.deepEqual(card.options, ["rerun gate"], "no land button that can only be refused");
-  assert.match(card.title, /關卡要重跑/);
+  assert.match(card.title, /^要重跑關卡才能合併：/);
   assert.match(card.text, new RegExp(tip.slice(0, 7)), "the card names the commit the gate has not run on");
   const r = reviewOf(plan);
   assert.equal(r.canLand, false, "the review page does not offer Land either");
@@ -189,7 +189,7 @@ test("the checkout moved after the gate passed: landing waits for the gate to pa
   assert.equal(plan.status, "done");
   const head = checkoutCommit(root, "other.txt");
   // It merges cleanly, and the gate passed on the branch's last commit: only the two together were never run.
-  assert.throws(() => hub.landPlan(plan.id), /checkout 又往前了[\s\S]*還沒有跑過關卡/);
+  assert.throws(() => hub.landPlan(plan.id), /你的專案資料夾（[^）]+）又往前了[\s\S]*還沒有跑過關卡/);
   assert.equal(headOf(root), head, "nothing landed");
   const card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
   assert.deepEqual(card.options, ["rerun gate"]);

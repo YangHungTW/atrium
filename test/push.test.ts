@@ -3,7 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, verify } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import { encrypt, checkSubscription, pushHost, vapidAuth, newVapid, Push, messageOf, idOf, pushNew, type Send } from "../src/hub/push.ts";
 import { Hub } from "../src/hub/hub.ts";
@@ -139,6 +141,46 @@ test("push: what waits on the user is pushed, in short; the rest is not", () => 
   for (const k of ["question", "waiting", "stuck", "plan", "land", "referral"]) assert.ok(messageOf({ id: k, kind: k, title: "x" }, true), k);
   for (const k of ["setup", "refused", "pr"]) assert.equal(messageOf({ id: k, kind: k, title: "x" }, true), undefined, k);
   assert.equal(messageOf({ id: "q", kind: "question", title: "長".repeat(300) }, true)!.body.length, 140);
+});
+
+test("push: only what is the user's to decide is pushed (counted): a team resolving conflicts, a plan with nothing to land, a stuck plan its manager is putting right are not; once one of them becomes the user's it is pushed, once", async () => {
+  const sent: string[] = [];
+  const push = { list: [{ id: "a", at: 1, service: "web.push.apple.com" }], send: async (m: { tag: string }) => { sent.push(m.tag); return { sent: 1, dropped: 0, failed: 0 }; } };
+  const n = (id: string, kind: string, title: string, options: string[] = []) => ({ id, kind, title, text: "", options, office: "Shop" });
+  const tells = [
+    n("land:p1", "land", "解衝突中：結帳頁改版"), n("land:p2", "land", "Resolving: Checkout"), n("land:p3", "land", "計畫做完了，沒有改動要合併：看一下庫存"),
+    n("stuck:p4:1", "stuck", "計畫卡住，等負責人處理：修測試", ["cancel plan"]), n("stuck:p5:1", "stuck", "Stuck, with its manager: Fix the tests", ["cancel plan"]),
+    n("branch:/work/shop\natrium/desk-kai-1", "branch", "辦公室正在驗證 Kai 的工作：改表單", ["land anyway", "judge"]), n("branch:/work/shop\natrium/desk-kai-2", "branch", "團隊正在修：Kai 的工作"),
+    n("held:e:t:limit", "held", "排隊：數箱子"),
+  ];
+  const decide = [
+    n("question:q", "question", "Kai 問你"), n("waiting:e:1", "waiting", "Kai 在終端機等你"), n("stuck:p6:1", "stuck", "計畫卡住，等你決定：修測試", ["rerun gate", "cancel plan"]), n("plan:p7", "plan", "核准計畫：年底大掃除", ["approve", "reject"]),
+    n("land:p8", "land", "可以合併：每週盤點", ["land"]), n("land:p9", "land", "合併不了，和你的專案資料夾衝突：改結帳頁", ["resolve"]), n("referral:r1", "referral", "轉交給 Shop：買鑰匙", ["approve"]),
+  ];
+  const told = new Set<string>();
+  assert.equal(await pushNew(push as never, tells as never, told, true), 0);
+  assert.deepEqual([sent, [...told]], [[], []], "nothing sent, and none of them taken for told");
+  assert.equal(await pushNew(push as never, [...tells, ...decide] as never, told, true), 7);
+  assert.deepEqual(sent, decide.map((d) => d.id));
+  assert.equal(await pushNew(push as never, [...tells, ...decide] as never, told, true), 0, "told once");
+  // The team is done resolving, the manager gave up: the same card (the same id) is now the user's, and that is pushed, once.
+  const theirs = [n("land:p1", "land", "可以合併：結帳頁改版", ["land"]), n("stuck:p4:1", "stuck", "計畫卡住，等你決定：修測試", ["cancel plan"])];
+  assert.equal(await pushNew(push as never, theirs as never, told, true), 2);
+  assert.deepEqual(sent.slice(-2), ["land:p1", "stuck:p4:1"]);
+  assert.equal(await pushNew(push as never, theirs as never, told, true), 0);
+  assert.equal(sent.length, 9);
+  // The hub's own loop starts from what is the user's to decide: a card that only told when the hub started is pushed when it becomes theirs.
+  assert.match(readFileSync(fileURLToPath(new URL("../src/hub/server.ts", import.meta.url)), "utf8"), /function watchPush\(\): void \{\n    const told = new Set\(needs\(hub\)\.filter\(theirsToDecide\)\.map\(\(n\) => n\.id\)\);/);
+});
+
+test("push: the notification opens 待辦, not the card: the old page, open already, does not come to 待辦 from an address with a card after #needs", () => {
+  // Tried in a browser on the old page at a phone's width (r7): from #board, the address #needs/<id> shows no tab at all, where #needs shows 待辦.
+  // The service worker sends an open page exactly that way (sw.js: navigate to the address). Until the old page is gone the link names no card.
+  for (const [id, kind] of [["question:q1", "question"], ["plan:p1", "plan"], ["land:p1", "land"], ["stuck:p1:7", "stuck"], ["waiting:e1:7", "waiting"], ["referral:r1", "referral"]]) {
+    assert.deepEqual([messageOf({ id, kind, title: "x" }, true)!.url, messageOf({ id, kind, title: "x" }, true)!.tag], ["/app#needs", id]);
+  }
+  const old = readFileSync(fileURLToPath(new URL("../src/hub/app.html", import.meta.url)), "utf8");
+  assert.ok(old.includes(`addEventListener("hashchange", () => { const p = planInHash(); if (p) { S.tab = "plan"; return openPlan(p); } const t = location.hash.slice(1); if (t === "ask") return openChat(); if (t && t !== S.tab) showTab(t); });`), "the old page takes all that follows # for the name of a tab: when this no longer holds, the link can name its card");
 });
 
 test("push: only what newly waits is pushed, once; nothing when no browser subscribed", async () => {

@@ -363,7 +363,8 @@ test("the conversation read further up stays where it is when the keyboard opens
 });
 
 test("the conversation starts with where every project stands, from the office's own state; a question's answers stand one to a row on its card", () => {
-  assert.match(APP, /nowStrip\(f\),\n    h\("div", \{ class: "chat", id: "chatlist", role: "group", "aria-label": "和前台的對話" \}, msgs,\n      h\("div", \{ class: "tolatest", hidden: true \}, h\("button", /);
+  // (o9: between 現況 and the conversation there is now the row that says only one office's conversation is drawn; see its own test.)
+  assert.match(APP, /nowStrip\(f\),\n    \/\/ o9\.[^\n]*\n    officeName \? h\("div", \{ class: "onlyone", role: "status" \}[^\n]* : null,\n    h\("div", \{ class: "chat", id: "chatlist", role: "group", "aria-label": "和前台的對話" \}, msgs,\n      h\("div", \{ class: "tolatest", hidden: true \}, h\("button", /);
   assert.match(APP, /const PLAN_NOW = \{ proposed: "計畫等你核准", gating: "跑關卡（測試）中", blocked: "計畫卡住了" \};/);
   assert.match(APP, /stacked = n\.kind === "question" \|\| n\.kind === "waiting"/);
   assert.match(APP, /\.composer:focus-within textarea \{ max-height: 84px;/, "typing keeps the box small, the conversation in sight");
@@ -509,6 +510,41 @@ test("what wants an answer of the user is never folded; nor who is at work, nor 
     task("c", { body: `${OWN}c`, status: "running", createdAt: 5 }), task("late", { createdBy: "hub", forTask: "b", createdAt: 8, updatedAt: 9 }),
   ]));
   assert.deepEqual(keys(fold(two.pieces)), ["asked:a", "going:a", "asked:b", "answer:b", "answer:late", "asked:c", "going:c"]);
+});
+
+test("o8: an answer that says something is never folded, whatever comes after it under the same request; whom it was passed to and a line of progress are", () => {
+  const desk = { assigneeId: "d", assigneeName: "Dana", assigneeRole: "desk", officeId: "main" };
+  const list = Array.from({ length: 45 }, (_, i) => `班級 ${i + 1}`).join("\n");
+  const shape = (first: string, also: object[] = []) => conversation(state([
+    task("y", { ...desk, body: `${OWN}請 LINE 崗位整理清單`, createdAt: 1, updatedAt: 4, summary: "已轉給 LINE 崗位。" }),
+    task("p1", { body: undefined, assigneeName: "Vera", createdAt: 2, updatedAt: 10, summary: "原文一", report: { relayed: true } }),
+    task("p2", { body: undefined, assigneeName: "Vera", createdAt: 3, updatedAt: 20, summary: "原文二", report: { relayed: true } }),
+    task("b1", { ...desk, createdBy: "hub", forTask: "y", createdAt: 11, updatedAt: 12, summary: first, report: { relayOf: "p1" } }),
+    task("b2", { ...desk, createdBy: "hub", forTask: "y", createdAt: 21, updatedAt: 22, summary: "補充：還有一班下週才開。", report: { relayOf: "p2" } }),
+    ...also,
+  ]));
+  // The long list came first, a short word after it: both drawn, the list above, and only what is a line is in the row.
+  const rows = fold(shape(list).pieces);
+  assert.deepEqual(keys(rows), ["asked:y", "earlier:y", "answer:b1", "answer:b2"]);
+  assert.equal((rows.find((p: any) => p.kind === "earlier") as any).n, 5, "the two it was passed to, the line of progress, the two reports in the desk's words");
+  assert.deepEqual(keys(fold(shape(list).pieces, { open: new Set(["y"]) })), ["asked:y", "earlier:y", "passed:p1", "passed:p2", "answer:y", "relayed:p1", "answer:b1", "relayed:p2", "answer:b2"], "opened: all of it, in the order it came");
+  // One line, but a long one: it says something.
+  assert.ok(keys(fold(shape("好".repeat(61)).pieces)).includes("answer:b1"));
+  // A line of progress in its place: folded as it was.
+  assert.deepEqual(keys(fold(shape("還在整理").pieces)), ["asked:y", "earlier:y", "answer:b2"]);
+  assert.equal((fold(shape("好".repeat(60)).pieces).find((p: any) => p.kind === "earlier") as any).n, 6, "60 characters on one line is still a line");
+  // The report the desk put in its own words is marked once the desk has answered, so it may stand after the desk's answer:
+  // the desk's answer is still the newest, and drawn; the report is in the row with the rest.
+  const late = fold(conversation(state([
+    task("y", { ...desk, body: `${OWN}請 LINE 崗位整理清單`, createdAt: 1, updatedAt: 4, summary: "已轉給 LINE 崗位。" }),
+    task("p1", { body: undefined, assigneeName: "Vera", createdAt: 2, updatedAt: 13, summary: "原文一", report: { relayed: true } }),
+    task("b1", { ...desk, createdBy: "hub", forTask: "y", createdAt: 11, updatedAt: 12, summary: "補充：還有一班下週才開。", report: { relayOf: "p1" } }),
+  ])).pieces);
+  assert.deepEqual(keys(late), ["asked:y", "earlier:y", "answer:b1"]);
+  assert.equal((late.find((p: any) => p.kind === "earlier") as any).n, 3);
+  // Three that say something: all three, in the order they came.
+  const three = fold(shape(list, [task("b3", { ...desk, createdBy: "hub", forTask: "y", createdAt: 31, updatedAt: 32, summary: `${list}\n完` })]).pieces);
+  assert.deepEqual(keys(three), ["asked:y", "earlier:y", "answer:b1", "answer:b3"], "two lists, both there; the short word between them is a line: folded");
 });
 
 test("the earlier news opens in place, stays open across the redraws of the poll, and is a finger high on a phone", () => {
@@ -840,11 +876,11 @@ test("someone with three things of one request (one being done, two waiting) is 
 });
 
 // ---- an answer that came to an earlier request ----
-test("/app: a row over the conversation's top says an earlier request has a new answer; new is what came since the page was loaded, and nothing is kept past a reload", () => {
+test("/app: a row over the conversation's top says an earlier request has a new answer; new is what came since the page was loaded (o10: what has not been in sight is kept for the tab)", () => {
   // What was there when the page first had the office's state is not new, however much of it is shown.
   assert.match(APP, /if \(k === "state"\) \{ S\.state = j; knownNews\(j\);/);
   assert.match(APP, /NEWS\.known \?\?= new Set\(conversation\(state, \{ office: null, shown: Infinity \}\)\.pieces\.map\(\(p\) => p\.key\)\);/);
-  assert.match(APP, /const NEWS = \{ known: null, seen: new Set\(\) \};\nconst NEWS_KINDS = \["answer", "question"\];/, "kept in the page only. (A question is of no request, conversation() gives it no `of`: it stands at the end and the row never counts it.)");
+  assert.match(APP, /const NEWS = \{ known: null, seen: new Set\(\) \};\nconst NEWS_KINDS = \["answer", "question"\];/, "an answer. (A question is of no request, conversation() gives it no `of`: it stands at the end and the row never counts it.)");
   // The last request's own is never this row's; what shows by 24px (or whole) has been seen.
   assert.match(APP, /if \(el\.dataset\.of === last \|\| shows >= Math\.min\(24, r\.height\)\) NEWS\.seen\.add\(key\);\n    else out\.push\(el\);/);
   assert.match(APP, /row\.firstChild\.textContent = n > 1 \? `較早的要求有 \$\{n\} 則新回答` : "較早的要求有新回答";/);
@@ -863,4 +899,32 @@ test("/app: a row over the conversation's top says an earlier request has a new 
   assert.match(APP, /function sentNow\(\) \{\n  if \(!SENT\.on \|\| lastAsked\(\) === SENT\.was\) return false;\n  queueMicrotask\(\(\) => \{ SENT\.on = false; \}\);\n  return true;\n\}/);
   assert.match(APP, /const said = list && saidLast\(list\), sent = !!list && sentNow\(\);\n  if \(!said\) return \{ fresh: !list \|\| sent, saw: false, rested: false \};/);
   assert.match(APP, /return \{ fresh: sent, saw: /);
+  // (The two together, o10 and the row at the top: loaded again, the room made for the row shows the end of the answer above it; under the row is not in sight.)
+  assert.match(APP, /const top = box\.top \+ newsRoom\(list\);/);
+  assert.match(APP, /shows = Math\.min\(r\.bottom, box\.bottom\) - Math\.max\(r\.top, top\);/);
+});
+
+// ---- o9: one office's conversation only ----
+test("/app: while one office's conversation is all that is drawn, a row over the conversation says so with 看全部 a finger high; 現況's lines stand off the conversation", () => {
+  assert.match(APP, /officeName \? h\("div", \{ class: "onlyone", role: "status" \}, h\("span", \{\}, `只看 \$\{officeName\} 的對話，其他的沒有顯示`\), h\("button", \{ class: "btn sm", type: "button", onclick: \(\) => \{ f\.office = null; render\(\); \} \}, "看全部"\)\) : null,\n    h\("div", \{ class: "chat", id: "chatlist"/, "between 現況 and the conversation");
+  assert.match(APP, /\.onlyone button\.btn\.sm \{ flex: none; min-height: 44px; height: auto; \}/);
+  assert.match(APP, /\n\.nowstrip \{ margin-bottom: 12px; \}\n/);
+  // 現況's lines are still buttons: what they did is kept.
+  assert.match(APP, /const pick = \(id\) => \{ f\.office = f\.office === id \? null : id; render\(\); \};/);
+});
+
+// ---- o10: the row is still there after a reload ----
+test("/app: what came to an earlier request and has not been in sight is kept for the tab, 500 at most; read once when the page first has the office's state; a value that cannot be read is none", () => {
+  const src = /const NEWS_KEPT = "atrium\.chat\.news", NEWS_MOST = 500;\nfunction keptNews\(\) \{\n(.*)\n\}/.exec(APP)![1];
+  const kept = (value: string | null | Error) => new Function("sessionStorage", "NEWS_KEPT", "NEWS_MOST", src)({ getItem: () => { if (value instanceof Error) throw value; return value; } }, "atrium.chat.news", 500);
+  assert.deepEqual(kept('["answer:a","question:b"]'), ["answer:a", "question:b"]);
+  for (const bad of [null, "", "abc", "{", "{}", "5", "null", '"answer:a"', new Error("no storage")]) assert.deepEqual(kept(bad), [], String(bad));
+  assert.deepEqual(kept(JSON.stringify(["answer:a", 5, null, { key: "x" }, ["answer:b"], "x".repeat(201), "answer:c"])), ["answer:a", "answer:c"], "only words, none too long");
+  const many = Array.from({ length: 600 }, (_, i) => `answer:${i}`);
+  assert.deepEqual(kept(JSON.stringify(many)), many.slice(-500), "the newest 500");
+  // Known is what was there at the first state but for what was kept; written at each state and when something has been seen.
+  assert.match(APP, /function knownNews\(state\) \{\n  const first = !NEWS\.known;\n  NEWS\.known \?\?= [^\n]*\n  if \(first\) for \(const key of keptNews\(\)\) NEWS\.known\.delete\(key\);\n  keepNews\(state\);\n\}/);
+  assert.match(APP, /const fresh = conversation\(state, \{ office: null, shown: Infinity \}\)\.pieces\.filter\(\(p\) => NEWS_KINDS\.includes\(p\.kind\) && !NEWS\.known\.has\(p\.key\) && !NEWS\.seen\.has\(p\.key\)\)\.map\(\(p\) => p\.key\)\.slice\(-NEWS_MOST\);/);
+  assert.match(APP, /try \{ if \(fresh\.length\) sessionStorage\.setItem\(NEWS_KEPT, JSON\.stringify\(fresh\)\); else sessionStorage\.removeItem\(NEWS_KEPT\); \} catch \{\}/);
+  assert.match(APP, /const n = unseenNews\(list\)\.length;\n  if \(NEWS\.seen\.size !== NEWS\.saved\) keepNews\(S\.state\);/);
 });

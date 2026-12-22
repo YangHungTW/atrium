@@ -20,6 +20,9 @@
 //    (pr.stuck) is set on the plan it holds, and the card is the hub's own from there.
 //  - every other look is the hub's own doing: a plan to land, one whose gate is run again, one that clashes, one being
 //    resolved; a branch to land, one that did not pass, one being verified, one that clashes, one being resolved, one being judged.
+//  - where the keyboard is while a button waits for its second press (the last test): every button that asks stands on one page,
+//    so the cards are samples in the hub's own shape, put in the place of what the hub's list holds, and what is pressed is
+//    answered by the test and counted. What each of those presses does at a real hub is the tests' above.
 //
 // Only /app2 has these buttons: with ATRIUM_E2E_PAGE naming another page every test here is skipped and says so (the old
 // page's are test/e2e-needs.test.ts and test/e2e-plan.test.ts), and so it is while "needs" or "gates" is not among what is
@@ -44,8 +47,8 @@ function here(t: any) {
 const NO_GH = "gh: To get started with GitHub CLI, please run: gh auth login";
 const D1 = "合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。";
 const ME = ["-c", "user.name=t", "-c", "user.email=t@t"];
-// A file name with no place to break it. (ASCII: the hub's card writes a name with other letters as git quotes it, "\345\276\210…", which is the hub's to put right, not this page's.)
-const LONG = "a_very_long_file_name_with_no_space_" + "y".repeat(60) + ".txt";
+// A file name with no place to break it, in Chinese: the card writes it as it is, not as git quotes it ("\345\276\210…").
+const LONG = "很長的檔名沒有空白" + "長".repeat(60) + ".txt";
 
 /** A page of its own, signed in, that keeps what goes wrong in it. */
 async function open(b: any, o: O, width: number, height: number, opts: { phone?: boolean; ctx?: any; scheme?: string; clock?: boolean } = {}) {
@@ -117,20 +120,7 @@ function presses(page: any) {
 }
 const press = (c: any, name: string) => c.getByRole("button", { name, exact: true });
 
-/**
- * How long the first test waits for the hub (ms), and a third of how long it may take in all. It is long for a reason that was
- * measured, not guessed. This test's hub holds three finished plans, and for each card of one the hub asks git some ten things,
- * one after the other, every time a page asks what waits (needs() of src/hub/needs.ts: 0.2 s for the three, alone). With every
- * test file of `npm test` running at once a program takes 150 to 310 ms to start instead of 6, so one such answer holds the hub
- * for 5 to 8 s, its timers fire up to 17 s late, and two pages (this one and the old page's review) ask it again and again.
- * Measured in two whole runs: the gate passed in the hub after 18 s and the card said so 11 to 15 s later (alone: 0.6 s and
- * 0.01 s); the review page was there after 33 s and showed the plan 57 s after that (alone: 0.6 s and 0.2 s); the whole test took
- * 227 s (alone: 7 s). The tests after it in this file begin when most other files have ended, and take two to four times as long
- * as alone. What is waited for is not changed: only how long.
- */
-const SLOW = 180_000;
-
-test("/app2 待辦, a finished plan (1440×900): 重跑關卡 is sent once and the card has no 合併 until it passes; 改開 PR asks first and, with no GitHub, the card says why in Chinese; 合併 asks first, a double press sends nothing, the second press lands it in the project folder's main and the card is gone; the plan it now clashes with names its files in sight, and 解衝突 gives them to its team; loaded again, what was landed is not back", { timeout: SLOW * 3 }, async (t) => {
+test("/app2 待辦, a finished plan (1440×900): 重跑關卡 is sent once and the card has no 合併 until it passes; 改開 PR asks first and, with no GitHub, the card says why in Chinese; 合併 asks first, a double press sends nothing, the second press lands it in the project folder's main and the card is gone; the plan it now clashes with names its files in sight, and 解衝突 gives them to its team; loaded again, what was landed is not back", { timeout: 300_000 }, async (t) => {
   if (!here(t)) return;
   const b = await browser(t);
   if (!b) return;
@@ -155,17 +145,17 @@ test("/app2 待辦, a finished plan (1440×900): 重跑關卡 is sent once and t
     assert.deepEqual([sent[0].path, sent[0].body, sent[0].status], ["/api/needs/answer", { id: `land:${gated.id}`, text: "rerun gate" }, 200]);
     // It passes (the gate is `true`), and the card is one that can be landed.
     const passed = card(page, "可以合併：補說明");
-    await passed.waitFor({ timeout: SLOW });
+    await passed.waitFor({ timeout: 60_000 });
     assert.deepEqual([await acts(passed), sent.length, plan("補說明").gateRun?.status], [["合併", "改開 PR", "看證明和改動", "略過"], 1, "passed"]);
 
     // Where the proof and the changes are read: the hub's page for this plan, in a tab of its own, and it opens.
     const link = ready.getByRole("link", { name: "看證明和改動" });
     assert.deepEqual([await link.getAttribute("href"), await link.getAttribute("target")], [`/review/${a.id}`, "_blank"]);
     const [review] = await Promise.all([ctx.waitForEvent("page"), link.click()]);
-    await review.waitForLoadState("domcontentloaded", { timeout: SLOW });
+    await review.waitForLoadState("domcontentloaded");
     // (The hub sends that address on to the page that shows plans, /app#plan/<id>, which opens that plan.)
     assert.match(review.url(), /\/app#plan(\/|$)/);
-    await review.getByText("每週盤點").first().waitFor({ timeout: SLOW });
+    await review.getByText("每週盤點").first().waitFor({ timeout: 30_000 });
     const asIs = await page.request.get(`${o.url}/review/${a.id}`, { maxRedirects: 0 });
     assert.deepEqual([asIs.status(), asIs.headers().location], [302, `/app#plan/${a.id}`]);
     const proof = await page.request.get(`${o.url}/api/review/${a.id}`);
@@ -312,7 +302,7 @@ test("/app2 待辦, a finished plan on a phone (390×844) and without gates (144
         // Ten buttons and links, and the fold of each card's words (the clash's shown whole: 收起).
         await fits(13);
         assert.deepEqual([await ready.getByRole("button", { name: "看全部" }).count(), await clash.getByRole("button", { name: "收起" }).count(), await outdated.getByRole("button", { name: "看全部" }).count()], [1, 1, 1]);
-        assert.match(await clash.getByText(/衝突的檔案：/).innerText(), /a_very_long_file_name_with_no_space_y{60}\.txt/);
+        assert.match(await clash.getByText(/衝突的檔案：/).innerText(), /shop：很長的檔名沒有空白長{60}\.txt/);
         /** Whether all of it is on the screen as it stands. */
         const onScreen = (l: any) => l.evaluate((e: Element) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight; });
         for (const [label, name, no, sure] of [["合併", "確認合併", "先不要", "確定合併進你的專案資料夾？"], ["改開 PR", "確認改開 PR", "先不要", "確定推送分支並開 PR？"], ["略過", "確認略過", "取消", "留在分支上，這張卡收起來"]]) {
@@ -461,8 +451,8 @@ test("/app2 待辦, a branch that did not pass (1440×900): what the office ran 
       const sent = presses(page), FAILED = ["退回", "照樣合併", "重新驗收", "請團隊判斷", "刪除分支", "略過"];
       assert.deepEqual([await acts(kai), await acts(mira), await kai.getByRole("textbox").count()], [FAILED, FAILED, 0]);
       // The proof: the command, that it failed and how, and its last lines, all in sight (the words are whole: 收起, not 看全部).
-      const words = kai.getByText(/檢查：office 在 [0-9a-f]{7} 上跑了/);
-      assert.match(await words.innerText(), /檢查：office 在 [0-9a-f]{7} 上跑了 `echo two tests failed; exit 3` → ✗ 沒過（exit 3）\n```\ntwo tests failed\n```/);
+      const words = kai.getByText(/驗證：辦公室在 [0-9a-f]{7} 上跑了/);
+      assert.match(await words.innerText(), /驗證：辦公室在 [0-9a-f]{7} 上跑了 `echo two tests failed; exit 3` → ✗ 沒過（exit 3）\n```\ntwo tests failed\n```/);
       assert.ok(await words.evaluate((e: Element) => e.scrollHeight <= e.clientHeight + 1 && e.getBoundingClientRect().height > 0), "all of its words are shown");
       assert.deepEqual([await kai.getByRole("button", { name: "收起" }).getAttribute("aria-expanded"), await kai.getByRole("button", { name: "看全部" }).count()], ["true", 0]);
 
@@ -487,7 +477,15 @@ test("/app2 待辦, a branch that did not pass (1440×900): what the office ran 
       assert.deepEqual([sent[1].path, sent[1].body, sent[1].status], ["/api/needs/answer", { id: id(MIRA), text: "send back" }, 200]);
       await until(() => /sent back your work on atrium\/desk-mira-22223333/.test(given()), () => `Nadia is given it: ${given().slice(-400)}`);
       assert.match(given(), /The office ran `echo two tests failed; exit 3` on it and it exited 3\.[\s\S]*two tests failed/);
-      await card(page, /^團隊正在解衝突：Mira 的工作/).waitFor({ timeout: 60_000 });
+      const fixing = card(page, /^團隊正在修：Mira 的工作/);
+      await fixing.waitFor({ timeout: 60_000 });
+      assert.match(await fixing.innerText(), /你把分支 atrium\/desk-mira-22223333 退回了，Mira 已經離開，所以 .{1,20} 正在接手修。修好之後會再出現一張卡。/);
+      assert.deepEqual([await card(page, /解衝突：Mira 的工作/).count(), await fixing.getByRole("button").count()], [0, 0], "not said to be resolving conflicts, and nothing to press while the team has it");
+      // What the office holds of it: given to fix (not to resolve), and the card it writes, which in English begins "Being fixed".
+      assert.equal(o.hub.resolvingOf(o.shop, MIRA)?.kind, "fix");
+      const { needs: cards } = await import("../src/hub/needs.ts");
+      const written = (zh: boolean) => { o.hub.updateSettings({ language: zh ? "zh-TW" : "en" }); try { return cards(o.hub).find((n) => n.id === id(MIRA))!; } finally { o.hub.updateSettings({ language: "zh-TW" }); } };
+      assert.deepEqual([written(true).title, written(false).title, written(false).options], ["團隊正在修：Mira 的工作", "Being fixed: Mira's work", []]);
       assert.deepEqual([sent.length, inMain("d.txt").ok, await page.getByRole("textbox", { name: /原因|自己的話/ }).count()], [2, false, 0]);
       assert.deepEqual(errors, []);
     } finally { await ctx.close(); await o.close(); }
@@ -507,8 +505,8 @@ test("/app2 待辦, a branch that did not pass (1440×900): what the office ran 
       await kai.waitFor({ timeout: 60_000 });
       const sent = presses(page);
       assert.deepEqual(await acts(kai), ["照樣合併", "知道了"]);
-      const words = kai.getByText(/檢查：office 正在跑/);
-      assert.ok((await words.innerText()).includes(`檢查：office 正在跑 \`${WAITS}\`…`));
+      const words = kai.getByText(/驗證：辦公室正在跑/);
+      assert.ok((await words.innerText()).includes(`驗證：辦公室正在跑 \`${WAITS}\`…`));
       assert.ok(await words.evaluate((e: Element) => e.scrollHeight <= e.clientHeight + 1), "all of its words are shown");
       await press(kai, "照樣合併").click();
       assert.deepEqual([await acts(kai), sent.length, inMain("b.txt").ok], [["先不要", "還沒驗證完，確定照樣合併？"], 0, false]);
@@ -545,7 +543,7 @@ test("/app2 待辦, a branch that clashes with the folder (1440×900): the files
     const sent = presses(page), CLASH = ["解衝突", "請團隊判斷", "刪除分支", "略過"];
     assert.deepEqual([await acts(kai), await acts(mira), await acts(omar)], [CLASH, CLASH, B_BUTTONS]);
     const words = kai.getByText(/衝突的檔案：/);
-    assert.match(await words.innerText(), /和 .* 現在的內容衝突，衝突的檔案：b\.txt。/);
+    assert.match(await words.innerText(), /（分支 atrium\/desk-kai-11112222，1 個提交）和專案 shop 現在的內容衝突，衝突的檔案：b\.txt。/);
     assert.ok(await words.evaluate((e: Element) => e.scrollHeight <= e.clientHeight + 1 && e.getBoundingClientRect().height > 0), "all of its words are shown");
 
     // 解衝突, twice in a row: one request; its team has it, and the card says so with nothing to press.
@@ -785,7 +783,13 @@ test("/app2 待辦, a pull request (1440×900 and 390×844): 在 GitHub 合併 a
         await page.reload();
         await hasRead(page);
         await card(page, "PR 卡住，要你看：改結帳頁").waitFor();
-        assert.equal(await rightOf(page).getByRole("article", { name: /每週盤點/ }).count(), 0);
+        // Merged on GitHub, and this folder has not pulled it: the card to merge is gone, and one that only tells says so, with 知道了 to put it aside.
+        assert.equal(await rightOf(page).getByRole("article", { name: /^PR 可以合併：每週盤點/ }).count(), 0);
+        const pull = card(page, "已經在 GitHub 合併，你的專案資料夾還沒拉下來：每週盤點");
+        await pull.waitFor();
+        assert.match(await pull.innerText(), /「每週盤點」的 PR 已經在 GitHub 合併，你的專案資料夾（shop）還沒拉下來。/);
+        assert.deepEqual((await pull.getByRole("button").allInnerTexts()).map((x: string) => x.trim()).filter((x: string) => !/^(看全部|收起)$/.test(x)), ["知道了"]);
+        assert.equal(await rightOf(page).getByRole("article", { name: /每週盤點/ }).count(), 1);
         assert.deepEqual(errors, []);
       } finally { await ctx.close(); }
     }
@@ -1018,4 +1022,109 @@ test("/app2 待辦, while the list is read again (1440×900): a rule half writte
     assert.deepEqual([await rightOf(page).getByRole("article", { name: /每週盤點|改結帳頁/ }).count(), await curl.getByRole("textbox").inputValue()], [0, "Bash(curl -s https://a.example/*)"]);
     assert.deepEqual(errors, []);
   } finally { await ctx.close(); await o.close(); }
+});
+
+/** Cards in the hub's own shape (src/hub/needs.ts), one of each that has a button asking to be pressed again. */
+const SAMPLES = (now: number) => [
+  { id: "refused:k1", kind: "refused", title: "Shop 被擋：curl", text: "Atrium：Shop 的 Kai 想執行下面這個。\n\ncurl https://example.com", options: ["allow"], office: "Shop", since: now - 60_000, rules: ["Bash(curl:*)"] },
+  { id: "land:pa", kind: "land", title: "合併計畫：甲案", text: "Atrium：計畫「甲案」完成了。", options: ["land", "open pr"], office: "Shop", since: now - 70_000, review: "/review/pa" },
+  { id: "land:pd", kind: "land", title: "合併計畫：丁案", text: "Atrium：計畫「丁案」完成了。", options: ["land"], office: "Shop", since: now - 80_000, review: "/review/pd" },
+  { id: "branch:/work/shop\natrium/desk-sora-11112222", kind: "branch", title: "沒通過：Sora 的工作：戊案", text: "Sora 在計畫之外做的工作，在分支 atrium/desk-sora-11112222，有 1 個 commit 還不在 /work/shop 裡。", options: ["send back", "land anyway", "recheck", "judge", "delete branch"], office: "Shop", since: now - 90_000, branch: { root: "/work/shop", branch: "atrium/desk-sora-11112222" } },
+  { id: "pr:pb:ready", kind: "pr", title: "合併 PR：乙案", text: "Atrium：「乙案」的 PR 準備好了。\nhttps://github.com/acme/shop/pull/7\n檢查：通過。審查：已核准。可以乾淨合併。", options: ["merge"], office: "Shop", since: now - 100_000, review: "/review/pb" },
+  { id: "plan:pc", kind: "plan", title: "計畫要你核准：丙案", text: "Atrium：Nadia 提了計畫「丙案」。\n1. 做一件事（給 Kai）\n關卡：npm test", options: ["approve", "reject"], office: "Shop", since: now - 110_000 },
+];
+const LATER = (now: number) => ({ id: "land:pe", kind: "land", title: "合併計畫：己案", text: "Atrium：計畫「己案」完成了。", options: ["land"], office: "Shop", since: now - 10_000, review: "/review/pe" });
+
+test("/app2 待辦, from the keyboard (1440×900 and 390×844): Enter on a button that asks (放行, 合併, 改開 PR, 照樣合併, 刪除分支, 在 GitHub 合併, 不用關卡, 略過) leaves the keyboard on the way out of the question, not on the page; Enter again sends nothing and the keyboard is back on the button that asked, and so after Escape; only Enter on the answer itself sends, once; a card that comes meanwhile moves nothing", { timeout: 300_000 }, async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, look } = await desk();
+  try {
+    for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+      const { ctx, page, errors } = await open(b, o, width, height, { phone });
+      try {
+        const now = Date.now(), sent: { path: string; body: any }[] = [];
+        let more = false;
+        await page.route(/\/api\/needs(\?|$)/, async (route: any) => {
+          const r = await route.fetch(), all = await r.json();
+          await route.fulfill({ response: r, json: { ...all, needs: [...SAMPLES(now), ...(more ? [LATER(now)] : [])] } });
+        });
+        await page.route(/\/api\/needs\/(answer|dismiss)$/, async (route: any) => {
+          sent.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
+          await route.fulfill({ json: { ok: true } });
+        });
+        await go(page, `${o.url}${NEW}${phone ? "#needs" : ""}`);
+        await hasRead(page);
+        const of = (name: RegExp) => todo(page, phone).getByRole("article", { name });
+        /** Where the keyboard is: the words of what has it, or "the page" when nothing has. */
+        const at = () => page.evaluate(() => { const e = document.activeElement; return !e || e === document.body ? "the page" : (e.textContent ?? "").trim(); });
+        const SKIP_HERE = "留在分支上，這張卡收起來", SKIP_PLAN = "先不處理，這張卡收起來";
+        // card, the button that asks, the way out of its question, the answer, and the keys from the way out to the answer.
+        const ASKS: [RegExp, string, string, string, string[]][] = [
+          [/curl/, "放行", "先不要", "確定照上面的規則放行？", ["Tab"]],
+          [/甲案/, "改開 PR", "先不要", "確定推送分支並開 PR？", ["Tab"]],
+          [/甲案/, "合併", "先不要", "確定合併進你的專案資料夾？", ["Tab"]],
+          [/戊案/, "照樣合併", "先不要", "還沒通過，確定照樣合併？", ["Tab"]],
+          [/戊案/, "刪除分支", "先不要", "確定刪除這個分支？", ["Tab"]],
+          [/乙案/, "在 GitHub 合併", "先不要", "確定在 GitHub 上合併這個 PR？", ["Tab"]],
+          [/丙案/, "略過", "取消", SKIP_PLAN, ["Shift+Tab"]],
+          [/丙案/, "不用關卡", "先不要", "確定核准而且不跑關卡？", ["Shift+Tab", "Shift+Tab"]],
+          [/丁案/, "略過", "取消", SKIP_HERE, ["Tab"]],
+        ];
+        const last = new Map(ASKS.map(([c, label]) => [String(c), label]));
+        for (const [name, label, out, sure, keys] of ASKS) {
+          const c = of(name), was = await acts(c), why = `${label} on ${name} at ${width}`;
+          await c.waitFor();
+          // Enter on the button: the question, and the keyboard on the way out of it.
+          await press(c, label).focus();
+          await page.keyboard.press("Enter");
+          await press(c, sure).waitFor();
+          assert.equal(await at(), out, why);
+          // Enter again: as it was, nothing sent, the keyboard on the button that asked.
+          await page.keyboard.press("Enter");
+          await press(c, label).waitFor();
+          await frames(page);
+          assert.deepEqual([await acts(c), await at(), sent.length], [was, label, 0], why);
+          // Asked again and left by Escape: the same.
+          await page.keyboard.press("Enter");
+          await press(c, sure).waitFor();
+          assert.equal(await at(), out, why);
+          if (name.source === "甲案" && label === "合併") {
+            // A card that comes while the question waits: the question, and the keyboard, are where they were.
+            more = true;
+            await readsAgain(page, look, "needs");
+            await of(/己案/).waitFor();
+            assert.deepEqual([await at(), await press(c, sure).count()], [out, 1], "another card came");
+            if (phone) await noSideways(page);
+          }
+          await page.keyboard.press("Escape");
+          await press(c, label).waitFor();
+          await frames(page);
+          assert.deepEqual([await acts(c), await at(), sent.length], [was, label, 0], `${why}, Escape`);
+        }
+        // Only Enter on the answer itself sends, and once: for the last button of each card (a card that was answered has nothing more to press).
+        let n = 0;
+        for (const [name, label, out, sure, keys] of ASKS) {
+          if (last.get(String(name)) !== label) continue;
+          const c = of(name), why = `${label} on ${name} at ${width}, sent`;
+          await press(c, label).focus();
+          await page.keyboard.press("Enter");
+          await press(c, sure).waitFor();
+          assert.equal(await at(), out, why);
+          for (const k of keys) await page.keyboard.press(k);
+          assert.deepEqual([await at(), sent.length], [sure, n], why);
+          await page.keyboard.press("Enter");
+          await until(() => sent.length === n + 1, why);
+          n += 1;
+        }
+        await frames(page);
+        assert.deepEqual(sent.map((x) => [x.path.split("/").pop(), x.body.id, x.body.text ?? null]), [
+          ["answer", "refused:k1", "allow"], ["answer", "land:pa", "land"], ["answer", "branch:/work/shop\natrium/desk-sora-11112222", "delete branch"],
+          ["answer", "pr:pb:ready", "merge"], ["answer", "plan:pc", "gate: none"], ["dismiss", "land:pd", null],
+        ]);
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+  } finally { await o.close(); }
 });

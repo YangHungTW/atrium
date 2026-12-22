@@ -230,3 +230,132 @@ test("itemBody gives a check the criteria of everything it rests on", () => {
   assert.match(body, /body of c$/);
 });
 
+
+// ---- what an item was blocked by is done: it goes out ---------------------------------------
+// A blocked item counts as failed for what rests on it, so one failure blocks the whole line behind
+// it; retrying it used to give only the items that rest on it directly another chance, and the ones
+// further down stayed blocked for good, reported as "blocked (needs )".
+
+/** The item is done, as the hub records a worker's report, and the plan is looked at again. */
+const finish = (engine: BuiltinEngine, p: Plan, id: string, status: PlanItem["status"] = "done") => { Object.assign(p.items.find((i) => i.id === id)!, { status, summary: status === "done" ? "ok" : "broke" }); engine.schedule(p); };
+const statuses = (p: Plan) => p.items.map((i) => `${i.id}:${i.status}`).join(" ");
+const sent = (did: { assigned: { itemId?: string }[] }) => did.assigned.map((a) => a.itemId ?? "manager").join(" ");
+
+test("three items in a line, the first fails and is retried: the second and the third both go out, and the plan is done", () => {
+  const { engine, did, track } = host();
+  const p = track(plan([item("a"), item("b", { dependsOn: ["a"] }), item("c", { dependsOn: ["b"] })]));
+  engine.schedule(p);
+  finish(engine, p, "a", "failed");
+  assert.equal(statuses(p), "a:failed b:blocked c:blocked");
+  assert.equal(p.status, "blocked");
+  assert.match(engine.retryItem(p, "a"), /back in the plan/);
+  finish(engine, p, "a");
+  finish(engine, p, "b");
+  assert.equal(statuses(p), "a:done b:done c:queued", "c goes out once b is done");
+  finish(engine, p, "c");
+  assert.equal(p.status, "done");
+  assert.equal(sent(did), "a manager a b c manager");
+  assert.doesNotMatch(did.assigned.map((a) => a.body).join("\n"), /\(needs \)/);
+});
+
+test("four in a line: retried at the top, each goes out when the one before it is done, and none before", () => {
+  const { engine, did, track } = host();
+  const p = track(plan([item("a"), item("b", { dependsOn: ["a"] }), item("c", { dependsOn: ["b"] }), item("d", { dependsOn: ["c"] })]));
+  engine.schedule(p);
+  finish(engine, p, "a", "failed");
+  assert.equal(statuses(p), "a:failed b:blocked c:blocked d:blocked");
+  assert.match(did.assigned.at(-1)!.body, /- b "do b" \(Ann, .+\): blocked \(needs a\)\n- c "do c" \(Ann, .+\): blocked \(needs b\)\n- d "do d" \(Ann, .+\): blocked \(needs c\)/);
+  engine.retryItem(p, "a");
+  assert.equal(statuses(p), "a:queued b:planned c:planned d:planned", "nothing goes out before a is done");
+  finish(engine, p, "a");
+  assert.equal(statuses(p), "a:done b:queued c:planned d:planned");
+  finish(engine, p, "b");
+  assert.equal(statuses(p), "a:done b:done c:queued d:planned");
+  // In the middle of the line it fails again: what is behind it is blocked again, and only that.
+  finish(engine, p, "c", "failed");
+  assert.equal(statuses(p), "a:done b:done c:failed d:blocked");
+  assert.equal(p.status, "blocked");
+  engine.retryItem(p, "c");
+  finish(engine, p, "c");
+  finish(engine, p, "d");
+  assert.equal(p.status, "done");
+  assert.equal(sent(did), "a manager a b c manager c d manager");
+});
+
+test("an item that rests on two, one failed and one done: it does not go out, nor what rests on it, until the failed one is retried and done; with both failed, retrying one is not enough", () => {
+  const { engine, did, track } = host();
+  const p = track(plan([item("a"), item("x"), item("d", { dependsOn: ["a", "x"] }), item("e", { dependsOn: ["d"] })]));
+  engine.schedule(p);
+  finish(engine, p, "x");
+  finish(engine, p, "a", "failed");
+  assert.equal(statuses(p), "a:failed x:done d:blocked e:blocked");
+  assert.match(did.assigned.at(-1)!.body, /blocked \(needs a\)\n.+blocked \(needs d\)/);
+  // Looked at again as it stands (as a stored plan is): it stays stopped, nothing goes out.
+  engine.schedule(p);
+  assert.equal(statuses(p), "a:failed x:done d:blocked e:blocked");
+  assert.equal(p.status, "blocked");
+  assert.equal(sent(did), "a x manager");
+  engine.retryItem(p, "a");
+  finish(engine, p, "a");
+  assert.equal(statuses(p), "a:done x:done d:queued e:planned");
+  finish(engine, p, "d");
+  finish(engine, p, "e");
+  assert.equal(p.status, "done");
+
+  const both = host(), q = both.track(plan([item("a"), item("x"), item("d", { dependsOn: ["a", "x"] }), item("e", { dependsOn: ["d"] })]));
+  both.engine.schedule(q);
+  finish(both.engine, q, "x", "failed");
+  finish(both.engine, q, "a", "failed");
+  both.engine.retryItem(q, "a");
+  finish(both.engine, q, "a");
+  assert.equal(statuses(q), "a:done x:failed d:blocked e:blocked", "x is still failed");
+  assert.equal(q.status, "blocked");
+  assert.equal(sent(both.did), "a x manager a manager", "d and e never went out; the manager hears again that it is stuck");
+  assert.match(both.did.assigned.at(-1)!.body, /- d "do d" \(Ann, .+\): blocked \(needs x\)\n- e "do e" \(Ann, .+\): blocked \(needs d\)/);
+  assert.doesNotMatch(both.did.assigned.map((a) => a.body).join("\n"), /\(needs \)/);
+});
+
+test("a check in the middle of the line: blocked with the rest, it goes out after the work it checks is retried and done, and what rests on it after it", () => {
+  const { engine, did, track } = host();
+  const p = track(plan([item("a"), item("k", { dependsOn: ["a"], kind: "check", to: "Bob" }), item("c", { dependsOn: ["k"] })]));
+  engine.schedule(p);
+  finish(engine, p, "a", "failed");
+  assert.equal(statuses(p), "a:failed k:blocked c:blocked");
+  engine.retryItem(p, "a");
+  finish(engine, p, "a");
+  assert.equal(statuses(p), "a:done k:queued c:planned");
+  finish(engine, p, "k");
+  assert.equal(statuses(p), "a:done k:done c:queued");
+  finish(engine, p, "c");
+  assert.equal(p.status, "done");
+  assert.equal(sent(did), "a manager a k c manager");
+});
+
+test("a plan stored as stuck with an item blocked though all it rests on is done: looked at again it goes on; one whose gate failed, or with a real failure and nothing free, stays as it is", () => {
+  const { engine, did, track } = host();
+  const old = track(plan([item("a", { status: "done" }), item("b", { dependsOn: ["a"], status: "done" }), item("c", { dependsOn: ["b"], status: "blocked" }), item("d", { dependsOn: ["c"], status: "blocked" })], { status: "blocked" }));
+  engine.schedule(old);
+  assert.equal(old.status, "running");
+  assert.equal(statuses(old), "a:done b:done c:queued d:planned");
+  finish(engine, old, "c");
+  finish(engine, old, "d");
+  assert.equal(old.status, "done");
+  assert.equal(sent(did), "c d manager");
+
+  const gated = track(plan([item("a", { status: "done" })], { id: "p2", status: "blocked", gate: "npm test", gateRun: { status: "failed", command: "npm test", startedAt: 0, results: [] } }));
+  const failed = track(plan([item("a", { status: "failed" }), item("b", { dependsOn: ["a"], status: "blocked" })], { id: "p3", status: "blocked" }));
+  const before = did.assigned.length;
+  engine.schedule(gated);
+  engine.schedule(failed);
+  assert.deepEqual([gated.status, failed.status, statuses(failed), did.assigned.length], ["blocked", "blocked", "a:failed b:blocked", before]);
+});
+
+test("the plan's report names what a blocked item needs, and writes no brackets where there is nothing to name", () => {
+  const { engine, did, track } = host();
+  const p = track(plan([item("a", { status: "done" }), item("b", { dependsOn: ["a"], status: "blocked" }), item("x", { status: "failed", summary: "broke" }), item("y", { dependsOn: ["x"], status: "blocked" })], { status: "blocked" }));
+  engine.reportPlan(p);
+  const body = did.assigned.at(-1)!.body;
+  assert.match(body, /- b "do b" \(Ann, .+\): blocked\n/);
+  assert.match(body, /- y "do y" \(Ann, .+\): blocked \(needs x\)\n/);
+  assert.doesNotMatch(body, /\(needs \)|\(\)/);
+});

@@ -88,13 +88,20 @@ export function conversation(state, { office = null, shown = 30 } = {}) {
 /** What follows from a request and is news of it: the latest of these, and what came after it, is never folded. */
 const NEWS = new Set(["answer", "relayed"]);
 
+/** An answer short enough to be a word of progress ("passed on to the shop's team"): one line of at most this many characters. */
+const A_LINE = 60;
+/** An answer that says something to the user: more than a line of progress. It is never folded, whatever comes after it. */
+const says = (p) => { const s = (p.t.summary ?? "").trim(); return p.kind === "answer" && (s.includes("\n") || s.length > A_LINE); };
+
 /**
  * The conversation as it is drawn: each request of the user with all that followed from it under it (its answers,
  * whom it was passed to, their reports), a request at a time in the order the user said them: what was said last
  * stays last, whatever comes later of an earlier request (that is under its own request). Of what followed, the newest answer and
  * what came after it are shown; two or more before it are one row, { kind: "earlier", key, of, n, open }, followed
  * by them when its request is in `open`. Never folded: an answer that wants something of the user (report.needs),
- * who is still at work, and what `keep` names (the answer being replied to).
+ * who is still at work, what `keep` names (the answer being replied to), and an answer that says something (`says`: a list
+ * the desk passed on is not hidden by a word that came after it). Folded are whom it was passed to, the report the desk
+ * put in its own words, and a line of progress.
  */
 export function fold(pieces, { open = new Set(), keep = () => false } = {}) {
   const groups = new Map(), rows = [];
@@ -105,12 +112,14 @@ export function fold(pieces, { open = new Set(), keep = () => false } = {}) {
     g.list.push(p);
   }
   return rows.map((g, i) => [g, i]).sort((a, b) => (a[0].at === b[0].at ? a[1] - b[1] : a[0].at - b[0].at)).flatMap(([{ list }]) => {
-    const [head, ...rest] = list, last = rest.findLastIndex((p) => NEWS.has(p.kind));
+    // The newest answer in words; the report the desk put in its own words is the newest only where there is no answer.
+    // (That report is marked when the desk has answered: it may come after the desk's answer, and is no news then.)
+    const [head, ...rest] = list, said = rest.findLastIndex((p) => p.kind === "answer"), last = said < 0 ? rest.findLastIndex((p) => NEWS.has(p.kind)) : said;
     if (!head.of || last < 1) return list;
-    const before = rest.slice(0, last), held = (p) => p.kind === "going" || p.kind === "question" || !!p.t.report?.needs || keep(p);
-    const folded = before.filter((p) => !held(p));
-    if (folded.length < 2) return list;
-    const row = { key: `earlier:${head.of}`, kind: "earlier", of: head.of, n: folded.length, open: open.has(head.of), at: head.at };
-    return row.open ? [head, row, ...rest] : [head, row, ...before.filter(held), ...rest.slice(last)];
+    const held = (p) => p.kind === "going" || p.kind === "question" || !!p.t.report?.needs || says(p) || keep(p);
+    const hidden = new Set([...rest.slice(0, last).filter((p) => !held(p)), ...(said < 0 ? [] : rest.slice(last + 1).filter((p) => p.kind === "relayed" && !keep(p)))]);
+    if (hidden.size < 2) return list;
+    const row = { key: `earlier:${head.of}`, kind: "earlier", of: head.of, n: hidden.size, open: open.has(head.of), at: head.at };
+    return row.open ? [head, row, ...rest] : [head, row, ...rest.filter((p) => !hidden.has(p))];
   });
 }

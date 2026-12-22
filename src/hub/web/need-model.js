@@ -12,7 +12,7 @@ import { MOVED } from "./place.js";
 export const DECIDE = ["plan", "land-ready", "land-outdated", "land-clash", "stuck", "pr-ready", "pr-stuck", "question", "waiting-choice", "waiting-terminal",
   "referral", "refused", "branch-ready", "branch-failed", "branch-clash", "setup", "doc"];
 /** The looks of one that only tells: it goes on by itself, or there is nothing to do about it now. */
-export const TELL = ["land-empty", "land-resolving", "branch-resolving", "branch-judging", "branch-verifying", "held"];
+export const TELL = ["land-empty", "land-resolving", "branch-resolving", "branch-fixing", "branch-judging", "branch-verifying", "held", "stuck-manager"];
 export const SHAPES = [...DECIDE, ...TELL];
 
 /** How much of a title, a name or a button's word is looked at and shown. */
@@ -32,12 +32,16 @@ export function line(s, max = TITLE_MAX) {
 export function decides(n) {
   const options = optionsOf(n);
   if (n?.kind === "held") return false;
+  if (n?.kind === "stuck") return !withManager(n);
   if (n?.kind === "land") return options.length > 0;
   if (n?.kind === "branch") return options.some((o) => o === "land" || o === "send back" || o === "resolve");
   return true;
 }
 
 const begins = (title, ...heads) => heads.some((h) => title.startsWith(h));
+/** How the office begins the title of a stuck plan that its manager is putting right (STUCK_MANAGER of src/hub/needs.ts), and of one that is the user's to decide. */
+const STUCK_MANAGER = ["計畫卡住，等負責人處理：", "Stuck, with its manager: "], STUCK_YOURS = ["計畫卡住，等你決定：", "Stuck, yours to decide: "];
+const withManager = (n) => begins(str(n?.title).slice(0, 40), ...STUCK_MANAGER);
 
 /**
  * Which look the card has, one of SHAPES; null for a kind this page does not know. Told from its kind, the answers it
@@ -46,7 +50,8 @@ const begins = (title, ...heads) => heads.some((h) => title.startsWith(h));
 export function shapeOf(n) {
   const kind = n?.kind, options = optionsOf(n), has = (o) => options.includes(o), title = str(n?.title).slice(0, 40);
   switch (kind) {
-    case "plan": case "stuck": case "question": case "referral": case "refused": case "setup": case "doc": case "held": return kind;
+    case "stuck": return withManager(n) ? "stuck-manager" : "stuck";
+    case "plan": case "question": case "referral": case "refused": case "setup": case "doc": case "held": return kind;
     case "waiting": return options.length ? "waiting-choice" : "waiting-terminal";
     case "pr": {
       const id = str(n.id).slice(-40);
@@ -55,14 +60,15 @@ export function shapeOf(n) {
       return has("merge") ? "pr-ready" : "pr-stuck";
     }
     case "land":
-      if (!options.length) return begins(title, "解衝突中", "Resolving") ? "land-resolving" : "land-empty";
+      if (!options.length) return begins(title, "團隊正在解衝突", "解衝突中", "Resolving") ? "land-resolving" : "land-empty";
       return has("resolve") ? "land-clash" : has("rerun gate") ? "land-outdated" : "land-ready";
     case "branch":
       if (has("resolve")) return "branch-clash";
       if (has("send back")) return "branch-failed";
       if (has("land")) return "branch-ready";
-      if (has("land anyway") || begins(title, "驗證中", "Being verified")) return "branch-verifying";
-      return begins(title, "解衝突中", "Resolving") ? "branch-resolving" : "branch-judging";
+      if (has("land anyway") || begins(title, "辦公室正在驗證", "驗證中", "Being verified")) return "branch-verifying";
+      if (begins(title, "團隊正在修", "Being fixed")) return "branch-fixing";
+      return begins(title, "團隊正在解衝突", "解衝突中", "Resolving") ? "branch-resolving" : "branch-judging";
     default: return null;
   }
 }
@@ -116,11 +122,13 @@ function before(title, ...tails) {
 /** "Sora's work: fix" as the office writes it in English, in the page's words. */
 const work = (rest) => rest.replace(/^(.{1,80}?)'s work(?=: |$)/, "$1 的工作").replace(/^(.{1,80}? 的工作): /, "$1：");
 /** Who asks, before "問你": a name stands apart from it, nobody named does not. */
-const asker = (name) => (/^(有位 agent|an agent)$/.test(name) ? "有位同事" : `${name} `);
+const asker = (name) => (/^(有位同事|有位 agent|an agent)$/.test(name) ? "有位同事" : `${name} `);
 /** The first line of a card's words, for a title. */
 const first = (n) => line(str(n?.text).slice(0, 4000).split("\n").find((l) => l.trim()) ?? "", FIRST_MAX);
 const withRest = (head, rest) => (rest ? `${head}：${rest}` : head);
 
+// The office's Chinese titles are the page's own since its words were put by the glossary; an office not started again
+// since, and one set to English, still give the older ones: each look knows both, and the title comes out the same.
 /**
  * The card's title in the page's words, on one line. Put together from the office's title (either language) and, for a
  * question, a pick and a document, the first line of its words. A title that is not known is the office's own.
@@ -130,15 +138,20 @@ export function titleOf(n, now = Date.now()) {
   let rest, name;
   switch (shape) {
     case "plan": if ((rest = after(title, "核准計畫：", "Approve plan: ")) !== null) return `核准計畫：${rest}`; break;
-    case "land-ready": if ((rest = after(title, "合併計畫：", "Land plan: ")) !== null) return `可以合併：${rest}`; break;
-    case "land-outdated": if ((rest = after(title, "關卡要重跑才能合併：", "Run the gate again to land: ")) !== null) return `要重跑關卡才能合併：${rest}`; break;
-    case "land-clash": if ((rest = after(title, "合併不了計畫：", "Cannot land plan: ")) !== null) return `合併不了，和你的專案資料夾衝突：${rest}`; break;
-    case "land-empty": if ((rest = after(title, "沒有東西可以合併：", "Nothing to land: ")) !== null) return `計畫做完了，沒有改動要合併：${rest}`; break;
-    case "land-resolving": if ((rest = after(title, "解衝突中：", "Resolving: ")) !== null) return `團隊正在解衝突：${rest}`; break;
-    case "stuck": if ((rest = after(title, "卡住：", "Stuck: ")) !== null) return `計畫卡住：${rest}`; break;
-    case "pr-ready": if ((rest = after(title, "合併 PR：", "Merge pull request: ")) !== null) return `PR 可以合併：${rest}`; break;
-    case "pr-stuck": if ((rest = after(title, "PR 需要你：", "Pull request needs you: ")) !== null) return `PR 卡住，要你看：${rest}`; break;
-    case "question": if ((name = before(title, " 提問", " asks")) !== null) return withRest(`${asker(name)}問你`, first(n)); break;
+    case "land-ready": if ((rest = after(title, "可以合併：", "合併計畫：", "Land plan: ")) !== null) return `可以合併：${rest}`; break;
+    case "land-outdated": if ((rest = after(title, "要重跑關卡才能合併：", "關卡要重跑才能合併：", "Run the gate again to land: ")) !== null) return `要重跑關卡才能合併：${rest}`; break;
+    case "land-clash": if ((rest = after(title, "合併不了，和你的專案資料夾衝突：", "合併不了計畫：", "Cannot land plan: ")) !== null) return `合併不了，和你的專案資料夾衝突：${rest}`; break;
+    case "land-empty": if ((rest = after(title, "計畫做完了，沒有改動要合併：", "沒有東西可以合併：", "Nothing to land: ")) !== null) return `計畫做完了，沒有改動要合併：${rest}`; break;
+    case "land-resolving": if ((rest = after(title, "團隊正在解衝突：", "解衝突中：", "Resolving: ")) !== null) return `團隊正在解衝突：${rest}`; break;
+    // (An office not restarted yet says only "卡住：": it is the user's to decide, as it was.)
+    case "stuck":
+      if ((rest = after(title, ...STUCK_YOURS)) !== null) return `計畫卡住，等你決定：${rest}`;
+      if ((rest = after(title, "卡住：", "Stuck: ")) !== null) return `計畫卡住：${rest}`;
+      break;
+    case "stuck-manager": if ((rest = after(title, ...STUCK_MANAGER)) !== null) return `計畫卡住，等負責人處理：${rest}`; break;
+    case "pr-ready": if ((rest = after(title, "PR 可以合併：", "合併 PR：", "Merge pull request: ")) !== null) return `PR 可以合併：${rest}`; break;
+    case "pr-stuck": if ((rest = after(title, "PR 卡住，要你看：", "PR 需要你：", "Pull request needs you: ")) !== null) return `PR 卡住，要你看：${rest}`; break;
+    case "question": if ((name = before(title, " 問你", " 提問", " asks")) !== null) return withRest(`${asker(name)}問你`, first(n)); break;
     case "waiting-choice": if ((name = before(title, " 在等你選", " waits for your pick")) !== null) return withRest(`${name} 等你選`, first(n)); break;
     case "waiting-terminal":
       if ((name = before(title, " 在終端機裡等你", " waits in its terminal")) !== null) {
@@ -148,15 +161,20 @@ export function titleOf(n, now = Date.now()) {
       break;
     case "referral":
       if ((rest = after(title, "轉交給 ", "Pass on to ")) !== null) return `${office || "有間辦公室"} 想轉交給 ${rest.replace(": ", "：")}`;
-      if ((rest = after(title, "回覆給 ", "Answer to ")) !== null) return `${office || "有間辦公室"} 回答 ${rest.replace(": ", "：")}`;
+      if ((rest = after(title, "回答 ", "回覆給 ", "Answer to ")) !== null) return `${office || "有間辦公室"} 回答 ${rest.replace(": ", "：")}`;
       break;
-    case "refused": if ((rest = after(title, `${office} 被擋：`, `${office} was refused: `)) !== null) return `${office} 被擋下：${rest}`; break;
+    case "refused": if ((rest = after(title, `${office} 被擋下：`, `${office} 被擋：`, `${office} was refused: `)) !== null) return `${office} 被擋下：${rest}`; break;
     case "branch-ready": if ((rest = after(title, "合併 ", "Land ")) !== null) return `合併 ${work(rest)}`; break;
-    case "branch-failed": if ((rest = after(title, "沒通過：", "Not passed: ")) !== null) return `沒通過：${work(rest)}`; break;
+    case "branch-failed":
+      if ((rest = after(title, "沒通過：", "Not passed: ")) !== null) return `沒通過：${work(rest)}`;
+      // Its check was stopped at the time limit (OUT_OF_TIME of src/hub/needs.ts): no test is said to have failed.
+      if ((rest = after(title, "超過時間：", "Out of time: ")) !== null) return `超過時間：${work(rest)}`;
+      break;
     case "branch-clash": if ((rest = after(title, "合併不了 ", "Cannot land ")) !== null) return `合併不了 ${work(rest)}`; break;
-    case "branch-resolving": if ((rest = after(title, "解衝突中：", "Resolving: ")) !== null) return `團隊正在解衝突：${work(rest)}`; break;
-    case "branch-judging": if ((rest = after(title, "團隊判斷中：", "Being judged: ")) !== null) return `團隊正在判斷 ${work(rest)}`; break;
-    case "branch-verifying": if ((rest = after(title, "驗證中：", "Being verified: ")) !== null) return `辦公室正在驗證 ${work(rest)}`; break;
+    case "branch-resolving": if ((rest = after(title, "團隊正在解衝突：", "解衝突中：", "Resolving: ")) !== null) return `團隊正在解衝突：${work(rest)}`; break;
+    case "branch-fixing": if ((rest = after(title, "團隊正在修：", "Being fixed: ")) !== null) return `團隊正在修：${work(rest)}`; break;
+    case "branch-judging": if ((rest = after(title, "團隊正在判斷 ", "團隊判斷中：", "Being judged: ")) !== null) return `團隊正在判斷 ${work(rest)}`; break;
+    case "branch-verifying": if ((rest = after(title, "辦公室正在驗證 ", "驗證中：", "Being verified: ")) !== null) return `辦公室正在驗證 ${work(rest)}`; break;
     case "setup":
       if ((name = before(title, " 沒有專案", " has no projects")) !== null) {
         // Who leads it is in the card's first words only: "Kai 負責 Shop，…".
@@ -172,7 +190,7 @@ export function titleOf(n, now = Date.now()) {
       break;
     case "held":
       if ((name = before(title, " 的工作沒有開始", "'s work has not started")) !== null) {
-        const limit = /同時最多 (\d{1,6}) 個|at most (\d{1,6}) at once/.exec(str(n.text).slice(0, 4000));
+        const limit = /同時最多 (\d{1,6}) [個位]|at most (\d{1,6}) at once/.exec(str(n.text).slice(0, 4000));
         return limit ? `${name} 的工作還沒開始：同時最多 ${limit[1] ?? limit[2]} 位在工作` : `${name} 的工作還沒開始`;
       }
       break;
@@ -189,7 +207,7 @@ export function waiterOf(n) {
 // ---- the card's words ---------------------------------------------------------------------
 
 /** What the office says after "answer this": it means nothing where the answer is a button. Left out only when the sentence before it was. */
-const AFTER_ANSWER = [/其他任何文字都會交給主管，當成你對這個計畫的指示。/, /Anything else goes to the manager as your word on what to do with it\./, /Or "land anyway"\./];
+const AFTER_ANSWER = [/其他任何文字都會交給(?:主管|負責人)，當成你對這個計畫的指示。/, /Anything else goes to the manager as your word on what to do with it\./, /Or "land anyway"\./];
 /** A sentence that begins with what to answer, in a line of the office's own: to its full stop. A dot inside an address or a rule ends none. */
 const ANSWER_ZH = /(^|。)回答 "[^。]*。/g, ANSWER_EN = /(^|\. )Answer "(?:[^.]|\.(?! |$))*\.(?: |$)/g;
 /** "press 解衝突 (or answer "resolve")": the button stays said, the word to answer goes. */
@@ -263,11 +281,13 @@ export const GATE = "gate: ", NEW_GATE = "換關卡", NO_GATE = "不用關卡", 
 /** What the office reads as no gate at all when it is written as the command. */
 export const MEANS_NO_GATE = /^(none|無|不要)$/i;
 /**
- * How many items a plan to approve has, counted in the card's words (planCard of src/hub/needs.ts: an item begins a line with "• <id>", and
- * then, after a mark that it is a check, " → "). Null when they cannot be counted: none is found, or the office cut the words short.
+ * How many items a plan to approve has: the number the office gives with the card (`items`), and from an office that gives none, counted in
+ * the card's words (planCard of src/hub/needs.ts: an item begins a line with "• <id>", and then, after a mark that it is a check, " → ").
+ * Null when they cannot be counted: none is found, or the office cut the words short and gave no number.
  */
 export function itemsOf(n) {
   if (n?.kind !== "plan") return null;
+  if (planCounted(n)) return n.items;
   const text = str(n.text);
   if (planCut(n)) return null;
   const found = text.match(/^• \S{1,80}(?: \[[^\]\n]{1,12}\])? → /gm);
@@ -275,6 +295,11 @@ export function itemsOf(n) {
 }
 /** Whether the office cut a plan's words short (clip of src/hub/needs.ts): not every item, or not its gate, is on the card. */
 export const planCut = (n) => n?.kind === "plan" && /\n… \(cut\)\n?$/.test(str(n.text).slice(-12));
+/** Whether the office gave the number of a plan's items with its card (it then gives the gate too, when the plan has one). */
+export const planCounted = (n) => n?.kind === "plan" && Number.isSafeInteger(n.items) && n.items > 0;
+/** The gate of a plan to approve as the office gives it with the card, on one line; null when it gave none (no gate, or an office that does not say). */
+export const GATE_MAX = 300;
+export const planGateOf = (n) => (n?.kind === "plan" && typeof n.gate === "string" && n.gate.trim() ? line(n.gate, GATE_MAX) : null);
 /** Where a plan is read whole: the office's own page for it, by the id the card has it under. Null when the id is no plan's. */
 export function planPageOf(n) {
   const m = /^plan:([\w-]{1,80})$/.exec(str(n?.id).slice(0, 100));
@@ -298,7 +323,7 @@ export function actionsOf(n) {
   switch (shapeOf(n)) {
     // A plan to approve. Another gate, or none, approves it too: the first is written, the second asked once more.
     case "plan": return [button("核准", "approve"), button("退回", REJECT, { reason: true }), button(NEW_GATE, GATE, { gate: true }), button(NO_GATE, `${GATE}none`, { twice: true, sure: SURE_NO_GATE }), SKIP()];
-    case "stuck": return [...(options.includes("rerun gate") ? [button("重跑關卡", "rerun gate")] : []), button("取消計畫", "cancel plan", { danger: true, twice: true }), OWN()];
+    case "stuck": case "stuck-manager": return [...(options.includes("rerun gate") ? [button("重跑關卡", "rerun gate")] : []), button("取消計畫", "cancel plan", { danger: true, twice: true }), OWN()];
     case "question": return [...options.map((o) => button(line(o, OPTION_MAX) || o.slice(0, OPTION_MAX), o)), OWN()];
     case "waiting-choice": return options.map((o) => button(line(o, OPTION_MAX) || o.slice(0, OPTION_MAX), o));
     case "referral": return [button("同意轉交", "approve"), button("不轉交", REJECT, { reason: true })];

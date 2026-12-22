@@ -200,7 +200,7 @@ test("/app2 待辦, answering on the card (1440×900): an answer reaches who ask
     assert.doesNotMatch(`${heard[0].join("\n")}\n${toldTo(o, o.hub.snapshot().employees.find((e) => e.name === "Nadia")!.id)}`, /倉庫鑰匙/, "Shop never got it");
 
     // 6. A stuck plan: the first press only asks, and can be taken back; the second cancels it.
-    const s = card(page, "計畫卡住：修測試");
+    const s = card(page, "計畫卡住，等負責人處理：修測試");
     assert.deepEqual(await s.getByRole("group", { name: "這張卡可以做的事" }).getByRole("button").allInnerTexts(), ["取消計畫", "用自己的話"]);
     const before = sent.length;
     await s.getByRole("button", { name: "取消計畫" }).click();
@@ -624,7 +624,7 @@ test("/app2 待辦, the list whole (1440×900 and 390×844): 要你決定 and �
     const CARDS: [string, RegExp, string[]][] = [
       ["提問", /^Nadia 問你：清單要用哪一種格式？/, ["CSV", "JSON", "用自己的話"]],
       ["計畫", /^核准計畫：每週盤點/, ["核准", "退回", "換關卡", "不用關卡", "略過"]],
-      ["卡住", /^計畫卡住：修測試/, ["取消計畫", "用自己的話"]],
+      ["卡住", /^計畫卡住，等你決定：修測試/, ["取消計畫", "用自己的話"]],
       ["分支", /^合併 Kai 的工作：/, ["合併", "請團隊判斷", "刪除分支", "略過"]],
       ["被擋下", /^市場 被擋下：shell/, ["送出", "略過"]],
       ["被擋下", /^市場 被擋下：curl, jq/, ["放行", "自己寫規則", "略過"]],

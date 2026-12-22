@@ -9,7 +9,7 @@
 // need-store.js's. A box's content is the browser's, never React's: drawn again, the card keeps its
 // nodes, so a word being picked in an input method and a selection are not touched.
 import { html, useEffect, useRef, useState } from "./lib.js";
-import { gated, gate, whole, decides, shapeOf, actionsOf, waiterOf, textOf, titleOf, linkOf, itemsOf, planCut, planPageOf, line, NAME_MAX } from "./need-model.js";
+import { gated, gate, whole, decides, shapeOf, actionsOf, waiterOf, textOf, titleOf, linkOf, itemsOf, planCut, planCounted, planGateOf, planPageOf, line, NAME_MAX } from "./need-model.js";
 import { UNTOUCHED, GONE } from "./need-store.js";
 import { Gate } from "./need-gates.js";
 import { touchy } from "./keyboard.js";
@@ -59,6 +59,8 @@ export function shortOf(text) {
 export const GATE_SENDS = "送出就是核准這份計畫，並改用這個關卡。", GATE_BOX = "核准後要跑的關卡指令";
 /** Said on a plan whose words the office cut short: what is not on the card is read on the plan's own page before it is approved. */
 export const PLAN_CUT = "這份計畫太長，卡上放不下全部的項目和關卡。核准前先看完整的計畫。", PLAN_PAGE = "看完整的計畫";
+/** The same, from an office that gives the number of items and the gate beside the words: those two are on the card whatever was cut. */
+export const PLAN_LONG = "這份計畫太長，卡上放不下全部的項目。核准前先看完整的計畫。", PLAN_GATE = "關卡：", PLAN_NO_GATE = "沒有關卡指令";
 /** Where the old page has what this page has not yet: a terminal, the settings. */
 export const OLD_TERMINAL = "/app1#board", OLD_SETTINGS = "/app1#set";
 
@@ -82,35 +84,61 @@ export function Write({ need, open, store, busy, label: named = null, placeholde
 }
 
 /**
+ * Where the keyboard is while a button waits for its second press: on the way out of it (先不要, 取消), so that Enter pressed twice sends
+ * nothing; and, once out of it by that button or by Escape, on the button that asked again, not on the page. `ask`: what waits (the store's),
+ * `cancel`: the way out. Gives `out`, the ref of the way out; `at(name)`, the ref of a button that may ask, by what the store calls its question;
+ * `keys`, what the row does with a key. A card drawn with its question already there takes the keyboard from nowhere, and neither does a list read again.
+ */
+export function useAsked(ask, cancel) {
+  const out = useRef(null), buttons = useRef({}), was = useRef(ask);
+  useEffect(() => {
+    const from = was.current;
+    was.current = ask;
+    if (ask) { if (ask !== from) out.current?.focus({ preventScroll: true }); return; }
+    // Back on the button that asked, unless the keyboard has gone somewhere else meanwhile. Sent, that button is disabled and takes nothing.
+    const b = buttons.current[from], doc = b?.ownerDocument;
+    if (b?.isConnected && (!doc.activeElement || doc.activeElement === doc.body)) b.focus({ preventScroll: true });
+  }, [ask]);
+  return {
+    out,
+    at: (name) => (el) => { if (el) buttons.current[name] = el; },
+    keys: (e) => { if (ask && e.key === "Escape") { e.stopPropagation(); cancel(); } },
+  };
+}
+
+/**
  * What can be done on a card: its buttons, the box one of them opens, what waits for a second press, and what came of a press.
  * Beside what cannot be done here, why and where it can. `s`: the card's state in the store. `on.person({ id })` opens a person's panel.
  */
 function Acts({ need: n, s, store, on = {} }) {
   const shape = shapeOf(n), acts = actionsOf(n), busy = !!s.sending || s.locked, who = n.kind === "waiting" ? waiterOf(n) : null, name = who?.name || "對方";
-  const press = (a) => () => store.press(n, a);
+  const press = (a) => () => store.press(n, a), cancel = () => store.cancel(n.id), asking = useAsked(s.ask, cancel);
   // A button that asks to be pressed again stands where it stood: the second press of a double press is not taken for the answer (as need-gates.js's Asked).
   // Options are somebody's words, one to a line; the office's own answers stand in a row.
   const column = shape === "question" || shape === "waiting-choice";
   const button = (a) => {
     const asked = a.twice && s.ask === a.label, opened = s.open?.label === a.label;
-    return html`<button key=${a.label} type="button" class=${`btn${a.danger ? " danger" : ""}${opened || asked ? " primary" : ""}`} disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} aria-expanded=${a.reason || a.own || a.gate ? String(opened) : null} onClick=${(e) => { if (!(asked && e?.detail > 1)) press(a)(); }}>${asked ? a.sure ?? `確定${a.label}？` : opened && (a.own || a.gate) ? "送出" : a.label}</button>`;
+    return html`<button key=${a.label} ref=${a.twice || a.dismiss ? asking.at(a.dismiss ? "skip" : a.label) : null} type="button" class=${`btn${a.danger ? " danger" : ""}${opened || asked ? " primary" : ""}`} disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} aria-expanded=${a.reason || a.own || a.gate ? String(opened) : null} onClick=${(e) => { if (!(asked && e?.detail > 1)) press(a)(); }}>${asked ? a.sure ?? `確定${a.label}？` : opened && (a.own || a.gate) ? "送出" : a.label}</button>`;
   };
   const skip = acts.find((a) => a.dismiss), any = acts.length || who || shape === "doc" || shape === "setup";
   if (!any) return null;
-  const gating = s.open?.kind === "gate", count = shape === "plan" ? itemsOf(n) : null, page = shape === "plan" && planCut(n) ? planPageOf(n) : null;
+  const gating = s.open?.kind === "gate", count = shape === "plan" ? itemsOf(n) : null, cut = shape === "plan" && planCut(n), page = cut ? planPageOf(n) : null;
+  // Cut short, with the office's own number: the gate is said here too (in words that were not cut it is their last line).
+  const told = cut && planCounted(n), planGate = told ? planGateOf(n) : null;
   return html`
     ${shape === "waiting-terminal" ? html`<p class="need-note" role="note">要在 ${name} 的終端機裡回答。</p>` : null}
-    ${shape === "plan" && planCut(n) ? html`<p class="need-how" role="note">${PLAN_CUT}${page ? html`<a href=${page} target="_blank" rel="noopener">${PLAN_PAGE}</a>` : null}</p>` : null}
+    ${cut ? html`<p class="need-how" role="note">${told ? PLAN_LONG : PLAN_CUT}${page ? html`<a href=${page} target="_blank" rel="noopener">${PLAN_PAGE}</a>` : null}</p>` : null}
     ${count ? html`<p class="need-how need-count">共 ${count} 個項目</p>` : null}
+    ${told ? html`<p class="need-how need-gate">${planGate ? `${PLAN_GATE}${planGate}` : PLAN_NO_GATE}</p>` : null}
     ${s.open ? html`<${Write} key=${s.open.label} need=${n} open=${s.open} store=${store} busy=${busy} label=${gating ? GATE_BOX : null} placeholder=${gating ? "例如 npm test" : null} />` : null}
     ${gating ? html`<p class="need-how" role="note">${GATE_SENDS}</p>` : null}
     ${s.note ? html`<div class="need-say bad" role="alert">${s.note}</div>` : null}
-    ${s.ask === "skip" ? html`<div class="need-acts" role="group" aria-label="確認略過">
-      <button type="button" class="btn primary" disabled=${busy} onClick=${press(skip)}>先不處理，這張卡收起來</button><button type="button" class="btn" disabled=${busy} onClick=${() => store.cancel(n.id)}>取消</button>
-    </div>` : html`<div class=${`need-acts${column ? " col" : ""}`} role="group" aria-label="這張卡可以做的事">
+    ${s.ask === "skip" ? html`<div class="need-acts" role="group" aria-label="確認略過" onKeyDown=${asking.keys}>
+      <button type="button" class="btn primary" disabled=${busy} onClick=${press(skip)}>先不處理，這張卡收起來</button><button ref=${asking.out} type="button" class="btn" disabled=${busy} onClick=${cancel}>取消</button>
+    </div>` : html`<div class=${`need-acts${column ? " col" : ""}`} role="group" aria-label="這張卡可以做的事" onKeyDown=${asking.keys}>
       ${shape === "doc" ? html`<button type="button" class="btn" disabled=${busy} aria-busy=${s.sending === "打開文件" ? "true" : null} onClick=${() => store.openDoc(n)}>打開文件</button>` : null}
       ${acts.map(button)}
-      ${s.open || (s.ask && s.ask !== "skip") ? html`<button type="button" class="btn" disabled=${busy} onClick=${() => store.cancel(n.id)}>${s.open ? "取消" : "先不要"}</button>` : null}
+      ${s.open || (s.ask && s.ask !== "skip") ? html`<button ref=${s.open ? null : asking.out} type="button" class="btn" disabled=${busy} onClick=${cancel}>${s.open ? "取消" : "先不要"}</button>` : null}
       ${who?.id ? html`<button type="button" class="btn" onClick=${() => on.person?.({ id: who.id })}>看 ${name} 的對話</button>` : null}
       ${who ? html`<a class="btn" href=${OLD_TERMINAL}>到舊畫面開終端機</a>` : null}
       ${shape === "setup" ? html`<a class="btn" href=${OLD_SETTINGS}>去設定這間辦公室</a>` : null}

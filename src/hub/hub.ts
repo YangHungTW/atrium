@@ -19,13 +19,13 @@ import { claudeRecord, plainHost, unscopedWrite } from "../adapters/launch.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
-import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, removeWorktreeAsync, repoOf, safeRef, scratchWorktreeAsync, tryGit, unmerged, type GitResult } from "./git.ts";
-import { checkoutAhead, gateOutdated, nothingToLand } from "./review.ts";
+import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll, ensureWorktree, git, headOf, identity, keptGit, mergeInto, NAMES, onceGit, reading, removeWorktree, removeWorktreeAsync, repoOf, safeRef, scratchWorktreeAsync, tryGit, unmerged, type GitResult } from "./git.ts";
+import { checkoutAhead, gateOutdated, mergedOutside, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
 import { ASKED_USER, askedManager, beginsMessage, Talks, type Older, type PartKind, type Talk } from "./talk.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
-import { waitingNote, waitingOn } from "./waiting.ts";
+import { cardNamed, DESK_CARDS, DESK_LISTED, DESK_PASSED, waitingNote, waitingOn } from "./waiting.ts";
 import { runCommand, Turns, type CommandResult } from "./gate.ts";
 import { testChanges, testNote, testsWeakened, type BranchCheck, type BranchReview, type TestChanges } from "./verify.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
@@ -1038,8 +1038,8 @@ export class Hub {
         const work = plan.items.filter((i) => i.kind === "work");
         const at = plan.landed!.commits[root];
         // A pull request's merge commit is not here before the user pulls: then the branch says it.
-        const landedHere = at ? tryGit(root, ["diff", "--name-only", `${at}^1`, at]) : undefined;
-        const files = landedHere?.ok ? landedHere : tryGit(root, ["diff", "--name-only", `HEAD...${plan.branch}`]);
+        const landedHere = at ? tryGit(root, [...NAMES, "diff", "--name-only", `${at}^1`, at]) : undefined;
+        const files = landedHere?.ok ? landedHere : tryGit(root, [...NAMES, "diff", "--name-only", `HEAD...${plan.branch}`]);
         const line = {
           ts: new Date().toISOString().replace(/\.\d+Z$/, "Z"), feature: safeRef(plan.title).slice(0, 60), phase: "summary", agent: "atrium",
           outcome: "merged", files: files.ok ? files.out.split("\n").filter(Boolean).length : 0, tokens: 0, tools: {},
@@ -1078,7 +1078,7 @@ export class Hub {
     if (plan.landed?.at) return "it is already landed";
     if (plan.status !== "done") return `the plan is ${plan.status}; only a finished plan is opened as a pull request`;
     if (!plan.branch || plan.repos?.length !== 1) return "a pull request is for a plan in one repository; land this one here";
-    if (!tryGit(plan.repos[0], ["remote", "get-url", "origin"]).ok) return "the repository has no remote called origin";
+    if (!onceGit(plan.repos[0], ["remote", "get-url", "origin"]).ok) return "the repository has no remote called origin";
     return nothingToLand(plan);
   }
 
@@ -1121,7 +1121,7 @@ export class Hub {
   #pushPr(plan: Plan): void {
     if (plan.pr?.state !== "open" || !plan.branch) return;
     const r = tryGit(plan.pr.repo, ["push", "-q", "origin", plan.branch]);
-    if (!r.ok) plan.pr.stuck = `the fixed result could not be pushed: ${(r.err || r.out).slice(0, 300)}`;
+    if (!r.ok) plan.pr.stuck = `push_failed:${(r.err || r.out).slice(0, 300)}`;
     else Object.assign(plan.pr, { checks: "pending", checkedAt: 0 });
   }
 
@@ -1175,8 +1175,8 @@ export class Hub {
     const sign = findings.join("\n\n");
     if (pr.handled === sign) return; // already sent back for exactly this; the fix is on its way or did not help
     const item = plan.items.findLast((i) => i.kind === "work" && i.status === "done");
-    if (!item) { pr.stuck = "there is no finished work item to send the findings back to"; return; }
-    if (pr.fixes >= MAX_PR_FIXES) { pr.stuck = `the office sent work back ${pr.fixes} times for this pull request and it is still not green`; return; }
+    if (!item) { pr.stuck = "no_item"; return; }
+    if (pr.fixes >= MAX_PR_FIXES) { pr.stuck = `sent_back:${pr.fixes}`; return; }
     pr.handled = sign;
     pr.fixes++;
     this.reviseItem(plan.id, item.id, sign, "pr");
@@ -2066,23 +2066,31 @@ export class Hub {
    */
   get deskBranches(): DeskBranch[] {
     if (this.#branches && Date.now() - this.#branches.at < 20_000) return this.#branches.list;
+    return reading(() => this.#readBranches());
+  }
+
+  /** deskBranches, read off git: what git says of a branch is kept while neither it nor the folder's HEAD moved (git.ts keptGit). */
+  #readBranches(): DeskBranch[] {
     const roots = new Set<string>([...this.#desks.values()].map((d) => d.root));
     for (const o of this.#offices.values()) for (const p of o.projects) { const r = repoOf(p); if (r) roots.add(r.root); }
     const list: DeskBranch[] = [];
     for (const root of roots) {
-      const refs = tryGit(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads/atrium/desk-*", "refs/heads/atrium/leftover-*"]);
+      const refs = keptGit(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads/atrium/desk-*", "refs/heads/atrium/leftover-*"]);
       if (!refs.ok) continue;
       for (const branch of refs.out.split("\n").filter(Boolean)) {
-        let n = 0;
-        try { n = ahead(root, "HEAD", branch); } catch { continue; }
+        const count = keptGit(root, ["rev-list", "--count", `HEAD..${branch}`]);
+        if (!count.ok) continue;
+        const n = Number(count.out);
         if (!n) continue;
+        // All of it is in a plan's branch already (its items were integrated there): it lands with the plan, and a card of its own would show one thing as two.
+        if (this.#inPlan(root, branch)) continue;
         const e = [...this.#employees.values()].find((x) => x.branch === branch && this.#desks.get(x.id)?.root === root);
         const who = /^atrium\/(?:desk|leftover)-(.+)-[0-9a-f]{8}$/.exec(branch)?.[1] ?? branch;
         list.push({
           root, branch, ahead: n, name: e?.name ?? who.charAt(0).toUpperCase() + who.slice(1), ...(e ? { employeeId: e.id } : {}),
           working: Boolean(e?.currentTaskId), officeId: e?.officeId ?? this.#officeOfDir(root),
-          subjects: tryGit(root, ["log", "--format=%s", "-n", "8", `HEAD..${branch}`]).out.split("\n").filter(Boolean),
-          files: tryGit(root, ["diff", "--name-only", `HEAD...${branch}`]).out.split("\n").filter(Boolean).slice(0, 30),
+          subjects: keptGit(root, ["log", "--format=%s", "-n", "8", `HEAD..${branch}`]).out.split("\n").filter(Boolean),
+          files: keptGit(root, [...NAMES, "diff", "--name-only", `HEAD...${branch}`]).out.split("\n").filter(Boolean).slice(0, 30),
           clash: (() => { try { return cachedClashes(root, "HEAD", branch); } catch { return []; } })(),
           ...this.#verifyOf(root, branch),
         });
@@ -2091,6 +2099,18 @@ export class Hub {
     this.#branches = { at: Date.now(), list };
     if (this.#opts.verifyBranches) queueMicrotask(() => this.#pumpVerify(list));
     return list;
+  }
+
+  /**
+   * The plan whose branch holds everything `branch` has, in `root`: one that is not cancelled and not landed there yet
+   * (running, stuck, or done and waiting to be landed). Asked of git through what is kept (git.ts keptGit): again only when a branch moved.
+   */
+  #inPlan(root: string, branch: string): Plan | undefined {
+    for (const p of this.#plans.values()) {
+      if (p.status === "cancelled" || !p.branch || p.branch === branch || !p.repos?.includes(root) || p.landed?.commits[root]) continue;
+      if (keptGit(root, ["merge-base", "--is-ancestor", `refs/heads/${branch}`, `refs/heads/${p.branch}`]).ok) return p;
+    }
+    return undefined;
   }
 
   // ---- verifying work done outside plans (verify.ts) ---------------------
@@ -2129,7 +2149,7 @@ export class Hub {
 
   /** What is known of a branch's verifying: its last commit, size, tests, check and review. */
   #verifyOf(root: string, branch: string): Partial<DeskBranch> {
-    const tip = tryGit(root, ["rev-parse", "-q", "--verify", `refs/heads/${branch}^{commit}`]).out.trim();
+    const tip = keptGit(root, ["rev-parse", "-q", "--verify", `refs/heads/${branch}^{commit}`]).out.trim();
     if (!tip) return {};
     const key = `${root}\n${branch}`, { tests, lines } = testChanges(root, branch);
     const check = this.#checks[key], review = this.#reviews[key];
@@ -2164,7 +2184,11 @@ export class Hub {
     const path = join(root, `check-${createHash("sha1").update(key).digest("hex").slice(0, 10)}`);
     // Its checkout is made once its turn has come, not held while it waits.
     const release = (await this.#turns.take())!;
-    if (started.queued) { delete started.queued; this.#keepVerify("branchChecks", key, started); this.#branchesMoved(); }
+    // Its start is logged as its end is: how long it waited for its turn and how long it ran can be read afterwards.
+    console.error(`[check] ${b.branch} at ${b.tip!.slice(0, 7)}: ${command} started${started.queued ? ` (waited ${Math.round((Date.now() - started.startedAt) / 1000)} s for its turn)` : ""}`);
+    const began = Date.now();
+    // (What it ran is counted from here, not from when it began to wait.)
+    if (started.queued) { delete started.queued; started.startedAt = began; this.#keepVerify("branchChecks", key, started); this.#branchesMoved(); }
     let done: BranchCheck;
     try {
       const commit = await scratchWorktreeAsync(b.root, path, b.tip!);
@@ -2177,7 +2201,7 @@ export class Hub {
       release();
       this.#checkingBranch = undefined;
     }
-    console.error(`[check] ${b.branch} at ${done.commit.slice(0, 7)}: ${command} → ${done.status}${done.timedOut ? " (time limit)" : ` (exit ${done.exitCode})`}`);
+    console.error(`[check] ${b.branch} at ${done.commit.slice(0, 7)}: ${command} → ${done.status}${done.timedOut ? " (time limit)" : ` (exit ${done.exitCode})`} after ${Math.round((Date.now() - began) / 1000)} s`);
     this.#keepVerify("branchChecks", key, done);
     this.#branchesMoved();
   }
@@ -2269,18 +2293,21 @@ export class Hub {
       `Fix the code so that it does what was asked and the check passes. Never delete, skip or loosen a test to make it pass; if a test itself is wrong, say why in your report. When done, report_done: the office checks it again.`,
     ].join("\n");
     const e = b.employeeId ? this.#employees.get(b.employeeId) : undefined;
-    const t = e ? this.assign({ assigneeId: e.id, title: `Fix: ${b.subjects[0] ?? branch}`, createdBy: "user", body: text }) : this.#askTeam(b, "resolve", `${text}\n\n${b.name} has left: have a worker merge ${branch} into their worktree (git merge --no-ff ${branch}), fix it there, and report.`);
+    const t = e ? this.assign({ assigneeId: e.id, title: `Fix: ${b.subjects[0] ?? branch}`, createdBy: "user", body: text }) : this.#askTeam(b, "fix", `${text}\n\n${b.name} has left: have a worker merge ${branch} into their worktree (git merge --no-ff ${branch}), fix it there, and report.`);
     this.#keepVerify("branchReviews", `${root}\n${branch}`, undefined);
     this.#branchesMoved();
     return t;
   }
+  /** How long a command the office runs itself (a branch's check, a gate, an item's) may take before it is stopped, in ms. */
+  get commandLimitMs(): number { return this.#opts.gateTimeoutMs ?? 600_000; }
+
   /** Why a branch is not proven ready (its check or review not passed), or nothing when it is or nothing is asked of it. */
   unproven(b: DeskBranch): string | undefined {
     if (!this.#opts.verifyBranches) return undefined;
     if (b.checkCommand) {
       if (!b.check) return "its check has not run yet";
       if (b.check.status === "running") return "its check is running";
-      if (b.check.status === "failed") return `its check failed (${b.check.command})`;
+      if (b.check.status === "failed") return b.check.timedOut ? `its check was stopped at the time limit (${b.check.command})` : `its check failed (${b.check.command})`;
     }
     if (b.wantsReview) {
       if (!b.review || b.review.status === "running") return "its review is not done";
@@ -2325,13 +2352,13 @@ export class Hub {
   }
 
   /** Branches given to a team (`<root>\n<branch>` → the request, and what for), so a button is pressed once. */
-  #resolving = new Map<string, { taskId: string; kind: "resolve" | "judge" }>();
-  /** The request a branch was given to its team with (to resolve, or to judge), while it is under way. */
-  resolvingOf(root: string, branch: string): { task: Task; kind: "resolve" | "judge" } | undefined {
+  #resolving = new Map<string, { taskId: string; kind: "resolve" | "fix" | "judge" }>();
+  /** The request a branch was given to its team with (to resolve its conflicts, to fix what was sent back when whoever made it has left, or to judge), while it is under way. */
+  resolvingOf(root: string, branch: string): { task: Task; kind: "resolve" | "fix" | "judge" } | undefined {
     const r = this.#resolving.get(`${root}\n${branch}`), t = r && this.#tasks.get(r.taskId);
     return t && (t.status === "queued" || t.status === "running") ? { task: t, kind: r!.kind } : undefined;
   }
-  #askTeam(b: DeskBranch, kind: "resolve" | "judge", text: string): Task {
+  #askTeam(b: DeskBranch, kind: "resolve" | "fix" | "judge", text: string): Task {
     const office = this.#offices.get(b.officeId), lead = office && this.managerOf(office.id);
     const t = this.instruct(text, lead ? office!.name : undefined);
     this.#resolving.set(`${b.root}\n${b.branch}`, { taskId: t.id, kind });
@@ -3031,7 +3058,25 @@ export class Hub {
     const plan = this.#plans.get(planId);
     if (!plan) throw new Error(`unknown plan ${planId}`);
     this.#flow(plan).cancelPlan(plan, by);
-    this.#noteInMain();
+    // A branch whose work was all in this plan's waits by itself again.
+    this.#branchesMoved();
+  }
+
+  /**
+   * Finished plans the user merged themselves, outside the office (review.ts mergedOutside: the branch's last commit is in
+   * every folder's HEAD): marked landed, as after 合併, with no merge commit of the office's own to name. Looked at when what
+   * waits is listed, through what is kept of git: nothing is asked again while no branch moved.
+   */
+  noteMergedOutside(): void {
+    for (const p of this.#plans.values()) {
+      if (p.status !== "done" || p.landed?.at || !p.branch || !p.repos?.length || p.pr?.state === "open" || this.#planResolving.has(p.id)) continue;
+      if (!mergedOutside(p)) continue;
+      p.landed = { at: Date.now(), commits: { ...p.landed?.commits } };
+      console.log(`land: plan ${p.id.slice(0, 8)} (${p.branch}) is in ${p.repos.join(", ")} already, merged outside the office: marked landed`);
+      try { this.#writeLedger(p); } catch {}
+      this.#savePlan(p);
+      this.#refreshUnlanded();
+    }
   }
 
   /**
@@ -4055,6 +4100,19 @@ Do not ask for it again unless something has changed.` });
   }
 
   /** Front desk only: give a request to the team of its project, making and staffing the team when there is none. */
+  /**
+   * What the front desk is told instead of "given" while something for that office waits on the user's own word (a hand-over's card
+   * under 待辦): the desk does not send work there past the card, in the same words or in others, so that what the user is asked to
+   * read first is not already on its way, nor sent a second time when they press. Whatever the request says: it is not compared.
+   */
+  #heldFor(office: Office): string | undefined {
+    const r = this.#referrals.find((x) => x.toOfficeId === office.id);
+    if (!r) return undefined;
+    let card: { ref: string; title: string } | undefined;
+    try { card = cardNamed(this, `referral:${r.id}`); } catch {}
+    return `Not given: something for ${office.name} already waits on the user's own word (card ${card?.ref ?? r.id.slice(0, 8)}${card?.title ? `, "${card.title}"` : ""}, under 待辦 on the office page). Only the user passes it on or not, by pressing that card; you cannot send it for them, in its words or in your own. Tell the user with answer_user that it is not in effect yet and which card to press, by its title, then end your turn. Something else for ${office.name} is given once that card is settled.`;
+  }
+
   async giveToTeam(fromId: string, project: string, request: string): Promise<string> {
     if (this.#mustEmployee(fromId).role !== "desk") return "Only the front desk gives work to teams.";
     if (!request.trim()) return "Give the request itself: everything the team needs, in the user's words plus what you found out (the text behind a link, the project).";
@@ -4071,11 +4129,15 @@ Do not ask for it again unless something has changed.` });
         // People of the main office already work there: it is theirs.
         const m = this.managerOf(MAIN_OFFICE);
         if (!m) return `Cannot make a team for ${path}: ${err.message}. Tell the user.`;
+        const held = this.#heldFor(office);
+        if (held) return held;
         const given = this.instruct(request, MAIN_OFFICE, true, undefined, inherited);
         this.#keepVia(given, fromId);
         return this.#took(`${path} is already worked on in ${office.name}; the request went to its manager ${m.name}, whose answers come back to you to tell the user. Tell the user with answer_user who has it, then end your turn.`, given.id);
       }
     }
+    const held = this.#heldFor(office);
+    if (held) return held;
     const { lead, hired, why } = await this.#lead(office);
     if (!lead) return `Nobody could be hired to lead ${office.name}: ${why}. Tell the user with answer_user.`;
     this.#stays(office);
@@ -4129,6 +4191,8 @@ Do not ask for it again unless something has changed.` });
     if (!request.trim()) return "Give the request itself: the user's words and what you found out.";
     const office = this.#officeBy(post);
     if (!office?.standing) return `No post "${post}". list_projects shows the posts; create_post makes one.`;
+    const held = this.#heldFor(office);
+    if (held) return held;
     const { lead, hired, why } = await this.#lead(office);
     if (!lead) return `Nobody could be hired for ${office.name}: ${why}. Tell the user with answer_user.`;
     const given = this.assign({ assigneeId: lead.id, title: request.trim().split("\n")[0].slice(0, 80), body: `# Request from the user (through the front desk)\n${request.trim()}`, attachments: this.#attachmentsOf(fromId) });
@@ -4621,6 +4685,9 @@ Do not ask for it again unless something has changed.` });
         `- "Remember that…", a preference, a rule for everyone: remember(text). It is given to every agent of every office from then on, so keep it to what the user said. A way of doing a kind of work that the user settled ("keep this as a skill"): save_skill(name, description, body), the steps in the body.`,
         `- When no project fits, or two fit equally: ask_user, naming the candidates. Never make the user type a path, and do not ask what you can find out.`,
         `- A question you can answer from what list_projects shows (who is working on what, which projects exist) you answer yourself.`,
+        DESK_CARDS,
+        DESK_PASSED,
+        DESK_LISTED,
         `- End every turn with answer_user(text): one or two sentences in the user's language saying what you did with the request (which project, which team has it) or what you need. The user reads that on the office page, not this terminal.`,
         ``,
         this.#markOf(t.id, this.#senderOf(t.createdBy), undefined, waiting.join("\n").length),

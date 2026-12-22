@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
-import { answerNeed, inQuiet, needs, pending, pendingView, reminder, Reminders, type Need } from "../src/hub/needs.ts";
+import { OUT_OF_TIME, STUCK_MANAGER, STUCK_YOURS, outOfTime, prCard, prStuck, proofLines, answerNeed, inQuiet, needs, pending, pendingView, reminder, Reminders, stuckCard, stuckWithManager, type Need } from "../src/hub/needs.ts";
+import { decides } from "../src/hub/waiting.ts";
 import { defaultSettings, loadSettings, mergeSettings } from "../src/hub/settings.ts";
-import type { AgentAdapter, AgentEvent, Platform } from "../src/core/types.ts";
+import type { AgentAdapter, AgentEvent, Plan, Platform } from "../src/core/types.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -286,7 +287,7 @@ test("land card priority: nothingToLand > resolving > conflicts > gateOutdated >
   // 1. Clean + valid gate -> land
   let card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
   assert.deepEqual(card.options, ["land"]);
-  assert.match(card.title, /^合併計畫：/);
+  assert.match(card.title, /^可以合併：/);
 
   // 2. Branch advances without conflict -> gateOutdated -> rerun gate
   const wt = tmp("atrium-outdated-");
@@ -302,7 +303,7 @@ test("land card priority: nothingToLand > resolving > conflicts > gateOutdated >
   commitAll(root, "conflict");
   card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
   assert.deepEqual(card.options, ["resolve"]);
-  assert.match(card.title, /^合併不了計畫：/);
+  assert.match(card.title, /^合併不了，和你的專案資料夾衝突：/);
 
   // 4. Resolving started -> resolving outranks clashes -> options: []
   hub.resolvePlanConflict(plan.id);
@@ -314,5 +315,119 @@ test("land card priority: nothingToLand > resolving > conflicts > gateOutdated >
   git(root, ["branch", "-D", plan.branch!]);
   card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
   assert.deepEqual(card.options, []);
-  assert.match(card.title, /^沒有東西可以合併：/);
+  assert.match(card.title, /^計畫做完了，沒有改動要合併：/);
+});
+
+// ---- a stuck plan: its manager's to put right, or the user's to decide -------------------------
+
+test("a stuck plan is its manager's while they are at it after an item failed; in every other case, and where it cannot be told, it is the user's to decide", () => {
+  const m = { id: "m1" };
+  const p = (over: Partial<Plan> = {}) => ({ id: "p1", title: "Notes", proposedBy: "m1", status: "blocked", createdAt: 0, updatedAt: 0, items: [{ id: "a", to: "Kai", title: "a", body: "", dependsOn: [], kind: "work", status: "failed", summary: "broke" }], ...over }) as Plan;
+  const task = (over: object) => ({ assigneeId: "w1", createdBy: "user", status: "running" as const, ...over });
+  const theirs = task({ assigneeId: "m1", createdBy: "hub" }), fix = task({ createdBy: "m1" });
+  // The manager reads the report (a task of theirs runs or waits), or a fix they gave out by hand is being done.
+  assert.equal(stuckWithManager(p(), m, [theirs], []), true);
+  assert.equal(stuckWithManager(p(), m, [{ ...theirs, status: "queued" }], []), true);
+  assert.equal(stuckWithManager(p(), m, [fix], []), true);
+  // The user's: the gate failed; nobody leads; the manager asked the user; the manager was told and stopped; only other plans' items of theirs run; no item failed (it cannot be told why it stopped).
+  const gate = { status: "failed", command: "npm test", startedAt: 0, results: [] } as Plan["gateRun"];
+  assert.equal(stuckWithManager(p({ gateRun: gate }), m, [theirs], []), false, "gate failed");
+  assert.equal(stuckWithManager(p(), undefined, [theirs], []), false, "no manager");
+  assert.equal(stuckWithManager(p(), m, [theirs], [{ employeeId: "m1" }]), false, "the manager asked the user");
+  assert.equal(stuckWithManager(p(), m, [theirs], [{ employeeId: "m1", forManager: true }, { employeeId: "w1" }]), true, "somebody else's question, or one for the manager, changes nothing");
+  assert.equal(stuckWithManager(p(), m, [], []), false, "told, and stopped");
+  assert.equal(stuckWithManager(p(), m, [{ ...theirs, status: "done" }, { ...fix, status: "failed" }], []), false, "what is over is not being at it");
+  assert.equal(stuckWithManager(p(), m, [task({ createdBy: "m1", planId: "p2" })], []), false, "an item of another plan of theirs");
+  assert.equal(stuckWithManager(p({ items: [{ ...p().items[0], status: "blocked" }] }), m, [theirs], []), false, "no item failed");
+
+  // The card says which in its first sentence, in both languages; the two begin differently.
+  assert.match(stuckCard(p(), true, true), /^Atrium：計畫「Notes」卡住了，等負責人處理；/);
+  assert.match(stuckCard(p(), true), /^Atrium：計畫「Notes」卡住了，等你決定；/);
+  assert.match(stuckCard(p(), false, true), /^Atrium: plan "Notes" is stuck and with its manager;/);
+  assert.match(stuckCard(p(), false), /^Atrium: plan "Notes" is stuck and yours to decide;/);
+  for (const zh of [true, false]) assert.match(stuckCard(p(), zh, true), /• a（Kai）失敗：broke|• a \(Kai\) failed: broke/);
+});
+
+test("in the office: the stuck plan's card is titled 等你決定 and counts while nobody is at it; 等負責人處理 and only told while its manager works on it; 等你決定 again once they ask the user", async () => {
+  const { hub, m } = await office();
+  hub.updateSettings({ language: "zh-TW" });
+  hub.submitPlan(m!.id, "Notes", ITEMS);
+  await answerNeed(hub, needs(hub)[0].id, "approve");
+  // (The plan as the hub holds it: stopped, its item failed.)
+  const plan = hub.snapshot().plans[0];
+  Object.assign(plan.items[0], { status: "failed", summary: "broke" });
+  plan.status = "blocked";
+  const card = () => needs(hub).find((n) => n.kind === "stuck")!;
+  const looks = () => { const n = card(); return [n.title, decides(n), n.options, n.text.split("\n")[0]]; };
+  // Its manager has nothing running: nobody is at it.
+  for (const t of hub.snapshot().tasks) if (t.assigneeId === m!.id) t.status = "done";
+  assert.deepEqual(looks(), ["計畫卡住，等你決定：Notes", true, ["cancel plan"], "Atrium：計畫「Notes」卡住了，等你決定；目前什麼都不能合併。"]);
+  // The manager is given the report and works on it.
+  hub.assign({ assigneeId: m!.id, title: "Plan stuck: Notes", body: "…", createdBy: "hub" });
+  assert.deepEqual(looks(), ["計畫卡住，等負責人處理：Notes", false, ["cancel plan"], "Atrium：計畫「Notes」卡住了，等負責人處理；目前什麼都不能合併。"]);
+  assert.ok(STUCK_MANAGER.some((h) => card().title.startsWith(h)) && !STUCK_YOURS.some((h) => card().title.startsWith(h)));
+  // They ask the user: the user's again.
+  hub.askManager(m!.id, "Cancel it, or try another way?");
+  assert.deepEqual(looks().slice(0, 2), ["計畫卡住，等你決定：Notes", true]);
+  // In English.
+  hub.updateSettings({ language: "en" });
+  assert.equal(card().title, "Stuck, yours to decide: Notes");
+});
+
+// ---- a branch's check: waiting for its turn, and stopped at the time limit ---------------------
+
+test("a branch's card says 排隊中 while its check waits behind another command, and that it runs once its turn has come; stopped at the time limit, how long it ran and what the limit is", () => {
+  const b = (check: object) => ({ root: "/w", branch: "atrium/desk-sora-1", ahead: 1, name: "Sora", working: false, subjects: [], files: [], clash: [], checkCommand: "npm test", check: { commit: "abcdef1234", command: "npm test", status: "running", startedAt: 0, ...check } }) as never;
+  assert.deepEqual(proofLines(b({ queued: true }), true), ["驗證：`npm test` 排隊中，前面有別的指令在跑。"]);
+  assert.deepEqual(proofLines(b({ queued: true }), false), ["Check: `npm test` is queued behind another command the office is running."]);
+  assert.deepEqual(proofLines(b({}), true), ["驗證：辦公室正在跑 `npm test`…"]);
+  assert.deepEqual(proofLines(b({ status: "failed", timedOut: true, exitCode: null, output: "a\nb", endedAt: 600_000 }), true), ["驗證：辦公室在 abcdef1 上跑 `npm test`，超過時間被停掉。停掉前最後印出的：", "```", "a\nb", "```"]);
+  assert.deepEqual(proofLines(b({ status: "failed", exitCode: 1, output: "1 failing", endedAt: 5 }), true), ["驗證：辦公室在 abcdef1 上跑了 `npm test` → ✗ 沒過（exit 1）", "```", "1 failing", "```"]);
+  // Ten minutes, as the office's limit is: said in minutes; a short one in seconds.
+  assert.equal(outOfTime({ startedAt: 0, endedAt: 600_400 }, 600_000, true), "辦公室的驗證指令跑了 10 分鐘還沒跑完，被停掉了。這不代表有測試沒過。時間上限是 10 分鐘；可以按「重新驗收」再跑一次。");
+  assert.equal(outOfTime({ startedAt: 0, endedAt: 600_400 }, 600_000), `The office's check ran for 10 min without finishing and was stopped. This does not mean a test failed. The time limit is 10 min; "recheck" runs it again.`);
+  assert.deepEqual(OUT_OF_TIME, ["超過時間：", "Out of time: "]);
+});
+
+test("a pull request that is stuck: the hub keeps why as a code and the card writes the sentence in its language; the values of checks and review are Chinese on a Chinese card; a sentence kept before that is shown as it is", () => {
+  const OLD = "the office sent work back 3 times for this pull request and it is still not green";
+  // The three codes the hub writes (hub.ts #pushPr and #followPr), in both languages. English is the sentence it used to keep.
+  assert.deepEqual([prStuck("sent_back:3", true), prStuck("sent_back:3")], ["辦公室為這個 PR 把工作退回了 3 次，檢查還是沒有全過。", OLD]);
+  assert.deepEqual([prStuck("no_item", true), prStuck("no_item")], ["沒有已經做完的項目可以把這些問題退回去。", "there is no finished work item to send the findings back to"]);
+  assert.deepEqual([prStuck("push_failed:remote: Permission denied", true), prStuck("push_failed:remote: Permission denied")], ["修好的結果推送不上去（git 說：remote: Permission denied）", "the fixed result could not be pushed: remote: Permission denied"]);
+  // What a plan already holds (the sentences of before, or anything else) comes out untouched, in either language.
+  for (const kept of [OLD, "there is no finished work item to send the findings back to", "the fixed result could not be pushed: fatal: no", "sent_back:x", ""]) assert.deepEqual([prStuck(kept, true), prStuck(kept)], [kept, kept]);
+  const hub = readFileSync(fileURLToPath(new URL("../src/hub/hub.ts", import.meta.url)), "utf8");
+  assert.deepEqual(hub.match(/pr\.stuck = (?!undefined)[^;]+;/g), ["pr.stuck = `push_failed:${(r.err || r.out).slice(0, 300)}`;", 'pr.stuck = "no_item";', "pr.stuck = `sent_back:${pr.fixes}`;"], "the hub writes codes, and only these three");
+
+  const plan = (pr: object) => ({ id: "p1", title: "登入頁", items: [], pr: { url: "https://github.com/x/site/pull/7", checks: "failing", review: "changes_requested", fixes: 3, mergeable: false, stuck: "sent_back:3", ...pr } }) as unknown as Plan;
+  assert.equal(prCard(plan({}), false, true), [
+    "Atrium：「登入頁」的 PR 沒辦法自己走完。", "https://github.com/x/site/pull/7", "辦公室為這個 PR 把工作退回了 3 次，檢查還是沒有全過。",
+    "檢查：沒過。審查：要求修改。它和基底分支有衝突。", "到 GitHub 上看，或從審查頁把項目退回並說明要怎麼做。"].join("\n"));
+  const line = (pr: object) => prCard(plan(pr), false, true).split("\n")[3];
+  assert.deepEqual([line({ checks: "passing", review: "approved", mergeable: true }), line({ checks: "pending", review: "none", mergeable: null }), line({ checks: "none", review: "none", mergeable: true })],
+    ["檢查：通過。審查：已核准。", "檢查：還在跑。審查：還沒有人看。", "檢查：沒有設定。審查：還沒有人看。"]);
+  // The whole Chinese card, for each code: no English word but the names PR, GitHub, Atrium, the address, and what git said in its brackets.
+  for (const stuck of ["sent_back:3", "no_item", "push_failed:remote: Permission denied"]) {
+    const bare = prCard(plan({ stuck }), false, true).replace("https://github.com/x/site/pull/7", "").replace(/（git 說：[^）]*）/, "").replace(/\b(Atrium|PR|GitHub)\b/g, "");
+    assert.doesNotMatch(bare, /[A-Za-z_]/, stuck);
+  }
+  // The English card is as it was, and one kept from before is as it was in Chinese too.
+  assert.equal(prCard(plan({}), false).split("\n").slice(2, 4).join("\n"), `${OLD}\nChecks: failing. Review: changes requested. It conflicts with its base.`);
+  assert.equal(prCard(plan({ stuck: OLD }), false, true).split("\n")[2], OLD);
+});
+
+test("a plan to approve comes with its gate and the number of its items beside its words: 80 items are cut at a length and the two are still whole; none has no gate", async () => {
+  const { hub, m } = await office();
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${i + 1}`, to: "Kai", title: `Count shelf ${i + 1}`, body: "Count it.", accept: [`shelf ${i + 1} is counted`], verify: `test -f shelf-${i + 1}.txt` }));
+  hub.submitPlan(m!.id, "Eighty", many(80), "make check");
+  hub.submitPlan(m!.id, "Twelve", many(12), "make check");
+  hub.submitPlan(m!.id, "Notes", ITEMS);
+  const [long, twelve, none] = ["Eighty", "Twelve", "Notes"].map((t) => needs(hub).find((n) => n.title === `Approve plan: ${t}`)!);
+  assert.deepEqual([long.items, long.gate, long.text.endsWith("\n… (cut)"), long.text.length <= 3920, long.text.includes("make check")], [80, "make check", true, true, false], "the words are cut as before; the gate is not lost with them");
+  assert.deepEqual([twelve.items, twelve.gate, twelve.text.endsWith("make check\n\nAnswer \"approve\", or \"gate: <command>\" to approve with another gate (\"gate: none\" for none), or anything else to send it back with that as the reason.")], [12, "make check", true]);
+  assert.deepEqual([none.items, "gate" in none], [1, false]);
+  // The gate is the one of now: approving with another changes the plan, and a card of another kind has neither.
+  hub.askManager(m!.id, "Which one?");
+  for (const n of needs(hub).filter((x) => x.kind !== "plan")) assert.deepEqual(["gate" in n, "items" in n], [false, false], n.kind);
 });

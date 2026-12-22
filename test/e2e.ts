@@ -340,7 +340,7 @@ export const tabBar = (page: any) => page.getByRole("navigation", { name: "分�
 /** The three columns: the floor (a tab's own view), what is opened (wide: the middle; narrower: a sheet), and what waits on the user. */
 export const floorOf = (page: any) => page.getByRole("region", { name: "主欄" });
 export const focusOf = (page: any) => page.getByRole("region", { name: "詳情", includeHidden: true });
-export const rightOf = (page: any) => page.getByRole("complementary", { name: "等你的事", includeHidden: true });
+export const rightOf = (page: any) => page.getByRole("complementary", { name: /^(待辦|等你的事)$/, includeHidden: true });
 /** The cards of 待辦 that can be seen: a card is an article, named by its title. */
 export const needCards = (page: any) => page.getByRole("article").filter({ visible: true });
 /** One row of 設定, by its label. */

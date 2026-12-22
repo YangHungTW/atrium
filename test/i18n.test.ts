@@ -62,9 +62,12 @@ test("settings: the language is English or Chinese, nothing else", () => {
 test("needs: a card is written in the language asked for, and is answered with the same words", () => {
   const plan = { id: "p1", title: "登入頁", status: "done", branch: "plan/p1", repos: ["/x/site"], items: [{ id: "a", title: "改表單", to: "Ada", kind: "work", status: "done", dependsOn: [], accept: ["能登入"] }] } as unknown as Plan;
   assert.match(landCard(plan, true), /Answer "land"/);
-  assert.match(landCard(plan, true, true), /回答 "land".*"open pr"/);
+  // In Chinese a card does not teach what to type (the page has buttons for it): it says what can be done (test/needs-words.test.ts).
+  assert.match(landCard(plan, true, true), /也可以不直接合併，改成推送分支並開 PR/);
+  assert.doesNotMatch(landCard(plan, true, true), /回答 "/);
   assert.match(planCard(plan, (to) => to), /approve plan/);
-  assert.match(planCard(plan, (to) => to, true), /要核准計畫「登入頁」嗎？[\s\S]*回答 "approve"/);
+  assert.match(planCard(plan, (to) => to, true), /要核准計畫「登入頁」嗎？[\s\S]*✓ 能登入/);
+  assert.doesNotMatch(planCard(plan, (to) => to, true), /回答 "/);
 });
 
 test("connections: from another computer, signed in, everything but the agents' own office tools is let through", () => {
