@@ -115,6 +115,12 @@ textarea { resize: vertical; min-height: 40px; }
 .nowstrip { flex: none; margin: 8px 14px 0; border: 1px solid var(--line2); border-radius: 10px; background: var(--card); padding: 0 12px; font-size: 13px; } .nowstrip summary { cursor: pointer; padding: 8px 0; font-weight: 600; } .nowstrip summary .dim { font-weight: 400; color: var(--muted); }
 .nowline { width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); color: inherit; font: inherit; cursor: pointer; } .nowline.on b { color: var(--accent, #5eead4); } .nowstrip summary .linkbtn { margin-left: 8px; }
 .nowline { display: grid; grid-template-columns: minmax(4em, auto) minmax(0, 1fr); gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); } .nowline b { font-weight: 600; } .nowline span { color: var(--muted); overflow-wrap: anywhere; } .nowline.waits span { color: var(--wait); }
+/* o9. 現況's lines are buttons right over the conversation: some room between them and it, so a finger on the conversation's top does not press one.
+   And while one office's conversation is all that is drawn, a row over the conversation says so, with the way back a finger high. */
+.nowstrip { margin-bottom: 12px; }
+.onlyone { flex: none; margin: 0 14px 8px; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 12px; border: 1px solid var(--wait); border-radius: 10px; background: var(--card); font-size: 13px; font-weight: 600; }
+.onlyone span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .onlyone button.btn.sm { flex: none; min-height: 44px; height: auto; }
+.kb-open .onlyone { display: none; }
 .owed { border: 1px solid var(--wait-line); background: var(--wait-card); border-radius: 12px; padding: 4px 8px 8px; margin: 8px 0 10px; } .owed-h { font: 600 12px var(--mono); color: var(--wait); padding: 6px 4px; display: flex; gap: 8px; align-items: center; letter-spacing: .06em; }
 .owed-h b { background: var(--wait); color: var(--bg); border-radius: 999px; padding: 0 7px; font-size: 11px; } .owedrow { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; } .owedrow + .owedrow { border-top: 1px solid var(--wait-line); padding-top: 4px; } .owedrow .report { border-bottom: 0; } .owedrow > .btn { align-self: flex-end; }
 .conn.owed { border-color: var(--wait-line); background: var(--wait-card); } .conn.owed h3 { color: var(--wait); }
@@ -309,6 +315,14 @@ svg.qr { width: 200px; height: 200px; border-radius: 8px; align-self: flex-start
 .chat { padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; flex: 1; min-height: 0; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .msg { display: flex; gap: 10px; align-items: flex-start; max-width: min(92%, 760px); }
 .msg.me { align-self: flex-end; flex-direction: row-reverse; }
+/* What the user says begins something new: more room above it than between what follows from one request. */
+.chat > .msg.me:not(:first-child) { margin-top: 14px; }
+/* 最新: over the conversation's lower right corner while its end is out of sight; it takes no room of its own (so the end is where it was). */
+.chat > .tolatest { position: sticky; bottom: 0; height: 0; align-self: flex-end; flex: none; margin-top: -12px; }
+.chat > .tolatest .btn { position: absolute; right: 0; bottom: 8px; min-height: 44px; white-space: nowrap; box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
+/* 較早的要求有新回答: beside 最新, over the lower left corner, while an answer that came to an earlier request has not been in sight. No room of its own either. */
+.chat > .tonews { position: sticky; bottom: 0; height: 0; align-self: flex-start; flex: none; margin-top: -12px; }
+.chat > .tonews .btn { position: absolute; left: 0; bottom: 8px; min-height: 44px; white-space: nowrap; box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
 .msg .bub { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .msg.me .bub { background: var(--card2); }
 .msg .bub .txt { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
@@ -535,11 +549,23 @@ import { filesFor, sentFiles } from "/ui/files.js";
 if (typeof I18N !== "undefined") I18N.lang = "zh-TW";
 
 const EVERY = 3000, BEATS = 30, REPORTS = 30;
+// How many requests the conversation shows: 更早的對話 adds to it, and this tab keeps it (the page loaded again, a view
+// opened and closed). Anything else than a whole number from 30 to 3000 is 30, and so is a browser that keeps nothing.
+const SHOWN = "atrium.chat.shown", SHOWN_FIRST = 30, SHOWN_MOST = 3000;
+function shownKept() {
+  try { const n = Number(sessionStorage.getItem(SHOWN)); return Number.isInteger(n) && n >= SHOWN_FIRST && n <= SHOWN_MOST ? n : SHOWN_FIRST; } catch { return SHOWN_FIRST; }
+}
+/** 更早的對話, pressed in the conversation `f`: the tab's and the wide middle's show the same number. */
+function showEarlier(f) {
+  f.shown = S.chat.shown = Math.min(SHOWN_MOST, f.shown + SHOWN_FIRST);
+  try { sessionStorage.setItem(SHOWN, String(f.shown)); } catch {}
+  render();
+}
 const S = {
   tab: location.hash.slice(1).split("/")[0] || "board", state: null, needs: [], reports: [], unread: 0, more: false, extra: [], dealt: new Map(),
   error: null, signIn: false, quiet: false, open: new Set(), saying: new Set(), busy: null, lastOk: 0,
   failed: new Map(), drafts: new Map(), // a card's answer the hub did not take: why, kept on the card with what was typed
-  chat: { office: null, shown: 30 }, // the front desk's tab, narrower than wide: which office's talk, and how much of it
+  chat: { office: null, shown: shownKept() }, // the front desk's tab, narrower than wide: which office's talk, and how much of it
   unfolded: new Set(), // the requests of the conversation whose earlier news is opened (fold in ui/talk.js)
   focus: null, // { kind: "person", id, screen } | { kind: "report", id } | { kind: "plan", id, review, back }
   raw: false, steps: false, beats: new Map(), last: new Map(),
@@ -668,7 +694,7 @@ async function load(parts = ["state", "needs", "reports"]) {
       if (got.some(([, r]) => !r.ok)) throw new Error();
       for (const [k, r] of got) {
         const j = await r.json();
-        if (k === "state") { S.state = j; if (S.focus?.kind === "plan" && !S.busy) fetchPlan("data"); planMoved(); }
+        if (k === "state") { S.state = j; knownNews(j); if (S.focus?.kind === "plan" && !S.busy) fetchPlan("data"); planMoved(); }
         else if (k === "needs") { S.needs = j.needs ?? []; S.pending = j.pending; S.reminders = j.reminders; }
         else { S.reports = j.reports ?? []; S.unread = j.unread ?? 0; if (!S.extra.length) S.more = !!j.more; keepDealt(); }
       }
@@ -1070,7 +1096,8 @@ async function pollScreen() {
   const emp = (S.state?.employees ?? []).find((e) => e.id === f.id), busy = emp && emp.status !== "idle";
   if (f.talk) {
     try {
-      const r = await fetch(`/api/person/${encodeURIComponent(f.id)}`);
+      // `want`: how many turns, once 更早 was pressed (the hub gives its own number without it); asked for again each time, so it stays.
+      const r = await fetch(`/api/person/${encodeURIComponent(f.id)}${f.want ? `?turns=${f.want}` : ""}`);
       if (r.ok) { f.turns = await r.json(); f.lost = null; } else f.lost = r.status === 404 ? "這個人已經不在 office 了" : `hub 回了 ${r.status}`;
     } catch { f.lost = "連不到 hub"; }
   }
@@ -1079,14 +1106,15 @@ async function pollScreen() {
   if (f.talk && !busy) f.screen = null;
   if (S.focus === f) { drawScreen(); drawTurns(); clearTimeout(pollScreen.t); pollScreen.t = setTimeout(pollScreen, 2500); }
 }
+const TURNS_STEP = 100, TURNS_MOST = 1000; // 更早 in a person's conversation: so many more each time, and the most the hub gives (person.ts)
 /** The conversation with one person, drawn again only when something in it changed, so that it stays under the reader's finger. */
 function drawTurns() {
   const el = $("turns"), f = S.focus; if (!el || f?.kind !== "person" || !f.talk) return;
   const emp = (S.state?.employees ?? []).find((e) => e.id === f.id), m = everyone().find((x) => x.id === f.id);
   const now = emp && emp.status !== "idle" && emp.status !== "offline" ? (f.screen?.text ? doingNow(f.screen.text, emp.platform) : []) : null;
-  const key = JSON.stringify([f.lost, f.turns, now, m?.state]);
+  const key = JSON.stringify([f.lost, f.turns, now, m?.state, f.want]);
   if (el.drawn === key) return;
-  const first = !el.drawn || !f.shownOnce, atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8, top = el.scrollTop;
+  const first = !el.drawn || !f.shownOnce, atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8, top = el.scrollTop, high = el.scrollHeight;
   el.drawn = key;
   if (!f.turns) return el.replaceChildren(f.lost ? h("div", { class: "empty" }, f.lost) : loading());
   const who = { routine: "例行工作", office: "office 交給它" };
@@ -1094,13 +1122,19 @@ function drawTurns() {
     : t.kind === "asked" || t.kind === "you" ? h("div", { class: "msg me" }, h("div", { class: "bub" }, h("span", { class: "ro" }, `你 · ${dayTime(t.at)}`), h("div", { class: "txt" }, t.text)))
     : h("div", { class: "msg" }, h("div", { class: "bub" }, h("span", { class: "ro" }, `${m?.name ?? ""} · ${dayTime(t.at)}${t.quiet ? " · 沒有新的事" : ""}`), t.text ? answer(t.text) : h("div", { class: "ro" }, t.failed ? "沒有做完" : "結束了，沒有留下回報")));
   const { turns } = f.turns;
-  el.replaceChildren(...(turns.length ? turns.map(turn) : [h("div", { class: "empty" }, h("b", {}, "還沒有往來"), `在下面對 ${m?.name ?? "它"} 說一句話`)]),
+  // Earlier ones there are: 更早 asks for a hundred more (the hub gives a thousand at most; past that, a line says so).
+  const earlier = !f.turns.more ? null : (f.want ?? 0) >= TURNS_MOST ? h("div", { class: "ro", style: "align-self:center" }, "更早的沒有顯示")
+    : h("button", { class: "btn sm", type: "button", style: "align-self:center;min-height:44px", onclick: () => { f.want = Math.min(TURNS_MOST, turns.length + TURNS_STEP); f.older = turns.length; pollScreen(); } }, "更早");
+  el.replaceChildren(...(earlier ? [earlier] : []), ...(turns.length ? turns.map(turn) : [h("div", { class: "empty" }, h("b", {}, "還沒有往來"), `在下面對 ${m?.name ?? "它"} 說一句話`)]),
     ...(now ? [h("div", { class: `msg now k-${m?.state === "waiting" ? "wait" : "work"}`, role: "status" }, h("div", { class: "bub" }, h("span", { class: "ro" }, h("b", {}, m?.state === "waiting" ? "停下來等你回答" : "正在做…")),
       now.map((l) => h("div", { class: "ro" }, l)), m?.state === "waiting" ? h("button", { class: "btn sm", onclick: () => showScreen(f) }, "到 terminal 回答") : null))] : []));
   // Opened: at the last thing that was asked, its answer under it. After that it follows at the end, and else stays.
   const ask = first ? [...el.querySelectorAll(".msg.me, .msg.passed")].at(-1) : null;
   f.shownOnce = true;
-  el.scrollTop = ask ? el.scrollTop + ask.getBoundingClientRect().top - el.getBoundingClientRect().top - 12 : atEnd ? el.scrollHeight : top;
+  // 更早 brought more above: what was being read stays where it was.
+  const above = f.older != null && turns.length > f.older;
+  if (above) f.older = null;
+  el.scrollTop = above ? top + el.scrollHeight - high : ask ? el.scrollTop + ask.getBoundingClientRect().top - el.getBoundingClientRect().top - 12 : atEnd ? el.scrollHeight : top;
 }
 function showScreen(f) { f.talk = false; render(); pollScreen(); }
 function drawScreen() {
@@ -1277,7 +1311,8 @@ function viewChat(f, onFloor = false) {
   const faceFor = (t) => face(here.get(t.assigneeId) ?? { id: t.assigneeId, seed: st.faces?.[t.assigneeId] ?? t.assigneeId, state: "idle" }, { badge: false });
   const draw = {
     asked: (p) => h("div", { class: "msg me", "data-asked": p.t.id }, h("div", { class: "bub" }, h("span", { class: "ro" }, `你 → ${p.name} · ${dayTime(p.at)}`),
-      p.t.replyTo?.excerpt ? h("div", { class: "quoted" }, p.t.replyTo.excerpt) : null, p.text ? h("div", { class: "txt" }, p.text) : null, sentFiles(p.t.attachments, toast))),
+      p.t.replyTo?.excerpt ? h("div", { class: "quoted" }, p.t.replyTo.excerpt) : null, p.text ? h("div", { class: "txt" }, p.text) : null, sentFiles(p.t.attachments, toast),
+      p.cancelled ? h("div", { class: "ro" }, "已取消，沒有做") : null)),
     passed: (p) => h("div", { class: "msg passed" }, `→ ${p.name}：${p.t.title}`),
     // An agent's question to the user: its answers as buttons, or the user's own words.
     question: (p) => {
@@ -1297,7 +1332,7 @@ function viewChat(f, onFloor = false) {
         p.terminal ? null : h("div", { class: "say" }, say, h("button", { class: "btn sm", disabled: !!S.busy, onclick: () => send(say.value) }, "送出"))));
     },
     relayed: (p) => h("details", { class: "msg passed relayed" }, h("summary", {}, `${p.name} 回報了，前台整理給你 · 看原文`), h("div", { class: "bub" }, answer(p.t.summary ?? "", p.t.report))),
-    going: (p) => h("div", { class: "msg" }, faceFor(p.t), h("button", { class: "bub", type: "button", disabled: !here.has(p.t.assigneeId), onclick: () => openPerson(p.t.assigneeId) }, h("span", { class: "ro" }, `${p.name} · ${p.t.status === "running" ? "處理中…" : "排隊中"}`))),
+    going: (p) => h("div", { class: "msg" }, faceFor(p.t), h("button", { class: "bub", type: "button", disabled: !here.has(p.t.assigneeId), onclick: () => openPerson(p.t.assigneeId) }, h("span", { class: "ro" }, `${p.name} · ${p.t.status === "running" ? "處理中…" : "排隊中"}${p.also ? `　另有 ${p.also} 件排隊` : ""}`))),
     // Under the request it follows from: which one it is needs no saying.
     answer: (p) => h("div", { class: "msg" }, faceFor(p.t), h("div", { class: "bub" }, h("span", { class: "ro" }, `${p.name} · ${dayTime(p.at)}`),
       p.t.summary ? answer(p.t.summary, p.t.report) : h("div", { class: "ro" }, p.t.status === "failed" ? "沒有做完" : "結束了，沒有留下回報"),
@@ -1309,6 +1344,8 @@ function viewChat(f, onFloor = false) {
     earlier: (p) => h("button", { class: "msg passed fold", type: "button", "data-earlier": p.of, "aria-expanded": String(p.open), onclick: () => { S.unfolded[p.open ? "delete" : "add"](p.of); render(); } },
       p.open ? `收起更早的 ${p.n} 則進度` : `更早的 ${p.n} 則進度`),
   };
+  // An answer's row and a question's say which piece they are and of which request: what came to an earlier request is found by it (showNews).
+  for (const kind of NEWS_KINDS) { const row = draw[kind]; draw[kind] = (p) => { const el = row(p); el.dataset.piece = p.key; el.dataset.kind = kind; if (p.of) el.dataset.of = p.of; return el; }; }
   const msgs = fold(talk.pieces, { open: S.unfolded, keep: (p) => p.t.id === replier.to }).map((p) => draw[p.kind](p));
   // A choice someone's CLI waits on in their terminal (read off its screen): answered here, its key pressed there.
   const officeName = f.office ? (st.offices ?? []).find((o) => o.id === f.office)?.name : null;
@@ -1316,14 +1353,18 @@ function viewChat(f, onFloor = false) {
     const who = /^waiting:([^:]+):/.exec(n.id)?.[1], m = here.get(who);
     msgs.push(draw.question({ key: n.id, need: n.id, q: { id: n.id, text: n.text, options: n.options }, t: { id: n.id, assigneeId: who }, at: n.since, name: m?.name ?? n.title, terminal: true }));
   }
-  if (talk.more) msgs.unshift(h("button", { class: "btn sm", style: "align-self:center", onclick: () => { f.shown += 30; render(); } }, "更早的對話"));
+  if (talk.more) msgs.unshift(h("button", { class: "btn sm", style: "align-self:center", onclick: () => showEarlier(f) }, "更早的對話"));
   if (!msgs.length) msgs.push(h("div", { class: "empty" }, h("b", {}, "還沒有對話"), "在下面的框說一件要做的事，前台和各 lead 的回覆會出現在這裡"));
   // One project's conversation only: picked from 現況 (a project's line), not from a row of its own.
   return [
     onFloor ? null
       : h("div", { class: "who-head plain" }, h("div", { class: "nm" }, h("span", {}, "前台")), h("div", { class: "btns" }, closeBtn()), h("div", { class: "meta" }, "你和前台、各 lead")),
     nowStrip(f),
-    h("div", { class: "chat", id: "chatlist", role: "group", "aria-label": "和前台的對話" }, msgs),
+    // o9. One office's conversation only: said over the conversation, not only in 現況's small words; 看全部 is the whole of it again.
+    officeName ? h("div", { class: "onlyone", role: "status" }, h("span", {}, `只看 ${officeName} 的對話，其他的沒有顯示`), h("button", { class: "btn sm", type: "button", onclick: () => { f.office = null; render(); } }, "看全部")) : null,
+    h("div", { class: "chat", id: "chatlist", role: "group", "aria-label": "和前台的對話" }, msgs,
+      h("div", { class: "tolatest", hidden: true }, h("button", { class: "btn sm", type: "button", onclick: (e) => { const list = e.currentTarget.closest(".chat"); list.scrollTop = list.scrollHeight; showLatest(list); } }, "↓ 最新")),
+      h("div", { class: "tonews", hidden: true }, h("button", { class: "btn sm", type: "button", onclick: (e) => toNews(e.currentTarget.closest(".chat")) }))),
   ];
 }
 const PLAN_NOW = { proposed: "計畫等你核准", gating: "跑關卡（測試）中", blocked: "計畫卡住了" };
@@ -1377,7 +1418,7 @@ function drawnFrom(f) {
   // What was said of it and its tags are drawn with it (a page in its frame loads again then).
   if (f?.kind === "doc") { const d = (S.docs?.list ?? []).find((x) => `${x.root ?? x.project}\n${x.path}` === f.id); return JSON.stringify([f.id, f.url, f.err, f.n, f.text !== undefined, f.comments?.length, f.sending, !!d, d?.userTags]); }
   if (f?.kind === "report") { const r = allReports().find((x) => x.id === f.id); return JSON.stringify([r, r ? reportState(r) : null, !!S.busy]); }
-  if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, S.busy, [...S.unfolded], nowLines(), S.needs.filter((n) => n.kind === "waiting").map((n) => [n.id, n.options]), conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
+  if (f?.kind === "chat" && S.state) return JSON.stringify([f.shown, f.office, S.busy, [...S.unfolded], nowLines(), S.needs.filter((n) => n.kind === "waiting").map((n) => [n.id, n.options]), conversation(S.state, f).pieces.map((p) => [p.key, p.t.status, p.t.updatedAt, p.also, (S.state.employees ?? []).some((e) => e.id === p.t.assigneeId)])]);
   return null;
 }
 
@@ -2247,11 +2288,94 @@ document.addEventListener("selectionchange", flushRedraw);
  * Draw the page. `why` "data": only the office's state, needs or reports changed, so the settings
  * and the connection views (which read none of them) are left as they are.
  */
+// ---- where the conversation rests ----
+const saidLast = (list) => [...list.querySelectorAll(".msg.me")].at(-1);
+const atEndOf = (list) => list.scrollTop + list.clientHeight >= list.scrollHeight - 8;
+/** At its end; or, when what the user said last would then be above what can be seen, with that at the top: its answer is read from where it begins. */
+function restOf(list) {
+  const end = list.scrollHeight - list.clientHeight, said = saidLast(list);
+  return said ? Math.max(0, Math.min(end, list.scrollTop + said.getBoundingClientRect().top - list.getBoundingClientRect().top - 8)) : end;
+}
+/** Before the conversation is drawn again: whether what the user said last could be seen, and whether the list was where it was last put (`rest`). `fresh`: there was no conversation yet. */
+function saidIn(list, rest) {
+  const said = list && saidLast(list);
+  if (!said) return { fresh: !list, saw: false, rested: false };
+  const box = list.getBoundingClientRect(), r = said.getBoundingClientRect();
+  return { fresh: false, saw: r.bottom > box.top && r.top < box.bottom, rested: Math.abs(list.scrollTop - rest) <= 2 };
+}
+/**
+ * The conversation drawn again, put where it belongs: newly opened (or drawn for the first time), or at its end or where it rested with what the user
+ * said last in sight, it rests again (restOf: the long answer that came does not push those words out); at its end with
+ * them already out of sight (最新 was pressed) it stays at its end; anywhere else it stays where it was. Gives back
+ * where it rests, for the next time (NaN: it does not).
+ */
+function placeChat(list, same, atEnd, top, said) {
+  const rests = !same || said.fresh || (said.saw && (atEnd || said.rested));
+  list.scrollTop = rests ? restOf(list) : atEnd ? list.scrollHeight : top;
+  showLatest(list);
+  showNews(list);
+  return rests ? list.scrollTop : NaN;
+}
+const showLatest = (list) => { const b = list.querySelector(".tolatest"); if (b) b.hidden = atEndOf(list); };
+document.addEventListener("scroll", (e) => { if (e.target?.classList?.contains("chat")) { showLatest(e.target); showNews(e.target); } }, true);
+
+// ---- an answer that came to an earlier request ----
+// Requests stand in the order they were said, so what comes to an earlier one comes above the last, maybe out of sight: a row says so
+// until it has been in sight. New is what came after this page was loaded (`known`: what was there then).
+// o10. What came and has not been in sight is kept for the tab (sessionStorage, the newest NEWS_MOST of them): a phone loads the page again
+// on its own, and the row is still there after it. A new tab has none; a value that cannot be read is none.
+const NEWS = { known: null, seen: new Set() };
+const NEWS_KINDS = ["answer", "question"];
+const NEWS_KEPT = "atrium.chat.news", NEWS_MOST = 500;
+function keptNews() {
+  try { const list = JSON.parse(sessionStorage.getItem(NEWS_KEPT) ?? "[]"); return Array.isArray(list) ? list.filter((x) => typeof x === "string" && x.length <= 200).slice(-NEWS_MOST) : []; } catch { return []; }
+}
+/** Written when the office's state comes and when something has been seen: what is neither known nor seen, of the whole conversation. */
+function keepNews(state) {
+  if (!NEWS.known || !state) return;
+  const fresh = conversation(state, { office: null, shown: Infinity }).pieces.filter((p) => NEWS_KINDS.includes(p.kind) && !NEWS.known.has(p.key) && !NEWS.seen.has(p.key)).map((p) => p.key).slice(-NEWS_MOST);
+  NEWS.saved = NEWS.seen.size;
+  try { if (fresh.length) sessionStorage.setItem(NEWS_KEPT, JSON.stringify(fresh)); else sessionStorage.removeItem(NEWS_KEPT); } catch {}
+}
+function knownNews(state) {
+  const first = !NEWS.known;
+  NEWS.known ??= new Set(conversation(state, { office: null, shown: Infinity }).pieces.map((p) => p.key));
+  if (first) for (const key of keptNews()) NEWS.known.delete(key);
+  keepNews(state);
+}
+/** The answers and questions in `list` that came to a request before the last one and have not been in sight, first to last; what is in sight now is seen. */
+function unseenNews(list) {
+  if (!NEWS.known) return [];
+  const last = saidLast(list)?.dataset.asked, box = list.getBoundingClientRect(), out = [];
+  for (const el of list.querySelectorAll(NEWS_KINDS.map((k) => `[data-kind="${k}"][data-of]`).join(","))) {
+    const key = el.dataset.piece;
+    if (NEWS.known.has(key) || NEWS.seen.has(key)) continue;
+    const r = el.getBoundingClientRect(), shows = Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top);
+    // The last request's own answer is not this row's (最新 and where the conversation rests are for it), now or once something is said after it.
+    if (el.dataset.of === last || shows >= Math.min(24, r.height)) NEWS.seen.add(key);
+    else out.push(el);
+  }
+  return out;
+}
+function showNews(list) {
+  const row = list.querySelector(".tonews"); if (!row) return;
+  const n = unseenNews(list).length;
+  if (NEWS.seen.size !== NEWS.saved) keepNews(S.state);
+  row.hidden = !n;
+  if (n) row.firstChild.textContent = n > 1 ? `較早的要求有 ${n} 則新回答` : "較早的要求有新回答";
+}
+/** To the first of them, its top at the top of the conversation. */
+function toNews(list) {
+  const el = unseenNews(list)[0];
+  if (el) list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
+  showNews(list);
+}
+
 function render(why) {
   let deferred = false;
   // On a wide screen the middle is never empty: with nothing else open, it is the conversation with the front desk
   // (`rest`: not a step of the history, and not closed). On a narrower one that goes again.
-  if (!S.focus && wide.matches) S.focus = { kind: "chat", office: null, shown: 30, rest: true };
+  if (!S.focus && wide.matches) S.focus = { kind: "chat", office: null, shown: S.chat.shown, rest: true };
   else if (S.focus?.rest && !wide.matches) S.focus = null;
   // Wide, these are on the screen already: 待辦 and 回報 in the right column, the front desk in the middle (never twice).
   if (wide.matches && (S.tab === "needs" || S.tab === "reports" || S.tab === "chat")) S.tab = "board";
@@ -2284,7 +2408,7 @@ function render(why) {
     const top = floor.scrollTop;
     // The conversation scrolls on its own: drawn again, it stays where it was, at its end if it was there (or newly opened).
     const was = floor.querySelector("#chatlist"), wasTop = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
-    const key = talking ? `chat:${S.chat.office ?? ""}` : "", same = floor.dataset.key === key;
+    const key = talking ? `chat:${S.chat.office ?? ""}` : "", same = floor.dataset.key === key, said = saidIn(was, floor.restTop);
     floor.dataset.key = key; floor.drawnFrom = talkFrom; floor.tabFrom = floorFrom;
     const notice = S.signIn ? h("div", { class: "banner" }, "這個裝置還沒登入。", h("a", { href: "/login?next=/app" }, "登入"), "後再回來。")
       : S.error ? h("div", { class: "banner" }, `${S.error}，稍後會自動重試。`) : null;
@@ -2292,7 +2416,7 @@ function render(why) {
     floor.replaceChildren(...[notice, G.banner(), v].flat().filter(Boolean));
     floor.scrollTop = top;
     const now = floor.querySelector("#chatlist");
-    if (now) now.scrollTop = atEnd || !same ? now.scrollHeight : wasTop;
+    if (now) floor.restTop = placeChat(now, same, atEnd, wasTop, said);
   })();
 
   const right = $("right");
@@ -2334,13 +2458,15 @@ function render(why) {
     // The plan and the conversation scroll on their own: drawn again, each stays where it was (the conversation at its end if it was there).
     const was = fb.querySelector(".planview, .chat, #screen"), top = was?.scrollTop ?? 0, atEnd = !was || was.scrollTop + was.clientHeight >= was.scrollHeight - 8;
     const key = S.focus ? `${S.focus.kind}:${S.focus.id ?? S.focus.office ?? ""}:${S.focus.talk ?? ""}` : "", same = fb.dataset.key === key;
+    const said = saidIn(was?.classList.contains("chat") ? was : null, fb.restTop);
     fb.dataset.key = key;
     fb.replaceChildren(...viewFocus().flat(Infinity).filter((x) => x != null && x !== false)); // null would be written out as a word
     drawScreen(); drawTurns();
     const now = fb.querySelector(".planview, .chat, #screen");
     // A person's words and their terminal choose for themselves where they open.
     if (now && (now.id === "turns" || now.id === "screen")) { if (same) now.scrollTop = top; }
-    else if (now) now.scrollTop = now.classList.contains("chat") && (atEnd || !same) ? now.scrollHeight : same ? top : 0;
+    else if (now?.classList.contains("chat")) fb.restTop = placeChat(now, same, atEnd, top, said);
+    else if (now) now.scrollTop = same ? top : 0;
   })();
   pendingRedraw = deferred;
   const opened = !!S.focus;

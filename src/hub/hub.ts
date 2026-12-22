@@ -37,7 +37,7 @@ import { check, GuardError, type Actor, type GuardAction } from "../core/guard.t
 import { redact } from "./connect.ts";
 
 /** How much of what was said is kept, for the whole office, and how long one piece may be. */
-const SAID_KEEP = 300;
+const SAID_KEEP = 5000;
 const SAID_MAX_CHARS = 20_000;
 /** How long saying something to an agent waits for it to go in before the caller is answered (it goes in when the agent is free). */
 const TELL_WAIT_MS = 5_000;
@@ -374,7 +374,7 @@ export class Hub {
   #relays = new Map<string, { worker: string; summary?: string; status: string }>();
   /** Work the front desk gave a team or a post, by its task: the user's request to the desk it came from. Their answers go back to the desk, which tells the user. */
   #via = new Map<string, string>();
-  /** What was said in words, oldest first: the newest SAID_KEEP of the whole office, also in the store. */
+  /** What was said in words, oldest first: the newest SAID_KEEP (5,000) of the whole office, in the store too; a person's conversation is read from it (person.ts). */
   #said: Said[] = [];
   /** Workers whose words are for the user to read: the user gave them their work or spoke to them. */
   #forUser = new Set<string>();

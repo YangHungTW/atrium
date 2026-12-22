@@ -196,6 +196,67 @@ The office's page is being written again in React, a part at a time, beside the 
   on the old page again. The whole page goes back with 回舊畫面 (`appPage` `"old"`).
 - The browser tests run on either page: `ATRIUM_E2E_PAGE=/app2` (see [Tests](#tests)).
 
+### The old page, changed where the conversation was lost
+
+The old page (`/app1`) is left as it is but for ten things, each a commit of its own, about what
+the user said being pushed away or out of sight and how much of a conversation is kept:
+
+- **o1, in the order things were said** (`ui/talk.js`, `fold()`): the front desk's conversation
+  stands in the order the user spoke; what a request leads to (answers, what was passed on, who is
+  at work) stays under that sentence. Before, a request with a newer answer moved to the end and
+  pushed what was just said up. **What it costs:** a new answer to an earlier request no longer
+  comes to the end of the conversation: it stands under its own sentence, maybe out of sight.
+  回報 and 待辦 do not list it (回報 lists what routines brought; 待辦 has it only when the answer
+  itself asks something of the user). What tells of it is o7's row in the conversation.
+- **o2, 更早的對話 remembered** (`app.html`): how many requests were turned up is kept for the tab
+  (`sessionStorage`, `atrium.chat.shown`), so a reload or closing a panel does not go back to 30;
+  what the front desk passed to a team is not counted among them.
+- **o3, cancelled, still there** (`ui/talk.js`, `app.html`): a request the user said themselves
+  that was cancelled (the front desk was let go while on it) stays where it was said, marked
+  已取消，沒有做.
+- **o6, the last thing said stays in sight** (`app.html`, `ui/talk.js`): when a long answer and
+  work given out arrive, the conversation rests with the user's last sentence at its top edge, not
+  at its end, and ↓ 最新 (lower right, shown only away from the end) goes to the end; someone with
+  several things under one request is one line (處理中…　另有 N 件排隊); more room above what the
+  user says. **What it costs:** after a long answer the page is not at its end, so the newest
+  lines are a press of ↓ 最新 away; once pressed it stays at the end.
+- **o7, 較早的要求有新回答** (`app.html`): when an answer, or something asked of the user, comes to
+  a request that is not the last one and is not in sight, a row over the conversation's lower
+  left corner says so (較早的要求有 N 則新回答 for more than one); pressed, it goes to the first of
+  them, and it is gone once each has been in sight. New is what came since the page was loaded
+  (see o10 for a reload). The last request's own answer is o6's, not this row's.
+- **o8, an answer is not folded away** (`ui/talk.js`, `fold()`): under one request, an answer that
+  says something (more than one line, or a line of over 60 characters) stays drawn whatever comes
+  after it, in the order it came. Before, only the newest answer was drawn and all before it went
+  into 更早的 N 則進度: a long list was hidden by one short word that came after it. Still folded:
+  whom it was passed to, the report the front desk put in its own words, and a line of progress
+  (「已轉給…」); N counts only those. **What it costs:** a request with many answers is long.
+- **o9, only one office's conversation, said so** (`app.html`): a line of 現況 is a button right
+  over the conversation; pressed, only that office's conversation is drawn and all else is gone
+  from the page. That is kept, but a row over the conversation now says 只看 <office> 的對話，其他的
+  沒有顯示 with 看全部 (44px high), and 現況 stands 12px off the conversation so a finger on its top
+  does not press a line. A reload shows all of it, as before.
+- **o10, the row is still there after a reload** (`app.html`): what came to an earlier request and
+  has not been in sight is kept for the tab (`sessionStorage`, `atrium.chat.news`, the newest 500),
+  so after a reload (a phone does one on its own) 較早的要求有新回答 is still there until seen. A new
+  tab has none; a value that cannot be read counts as none.
+- **o4, a person's conversation, 100 turns** (`person.ts`, `server.ts`, `app.html`): `GET
+  /api/person/<id>` gives the last 100 turns (40 before), `?turns=` up to 1,000; the panel has 更早
+  at its top, a hundred more each press. Needs a restart of the hub.
+- **o5, 5,000 things said kept** (`hub.ts`, `SAID_KEEP`): what people said in words is kept for
+  the whole office up to 5,000 (300 before), in the hub and in its database. A database from
+  before opens as it is. Needs a restart of the hub.
+
+Taking them back, with `git revert`:
+
+- What the page shows only (o1, o2, o3, o6, o7, o8, o9, o10): in the order o10, o9, o8, o7, o6, o3, o2, o1 (they change the same
+  lines of `ui/talk.js` and `app.html`); a reload of the page is enough, no restart.
+- o4: revert, then restart the hub once.
+- o5: seldom needed, keeping 5,000 harms nothing. **Back up the database first** (the hub's
+  `atrium.sqlite`): with 300 again, the first thing said after the restart deletes all but the
+  newest 300, and what is deleted cannot be brought back.
+- All of them: o10, o9, o8, o7, o5, o4, o6, o3, o2, o1, then one restart.
+
 ### A person's whole conversation
 
 `/app2` shows what a colleague on Claude Code was told and did, without their terminal:
