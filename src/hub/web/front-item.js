@@ -4,11 +4,20 @@
 // opens to the original), who is at work on it (a button to them), and the row that folds what came
 // before a request's newest answer. A row whose words and state are as they were is not drawn again:
 // its nodes stay, and so does what a reader has marked in them.
-import { html, memo } from "./lib.js";
+//
+// And what someone asks the user (AskRow): a question with its answers as buttons and a box for the
+// user's own words, or a choice their terminal waits on, which has the buttons alone. The same question
+// has a card in 待辦 (need-card.js); what is half written, what is on its way and why it was not taken
+// are need-store.js's, one record for the two of them. The box's content is the browser's, never React's.
+import { html, memo, useEffect, useRef, useSyncExternalStore } from "./lib.js";
 import { sentStateOf } from "./front-model.js";
-import { Answer } from "./md.js";
+import { Md, Answer } from "./md.js";
 import { faceUrl } from "./person.js";
 import { timeOf } from "./talk-item.js";
+import { line, OPTION_MAX } from "./need-model.js";
+import { UNTOUCHED, GONE } from "./need-store.js";
+import { touchy } from "./keyboard.js";
+import { enterToSend } from "../ui/dom.js";
 
 /** The day and the time of `at` (ms), as the reader's clock has them: 12/22 16:36. */
 export const dayTime = (at) => { const d = new Date(at); return `${d.getMonth() + 1}/${d.getDate()} ${timeOf(at)}`; };
@@ -68,3 +77,55 @@ export function sameRow(a, b) {
   return x.every((v, i) => v === y[i]);
 }
 export const FrontRow = memo(Row, sameRow);
+
+// ---- what someone asks the user ----
+
+/** The card of 待辦 a row of the conversation is: a question's (the office's id for it), or the terminal's own. */
+export const needOf = (p) => ({ id: p.need ?? `question:${p.q.id}`, kind: p.terminal ? "waiting" : "question" });
+/** The answers offered, each as a button of the store's: named as its card in 待辦 names it, and sending the answer whole. */
+export const picksOf = (p) => (Array.isArray(p.q?.options) ? p.q.options : []).filter((o) => typeof o === "string" && o).map((o) => ({ label: line(o, OPTION_MAX) || o.slice(0, OPTION_MAX), send: o, shown: o }));
+/** The user's own words: sent from the box that is always there, as the card in 待辦 sends them from the one it opens. */
+export const OWN = Object.freeze({ label: "用自己的話", send: "", own: true, always: true });
+/** What is half written on this question, wherever it was written, put in the box; a box that has it already is left alone (the caret stays). */
+export function fill(el, store, id) { const kept = store.draft(id, "own"); if (el && el.value !== kept) el.value = kept; }
+
+function Ask({ p, face = null, store = null }) {
+  const need = needOf(p), box = useRef(null), send = useRef(null);
+  const s = useSyncExternalStore(store?.subscribe ?? (() => () => {}), () => store?.of(need.id) ?? UNTOUCHED, () => store?.of(need.id) ?? UNTOUCHED);
+  const busy = !store || !!s.sending || s.locked || s.gone, picks = picksOf(p);
+  send.current = () => store?.press(need, OWN);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !store) return;
+    fill(el, store, need.id);
+    enterToSend(el, () => send.current(), { touch: touchy });
+  }, [store, need.id]);
+  // Why it was not taken goes once it is written on again, in 待辦 or here; then what is in the box may be the other one's: taken up when the box is come to.
+  return html`<article class="fi ask" aria-label=${`${p.name} ${p.terminal ? "在終端機裡等你選" : "問你"}`} data-piece=${p.key}>
+    ${face ? html`<${Face} id=${p.t?.assigneeId} seed=${face.seed} state=${face.state} />` : null}
+    <div class="bub">
+      <div class="who"><span class="nm">${p.name} ${p.terminal ? "在終端機裡等你選" : "問你"}</span>${p.at ? html` · <${When} at=${p.at} />` : null}</div>
+      ${p.terminal ? html`<div class="tx">${p.q.text}</div>` : html`<${Md} text=${p.q.text} />`}
+      ${picks.length ? html`<div class="picks" role="group" aria-label="可以選的回答">
+        ${picks.map((a, i) => html`<button key=${i} type="button" class="btn pick" disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} onClick=${() => store.press(need, a)}>${a.shown}</button>`)}
+      </div>` : null}
+      ${p.terminal ? null : html`<div class="own">
+        <textarea ref=${box} rows="1" aria-label="用自己的話回答" placeholder=${picks.length ? "或用自己的話回答" : "你的回答"} disabled=${busy} onFocus=${(e) => fill(e.currentTarget, store, need.id)} onInput=${(e) => store.keepDraft(need.id, e.currentTarget.value, "own")}></textarea>
+        <button type="button" class="btn" disabled=${busy} aria-busy=${s.sending === OWN.label ? "true" : null} onClick=${() => send.current()}>送出</button>
+      </div>`}
+      ${s.note ? html`<div class="say bad" role="alert">${s.note}</div>` : null}
+      ${s.sending ? html`<div class="say" role="status">送出中…</div>` : null}
+      ${s.sent && !s.sending ? html`<div class="say" role="status">已送出</div>` : null}
+      ${s.gone ? html`<div class="say bad" role="alert">${GONE}</div>` : null}
+      ${s.why ? html`<div class="say bad" role="alert">${s.why}</div>` : null}
+    </div>
+  </article>`;
+}
+/** Drawn again when the question is another, or its state in the store is (the row subscribes to its own record and to no other). */
+export function sameAsk(a, b) {
+  if (a.store !== b.store || a.face?.seed !== b.face?.seed || a.face?.state !== b.face?.state) return false;
+  if (a.p === b.p) return true;
+  const x = a.p, y = b.p, xo = x.q?.options ?? [], yo = y.q?.options ?? [];
+  return x.key === y.key && x.name === y.name && x.at === y.at && !!x.terminal === !!y.terminal && x.need === y.need && x.q?.id === y.q?.id && x.q?.text === y.q?.text && xo.length === yo.length && xo.every((o, i) => o === yo[i]);
+}
+export const AskRow = memo(Ask, sameAsk);

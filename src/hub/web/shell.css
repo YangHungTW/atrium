@@ -284,4 +284,21 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .md pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 12.5px/1.5 var(--mono); overflow: auto; white-space: pre; margin: 6px 0; overscroll-behavior-x: contain; }
 .md .tablewrap { overflow-x: auto; } .md table { border-collapse: collapse; font-size: 13px; } .md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
 .md .why { color: var(--wait); white-space: normal; }
-@media (max-width: 760px) { .front { padding: 14px; } .fi { max-width: 100%; } }
+/* 現況 over the conversation (front.js): a line an office, each tall enough to press; 12px between it and the conversation. */
+.front-now { flex: none; margin: 0 18px 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 13px; min-width: 0; }
+.front-now summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; color: var(--muted); overflow-wrap: anywhere; }
+.nowline { display: grid; grid-template-columns: minmax(4em, auto) minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; min-height: var(--tap); padding: 6px 0; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); color: inherit; font: inherit; cursor: pointer; }
+.nowline b { font-weight: 600; overflow-wrap: anywhere; } .nowline span { color: var(--muted); overflow-wrap: anywhere; } .nowline.waits span { color: var(--wait); }
+.nowline.on b { color: var(--work); text-decoration: underline; }
+.front-only { flex: none; display: flex; align-items: center; gap: 10px; margin: 0 18px 8px; padding: 4px 6px 4px 12px; border: 1px solid var(--wait); border-radius: 10px; background: var(--card); font-size: 13px; font-weight: 600; }
+.front-only span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .front-only .btn { flex: none; min-height: var(--tap); }
+/* What someone asks (front-item.js AskRow): the answers one to a line, as written; the box for the user's own words under them. */
+.fi.ask .bub { border-color: var(--wait-line); gap: 6px; }
+.fi .picks { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.fi .pick { justify-content: flex-start; min-height: var(--tap); height: auto; padding-top: 8px; padding-bottom: 8px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; border-color: var(--work); }
+.fi .own { display: flex; gap: 6px; align-items: flex-end; min-width: 0; }
+.fi .own textarea { flex: 1; min-width: 0; min-height: var(--tap); max-height: 30dvh; field-sizing: content; resize: none; padding: 10px 12px; font: inherit; font-size: 16px; line-height: 1.4; color: var(--text); background: var(--bg); border: 1px solid var(--line2); border-radius: 8px; }
+.fi .own textarea:focus-visible { outline: 2px solid var(--work); outline-offset: 1px; } .fi .own textarea:disabled { opacity: .55; }
+.fi .own .btn { min-height: var(--tap); min-width: var(--tap); }
+.fi .say { font-size: 12.5px; color: var(--muted); } .fi .say.bad { color: var(--wait); }
+@media (max-width: 760px) { .front { padding: 14px; } .fi { max-width: 100%; } .front-now, .front-only { margin-left: 14px; margin-right: 14px; } }

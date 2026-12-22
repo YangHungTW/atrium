@@ -507,3 +507,202 @@ test("the same conversation read again draws no row again; one that changed is d
   const shut = talkOf(busy()).rows.filter((p: any) => p.kind !== "question").map((p: any) => rowProps(p, { people, faces: {}, on }));
   assert.deepEqual(again(first, shut), keys(shut.map((r) => r.p)).filter((k) => k.startsWith("earlier:")));
 });
+
+// ---- 現況, one office alone, and what someone asks (front.js, front-item.js with need-store.js) ----
+const { FrontNow, OnlyOne, terminalRows, nowTitle, onlyText } = await import("../src/hub/web/front.js");
+const { AskRow, sameAsk, needOf, picksOf, fill, OWN: OWN_WORDS } = await import("../src/hub/web/front-item.js");
+const { NeedStore, NO_WORDS } = await import("../src/hub/web/need-store.js");
+const { NeedCard } = await import("../src/hub/web/need-card.js");
+const { actionsOf } = await import("../src/hub/web/need-model.js");
+const drawn = (type: unknown, props: object) => renderToStaticMarkup(createElement(type as any, props as any)).replace(/^(<link rel="preload" as="image" href="blob:[^"]*"\/>)+/, "");
+/** A window of the test's own (as test/web-needs.test.ts has one): what the page sends is kept, and answered as `answer` says. */
+function officeWindow(answer: () => { status: number; body?: object } = () => ({ status: 200, body: { ok: true } })) {
+  const sent: { path: string; body: any }[] = [];
+  return { sent, fetch: async (path: string, init: { body?: string } = {}) => { sent.push({ path, body: JSON.parse(init.body ?? "null") }); const a = answer(); return { ok: a.status < 300, status: a.status, json: async () => a.body ?? {} }; } };
+}
+const asked = (more: object = {}) => ({ key: "question:ask1", kind: "question", q: { id: "ask1", text: "要不要**區分**大小寫？", options: ["要", "不要"] }, t: { id: "ask1", assigneeId: "kai" }, at: at(2026, 12, 22, 16, 36), name: "Kai", ...more });
+const FACE = { seed: 5, state: "waiting" };
+
+test("現況 with no line, one and three: its title says how many, a line is a button to that office's conversation alone, the one shown is marked", () => {
+  assert.equal(drawn(FrontNow, { lines: [] }), '<details class="front-now" open=""><summary>現況 · 沒有進行中的工作</summary></details>');
+  const lines = [{ id: "main", name: "Main", text: "Dana 在做", waits: false }, { id: "shop", name: "店", text: "計畫等你核准 · 1 件等你", waits: true }, { id: "lab", name: "實驗室", text: "跑關卡中", waits: false }];
+  assert.equal(drawn(FrontNow, { lines: lines.slice(0, 1) }), '<details class="front-now" open=""><summary>現況 · 1 個地方有事</summary><button type="button" class="nowline" aria-pressed="false" title="只看 Main 的對話"><b>Main</b><span>Dana 在做</span></button></details>');
+  const three = drawn(FrontNow, { lines, office: "shop" });
+  assert.ok(three.startsWith('<details class="front-now" open=""><summary>現況 · 3 個地方有事</summary>'));
+  assert.deepEqual([...three.matchAll(/<button type="button" class="([^"]*)" aria-pressed="([^"]*)" title="([^"]*)"><b>([^<]*)<\/b><span>([^<]*)<\/span><\/button>/g)].map((m) => m.slice(1)), [
+    ["nowline", "false", "只看 Main 的對話", "Main", "Dana 在做"], ["nowline waits on", "true", "看全部的對話", "店", "計畫等你核准 · 1 件等你"], ["nowline", "false", "只看 實驗室 的對話", "實驗室", "跑關卡中"]]);
+  assert.deepEqual([nowTitle(0), nowTitle(1), nowTitle(3)], ["現況 · 沒有進行中的工作", "現況 · 1 個地方有事", "現況 · 3 個地方有事"]);
+  // Folded, it is drawn folded: whoever draws it keeps how it was left.
+  assert.ok(drawn(FrontNow, { lines, open: false }).startsWith('<details class="front-now"><summary>'));
+  // From the office's own state, as e1 works it out: the lines of a board are the lines drawn.
+  const board = { offices: [{ id: "main", name: "Main", members: [{ name: "Dana", state: "working" }] }], quiet: [] };
+  assert.equal(wordsOf(drawn(FrontNow, { lines: nowLines(board, []) })), "現況 · 1 個地方有事MainDana 在做");
+  // A name and a line with the samples in them: as written.
+  for (const text of SAMPLES) { const m = drawn(FrontNow, { lines: [{ id: "x", name: text, text, waits: false }] }); assert.doesNotMatch(m, /<(img|script|a)[\s>/]/i); assert.ok(m.includes(`<span>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</span>`)); }
+  // Tall enough to press, 12px from the conversation, and what is long breaks.
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8"), rule = (sel: string) => { const i = css.indexOf(`\n${sel} {`); assert.ok(i >= 0, sel); return css.slice(i, css.indexOf("\n", i + 1)); };
+  assert.match(rule(".nowline"), /min-height: var\(--tap\)/);
+  assert.match(readFileSync(new URL("../src/hub/ui/theme.css", import.meta.url), "utf8"), /--tap: 44px/);
+  assert.match(rule(".front-now"), /margin: 0 18px 12px;/);
+  assert.match(css, /\.nowline b \{[^}]*overflow-wrap: anywhere; \} \.nowline span \{[^}]*overflow-wrap: anywhere;/);
+});
+
+test("one office alone: a line over the conversation says so (role=status), with 看全部, 44px tall", () => {
+  assert.equal(drawn(OnlyOne, { name: "店" }), '<div class="front-only" role="status"><span>只看 店 的對話，其他的沒有顯示</span><button type="button" class="btn sm">看全部</button></div>');
+  assert.equal(onlyText("店"), "只看 店 的對話，其他的沒有顯示");
+  assert.equal(wordsOf(drawn(OnlyOne, { name: ANGLE })), `只看 ${ANGLE} 的對話，其他的沒有顯示看全部`);
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
+  assert.match(css, /\.front-only span \{[^}]*overflow-wrap: anywhere; \} \.front-only \.btn \{[^}]*min-height: var\(--tap\); \}/);
+});
+
+test("a question with answers and one with none; a choice a terminal waits on has its answers and no box", () => {
+  const store = new NeedStore(officeWindow());
+  const withPicks = drawn(AskRow, { p: asked(), face: FACE, store });
+  assert.equal(withPicks, `<article class="fi ask" aria-label="Kai 問你" data-piece="question:ask1"><div class="av s-waiting" aria-hidden="true"><img src="${/src="(blob:[^"]*)"/.exec(withPicks)![1]}" alt="" draggable="false"/></div><div class="bub">`
+    + `<div class="who"><span class="nm">Kai 問你</span> · <time dateTime="${new Date(at(2026, 12, 22, 16, 36)).toISOString()}">12/22 16:36</time></div>`
+    + '<div class="md"><p>要不要<strong>區分</strong>大小寫？</p></div>'
+    + '<div class="picks" role="group" aria-label="可以選的回答"><button type="button" class="btn pick">要</button><button type="button" class="btn pick">不要</button></div>'
+    + '<div class="own"><textarea rows="1" aria-label="用自己的話回答" placeholder="或用自己的話回答"></textarea><button type="button" class="btn">送出</button></div></div></article>');
+  assert.equal(wordsOf(withPicks), "Kai 問你 · 12/22 16:36要不要區分大小寫？要不要送出");
+  const bare = drawn(AskRow, { p: asked({ q: { id: "ask1", text: "要叫什麼名字？" } }), face: FACE, store });
+  assert.ok(!bare.includes('class="picks"') && !bare.includes("pick"));
+  assert.ok(bare.endsWith('<div class="md"><p>要叫什麼名字？</p></div><div class="own"><textarea rows="1" aria-label="用自己的話回答" placeholder="你的回答"></textarea><button type="button" class="btn">送出</button></div></div></article>'));
+  // A terminal's choice, from its card of 待辦: the waiter's name, the screen's words as text (no Markdown), its answers, and nothing to write in.
+  const need = { id: "waiting:kai:9", kind: "waiting", office: "店", title: "Kai 在等你選", text: "要 **套用** 嗎？\n1. Yes\n2. No", options: ["Yes", "No"], since: at(2026, 12, 22, 16, 40) };
+  const people = new Map([["kai", { id: "kai", name: "Kai", seed: 5, state: "waiting" }]]);
+  const rows = terminalRows([need, { id: "waiting:bo:1", kind: "waiting", office: "Main", title: "Bo 在終端機裡等你", text: "x" }, { id: "plan:1", kind: "plan", options: ["approve"] }], { people });
+  assert.deepEqual(rows.map((r: any) => [r.key, r.kind, r.terminal, r.need, r.name, r.t.assigneeId]), [["waiting:kai:9", "question", true, "waiting:kai:9", "Kai", "kai"]], "only a terminal that has answers to pick");
+  assert.deepEqual(terminalRows([need], { people, only: "Main" }), [], "not while another office's conversation alone is shown");
+  assert.equal(terminalRows([need], { people, only: "店" }).length, 1);
+  assert.deepEqual(needOf(rows[0]), { id: "waiting:kai:9", kind: "waiting" });
+  const terminal = drawn(AskRow, { p: rows[0], face: FACE, store });
+  assert.ok(terminal.startsWith('<article class="fi ask" aria-label="Kai 在終端機裡等你選" data-piece="waiting:kai:9">'));
+  assert.equal(wordsOf(terminal), "Kai 在終端機裡等你選 · 12/22 16:40要 **套用** 嗎？\n1. Yes\n2. NoYesNo");
+  assert.ok(terminal.includes('<div class="tx">要 **套用** 嗎？\n1. Yes\n2. No</div>'));
+  assert.deepEqual(tagsOf(terminal).filter((t) => t === "textarea" || t === "input"), [], "no box");
+  assert.ok(!terminal.includes("送出"));
+  assert.equal((terminal.match(/<button /g) ?? []).length, 2);
+  // In the conversation: a question of the office's state is a row of it, and a terminal's choice stands after.
+  const s = state([task("q1", { body: `${OWN}修登入`, createdAt: 1, updatedAt: 2 })], { questions: [{ id: "ask1", employeeId: "kai", text: "要不要區分大小寫？", options: ["要", "不要"], createdAt: 5 }] });
+  const all = view([...talkOf(s).rows, ...rows], { people, store });
+  assert.deepEqual([...all.matchAll(/<article class="fi[^"]*" aria-label="([^"]*)"/g)].map((m) => m[1]), ["你說的", "Dana 的回答", "Kai 問你", "Kai 在終端機裡等你選"]);
+  assert.ok(view(talkOf(s).rows, { people, store }).includes(drawn(AskRow, { p: talkOf(s).rows.find((p: any) => p.kind === "question"), face: FACE, store })), "the same card as drawn alone");
+  // Read without a store, nothing on it can be pressed.
+  assert.equal((drawn(AskRow, { p: asked(), face: FACE }).match(/disabled=""/g) ?? []).length, 4);
+});
+
+test("the samples in a question's words and its answers: as written, whole, and no element of theirs", () => {
+  const store = new NeedStore(officeWindow());
+  for (const text of SAMPLES) {
+    for (const terminal of [false, true]) {
+      const p = asked({ q: { id: "ask1", text, options: [text, "好"] }, terminal, need: terminal ? "waiting:kai:1" : undefined, name: text.split("\n")[0] });
+      const m = drawn(AskRow, { p, face: FACE, store }), safe = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      assert.doesNotMatch(m, /<(b|script|a)[\s>/]/i, text.slice(0, 20));
+      assert.equal((m.match(/<img /g) ?? []).length, 1, "the face and no other picture");
+      assert.deepEqual([...new Set(tagsOf(m))].filter((t) => !["article", "div", "img", "span", "time", "p", "br", "button", "textarea"].includes(t)), []);
+      // An answer offered is shown whole (a long one too, every line of it), and is what is sent.
+      assert.ok(m.includes(`<button type="button" class="btn pick">${safe}</button>`));
+      assert.equal(picksOf(p)[0].send, text);
+      if (terminal) assert.ok(m.includes(`<div class="tx">${safe}</div>`));
+      else assert.equal(wordsOf(/<div class="md">([^]*?)<\/div><div class="picks"/.exec(m)![1].replace(/<br\/>|<\/p><p>/g, "\n")), text.replace(/\n+/g, "\n"));
+    }
+  }
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
+  assert.match(css, /\n\.fi \.pick \{[^}]*white-space: pre-wrap; overflow-wrap: anywhere;/);
+});
+
+test("the card in 待辦 and the card in the conversation are one record of one store: what is half written in one is in the other's box; an answer goes through POST /api/needs/answer", async () => {
+  const w = officeWindow(), store = new NeedStore(w), p = asked(), id = needOf(p).id;
+  assert.equal(id, "question:ask1", "the id the office gives the question's card");
+  const card = { id, kind: "question", title: "Kai 問你", text: "要不要區分大小寫？", options: ["要", "不要"], office: "店", since: 5 };
+  const inNeeds = () => drawn(NeedCard, { need: card, now: 10, store, s: store.of(id) }), inTalk = () => drawn(AskRow, { p, face: FACE, store });
+  // Written in 待辦's card: its box (need-card.js's Write) keeps every letter with keepDraft(id, text, "own"), and puts back draft(id, "own").
+  const own = actionsOf(card).find((a: any) => a.own);
+  store.press(card, own);
+  assert.ok(inNeeds().includes('aria-label="用自己的話回答"'), "the box of 待辦's card is open");
+  store.keepDraft(id, "看情況，帳號要", "own");
+  // The conversation's card, drawn after: its box is filled from the same record.
+  const box = { value: "" };
+  fill(box, store, id);
+  assert.equal(box.value, "看情況，帳號要");
+  // More is written here; 待辦's box, when it is drawn, puts back the same words.
+  store.keepDraft(id, "看情況，帳號要，密碼不要", "own");
+  assert.equal(store.draft(id, "own"), "看情況，帳號要，密碼不要");
+  const other = { value: "看情況，帳號要" };
+  fill(other, store, id);
+  assert.equal(other.value, "看情況，帳號要，密碼不要", "a box come back to takes up what the other wrote");
+  const same = { value: "看情況，帳號要，密碼不要", set: 0 }; Object.defineProperty(same, "value", { get: () => "看情況，帳號要，密碼不要", set: () => { same.set++; } });
+  fill(same, store, id);
+  assert.equal(same.set, 0, "a box that has the words already is not written to (the caret stays)");
+  // Sent from here: the words whole, to the office's one way in for an answer; both cards say it is on its way, their buttons held.
+  const going = store.press(needOf(p), OWN_WORDS);
+  assert.equal(store.of(id).sending, "用自己的話");
+  assert.ok(inTalk().includes('<button type="button" class="btn" disabled="" aria-busy="true">送出</button>'), "held, its word as it was");
+  assert.ok(inTalk().includes('<div class="say" role="status">送出中…</div>') && inNeeds().includes("送出中…"));
+  assert.ok(!inTalk().includes('<button type="button" class="btn pick">'), "every answer is held too");
+  await going;
+  assert.deepEqual(w.sent, [{ path: "/api/needs/answer", body: { id: "question:ask1", text: "看情況，帳號要，密碼不要" } }]);
+  assert.equal(store.draft(id, "own"), "", "taken: nothing is half written any more, in either");
+  assert.ok(inTalk().includes('<div class="say" role="status">已送出</div>') && inNeeds().includes("已送出"));
+  // An answer offered: sent as it is written, once.
+  const w2 = officeWindow(), store2 = new NeedStore(w2);
+  await store2.press(needOf(p), picksOf(p)[1]);
+  assert.deepEqual(w2.sent, [{ path: "/api/needs/answer", body: { id: "question:ask1", text: "不要" } }]);
+  // A terminal's choice goes by its own card's id.
+  const w3 = officeWindow(), store3 = new NeedStore(w3), t = asked({ terminal: true, need: "waiting:kai:9", key: "waiting:kai:9" });
+  await store3.press(needOf(t), picksOf(t)[0]);
+  assert.deepEqual(w3.sent, [{ path: "/api/needs/answer", body: { id: "waiting:kai:9", text: "要" } }]);
+});
+
+test("an answer the office does not take: why stays on the card (role=alert) and what was written is still there, in both cards; with nothing written it says so and sends nothing", async () => {
+  const w = officeWindow(() => ({ status: 500, body: { error: "boom" } })), store = new NeedStore(w), p = asked(), id = needOf(p).id;
+  const inTalk = () => drawn(AskRow, { p, face: FACE, store });
+  // Nothing written.
+  assert.equal(store.press(needOf(p), OWN_WORDS), undefined);
+  assert.deepEqual(w.sent, []);
+  assert.ok(inTalk().includes(`<div class="say bad" role="alert">${NO_WORDS}</div>`));
+  store.keepDraft(id, "看情況", "own");
+  assert.ok(!inTalk().includes('role="alert"'), "gone once there are words");
+  // Not taken.
+  await store.press(needOf(p), OWN_WORDS);
+  assert.equal(w.sent.length, 1);
+  const why = store.of(id).why;
+  assert.ok(why && /\p{Script=Han}/u.test(why));
+  const after = inTalk();
+  assert.ok(after.includes(`<div class="say bad" role="alert">${why}</div>`));
+  assert.ok(!after.includes("disabled") && !after.includes("送出中") && !after.includes("已送出"), "it can be sent again");
+  assert.equal(store.draft(id, "own"), "看情況");
+  const box = { value: "" };
+  fill(box, store, id);
+  assert.equal(box.value, "看情況", "the words are put back in a box drawn anew");
+  // No answer from the office at all, and an office that is not reached: said on the card, the words kept.
+  for (const fails of [() => { throw Object.assign(new Error("x"), { name: "TimeoutError" }); }, () => { throw new TypeError("x"); }]) {
+    const st = new NeedStore({ sent: [], fetch: async () => fails() } as any);
+    st.keepDraft(id, "看情況", "own");
+    await st.press(needOf(p), OWN_WORDS);
+    const m = drawn(AskRow, { p, face: FACE, store: st });
+    assert.match(m, /<div class="say bad" role="alert">[^<]*Atrium[^<]*<\/div>/);
+    assert.equal(st.draft(id, "own"), "看情況");
+  }
+  // Answered somewhere else meanwhile: said, and nothing more can be pressed.
+  const gone = new NeedStore(officeWindow(() => ({ status: 400, body: { error: "that is no longer waiting" } })));
+  await gone.press(needOf(p), picksOf(p)[0]);
+  const m = drawn(AskRow, { p, face: FACE, store: gone });
+  assert.ok(m.includes('<div class="say bad" role="alert">這張卡已經在別處處理掉了</div>'));
+  assert.equal((m.match(/disabled=""/g) ?? []).length, 4);
+});
+
+test("a question is drawn again when it is another or its own record in the store changes, and not when the office is read again", () => {
+  assert.equal((AskRow as any).compare, sameAsk);
+  const store = new NeedStore(officeWindow()), a = { p: asked(), face: { ...FACE }, store };
+  assert.equal(sameAsk(a, { p: asked(), face: { ...FACE }, store }), true, "made anew, the same words");
+  assert.equal(sameAsk(a, { p: asked({ q: { id: "ask1", text: "要不要**區分**大小寫？", options: ["要", "不要", "都可以"] } }), face: FACE, store }), false);
+  assert.equal(sameAsk(a, { p: asked({ q: { id: "ask1", text: "別的", options: ["要", "不要"] } }), face: FACE, store }), false);
+  assert.equal(sameAsk(a, { p: asked(), face: { ...FACE, state: "idle" }, store }), false);
+  assert.equal(sameAsk(a, { p: asked(), face: FACE, store: new NeedStore(officeWindow()) }), false);
+  // Another card's record is no news to this one: its own is the same object until it changes.
+  const mine = store.of("question:ask1");
+  store.keepDraft("question:other", "x", "own");
+  store.press({ id: "question:other", kind: "question" }, OWN_WORDS);
+  assert.equal(store.of("question:ask1"), mine);
+});
