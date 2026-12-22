@@ -18,6 +18,7 @@ import { faceUrl } from "./person.js";
 import { timeOf } from "./talk-item.js";
 import { line, OPTION_MAX } from "./need-model.js";
 import { UNTOUCHED, GONE } from "./need-store.js";
+import { boxOf, shareWords, wordsOf } from "./need-card.js";
 import { touchy } from "./keyboard.js";
 import { enterToSend } from "../ui/dom.js";
 
@@ -107,6 +108,8 @@ function Ask({ p, face = null, store = null }) {
     if (!el || !store) return;
     fill(el, store, need.id);
     enterToSend(el, () => send.current(), { touch: touchy });
+    // Its box in 待辦, when that is open beside this one, has the same words at every letter (need-card.js).
+    return boxOf(el, wordsOf(need.id, "own"));
   }, [store, need.id]);
   // Why it was not taken goes once it is written on again, in 待辦 or here; then what is in the box may be the other one's: taken up when the box is come to.
   return html`<article class="fi ask" aria-label=${`${p.name} ${p.terminal ? "在終端機裡等你選" : "問你"}`} data-piece=${p.key}>
@@ -118,7 +121,7 @@ function Ask({ p, face = null, store = null }) {
         ${picks.map((a, i) => html`<button key=${i} type="button" class="btn pick" disabled=${busy} aria-busy=${s.sending === a.label ? "true" : null} onClick=${() => store.press(need, a)}>${a.shown}</button>`)}
       </div>` : null}
       ${p.terminal ? null : html`<div class="own">
-        <textarea ref=${box} rows="1" aria-label="用自己的話回答" placeholder=${picks.length ? "或用自己的話回答" : "你的回答"} disabled=${busy} onFocus=${(e) => fill(e.currentTarget, store, need.id)} onInput=${(e) => store.keepDraft(need.id, e.currentTarget.value, "own")}></textarea>
+        <textarea ref=${box} rows="1" aria-label="用自己的話回答" placeholder=${picks.length ? "或用自己的話回答" : "你的回答"} disabled=${busy} onFocus=${(e) => fill(e.currentTarget, store, need.id)} onInput=${(e) => { store.keepDraft(need.id, e.currentTarget.value, "own"); shareWords(e.currentTarget, wordsOf(need.id, "own")); }}></textarea>
         <button type="button" class="btn" disabled=${busy} aria-busy=${s.sending === OWN.label ? "true" : null} onClick=${() => send.current()}>送出</button>
       </div>`}
       ${s.note ? html`<div class="say bad" role="alert">${s.note}</div>` : null}

@@ -1276,3 +1276,56 @@ test(`${AT}: 較早的要求有新回答 outlives one office shown alone: the an
     } finally { await o.close(); }
   }
 });
+
+test(`${AT} 1440×900: one question's box in the conversation and its box in 待辦, both in sight: what is written in one is in the other at every letter, and what is sent is what the box Enter was pressed in shows`, async (t) => {
+  const b = await browser(t);
+  if (!b || !here(t)) return;
+  const { o } = await start();
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    const lead = await o.hub.hire({ platform: "claude", role: "manager", name: "Lead", office: shop.id, cwd: o.shop });
+    const { ctx, page, errors } = await open(b, o, 1440, 900, false);
+    const took: any[] = [];
+    page.on("request", (q: any) => { if (q.method() === "POST" && q.url().endsWith("/api/needs/answer")) took.push(JSON.parse(q.postData() || "{}")); });
+    const ask = async (text: string) => {
+      await readsAgain(page, () => { o.hub.askManager(lead.id, text, []); });
+      const inTalk = talkOf(page).getByRole("article", { name: "Lead 問你", exact: true }).filter({ hasText: text }), inTodo = rightOf(page).locator("article:not(.fi)").filter({ hasText: text });
+      await inTalk.waitFor(); await inTodo.waitFor();
+      await inTodo.getByRole("button", { name: "用自己的話", exact: true }).click();
+      const here = inTalk.getByRole("textbox", { name: "用自己的話回答" }), there = inTodo.getByRole("textbox", { name: "用自己的話回答" });
+      await there.waitFor();
+      return { inTalk, inTodo, here, there };
+    };
+    // Written in turn in the two boxes, different words each time: each has what the other has, letter by letter.
+    const one = await ask("第一個問題：要叫什麼名字？");
+    await one.there.click(); await page.keyboard.type("在待辦那張打的");
+    assert.equal(await one.here.inputValue(), "在待辦那張打的");
+    await one.here.click(); await one.here.press("ControlOrMeta+a"); await page.keyboard.type("在前台那張打的");
+    assert.equal(await one.there.inputValue(), "在前台那張打的");
+    await one.there.click(); await one.there.press("ControlOrMeta+a"); await page.keyboard.type("又在待辦那張打的");
+    assert.equal(await one.here.inputValue(), "又在待辦那張打的");
+    for (const ch of "，再加幾個字") { await page.keyboard.type(ch); assert.equal(await one.here.inputValue(), await one.there.inputValue(), "at every letter"); }
+    // Enter in the conversation's box, which was not the one written in last: what is sent is what it shows.
+    const shown = await one.here.inputValue();
+    assert.equal(shown, "又在待辦那張打的，再加幾個字");
+    await one.here.focus();
+    assert.equal(await one.here.inputValue(), shown, "coming to it changes nothing");
+    await one.here.press("Enter");
+    await soon(async () => took.length === 1, "sent");
+    assert.equal(took[0].text, shown);
+    await soon(async () => (await one.inTalk.count()) === 0 && (await one.inTodo.count()) === 0, "answered: gone from both");
+    // The other way: written in the conversation's box, sent with 送出 of the card in 待辦.
+    const two = await ask("第二個問題：什麼時候要？");
+    assert.equal(await two.here.inputValue(), "", "another question's words are its own");
+    await two.here.click(); await page.keyboard.type(SQUARE);
+    assert.equal(await two.there.inputValue(), SQUARE);
+    await two.inTodo.getByRole("button", { name: "送出", exact: true }).click();
+    await soon(async () => took.length === 2, "sent");
+    assert.equal(took[1].text, SQUARE);
+    await page.waitForTimeout(200);
+    assert.equal(took.length, 2, "once each");
+    assert.equal(needs(o.hub).filter((n: any) => n.kind === "question").length, 0, "the office has both answers");
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  } finally { await o.close(); }
+});

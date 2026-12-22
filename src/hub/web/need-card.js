@@ -64,13 +64,27 @@ export const PLAN_LONG = "這份計畫太長，卡上放不下全部的項目。
 /** Where the old page has what this page has not yet: a terminal, the settings. */
 export const OLD_TERMINAL = "/app1#board", OLD_SETTINGS = "/app1#set";
 
+// The boxes on the page that hold one card's words (its box in 待辦 and, for a question, its box in the front desk's conversation,
+// both in sight on a wide page): what is written in one is in the others at every letter, so that what is sent is what is seen.
+const BOXES = new Map();
+/** `el` is a box of these words (`of`: the card's id and which words) from now until what this gives back is called. */
+export function boxOf(el, of) {
+  const set = BOXES.get(of) ?? new Set();
+  BOXES.set(of, set.add(el));
+  return () => { set.delete(el); if (!set.size && BOXES.get(of) === set) BOXES.delete(of); };
+}
+/** What was just written in `el` is put in every other box of the same words: their content is the browser's, so nothing is drawn again. */
+export function shareWords(el, of) { for (const other of BOXES.get(of) ?? []) if (other !== el && other.value !== el.value) other.value = el.value; }
+/** The name of a card's words among the boxes: a reason, a gate's command and an answer are kept apart, as the store keeps them. */
+export const wordsOf = (id, kind) => `${kind === "reason" || kind === "gate" ? kind : "own"}\n${id}`;
+
 /**
  * The box of a card: for a reason, or for an answer in the user's own words (`label` and `placeholder` say another use: a rule). Its content is put back from the store when it
  * appears and kept there at every letter. Enter sends as the box under a conversation does (say.js): never while a word is
  * being picked, and on a phone Enter is a new line and the button sends.
  */
 export function Write({ need, open, store, busy, label: named = null, placeholder = null }) {
-  const box = useRef(null), doing = useRef(null);
+  const box = useRef(null), doing = useRef(null), of = wordsOf(need.id, open.kind);
   doing.current = () => store.press(need, actionsOf(need).find((a) => a.label === open.label) ?? {});
   useEffect(() => {
     const el = box.current;
@@ -78,9 +92,10 @@ export function Write({ need, open, store, busy, label: named = null, placeholde
     enterToSend(el, () => doing.current(), { touch: touchy });
     // Opened by a press, it is written in at once. One that was open before the page was loaded again waits to be pressed into.
     if (!open.back) el.focus({ preventScroll: true });
+    return boxOf(el, of);
   }, []);
   const label = named ?? (open.kind === "reason" ? `${open.label}的原因` : "用自己的話回答");
-  return html`<textarea ref=${box} class="need-box" rows="2" aria-label=${label} placeholder=${placeholder ?? (open.kind === "reason" ? "寫原因…" : "寫你的回答…")} disabled=${busy} onInput=${(e) => store.keepDraft(need.id, e.currentTarget.value, open.kind)}></textarea>`;
+  return html`<textarea ref=${box} class="need-box" rows="2" aria-label=${label} placeholder=${placeholder ?? (open.kind === "reason" ? "寫原因…" : "寫你的回答…")} disabled=${busy} onInput=${(e) => { store.keepDraft(need.id, e.currentTarget.value, open.kind); shareWords(e.currentTarget, of); }}></textarea>`;
 }
 
 /**
