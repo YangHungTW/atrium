@@ -12,7 +12,7 @@
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "./lib.js";
 import { FrontRow, AskRow } from "./front-item.js";
 import { waiterOf } from "./need-model.js";
-import { talkOf, nowLines, SHOWN, SHOWN_STEP } from "./front-model.js";
+import { talkOf, nowLines, landing, fromEnd, SHOWN, SHOWN_STEP } from "./front-model.js";
 import { FrontStore } from "./front-store.js";
 import { FrontBox, AskedRows, ASK } from "./front-box.js";
 import { Files } from "./front-files.js";
@@ -84,9 +84,25 @@ export function FrontView({ rows = [], more = false, on = {}, people = null, fac
 
 // ---- the part on the page ----
 
-export const READING = "讀取對話中…", BOX_BROKE = "輸入框出錯了，上面的對話不受影響。", OLD_ASK = "開舊畫面交辦";
-/** How near the end of the conversation counts as at it (px): a reader there is kept there when more comes. */
+export const LATEST = "↓ 最新", READING = "讀取對話中…", BOX_BROKE = "輸入框出錯了，上面的對話不受影響。", OLD_ASK = "開舊畫面交辦";
+/** How near the end of the conversation counts as at it (px), for a reader who went there: they are kept there when more comes. */
 const NEAR = 40;
+/** How the conversation stands before it is put anywhere: the reader has not gone up, and what they said last is what they look at. */
+export const UNMOVED = Object.freeze({ scrolledUp: false, wasAtEnd: false, sawLast: true, fromEnd: 0 });
+/**
+ * Where the conversation rests (front-model.js's landing, measured on the page). `el`: what scrolls; `spot`: { scrolledUp, wasAtEnd,
+ * sawLast } as the reader left it. Answers the scrollTop to give it, or null to leave it. What the user said last is the last row
+ * of theirs, in the conversation or still on its way after it.
+ */
+export function restOf(el, spot) {
+  const last = lastSaid(el);
+  return landing({ lastTop: last ? topIn(el, last) : null, lastHeight: last?.offsetHeight ?? 0, listHeight: el.scrollHeight, viewHeight: el.clientHeight, scrolledUp: spot.scrolledUp, wasAtEnd: spot.wasAtEnd, sawLast: spot.sawLast });
+}
+const lastSaid = (el) => { const all = el.querySelectorAll(".fi.me"); return all.length ? all[all.length - 1] : null; };
+/** How far down the list's content a row begins. */
+const topIn = (el, row) => row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+/** Whether any of a row is in the view. */
+const shows = (el, row) => { if (!row) return true; const a = row.getBoundingClientRect(), b = el.getBoundingClientRect(); return a.bottom > b.top && a.top < b.bottom; };
 /** What the page keeps for as long as it is open, a window: the store of what was asked, and what the reader chose. It outlives the part (a person's panel takes its place and gives it back). */
 const KEPT = new WeakMap();
 function keptOf(win) {
@@ -126,7 +142,10 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   const lines = useMemo(() => nowLines(board, office?.needs ?? []), [board, office?.needs]);
   const rows = useMemo(() => (talk ? [...talk.rows, ...terminalRows(office?.needs, { people, only: only?.name ?? null })] : []), [talk, office?.needs, people, only?.name]);
   // The rows are given the same ways to be told of a press at every drawing: a row is drawn again only when it is another.
-  const live = useRef(null), give = useRef(null), box = useRef(null), atEnd = useRef(true);
+  const live = useRef(null), give = useRef(null), box = useRef(null);
+  // Where the reader is: kept for as long as the page is open (kept.place), so that the part come back to is where it was left.
+  const spot = useRef(null), put = useRef(-1), placed = useRef(false), away = useRef(false), had = useRef(0), [below, setBelow] = useState(false);
+  if (!spot.current) spot.current = { ...UNMOVED, ...(kept.place ?? {}) };
   live.current = { on, change };
   const rowOn = useMemo(() => ({
     person: (id) => live.current.on.person?.({ id }),
@@ -144,25 +163,67 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   }), [store]);
   // Each time the office is read: what was asked and is in the conversation now leaves the rows after it.
   useEffect(() => { if (state?.tasks) store.settle(state.tasks.map((t) => t.id)); }, [state, store]);
-  // More came: followed only by a reader who was at the end. One who scrolled up stays where they read.
-  useLayoutEffect(() => { const el = box.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [rows, asked.rows]);
-  // The room for the conversation changed (a phone's keyboard came or went): a reader at the end still sees the newest.
+  // Where the conversation is, taken down: how far from its end (what a place in it is measured by), whether that is the end, and
+  // whether what the user said last is in sight there. `ours`: it was put there, not gone to.
+  const took = (el, ours) => {
+    const s = spot.current, far = fromEnd(el);
+    if (ours) { put.current = el.scrollTop; s.wasAtEnd = far <= 1; } else { s.wasAtEnd = far < NEAR; s.scrolledUp = !s.wasAtEnd; }
+    if (!s.scrolledUp) s.sawLast = shows(el, lastSaid(el));
+    s.fromEnd = far;
+    kept.place = { ...s };
+    setBelow(far > 1);
+  };
+  // Puts the conversation where it rests: a reader who went up is left there; else what they said last no more than a view from
+  // the end, at the end, and further, at those words. `own`: the user has just said something, which is brought into view wherever they were.
+  const place = (own = false) => {
+    const el = box.current;
+    if (!el || !el.clientHeight) return;
+    if (own) Object.assign(spot.current, UNMOVED);
+    const to = restOf(el, spot.current);
+    if (to == null) return void setBelow(fromEnd(el) > 1);
+    if (Math.abs(el.scrollTop - to) >= 1) el.scrollTop = to;
+    took(el, true);
+  };
+  // The part is on the page again (another tab was shown, or a person's panel): a reader who had gone up is as far from the end as they were; else it rests anew.
+  const back = () => {
+    const el = box.current, s = spot.current;
+    if (!el || !el.clientHeight) return;
+    if (s.scrolledUp) { el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - s.fromEnd); put.current = el.scrollTop; setBelow(fromEnd(el) > 1); } else place();
+  };
+  const ways = useRef(null);
+  ways.current = { place, back };
+  // The office was read, or something was asked: put where it rests. The first time there is a conversation, as one come back to.
+  useLayoutEffect(() => {
+    if (!state) return;
+    const own = asked.rows.length > had.current;
+    had.current = asked.rows.length;
+    if (!placed.current) { placed.current = true; back(); } else place(own);
+  }, [rows, asked.rows, !!state]);
+  // The room for the conversation changed (a phone's keyboard came or went, a picture was read, the part was hidden and is shown
+  // again): one at the end stays at the end, one at what they said stays at it, and one who went up to read is not moved.
   useEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver !== "function") return undefined;
-    const seen = new ResizeObserver(() => { if (atEnd.current) el.scrollTop = el.scrollHeight; });
+    const seen = new ResizeObserver(() => {
+      if (!el.clientHeight) return void (away.current = true);
+      if (away.current) { away.current = false; return ways.current.back(); }
+      if (placed.current) ways.current.place();
+    });
     seen.observe(el);
+    if (el.firstElementChild) seen.observe(el.firstElementChild);
     return () => seen.disconnect();
-  }, []);
+  }, [!!state]);
+  const toEnd = () => { const el = box.current; if (!el) return; el.scrollTop = el.scrollHeight; Object.assign(spot.current, { scrolledUp: false }); took(el, true); };
   const cannot = whyNoAsk(office);
   return html`<div class="front-part">
     ${state ? html`<${FrontNow} lines=${lines} office=${only?.id ?? null} open=${view.nowOpen} on=${rowOn} />` : null}
     ${only ? html`<${OnlyOne} name=${only.name} on=${rowOn} />` : null}
-    <div class="front-scroll" ref=${box} onScroll=${(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR; }}>
+    <div class="front-scroll" ref=${box} onScroll=${(e) => { const el = e.currentTarget; if (!el.clientHeight) return; if (Math.abs(el.scrollTop - put.current) < 1) setBelow(fromEnd(el) > 1); else took(el, false); }}>
       ${state ? html`<${FrontView} rows=${rows} more=${talk.more} on=${rowOn} people=${people} faces=${state.faces} store=${needStore} waits=${asked.rows.length > 0}
           tail=${html`<${AskedRows} rows=${asked.rows} on=${boxOn} />`} />`
       : html`<div class="front" role="group" aria-label=${TALK}><div class="talk-note" role="status">${READING}</div></div>`}
     </div>
+    ${below ? html`<div class="front-latest-at"><button type="button" class="btn front-latest" onClick=${toEnd}>${LATEST}</button></div>` : null}
     <${Boundary} what=${`${ASK}框`} at="chat" instead=${(error, again) => html`<${BoxBroke} again=${again} />`}>
       ${cannot ? html`<div class="fbox-why" role="note">${cannot.text}${cannot.link ? html`<a href=${cannot.link[0]}>${cannot.link[1]}</a>` : null}${cannot.then ?? null}</div>` : null}
       <fieldset class="fbox-set" disabled=${!!cannot}><${FrontBox} offices=${state?.offices ?? []} on=${boxOn} give=${give} files=${kept.files ?? null} rules=${state?.hub?.uploads ?? null} /></fieldset>

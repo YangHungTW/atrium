@@ -1253,3 +1253,41 @@ test("a document's card opens a tab at the press and sends it to the address the
   assert.equal(await saveFile(page(() => "down"), TXT), NOT_REACHED);
   assert.equal(links.length, 1);
 });
+
+// ---- where the conversation rests on the page, and 最新 (front.js) ----
+const { restOf, UNMOVED, LATEST } = await import("../src/hub/web/front.js");
+/** What scrolls, as the page measures it: `rows` are [top, height] of what the user said, from the top of the list's content. */
+function scrolls({ list, view, at = 0, rows = [] as number[][] }: { list: number; view: number; at?: number; rows?: number[][] }) {
+  const said = rows.map(([top, height]) => ({ offsetHeight: height, getBoundingClientRect: () => ({ top: 100 + top - at, bottom: 100 + top - at + height }) }));
+  return { scrollHeight: list, clientHeight: view, scrollTop: at, getBoundingClientRect: () => ({ top: 100, bottom: 100 + view }), querySelectorAll: (what: string) => (what === ".fi.me" ? said : []) };
+}
+
+test("where the conversation rests, measured on the page: what the user said last is the last row of theirs; no more than a view from the end, the end; further, at those words with 8px over them; a reader who went up is left; wherever it was scrolled to before", () => {
+  assert.deepEqual(UNMOVED, { scrolledUp: false, wasAtEnd: false, sawLast: true, fromEnd: 0 });
+  assert.equal(LATEST, "↓ 最新");
+  // Nothing said, or a conversation shorter than the view: the end (which is the top).
+  assert.equal(restOf(scrolls({ list: 300, view: 500 }), UNMOVED), 0);
+  assert.equal(restOf(scrolls({ list: 2000, view: 500 }), UNMOVED), 1500);
+  // A short answer under what was said: the end.
+  assert.equal(restOf(scrolls({ list: 2000, view: 500, rows: [[100, 60], [1700, 60]] }), UNMOVED), 1500);
+  // A long one: at those words, 8px under the top. The same from wherever it stands now (the page open, or loaded again at 0).
+  for (const at of [0, 700, 1500]) assert.equal(restOf(scrolls({ list: 3000, view: 500, at, rows: [[100, 60], [1700, 60]] }), UNMOVED), 1692, `from ${at}`);
+  // Two said one after the other, a long answer after the second: the second.
+  assert.equal(restOf(scrolls({ list: 3000, view: 500, rows: [[1630, 60], [1700, 60]] }), UNMOVED), 1692);
+  // Exactly a view from the end is the end still; a pixel more is not.
+  assert.equal(restOf(scrolls({ list: 2200, view: 500, rows: [[1700, 60]] }), UNMOVED), 1700);
+  assert.equal(restOf(scrolls({ list: 2201, view: 500, rows: [[1700, 60]] }), UNMOVED), 1692);
+  // Gone up to read: left where they are. 最新 pressed past those words: the end is kept when more comes.
+  assert.equal(restOf(scrolls({ list: 3000, view: 500, at: 900, rows: [[1700, 60]] }), { ...UNMOVED, scrolledUp: true }), null);
+  assert.equal(restOf(scrolls({ list: 3000, view: 500, at: 2500, rows: [[1700, 60]] }), { ...UNMOVED, wasAtEnd: true, sawLast: false }), 2500);
+  // At the end with those words in sight, then a long answer: back at the words.
+  assert.equal(restOf(scrolls({ list: 3000, view: 500, at: 1500, rows: [[1700, 60]] }), { ...UNMOVED, wasAtEnd: true, sawLast: true }), 1692);
+});
+
+test("最新 is not there until the page has measured that more is under what is in sight; it is a finger high, over the conversation's lower right corner", () => {
+  const markup = frontOf({ state: state([task("r1", { body: `${OWN}第一件`, summary: "第一行\n\n第二行\n\n第三行" })]), reachable: true });
+  assert.ok(!markup.includes("front-latest"), "drawn without a page: none");
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
+  assert.match(css, /\n\.front-latest-at \{ position: relative; height: 0;/);
+  assert.match(css, /\n\.front-latest \{ position: absolute; right: 16px; bottom: 10px; min-height: var\(--tap\); min-width: var\(--tap\);/);
+});

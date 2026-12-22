@@ -507,3 +507,158 @@ test(`${AT}: a document an answer shared is a card under it; pressed, it opens i
     }
   } finally { await o.close(); }
 });
+
+// ---- where the conversation rests, and 最新 ----
+// Every place is measured by how far the list is from its end, and by a row's edges against the list's: not by how far it is scrolled.
+const look = (page: any) => page.evaluate(() => {
+  const list = document.querySelector(".front-scroll") as HTMLElement, box = (el: Element | null | undefined) => { if (!el) return null; const r = el.getBoundingClientRect(); return [Math.round(r.top * 10) / 10, Math.round(r.bottom * 10) / 10]; };
+  const said = [...list.querySelectorAll(".fi.me")];
+  return { list: box(list)!, said: box(said.at(-1)), before: box(said.at(-2)), latest: box(document.querySelector(".front-latest")), fromEnd: Math.round((list.scrollHeight - list.scrollTop - list.clientHeight) * 10) / 10, words: (said.at(-1)?.querySelector(".tx") as HTMLElement | null)?.textContent!.slice(0, 40) ?? "" };
+});
+type Seen = Awaited<ReturnType<typeof look>>;
+/** The conversation as it is once `so` holds of it and it has held still for two frames. */
+async function settled(page: any, so: (m: Seen) => unknown, what: string): Promise<Seen> {
+  let m!: Seen;
+  await soon(async () => { m = await look(page); if (!so(m)) return false; await page.evaluate(() => new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)))); const then = await look(page); return JSON.stringify(then) === JSON.stringify(m); }, () => `${what}: ${JSON.stringify(m)}`);
+  return m;
+}
+const lines = (n: number, what: string) => Array.from({ length: n }, (_, i) => `${what}第 ${i + 1} 行`).join("\n\n");
+/** How far under the list's top what the user said last begins. */
+const under = (m: Seen) => m.said![0] - m.list[0];
+const atSaid = (m: Seen, words: string) => m.words.startsWith(words.slice(0, 12)) && under(m) >= 0 && under(m) <= 16;
+
+for (const [width, height, phone] of WIDTHS) {
+  test(`${AT} ${width}×${height}: where the conversation rests. A short answer: at its end, no 最新. A long one and three things given out: at what the user said last, the page open or loaded again, 最新 to the end. Two things said one after the other. A reader who went up is not moved; what they say themselves is brought into view. Marked words stay marked. Eight lines, and 2,000 characters with no space, as what was said last`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    const { o, desk, answers } = await start();
+    try {
+      const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+      const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id });
+      await o.hub.hire({ platform: "claude", role: "worker", name: "Iris", office: shop.id, cwd: o.shop });
+      const { ctx, page, errors } = await open(b, o, width, height, phone);
+      const latest = page.getByRole("button", { name: "↓ 最新", exact: true });
+      const say = async (text: string) => { await type(boxOf(page), text, phone); await press(page, phone); };
+      const numbers: Record<string, unknown> = {};
+
+      // 1. A short answer (three lines): at its end, and no 最新.
+      await say("第一件事");
+      await answers("第一行\n\n第二行\n\n第三行");
+      await talkOf(page).getByText("第三行", { exact: true }).waitFor();
+      let m = await settled(page, (x) => x.fromEnd <= 1, "a short answer: at its end");
+      assert.equal(m.latest, null, "no 最新");
+      numbers.short = m.fromEnd;
+      // 6. Another tab and back (a phone has tabs): as far from its end as it was.
+      if (phone) {
+        await page.getByRole("navigation").getByRole("button", { name: /^待辦/ }).tap();
+        await page.locator(".front-scroll").waitFor({ state: "detached" });
+        await page.getByRole("navigation").getByRole("button", { name: /^前台/ }).tap();
+        const back = await settled(page, (x) => x.fromEnd <= 1, "back at the front desk: at its end as before");
+        assert.equal(back.fromEnd, m.fromEnd);
+        assert.equal(back.latest, null);
+        numbers.backShort = back.fromEnd;
+      }
+
+      // 2. A 40-line answer and three things given out: at what the user said last (its top within 16px under the list's), 最新 there.
+      await say("第二件事：請團隊照做");
+      await o.hub.giveToTeam(desk.id, "shop", "使用者說：請照做");
+      await answers(lines(40, "長回答"));
+      for (const title of ["把文件整理好", "清理截圖", "定稿修正"]) assert.match(o.hub.assignTask(rin.id, "Iris", title, "做"), /^Assigned to Iris/);
+      await talkOf(page).getByText("Iris · 處理中…　另有 2 件排隊").waitFor({ state: "attached" });
+      await talkOf(page).getByText("長回答第 40 行", { exact: true }).waitFor({ state: "attached" });
+      m = await settled(page, (x) => atSaid(x, "第二件事"), "rests at what was said");
+      assert.ok(m.fromEnd > m.list[1] - m.list[0], `more than a view from its end: ${JSON.stringify(m)}`);
+      assert.ok(m.latest && m.latest[1] - m.latest[0] >= 44 && m.latest[1] <= m.list[1] && m.latest[0] >= m.list[0], `最新 is there, a finger high, over the list: ${JSON.stringify(m)}`);
+      if (SHOTS) for (const colorScheme of ["dark", "light"] as const) { await page.emulateMedia({ colorScheme }); await page.screenshot({ path: join(SHOTS, `e9-rest-${width}-${colorScheme}.png`) }); }
+      // Loaded again: the same numbers (2px).
+      await page.reload(); await hasRead(page);
+      const again = await settled(page, (x) => atSaid(x, "第二件事") && !!x.latest, "loaded again: rests at what was said");
+      assert.ok(Math.abs(again.fromEnd - m.fromEnd) <= 2 && Math.abs(under(again) - under(m)) <= 2, `the same, open or loaded again: ${JSON.stringify([m, again])}`);
+      numbers.long = { open: [under(m), m.fromEnd], reloaded: [under(again), again.fromEnd] };
+      if (phone) {
+        // Another tab and back, further than a view from the end: the same again.
+        await page.getByRole("navigation").getByRole("button", { name: /^待辦/ }).tap();
+        await page.locator(".front-scroll").waitFor({ state: "detached" });
+        await page.getByRole("navigation").getByRole("button", { name: /^前台/ }).tap();
+        const back = await settled(page, (x) => atSaid(x, "第二件事"), "back at the front desk: at what was said as before");
+        assert.ok(Math.abs(back.fromEnd - again.fromEnd) <= 2, JSON.stringify([again, back]));
+        numbers.backLong = back.fromEnd;
+      }
+      // 最新: to the end, and gone there. What comes then is followed.
+      if (phone) await latest.tap(); else await latest.click();
+      m = await settled(page, (x) => x.fromEnd <= 1 && x.latest === null, "最新: at its end, the button gone");
+      numbers.latest = m.fromEnd;
+
+      // 3. Two things said one after the other, a long answer after the second: at the second, 8px under the list's top.
+      await say("緊鄰的第一句");
+      await talkOf(page).locator("[data-asked]").filter({ hasText: "緊鄰的第一句" }).waitFor();
+      await say("緊鄰的第二句");
+      await soon(async () => (await saidIn(page)).at(-1) === "緊鄰的第二句", "both are in the conversation");
+      await answers("好");
+      await answers(lines(40, "第二句的長回答"));
+      await talkOf(page).getByText("第二句的長回答第 40 行", { exact: true }).waitFor({ state: "attached" });
+      m = await settled(page, (x) => atSaid(x, "緊鄰的第二句"), "rests at the second");
+      assert.ok(Math.abs(under(m) - 8) <= 1, `8px under the top: ${JSON.stringify(m)}`);
+      // The two are close: only the first one's one-line answer stands between them, not a view of talk. The first is over the list's top (cut by it, or out of sight), nowhere in the view under the second.
+      assert.ok(m.said![0] - m.before![1] < 120, `the two are close: ${JSON.stringify(m)}`);
+      assert.ok(m.before![1] <= m.said![0] && m.before![0] < m.list[0], `the first is over the top: ${JSON.stringify(m)}`);
+      assert.ok(m.latest, "最新 is there");
+      numbers.two = [under(m), m.fromEnd];
+
+      // 4. Gone up 300px, then an answer comes: where the reader is has not moved (the row they see is where it was).
+      if (phone) await latest.tap(); else await latest.click();
+      await settled(page, (x) => x.fromEnd <= 1, "at its end");
+      await page.locator(".front-scroll").evaluate((el: HTMLElement) => el.scrollBy(0, -300));
+      const up = await settled(page, (x) => Math.abs(x.fromEnd - 300) <= 1, "300px up");
+      await readsAgain(page, () => o.hub.instruct("別處交辦的一件"));
+      await answers("別處那件的回答，有三行\n\n第二行\n\n第三行");
+      await talkOf(page).getByText("別處那件的回答，有三行", { exact: true }).waitFor({ state: "attached" });
+      const stayed = await settled(page, (x) => x.fromEnd > 300, "more came under it");
+      const marker = (which: Seen) => which.before ?? which.said;
+      // (What was said last is another row now: the row that was the last is the one before it.)
+      assert.ok(Math.abs(stayed.before![0] - up.said![0]) <= 1, `not moved: ${JSON.stringify([up, stayed])}`);
+      assert.ok(stayed.latest, "最新 says there is more");
+      numbers.up = { before: up.said![0], after: marker(stayed)![0] };
+      // 5. Said by the user from up there: brought into view, its top and its bottom inside the list.
+      await say("捲在上面時自己送的一句");
+      m = await settled(page, (x) => x.words.startsWith("捲在上面時自己送的一句") && x.said![0] >= x.list[0] && x.said![1] <= x.list[1], "what was just said is whole in the view");
+      await soon(async () => (await saidIn(page)).at(-1) === "捲在上面時自己送的一句", "it is in the conversation");
+      m = await settled(page, (x) => x.said![0] >= x.list[0] && x.said![1] <= x.list[1], "and still whole in the view once the office has it");
+      numbers.own = [m.said![0] - m.list[0], m.list[1] - m.said![1]];
+
+      // 7. Words of an answer marked; the office is read twice (once with something new): the same words are marked.
+      const marked = await page.evaluate(() => {
+        const p = [...document.querySelectorAll(".front-scroll article .md p")].filter((el) => { const r = el.getBoundingClientRect(), l = document.querySelector(".front-scroll")!.getBoundingClientRect(); return r.top >= l.top && r.bottom <= l.bottom && el.firstChild?.nodeType === 3 && el.firstChild.textContent!.length >= 8; }).at(-1)!;
+        const range = document.createRange(); range.setStart(p.firstChild!, 1); range.setEnd(p.firstChild!, p.firstChild!.textContent!.length - 1);
+        const sel = getSelection()!; sel.removeAllRanges(); sel.addRange(range);
+        return sel.toString();
+      });
+      assert.ok(marked.length >= 2, marked);
+      await readsAgain(page, () => answers("第一次更新：新的回答"));
+      await talkOf(page).getByText("第一次更新：新的回答", { exact: true }).waitFor({ state: "attached" });
+      await readsAgain(page, () => o.hub.instruct("第二次更新"));
+      assert.equal(await page.evaluate(() => getSelection()!.toString()), marked, "the same words are marked");
+      await page.evaluate(() => getSelection()!.removeAllRanges());
+      await answers("好");
+      numbers.marked = marked;
+
+      // 8. Eight lines, then 2,000 characters with no space, each what was said last with a long answer after it: at those words, and nothing wider than the page.
+      for (const [name, words] of [["eightLines", LINES], ["twoThousand", LONG]] as const) {
+        await say(words);
+        await soon(async () => (await saidIn(page)).at(-1) === words, `${name} is in the conversation`);
+        await answers(lines(40, `${name} 的長回答`));
+        await talkOf(page).getByText(`${name} 的長回答第 40 行`, { exact: true }).waitFor({ state: "attached" });
+        m = await settled(page, (x) => atSaid(x, words) && Math.abs(under(x) - 8) <= 1, `${name}: rests at what was said, 8px under the top`);
+        assert.ok(m.latest, `${name}: 最新 is there`);
+        assert.ok(await noSideways(page), `${name}: nothing wider than the page`);
+        await page.reload(); await hasRead(page);
+        const then = await settled(page, (x) => atSaid(x, words) && !!x.latest, `${name}, loaded again: the same`);
+        assert.ok(Math.abs(then.fromEnd - m.fromEnd) <= 2 && Math.abs(under(then) - under(m)) <= 2, `${name}: ${JSON.stringify([m, then])}`);
+        numbers[name] = { open: [under(m), m.fromEnd], reloaded: [under(then), then.fromEnd] };
+      }
+      t.diagnostic(`${width}×${height}: ${JSON.stringify(numbers)}`);
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    } finally { await o.close(); }
+  });
+}
