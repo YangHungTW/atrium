@@ -138,7 +138,7 @@ test("待辦 text stays selectable and copyable across 3s heartbeat, unrelated S
 test("a refused command's card: 放行 on the card when there is a rule to offer, and it is gone; with none, why and what to do in sight without unfolding; an answer the hub does not take is said in Chinese on the card, kept with what was typed (1440×900 & 390×844)", async (t) => {
   const b = await browser(t);
   if (!b) return;
-  if (!moved(t, "needs", "gates")) return;
+  if (!moved(t, "needs")) return;
   for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
     await t.test(`${width}×${height}`, async () => {
       const o = await office({ noKai: true, refused: true });
@@ -150,7 +150,10 @@ test("a refused command's card: 放行 on the card when there is a rule to offer
         const errors: string[] = [];
         page.on("pageerror", (e: Error) => errors.push(e.message));
         const open = async () => { await go(page, `${o.url}${PAGE}${phone ? "#needs" : ""}`); await page.waitForLoadState("networkidle"); await needCards(page).first().waitFor(); };
-        const card = (title: string) => page.getByRole("article", { name: title, exact: true }).filter({ visible: true });
+        // (The new page's title says 被擋下 where the old one's says 被擋: either, and nothing else around it.)
+        const card = (title: string) => page.getByRole("article", { name: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("被擋：", "被擋下?：")}$`) }).filter({ visible: true });
+        /** On the new page what allows is asked once more before it is sent: that second press. The old page sends at the first. */
+        const sure = async (c: any) => { if (PAGE === "/app2") await c.getByRole("button", { name: /^確定照.+放行？$/ }).click(); };
         /** In sight once brought to the middle: inside the page's width, and above the phone's tab bar. */
         const inSight = async (l: any) => {
           await l.evaluate((el: Element) => el.scrollIntoView({ block: "center" }));
@@ -164,7 +167,7 @@ test("a refused command's card: 放行 on the card when there is a rule to offer
         // What allowing a card opens, or why it cannot be allowed, is a note on the card; what the hub did not take, an alert.
         const none = card("市場 被擋：shell"), told = none.getByRole("note");
         assert.equal(await none.getByRole("button", { name: "看全部", exact: true }).count(), 1, "its text is still folded");
-        assert.match(await told.innerText(), /這張不能直接放行[\s\S]*範圍太大（根目錄、家目錄或更上層[\s\S]*要讓它通過：在下面寫一條規則（例如 Read\(\/\/Users\/你\/資料夾\/\*\*\)[\s\S]*「不用問就能用」[\s\S]*按「忽略」/);
+        assert.match(await told.innerText(), /這張不能直接放行[\s\S]*範圍太大（根目錄、家目錄或更上層[\s\S]*要讓它通過：在下面寫一條規則（例如 Read\(\/\/Users\/你\/資料夾\/\*\*\)[\s\S]*「不用問就能用」[\s\S]*按「(忽略|略過)」/);
         await inSight(told);
         assert.equal(await none.getByRole("button", { name: /^(放行|allow)$/ }).count(), 0, "no button that could only be refused");
         const box = none.getByRole("textbox"), send = none.getByRole("button", { name: "送出", exact: true });
@@ -174,6 +177,7 @@ test("a refused command's card: 放行 on the card when there is a rule to offer
         // What is no rule: why, in Chinese, on the card beside its buttons; it stays, and so does what was typed.
         await box.fill("Retry");
         await send.click();
+        await sure(none);
         const fail = none.getByRole("alert");
         await fail.waitFor();
         assert.equal(await fail.innerText(), "「Retry」不是規則的寫法。規則要像 Read(//資料夾/**)、Bash(curl *) 或 WebSearch 這樣寫，一行一條。");
@@ -189,6 +193,7 @@ test("a refused command's card: 放行 on the card when there is a rule to offer
         // "allow" where there is none to allow: its own words, not the hub's English.
         await box.fill("放行");
         await send.click();
+        await sure(none);
         await fail.filter({ hasText: /^這張卡沒有可以直接放行的規則/ }).waitFor();
         assert.equal(await fail.innerText(), "這張卡沒有可以直接放行的規則。請寫一條規則再送出，例如 Read(//Users/你/資料夾/**)。");
         assert.doesNotMatch(await none.innerText(), /no rule to allow|not a tool name/);
@@ -205,6 +210,7 @@ test("a refused command's card: 放行 on the card when there is a rule to offer
         await inSight(allow);
         if (phone) assert.ok((await allow.boundingBox())!.height >= 44, "a finger high");
         await allow.click();
+        await sure(read);
         await page.getByRole("article", { name: /讀取 reports/ }).first().waitFor({ state: "detached" });
         assert.deepEqual(post().allow, ["WebSearch", "Read(//Users/u/shared/reports/**)"]);
         await open();

@@ -391,9 +391,11 @@ test("/app2 待辦 on a phone (390×844): every button is a finger's height, not
     assert.ok(await part.evaluate((e: Element) => e.scrollWidth <= e.clientWidth), "the list itself does not scroll sideways");
     // Where it cannot be done here: said on the card, in sight without unfolding, with where to go.
     assert.equal(await a.getByRole("note").innerText().then((x: string) => x.replace(/\s+/g, "")), "要換關卡請到舊畫面。到舊畫面的待辦");
+    // A refused command with no rule to offer is decided here now: why it cannot be allowed as it is and what to do instead are in sight, with the box to write a rule in; no 放行 to press.
     const refused = card(page, "市場 被擋下：shell", true);
-    assert.equal(await refused.getByRole("note").innerText(), "合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。");
-    assert.ok(await refused.getByRole("link", { name: "到舊畫面處理" }).isVisible());
+    assert.match(await refused.getByRole("note").innerText(), /^這張不能直接放行\s*它讀的資料夾範圍太大（根目錄、家目錄或更上層，或這個崗位資料夾的上層），辦公室不建議開放這麼大的範圍。\s*要讓它通過：在下面寫一條規則/);
+    assert.ok(await refused.getByRole("note").isVisible() && await refused.getByRole("textbox", { name: "自己寫規則，一行一條" }).isVisible());
+    assert.deepEqual([await refused.getByRole("button", { name: "放行", exact: true }).count(), await refused.getByRole("link", { name: "到舊畫面處理" }).count()], [0, 0]);
     // A phone's keyboard has no Shift: Enter is a new line there, and the button sends.
     const sent = presses(page), box = c.getByRole("textbox", { name: "用自己的話回答" });
     await box.pressSequentially("先不要");
@@ -623,9 +625,9 @@ test("/app2 待辦, the list whole (1440×900 and 390×844): 要你決定 and �
       ["計畫", /^核准計畫：每週盤點/, ["核准", "退回", "略過", "到舊畫面的待辦"]],
       ["卡住", /^計畫卡住：修測試/, ["取消計畫", "用自己的話"]],
       ["分支", /^合併 Kai 的工作：/, ["到舊畫面處理"]],
-      ["被擋下", /^市場 被擋下：shell/, ["到舊畫面處理"]],
-      ["被擋下", /^市場 被擋下：curl, jq/, ["到舊畫面處理"]],
-      ["被擋下", /^市場 被擋下：讀取 reports/, ["到舊畫面處理"]],
+      ["被擋下", /^市場 被擋下：shell/, ["送出", "略過"]],
+      ["被擋下", /^市場 被擋下：curl, jq/, ["放行", "自己寫規則", "略過"]],
+      ["被擋下", /^市場 被擋下：讀取 reports/, ["放行", "自己寫規則", "略過"]],
       ["設定", /^倉庫 還沒有專案/, ["去設定這間辦公室"]],
       ["文件", /^Nadia 請你看文件：checkout\.html/, ["打開文件", "看過了"]],
     ];
@@ -655,7 +657,13 @@ test("/app2 待辦, the list whole (1440×900 and 390×844): 要你決定 and �
           }
         }
         // Decided on the old page: a line says so, the way there is a link, and no button answers (看全部 only unfolds).
-        for (const title of [/^合併 Kai 的工作：/, /^市場 被擋下：shell/, /^市場 被擋下：curl, jq/, /^市場 被擋下：讀取 reports/]) {
+        // (A refused command is decided here now: what its card says and does is test/e2e-needs.test.ts's and the gates test's.)
+        for (const title of [/^市場 被擋下：shell/, /^市場 被擋下：curl, jq/, /^市場 被擋下：讀取 reports/]) {
+          const it = decide.getByRole("article", { name: title });
+          assert.doesNotMatch(await it.getByRole("note").innerText(), /還沒搬到新畫面/);
+          assert.equal(await it.getByRole("link", { name: "到舊畫面處理" }).count(), 0);
+        }
+        for (const title of [/^合併 Kai 的工作：/]) {
           const it = decide.getByRole("article", { name: title });
           assert.equal(await it.getByRole("note").innerText(), "合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。");
           assert.equal(await it.getByRole("link", { name: "到舊畫面處理" }).getAttribute("href"), "/app1#needs");
@@ -751,7 +759,7 @@ test("/app2 待辦, what is half written on a card (1440×900 and 390×844): aft
         const place = /\/web\/place\.js(\?|$)/;
         // (The file is asked for anew at each loading while this stands, so the same one serves for putting it back: `without` says which.)
         let without = true;
-        await page.route(place, async (route: any) => { if (!without) return route.continue(); const r = await route.fetch(), text = await r.text(); const MOVED_NOW = 'export const MOVED = ["board", "talk", "say", "cards", "links", "needs", "states"];'; assert.ok(text.includes(MOVED_NOW), "the list as place.js has it"); await route.fulfill({ response: r, body: text.replace(MOVED_NOW, MOVED_NOW.replace('"needs", ', "")) }); });
+        await page.route(place, async (route: any) => { if (!without) return route.continue(); const r = await route.fetch(), text = await r.text(); const MOVED_NOW = 'export const MOVED = ["board", "talk", "say", "cards", "links", "needs", "states", "gates"];'; assert.ok(text.includes(MOVED_NOW), "the list as place.js has it"); await route.fulfill({ response: r, body: text.replace(MOVED_NOW, MOVED_NOW.replace('"needs", ', "")) }); });
         await page.reload();
         await hasRead(page);
         await todo(page, phone).getByRole("group", { name: "待辦還沒搬到新畫面" }).waitFor();
@@ -817,4 +825,142 @@ test("/app2 待辦, what is half written on a card (1440×900 and 390×844): aft
       } finally { await ctx.close(); }
     }
   } finally { await o.close(); }
+});
+
+// ---- a refused command, decided on its card ---------------------------------------------------
+
+test("/app2 待辦, a refused command (1440×900): 放行 asks first and a double press sends nothing; the second press sends allow once, whatever is pressed after; rules of the user's own are sent as written; 略過 leaves it refused; allowed elsewhere before the press, the card says so; without gates the cards are, to the letter, D1's; a megabyte of rule is text", async (t) => {
+  if (!here(t)) return;
+  if (!MOVED.includes("gates")) return void t.skip("放行和合併還沒搬到新畫面");
+  const b = await browser(t);
+  if (!b) return;
+  const READS = "refused:aaaa1111", SHELL = "refused:bbbb2222", CURL = "refused:cccc3333", READ_RULE = "Read(//Users/u/shared/reports/**)";
+  const acts = async (c: any) => (await c.getByRole("button").allInnerTexts()).map((x: string) => x.trim()).filter((x: string) => !/^(看全部|收起)$/.test(x));
+  {
+    const { o } = await team({ refused: true });
+    const post = () => o.hub.offices.find((x) => x.id === "p1")!;
+    const { ctx, page, errors } = await open(b, o, 1440, 900);
+    try {
+      await go(page, `${o.url}${NEW}`);
+      await hasRead(page);
+      const shell = card(page, "市場 被擋下：shell"), reports = card(page, "市場 被擋下：讀取 reports"), curl = card(page, "市場 被擋下：curl, jq");
+      await reports.waitFor();
+      const sent = presses(page);
+      assert.deepEqual([await acts(shell), await acts(curl), await acts(reports)], [["送出", "略過"], ["放行", "自己寫規則", "略過"], ["放行", "自己寫規則", "略過"]]);
+
+      // A double press on 放行: the first asks, the second lands on 先不要. Nothing is sent, nothing allowed.
+      await reports.getByRole("button", { name: "放行", exact: true }).dblclick();
+      await soon(async () => (await acts(reports)).join() === "放行,自己寫規則,略過", "as it was");
+      assert.deepEqual([sent.length, post().allow], [0, ["WebSearch"]]);
+      // One press: asked, with what it opens still in sight above; nothing sent yet.
+      await reports.getByRole("button", { name: "放行", exact: true }).click();
+      assert.deepEqual(await acts(reports), ["先不要", "確定照上面的規則放行？"]);
+      assert.match(await reports.getByRole("note").innerText(), /放行只開放它的指令讀取這個資料夾（不能寫入）：\s*\/Users\/u\/shared\/reports/);
+      assert.equal(sent.length, 0);
+      // The press that sends, twice in a row: one request, and the card is gone with what it allowed in the post's own list.
+      await reports.getByRole("button", { name: "確定照上面的規則放行？" }).dblclick();
+      await reports.waitFor({ state: "detached" });
+      await until(() => sent.length === 1, "the hub answered");
+      assert.deepEqual(sent.map((s) => [s.path, s.body, s.status]), [["/api/needs/answer", { id: READS, text: "allow" }, 200]]);
+      assert.deepEqual(post().allow, ["WebSearch", READ_RULE]);
+
+      // Rules of the user's own, narrower than what the card offers: sent as written, a line each, after being asked once more.
+      await curl.getByRole("button", { name: "自己寫規則", exact: true }).click();
+      const box = curl.getByRole("textbox", { name: "自己寫規則，一行一條" }), own = "Bash(curl -s https://a.example/*)\nWebFetch";
+      assert.equal(await box.getAttribute("placeholder"), "寫一條規則，例如 Read(//資料夾/**)");
+      await box.fill(own);
+      await curl.getByRole("button", { name: "送出", exact: true }).click();
+      assert.deepEqual([await acts(curl), sent.length, await box.inputValue()], [["先不要", "確定照你寫的規則放行？"], 1, own]);
+      await curl.getByRole("button", { name: "確定照你寫的規則放行？" }).click();
+      await curl.waitFor({ state: "detached" });
+      await until(() => sent.length === 2, "the hub answered");
+      assert.deepEqual([sent[1].path, sent[1].body, sent[1].status], ["/api/needs/answer", { id: CURL, text: own }, 200]);
+      assert.deepEqual(post().allow, ["WebSearch", READ_RULE, "Bash(curl -s https://a.example/*)", "WebFetch"], "what was written, not what the card offered");
+
+      // 略過: asked with what it means; the card goes, the command stays refused and nothing more is allowed.
+      await shell.getByRole("button", { name: "略過", exact: true }).click();
+      assert.deepEqual([await acts(shell), sent.length], [["取消", "維持不放行，這張卡收起來"], 2]);
+      await shell.getByRole("button", { name: "維持不放行，這張卡收起來" }).click();
+      await shell.waitFor({ state: "detached" });
+      await until(() => sent.length === 3, "the hub answered");
+      assert.deepEqual([sent[2].path, sent[2].body, sent[2].status], ["/api/needs/dismiss", { id: SHELL }, 200]);
+      assert.deepEqual([post().allow.length, o.hub.refusals.map((r) => r.id)], [4, ["bbbb2222"]], "still refused, as the hub has it");
+      // Loaded again: none of the three is back.
+      await page.reload();
+      await hasRead(page);
+      await rightOf(page).getByText("沒有要你決定的事").waitFor();
+      assert.equal(await rightOf(page).getByRole("article").count(), 0);
+      assert.equal(await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("atrium.need.")).length), 0, "nothing half written is left of them");
+      assert.equal(sent.length, 3);
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); await o.close(); }
+  }
+  {
+    const { o } = await team({ refused: true });
+    const { ctx, page, errors } = await open(b, o, 1440, 900);
+    try {
+      await go(page, `${o.url}${NEW}`);
+      await hasRead(page);
+      const reports = card(page, "市場 被擋下：讀取 reports");
+      await reports.waitFor();
+      // Allowed elsewhere while this page is not told (what it asks of the list is held): the press finds it gone.
+      let letGo!: () => void;
+      const held = new Promise<void>((r) => { letGo = r; });
+      await page.route(/\/api\/needs(\?|$)/, async (route: any) => { await held; await route.continue(); });
+      o.hub.allowRefused("aaaa1111");
+      const sent = presses(page);
+      await reports.getByRole("button", { name: "放行", exact: true }).click();
+      await reports.getByRole("button", { name: "確定照上面的規則放行？" }).click();
+      const gone = reports.getByRole("alert");
+      await gone.waitFor();
+      assert.equal(await gone.innerText(), "這張卡已經在別處處理掉了");
+      assert.deepEqual(await acts(reports), [], "nothing left to press");
+      assert.equal(await reports.getByRole("textbox").count(), 0);
+      await until(() => sent.length === 1 && sent[0].said !== undefined, "the hub's answer was read");
+      assert.deepEqual(sent.map((s) => [s.path, s.body, s.status, s.said]), [["/api/needs/answer", { id: READS, text: "allow" }, 400, { error: "that no longer waits for an answer" }]]);
+      letGo();
+      await reports.waitFor({ state: "detached" });
+      assert.equal(sent.length, 1, "sent once");
+      await page.unroute(/\/api\/needs(\?|$)/);
+
+      // A rule and a command with a megabyte and with what would be markup: one more card, as the hub would give it. Drawn as written, within a second of the list arriving.
+      const big = "x".repeat(1 << 20), odd = 'Bash(echo "<b id=hit>x</b>" [a-z]* \n&& <img src=x onerror="window.hit=1">)';
+      let arrived = 0;
+      await page.route(/\/api\/needs(\?|$)/, async (route: any) => {
+        const r = await route.fetch(), j = await r.json();
+        j.needs.push({ id: "refused:big", kind: "refused", title: "市場 被擋：big", text: `<i id=hit2>${big}</i>`, options: ["allow"], rules: [`Bash(${big})`, odd], office: "市場", since: Date.now() });
+        arrived = Date.now();
+        await route.fulfill({ response: r, json: j });
+      });
+      await page.reload();
+      const huge = card(page, "市場 被擋下：big");
+      await huge.waitFor();
+      const took = Date.now() - arrived;
+      assert.ok(arrived > 0 && took < 1000, `${took} ms from the list to the card`);
+      const rules = await huge.getByRole("note").locator("code").evaluateAll((all: Element[]) => all.map((e) => e.textContent ?? ""));
+      assert.deepEqual([rules.length, rules[0].length, rules[1]], [2, big.length + 6, odd]);
+      assert.deepEqual([await page.locator("#hit, #hit2").count(), await page.evaluate(() => (window as any).hit ?? null)], [0, null], "nothing of it became markup");
+      assert.ok(await noSideways(page));
+      const typed = await huge.evaluate(() => new Promise<number>((r) => { const at = performance.now(); requestAnimationFrame(() => requestAnimationFrame(() => r(performance.now() - at))); }));
+      assert.ok(typed < 1000, `the page still draws: ${Math.round(typed)} ms`);
+      await page.unroute(/\/api\/needs(\?|$)/);
+
+      // Without "gates" (place.js as the page gets it, the file untouched): the two that are left are D1's cards, to the letter.
+      await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
+        const r = await route.fetch(), text = await r.text(), now = '"states", "gates"];';
+        assert.ok(text.includes(now), "the list as place.js has it");
+        await route.fulfill({ response: r, body: text.replace(now, '"states"];') });
+      });
+      await page.reload();
+      await hasRead(page);
+      for (const title of ["市場 被擋下：shell", "市場 被擋下：curl, jq"]) {
+        const it = card(page, title);
+        await it.waitFor();
+        assert.equal(await it.getByRole("note").innerText(), "合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。");
+        assert.equal(await it.getByRole("link", { name: "到舊畫面處理" }).getAttribute("href"), "/app1#needs");
+        assert.deepEqual([await acts(it), await it.getByRole("textbox").count()], [[], 0]);
+      }
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); await o.close(); }
+  }
 });

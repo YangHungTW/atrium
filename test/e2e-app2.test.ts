@@ -72,16 +72,27 @@ test("/app2's frame at 1440 and 390: the ways around, the columns or the tabs, b
           const cards = todo.getByRole("article");
           assert.equal(await cards.count(), 4);
           assert.deepEqual((await cards.evaluateAll((all: Element[]) => all.map((a) => a.getAttribute("aria-label")))).sort(), ["合併 Kai 的工作：Kai's old idea", "市場 被擋下：curl, jq", "市場 被擋下：shell", "市場 被擋下：讀取 reports"].sort());
+          // Landing a branch is not on this page yet: its card says so in sight with the way to the old page, and has no button that answers.
+          // A refused command is decided here: its note says what allowing opens or why it cannot be, and it can be put aside; no way to the old page.
           for (let i = 0; i < 4; i++) {
             const card = cards.nth(i), note = card.getByRole("note"), old = card.getByRole("link", { name: "到舊畫面處理" });
+            assert.ok(await note.isVisible());
+            if (/被擋下/.test((await card.getAttribute("aria-label"))!)) {
+              assert.match(await note.innerText(), /^(這張不能直接放行|放行只開放它的指令讀取這個資料夾（不能寫入）：|放行後這個崗位不用問就能用：)/);
+              assert.equal(await old.count(), 0);
+              const can = (await card.getByRole("button").allInnerTexts()).filter((x: string) => x !== "看全部");
+              assert.ok(can.at(-1) === "略過" && can.every((x: string) => ["放行", "自己寫規則", "送出", "略過"].includes(x)), JSON.stringify(can));
+              for (const b of await card.getByRole("button").all()) assert.ok((await b.boundingBox())!.height >= 44, "a finger's height");
+              continue;
+            }
             assert.equal(await note.innerText(), "合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。");
-            assert.ok(await note.isVisible() && await old.isVisible());
+            assert.ok(await old.isVisible());
             assert.equal(await old.getAttribute("href"), "/app1#needs");
             assert.ok((await old.boundingBox())!.height >= 44, "a finger's height");
             assert.deepEqual((await card.getByRole("button").allInnerTexts()).filter((x: string) => x !== "看全部"), [], "no button that answers or puts aside");
           }
-          // The first card's note and its way to the old page are on the screen as the page opens.
-          for (const l of [cards.first().getByRole("note"), cards.first().getByRole("link", { name: "到舊畫面處理" })]) {
+          // The first card's note is on the screen as the page opens.
+          for (const l of [cards.first().getByRole("note")]) {
             const box = (await l.boundingBox())!;
             assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height, `in sight: ${JSON.stringify(box)}`);
           }

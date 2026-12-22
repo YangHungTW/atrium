@@ -21,15 +21,23 @@ export const DRAFT_KEY = "atrium.need.";
  * (`back`: it was open on a page before this one and is open again: nothing takes the reader's place for it.)
  * `note`: what to do before it can be sent. `ask`: what waits for a second press, "skip" or a button's label.
  * `sending`: the label of the button on its way. `sent`: the label of what the office took; `locked` until the list is read again.
- * `why`: why it was not taken. `gone`: dealt with elsewhere.
+ * `why`: why it was not taken; `stays`: it says how to write what is sent, so it stays while that is being mended. `gone`: dealt with elsewhere.
  */
-export const UNTOUCHED = Object.freeze({ open: null, note: null, ask: null, sending: null, sent: null, locked: false, why: null, gone: false });
+export const UNTOUCHED = Object.freeze({ open: null, note: null, ask: null, sending: null, sent: null, locked: false, why: null, stays: false, gone: false });
 
 /** Whether the office's answer says the card no longer waits (answerNeed of src/hub/needs.ts: 400, "that no longer waits for an answer"). */
-export const isGone = (status, error) => status === 400 && /no longer waits for an answer/.test(String(error ?? ""));
-/** Why the office did not take it, in the user's words: by what it answered. Its own words, when it gave any, are quoted and cut. */
-export function whyNotTaken(status, error) {
+export const isGone = (status, error) => status === 400 && /no longer waits for an answer|^that is no longer waiting$/.test(String(error ?? ""));
+/** What the office says of rules it did not take, by its code (`why` of its answer; RuleError of src/hub/refused.ts). The old page's words (ui/needs.js refusalText). */
+export const NO_RULE = "這張卡沒有可以直接放行的規則。請寫一條規則再送出，例如 Read(//Users/你/資料夾/**)。";
+export const notARule = (typed) => `「${typed}」不是規則的寫法。規則要像 Read(//資料夾/**)、Bash(curl *) 或 WebSearch 這樣寫，一行一條。`;
+/**
+ * Why the office did not take it, in the user's words: by what it answered. Its own words, when it gave any, are quoted and cut.
+ * `why`: the code it gave with them, when it gave one.
+ */
+export function whyNotTaken(status, error, why) {
   const said = String(error ?? "").slice(0, 300);
+  if (why === "no-rule") return NO_RULE;
+  if (why === "not-a-rule") return notARule(said.replace(/^not a tool name: /, ""));
   if (status === 401) return "這個瀏覽器還沒有登入，所以沒有送出。到舊畫面登入後再按一次。";
   if (status === 413 || /request body exceeds/.test(said)) return "太長了，辦公室沒有收下。寫短一點再送。";
   return `辦公室沒有收下（${said || `回了 ${status}`}）。可以再按一次。`;
@@ -95,8 +103,9 @@ export class NeedStore {
   keepDraft(id, text) {
     if (text) this.#drafts.set(id, String(text)); else this.#drafts.delete(id);
     this.#keep(id);
-    const s = this.of(id);
-    if ((s.note || s.why) && String(text ?? "").trim()) this.#set(id, { note: null, why: null });
+    const s = this.of(id), words = !!String(text ?? "").trim(), asked = !!s.ask && s.ask !== "skip";
+    // What was about to be sent is not what is written now: it is asked again. Why the last one was not taken stays while it says how to write this one.
+    if (((s.note || (s.why && !s.stays)) && words) || asked) this.#set(id, { ...(words ? { note: null, ...(s.stays ? {} : { why: null }) } : {}), ...(asked ? { ask: null } : {}) });
   }
   /** The open box is closed and what waited for a second press waits no longer. What was written is kept. */
   cancel(id) { if (this.#now[id]) this.#set(id, { open: null, note: null, ask: null }); }
@@ -113,18 +122,21 @@ export class NeedStore {
       if (decides(need) && s.ask !== "skip") return void this.#set(id, { ask: "skip", open: null, note: null, why: null });
       return this.#post(id, a.label, "/api/needs/dismiss", { id });
     }
-    if (a.twice && s.ask !== a.label) return void this.#set(id, { ask: a.label, open: null, note: null, why: null });
-    if (!a.reason && !a.own) return this.#post(id, a.label, "/api/needs/answer", { id, text: a.send });
+    const written = a.reason || a.own;
+    if (!written && a.twice && s.ask !== a.label) return void this.#set(id, { ask: a.label, open: null, note: null, why: null, stays: false });
+    if (!written) return this.#post(id, a.label, "/api/needs/answer", { id, text: a.send });
     const text = this.draft(id).trim();
     // The first press opens the box (with what was written before, if anything); only a press with the box open sends.
-    if (s.open?.label !== a.label) return void this.#set(id, { open: { kind: a.reason ? "reason" : "own", label: a.label }, note: a.reason && !text ? NO_REASON : null, ask: null, why: null });
+    if (!a.always && s.open?.label !== a.label) return void this.#set(id, { open: { kind: a.reason ? "reason" : "own", label: a.label }, note: a.reason && !text ? NO_REASON : null, ask: null, why: null });
     if (!text) return void this.#set(id, { note: a.reason ? NO_REASON : NO_WORDS });
     if (text.length > ANSWER_MAX) return void this.#set(id, { note: `太長了：最多 ${ANSWER_MAX.toLocaleString("en-US")} 字，現在有 ${text.length.toLocaleString("en-US")} 字。` });
+    // What is written is asked once more, with the box as it is: why the one before was not taken stays beside it.
+    if (a.twice && s.ask !== a.label) return void this.#set(id, { ask: a.label, note: null });
     return this.#post(id, a.label, "/api/needs/answer", { id, text: a.reason ? `${a.send}${text}` : text });
   }
 
   async #post(id, label, path, body) {
-    this.#set(id, { sending: label, why: null, note: null, ask: null });
+    this.#set(id, { sending: label, why: null, stays: false, note: null, ask: null });
     let r;
     try {
       const signal = (this.#win.AbortSignal ?? globalThis.AbortSignal)?.timeout?.(ANSWER_WAIT);
@@ -142,7 +154,7 @@ export class NeedStore {
     }
     const j = await r.json().catch(() => ({}));
     if (isGone(r.status, j?.error)) { this.#set(id, { sending: null, gone: true, open: null }); return void this.reread?.(); }
-    this.#set(id, { sending: null, why: whyNotTaken(r.status, j?.error) });
+    this.#set(id, { sending: null, why: whyNotTaken(r.status, j?.error, j?.why), stays: j?.why === "no-rule" || j?.why === "not-a-rule" });
   }
 
   /**

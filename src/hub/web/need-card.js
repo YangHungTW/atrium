@@ -1,6 +1,7 @@
 // One thing that waits on the user, as a card: what kind it is, from which office and since when, its
 // title, the office's words (long ones folded until asked for) and, where its buttons are not on this
-// page yet, that it is decided on the old page. Read with need-model.js; every word of the office's or
+// page yet, that it is decided on the old page. A card that lets something through and has its buttons
+// here is need-gates.js's from its words down. Read with need-model.js; every word of the office's or
 // of somebody's is text.
 //
 // Its buttons are need-model.js's actionsOf(); what a press does, and everything that must outlive the
@@ -10,6 +11,7 @@
 import { html, useEffect, useRef, useState } from "./lib.js";
 import { gated, decides, shapeOf, actionsOf, waiterOf, textOf, titleOf, linkOf, line, NAME_MAX } from "./need-model.js";
 import { UNTOUCHED, GONE } from "./need-store.js";
+import { Gate } from "./need-gates.js";
 import { touchy } from "./keyboard.js";
 import { enterToSend } from "../ui/dom.js";
 
@@ -57,11 +59,11 @@ export function shortOf(text) {
 export const OLD_TERMINAL = "/app1#board", OLD_SETTINGS = "/app1#set";
 
 /**
- * The box of a card: for a reason, or for an answer in the user's own words. Its content is put back from the store when it
+ * The box of a card: for a reason, or for an answer in the user's own words (`label` and `placeholder` say another use: a rule). Its content is put back from the store when it
  * appears and kept there at every letter. Enter sends as the box under a conversation does (say.js): never while a word is
  * being picked, and on a phone Enter is a new line and the button sends.
  */
-function Write({ need, open, store, busy }) {
+export function Write({ need, open, store, busy, label: named = null, placeholder = null }) {
   const box = useRef(null), doing = useRef(null);
   doing.current = () => store.press(need, actionsOf(need).find((a) => a.label === open.label) ?? {});
   useEffect(() => {
@@ -71,8 +73,8 @@ function Write({ need, open, store, busy }) {
     // Opened by a press, it is written in at once. One that was open before the page was loaded again waits to be pressed into.
     if (!open.back) el.focus({ preventScroll: true });
   }, []);
-  const label = open.kind === "reason" ? `${open.label}的原因` : "用自己的話回答";
-  return html`<textarea ref=${box} class="need-box" rows="2" aria-label=${label} placeholder=${open.kind === "reason" ? "寫原因…" : "寫你的回答…"} disabled=${busy} onInput=${(e) => store.keepDraft(need.id, e.currentTarget.value)}></textarea>`;
+  const label = named ?? (open.kind === "reason" ? `${open.label}的原因` : "用自己的話回答");
+  return html`<textarea ref=${box} class="need-box" rows="2" aria-label=${label} placeholder=${placeholder ?? (open.kind === "reason" ? "寫原因…" : "寫你的回答…")} disabled=${busy} onInput=${(e) => store.keepDraft(need.id, e.currentTarget.value)}></textarea>`;
 }
 
 /**
@@ -131,6 +133,7 @@ export function NeedCard({ need: n, now, store = null, s = UNTOUCHED, on, curren
     ${short !== text ? html`<button type="button" class="btn sm need-more" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}>${open ? "收起" : "看全部"}</button>` : null}
     ${why ? html`<div class="need-why">${why}</div>` : null}
     ${gated(n) ? html`<p class="need-note" role="note">合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。</p><a class="btn need-old" href=${OLD_NEEDS}>到舊畫面處理</a>` : null}
-    ${s.gone ? html`<div class="need-say bad" role="alert">${GONE}</div>` : store && !gated(n) ? html`<${Acts} need=${n} s=${s} store=${store} on=${on} />` : null}
+    ${!gated(n) && n.kind === "refused" ? html`<${Gate} need=${n} s=${s} store=${store} />`
+    : s.gone ? html`<div class="need-say bad" role="alert">${GONE}</div>` : store && !gated(n) ? html`<${Acts} need=${n} s=${s} store=${store} on=${on} />` : null}
   </article>`;
 }

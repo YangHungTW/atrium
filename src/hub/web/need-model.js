@@ -6,6 +6,8 @@
 // has buttons for that, so those sentences are left out here and every other word is kept as it is.
 // A title, an office's name and a card's words are text and only text: nothing in them is read as markup.
 
+import { MOVED } from "./place.js";
+
 /** The looks a card has that is the user's to decide: nothing goes on until they act. */
 export const DECIDE = ["plan", "land-ready", "land-outdated", "land-clash", "stuck", "pr-ready", "pr-stuck", "question", "waiting-choice", "waiting-terminal",
   "referral", "refused", "branch-ready", "branch-failed", "branch-clash", "setup", "doc"];
@@ -65,10 +67,19 @@ export function shapeOf(n) {
   }
 }
 
-/** A card of a kind whose buttons are not on this page yet (allowing, landing, a pull request): the user's to decide, and decided on the old page. */
+/** The kinds of card that let something through (allowing, landing, a pull request) whose buttons are on this page already; the others of them are decided on the old page. */
+export const HERE = ["refused"];
+/**
+ * A card that lets something through and whose buttons are not on this page: the user's to decide, and decided on the old page.
+ * That is every one of them while "gates" is not among what is written again (place.js MOVED), and after that the kinds not in HERE yet.
+ */
 export function gated(n) {
-  return (n?.kind === "refused" || n?.kind === "land" || n?.kind === "branch" || n?.kind === "pr") && decides(n);
+  const kind = n?.kind;
+  if (!(kind === "refused" || kind === "land" || kind === "branch" || kind === "pr") || !decides(n)) return false;
+  return !(MOVED.includes("gates") && HERE.includes(kind));
 }
+/** The rules a refused command's card offers to allow (the hub's `rules`), as they are written; none when it offers none. */
+export const rulesOf = (n) => (Array.isArray(n?.rules) ? n.rules.filter((r) => typeof r === "string" && r) : []);
 
 /** What stands after one of the beginnings the office gives a title, or null. */
 function after(title, ...heads) {
@@ -218,12 +229,15 @@ export function textOf(n) {
  * One button: `label` its word; `send` the answer it gives (POST /api/needs/answer), or null when it gives none;
  * `dismiss` it puts the card aside instead (POST /api/needs/dismiss); `danger` it cannot be taken back; `reason` the
  * user writes why first, and what is sent is `send` and then their words; `own` the user writes the answer itself,
- * sent as it is; `twice` it is pressed a second time before it is sent.
+ * sent as it is; `twice` it is pressed a second time before it is sent, and `sure` is what that second press says;
+ * `always` its box is there from the start (nothing else can be done on the card).
  */
 const button = (label, send, more = {}) => ({ label, send, dismiss: false, danger: false, reason: false, own: false, twice: false, ...more });
-const SKIP = () => button("略過", null, { dismiss: true }), GOT_IT = () => button("知道了", null, { dismiss: true }), OWN = () => button("用自己的話", "", { own: true });
+const SKIP = (sure) => button("略過", null, { dismiss: true, ...(sure ? { sure } : {}) }), GOT_IT = () => button("知道了", null, { dismiss: true }), OWN = () => button("用自己的話", "", { own: true });
 /** A reason is sent after this, so that one that reads like a yes ("ok", "好") is not taken for one. */
 export const REJECT = "reject: ";
+/** A refused command's buttons, and what each asks before it is sent: allowing opens something to every later holder of the post. */
+export const ALLOW = "放行", OWN_RULE = "自己寫規則", SURE_ALLOW = "確定照上面的規則放行？", SURE_OWN_RULE = "確定照你寫的規則放行？", SURE_KEEP_REFUSED = "維持不放行，這張卡收起來";
 
 /**
  * The card's buttons that answer it or put it aside, in the order shown. What opens something else (a document, a
@@ -239,6 +253,11 @@ export function actionsOf(n) {
     case "waiting-choice": return options.map((o) => button(line(o, OPTION_MAX) || o.slice(0, OPTION_MAX), o));
     case "referral": return [button("同意轉交", "approve"), button("不轉交", REJECT, { reason: true })];
     case "doc": return [button("看過了", "seen")];
+    // What is allowed is what the card offers, or rules of the user's own (one to a line); with none to offer there is only the box.
+    case "refused": {
+      const offers = rulesOf(n).length > 0 && options.includes("allow");
+      return [...(offers ? [button(ALLOW, "allow", { twice: true, sure: SURE_ALLOW })] : []), button(OWN_RULE, "", { own: true, twice: true, sure: SURE_OWN_RULE, always: !offers }), SKIP(SURE_KEEP_REFUSED)];
+    }
     case "land-empty": case "held": return [GOT_IT()];
     default: return [];
   }

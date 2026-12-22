@@ -217,6 +217,10 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .need-box:disabled { opacity: .55; }
 .need-say, .need-how { margin: 0; font-size: 12.5px; color: var(--muted); } .need-say.bad { color: var(--wait); }
 .need-how a { color: inherit; text-decoration: underline; margin-left: 4px; display: inline-flex; align-items: center; min-height: var(--tap); }
+/* What allowing a refused command opens, or why it cannot be allowed as it is: in sight on the card, each rule and folder on a line of its own, as it is written. */
+.need-rule { align-self: stretch; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px dashed var(--line2); font-size: 12.5px; color: var(--text); }
+.need-rule code { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30dvh; overflow-y: auto; padding: 4px 8px; border: 1px solid var(--line2); border-radius: 6px; background: var(--card); }
+.need-rule .bad { color: var(--wait); }
 /* A card's own address: a small mark at the end of its first line, with a finger's room around it. The card the address names is set apart; above the list, that the one named is not in it. */
 .need-link { position: relative; margin-left: auto; padding: 0 6px; font: 12px var(--mono); color: var(--dim); text-decoration: none; border-radius: 6px; }
 .need-link::after { content: ""; position: absolute; inset: -14px -10px; }

@@ -25,7 +25,7 @@ import { NO_TALK } from "../src/hub/web/talk-store.js";
 import { FOLD_CHARS, FOLD_LINES, KIND, NeedCard, shortOf, waited, whyWaited } from "../src/hub/web/need-card.js";
 import { ANSWER_MAX, GONE, NeedStore, UNTOUCHED, isGone, storeOf, whyNotTaken, DRAFT_KEY } from "../src/hub/web/need-store.js";
 // @ts-ignore a page module, plain JavaScript
-import { DECIDE, FIRST_MAX, OPTION_MAX, REJECT, SHAPES, TELL, TITLE_MAX, actionsOf, decides, gated, idOf, line, linkOf, shapeOf, textOf, titleOf, waiterOf, needsOf, namesCard } from "../src/hub/web/need-model.js";
+import { DECIDE, FIRST_MAX, OPTION_MAX, REJECT, SHAPES, TELL, TITLE_MAX, actionsOf, decides, gated, HERE, idOf, line, linkOf, shapeOf, textOf, titleOf, waiterOf, needsOf, namesCard } from "../src/hub/web/need-model.js";
 
 class Fake implements AgentAdapter {
   platform: Platform;
@@ -123,9 +123,16 @@ test("a pull request's look is read from how its id ends; a land or a branch car
 });
 
 test("gated: a refusal, a plan to land, a branch and a pull request that are the user's to decide; what only tells is not", () => {
-  const is = Object.fromEntries(SAMPLES.map(([shape, n]) => [shape, gated(n)]));
-  assert.deepEqual(Object.keys(is).filter((s) => is[s]), ["land-ready", "land-outdated", "land-clash", "pr-ready", "pr-stuck", "refused", "branch-ready", "branch-failed", "branch-clash"]);
+  const which = () => { const is = Object.fromEntries(SAMPLES.map(([shape, n]) => [shape, gated(n)])); return Object.keys(is).filter((s) => is[s]); };
+  // The kinds whose buttons are on this page (HERE) are gated no longer; the others still are.
+  assert.deepEqual(HERE, ["refused"]);
+  assert.deepEqual(which(), ["land-ready", "land-outdated", "land-clash", "pr-ready", "pr-stuck", "branch-ready", "branch-failed", "branch-clash"]);
   for (const [, n] of SAMPLES) if (gated(n)) assert.deepEqual(actionsOf(n), [], `${n.title}: no button here yet`);
+  // Without "gates" among what is written again, every one of them is, as before.
+  withoutGates(() => {
+    assert.deepEqual(which(), ["land-ready", "land-outdated", "land-clash", "pr-ready", "pr-stuck", "refused", "branch-ready", "branch-failed", "branch-clash"]);
+    for (const [, n] of SAMPLES) if (gated(n)) assert.deepEqual(actionsOf(n), [], `${n.title}: no button here yet`);
+  });
 });
 
 test("titles: each look's title in the page's words, from the office's title in either language; one that is not known stays the office's", () => {
@@ -246,7 +253,7 @@ test("a referral and a refusal a real hub wrote, both languages: the request who
     assert.equal(textOf(allow), [...lines(allow.text).slice(0, -1), zh ? "從下一位負責人開始生效。" : "It holds from the next holder on."].join("\n"));
     assert.match(textOf(allow), /\nAnswer "allow" is what the command prints\.\n/);
     none(textOf(allow).replace(`Answer "allow" is what the command prints.`, ""), `${language}: refusal`);
-    assert.deepEqual([shapeOf(allow), titleOf(allow), gated(allow)], ["refused", "Shop 被擋下：curl", true]);
+    assert.deepEqual([shapeOf(allow), titleOf(allow), gated(allow), withoutGates(() => gated(allow))], ["refused", "Shop 被擋下：curl", false, true]);
     // One with no rule to offer says nothing on what to answer: as it is.
     assert.equal(textOf(noRule), noRule.text);
     none(noRule.text, `${language}: refusal with no rule`);
@@ -288,9 +295,12 @@ test("buttons: each kind's, in the page's words, with what each sends; 12 kinds"
     "setup": [],
     "held": [gotIt],
     "land-empty": [gotIt], "land-resolving": [], "branch-resolving": [], "branch-judging": [], "branch-verifying": [],
-    // Their buttons are on the old page until allowing and landing move here.
-    "land-ready": [], "land-outdated": [], "land-clash": [], "pr-ready": [], "pr-stuck": [], "refused": [], "branch-ready": [], "branch-failed": [], "branch-clash": [],
+    // Allowing is asked once more before it is sent, whichever way; the card put aside stays refused, and says so.
+    "refused": [b("放行", "allow", { twice: true, sure: "確定照上面的規則放行？" }), b("自己寫規則", "", { own: true, twice: true, sure: "確定照你寫的規則放行？", always: false }), b("略過", null, { dismiss: true, sure: "維持不放行，這張卡收起來" })],
+    // Their buttons are on the old page until landing moves here.
+    "land-ready": [], "land-outdated": [], "land-clash": [], "pr-ready": [], "pr-stuck": [], "branch-ready": [], "branch-failed": [], "branch-clash": [],
   };
+  withoutGates(() => assert.deepEqual(of("refused"), [], "without gates: on the old page, as before"));
   assert.deepEqual(Object.keys(all).sort(), [...SHAPES].sort(), "every look is in the table");
   for (const shape of SHAPES) assert.deepEqual(of(shape), all[shape], shape);
   assert.equal(REJECT, "reject: ");
@@ -377,6 +387,13 @@ test("1 MB with no space in it, as a title, as words, as an office's name, as an
 
 // ---- drawn: the list and the card (needs.js, need-card.js), in node ---------------------------
 
+/** What `fn` gives with "gates" not among what is written again (place.js MOVED), as it was before allowing moved here; put back after. */
+function withoutGates<T>(fn: () => T): T {
+  const at = MOVED.indexOf("gates");
+  assert.ok(at >= 0, "gates is among what is written again");
+  MOVED.splice(at, 1);
+  try { return fn(); } finally { MOVED.splice(at, 0, "gates"); }
+}
 const NOTE = '<p class="need-note" role="note">合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。</p><a class="btn need-old" href="/app1#needs">到舊畫面處理</a>';
 /** Text as React writes it into a page. */
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
@@ -395,7 +412,15 @@ test("drawn: each of the 23 looks is a card named by its title, with its kind, o
     assert.ok(page.endsWith("</article>"), shape);
     // Where its buttons are not on this page yet: the note and the way to the old page, the last things on the card and outside what is folded.
     assert.equal(page.endsWith(`${NOTE}</article>`), gated(n), `${shape}: the note`);
-    assert.equal(page.includes('role="note"'), gated(n), shape);
+    // (A refused command's card has a note of its own: what allowing it opens. test/web-gates.test.ts)
+    assert.equal(page.includes('role="note"'), gated(n) || shape === "refused", shape);
+    // Without "gates" among what is written again: every card that lets something through says so, to the letter, the refused command's too.
+    withoutGates(() => {
+      const before = card({ ...n, since: NOW - 5 * MIN, text: n.text || "一行字" });
+      assert.equal(before.endsWith(`${NOTE}</article>`), gated(n), `${shape}: the note, without gates`);
+      assert.equal(before.includes('role="note"'), gated(n), `${shape}, without gates`);
+      assert.equal(gated(n), ["land-ready", "land-outdated", "land-clash", "pr-ready", "pr-stuck", "refused", "branch-ready", "branch-failed", "branch-clash"].includes(shape), shape);
+    });
     assert.doesNotMatch(page.replace(/<button type="button" class="btn sm need-more"[^>]*>看全部<\/button>/, ""), /<button|<input|<textarea/, `${shape}: drawn without a store, a card is only read`);
   }
   // No office named, since when not known: neither is made up. A kind this page does not know: its own name, the office's title.
@@ -439,7 +464,10 @@ test("drawn: words of more than 3 lines or 140 characters are folded to their be
   assert.ok(four.endsWith('<div class="need-text">一\n二\n三\n…</div><button type="button" class="btn sm need-more" aria-expanded="false">看全部</button></article>'));
   // The note of a card decided on the old page is after the fold's button: never inside what is folded.
   const refused = card(need("refused:1", "refused", { title: "Shop 被擋：curl", options: ["allow"], text: "很長\n".repeat(30) }));
-  assert.ok(refused.endsWith(`<button type="button" class="btn sm need-more" aria-expanded="false">看全部</button>${NOTE}</article>`));
+  assert.ok(refused.endsWith('<button type="button" class="btn sm need-more" aria-expanded="false">看全部</button><div class="need-rule no" role="note"><b>這張不能直接放行</b><span>沒有比「所有 shell 指令」更窄的規則能讓它通過。</span><span>要讓它通過：在下面寫一條規則（例如 Read(//Users/你/資料夾/**)，只開放它需要的那個資料夾），或到這個崗位的設定，加進「不用問就能用」。不需要的話按「略過」，它會維持被擋。</span></div></article>'), refused.slice(-400));
+  withoutGates(() => assert.ok(card(need("refused:1", "refused", { title: "Shop 被擋：curl", options: ["allow"], text: "很長\n".repeat(30) })).endsWith(`<button type="button" class="btn sm need-more" aria-expanded="false">看全部</button>${NOTE}</article>`)));
+  const branch = card(need("branch:e-1:atrium/desk-1", "branch", { title: "合併 Sora 的工作：x", options: ["land", "judge"], text: "很長\n".repeat(30) }));
+  assert.ok(branch.endsWith(`<button type="button" class="btn sm need-more" aria-expanded="false">看全部</button>${NOTE}</article>`));
   // 1 MB of words: folded, drawn at once.
   const from = performance.now(), big = card(need("question:1", "question", { title: "Kai 提問", text: "x".repeat(1 << 20) }));
   assert.ok(performance.now() - from < 1000 && big.length < 2000, `${big.length} characters`);
@@ -461,8 +489,13 @@ test("drawn: the list has 要你決定 above and 讓你知道 below, each with h
   // All 23 at once.
   const all = list(SAMPLES.map(([, n], i) => ({ ...n, id: `${n.id}#${i}` })));
   assert.deepEqual([all.match(/<article /g)?.length, all.match(/class="need n-decide"/g)?.length, all.match(/class="need n-tell"/g)?.length, all.match(/role="note"/g)?.length], [23, 17, 6, 11]);
-  // The notes: nine cards decided on the old page, the plan's (its gate is changed there) and the one that waits in a terminal.
-  assert.deepEqual([all.match(/合併和放行還沒搬到新畫面/g)?.length, all.match(/要換關卡請到舊畫面。/g)?.length, all.match(/要在 Kai 的終端機裡回答。/g)?.length], [9, 1, 1]);
+  // The notes: eight cards decided on the old page, the refused command's own (what allowing opens), the plan's (its gate is changed there) and the one that waits in a terminal.
+  assert.deepEqual([all.match(/合併和放行還沒搬到新畫面/g)?.length, all.match(/class="need-rule" role="note"/g)?.length, all.match(/要換關卡請到舊畫面。/g)?.length, all.match(/要在 Kai 的終端機裡回答。/g)?.length], [8, 1, 1, 1]);
+  // Without gates: nine decided on the old page, as before.
+  withoutGates(() => {
+    const before = list(SAMPLES.map(([, n], i) => ({ ...n, id: `${n.id}#${i}` })));
+    assert.deepEqual([before.match(/role="note"/g)?.length, before.match(/合併和放行還沒搬到新畫面/g)?.length, before.match(/need-rule/g)?.length ?? 0], [11, 9, 0]);
+  });
 });
 
 test("in the frame: the numbers are how many are the user's to decide (2 of 5); 待辦 is drawn at the right, wide, and in its tab on a phone; without needs in MOVED the page says, to the letter, that it is not moved yet", () => {
@@ -507,7 +540,7 @@ test("in the frame: the numbers are how many are the user's to decide (2 of 5); 
     assert.ok(backPhone.includes(`<div class="col-body">${NOT_YET}</div>`), "a phone: in its tab");
     for (const page of [back, backPhone]) assert.doesNotMatch(page, /<article |needs-sec|要你決定|讓你知道/);
   } finally { MOVED.splice(at, 0, "needs"); }
-  assert.deepEqual(MOVED, ["board", "talk", "say", "cards", "links", "needs", "states"]);
+  assert.deepEqual(MOVED, ["board", "talk", "say", "cards", "links", "needs", "states", "gates"]);
   assert.deepEqual([PARTS.states, PARTS.gates], ["人的狀態", "放行和合併"]);
 });
 
@@ -549,7 +582,7 @@ test("buttons as drawn: each look's, in the glossary's words; what cannot be don
     "held": ["知道了", "去設定"],
     "land-empty": ["知道了"],
     "land-resolving": [], "branch-resolving": [], "branch-judging": [], "branch-verifying": [],
-    "land-ready": ["到舊畫面處理"], "land-outdated": ["到舊畫面處理"], "land-clash": ["到舊畫面處理"], "pr-ready": ["到舊畫面處理"], "pr-stuck": ["到舊畫面處理"], "refused": ["到舊畫面處理"],
+    "land-ready": ["到舊畫面處理"], "land-outdated": ["到舊畫面處理"], "land-clash": ["到舊畫面處理"], "pr-ready": ["到舊畫面處理"], "pr-stuck": ["到舊畫面處理"], "refused": ["放行", "自己寫規則", "略過"],
     "branch-ready": ["到舊畫面處理"], "branch-failed": ["到舊畫面處理"], "branch-clash": ["到舊畫面處理"],
   });
   for (const shape of ["land-resolving", "branch-resolving", "branch-judging", "branch-verifying"]) assert.doesNotMatch(acting(sample(shape), store), /need-acts|<button/, shape);
