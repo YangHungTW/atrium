@@ -452,8 +452,8 @@ test("看更早的對話: the page before is put before what is held, each item 
   assert.deepEqual([store.now.items.length, store.now.items.at(-1), store.now.more, store.now.before], [401, fresh, true, "s:300:1"]);
   // It cannot be read: why and what to do, beside the button, which can be pressed again; nothing held changes.
   const why: [number, object | undefined, RegExp][] = [
-    [500, undefined, /讀不到更早的對話：連不到辦公室。再按一次。/], [401, undefined, /這個瀏覽器還沒有登入，讀不到更早的對話。登入後再按一次。/], [404, undefined, /讀不到更早的對話：對方已經不在辦公室了。/],
-    [409, undefined, /讀不到更早的對話：對話已經換了一場，或紀錄檔被清掉了。重新整理這一頁再看。/], [200, { source: "claude", cursor: "s:951", reset: false, more: true, skipped: 0, items: range(752, 951) }, /辦公室還沒有重開，還不能看更早的對話。重開之後再按一次。/],
+    [500, undefined, /讀不到更早的對話：連不到 Atrium。再按一次。/], [401, undefined, /這個瀏覽器還沒有登入，讀不到更早的對話。登入後再按一次。/], [404, undefined, /讀不到更早的對話：對方已經不在辦公室了。/],
+    [409, undefined, /讀不到更早的對話：對話已經換了一場，或紀錄檔被清掉了。重新整理這一頁再看。/], [200, { source: "claude", cursor: "s:951", reset: false, more: true, skipped: 0, items: range(752, 951) }, /Atrium 還沒有重開，還不能看更早的對話。重開之後再按一次。/],
   ];
   for (const [status, body, says] of why) {
     page = { status, body };

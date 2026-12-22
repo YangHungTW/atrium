@@ -456,7 +456,7 @@ test("/app2, a conversation of 60 requests loaded again (1440 and 390): 看更�
           // The reading fails: why and what to do, beside the button, in sight; nothing on the page changed.
           await page.route("**/talk?before=*", (route: any) => route.abort());
           await older.click();
-          const why = log.getByRole("alert").filter({ hasText: "讀不到更早的對話：連不到辦公室。再按一次。" });
+          const why = log.getByRole("alert").filter({ hasText: "讀不到更早的對話：連不到 Atrium。再按一次。" });
           await why.waitFor();
           const said = (await why.boundingBox())!;
           assert.ok(said.y >= 0 && said.y + said.height <= height && said.x >= 0 && said.x + said.width <= width, JSON.stringify(said));

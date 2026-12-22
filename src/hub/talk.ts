@@ -123,7 +123,8 @@ const HEADING = /^# (Task|Meeting results|Meeting|Report from|Question from|Requ
  * the rules a worker's task ends with, the two paragraphs on the connections its office has, and the language the user reads.
  */
 const RULES_OPEN = "Deleting files: what this task made", REACH_OPEN = "Connections (the user's own accounts and services, reached through the office): ";
-const REACH_MORE_OPEN = "What a connection answers (and what a remote service says of its tools) comes between ", LANGUAGE_OPEN = ["Language: the user reads ", "Language: write everything the user reads "];
+// (The second of the connections' paragraphs began another way from 2026-12-09 to 12-12, and only an office with a remote service had it: records of then are read too.)
+const REACH_MORE_OPEN = ["What a connection answers (and what a remote service says of its tools) comes between ", "What a remote service says (its answers, its tools' descriptions) comes between "], LANGUAGE_OPEN = ["Language: the user reads ", "Language: write everything the user reads "];
 /**
  * Where the office's notes take up again after the message: only what the office itself put there. They are the message's last
  * paragraphs, each once and in the office's order (a worker's rules, the connections, the language), each begun as the office
@@ -142,7 +143,8 @@ function tailAt(after: string, worker: boolean): number {
     return true;
   };
   off(...LANGUAGE_OPEN);
-  if (off(REACH_MORE_OPEN)) off(REACH_OPEN); else off(REACH_OPEN);
+  off(...REACH_MORE_OPEN);
+  off(REACH_OPEN);
   if (worker) off(RULES_OPEN);
   return cut;
 }

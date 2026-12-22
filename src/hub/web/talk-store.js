@@ -90,10 +90,10 @@ export class TalkStore {
       if (!r.ok) throw new Error();
       const t = await r.json();
       // An office that does not know the question answers with the newest page: nothing of it is put in.
-      if (t.older !== true || !Array.isArray(t.items)) return said("辦公室還沒有重開，還不能看更早的對話。重開之後再按一次。");
+      if (t.older !== true || !Array.isArray(t.items)) return said("Atrium 還沒有重開，還不能看更早的對話。重開之後再按一次。");
       const have = new Set(this.#now.items.map((x) => x.id)), more = !!t.more && typeof t.before === "string";
       this.#set({ items: [...t.items.filter((x) => !have.has(x.id)), ...this.#now.items], more, before: more ? t.before : null, whole: !more, older: null });
-    } catch { said("讀不到更早的對話：連不到辦公室。再按一次。"); }
+    } catch { said("讀不到更早的對話：連不到 Atrium。再按一次。"); }
   }
 
   /**
