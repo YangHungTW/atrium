@@ -9,6 +9,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { office, browser, signIn, go, hasRead, until, soon, frames, passes, readsAgain, noSideways, floorOf, rightOf, tabBar } from "./e2e.ts";
 import { answerNeed, needs } from "../src/hub/needs.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { focusOf } from "./e2e.ts";
+import { linkOf } from "../src/hub/web/need-model.js";
 
 type O = Awaited<ReturnType<typeof office>>;
 const NEW = "/app2";
@@ -385,4 +389,174 @@ test("/app2 待辦 on a phone (390×844): every button is a finger's height, not
     assert.ok(await noSideways(page));
     assert.deepEqual(errors, []);
   } finally { await ctx.close(); await o.close(); }
+});
+
+// ---- a card's own address ---------------------------------------------------------------------
+
+const GONE_CARD = "這張卡已經不在待辦裡：處理過了，或事情已經往下走了。";
+/** The one card the address names, as the page marks it. */
+const current = (page: any, phone = false) => todo(page, phone).locator('[aria-current="true"]');
+/** Whether all of an element's first line is inside what can be seen of the screen (and of the column it scrolls in). */
+const inSight = (el: any) => el.evaluate((e: Element) => {
+  const r = e.getBoundingClientRect(), box = e.closest(".col-body")?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight };
+  return r.top >= Math.max(0, box.top) - 1 && r.top + 40 <= Math.min(innerHeight, box.bottom) && r.left >= 0 && r.right <= innerWidth;
+});
+
+test("/app2 待辦, a card's own address (1440×900 and 390×844): opened directly, that card is in sight, marked and with all its words; the same after loading again; a document's card, whose id has a new line and slashes, there and back", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const { o, nadia, ask, plan } = await team();
+  try {
+    // Enough cards that the one named is far below what is seen at first, and long enough to be folded where it is not named.
+    for (const title of ["換供應商", "搬倉庫", "改結帳頁", "每週盤點", "整理庫存", "寫週報"]) plan(title);
+    const q = ask(Array.from({ length: 12 }, (_, i) => `要不要換供應商？第 ${i + 1} 行`).join("\n"));
+    // The office's own folder for Shop's documents (made when Nadia was hired, by the office's name).
+    mkdirSync(join(o.dir, "docs", "Shop", "flows"), { recursive: true });
+    writeFileSync(join(o.dir, "docs", "Shop", "flows", "checkout.html"), "<title>結帳流程</title><p>草稿</p>");
+    assert.match(o.hub.shareDoc(nadia.id, join(o.dir, "docs", "Shop", "flows", "checkout.html"), { review: true }), /waits for the user/);
+    const doc = needs(o.hub).find((n) => n.kind === "doc")!;
+    assert.ok(doc.id.includes("\n") && doc.id.includes("/"), `a document's id has a new line and a slash: ${JSON.stringify(doc.id)}`);
+    for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+      const { ctx, page, errors } = await open(b, o, width, height, { phone });
+      try {
+        for (const [id, title] of [[q, /^Nadia 問你：要不要換供應商/], [doc.id, /checkout\.html/]] as const) {
+          await go(page, `${o.url}${NEW}${linkOf(id)}`);
+          for (const again of [false, true]) {
+            if (again) await page.reload();
+            await hasRead(page);
+            const it = current(page, phone);
+            await it.waitFor();
+            assert.equal(await it.count(), 1, "one card is marked");
+            assert.match((await it.getAttribute("aria-label"))!, title);
+            await soon(() => inSight(it), `${width}: the card named is in sight${again ? " after loading again" : ""}`);
+            assert.equal(await it.evaluate((e: Element) => getComputedStyle(e).outlineStyle), "solid", "set apart to the eye too");
+            // Its own link is that address, as the browser has it now.
+            assert.equal(await it.getByRole("link", { name: "這張卡的網址" }).getAttribute("href"), linkOf(id));
+            assert.equal(await page.evaluate(() => location.hash), linkOf(id));
+            if (id === q) {
+              assert.equal(await it.getByRole("button", { name: "收起" }).getAttribute("aria-expanded"), "true");
+              assert.ok(await it.getByText("第 12 行").isVisible(), "all its words are shown");
+            }
+            assert.equal(await todo(page, phone).getByText(GONE_CARD).count(), 0);
+            assert.ok(await noSideways(page));
+          }
+        }
+        // From one card to another by its own link: the mark moves, the first is no longer it.
+        const other = card(page, "核准計畫：換供應商", phone);
+        await other.getByRole("link", { name: "這張卡的網址" }).click();
+        await soon(async () => (await current(page, phone).getAttribute("aria-label")) === "核准計畫：換供應商", "the mark moved");
+        assert.equal(await current(page, phone).count(), 1);
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2 待辦, an address that names no card (1440×900 and 390×844): an id that is not there, one dealt with, a broken encoding and a megabyte after # say so within a second, with the way to all cards; nothing breaks", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const { o, ask, plan } = await team();
+  try {
+    const q = ask("要不要換供應商？", ["要", "不要"]);
+    plan("換供應商");
+    await answerNeed(o.hub, q, "要");
+    const addresses: [string, string][] = [["an id that is not there", "#needs/plan%3Anothing-like-it"], ["a card dealt with", linkOf(q)!], ["a broken encoding", "#needs/%E0%A4%A"], ["a lone %", "#needs/%"], ["a megabyte", "#needs/" + "x".repeat(1 << 20)], ["a megabyte that cannot be read", "#needs/" + "%".repeat(1 << 20)]];
+    for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+      const { ctx, page, errors } = await open(b, o, width, height, { phone });
+      try {
+        for (const [what, hash] of addresses) {
+          await go(page, `${o.url}${NEW}`);
+          await hasRead(page);
+          // The page is there and has read the office: from the address changing to the words being on the screen is the page's own time.
+          const took = await page.evaluate(async ([to, words]: string[]) => {
+            const began = performance.now();
+            location.hash = to;
+            while (!document.body.innerText.includes(words)) { if (performance.now() - began > 5000) return -1; await new Promise((r) => requestAnimationFrame(r)); }
+            return performance.now() - began;
+          }, [hash, GONE_CARD]);
+          assert.ok(took >= 0 && took < 1000, `${width}, ${what}: said in ${Math.round(took)} ms`);
+          const note = todo(page, phone).getByRole("status").filter({ hasText: GONE_CARD });
+          assert.ok(await note.isVisible(), what);
+          assert.equal(await current(page, phone).count(), 0, what);
+          assert.equal(await card(page, "核准計畫：換供應商", phone).count(), 1, `${what}: the list is still there`);
+          assert.ok(await noSideways(page), what);
+          // Opened at that address from nothing (not for the megabytes: an address that long is the browser's to refuse, not the page's).
+          if (hash.length < 2000) {
+            await go(page, `${o.url}/app2?fresh=${encodeURIComponent(what)}${hash}`);
+            await hasRead(page);
+            await todo(page, phone).getByText(GONE_CARD).waitFor();
+          }
+          // 看全部待辦: the plain list, and the note goes.
+          const all = todo(page, phone).getByRole("link", { name: "看全部待辦" });
+          assert.ok((await all.boundingBox())!.height >= 44);
+          await all.click();
+          await todo(page, phone).getByText(GONE_CARD).waitFor({ state: "detached" });
+          assert.equal(await page.evaluate(() => location.hash), "#needs");
+          assert.equal(await card(page, "核准計畫：換供應商", phone).count(), 1);
+        }
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2, a person's panel (1440×900 and 390×844): above their conversation a row says how many things of theirs wait, each a link to its card; pressed, that card is the one marked; someone with none has no such row", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const { o, ask, plan } = await team();
+  try {
+    for (const title of ["換供應商", "搬倉庫", "改結帳頁", "每週盤點"]) plan(title);
+    const first = ask("清單要用哪一種格式？", ["CSV", "JSON"]);
+    let second = ask("連假前要不要上線？");
+    const panel = async (page: any, name: string) => {
+      const unfold = floorOf(page).getByRole("button", { name: /展開/ });
+      if (await unfold.count()) await unfold.first().click();
+      await floorOf(page).getByRole("button", { name: new RegExp(name) }).first().click();
+      await focusOf(page).getByRole("log", { name: `${name} 的對話` }).waitFor();
+    };
+    for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+      const { ctx, page, errors } = await open(b, o, width, height, { phone });
+      try {
+        await go(page, `${o.url}${NEW}#board`);
+        await hasRead(page);
+        // Kai asked nothing and waits for nothing (the plans are Nadia's, and a plan is nobody's card): no row.
+        await panel(page, "Kai");
+        assert.equal(await focusOf(page).getByRole("navigation").count(), 0, "Kai has no such row");
+        if (phone) { await page.goBack().catch(() => {}); await go(page, `${o.url}${NEW}#board`); await hasRead(page); }
+        await panel(page, "Nadia");
+        const row = focusOf(page).getByRole("navigation", { name: "Nadia 有 2 件事等你" });
+        await row.waitFor();
+        assert.equal(await row.getByText("Nadia 有 2 件事等你", { exact: true }).count(), 1);
+        const links = row.getByRole("link");
+        assert.deepEqual(await links.allInnerTexts(), ["Nadia 問你：清單要用哪一種格式？", "Nadia 問你：連假前要不要上線？"]);
+        assert.deepEqual(await links.evaluateAll((all: Element[]) => all.map((a) => a.getAttribute("href"))), [linkOf(first), linkOf(second)]);
+        for (const box of await links.evaluateAll((all: Element[]) => all.map((a) => { const r = a.getBoundingClientRect(); return { h: r.height, left: r.left, right: r.right }; }))) assert.ok(box.h >= 44 && box.left >= 0 && box.right <= width, JSON.stringify(box));
+        // The row stays above the conversation: the cards are not drawn again in the panel.
+        assert.equal(await focusOf(page).getByRole("article", { name: /^Nadia 問你/ }).count(), 0);
+        assert.ok(await noSideways(page));
+        await links.nth(1).click();
+        const it = current(page, phone);
+        await it.waitFor();
+        assert.equal(await it.getAttribute("aria-label"), "Nadia 問你：連假前要不要上線？");
+        assert.equal(await page.evaluate(() => location.hash), linkOf(second));
+        await soon(() => inSight(it), `${width}: the card is in sight`);
+        // Wide, 待辦 is beside the panel, which stays; on a phone it is a tab of its own, and the panel is out of its way.
+        if (phone) await soon(async () => !(await focusOf(page).getByRole("log").isVisible().catch(() => false)), "the panel closed");
+        else assert.ok(await row.isVisible(), "the panel is still there");
+        // Answered there: the row counts one less (wide: seen at once in the panel that stayed).
+        await it.getByRole("button", { name: "用自己的話" }).click();
+        await it.getByRole("textbox", { name: "用自己的話回答" }).fill("先不要");
+        await it.getByRole("button", { name: "送出" }).click();
+        await card(page, "Nadia 問你：連假前要不要上線？", phone).waitFor({ state: "detached" });
+        await todo(page, phone).getByText(GONE_CARD).waitFor();
+        if (!phone) {
+          await focusOf(page).getByRole("navigation", { name: "Nadia 有 1 件事等你" }).waitFor();
+          assert.deepEqual(await focusOf(page).getByRole("navigation").getByRole("link").allInnerTexts(), ["Nadia 問你：清單要用哪一種格式？"]);
+        }
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+      // For the next width: the question answered is asked again.
+      second = ask("連假前要不要上線？");
+    }
+  } finally { await o.close(); }
 });

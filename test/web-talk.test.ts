@@ -311,7 +311,7 @@ test("in the frame: the conversation is its own part, in a boundary of its own; 
   assert.equal(PARTS.talk, "個人對話");
   assert.equal(VIEWS.talk, Talk);
   const shell = readFileSync(join(HUB, "web", "shell.js"), "utf8");
-  assert.match(shell, /function Panel\(\{ person, views, jump, mark \}\) \{[\s\S]*?<\$\{Boundary\} key=\$\{person\.id\} what=\$\{what\} at="board">\$\{View \? html`<\$\{View\} person=\$\{person\} at="board" jump=\$\{jump\} mark=\$\{mark\} \/>`/);
+  assert.match(shell, /function Panel\(\{ person, views, jump, mark, office, now, toNeed \}\) \{[\s\S]*?<\$\{Boundary\} key=\$\{person\.id\} what=\$\{what\} at="board">\$\{View \? html`<\$\{View\} person=\$\{person\} at="board" jump=\$\{jump\} mark=\$\{mark\} office=\$\{office\} now=\$\{now\} toNeed=\$\{toNeed\} \/>`/);
   // Broken, that part alone says so (the words are boundary.js's, as for every part).
   const on = { go() {}, reload() {}, ask() {}, cancel() {}, toNew() {}, toOld() {}, retry() {}, person() {}, closePerson() {} };
   const frame = markup(html`<${Shell} tab="board" at="" wide=${true} phone=${false} office=${{ ...NOTHING, state: {}, lastOk: AT }} person=${sora} now=${AT} two=${{ page: "old", asking: false, busy: null, cannot: null }} on=${on} views=${VIEWS} />`);

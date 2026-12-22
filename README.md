@@ -62,7 +62,7 @@ There is one file for each part of the page:
 | `e2e-desk` | the front desk's box: Enter, an input method, a phone; what waits on you, added for the desk and shown nowhere; an answer to a question, refused from another office, and its card |
 | `e2e-person` | a person's view: the live terminal |
 | `e2e-needs` | 待辦: selecting a card's text, a refused command's card |
-| `e2e-todo` | 待辦 on `/app2` only: answering on a card (a question, a plan, a hand-over, a stuck plan), putting one aside, words half written and a selection while the list is read again, a card dealt with elsewhere, a phone |
+| `e2e-todo` | 待辦 on `/app2` only: answering on a card (a question, a plan, a hand-over, a stuck plan), putting one aside, words half written and a selection while the list is read again, a card dealt with elsewhere, a phone; a card's own address (`#needs/<its id>`), one that names no card, and the row in a person's panel that leads to their cards |
 | `e2e-plan` | a plan that clashes with what landed before it |
 | `e2e-connections` | Google's card, a connection restarted |
 | `e2e-settings` | a duty's sandbox |

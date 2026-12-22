@@ -246,12 +246,31 @@ export function actionsOf(n) {
 
 // ---- the card's address -------------------------------------------------------------------
 
+/**
+ * The cards that are one person's: they wait in their terminal, their work is held back, or they asked the question.
+ * A waiting or a held card names them in its id; a question's asker is in the office's state (`questions`, of GET /api/state).
+ */
+export function needsOf(personId, needs, questions) {
+  const who = str(personId), asked = Array.isArray(questions) ? questions : [];
+  if (!who || !Array.isArray(needs)) return [];
+  return needs.filter((n) => {
+    if (!n || typeof n !== "object") return false;
+    const id = str(n.id).slice(0, 400);
+    if (n.kind === "waiting") return waiterOf(n).id === who;
+    if (n.kind === "held") return id.split(":")[1] === who;
+    if (n.kind === "question") return asked.some((q) => q && typeof q.id === "string" && `question:${q.id}` === id && q.employeeId === who);
+    return false;
+  });
+}
+
 const AT = "#needs/";
 /** The card's address in the page: the part after the page's own. Null for an id that cannot be written in one. */
 export function linkOf(id) {
   if (typeof id !== "string" || !id) return null;
   try { return AT + encodeURIComponent(id); } catch { return null; }
 }
+/** Whether an address means to name a card (something follows #needs/), readable or not: one that names none is said not to be found. */
+export const namesCard = (hash) => { const h = str(hash).slice(0, AT.length + 1); return h.length > AT.length - (h.startsWith("#") ? 0 : 1) && (h.startsWith(AT) || h.startsWith(AT.slice(1))); };
 /** The id of the card an address names, or null: not a card's address, or one that is broken. */
 export function idOf(hash) {
   const h = str(hash), from = h.startsWith(AT) ? AT.length : h.startsWith(AT.slice(1)) ? AT.length - 1 : -1;

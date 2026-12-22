@@ -25,9 +25,9 @@ function Part({ name, at, views, ...given }) {
   return html`<${Boundary} what=${TITLES[name]} at=${at}>${View ? html`<${View} ...${given} />` : html`<${NotYet} what=${TITLES[name]} at=${at} />`}<//>`;
 }
 /** A person's panel: their conversation once that is written again (in a boundary of its own: broken, it alone says so), else that it is not yet. */
-function Panel({ person, views, jump, mark }) {
+function Panel({ person, views, jump, mark, office, now, toNeed }) {
   const View = MOVED.includes("talk") ? views.talk : null, what = `${person.name} 的${View ? PARTS.talk : "面板"}`;
-  return html`<${Boundary} key=${person.id} what=${what} at="board">${View ? html`<${View} person=${person} at="board" jump=${jump} mark=${mark} />` : html`<div class="col-body"><${NotYet} what=${what} at="board" /></div>`}<//>`;
+  return html`<${Boundary} key=${person.id} what=${what} at="board">${View ? html`<${View} person=${person} at="board" jump=${jump} mark=${mark} office=${office} now=${now} toNeed=${toNeed} />` : html`<div class="col-body"><${NotYet} what=${what} at="board" /></div>`}<//>`;
 }
 /** The platforms' badges, named: beside 工作中's title. */
 const Legend = () => html`<div class="legend">${["claude", "agy", "pi"].map((pf) => html`<span key=${pf}><span class=${`pf pf-${pf}`}>${PLATFORMS[pf].mark}</span>${PLATFORMS[pf].name}</span>`)}</div>`;
@@ -42,7 +42,7 @@ const Legend = () => html`<div class="legend">${["claude", "agy", "pi"].map((pf)
  */
 export function Shell({ tab, at, wide, phone, office, board = null, person = null, mark = null, now, two, on, views = {} }) {
   const shown = shownTab(tab, wide), place = shown === tab && at ? at : shown;
-  const given = { office, board, now, phone, on };
+  const given = { office, board, now, phone, on, hash: at };
   return html`<div class="page">
     <${TwoBar} two=${two} on=${on} at=${place} />
     <div class="app" data-tab=${shown}>
@@ -61,7 +61,7 @@ export function Shell({ tab, at, wide, phone, office, board = null, person = nul
       </section>
       <section class=${`col focus${person && !wide ? " open" : ""}`} aria-label="詳情">
         ${person ? html`<div class="who-head plain"><div class="nm"><span>${person.name}</span></div><button type="button" class="btn sm" onClick=${on.closePerson}>關閉</button></div>
-          <${Panel} person=${person} views=${views} jump=${on.jump} mark=${mark && mark.who === person.id ? mark : null} />`
+          <${Panel} person=${person} views=${views} jump=${on.jump} mark=${mark && mark.who === person.id ? mark : null} office=${office} now=${now} toNeed=${on.toNeed} />`
         : wide ? html`<div class="who-head plain"><div class="nm"><span>前台</span></div><div class="meta">你和前台、各負責人</div></div>
           <div class="col-body"><${Part} name="chat" at="chat" views=${views} ...${given} /></div>` : null}
       </section>

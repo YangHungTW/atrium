@@ -8,7 +8,7 @@
 // need-store.js's. A box's content is the browser's, never React's: drawn again, the card keeps its
 // nodes, so a word being picked in an input method and a selection are not touched.
 import { html, useEffect, useRef, useState } from "./lib.js";
-import { gated, decides, shapeOf, actionsOf, waiterOf, textOf, titleOf, line, NAME_MAX } from "./need-model.js";
+import { gated, decides, shapeOf, actionsOf, waiterOf, textOf, titleOf, linkOf, line, NAME_MAX } from "./need-model.js";
 import { UNTOUCHED, GONE } from "./need-store.js";
 import { touchy } from "./keyboard.js";
 import { enterToSend } from "../ui/dom.js";
@@ -110,13 +110,21 @@ function Acts({ need: n, s, store, on = {} }) {
     ${shape === "plan" ? html`<p class="need-how" role="note">要換關卡請到舊畫面。<a href=${OLD_NEEDS}>到舊畫面的待辦</a></p>` : null}`;
 }
 
-/** `need`: one card of GET /api/needs. `now`: the time its clock is read at. `store`: need-store.js's, and `s` this card's state in it; without a store the card is only read. */
-export function NeedCard({ need: n, now, store = null, s = UNTOUCHED, on }) {
-  const [open, setOpen] = useState(false);
+/**
+ * `need`: one card of GET /api/needs. `now`: the time its clock is read at. `store`: need-store.js's, and `s` this card's state in it; without a store the card is only read.
+ * `current`: the address names this card: it is marked, its words are all shown, and it is brought into sight once (not again when the list is read).
+ */
+export function NeedCard({ need: n, now, store = null, s = UNTOUCHED, on, current = false }) {
+  const [open, setOpen] = useState(current), el = useRef(null), link = linkOf(n.id);
+  useEffect(() => {
+    if (!current) return;
+    setOpen(true);
+    el.current?.scrollIntoView({ block: "start" });
+  }, [current]);
   const kind = KIND[n.kind] ?? line(n.kind, 20), title = titleOf(n, now) || kind, office = line(n.office, NAME_MAX), since = waited(n.since, now);
   const text = textOf(n), short = shortOf(text), why = n.kind === "referral" ? whyWaited(n.why) : "";
-  return html`<article class=${`need ${decides(n) ? "n-decide" : "n-tell"}`} aria-label=${title}>
-    <div class="need-meta"><span class="chip">${kind}</span>${office ? html`<span class="need-office">${office}</span>` : null}${since ? html`<span class="need-since">${since}</span>` : null}</div>
+  return html`<article ref=${el} class=${`need ${decides(n) ? "n-decide" : "n-tell"}${current ? " current" : ""}`} aria-label=${title} aria-current=${current ? "true" : null}>
+    <div class="need-meta"><span class="chip">${kind}</span>${office ? html`<span class="need-office">${office}</span>` : null}${since ? html`<span class="need-since">${since}</span>` : null}${link ? html`<a class="need-link" href=${link} aria-label="這張卡的網址" title="這張卡的網址">#</a>` : null}</div>
     <h3 class="need-title">${title}</h3>
     ${text ? html`<div class="need-text">${open ? text : short}</div>` : null}
     ${short !== text ? html`<button type="button" class="btn sm need-more" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}>${open ? "收起" : "看全部"}</button>` : null}

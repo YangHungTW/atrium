@@ -7,6 +7,7 @@
 // box: one line says where to answer, the old page.
 import { html, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "./lib.js";
 import { MOVED, PARTS, oldPage } from "./place.js";
+import { needsOf, titleOf, linkOf } from "./need-model.js";
 import { Boundary } from "./boundary.js";
 import { TalkItem, timeOf } from "./talk-item.js";
 import { TalkEntry, TalkLinked } from "./talk-card.js";
@@ -44,7 +45,7 @@ function Summary({ summary, name }) {
  * With "links" in MOVED: `on.jump(id, ref, name)` a card's way to its message where it arrived; `mark`: { item } the item come to
  * from another's card (item undefined: the hub knows whose conversation, not which item), which is set apart and said to be it.
  */
-export function TalkView({ person, talk, on = {}, at = "board", box, scrolled, say = {}, mark = null }) {
+export function TalkView({ person, talk, on = {}, at = "board", box, scrolled, say = {}, mark = null, waits = [] }) {
   const name = person.name, old = html`<a class="btn" href=${oldPage(at)}>開舊畫面的這一頁</a>`;
   const rows = say.rows ?? NOTHING_SAID.rows, speaks = MOVED.includes("say"), Each = MOVED.includes("cards") ? TalkEntry : TalkItem;
   const links = MOVED.includes("cards") && MOVED.includes("links"), Linked = TalkLinked;
@@ -53,7 +54,10 @@ export function TalkView({ person, talk, on = {}, at = "board", box, scrolled, s
     ? html`<${Linked} key=${item.id} item=${item} name=${name} parts=${partsOf(item.id)} open=${on.part} jump=${on.jump} link=${talk.parts[partKey(item.id, LINK)]} />`
     : html`<${Each} key=${item.id} item=${item} name=${name} parts=${partsOf(item.id)} open=${on.part} />`);
   const partsOf = (id) => ({ text: talk.parts[partKey(id, "text")], note: talk.parts[partKey(id, "note")], result: talk.parts[partKey(id, "result")] });
-  return html`<div class="talk-box" ref=${box} onScroll=${scrolled}><div class="talk" role="log" aria-label=${`${name} 的對話`}>
+  return html`${waits.length ? html`<nav class="talk-needs" aria-label=${`${name} 有 ${waits.length} 件事等你`}>
+    <b>${name} 有 ${waits.length} 件事等你</b>${waits.map((w) => html`<a key=${w.id} href=${w.href} onClick=${on.toNeed}>${w.title}</a>`)}
+  </nav>` : null}
+  <div class="talk-box" ref=${box} onScroll=${scrolled}><div class="talk" role="log" aria-label=${`${name} 的對話`}>
     ${talk.signIn ? html`<div class="banner" role="alert">這個瀏覽器還沒有登入，讀不到對話。<a href="/login?next=%2Fapp2">去登入</a>，登入後回到這一頁按<button type="button" class="btn sm" onClick=${on.retry}>再試一次</button></div>` : null}
     ${talk.error && !talk.signIn ? html`<div class="banner" role="status">${talk.error}：連上後會自己更新。</div>` : null}
     ${talk.gone ? html`<div class="talk-none" role="group" aria-label="讀不到對話"><b>讀不到對話</b><span>Atrium 回答讀不到 ${name} 的對話：${name} 已經不在辦公室，或 Atrium 更新後還沒有重開。</span>${old}</div>` : null}
@@ -80,7 +84,10 @@ const NEAR = 48;
 /** What the conversation as read has in it, as say-store.js looks through it: its items, or the turns of what the hub kept. */
 const listOf = (talk) => (talk.source === "claude" ? talk.items : talk.source === "none" ? ofTurns(talk.summary?.turns) : null);
 /** The panel of the person with the hub behind it: read while it is open, scrolled as said above, and spoken to from the box under it. */
-export function Talk({ person, at, jump, mark = null }) {
+/** The cards of 待辦 that are this person's, each as its title and its address: the row above their conversation leads to them (the cards are not drawn again here). */
+export const waitsOf = (person, office, now) => needsOf(person?.id, office?.needs, office?.state?.questions).map((n) => ({ id: n.id, title: titleOf(n, now) || "待辦", href: linkOf(n.id) })).filter((w) => w.href);
+
+export function Talk({ person, at, jump, mark = null, office = null, now = 0, toNeed }) {
   const [talk, store] = useTalk(person.id);
   const sayStore = useMemo(() => new SayStore(globalThis, person.id, { name: person.name }), [person.id]);
   const said = useSyncExternalStore(sayStore.subscribe, sayStore.snapshot, sayStore.snapshot);
@@ -135,5 +142,5 @@ export function Talk({ person, at, jump, mark = null }) {
     vv.addEventListener("resize", keep);
     return () => vv.removeEventListener("resize", keep);
   }, []);
-  return html`<${TalkView} person=${person} talk=${talk} on=${{ part, retry, jump: go }} at=${at} box=${box} scrolled=${scrolled} say=${{ rows: said.rows, on: sayOn, give }} mark=${mark} />`;
+  return html`<${TalkView} person=${person} talk=${talk} on=${{ part, retry, jump: go, toNeed }} waits=${MOVED.includes("needs") ? waitsOf(person, office, now) : []} at=${at} box=${box} scrolled=${scrolled} say=${{ rows: said.rows, on: sayOn, give }} mark=${mark} />`;
 }
