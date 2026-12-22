@@ -62,7 +62,7 @@ There is one file for each part of the page:
 | `e2e-desk` | the front desk's box: Enter, an input method, a phone; what waits on you, added for the desk and shown nowhere; an answer to a question, refused from another office, and its card |
 | `e2e-person` | a person's view: the live terminal |
 | `e2e-needs` | 待辦: selecting a card's text, a refused command's card |
-| `e2e-todo` | 待辦 on `/app2` only: answering on a card (a question, a plan, a hand-over, a stuck plan), putting one aside, words half written and a selection while the list is read again, a card dealt with elsewhere, a phone; a card's own address (`#needs/<its id>`), one that names no card, and the row in a person's panel that leads to their cards |
+| `e2e-todo` | 待辦 on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `needs` is not in `MOVED`): its two parts and their numbers, every card a real hub makes with what can be pressed on it, a card decided on the old page saying so; answering on a card (a question, a plan, a hand-over, a stuck plan), putting one aside, 知道了 and 看過了, words half written and a selection while the list is read again, a card dealt with elsewhere, a phone; a card's own address (`#needs/<its id>`), one that names no card, and the row in a person's panel that leads to their cards |
 | `e2e-plan` | a plan that clashes with what landed before it |
 | `e2e-connections` | Google's card, a connection restarted |
 | `e2e-settings` | a duty's sandbox |
@@ -92,9 +92,9 @@ node --test test/web-shell.test.ts test/web-board.test.ts test/web-talk.test.ts 
   nothing, and with `ATRIUM_E2E_PAGE=/app2` the test is **skipped** and says
   「這一塊還沒搬到新畫面」 with the part's name, so nothing passes there without having looked.
   A part is moved by adding its tab to `MOVED` (`src/hub/web/place.js`): its tests then run there.
-  待辦 is moved to be read (its two parts, 要你決定 and 讓你知道, and the numbers that count the first);
-  a card's buttons are not all there yet, so a test that presses one names what it needs besides
-  (`moved(t, "needs", "gates")`: `gates` is allowing what was refused and landing, see `PARTS`).
+  待辦 is moved (its two parts, 要你決定 and 讓你知道, the numbers that count the first, and answering
+  on a card); the buttons that allow what was refused and that land are not there yet, so a test that
+  presses one of those names what it needs besides (`moved(t, "needs", "gates")`, see `PARTS`).
 
 - `ATRIUM_E2E_PAGE` is the path of the page the tests open on their hub (default `/app`). They
   find things by what a person is told (a part's name, a button's words, the text), not by how
@@ -146,6 +146,24 @@ The office's page is being written again in React, a part at a time, beside the 
   `talk-store.js`; "talk" in `MOVED`), with the box that speaks to them under it (`say.js`,
   `say-store.js`, `keyboard.js`; "say" in `MOVED`): see below. Their terminal, and the button
   that stops them, are still the old page's ("person", not moved).
+- 待辦 is written again ("needs" in `MOVED`; `needs.js`, `need-card.js`, with `need-model.js` for
+  how a card is read and `need-store.js` for what a press does): two parts, 要你決定 (nothing goes on
+  until the user acts; only these are counted beside the page's name and on the tab) and 讓你知道.
+  A card is answered where it is, through `POST /api/needs/answer` and `/api/needs/dismiss` only:
+  a question, a plan (核准, 退回 with a reason), a stuck plan (取消計畫 takes two presses), a
+  hand-over between offices, a document, 略過 and 知道了. What is half written, and a selection,
+  outlive the list being read again. Every card has an address of its own (`/app2#needs/<its id,
+  encoded>`), and a person's panel lists what of theirs waits, each a link to its card. Not yet
+  ("gates", not moved): allowing what was refused, landing a plan or a branch, a pull request, and
+  changing a plan's gate; those cards say so and lead to `/app1#needs`.
+- A person's state is said in five ("states" in `MOVED`; `state.js`): 工作中 ◠, 等你 ?, 出問題 !,
+  待命 –, 離線 ×, each a sign of its own shape and a word, with a line in Chinese of what they are
+  at (their card's title while they wait; the office's English titles and the board's own words
+  put in the user's).
+- **Going back.** Each part is one name in `MOVED` (`src/hub/web/place.js`), and the page is read
+  from disk at every request, so taking a name out needs no restart: without `"states"` a person
+  is drawn as before, to the letter; without `"needs"` 待辦 says it is not moved yet and leads to
+  `/app1#needs` (the numbers stay). The whole page goes back with 回舊畫面 (`appPage` `"old"`).
 - The browser tests run on either page: `ATRIUM_E2E_PAGE=/app2` (see [Tests](#tests)).
 
 ### A person's whole conversation

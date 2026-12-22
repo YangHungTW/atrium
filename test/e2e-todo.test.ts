@@ -5,6 +5,15 @@
 // aside is as it was. Then the things that go wrong quietly: words half written and a selection while the list is read
 // again, a card dealt with elsewhere before the press, and a phone.
 // Things are found by what a person is told: a role and its name, a text. Never by how the page is written.
+//
+// Only /app2 has this 待辦: with ATRIUM_E2E_PAGE naming another page every test here is skipped and says so (the old page's
+// 待辦 is test/e2e-needs.test.ts), and so it is while "needs" is not among what is written again (place.js's MOVED).
+//
+// The cards a real hub makes here: a question, a plan to approve, a stuck plan, a plan done with nothing to land, a branch
+// left outside a plan, refused commands, an office with no project, a document to look at, a hand-over between offices.
+// Not made here, and tested only as samples drawn in node (test/web-needs.test.ts): someone waiting in their terminal
+// (waiting: it takes a live terminal), work held back by a limit (held), a pull request (pr: it takes GitHub), and the other
+// looks of a plan's and a branch's card (ready to land, gate outdated, a clash, being resolved or judged, failed).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { office, browser, signIn, go, hasRead, until, soon, frames, passes, readsAgain, noSideways, floorOf, rightOf, tabBar } from "./e2e.ts";
@@ -13,9 +22,17 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { focusOf } from "./e2e.ts";
 import { linkOf } from "../src/hub/web/need-model.js";
+import { PAGE } from "./e2e.ts";
+import { MOVED } from "../src/hub/web/place.js";
 
 type O = Awaited<ReturnType<typeof office>>;
 const NEW = "/app2";
+/** Whether these tests are for the page under test; when not, the test is skipped and says why. (No page named: they run, on /app2.) */
+function here(t: any) {
+  if (process.env.ATRIUM_E2E_PAGE && PAGE !== NEW) { t.skip(`只有新畫面（${NEW}）有這個待辦；ATRIUM_E2E_PAGE 是 ${PAGE}，舊畫面的待辦在 test/e2e-needs.test.ts`); return false; }
+  if (!MOVED.includes("needs")) { t.skip("待辦還沒搬到新畫面（place.js 的 MOVED 沒有 needs）"); return false; }
+  return true;
+}
 const ITEMS = (title: string) => [{ id: "t1", to: "Kai", title, body: `${title}.`, accept: ["做完了"] }];
 
 /** A page of its own, signed in, that keeps what goes wrong in it. `clock`: its timers are moved on by the test (passes), not waited for. */
@@ -77,6 +94,7 @@ function presses(page: any) {
 const toldTo = (o: O, id: string) => o.hub.snapshot().tasks.filter((t) => t.assigneeId === id).map((t) => `${t.title}\n${t.body}`).join("\n---\n");
 
 test("/app2 待辦, answering on the card (1440×900): an answer reaches who asked, a plan begins, a plan goes back with its reason, a hand-over is passed on or not with a reason, a stuck plan is cancelled at the second press; loaded again, none of them is there", async (t) => {
+  if (!here(t)) return;
   const b = await browser(t);
   if (!b) return;
   const { o, kai, ask, plan, refer, told, heard } = await team();
@@ -211,6 +229,7 @@ test("/app2 待辦, answering on the card (1440×900): an answer reaches who ask
 });
 
 test("/app2 待辦, putting a card aside (1440×900): 略過 asks once, and then the question still waits for its answer and the plan to be approved; the cards do not come back", async (t) => {
+  if (!here(t)) return;
   const b = await browser(t);
   if (!b) return;
   const { o, ask, plan } = await team();
@@ -247,6 +266,7 @@ test("/app2 待辦, putting a card aside (1440×900): 略過 asks once, and then
 });
 
 test("/app2 待辦, while the list is read again (1440×900): words half written, the box they are in, a selection and where the column is scrolled to are as they were after another card changed, after the list was read, and after the page's own beat", async (t) => {
+  if (!here(t)) return;
   const b = await browser(t);
   if (!b) return;
   const { o, nadia, ask, plan } = await team();
@@ -308,6 +328,7 @@ test("/app2 待辦, while the list is read again (1440×900): words half written
 });
 
 test("/app2 待辦, a card dealt with elsewhere before the press (1440×900): the card says 這張卡已經在別處處理掉了, has no button, nothing is sent again and nothing is logged as an error; read again, it is gone", async (t) => {
+  if (!here(t)) return;
   const b = await browser(t);
   if (!b) return;
   const { o, ask } = await team();
@@ -342,6 +363,7 @@ test("/app2 待辦, a card dealt with elsewhere before the press (1440×900): th
 });
 
 test("/app2 待辦 on a phone (390×844): every button is a finger's height, nothing scrolls sideways, Enter is a new line and the button sends; where nothing can be done here, why and where is said beside it", async (t) => {
+  if (!here(t)) return;
   const b = await browser(t);
   if (!b) return;
   const { o, ask, plan, told } = await team({ refused: true });
@@ -403,6 +425,7 @@ const inSight = (el: any) => el.evaluate((e: Element) => {
 });
 
 test("/app2 待辦, a card's own address (1440×900 and 390×844): opened directly, that card is in sight, marked and with all its words; the same after loading again; a document's card, whose id has a new line and slashes, there and back", async (t) => {
+  if (!here(t)) return;
   const b = await browser(t);
   if (!b) return;
   const { o, nadia, ask, plan } = await team();
@@ -453,6 +476,7 @@ test("/app2 待辦, a card's own address (1440×900 and 390×844): opened direct
 });
 
 test("/app2 待辦, an address that names no card (1440×900 and 390×844): an id that is not there, one dealt with, a broken encoding and a megabyte after # say so within a second, with the way to all cards; nothing breaks", async (t) => {
+  if (!here(t)) return;
   const b = await browser(t);
   if (!b) return;
   const { o, ask, plan } = await team();
@@ -501,6 +525,7 @@ test("/app2 待辦, an address that names no card (1440×900 and 390×844): an i
 });
 
 test("/app2, a person's panel (1440×900 and 390×844): above their conversation a row says how many things of theirs wait, each a link to its card; pressed, that card is the one marked; someone with none has no such row", async (t) => {
+  if (!here(t)) return;
   const b = await browser(t);
   if (!b) return;
   const { o, ask, plan } = await team();
@@ -558,5 +583,128 @@ test("/app2, a person's panel (1440×900 and 390×844): above their conversation
       // For the next width: the question answered is asked again.
       second = ask("連假前要不要上線？");
     }
+  } finally { await o.close(); }
+});
+
+// ---- the whole list: its two parts, and every card a real hub makes ---------------------------
+
+test("/app2 待辦, the list whole (1440×900 and 390×844): 要你決定 and 讓你知道 with how many each, the number beside the page's name counting the first only; each card a real hub makes with its kind and what can be pressed; one decided on the old page has a line saying so and no button that answers; 知道了 and 看過了 put a card away for good", async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, nadia, kai, ask, plan } = await team({ noKai: false, refused: true });
+  try {
+    // A plan done with nothing to land (it only tells), then one that is stuck, one to approve, a question, a document, an office that lost its project.
+    const empty = plan("看一下庫存");
+    o.hub.resolvePlan(empty.id, true);
+    o.hub.reportDone(kai.id, "看過了，不用改"); o.adapters[1].finish();
+    await until(() => o.hub.snapshot().plans.find((p) => p.id === empty.id)!.status === "done", "the plan is done");
+    const broken = plan("修測試", { verify: "echo two tests failed; exit 3" }), stuckNow = () => o.hub.snapshot().plans.find((p) => p.id === broken.id)!.status === "blocked";
+    o.hub.resolvePlan(broken.id, true);
+    o.hub.reportDone(kai.id, "fixed"); o.adapters[1].finish();
+    await until(() => stuckNow() || o.hub.snapshot().employees.find((e) => e.id === kai.id)!.status === "working", "Kai is asked to fix it");
+    if (!stuckNow()) { o.hub.reportDone(kai.id, "fixed, really"); o.adapters[1].finish(); }
+    await until(stuckNow, "the plan is stuck");
+    plan("每週盤點");
+    ask("清單要用哪一種格式？", ["CSV", "JSON"]);
+    mkdirSync(join(o.dir, "docs", "Shop"), { recursive: true });
+    writeFileSync(join(o.dir, "docs", "Shop", "checkout.html"), "<title>結帳流程</title><p>草稿</p>");
+    assert.match(o.hub.shareDoc(nadia.id, join(o.dir, "docs", "Shop", "checkout.html"), { review: true }), /waits for the user/);
+    mkdirSync(join(o.dir, "p", "depot"), { recursive: true });
+    const depot = o.hub.saveOffice({ name: "倉庫", projects: ["depot"] });
+    await o.hub.hire({ platform: "claude", role: "manager", name: "Mo", office: depot.id });
+    o.hub.saveOffice({ id: depot.id, projects: [] });
+    const kinds = () => needs(o.hub).map((n) => n.kind).sort().join(" ");
+    assert.equal(kinds(), "branch doc land plan question refused refused refused setup stuck", "what the hub has to show");
+
+    // What each card is: its kind's chip, the beginning of its title, and what can be pressed on it (看全部 and the card's own address apart).
+    const CARDS: [string, RegExp, string[]][] = [
+      ["提問", /^Nadia 問你：清單要用哪一種格式？/, ["CSV", "JSON", "用自己的話"]],
+      ["計畫", /^核准計畫：每週盤點/, ["核准", "退回", "略過", "到舊畫面的待辦"]],
+      ["卡住", /^計畫卡住：修測試/, ["取消計畫", "用自己的話"]],
+      ["分支", /^合併 Kai 的工作：/, ["到舊畫面處理"]],
+      ["被擋下", /^市場 被擋下：shell/, ["到舊畫面處理"]],
+      ["被擋下", /^市場 被擋下：curl, jq/, ["到舊畫面處理"]],
+      ["被擋下", /^市場 被擋下：讀取 reports/, ["到舊畫面處理"]],
+      ["設定", /^倉庫 還沒有專案/, ["去設定這間辦公室"]],
+      ["文件", /^Nadia 請你看文件：checkout\.html/, ["打開文件", "看過了"]],
+    ];
+    const TELLS: [string, RegExp, string[]][] = [["合併", /沒有改動要合併：看一下庫存/, ["知道了"]]];
+    for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+      const { ctx, page, errors } = await open(b, o, width, height, { phone });
+      try {
+        await go(page, `${o.url}${NEW}${phone ? "#needs" : ""}`);
+        await hasRead(page);
+        const decide = todo(page, phone).getByRole("region", { name: "要你決定" }), tell = todo(page, phone).getByRole("region", { name: "讓你知道" });
+        await decide.waitFor();
+        const head = (part: any) => part.innerText().then((x: string) => x.replace(/\s+/g, " ").trim().split(" ").slice(0, 2).join(" "));
+        await soon(async () => (await head(decide)) === "要你決定 9", () => `nine are the user's to decide`);
+        assert.deepEqual([await head(decide), await head(tell), await decide.getByRole("article").count(), await tell.getByRole("article").count()], ["要你決定 9", "讓你知道 1", 9, 1]);
+        // 要你決定 is above 讓你知道, and the number beside the page's name (and on the phone's tab) counts the first only.
+        assert.ok((await decide.boundingBox())!.y < (await tell.boundingBox())!.y);
+        if (phone) assert.equal(await tabBar(page).getByRole("button", { name: /^待辦/ }).innerText().then((x: string) => x.replace(/\s+/g, "")), "待辦9");
+        else assert.equal(await floorOf(page).getByText("9 等你").count(), 1);
+        for (const [part, cards] of [[decide, CARDS], [tell, TELLS]] as const) {
+          for (const [kind, title, pressed] of cards) {
+            const it = part.getByRole("article", { name: title });
+            assert.equal(await it.count(), 1, String(title));
+            assert.equal(await it.getByText(kind, { exact: true }).first().innerText(), kind, `${title}: its kind`);
+            const can = await it.locator("button, a").filter({ hasNotText: /^(看全部|收起|#)$/ }).allInnerTexts();
+            assert.deepEqual(can.map((x: string) => x.trim()), pressed, String(title));
+            assert.equal(await it.getByRole("link", { name: "這張卡的網址" }).count(), 1, `${title}: its own address`);
+          }
+        }
+        // Decided on the old page: a line says so, the way there is a link, and no button answers (看全部 only unfolds).
+        for (const title of [/^合併 Kai 的工作：/, /^市場 被擋下：shell/, /^市場 被擋下：curl, jq/, /^市場 被擋下：讀取 reports/]) {
+          const it = decide.getByRole("article", { name: title });
+          assert.equal(await it.getByRole("note").innerText(), "合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。");
+          assert.equal(await it.getByRole("link", { name: "到舊畫面處理" }).getAttribute("href"), "/app1#needs");
+          assert.deepEqual((await it.getByRole("button").allInnerTexts()).filter((x: string) => !/^(看全部|收起)$/.test(x.trim())), []);
+          assert.equal(await it.getByRole("textbox").count(), 0);
+        }
+        assert.equal(await decide.getByRole("article", { name: /^倉庫 還沒有專案/ }).getByRole("link", { name: "去設定這間辦公室" }).getAttribute("href"), "/app1#set");
+        // Every button a finger's height at this width, nothing sideways.
+        for (const box of await todo(page, phone).locator("button, a.btn").evaluateAll((all: Element[]) => all.map((e) => ({ what: e.textContent, h: Math.round(e.getBoundingClientRect().height) })))) assert.ok(box.h >= 44, JSON.stringify(box));
+        assert.ok(await noSideways(page));
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+
+    // 知道了 (what only tells: at once, no second press), 打開文件 and 看過了; loaded again, they are gone for good.
+    const { ctx, page, errors } = await open(b, o, 1440, 900);
+    try {
+      const sent = presses(page);
+      await go(page, `${o.url}${NEW}`);
+      await hasRead(page);
+      const told = card(page, /沒有改動要合併：看一下庫存/);
+      await told.getByRole("button", { name: "知道了" }).click();
+      await told.waitFor({ state: "detached" });
+      assert.deepEqual(sent.map((x) => [x.path, x.body, x.status]), [["/api/needs/dismiss", { id: `land:${empty.id}` }, 200]]);
+      assert.equal(await rightOf(page).getByRole("region", { name: "讓你知道" }).count(), 0, "a part with nothing in it is not drawn");
+      assert.equal(o.hub.snapshot().plans.find((p) => p.id === empty.id)!.status, "done", "the plan is as it was");
+      // The document opens in a tab of its own, at the address the office gave.
+      const doc = card(page, /^Nadia 請你看文件：checkout\.html/), docId = needs(o.hub).find((n) => n.kind === "doc")!.id;
+      const [tab] = await Promise.all([page.waitForEvent("popup"), doc.getByRole("button", { name: "打開文件" }).click()]);
+      await tab.waitForURL(/\/doc\/.+checkout\.html/);
+      assert.match(await tab.title(), /結帳流程/);
+      await tab.close();
+      // Opened, the office counts it as looked at: the card goes by itself when the list is read again (the page asks for that at once).
+      await doc.waitFor({ state: "detached" });
+      assert.ok(!waits(o).includes(docId), "the office no longer waits for it");
+      assert.equal(sent.length, 1, "opening it answered nothing");
+      // 看過了 on another document, not opened.
+      writeFileSync(join(o.dir, "docs", "Shop", "returns.html"), "<title>退貨流程</title>");
+      await readsAgain(page, () => { assert.match(o.hub.shareDoc(nadia.id, join(o.dir, "docs", "Shop", "returns.html"), { review: true }), /waits for the user/); }, "needs");
+      const other = card(page, /^Nadia 請你看文件：returns\.html/), otherId = needs(o.hub).find((n) => n.kind === "doc")!.id;
+      await other.getByRole("button", { name: "看過了" }).click();
+      await other.waitFor({ state: "detached" });
+      assert.deepEqual([sent[1].path, sent[1].body, sent[1].status], ["/api/needs/answer", { id: otherId, text: "seen" }, 200]);
+      await page.reload();
+      await hasRead(page);
+      await card(page, /^核准計畫：每週盤點/).waitFor();
+      assert.equal(await rightOf(page).getByRole("article", { name: /沒有改動要合併|請你看文件/ }).count(), 0);
+      assert.equal(kinds(), "branch plan question refused refused refused setup stuck");
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
   } finally { await o.close(); }
 });
