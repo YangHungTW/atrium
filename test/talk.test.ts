@@ -86,9 +86,9 @@ test("what the user says to someone is kept as the user's, and the answer is for
 test("times only go up, long words are cut, and the oldest are dropped", async () => {
   const { hub, adapters } = makeHub();
   await hub.hire({ platform: "codex", cwd: "/tmp", role: "manager" });
-  for (let i = 0; i < 310; i++) adapters[0].says(`line ${i}`);
+  for (let i = 0; i < 5010; i++) adapters[0].says(`line ${i}`);
   const all = said(hub);
-  assert.equal(all.length, 300);
+  assert.equal(all.length, 5000);
   assert.equal(all[0].text, "line 10");
   assert.ok(all.every((s, i) => i === 0 || s.at > all[i - 1].at), "each one later than the one before, even within a millisecond");
 
