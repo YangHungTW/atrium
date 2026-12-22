@@ -25,7 +25,7 @@ export function tagOf(tag) {
   return t === "lead" ? "負責人" : t.replace(/^檢查(?= #\d)/, "驗收");
 }
 
-// The office's English titles of what it gives someone to do (src/hub/hub.ts), each with how it is said. What follows the title's own words is somebody's and stays as it is.
+// The office's English titles of what it gives someone to do (src/hub/hub.ts, src/engines/builtin.ts), each with how it is said. What follows the title's own words is somebody's and stays as it is.
 const TITLES = [
   [/^Report from (.+?): /, (m) => `${m[1]} 的回報：`], [/^Report from (.+)$/, (m) => `${m[1]} 的回報`],
   [/^Question from (.+)$/, (m) => `${m[1]} 的提問`],
@@ -40,9 +40,12 @@ const TITLES = [
   [/^Briefing$/, () => "到職說明"],
   [/^Handover$/, () => "交接"],
   [/^Plan "(.*)" rejected$/, (m) => `計畫「${m[1]}」被退回`],
+  [/^Plan "(.*)" cancelled$/, (m) => `計畫「${m[1]}」已取消`],
   [/^Plan stuck: /, () => "計畫卡住："],
+  [/^Plan finished: /, () => "計畫做完了："],
   [/^About the stuck plan /, () => "關於卡住的計畫 "],
   [/^About /, () => "關於 "],
+  [/^Not passed on to the other office$/, () => "沒有轉交給另一間辦公室"],
   [/^Not passed on to /, () => "沒有轉交給 "],
 ];
 /** What someone is at, in one line: an English title of the office's in Chinese, the board's own words in the glossary's, anything else as it is. */

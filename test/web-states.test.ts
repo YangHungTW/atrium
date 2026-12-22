@@ -13,6 +13,7 @@ import { Person, Face, STATE } from "../src/hub/web/person.js";
 import { STATES, LONG_FREE, stateOf, sayOf, tagOf, freeFor } from "../src/hub/web/state.js";
 import { MOVED, PARTS, onTheFloor } from "../src/hub/web/place.js";
 import { NOTHING } from "../src/hub/web/office.js";
+import { OWN, officeTitles } from "./office-titles.ts";
 
 const NOW = 1_800_000_000_000, MIN = 60_000;
 const emp = (name: string, status: string, more: object = {}) => ({ id: name.toLowerCase(), name, role: "worker", officeId: "o1", platform: "claude", status, seed: name, updatedAt: NOW - 3 * MIN, ...more });
@@ -115,15 +116,28 @@ test("the board's and the office's words in the user's: lead, 檢查 #n, the off
     ["Briefing", "到職說明"],
     ["Handover", "交接"],
     ['Plan "把盤點做成每週例行" rejected', "計畫「把盤點做成每週例行」被退回"],
+    ['Plan "把盤點做成每週例行" cancelled', "計畫「把盤點做成每週例行」已取消"],
     ["Plan stuck: 修測試", "計畫卡住：修測試"],
+    ["Plan finished: 看一下庫存", "計畫做完了：看一下庫存"],
     ["About the stuck plan 修測試: 再跑一次", "關於卡住的計畫 修測試: 再跑一次"],
     ["About checkout.html", "關於 checkout.html"],
-    ["Not passed on to Shop: 鑰匙不外借", "沒有轉交給 Shop: 鑰匙不外借"],
+    ["Not passed on to Shop", "沒有轉交給 Shop"],
+    ["Not passed on to the other office", "沒有轉交給另一間辦公室"],
     ["檢查、整合交出的工作", "驗證、整合交出的工作"],
   ];
   for (const [from, to] of titles) assert.equal(sayOf(from), to, from);
-  // None of the office's titles is left beginning in English.
-  for (const [, to] of titles) assert.doesNotMatch(to, /^(Report|Question|Message|Meeting|Routine|Answer|Reply|Review|Fix|Briefing|Handover|Plan|About|Not passed)\b/);
+  // Every title the office writes, as its source has it (test/office-titles.ts reads them out of it, so one added there is asked here):
+  // said in Chinese, with nothing of its English left, and somebody's own words in it kept.
+  const written = officeTitles();
+  assert.ok(written.length >= 20, `the office's titles were found in its source: ${written.length}`);
+  for (const { sample, start, at } of written) {
+    const said = sayOf(sample);
+    assert.ok(start, `${at}: ${sample}`);
+    assert.doesNotMatch(said, /[A-Za-z]{2,}/, `${at}: "${sample}" is said "${said}"`);
+    assert.equal(said.split(OWN).length, sample.split(OWN).length, `${at}: what is somebody's own is kept in "${said}"`);
+  }
+  // The table above is those very titles: each of its English ones begins as one the source has.
+  for (const [from] of titles) if (/^[A-Z]/.test(from)) assert.ok(written.some((w) => from.startsWith(w.start)), from);
   // What is somebody's own stays as written: a task's title, a terminal's, English or not; one line, not without end.
   for (const own of ["盤點庫存", "Fix the login page", "Reporting dashboard", "Planning", "Meetings with Kai", "跑驗收指令", "跑關卡：npm test", "About"]) assert.equal(sayOf(own), own);
   assert.deepEqual([sayOf(""), sayOf(null), sayOf(undefined), sayOf(5), sayOf("a\nb"), sayOf("x".repeat(5000)).length <= 201], ["", "", "", "", "a b", true]);

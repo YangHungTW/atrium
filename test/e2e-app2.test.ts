@@ -2,6 +2,9 @@
 // other browser tests, by what a person is told (test/e2e.ts): the frame carries the old page's names.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { officeTitles } from "./office-titles.ts";
+/** How each of the office's English titles begins, the longest first. */
+const STARTS = [...new Set(officeTitles().map((x) => x.start))].sort((a, b) => b.length - a.length);
 import { office, browser, signIn, go, hasRead, noSideways, sideBar, tabBar, floorOf, focusOf, rightOf } from "./e2e.ts";
 
 const WIDTHS = [[1440, 900, false], [390, 844, true]] as const;
@@ -338,8 +341,11 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           await floorOf(page).getByRole("button", { name: /Sora/ }).waitFor();
           const [was, now] = [await people(old), await people(page)];
           // The same people, faces and badges as the old page. How a state is said is this page's own since "states" (test/web-states.test.ts): a sign and a word, and the glossary's words for the board's.
-          const who = (all: typeof now) => all.map((x) => ({ name: /Sora|Mio|Nova\d+/.exec(x.says)?.[0], face: x.face, badge: x.badge }));
-          assert.deepEqual(who(now), who(was), "the same people as the old page");
+          // Put back in the old page's words, each person reads on this page as on the old one, to the letter: the state the face says, all the card says, the face, the badge.
+          const asOld = (x: string) => x.replace(/ 負責人( |$)/, " lead$1").replace(/ – 待命/g, " 待命").replace("◠ 工作中 m:ss 盤點庫存", "m:ss › 盤點庫存");
+          const likeOld = (all: typeof now) => all.map((x) => ({ ...x, says: asOld(x.says) }));
+          assert.notDeepEqual(now, was);
+          assert.deepEqual(likeOld(now), was, "the same people as the old page");
           assert.deepEqual(was.find((x) => x.says.includes("Mio")), { state: "待命", says: "C Mio lead 待命", face: true, badge: "C" }, "the old page is as it was");
           assert.ok(now.length >= 2 && now.every((x) => x.face), JSON.stringify(now));
           assert.deepEqual(now.find((x) => x.says.includes("Sora")), { state: "工作中", says: "C Sora 開發 · 臨時 ◠ 工作中 m:ss 盤點庫存", face: true, badge: "C" });
@@ -347,7 +353,6 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           // The rest of the floor too: the rooms, their names and what they say (and wide, the title with how many work and the platforms).
           const floorText = (p: any) => floorOf(p).innerText().then((x: string) => x.replace(/\d+:\d\d/g, "m:ss").replace(/\s+/g, " ").trim());
           // The rest is the old page's to the letter: with this page's own words for the people put back to the old page's, the two floors read the same.
-          const asOld = (x: string) => x.replace("Mio 負責人", "Mio lead").replace(/ – 待命/g, " 待命").replace("◠ 工作中 m:ss 盤點庫存", "m:ss › 盤點庫存");
           assert.notEqual(await floorText(page), await floorText(old));
           assert.equal(asOld(await floorText(page)), await floorText(old));
           if (!phone) assert.match(await floorText(page), /^工作中 LIVE 1 運作 1 等你 C ?Claude Code G ?Antigravity π ?Pi /);
@@ -384,7 +389,7 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           // And the old page, loaded again, says the same of the new state.
           await old.reload(); await hasRead(old);
           await floorOf(old).getByRole("button", { name: new RegExp(name) }).waitFor();
-          assert.deepEqual(who(await people(page)), who(await people(old)));
+          assert.deepEqual(likeOld(await people(page)), await people(old));
           assert.equal((await people(page)).length, now.length + 1);
 
           // A person pressed: their conversation (test/e2e-talk.test.ts), and under it, in sight, the button that speaks to them (test/e2e-say.test.ts); closed, the floor is as it was.
@@ -425,7 +430,7 @@ test("/app2's 工作中, a person's state (1440 and 390): five states each said 
             set(lena.id, { status: "working", currentTaskId: "t-lena" }); set(wim.id, { status: "working", currentTaskId: "t-wim" }); set(kai.id, { status: "working", currentTaskId: "t-kai" });
             set(mika.id, { status: "waiting", currentTaskId: "t-mika" }); set(erin.id, { status: "error" }); set(otto.id, { status: "offline" }); set(vera.id, { status: "idle", currentTaskId: "t-vera" });
             const task = (id: string, title: string, who: string, more: object = {}) => ({ id, title, status: "running", assigneeId: who, officeId: shop.id, createdAt: at - 65_000, updatedAt: at - 65_000, ...more });
-            state.tasks.push(task("t-lena", "Report from Wim: 盤點腳本", lena.id), task("t-wim", "Message from Lena", wim.id), task("t-kai", "看一遍盤點腳本", kai.id, { planId: "p-x", itemId: "i2" }), task("t-mika", "Question from Kai", mika.id), task("t-vera", "寫週報", vera.id));
+            state.tasks.push(task("t-lena", "Plan finished: 看一下庫存", lena.id), task("t-wim", "Message from Lena", wim.id), task("t-kai", "看一遍盤點腳本", kai.id, { planId: "p-x", itemId: "i2" }), task("t-mika", "Question from Kai", mika.id), task("t-vera", "寫週報", vera.id));
             state.plans.push({ id: "p-x", officeId: shop.id, title: "每週盤點", status: "running", updatedAt: at, items: [{ id: "i1", to: "Wim", kind: "work", status: "done" }, { id: "i2", to: "Kai", kind: "check", status: "running", taskId: "t-kai" }] });
             await r.fulfill({ response: res, json: state });
           });
@@ -444,7 +449,7 @@ test("/app2's 工作中, a person's state (1440 and 390): five states each said 
             said[says.split(" ")[0]] = { face: await one.getByRole("img").getAttribute("aria-label"), says };
           }
           assert.deepEqual(said, {
-            Lena: { face: "工作中", says: "Lena 負責人 ◠ 工作中 m:ss Wim 的回報：盤點腳本" },
+            Lena: { face: "工作中", says: "Lena 負責人 ◠ 工作中 m:ss 計畫做完了：看一下庫存" },
             Mika: { face: "等你", says: "Mika 開發 · 臨時 ? 等你 m:ss Mika 等你選：要執行 npm test 嗎？" },
             Erin: { face: "出問題", says: "Erin ! 出問題 終端機出錯停住了。點開看對話，或到舊畫面重新啟動。" },
             Hugo: { face: "出問題", says: "Hugo ! 出問題 Hugo 的工作還沒開始：同時最多 6 位在工作" },
@@ -459,7 +464,9 @@ test("/app2's 工作中, a person's state (1440 and 390): five states each said 
           for (const text of [floor, phone ? "" : await page.locator("body").innerText()]) {
             assert.doesNotMatch(text, /\blead\b/i);
             assert.doesNotMatch(text, /檢查 #|測試中/);
-            assert.doesNotMatch(text, /(^|[\s›])(Report from|Question from|Message from|Meeting|Meeting results|Routine|Answer from|Reply from|Review|Fix|Briefing|Handover|Plan "|About|Not passed on to)\b/m);
+            // No title of the office's own is left in English: how each begins is read out of the office's source (test/office-titles.ts).
+            assert.ok(STARTS.length >= 15, STARTS.join(" | "));
+            assert.doesNotMatch(text, new RegExp(`(^|[\\s›])(${STARTS.join("|")})(?![A-Za-z])`, "m"));
           }
           // The sign is for the eye: each state's is another character, and it is not read out (the word is).
           const signs = await floorOf(page).locator(".st-sign").evaluateAll((all: Element[]) => all.map((e) => [e.textContent, e.getAttribute("aria-hidden"), getComputedStyle(e).animationName]));
