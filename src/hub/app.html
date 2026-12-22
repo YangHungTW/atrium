@@ -115,6 +115,12 @@ textarea { resize: vertical; min-height: 40px; }
 .nowstrip { flex: none; margin: 8px 14px 0; border: 1px solid var(--line2); border-radius: 10px; background: var(--card); padding: 0 12px; font-size: 13px; } .nowstrip summary { cursor: pointer; padding: 8px 0; font-weight: 600; } .nowstrip summary .dim { font-weight: 400; color: var(--muted); }
 .nowline { width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); color: inherit; font: inherit; cursor: pointer; } .nowline.on b { color: var(--accent, #5eead4); } .nowstrip summary .linkbtn { margin-left: 8px; }
 .nowline { display: grid; grid-template-columns: minmax(4em, auto) minmax(0, 1fr); gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); } .nowline b { font-weight: 600; } .nowline span { color: var(--muted); overflow-wrap: anywhere; } .nowline.waits span { color: var(--wait); }
+/* o9. 現況's lines are buttons right over the conversation: some room between them and it, so a finger on the conversation's top does not press one.
+   And while one office's conversation is all that is drawn, a row over the conversation says so, with the way back a finger high. */
+.nowstrip { margin-bottom: 12px; }
+.onlyone { flex: none; margin: 0 14px 8px; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 12px; border: 1px solid var(--wait); border-radius: 10px; background: var(--card); font-size: 13px; font-weight: 600; }
+.onlyone span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .onlyone button.btn.sm { flex: none; min-height: 44px; height: auto; }
+.kb-open .onlyone { display: none; }
 .owed { border: 1px solid var(--wait-line); background: var(--wait-card); border-radius: 12px; padding: 4px 8px 8px; margin: 8px 0 10px; } .owed-h { font: 600 12px var(--mono); color: var(--wait); padding: 6px 4px; display: flex; gap: 8px; align-items: center; letter-spacing: .06em; }
 .owed-h b { background: var(--wait); color: var(--bg); border-radius: 999px; padding: 0 7px; font-size: 11px; } .owedrow { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; } .owedrow + .owedrow { border-top: 1px solid var(--wait-line); padding-top: 4px; } .owedrow .report { border-bottom: 0; } .owedrow > .btn { align-self: flex-end; }
 .conn.owed { border-color: var(--wait-line); background: var(--wait-card); } .conn.owed h3 { color: var(--wait); }
@@ -1354,6 +1360,8 @@ function viewChat(f, onFloor = false) {
     onFloor ? null
       : h("div", { class: "who-head plain" }, h("div", { class: "nm" }, h("span", {}, "前台")), h("div", { class: "btns" }, closeBtn()), h("div", { class: "meta" }, "你和前台、各 lead")),
     nowStrip(f),
+    // o9. One office's conversation only: said over the conversation, not only in 現況's small words; 看全部 is the whole of it again.
+    officeName ? h("div", { class: "onlyone", role: "status" }, h("span", {}, `只看 ${officeName} 的對話，其他的沒有顯示`), h("button", { class: "btn sm", type: "button", onclick: () => { f.office = null; render(); } }, "看全部")) : null,
     h("div", { class: "chat", id: "chatlist", role: "group", "aria-label": "和前台的對話" }, msgs,
       h("div", { class: "tolatest", hidden: true }, h("button", { class: "btn sm", type: "button", onclick: (e) => { const list = e.currentTarget.closest(".chat"); list.scrollTop = list.scrollHeight; showLatest(list); } }, "↓ 最新")),
       h("div", { class: "tonews", hidden: true }, h("button", { class: "btn sm", type: "button", onclick: (e) => toNews(e.currentTarget.closest(".chat")) }))),

@@ -363,7 +363,8 @@ test("the conversation read further up stays where it is when the keyboard opens
 });
 
 test("the conversation starts with where every project stands, from the office's own state; a question's answers stand one to a row on its card", () => {
-  assert.match(APP, /nowStrip\(f\),\n    h\("div", \{ class: "chat", id: "chatlist", role: "group", "aria-label": "和前台的對話" \}, msgs,\n      h\("div", \{ class: "tolatest", hidden: true \}, h\("button", /);
+  // (o9: between 現況 and the conversation there is now the row that says only one office's conversation is drawn; see its own test.)
+  assert.match(APP, /nowStrip\(f\),\n    \/\/ o9\.[^\n]*\n    officeName \? h\("div", \{ class: "onlyone", role: "status" \}[^\n]* : null,\n    h\("div", \{ class: "chat", id: "chatlist", role: "group", "aria-label": "和前台的對話" \}, msgs,\n      h\("div", \{ class: "tolatest", hidden: true \}, h\("button", /);
   assert.match(APP, /const PLAN_NOW = \{ proposed: "計畫等你核准", gating: "跑關卡（測試）中", blocked: "計畫卡住了" \};/);
   assert.match(APP, /stacked = n\.kind === "question" \|\| n\.kind === "waiting"/);
   assert.match(APP, /\.composer:focus-within textarea \{ max-height: 84px;/, "typing keeps the box small, the conversation in sight");
@@ -887,4 +888,13 @@ test("/app: a row over the conversation's lower left says an earlier request has
   assert.match(APP, /  showLatest\(list\);\n  showNews\(list\);\n  return rests \? list\.scrollTop : NaN;/);
   assert.match(APP, /if \(e\.target\?\.classList\?\.contains\("chat"\)\) \{ showLatest\(e\.target\); showNews\(e\.target\); \}/);
   assert.match(APP, /\.chat > \.tonews \.btn \{ position: absolute; left: 0; bottom: 8px; min-height: 44px;/, "a finger high, at the other corner from 最新");
+});
+
+// ---- o9: one office's conversation only ----
+test("/app: while one office's conversation is all that is drawn, a row over the conversation says so with 看全部 a finger high; 現況's lines stand off the conversation", () => {
+  assert.match(APP, /officeName \? h\("div", \{ class: "onlyone", role: "status" \}, h\("span", \{\}, `只看 \$\{officeName\} 的對話，其他的沒有顯示`\), h\("button", \{ class: "btn sm", type: "button", onclick: \(\) => \{ f\.office = null; render\(\); \} \}, "看全部"\)\) : null,\n    h\("div", \{ class: "chat", id: "chatlist"/, "between 現況 and the conversation");
+  assert.match(APP, /\.onlyone button\.btn\.sm \{ flex: none; min-height: 44px; height: auto; \}/);
+  assert.match(APP, /\n\.nowstrip \{ margin-bottom: 12px; \}\n/);
+  // 現況's lines are still buttons: what they did is kept.
+  assert.match(APP, /const pick = \(id\) => \{ f\.office = f\.office === id \? null : id; render\(\); \};/);
 });

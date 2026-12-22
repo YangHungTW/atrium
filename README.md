@@ -196,7 +196,7 @@ The office's page is being written again in React, a part at a time, beside the 
 
 ### The old page, changed where the conversation was lost
 
-The old page (`/app1`) is left as it is but for eight things, each a commit of its own, about what
+The old page (`/app1`) is left as it is but for nine things, each a commit of its own, about what
 the user said being pushed away or out of sight and how much of a conversation is kept:
 
 - **o1, in the order things were said** (`ui/talk.js`, `fold()`): the front desk's conversation
@@ -229,6 +229,11 @@ the user said being pushed away or out of sight and how much of a conversation i
   into 更早的 N 則進度: a long list was hidden by one short word that came after it. Still folded:
   whom it was passed to, the report the front desk put in its own words, and a line of progress
   (「已轉給…」); N counts only those. **What it costs:** a request with many answers is long.
+- **o9, only one office's conversation, said so** (`app.html`): a line of 現況 is a button right
+  over the conversation; pressed, only that office's conversation is drawn and all else is gone
+  from the page. That is kept, but a row over the conversation now says 只看 <office> 的對話，其他的
+  沒有顯示 with 看全部 (44px high), and 現況 stands 12px off the conversation so a finger on its top
+  does not press a line. A reload shows all of it, as before.
 - **o4, a person's conversation, 100 turns** (`person.ts`, `server.ts`, `app.html`): `GET
   /api/person/<id>` gives the last 100 turns (40 before), `?turns=` up to 1,000; the panel has 更早
   at its top, a hundred more each press. Needs a restart of the hub.
@@ -238,13 +243,13 @@ the user said being pushed away or out of sight and how much of a conversation i
 
 Taking them back, with `git revert`:
 
-- What the page shows only (o1, o2, o3, o6, o7, o8): in the order o8, o7, o6, o3, o2, o1 (they change the same
+- What the page shows only (o1, o2, o3, o6, o7, o8, o9): in the order o9, o8, o7, o6, o3, o2, o1 (they change the same
   lines of `ui/talk.js` and `app.html`); a reload of the page is enough, no restart.
 - o4: revert, then restart the hub once.
 - o5: seldom needed, keeping 5,000 harms nothing. **Back up the database first** (the hub's
   `atrium.sqlite`): with 300 again, the first thing said after the restart deletes all but the
   newest 300, and what is deleted cannot be brought back.
-- All of them: o8, o7, o5, o4, o6, o3, o2, o1, then one restart.
+- All of them: o9, o8, o7, o5, o4, o6, o3, o2, o1, then one restart.
 
 ### A person's whole conversation
 

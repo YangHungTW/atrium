@@ -849,3 +849,56 @@ test("/app1, a long answer and then a short one under the same request (1440 and
     await o.close();
   }
 });
+
+// o9. A line of 現況 (a button right over the conversation) leaves only that office's conversation drawn: everything else the user
+// said and was told is gone from the page, and a few small words in 現況 were all that said so.
+test("/app1, 現況's line of an office pressed (1440 and 390): a row over the conversation says only that office's is shown; 看全部 brings all back and the row is gone; loaded again, it is all of it", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ noKai: true });
+  try {
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    const dana = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), danaAgent = o.adapters.at(-1)!;
+    await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id });
+    const busy = (id: string) => o.hub.snapshot().employees.find((e) => e.id === id)?.currentTaskId;
+    const deskAnswers = async (text: string) => { o.hub.answerUser(dana.id, text); danaAgent.finish(); await until(() => !busy(dana.id), "the desk is done"); };
+    o.hub.instruct("今天有什麼事"); await deskAnswers("今天沒有別的事。");
+    o.hub.instruct("請 Shop 修購物車");
+    await o.hub.giveToTeam(dana.id, "shop", "使用者說：修購物車");
+    await deskAnswers("已轉給 Shop 的團隊。");
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      const page = await (await b.newContext({ viewport: { width, height } })).newPage(), errors: string[] = [], why = `at ${width}`;
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      page.on("console", (m: any) => { if (m.type() === "error" && !/favicon/.test(m.location().url ?? "")) errors.push(`${m.text()} ${m.location().url}`); });
+      await signIn(page, o);
+      await go(page, `${o.url}/app1#chat`);
+      const chat = page.getByRole("group", { name: "和前台的對話" }), row = page.locator(".onlyone"), line = page.locator(".nowline").filter({ hasText: "Shop" });
+      await chat.getByText("今天沒有別的事。").waitFor();
+      assert.equal(await row.count(), 0, `${why}: no row while all of it is drawn`);
+      // The lines stand off the conversation.
+      const [lb, cb] = [await line.boundingBox(), await chat.boundingBox()];
+      assert.ok(cb.y - (lb.y + lb.height) >= 12, `${why}: ${JSON.stringify([lb, cb])}`);
+      await line.click();
+      await row.waitFor();
+      assert.equal((await row.locator("span").innerText()).trim(), "只看 Shop 的對話，其他的沒有顯示", why);
+      assert.deepEqual([await chat.getByText("今天沒有別的事。").count(), await chat.getByText("今天有什麼事").count(), await chat.getByText("使用者說：修購物車").count()], [0, 0, 1], `${why}: only what is with Shop`);
+      const all = row.getByRole("button", { name: "看全部", exact: true }), [rb, bb, cb2] = [await row.boundingBox(), await all.boundingBox(), await chat.boundingBox()];
+      assert.ok(bb.height >= 44 && rb.x >= 0 && rb.x + rb.width <= width && rb.y + rb.height <= cb2.y && await noSideways(page), `${why}: a finger high, over the conversation, nothing wider than the screen ${JSON.stringify([rb, bb, cb2])}`);
+      await all.click();
+      await chat.getByText("今天沒有別的事。").waitFor();
+      assert.deepEqual([await row.count(), await chat.getByText("今天有什麼事").count()], [0, 1], `${why}: all of it again, the row gone`);
+      // What the user said last is where it rests (o6), in sight.
+      await soon(async () => chat.evaluate((e: Element) => { const said = [...e.querySelectorAll(".msg.me")].at(-1)!.getBoundingClientRect(), b = e.getBoundingClientRect(); return said.top >= b.top - 1 && said.bottom <= b.bottom + 1; }), () => `${why}: what was said last is in sight`);
+      // Pressed again and the page loaded again: all of it, no row.
+      await line.click();
+      await row.waitFor();
+      if (width === 390 && process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/o9-390.png` });
+      await page.reload(); await page.waitForLoadState("networkidle");
+      await chat.getByText("今天沒有別的事。").waitFor();
+      assert.equal(await row.count(), 0, `${why}: loaded again`);
+      assert.deepEqual(errors, [], why);
+    }
+  } finally {
+    await o.close();
+  }
+});
