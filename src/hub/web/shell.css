@@ -372,3 +372,8 @@ dialog.sent-look .btn { min-height: var(--tap); }
 /* 較早的要求有新回答 (front.js): a row over the conversation's top, which takes none of its height. */
 .front-news-at { position: relative; height: 0; flex: none; z-index: 2; }
 .front-news { position: absolute; left: 16px; right: 16px; top: 8px; min-height: var(--tap); border-radius: 999px; border-color: var(--work); box-shadow: 0 2px 10px rgba(0, 0, 0, .35); }
+
+/* What became of a thing said (front-item.js): why one waits its turn, with the way to who has it; and over the box, that some were not sent. */
+.fi.me .state-why { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-top: 4px; font-size: 12.5px; color: var(--muted); }
+.fi.me .state-why .btn { min-height: var(--tap); }
+.fbox-why .btn { min-height: var(--tap); margin-left: 8px; }

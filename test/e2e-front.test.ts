@@ -84,7 +84,7 @@ for (const [width, height, phone] of WIDTHS) {
       assert.equal(await answer.locator("li").count(), 2);
       assert.equal(await answer.locator("strong").innerText(), "首頁");
       // Once the conversation has it, the row that said it was on its way is gone: said once, shown once.
-      await soon(async () => (await saidIn(page)).length === 1 && (await talk.getByRole("article", { name: "你剛交辦的" }).count()) === 0, "the thing said is in the conversation once");
+      await soon(async () => (await saidIn(page)).length === 1 && (await talk.getByRole("article", { name: "你剛說的" }).count()) === 0, "the thing said is in the conversation once");
       // Loaded again: still there.
       await page.reload(); await hasRead(page);
       await talkOf(page).getByRole("article", { name: "你說的", exact: true }).first().waitFor();
@@ -102,7 +102,7 @@ for (const [width, height, phone] of WIDTHS) {
         await answers(`收到第 ${i + 1} 個`);
       }
       assert.deepEqual(sent.slice(1).map((s) => s.text), SAMPLES, "sent as written, to the character");
-      await soon(async () => (await talkOf(page).getByRole("article", { name: "你剛交辦的" }).count()) === 0, "nothing still on its way");
+      await soon(async () => (await talkOf(page).getByRole("article", { name: "你剛說的" }).count()) === 0, "nothing still on its way");
       assert.deepEqual((await saidIn(page)).slice(1), SAMPLES, "shown as written, to the character");
       // Nothing written became an element: no b and no script in the conversation, and no picture but the faces the page itself draws (a blob: of its own, in .av).
       const made = () => talkOf(page).evaluate((el: Element) => ({ b: el.querySelectorAll("b").length, script: el.querySelectorAll("script").length, img: [...el.querySelectorAll("img")].filter((i) => !(i.closest(".av") && (i as HTMLImageElement).src.startsWith("blob:"))).length, a: el.querySelectorAll("a").length }));
@@ -798,6 +798,149 @@ for (const [width, height, phone] of WIDTHS) {
         await newsSettled(page, (x) => x.fromEnd <= 1, "loaded with a broken value");
         assert.equal(await note.count(), 0, bad);
       }
+      t.diagnostic(`${width}×${height}: ${JSON.stringify(numbers)}`);
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    } finally { await o.close(); }
+  });
+}
+
+// ---- what became of a thing said: being sent, waiting its turn, being done, not sent ----
+const tailOf = (page: any) => talkOf(page).getByRole("article", { name: "你剛說的", exact: true });
+/** Counts, every 100 ms from now on, how many rows of what the user said have exactly `text`; `stop()` gives every count taken. */
+async function counting(page: any, text: string) {
+  await page.evaluate((text: string) => {
+    const w = window as any;
+    w.__counts = [];
+    const count = () => w.__counts.push([...document.querySelectorAll(".front-scroll .fi.me .tx")].filter((el) => el.textContent === text).length);
+    count();
+    w.__counting = setInterval(count, 100);
+  }, text);
+  return async (): Promise<number[]> => page.evaluate(() => { const w = window as any; clearInterval(w.__counting); return w.__counts; });
+}
+/** The office's answer to what is asked of it is held back until `letGo()`: what is being sent can be looked at meanwhile. */
+async function holding(page: any) {
+  let letGo!: () => void;
+  const held = new Promise<void>((f) => { letGo = f; });
+  // (Every request held is let through before the holding ends: one let through after it would be answered twice.)
+  const going: Promise<void>[] = [];
+  await page.route(/\/api\/instruct$/, (route: any) => { const done = held.then(() => route.continue()); going.push(done); return done; });
+  return async () => { letGo(); await Promise.all(going); await page.unroute(/\/api\/instruct$/); };
+}
+/** What the user said, in the conversation and after it, first to last: [words, where, its state]. */
+const saidRows = (page: any) => page.evaluate(() => [...document.querySelectorAll(".front-scroll .fi.me")].map((el) => [el.querySelector(".tx")?.textContent ?? "", el.matches(".pending") ? "tail" : "talk", (el.querySelector(".pending .chip, .state") as HTMLElement | null)?.innerText ?? ""]));
+
+for (const [width, height, phone] of WIDTHS) {
+  test(`${AT} ${width}×${height}: what became of a thing said. The desk busy: 送出中…, then a row of the conversation marked 排隊中 with why and the way to the desk's own conversation, then no mark and 處理中… under it; the words are on the page once at most throughout. Not sent: why, 放回輸入框, 重送 once. Two said one after the other: in the order said, each with its state. The samples as written, at the end and in the conversation`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    const { o, desk, answers } = await start();
+    try {
+      const { ctx, page, errors, sent } = await open(b, o, width, height, phone);
+      const tapOn = (l: any) => (phone ? l.tap() : l.click());
+      const say = async (text: string) => { await type(boxOf(page), text, phone); await press(page, phone); };
+      const tasksOf = (text: string) => o.hub.snapshot().tasks.filter((x) => x.body.endsWith(text));
+
+      // 1. The desk is on something. What is said then: being sent, then in the conversation and waiting its turn, then being done.
+      await readsAgain(page, () => o.hub.instruct("前台先做這一件"));
+      await talkOf(page).getByText("Dana · 處理中…").waitFor();
+      const WORDS = "前台正在忙的時候說的這一句";
+      let letGo = await holding(page);
+      const stop = await counting(page, WORDS);
+      await say(WORDS);
+      await tailOf(page).getByRole("status").getByText("送出中…", { exact: true }).waitFor();
+      assert.deepEqual(await saidRows(page), [["前台先做這一件", "talk", ""], [WORDS, "tail", "送出中…"]]);
+      await letGo();
+      const mine = talkOf(page).locator("[data-asked]").filter({ hasText: WORDS });
+      await mine.getByRole("status").getByText("排隊中", { exact: true }).waitFor();
+      await soon(async () => (await tailOf(page).count()) === 0, "the row at the end left: the conversation has it");
+      assert.equal(await mine.locator(".state-why").evaluate((el: HTMLElement) => el.firstChild!.textContent), "Dana 正在忙，輪到這一則才會讀");
+      // By the office's id for it: the row of the conversation is the request the office made of what was sent.
+      assert.equal(await mine.getAttribute("data-asked"), tasksOf(WORDS)[0].id);
+      assert.equal(tasksOf(WORDS)[0].status, "queued");
+      const see = mine.getByRole("button", { name: "看 Dana 的對話", exact: true });
+      assert.ok((await see.boundingBox())!.height >= 44);
+      if (SHOTS) for (const colorScheme of ["dark", "light"] as const) { await page.emulateMedia({ colorScheme }); await page.screenshot({ path: join(SHOTS, `e11-queued-${width}-${colorScheme}.png`) }); }
+      // The desk's turn ends: the mark is gone, and under the words the desk is at work on them.
+      await answers("第一件好了");
+      await soon(async () => (await mine.locator(".state, .state-why").count()) === 0, "no mark on it any more");
+      await soon(async () => tasksOf(WORDS)[0].status === "running", "the office is on it");
+      await soon(() => mine.evaluate((el: Element) => (el.nextElementSibling as HTMLElement | null)?.innerText.includes("Dana · 處理中…") ?? false), "處理中… stands under it");
+      await page.waitForTimeout(300);
+      const counts = await stop();
+      assert.ok(counts.length >= 5 && Math.max(...counts) === 1, `on the page once at most, counted every 100 ms: ${JSON.stringify(counts)}`);
+      assert.ok(counts.lastIndexOf(0) < counts.indexOf(1), `and never gone once it was there: ${JSON.stringify(counts)}`);
+      const numbers: Record<string, unknown> = { counts: counts.join("") };
+      await answers("這一句也做完了");
+
+      // 2. The office cannot be reached as it is sent: 沒送出 and why. 放回輸入框: the words are in the box again and the row is gone.
+      await page.route(/\/api\/instruct$/, (route: any) => route.abort("connectionrefused"));
+      const LOST = "辦公室關掉時說的一句";
+      const before = sent.length;
+      await say(LOST);
+      const lost = tailOf(page).filter({ hasText: LOST });
+      await lost.getByRole("status").getByText("沒送出", { exact: true }).waitFor();
+      assert.equal(await lost.getByRole("alert").innerText(), "連不到 Atrium，沒有送出。連上後按「重送」。");
+      assert.equal(await page.locator(".fbox-why").filter({ hasText: "有 1 則沒送出，在對話最下面" }).getByRole("button", { name: "去看", exact: true }).count(), 1);
+      for (const name of ["重送", "放回輸入框"]) assert.ok((await lost.getByRole("button", { name, exact: true }).boundingBox())!.height >= 44, name);
+      assert.ok(await noSideways(page));
+      if (SHOTS) for (const colorScheme of ["dark", "light"] as const) { await page.emulateMedia({ colorScheme }); await page.screenshot({ path: join(SHOTS, `e11-failed-${width}-${colorScheme}.png`) }); }
+      await tapOn(lost.getByRole("button", { name: "放回輸入框", exact: true }));
+      await soon(async () => (await tailOf(page).count()) === 0, "the row is gone");
+      assert.equal(await boxOf(page).inputValue(), LOST, "the words are in the box again");
+      assert.equal(await page.locator(".fbox-why").count(), 0);
+      // Sent from the box again, the office still away: not sent. It is back: 重送 sends it, once.
+      await press(page, phone);
+      await lost.getByRole("status").getByText("沒送出", { exact: true }).waitFor();
+      assert.equal(await boxOf(page).inputValue(), "");
+      assert.equal(tasksOf(LOST).length, 0, "the office never had it");
+      await page.unroute(/\/api\/instruct$/);
+      const tries = sent.length;
+      await tapOn(lost.getByRole("button", { name: "重送", exact: true }));
+      await talkOf(page).locator("[data-asked]").filter({ hasText: LOST }).waitFor();
+      await soon(async () => (await tailOf(page).count()) === 0, "the row at the end left");
+      await page.waitForTimeout(300);
+      assert.equal(sent.length - tries, 1, "asked of the office once");
+      assert.equal(tasksOf(LOST).length, 1, "and the office has it once");
+      assert.deepEqual((await saidIn(page)).filter((x: string) => x === LOST), [LOST], "on the page once");
+      numbers.lost = { asked: sent.length - before, taken: tasksOf(LOST).length };
+      await answers("收到了");
+
+      // 3. Two said one after the other: both at the end, in the order said; then both in the conversation in that order, each with its own state.
+      letGo = await holding(page);
+      await say("緊鄰說的第一句"); await say("緊鄰說的第二句");
+      await soon(async () => (await tailOf(page).count()) === 2, "both are at the end");
+      assert.deepEqual((await saidRows(page)).slice(-2), [["緊鄰說的第一句", "tail", "送出中…"], ["緊鄰說的第二句", "tail", "送出中…"]]);
+      await letGo();
+      await soon(async () => (await tailOf(page).count()) === 0, "both are in the conversation");
+      await soon(async () => JSON.stringify((await saidRows(page)).slice(-2)) === JSON.stringify([["緊鄰說的第一句", "talk", ""], ["緊鄰說的第二句", "talk", "排隊中"]]), "in the order said: the first being done, the second waiting");
+      assert.deepEqual([tasksOf("緊鄰說的第一句")[0].status, tasksOf("緊鄰說的第二句")[0].status], ["running", "queued"]);
+      // Next to each other: nothing but who is at work on the first stands between them.
+      assert.equal(await page.evaluate(() => { const all = [...document.querySelectorAll(".front-scroll [data-asked]")], a = all.at(-2)!, b = all.at(-1)!; let n = 0; for (let el = a.nextElementSibling; el && el !== b; el = el.nextElementSibling) n++; return n; }), 1);
+      // The way to the desk's own conversation, from the one that waits: there the words are seen to have got to it. Closed, the talk is as it was.
+      if (!phone) {
+        await talkOf(page).locator("[data-asked]").filter({ hasText: "緊鄰說的第二句" }).getByRole("button", { name: "看 Dana 的對話", exact: true }).click();
+        await focusOf(page).getByRole("log", { name: "Dana 的對話" }).waitFor();
+        await focusOf(page).getByRole("button", { name: "關閉", exact: true }).click();
+        await soon(async () => JSON.stringify((await saidRows(page)).slice(-2)) === JSON.stringify([["緊鄰說的第一句", "talk", ""], ["緊鄰說的第二句", "talk", "排隊中"]]), "back at the talk, as it was");
+      }
+      await answers("第一句好了"); await answers("第二句好了");
+      numbers.two = "先後順序相同；第一句處理中、第二句排隊中";
+
+      // 4. The samples: as written at the end of the conversation while they are sent, and in it once they are taken.
+      for (const [i, words] of SAMPLES.entries()) {
+        letGo = await holding(page);
+        await say(words);
+        await tailOf(page).getByRole("status").getByText("送出中…", { exact: true }).waitFor();
+        assert.equal(await tailOf(page).locator(".tx").evaluate((el: HTMLElement) => el.textContent), words, `sample ${i + 1} at the end, to the character`);
+        assert.equal(await tailOf(page).locator("b, a, script, img").count(), 0);
+        assert.ok(await noSideways(page), `sample ${i + 1}: nothing wider than the page`);
+        await letGo();
+        await soon(async () => (await tailOf(page).count()) === 0 && (await saidIn(page)).at(-1) === words, `sample ${i + 1} in the conversation, to the character`);
+        assert.equal(sent.at(-1).text, words);
+        await answers(`樣本 ${i + 1} 收到`);
+      }
+      assert.ok(await noSideways(page));
       t.diagnostic(`${width}×${height}: ${JSON.stringify(numbers)}`);
       assert.deepEqual(errors, []);
       await ctx.close();

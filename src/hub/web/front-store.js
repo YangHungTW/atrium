@@ -11,6 +11,12 @@ export const ASK_WAIT = 20_000;
 export const FRONT_DRAFT = "atrium.front.draft";
 /** The states of a thing asked, in the user's words. */
 export const ASKED_STATE = { sending: "送出中…", taken: "辦公室收下了", failed: "沒送出" };
+/** How long after the office took a thing it may be missing from the conversation before that is said (ms). */
+export const TAKEN_WAIT = 60_000;
+/** Whether a row the office took has been missing from the conversation too long: said then, and never sent again by itself. */
+export const isLate = (row, now) => row?.state === "taken" && now - row.at >= TAKEN_WAIT;
+/** How many things asked were not sent. */
+export const notSent = (rows) => (rows ?? []).filter((r) => r.state === "failed").length;
 /** Before anything is asked. */
 export const NOTHING_ASKED = Object.freeze({ rows: Object.freeze([]) });
 const NO_DRAFT = Object.freeze({ text: "", office: "" });

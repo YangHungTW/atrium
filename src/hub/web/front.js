@@ -10,11 +10,11 @@
 // as long as the page is open, and has under the conversation the box the front desk is asked with
 // (front-box.js, front-store.js), in a boundary of its own.
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "./lib.js";
-import { FrontRow, AskRow } from "./front-item.js";
+import { FrontRow, AskRow, SaidRows } from "./front-item.js";
 import { waiterOf } from "./need-model.js";
 import { talkOf, nowLines, landing, fromEnd, newsOf, inSight, keptNews, newsText, REST, NEWS_MOST, SHOWN, SHOWN_STEP } from "./front-model.js";
-import { FrontStore } from "./front-store.js";
-import { FrontBox, AskedRows, ASK } from "./front-box.js";
+import { FrontStore, notSent, TAKEN_WAIT } from "./front-store.js";
+import { FrontBox, ASK } from "./front-box.js";
 import { Files } from "./front-files.js";
 import { storeOf } from "./need-store.js";
 import { Boundary } from "./boundary.js";
@@ -84,6 +84,8 @@ export function FrontView({ rows = [], more = false, on = {}, people = null, fac
 
 // ---- the part on the page ----
 
+/** What is said over the box while things asked were not sent, and the way to them. */
+export const notSentText = (n) => `有 ${n} 則沒送出，在對話最下面`, GO_SEE = "去看";
 export const LATEST = "↓ 最新", READING = "讀取對話中…", BOX_BROKE = "輸入框出錯了，上面的對話不受影響。", OLD_ASK = "開舊畫面交辦";
 /** How near the end of the conversation counts as at it (px), for a reader who went there: they are kept there when more comes. */
 const NEAR = 40;
@@ -171,7 +173,16 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     keepDraft: (text, to) => store.keepDraft(text, to),
     resend: (key) => void store.resend(key),
     takeBack: (key) => { const was = store.takeBack(key); if (was) give.current?.put(was.text, was.office, was.files); },
+    reload: () => globalThis.location?.reload?.(),
   }), [store]);
+  // While the office has taken something that is not in the conversation yet, the time is looked at again: a minute on, that is said.
+  const [clock, setClock] = useState(() => Date.now()), waits = asked.rows.some((r) => r.state === "taken");
+  useEffect(() => {
+    if (!waits) return undefined;
+    const t = setInterval(() => setClock(Date.now()), TAKEN_WAIT / 12);
+    return () => clearInterval(t);
+  }, [waits]);
+  const failed = notSent(asked.rows);
   // Each time the office is read: what was asked and is in the conversation now leaves the rows after it.
   useEffect(() => { if (state?.tasks) store.settle(state.tasks.map((t) => t.id)); }, [state, store]);
   // Where the conversation is, taken down: how far from its end (what a place in it is measured by), whether that is the end, and
@@ -260,12 +271,13 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     ${news.length ? html`<div class="front-news-at"><button ref=${note} type="button" class="btn front-news" onClick=${toNews}>${newsText(news.length)}</button></div>` : null}
     <div class="front-scroll" ref=${box} onScroll=${(e) => { const el = e.currentTarget; if (!el.clientHeight) return; if (Math.abs(el.scrollTop - put.current) < 1) setBelow(fromEnd(el) > 1); else took(el, false); sight(); }}>
       ${state ? html`<${FrontView} rows=${rows} more=${talk.more} on=${rowOn} people=${people} faces=${state.faces} store=${needStore} waits=${asked.rows.length > 0}
-          tail=${html`<${AskedRows} rows=${asked.rows} on=${boxOn} />`} />`
+          tail=${html`<${SaidRows} rows=${asked.rows} on=${boxOn} now=${clock} />`} />`
       : html`<div class="front" role="group" aria-label=${TALK}><div class="talk-note" role="status">${READING}</div></div>`}
     </div>
     ${below ? html`<div class="front-latest-at"><button type="button" class="btn front-latest" onClick=${toEnd}>${LATEST}</button></div>` : null}
     <${Boundary} what=${`${ASK}框`} at="chat" instead=${(error, again) => html`<${BoxBroke} again=${again} />`}>
       ${cannot ? html`<div class="fbox-why" role="note">${cannot.text}${cannot.link ? html`<a href=${cannot.link[0]}>${cannot.link[1]}</a>` : null}${cannot.then ?? null}</div>` : null}
+      ${failed ? html`<div class="fbox-why" role="status">${notSentText(failed)}<button type="button" class="btn sm" onClick=${toEnd}>${GO_SEE}</button></div>` : null}
       <fieldset class="fbox-set" disabled=${!!cannot}><${FrontBox} offices=${state?.offices ?? []} on=${boxOn} give=${give} files=${kept.files ?? null} rules=${state?.hub?.uploads ?? null} /></fieldset>
     <//>
   </div>`;

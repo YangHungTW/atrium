@@ -971,7 +971,7 @@ test("the front desk on the page: 現況, the conversation and the box under it;
   // What was asked and is not in the conversation yet stands at its end, inside it; then it is not empty.
   const kept = keptFor(); kept.store.send("剛說的一句");
   const waiting = frontOf({ state: state([]), lastOk: 1 }, { kept });
-  assert.ok(waiting.includes('<div class="front" role="group" aria-label="和前台的對話"><article class="fi me pending s-sending" aria-label="你剛交辦的">') && !waiting.includes("還沒有對話"));
+  assert.ok(waiting.includes('<div class="front" role="group" aria-label="和前台的對話"><article class="fi me pending s-sending" aria-label="你剛說的" data-said="asked-1">') && !waiting.includes("還沒有對話"));
   // One office alone, kept from before: the line over the conversation, and only its rows.
   const two = state([task("a", { body: `${OWN}給前台的`, createdAt: 1, updatedAt: 2 }), task("b", { body: "# Instruction from the user\n給店的", title: "給店的", createdAt: 3, updatedAt: 4, assigneeId: "kai", assigneeName: "Kai", assigneeRole: "manager", officeId: "shop" })], { offices: [{ id: "main", name: "Main" }, { id: "shop", name: "店" }] });
   const one = keptFor(); one.view = Object.freeze({ ...one.view, office: "shop" });
@@ -1307,4 +1307,53 @@ test("較早的要求有新回答: where the tab keeps what was not seen; the ro
   assert.equal(restOf(scrolls({ list: 3000, view: 500, rows: [[1700, 60]] }), UNMOVED, 0), 1692);
   assert.equal(restOf(scrolls({ list: 2000, view: 500, rows: [[1800, 60]] }), UNMOVED, 52), 1500, "at the end, the words lower than the row: nothing moves");
   assert.equal(restOf(scrolls({ list: 3000, view: 500, at: 900, rows: [[1700, 60]] }), { ...UNMOVED, scrolledUp: true }, 52), null, "a reader who went up is not moved by it");
+});
+
+// ---- what became of a thing said (front-item.js, front-store.js, front.js) ----
+const { SaidRows, JUST_SAID, LATE, RELOAD, busyText, seeText } = await import("../src/hub/web/front-item.js");
+const { isLate, notSent, TAKEN_WAIT } = await import("../src/hub/web/front-store.js");
+const { notSentText, GO_SEE } = await import("../src/hub/web/front.js");
+
+test("what was just said, at the end of the conversation: 你剛說的, as written and whole, with its state; taken over a minute ago and not in the conversation says so and offers 重新整理; not sent says why with 重送 and 放回輸入框", () => {
+  assert.deepEqual([JUST_SAID, LATE, RELOAD, TAKEN_WAIT], ["你剛說的", "辦公室收下了，還沒在對話裡看到", "重新整理", 60_000]);
+  const row = (more: object) => ({ key: "asked-1", text: "修登入", office: "", state: "sending", id: null, why: null, signIn: false, at: 1000, files: [], ...more });
+  assert.equal(drawn(SaidRows, { rows: [] }), "");
+  assert.equal(drawn(SaidRows, { rows: [row({})], now: 1000 }), '<article class="fi me pending s-sending" aria-label="你剛說的" data-said="asked-1"><div class="bub"><div class="who">你 → 前台 · <span class="chip" role="status">送出中…</span></div><div class="tx">修登入</div></div></article>');
+  // Taken: nothing more for a minute; then it is said, with the one thing to do. It is not sent again.
+  const taken = row({ state: "taken", id: "t1", office: "店" });
+  assert.deepEqual([isLate(taken, 1000 + TAKEN_WAIT - 1), isLate(taken, 1000 + TAKEN_WAIT), isLate(row({}), 1e9), isLate(row({ state: "failed" }), 1e9)], [false, true, false, false]);
+  assert.equal(drawn(SaidRows, { rows: [taken], now: 1000 + TAKEN_WAIT - 1 }), '<article class="fi me pending s-taken" aria-label="你剛說的" data-said="asked-1"><div class="bub"><div class="who">你 → 店 · <span class="chip" role="status">辦公室收下了</span></div><div class="tx">修登入</div></div></article>');
+  assert.match(drawn(SaidRows, { rows: [taken], now: 1000 + TAKEN_WAIT }), /<div class="tx">修登入<\/div><div class="say" role="status">辦公室收下了，還沒在對話裡看到<\/div><div class="asked-acts"><button type="button" class="btn sm">重新整理<\/button><\/div><\/div><\/article>$/);
+  // Not sent.
+  const failed = drawn(SaidRows, { rows: [row({ state: "failed", why: "連不到 Atrium，沒有送出。連上後按「重送」。" })], now: 1e9 });
+  assert.match(failed, /<span class="chip bad" role="status">沒送出<\/span><\/div><div class="tx">修登入<\/div><div class="say bad" role="alert">連不到 Atrium，沒有送出。連上後按「重送」。<\/div><div class="asked-acts"><button type="button" class="btn sm">重送<\/button><button type="button" class="btn sm">放回輸入框<\/button><\/div>/);
+  assert.match(drawn(SaidRows, { rows: [row({ state: "failed", why: "x", signIn: true })] }), /<a class="btn sm" href="\/login\?next=%2Fapp2">去登入<\/a><button/);
+  // The samples: every character, none of it markup; the long one is whole.
+  for (const text of SAMPLES) {
+    const markup = drawn(SaidRows, { rows: [row({ text })] });
+    assert.equal(wordsOf(/<div class="tx">(.*)<\/div><\/div><\/article>$/s.exec(markup)![1]), text);
+    assert.deepEqual(tagsOf(markup).filter((x) => !["article", "div", "span"].includes(x)), []);
+  }
+  // Two said one after the other: in the order said, each with its own state.
+  const two = drawn(SaidRows, { rows: [row({ key: "asked-1", text: "第一句", state: "taken" }), row({ key: "asked-2", text: "第二句" })], now: 1000 });
+  assert.deepEqual([...two.matchAll(/data-said="([^"]+)".*?role="status">([^<]+)<.*?<div class="tx">([^<]+)</g)].map((m) => m.slice(1)), [["asked-1", "辦公室收下了", "第一句"], ["asked-2", "送出中…", "第二句"]]);
+  assert.deepEqual([notSent([row({}), row({ state: "failed" }), row({ state: "failed" })]), notSent([]), notSentText(2), GO_SEE], [2, 0, "有 2 則沒送出，在對話最下面", "去看"]);
+});
+
+test("a thing said that waits its turn: 排隊中, why (who has it is busy), and the way to their conversation when they are on the floor; being done, no mark on it", () => {
+  assert.deepEqual([busyText("Dana"), seeText("Dana")], ["Dana 正在忙，輪到這一則才會讀", "看 Dana 的對話"]);
+  const first = task("q1", { body: `${OWN}第一句`, status: "running", summary: undefined, createdAt: at(2026, 12, 22, 9, 0) }), second = task("q2", { body: `${OWN}第二句`, status: "queued", summary: undefined, createdAt: at(2026, 12, 22, 9, 1) });
+  const rows = talkOf(state([first, second])).rows, people = new Map([["dana", { id: "dana", seed: 1, state: "working" }]]);
+  const here = drawnRows(view(rows, { people })), away = drawnRows(view(rows));
+  const of = (list: string[], id: string) => list.find((r) => r.includes(`data-asked="${id}"`))!;
+  assert.match(of(here, "q2"), /<div class="tx">第二句<\/div><div class="state" role="status">排隊中<\/div><div class="state-why">Dana 正在忙，輪到這一則才會讀<button type="button" class="btn sm">看 Dana 的對話<\/button><\/div><\/div><\/article>$/);
+  assert.match(of(away, "q2"), /<div class="state-why">Dana 正在忙，輪到這一則才會讀<\/div><\/div><\/article>$/, "not on the floor: no way to their conversation");
+  assert.ok(!of(here, "q1").includes("state"), "being done: no mark on what was said; who is at it stands under it");
+  assert.ok(here.some((r) => r.includes("Dana · 處理中…")));
+  // Its turn come: the mark and the why are gone.
+  const then = drawnRows(view(talkOf(state([{ ...first, status: "done", summary: "好" }, { ...second, status: "running" }])).rows, { people }));
+  assert.ok(!of(then, "q2").includes("state"));
+  // Signed-out, or some not sent: said over the box.
+  const kept = keptFor();
+  assert.ok(!frontOf({ state: state([]), lastOk: 1 }, { kept }).includes("沒送出"));
 });

@@ -11,6 +11,7 @@
 // are need-store.js's, one record for the two of them. The box's content is the browser's, never React's.
 import { html, memo, useEffect, useRef, useSyncExternalStore } from "./lib.js";
 import { sentStateOf } from "./front-model.js";
+import { ASKED_STATE, isLate } from "./front-store.js";
 import { Md, Answer } from "./md.js";
 import { SentFiles, DocCards } from "./front-files.js";
 import { faceUrl } from "./person.js";
@@ -29,6 +30,8 @@ function Face({ id, seed, state = "idle" }) {
   return html`<div class=${`av s-${state}`} aria-hidden="true"><img src=${faceUrl(seed ?? id)} alt="" draggable="false" /></div>`;
 }
 
+/** Why a thing said waits its turn, and the way to who has it: their own conversation, where it is seen to have got to them. */
+export const busyText = (name) => `${name} 正在忙，輪到這一則才會讀`, seeText = (name) => `看 ${name} 的對話`;
 /** The words the row that folds says: closed, and open. */
 export const earlierText = (n, open) => (open ? `收起更早的 ${n} 則進度` : `更早的 ${n} 則進度`);
 /** What stands where an answer has no words. */
@@ -50,6 +53,7 @@ function Row({ p, face = null, here = false, on = {} }) {
       ${p.text ? html`<div class="tx">${p.text}</div>` : null}
       <${SentFiles} list=${t.attachments} />
       ${state ? html`<div class=${`state${p.cancelled ? " off" : ""}`} role="status">${state}</div>` : null}
+      ${t.status === "queued" ? html`<div class="state-why">${busyText(p.name)}${here ? html`<button type="button" class="btn sm" onClick=${() => on.person?.(t.assigneeId)}>${seeText(p.name)}</button>` : null}</div>` : null}
     </div></article>`;
   }
   if (p.kind === "passed") return html`<div class="fi passed">→ ${p.name}：${t.title}</div>`;
@@ -133,3 +137,26 @@ export function sameAsk(a, b) {
   return x.key === y.key && x.name === y.name && x.at === y.at && !!x.terminal === !!y.terminal && x.need === y.need && x.q?.id === y.q?.id && x.q?.text === y.q?.text && xo.length === yo.length && xo.every((o, i) => o === yo[i]);
 }
 export const AskRow = memo(Ask, sameAsk);
+
+// ---- what the user has just said and is not in the conversation yet ----
+
+export const JUST_SAID = "你剛說的", LATE = "辦公室收下了，還沒在對話裡看到", RELOAD = "重新整理";
+/**
+ * At the end of the conversation: each thing just said, as written, with what became of it: being sent; taken by the office (it
+ * leaves once the conversation has it, by the office's id for it: the same words are never drawn twice), and said to be missing
+ * when that takes over a minute; or not sent, with why, and 重送 and 放回輸入框. Nothing is sent again by itself.
+ * `rows`: the store's (front-store.js). `on`: { resend(key), takeBack(key), reload() }. `now`: the time (ms).
+ */
+export function SaidRows({ rows = [], on = {}, now = 0 }) {
+  return rows.map((r) => {
+    const late = isLate(r, now);
+    return html`<article key=${r.key} class=${`fi me pending s-${r.state}`} aria-label=${JUST_SAID} data-said=${r.key}><div class="bub">
+      <div class="who">你 → ${r.office || "前台"} · <span class=${`chip${r.state === "failed" ? " bad" : ""}`} role="status">${ASKED_STATE[r.state] ?? r.state}</span></div>
+      ${r.text ? html`<div class="tx">${r.text}</div>` : null}
+      ${r.files?.length ? html`<div class="asked-files">附了 ${r.files.length} 個檔案：${r.files.map((f) => f.name).join("、")}</div>` : null}
+      ${late ? html`<div class="say" role="status">${LATE}</div><div class="asked-acts"><button type="button" class="btn sm" onClick=${() => on.reload?.()}>${RELOAD}</button></div>` : null}
+      ${r.state === "failed" ? html`<div class="say bad" role="alert">${r.why}</div>
+        <div class="asked-acts">${r.signIn ? html`<a class="btn sm" href="/login?next=%2Fapp2">去登入</a>` : null}<button type="button" class="btn sm" onClick=${() => on.resend?.(r.key)}>重送</button><button type="button" class="btn sm" onClick=${() => on.takeBack?.(r.key)}>放回輸入框</button></div>` : null}
+    </div></article>`;
+  });
+}
