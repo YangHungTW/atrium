@@ -2,9 +2,15 @@
 // its rows are the old page's own (ui/talk.js), row for row; what became of a thing said; 現況's lines;
 // where the conversation rests once drawn again (the old page's o6 and o7, as numbers); which answers to
 // an earlier request are news; and that words of several lines, in brackets of both kinds, or 2,000
-// characters with no space come through every one of them as they were written. Nothing is drawn here.
+// characters with no space come through every one of them as they were written. Nothing is drawn there.
+// Then what an answer says, drawn in node from the very file the page is served (src/hub/web/md.js): Markdown
+// by the old page's rules, element for element; nothing written becomes markup; and why there is no report.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
+import { createElement } from "../src/hub/web/lib.js";
+import { Md, Answer, missingWhy } from "../src/hub/web/md.js";
 import { conversation, fold } from "../src/hub/ui/talk.js";
 import { talkOf, sentStateOf, nowLines, landing, fromEnd, newsOf, inSight, keptNews, newsText, REST, SHOWN, NEWS_MOST } from "../src/hub/web/front-model.js";
 
@@ -223,4 +229,112 @@ test("talkOf with 100 requests of 20 pieces each is back within 200 ms", () => {
   let best = Infinity;
   for (let i = 0; i < 5; i++) { const t0 = performance.now(); talkOf(s, { shown: 100 }); best = Math.min(best, performance.now() - t0); }
   assert.ok(best < 200, `${best.toFixed(1)} ms`);
+});
+
+// ---- what an answer says (md.js) ----
+const draw = (text: unknown, more: object = {}) => renderToStaticMarkup(createElement(Md, { text, ...more } as any));
+const drawAnswer = (text: unknown, report?: object) => renderToStaticMarkup(createElement(Answer, { text, report } as any));
+/** The elements of a drawing, in their order, and its words as a reader has them. */
+const tagsOf = (markup: string) => [...markup.matchAll(/<([a-z][a-z0-9]*)/g)].map((m) => m[1]);
+const wordsOf = (markup: string) => markup.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
+
+// The old page's md.js makes elements of the page itself: elements enough for it, as test/app-talk-ui.test.ts has them.
+class Node {
+  tag: string; attrs: Record<string, unknown> = {}; kids: unknown[] = [];
+  constructor(tag: string) { this.tag = tag; }
+  set className(v: string) { this.attrs.class = v; }
+  setAttribute(k: string, v: unknown) { this.attrs[k] = v; }
+  append(...k: unknown[]) { this.kids.push(...k); }
+}
+Object.assign(globalThis, { Node, document: { createElement: (t: string) => new Node(t) } });
+const old = await import("../src/hub/ui/md.js");
+const oldTags = (x: any): string[] => (typeof x === "string" ? [] : [x.tag, ...x.kids.flatMap(oldTags)]);
+const oldWords = (x: any): string => (typeof x === "string" ? x : x.kids.map(oldWords).join(""));
+const oldLinks = (x: any): unknown[] => (typeof x === "string" ? [] : [...(x.tag === "a" ? [[x.attrs.href, x.attrs.target, x.attrs.rel]] : []), ...x.kids.flatMap(oldLinks)]);
+
+/** The inputs of test/app-talk-ui.test.ts's "Markdown: nothing in it becomes markup", as they are there. */
+const OLD_SAMPLES = [
+  "**重點**：看 `a.ts` 和 [PR](https://github.com/a/b/pull/1)\n第二行", "# 標題\n\n- 一\n- 二\n  - 細節\n    接著\n1. 甲\n2) 乙", "| 項目 | 數 |\n|---|---|\n| **a** | 1 |\n後面", "```js\nconst a = \"**x**\";\n```\n完",
+  "<img src=x onerror=alert(1)> [壞](javascript:alert(1))", "",
+];
+/** More of what the rules read: every level of heading, a list in a list in a list, a table with nothing under it, code never closed, a line end of another system. */
+const MORE_MD = [
+  "# 一\n## 二\n### 三\n#### 四\n##### 五\n###### 六", "- 甲\n  - 乙\n    - 丙\n- 丁\n\n1. 一\n   接著的一行\n2. 二", "| 只有標題 |\n|---|", "```\n沒有關起來\n**不是粗體**", "第一行\r\n第二行\r\n\r\n• 點\n* 星",
+  "前面 `code` **粗** [字](https://example.com/a?b=1&c=2) 後面\n| 不是表格", "[同一個](https://example.com) 和 [https://example.com](https://example.com)",
+  // Brackets that are no link, beside ones that are: read once through here (md.js inline), to the same end as the old page's one pattern.
+  "[外[內](https://example.com/1) 和 [沒有位址] 和 [](https://example.com/2) 和 [a `b` c](https://example.com/3) 和 [x](http://y z) [尾", "`[不是](https://example.com)` **[粗裡](https://example.com/4)** ]( [又](https://example.com/5)", "[[[[ ]( [一](https://example.com/6)](https://example.com/7) ]]",
+];
+
+test("Md: the elements are the old page's, kind for kind and in its order, with the same words and the same links", () => {
+  for (const text of [...OLD_SAMPLES, ...MORE_MD, ...SAMPLES]) {
+    for (const links of [true, false]) {
+      const was = old.md(text, { links }), now = draw(text, { links });
+      // A browser puts a table's rows in a tbody of its own making; the new page writes it, as React asks.
+      assert.deepEqual(tagsOf(now).filter((t) => t !== "tbody"), oldTags(was), `${JSON.stringify(text.slice(0, 40))} links ${links}`);
+      assert.equal(wordsOf(now), oldWords(was), JSON.stringify(text.slice(0, 40)));
+      assert.deepEqual([...now.matchAll(/<a href="([^"]*)" target="([^"]*)" rel="([^"]*)">/g)].map((m) => [wordsOf(m[1]), m[2], m[3]]), oldLinks(was));
+    }
+  }
+  assert.equal(draw(OLD_SAMPLES[0]), '<div class="md"><p><strong>重點</strong>：看 <code>a.ts</code> 和 <a href="https://github.com/a/b/pull/1" target="_blank" rel="noopener noreferrer">PR</a><br/>第二行</p></div>');
+  assert.equal(draw(OLD_SAMPLES[1]), '<div class="md"><h3>標題</h3><ul><li>一</li><li>二<ul><li>細節 接著</li></ul></li><li>甲</li><li>乙</li></ul></div>', "a run of items is one list, of the kind its first item is: the old page's rule");
+  assert.equal(draw(OLD_SAMPLES[2]), '<div class="md"><div class="tablewrap"><table><tbody><tr><th>項目</th><th>數</th></tr><tr><td><strong>a</strong></td><td>1</td></tr></tbody></table></div><p>後面</p></div>');
+  assert.equal(draw(OLD_SAMPLES[3]), '<div class="md"><pre>const a = &quot;**x**&quot;;</pre><p>完</p></div>');
+  assert.equal(draw(""), '<div class="md"></div>');
+  assert.equal(draw(undefined), '<div class="md"></div>');
+  // No link is one where the words are someone's from outside: its words and its address, as text.
+  assert.equal(draw("[字](https://example.com/a) 和 [https://example.com](https://example.com)", { links: false }), '<div class="md"><p>字（https://example.com/a） 和 https://example.com</p></div>');
+});
+
+test("Md: nothing written becomes markup: angle brackets and square brackets are the words they are, and a link is one only to an http(s) address", () => {
+  for (const text of [...SAMPLES, OLD_SAMPLES[4], "<script>x</script> 和 <b>粗</b> 和 <img src=x>", "[字](javascript:x) [字](data:text/html,x) [字](//example.com) [字](file:///etc/hosts)"]) {
+    for (const markup of [draw(text), draw(text, { links: false }), drawAnswer(text), drawAnswer(`(no report; last words)\n${text}`), drawAnswer(`做到一半\n(no report; last words)\n${text}`, { missing: "none" })]) {
+      assert.doesNotMatch(markup, /<(b|img|script|a)[\s>/]/i, text.slice(0, 40));
+      assert.deepEqual(tagsOf(markup).filter((t) => !["div", "p", "br", "details", "summary", "pre"].includes(t)), [], "only the elements a paragraph, or the end of a screen, is made of");
+    }
+  }
+  // As written, each in its place: a line a line, brackets as they are, the long run whole.
+  assert.equal(draw(SQUARE), '<div class="md"><p>[Atrium message 1a2b3c4d from Yuna] 看 [x](y) 和 [[雙層]]</p></div>');
+  assert.equal(wordsOf(draw(SQUARE)), SQUARE);
+  assert.equal(draw(ANGLE), '<div class="md"><p>&lt;b&gt;粗體&lt;/b&gt; 和 &lt;img src=x&gt;，還有 a &lt; b &gt; c</p></div>');
+  assert.equal(wordsOf(draw(ANGLE)), ANGLE);
+  assert.equal(draw(LINES), '<div class="md"><p>第一行<br/>第二行</p><p>第四行<br/>第五行<br/>第六行<br/>第七行<br/>第八行沒有換行</p></div>');
+  assert.equal(draw(LONG), `<div class="md"><p>${LONG}</p></div>`);
+  // In code, in a heading, in a list, in a table: the same.
+  assert.equal(draw(`\`${ANGLE}\`\n# ${ANGLE}\n- ${SQUARE}\n\n| ${ANGLE} |\n|---|\n| ${SQUARE} |`).includes("<b>"), false);
+  assert.equal(wordsOf(draw(`# ${ANGLE}`)), ANGLE);
+  assert.equal(wordsOf(draw(`- ${SQUARE}`)), SQUARE);
+  // Read once through, however long: 1 MB with no space, and 20,000 short lines, within a second each.
+  for (const big of ["字".repeat(1_000_000), "- 一行\n".repeat(20_000), "<".repeat(200_000), "[".repeat(200_000), "**".repeat(100_000)]) { const t0 = performance.now(); draw(big); assert.ok(performance.now() - t0 < 1000, `${big.slice(0, 6)}: ${Math.round(performance.now() - t0)} ms`); }
+});
+
+test("Answer: what was reported is drawn as written; with no report, why in Chinese first, then the end of their screen, folded", () => {
+  assert.equal(drawAnswer("**好了**\n- 一"), draw("**好了**\n- 一"));
+  assert.equal(drawAnswer("(no report; last words)\n⏺ **x**"), '<div class="md"><p class="ro why">沒有正式回報</p><details><summary>終端機最後的畫面</summary><pre>⏺ **x**</pre></details></div>');
+  assert.equal(drawAnswer("做到一半\nThe worker reported:\n(no report; last words)\n$ npm test", { missing: "none" }),
+    '<div class="md"><p class="ro why">沒有呼叫回報工具</p><p class="ro">做到一半</p><details><summary>終端機最後的畫面</summary><pre>$ npm test</pre></details></div>');
+  // The time limit: the office's own words before the screen are what the reason already says.
+  assert.equal(drawAnswer("Stopped at the time limit.\n(no report; last words)\n畫面", { missing: "timeout" }), '<div class="md"><p class="ro why">超過時間，辦公室把它停下了，沒有回報</p><details><summary>終端機最後的畫面</summary><pre>畫面</pre></details></div>');
+  // The mark in the middle of words that were reported is no mark.
+  assert.equal(drawAnswer("我看到 (no report; last words) 這一行"), draw("我看到 (no report; last words) 這一行"));
+  // The same elements as the old page's, whatever the reason.
+  for (const [text, report] of [["(no report; last words)\n畫面", undefined], ["前面\n(no report; last words)\n畫面", { missing: "cancelled" }], ["(no report; last words)\n畫面", { missing: "timeout" }], ["說了話", { missing: "none" }]] as [string, any][]) {
+    assert.deepEqual(tagsOf(drawAnswer(text, report)), oldTags(old.answer(text, report)), text);
+  }
+});
+
+test("missingWhy: every reason the office notes, in Chinese, with none of the words the glossary no longer uses", () => {
+  const until = new Date(2026, 11, 23, 9, 5).getTime();
+  const all = ["plan-mode", "spent", "timeout", "cancelled", "none", "something new", undefined].map((missing) => missingWhy(missing ? { missing } : undefined));
+  assert.deepEqual(all, ["在計畫模式裡只寫了計畫，沒有回報", "額度用完，沒有回報", "超過時間，辦公室把它停下了，沒有回報", "被取消，沒有回報", "沒有呼叫回報工具", "沒有正式回報", "沒有正式回報"]);
+  assert.equal(missingWhy({ missing: "spent", spent: { until } }), "額度用完（12/23 09:05 重置），沒有回報");
+  for (const why of [...all, missingWhy({ missing: "spent", spent: { until } }), drawAnswer("(no report; last words)\nx")]) {
+    assert.match(why, /\p{Script=Han}/u);
+    assert.doesNotMatch(wordsOf(why).replace(/x$/, ""), /terminal|office|hub|plan mode|回覆|逾時/i, why);
+  }
+});
+
+test("no file of /app2 gives React markup to put in the page as it is", () => {
+  const web = new URL("../src/hub/web/", import.meta.url), files = readdirSync(web).filter((f) => f.endsWith(".js"));
+  assert.ok(files.includes("md.js") && files.length > 20);
+  for (const f of files) assert.ok(!readFileSync(new URL(f, web), "utf8").includes("dangerously" + "SetInnerHTML"), f);
 });
