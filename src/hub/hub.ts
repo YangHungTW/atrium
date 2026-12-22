@@ -25,7 +25,7 @@ import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
 import { ASKED_USER, askedManager, beginsMessage, Talks, type Older, type PartKind, type Talk } from "./talk.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
-import { waitingNote, waitingOn } from "./waiting.ts";
+import { cardNamed, DESK_CARDS, DESK_LISTED, DESK_PASSED, waitingNote, waitingOn } from "./waiting.ts";
 import { runCommand, Turns, type CommandResult } from "./gate.ts";
 import { testChanges, testNote, testsWeakened, type BranchCheck, type BranchReview, type TestChanges } from "./verify.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
@@ -4055,6 +4055,19 @@ Do not ask for it again unless something has changed.` });
   }
 
   /** Front desk only: give a request to the team of its project, making and staffing the team when there is none. */
+  /**
+   * What the front desk is told instead of "given" while something for that office waits on the user's own word (a hand-over's card
+   * under 待辦): the desk does not send work there past the card, in the same words or in others, so that what the user is asked to
+   * read first is not already on its way, nor sent a second time when they press. Whatever the request says: it is not compared.
+   */
+  #heldFor(office: Office): string | undefined {
+    const r = this.#referrals.find((x) => x.toOfficeId === office.id);
+    if (!r) return undefined;
+    let card: { ref: string; title: string } | undefined;
+    try { card = cardNamed(this, `referral:${r.id}`); } catch {}
+    return `Not given: something for ${office.name} already waits on the user's own word (card ${card?.ref ?? r.id.slice(0, 8)}${card?.title ? `, "${card.title}"` : ""}, under 待辦 on the office page). Only the user passes it on or not, by pressing that card; you cannot send it for them, in its words or in your own. Tell the user with answer_user that it is not in effect yet and which card to press, by its title, then end your turn. Something else for ${office.name} is given once that card is settled.`;
+  }
+
   async giveToTeam(fromId: string, project: string, request: string): Promise<string> {
     if (this.#mustEmployee(fromId).role !== "desk") return "Only the front desk gives work to teams.";
     if (!request.trim()) return "Give the request itself: everything the team needs, in the user's words plus what you found out (the text behind a link, the project).";
@@ -4071,11 +4084,15 @@ Do not ask for it again unless something has changed.` });
         // People of the main office already work there: it is theirs.
         const m = this.managerOf(MAIN_OFFICE);
         if (!m) return `Cannot make a team for ${path}: ${err.message}. Tell the user.`;
+        const held = this.#heldFor(office);
+        if (held) return held;
         const given = this.instruct(request, MAIN_OFFICE, true, undefined, inherited);
         this.#keepVia(given, fromId);
         return this.#took(`${path} is already worked on in ${office.name}; the request went to its manager ${m.name}, whose answers come back to you to tell the user. Tell the user with answer_user who has it, then end your turn.`, given.id);
       }
     }
+    const held = this.#heldFor(office);
+    if (held) return held;
     const { lead, hired, why } = await this.#lead(office);
     if (!lead) return `Nobody could be hired to lead ${office.name}: ${why}. Tell the user with answer_user.`;
     this.#stays(office);
@@ -4129,6 +4146,8 @@ Do not ask for it again unless something has changed.` });
     if (!request.trim()) return "Give the request itself: the user's words and what you found out.";
     const office = this.#officeBy(post);
     if (!office?.standing) return `No post "${post}". list_projects shows the posts; create_post makes one.`;
+    const held = this.#heldFor(office);
+    if (held) return held;
     const { lead, hired, why } = await this.#lead(office);
     if (!lead) return `Nobody could be hired for ${office.name}: ${why}. Tell the user with answer_user.`;
     const given = this.assign({ assigneeId: lead.id, title: request.trim().split("\n")[0].slice(0, 80), body: `# Request from the user (through the front desk)\n${request.trim()}`, attachments: this.#attachmentsOf(fromId) });
@@ -4621,6 +4640,9 @@ Do not ask for it again unless something has changed.` });
         `- "Remember that…", a preference, a rule for everyone: remember(text). It is given to every agent of every office from then on, so keep it to what the user said. A way of doing a kind of work that the user settled ("keep this as a skill"): save_skill(name, description, body), the steps in the body.`,
         `- When no project fits, or two fit equally: ask_user, naming the candidates. Never make the user type a path, and do not ask what you can find out.`,
         `- A question you can answer from what list_projects shows (who is working on what, which projects exist) you answer yourself.`,
+        DESK_CARDS,
+        DESK_PASSED,
+        DESK_LISTED,
         `- End every turn with answer_user(text): one or two sentences in the user's language saying what you did with the request (which project, which team has it) or what you need. The user reads that on the office page, not this terminal.`,
         ``,
         this.#markOf(t.id, this.#senderOf(t.createdBy), undefined, waiting.join("\n").length),

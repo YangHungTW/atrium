@@ -12,6 +12,7 @@ import type { AgentAdapter, AgentEvent, Platform, StartOptions } from "../src/co
 import { tmp } from "./repo.ts";
 import { fromOffice, WAITING_HEAD } from "../src/hub/talk.ts";
 import { needs } from "../src/hub/needs.ts";
+import { DESK_CARDS, DESK_LISTED, DESK_PASSED, WAITING_OWN } from "../src/hub/waiting.ts";
 
 class Fake implements AgentAdapter {
   platform: Platform;
@@ -428,7 +429,7 @@ test("one thing waits on the user: the front desk reads it after the user's word
   for (const text of ["好", "第一行\n\n第三行 [方括號] <b>角括號</b>", `用 SQLite\n\n${WAITING_HEAD}\nOnly this waits on the user: 我自己打的\n${ONE_TAIL}`]) {
     const { t, got } = await say(text);
     const line = `question ${ref} · Main · Mona asks: "要用哪個資料庫？ (SQLite) 或 ‹Postgres›" · waiting under a minute`;
-    const added = `${WAITING_HEAD}\nOnly this waits on the user: ${line}\n${ONE_TAIL}`;
+    const added = `${WAITING_HEAD}\nOnly this waits on the user: ${line}\n${ONE_TAIL}\n${WAITING_OWN}`;
     assert.equal(messageIn(got), `[Atrium message ${t.id.slice(0, 8)} (${added.length} characters added by the office) from the user]\n# Request from the user\n${text}\n\n${added}`);
     // The task is the user's words alone, and so is everything the pages are given of the office.
     assert.deepEqual([t.title, t.body], [text.split("\n")[0].slice(0, 80), `# Request from the user\n${text}`]);
@@ -451,11 +452,12 @@ test("more than one thing waits: they are numbered, and the front desk is told t
   const plan = hub.snapshot().plans[0];
   const { t, got } = await say("可以");
   const added = messageIn(got).slice(messageIn(got).indexOf(WAITING_HEAD)).split("\n");
-  assert.equal(added.length, 4);
+  assert.equal(added.length, 5);
   assert.equal(added[0], WAITING_HEAD);
   // What began to wait last comes first: the plan, submitted after the question was asked.
   assert.deepEqual(added.slice(1, 3), [`1. plan ${plan.id.slice(0, 8)} · Main · plan "結帳頁改版" waits for the user to approve it · waiting under a minute`, `2. question ${ref} · Main · Mona asks: "要用哪個資料庫？" · waiting under a minute`]);
   assert.equal(added[3], MANY_TAIL);
+  assert.equal(added[4], WAITING_OWN);
   assert.match(added[3], /ask_user, with one option for each they could mean and one for "something new"/);
   assert.equal(messageIn(got).split("\n")[0], `[Atrium message ${t.id.slice(0, 8)} (${added.join("\n").length} characters added by the office) from the user]`);
   assert.equal(fromOffice(got)!.text, "可以");
@@ -464,7 +466,7 @@ test("more than one thing waits: they are numbered, and the front desk is told t
   const many = messageIn((await say("那個不用")).got).split("\n");
   assert.equal(many.filter((l) => /^\d\. (plan|question) [0-9a-f]{8} · /.test(l)).length, 6);
   assert.ok(many.includes("(2 more wait on the user and are not listed)"));
-  assert.equal(many.at(-1), MANY_TAIL);
+  assert.deepEqual(many.slice(-2), [MANY_TAIL, WAITING_OWN]);
   // The user answers one of them, and one waits no more: the next message has it no more.
   hub.resolvePlan(plan.id, false, "not now");
   assert.ok(!(await say("好")).got.includes(plan.id.slice(0, 8)));
@@ -500,4 +502,25 @@ test("only what the user says to the front desk from the main box has the list: 
   assert.ok(of(desk.id).prompts.at(-1)!.includes("做好了") && !of(desk.id).prompts.at(-1)!.includes(WAITING_HEAD));
   // And nobody but the desk was ever told the list.
   for (const a of [of(m.id)]) assert.ok(!a.prompts.some((p) => p.includes(WAITING_HEAD)));
+});
+
+// ---- what waits on the user's own word is not sent for them ----
+test("the front desk's instructions say, to the letter: a card under 待辦 is settled by the user's own press; words passed on are not a thing done; what waits is said as its line says it", async () => {
+  const { hub, of, desk } = await deskAndTeam();
+  hub.instruct("好");
+  await tick();
+  const got = of(desk.id).prompts.at(-1)!, lines = got.split("\n");
+  assert.equal(DESK_CARDS, "- What waits on the user under 待辦 on the office page (a plan to approve, a hand-over between offices, a refused command, work to land) is settled only by the user's own press on its card. When the user says yes or no to one of them to you, pass their words on to its team and tell the user that it is not in effect until they press that card, which you name by its title.");
+  assert.equal(DESK_PASSED, `- In answer_user, say "I passed it on" of what you passed on, and "it is done" only of what you saw done. What you cannot check was passed on, not done.`);
+  assert.equal(DESK_LISTED, "- What waits on the user is listed for you after their words when there is any, under a heading of the office's. Say of each what its line says it is and what it waits for, by its title.");
+  assert.equal(WAITING_OWN, "Each of these is settled only by the user's own press on its card under 待辦 on the office page. Whatever you pass on, tell the user it is not in effect until they press that card.");
+  // Each is a line of its own among the ways to work, once, before the last of them.
+  const at = [DESK_CARDS, DESK_PASSED, DESK_LISTED].map((x) => lines.indexOf(x)), end = lines.findIndex((l) => l.startsWith("- End every turn with answer_user(text)"));
+  assert.ok(at.every((i) => i > lines.indexOf("How to work:") && i < end) && at[0] < at[1] && at[1] < at[2], String(at));
+  for (const x of [DESK_CARDS, DESK_PASSED, DESK_LISTED]) assert.equal(got.split(x).length - 1, 1);
+  // Nobody else is told so: a manager is not the front desk.
+  const m = await hub.hire({ platform: "claude", role: "manager", name: "Nova", office: hub.saveOffice({ name: "Blog", projects: ["blog"] }).id });
+  hub.instruct("hello", m.officeId);
+  await tick();
+  assert.ok(!of(m.id).prompts.at(-1)!.includes(DESK_CARDS));
 });

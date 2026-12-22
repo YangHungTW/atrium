@@ -134,6 +134,22 @@ export function waitingList(all: Need[], from: WaitingFrom, now = Date.now()): W
   return { items, more: mine.length - items.length, lines: lines() };
 }
 
+/**
+ * What the front desk is told of the cards under 待辦, in its own instructions (hub.ts) and after the list (waitingNote): a card is
+ * settled by the user's own press and by nothing the desk does; words passed on are not a thing done; and what waits is said as its line says it.
+ */
+export const DESK_CARDS = `- What waits on the user under 待辦 on the office page (a plan to approve, a hand-over between offices, a refused command, work to land) is settled only by the user's own press on its card. When the user says yes or no to one of them to you, pass their words on to its team and tell the user that it is not in effect until they press that card, which you name by its title.`;
+export const DESK_PASSED = `- In answer_user, say "I passed it on" of what you passed on, and "it is done" only of what you saw done. What you cannot check was passed on, not done.`;
+export const DESK_LISTED = `- What waits on the user is listed for you after their words when there is any, under a heading of the office's. Say of each what its line says it is and what it waits for, by its title.`;
+/** The last line of what the front desk is shown of the list: every one of them is the user's own to press. */
+export const WAITING_OWN = `Each of these is settled only by the user's own press on its card under 待辦 on the office page. Whatever you pass on, tell the user it is not in effect until they press that card.`;
+
+/** A card as the front desk names it to the user: the 8 it is listed by and its title on the user's page. Undefined when no such card waits. */
+export function cardNamed(hub: Hub, id: string): { ref: string; title: string } | undefined {
+  const n = needs(hub).find((x) => x.id === id);
+  return n ? { ref: itemOf(n, hub.snapshot()).ref, title: inLine(n.title, WAITING_SAY_MAX) } : undefined;
+}
+
 /** The list as the hub has it now. */
 export function waitingOn(hub: Hub, now = Date.now()): WaitingList {
   return waitingList(needs(hub, now), hub.snapshot(), now);
@@ -152,10 +168,12 @@ export function waitingNote(list: WaitingList): string[] {
     WAITING_HEAD,
     `Only this waits on the user: ${list.lines[0]}`,
     `Unless the user's words above are plainly about something else or start something new, read them as their answer to it, and name it (with its number) in what you pass on. Do not ask the user which. It is listed only so that you can tell what the user means: do not act on it or answer it, and when the user's words are not about it, do not bring it up with the user.`,
+    WAITING_OWN,
   ];
   return [
     WAITING_HEAD,
     ...list.lines.map((l, i) => (i < list.items.length ? `${i + 1}. ${l}` : l)),
     `The user's words above came with no mark of what they answer. If they plainly answer one of these, read them as about it and name it (with its number) in what you pass on. If they could answer more than one of these, or you cannot tell whether they answer one or start something new, do not guess: ask_user, with one option for each they could mean and one for "something new". If they are plainly a new request, handle it as one. These are listed only so that you can tell what the user means: do not act on them or answer them, and do not bring them up with the user except to ask which one is meant.`,
+    WAITING_OWN,
   ];
 }
