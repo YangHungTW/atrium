@@ -19,7 +19,7 @@ import { claudeRecord, plainHost, unscopedWrite } from "../adapters/launch.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
-import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll, ensureWorktree, git, headOf, identity, keptGit, mergeInto, onceGit, reading, removeWorktree, removeWorktreeAsync, repoOf, safeRef, scratchWorktreeAsync, tryGit, unmerged, type GitResult } from "./git.ts";
+import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll, ensureWorktree, git, headOf, identity, keptGit, mergeInto, NAMES, onceGit, reading, removeWorktree, removeWorktreeAsync, repoOf, safeRef, scratchWorktreeAsync, tryGit, unmerged, type GitResult } from "./git.ts";
 import { checkoutAhead, gateOutdated, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
@@ -1038,8 +1038,8 @@ export class Hub {
         const work = plan.items.filter((i) => i.kind === "work");
         const at = plan.landed!.commits[root];
         // A pull request's merge commit is not here before the user pulls: then the branch says it.
-        const landedHere = at ? tryGit(root, ["diff", "--name-only", `${at}^1`, at]) : undefined;
-        const files = landedHere?.ok ? landedHere : tryGit(root, ["diff", "--name-only", `HEAD...${plan.branch}`]);
+        const landedHere = at ? tryGit(root, [...NAMES, "diff", "--name-only", `${at}^1`, at]) : undefined;
+        const files = landedHere?.ok ? landedHere : tryGit(root, [...NAMES, "diff", "--name-only", `HEAD...${plan.branch}`]);
         const line = {
           ts: new Date().toISOString().replace(/\.\d+Z$/, "Z"), feature: safeRef(plan.title).slice(0, 60), phase: "summary", agent: "atrium",
           outcome: "merged", files: files.ok ? files.out.split("\n").filter(Boolean).length : 0, tokens: 0, tools: {},
@@ -1121,7 +1121,7 @@ export class Hub {
   #pushPr(plan: Plan): void {
     if (plan.pr?.state !== "open" || !plan.branch) return;
     const r = tryGit(plan.pr.repo, ["push", "-q", "origin", plan.branch]);
-    if (!r.ok) plan.pr.stuck = `the fixed result could not be pushed: ${(r.err || r.out).slice(0, 300)}`;
+    if (!r.ok) plan.pr.stuck = `push_failed:${(r.err || r.out).slice(0, 300)}`;
     else Object.assign(plan.pr, { checks: "pending", checkedAt: 0 });
   }
 
@@ -1175,8 +1175,8 @@ export class Hub {
     const sign = findings.join("\n\n");
     if (pr.handled === sign) return; // already sent back for exactly this; the fix is on its way or did not help
     const item = plan.items.findLast((i) => i.kind === "work" && i.status === "done");
-    if (!item) { pr.stuck = "there is no finished work item to send the findings back to"; return; }
-    if (pr.fixes >= MAX_PR_FIXES) { pr.stuck = `the office sent work back ${pr.fixes} times for this pull request and it is still not green`; return; }
+    if (!item) { pr.stuck = "no_item"; return; }
+    if (pr.fixes >= MAX_PR_FIXES) { pr.stuck = `sent_back:${pr.fixes}`; return; }
     pr.handled = sign;
     pr.fixes++;
     this.reviseItem(plan.id, item.id, sign, "pr");
@@ -2090,7 +2090,7 @@ export class Hub {
           root, branch, ahead: n, name: e?.name ?? who.charAt(0).toUpperCase() + who.slice(1), ...(e ? { employeeId: e.id } : {}),
           working: Boolean(e?.currentTaskId), officeId: e?.officeId ?? this.#officeOfDir(root),
           subjects: keptGit(root, ["log", "--format=%s", "-n", "8", `HEAD..${branch}`]).out.split("\n").filter(Boolean),
-          files: keptGit(root, ["diff", "--name-only", `HEAD...${branch}`]).out.split("\n").filter(Boolean).slice(0, 30),
+          files: keptGit(root, [...NAMES, "diff", "--name-only", `HEAD...${branch}`]).out.split("\n").filter(Boolean).slice(0, 30),
           clash: (() => { try { return cachedClashes(root, "HEAD", branch); } catch { return []; } })(),
           ...this.#verifyOf(root, branch),
         });

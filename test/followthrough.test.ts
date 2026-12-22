@@ -318,5 +318,6 @@ test("a pull request the office cannot get green is handed to the user after thr
   const n = needs(hub).find((x) => x.kind === "pr")!;
   assert.match(n.title, /Pull request needs you: Notes/);
   assert.match(n.text, /sent work back 3 times for this pull request and it is still not green/);
+  assert.equal(p.pr!.stuck, "sent_back:3", "kept as a code: the card writes the sentence in its language");
   assert.deepEqual(n.options, []);
 });

@@ -20,9 +20,15 @@ export const gitWatch: { seen?: (dir: string, args: string[]) => void } = {};
 /** What only reads: anything else may move a branch, so what was read of the repositories in this reading is read again after it. */
 const READS = new Set(["rev-parse", "rev-list", "merge-base", "merge-tree", "for-each-ref", "show-ref", "log", "diff", "show", "cat-file", "remote", "config", "status", "ls-files"]);
 
+/** Put before a git command that lists file names: a name with letters outside ASCII comes as it is written (很長的檔名.txt), not quoted and escaped ("\345\276\210…"). */
+export const NAMES = ["-c", "core.quotePath=false"];
+
+/** The command itself, past any `-c name=value` before it. */
+const verbOf = (args: string[]): string => { let i = 0; while (args[i] === "-c") i += 2; return args[i]; };
+
 export function tryGit(dir: string, args: string[]): GitResult {
   gitWatch.seen?.(dir, args);
-  if (!READS.has(args[0])) forgetReading();
+  if (!READS.has(verbOf(args))) forgetReading();
   try {
     const out = execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     return { ok: true, out: out.trim(), err: "" };
@@ -44,7 +50,7 @@ export function tryGitAsync(dir: string, args: string[]): Promise<GitResult> {
 
 export function git(dir: string, args: string[]): string {
   const r = tryGit(dir, args);
-  if (!r.ok) throw new Error(`git ${args[0]} failed in ${dir}: ${r.err || r.out}`);
+  if (!r.ok) throw new Error(`git ${verbOf(args)} failed in ${dir}: ${r.err || r.out}`);
   return r.out;
 }
 
@@ -114,14 +120,14 @@ export function identity(dir: string): string[] {
   return tryGit(dir, ["config", "user.email"]).out ? [] : ["-c", "user.name=Atrium", "-c", "user.email=atrium@localhost"];
 }
 
-export const unmerged = (dir: string): string[] => git(dir, ["diff", "--name-only", "--diff-filter=U"]).split("\n").filter(Boolean);
+export const unmerged = (dir: string): string[] => git(dir, [...NAMES, "diff", "--name-only", "--diff-filter=U"]).split("\n").filter(Boolean);
 
 /**
  * The files in which merging `source` into `target` would conflict; none when it merges.
  * Asked of git merge-tree, so nothing is touched: no worktree, no index, no branch.
  */
 export function clashes(root: string, target: string, source: string): string[] {
-  const r = tryGit(root, ["merge-tree", "--write-tree", "--name-only", "--no-messages", target, source]);
+  const r = tryGit(root, [...NAMES, "merge-tree", "--write-tree", "--name-only", "--no-messages", target, source]);
   if (r.ok) return [];
   const [tree, ...files] = r.out.split("\n").filter(Boolean);
   if (!/^[0-9a-f]{40,64}$/.test(tree ?? "")) throw new Error(`git merge-tree failed in ${root}: ${r.err || r.out}`);
@@ -237,7 +243,7 @@ export function mergeInto(root: string, target: string, source: string, message:
   if (tryGit(root, ["merge-base", "--is-ancestor", s, t]).ok) return { ok: true, commit: t };
   let commit = s; // fast-forward when target has not moved
   if (!tryGit(root, ["merge-base", "--is-ancestor", t, s]).ok) {
-    const r = tryGit(root, ["merge-tree", "--write-tree", "--name-only", "--no-messages", t, s]);
+    const r = tryGit(root, [...NAMES, "merge-tree", "--write-tree", "--name-only", "--no-messages", t, s]);
     const [tree, ...files] = r.out.split("\n").filter(Boolean);
     if (!r.ok) {
       if (!/^[0-9a-f]{40,64}$/.test(tree ?? "")) throw new Error(`git merge-tree failed in ${root}: ${r.err || r.out}`);

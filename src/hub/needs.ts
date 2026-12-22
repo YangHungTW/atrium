@@ -603,6 +603,21 @@ export function stuckCard(plan: Plan, zh = false, withManager = false): string {
   ].join("\n"));
 }
 
+/**
+ * Why the office stopped following a pull request by itself, as a sentence in the card's language. The hub keeps a code
+ * (`no_item`, `sent_back:<times>`, `push_failed:<what git said>`); a plan kept before that holds the English sentence
+ * itself, which is shown as it is.
+ */
+export function prStuck(stuck: string, zh = false): string {
+  const sent = /^sent_back:(\d{1,6})$/.exec(stuck);
+  if (sent) return zh ? `辦公室為這個 PR 把工作退回了 ${sent[1]} 次，檢查還是沒有全過。` : `the office sent work back ${sent[1]} times for this pull request and it is still not green`;
+  if (stuck === "no_item") return zh ? "沒有已經做完的項目可以把這些問題退回去。" : "there is no finished work item to send the findings back to";
+  if (stuck.startsWith("push_failed:")) { const said = stuck.slice("push_failed:".length); return zh ? `修好的結果推送不上去（git 說：${said}）` : `the fixed result could not be pushed: ${said}`; }
+  return stuck;
+}
+const CHECKS_ZH = { passing: "通過", failing: "沒過", pending: "還在跑", none: "沒有設定" };
+const REVIEW_ZH = { approved: "已核准", changes_requested: "要求修改", none: "還沒有人看" };
+
 export function prCard(plan: Plan, ready: boolean, zh = false): string {
   const pr = plan.pr!;
   if (zh) return clip(ready ? [
@@ -612,8 +627,8 @@ export function prCard(plan: Plan, ready: boolean, zh = false): string {
   ].join("\n") : [
     `Atrium：「${plan.title}」的 PR 沒辦法自己走完。`,
     pr.url,
-    pr.stuck!,
-    `檢查：${pr.checks}。審查：${pr.review.replace("_", " ")}。${pr.mergeable === false ? "它和基底分支有衝突。" : ""}`,
+    prStuck(pr.stuck!, true),
+    `檢查：${CHECKS_ZH[pr.checks] ?? pr.checks}。審查：${REVIEW_ZH[pr.review] ?? pr.review}。${pr.mergeable === false ? "它和基底分支有衝突。" : ""}`,
     `到 GitHub 上看，或從審查頁把項目退回並說明要怎麼做。`,
   ].join("\n"));
   return clip(ready ? [
@@ -624,7 +639,7 @@ export function prCard(plan: Plan, ready: boolean, zh = false): string {
   ].join("\n") : [
     `Atrium: the pull request for "${plan.title}" is not getting there by itself.`,
     pr.url,
-    pr.stuck!,
+    prStuck(pr.stuck!),
     `Checks: ${pr.checks}. Review: ${pr.review.replace("_", " ")}. ${pr.mergeable === false ? "It conflicts with its base." : ""}`,
     `Look at it on GitHub, or send an item back from the review page with what to do.`,
   ].join("\n"));

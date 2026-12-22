@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeRepo, tmp } from "./repo.ts";
-import { ahead, branchExists, commitAll, ensureWorktree, git, headOf, mergeInto, removeWorktree, removeWorktreeAsync, repoOf, safeRef, scratchWorktreeAsync, tryGit, unmerged } from "../src/hub/git.ts";
+import { ahead, branchExists, clashes, commitAll, ensureWorktree, git, headOf, mergeInto, removeWorktree, removeWorktreeAsync, repoOf, safeRef, scratchWorktreeAsync, tryGit, unmerged } from "../src/hub/git.ts";
 
 test("repoOf: only a checkout with a commit counts; a subdirectory reports its prefix", () => {
   const plain = tmp();
@@ -71,6 +71,24 @@ test("mergeInto: fast-forward, a real merge and a conflict, without touching any
   assert.equal(headOf(root, "plan"), before, "a conflict changes nothing");
   assert.equal(readFileSync(join(c, "a.txt"), "utf8"), "c's idea of a\n");
   assert.deepEqual(unmerged(c), []);
+});
+
+test("a file whose name is not ASCII is listed by its own name, not as git quotes it: where a merge would conflict, where one did, and in a merge that is refused", () => {
+  const root = makeRepo();
+  const NAME = "很長的檔名 結帳頁.txt", QUOTED = /\\[0-7]{3}/;
+  git(root, ["branch", "plan"]);
+  const a = join(tmp(), "a"), b = join(tmp(), "b");
+  ensureWorktree(root, a, "item-a"); ensureWorktree(root, b, "item-b");
+  writeFileSync(join(a, NAME), "a\n"); commitAll(a, "a");
+  writeFileSync(join(b, NAME), "b\n"); commitAll(b, "b");
+  assert.equal(tryGit(a, ["diff", "--name-only", "HEAD^", "HEAD"]).out.match(QUOTED)?.length, 1, "left to itself git here writes the name quoted: the test would see it");
+  assert.deepEqual(clashes(root, "item-a", "item-b"), [NAME]);
+  assert.ok(mergeInto(root, "plan", "item-a", "Integrate a").ok);
+  assert.deepEqual(mergeInto(root, "plan", "item-b", "Integrate b"), { ok: false, files: [NAME] });
+  assert.ok(!tryGit(b, ["merge", "-q", "item-a"]).ok, "a merge in a checkout stops at the conflict");
+  assert.deepEqual(unmerged(b), [NAME]);
+  // A command with -c before it is still known for what it is: one that only reads keeps what was read of the repository (r2), one that writes names itself in its error.
+  assert.throws(() => git(root, ["-c", "core.quotePath=false", "diff", "--name-only", "no-such-ref"]), /^Error: git diff failed in /);
 });
 
 test("scratchWorktreeAsync: a detached checkout at the ref, replacing what was there; the hub keeps answering while it is made and removed", async () => {

@@ -47,8 +47,8 @@ function here(t: any) {
 const NO_GH = "gh: To get started with GitHub CLI, please run: gh auth login";
 const D1 = "合併和放行還沒搬到新畫面，這張卡要到舊畫面處理。";
 const ME = ["-c", "user.name=t", "-c", "user.email=t@t"];
-// A file name with no place to break it. (ASCII: the hub's card writes a name with other letters as git quotes it, "\345\276\210…", which is the hub's to put right, not this page's.)
-const LONG = "a_very_long_file_name_with_no_space_" + "y".repeat(60) + ".txt";
+// A file name with no place to break it, in Chinese: the card writes it as it is, not as git quotes it ("\345\276\210…").
+const LONG = "很長的檔名沒有空白" + "長".repeat(60) + ".txt";
 
 /** A page of its own, signed in, that keeps what goes wrong in it. */
 async function open(b: any, o: O, width: number, height: number, opts: { phone?: boolean; ctx?: any; scheme?: string; clock?: boolean } = {}) {
@@ -302,7 +302,7 @@ test("/app2 待辦, a finished plan on a phone (390×844) and without gates (144
         // Ten buttons and links, and the fold of each card's words (the clash's shown whole: 收起).
         await fits(13);
         assert.deepEqual([await ready.getByRole("button", { name: "看全部" }).count(), await clash.getByRole("button", { name: "收起" }).count(), await outdated.getByRole("button", { name: "看全部" }).count()], [1, 1, 1]);
-        assert.match(await clash.getByText(/衝突的檔案：/).innerText(), /a_very_long_file_name_with_no_space_y{60}\.txt/);
+        assert.match(await clash.getByText(/衝突的檔案：/).innerText(), /shop：很長的檔名沒有空白長{60}\.txt/);
         /** Whether all of it is on the screen as it stands. */
         const onScreen = (l: any) => l.evaluate((e: Element) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight; });
         for (const [label, name, no, sure] of [["合併", "確認合併", "先不要", "確定合併進你的專案資料夾？"], ["改開 PR", "確認改開 PR", "先不要", "確定推送分支並開 PR？"], ["略過", "確認略過", "取消", "留在分支上，這張卡收起來"]]) {

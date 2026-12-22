@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Hub } from "../src/hub/hub.ts";
 import { Store } from "../src/hub/store.ts";
 import { emitter } from "../src/adapters/jsonrpc.ts";
-import { OUT_OF_TIME, STUCK_MANAGER, STUCK_YOURS, outOfTime, proofLines, answerNeed, inQuiet, needs, pending, pendingView, reminder, Reminders, stuckCard, stuckWithManager, type Need } from "../src/hub/needs.ts";
+import { OUT_OF_TIME, STUCK_MANAGER, STUCK_YOURS, outOfTime, prCard, prStuck, proofLines, answerNeed, inQuiet, needs, pending, pendingView, reminder, Reminders, stuckCard, stuckWithManager, type Need } from "../src/hub/needs.ts";
 import { decides } from "../src/hub/waiting.ts";
 import { defaultSettings, loadSettings, mergeSettings } from "../src/hub/settings.ts";
 import type { AgentAdapter, AgentEvent, Plan, Platform } from "../src/core/types.ts";
@@ -387,4 +387,32 @@ test("a branch's card says 排隊中 while its check waits behind another comman
   assert.equal(outOfTime({ startedAt: 0, endedAt: 600_400 }, 600_000, true), "辦公室的驗證指令跑了 10 分鐘還沒跑完，被停掉了。這不代表有測試沒過。時間上限是 10 分鐘；可以按「重新驗收」再跑一次。");
   assert.equal(outOfTime({ startedAt: 0, endedAt: 600_400 }, 600_000), `The office's check ran for 10 min without finishing and was stopped. This does not mean a test failed. The time limit is 10 min; "recheck" runs it again.`);
   assert.deepEqual(OUT_OF_TIME, ["超過時間：", "Out of time: "]);
+});
+
+test("a pull request that is stuck: the hub keeps why as a code and the card writes the sentence in its language; the values of checks and review are Chinese on a Chinese card; a sentence kept before that is shown as it is", () => {
+  const OLD = "the office sent work back 3 times for this pull request and it is still not green";
+  // The three codes the hub writes (hub.ts #pushPr and #followPr), in both languages. English is the sentence it used to keep.
+  assert.deepEqual([prStuck("sent_back:3", true), prStuck("sent_back:3")], ["辦公室為這個 PR 把工作退回了 3 次，檢查還是沒有全過。", OLD]);
+  assert.deepEqual([prStuck("no_item", true), prStuck("no_item")], ["沒有已經做完的項目可以把這些問題退回去。", "there is no finished work item to send the findings back to"]);
+  assert.deepEqual([prStuck("push_failed:remote: Permission denied", true), prStuck("push_failed:remote: Permission denied")], ["修好的結果推送不上去（git 說：remote: Permission denied）", "the fixed result could not be pushed: remote: Permission denied"]);
+  // What a plan already holds (the sentences of before, or anything else) comes out untouched, in either language.
+  for (const kept of [OLD, "there is no finished work item to send the findings back to", "the fixed result could not be pushed: fatal: no", "sent_back:x", ""]) assert.deepEqual([prStuck(kept, true), prStuck(kept)], [kept, kept]);
+  const hub = readFileSync(fileURLToPath(new URL("../src/hub/hub.ts", import.meta.url)), "utf8");
+  assert.deepEqual(hub.match(/pr\.stuck = (?!undefined)[^;]+;/g), ["pr.stuck = `push_failed:${(r.err || r.out).slice(0, 300)}`;", 'pr.stuck = "no_item";', "pr.stuck = `sent_back:${pr.fixes}`;"], "the hub writes codes, and only these three");
+
+  const plan = (pr: object) => ({ id: "p1", title: "登入頁", items: [], pr: { url: "https://github.com/x/site/pull/7", checks: "failing", review: "changes_requested", fixes: 3, mergeable: false, stuck: "sent_back:3", ...pr } }) as unknown as Plan;
+  assert.equal(prCard(plan({}), false, true), [
+    "Atrium：「登入頁」的 PR 沒辦法自己走完。", "https://github.com/x/site/pull/7", "辦公室為這個 PR 把工作退回了 3 次，檢查還是沒有全過。",
+    "檢查：沒過。審查：要求修改。它和基底分支有衝突。", "到 GitHub 上看，或從審查頁把項目退回並說明要怎麼做。"].join("\n"));
+  const line = (pr: object) => prCard(plan(pr), false, true).split("\n")[3];
+  assert.deepEqual([line({ checks: "passing", review: "approved", mergeable: true }), line({ checks: "pending", review: "none", mergeable: null }), line({ checks: "none", review: "none", mergeable: true })],
+    ["檢查：通過。審查：已核准。", "檢查：還在跑。審查：還沒有人看。", "檢查：沒有設定。審查：還沒有人看。"]);
+  // The whole Chinese card, for each code: no English word but the names PR, GitHub, Atrium, the address, and what git said in its brackets.
+  for (const stuck of ["sent_back:3", "no_item", "push_failed:remote: Permission denied"]) {
+    const bare = prCard(plan({ stuck }), false, true).replace("https://github.com/x/site/pull/7", "").replace(/（git 說：[^）]*）/, "").replace(/\b(Atrium|PR|GitHub)\b/g, "");
+    assert.doesNotMatch(bare, /[A-Za-z_]/, stuck);
+  }
+  // The English card is as it was, and one kept from before is as it was in Chinese too.
+  assert.equal(prCard(plan({}), false).split("\n").slice(2, 4).join("\n"), `${OLD}\nChecks: failing. Review: changes requested. It conflicts with its base.`);
+  assert.equal(prCard(plan({ stuck: OLD }), false, true).split("\n")[2], OLD);
 });
