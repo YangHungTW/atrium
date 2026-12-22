@@ -595,6 +595,8 @@ for (const [width, height, phone] of WIDTHS) {
       await say("緊鄰的第二句");
       await soon(async () => (await saidIn(page)).at(-1) === "緊鄰的第二句", "both are in the conversation");
       await answers("好");
+      // (The first one's answer is on the page, in sight, before the second's comes: come together with it, it would be above the view and so be 較早的要求有新回答.)
+      await soon(async () => (await talkOf(page).locator("article[data-piece] .md").allInnerTexts()).at(-1) === "好", "the first one's answer is on the page");
       await answers(lines(40, "第二句的長回答"));
       await talkOf(page).getByText("第二句的長回答第 40 行", { exact: true }).waitFor({ state: "attached" });
       m = await settled(page, (x) => atSaid(x, "緊鄰的第二句"), "rests at the second");
@@ -655,6 +657,146 @@ for (const [width, height, phone] of WIDTHS) {
         const then = await settled(page, (x) => atSaid(x, words) && !!x.latest, `${name}, loaded again: the same`);
         assert.ok(Math.abs(then.fromEnd - m.fromEnd) <= 2 && Math.abs(under(then) - under(m)) <= 2, `${name}: ${JSON.stringify([m, then])}`);
         numbers[name] = { open: [under(m), m.fromEnd], reloaded: [under(then), then.fromEnd] };
+      }
+      t.diagnostic(`${width}×${height}: ${JSON.stringify(numbers)}`);
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    } finally { await o.close(); }
+  });
+}
+
+// ---- 較早的要求有新回答: an answer that came to an earlier request and is not in sight ----
+// (A question someone asks is no such news: it has its card in 待辦, and nothing here says otherwise.)
+const newsLook = (page: any, text: string) => page.evaluate((text: string) => {
+  const list = document.querySelector(".front-scroll") as HTMLElement, box = (el: Element | null | undefined) => { if (!el) return null; const r = el.getBoundingClientRect(); return [Math.round(r.top * 10) / 10, Math.round(r.bottom * 10) / 10]; };
+  const said = [...list.querySelectorAll(".fi.me")].at(-1), note = document.querySelector(".front-news") as HTMLElement | null, l = list.getBoundingClientRect();
+  const fromEnd = Math.round((list.scrollHeight - list.scrollTop - list.clientHeight) * 10) / 10;
+  const row = text ? [...list.querySelectorAll("article[data-piece]")].filter((el) => (el as HTMLElement).innerText.includes(text)).at(-1) : null;
+  return { list: box(list)!, said: box(said), note: box(note), says: note?.innerText ?? null, fromEnd, row: box(row),
+    // How far what was said last is from the end of the conversation: what its place is measured by, whatever comes above.
+    saidFromEnd: said ? Math.round((fromEnd + l.bottom - said.getBoundingClientRect().top) * 10) / 10 : null, kept: sessionStorage.getItem("atrium.front.news") };
+}, text);
+type News = Awaited<ReturnType<typeof newsLook>>;
+async function newsSettled(page: any, so: (m: News) => unknown, what: string, text = ""): Promise<News> {
+  let m!: News;
+  await soon(async () => { m = await newsLook(page, text); if (!so(m)) return false; await page.evaluate(() => new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)))); return JSON.stringify(await newsLook(page, text)) === JSON.stringify(m); }, () => `${what}: ${JSON.stringify(m)}`);
+  return m;
+}
+const ONE = "較早的要求有新回答", TWO = "較早的要求有 2 則新回答";
+
+for (const [width, height, phone] of WIDTHS) {
+  test(`${AT} ${width}×${height}: 較早的要求有新回答. An answer to an earlier request, out of sight: the row is there and stays, nothing moves, the button under the newest answer is whole and can be pressed; still there on a page loaded again; pressed, the answer is in sight and the row is gone, for good. Two of them: 2 則, until both were seen. The earlier request right above the last: no row. What the tab kept is broken: no error`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    const { o, desk, answers } = await start();
+    try {
+      const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+      const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id }), rinAgent = o.adapters.at(-1)! as any;
+      const busy = (id: string) => o.hub.snapshot().employees.find((e) => e.id === id)?.currentTaskId;
+      /** Something asked that the desk gives to Shop's team: it is still being done there. */
+      const toTeam = async (name: string) => { o.hub.instruct(`${name}：請 Shop 做${name}這件事`); await until(() => busy(desk.id), "the desk has it"); await o.hub.giveToTeam(desk.id, "shop", `使用者說：做${name}這件事`); await answers(`${name} 已轉給 Shop 的團隊。`); };
+      /** Shop's lead answers what it is on (the earliest still open), and the desk puts that to the user. */
+      const teamAnswers = async (text: string) => {
+        await until(() => busy(rin.id), "the lead is on something");
+        const was = busy(rin.id);
+        o.hub.answerUser(rin.id, text); rinAgent.finish();
+        await until(() => busy(rin.id) !== was, "the lead is done with it");
+        await answers(`Shop 回報：${text}`);
+      };
+      const talk = async (name: string) => { o.hub.instruct(`${name}：隨便問一件`); await answers(lines(14, `${name}的回答`)); };
+      // 遠一, 遠二, 遠三: each a view or more above what comes after. 近: right above what is said last.
+      for (const name of ["遠一", "遠二", "遠三"]) { await toTeam(name); await talk(`${name}之後`); }
+      await toTeam("近");
+
+      const { ctx, page, errors } = await open(b, o, width, height, phone);
+      const note = page.getByRole("button", { name: /^較早的要求有/ }), latest = page.getByRole("button", { name: "↓ 最新", exact: true });
+      const tapOn = (l: any) => (phone ? l.tap() : l.click());
+      // What is said last, answered in three lines with a document under the answer: the page is at its end, and nothing is news.
+      await type(boxOf(page), "末：最後說的這一句", phone); await press(page, phone);
+      await soon(async () => (await saidIn(page)).at(-1) === "末：最後說的這一句", "it is in the conversation");
+      mkdirSync(join(o.dir, "docs", "Shop"), { recursive: true });
+      writeFileSync(join(o.dir, "docs", "Shop", "末的文件.html"), "<title>末</title><p>內文</p>");
+      o.hub.shareDoc(desk.id, join(o.dir, "docs", "Shop", "末的文件.html"));
+      await answers("末的回答第一行\n\n第二行\n\n第三行");
+      const card = talkOf(page).getByRole("button", { name: "打開文件 末的文件.html", exact: true });
+      await card.waitFor();
+      const before = await newsSettled(page, (m) => m.fromEnd <= 1, "at its end");
+      assert.equal(before.note, null, "no row: nothing came to an earlier request");
+      assert.equal(before.kept, null);
+
+      // 1. 遠一 is answered, far above: the row is there, and stays. Nothing moved: as far from the end as before, and what was said last where it was.
+      await teamAnswers("遠一做好了");
+      await note.waitFor();
+      let m = await newsSettled(page, (x) => x.says === ONE, "the row says so");
+      await page.waitForTimeout(600);
+      m = await newsSettled(page, (x) => x.says === ONE, "and is still there");
+      const shown = m;
+      assert.equal(m.fromEnd, before.fromEnd, `as far from its end as before: ${JSON.stringify([before, m])}`);
+      // (To the pixel: where a list is scrolled to is a fraction of one.)
+      assert.ok(Math.abs(m.saidFromEnd! - before.saidFromEnd!) <= 1, `what was said last is as far from the end as before: ${JSON.stringify([before, m])}`);
+      assert.ok(Math.abs(m.said![0] - before.said![0]) <= 1 && Math.abs(m.said![1] - before.said![1]) <= 1, `and where it was in the view: ${JSON.stringify([before, m])}`);
+      // The row: a finger high, over the conversation's top, taking none of its height.
+      assert.ok(m.note![1] - m.note![0] >= 44 && m.note![0] >= m.list[0] && m.note![1] < m.said![0], `over the top, not over the words: ${JSON.stringify(m)}`);
+      assert.deepEqual(m.list, before.list, "the conversation is as high as it was");
+      assert.equal(await latest.count(), 0, "no 最新: the page is at its end");
+      // 5. The button under the newest answer is whole in the view, not under the row, and is what a press there meets.
+      const pressed = await card.evaluate((el: Element) => { const r = el.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { box: [r.top, r.bottom], met: !!at && el.contains(at) }; });
+      assert.ok(pressed.met && pressed.box[0] >= m.note![1] && pressed.box[1] <= m.list[1], `whole and can be pressed: ${JSON.stringify([pressed, m])}`);
+      if (SHOTS) for (const colorScheme of ["dark", "light"] as const) { await page.emulateMedia({ colorScheme }); await page.screenshot({ path: join(SHOTS, `e10-news-${width}-${colorScheme}.png`) }); }
+      // 4. Loaded again: still there.
+      await page.reload(); await hasRead(page);
+      await note.waitFor();
+      m = await newsSettled(page, (x) => x.says === ONE && x.fromEnd <= 1, "loaded again: the row is there, the page at its end");
+      assert.ok(Math.abs(m.saidFromEnd! - before.saidFromEnd!) <= 1, JSON.stringify([before, m]));
+      // Pressed: the answer is whole in the view, under where the row was; the row is gone.
+      await tapOn(note);
+      m = await newsSettled(page, (x) => x.note === null && !!x.row, "pressed: the row is gone", "Shop 回報：遠一做好了");
+      assert.ok(m.row![0] >= m.list[0] && m.row![1] <= m.list[1], `the answer's top and bottom are in the view: ${JSON.stringify(m)}`);
+      assert.equal(m.kept, null, "nothing is kept as not seen");
+      const numbers: Record<string, unknown> = { said: [before.saidFromEnd, shown.saidFromEnd], answer: [m.row![0] - m.list[0], m.list[1] - m.row![1]] };
+      // Seen, and loaded again: no row.
+      await page.reload(); await hasRead(page);
+      await newsSettled(page, (x) => x.fromEnd <= 1, "loaded again, at its end");
+      await page.waitForTimeout(300);
+      assert.equal(await note.count(), 0, "seen: not said again");
+
+      // 3. 遠二 and 遠三 are answered: 2 則. One seen: the row stays, for the other. Both seen: gone.
+      await teamAnswers("遠二做好了");
+      await newsSettled(page, (x) => x.says === ONE, "one");
+      await teamAnswers("遠三做好了");
+      m = await newsSettled(page, (x) => x.says === TWO, "two");
+      assert.equal(m.fromEnd, 0, "still at its end");
+      await page.reload(); await hasRead(page);
+      await newsSettled(page, (x) => x.says === TWO, "loaded again: two still");
+      await tapOn(note);
+      m = await newsSettled(page, (x) => x.says === ONE && !!x.row, "one seen: the row is there for the other", "Shop 回報：遠二做好了");
+      assert.ok(m.row![0] >= m.note![1] && m.row![1] <= m.list[1], `the first is in sight under the row: ${JSON.stringify(m)}`);
+      await page.waitForTimeout(400);
+      assert.equal((await newsLook(page, "")).says, ONE, "and stays");
+      await tapOn(note);
+      m = await newsSettled(page, (x) => x.note === null && !!x.row, "both seen: gone", "Shop 回報：遠三做好了");
+      assert.ok(m.row![0] >= m.list[0] && m.row![1] <= m.list[1], JSON.stringify(m));
+      numbers.two = "2 則 → 1 則 → 沒有";
+
+      // 2. 近 is right above what was said last, in the view already: its answer is no news. (The page at its end again first.)
+      await tapOn(latest);
+      const end = await newsSettled(page, (x) => x.fromEnd <= 1, "at its end");
+      await teamAnswers("近做好了");
+      await talkOf(page).getByText("Shop 回報：近做好了", { exact: true }).waitFor();
+      await page.waitForTimeout(600);
+      m = await newsSettled(page, (x) => x.fromEnd <= 1, "still at its end", "Shop 回報：近做好了");
+      assert.equal(m.note, null, "no row: the answer is in sight");
+      assert.ok(m.row![1] > m.list[0] && m.row![0] < m.list[1], `it is in the view: ${JSON.stringify(m)}`);
+      assert.ok(Math.abs(m.saidFromEnd! - end.saidFromEnd!) <= 1, JSON.stringify([end, m]));
+      assert.equal(m.kept, null);
+      numbers.near = [m.row![0] - m.list[0], m.fromEnd];
+
+      // 6. What the tab kept is broken, in three ways: nothing is said, and nothing goes wrong.
+      for (const bad of ["{壞掉的", "\"不是清單\"", "[1,{},null]", "{\"a\":1}"]) {
+        await page.evaluate((v: string) => sessionStorage.setItem("atrium.front.news", v), bad);
+        await page.reload(); await hasRead(page);
+        await newsSettled(page, (x) => x.fromEnd <= 1, "loaded with a broken value");
+        assert.equal(await note.count(), 0, bad);
       }
       t.diagnostic(`${width}×${height}: ${JSON.stringify(numbers)}`);
       assert.deepEqual(errors, []);

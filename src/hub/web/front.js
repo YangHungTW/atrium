@@ -12,7 +12,7 @@
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "./lib.js";
 import { FrontRow, AskRow } from "./front-item.js";
 import { waiterOf } from "./need-model.js";
-import { talkOf, nowLines, landing, fromEnd, SHOWN, SHOWN_STEP } from "./front-model.js";
+import { talkOf, nowLines, landing, fromEnd, newsOf, inSight, keptNews, newsText, REST, NEWS_MOST, SHOWN, SHOWN_STEP } from "./front-model.js";
 import { FrontStore } from "./front-store.js";
 import { FrontBox, AskedRows, ASK } from "./front-box.js";
 import { Files } from "./front-files.js";
@@ -88,20 +88,27 @@ export const LATEST = "↓ 最新", READING = "讀取對話中…", BOX_BROKE = 
 /** How near the end of the conversation counts as at it (px), for a reader who went there: they are kept there when more comes. */
 const NEAR = 40;
 /** How the conversation stands before it is put anywhere: the reader has not gone up, and what they said last is what they look at. */
+const NO_NEWS = Object.freeze([]);
 export const UNMOVED = Object.freeze({ scrolledUp: false, wasAtEnd: false, sawLast: true, fromEnd: 0 });
 /**
  * Where the conversation rests (front-model.js's landing, measured on the page). `el`: what scrolls; `spot`: { scrolledUp, wasAtEnd,
  * sawLast } as the reader left it. Answers the scrollTop to give it, or null to leave it. What the user said last is the last row
- * of theirs, in the conversation or still on its way after it.
+ * of theirs, in the conversation or still on its way after it. `noteHeight`: how far down the view 較早的要求有新回答 reaches (0: not there).
  */
-export function restOf(el, spot) {
+export function restOf(el, spot, noteHeight = 0) {
   const last = lastSaid(el);
-  return landing({ lastTop: last ? topIn(el, last) : null, lastHeight: last?.offsetHeight ?? 0, listHeight: el.scrollHeight, viewHeight: el.clientHeight, scrolledUp: spot.scrolledUp, wasAtEnd: spot.wasAtEnd, sawLast: spot.sawLast });
+  return landing({ lastTop: last ? topIn(el, last) : null, lastHeight: last?.offsetHeight ?? 0, listHeight: el.scrollHeight, viewHeight: el.clientHeight, noteHeight, scrolledUp: spot.scrolledUp, wasAtEnd: spot.wasAtEnd, sawLast: spot.sawLast });
 }
 const lastSaid = (el) => { const all = el.querySelectorAll(".fi.me"); return all.length ? all[all.length - 1] : null; };
 /** How far down the list's content a row begins. */
 const topIn = (el, row) => row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
 /** Whether any of a row is in the view. */
+/** Where the tab keeps the answers to earlier requests that have not been in sight: a list of their keys. */
+export const FRONT_NEWS = "atrium.front.news";
+/** What the tab kept, and keeping it: a browser that keeps nothing, or kept something else, has none. */
+const readNews = (win) => { try { return keptNews(win.sessionStorage.getItem(FRONT_NEWS)); } catch { return []; } };
+const keepNews = (win, keys) => { try { if (keys.length) win.sessionStorage.setItem(FRONT_NEWS, JSON.stringify(keys.slice(-NEWS_MOST))); else win.sessionStorage.removeItem(FRONT_NEWS); } catch {} };
+const rowOf = (el, key) => { for (const row of el.querySelectorAll("[data-piece]")) if (row.dataset.piece === key) return row; return null; };
 const shows = (el, row) => { if (!row) return true; const a = row.getBoundingClientRect(), b = el.getBoundingClientRect(); return a.bottom > b.top && a.top < b.bottom; };
 /** What the page keeps for as long as it is open, a window: the store of what was asked, and what the reader chose. It outlives the part (a person's panel takes its place and gives it back). */
 const KEPT = new WeakMap();
@@ -146,6 +153,10 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   // Where the reader is: kept for as long as the page is open (kept.place), so that the part come back to is where it was left.
   const spot = useRef(null), put = useRef(-1), placed = useRef(false), away = useRef(false), had = useRef(0), [below, setBelow] = useState(false);
   if (!spot.current) spot.current = { ...UNMOVED, ...(kept.place ?? {}) };
+  // The answers to earlier requests that have not been in sight (their keys), and the row over the conversation that says so.
+  // kept.news: which rows were there when the page first had the office's state, and which have been in sight since.
+  const [news, setNews] = useState(NO_NEWS), note = useRef(null), chose = useRef(null);
+  if (!kept.news) kept.news = { known: null, seen: new Set() };
   live.current = { on, change };
   const rowOn = useMemo(() => ({
     person: (id) => live.current.on.person?.({ id }),
@@ -165,6 +176,23 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   useEffect(() => { if (state?.tasks) store.settle(state.tasks.map((t) => t.id)); }, [state, store]);
   // Where the conversation is, taken down: how far from its end (what a place in it is measured by), whether that is the end, and
   // whether what the user said last is in sight there. `ours`: it was put there, not gone to.
+  const noteReach = () => { const el = box.current, bar = note.current; return el && bar ? Math.max(0, bar.getBoundingClientRect().bottom - el.getBoundingClientRect().top) : 0; };
+  // Which answers to earlier requests have not been in sight: one that is in sight now (under the row that says so, if it is there)
+  // has been, for good. An answer that is in sight as it comes is never said to be news.
+  const sight = () => {
+    const el = box.current, n = kept.news;
+    if (!el || !el.clientHeight || !talk) return;
+    const keys = talk.rows.map((p) => p.key), was = chose.current, now = `${only?.id ?? ""}\n${view.shown}\n${view.open.size}`;
+    // The first time: all that is there is known, but what the tab kept as not seen. What the reader then asks to see more of (earlier talk, a fold, one office) is no news either.
+    if (!n.known) { const waits = new Set(readNews(globalThis)); n.known = new Set(keys.filter((k) => !waits.has(k))); } else if (was !== null && was !== now) { const waits = new Set(newsOf(talk.rows, n.known, n.seen)); for (const k of keys) if (!waits.has(k) || !rowOf(el, k)) n.known.add(k); }
+    chose.current = now;
+    const frame = el.getBoundingClientRect(), reach = noteReach(), fresh = newsOf(talk.rows, n.known, n.seen), is = new Set(fresh);
+    // What is there and is no news as it comes (the last request's own answer, what the user says) never becomes news: only an answer that comes to a request that is not the last is.
+    for (const k of keys) if (!is.has(k)) n.known.add(k);
+    const left = fresh.filter((k) => { const row = rowOf(el, k); if (row && inSight(row.getBoundingClientRect(), frame, reach)) { n.seen.add(k); return false; } return true; });
+    keepNews(globalThis, left);
+    setNews((had) => (had.length === left.length && had.every((k, i) => k === left[i]) ? had : left));
+  };
   const took = (el, ours) => {
     const s = spot.current, far = fromEnd(el);
     if (ours) { put.current = el.scrollTop; s.wasAtEnd = far <= 1; } else { s.wasAtEnd = far < NEAR; s.scrolledUp = !s.wasAtEnd; }
@@ -179,7 +207,7 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     const el = box.current;
     if (!el || !el.clientHeight) return;
     if (own) Object.assign(spot.current, UNMOVED);
-    const to = restOf(el, spot.current);
+    const to = restOf(el, spot.current, noteReach());
     if (to == null) return void setBelow(fromEnd(el) > 1);
     if (Math.abs(el.scrollTop - to) >= 1) el.scrollTop = to;
     took(el, true);
@@ -191,14 +219,25 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     if (s.scrolledUp) { el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - s.fromEnd); put.current = el.scrollTop; setBelow(fromEnd(el) > 1); } else place();
   };
   const ways = useRef(null);
-  ways.current = { place, back };
+  ways.current = { place, back, sight };
+  // To the first answer not seen: right under the row that says so. The reader went there, and stays.
+  const toNews = () => {
+    const el = box.current, row = el && news.length ? rowOf(el, news[0]) : null;
+    if (!row) return;
+    el.scrollTop = Math.max(0, Math.min(el.scrollHeight - el.clientHeight, topIn(el, row) - noteReach() - REST));
+    took(el, false);
+    sight();
+  };
   // The office was read, or something was asked: put where it rests. The first time there is a conversation, as one come back to.
   useLayoutEffect(() => {
     if (!state) return;
     const own = asked.rows.length > had.current;
     had.current = asked.rows.length;
     if (!placed.current) { placed.current = true; back(); } else place(own);
+    sight();
   }, [rows, asked.rows, !!state]);
+  // The row over the conversation came, or went: only if it stands over what the user said last is the conversation moved, to show those words whole under it.
+  useLayoutEffect(() => { if (placed.current) { place(); sight(); } }, [news.length > 0]);
   // The room for the conversation changed (a phone's keyboard came or went, a picture was read, the part was hidden and is shown
   // again): one at the end stays at the end, one at what they said stays at it, and one who went up to read is not moved.
   useEffect(() => {
@@ -206,8 +245,8 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     if (!el || typeof ResizeObserver !== "function") return undefined;
     const seen = new ResizeObserver(() => {
       if (!el.clientHeight) return void (away.current = true);
-      if (away.current) { away.current = false; return ways.current.back(); }
-      if (placed.current) ways.current.place();
+      if (away.current) { away.current = false; ways.current.back(); return ways.current.sight(); }
+      if (placed.current) { ways.current.place(); ways.current.sight(); }
     });
     seen.observe(el);
     if (el.firstElementChild) seen.observe(el.firstElementChild);
@@ -218,7 +257,8 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   return html`<div class="front-part">
     ${state ? html`<${FrontNow} lines=${lines} office=${only?.id ?? null} open=${view.nowOpen} on=${rowOn} />` : null}
     ${only ? html`<${OnlyOne} name=${only.name} on=${rowOn} />` : null}
-    <div class="front-scroll" ref=${box} onScroll=${(e) => { const el = e.currentTarget; if (!el.clientHeight) return; if (Math.abs(el.scrollTop - put.current) < 1) setBelow(fromEnd(el) > 1); else took(el, false); }}>
+    ${news.length ? html`<div class="front-news-at"><button ref=${note} type="button" class="btn front-news" onClick=${toNews}>${newsText(news.length)}</button></div>` : null}
+    <div class="front-scroll" ref=${box} onScroll=${(e) => { const el = e.currentTarget; if (!el.clientHeight) return; if (Math.abs(el.scrollTop - put.current) < 1) setBelow(fromEnd(el) > 1); else took(el, false); sight(); }}>
       ${state ? html`<${FrontView} rows=${rows} more=${talk.more} on=${rowOn} people=${people} faces=${state.faces} store=${needStore} waits=${asked.rows.length > 0}
           tail=${html`<${AskedRows} rows=${asked.rows} on=${boxOn} />`} />`
       : html`<div class="front" role="group" aria-label=${TALK}><div class="talk-note" role="status">${READING}</div></div>`}

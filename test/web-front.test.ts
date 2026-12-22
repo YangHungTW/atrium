@@ -1291,3 +1291,20 @@ test("最新 is not there until the page has measured that more is under what is
   assert.match(css, /\n\.front-latest-at \{ position: relative; height: 0;/);
   assert.match(css, /\n\.front-latest \{ position: absolute; right: 16px; bottom: 10px; min-height: var\(--tap\); min-width: var\(--tap\);/);
 });
+
+// ---- 較早的要求有新回答 on the page (front.js) ----
+const { FRONT_NEWS } = await import("../src/hub/web/front.js");
+
+test("較早的要求有新回答: where the tab keeps what was not seen; the row is not there until the page has measured; it takes no height; under it, what the user said last comes down whole only when the row would stand over it", () => {
+  assert.equal(FRONT_NEWS, "atrium.front.news");
+  const markup = frontOf({ state: state([task("r1", { body: `${OWN}第一件`, summary: "好" }), task("r2", { body: `${OWN}第二件`, summary: "好", createdAt: 5, updatedAt: 6 })]), reachable: true });
+  assert.ok(!markup.includes("front-news"), "drawn without a page: none");
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
+  assert.match(css, /\n\.front-news-at \{ position: relative; height: 0;/);
+  assert.match(css, /\n\.front-news \{ position: absolute; left: 16px; right: 16px; top: 8px; min-height: var\(--tap\);/);
+  // The words at the view's top with a long answer under them: the row (52px down the view) would stand over them, so they rest under it. Elsewhere: as without it.
+  assert.equal(restOf(scrolls({ list: 3000, view: 500, rows: [[1700, 60]] }), UNMOVED, 52), 1640);
+  assert.equal(restOf(scrolls({ list: 3000, view: 500, rows: [[1700, 60]] }), UNMOVED, 0), 1692);
+  assert.equal(restOf(scrolls({ list: 2000, view: 500, rows: [[1800, 60]] }), UNMOVED, 52), 1500, "at the end, the words lower than the row: nothing moves");
+  assert.equal(restOf(scrolls({ list: 3000, view: 500, at: 900, rows: [[1700, 60]] }), { ...UNMOVED, scrolledUp: true }, 52), null, "a reader who went up is not moved by it");
+});

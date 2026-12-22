@@ -368,3 +368,7 @@ dialog.sent-look .btn { min-height: var(--tap); }
 /* 最新 (front.js): over the conversation's lower right corner while more is under what is in sight. */
 .front-latest-at { position: relative; height: 0; flex: none; }
 .front-latest { position: absolute; right: 16px; bottom: 10px; min-height: var(--tap); min-width: var(--tap); border-radius: 999px; box-shadow: 0 2px 10px rgba(0, 0, 0, .35); z-index: 2; }
+
+/* 較早的要求有新回答 (front.js): a row over the conversation's top, which takes none of its height. */
+.front-news-at { position: relative; height: 0; flex: none; z-index: 2; }
+.front-news { position: absolute; left: 16px; right: 16px; top: 8px; min-height: var(--tap); border-radius: 999px; border-color: var(--work); box-shadow: 0 2px 10px rgba(0, 0, 0, .35); }
