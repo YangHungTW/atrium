@@ -239,3 +239,150 @@ test(`${AT}: the front desk's conversation with a question in it, at 1440 and 39
     }
   } finally { await o.close(); }
 });
+
+// ---- files with what is asked (front-files.js) ----
+/** A picture the office takes for one: a PNG of one dot. */
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+const trayOf = (page: any) => page.getByRole("list", { name: "附上的檔案", exact: true });
+const chips = (page: any) => trayOf(page).getByRole("listitem");
+const chipNames = (page: any) => chips(page).locator(".n").allInnerTexts();
+/** Every file of the tray is up: each chip says its size, none a part or a failure. */
+const allUp = (page: any, n: number) => soon(async () => { const said = await chips(page).locator("small").allInnerTexts(); return said.length === n && said.every((s: string) => /^[\d.]+ (B|KB|MB)$/.test(s)); }, `${n} files are up`);
+const choose = (page: any, ...files: { name: string; mimeType: string; buffer: Buffer }[]) => page.locator('.fbox input[type="file"]').setInputFiles(files);
+/** A file given to the page as a paste into the box, or as a drop on it: the event a browser makes, with the file in it. */
+const give = (page: any, how: "paste" | "drop", name: string, type: string, base64: string) => page.evaluate(([how, name, type, base64]: string[]) => {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)), data = new DataTransfer();
+  data.items.add(new File([bytes], name, { type }));
+  if (how === "paste") document.querySelector(".fbox textarea")!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  else for (const kind of ["dragenter", "dragover", "drop"]) document.querySelector(".fbox")!.dispatchEvent(new DragEvent(kind, { dataTransfer: data, bubbles: true, cancelable: true }));
+}, [how, name, type, base64]);
+const ups = (page: any) => { const seen: string[] = []; page.on("request", (q: any) => { if (new URL(q.url()).pathname.startsWith("/api/uploads") && q.method() !== "GET") seen.push(q.method()); }); return seen; };
+const press = (page: any, phone: boolean) => (phone ? page.getByRole("button", { name: "交辦", exact: true }).tap() : page.getByRole("button", { name: "交辦", exact: true }).click());
+
+for (const [width, height, phone] of WIDTHS) {
+  test(`${AT} ${width}×${height}: a file chosen, a picture pasted and a file dropped are a chip each, their names as written; sent, the office's request has the three; files alone, with no words, are sent too`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    const { o } = await start();
+    try {
+      const { ctx, page, errors, sent } = await open(b, o, width, height, phone);
+      const attach = page.getByRole("button", { name: "附檔", exact: true }), size = (await attach.boundingBox())!;
+      assert.ok(size.width >= 44 && size.height >= 44, JSON.stringify(size));
+      assert.equal(await trayOf(page).count(), 0);
+      // (No slash can be in a file's name, so a closing tag cannot be part of one.)
+      const NAME = "[x](y) [[雙層]] <b>粗體 <img src=x> 筆記.txt";
+      await choose(page, { name: NAME, mimeType: "text/plain", buffer: Buffer.from("第一行\n第二行\n") });
+      await give(page, "paste", "image.png", "image/png", PNG);
+      await give(page, "drop", "拖進來的.txt", "text/plain", Buffer.from("拖進來的").toString("base64"));
+      await allUp(page, 3);
+      assert.deepEqual(await chipNames(page), [NAME, "image.png", "拖進來的.txt"]);
+      // As written: the brackets are characters, and the picture alone is shown small (from the file itself).
+      assert.deepEqual(await trayOf(page).evaluate((el: Element) => ({ b: el.querySelectorAll("b, a, script").length, img: [...el.querySelectorAll("img")].map((i) => (i as HTMLImageElement).src.slice(0, 5)) })), { b: 0, img: ["blob:"] });
+      assert.equal(await page.getByRole("button", { name: `拿掉 ${NAME}`, exact: true }).count(), 1);
+      assert.ok(await noSideways(page));
+      if (SHOTS) for (const colorScheme of ["dark", "light"] as const) { await page.emulateMedia({ colorScheme }); await page.screenshot({ path: join(SHOTS, `e7-files-${width}-${colorScheme}.png`) }); }
+      // Sent with words: the office's request carries the three, by the names they were given.
+      const box = boxOf(page);
+      if (phone) await box.tap(); else await box.click();
+      await box.pressSequentially("看這三個檔");
+      await press(page, phone);
+      await until(() => o.hub.snapshot().tasks.some((x) => x.body.endsWith("看這三個檔")), "the office has the request");
+      const task = o.hub.snapshot().tasks.find((x) => x.body.endsWith("看這三個檔"))!;
+      assert.deepEqual((task.attachments ?? []).map((a: any) => a.name), [NAME, "image.png", "拖進來的.txt"]);
+      assert.equal(sent.at(-1).attachmentIds.length, 3);
+      await soon(async () => (await trayOf(page).count()) === 0, "the box has no file any more");
+      await talkOf(page).getByText("看這三個檔", { exact: true }).waitFor();
+      // Files alone.
+      await choose(page, { name: "只有檔.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+      await allUp(page, 1);
+      await press(page, phone);
+      await until(() => o.hub.snapshot().tasks.some((x) => x.attachments?.some((a: any) => a.name === "只有檔.txt")), "the office has the file with no words");
+      assert.deepEqual([sent.at(-1).text, sent.at(-1).attachmentIds.length], ["", 1]);
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    } finally { await o.close(); }
+  });
+}
+
+test(`${AT}: 交辦 pressed while a file is still going up sends nothing and says so; once it is up, it is sent. A file too big is said over the box and never goes up. Up, it is there again on a page loaded again, and is sent (390 and 1440)`, async (t) => {
+  const b = await browser(t);
+  if (!b || !here(t)) return;
+  const { o } = await start();
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      const { ctx, page, errors, sent } = await open(b, o, width, height, phone), went = ups(page);
+      // The office's answer to a file is held back until the test lets it through.
+      let letGo!: () => void;
+      const held = new Promise<void>((f) => { letGo = f; });
+      await page.route(/\/api\/uploads$/, async (route: any) => { await held; await route.continue(); });
+      await choose(page, { name: `慢的 ${width}.txt`, mimeType: "text/plain", buffer: Buffer.from("慢慢傳") });
+      await chips(page).first().waitFor();
+      const box = boxOf(page);
+      if (phone) await box.tap(); else await box.click();
+      await box.pressSequentially(`帶著慢的檔 ${width}`);
+      await press(page, phone);
+      const note = page.locator(".fbox").getByRole("alert");
+      await note.getByText("檔案還在傳，傳完再送出", { exact: true }).waitFor();
+      assert.equal(sent.length, 0, "nothing was asked of the office");
+      assert.equal(await box.inputValue(), `帶著慢的檔 ${width}`, "the words stay");
+      // Over the box, not under it.
+      assert.ok((await note.boundingBox())!.y < (await box.boundingBox())!.y);
+      letGo();
+      await allUp(page, 1);
+      await press(page, phone);
+      await until(() => o.hub.snapshot().tasks.some((x) => x.body.endsWith(`帶著慢的檔 ${width}`)), "sent once the file is up");
+      assert.deepEqual(o.hub.snapshot().tasks.find((x) => x.body.endsWith(`帶著慢的檔 ${width}`))!.attachments!.map((a: any) => a.name), [`慢的 ${width}.txt`]);
+      assert.equal(sent.length, 1);
+      assert.equal(await note.count(), 0);
+      await page.unroute(/\/api\/uploads$/);
+      await soon(async () => (await page.evaluate(() => sessionStorage.getItem("atrium.front.draft"))) === null, "the office took it: nothing of it is kept");
+
+      // Too big for the office (it says how much it takes in what the page reads of it; here it is told 100 B): said at once, nothing goes up.
+      await page.route(/\/api\/state(\?|$)/, async (route: any) => { const r = await route.fetch(), j = await r.json(); j.hub.uploads.maxFileBytes = 100; await route.fulfill({ response: r, json: j }); });
+      await page.reload(); await hasRead(page);
+      const before = went.length;
+      await choose(page, { name: "太大的 <檔>.txt", mimeType: "text/plain", buffer: Buffer.alloc(101, "x") });
+      const why = page.locator(".fbox").getByRole("alert");
+      await why.getByText("太大了，最多 100 B：太大的 <檔>.txt", { exact: true }).waitFor();
+      assert.ok((await why.boundingBox())!.y < (await boxOf(page).boundingBox())!.y, "over the box");
+      assert.equal(await trayOf(page).count(), 0, "no chip for it");
+      assert.equal(went.length, before, "nothing went up");
+      // A kind the office does not take: the same.
+      await choose(page, { name: "程式.exe", mimeType: "application/octet-stream", buffer: Buffer.from("x") });
+      await why.getByText("不能附這種檔案：程式.exe", { exact: true }).waitFor();
+      assert.equal(went.length, before);
+      await page.unroute(/\/api\/state(\?|$)/);
+
+      // Up, then the page loaded again: the chip is there, by its name and size, and nothing goes up again; sent, the office has it.
+      await page.reload(); await hasRead(page);
+      const KEPT = `留著的 [檔] ${width}.txt`;
+      await choose(page, { name: KEPT, mimeType: "text/plain", buffer: Buffer.from("留著") });
+      await allUp(page, 1);
+      const n = went.length;
+      await page.reload(); await hasRead(page);
+      await chips(page).first().waitFor();
+      assert.deepEqual(await chipNames(page), [KEPT]);
+      assert.match(await chips(page).locator("small").innerText(), /^6 B$/);
+      assert.equal(went.length, n, "not put up a second time");
+      await press(page, phone);
+      await until(() => o.hub.snapshot().tasks.some((x) => x.attachments?.some((a: any) => a.name === KEPT)), "the office has the file that was kept");
+      await soon(async () => (await trayOf(page).count()) === 0, "the box has no file any more");
+      // Loaded once more after it was taken: nothing is left of it.
+      await soon(async () => (await page.evaluate(() => sessionStorage.getItem("atrium.front.draft"))) === null, "nothing is kept once the office took it");
+      await page.reload(); await hasRead(page);
+      await boxOf(page).waitFor();
+      assert.equal(await trayOf(page).count(), 0);
+      // Taken off before it is sent: the office is told to throw it away.
+      await choose(page, { name: "不要了.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+      await allUp(page, 1);
+      const gone = page.waitForResponse((r: any) => r.request().method() === "DELETE" && new URL(r.url()).pathname.startsWith("/api/uploads/"));
+      const off = page.getByRole("button", { name: "拿掉 不要了.txt", exact: true });
+      assert.ok((await off.boundingBox())!.height >= 44);
+      if (phone) await off.tap(); else await off.click();
+      assert.equal((await gone).status(), 200);
+      assert.equal(await trayOf(page).count(), 0);
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    }
+  } finally { await o.close(); }
+});

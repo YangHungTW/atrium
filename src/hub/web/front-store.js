@@ -7,7 +7,7 @@
 
 /** How long the office is waited for (ms). */
 export const ASK_WAIT = 20_000;
-/** Where what is being written is kept: { text, office }. */
+/** Where what is being written is kept: { text, office }, and with files put up for it, { files: [{ id, name, size }] } too. */
 export const FRONT_DRAFT = "atrium.front.draft";
 /** The states of a thing asked, in the user's words. */
 export const ASKED_STATE = { sending: "送出中…", taken: "辦公室收下了", failed: "沒送出" };
@@ -26,6 +26,8 @@ export function whyNotAsked(status, error) {
   if ((m = /^(.{1,200}) has no manager yet$/s.exec(said))) return `「${m[1]}」還沒有負責人，沒有送出。先替那一間請一位，或按「放回輸入框」改交給別間。`;
   if ((m = /^no office (.{1,200})$/s.exec(said))) return `找不到「${m[1]}」這間辦公室，沒有送出。按「放回輸入框」，在「交給」重選。`;
   if (/^say what you want or attach a file/.test(said)) return "沒有寫字，所以沒有送出。";
+  if (/^attachment not found/.test(said)) return "附的檔案已經不在辦公室了，沒有送出。按「放回輸入框」，拿掉那個檔再附一次。";
+  if ((m = /^at most (\d+) attachments per message$/.exec(said))) return `一次最多附 ${m[1]} 個檔案，沒有送出。按「放回輸入框」，拿掉幾個再交辦。`;
   return `辦公室沒有收下（${said || `回了 ${status}`}）。可以按「重送」。`;
 }
 
@@ -39,37 +41,44 @@ export class FrontStore {
   #put(rows) { this.#now = Object.freeze({ rows: Object.freeze(rows) }); for (const fn of this.#heard) fn(); }
   #row(key, patch) { this.#put(this.#now.rows.map((r) => (r.key === key ? Object.freeze({ ...r, ...patch }) : r))); }
 
+  #kept() { try { return JSON.parse(this.#win.sessionStorage.getItem(FRONT_DRAFT) || "null"); } catch { return null; } }
   /** What was being written, and to whom: { text, office }. Nothing when the browser keeps none, or what it kept is not this. */
   draft() {
-    try {
-      const j = JSON.parse(this.#win.sessionStorage.getItem(FRONT_DRAFT) || "null");
-      return { text: typeof j?.text === "string" ? j.text : "", office: typeof j?.office === "string" ? j.office : "" };
-    } catch { return { ...NO_DRAFT }; }
+    const j = this.#kept();
+    return { text: typeof j?.text === "string" ? j.text : "", office: typeof j?.office === "string" ? j.office : "" };
   }
-  /** Keeps it (nothing written and no one chosen: kept no longer). A browser that keeps none loses it on a reload, no more. */
-  keepDraft(text, office = "") {
+  /** The files put up for what is being written, as kept: [{ id, name, size }]. */
+  draftFiles() {
+    const files = this.#kept()?.files;
+    return (Array.isArray(files) ? files : []).filter((f) => f && typeof f.id === "string" && f.id && typeof f.name === "string").map((f) => ({ id: f.id, name: f.name, size: Number(f.size) || 0 }));
+  }
+  #keep(text, office, files) {
     try {
-      if (text || office) this.#win.sessionStorage.setItem(FRONT_DRAFT, JSON.stringify({ text: String(text ?? ""), office: String(office ?? "") }));
+      if (text || office || files.length) this.#win.sessionStorage.setItem(FRONT_DRAFT, JSON.stringify({ text: String(text ?? ""), office: String(office ?? ""), ...(files.length ? { files } : {}) }));
       else this.#win.sessionStorage.removeItem(FRONT_DRAFT);
     } catch {}
   }
+  /** Keeps it (nothing written, no one chosen and no file: kept no longer). A browser that keeps none loses it on a reload, no more. */
+  keepDraft(text, office = "") { this.#keep(text, office, this.draftFiles()); }
+  /** Keeps the files that are up (`files`: [{ id, name, size }]), beside what is written. */
+  keepFiles(files) { const d = this.draft(); this.#keep(d.text, d.office, (files ?? []).map(({ id, name, size }) => ({ id, name, size }))); }
 
   /**
    * Asks it. `office`: the name of the one it is given to ("": the front desk, which passes it on). `attachmentIds`: files
-   * already given to the office. Answers { ok: true, key, done } once a row is made for it (the sending goes on behind;
+   * already given to the office (or `files`: the same as [{ id, name, size }], kept with the row so that what is not sent can be taken back with them). Answers { ok: true, key, done } once a row is made for it (the sending goes on behind;
    * `done` ends when the office has answered), or { ok: false, why } when nothing was sent: nothing written.
    * The very same thing asked while it is still on its way is that one, not another: pressed twice, it is sent once.
    */
-  send(text, { office = "", attachmentIds = [] } = {}) {
+  send(text, { office = "", attachmentIds = null, files: given = [] } = {}) {
     // As written, line ends and all, less the white space around it: what is nothing but white space is nothing.
-    const said = String(text ?? "").trim(), to = String(office ?? ""), files = [...attachmentIds];
+    const said = String(text ?? "").trim(), to = String(office ?? ""), files = [...(attachmentIds ?? given.map((f) => f.id))];
     if (!said && !files.length) return { ok: false, why: "" };
     const going = this.#now.rows.find((r) => r.state === "sending" && r.text === said && r.office === to && r.attachmentIds.join("\n") === files.join("\n"));
     if (going) return { ok: true, key: going.key, done: going.done };
     const key = `asked-${++this.#n}`;
     // Kept as the draft until the office has taken it: a page loaded again meanwhile still has the words.
     this.keepDraft(said, to);
-    const row = { key, text: said, office: to, attachmentIds: Object.freeze(files), state: "sending", id: null, why: null, signIn: false, unsure: false, at: this.#clock(), done: null };
+    const row = { key, text: said, office: to, attachmentIds: Object.freeze(files), files: Object.freeze(given.map(({ id, name, size }) => ({ id, name, size }))), state: "sending", id: null, why: null, signIn: false, unsure: false, at: this.#clock(), done: null };
     this.#put([...this.#now.rows, row]);
     const done = this.#post(key, row);
     this.#row(key, { done });
@@ -90,8 +99,9 @@ export class FrontStore {
     }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return fail(whyNotAsked(r.status, j?.error), { signIn: r.status === 401 });
-    // Taken: the draft goes, unless something else has been written since.
-    if (this.draft().text === text) this.keepDraft("", "");
+    // Taken: the draft goes, unless something else has been written since; the files that went with it are the office's now.
+    const left = this.draftFiles().filter((f) => !attachmentIds.includes(f.id));
+    if (this.draft().text === text) this.#keep("", "", left); else this.keepFiles(left);
     this.#row(key, { state: "taken", id: typeof j?.id === "string" ? j.id : null, why: null, done: null, at: this.#clock() });
   }
 
@@ -109,12 +119,12 @@ export class FrontStore {
     this.#row(key, { state: "sending", why: null, signIn: false, unsure: false, at: this.#clock(), done });
     return done;
   }
-  /** What was not sent, back to be written on: the row goes, it is the draft and is returned ({ text, office }). Undefined: no such row. */
+  /** What was not sent, back to be written on: the row goes, it is the draft and is returned ({ text, office, files }). Undefined: no such row. */
   takeBack(key) {
     const row = this.#now.rows.find((r) => r.key === key);
     if (row?.state !== "failed") return undefined;
     this.#put(this.#now.rows.filter((r) => r.key !== key));
     this.keepDraft(row.text, row.office);
-    return { text: row.text, office: row.office };
+    return { text: row.text, office: row.office, ...(row.files?.length ? { files: [...row.files] } : {}) };
   }
 }

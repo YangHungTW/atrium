@@ -7,6 +7,7 @@
 import { html, useEffect, useRef, useState } from "./lib.js";
 import { touchy } from "./keyboard.js";
 import { ASKED_STATE } from "./front-store.js";
+import { FileTray, ATTACH, STILL_UP, NOT_UP, acceptOf, carried } from "./front-files.js";
 import { enterToSend } from "../ui/dom.js";
 
 export const ASK = "交辦", ASK_HINT = "說一件要做的事…", TO = "交給", DESK = "前台（自動分派）", KEYS = "↵ 送出 · ⇧↵ 換行";
@@ -24,7 +25,8 @@ export const givenTo = (offices) => (Array.isArray(offices) ? offices : []).filt
 export function AskedRows({ rows = [], on = {} }) {
   return rows.map((r) => html`<article key=${r.key} class=${`fi me pending s-${r.state}`} aria-label="你剛交辦的"><div class="bub">
     <div class="who">你 → ${r.office || "前台"} · <span class=${`chip${r.state === "failed" ? " bad" : ""}`} role="status">${ASKED_STATE[r.state] ?? r.state}</span></div>
-    <div class="tx">${r.text.length > SHOWN ? `${r.text.slice(0, SHOWN)}…（還有 ${count(r.text.length - SHOWN)} 字）` : r.text}</div>
+    ${r.text ? html`<div class="tx">${r.text.length > SHOWN ? `${r.text.slice(0, SHOWN)}…（還有 ${count(r.text.length - SHOWN)} 字）` : r.text}</div>` : null}
+    ${r.files?.length ? html`<div class="asked-files">附了 ${r.files.length} 個檔案：${r.files.map((f) => f.name).join("、")}</div>` : null}
     ${r.state === "failed" ? html`<div class="say bad" role="alert">${r.why}</div>
       <div class="asked-acts">${r.signIn ? html`<a class="btn sm" href="/login?next=%2Fapp2">去登入</a>` : null}<button type="button" class="btn sm" onClick=${() => on.resend?.(r.key)}>重送</button><button type="button" class="btn sm" onClick=${() => on.takeBack?.(r.key)}>放回輸入框</button></div>` : null}
   </div></article>`);
@@ -32,19 +34,32 @@ export function AskedRows({ rows = [], on = {} }) {
 
 /**
  * The box. `offices`: the office's own list (state.offices). `on`: { send(text, office) → { ok, why }, draft() → { text, office },
- * keepDraft(text, office) }. `give`: a ref the box puts { put(text, office) } in, by which what was not sent is given back to it.
+ * keepDraft(text, office) }. `give`: a ref the box puts { put(text, office, files) } in, by which what was not sent is given back to it.
+ * `files`: the files of the box (front-files.js's Files; without one nothing can be attached), and `rules`: what the office takes
+ * (hub.uploads of GET /api/state). With files, on.send is given them too: on.send(text, office, { files: [{ id, name, size }] }).
  */
-export function FrontBox({ offices = [], on = {}, give }) {
-  const box = useRef(null), doing = useRef(null), names = givenTo(offices).map((o) => o.name);
+export function FrontBox({ offices = [], on = {}, give, files = null, rules = null }) {
+  const box = useRef(null), doing = useRef(null), picker = useRef(null), names = givenTo(offices).map((o) => o.name);
+  // What is said over the box: why a file is not taken, or why nothing was sent. It goes with the next thing done.
+  const [note, setNote] = useState(null), [dropping, setDropping] = useState(false), now = useRef(null);
+  now.current = { files, rules };
+  const add = (list) => { const { files, rules } = now.current; if (!files || !list.length) return; const no = files.add(list, rules); setNote(no.length ? no.join("；") : null); };
   // Whom it is given to, as chosen (or as a page before this one left it): shown once the office's list has that name.
   const [want, setWant] = useState(() => on.draft?.()?.office ?? ""), to = names.includes(want) ? want : "", chosen = useRef(to);
   chosen.current = to;
   const send = () => {
     const el = box.current;
     if (!el) return;
-    const r = on.send?.(el.value, chosen.current) ?? { ok: false, why: "" };
+    const mine = now.current.files;
+    // A file still on its way, or one that did not get there, would be left behind: nothing is sent, and why is said.
+    if (mine?.busy()) return void setNote(STILL_UP);
+    if (mine?.failed()) return void setNote(NOT_UP);
+    const up = mine?.up() ?? [];
+    const r = on.send?.(el.value, chosen.current, ...(up.length ? [{ files: up }] : [])) ?? { ok: false, why: "" };
     if (!r.ok) return void el.focus();
     el.value = "";
+    mine?.sent();
+    setNote(null);
   };
   doing.current = send;
   useEffect(() => {
@@ -52,12 +67,22 @@ export function FrontBox({ offices = [], on = {}, give }) {
     // What was half written is put back; then Enter as on the old page.
     el.value = on.draft?.()?.text ?? "";
     enterToSend(el, () => doing.current(), { touch: touchy });
-    if (give) give.current = { put: (text, office = "") => { el.value = el.value.trim() ? `${el.value}\n${text}` : text; setWant(office); on.keepDraft?.(el.value, office); el.focus(); } };
+    if (give) give.current = { put: (text, office = "", back = []) => { el.value = el.value.trim() && text ? `${el.value}\n${text}` : el.value.trim() ? el.value : text; setWant(office); on.keepDraft?.(el.value, office); now.current.files?.restore(back); el.focus(); } };
     return () => { if (give) give.current = null; };
   }, []);
-  return html`<div class="fbox" role="group" aria-label="交辦給前台">
+  const has = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
+  return html`<div class=${`fbox${dropping ? " dropping" : ""}`} role="group" aria-label="交辦給前台"
+      onDragEnter=${files ? (e) => { if (has(e)) { e.preventDefault(); setDropping(true); } } : null} onDragOver=${files ? (e) => { if (has(e)) { e.preventDefault(); setDropping(true); } } : null}
+      onDragLeave=${files ? (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false); } : null}
+      onDrop=${files ? (e) => { if (!has(e)) return; e.preventDefault(); setDropping(false); add(carried(e.dataTransfer)); } : null}>
+    ${note ? html`<div class="fbox-note" role="alert">${note}</div>` : null}
+    ${files ? html`<${FileTray} files=${files} />` : null}
     <div class="fbox-row">
-      <textarea ref=${box} rows="1" placeholder=${ASK_HINT} aria-label=${ASK} enterkeyhint=${touchy() ? "enter" : "send"} onInput=${(e) => on.keepDraft?.(e.currentTarget.value, chosen.current)}></textarea>
+      ${files ? html`<button type="button" class="btn fbox-clip" aria-label=${ATTACH} title=${ATTACH} onClick=${() => { const el = picker.current; const accept = acceptOf(now.current.rules); if (accept) el.accept = accept; el.click(); }}>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8" /></svg>
+      </button><input ref=${picker} type="file" multiple hidden tabIndex="-1" aria-hidden="true" onChange=${(e) => { add([...e.currentTarget.files]); e.currentTarget.value = ""; }} />` : null}
+      <textarea ref=${box} rows="1" placeholder=${ASK_HINT} aria-label=${ASK} enterkeyhint=${touchy() ? "enter" : "send"} onInput=${(e) => { on.keepDraft?.(e.currentTarget.value, chosen.current); if (note) setNote(null); }}
+        onPaste=${files ? (e) => { const got = carried(e.clipboardData); if (!got.length) return; if (!e.clipboardData.getData("text/plain")) e.preventDefault(); add(got); } : null}></textarea>
       <button type="button" class="btn primary" onClick=${send}>${ASK}</button>
     </div>
     <div class="fbox-foot">

@@ -1012,3 +1012,166 @@ test("in the frame: wide, the front desk is the middle while no one's panel is o
   for (const page of [offWide, offPhone]) assert.ok(!page.includes("front-part") && !page.includes('aria-label="交辦"') && !page.includes("和前台的對話"));
   assert.equal(shell({}), wide);
 });
+
+// ---- the files of the box (front-files.js, with front-store.js and front-box.js) ----
+const { Files, FileTray, whyUnfit, whyNotUp, acceptOf, carried, STILL_UP, NOT_UP, ATTACH } = await import("../src/hub/web/front-files.js");
+const RULES = { enabled: true, maxFileBytes: 1000, maxPerMessage: 3, extensions: ["png", "txt", "pdf"] };
+/** A window for files: every XMLHttpRequest made is kept and answered by the test (`up[i].answer(status, body)`, `.progress(loaded, total)`, `.fail()`); fetch is kept too. */
+function filesWindow(kept = new Map<string, string>()) {
+  const up: any[] = [], asked: { path: string; method: string }[] = [], made: string[] = [], freed: string[] = [];
+  class XHR {
+    upload: any = {}; headers: Record<string, string> = {}; status = 0; responseText = ""; aborted = false; body: any; method = ""; path = ""; onload: any; onerror: any;
+    open(method: string, path: string) { this.method = method; this.path = path; }
+    setRequestHeader(k: string, v: string) { this.headers[k] = v; }
+    send(body: any) { this.body = body; up.push(this); }
+    abort() { this.aborted = true; }
+    answer(status: number, body: object) { this.status = status; this.responseText = JSON.stringify(body); this.onload(); }
+    progress(loaded: number, total: number) { this.upload.onprogress({ lengthComputable: true, loaded, total }); }
+    fail() { this.onerror(); }
+  }
+  const w = askWindow(undefined, { kept });
+  return { ...w, up, asked, made, freed, XMLHttpRequest: XHR, URL: { createObjectURL: (f: any) => { made.push(f.name); return `blob:test/${made.length}`; }, revokeObjectURL: (u: string) => void freed.push(u) },
+    fetch: async (path: string, init: any = {}) => { if (init.method === "DELETE") { asked.push({ path, method: "DELETE" }); return { ok: true, status: 200, json: async () => ({ ok: true }) }; } return w.fetch(path, init); } };
+}
+const file = (name: string, size = 10, type = "") => ({ name, size, type });
+const shownFiles = (f: any) => f.now.map((x: any) => [x.name, x.state, x.id]);
+
+test("files: each one the office would take goes up at once (POST /api/uploads, its name in X-Filename); how far it is, then its id; one it would not take says why and nothing is sent for it", () => {
+  const w = filesWindow(), keeps: any[] = [], files = new Files(w, { keep: (l: any) => keeps.push(l) });
+  assert.deepEqual(files.now, []);
+  let heard = 0; files.subscribe(() => heard++);
+  assert.deepEqual(files.add([file("報告.pdf", 500), file("shot.png", 20, "image/png")], RULES), []);
+  assert.deepEqual(w.up.map((x) => [x.method, x.path, decodeURIComponent(x.headers["X-Filename"]), x.headers["Content-Type"], x.body.name]), [["POST", "/api/uploads", "報告.pdf", "application/octet-stream", "報告.pdf"], ["POST", "/api/uploads", "shot.png", "application/octet-stream", "shot.png"]]);
+  assert.deepEqual(shownFiles(files), [["報告.pdf", "up", null], ["shot.png", "up", null]]);
+  assert.deepEqual([files.busy(), files.failed(), files.up()], [true, false, []]);
+  // A picture is shown small from the file itself; another kind is not.
+  assert.deepEqual([files.now[0].url, files.now[1].url, w.made], [null, "blob:test/1", ["shot.png"]]);
+  w.up[0].progress(250, 500);
+  assert.equal(files.now[0].sent, 0.5);
+  w.up[0].answer(200, { id: "u1", name: "報告.pdf", size: 500 });
+  w.up[1].answer(200, { id: "u2", name: "shot.png", size: 21 });
+  assert.deepEqual(shownFiles(files), [["報告.pdf", "done", "u1"], ["shot.png", "done", "u2"]]);
+  assert.deepEqual([files.busy(), files.up()], [false, [{ id: "u1", name: "報告.pdf", size: 500 }, { id: "u2", name: "shot.png", size: 21 }]]);
+  assert.deepEqual(keeps.at(-1), files.up(), "those that are up are given to be kept");
+  assert.ok(heard >= 4);
+  // Not taken: too big, a kind the office does not take, empty, one too many, and before the office has said what it takes. Nothing goes up.
+  const n = w.up.length;
+  assert.deepEqual(files.add([file("大.pdf", 1001), file("a.exe"), file("空.txt", 0), file("好.txt", 5), file("多.txt", 5)], RULES), ["太大了，最多 1000 B：大.pdf", "不能附這種檔案：a.exe", "檔案是空的：空.txt", "一次最多附 3 個檔案"]);
+  assert.equal(w.up.length, n + 1, "only the one that fits went up");
+  assert.deepEqual(new Files(filesWindow()).add([file("a.txt")], null), ["還讀不到辦公室能收哪些檔案，等一下再試"]);
+  assert.equal(whyUnfit(file("a.txt"), 0, RULES), null);
+  assert.equal(acceptOf(RULES), "image/*,.png,.txt,.pdf");
+  assert.equal(acceptOf(null), null);
+  assert.deepEqual(carried({ files: [1, 2] }), [1, 2]);
+  assert.deepEqual(carried({}), []);
+});
+
+test("files: one that did not get there says why and can be put up again; taken off, what was going up stops and what was up the office is told to throw away", () => {
+  const w = filesWindow(), files = new Files(w);
+  files.add([file("a.txt"), file("b.txt"), file("c.txt")], RULES);
+  w.up[0].answer(413, { error: "file exceeds the 1 KB limit" });
+  w.up[1].fail();
+  assert.deepEqual(files.now.map((x: any) => [x.state, x.why]), [["failed", "太大了，辦公室沒有收下"], ["failed", "連線斷了"], ["up", null]]);
+  assert.deepEqual([files.failed(), files.busy()], [true, true]);
+  assert.deepEqual([whyNotUp(401), whyNotUp(400, "extension not allowed"), whyNotUp(500)], ["還沒登入", "辦公室沒有收下：extension not allowed", "辦公室沒有收下：回了 500"]);
+  // Again: the same file, another request.
+  files.retry(files.now[1].key);
+  assert.equal(w.up.length, 4);
+  assert.equal(w.up[3].body.name, "b.txt");
+  w.up[3].answer(200, { id: "u-b", size: 10 });
+  assert.deepEqual(files.now[1].state, "done");
+  files.retry(files.now[1].key);
+  assert.equal(w.up.length, 4, "one that is up is not put up again");
+  // Taken off while it goes up: stopped; if the office answers all the same, it is told to throw that away.
+  const c = files.now[2].key;
+  files.remove(c);
+  assert.equal(w.up[2].aborted, true);
+  w.up[2].answer(200, { id: "u-c", size: 10 });
+  assert.deepEqual(w.asked, [{ path: "/api/uploads/u-c", method: "DELETE" }]);
+  assert.deepEqual(shownFiles(files), [["a.txt", "failed", null], ["b.txt", "done", "u-b"]]);
+  // Taken off once up: thrown away; one that never got there asks nothing.
+  files.remove(files.now[1].key); files.remove(files.now[0].key);
+  assert.deepEqual(w.asked.map((a) => a.path), ["/api/uploads/u-c", "/api/uploads/u-b"]);
+  assert.deepEqual(files.now, []);
+});
+
+test("files and what is asked: sent as attachmentIds; kept with what is being written and there again on a page loaded again; dropped from it once the office has taken them; given back with what was not sent", async () => {
+  const kept = new Map<string, string>();
+  const page = (answer?: Parameters<typeof askWindow>[0]) => { const w = filesWindow(kept), aw = askWindow(answer, { kept }); const win = { ...w, fetch: async (p: string, i: any = {}) => (i.method === "DELETE" ? w.fetch(p, i) : aw.fetch(p, i)) }; const store = new FrontStore(win); return { w, aw, store, files: new Files(win, { keep: (l: any) => store.keepFiles(l), kept: store.draftFiles() }) }; };
+  const a = page();
+  a.store.keepDraft("看這兩個", "店");
+  a.files.add([file("[x](y) <b>粗</b>.txt"), file("shot.png", 20, "image/png")], RULES);
+  assert.deepEqual(a.store.draftFiles(), [], "nothing is kept of a file until it is up");
+  a.w.up[0].answer(200, { id: "u1", size: 10 }); a.w.up[1].answer(200, { id: "u2", size: 20 });
+  assert.deepEqual(JSON.parse(kept.get("atrium.front.draft")!), { text: "看這兩個", office: "店", files: [{ id: "u1", name: "[x](y) <b>粗</b>.txt", size: 10 }, { id: "u2", name: "shot.png", size: 20 }] });
+  // Typing on keeps the files; the files changing keeps the words.
+  a.store.keepDraft("看這兩個檔", "店");
+  assert.equal(a.store.draftFiles().length, 2);
+  // The page loaded again: the same two, up, with no picture of them (the file is not in the page's hands) and nothing sent again.
+  const b = page(() => ({ status: 500, body: { error: "attachment not found: u1" } }));
+  assert.deepEqual(shownFiles(b.files), [["[x](y) <b>粗</b>.txt", "done", "u1"], ["shot.png", "done", "u2"]]);
+  assert.deepEqual([b.files.now[1].url, b.w.up.length, b.store.draft()], [null, 0, { text: "看這兩個檔", office: "店" }]);
+  // Sent, as the box sends it: the ids go with the words; the box has no file any more.
+  const r = b.store.send("看這兩個檔", { office: "店", files: b.files.up() });
+  b.files.sent();
+  assert.deepEqual(b.files.now, []);
+  assert.equal(b.store.draftFiles().length, 2, "kept until the office has taken them");
+  await r.done;
+  assert.deepEqual(b.aw.calls[0].body, { text: "看這兩個檔", office: "店", attachmentIds: ["u1", "u2"] });
+  // Not taken (the office no longer has one of them): said, and taken back with its files.
+  assert.deepEqual(rowsOf(b.store), [["failed", "附的檔案已經不在辦公室了，沒有送出。按「放回輸入框」，拿掉那個檔再附一次。"]]);
+  assert.equal(whyNotAsked(400, "at most 10 attachments per message"), "一次最多附 10 個檔案，沒有送出。按「放回輸入框」，拿掉幾個再交辦。");
+  const back = b.store.takeBack(r.key);
+  assert.deepEqual(back, { text: "看這兩個檔", office: "店", files: [{ id: "u1", name: "[x](y) <b>粗</b>.txt", size: 10 }, { id: "u2", name: "shot.png", size: 20 }] });
+  b.files.restore(back.files);
+  assert.deepEqual(shownFiles(b.files).map((x: any) => x[2]), ["u1", "u2"]);
+  b.files.restore(back.files);
+  assert.equal(b.files.now.length, 2, "not twice");
+  // Taken: nothing of it is kept any more. Files alone, with no words, are sent too.
+  const c = page(() => ({ status: 200, body: { id: "t9" } }));
+  assert.equal(c.files.now.length, 2);
+  c.store.keepDraft("", "");
+  const only = c.store.send("", { files: c.files.up() });
+  assert.equal(only.ok, true, "files and no words");
+  c.files.sent();
+  await only.done;
+  assert.deepEqual(c.aw.calls[0].body, { text: "", attachmentIds: ["u1", "u2"] });
+  assert.equal(kept.has("atrium.front.draft"), false);
+  assert.deepEqual(page().files.now, []);
+  assert.deepEqual(c.store.send("   ", { files: [] }), { ok: false, why: "" }, "neither words nor files: nothing");
+  // A file put up while the first was on its way is not dropped when the first is taken.
+  let release!: (a: Said) => void;
+  const d = page(() => new Promise<Said>((f) => { release = f; }));
+  d.files.add([file("一.txt")], RULES); d.w.up[0].answer(200, { id: "f1", size: 10 });
+  const first = d.store.send("第一件", { files: d.files.up() }); d.files.sent();
+  d.files.add([file("二.txt")], RULES); d.w.up[1].answer(200, { id: "f2", size: 10 });
+  await new Promise((f) => setImmediate(f));
+  release({ status: 200, body: { id: "t1" } });
+  await first.done;
+  assert.deepEqual(d.store.draftFiles(), [{ id: "f2", name: "二.txt", size: 10 }]);
+});
+
+test("the tray and the box with files: a chip each with the name as written, how far it is or its size, 拿掉 and 再傳一次 by name; the button 附檔; what waits says which files it carries", () => {
+  const w = filesWindow(), files = new Files(w);
+  assert.equal(drawn(FileTray, { files }), "");
+  files.add([file(`${SQUARE}.txt`, 2048), file(`${ANGLE}.png`, 300, "image/png"), file("壞.pdf", 10)], { ...RULES, maxFileBytes: 5000 });
+  w.up[0].answer(200, { id: "u1", size: 2048 }); w.up[1].progress(150, 300); w.up[2].fail();
+  const tray = drawn(FileTray, { files }), safe = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  assert.equal(tray, '<div class="ftray" role="list" aria-label="附上的檔案">'
+    + `<div class="fchip" role="listitem" title="${safe(SQUARE)}.txt"><span class="k" aria-hidden="true">TXT</span><span class="n">${safe(SQUARE)}.txt</span><small>2 KB</small><button type="button" class="btn sm" aria-label="拿掉 ${safe(SQUARE)}.txt">×</button></div>`
+    + `<div class="fchip" role="listitem" title="${safe(ANGLE)}.png"><img src="blob:test/1" alt=""/><span class="n">${safe(ANGLE)}.png</span><small>50%</small><button type="button" class="btn sm" aria-label="拿掉 ${safe(ANGLE)}.png">×</button></div>`
+    + '<div class="fchip bad" role="listitem" title="壞.pdf：連線斷了"><span class="k" aria-hidden="true">PDF</span><span class="n">壞.pdf</span><small>沒有傳上去：連線斷了</small><button type="button" class="btn sm" aria-label="再傳一次 壞.pdf">↻</button><button type="button" class="btn sm" aria-label="拿掉 壞.pdf">×</button></div></div>');
+  assert.doesNotMatch(tray, /<(b|script|a)[\s>/]/);
+  assert.deepEqual([STILL_UP, NOT_UP, ATTACH], ["檔案還在傳，傳完再送出", "有檔案沒有傳上去：再傳一次，或先拿掉", "附檔"]);
+  // The box: the button beside it, and the picker, which is not shown; the tray over the row. Without files, as before (the test of the box above).
+  const box = drawn(FrontBox, { files, rules: RULES });
+  assert.match(box, /^<div class="fbox" role="group" aria-label="交辦給前台"><div class="ftray" role="list" aria-label="附上的檔案">.*<\/div><div class="fbox-row"><button type="button" class="btn fbox-clip" aria-label="附檔" title="附檔"><svg .*<\/svg><\/button><input type="file" multiple="" hidden="" tabindex="-1" aria-hidden="true"\/><textarea rows="1" placeholder="說一件要做的事…" aria-label="交辦" enterkeyhint="send"><\/textarea><button type="button" class="btn primary">交辦<\/button><\/div>/s);
+  assert.ok(!drawn(FrontBox, {}).includes("fbox-clip"));
+  // A row that waits: its files by name, as written; files alone make a row with no words.
+  const rows = drawn(AskedRows, { rows: [{ key: "k", text: "", office: "", state: "sending", files: [{ id: "u1", name: `${ANGLE}.png`, size: 3 }, { id: "u2", name: "b.txt", size: 3 }] }] });
+  assert.equal(rows, `<article class="fi me pending s-sending" aria-label="你剛交辦的"><div class="bub"><div class="who">你 → 前台 · <span class="chip" role="status">送出中…</span></div><div class="asked-files">附了 2 個檔案：${safe(ANGLE)}.png、b.txt</div></div></article>`);
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
+  assert.match(css, /\n\.fbox-clip \{[^}]*min-height: var\(--tap\); min-width: var\(--tap\);/);
+  assert.match(css, /\n\.fchip \.btn \{[^}]*min-height: var\(--tap\); min-width: var\(--tap\);/);
+  assert.match(css, /\n\.fchip \.n \{[^}]*overflow-wrap: anywhere;/);
+});

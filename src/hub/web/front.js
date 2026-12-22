@@ -15,6 +15,7 @@ import { waiterOf } from "./need-model.js";
 import { talkOf, nowLines, SHOWN, SHOWN_STEP } from "./front-model.js";
 import { FrontStore } from "./front-store.js";
 import { FrontBox, AskedRows, ASK } from "./front-box.js";
+import { Files } from "./front-files.js";
 import { storeOf } from "./need-store.js";
 import { Boundary } from "./boundary.js";
 import { oldPage } from "./place.js";
@@ -89,7 +90,11 @@ const NEAR = 40;
 /** What the page keeps for as long as it is open, a window: the store of what was asked, and what the reader chose. It outlives the part (a person's panel takes its place and gives it back). */
 const KEPT = new WeakMap();
 function keptOf(win) {
-  if (!KEPT.has(win)) KEPT.set(win, { store: new FrontStore(win), view: Object.freeze({ office: null, nowOpen: true, shown: SHOWN, open: new Set() }) });
+  if (!KEPT.has(win)) {
+    const store = new FrontStore(win);
+    // The files of the box: those that are up are kept with what is being written, and are there again on a page loaded again.
+    KEPT.set(win, { store, files: new Files(win, { keep: (list) => store.keepFiles(list), kept: store.draftFiles() }), view: Object.freeze({ office: null, nowOpen: true, shown: SHOWN, open: new Set() }) });
+  }
   return KEPT.get(win);
 }
 /** Why nothing can be asked now, and what to do: null when it can. `office`: the office as read (office.js). */
@@ -131,11 +136,11 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     now: (open) => live.current.change({ nowOpen: open }),
   }), []);
   const boxOn = useMemo(() => ({
-    send: (text, to) => store.send(text, { office: to }),
+    send: (text, to, more = {}) => store.send(text, { office: to, ...more }),
     draft: () => store.draft(),
     keepDraft: (text, to) => store.keepDraft(text, to),
     resend: (key) => void store.resend(key),
-    takeBack: (key) => { const was = store.takeBack(key); if (was) give.current?.put(was.text, was.office); },
+    takeBack: (key) => { const was = store.takeBack(key); if (was) give.current?.put(was.text, was.office, was.files); },
   }), [store]);
   // Each time the office is read: what was asked and is in the conversation now leaves the rows after it.
   useEffect(() => { if (state?.tasks) store.settle(state.tasks.map((t) => t.id)); }, [state, store]);
@@ -160,7 +165,7 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     </div>
     <${Boundary} what=${`${ASK}框`} at="chat" instead=${(error, again) => html`<${BoxBroke} again=${again} />`}>
       ${cannot ? html`<div class="fbox-why" role="note">${cannot.text}${cannot.link ? html`<a href=${cannot.link[0]}>${cannot.link[1]}</a>` : null}${cannot.then ?? null}</div>` : null}
-      <fieldset class="fbox-set" disabled=${!!cannot}><${FrontBox} offices=${state?.offices ?? []} on=${boxOn} give=${give} /></fieldset>
+      <fieldset class="fbox-set" disabled=${!!cannot}><${FrontBox} offices=${state?.offices ?? []} on=${boxOn} give=${give} files=${kept.files ?? null} rules=${state?.hub?.uploads ?? null} /></fieldset>
     <//>
   </div>`;
 }
