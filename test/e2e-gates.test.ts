@@ -117,7 +117,20 @@ function presses(page: any) {
 }
 const press = (c: any, name: string) => c.getByRole("button", { name, exact: true });
 
-test("/app2 待辦, a finished plan (1440×900): 重跑關卡 is sent once and the card has no 合併 until it passes; 改開 PR asks first and, with no GitHub, the card says why in Chinese; 合併 asks first, a double press sends nothing, the second press lands it in the project folder's main and the card is gone; the plan it now clashes with names its files in sight, and 解衝突 gives them to its team; loaded again, what was landed is not back", { timeout: 300_000 }, async (t) => {
+/**
+ * How long the first test waits for the hub (ms), and a third of how long it may take in all. It is long for a reason that was
+ * measured, not guessed. This test's hub holds three finished plans, and for each card of one the hub asks git some ten things,
+ * one after the other, every time a page asks what waits (needs() of src/hub/needs.ts: 0.2 s for the three, alone). With every
+ * test file of `npm test` running at once a program takes 150 to 310 ms to start instead of 6, so one such answer holds the hub
+ * for 5 to 8 s, its timers fire up to 17 s late, and two pages (this one and the old page's review) ask it again and again.
+ * Measured in two whole runs: the gate passed in the hub after 18 s and the card said so 11 to 15 s later (alone: 0.6 s and
+ * 0.01 s); the review page was there after 33 s and showed the plan 57 s after that (alone: 0.6 s and 0.2 s); the whole test took
+ * 227 s (alone: 7 s). The tests after it in this file begin when most other files have ended, and take two to four times as long
+ * as alone. What is waited for is not changed: only how long.
+ */
+const SLOW = 180_000;
+
+test("/app2 待辦, a finished plan (1440×900): 重跑關卡 is sent once and the card has no 合併 until it passes; 改開 PR asks first and, with no GitHub, the card says why in Chinese; 合併 asks first, a double press sends nothing, the second press lands it in the project folder's main and the card is gone; the plan it now clashes with names its files in sight, and 解衝突 gives them to its team; loaded again, what was landed is not back", { timeout: SLOW * 3 }, async (t) => {
   if (!here(t)) return;
   const b = await browser(t);
   if (!b) return;
@@ -142,17 +155,17 @@ test("/app2 待辦, a finished plan (1440×900): 重跑關卡 is sent once and t
     assert.deepEqual([sent[0].path, sent[0].body, sent[0].status], ["/api/needs/answer", { id: `land:${gated.id}`, text: "rerun gate" }, 200]);
     // It passes (the gate is `true`), and the card is one that can be landed.
     const passed = card(page, "可以合併：補說明");
-    await passed.waitFor({ timeout: 60_000 });
+    await passed.waitFor({ timeout: SLOW });
     assert.deepEqual([await acts(passed), sent.length, plan("補說明").gateRun?.status], [["合併", "改開 PR", "看證明和改動", "略過"], 1, "passed"]);
 
     // Where the proof and the changes are read: the hub's page for this plan, in a tab of its own, and it opens.
     const link = ready.getByRole("link", { name: "看證明和改動" });
     assert.deepEqual([await link.getAttribute("href"), await link.getAttribute("target")], [`/review/${a.id}`, "_blank"]);
     const [review] = await Promise.all([ctx.waitForEvent("page"), link.click()]);
-    await review.waitForLoadState("domcontentloaded");
+    await review.waitForLoadState("domcontentloaded", { timeout: SLOW });
     // (The hub sends that address on to the page that shows plans, /app#plan/<id>, which opens that plan.)
     assert.match(review.url(), /\/app#plan(\/|$)/);
-    await review.getByText("每週盤點").first().waitFor({ timeout: 30_000 });
+    await review.getByText("每週盤點").first().waitFor({ timeout: SLOW });
     const asIs = await page.request.get(`${o.url}/review/${a.id}`, { maxRedirects: 0 });
     assert.deepEqual([asIs.status(), asIs.headers().location], [302, `/app#plan/${a.id}`]);
     const proof = await page.request.get(`${o.url}/api/review/${a.id}`);
