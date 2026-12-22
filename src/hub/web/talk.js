@@ -52,6 +52,8 @@ export function TalkView({ person, talk, on = {}, at = "board", box, scrolled, s
   const each = (item) => (links
     ? html`<${Linked} key=${item.id} item=${item} name=${name} parts=${partsOf(item.id)} open=${on.part} jump=${on.jump} link=${talk.parts[partKey(item.id, LINK)]} />`
     : html`<${Each} key=${item.id} item=${item} name=${name} parts=${partsOf(item.id)} open=${on.part} />`);
+  // Where some of the conversation is not held (talk-store.js joined): a line says so before the item after it.
+  const gaps = talk.gaps ?? [];
   const partsOf = (id) => ({ text: talk.parts[partKey(id, "text")], note: talk.parts[partKey(id, "note")], result: talk.parts[partKey(id, "result")] });
   return html`<div class="talk-box" ref=${box} onScroll=${scrolled}><div class="talk" role="log" aria-label=${`${name} 的對話`}>
     ${talk.signIn ? html`<div class="banner" role="alert">這個瀏覽器還沒有登入，讀不到對話。<a href="/login?next=%2Fapp2">去登入</a>，登入後回到這一頁按<button type="button" class="btn sm" onClick=${on.retry}>再試一次</button></div>` : null}
@@ -65,9 +67,9 @@ export function TalkView({ person, talk, on = {}, at = "board", box, scrolled, s
     ${talk.source === "claude" && talk.skipped ? html`<div class="talk-note">有 ${talk.skipped} 行看不懂，已經略過。</div>` : null}
     ${talk.source === "claude" && !talk.items.length ? html`<div class="talk-note">這場對話還沒有內容。</div>` : null}
     ${come && !there ? html`<div class="talk-note" role="status">要看的那一則在 ${name} 的對話裡，但不在目前讀到的範圍（太舊，或還沒寫進紀錄）。</div>` : null}
-    ${talk.source === "claude" ? talk.items.map((item) => (come && there && item.id === come.item
+    ${talk.source === "claude" ? talk.items.flatMap((item) => [...(gaps.includes(item.id) ? [html`<div key=${`gap ${item.id}`} class="talk-note" role="note">這中間有一段對話沒有顯示。</div>`] : []), come && there && item.id === come.item
       ? html`<div key=${item.id} class="marked" role="group" aria-label="從訊息卡跳過來看的這一則" tabIndex="-1"><div class="marked-note">從訊息卡跳過來看的是這一則</div>${each(item)}</div>`
-      : each(item))) : null}
+      : each(item)]) : null}
     ${speaks ? html`<${SaidRows} rows=${rows} person=${person} on=${say.on} at=${at} />` : null}
   </div></div>
   ${speaks ? html`<${Boundary} what=${`${name} 的${PARTS.say}`} at=${at} instead=${(_, again) => html`<${SayBroke} name=${name} at=${at} again=${again} />`}>

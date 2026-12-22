@@ -312,3 +312,93 @@ test("the two waits of these tests: until() looks at what the hub has and refuse
   await assert.rejects(soon(async () => false, "never of the browser", 40), /^Error: never of the browser: not within 40 ms$/);
   await assert.rejects(soon(async () => { throw new Error("the page is gone"); }, "x"), /the page is gone/);
 });
+
+test("/app2, more said at once than the office gives (1440 and 390): what was on the page stays, a line says where some are missing; what is being typed, the reader's place and what is selected are as they were; 5,000 at once and a megabyte in one do not hold the page up", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const { o, rec } = await team();
+  const GAP = "這中間有一段對話沒有顯示。", HALF = "打到一半的字，還沒送出";
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await open(b, o, width, height, { phone });
+        try {
+          await floor(page, o);
+          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          const log = talkOf(page, "Sora"), box = focusOf(page).getByRole("textbox", { name: "對 Sora 說…" });
+          // The record is one and goes on from width to width: each begins with a line of its own, which is what was there before the rest.
+          const tag = `爆量${width}`, OPENED = `${tag}開場的一句。`;
+          await log.getByRole("article").first().waitFor();
+          rec.add(rec.line("assistant", [{ type: "text", text: OPENED }]));
+          await log.getByText(OPENED).waitFor({ state: "attached", timeout: 5_000 });
+          assert.equal(await log.getByText(GAP).count(), 0, "a page newly opened has no line in the middle");
+          const held = await log.getByRole("article").count();
+          // Something half written, the reader scrolled up, a text selected.
+          await box.fill(HALF);
+          const first = log.getByText(OPENED);
+          await scrollTo(log, 60);
+          const before = await scroll(log);
+          assert.ok(before.fromBottom > 100, "scrolled up, away from the end");
+          await first.evaluate((e: Element) => {
+            const r = document.createRange(); r.selectNodeContents(e);
+            getSelection()!.removeAllRanges(); getSelection()!.addRange(r);
+            Object.assign(window, { __node: e });
+          });
+          const selected = await page.evaluate(() => getSelection()!.toString());
+          assert.ok(selected.length > 0);
+          // 225 things said in one go: more than the office gives at once, so it gives the last 200 and says to begin again.
+          rec.add(...Array.from({ length: 225 }, (_, i) => rec.line("assistant", [{ type: "text", text: `${tag}第 ${i + 1} 句。` }])));
+          await log.getByText(`${tag}第 225 句。`).waitFor({ state: "attached", timeout: 8_000 });
+          assert.equal(await log.getByText(GAP).count(), 1, "one line where some are missing");
+          assert.equal(await log.getByRole("article").count(), held + 200, "all that were there, and the 200 that came");
+          assert.equal(await log.getByText(`${tag}第 26 句。`).count(), 1);
+          assert.equal(await log.getByText(`${tag}第 25 句。`).count(), 0, "the 25 between are the ones not shown");
+          for (const once of [OPENED, `${tag}第 225 句。`]) assert.equal(await log.getByText(once, { exact: true }).count(), 1, `${once}: once`);
+          // The line is between the last that was there and the first that came; the rest is in the record's order.
+          const order = await log.evaluate((e: Element, [gap, tag]: string[]) => {
+            const all = [...e.children].map((c) => c.textContent ?? ""), at = all.findIndex((x) => x === gap);
+            const nums = all.filter((x) => x.includes(`${tag}第 `)).map((x) => Number(/第 (\d+) 句/.exec(x)![1]));
+            return { before: all[at - 1]?.includes(`${tag}開場的一句。`) ?? null, after: /第 26 句/.test(all[at + 1] ?? ""), rising: nums.every((n, i) => i === 0 || n === nums[i - 1] + 1), n: nums.length };
+          }, [GAP, tag]);
+          assert.deepEqual(order, { before: true, after: true, rising: true, n: 200 });
+          // Nothing of the reader's was touched.
+          assert.equal(await box.inputValue(), HALF, "what was being typed is still in the box");
+          assert.equal((await scroll(log)).top, before.top, "the list did not move under the reader");
+          assert.deepEqual(await first.evaluate((e: Element) => ({ sameNode: e === (window as any).__node, selected: getSelection()!.toString() })), { sameNode: true, selected });
+          // Read on as always: one more goes last, and the line is still the one.
+          rec.add(rec.line("assistant", [{ type: "text", text: `${tag}之後的一句。` }]));
+          await log.getByText(`${tag}之後的一句。`).waitFor({ state: "attached", timeout: 5_000 });
+          assert.equal(await log.getByText(GAP).count(), 1);
+          // 5,000 at once, the last of them a megabyte with no space in it: on the page within seconds, and the page goes on answering meanwhile.
+          const big = `${tag}很長`.padEnd(1 << 20, "字");
+          rec.add(...Array.from({ length: 5000 }, (_, i) => rec.line("assistant", [{ type: "text", text: `${tag}大量第 ${i + 1} 句。` }])), rec.line("assistant", [{ type: "text", text: big }]));
+          const t0 = Date.now();
+          await log.getByText(`${tag}大量第 5000 句。`).waitFor({ state: "attached", timeout: 10_000 });
+          const shown = Date.now() - t0;
+          assert.equal(await box.inputValue(), HALF);
+          assert.equal(await log.getByText(GAP).count(), 2, "a second line, the first still there");
+          assert.equal(await log.getByRole("article").count(), held + 200 + 1 + 200);
+          assert.equal(await log.getByText(OPENED, { exact: true }).count(), 1, "what was there at the start is still there");
+          assert.equal((await scroll(log)).top, before.top);
+          assert.deepEqual(await first.evaluate((e: Element) => ({ sameNode: e === (window as any).__node, selected: getSelection()!.toString() })), { sameNode: true, selected });
+          // And the page answers at once: more is typed (which takes the selection, so it is looked at last).
+          const typed = Date.now();
+          await box.fill(`${HALF}，再多打幾個字`);
+          assert.equal(await box.inputValue(), `${HALF}，再多打幾個字`);
+          assert.ok(Date.now() - typed < 1000, `typing took ${Date.now() - typed} ms; the 5,001 were on the page after ${shown} ms`);
+          assert.ok(await noSideways(page));
+          // Loaded again, nothing is held: the last 200 the office gives, the line that says earlier ones are not shown, none in the middle.
+          await page.reload();
+          await hasRead(page);
+          const unfold = floorOf(page).getByRole("button", { name: /展開/ });
+          if (await unfold.count()) await unfold.first().click();
+          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          const again = talkOf(page, "Sora");
+          await again.getByText(/^更早的對話沒有顯示，只有最近的 200 則。$/).waitFor();
+          assert.equal(await again.getByText(GAP).count(), 0);
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});

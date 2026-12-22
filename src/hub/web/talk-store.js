@@ -6,12 +6,24 @@
 import { useEffect, useMemo, useSyncExternalStore } from "./lib.js";
 
 export const EVERY = 2000;
-/** Before the hub has answered. `source`: null (not read yet), "claude" (read), "none" (no record: `why`). */
-export const NO_TALK = Object.freeze({ source: null, why: null, items: [], more: false, skipped: 0, parts: Object.freeze({}), summary: null, error: null, signIn: false, gone: false });
+/** Before the hub has answered. `source`: null (not read yet), "claude" (read), "none" (no record: `why`). `gaps`: the ids of the items before which some of the conversation is not held (joined). */
+export const NO_TALK = Object.freeze({ source: null, why: null, items: [], more: false, skipped: 0, parts: Object.freeze({}), summary: null, error: null, signIn: false, gone: false, gaps: Object.freeze([]) });
 /** The name, in `parts`, of what came of looking for where a message arrived (find): { loading } while asked, { error } when it could not be gone to. */
 export const LINK = "link";
 /** The name of one part of one item, in `parts`. */
 export const partKey = (id, what) => `${id} ${what}`;
+/**
+ * What is held with everything read again put after it (the conversation's last things, when there was more new than is given at
+ * once, or it is to be begun again): nothing held is dropped. One that came again is the one read now, in its place there, so no
+ * item is twice. `gap`: the id of the first thing read when none of it was held, so that some between the two may be missing
+ * (how many is not told); else null. Each id is looked at once: as many things as there are, however long their words.
+ */
+export function joined(held, got) {
+  const ids = new Set(got.map((x) => x.id)), kept = held.filter((x) => !ids.has(x.id));
+  // The same id twice in one reading: its last.
+  const read = ids.size === got.length ? got : [...new Map(got.map((x) => [x.id, x])).values()];
+  return { items: [...kept, ...read], gap: read.length && kept.length && kept.length === held.length ? read[0].id : null };
+}
 
 export class TalkStore {
   #win; #id; #now = NO_TALK; #heard = new Set(); #cursor = ""; #asking = null; #timer = null;
@@ -38,10 +50,14 @@ export class TalkStore {
           const s = await this.#win.fetch(this.#url());
           Object.assign(patch, { items: [], more: false, summary: s.ok ? await s.json() : this.#now.summary });
         } else {
-          const fresh = !this.#cursor || t.reset;
+          // Told to begin again with things on the page: they stay, and what is read now is joined to them.
+          const fresh = !this.#cursor || (t.reset && !this.#now.items.length);
           this.#cursor = t.cursor;
-          if (fresh) Object.assign(patch, { items: t.items, more: !!t.more, summary: null });
-          else if (t.items.length) {
+          if (fresh) Object.assign(patch, { items: t.items, more: !!t.more, summary: null, gaps: NO_TALK.gaps });
+          else if (t.reset) {
+            const { items, gap } = joined(this.#now.items, t.items);
+            Object.assign(patch, { items, summary: null }, gap ? { gaps: Object.freeze([...this.#now.gaps, gap]) } : {});
+          } else if (t.items.length) {
             // Put in by id: one that came again (a tool whose result arrived) takes its own place, a new one goes last.
             const items = [...this.#now.items], at = new Map(items.map((x, i) => [x.id, i]));
             for (const x of t.items) { if (at.has(x.id)) items[at.get(x.id)] = x; else { at.set(x.id, items.length); items.push(x); } }

@@ -210,10 +210,11 @@ test("kept up to date every 2 s with the cursor: only what is new is asked for, 
   assert.deepEqual(store.now.items, [a, done, c]);
   assert.equal(store.now.items[0], first[0], "what did not change is the same object");
   assert.equal(win.asked.at(-1), "/api/person/so%20ra/talk?after=s%3A10");
-  // The hub says to start over (another conversation, a record cut short): what is held is replaced.
+  // The hub says to start over (another conversation, a record cut short): what is held stays, and what is read now is joined to it
+  // (c was held: it is there once, and nothing is missing between). `more` is of what is before the first thing held, as it was.
   next = { source: "claude", cursor: "t:5", reset: true, more: true, skipped: 2, items: [c] };
   await win.tick();
-  assert.deepEqual([store.now.items, store.now.more, store.now.skipped], [[c], true, 2]);
+  assert.deepEqual([store.now.items, store.now.more, store.now.skipped, store.now.gaps], [[a, done, c], false, 2, []]);
   // A page that is not looked at asks nothing.
   win.document.hidden = true;
   const n = win.asked.length;
@@ -325,4 +326,87 @@ test("in the frame: the conversation is its own part, in a boundary of its own; 
     assert.match(code, /from "\.\/lib\.js"/, f);
   }
   for (const rule of ["connect-page.test.ts", "i18n.test.ts"]) assert.match(readFileSync(join(HUB, "..", "..", "test", rule), "utf8"), /readdirSync\((fileURLToPath\()?new URL\("\.\.\/src\/hub\/web\/", import\.meta\.url\)\)?\)\.filter\(\(f\) => f\.endsWith\("\.js"\)\)/, rule);
+});
+
+// ---- more new than is given at once: what was on the page stays ----
+const said = (i: number, text = `第 ${i} 則`) => ({ id: `u${i}.0`, at: AT + i, kind: i % 5 === 1 ? "you" : "said", text });
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => said(from + k));
+const GAP = '<div class="talk-note" role="note">這中間有一段對話沒有顯示。</div>';
+
+test("50 things on the page, then 225 new at once (the hub gives its last 200): the 50 are all there, a line says where some are missing, nothing is twice, in the record's order", async () => {
+  const { joined } = await import("../src/hub/web/talk-store.js");
+  let next: object = { source: "claude", cursor: "s:50", reset: false, more: false, skipped: 0, items: range(1, 50) };
+  const win = fakeWin(() => ({ status: 200, body: next }));
+  const store = new TalkStore(win, "sora");
+  const stop = store.start();
+  await win.tick(0); await new Promise((r) => setTimeout(r, 0));
+  const first = store.now.items;
+  assert.equal(first.length, 50);
+  // The page in the background asks nothing; 225 more are said meanwhile. Back: the hub says to begin again, with the last 200 (76 to 275).
+  win.document.hidden = true;
+  await win.tick(3);
+  win.document.hidden = false;
+  next = { source: "claude", cursor: "s:275", reset: true, more: true, skipped: 0, items: range(76, 275) };
+  await win.tick();
+  const now = store.now.items as any[];
+  assert.equal(now.length, 250);
+  assert.deepEqual(now.slice(0, 50).map((x, i) => x === first[i]), Array(50).fill(true), "the 50 that were there, the very same objects (their nodes stay)");
+  assert.deepEqual(now.map((x) => x.id), [...range(1, 50), ...range(76, 275)].map((x) => x.id), "in the record's order");
+  assert.equal(new Set(now.map((x) => x.id)).size, now.length, "nothing twice");
+  assert.deepEqual([store.now.gaps, store.now.more], [["u76.0"], false], "some are missing before 76; nothing is missing before the first");
+  assert.equal(win.asked.at(-1), "/api/person/sora/talk?after=s%3A50");
+  // Drawn: every one of them, and the line once, between the last that was there and the first that came.
+  const drawn = view({ source: "claude", items: now, gaps: store.now.gaps });
+  assert.equal(drawn.split(GAP).length, 2);
+  assert.match(drawn, new RegExp(`第 50 則</div></article>${GAP}<article class="ti you" aria-label="你說的">.{0,200}第 76 則`));
+  for (const i of [1, 50, 76, 275]) assert.equal(drawn.split(`>第 ${i} 則<`).length, 2, `第 ${i} 則 once`);
+  assert.doesNotMatch(drawn, />第 5[1-9] 則<|>第 6\d 則<|>第 7[0-5] 則</);
+  assert.doesNotMatch(view({ source: "claude", items: first }), /這中間有一段對話沒有顯示/, "no line where nothing is missing");
+  // Read on from there as always: one more goes last, the line stays where it was.
+  next = { source: "claude", cursor: "s:276", reset: false, more: false, skipped: 0, items: [said(276)] };
+  await win.tick();
+  assert.deepEqual([store.now.items.length, store.now.items.at(-1), store.now.gaps], [251, said(276), ["u76.0"]]);
+  assert.equal(win.asked.at(-1), "/api/person/sora/talk?after=s%3A275");
+  // A second time: a second line, the first still there.
+  next = { source: "claude", cursor: "s:900", reset: true, more: true, skipped: 0, items: range(701, 900) };
+  await win.tick();
+  assert.deepEqual([store.now.items.length, store.now.gaps, new Set((store.now.items as any[]).map((x) => x.id)).size], [451, ["u76.0", "u701.0"], 451]);
+  // What is read again reaches into what is held: nothing is missing, so no line; one that changed is the one read now, in the record's place.
+  const changed = { ...said(899), text: "改過的第 899 則" };
+  next = { source: "claude", cursor: "s:950", reset: true, more: true, skipped: 0, items: [changed, said(900), ...range(901, 950)] };
+  await win.tick();
+  const ids = (store.now.items as any[]).map((x) => x.id);
+  assert.deepEqual([ids.length, new Set(ids).size, store.now.gaps.length], [501, 501, 2]);
+  assert.deepEqual(ids.slice(-53), [said(898), ...range(899, 950)].map((x) => x.id));
+  assert.equal((store.now.items as any[]).find((x) => x.id === "u899.0").text, "改過的第 899 則");
+  stop();
+  // A page loaded again has nothing held: it has what the hub gives, the line that says earlier ones are not shown, and no line in the middle.
+  const again = new TalkStore(fakeWin(() => ({ status: 200, body: { source: "claude", cursor: "s:950", reset: false, more: true, skipped: 0, items: range(751, 950) } })), "sora");
+  await again.load();
+  assert.deepEqual([again.now.items.length, again.now.more, again.now.gaps], [200, true, []]);
+  assert.match(view(again.now), /更早的對話沒有顯示，只有最近的 200 則。/);
+  // Told to begin again with nothing held (no record before, or signed out meanwhile): what is read is all there is.
+  assert.deepEqual(joined([], range(1, 3)), { items: range(1, 3), gap: null });
+  assert.deepEqual(joined(range(1, 3), []), { items: range(1, 3), gap: null });
+  // The same id twice in one reading: once, its last.
+  assert.deepEqual(joined(range(1, 2), [said(5), said(6), said(5, "後來的")]), { items: [...range(1, 2), said(5, "後來的"), said(6)], gap: "u5.0" });
+});
+
+test("5,000 at once, and one of a megabyte with no space in it: joined well within a second, by the store too", async () => {
+  const { joined } = await import("../src/hub/web/talk-store.js");
+  const held = range(1, 5000), big = said(20_000, "字".repeat(1 << 20)), got = [...range(4000, 9999), big];
+  let t = performance.now();
+  const j = joined(held, got);
+  const took = performance.now() - t;
+  assert.deepEqual([j.items.length, new Set(j.items.map((x: any) => x.id)).size, j.gap, j.items.at(-1) === big], [10_000, 10_000, null, true]);
+  assert.ok(took < 1000, `joined in ${took} ms`);
+  let next: object = { source: "claude", cursor: "s:1", reset: false, more: false, skipped: 0, items: held };
+  const store = new TalkStore(fakeWin(() => ({ status: 200, body: next })), "sora");
+  await store.load();
+  next = { source: "claude", cursor: "s:2", reset: true, more: true, skipped: 0, items: [...range(6001, 11_000), big] };
+  t = performance.now();
+  await store.load();
+  const all = performance.now() - t;
+  assert.deepEqual([store.now.items.length, store.now.gaps], [10_001, ["u6001.0"]]);
+  assert.ok(all < 1000, `the store in ${all} ms`);
 });
