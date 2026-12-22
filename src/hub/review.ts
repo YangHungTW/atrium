@@ -3,7 +3,7 @@
 // verdict of whoever checked it) next to exactly what the item changed, and the whole
 // difference that Land would merge. Read off the plan and git; nothing is kept here.
 import type { Employee, Plan, PlanItem, PublicPlan } from "../core/types.ts";
-import { ahead, branchExists, cachedClashes, repoOf, tryGit } from "./git.ts";
+import { ahead, branchExists, cachedClashes, keptGit, repoOf, tryGit } from "./git.ts";
 
 export interface DiffLine { t: " " | "+" | "-"; o?: number; n?: number; s: string }
 export interface DiffFile {
@@ -149,15 +149,21 @@ export interface Review {
  * not landed in yet, or holds no commit that the checkout there does not have. Landing it would
  * mark the plan landed with nothing brought in.
  */
+/** How many commits `branch` has that the folder's HEAD has not (git.ts ahead), kept while neither moved. */
+function aheadKept(root: string, branch: string): number {
+  const r = keptGit(root, ["rev-list", "--count", `HEAD..${branch}`]);
+  return r.ok ? Number(r.out) : ahead(root, "HEAD", branch);
+}
+
 export function nothingToLand(plan: Pick<Plan, "branch" | "repos" | "landed">, zh = false): string | undefined {
   const branch = plan.branch;
   const left = (plan.repos ?? []).filter((root) => !plan.landed?.commits[root]);
   if (!branch || !left.length) return undefined;
-  const missing = left.find((root) => !branchExists(root, branch));
+  const missing = left.find((root) => !keptGit(root, ["rev-parse", "--verify", "-q", `refs/heads/${branch}`]).ok);
   if (missing) return zh
     ? `這個計畫的分支 ${branch} 在 ${missing} 裡不存在：項目的成果從來沒有整合進去，所以沒有東西可以 land。請主管把項目的成果整合進這個分支，再 land 一次。`
     : `the plan's branch ${branch} does not exist in ${missing}: its work was never integrated there, so there is nothing to land. Ask the manager to integrate the items' work into that branch, then land again.`;
-  if (left.every((root) => ahead(root, "HEAD", branch) === 0)) return zh
+  if (left.every((root) => aheadKept(root, branch) === 0)) return zh
     ? `這個計畫的分支 ${branch} 對 ${left.join("、")} 沒有任何改動，沒有東西可以 land。如果項目的成果在別的分支上，請主管把它整合到這個分支，再 land 一次。`
     : `the plan's branch ${branch} has no change that ${left.join(", ")} does not already have: there is nothing to land. If the items' work is on another branch, ask the manager to bring it onto this one, then land again.`;
   return undefined;
@@ -169,8 +175,8 @@ export function nothingToLand(plan: Pick<Plan, "branch" | "repos" | "landed">, z
  * undefined when the branch holds everything the checkout has.
  */
 export function checkoutAhead(root: string, branch: string, zh = false): string | undefined {
-  const head = tryGit(root, ["rev-parse", "--verify", "-q", "HEAD^{commit}"]).out;
-  if (!head || tryGit(root, ["merge-base", "--is-ancestor", head, `refs/heads/${branch}`]).ok) return undefined;
+  const head = keptGit(root, ["rev-parse", "--verify", "-q", "HEAD^{commit}"]).out;
+  if (!head || keptGit(root, ["merge-base", "--is-ancestor", head, `refs/heads/${branch}`]).ok) return undefined;
   return zh
     ? `關卡通過之後，${root} 的 checkout 又往前了（現在是 ${head.slice(0, 7)}），分支 ${branch} 沒有這些改動：兩邊合在一起的結果還沒有跑過關卡。重跑關卡：辦公室會先把 checkout 併進分支（不動你的 checkout），在合併後的結果上跑，通過後就能合併。`
     : `your checkout of ${root} moved on (to ${head.slice(0, 7)}) after the gate passed, and the branch ${branch} does not hold that: the two together have not been through the gate. Run the gate again: the office first merges the checkout into the branch (your checkout is not touched) and runs the gate on the result; once it passes it can land.`;
@@ -185,9 +191,10 @@ export function gateOutdated(plan: Pick<Plan, "branch" | "repos" | "landed" | "g
   const branch = plan.branch, run = plan.gateRun;
   if (!branch || !plan.gate?.trim() || run?.status !== "passed") return undefined;
   for (const root of (plan.repos ?? []).filter((r) => !plan.landed?.commits[r])) {
-    const tip = tryGit(root, ["rev-parse", "--verify", "-q", `refs/heads/${branch}^{commit}`]).out;
+    const tip = keptGit(root, ["rev-parse", "--verify", "-q", `refs/heads/${branch}^{commit}`]).out;
     if (!tip) continue; // a missing branch is nothingToLand's to say
-    const gated = run.results.filter((r) => r.exitCode === 0 && r.commit && repoOf(r.dir)?.root === root).map((r) => r.commit!);
+    // (A gate run in the repository's own folder needs no git to say whose it is.)
+    const gated = run.results.filter((r) => r.exitCode === 0 && r.commit && (r.dir === root || repoOf(r.dir)?.root === root)).map((r) => r.commit!);
     if (gated.includes(tip)) {
       const moved = checkoutAhead(root, branch, zh);
       if (moved) return moved;

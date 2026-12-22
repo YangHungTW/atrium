@@ -19,7 +19,7 @@ import { claudeRecord, plainHost, unscopedWrite } from "../adapters/launch.ts";
 import { Store } from "./store.ts";
 import { persona, PLATFORM_LABEL } from "./persona.ts";
 import { SIGN_IN } from "./accounts.ts";
-import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll, ensureWorktree, git, headOf, identity, mergeInto, removeWorktree, removeWorktreeAsync, repoOf, safeRef, scratchWorktreeAsync, tryGit, unmerged, type GitResult } from "./git.ts";
+import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll, ensureWorktree, git, headOf, identity, keptGit, mergeInto, onceGit, reading, removeWorktree, removeWorktreeAsync, repoOf, safeRef, scratchWorktreeAsync, tryGit, unmerged, type GitResult } from "./git.ts";
 import { checkoutAhead, gateOutdated, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
@@ -1078,7 +1078,7 @@ export class Hub {
     if (plan.landed?.at) return "it is already landed";
     if (plan.status !== "done") return `the plan is ${plan.status}; only a finished plan is opened as a pull request`;
     if (!plan.branch || plan.repos?.length !== 1) return "a pull request is for a plan in one repository; land this one here";
-    if (!tryGit(plan.repos[0], ["remote", "get-url", "origin"]).ok) return "the repository has no remote called origin";
+    if (!onceGit(plan.repos[0], ["remote", "get-url", "origin"]).ok) return "the repository has no remote called origin";
     return nothingToLand(plan);
   }
 
@@ -2066,23 +2066,29 @@ export class Hub {
    */
   get deskBranches(): DeskBranch[] {
     if (this.#branches && Date.now() - this.#branches.at < 20_000) return this.#branches.list;
+    return reading(() => this.#readBranches());
+  }
+
+  /** deskBranches, read off git: what git says of a branch is kept while neither it nor the folder's HEAD moved (git.ts keptGit). */
+  #readBranches(): DeskBranch[] {
     const roots = new Set<string>([...this.#desks.values()].map((d) => d.root));
     for (const o of this.#offices.values()) for (const p of o.projects) { const r = repoOf(p); if (r) roots.add(r.root); }
     const list: DeskBranch[] = [];
     for (const root of roots) {
-      const refs = tryGit(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads/atrium/desk-*", "refs/heads/atrium/leftover-*"]);
+      const refs = keptGit(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads/atrium/desk-*", "refs/heads/atrium/leftover-*"]);
       if (!refs.ok) continue;
       for (const branch of refs.out.split("\n").filter(Boolean)) {
-        let n = 0;
-        try { n = ahead(root, "HEAD", branch); } catch { continue; }
+        const count = keptGit(root, ["rev-list", "--count", `HEAD..${branch}`]);
+        if (!count.ok) continue;
+        const n = Number(count.out);
         if (!n) continue;
         const e = [...this.#employees.values()].find((x) => x.branch === branch && this.#desks.get(x.id)?.root === root);
         const who = /^atrium\/(?:desk|leftover)-(.+)-[0-9a-f]{8}$/.exec(branch)?.[1] ?? branch;
         list.push({
           root, branch, ahead: n, name: e?.name ?? who.charAt(0).toUpperCase() + who.slice(1), ...(e ? { employeeId: e.id } : {}),
           working: Boolean(e?.currentTaskId), officeId: e?.officeId ?? this.#officeOfDir(root),
-          subjects: tryGit(root, ["log", "--format=%s", "-n", "8", `HEAD..${branch}`]).out.split("\n").filter(Boolean),
-          files: tryGit(root, ["diff", "--name-only", `HEAD...${branch}`]).out.split("\n").filter(Boolean).slice(0, 30),
+          subjects: keptGit(root, ["log", "--format=%s", "-n", "8", `HEAD..${branch}`]).out.split("\n").filter(Boolean),
+          files: keptGit(root, ["diff", "--name-only", `HEAD...${branch}`]).out.split("\n").filter(Boolean).slice(0, 30),
           clash: (() => { try { return cachedClashes(root, "HEAD", branch); } catch { return []; } })(),
           ...this.#verifyOf(root, branch),
         });
@@ -2129,7 +2135,7 @@ export class Hub {
 
   /** What is known of a branch's verifying: its last commit, size, tests, check and review. */
   #verifyOf(root: string, branch: string): Partial<DeskBranch> {
-    const tip = tryGit(root, ["rev-parse", "-q", "--verify", `refs/heads/${branch}^{commit}`]).out.trim();
+    const tip = keptGit(root, ["rev-parse", "-q", "--verify", `refs/heads/${branch}^{commit}`]).out.trim();
     if (!tip) return {};
     const key = `${root}\n${branch}`, { tests, lines } = testChanges(root, branch);
     const check = this.#checks[key], review = this.#reviews[key];

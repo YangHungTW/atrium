@@ -6,6 +6,7 @@ import { handoffWhyText, type Hold, type Hub } from "./hub.ts";
 import { PLATFORM_LABEL } from "./persona.ts";
 import type { Employee, HandoffWhy, Plan, ReminderSettings } from "../core/types.ts";
 import { gateOutdated, nothingToLand } from "./review.ts";
+import { reading } from "./git.ts";
 import { testNote, testsWeakened } from "./verify.ts";
 import type { DeskBranch } from "./hub.ts";
 
@@ -74,6 +75,11 @@ export interface Need {
 }
 
 export function needs(hub: Hub, now = Date.now()): Need[] {
+  // Much of it is read off git: each repository is asked once in this reading where it stands, and what git said of it before is kept while it stands there (git.ts).
+  return reading(() => needsNow(hub, now));
+}
+
+function needsNow(hub: Hub, now: number): Need[] {
   const dismissed = hub.dismissed;
   const s = hub.snapshot();
   const out: Need[] = [];
