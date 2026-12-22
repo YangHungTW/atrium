@@ -65,7 +65,7 @@ export function Shell({ tab, at, wide, phone, office, board = null, person = nul
         : wide ? html`<div class="who-head plain"><div class="nm"><span>前台</span></div><div class="meta">你和前台、各負責人</div></div>
           <div class="col-body"><${Part} name="chat" at="chat" views=${views} ...${given} /></div>` : null}
       </section>
-      <aside class="col right" aria-label="等你的事">
+      <aside class="col right" aria-label="待辦">
         <div class="col-head"><div class="sec">待辦</div></div>
         ${phone ? null : html`<div class="col-body" style=${{ gap: "10px" }}>
           <${Part} name="needs" at="needs" views=${views} ...${given} />

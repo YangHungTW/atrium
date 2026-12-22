@@ -451,8 +451,8 @@ test("/app2 待辦, a branch that did not pass (1440×900): what the office ran 
       const sent = presses(page), FAILED = ["退回", "照樣合併", "重新驗收", "請團隊判斷", "刪除分支", "略過"];
       assert.deepEqual([await acts(kai), await acts(mira), await kai.getByRole("textbox").count()], [FAILED, FAILED, 0]);
       // The proof: the command, that it failed and how, and its last lines, all in sight (the words are whole: 收起, not 看全部).
-      const words = kai.getByText(/檢查：office 在 [0-9a-f]{7} 上跑了/);
-      assert.match(await words.innerText(), /檢查：office 在 [0-9a-f]{7} 上跑了 `echo two tests failed; exit 3` → ✗ 沒過（exit 3）\n```\ntwo tests failed\n```/);
+      const words = kai.getByText(/驗證：辦公室在 [0-9a-f]{7} 上跑了/);
+      assert.match(await words.innerText(), /驗證：辦公室在 [0-9a-f]{7} 上跑了 `echo two tests failed; exit 3` → ✗ 沒過（exit 3）\n```\ntwo tests failed\n```/);
       assert.ok(await words.evaluate((e: Element) => e.scrollHeight <= e.clientHeight + 1 && e.getBoundingClientRect().height > 0), "all of its words are shown");
       assert.deepEqual([await kai.getByRole("button", { name: "收起" }).getAttribute("aria-expanded"), await kai.getByRole("button", { name: "看全部" }).count()], ["true", 0]);
 
@@ -497,8 +497,8 @@ test("/app2 待辦, a branch that did not pass (1440×900): what the office ran 
       await kai.waitFor({ timeout: 60_000 });
       const sent = presses(page);
       assert.deepEqual(await acts(kai), ["照樣合併", "知道了"]);
-      const words = kai.getByText(/檢查：office 正在跑/);
-      assert.ok((await words.innerText()).includes(`檢查：office 正在跑 \`${WAITS}\`…`));
+      const words = kai.getByText(/驗證：辦公室正在跑/);
+      assert.ok((await words.innerText()).includes(`驗證：辦公室正在跑 \`${WAITS}\`…`));
       assert.ok(await words.evaluate((e: Element) => e.scrollHeight <= e.clientHeight + 1), "all of its words are shown");
       await press(kai, "照樣合併").click();
       assert.deepEqual([await acts(kai), sent.length, inMain("b.txt").ok], [["先不要", "還沒驗證完，確定照樣合併？"], 0, false]);
@@ -535,7 +535,7 @@ test("/app2 待辦, a branch that clashes with the folder (1440×900): the files
     const sent = presses(page), CLASH = ["解衝突", "請團隊判斷", "刪除分支", "略過"];
     assert.deepEqual([await acts(kai), await acts(mira), await acts(omar)], [CLASH, CLASH, B_BUTTONS]);
     const words = kai.getByText(/衝突的檔案：/);
-    assert.match(await words.innerText(), /和 .* 現在的內容衝突，衝突的檔案：b\.txt。/);
+    assert.match(await words.innerText(), /（分支 atrium\/desk-kai-11112222，1 個提交）和專案 shop 現在的內容衝突，衝突的檔案：b\.txt。/);
     assert.ok(await words.evaluate((e: Element) => e.scrollHeight <= e.clientHeight + 1 && e.getBoundingClientRect().height > 0), "all of its words are shown");
 
     // 解衝突, twice in a row: one request; its team has it, and the card says so with nothing to press.

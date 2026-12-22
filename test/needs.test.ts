@@ -287,7 +287,7 @@ test("land card priority: nothingToLand > resolving > conflicts > gateOutdated >
   // 1. Clean + valid gate -> land
   let card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
   assert.deepEqual(card.options, ["land"]);
-  assert.match(card.title, /^合併計畫：/);
+  assert.match(card.title, /^可以合併：/);
 
   // 2. Branch advances without conflict -> gateOutdated -> rerun gate
   const wt = tmp("atrium-outdated-");
@@ -303,7 +303,7 @@ test("land card priority: nothingToLand > resolving > conflicts > gateOutdated >
   commitAll(root, "conflict");
   card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
   assert.deepEqual(card.options, ["resolve"]);
-  assert.match(card.title, /^合併不了計畫：/);
+  assert.match(card.title, /^合併不了，和你的專案資料夾衝突：/);
 
   // 4. Resolving started -> resolving outranks clashes -> options: []
   hub.resolvePlanConflict(plan.id);
@@ -315,7 +315,7 @@ test("land card priority: nothingToLand > resolving > conflicts > gateOutdated >
   git(root, ["branch", "-D", plan.branch!]);
   card = needs(hub).find((n) => n.id === `land:${plan.id}`)!;
   assert.deepEqual(card.options, []);
-  assert.match(card.title, /^沒有東西可以合併：/);
+  assert.match(card.title, /^計畫做完了，沒有改動要合併：/);
 });
 
 // ---- a stuck plan: its manager's to put right, or the user's to decide -------------------------
@@ -361,14 +361,14 @@ test("in the office: the stuck plan's card is titled 等你決定 and counts whi
   const looks = () => { const n = card(); return [n.title, decides(n), n.options, n.text.split("\n")[0]]; };
   // Its manager has nothing running: nobody is at it.
   for (const t of hub.snapshot().tasks) if (t.assigneeId === m!.id) t.status = "done";
-  assert.deepEqual(looks(), ["卡住，等你決定：Notes", true, ["cancel plan"], "Atrium：計畫「Notes」卡住了，等你決定；目前什麼都不能合併。"]);
+  assert.deepEqual(looks(), ["計畫卡住，等你決定：Notes", true, ["cancel plan"], "Atrium：計畫「Notes」卡住了，等你決定；目前什麼都不能合併。"]);
   // The manager is given the report and works on it.
   hub.assign({ assigneeId: m!.id, title: "Plan stuck: Notes", body: "…", createdBy: "hub" });
-  assert.deepEqual(looks(), ["卡住，等負責人處理：Notes", false, ["cancel plan"], "Atrium：計畫「Notes」卡住了，等負責人處理；目前什麼都不能合併。"]);
+  assert.deepEqual(looks(), ["計畫卡住，等負責人處理：Notes", false, ["cancel plan"], "Atrium：計畫「Notes」卡住了，等負責人處理；目前什麼都不能合併。"]);
   assert.ok(STUCK_MANAGER.some((h) => card().title.startsWith(h)) && !STUCK_YOURS.some((h) => card().title.startsWith(h)));
   // They ask the user: the user's again.
   hub.askManager(m!.id, "Cancel it, or try another way?");
-  assert.deepEqual(looks().slice(0, 2), ["卡住，等你決定：Notes", true]);
+  assert.deepEqual(looks().slice(0, 2), ["計畫卡住，等你決定：Notes", true]);
   // In English.
   hub.updateSettings({ language: "en" });
   assert.equal(card().title, "Stuck, yours to decide: Notes");
@@ -378,13 +378,13 @@ test("in the office: the stuck plan's card is titled 等你決定 and counts whi
 
 test("a branch's card says 排隊中 while its check waits behind another command, and that it runs once its turn has come; stopped at the time limit, how long it ran and what the limit is", () => {
   const b = (check: object) => ({ root: "/w", branch: "atrium/desk-sora-1", ahead: 1, name: "Sora", working: false, subjects: [], files: [], clash: [], checkCommand: "npm test", check: { commit: "abcdef1234", command: "npm test", status: "running", startedAt: 0, ...check } }) as never;
-  assert.deepEqual(proofLines(b({ queued: true }), true), ["檢查：`npm test` 排隊中，前面有別的指令在跑。"]);
+  assert.deepEqual(proofLines(b({ queued: true }), true), ["驗證：`npm test` 排隊中，前面有別的指令在跑。"]);
   assert.deepEqual(proofLines(b({ queued: true }), false), ["Check: `npm test` is queued behind another command the office is running."]);
-  assert.deepEqual(proofLines(b({}), true), ["檢查：office 正在跑 `npm test`…"]);
-  assert.deepEqual(proofLines(b({ status: "failed", timedOut: true, exitCode: null, output: "a\nb", endedAt: 600_000 }), true), ["檢查：office 在 abcdef1 上跑 `npm test`，超過時間被停掉。停掉前最後印出的：", "```", "a\nb", "```"]);
-  assert.deepEqual(proofLines(b({ status: "failed", exitCode: 1, output: "1 failing", endedAt: 5 }), true), ["檢查：office 在 abcdef1 上跑了 `npm test` → ✗ 沒過（exit 1）", "```", "1 failing", "```"]);
+  assert.deepEqual(proofLines(b({}), true), ["驗證：辦公室正在跑 `npm test`…"]);
+  assert.deepEqual(proofLines(b({ status: "failed", timedOut: true, exitCode: null, output: "a\nb", endedAt: 600_000 }), true), ["驗證：辦公室在 abcdef1 上跑 `npm test`，超過時間被停掉。停掉前最後印出的：", "```", "a\nb", "```"]);
+  assert.deepEqual(proofLines(b({ status: "failed", exitCode: 1, output: "1 failing", endedAt: 5 }), true), ["驗證：辦公室在 abcdef1 上跑了 `npm test` → ✗ 沒過（exit 1）", "```", "1 failing", "```"]);
   // Ten minutes, as the office's limit is: said in minutes; a short one in seconds.
-  assert.equal(outOfTime({ startedAt: 0, endedAt: 600_400 }, 600_000, true), "辦公室的檢查跑了 10 分鐘還沒跑完，被停掉了。這不代表有測試沒過。時間上限是 10 分鐘；可以按「重新驗收」再跑一次。");
+  assert.equal(outOfTime({ startedAt: 0, endedAt: 600_400 }, 600_000, true), "辦公室的驗證指令跑了 10 分鐘還沒跑完，被停掉了。這不代表有測試沒過。時間上限是 10 分鐘；可以按「重新驗收」再跑一次。");
   assert.equal(outOfTime({ startedAt: 0, endedAt: 600_400 }, 600_000), `The office's check ran for 10 min without finishing and was stopped. This does not mean a test failed. The time limit is 10 min; "recheck" runs it again.`);
   assert.deepEqual(OUT_OF_TIME, ["超過時間：", "Out of time: "]);
 });

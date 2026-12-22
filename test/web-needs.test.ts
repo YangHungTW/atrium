@@ -48,7 +48,7 @@ const SAMPLES: [string, Need, string, string][] = [
   ["land-ready", need(`land:${P}`, "land", { title: "合併計畫：把盤點做成每週例行", options: ["land", "open pr"] }), "Land plan: 把盤點做成每週例行", "可以合併：把盤點做成每週例行"],
   ["land-outdated", need(`land:${P}`, "land", { title: "關卡要重跑才能合併：盤點", options: ["rerun gate"] }), "Run the gate again to land: 盤點", "要重跑關卡才能合併：盤點"],
   ["land-clash", need(`land:${P}`, "land", { title: "合併不了計畫：盤點", options: ["resolve"] }), "Cannot land plan: 盤點", "合併不了，和你的專案資料夾衝突：盤點"],
-  ["stuck", need(`stuck:${P}:1797895810000`, "stuck", { title: "卡住，等你決定：盤點", options: ["rerun gate", "cancel plan"] }), "Stuck, yours to decide: 盤點", "計畫卡住，等你決定：盤點"],
+  ["stuck", need(`stuck:${P}:1797895810000`, "stuck", { title: "計畫卡住，等你決定：盤點", options: ["rerun gate", "cancel plan"] }), "Stuck, yours to decide: 盤點", "計畫卡住，等你決定：盤點"],
   ["pr-ready", need(`pr:${P}:ready`, "pr", { title: "合併 PR：盤點", options: ["merge"] }), "Merge pull request: 盤點", "PR 可以合併：盤點"],
   ["pr-stuck", need(`pr:${P}:stuck:2`, "pr", { title: "PR 需要你：盤點" }), "Pull request needs you: 盤點", "PR 卡住，要你看：盤點"],
   ["question", need("question:c4a81f06", "question", { title: "Offy 提問", text: "清單要用哪一種格式？\n（第二行）", options: ["CSV", "JSON"] }), "Offy asks", "Offy 問你：清單要用哪一種格式？"],
@@ -67,7 +67,7 @@ const SAMPLES: [string, Need, string, string][] = [
   ["branch-judging", need(BRANCH, "branch", { title: "團隊判斷中：Sora 的工作" }), "Being judged: Sora's work", "團隊正在判斷 Sora 的工作"],
   ["branch-verifying", need(BRANCH, "branch", { title: "驗證中：Sora 的工作：盤點腳本", options: ["land anyway", "judge"] }), "Being verified: Sora's work: 盤點腳本", "辦公室正在驗證 Sora 的工作：盤點腳本"],
   ["held", need("held:e-sora:t1:office", "held", { title: "Sora 的工作沒有開始", text: heldCard("Sora", "claude", "數箱子", { why: "office", limit: 6 } as never, 31, true) }), "Sora's work has not started", "Sora 的工作還沒開始：同時最多 6 位在工作"],
-  ["stuck-manager", need(`stuck:${P}:1797895810000`, "stuck", { title: "卡住，等負責人處理：盤點", options: ["cancel plan"] }), "Stuck, with its manager: 盤點", "計畫卡住，等負責人處理：盤點"],
+  ["stuck-manager", need(`stuck:${P}:1797895810000`, "stuck", { title: "計畫卡住，等負責人處理：盤點", options: ["cancel plan"] }), "Stuck, with its manager: 盤點", "計畫卡住，等負責人處理：盤點"],
 ];
 /** The same card as an office set to English gives it: its title, and the English words of the kinds whose words a title is read from. */
 const inEnglish = ([, n, title]: [string, Need, string, string]): Need => ({
@@ -153,6 +153,30 @@ test("titles: each look's title in the page's words, from the office's title in 
     assert.deepEqual([shapeOf(late), decides(late), hubDecides(late), titleOf(late, NOW)], ["branch-failed", true, true, "超過時間：Sora 的工作：盤點腳本"]);
     assert.deepEqual(actionsOf(late).map((a: { label: string }) => a.label), actionsOf(SAMPLES.find(([s]) => s === "branch-failed")![1]).map((a: { label: string }) => a.label));
   }
+  // The office's Chinese titles in the glossary's words (as it writes them once started again): each is known for the look it is, and comes out as it went in.
+  const NEWER: [string, Need][] = [
+    ["land-ready", need(`land:${P}`, "land", { title: "可以合併：盤點", options: ["land"] })],
+    ["land-outdated", need(`land:${P}`, "land", { title: "要重跑關卡才能合併：盤點", options: ["rerun gate"] })],
+    ["land-clash", need(`land:${P}`, "land", { title: "合併不了，和你的專案資料夾衝突：盤點", options: ["resolve"] })],
+    ["land-empty", need(`land:${P}`, "land", { title: "計畫做完了，沒有改動要合併：盤點" })],
+    ["land-resolving", need(`land:${P}`, "land", { title: "團隊正在解衝突：盤點" })],
+    ["stuck", need(`stuck:${P}:1`, "stuck", { title: "計畫卡住，等你決定：盤點", options: ["cancel plan"] })],
+    ["stuck-manager", need(`stuck:${P}:1`, "stuck", { title: "計畫卡住，等負責人處理：盤點", options: ["cancel plan"] })],
+    ["pr-ready", need(`pr:${P}:ready`, "pr", { title: "PR 可以合併：盤點", options: ["merge"] })],
+    ["pr-stuck", need(`pr:${P}:stuck:2`, "pr", { title: "PR 卡住，要你看：盤點" })],
+    ["branch-resolving", need(BRANCH, "branch", { title: "團隊正在解衝突：Sora 的工作" })],
+    ["branch-judging", need(BRANCH, "branch", { title: "團隊正在判斷 Sora 的工作" })],
+    ["branch-verifying", need(BRANCH, "branch", { title: "辦公室正在驗證 Sora 的工作：盤點腳本", options: ["land anyway", "judge"] })],
+  ];
+  for (const [shape, n] of NEWER) {
+    const older = SAMPLES.find(([s]) => s === shape)!;
+    assert.deepEqual([shapeOf(n), titleOf(n, NOW), decides(n), hubDecides(n)], [shape, n.title, DECIDE.includes(shape), DECIDE.includes(shape)], n.title);
+    // (The older title of the same look comes out beginning with the same words.)
+    const head = n.title.slice(0, Math.max(n.title.indexOf("盤點"), n.title.indexOf("Sora")));
+    assert.ok(head.length > 3 && titleOf(older[1], NOW).startsWith(head), `${shape}: ${titleOf(older[1], NOW)} begins with ${head}`);
+  }
+  const asks = need("question:q1", "question", { title: "有位同事 問你", text: "要用哪一種？" }), refusedNew = need("refused:r1", "refused", { title: "市場 被擋下：curl", office: "市場" });
+  assert.deepEqual([titleOf(need("question:q1", "question", { title: "Kai 問你", text: "要用哪一種？" }), NOW), titleOf(asks, NOW), titleOf(refusedNew, NOW)], ["Kai 問你：要用哪一種？", "有位同事問你：要用哪一種？", "市場 被擋下：curl"]);
   // A title the office words another way: shown as it is, on one line.
   assert.equal(titleOf(need(`land:${P}`, "land", { title: "Ready:\n盤點", options: ["land"] })), "Ready: 盤點");
   assert.equal(titleOf(need(`plan:${P}`, "plan", { title: "" })), "");
@@ -196,20 +220,21 @@ test("the office's words, both languages: the sentences on what to answer are go
     const land = landCard(PLAN, false, zh), landPr = landCard(PLAN, true, zh), empty = emptyLandCard(PLAN, zh ? "沒有改動。" : "nothing changed.", zh), resolving = resolvingPlanCard(PLAN, "Ada", CLASH, zh);
     const cards: [string, Need, string][] = [
       // The first line asks what the title asks, the last says what to answer: both go, with the empty line beside each.
-      ["plan", need("plan:p1", "plan", { title: titled(["核准計畫：", "Approve plan: "]), text: plan, options: ["approve", "reject"] }), cut(plan, 2, -2)],
-      ["plan, no gate", need("plan:p1", "plan", { title: titled(["核准計畫：", "Approve plan: "]), text: noGate, options: ["approve", "reject"] }), cut(noGate, 2, -2)],
-      ["stuck, gate failed", need("stuck:p1:1", "stuck", { title: titled(["卡住，等你決定：", "Stuck, yours to decide: "]), text: stuck, options: ["rerun gate", "cancel plan"] }), cut(stuck, 0, -1)],
-      ["stuck, no gate", need("stuck:p1:1", "stuck", { title: titled(["卡住，等你決定：", "Stuck, yours to decide: "]), text: stuckNoGate, options: ["cancel plan"] }), cut(stuckNoGate, 0, -1)],
-      ["stuck, with its manager", need("stuck:p1:1", "stuck", { title: titled(["卡住，等負責人處理：", "Stuck, with its manager: "]), text: stuckTheirs, options: ["cancel plan"] }), cut(stuckTheirs, 0, -1)],
-      ["pr ready", need("pr:p1:ready", "pr", { title: titled(["合併 PR：", "Merge pull request: "]), text: ready, options: ["merge"] }), cut(ready, 0, -1)],
+      // (In Chinese the office no longer writes what to answer: there the card's words are whole as they are, but for a plan's first line.)
+      ["plan", need("plan:p1", "plan", { title: titled(["核准計畫：", "Approve plan: "]), text: plan, options: ["approve", "reject"] }), cut(plan, 2, zh ? undefined : -2)],
+      ["plan, no gate", need("plan:p1", "plan", { title: titled(["核准計畫：", "Approve plan: "]), text: noGate, options: ["approve", "reject"] }), cut(noGate, 2, zh ? undefined : -2)],
+      ["stuck, gate failed", need("stuck:p1:1", "stuck", { title: titled(["計畫卡住，等你決定：", "Stuck, yours to decide: "]), text: stuck, options: ["rerun gate", "cancel plan"] }), zh ? stuck : cut(stuck, 0, -1)],
+      ["stuck, no gate", need("stuck:p1:1", "stuck", { title: titled(["計畫卡住，等你決定：", "Stuck, yours to decide: "]), text: stuckNoGate, options: ["cancel plan"] }), zh ? stuckNoGate : cut(stuckNoGate, 0, -1)],
+      ["stuck, with its manager", need("stuck:p1:1", "stuck", { title: titled(["計畫卡住，等負責人處理：", "Stuck, with its manager: "]), text: stuckTheirs, options: ["cancel plan"] }), zh ? stuckTheirs : cut(stuckTheirs, 0, -1)],
+      ["pr ready", need("pr:p1:ready", "pr", { title: titled(["合併 PR：", "Merge pull request: "]), text: ready, options: ["merge"] }), zh ? ready : cut(ready, 0, -1)],
       ["pr stuck", need("pr:p1:stuck:2", "pr", { title: titled(["PR 需要你：", "Pull request needs you: "]), text: prStuck }), prStuck],
       // The button stays said and the word to answer goes; in English the sentence is all about the answer and goes whole.
       ["land, clash", need("land:p1", "land", { title: titled(["合併不了計畫：", "Cannot land plan: "]), text: clash, options: ["resolve"] }),
-        lastIs(clash, zh ? "按「解衝突」派給團隊整合最新 checkout 並解決衝突，完成後會自動接續重跑關卡（若有設定）。在那之前，你的 checkout 沒有任何改變。" : "Until then, nothing in your checkout has changed.")],
+        zh ? clash : lastIs(clash, "Until then, nothing in your checkout has changed.")],
       ["land, gate outdated", need("land:p1", "land", { title: titled(["關卡要重跑才能合併：", "Run the gate again to land: "]), text: outdated, options: ["rerun gate"] }),
-        lastIs(outdated, zh ? "在那之前，你的 checkout 沒有任何改變。" : "Until then, nothing in your checkout has changed.")],
-      ["land", need("land:p1", "land", { title: titled(["合併計畫：", "Land plan: "]), text: land, options: ["land"] }), cut(land, 0, -1)],
-      ["land or pr", need("land:p1", "land", { title: titled(["合併計畫：", "Land plan: "]), text: landPr, options: ["land", "open pr"] }), cut(landPr, 0, -1)],
+        zh ? outdated : lastIs(outdated, "Until then, nothing in your checkout has changed.")],
+      ["land", need("land:p1", "land", { title: titled(["合併計畫：", "Land plan: "]), text: land, options: ["land"] }), zh ? land : cut(land, 0, -1)],
+      ["land or pr", need("land:p1", "land", { title: titled(["合併計畫：", "Land plan: "]), text: landPr, options: ["land", "open pr"] }), zh ? landPr : cut(landPr, 0, -1)],
       ["land, nothing", need("land:p1", "land", { title: titled(["沒有東西可以合併：", "Nothing to land: "]), text: empty }), empty],
       ["land, resolving", need("land:p1", "land", { title: titled(["解衝突中：", "Resolving: "]), text: resolving }), resolving],
     ];
@@ -219,7 +244,7 @@ test("the office's words, both languages: the sentences on what to answer are go
       assert.ok(textOf(n).length > 20, `${lang} ${what}: something is left to read`);
     }
     // What was taken out was there: the office does write these sentences, so the samples are not empty of them.
-    assert.equal(cards.filter(([, n]) => FOR_TEXT.some((re) => re.test(n.text))).length, 10, `${lang}: ten of the thirteen say what to answer`);
+    assert.equal(cards.filter(([, n]) => FOR_TEXT.some((re) => re.test(n.text))).length, zh ? 2 : 10, `${lang}: in English ten of the thirteen say what to answer; in Chinese only the two plans' first line asks`);
     assert.match(plan, zh ? /^Atrium：要核准計畫「登入頁」嗎？\n\n/ : /^Atrium: approve plan "登入頁"\?\n\n/);
     assert.match(textOf(cards[0][1]), /^• a → Ada: 改表單\n    ✓ 能登入\n    \$ test -f form\.html\n• b/, `${lang}: the plan's words begin with its items`);
   }
@@ -255,15 +280,17 @@ test("a referral and a refusal a real hub wrote, both languages: the request who
     const [before, after] = referral.around!;
     assert.equal(textOf(referral), `${before}\n\n${asked}\n\n${lines(after)[0]}`, "the request is whole, the office's last line is gone");
     none(textOf(referral).replace(asked, ""), `${language}: referral, the office's own words`);
-    assert.match(after, zh ? /\n回答 "approve" 轉交；/ : /\nAnswer "approve" to pass it on; /);
+    if (zh) assert.equal(lines(after).length, 1, "in Chinese the office writes no line on what to answer");
+    else assert.match(after, /\nAnswer "approve" to pass it on; /);
     assert.deepEqual([shapeOf(referral), titleOf(referral)], ["referral", "Main 想轉交給 Shop：Export the orders."]);
     // The same card from an office that gives no request apart: its one text, with only that line gone.
     const { body, around, ...inOne } = referral;
     assert.equal(textOf(inOne), lines(referral.text).filter((l) => l !== lines(after)[1]).join("\n"));
-    assert.equal(lines(textOf(inOne)).length, lines(referral.text).length - 1);
+    assert.equal(lines(textOf(inOne)).length, lines(referral.text).length - (zh ? 0 : 1));
 
     // A refusal with rules: the sentence goes, what holds from when stays; the command, whatever it says, is not touched.
-    assert.equal(textOf(allow), [...lines(allow.text).slice(0, -1), zh ? "從下一位負責人開始生效。" : "It holds from the next holder on."].join("\n"));
+    assert.equal(textOf(allow), zh ? allow.text : [...lines(allow.text).slice(0, -1), "It holds from the next holder on."].join("\n"));
+    if (zh) assert.match(allow.text, /\n也可以自己寫規則（一行一條，例如 Bash\(curl -s https:\/\/example\.com\/\*\)）只放行較窄的範圍。放行從下一位負責人開始生效；略過這張卡就維持拒絕。$/);
     assert.match(textOf(allow), /\nAnswer "allow" is what the command prints\.\n/);
     none(textOf(allow).replace(`Answer "allow" is what the command prints.`, ""), `${language}: refusal`);
     assert.deepEqual([shapeOf(allow), titleOf(allow), gated(allow), withoutGates(() => gated(allow))], ["refused", "Shop 被擋下：curl", false, true]);
@@ -550,14 +577,14 @@ test("in the frame: the numbers are how many are the user's to decide (2 of 5); 
 
   // Wide: the right column is 待辦 (its two parts) and then 回報, which is not moved yet. The column keeps its name for what reads the page aloud.
   const right = wide.slice(wide.indexOf('<aside class="col right"'));
-  assert.ok(right.startsWith('<aside class="col right" aria-label="等你的事"><div class="col-head"><div class="sec">待辦</div></div><div class="col-body" style="gap:10px"><div class="needs"><section class="needs-sec" aria-label="要你決定">'));
+  assert.ok(right.startsWith('<aside class="col right" aria-label="待辦"><div class="col-head"><div class="sec">待辦</div></div><div class="col-body" style="gap:10px"><div class="needs"><section class="needs-sec" aria-label="要你決定">'));
   assert.match(right, /<\/section><\/div><div class="sec">回報<\/div><div class="notyet" role="group" aria-label="回報還沒搬到新畫面">/);
   assert.doesNotMatch(wide, /待辦還沒搬到新畫面/);
   // A phone: the tab 待辦 holds the list, and the right column holds nothing.
   const phone = shell({ wide: false, phone: true, tab: "needs", at: "needs" });
   assert.match(phone, /<div class="col-body"><div class="needs"><section class="needs-sec" aria-label="要你決定">/);
   assert.equal(phone.match(/<article /g)?.length, 5);
-  assert.match(phone, /<aside class="col right" aria-label="等你的事"><div class="col-head"><div class="sec">待辦<\/div><\/div><\/aside>/);
+  assert.match(phone, /<aside class="col right" aria-label="待辦"><div class="col-head"><div class="sec">待辦<\/div><\/div><\/aside>/);
 
   // The switch: needs taken out of MOVED, and the page is as it was before 待辦 was moved. Put back after.
   const NOT_YET = '<div class="notyet" role="group" aria-label="待辦還沒搬到新畫面"><b>這一頁還沒搬到新畫面</b><span>「待辦」還在舊畫面裡，功能都和原來一樣。</span><a class="btn" href="/app1#needs">開舊畫面的這一頁</a></div>';
@@ -1075,7 +1102,7 @@ test("a plan of 12 items: unfolded, every item is in the card's words with whom 
   assert.match(folded, /aria-expanded="false">看全部<\/button>/);
   const words = /<div class="need-text">([\s\S]*?)<\/div>/.exec(open)![1];
   for (let i = 1; i <= 12; i++) {
-    assert.ok(words.includes(esc(`• t${i}${i === 12 ? " [檢查]" : ""} → ${i % 2 ? "Ada" : "Bo"}: 第 ${i} 件：盤點 <b>貨架</b>`)), `item ${i}`);
+    assert.ok(words.includes(esc(`• t${i}${i === 12 ? " [驗收]" : ""} → ${i % 2 ? "Ada" : "Bo"}: 第 ${i} 件：盤點 <b>貨架</b>`)), `item ${i}`);
     assert.ok(words.includes(esc(`    ✓ 第 ${i} 件做完了\n    $ test -f shelf-${i}.txt`)), `item ${i}: what is accepted and its command`);
   }
   assert.ok(words.endsWith("關卡（辦公室用你的權限對整體結果執行）：npm test"), words.slice(-80));
@@ -1085,7 +1112,7 @@ test("a plan of 12 items: unfolded, every item is in the card's words with whom 
   assert.match(acting(planOf(1), store), /共 1 個項目/);
   // No gate: said in the words; the number all the same.
   const none = markup(html`<${NeedCard} need=${planOf(2, true, { gate: undefined })} now=${NOW} store=${store} current=${true} />`);
-  assert.match(none, /沒有關卡指令：結果只憑工作者自己的回報和上面的指令。<\/div>/);
+  assert.match(none, /沒有關卡指令：結果只憑同事自己的回報和上面的指令。<\/div>/);
   // Cut short by the hub: no number that would be wrong; said, with the plan's own page, in a tab of its own.
   const cut = acting(planOf(80), store);
   assert.doesNotMatch(cut, /need-count|個項目<\/p>/);

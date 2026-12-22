@@ -233,8 +233,8 @@ test("a check stopped at the time limit (1 s, the command sleeps 5): the card is
     await until(() => card()?.options.includes("send back") ?? false);
     const late = card()!;
     assert.match(late.title, /^超過時間：Mika 的工作：/);
-    assert.match(late.text, /^辦公室的檢查跑了 1 秒還沒跑完，被停掉了。這不代表有測試沒過。時間上限是 1 秒；可以按「重新驗收」再跑一次。\n\nMika 在計畫之外做的工作/);
-    assert.match(late.text, /檢查：office 在 [0-9a-f]{7} 上跑 `echo counting; sleep 5`，超過時間被停掉。停掉前最後印出的：\n```\ncounting\n```/);
+    assert.match(late.text, /^辦公室的驗證指令跑了 1 秒還沒跑完，被停掉了。這不代表有測試沒過。時間上限是 1 秒；可以按「重新驗收」再跑一次。\n\nMika 在計畫之外做的工作/);
+    assert.match(late.text, /驗證：辦公室在 [0-9a-f]{7} 上跑 `echo counting; sleep 5`，超過時間被停掉。停掉前最後印出的：\n```\ncounting\n```/);
     assert.doesNotMatch(`${late.title}\n${late.text}`, /沒有通過|沒通過|沒過（|✗/);
     assert.deepEqual(late.options, ["send back", "land anyway", "recheck", "judge"], "the same buttons as a check that failed");
     assert.equal(decides(late), true, "still the user's to decide");

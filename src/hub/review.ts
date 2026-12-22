@@ -5,6 +5,9 @@
 import type { Employee, Plan, PlanItem, PublicPlan } from "../core/types.ts";
 import { ahead, branchExists, cachedClashes, keptGit, repoOf, tryGit } from "./git.ts";
 
+/** A project as a card names it: its folder's name, not the whole path to it. */
+export const nameOf = (root: string): string => root.split("/").filter(Boolean).pop() ?? root;
+
 export interface DiffLine { t: " " | "+" | "-"; o?: number; n?: number; s: string }
 export interface DiffFile {
   path: string;
@@ -161,10 +164,10 @@ export function nothingToLand(plan: Pick<Plan, "branch" | "repos" | "landed">, z
   if (!branch || !left.length) return undefined;
   const missing = left.find((root) => !keptGit(root, ["rev-parse", "--verify", "-q", `refs/heads/${branch}`]).ok);
   if (missing) return zh
-    ? `這個計畫的分支 ${branch} 在 ${missing} 裡不存在：項目的成果從來沒有整合進去，所以沒有東西可以 land。請主管把項目的成果整合進這個分支，再 land 一次。`
+    ? `這個計畫的分支 ${branch} 在專案 ${nameOf(missing)} 裡不存在：項目的成果從來沒有整合進去，所以沒有東西可以合併。請負責人把項目的成果整合進這個分支，再合併一次。`
     : `the plan's branch ${branch} does not exist in ${missing}: its work was never integrated there, so there is nothing to land. Ask the manager to integrate the items' work into that branch, then land again.`;
   if (left.every((root) => aheadKept(root, branch) === 0)) return zh
-    ? `這個計畫的分支 ${branch} 對 ${left.join("、")} 沒有任何改動，沒有東西可以 land。如果項目的成果在別的分支上，請主管把它整合到這個分支，再 land 一次。`
+    ? `這個計畫的分支 ${branch} 對專案 ${left.map(nameOf).join("、")} 沒有任何改動，沒有東西可以合併。如果項目的成果在別的分支上，請負責人把它整合到這個分支，再合併一次。`
     : `the plan's branch ${branch} has no change that ${left.join(", ")} does not already have: there is nothing to land. If the items' work is on another branch, ask the manager to bring it onto this one, then land again.`;
   return undefined;
 }
@@ -178,7 +181,7 @@ export function checkoutAhead(root: string, branch: string, zh = false): string 
   const head = keptGit(root, ["rev-parse", "--verify", "-q", "HEAD^{commit}"]).out;
   if (!head || keptGit(root, ["merge-base", "--is-ancestor", head, `refs/heads/${branch}`]).ok) return undefined;
   return zh
-    ? `關卡通過之後，${root} 的 checkout 又往前了（現在是 ${head.slice(0, 7)}），分支 ${branch} 沒有這些改動：兩邊合在一起的結果還沒有跑過關卡。重跑關卡：辦公室會先把 checkout 併進分支（不動你的 checkout），在合併後的結果上跑，通過後就能合併。`
+    ? `關卡通過之後，你的專案資料夾（${nameOf(root)}）又往前了（現在是 ${head.slice(0, 7)}），分支 ${branch} 沒有這些改動：兩邊合在一起的結果還沒有跑過關卡。重跑關卡：辦公室會先把你的專案資料夾現在的內容併進分支（不動你的專案資料夾），在合併後的結果上跑，通過後就能合併。`
     : `your checkout of ${root} moved on (to ${head.slice(0, 7)}) after the gate passed, and the branch ${branch} does not hold that: the two together have not been through the gate. Run the gate again: the office first merges the checkout into the branch (your checkout is not touched) and runs the gate on the result; once it passes it can land.`;
 }
 
@@ -200,9 +203,9 @@ export function gateOutdated(plan: Pick<Plan, "branch" | "repos" | "landed" | "g
       if (moved) return moved;
       continue;
     }
-    const was = gated.length ? gated.map((c) => c.slice(0, 7)).join(zh ? "、" : ", ") : (zh ? "辦公室不知道的 commit" : "no commit the office knows");
+    const was = gated.length ? gated.map((c) => c.slice(0, 7)).join(zh ? "、" : ", ") : (zh ? "辦公室不知道的提交" : "no commit the office knows");
     return zh
-      ? `關卡通過之後，分支 ${branch} 在 ${root} 又多了 commit：關卡跑的是 ${was}，現在要合併的是 ${tip.slice(0, 7)}。沒有在它上面通過關卡就不能合併；重跑關卡，通過後就能合併。`
+      ? `關卡通過之後，分支 ${branch} 在專案 ${nameOf(root)} 又多了提交：關卡跑的是 ${was}，現在要合併的是 ${tip.slice(0, 7)}。沒有在它上面通過關卡就不能合併；重跑關卡，通過後就能合併。`
       : `the branch ${branch} got commits in ${root} after its gate passed: the gate ran on ${was}, and what would land now is ${tip.slice(0, 7)}. It cannot land until the gate passes on that; run the gate again, and once it passes it can land.`;
   }
   return undefined;
@@ -262,7 +265,7 @@ export function reviewOf(plan: Plan | PublicPlan, employees: Employee[] = [], of
   const conflicts = waits && !empty ? whole.filter((w) => w.conflicts.length).map((w) => ({ repo: w.repo, files: w.conflicts })) : [];
   const clashMsg = conflicts.length
     ? (zh
-      ? `與目前 checkout 有衝突（${conflicts.map((c) => c.files.join("、")).join("；")}），請先解衝突後再合併。`
+      ? `和你的專案資料夾現在的內容有衝突（${conflicts.map((c) => c.files.join("、")).join("；")}），請先解衝突後再合併。`
       : `conflicts with what your checkout has now (${conflicts.map((c) => c.files.join(", ")).join("; ")}): resolve the conflicts before landing.`)
     : undefined;
   const resolvingMsg = resolving

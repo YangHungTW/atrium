@@ -196,7 +196,7 @@ export const idOf = (endpoint: string) => createHash("sha256").update(endpoint).
 /** The kinds of what waits that are pushed: someone waits on an answer, or work waits on a decision. */
 export const PUSHED = new Set(["question", "waiting", "stuck", "plan", "land", "referral"]);
 
-const KIND_ZH: Record<string, string> = { question: "提問", waiting: "等你", stuck: "卡住", plan: "計畫要核准", land: "可以合併", referral: "轉交要你放行" };
+const KIND_ZH: Record<string, string> = { question: "提問", waiting: "等你", stuck: "卡住", plan: "計畫要核准", land: "可以合併", referral: "轉交要你同意" };
 const KIND_EN: Record<string, string> = { question: "Question", waiting: "Waiting for you", stuck: "Stuck", plan: "Plan to approve", land: "Ready to land", referral: "Referral to allow" };
 
 /** The notification for something that waits; undefined for kinds that are not pushed. */

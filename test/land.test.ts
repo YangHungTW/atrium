@@ -251,7 +251,7 @@ test("landing plan A proactively rechecks plan B, emits plan+branches events, sw
     assert.deepEqual(hub.planClashes(planB), [{ repo: root, files: ["README.md"] }]);
 
     const card = needs(hub).find((n) => n.id === `land:${planB.id}`)!;
-    assert.equal(card.title, "合併不了計畫：計畫乙");
+    assert.equal(card.title, "合併不了，和你的專案資料夾衝突：計畫乙");
     assert.deepEqual(card.options, ["resolve"]);
     assert.match(card.text, /README\.md/);
     assert.throws(() => hub.landPlan(planB.id), /無法合併.*README\.md/);

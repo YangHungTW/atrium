@@ -31,7 +31,7 @@ export const SENDS = new Map([
   ["convene_meeting", { kind: "召開會議", line: "title", to: "團隊" }],
   ["submit_plan", { kind: "計畫", line: "title", to: YOU }],
   ["answer_question", { kind: "回答", line: "id", to: "提問的人" }],
-  ["reply_office", { kind: "跨辦公室的回覆", line: "id", to: "提出要求的辦公室" }],
+  ["reply_office", { kind: "跨辦公室的回答", line: "id", to: "提出要求的辦公室" }],
 ]);
 /**
  * What is known of a message that went out, by the tool's state. The office answers a message it
