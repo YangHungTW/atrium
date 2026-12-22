@@ -5,13 +5,15 @@
 // its gate run again, or its conflicts given to its team; and where its proof and changes are read.
 // A branch of its own, outside a plan: landed (also when it did not pass, asked plainly), sent back
 // to whoever did it, verified again, given to its team to judge or to resolve, or deleted.
+// A plan out as a pull request: merged on GitHub, or, when it does not get there by itself, only
+// the ways to GitHub and to its review.
 //
 // What is allowed holds for every later holder of the post, and what is landed is in the user's
 // project folder, so neither is sent at one press: the first asks, and the one that sends stands
 // beside 先不要, not where the first was (a double press sends nothing). What a press does is
 // need-store.js's, as for every card.
 import { html } from "./lib.js";
-import { actionsOf, reviewOf, rulesOf, shapeOf } from "./need-model.js";
+import { actionsOf, prUrlOf, reviewOf, rulesOf, shapeOf } from "./need-model.js";
 import { GONE } from "./need-store.js";
 import { Write } from "./need-card.js";
 
@@ -27,7 +29,9 @@ export const INSTEAD = "要讓它通過：在下面寫一條規則（例如 Read
 export const RULE_BOX = "寫一條規則，例如 Read(//資料夾/**)", RULE_BOX_NAME = "自己寫規則，一行一條";
 /** Said on a plan whose gate passed on an older state of its branch: why there is no 合併 to press. */
 export const GATE_FIRST = "關卡是在分支比較舊的樣子上通過的，現在還不能合併。按「重跑關卡」，通過後這張卡會換成可以合併。";
-export const REVIEW = "看證明和改動";
+export const REVIEW = "看證明和改動", GITHUB = "開 GitHub";
+/** Said on a pull request that does not get there by itself: there is nothing to answer here, and where it is dealt with. */
+export const PR_STUCK = "到 GitHub 上看，或從審查頁把項目退回。";
 /** Said beside the question before a branch is deleted: what the office keeps of it (src/hub/hub.ts deleteBranch; its card says the same). */
 export const KEPT = "刪掉之後，辦公室會記著這個分支指到哪裡，要的話還救得回來。";
 
@@ -55,7 +59,8 @@ function Rules({ need }) {
 /** What the card says in sight, by its kind; nothing where its words and buttons say it all. */
 function Says({ need }) {
   if (need.kind === "refused") return html`<${Rules} need=${need} />`;
-  return shapeOf(need) === "land-outdated" ? html`<p class="need-rule" role="note">${GATE_FIRST}</p>` : null;
+  const shape = shapeOf(need);
+  return shape === "land-outdated" ? html`<p class="need-rule" role="note">${GATE_FIRST}</p>` : shape === "pr-stuck" ? html`<p class="need-rule" role="note">${PR_STUCK}</p>` : null;
 }
 
 /**
@@ -77,7 +82,7 @@ const Came = ({ s }) => html`
 export function Gate({ need: n, s, store = null }) {
   if (s.gone) return html`<${Says} need=${n} /><div class="need-say bad" role="alert">${GONE}</div>`;
   if (!store) return html`<${Says} need=${n} />`;
-  const acts = actionsOf(n), own = acts.find((a) => a.own), skip = acts.find((a) => a.dismiss), review = n.kind === "land" ? reviewOf(n) : null;
+  const acts = actionsOf(n), own = acts.find((a) => a.own), skip = acts.find((a) => a.dismiss), review = n.kind === "land" || n.kind === "pr" ? reviewOf(n) : null, github = n.kind === "pr" ? prUrlOf(n) : null;
   const busy = !!s.sending || s.locked, press = (a) => () => store.press(n, a), cancel = () => store.cancel(n.id);
   const writing = own && (own.always || s.open?.label === own.label), asked = acts.find((a) => a.twice && s.ask === a.label);
   const said = s.note ?? s.why;
@@ -93,6 +98,7 @@ export function Gate({ need: n, s, store = null }) {
     : asked ? html`<${Asked} name=${n.kind === "refused" ? "確認放行" : `確認${asked.label}`} no="先不要" sure=${asked.sure} busy=${busy} yes=${press(asked)} cancel=${cancel} danger=${asked.danger} />${asked.send === "delete branch" ? html`<p class="need-rule" role="note">${KEPT}</p>` : null}`
     : html`<div class="need-acts" role="group" aria-label="這張卡可以做的事">
       ${acts.filter((a) => !a.dismiss).map(button)}
+      ${github ? html`<a class="btn" href=${github} target="_blank" rel="noopener noreferrer">${GITHUB}</a>` : null}
       ${review ? html`<a class="btn" href=${review} target="_blank" rel="noopener">${REVIEW}</a>` : null}
       <button type="button" class="btn" disabled=${busy} aria-busy=${s.sending === skip.label ? "true" : null} onClick=${press(skip)}>${skip.label}</button>
     </div>`}

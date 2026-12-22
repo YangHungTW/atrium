@@ -68,7 +68,7 @@ export function shapeOf(n) {
 }
 
 /** The kinds of card that let something through (allowing, landing, a pull request) whose buttons are on this page already; the others of them are decided on the old page. */
-export const HERE = ["refused", "land", "branch"];
+export const HERE = ["refused", "land", "branch", "pr"];
 /**
  * A card that lets something through and whose buttons are not on this page: the user's to decide, and decided on the old page.
  * That is every one of them while "gates" is not among what is written again (place.js MOVED), and after that the kinds not in HERE yet.
@@ -85,9 +85,21 @@ const unwaited = (n) => n?.kind === "branch" && shapeOf(n) === "branch-verifying
 /** A card that lets something through and has its buttons on this page: need-gates.js draws it from its words down. */
 export const gate = (n) => here(n?.kind) && (decides(n) || unwaited(n));
 /** A card whose words hold what is decided by (the files that clash, what the office ran and what came of it): shown whole from the start, where it is decided here. */
-export const whole = (n) => gate(n) && ["land-clash", "branch-clash", "branch-failed", "branch-verifying"].includes(shapeOf(n));
+export const whole = (n) => gate(n) && ["land-clash", "branch-clash", "branch-failed", "branch-verifying", "pr-stuck"].includes(shapeOf(n));
 /** Where a plan's proof and changes are read (the hub's `review`, /review/<the plan's id>): as it is when it is that and nothing else, or null. */
 export const reviewOf = (n) => (typeof n?.review === "string" && n.review.length <= 200 && /^\/review\/[A-Za-z0-9_.~%-]+$/.test(n.review) ? n.review : null);
+/**
+ * Where a pull request is on GitHub: the first thing in the card's words that begins with https://github.com/ (at the start of a line or after a
+ * space) and runs to the next space. Nothing else is taken for it (another site, another way of addressing, a name before an @), and then null.
+ */
+export function prUrlOf(n) {
+  const m = /(?:^|\s)(https:\/\/github\.com\/\S{1,400})/.exec(str(n?.text).slice(0, 4000));
+  if (!m || m[1].length > 300) return null;
+  try {
+    const u = new URL(m[1]);
+    return u.protocol === "https:" && u.hostname === "github.com" && !u.username && !u.password && !u.port ? m[1] : null;
+  } catch { return null; }
+}
 /** The rules a refused command's card offers to allow (the hub's `rules`), as they are written; none when it offers none. */
 export const rulesOf = (n) => (Array.isArray(n?.rules) ? n.rules.filter((r) => typeof r === "string" && r) : []);
 
@@ -251,6 +263,8 @@ export const REJECT = "reject: ";
 export const SURE_LAND = "確定合併進你的專案資料夾？", SURE_PR = "確定推送分支並開 PR？", SURE_STAY = "留在分支上，這張卡收起來";
 /** A branch's: what landing what did not pass, landing what is not verified yet and deleting ask before they are sent. */
 export const SURE_ANYWAY = "還沒通過，確定照樣合併？", SURE_UNVERIFIED = "還沒驗證完，確定照樣合併？", SURE_DELETE = "確定刪除這個分支？";
+/** A pull request's: what merging it asks before it is sent (it is merged on GitHub, for everyone), and what putting the card aside means. */
+export const SURE_MERGE = "確定在 GitHub 上合併這個 PR？", SURE_PR_STAY = "PR 留在 GitHub 上，這張卡收起來";
 export const ALLOW = "放行", OWN_RULE = "自己寫規則", SURE_ALLOW = "確定照上面的規則放行？", SURE_OWN_RULE = "確定照你寫的規則放行？", SURE_KEEP_REFUSED = "維持不放行，這張卡收起來";
 
 /**
@@ -271,6 +285,9 @@ export function actionsOf(n) {
     case "land-ready": return [button("合併", "land", { twice: true, sure: SURE_LAND }), ...(options.includes("open pr") ? [button("改開 PR", "open pr", { twice: true, sure: SURE_PR })] : []), SKIP(SURE_STAY)];
     case "land-outdated": return [button("重跑關卡", "rerun gate"), SKIP(SURE_STAY)];
     case "land-clash": return [button("解衝突", "resolve"), SKIP(SURE_STAY)];
+    // A plan out as a pull request: merged on GitHub, asked once more. One that does not get there by itself is dealt with on GitHub or from the review: nothing to answer.
+    case "pr-ready": return [...(options.includes("merge") ? [button("在 GitHub 合併", "merge", { twice: true, sure: SURE_MERGE })] : []), SKIP(SURE_PR_STAY)];
+    case "pr-stuck": return [SKIP(SURE_PR_STAY)];
     // Work on a branch of its own, outside a plan: what the office offers and nothing else. Landing and deleting are asked once more; the rest changes nothing of the user's.
     case "branch-ready": case "branch-failed": case "branch-clash": case "branch-verifying": {
       if (!gate(n)) return [];

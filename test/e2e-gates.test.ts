@@ -48,8 +48,8 @@ async function open(b: any, o: O, width: number, height: number, opts: { phone?:
  * Shop (a git repository whose origin is a bare one beside it, and no GitHub) with its lead Nadia and Kai. `done` has Kai do a plan
  * of one item that writes one file, and waits until the plan is finished: its work is then on the plan's branch, not in the folder.
  */
-async function shop() {
-  const o = await office({ noKai: true, gh: () => ({ ok: false, out: "", err: NO_GH }) });
+async function shop(gh: (args: string[], cwd: string) => { ok: boolean; out: string; err: string } = () => ({ ok: false, out: "", err: NO_GH })) {
+  const o = await office({ noKai: true, gh });
   o.hub.updateSettings({ independentChecks: false, language: "zh-TW" });
   const origin = join(tmp("atrium-e2e-origin-"), "shop.git");
   mkdirSync(origin, { recursive: true });
@@ -671,6 +671,140 @@ test("/app2 待辦, a branch open in two tabs, on a phone (390×844), with a nam
           assert.equal(await it.getByRole("link", { name: "到舊畫面處理" }).getAttribute("href"), "/app1#needs");
           assert.deepEqual([await acts(it), await it.getByRole("button", { name: "收起" }).count()], [["到舊畫面處理"], 0]);
         }
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+  } finally { await o.close(); }
+});
+
+// ---- a plan out as a pull request ----------------------------------------------------------
+// There is no GitHub here. The hub's own cards are had all the same: gh is stood in for (it "opens" the pull request and
+// says it merges cleanly, so the hub itself writes the card that can be merged), and for the one that is stuck the hub's
+// own note of why (pr.stuck, which it sets after sending work back three times) is set on the plan it holds. What 在 GitHub
+// 合併 then does is the hub's mergePr, against a gh that first says nobody is signed in and then merges.
+
+test("/app2 待辦, a pull request (1440×900 and 390×844): 在 GitHub 合併 asks first, a double press sends nothing, and the second press sends merge once; refused, the card says why in Chinese; merged, the card is gone; 開 GitHub leads to the address in the card's words, in a tab of its own; one that is stuck has the two links and 略過, nothing that answers and nothing to write in, in sight on a phone; without gates, to the letter, D1's cards", { timeout: 300_000 }, async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const calls: string[][] = [];
+  let opened = 6, signedIn = false, merged = false;
+  const { o, done, plan } = await shop((args) => {
+    calls.push(args);
+    if (args[1] === "create") return { ok: true, out: `https://github.com/acme/shop/pull/${++opened}`, err: "" };
+    if (args[1] === "view") return { ok: true, out: JSON.stringify({ state: merged && args[2] === "7" ? "MERGED" : "OPEN", mergeable: "MERGEABLE", reviewDecision: "APPROVED", statusCheckRollup: [], mergeCommit: null }), err: "" };
+    if (args[1] === "merge") { if (!signedIn) return { ok: false, out: "", err: NO_GH }; merged = true; return { ok: true, out: "", err: "" }; }
+    return { ok: false, out: "", err: `not stood in for: ${args.join(" ")}` };
+  });
+  const merges = () => calls.filter((c) => c[1] === "merge").length;
+  try {
+    const a = await done("每週盤點", "a.txt", "from plan A\n"), other = await done("改結帳頁", "c.txt", "from plan B\n");
+    o.hub.openPr(a.id); o.hub.openPr(other.id);
+    o.hub.followPrs(Date.now() + 3_600_000);
+    const STUCK = "the office sent work back 3 times for this pull request and it is still not green";
+    plan("改結帳頁").pr!.stuck = STUCK;
+    const URL_A = "https://github.com/acme/shop/pull/7", URL_B = "https://github.com/acme/shop/pull/8";
+    assert.deepEqual([plan("每週盤點").pr?.url, plan("改結帳頁").pr?.url], [URL_A, URL_B]);
+    const READY = ["在 GitHub 合併", "開 GitHub", "看證明和改動", "略過"], HELD = ["開 GitHub", "看證明和改動", "略過"];
+    {
+      const { ctx, page, errors } = await open(b, o, 1440, 900);
+      try {
+        await go(page, `${o.url}${NEW}`);
+        await hasRead(page);
+        const ready = card(page, "PR 可以合併：每週盤點"), stuck = card(page, "PR 卡住，要你看：改結帳頁");
+        await ready.waitFor({ timeout: 60_000 });
+        await stuck.waitFor();
+        const sent = presses(page);
+        assert.deepEqual([await acts(ready), await acts(stuck)], [READY, HELD]);
+        // No card says it is decided on the old page.
+        assert.deepEqual([await rightOf(page).getByText(/合併和放行還沒搬到新畫面/).count(), await rightOf(page).getByRole("link", { name: "到舊畫面處理" }).count()], [0, 0]);
+
+        // 開 GitHub: the address that is in the card's words, in a tab of its own that is told nothing of this page. 看證明和改動: the hub's page for the plan.
+        for (const [c, url, id] of [[ready, URL_A, a.id], [stuck, URL_B, other.id]] as const) {
+          const gh = c.getByRole("link", { name: "開 GitHub" }), review = c.getByRole("link", { name: "看證明和改動" });
+          assert.deepEqual([await gh.getAttribute("href"), await gh.getAttribute("target"), await gh.getAttribute("rel")], [url, "_blank", "noopener noreferrer"]);
+          assert.ok((await c.innerText()).split("\n").includes(url), "the same address is a line of the card's words");
+          assert.deepEqual([await review.getAttribute("href"), await review.getAttribute("target")], [`/review/${id}`, "_blank"]);
+        }
+        // Stuck: why, whole and in sight; where it is dealt with; nothing that answers, nothing to write in.
+        assert.equal(await stuck.getByRole("note").innerText(), "到 GitHub 上看，或從審查頁把項目退回。");
+        assert.ok((await stuck.innerText()).includes(STUCK));
+        assert.deepEqual([await stuck.getByRole("textbox").count(), (await stuck.getByRole("button").allInnerTexts()).map((x: string) => x.trim()).filter((x: string) => !/^(看全部|收起)$/.test(x))], [0, ["略過"]]);
+
+        // 在 GitHub 合併, pressed twice in a row: asked, and nothing sent; nothing asked of GitHub.
+        await press(ready, "在 GitHub 合併").dblclick();
+        await page.waitForTimeout(700);
+        assert.deepEqual([sent.length, merges()], [0, 0]);
+        if ((await acts(ready)).join() === READY.join()) await press(ready, "在 GitHub 合併").click();
+        assert.deepEqual([await acts(ready), sent.length], [["先不要", "確定在 GitHub 上合併這個 PR？"], 0]);
+        await page.waitForTimeout(700);
+        // The press that sends. Nobody is signed in to GitHub: the office does not take it, and the card says why in Chinese; it can be pressed again.
+        await press(ready, "確定在 GitHub 上合併這個 PR？").dblclick();
+        const why = ready.getByRole("alert");
+        await why.waitFor();
+        assert.equal(await why.innerText(), `GitHub 沒有合併（${NO_GH}）。確認這台電腦的 gh 已經登入 GitHub，或到 GitHub 上看是什麼擋住，再按一次。`);
+        await until(() => sent.length === 1 && sent[0].said !== undefined, "the hub's answer was read");
+        assert.deepEqual([sent[0].path, sent[0].body, sent[0].status, sent[0].said, merges()], ["/api/needs/answer", { id: `pr:${a.id}:ready`, text: "merge" }, 400, { error: `GitHub did not merge it: ${NO_GH}` }, 1]);
+        await soon(async () => (await acts(ready)).join() === READY.join(), "the buttons are back");
+        // Signed in now: asked again, pressed, and it is merged on GitHub, once; the card is gone and does not come back.
+        signedIn = true;
+        await press(ready, "在 GitHub 合併").click();
+        await page.waitForTimeout(700);
+        await press(ready, "確定在 GitHub 上合併這個 PR？").dblclick();
+        await ready.waitFor({ state: "detached" });
+        await until(() => sent.length === 2, "the hub answered");
+        assert.deepEqual([sent[1].body, sent[1].status, merges(), plan("每週盤點").pr?.state], [{ id: `pr:${a.id}:ready`, text: "merge" }, 200, 2, "merged"]);
+        assert.deepEqual(calls.filter((c) => c[1] === "merge"), [["pr", "merge", "7", "--merge"], ["pr", "merge", "7", "--merge"]]);
+        await page.reload();
+        await hasRead(page);
+        await card(page, "PR 卡住，要你看：改結帳頁").waitFor();
+        assert.equal(await rightOf(page).getByRole("article", { name: /每週盤點/ }).count(), 0);
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+    {
+      // A phone: the stuck one's links, its note and 略過 are a finger's height, inside the screen's width, and there without unfolding anything.
+      const { ctx, page, errors } = await open(b, o, 390, 844, { phone: true });
+      try {
+        await go(page, `${o.url}${NEW}#needs`);
+        await hasRead(page);
+        const stuck = card(page, "PR 卡住，要你看：改結帳頁", true);
+        await stuck.waitFor({ timeout: 60_000 });
+        assert.deepEqual([await acts(stuck), await stuck.getByRole("button", { name: "看全部" }).count(), await stuck.getByRole("textbox").count()], [HELD, 0, 0]);
+        for (const l of [stuck.getByRole("link", { name: "開 GitHub" }), stuck.getByRole("link", { name: "看證明和改動" }), stuck.getByRole("note"), press(stuck, "略過")]) {
+          assert.ok(await l.isVisible());
+          const box = (await l.boundingBox())!;
+          assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844, `on the screen as the page opens: ${JSON.stringify(box)}`);
+        }
+        for (const x of await stuck.locator("button, a.btn").evaluateAll((els: Element[]) => els.map((e) => ({ what: (e.textContent ?? "").trim(), h: Math.round(e.getBoundingClientRect().height) })))) assert.ok(x.h >= 44, JSON.stringify(x));
+        assert.ok(await noSideways(page));
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+    {
+      // Without "gates" (place.js as the page gets it, the file untouched): D1's card, to the letter. (The one that could be merged is merged; a second is made ready for this.)
+      plan("改結帳頁").pr!.stuck = undefined;
+      const { ctx, page, errors } = await open(b, o, 1440, 900);
+      try {
+        await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
+          const r = await route.fetch(), text = await r.text(), now = '"states", "gates"];';
+          assert.ok(text.includes(now), "the list as place.js has it");
+          await route.fulfill({ response: r, body: text.replace(now, '"states"];') });
+        });
+        await go(page, `${o.url}${NEW}`);
+        await hasRead(page);
+        const check = async (title: string) => {
+          const it = card(page, title);
+          await it.waitFor({ timeout: 60_000 });
+          assert.equal(await it.getByRole("note").innerText(), D1);
+          assert.equal(await it.getByRole("link", { name: "到舊畫面處理" }).getAttribute("href"), "/app1#needs");
+          assert.deepEqual([await acts(it), await it.getByRole("link", { name: "開 GitHub" }).count(), await it.getByRole("button", { name: "收起" }).count()], [["到舊畫面處理"], 0, 0]);
+        };
+        await check("PR 可以合併：改結帳頁");
+        plan("改結帳頁").pr!.stuck = STUCK;
+        await page.reload();
+        await hasRead(page);
+        await check("PR 卡住，要你看：改結帳頁");
         assert.deepEqual(errors, []);
       } finally { await ctx.close(); }
     }

@@ -39,6 +39,10 @@ export const RESOLVING = "團隊已經在解這個計畫的衝突了，好了會
  * and anything not here is quoted as it is.
  */
 const NOT_LANDED = [
+  // A pull request (mergePr, and answerNeed's own).
+  [/^this plan has no open pull request/, () => "這個計畫現在沒有開著的 PR，這張卡等一下就會消失。"],
+  [/^GitHub did not merge it: (.*)$/s, (m) => `GitHub 沒有合併（${m[1]}）。確認這台電腦的 gh 已經登入 GitHub，或到 GitHub 上看是什麼擋住，再按一次。`],
+  [/^answer "merge" to merge the pull request/, () => "這張卡只能在 GitHub 合併，或到 GitHub 上處理。"],
   // A branch of its own (landBranch, sendBackBranch, recheckBranch, judgeBranch, resolveBranch, deleteBranch and what they share).
   [/^無法合併 .{1,300}?：與目前 checkout 衝突的檔案：(.*?)。未更動任何內容。/s, (m) => `合併不了：它和你的專案資料夾現在的內容衝突（${m[1]}）。什麼都沒有改。要先解衝突，再合併。`],
   [/^could not land .{1,300}?: it conflicts with what your checkout has now, in (.*?)\. Nothing was changed\./s, (m) => `合併不了：它和你的專案資料夾現在的內容衝突（${m[1]}）。什麼都沒有改。要先解衝突，再合併。`],
@@ -171,7 +175,7 @@ export class NeedStore {
       return this.#post(id, a.label, "/api/needs/dismiss", { id });
     }
     // What the office does not take of a plan to land says how the plan stands now: the list is read again, and the card is as the office has it.
-    const again = need.kind === "land" || need.kind === "branch";
+    const again = need.kind === "land" || need.kind === "branch" || need.kind === "pr";
     const written = a.reason || a.own;
     // Why the one before was not taken stays where it is while this is asked: were it taken away, what is under the pointer would move between two presses.
     if (!written && a.twice && s.ask !== a.label) return void this.#set(id, { ask: a.label, open: null, note: null });

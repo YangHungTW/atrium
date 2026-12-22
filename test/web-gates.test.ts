@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
 import { html } from "../src/hub/web/lib.js";
 import { NeedCard } from "../src/hub/web/need-card.js";
 import { CANNOT, GATE_FIRST, INSTEAD, NO_RULE_WHY, NOTHING_NARROWER, NOT_ENOUGH, RULE_BOX, refusedSays } from "../src/hub/web/need-gates.js";
-import { HERE, actionsOf, gate, gated, reviewOf, rulesOf, shapeOf, titleOf } from "../src/hub/web/need-model.js";
+import { HERE, actionsOf, gate, gated, prUrlOf, reviewOf, rulesOf, shapeOf, titleOf } from "../src/hub/web/need-model.js";
 import { GONE, NO_RULE, NeedStore, RESOLVING, UNTOUCHED, isGone, notARule, whyNotTaken, DRAFT_KEY } from "../src/hub/web/need-store.js";
 import { MOVED, PARTS } from "../src/hub/web/place.js";
 
@@ -44,7 +44,7 @@ const READ = "Read(//Users/u/shared/reports/**)", READ2 = "Read(//srv/data/**)",
 test("which: gates is among what is written again, and a refused command is the kind that is here; its buttons, with what each sends and asks", () => {
   assert.ok(MOVED.includes("gates"));
   assert.equal(PARTS.gates, "放行和合併");
-  assert.deepEqual(HERE, ["refused", "land", "branch"]);
+  assert.deepEqual(HERE, ["refused", "land", "branch", "pr"]);
   const b = (label: string, send: string | null, more = {}) => ({ label, send, dismiss: false, danger: false, reason: false, own: false, twice: false, ...more });
   const own = (always: boolean) => b("自己寫規則", "", { own: true, twice: true, sure: "確定照你寫的規則放行？", always }), skip = b("略過", null, { dismiss: true, sure: "維持不放行，這張卡收起來" });
   assert.deepEqual(actionsOf(refused("1", [CURL])), [b("放行", "allow", { twice: true, sure: "確定照上面的規則放行？" }), own(false), skip]);
@@ -402,7 +402,7 @@ test("what the office says when it does not land, open a pull request, run the g
   /** The English sentences it throws or returns: template holes filled as the hub would fill them. */
   const said = (text: string) => text.split("\n").filter((l) => /throw new Error\(|refuse\(|\breturn [`"]/.test(l) && !/const refuse/.test(l))
     .flatMap((l) => [...l.matchAll(/`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*"/g)].map((m) => m[0].slice(1, -1).replace(/\\"/g, '"').replace(/\$\{[^}]*\}/g, "x")))
-    .filter((x) => /^[a-z]/.test(x) && x.includes(" ") && !["rerun gate", "open pr"].includes(x)); // (those two are answers the hub reads, not what it says)
+    .filter((x) => /^([a-z]|GitHub )/.test(x) && x.includes(" ") && !["rerun gate", "open pr"].includes(x)); // (those two are answers the hub reads, not what it says)
   const sentences = [
     ...said(body(hub, "  landPlan(planId: string", "\n  }\n")),
     ...said(body(hub, "  cannotPr(plan: Plan)", "\n  }\n")).map((x) => `no pull request: ${x}`),
@@ -410,14 +410,18 @@ test("what the office says when it does not land, open a pull request, run the g
     ...said(body(hub, "  rerunGate(planId: string", "\n  }\n")),
     ...said(body(hub, "  resolvePlanConflict(planId: string", "\n  }\n")).filter((x) => !/^Resolve conflicts/.test(x)),
     ...said(body(needsTs, `} else if (need.kind === "land") {`, `} else if (need.kind === "pr") {`)),
+    // A pull request.
+    ...said(body(hub, "  mergePr(planId: string", "\n  }\n")),
+    ...said(body(needsTs, `} else if (need.kind === "pr") {`, `} else if (need.kind === "stuck") {`)),
     // A branch of its own.
     ...["  landBranch(root: string", "  sendBackBranch(root: string", "  recheckBranch(root: string", "  judgeBranch(root: string", "  resolveBranch(root: string", "  deleteBranch(root: string", "  #waitingBranch(root: string", "  #land(root: string"].flatMap((head) => said(body(hub, head, "\n  }\n"))),
     ...said(body(needsTs, `} else if (need.kind === "branch") {`, `} else if (need.kind === "doc") {`))
       // (The last of them is a template within a template, `answer ${…`"${o}"`…}, or dismiss it`: read here as what it makes.)
       .filter((x) => !x.startsWith(").join(")).map((x) => (x.startsWith("answer ${need.options") ? 'answer "land", "judge", or dismiss it' : x)),
   ];
+  for (const want of ["this plan has no open pull request", "GitHub did not merge it: x", 'answer "merge" to merge the pull request, or deal with it on GitHub']) assert.ok(sentences.includes(want), `${want}: ${sentences.join(" | ")}`);
   for (const want of ["x has nothing to land in x", "x is working on it; land it when the task has ended", "x is not proven yet: x. Land it anyway, or send it back", "x has nothing to fix: its check and review did not fail", "x is being checked now", "x is with its team already (x has it)", "x does not clash with the checkout: land it instead", "x still works on x: it can be deleted once they have left", "x is checked out in x, which has uncommitted changes: nothing was deleted", "its team has it: the card has its buttons again when they are done", 'answer "land", "judge", or dismiss it', "landing x did not bring its last commit x into x"]) assert.ok(sentences.includes(want), `${want}: ${sentences.join(" | ")}`);
-  assert.ok(sentences.length >= 34, `${sentences.length} sentences read: ${sentences.join(" | ")}`);
+  assert.ok(sentences.length >= 37, `${sentences.length} sentences read: ${sentences.join(" | ")}`);
   for (const want of ["this plan is already landed", "its team is resolving conflicts on this plan already", "no pull request: the repository has no remote called origin", "this plan has no failed gate to run again", "the branch is pushed, but the pull request could not be opened: x"]) assert.ok(sentences.includes(want), want);
   for (const s of sentences) {
     const zh = whyNotTaken(400, s, undefined);
@@ -439,6 +443,7 @@ test("what the office says when it does not land, open a pull request, run the g
   assert.equal(whyNotTaken(400, "atrium/desk-kai-1 is with its team already (a team has it)"), "團隊已經在處理這個分支了（負責的團隊），好了這張卡會再有按鈕。");
   assert.equal(whyNotTaken(400, "Kai still works on atrium/desk-kai-1: it can be deleted once they have left"), "Kai 還在用這個分支，等離開辦公室後才能刪除。");
   assert.equal(whyNotTaken(400, 'answer "resolve", "judge", "delete branch", or dismiss it'), "這張卡現在不能這樣做了。等清單更新，再照卡上的按鈕按。");
+  assert.equal(whyNotTaken(400, "GitHub did not merge it: gh: To get started with GitHub CLI, please run: gh auth login"), "GitHub 沒有合併（gh: To get started with GitHub CLI, please run: gh auth login）。確認這台電腦的 gh 已經登入 GitHub，或到 GitHub 上看是什麼擋住，再按一次。");
   // What it quotes stays whole and is text.
   assert.equal(whyNotTaken(400, "this plan is out as a pull request (https://github.com/o/r/pull/7): merge it there"), "這個計畫已經開成 PR 了（https://github.com/o/r/pull/7），要在 GitHub 上合併。");
   assert.equal(whyNotTaken(400, "the branch is pushed, but the pull request could not be opened: gh: <not> logged in"), "分支已經推送了，但 PR 沒有開成（gh: <not> logged in）。確認這台電腦的 gh 已經登入 GitHub，再按一次。");
@@ -588,4 +593,109 @@ test("a branch's name and its commit's title with angle brackets, a new line and
   assert.ok(page.includes(`href="${esc(link)}"`));
   assert.equal(decodeURIComponent(link.slice("#needs/".length)), id);
   assert.equal(idOf(link), id);
+});
+
+// ---- a plan out as a pull request ----
+
+const PR_AT = "https://github.com/acme/shop/pull/7";
+type Pr = { id: string; kind: "pr"; title: string; text: string; options: string[]; office: string; since: number; review?: string };
+/** A pull request's card as the hub gives it (src/hub/needs.ts prCard): the address is a line of its words. */
+const prReady = (url = PR_AT): Pr => ({ id: `pr:${PLAN}:ready`, kind: "pr", title: "合併 PR：每週盤點", text: `Atrium：「每週盤點」的 PR 準備好了。\n${url}\n檢查：通過。審查：已核准。可以乾淨合併。\n回答 "merge" 在 GitHub 上合併，或自己到那邊合併。`, options: ["merge"], office: "Shop", since: NOW - 60_000, review: `/review/${PLAN}` });
+const prStuck = (url = PR_AT): Pr => ({ id: `pr:${PLAN}:stuck:2`, kind: "pr", title: "PR 需要你：每週盤點", text: `Atrium：「每週盤點」的 PR 沒辦法自己走完。\n${url}\n檢查修了 2 次還是沒過：lint <b>failed</b>\n檢查：failing。審查：changes requested。它和基底分支有衝突。\n到 GitHub 上看，或從審閱頁把項目退回並說明要怎麼做。`, options: [], office: "Shop", since: NOW - 60_000, review: `/review/${PLAN}` });
+const GH = `<a class="btn" href="${PR_AT}" target="_blank" rel="noopener noreferrer">開 GitHub</a>`;
+
+test("where a pull request is on GitHub: the first thing in the card's words that begins with https://github.com/, to the next space; nothing else is taken for it", () => {
+  assert.equal(prUrlOf(prReady()), PR_AT);
+  assert.equal(prUrlOf(prStuck()), PR_AT);
+  const of = (text: unknown) => prUrlOf({ kind: "pr", text });
+  assert.equal(of(`看這裡 ${PR_AT} 然後 https://github.com/other/x/pull/9`), PR_AT, "the first of two");
+  assert.equal(of(`\t${PR_AT}\n`), PR_AT);
+  assert.equal(of("https://github.com/acme/shop/pull/7?x=<b>&y=\"1\""), "https://github.com/acme/shop/pull/7?x=<b>&y=\"1\"", "to the space, as written");
+  // Another way of addressing, another site, something before it, a name before an @, a port, or nothing: no address.
+  for (const text of [
+    "javascript:alert(1)", "javascript://github.com/%0aalert(1)", "JaVaScRiPt:alert(1) https://evil.example/pull/7", "data:text/html,<script>alert(1)</script>",
+    "http://github.com/acme/shop/pull/7", "https://evil.example/acme/shop/pull/7", "https://github.com.evil.example/acme/pull/7", "https://github.com@evil.example/pull/7", "https://github.com:8443/acme/pull/7",
+    "https://evil.example/?next=https://github.com/acme/shop/pull/7", "xhttps://github.com/acme/shop/pull/7", "//github.com/acme/shop/pull/7", "github.com/acme/shop/pull/7", "https://GITHUB.com/acme/shop/pull/7",
+    "https://github.com", "https://github.com/", `https://github.com/${"a".repeat(500)}`, "沒有網址", "", undefined, null, 7, {},
+  ]) assert.equal(of(text), null, String(text));
+  // A megabyte of words: looked through at once.
+  const from = performance.now();
+  assert.equal(of(`${"x ".repeat(1 << 19)}${PR_AT}`), null, "only the beginning of the words is looked through");
+  assert.ok(performance.now() - from < 200);
+});
+
+test("a pull request's buttons and links: one that can be merged has 在 GitHub 合併 (asked once more), 開 GitHub, 看證明和改動 and 略過; one that is stuck has no button that answers and no box, only the two links, where it is dealt with said in sight, and 略過; without an address of GitHub's there is no 開 GitHub; without gates, D1's cards", () => {
+  const b = (label: string, send: string | null, more = {}) => ({ label, send, dismiss: false, danger: false, reason: false, own: false, twice: false, ...more });
+  const skip = b("略過", null, { dismiss: true, sure: "PR 留在 GitHub 上，這張卡收起來" });
+  assert.deepEqual([shapeOf(prReady()), shapeOf(prStuck())], ["pr-ready", "pr-stuck"]);
+  assert.deepEqual(actionsOf(prReady()), [b("在 GitHub 合併", "merge", { twice: true, sure: "確定在 GitHub 上合併這個 PR？" }), skip]);
+  assert.deepEqual(actionsOf(prStuck()), [skip]);
+  const store = new NeedStore(win()), ready = drawn(prReady(), store), stuck = drawn(prStuck(), store);
+  assert.deepEqual([pressable(ready), pressable(stuck)], [["在 GitHub 合併", "開 GitHub", "看證明和改動", "略過"], ["開 GitHub", "看證明和改動", "略過"]]);
+  assert.ok(ready.endsWith(`<div class="need-acts" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">在 GitHub 合併</button>${GH}${LINK}<button type="button" class="btn">略過</button></div></article>`), ready.slice(-600));
+  // Stuck: why is in its words, whole from the start and as text; the note; no box.
+  assert.ok(stuck.includes(`<div class="need-text">${esc(prStuck().text)}</div><button type="button" class="btn sm need-more" aria-expanded="true">收起</button><p class="need-rule" role="note">到 GitHub 上看，或從審查頁把項目退回。</p><div class="need-acts" role="group" aria-label="這張卡可以做的事">${GH}${LINK}<button type="button" class="btn">略過</button></div>`), stuck.slice(-900));
+  assert.deepEqual([stuck.includes("<textarea"), stuck.includes("need-note"), ready.includes('role="note"'), stuck.match(/role="note"/g)?.length], [false, false, false, 1]);
+  assert.deepEqual([titleOf(prReady()), titleOf(prStuck())], ["PR 可以合併：每週盤點", "PR 卡住，要你看：每週盤點"]);
+  // No address that is GitHub's: no such button; the rest as it is.
+  for (const url of ["javascript:alert(1)", "https://evil.example/acme/shop/pull/7", "（還沒有網址）"]) {
+    assert.deepEqual([pressable(drawn(prReady(url), store)), pressable(drawn(prStuck(url), store))], [["在 GitHub 合併", "看證明和改動", "略過"], ["看證明和改動", "略過"]], url);
+    assert.doesNotMatch(drawn(prReady(url), store) + drawn(prStuck(url), store), /開 GitHub|href="javascript|href="https:\/\/evil/);
+  }
+  // No review either: the stuck one can only be put aside.
+  assert.deepEqual(pressable(drawn({ ...prStuck("x"), review: undefined }, store)), ["略過"]);
+  // Only read: nothing to press.
+  for (const n of [prReady(), prStuck()]) assert.deepEqual(pressable(drawn(n)), [], n.title);
+  // Every kind that lets something through is here: none says it is decided on the old page. Without gates each of the four kinds does, to the letter.
+  const four = [READY(), OUTDATED(), CLASH(), B_READY(), B_FAILED(), B_CLASH(), prReady(), prStuck(), refused("1", [CURL]), refused("2", [])];
+  for (const n of four) {
+    assert.equal(gated(n), false);
+    assert.doesNotMatch(drawn(n, store), /合併和放行還沒搬到新畫面|到舊畫面處理/);
+    withoutGates(() => {
+      const before = drawn(n, store);
+      assert.ok(before.endsWith(`${D1_NOTE}</article>`), before.slice(-300));
+      assert.deepEqual(pressable(before), ["到舊畫面處理"]);
+      assert.doesNotMatch(before, /need-rule|need-acts|aria-expanded="true"|開 GitHub|看證明和改動/);
+    });
+  }
+});
+
+test("在 GitHub 合併: the first press asks, beside 先不要; the second sends merge, once, whatever is pressed while it is on its way; what GitHub or the office does not take is said in Chinese and the list is read again; 略過 says the pull request stays", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; }), w = win(async () => { await held; return { status: 200, body: { ok: true } }; }), store = new NeedStore(w), n = prReady();
+  const merge = act(n, "在 GitHub 合併");
+  assert.equal(store.press(n, merge), undefined);
+  assert.deepEqual([w.sent.length, store.of(n.id).ask], [0, "在 GitHub 合併"]);
+  const asked = drawn(n, store);
+  assert.ok(asked.endsWith('<div class="need-acts" role="group" aria-label="確認在 GitHub 合併"><button type="button" class="btn">先不要</button><button type="button" class="btn primary">確定在 GitHub 上合併這個 PR？</button></div></article>'), asked.slice(-300));
+  store.cancel(n.id);
+  assert.deepEqual([pressable(drawn(n, store)), w.sent.length], [["在 GitHub 合併", "開 GitHub", "看證明和改動", "略過"], 0]);
+  store.press(n, merge);
+  const going = store.press(n, merge);
+  for (const a of [merge, merge, act(n, "略過")]) assert.equal(store.press(n, a), undefined);
+  assert.deepEqual(w.sent, [{ path: "/api/needs/answer", body: { id: n.id, text: "merge" } }]);
+  // While it is on its way the links still lead where they lead; the buttons do not answer.
+  assert.deepEqual(pressable(drawn(n, store)), ["(在 GitHub 合併)", "開 GitHub", "看證明和改動", "(略過)"]);
+  release();
+  await going;
+  assert.equal(w.sent.length, 1);
+
+  for (const [error, said] of [
+    ["GitHub did not merge it: gh: not logged in", "GitHub 沒有合併（gh: not logged in）。確認這台電腦的 gh 已經登入 GitHub，或到 GitHub 上看是什麼擋住，再按一次。"],
+    ["this plan has no open pull request", "這個計畫現在沒有開著的 PR，這張卡等一下就會消失。"],
+  ]) {
+    const w2 = win(() => ({ status: 400, body: { error } })), s2 = new NeedStore(w2), m = prReady();
+    let reread = 0;
+    s2.reread = () => { reread++; };
+    s2.press(m, act(m, "在 GitHub 合併"));
+    await s2.press(m, act(m, "在 GitHub 合併"));
+    assert.deepEqual([s2.of(m.id).why, reread, w2.sent.length], [said, 1, 1]);
+    assert.ok(drawn(m, s2).includes(`<div class="need-say bad" role="alert">${esc(said)}</div><div class="need-acts" role="group" aria-label="這張卡可以做的事">`));
+  }
+  // 略過, on the stuck one: asked with what it means, then put aside.
+  const w3 = win(), s3 = new NeedStore(w3), k = prStuck();
+  s3.press(k, act(k, "略過"));
+  assert.ok(drawn(k, s3).endsWith('<div class="need-acts" role="group" aria-label="確認略過"><button type="button" class="btn">取消</button><button type="button" class="btn primary">PR 留在 GitHub 上，這張卡收起來</button></div></article>'));
+  await s3.press(k, act(k, "略過"));
+  assert.deepEqual(w3.sent, [{ path: "/api/needs/dismiss", body: { id: k.id } }]);
 });
