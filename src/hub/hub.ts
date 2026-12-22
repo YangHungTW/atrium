@@ -23,7 +23,7 @@ import { ahead, branchExists, cachedClashes, clashes, clearClashCache, commitAll
 import { checkoutAhead, gateOutdated, nothingToLand } from "./review.ts";
 import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
-import { ASKED_USER, askedManager, beginsMessage, Talks, type PartKind, type Talk } from "./talk.ts";
+import { ASKED_USER, askedManager, beginsMessage, Talks, type Older, type PartKind, type Talk } from "./talk.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
 import { waitingNote, waitingOn } from "./waiting.ts";
 import { runCommand, Turns, type CommandResult } from "./gate.ts";
@@ -2912,6 +2912,12 @@ export class Hub {
   talk(employeeId: string, after?: string): Promise<Talk> {
     const { talks, who } = this.#talkOf(employeeId);
     return talks.read(who, after);
+  }
+
+  /** The page of that conversation before a place in it (`before`, as a reading or a page gave it), read as talk() reads. Undefined: the place is not in the conversation as it is now. */
+  talkOlder(employeeId: string, before: string): Promise<Older | undefined> {
+    const { talks, who } = this.#talkOf(employeeId);
+    return talks.older(who, before);
   }
 
   /** One part of one item of that conversation in full: a long text, the office's note around a message, a tool's result. Undefined: not there (any more). */
