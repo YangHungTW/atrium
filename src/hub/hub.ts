@@ -4741,7 +4741,6 @@ Do not ask for it again unless something has changed.` });
     const name = from.replace(/\[/g, "(").replace(/\]/g, ")").replace(/\s+/g, " ").trim().slice(0, 80) || "the office";
     return `[Atrium message ${ref}${added ? ` (${added} characters added by the office)` : ""} from ${name}${question === undefined ? "" : `; question of ${question} characters`}]`;
   }
-  /** Who a task is from, as the line before it says: the colleague by name, else the user, a routine, or the office itself. */
   /**
    * What is added after what the user said to the front desk from the main box, which names nothing it answers: what waits on
    * the user now (waiting.ts), for the desk to tell what the words are about. Read when the message is written, not kept with
@@ -4754,6 +4753,7 @@ Do not ask for it again unless something has changed.` });
     try { return waitingNote(waitingOn(this)); } catch { return []; }
   }
 
+  /** Who a task is from, as the line before it says: the colleague by name, else the user, a routine, or the office itself. */
   #senderOf(createdBy: string): string {
     return this.#employees.get(createdBy)?.name ?? (createdBy === "user" ? "the user" : createdBy === "routine" ? "a routine" : "the office");
   }
