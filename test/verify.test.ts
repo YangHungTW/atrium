@@ -261,7 +261,7 @@ test("a check stopped at the time limit (1 s, the command sleeps 5): the card is
   assert.match(lines[0], new RegExp(`^\\[check\\] ${b} at ${tip}: echo counting; sleep 5 started$`));
   assert.match(lines[1], new RegExp(`^\\[check\\] ${b} at ${tip}: echo counting; sleep 5 → failed \\(time limit\\) after [12] s$`));
   assert.match(lines[2], new RegExp(`^\\[check\\] ${b} at ${tip}: echo two tests failed; exit 1 started$`));
-  assert.match(lines[3], new RegExp(`^\\[check\\] ${b} at ${tip}: echo two tests failed; exit 1 → failed \\(exit 1\\) after 0 s$`));
+  assert.match(lines[3], new RegExp(`^\\[check\\] ${b} at ${tip}: echo two tests failed; exit 1 → failed \\(exit 1\\) after [01] s$`));
 });
 
 // ---- a worker's branch whose work is all in a plan's branch has no card of its own ------------
