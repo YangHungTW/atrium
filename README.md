@@ -175,6 +175,33 @@ The office's page is being written again in React, a part at a time, beside the 
   - `GET /api/person/<id>/talk/part?item=<id>&what=text|note|result` answers `{ text, cut? }`
     (at most 100,000 characters): a long text in full, the office's notes around a message, a
     tool's result. These are not sent, nor kept in memory, until asked for.
+- **A page at a time, on /app2.** The hub gives the last 200 items; the page keeps what it was
+  given and adds what comes after. When more than a page arrives at once (the hub then gives the
+  last 200 of it and says `more`), what the page already has stays above, and where something was
+  left out between the two a line says so (這中間有一段對話沒有顯示。); loaded again, the page
+  has the last 200 and 看更早的對話 puts the 200 before them on top, as often as asked, back to
+  the first thing said (已經是最早的對話了。). What is on top stays where it was read. A hub
+  not started again since this was added gives no `before`: the page then has the line and no
+  button.
+- **The office's notes after a message.** What the hub adds after the words it passes on (a
+  worker's rules, the connections, the language) is folded away with the notes before them (看
+  辦公室說明). Only the message's last paragraphs are taken for them, each once, in the hub's order
+  and begun as the hub begins them (`src/hub/hub.ts` `#composePrompt` and `#briefing`,
+  `src/hub/connect.ts` `briefing`; `test/talk.test.ts` reads the beginnings from those files and
+  fails when one is changed there alone). A line of the sender's own that begins `Language: `,
+  `Connections (` or `Deleting files: ` is their words.
+- **Going back**, a commit at a time, the newest first (each is one commit, named here by what its
+  message begins with; `git log --grep` finds it):
+  - 「個人對話：使用者自己寫的…」(the notes after a message; `talk.ts` only): reverted, such a line
+    of the user's is folded away again from there on. The hub is started again.
+  - 「個人對話可以看更早的…」(`?before=` and 看更早的對話): reverted, the page has only the line
+    that says the earlier conversation is not shown. The hub is started again; a page still open
+    from before says the office has not been started again when its button is pressed, and loaded
+    again has no button.
+  - 「/app2 個人對話：一次進來超過一頁時…」(the page only, no restart): reverted, a page that is
+    given more than 200 new items at once shows only those again. It can stay when the two above
+    are reverted; reverted itself, it goes last.
+  None of them changes the old page or what the record holds: nothing said is lost either way.
 - **A made-up record for a test.** Never a real one in the repository. In node:
   `new Talks({ home })` (or the hub's `claudeHome`) with a file
   `<home>/.claude/projects/<any folder>/<session>.jsonl`; `test/fixtures/talk/` has two, and
