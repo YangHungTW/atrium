@@ -74,8 +74,8 @@ const NEWS = new Set(["answer", "relayed"]);
 
 /**
  * The conversation as it is drawn: each request of the user with all that followed from it under it (its answers,
- * whom it was passed to, their reports), a request at a time in the order of its latest news, so that the
- * conversation still ends with what is newest (who is still at work last). Of what followed, the newest answer and
+ * whom it was passed to, their reports), a request at a time in the order the user said them: what was said last
+ * stays last, whatever comes later of an earlier request (that is under its own request). Of what followed, the newest answer and
  * what came after it are shown; two or more before it are one row, { kind: "earlier", key, of, n, open }, followed
  * by them when its request is in `open`. Never folded: an answer that wants something of the user (report.needs),
  * who is still at work, and what `keep` names (the answer being replied to).
@@ -85,8 +85,8 @@ export function fold(pieces, { open = new Set(), keep = () => false } = {}) {
   for (const p of pieces) {
     if (!p.of) { rows.push({ at: p.at, list: [p] }); continue; }
     let g = groups.get(p.of);
-    if (!g) groups.set(p.of, (g = { at: -Infinity, list: [] })), rows.push(g);
-    g.list.push(p); g.at = Math.max(g.at, p.at);
+    if (!g) groups.set(p.of, (g = { at: p.at, list: [] })), rows.push(g);
+    g.list.push(p);
   }
   return rows.map((g, i) => [g, i]).sort((a, b) => (a[0].at === b[0].at ? a[1] - b[1] : a[0].at - b[0].at)).flatMap(([{ list }]) => {
     const [head, ...rest] = list, last = rest.findLastIndex((p) => NEWS.has(p.kind));

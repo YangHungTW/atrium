@@ -265,3 +265,99 @@ for (const PAGE of PAGES) test(`${PAGE}'s columns at each width: the front desk 
     await o.close();
   }
 });
+
+// The page as it was (/app1, whatever /app is set to): what the user said last stays last. Before, a request went to the
+// end with each news of it, and what was said after it was found above, out of sight once the page was loaded again.
+test("/app1, the front desk's conversation (1440 and 390): requests in the order the user said them, an earlier one's later answer under it; loaded again, what was said last is in sight", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ noKai: true });
+  try {
+    const desk = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), deskAgent = o.adapters.at(-1)!;
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id }), rinAgent = o.adapters.at(-1)!;
+    const done = (id: string) => until(() => o.hub.snapshot().tasks.find((x) => x.id === id)?.status === "done", `task ${id} is done`);
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    /** Said to the front desk, which answers at once. */
+    const saidAndAnswered = async (text: string, answer: string) => {
+      const task = o.hub.instruct(text);
+      o.hub.answerUser(desk.id, answer); deskAgent.finish();
+      await done(task.id);
+      return task;
+    };
+    // A is said to an office's lead, who is still at work on it when B is said and answered.
+    const A = o.hub.instruct("A：請倉庫盤點", shop.id);
+    await sleep(20);
+    const B = await saidAndAnswered("B：剛說的這一句", "B 的回答");
+
+    const pages: any[] = [];
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      const page = await (await b.newContext({ viewport: { width, height } })).newPage();
+      await signIn(page, o);
+      await go(page, `${o.url}/app1#chat`);
+      await page.locator(`[data-asked="${B.id}"]`).waitFor();
+      pages.push(page);
+    }
+    /** Where each of `texts` is, from the top of the page, and the list they scroll in: its box and how far it is from its end. */
+    const look = (page: any, texts: string[]) => page.evaluate(({ texts, last }: { texts: string[]; last: string }) => {
+      let list = document.querySelector(`[data-asked="${last}"]`)!.parentElement!;
+      while (!/auto|scroll/.test(getComputedStyle(list).overflowY)) list = list.parentElement!;
+      const rows = [...list.querySelectorAll(".msg")] as HTMLElement[], box = list.getBoundingClientRect();
+      const asked = list.querySelector(`[data-asked="${last}"]`)!.getBoundingClientRect();
+      return {
+        order: texts.map((x) => rows.findIndex((r) => r.innerText.includes(x))),
+        list: [Math.round(box.top), Math.round(box.bottom)], asked: [Math.round(asked.top), Math.round(asked.bottom)],
+        fromEnd: Math.round(list.scrollHeight - list.clientHeight - list.scrollTop), top: Math.round(list.scrollTop),
+      };
+    }, { texts, last: B.id });
+    const rising = (order: number[]) => order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1]));
+
+    await t.test("A still at work, B answered: A and who is at work on it stand above B and its answer", async () => {
+      for (const page of pages) {
+        await page.getByText("Rin · 處理中…").waitFor();
+        const m = await look(page, ["A：請倉庫盤點", "Rin · 處理中…", "B：剛說的這一句", "B 的回答"]);
+        assert.ok(rising(m.order), JSON.stringify(m));
+      }
+    });
+
+    await t.test("A is answered after B: top to bottom A, A's answer, B, B's answer; loaded again the page rests at its end with B in sight", async () => {
+      // Longer than a screen: what stands under it is out of sight unless the page is at its end.
+      o.hub.answerUser(rin.id, Array.from({ length: 40 }, (_, i) => `A 的回答第 ${i + 1} 行`).join("\n\n"), false, { summary: "盤點好了" }); rinAgent.finish();
+      await done(A.id);
+      for (const page of pages) {
+        await page.getByText("A 的回答第 40 行").waitFor();
+        const texts = ["A：請倉庫盤點", "A 的回答第 40 行", "B：剛說的這一句", "B 的回答"];
+        assert.ok(rising((await look(page, texts)).order), JSON.stringify(await look(page, texts)));
+        await page.reload(); await page.waitForLoadState("networkidle");
+        await page.locator(`[data-asked="${B.id}"]`).waitFor();
+        const m = await look(page, texts);
+        assert.ok(rising(m.order), JSON.stringify(m));
+        assert.ok(m.fromEnd <= 8, `at its end: ${JSON.stringify(m)}`);
+        assert.ok(m.asked[0] >= m.list[0] && m.asked[1] <= m.list[1], `what was said last is inside the list: ${JSON.stringify(m)}`);
+      }
+    });
+
+    await t.test("read further up, an answer more arrives: the page stays where it was", async () => {
+      const at = [];
+      for (const page of pages) {
+        await page.evaluate((last: string) => {
+          let list = document.querySelector(`[data-asked="${last}"]`)!.parentElement!;
+          while (!/auto|scroll/.test(getComputedStyle(list).overflowY)) list = list.parentElement!;
+          list.scrollTop = 40;
+        }, B.id);
+        at.push((await look(page, [])).top);
+      }
+      assert.deepEqual(at, [40, 40]);
+      await saidAndAnswered("C：再一句", "C 的回答");
+      for (const page of pages) {
+        await page.getByText("C 的回答").waitFor({ state: "attached" });
+        const m = await look(page, ["A：請倉庫盤點", "A 的回答第 40 行", "B：剛說的這一句", "B 的回答", "C：再一句", "C 的回答"]);
+        assert.ok(rising(m.order), JSON.stringify(m));
+        assert.equal(m.top, 40, JSON.stringify(m));
+      }
+    });
+    for (const page of pages) await page.context().close();
+  } finally {
+    await o.close();
+  }
+});

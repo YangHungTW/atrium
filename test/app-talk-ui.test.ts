@@ -456,15 +456,15 @@ function busyDesk(more: object[] = []) {
 }
 const keys = (rows: any[]) => rows.map((p) => p.key);
 
-test("a request's news stands under it, the requests in the order of their latest news: the newest answer shown, what came before it one row", () => {
+test("a request's news stands under it, the requests in the order the user said them: the newest answer shown, what came before it one row", () => {
   const c = conversation(busyDesk());
   assert.deepEqual(c.pieces.filter((p: any) => p.of === "q1").map((p: any) => p.key), ["asked:q1", "passed:lead", "answer:q1", "passed:w", "answer:f1", "relayed:lead", "answer:f2"],
     "what the desk passed on, and whom its lead passed it to, belong to the request the desk was on");
-  assert.deepEqual(keys(fold(c.pieces)), ["asked:q2", "answer:q2", "asked:q1", "earlier:q1", "answer:f2"], "the conversation still ends with the newest");
+  assert.deepEqual(keys(fold(c.pieces)), ["asked:q1", "earlier:q1", "answer:f2", "asked:q2", "answer:q2"], "q1's later news is under q1: what was said last stays last");
   const row: any = fold(c.pieces).find((p: any) => p.kind === "earlier");
   assert.deepEqual([row.n, row.open], [5, false]);
   // Opened (the page keeps it in S.unfolded): all of it in its place, the row there to close it again.
-  assert.deepEqual(keys(fold(c.pieces, { open: new Set(["q1"]) })), ["asked:q2", "answer:q2", "asked:q1", "earlier:q1", "passed:lead", "answer:q1", "passed:w", "answer:f1", "relayed:lead", "answer:f2"]);
+  assert.deepEqual(keys(fold(c.pieces, { open: new Set(["q1"]) })), ["asked:q1", "earlier:q1", "passed:lead", "answer:q1", "passed:w", "answer:f1", "relayed:lead", "answer:f2", "asked:q2", "answer:q2"]);
   // A single earlier line is not worth a row of its own.
   assert.deepEqual(keys(fold(conversation(state([task("a", { body: `${OWN}a` }), task("b", { createdBy: "hub", forTask: "a", createdAt: 3, updatedAt: 4 })])).pieces)), ["asked:a", "answer:a", "answer:b"]);
 });
@@ -493,11 +493,17 @@ test("what wants an answer of the user is never folded; nor who is at work, nor 
   const c = conversation(busyDesk([task("f0", { assigneeId: "d", assigneeName: "Dana", assigneeRole: "desk", officeId: "main", createdBy: "hub", forTask: "q1", createdAt: 6.5, updatedAt: 7.5, summary: "要用哪個付款方式？", report: { needs: "選付款方式" } })]));
   const rows = fold(c.pieces);
   assert.ok(keys(rows).includes("answer:f0"), "asks the user: shown");
-  assert.deepEqual(keys(rows).slice(-4), ["asked:q1", "earlier:q1", "answer:f0", "answer:f2"]);
+  assert.deepEqual(keys(rows), ["asked:q1", "earlier:q1", "answer:f0", "answer:f2", "asked:q2", "answer:q2"]);
   assert.equal((rows.find((p: any) => p.kind === "earlier") as any).n, 5);
   assert.ok(keys(fold(c.pieces, { keep: (p: any) => p.t.id === "f1" })).includes("answer:f1"), "the reply box under an earlier answer stays");
   const working = conversation(busyDesk([task("w2", { createdBy: "kai", forTask: "lead", assigneeId: "bo", assigneeName: "Bo", assigneeRole: "worker", status: "running", createdAt: 10, updatedAt: 10 })]));
-  assert.deepEqual(keys(fold(working.pieces)).slice(-2), ["answer:f2", "going:w2"], "who is still at work stands last, and its request with it");
+  assert.deepEqual(keys(fold(working.pieces)), ["asked:q1", "earlier:q1", "answer:f2", "going:w2", "asked:q2", "answer:q2"], "who is still at work stands last under its request, which stays where it was said");
+  // Two requests with someone at work on each, and a question nobody asked for: each where it was said or asked.
+  const two = conversation(state([
+    task("a", { body: `${OWN}a`, status: "running", createdAt: 1 }), task("b", { body: `${OWN}b`, createdAt: 3, updatedAt: 4 }),
+    task("c", { body: `${OWN}c`, status: "running", createdAt: 5 }), task("late", { createdBy: "hub", forTask: "b", createdAt: 8, updatedAt: 9 }),
+  ]));
+  assert.deepEqual(keys(fold(two.pieces)), ["asked:a", "going:a", "asked:b", "answer:b", "answer:late", "asked:c", "going:c"]);
 });
 
 test("the earlier news opens in place, stays open across the redraws of the poll, and is a finger high on a phone", () => {
