@@ -710,6 +710,8 @@ test("a question is drawn again when it is another or its own record in the stor
 // ---- the box the front desk is asked with, and its store (front-box.js, front-store.js) ----
 const { FrontStore, whyNotAsked, ASKED_STATE, NOTHING_ASKED, FRONT_DRAFT, ASK_WAIT } = await import("../src/hub/web/front-store.js");
 const { FrontBox, AskedRows, givenTo } = await import("../src/hub/web/front-box.js");
+// The rows of what was just said, as the page draws them (front.js gives the conversation front-item.js's SaidRows as its end).
+const { SaidRows: SaidNow } = await import("../src/hub/web/front-item.js");
 type Said = { status: number; body?: unknown } | Error;
 /** A window of the test's own: fetch answers what `answer` says (an Error is thrown), every call is kept; sessionStorage is a Map (or throws). */
 function askWindow(answer: (n: number) => Said | Promise<Said> = () => ({ status: 200, body: { id: "t1" } }), opts: { kept?: Map<string, string>; noStorage?: boolean } = {}) {
@@ -885,7 +887,7 @@ test("asked: the samples are sent as written, to the character: several lines wi
     // Not sent, it is shown as written and comes back as written.
     const bad = askWindow(refused(500, text)), s2 = new FrontStore(bad), r = s2.send(text);
     await r.done;
-    const m = drawn(AskedRows, { rows: s2.now.rows });
+    const m = drawn(SaidNow, { rows: s2.now.rows });
     assert.doesNotMatch(m, /<(b|img|script)[\s>/]/i);
     assert.ok(m.includes(`<div class="tx">${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div>`));
     assert.equal(s2.takeBack(r.key).text, text);
@@ -921,16 +923,18 @@ test("the box: a textarea named 交辦 whose content is not React's, the button 
 });
 
 test("what was asked and waits: a row each with its state; not sent, why (role=alert) and 重送, 放回輸入框, and 去登入 when that is why", async () => {
-  assert.equal(drawn(AskedRows, { rows: [] }), "");
+  assert.equal(drawn(SaidNow, { rows: [] }), "");
   const w = askWindow((n) => (n === 1 ? { status: 200, body: { id: "t1" } } : n === 2 ? { status: 401, body: { error: "sign in" } } : new Promise<Said>(() => {}))), store = new FrontStore(w);
   await store.send("第一件").done; await store.send("第二件", { office: "店" }).done; store.send("第三件\n第二行");
-  const rows = drawn(AskedRows, { rows: store.now.rows }).split(/(?=<article )/);
-  assert.equal(rows[0], '<article class="fi me pending s-taken" aria-label="你剛交辦的"><div class="bub"><div class="who">你 → 前台 · <span class="chip" role="status">辦公室收下了</span></div><div class="tx">第一件</div></div></article>');
-  assert.equal(rows[1], '<article class="fi me pending s-failed" aria-label="你剛交辦的"><div class="bub"><div class="who">你 → 店 · <span class="chip bad" role="status">沒送出</span></div><div class="tx">第二件</div>'
+  const rows = drawn(SaidNow, { rows: store.now.rows }).split(/(?=<article )/), keys = store.now.rows.map((r: { key: string }) => r.key);
+  assert.equal(new Set(keys).size, 3);
+  assert.equal(rows[0], `<article class="fi me pending s-taken" aria-label="你剛說的" data-said="${keys[0]}">` + '<div class="bub"><div class="who">你 → 前台 · <span class="chip" role="status">辦公室收下了</span></div><div class="tx">第一件</div></div></article>');
+  assert.equal(rows[1], `<article class="fi me pending s-failed" aria-label="你剛說的" data-said="${keys[1]}">` + '<div class="bub"><div class="who">你 → 店 · <span class="chip bad" role="status">沒送出</span></div><div class="tx">第二件</div>'
     + '<div class="say bad" role="alert">這個瀏覽器還沒有登入，所以沒有送出。先登入，再按「重送」。</div>'
     + '<div class="asked-acts"><a class="btn sm" href="/login?next=%2Fapp2">去登入</a><button type="button" class="btn sm">重送</button><button type="button" class="btn sm">放回輸入框</button></div></div></article>');
-  assert.equal(rows[2], '<article class="fi me pending s-sending" aria-label="你剛交辦的"><div class="bub"><div class="who">你 → 前台 · <span class="chip" role="status">送出中…</span></div><div class="tx">第三件\n第二行</div></div></article>');
-  // A very long one is shown in part while it waits, and says how much more there is.
+  assert.equal(rows[2], `<article class="fi me pending s-sending" aria-label="你剛說的" data-said="${keys[2]}">` + '<div class="bub"><div class="who">你 → 前台 · <span class="chip" role="status">送出中…</span></div><div class="tx">第三件\n第二行</div></div></article>');
+  // A very long one shown in part, saying how much more there is: only front-box.js's AskedRows does that, which no page draws. What
+  // the page draws (SaidRows) shows it whole, as the test of 你剛說的 below has it; this line is kept as it was, with AskedRows.
   assert.ok(drawn(AskedRows, { rows: [{ key: "k", text: "字".repeat(5000), office: "", state: "sending" }] }).includes(`${"字".repeat(4000)}…（還有 1,000 字）</div>`));
 });
 
@@ -1169,8 +1173,8 @@ test("the tray and the box with files: a chip each with the name as written, how
   assert.match(box, /^<div class="fbox" role="group" aria-label="交辦給前台"><div class="ftray" role="list" aria-label="附上的檔案">.*<\/div><div class="fbox-row"><button type="button" class="btn fbox-clip" aria-label="附檔" title="附檔"><svg .*<\/svg><\/button><input type="file" multiple="" hidden="" tabindex="-1" aria-hidden="true"\/><textarea rows="1" placeholder="說一件要做的事…" aria-label="交辦" enterkeyhint="send"><\/textarea><button type="button" class="btn primary">交辦<\/button><\/div>/s);
   assert.ok(!drawn(FrontBox, {}).includes("fbox-clip"));
   // A row that waits: its files by name, as written; files alone make a row with no words.
-  const rows = drawn(AskedRows, { rows: [{ key: "k", text: "", office: "", state: "sending", files: [{ id: "u1", name: `${ANGLE}.png`, size: 3 }, { id: "u2", name: "b.txt", size: 3 }] }] });
-  assert.equal(rows, `<article class="fi me pending s-sending" aria-label="你剛交辦的"><div class="bub"><div class="who">你 → 前台 · <span class="chip" role="status">送出中…</span></div><div class="asked-files">附了 2 個檔案：${safe(ANGLE)}.png、b.txt</div></div></article>`);
+  const rows = drawn(SaidNow, { rows: [{ key: "k", text: "", office: "", state: "sending", files: [{ id: "u1", name: `${ANGLE}.png`, size: 3 }, { id: "u2", name: "b.txt", size: 3 }] }] });
+  assert.equal(rows, `<article class="fi me pending s-sending" aria-label="你剛說的" data-said="k"><div class="bub"><div class="who">你 → 前台 · <span class="chip" role="status">送出中…</span></div><div class="asked-files">附了 2 個檔案：${safe(ANGLE)}.png、b.txt</div></div></article>`);
   const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
   assert.match(css, /\n\.fbox-clip \{[^}]*min-height: var\(--tap\); min-width: var\(--tap\);/);
   assert.match(css, /\n\.fchip \.btn \{[^}]*min-height: var\(--tap\); min-width: var\(--tap\);/);

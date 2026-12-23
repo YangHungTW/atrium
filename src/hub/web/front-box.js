@@ -52,6 +52,8 @@ export const givenTo = (offices) => (Array.isArray(offices) ? offices : []).filt
 /**
  * What was asked and is not in the conversation yet, at the end of it. `rows`: the store's.
  * `on`: { resend(key), takeBack(key) }.
+ * No page draws this: the conversation's end is front-item.js's SaidRows. It stays for the one thing only it does, and a test still
+ * measures: a very long thing asked is shown in part (SHOWN characters) and says how much more there is; SaidRows shows it whole.
  */
 export function AskedRows({ rows = [], on = {} }) {
   return rows.map((r) => html`<article key=${r.key} class=${`fi me pending s-${r.state}`} aria-label="你剛交辦的"><div class="bub">
