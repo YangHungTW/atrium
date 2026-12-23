@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { officeTitles } from "./office-titles.ts";
 /** How each of the office's English titles begins, the longest first. */
 const STARTS = [...new Set(officeTitles().map((x) => x.start))].sort((a, b) => b.length - a.length);
-import { office, browser, signIn, go, hasRead, noSideways, sideBar, tabBar, floorOf, focusOf, rightOf, reportsOf } from "./e2e.ts";
+import { office, browser, signIn, go, hasRead, noSideways, sideBar, tabBar, floorOf, focusOf, rightOf, reportsOf, toTalk, withTerminals } from "./e2e.ts";
 
 const WIDTHS = [[1440, 900, false], [390, 844, true]] as const;
 /** A page of its own, signed in (or not), that keeps what goes wrong on it. */
@@ -363,6 +363,8 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
   try {
     const shop = o.hub.offices.find((x) => x.name === "Shop")!;
     await o.hub.hire({ platform: "claude", role: "manager", name: "Mio", office: shop.id, cwd: o.shop });
+    // Where it is wide a person's panel opens at their live terminal: Mio has one the office can show.
+    withTerminals(o);
     const sora = await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
     let n = 0;
     for (const [width, height, phone] of WIDTHS) {
@@ -444,6 +446,7 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
 
           // A person pressed: their conversation (test/e2e-talk.test.ts), and under it, in sight, the button that speaks to them (test/e2e-say.test.ts); closed, the floor is as it was.
           await floorOf(page).getByRole("button", { name: /Mio/ }).click();
+          await toTalk(page);
           const panel = focusOf(page);
           await panel.getByRole("log", { name: "Mio 的對話" }).waitFor();
           const link = panel.getByRole("button", { name: "說", exact: true });

@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { office, browser, go, signIn, until, soon, hasRead, readsAgain, floorOf, focusOf, rightOf, noSideways } from "./e2e.ts";
+import { office, browser, go, signIn, until, soon, hasRead, readsAgain, floorOf, focusOf, rightOf, noSideways, toTalk } from "./e2e.ts";
 import { MOVED } from "../src/hub/web/place.js";
 import { needs } from "../src/hub/needs.ts";
 
@@ -180,6 +180,7 @@ test(`${AT} 1440×900: a person's panel takes the front desk's place in the midd
     const unfold = floorOf(page).getByRole("button", { name: /展開/ });
     for (let k = await unfold.count(); k > 0; k--) await unfold.first().click();
     await floorOf(page).getByRole("button").filter({ has: page.getByText("Dana", { exact: true }) }).click();
+    await toTalk(page);
     await focusOf(page).getByRole("log", { name: "Dana 的對話" }).waitFor();
     assert.equal(await boxOf(page).count(), 0);
     await focusOf(page).getByRole("button", { name: "關閉", exact: true }).click();

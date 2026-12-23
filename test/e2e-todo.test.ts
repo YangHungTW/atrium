@@ -21,7 +21,7 @@ import { office, browser, signIn, go, hasRead, until, soon, frames, passes, read
 import { answerNeed, needs } from "../src/hub/needs.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { focusOf } from "./e2e.ts";
+import { focusOf, toTalk } from "./e2e.ts";
 import { linkOf } from "../src/hub/web/need-model.js";
 import { PAGE } from "./e2e.ts";
 import { MOVED } from "../src/hub/web/place.js";
@@ -540,6 +540,7 @@ test("/app2, a person's panel (1440×900 and 390×844): above their conversation
       const unfold = floorOf(page).getByRole("button", { name: /展開/ });
       if (await unfold.count()) await unfold.first().click();
       await floorOf(page).getByRole("button", { name: new RegExp(name) }).first().click();
+      await toTalk(page);
       await focusOf(page).getByRole("log", { name: `${name} 的對話` }).waitFor();
     };
     for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {

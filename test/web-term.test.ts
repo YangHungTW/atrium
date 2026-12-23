@@ -538,16 +538,22 @@ test("no screen yet, none at all, not read, not signed in: each said in Chinese 
 
 // ---- the panel in the page's frame (shell.js), tried by the address until all of it is written again ----
 // @ts-ignore a page module, plain JavaScript
-import { Shell, TALK, TERMINAL, VIEWS as VIEWS_ROW, TALK_NOW, READ_NOW } from "../src/hub/web/shell.js";
+import { Shell, TALK, TERMINAL, VIEWS as VIEWS_ROW, TALK_NOW, READ_NOW, LIVE_VIEW, READ_VIEW, AGAIN, notLive } from "../src/hub/web/shell.js";
+// @ts-ignore a page module, plain JavaScript
+import { LIVE, KEYS_ROW, NO_PROGRAM, GATHER, canLive, loadXterm } from "../src/hub/web/term.js";
 // @ts-ignore a page module, plain JavaScript
 import { VIEWS } from "../src/hub/web/views.js";
 // @ts-ignore a page module, plain JavaScript
 import { NOTHING } from "../src/hub/web/office.js";
 // @ts-ignore a page module, plain JavaScript
-import { MOVED } from "../src/hub/web/place.js";
+import { MOVED, PARTS } from "../src/hub/web/place.js";
+const PLACE = readFileSync(new URL("../src/hub/web/place.js", import.meta.url), "utf8");
 
 test("in the frame: without `panel` a person's panel is as it was; with it, the head, a row that says the view and changes it, and the terminal where the conversation is, which stays on the page out of sight", () => {
-  assert.ok(!MOVED.includes("person"), "not a switch yet: tried by the address");
+  assert.equal(MOVED.at(-1), "person", "the switch, after the others");
+  assert.equal(PARTS.person, "終端機");
+  assert.equal(PLACE.split("\n").filter((l: string) => l === 'MOVED.push("person");').length, 1, "one line, alone");
+  assert.ok(!/export const MOVED = \[[^\]]*person/.test(PLACE), "not in the line the earlier tests change to the letter");
   const on = { go() {}, reload() {}, ask() {}, cancel() {}, toNew() {}, toOld() {}, retry() {}, person() {}, closePerson() {} };
   const who = { id: "sora", name: "Sora", platform: "claude" }, at = new Date(2027, 0, 15, 9, 5).getTime();
   const frame = (panel: object | null, phone = false) => renderToStaticMarkup(html`<${Shell} tab="board" at="" wide=${!phone} phone=${phone} office=${{ ...NOTHING, state: {}, lastOk: at }} person=${who} now=${at} two=${{ page: "old", asking: false, busy: null, cannot: null }} on=${on} views=${VIEWS} panel=${panel} />` as any);
@@ -558,7 +564,7 @@ test("in the frame: without `panel` a person's panel is as it was; with it, the 
   assert.equal(focus(frame(undefined as any)), was, "nothing given is the same as null");
 
   const pick = (label: string, is: boolean) => `<button type="button" class="btn sm" aria-pressed="${is}">${label}</button>`;
-  const panel = { view: "talk", raw: false, setView() {}, setRaw() {}, say() {} };
+  const panel = { view: "talk", raw: false, why: null, canLive: true, setView() {}, setRaw() {}, term() {}, failed() {}, say() {} };
   const talk = focus(frame(panel));
   assert.match(talk, /^<div class="who-head person-head" data-id="sora">/);
   assert.ok(talk.includes(`<div class="person-tools" role="group" aria-label="${VIEWS_ROW}"><span class="person-tools-now">${TALK_NOW}</span><span class="person-tools-set">${pick(TALK, true)}${pick(TERMINAL, false)}</span></div>`), talk);
@@ -567,10 +573,23 @@ test("in the frame: without `panel` a person's panel is as it was; with it, the 
   assert.equal((talk.match(/<textarea /g) ?? []).length, 1, "the box that speaks to them");
 
   const read = focus(frame({ ...panel, view: "read" }));
-  assert.ok(read.includes(`<span class="person-tools-now">${READ_NOW}</span><span class="person-tools-set" role="group" aria-label="${READ_NOW}">${pick("整理過", true)}${pick("原樣", false)}</span><span class="person-tools-set">${pick(TALK, false)}${pick(TERMINAL, true)}</span>`), read);
+  assert.ok(read.includes(`<span class="person-tools-now">${READ_NOW}</span><span class="person-tools-set" role="group" aria-label="${READ_NOW}">${pick("整理過", true)}${pick("原樣", false)}</span><span class="person-tools-set" role="group" aria-label="${TERMINAL}">${pick(LIVE_VIEW, false)}${pick(READ_VIEW, true)}</span><span class="person-tools-set">${pick(TALK, false)}${pick(TERMINAL, true)}</span>`), read);
   assert.match(read, /<div class="term-read tidy" role="group" aria-label="Sora 的終端機"><div class="term-read-body" tabindex="0"><div class="term-read-none">讀取中…<\/div><\/div><\/div>\s*<div class="talk-box" hidden=""><div class="talk" role="log" aria-label="Sora 的對話">/);
   assert.equal((read.match(/<textarea /g) ?? []).length, 1, "the box that speaks to them is there under the terminal too");
-  assert.doesNotMatch(read, /即時/, "no live terminal yet");
+  // Where no live terminal can be (no EventSource): 即時 is not offered. The program did not load: why, under the row.
+  assert.doesNotMatch(focus(frame({ ...panel, view: "read", canLive: false })), /即時/);
+  assert.equal(notLive(NO_PROGRAM), "終端機的程式沒有載到，所以先用唯讀的。按「即時」再試一次。");
+  assert.ok(focus(frame({ ...panel, view: "read", why: NO_PROGRAM })).includes(`</div><div class="person-tools-why" role="status">${notLive(NO_PROGRAM)}</div>`));
+  assert.doesNotMatch(read, /person-tools-why/);
+  // Live: the row says the line's state (連線中… until the office answers; 重新連線 only once it is over, which a drawing in node never is),
+  // the box xterm draws in, by its name, empty, and the nine keys under it; the conversation out of sight and the box that speaks to them.
+  const live = focus(frame({ ...panel, view: "live" }));
+  assert.ok(live.includes(`<span class="person-tools-now" role="status">連線中…</span><span class="person-tools-set" role="group" aria-label="${TERMINAL}">${pick(LIVE_VIEW, true)}${pick(READ_VIEW, false)}</span><span class="person-tools-set">${pick(TALK, false)}${pick(TERMINAL, true)}</span></div>`), live);
+  assert.ok(live.includes(`<div class="term-live" role="group" aria-label="${LIVE}"></div><div class="term-keys" role="group" aria-label="${KEYS_ROW}">${KEYS.map((k: any) => `<button type="button" class="btn sm">${k.label}</button>`).join("")}</div>`), live);
+  assert.match(live, /<\/div>\s*<div class="talk-box" hidden=""><div class="talk" role="log" aria-label="Sora 的對話">/);
+  assert.equal((live.match(/<textarea /g) ?? []).length, 1);
+  assert.doesNotMatch(live, new RegExp(`term-read|${AGAIN}`));
+  assert.equal([LIVE, KEYS_ROW, AGAIN, GATHER].join(" "), "即時終端機 終端機按鍵 重新連線 8");
   assert.match(focus(frame({ ...panel, view: "read", raw: true })), new RegExp(`${pick("整理過", false)}${pick("原樣", true)}</span>[\\s\\S]*<div class="term-read raw"`));
   // A phone: the same panel, in the column that comes over the page.
   assert.match(frame(panel, true), /<section class="col focus open" aria-label="詳情"><div class="who-head person-head" data-id="sora">/);
@@ -579,4 +598,33 @@ test("in the frame: without `panel` a person's panel is as it was; with it, the 
   assert.ok(from > 0 && from < CSS.indexOf("/* 回報 (reports.js)"));
   for (const sel of mine.match(/^\s*\.[^{]+\{/gm) ?? []) assert.match(sel.trim(), /^\.person-tools/, sel);
   assert.match(mine, /@media \(max-width: 760px\) \{\n  [^\n]*\.person-tools \.btn \{ min-height: var\(--tap\); min-width: var\(--tap\); \}/);
+});
+
+test("the emulator is put on the page when a live terminal is first opened, once: its style, then its two scripts in their order; one that does not load is said, taken off the page, and asked for again at the next try", async () => {
+  assert.equal(canLive({ EventSource: function () {} }), true);
+  assert.equal(canLive({}), false);
+  // A page of the test's own: what was put in its head, and each script answered by hand.
+  const page = (fails: string[] = []) => {
+    const head: any[] = [], win: any = { document: { head: { append: (el: any) => { head.push(el); if (el.tag === "script") queueMicrotask(() => { if (fails.includes(el.src)) return el.onerror(); if (el.src.endsWith("/xterm.js")) win.Terminal = function () {}; else win.FitAddon = { FitAddon: function () {} }; el.onload(); }); } }, createElement: (tag: string) => ({ tag, remove() { head.splice(head.indexOf(this), 1); } }), querySelector: (q: string) => head.find((el) => el.tag === "link" && q.includes(el.href)) ?? null } };
+    return { win, head, names: () => head.map((el) => el.src ?? el.href) };
+  };
+  const lost = page(["/vendor/xterm/addon-fit.js"]);
+  await assert.rejects(loadXterm(lost.win));
+  assert.deepEqual(lost.names(), ["/vendor/xterm/xterm.css", "/vendor/xterm/xterm.js"], "the script that failed is not left on the page");
+  const ok = page();
+  const [a, b] = await Promise.all([loadXterm(ok.win), loadXterm(ok.win)]);
+  assert.deepEqual(ok.names(), ["/vendor/xterm/xterm.css", "/vendor/xterm/xterm.js", "/vendor/xterm/addon-fit.js"], "asked twice at once, loaded once");
+  assert.equal(a, b);
+  assert.equal(a.Terminal, ok.win.Terminal);
+  assert.equal(a.FitAddon, ok.win.FitAddon.FitAddon);
+  await loadXterm(ok.win);
+  assert.equal(ok.head.length, 3, "there already: nothing more is put on the page");
+  // The page itself does not load it (it stays thin), and term.js holds to the pages' rules.
+  assert.doesNotMatch(readFileSync(new URL("../src/hub/app2.html", import.meta.url), "utf8"), /xterm/);
+  const code = readFileSync(new URL("../src/hub/web/term.js", import.meta.url), "utf8");
+  assert.doesNotMatch(code, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|dangerouslySetInnerHTML|\b(alert|confirm|prompt)\(/);
+  // The rules of the live terminal: its own, before the reports'.
+  const from = CSS.indexOf("/* A terminal that is live (term.js)"), mine = CSS.slice(from, CSS.indexOf("\n/* ", from + 1));
+  assert.ok(from > 0 && from < CSS.indexOf("/* 回報 (reports.js)"));
+  for (const sel of mine.match(/^\s*\.[^{]+\{/gm) ?? []) assert.match(sel.trim(), /^\.term-(live|keys)/, sel);
 });

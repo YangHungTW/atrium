@@ -454,8 +454,17 @@ dialog.sent-look .btn { min-height: var(--tap); }
 .person-tools-now { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person-tools-set { display: inline-flex; gap: 4px; } .person-tools .btn[aria-pressed="true"] { border-color: var(--work); color: var(--text); background: var(--card2); }
 .person-tools ~ .talk-box[hidden] { display: none; }
+.person-tools-why { padding: 8px 18px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line); flex: none; }
 @media (max-width: 760px) {
   .person-tools { padding: 8px 12px; } .person-tools .btn { min-height: var(--tap); min-width: var(--tap); }
+}
+/* A terminal that is live (term.js): the box xterm draws in, and the keys under it. */
+.term-live { flex: 1; min-height: 200px; margin: 10px 14px 0; border: 1px solid var(--line); border-radius: 8px; background: #0b0e12; overflow: hidden; cursor: text; }
+.term-live .xterm { height: 100%; padding: 6px; }
+.term-keys { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 14px; flex: none; }
+.term-keys button { font: 12px var(--mono); }
+@media (max-width: 760px) {
+  .term-keys { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .term-keys .btn.sm { min-height: var(--tap); min-width: var(--tap); flex: none; }
 }
 /* 回報 (reports.js): the list of how the routines' runs ended. A line is a button as wide as its column; what can be pressed is 44px tall at least. The frame names the part already (the right column's 回報, a phone's title): the list's own name is not shown a second time, and its head only while something is not read. */
 .reports { display: flex; flex-direction: column; min-width: 0; }

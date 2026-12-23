@@ -1,7 +1,8 @@
-// A person's panel on /app2 with its head and their terminal, only read, in a real browser (390, 1024 and
-// 1440). Until all of the panel is written again it is tried by the address (?person=1): without that the
-// page is as it was (test/web-shell.test.ts, test/web-talk.test.ts). The terminal is the office's own
-// GET /api/screen/<id>, with a screen made up here. Things are found by what a person is told.
+// A person's panel on /app2 with its head and their terminal, in a real browser (390, 1024 and 1440). Only
+// read: the office's own GET /api/screen/<id>, with a screen made up here. Live: the office's GET
+// /api/term/<id> with the test office's terminal (a menu, then cat), what is typed, how many lines to the
+// office the page holds at each step, the office closing it, the emulator not loading. And the page with
+// the switch's line taken out of place.js: the panel as it was. Things are found by what a person is told.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { office, browser, signIn, go, hasRead, soon, frames, noSideways, floorOf, focusOf } from "./e2e.ts";
@@ -52,13 +53,13 @@ async function readAgain(page: any, id: string) {
   await frames(page);
 }
 
-test("/app2?person=1, a person pressed (390, 1024, 1440): the head says what the floor says; their terminal is read and the conversation is as it was left; what is selected stays; a terminal's text to the letter", async (t) => {
+test("/app2, a person pressed (390, 1024, 1440): the head says what the floor says; their terminal is read and the conversation is as it was left; what is selected stays; a terminal's text to the letter", async (t) => {
   const b = await browser(t);
   if (!b) return;
-  const o = await office();
+  const o = await office({ liveTerm: true });
   const shop = o.hub.offices.find((x) => x.name === "Shop")!;
   const sora = await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
-  // Their terminal: the adapter the office holds for them reads this screen (the test's own adapter has none of its own).
+  // Their terminal, read: the adapter the office holds for them reads this screen (the test's own adapter has none of its own).
   let more: string[] = [];
   Object.assign(o.adapters.at(-1)!, { name: "tmux", screen: async () => screenOf(more) });
   const rec = o.record(sora.id);
@@ -70,14 +71,7 @@ test("/app2?person=1, a person pressed (390, 1024, 1440): the head says what the
         more = [];
         const { ctx, page, errors } = await open(b, o, width, height, phone);
         try {
-          // Without the flag the panel is the one there was: a name and 關閉, and no row of views.
           await floor(page, `${o.url}/app2`);
-          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
-          await focusOf(page).getByRole("log", { name: "Sora 的對話" }).waitFor();
-          assert.equal(await focusOf(page).getByRole("group", { name: "檢視" }).count(), 0, "no views without the flag");
-          assert.equal(await focusOf(page).locator(".person-head").count(), 0);
-
-          await floor(page, `${o.url}/app2?person=1`);
           const card = floorOf(page).getByRole("button", { name: /Sora/ });
           await card.click();
           const focus = focusOf(page), head = focus.locator(".person-head"), views = focus.getByRole("group", { name: "檢視" });
@@ -88,14 +82,20 @@ test("/app2?person=1, a person pressed (390, 1024, 1440): the head says what the
           assert.equal(onFloor[0], "Sora");
           assert.ok(onFloor[3], "the floor says a state");
           assert.deepEqual(await words(head), onFloor);
-          // Opened: on a phone at the conversation, wider at their terminal (only read for now: no 即時 yet).
+          // Opened: on a phone at the conversation, wider at their terminal, live; 唯讀 is the terminal only read.
           const talkBtn = views.getByRole("button", { name: "對話", exact: true }), termBtn = views.getByRole("button", { name: "終端機", exact: true });
           assert.equal(await termBtn.getAttribute("aria-pressed"), phone ? "false" : "true");
           assert.equal(await talkBtn.getAttribute("aria-pressed"), phone ? "true" : "false");
-          assert.equal(await focus.getByRole("button", { name: /即時/ }).count(), 0);
+          const readBtn = focus.getByRole("button", { name: "唯讀", exact: true });
+          /** To their terminal, only read: from the conversation 終端機 opens it live where a panel opens live. */
+          const toRead = async () => { await termBtn.click(); if (!phone) await readBtn.click(); };
           const log = focus.getByRole("log", { name: "Sora 的對話" }), list = log.locator(".."), term = focus.getByRole("group", { name: "Sora 的終端機" }), body = term.locator(".term-read-body");
           const say = focus.getByRole("textbox", { name: "對 Sora 說…" });
           if (!phone) {
+            await focus.getByRole("group", { name: "即時終端機" }).waitFor();
+            assert.equal(await focus.getByRole("button", { name: "即時", exact: true }).getAttribute("aria-pressed"), "true");
+            await readBtn.click();
+            await focus.getByRole("group", { name: "即時終端機" }).waitFor({ state: "detached" });
             await term.getByText("只要數大箱子就好").waitFor();
             assert.equal(await log.isVisible(), false, "the conversation is out of sight under the terminal");
             await say.waitFor();
@@ -111,7 +111,7 @@ test("/app2?person=1, a person pressed (390, 1024, 1440): the head says what the
           await say.fill(`打到一半 ${width}`);
 
           // Their terminal: made to be read, opened at the last thing said to them (12 px under the top), the box that speaks to them still there.
-          await termBtn.click();
+          await toRead();
           await term.getByText("只要數大箱子就好").waitFor();
           assert.equal(await log.isVisible(), false);
           assert.equal(await say.isVisible(), true);
@@ -185,6 +185,189 @@ test("/app2?person=1, a person pressed (390, 1024, 1440): the head says what the
           assert.equal(await say.evaluate((e: Element) => e === document.activeElement), true);
           await head.getByRole("button", { name: "關閉" }).click();
           await head.waitFor({ state: "detached" });
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+/** A page that counts the lines it holds to a terminal of the office's (its EventSources to /api/term/): how many were made, how many are open. */
+async function counted(b: any, o: { url: string }, width: number, height: number, phone: boolean) {
+  const got = await open(b, o, width, height, phone), sent: string[] = [];
+  await got.ctx.addInitScript(() => {
+    const Real = window.EventSource, all: EventSource[] = [];
+    Object.assign(window, { __lines: all, EventSource: class extends Real { constructor(url: string, init?: EventSourceInit) { super(url, init); if (new URL(this.url).pathname.startsWith("/api/term/")) all.push(this); } } });
+  });
+  got.page.on("request", (q: any) => { if (q.method() === "POST" && q.url().endsWith("/api/term/in")) sent.push(Buffer.from(JSON.parse(q.postData() || "{}").data || "", "base64").toString("utf8")); });
+  const lines = () => got.page.evaluate(() => { const all = (window as any).__lines as EventSource[]; return { made: all.length, open: all.filter((e) => e.readyState !== 2).length }; });
+  return { ...got, sent, lines };
+}
+
+test("/app2, a live terminal (390, 1024, 1440): what is typed reaches the office to the byte, a paste as one message; one line to the office at most at every step; closed by the office it says so and waits for 重新連線", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ liveTerm: true });
+  const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+  await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
+  // The office's side: each terminal it opens for a viewer asks the person's adapter how (attach), once.
+  let attached = 0, made = 0;
+  for (const a of o.adapters) { const was = a.attach.bind(a); a.attach = () => { attached++; return was(); }; }
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors, sent, lines } = await counted(b, o, width, height, phone);
+        try {
+          await floor(page, `${o.url}/app2`);
+          const focus = focusOf(page), host = focus.getByRole("group", { name: "即時終端機" }), keys = focus.getByRole("group", { name: "終端機按鍵" });
+          const on = focus.getByText("即時，可以直接打字", { exact: true }), menu = host.locator(".xterm-rows").filter({ hasText: "2. Option B" });
+          const talkBtn = focus.getByRole("button", { name: "對話", exact: true }), termBtn = focus.getByRole("button", { name: "終端機", exact: true }), liveBtn = focus.getByRole("button", { name: "即時", exact: true });
+          /** From the conversation to the live terminal: a phone's 終端機 is the one only read, then 即時. */
+          const toLive = async () => { await termBtn.click(); if (phone) await liveBtn.click(); await on.waitFor(); await menu.waitFor(); };
+          assert.deepEqual(await lines(), { made: 0, open: 0 }, "no line before a terminal is opened");
+          await floorOf(page).getByRole("button", { name: /Menu/ }).first().click();
+          if (phone) { await focus.getByRole("log", { name: "Menu 的對話" }).waitFor(); assert.deepEqual(await lines(), { made: 0, open: 0 }, "a phone opens at the conversation"); await toLive(); } else { await on.waitFor(); await menu.waitFor(); }
+          assert.deepEqual(await lines(), { made: 1, open: 1 }, "opened");
+          assert.equal(await focus.getByRole("button", { name: "重新連線" }).count(), 0);
+          assert.equal(await keys.getByRole("button").count(), 9);
+
+          // Typed: ls and Enter, as the office gets them. A paste of 500 characters is one message, then what is typed after it another.
+          await host.click();
+          await page.keyboard.type("ls");
+          await page.keyboard.press("Enter");
+          await soon(async () => sent.join("") === "ls\r", () => `typed: ${JSON.stringify(sent)}`);
+          const before = sent.length, pasted = "貼".repeat(500);
+          const taken = page.waitForResponse((r: any) => r.url().endsWith("/api/term/in") && r.status() === 200);
+          await host.locator(".xterm-helper-textarea").evaluate((e: Element, text: string) => {
+            const data = new DataTransfer();
+            data.setData("text/plain", text);
+            e.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+          }, pasted);
+          await taken;
+          await page.keyboard.type("x");
+          await soon(async () => sent.at(-1) === "x", () => `after the paste: ${sent.length - before} messages`);
+          assert.deepEqual(sent.slice(before), [pasted, "x"], "the paste is one message");
+          // The terminal (cat) says back what it got: on the screen, inside its box, nothing wider than the page.
+          await host.locator(".xterm-rows").filter({ hasText: "貼貼貼" }).waitFor();
+          const box = await host.evaluate((e: Element) => { const h = e.getBoundingClientRect(), s = e.querySelector(".xterm-screen")!.getBoundingClientRect(); return s.left >= h.left - 1 && s.right <= h.right + 1 && s.top >= h.top - 1 && s.bottom <= h.bottom + 1; });
+          assert.ok(box, "what xterm draws is inside its box");
+          assert.ok(await noSideways(page));
+          if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g5-live-${width}.png` });
+
+          // To the conversation: the line is closed. Back: one line, a new one.
+          await talkBtn.click();
+          await host.waitFor({ state: "detached" });
+          assert.deepEqual(await lines(), { made: 2 - 1, open: 0 }, "at the conversation");
+          await toLive();
+          assert.deepEqual(await lines(), { made: 2, open: 1 }, "back at the terminal");
+          // Only read, and live again.
+          await focus.getByRole("button", { name: "唯讀", exact: true }).click();
+          await host.waitFor({ state: "detached" });
+          assert.deepEqual(await lines(), { made: 2, open: 0 }, "only read");
+          await liveBtn.click();
+          await on.waitFor();
+          assert.deepEqual(await lines(), { made: 3, open: 1 }, "live again");
+
+          // Another person (wide, their card is beside the panel; narrower the panel is closed first): never two lines.
+          if (width < 1280) { await focus.getByRole("button", { name: "關閉" }).click(); await host.waitFor({ state: "detached" }); assert.deepEqual(await lines(), { made: 3, open: 0 }, "closed"); }
+          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          await focus.locator(".person-head").filter({ hasText: "Sora" }).waitFor();
+          if (phone) { assert.deepEqual(await lines(), { made: 3, open: 0 }); await toLive(); } else { await on.waitFor(); await menu.waitFor(); }
+          assert.deepEqual(await lines(), { made: 4, open: 1 }, "another person: the first one's line is closed");
+
+          // The office closes the terminal: said, the line closed, and no other made by itself. 重新連線 makes one.
+          o.terminals.closeAll();
+          await focus.getByText("終端機關了", { exact: true }).waitFor();
+          const again = focus.getByRole("button", { name: "重新連線" });
+          await again.waitFor();
+          await frames(page);
+          assert.deepEqual(await lines(), { made: 4, open: 0 }, "closed by the office: not connected again by itself");
+          assert.equal(await on.count(), 0);
+          if (phone) assert.ok((await again.boundingBox())!.height >= 44);
+          await again.click();
+          await on.waitFor();
+          await menu.waitFor();
+          assert.deepEqual(await lines(), { made: 5, open: 1 }, "重新連線");
+          assert.equal(await again.count(), 0);
+
+          // The panel closed: no line left.
+          await focus.getByRole("button", { name: "關閉" }).click();
+          await host.waitFor({ state: "detached" });
+          assert.deepEqual(await lines(), { made: 5, open: 0 }, "the panel closed");
+          made += 5;
+          assert.equal(attached, made, "the office opened as many terminals as the page made lines");
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2, the emulator does not load: the panel says why and their terminal is only read, not a blank box; 即時 tries again", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ liveTerm: true });
+  try {
+    const { ctx, page, errors, lines } = await counted(b, o, 1440, 900, false);
+    try {
+      let lost = true;
+      await page.route(/\/vendor\/xterm\/xterm\.js(\?|$)/, (r: any) => (lost ? r.abort() : r.continue()));
+      await floor(page, `${o.url}/app2`);
+      await floorOf(page).getByRole("button", { name: /Menu/ }).first().click();
+      const focus = focusOf(page);
+      await focus.getByText("終端機的程式沒有載到，所以先用唯讀的。按「即時」再試一次。", { exact: true }).waitFor();
+      await focus.getByRole("group", { name: "Menu 的終端機" }).waitFor();
+      assert.equal(await focus.getByRole("group", { name: "即時終端機" }).count(), 0, "no empty box");
+      assert.equal(await focus.getByRole("button", { name: "唯讀", exact: true }).getAttribute("aria-pressed"), "true");
+      assert.deepEqual(await lines(), { made: 0, open: 0 });
+      // The only thing that went wrong on the page is that file not loading.
+      assert.ok(errors.length >= 1 && errors.every((e) => /vendor\/xterm\/xterm\.js/.test(e)), JSON.stringify(errors));
+      // It loads now: 即時 is the live terminal, and what was said is gone.
+      lost = false;
+      await focus.getByRole("button", { name: "即時", exact: true }).click();
+      await focus.getByText("即時，可以直接打字", { exact: true }).waitFor();
+      await focus.getByRole("group", { name: "即時終端機" }).locator(".xterm-rows").filter({ hasText: "2. Option B" }).waitFor();
+      assert.equal(await focus.getByText(/沒有載到/).count(), 0);
+      assert.deepEqual(await lines(), { made: 1, open: 1 });
+    } finally { await ctx.close(); }
+  } finally { await o.close(); }
+});
+
+test("/app2 with the line MOVED.push(\"person\") taken out of place.js: a person's panel is a name, 關閉 and their conversation, to the letter as it was; put back, the head and the views", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ liveTerm: true });
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors, lines } = await counted(b, o, width, height, phone);
+        try {
+          const LINE = 'MOVED.push("person");';
+          let without = true;
+          await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
+            if (!without) return route.continue();
+            const r = await route.fetch(), text = await r.text();
+            assert.ok(text.includes(`\n${LINE}\n`), "the line as place.js has it, on a line of its own");
+            await route.fulfill({ response: r, body: text.replace(`\n${LINE}\n`, "\n\n") });
+          });
+          await floor(page, `${o.url}/app2`);
+          await floorOf(page).getByRole("button", { name: /Menu/ }).first().click();
+          const focus = focusOf(page), log = focus.getByRole("log", { name: "Menu 的對話" });
+          await log.waitFor();
+          // The head as it was before the panel was written again, and the conversation's list right after it.
+          const was = await focus.evaluate((e: Element) => ({ head: e.children[0].outerHTML, next: e.children[1].className, hidden: (e.children[1] as HTMLElement).hidden }));
+          assert.deepEqual(was, { head: '<div class="who-head plain"><div class="nm"><span>Menu</span></div><button type="button" class="btn sm">關閉</button></div>', next: "talk-box", hidden: false });
+          assert.equal(await focus.locator(".person-head, .person-tools, .term-live, .term-read, .term-keys").count(), 0);
+          assert.equal(await focus.getByRole("button", { name: /終端機|即時|唯讀/ }).count(), 0);
+          assert.deepEqual(await lines(), { made: 0, open: 0 }, "no terminal is asked for");
+          assert.equal(await page.evaluate(() => "Terminal" in window), false, "the emulator is not loaded");
+          // Put back and loaded again: the same office, the head and the views.
+          without = false;
+          await page.reload();
+          await hasRead(page);
+          await floorOf(page).getByRole("button", { name: /Menu/ }).first().click();
+          await focus.locator(".person-head").waitFor();
+          await focus.getByRole("group", { name: "檢視" }).waitFor();
           assert.deepEqual(errors, []);
         } finally { await ctx.close(); }
       });

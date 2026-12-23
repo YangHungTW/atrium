@@ -1,7 +1,7 @@
 // The page's frame, drawn from what it is given and nothing else (a test draws it in node): the row
 // above, the bar at the side, the three columns (wide) or the one column with tabs (a phone), each part
 // in a boundary of its own. A part written again is named in `views`; every other says it is not yet.
-import { html, useMemo } from "./lib.js";
+import { html, useMemo, useState } from "./lib.js";
 import { TITLES, MOVED, PARTS, shownTab, liveText, countOf } from "./place.js";
 import { Icon } from "./icon.js";
 import { SideBar, TabBar } from "./nav.js";
@@ -14,6 +14,8 @@ import { PersonHead } from "./person-head.js";
 import { useScreen } from "./screen-store.js";
 import { TermRead, toldOf, TIDY, RAW } from "./term-read.js";
 import { freshOf } from "./state.js";
+import { Term } from "./term.js";
+import { termState } from "./term-model.js";
 
 /** The mark of the line to the hub: a light, and LIVE, 連線中…, how long ago, or 離線. */
 function Live({ office, now }) {
@@ -27,6 +29,8 @@ const Waiting = ({ office }) => { const n = countOf("needs", office); return n ?
 /** One part of the page: the component that draws it once it is written again, else that it is not yet. */
 function Part({ name, at, views, ...given }) {
   const View = MOVED.includes(name) ? views[name] : null;
+  // Pressed on the floor, a person's panel opens at the view a panel opens in. From anywhere else (看 X 的對話, 找他) it is their conversation.
+  if (name !== "board" && given.on?.talkTo) given.on = { ...given.on, person: given.on.talkTo };
   return html`<${Boundary} what=${TITLES[name]} at=${at}>${View ? html`<${View} ...${given} />` : html`<${NotYet} what=${TITLES[name]} at=${at} />`}<//>`;
 }
 /** A person's panel: their conversation once that is written again (in a boundary of its own: broken, it alone says so), else that it is not yet. */
@@ -35,7 +39,9 @@ function Panel({ person, views, jump, mark, office, now, toNeed }) {
   return html`<${Boundary} key=${person.id} what=${what} at="board">${View ? html`<${View} person=${person} at="board" jump=${jump} mark=${mark} office=${office} now=${now} toNeed=${toNeed} />` : html`<div class="col-body"><${NotYet} what=${what} at="board" /></div>`}<//>`;
 }
 /** The views of a person's panel, as their buttons say them, and the name of the row they stand in. */
-export const TALK = "對話", TERMINAL = "終端機", VIEWS = "檢視", TALK_NOW = "你們的往來", READ_NOW = "終端機・唯讀";
+export const TALK = "對話", TERMINAL = "終端機", VIEWS = "檢視", TALK_NOW = "你們的往來", READ_NOW = "終端機・唯讀", LIVE_VIEW = "即時", READ_VIEW = "唯讀", AGAIN = "重新連線";
+/** What is said when the live terminal's program did not load: why, and that the terminal is only read meanwhile. */
+export const notLive = (why) => `${why}，所以先用唯讀的。按「${LIVE_VIEW}」再試一次。`;
 /** A person's terminal, only read (term-read.js), asked for while it is the view that is open (screen-store.js). */
 function Screen({ person, office, raw }) {
   const [snap, store] = useScreen(person.id), on = useMemo(() => ({ retry: () => void store.retry() }), [store]);
@@ -43,29 +49,37 @@ function Screen({ person, office, raw }) {
   return html`<${TermRead} snap=${snap} name=${person.name} raw=${raw} platform=${person.platform ?? ""} working=${!!emp?.currentTaskId} told=${toldOf(office.state, person.id)} on=${on} />`;
 }
 /**
- * A person's panel with its head (person-head.js) and its views: the conversation, or their terminal, only read for now.
- * `panel`: { view: "talk" | "read", raw, setView(view), setRaw(raw), say() }, the page's (app.js): which view is open is kept there, with who is.
- * The conversation stays on the page under the terminal (out of sight), so its place and what is being typed to them are not lost.
+ * A person's panel with its head (person-head.js) and its views: the conversation, or their terminal, live (term.js) or only read.
+ * `panel`: { view: "talk" | "live" | "read", raw, why, canLive, setView(view), setRaw(raw), term(), failed(why), say() }, the page's
+ * (app.js): which view is open is kept there, with who is. The conversation stays on the page under the terminal (out of sight), so
+ * its place and what is being typed to them are not lost. The live terminal is on the page only while it is the view: one line to the
+ * office at a time. 重新連線 puts it on the page anew.
  */
 function PersonPanel({ person, panel, views, on, mark, office, board, now }) {
-  const View = MOVED.includes("talk") ? views.talk : null, reads = panel.view === "read" && !!View, fresh = MOVED.includes("fresh") && MOVED.includes("reports") ? freshOf(office.reports).get(person.id) ?? 0 : 0;
+  const [line, setLine] = useState("connecting"), [again, setAgain] = useState(0), termOn = useMemo(() => ({ state: setLine, failed: (why) => panel.failed?.(why) }), [panel.failed]);
+  const View = MOVED.includes("talk") ? views.talk : null, lives = panel.view === "live" && !!View, reads = panel.view === "read" && !!View, fresh = MOVED.includes("fresh") && MOVED.includes("reports") ? freshOf(office.reports).get(person.id) ?? 0 : 0;
   const pick = (is, label, press) => html`<button type="button" class="btn sm" aria-pressed=${is ? "true" : "false"} onClick=${press}>${label}</button>`;
   return html`<${Boundary} key=${`head ${person.id}`} what=${`${person.name} 的面板`} at="board">
       <${PersonHead} m=${person} state=${office.state} board=${board} needs=${office.needs} questions=${office.state?.questions} fresh=${fresh} now=${now} on=${{ say: panel.say, close: on.closePerson }} />
     <//>
     <div class="person-tools" role="group" aria-label=${VIEWS}>
-      <span class="person-tools-now">${reads ? READ_NOW : TALK_NOW}</span>
+      <span class="person-tools-now" role=${lives ? "status" : null}>${lives ? termState(line) : reads ? READ_NOW : TALK_NOW}</span>
+      ${lives && line === "ended" ? html`<button type="button" class="btn sm" onClick=${() => { setLine("connecting"); setAgain((n) => n + 1); }}>${AGAIN}</button>` : null}
       ${reads ? html`<span class="person-tools-set" role="group" aria-label=${READ_NOW}>${pick(!panel.raw, TIDY, () => panel.setRaw(false))}${pick(panel.raw, RAW, () => panel.setRaw(true))}</span>` : null}
-      <span class="person-tools-set">${pick(!reads, TALK, () => panel.setView("talk"))}${pick(reads, TERMINAL, () => panel.setView("read"))}</span>
+      ${(lives || reads) && panel.canLive ? html`<span class="person-tools-set" role="group" aria-label=${TERMINAL}>${pick(lives, LIVE_VIEW, () => panel.setView("live"))}${pick(reads, READ_VIEW, () => panel.setView("read"))}</span>` : null}
+      <span class="person-tools-set">${pick(!reads && !lives, TALK, () => panel.setView("talk"))}${pick(reads || lives, TERMINAL, () => { if (!reads && !lives) panel.term(); })}</span>
     </div>
+    ${reads && panel.why ? html`<div class="person-tools-why" role="status">${notLive(panel.why)}</div>` : null}
     <${Boundary} key=${person.id} what=${`${person.name} 的${PARTS.talk}`} at="board">
       ${View ? html`<${View} person=${person} at="board" jump=${on.jump} mark=${mark && mark.who === person.id ? mark : null} office=${office} now=${now} toNeed=${on.toNeed}
-        screen=${reads ? html`<${Boundary} key=${`screen ${person.id}`} what=${`${person.name} 的${TERMINAL}`} at="board"><${Screen} person=${person} office=${office} raw=${panel.raw} /><//>` : null} />`
+        screen=${reads ? html`<${Boundary} key=${`screen ${person.id}`} what=${`${person.name} 的${TERMINAL}`} at="board"><${Screen} person=${person} office=${office} raw=${panel.raw} /><//>`
+        : lives ? html`<${Boundary} key=${`live ${person.id} ${again}`} what=${`${person.name} 的${TERMINAL}`} at="board"><${Term} id=${person.id} on=${termOn} /><//>` : null} />`
       : html`<div class="col-body"><${NotYet} what=${`${person.name} 的面板`} at="board" /></div>`}
     <//>`;
 }
 /** A report that is opened (report.js), in a boundary of its own: broken, it alone says so, with the way to close it. */
 function Opened({ id, office, board, on, now }) {
+  if (on?.talkTo) on = { ...on, person: on.talkTo };
   return html`<${Boundary} key=${id} what="這一則回報" at="reports"><${Report} id=${id} office=${office} board=${board} on=${on} now=${now} /><//>`;
 }
 /** The platforms' badges, named: beside 工作中's title. */
@@ -79,7 +93,8 @@ const Legend = () => html`<div class="legend">${["claude", "agy", "pi"].map((pf)
  * `on.retry()`: asked again after signing in (signed out, the page asks nothing by itself).
  * `report`: the id of the report that is opened, in the same column as a person's panel (one of the two at a time); `on.report(r)`, `on.closeReport()`.
  * `on.jump({ employeeId, item })`: from a card to its message in another's conversation (true: their panel is opened); `mark`: { who, item }, what was come to so.
- * `panel`: the views of a person's panel (PersonPanel), given only while that is tried by the address (?person=1); without it the panel is as it was.
+ * `on.talkTo(m)`: their panel at their conversation, which is what every part but the floor is given as `on.person`.
+ * `panel`: the views of a person's panel (PersonPanel), given once that is written again ("person" in MOVED); without it the panel is as it was.
  */
 export function Shell({ tab, at, wide, phone, office, board = null, person = null, report = null, mark = null, now, two, on, views = {}, panel = null }) {
   const shown = shownTab(tab, wide), place = shown === tab && at ? at : shown;

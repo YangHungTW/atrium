@@ -27,6 +27,12 @@ test("live terminal at 1440, 1024 and 390: xterm stays inside .termhost when foc
           await go(page, `${o.url}${PAGE}#board`, { waitUntil: "domcontentloaded" });
           // A person on the floor is a button that says their name; it can be pressed once the office is drawn.
           await page.getByRole("button", { name: /Menu/ }).click({ timeout: 10_000 });
+          // The page written again says 終端機 where the old page says terminal (the glossary's word): the names are found by page,
+          // and everything measured below is the same on both.
+          if (phone && PAGE === "/app2") {
+            await page.getByRole("button", { name: "終端機", exact: true }).click();
+            await page.getByRole("button", { name: "即時", exact: true }).click();
+          } else
           if (phone) {
             await page.getByRole("button", { name: "看 terminal" }).click();
             await page.getByRole("button", { name: "即時" }).click();
@@ -35,7 +41,11 @@ test("live terminal at 1440, 1024 and 390: xterm stays inside .termhost when foc
           // The terminal's own box is the page's (named 即時 terminal); what is inside it is xterm's, written by xterm
           // and the same under any page: its classes (.xterm-rows, .xterm-screen, .xterm, .xterm-helper-textarea) are the
           // only way to its rows, its screen and where it takes keys.
+          const old = () => {
           const host = page.getByRole("group", { name: "即時 terminal" }), keys = page.getByRole("group", { name: "terminal 按鍵" });
+            return { host, keys };
+          };
+          const { host, keys } = PAGE === "/app2" ? { host: page.getByRole("group", { name: "即時終端機" }), keys: page.getByRole("group", { name: "終端機按鍵" }) } : old();
           await host.locator(".xterm-rows").filter({ hasText: "2. Option B" }).waitFor({ timeout: 10_000 });
           // Wait for the drawer/sheet slide-in transition (220ms) to finish before checking viewport bounds.
           await focusOf(page).evaluate((el: Element) => new Promise<void>((ok, no) => {

@@ -5,7 +5,7 @@
 // The old page has no such part: these run on /app2 alone. Things are found by what a person is told.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { office, browser, signIn, go, hasRead, until, soon, frames, noSideways, floorOf, focusOf } from "./e2e.ts";
+import { office, browser, signIn, go, hasRead, until, soon, frames, noSideways, floorOf, focusOf, toTalk, withTerminals } from "./e2e.ts";
 
 const WIDTHS = [[1440, 900, false], [390, 844, true]] as const;
 /** A page of its own, signed in (or not), that keeps what goes wrong on it. */
@@ -19,6 +19,11 @@ async function open(b: any, o: { url: string }, width: number, height: number, o
 }
 const twoBar = (page: any) => page.getByRole("region", { name: "新舊畫面" });
 const talkOf = (page: any, name: string) => focusOf(page).getByRole("log", { name: `${name} 的對話` });
+/** A person pressed on the floor, and their conversation: where it is wide a panel opens at their terminal, and 對話 is the view these tests are of. */
+async function press(page: any, name: RegExp) {
+  await floorOf(page).getByRole("button", { name }).click();
+  await toTalk(page);
+}
 /** The floor with its quiet office open, so that the people in it can be pressed. */
 async function floor(page: any, o: { url: string }) {
   await go(page, `${o.url}/app2`);
@@ -43,6 +48,8 @@ async function team() {
     rec.line("user", [{ type: "tool_result", tool_use_id: `tool-${i}`, content: `zone-${i}-box-a\nzone-${i}-box-b` }]),
   );
   rec.add(rec.line("user", "只要數大箱子就好"), rec.line("user", "壓縮摘要不該出現", { isCompactSummary: true }), rec.line("assistant", [{ type: "text", text: "大箱子一共 28 箱。" }]));
+  // Where it is wide a person's panel opens at their live terminal: each has one the office can show.
+  withTerminals(o);
   return { o, sora, kody, rec };
 }
 
@@ -58,7 +65,7 @@ test("/app2, a person pressed (1440 and 390): their whole conversation; a line m
         const { ctx, page, errors } = await open(b, o, width, height, { phone }), added = rounds++;
         try {
           await floor(page, o);
-          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          await press(page, /Sora/);
           const log = talkOf(page, "Sora");
           // What was typed, what the office sent in (as the office's, with its kind), what they said, each tool as a line; where it was made shorter, a line.
           await log.getByText("大箱子一共 28 箱。").waitFor();
@@ -122,7 +129,7 @@ test("/app2, a person pressed (1440 and 390): their whole conversation; a line m
           // Back to the floor, and someone who is not on Claude Code: why there is no whole conversation, what the hub kept, the way to the old page.
           await focusOf(page).getByRole("button", { name: "關閉" }).click();
           await log.waitFor({ state: "detached" });
-          await floorOf(page).getByRole("button", { name: /Kody/ }).click();
+          await press(page, /Kody/);
           const none = talkOf(page, "Kody").getByRole("group", { name: "讀不到完整對話" });
           await none.getByText("Kody 用的是 Codex，完整對話目前只讀得到 Claude Code 的。").waitFor();
           await none.getByText("下面是辦公室自己記下的摘要。").waitFor();
@@ -153,7 +160,7 @@ test("/app2 when the conversation breaks while it is drawn (1440 and 390): that 
             export function Item({ item }) { if (item.kind === "said") throw new Error("對話壞了"); return html\`<div>\${item.kind}</div>\`; }
             export const TalkItem = Item;` }));
           await floor(page, o);
-          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          await press(page, /Sora/);
           const broke = focusOf(page).getByRole("alert", { name: "Sora 的個人對話出錯" });
           await broke.getByText("這一塊出錯", { exact: true }).waitFor();
           assert.equal(await broke.getByRole("link", { name: "回舊畫面" }).getAttribute("href"), "/app1#board");
@@ -162,7 +169,7 @@ test("/app2 when the conversation breaks while it is drawn (1440 and 390): that 
           await twoBar(page).getByText("這是新畫面（改寫中）").waitFor();
           await focusOf(page).getByRole("button", { name: "關閉" }).click();
           await broke.waitFor({ state: "detached" });
-          await floorOf(page).getByRole("button", { name: /Kody/ }).click();
+          await press(page, /Kody/);
           await talkOf(page, "Kody").getByRole("group", { name: "讀不到完整對話" }).waitFor();
           assert.ok(await noSideways(page));
         } finally { await ctx.close(); }
@@ -324,7 +331,7 @@ test("/app2, more said at once than the office gives (1440 and 390): what was on
         const { ctx, page, errors } = await open(b, o, width, height, { phone });
         try {
           await floor(page, o);
-          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          await press(page, /Sora/);
           const log = talkOf(page, "Sora"), box = focusOf(page).getByRole("textbox", { name: "對 Sora 說…" });
           // The record is one and goes on from width to width: each begins with a line of its own, which is what was there before the rest.
           const tag = `爆量${width}`, OPENED = `${tag}開場的一句。`;
@@ -393,7 +400,7 @@ test("/app2, more said at once than the office gives (1440 and 390): what was on
           await hasRead(page);
           const unfold = floorOf(page).getByRole("button", { name: /展開/ });
           if (await unfold.count()) await unfold.first().click();
-          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          await press(page, /Sora/);
           const again = talkOf(page, "Sora");
           await again.getByText(/^更早的對話沒有顯示，只有最近的 200 則。$/).waitFor();
           assert.equal(await again.getByText(GAP).count(), 0);
@@ -423,7 +430,7 @@ test("/app2, a conversation of 60 requests loaded again (1440 and 390): 看更�
         const person = async () => {
           const unfold = floorOf(page).getByRole("button", { name: /展開/ });
           if (await unfold.count()) await unfold.first().click();
-          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          await press(page, /Sora/);
           await talkOf(page, "Sora").getByText(NOTE).waitFor();
           return talkOf(page, "Sora");
         };
@@ -512,7 +519,7 @@ test("/app2, 100 things said with the page open, then 80 more at once (1440 and 
       const { ctx, page, errors } = await open(b, o, width, height, { phone });
       try {
         await floor(page, o);
-        await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+        await press(page, /Sora/);
         const log = talkOf(page, "Sora"), box = focusOf(page).getByRole("textbox", { name: "對 Sora 說…" });
         const asked = async () => (await log.getByRole("article", { name: "你說的" }).allInnerTexts()).map((x) => /第 (\d+) 則要求。/.exec(x)?.[1]).filter(Boolean).map(Number);
         await log.getByText("第 100 則做完了。").waitFor({ state: "attached" });

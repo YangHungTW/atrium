@@ -2,10 +2,11 @@
 // office as the hub tells it (office.js), and which page /app is with the two presses that change it.
 import { html, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "./lib.js";
 import { firstView } from "./term-model.js";
+import { canLive } from "./term.js";
 import { buildBoard } from "../ui/board-model.js";
 import { Shell } from "./shell.js";
 import { useOffice } from "./office.js";
-import { tabOf, oldPage, whyNot, onTheFloor } from "./place.js";
+import { tabOf, oldPage, whyNot, onTheFloor, MOVED } from "./place.js";
 
 /** Whether a media query holds, kept up to date. */
 function useMedia(query) {
@@ -67,9 +68,10 @@ export function App({ office, views }) {
   const read = useOffice(office), [who, setWho] = useState(null), [mark, setMark] = useState(null);
   // The report that is opened, by its id: in the column a person's panel opens in, so one of the two at a time.
   const [report, setReport] = useState(null);
-  // A person's panel with its head and its terminal, tried by the address (?person=1) until all of it is written again: which view
-  // is open is kept here with who is open; another person begins at the view a panel opens in (no live terminal yet: it is only read).
-  const tried = useMemo(() => new URLSearchParams(location.search).get("person") === "1", []), [view, setView] = useState("talk"), [raw, setRaw] = useState(false);
+  // A person's panel with its head and their terminal ("person" in MOVED): which view is open is kept here with who is open, and
+  // another person begins at the view a panel opens in (term-model.js firstView). `why`: the live terminal's program did not load,
+  // so the terminal is only read until 即時 is pressed again.
+  const [view, setView] = useState("talk"), [raw, setRaw] = useState(false), [why, setWhy] = useState(null);
   const say = useCallback(() => document.querySelector(".col.focus .say textarea")?.focus(), []);
   const [two, twoOn] = useTwo(read.signIn);
   // The board of what the hub said, as the old page makes it.
@@ -94,6 +96,13 @@ export function App({ office, views }) {
     return null;
   }), []);
   const openReport = useCallback((r) => { setWho(null); setMark(null); setReport(r.id); }, []), reports = useCallback(() => void office.load(["reports"]), [office]);
-  const on = { ...twoOn, toNeed, needs: () => void office.load(["needs"]), reports, go: (tab) => { setWho(null); setMark(null); setReport(null); go(tab); }, reload, retry: () => void office.retry(), person: (m) => { setReport(null); if (m.id !== who) setView(firstView({ phone, canLive: false })); setWho(m.id); setMark(null); }, closePerson: () => { setWho(null); setMark(null); }, report: openReport, closeReport, jump };
-  return html`<${Shell} tab=${tabOf(at)} at=${at} wide=${wide} phone=${phone} office=${read} board=${board} person=${person} report=${report} mark=${mark} now=${useNow()} two=${two} on=${on} views=${views} panel=${tried ? { view, raw, setView, setRaw, say } : null} />`;
+  const panel = {
+    view, raw, why, canLive: canLive(), setRaw, say,
+    setView: (to) => { if (to === "live") setWhy(null); setView(to); },
+    /** 終端機, from the conversation: live where a panel opens live, else only read. */
+    term: () => setView(firstView({ phone: false, canLive: canLive() && !phone && !why })),
+    failed: (said) => { setWhy(said); setView("read"); },
+  };
+  const on = { ...twoOn, toNeed, needs: () => void office.load(["needs"]), reports, go: (tab) => { setWho(null); setMark(null); setReport(null); go(tab); }, reload, retry: () => void office.retry(), person: (m) => { setReport(null); if (m.id !== who) setView(firstView({ phone, canLive: canLive() && !why })); setWho(m.id); setMark(null); }, talkTo: (m) => { setReport(null); setView("talk"); setWho(m.id); setMark(null); }, closePerson: () => { setWho(null); setMark(null); }, report: openReport, closeReport, jump };
+  return html`<${Shell} tab=${tabOf(at)} at=${at} wide=${wide} phone=${phone} office=${read} board=${board} person=${person} report=${report} mark=${mark} now=${useNow()} two=${two} on=${on} views=${views} panel=${MOVED.includes("person") ? panel : null} />`;
 }

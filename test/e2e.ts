@@ -352,5 +352,23 @@ export const setRow = (page: any, name: string | RegExp) => page.getByRole("grou
  * colour alone (no word and no role tells the two apart), so this reads the class that colours it.
  */
 export const toneOf = (l: any) => l.evaluate((e: Element) => (e.classList.contains("bad") ? "bad" : e.classList.contains("ok") ? "ok" : ""));
+/**
+ * On the page written again a person's panel opens at their terminal, live, where the screen is not a phone's ("person" in MOVED):
+ * 對話, in the row under the panel's head, is their conversation. A test of the conversation presses it once the person is pressed
+ * (on a phone it is the view already, and pressing it changes nothing). Without "person", and on the old page, there is no such row
+ * and nothing is pressed.
+ */
+export async function toTalk(page: any) {
+  if (!MOVED.includes("person") || !new URL(page.url()).pathname.startsWith("/app2")) return;
+  await focusOf(page).getByRole("group", { name: "檢視" }).getByRole("button", { name: "對話", exact: true }).click();
+}
+/**
+ * A terminal the office can show for every agent it has so far (a shell that says back what it gets). The agents of these tests
+ * have none as they are made, and the office answers 404 to a page that asks for one, which the browser writes down as an error
+ * of the page: a test that opens a person's panel where it is wide, and lets no error by, gives them one first.
+ */
+export function withTerminals(o: { adapters: Fake[] }) {
+  for (const a of o.adapters) a.attach = () => ({ argv: ["/bin/sh", "-c", "exec cat"], env: {} });
+}
 /** Nothing wider than the screen. */
 export const noSideways = (page: any) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);

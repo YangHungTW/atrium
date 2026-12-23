@@ -22,8 +22,11 @@ MOVED.push("reply");
 // Taking back what the user said and nobody has begun to read (front-item.js): 收回 and 改 under what waits its turn in the
 // front desk's conversation. On a line of its own, as the four above are. Without this line there is neither button.
 MOVED.push("queue");
+// A person's panel with its head, and their terminal in it, live and only read (person-head.js, term.js, term-read.js). On a line
+// of its own, as the five above are. Without this line the panel is a name, 關閉 and their conversation, as it was.
+MOVED.push("person");
 /**
- * What is written again and is no tab, by its name in MOVED: "talk" is a person's conversation, in their panel (their terminal is "person", not yet);
+ * What is written again and is no tab, by its name in MOVED: "talk" is a person's conversation, in their panel;
  * "say" is the box under it that speaks to them. Without "say" the conversation is read only and says where to answer: the old page.
  * "cards" draws a message between people in it as a card (from whom to whom). Without "cards" each is drawn as it was: the office's as one kind, a tool as a line.
  * "links" gives a card of a message that went out, and that the office took, a button that leads to it where it arrived (the other's conversation). Without "links" the cards are as they were without it.
@@ -33,8 +36,9 @@ MOVED.push("queue");
  * "fresh" is the sixth state, 有新結果: someone free who has a report not read, on the floor only (it needs "reports" too). Without "fresh" there are five.
  * "reply" is 回覆 under an answer of the front desk's conversation and 正在回 over its box (it needs "chat"). Without "reply" what is said there replies to nothing.
  * "queue" is 收回 and 改 under what the user said there that still waits its turn (it needs "chat"). Without "queue" it waits and cannot be taken back here.
+ * "person" is the head of a person's panel and their terminal in it, live and only read (it needs "talk"). Without "person" the panel is their conversation alone.
  */
-export const PARTS = { talk: "個人對話", say: "對一個人說話", cards: "訊息卡", links: "跳到對方的對話", states: "人的狀態", gates: "放行和合併", fresh: "有新結果", reply: "回覆對象", queue: "收回排隊的話" };
+export const PARTS = { talk: "個人對話", say: "對一個人說話", cards: "訊息卡", links: "跳到對方的對話", states: "人的狀態", gates: "放行和合併", fresh: "有新結果", reply: "回覆對象", queue: "收回排隊的話", person: "終端機" };
 
 /** The tab an address names (#plan/<id> is 計畫; #ask is the front desk's, as on the old page); 工作中 when it names none. */
 export function tabOf(hash) {

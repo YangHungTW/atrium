@@ -1367,7 +1367,7 @@ const { leadsOf } = await import("../src/hub/web/front.js");
 
 test("reply: a switch of its own, on a line of its own after the others, with its name in the page's own words", async () => {
   const { PARTS } = await import("../src/hub/web/place.js");
-  assert.equal(MOVED.at(-2), "reply");
+  assert.equal(MOVED[MOVED.indexOf("fresh") + 1], "reply");
   assert.equal((PARTS as any).reply, "回覆對象");
   const src = readFileSync(new URL("../src/hub/web/place.js", import.meta.url), "utf8");
   assert.equal(src.split("\n").filter((l) => l === 'MOVED.push("reply");').length, 1, "one line, alone");
@@ -1754,7 +1754,7 @@ const { TAKE_BACK, EDIT, NOT_NOW, TAKEN_BACK, EDIT_NOTE, takeBackAsk, filesAgain
 
 test("queue: a switch of its own, on a line of its own after the others, with its name in the page's own words", async () => {
   const { PARTS } = await import("../src/hub/web/place.js");
-  assert.equal(MOVED.at(-1), "queue");
+  assert.equal(MOVED[MOVED.indexOf("reply") + 1], "queue");
   assert.equal((PARTS as any).queue, "收回排隊的話");
   const src = readFileSync(new URL("../src/hub/web/place.js", import.meta.url), "utf8");
   assert.equal(src.split("\n").filter((l) => l === 'MOVED.push("queue");').length, 1, "one line, alone");

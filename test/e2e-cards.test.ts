@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { MOVED } from "../src/hub/web/place.js";
-import { office, browser, signIn, go, hasRead, until, soon, frames, noSideways, floorOf, focusOf } from "./e2e.ts";
+import { office, browser, signIn, go, hasRead, until, soon, frames, noSideways, floorOf, focusOf, toTalk, withTerminals } from "./e2e.ts";
 
 type O = Awaited<ReturnType<typeof office>>;
 const AT = "/app2";
@@ -39,6 +39,8 @@ async function team() {
   const o = await office();
   const shop = o.hub.offices.find((x) => x.name === "Shop")!;
   const sora = await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
+  // Where it is wide a person's panel opens at their live terminal: each has one the office can show.
+  withTerminals(o);
   const rec = o.record(sora.id);
   rec.add(
     rec.line("user", `${rec.NOTE}\n\n# Task: 盤點庫存\n把倉庫裡的箱子數一遍，寫成清單。`),
@@ -69,6 +71,7 @@ async function up(page: any, height: number, who = "Sora") {
 /** `who` pressed on the floor (found by their name alone: another's line may name them), their conversation read as far as `words`. */
 async function press(page: any, height: number, who: string, words: string) {
   await floorOf(page).getByRole("button").filter({ has: page.getByText(who, { exact: true }) }).click();
+  await toTalk(page);
   await talkOf(page, who).getByText(words).first().waitFor({ state: "attached" });
   await up(page, height, who);
 }
@@ -98,6 +101,8 @@ async function pair() {
   const sora = await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
   const mio = await o.hub.hire({ platform: "claude", role: "worker", name: "Mio", office: shop.id, cwd: o.shop });
   const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id });
+  // Where it is wide a person's panel opens at their live terminal: each has one the office can show.
+  withTerminals(o);
   const numbered = (answer: string) => { const n = / \(message ([0-9a-f]{8})\)$/.exec(answer); assert.ok(n, `the hub's answer ends with the message's number: ${answer}`); return n[1]; };
   const toMio = o.hub.sendMessage(sora.id, "Mio", WHOLE), toRin = o.hub.sendMessage(sora.id, "Rin", TO_LEAD);
   const ref = numbered(toMio), refLead = numbered(toRin);
@@ -399,6 +404,8 @@ async function asks() {
   const toUser = o.hub.askManager(nori.id, Q_USER), own = numbered(toUser);
   assert.equal(toUser, `${ASKED_USER} (message ${own})`);
   const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id });
+  // Where it is wide a person's panel opens at their live terminal: each has one the office can show.
+  withTerminals(o);
   const toRin = o.hub.askManager(nori.id, Q_LEAD), ref = numbered(toRin);
   assert.equal(toRin, `${askedManager("Rin")} (message ${ref})`);
   const rn = o.record(nori.id), rr = o.record(rin.id);

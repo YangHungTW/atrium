@@ -9,7 +9,7 @@
 // Things are found by what a person is told: a role and its name, a text. Never by how the page is written.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PAGE, PAGES, moved, office, browser, signIn, go, hasRead, until, soon, asks, roundTrip, noSideways, floorOf, focusOf } from "./e2e.ts";
+import { PAGE, PAGES, moved, office, browser, signIn, go, hasRead, until, soon, asks, roundTrip, noSideways, floorOf, focusOf, toTalk, withTerminals } from "./e2e.ts";
 
 type O = Awaited<ReturnType<typeof office>>;
 const MB = 1024 * 1024;
@@ -29,6 +29,8 @@ async function team() {
   const shop = o.hub.offices.find((x) => x.name === "Shop")!;
   const sora = await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
   const kody = await o.hub.hire({ platform: "codex", role: "worker", name: "Kody", office: shop.id, cwd: o.shop });
+  // Where it is wide a person's panel opens at their live terminal: each has one the office can show.
+  withTerminals(o);
   const rec = o.record(sora.id);
   rec.add(rec.line("user", `${rec.NOTE}\n\n# Task: 盤點庫存\n把倉庫裡的箱子數一遍，寫成清單。`), rec.line("assistant", [{ type: "text", text: "大箱子一共 28 箱。" }]));
   return { o, sora, kody, rec };
@@ -49,6 +51,7 @@ async function pressed(page: any, name: string) {
   if (await unfold.count()) await unfold.first().click();
   const asked = asks(page);
   await floorOf(page).getByRole("button", { name: new RegExp(name) }).click();
+  await toTalk(page);
   await boxOf(page, name).waitFor();
   await asked.answered();
 }
@@ -337,6 +340,7 @@ test("/app2, what was said (1440 and 390): it waits at the end of the conversati
           const unfold = floorOf(page).getByRole("button", { name: /展開/ });
           if (await unfold.count()) await unfold.first().click();
           await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          await toTalk(page);
           const broke = focusOf(page).getByRole("alert", { name: "對 Sora 說話出錯" });
           await broke.getByText("輸入框出錯了，上面的對話不受影響。").waitFor();
           assert.equal(await broke.getByRole("link", { name: "開舊畫面回話" }).getAttribute("href"), "/app1#board");

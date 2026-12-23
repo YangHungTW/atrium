@@ -308,7 +308,11 @@ test("signed out: the row above says why it cannot say which page /app is, and t
 });
 
 test("in the frame: the conversation is its own part, in a boundary of its own; the new files are under the pages' rules", () => {
-  assert.ok(MOVED.includes("talk") && !MOVED.includes("person"), "the conversation is moved; the terminal's panel is not");
+  assert.ok(MOVED.includes("talk") && MOVED.includes("person"), "the conversation is moved, and the panel with their terminal after it");
+  // "person" is a line of its own in place.js: taken out, the page gives the frame no `panel`, and a person's panel is as it is drawn
+  // below, which is what it was before that line (app.js gives `panel` only with "person" in MOVED).
+  assert.equal(readFileSync(join(HUB, "web", "place.js"), "utf8").split("\n").filter((l) => l === 'MOVED.push("person");').length, 1, "one line, alone");
+  assert.match(readFileSync(join(HUB, "web", "app.js"), "utf8"), /panel=\$\{MOVED\.includes\("person"\) \? panel : null\}/);
   assert.equal(PARTS.talk, "個人對話");
   assert.equal(VIEWS.talk, Talk);
   const shell = readFileSync(join(HUB, "web", "shell.js"), "utf8");

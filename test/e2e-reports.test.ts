@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { office, browser, go, signIn, until, soon, hasRead, readsAgain, frames, passes, floorOf, focusOf, rightOf, tabBar, reportsOf, noSideways } from "./e2e.ts";
+import { office, browser, go, signIn, until, soon, hasRead, readsAgain, frames, passes, floorOf, focusOf, rightOf, tabBar, reportsOf, noSideways, toTalk, withTerminals } from "./e2e.ts";
 import { MOVED } from "../src/hub/web/place.js";
 
 const AT = "/app2";
@@ -48,6 +48,8 @@ test("/app2: a routine's run that ended is a line of 回報 (the right column at
   try {
     const shop = o.hub.offices.find((x) => x.name === "Shop")!;
     const lead = await o.hub.hire({ platform: "claude", role: "manager", name: "Nadia", office: shop.id, cwd: o.shop }), agent = o.adapters.at(-1)! as any;
+    // Where it is wide a person's panel opens at their live terminal: she has one the office can show.
+    withTerminals(o);
     let n = 0;
     /** A routine of Nadia's office runs now and ends with these words (and what goes on its card). */
     const runs = async (text: string, card: object = {}) => {
@@ -129,6 +131,8 @@ async function start() {
   const o = await office({ noKai: true });
   const shop = o.hub.offices.find((x) => x.name === "Shop")!;
   const lead = await o.hub.hire({ platform: "claude", role: "manager", name: "Nadia", office: shop.id, cwd: o.shop }), agent = o.adapters.at(-1)! as any;
+  // Where it is wide a person's panel opens at their live terminal: she has one the office can show.
+  withTerminals(o);
   let n = 0;
   /** Runs now and ends with these words (and what goes on its card); answers the run's id, which is its report's. */
   const runs = async (text: string, card: object = {}, during: (leadId: string) => unknown = () => {}) => {
@@ -631,6 +635,7 @@ test("/app2 有新結果 (1440 and 390): a routine's run over and its person fre
           await isFresh(1);
           // Her panel opened and closed: still so, and nothing was said to the office about reading.
           await press(her);
+          await toTalk(page);
           await page.getByRole("log", { name: "Nadia 的對話" }).waitFor();
           await press(focusOf(page).getByRole("button", { name: "關閉", exact: true }));
           await page.getByRole("log", { name: "Nadia 的對話" }).waitFor({ state: "detached" });

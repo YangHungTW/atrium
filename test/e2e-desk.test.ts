@@ -6,7 +6,7 @@
 // In a real browser against a real hub (fake agents, throwaway data): see test/e2e.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PAGE, moved, office, browser, go, signIn, roundTrip, until, soon, hasRead, floorOf, focusOf } from "./e2e.ts";
+import { PAGE, moved, office, browser, go, signIn, roundTrip, until, soon, hasRead, floorOf, focusOf, toTalk } from "./e2e.ts";
 import { MOVED } from "../src/hub/web/place.js";
 import { WAITING_HEAD } from "../src/hub/talk.ts";
 import { needs } from "../src/hub/needs.ts";
@@ -31,6 +31,7 @@ async function conversation(page: any, o: O, who: string, words: string) {
   const unfold = floorOf(page).getByRole("button", { name: /展開/ });
   for (let k = await unfold.count(); k > 0; k--) await unfold.first().click();
   await floorOf(page).getByRole("button").filter({ has: page.getByText(who, { exact: true }) }).click();
+  await toTalk(page);
   const log = focusOf(page).getByRole("log", { name: `${who} 的對話` });
   await log.getByText(words).first().waitFor({ state: "attached" });
   return log;
