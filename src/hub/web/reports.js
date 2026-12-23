@@ -71,17 +71,21 @@ export const reportProps = (r, { people, states, state, current, on, now } = {})
  * The list. `snap`: report-store.js's snapshot ({ list, more, unread, busy, why, ready }); before a list was read nothing is said,
  * not that there is none. `state`: GET /api/state. `people`, `states`: see reportProps. `current`: the id of the report that is open.
  * `on.open(r)`, `on.readAll()`, `on.dealt(r)`, `on.more()`: what is pressed. `now`: the time the lines' clocks start from.
+ * What is on its way cannot be pressed again. Why the office did not take something is said beside what was pressed
+ * (role=alert): under the head for 全部已讀, in its own line of 待回覆 for ✓ 標示已回覆, under 更早的回報 for that.
  */
 export function ReportsView({ snap, state, people, states, current = null, on = {}, now }) {
   const list = snap?.list ?? [], busy = snap?.busy ?? {}, why = snap?.why ?? null;
   if (!snap?.ready) return null;
-  const { owed, rest } = partsOf(list), row = (r) => html`<${ReportRow} key=${r.id} ...${reportProps(r, { people, states, state, current, on, now })} />`;
+  const { owed, rest } = partsOf(list), whyAt = (key) => (why?.key === key ? html`<div class="report-why" role="alert">${why.text}</div>` : null);
+  const inLine = why && owed.some((r) => keyOf("dealt", r) === why.key);
+  const row = (r) => html`<${ReportRow} key=${r.id} ...${reportProps(r, { people, states, state, current, on, now })} />`;
   return html`<div class="reports">
     <div class="sec report-head"><span>${TITLE}</span>${snap.unread ? html`<span class="report-new">${newText(snap.unread)}</span><button type="button" class="btn sm report-all" disabled=${!!busy.all} onClick=${on.readAll ?? null}>${READ_ALL}</button>` : null}</div>
-    ${why && why.key !== "more" ? html`<div class="report-why" role="alert">${why.text}</div>` : null}
+    ${why && why.key !== "more" && !inLine ? html`<div class="report-why" role="alert">${why.text}</div>` : null}
     ${owed.length ? html`<section class="report-owed" aria-label=${OWED}>
       <div class="report-owed-h"><span>${OWED}</span><span class="n">${owed.length}</span></div>
-      ${owed.map((r) => html`<div class="report-owedrow" key=${r.id}>${row(r)}<button type="button" class="btn sm" disabled=${!!busy[keyOf("dealt", r)]} onClick=${on.dealt ? () => on.dealt(r) : null}>${DEALT}</button></div>`)}
+      ${owed.map((r) => html`<div class="report-owedrow" key=${r.id}>${row(r)}<button type="button" class="btn sm" disabled=${!!busy[keyOf("dealt", r)]} onClick=${on.dealt ? () => on.dealt(r) : null}>${DEALT}</button>${whyAt(keyOf("dealt", r))}</div>`)}
     </section>` : null}
     ${list.length ? null : html`<div class="report-none">${NONE}</div>`}
     ${rest.map(row)}

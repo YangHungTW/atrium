@@ -399,4 +399,4 @@ dialog.sent-look .btn { min-height: var(--tap); }
 .report-owedrow .report { border-bottom: 0; } .report-owedrow > .btn { align-self: flex-end; min-height: var(--tap); }
 .report-none { padding: 12px 4px; font-size: 12.5px; line-height: 1.6; color: var(--dim); }
 .report-more { align-self: center; min-height: var(--tap); margin-top: 8px; }
-.report-why { padding: 6px 4px; font-size: 12.5px; line-height: 1.5; color: var(--wait); overflow-wrap: anywhere; }
+.report-why { padding: 6px 4px; font-size: 12.5px; line-height: 1.5; color: var(--wait); overflow-wrap: anywhere; } .report-owedrow > .report-why { align-self: stretch; text-align: right; }

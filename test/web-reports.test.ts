@@ -458,7 +458,7 @@ test("not reached, 401, 500: as it was before the press, why is said in Chinese,
     const acts: [string, (s: InstanceType<typeof ReportStore>, of: (id: string) => Line) => Promise<boolean>, string, string][] = [
       ["read", (s) => s.read(["a"]), "read:a", "沒有標成已讀"], ["readAll", (s) => s.readAll(), "all", "沒有標成已讀"],
       ["dealt", (s, of) => s.dealt(of("b")), "dealt:b", "沒有標示成已回覆"], ["undo", (s, of) => s.undo(of("c")), "undo:c", "沒有改回待回覆"],
-      ["more", (s) => s.more(), "more", "更早的回報沒有讀到"],
+      ["more", (s) => s.more(), "more", "沒有讀到"],
     ];
     for (const [what, act, key, not] of acts) {
       const { win, store, of } = withList(), before = JSON.stringify({ list: store.snapshot().list, more: store.snapshot().more, unread: store.snapshot().unread });
@@ -485,7 +485,7 @@ test("not reached, 401, 500: as it was before the press, why is said in Chinese,
   }
   assert.equal(whyNot("dealt", 500, ""), "辦公室沒有收下（回了 500），沒有標示成已回覆。可以再按一次。");
   assert.equal(whyNot("read", 0), "連不到 Atrium，沒有標成已讀。連上後再按一次。");
-  assert.match(whyNot("more", -1), /^Atrium 20 秒沒有回應，更早的回報沒有讀到。/);
+  assert.match(whyNot("more", -1), /^Atrium 20 秒沒有回應，沒有讀到。/);
 });
 
 test("just marked as answered: a list that still says 待回覆 does not unmark it within the minute; after it, the office's word stands", async () => {
@@ -619,7 +619,12 @@ test("drawn: earlier ones to read: 更早的回報 after the lines; not read in,
   const why = whyNot("more", 0);
   assert.equal(draw(snapOf(list, { more: true, why: { key: "more", text: why } })),
     `<div class="reports">${HEAD}${line("a", { said: "三封新信" })}${more}<div class="report-why" role="alert">讀不到更早的回報：${why}</div></div>`);
-  // why something else was not done is said under the head
+  assert.equal(why, "連不到 Atrium，沒有讀到。連上後再按一次。", "which is said once, before it");
+  // why one was not marked as answered is said in its own line of 待回覆, after its button
+  const asks = [rep("b", { gist: "客人來信", needs: "請回信", owed: true })], notDealt = whyNot("dealt", 0);
+  assert.equal(draw(snapOf(asks, { why: { key: "dealt:b", text: notDealt } })), `<div class="reports">${HEAD}<section class="report-owed" aria-label="待回覆"><div class="report-owed-h"><span>待回覆</span><span class="n">1</span></div>`
+    + `<div class="report-owedrow">${line("b", { said: "客人來信", after: '<span class="report-txt do">要你做：請回信</span>' })}<button type="button" class="btn sm">✓ 標示已回覆</button><div class="report-why" role="alert">${notDealt}</div></div></section></div>`);
+  // why something else was not done (全部已讀; a report that is in no line of 待回覆) is said under the head
   const other = whyNot("dealt", 500, "");
   assert.equal(draw(snapOf(list, { why: { key: "dealt:a", text: other } })), `<div class="reports">${HEAD}<div class="report-why" role="alert">${other}</div>${line("a", { said: "三封新信" })}</div>`);
 });

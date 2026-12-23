@@ -8,8 +8,8 @@ import { PAGE, listOf } from "./report-model.js";
 
 /** How long the office is waited for (ms), and how long a report just marked stays as marked whatever a list says (the old page's minute). */
 export const REPORT_WAIT = 20_000, DEALT_KEPT = 60_000;
-/** What was not done, by what was pressed: said before why. */
-const NOT_DONE = { read: "沒有標成已讀", all: "沒有標成已讀", dealt: "沒有標示成已回覆", undo: "沒有改回待回覆", more: "更早的回報沒有讀到", load: "回報沒有讀到" };
+/** What was not done, by what was pressed: said with why. (Of the earlier reports the list says which beside the button, before this.) */
+const NOT_DONE = { read: "沒有標成已讀", all: "沒有標成已讀", dealt: "沒有標示成已回覆", undo: "沒有改回待回覆", more: "沒有讀到", load: "回報沒有讀到" };
 
 /** Why it was not done, in the user's words: `status` 0 when the office was not reached, -1 when it did not answer in time. */
 export function whyNot(what, status, error) {
