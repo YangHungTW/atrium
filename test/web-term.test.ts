@@ -5,6 +5,8 @@
 // awkward words kept to the letter. Nothing is drawn there and no browser is used.
 // And the head of the panel as it is drawn (src/hub/web/person-head.js), in node from the very file the page is served:
 // one of each state, the awkward words as text, what is not drawn again, and someone who is no longer on the floor.
+// And the terminal that is only read: how its screen is asked for (src/hub/web/screen-store.js, with a window and timers
+// of the test's own) and how it is drawn, made to be read and as it is (src/hub/web/term-read.js).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,6 +14,10 @@ import { buildBoard } from "../herdr-app/mods/atrium-board/model.js";
 import { onTheFloor } from "../src/hub/web/place.js";
 import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
 import { html } from "../src/hub/web/lib.js";
+// @ts-ignore a page module, plain JavaScript
+import { ScreenStore, NO_SCREEN, EVERY, NOT_READ, NO_TERMINAL, NOT_SIGNED, GONE as SCREEN_GONE, noneWhy } from "../src/hub/web/screen-store.js";
+// @ts-ignore a page module, plain JavaScript
+import { TermRead, READING, plain, groupsOf, toldOf, dayTime, sameRead, wayText, ABOVE } from "../src/hub/web/term-read.js";
 // @ts-ignore a page module, plain JavaScript
 import { PersonHead, GONE, SAY, CLOSE, shownOf, sameHead } from "../src/hub/web/person-head.js";
 // @ts-ignore a page module, plain JavaScript
@@ -295,4 +301,237 @@ test("someone who is no longer on the floor: 這個人已經不在辦公室了 a
   assert.equal(markup(html`<${PersonHead} m=${null} state=${STATE_OF} board=${board} now=${NOW} />`), gone);
   assert.equal(markup(html`<${PersonHead} />`), gone);
   assert.equal(markup(html`<${PersonHead} m=${undefined} fresh=${3} on=${{ close() {}, say() {} }} />`), gone);
+});
+
+// ---- the terminal that is only read: its screen asked for (screen-store.js) ----
+/** A window of the test's own: what was asked, the timers set (run by tick()), and a document that can be out of sight. */
+function fakeWin(answer: (path: string) => { status: number; body?: object } | Error) {
+  const asked: string[] = [], timers: { fn: () => void; ms: number; on: boolean }[] = [];
+  const win = {
+    asked, timers,
+    fetch: async (path: string) => { asked.push(path); const a = answer(path); if (a instanceof Error) throw a; return { status: a.status, ok: a.status === 200, json: async () => a.body ?? {} }; },
+    setInterval: (fn: () => void, ms: number) => timers.push({ fn, ms, on: true }), clearInterval: (n: number) => { if (timers[n - 1]) timers[n - 1].on = false; },
+    document: { hidden: false },
+    tick: async (times = 1) => { for (let i = 0; i < times; i++) { for (const t of timers) if (t.on) t.fn(); await new Promise((r) => setTimeout(r, 0)); } },
+  };
+  return win;
+}
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+test("the screen is asked for every 2.5 s while it is open: not while the page is out of sight, not once it is closed, not after a 401 until 再試一次", async () => {
+  assert.equal(EVERY, 2500);
+  let next: { status: number; body?: object } = { status: 200, body: { text: "一", at: 1 } };
+  const win = fakeWin(() => next), store = new ScreenStore(win, "so ra");
+  assert.equal(store.now, NO_SCREEN);
+  assert.deepEqual(NO_SCREEN, { read: false, text: null, none: null, error: null, signIn: false });
+  const close = store.start();
+  await settle();
+  assert.deepEqual(win.asked, ["/api/screen/so%20ra"], "asked at once, the id made safe for an address");
+  assert.deepEqual(win.timers.map((t) => t.ms), [2500]);
+  assert.deepEqual(store.now, { read: true, text: "一", none: null, error: null, signIn: false });
+  await win.tick(3);
+  assert.equal(win.asked.length, 4, "once each 2.5 s");
+  // Out of sight: not asked. In sight again: asked.
+  win.document.hidden = true;
+  await win.tick(4);
+  assert.equal(win.asked.length, 4);
+  win.document.hidden = false;
+  await win.tick();
+  assert.equal(win.asked.length, 5);
+  // Not signed in: said, what was read stays, and it is not asked again.
+  next = { status: 401, body: { error: "sign in" } };
+  await win.tick();
+  assert.equal(win.asked.length, 6);
+  assert.deepEqual(store.now, { read: true, text: "一", none: null, error: null, signIn: true });
+  await win.tick(5);
+  assert.equal(win.asked.length, 6, "nothing asked after a 401");
+  // 再試一次, still not signed in: asked once, and no more.
+  await store.retry();
+  assert.equal(win.asked.length, 7);
+  assert.equal(store.now.signIn, true);
+  await win.tick(3);
+  assert.equal(win.asked.length, 7);
+  // Signed in: asked once by the press, and it goes on.
+  next = { status: 200, body: { text: "二", at: 2 } };
+  await store.retry();
+  assert.equal(win.asked.length, 8);
+  assert.deepEqual(store.now, { read: true, text: "二", none: null, error: null, signIn: false });
+  await win.tick(2);
+  assert.equal(win.asked.length, 10);
+  // Closed: its timer is cleared, and nothing is asked whatever ticks.
+  close();
+  assert.deepEqual(win.timers.map((t) => t.on), [false]);
+  await win.tick(5);
+  for (const t of win.timers) t.fn();
+  await settle();
+  assert.equal(win.asked.length, 10, "nothing asked once closed, even by a timer that was not cleared");
+});
+
+test("an answer that comes after the screen was closed is dropped; two askings at once are one", async () => {
+  let let_go: (v: unknown) => void = () => {};
+  const asked: string[] = [];
+  const win = { fetch: (path: string) => { asked.push(path); return new Promise((r) => { let_go = r; }); }, setInterval: () => 1, clearInterval() {}, document: { hidden: false } };
+  const store = new ScreenStore(win, "sora");
+  let told = 0;
+  store.subscribe(() => told++);
+  const close = store.start();
+  void store.load(); void store.load();
+  assert.equal(asked.length, 1, "one reading at a time");
+  close();
+  let_go({ status: 200, ok: true, json: async () => ({ text: "晚到的" }) });
+  await settle(); await settle();
+  assert.equal(store.now, NO_SCREEN);
+  assert.equal(told, 0);
+});
+
+test("the same screen read again changes nothing: what is held is the very same object, and nobody is told", async () => {
+  let body: object = { text: "同一份\n文字", at: 1 };
+  const win = fakeWin(() => ({ status: 200, body })), store = new ScreenStore(win, "sora");
+  let told = 0;
+  store.subscribe(() => told++);
+  store.start();
+  await settle();
+  const held = store.snapshot();
+  assert.equal(told, 1);
+  body = { text: "同一份\n文字", at: 2, terminal: "sora" };
+  await win.tick(3);
+  assert.equal(win.asked.length, 4);
+  assert.equal(store.snapshot(), held, "the very same object");
+  assert.equal(told, 1);
+  body = { text: "同一份\n文字，多一行", at: 3 };
+  await win.tick();
+  assert.notEqual(store.snapshot(), held);
+  assert.equal(told, 2);
+  assert.ok(Object.isFrozen(store.snapshot()));
+});
+
+test("why a screen is not there, in Chinese: no terminal, gone, the office's answer, the office out of reach; what was read before stays", async () => {
+  assert.deepEqual([NOT_READ, NO_TERMINAL, SCREEN_GONE, NOT_SIGNED], ["讀不到終端機", "這個人沒有終端機可以看", "這個人已經不在辦公室了", "這個瀏覽器還沒有登入，讀不到終端機。"]);
+  assert.equal(noneWhy("this agent has no terminal to show"), "這個人沒有終端機可以看");
+  assert.equal(noneWhy("別的原因"), "讀不到終端機：別的原因");
+  for (const none of [undefined, null, "", "  ", 7]) assert.equal(noneWhy(none), "讀不到終端機");
+  let next: { status: number; body?: object } | Error = { status: 200, body: { none: "this agent has no terminal to show" } };
+  const win = fakeWin(() => next), store = new ScreenStore(win, "sora");
+  store.start();
+  await settle();
+  assert.deepEqual(store.now, { read: true, text: null, none: "這個人沒有終端機可以看", error: null, signIn: false });
+  next = { status: 200, body: { text: "有了", at: 1 } };
+  await win.tick();
+  assert.deepEqual(store.now, { read: true, text: "有了", none: null, error: null, signIn: false });
+  // The office answers with an error, or is not reached: said, and the screen read before is kept.
+  next = { status: 500, body: { error: "boom" } };
+  await win.tick();
+  assert.deepEqual(store.now, { read: true, text: "有了", none: null, error: "讀不到終端機：Atrium 回了 500", signIn: false });
+  next = new TypeError("Failed to fetch");
+  await win.tick();
+  assert.deepEqual(store.now, { read: true, text: "有了", none: null, error: "讀不到終端機：連不到辦公室", signIn: false });
+  // It goes on asking, and what went wrong is gone once it is read again.
+  next = { status: 200, body: { text: "有了", at: 2 } };
+  await win.tick();
+  assert.deepEqual(store.now, { read: true, text: "有了", none: null, error: null, signIn: false });
+  // Nobody of that id any more.
+  next = { status: 404, body: { error: "no employee" } };
+  await win.tick();
+  assert.deepEqual(store.now, { read: true, text: null, none: "這個人已經不在辦公室了", error: null, signIn: false });
+  // An answer that is neither a screen nor a reason.
+  next = { status: 200, body: {} };
+  await win.tick();
+  assert.equal(store.now.none, "讀不到終端機");
+});
+
+// ---- the terminal that is only read, drawn (term-read.js) ----
+const SCREEN = ["❯ 數一下箱子", "", "⏺ 我先看 <b>粗體</b>", "", "⏺ Bash(ls)", "  ⎿ a < b > c", "     第二行", "", "⏺ Read(x.md)", "  ⎿ [x](y)", "", "⏺ 好了，共 3 箱", "", "⏺ Bash(wc)", "  ⎿ 3", ""].join("\n");
+const read = (p: object) => renderToStaticMarkup(html`<${TermRead} name="Sora" ...${p} />` as any);
+const BOX = (kind: string, inside: string, before = "") => `<div class="term-read ${kind}" role="group" aria-label="Sora 的終端機">${before}<div class="term-read-body" tabindex="0">${inside}</div></div>`;
+const TOOLS = '<div class="sc tool">Bash(ls)\na &lt; b &gt; c\n   第二行\nRead(x.md)\n[x](y)</div>';
+
+test("made to be read: what was said to them, what they say, what they did folded into 過程：N 行; at work the last of it is 正在做 and open; as it is: the screen to the letter", () => {
+  assert.equal(wayText(5), "過程：5 行");
+  const tidy = `<div class="sc you">數一下箱子</div><div class="sc said">我先看 &lt;b&gt;粗體&lt;/b&gt;</div><details class="sc way"><summary>過程：5 行</summary>${TOOLS}</details><div class="sc said">好了，共 3 箱</div>`;
+  assert.equal(read({ snap: { read: true, text: SCREEN } }), BOX("tidy", `${tidy}<details class="sc way"><summary>過程：2 行</summary><div class="sc tool">Bash(wc)\n3</div></details>`));
+  assert.equal(read({ snap: { read: true, text: SCREEN }, working: true }), BOX("tidy", `${tidy}<details class="sc way" open=""><summary>正在做</summary><div class="sc tool">Bash(wc)\n3</div></details>`));
+  assert.equal(read({ snap: { read: true, text: SCREEN }, raw: true }), BOX("raw", `<pre class="term-read-raw">${esc(SCREEN)}</pre>`));
+  // The groups, as they are worked out, by kind and by words (written after the old page's screenNodes(), ui/screen.js, which needs a document and is not run here).
+  assert.deepEqual(groupsOf(SCREEN, { working: true }).map((g: any) => [g.kind, g.kind === "way" ? [g.lines, g.now] : g.text]), [["you", "數一下箱子"], ["said", "我先看 <b>粗體</b>"], ["way", [5, false]], ["said", "好了，共 3 箱"], ["way", [2, true]]]);
+  // At work, but they have said something since what they last did: nothing is 正在做.
+  assert.deepEqual(groupsOf(`${SCREEN}\n⏺ 說完了\n`, { working: true }).filter((g: any) => g.kind === "way").map((g: any) => g.now), [false, false]);
+});
+
+test("what they last reported to the user stands last when they have nothing in hand: its time, and its words as they wrote them", () => {
+  const state = { employees: [{ id: "sora" }, { id: "kai", currentTaskId: "t9" }], tasks: [
+    { id: "t1", assigneeId: "sora", status: "done", summary: "舊的", updatedAt: NOW - 9 * MIN }, { id: "t2", assigneeId: "sora", status: "done", summary: "做完了\n\n- 一\n- <b>二</b>", updatedAt: NOW - MIN },
+    { id: "t3", assigneeId: "sora", status: "done", summary: "(no report; last words) x", updatedAt: NOW }, { id: "t4", assigneeId: "sora", status: "running", summary: "還在做", updatedAt: NOW },
+    { id: "t5", assigneeId: "kai", status: "done", summary: "Kai 的", updatedAt: NOW }] };
+  assert.deepEqual(toldOf(state, "sora"), { id: "t2", updatedAt: NOW - MIN, summary: "做完了\n\n- 一\n- <b>二</b>" });
+  assert.equal(toldOf(state, "kai"), null, "at work: nothing reported stands there");
+  for (const [s, id] of [[state, "nobody"], [undefined, "sora"], [{}, "sora"], [{ employees: [{ id: "sora" }] }, "sora"]] as const) assert.equal(toldOf(s, id), null);
+  const told = toldOf(state, "sora"), page = read({ snap: { read: true, text: "❯ 做\n\n⏺ 好\n" }, told });
+  assert.equal(page, BOX("tidy", `<div class="sc you">做</div><div class="sc said">好</div><div class="sc told"><div class="ro">回報給你的 · ${dayTime(NOW - MIN)}</div><div class="md"><p>做完了</p><ul><li>一</li><li>&lt;b&gt;二&lt;/b&gt;</li></ul></div></div>`));
+  assert.match(dayTime(NOW - MIN), /^\d{1,2}\/\d{1,2} \d{2}:\d{2}$/);
+  // As it is: the screen and nothing else.
+  assert.doesNotMatch(read({ snap: { read: true, text: "❯ 做\n" }, told: null, raw: true }), /回報給你的/);
+});
+
+test("the awkward words on a screen, made to be read and as it is: to the letter or taken out, and no b, img, script or a element", () => {
+  const E = String.fromCharCode(27), SCRIPT = "<script>window.x = 1</script>", LINK = '<a href="https://example.test/">連結</a>';
+  assert.equal(plain(ANSI), "紅色的字 之後");
+  assert.equal(plain(`${E}[1;32m綠${E}[0m ${E}[2K${E}[?25l字 ${E}]0;標題${String.fromCharCode(7)}後 ${E}(B尾 ${E}`), "綠 字 後 尾 ");
+  for (const none of [undefined, null, 7]) assert.equal(plain(none as any), "");
+  const elements = (page: string) => [...page.matchAll(/<([a-z0-9]+)[\s>]/g)].map((m) => m[1]);
+  for (const s of [...SAMPLES, SCRIPT, LINK]) {
+    const said = ["❯ 做這個", s, "", `⏺ ${s.replace(/\n/g, "\n  ")}`, "", "⏺ Bash(echo)", `  ⎿ ${s.replace(/\n/g, "\n     ")}`, ""].join("\n");
+    for (const raw of [false, true]) {
+      const page = read({ snap: { read: true, text: said }, raw });
+      for (const el of elements(page)) assert.ok(raw ? ["div", "pre"].includes(el) : ["div", "details", "summary"].includes(el), `${el} in ${page.slice(0, 80)}`);
+      assert.doesNotMatch(page, /<(b|img|script|a)[\s>]/);
+      assert.ok(!page.includes(E), "no control character is drawn");
+      // Every letter of it is there (line breaks apart, when made to be read), three times: said to them, said by them, given back by a tool.
+      const words = inked(plain(s)), drawnWords = inked(page.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&"));
+      // (Made to be read, what a tool gave back is cut to its last lines when it is long, as on the old page: "… 還有 N 行"; all of it is one press away, as it is.)
+      const whole = raw || !s.includes("\n");
+      assert.equal(drawnWords.split(words).length - 1, whole ? 3 : 2, `${raw ? "原樣" : "整理過"}: ${s.slice(0, 20)}`);
+      if (!whole) assert.match(page, /<div class="sc tool">… 還有 2 行\n/);
+    }
+    // As it is: the screen whole, to the letter, its colour codes apart.
+    assert.equal(read({ snap: { read: true, text: s }, raw: true }), BOX("raw", `<pre class="term-read-raw">${esc(plain(s))}</pre>`));
+  }
+  // What they reported is Markdown as md.js draws it: its own links are links, and nothing written as an element becomes one.
+  const page = read({ snap: { read: true, text: "❯ 做\n" }, told: { id: "t", updatedAt: NOW, summary: [SCRIPT, "<img src=x>", "<b>粗體</b>"].join("\n\n") } });
+  assert.doesNotMatch(page, /<(b|img|script)[\s>]/);
+});
+
+test("the same text twice: not drawn again, and drawn it is the same to the letter; what does change it", () => {
+  const on = { retry() {} }, snap = Object.freeze({ read: true, text: SCREEN, none: null, error: null, signIn: false });
+  const of = (more: object = {}) => ({ snap, name: "Sora", raw: false, platform: "claude", working: true, told: null, on, ...more });
+  assert.equal(sameRead(of(), of()), true);
+  // Read again from the office: another object with the same words (the store keeps its own; a page that did not would still not draw again).
+  assert.equal(sameRead(of(), of({ snap: { ...snap } })), true);
+  assert.equal(sameRead(of(), of({ snap: JSON.parse(JSON.stringify(snap)) })), true);
+  assert.equal(read(of()), read(of({ snap: { ...snap } })));
+  const told = { id: "t2", updatedAt: NOW, summary: "好" };
+  assert.equal(sameRead(of({ told }), of({ told: { ...told } })), true);
+  for (const other of [{ snap: { ...snap, text: `${SCREEN}\n⏺ 多一句\n` } }, { raw: true }, { working: false }, { platform: "agy" }, { name: "Kai" }, { told }, { snap: { ...snap, error: "讀不到終端機：連不到辦公室" } }, { snap: { ...snap, signIn: true } }, { on: { retry() {} } }])
+    assert.equal(sameRead(of(), of(other)), false, JSON.stringify(other).slice(0, 60));
+  assert.equal(sameRead(of({ told }), of({ told: { ...told, updatedAt: NOW + 1 } })), false);
+  // Each piece is one element with nothing in it but its words: a piece that did not change has nothing to be put in another's place.
+  assert.equal(ABOVE, 12);
+});
+
+test("no screen yet, none at all, not read, not signed in: each said in Chinese where the screen would be; a screen read before stays under what went wrong", () => {
+  assert.equal(READING, "讀取中…");
+  assert.equal(read({ snap: NO_SCREEN }), BOX("tidy", '<div class="term-read-none">讀取中…</div>'));
+  assert.equal(read({}), BOX("tidy", '<div class="term-read-none">讀取中…</div>'));
+  assert.equal(read({ snap: { read: true, text: null, none: "這個人沒有終端機可以看" } }), BOX("tidy", '<div class="term-read-none">這個人沒有終端機可以看</div>'));
+  assert.equal(read({ snap: { read: true, text: null, none: "這個人已經不在辦公室了" }, raw: true }), BOX("raw", '<div class="term-read-none">這個人已經不在辦公室了</div>'));
+  const why = '<div class="term-read-why" role="alert">讀不到終端機：連不到辦公室</div>';
+  assert.equal(read({ snap: { read: false, text: null, error: "讀不到終端機：連不到辦公室" } }), BOX("tidy", '<div class="term-read-none"></div>', why));
+  assert.equal(read({ snap: { read: true, text: "舊的", error: "讀不到終端機：連不到辦公室" }, raw: true }), BOX("raw", '<pre class="term-read-raw">舊的</pre>', why));
+  const signIn = '<div class="banner" role="alert">這個瀏覽器還沒有登入，讀不到終端機。<a href="/login?next=%2Fapp2">去登入</a>，登入後回到這一頁按<button type="button" class="btn sm">再試一次</button></div>';
+  assert.equal(read({ snap: { ...NO_SCREEN, signIn: true } }), BOX("tidy", '<div class="term-read-none"></div>', signIn));
+  assert.equal(read({ snap: { read: true, text: "❯ 舊的\n", signIn: true } }), BOX("tidy", '<div class="sc you">舊的</div>', signIn));
+  // The rules it adds all begin with .term-read, stand before the reports' (whose test takes all that follows for its own), and the line to open is 44px.
+  const from = CSS.indexOf("/* A terminal that is only read (term-read.js)"), mine = CSS.slice(from, CSS.indexOf("\n/* ", from + 1));
+  assert.ok(from > 0 && from < CSS.indexOf("/* 回報 (reports.js)"));
+  for (const rule of mine.split("\n").slice(1).filter(Boolean)) for (const sel of rule.split(/\}\s*/).filter(Boolean)) assert.match(sel.trim(), /^\.term-read/, sel);
+  assert.match(mine, /\.term-read \.sc\.way > summary \{[^}]*min-height: var\(--tap\);/);
 });

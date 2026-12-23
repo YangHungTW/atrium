@@ -435,6 +435,20 @@ dialog.sent-look .btn { min-height: var(--tap); }
   .person-head .btn { min-height: var(--tap); min-width: var(--tap); justify-content: center; }
   .person-head .btns .btn .i + span { display: none; }
 }
+/* A terminal that is only read (term-read.js): made to be read, or as it is. */
+.term-read { flex: 1; min-height: 120px; display: flex; flex-direction: column; min-width: 0; }
+.term-read-why { margin: 8px 14px 0; font-size: 13px; color: var(--wait); overflow-wrap: anywhere; } .term-read .banner { margin: 8px 14px 0; } .term-read .banner .btn { min-height: var(--tap); }
+.term-read-body { flex: 1; min-height: 0; margin: 12px 14px 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font-size: 14px; line-height: 1.6; display: flex; flex-direction: column; gap: 10px; }
+.term-read.raw .term-read-body { background: #04060b; color: #c5d3c8; } .term-read-raw { margin: 0; font: 11.5px/1.5 var(--mono); white-space: pre; }
+.term-read-none { color: var(--muted); font-size: 14px; }
+.term-read .sc { white-space: pre-wrap; overflow-wrap: anywhere; flex: none; min-width: 0; }
+.term-read .sc.you { align-self: flex-end; max-width: 88%; background: var(--card2); border: 1px solid var(--line2); border-radius: 12px; padding: 7px 11px; }
+.term-read .sc.said { border-left: 2px solid var(--work); padding-left: 10px; } .term-read .sc.tool { font: 11.5px/1.5 var(--mono); color: var(--muted); border-left: 2px solid var(--line2); padding-left: 10px; }
+.term-read .sc.note { font: 11.5px/1.5 var(--mono); color: var(--dim); } .term-read .sc.text { color: var(--muted); font-size: 13px; }
+.term-read .sc.way > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; min-height: var(--tap); display: flex; align-items: center; gap: 6px; list-style: none; }
+.term-read .sc.way > summary::-webkit-details-marker { display: none; } .term-read .sc.way > summary::before { content: "▸"; } .term-read .sc.way[open] > summary::before { content: "▾"; }
+.term-read .sc.way > .sc { margin-top: 6px; }
+.term-read .sc.told { white-space: normal; border: 1px solid var(--line2); border-radius: 12px; background: var(--card2); padding: 10px 12px; } .term-read .sc.told > .ro { margin-bottom: 4px; font-size: 12px; color: var(--muted); }
 /* 回報 (reports.js): the list of how the routines' runs ended. A line is a button as wide as its column; what can be pressed is 44px tall at least. The frame names the part already (the right column's 回報, a phone's title): the list's own name is not shown a second time, and its head only while something is not read. */
 .reports { display: flex; flex-direction: column; min-width: 0; }
 .report-head { min-height: var(--tap); } .report-head .report-new { color: var(--work); letter-spacing: 0; }
