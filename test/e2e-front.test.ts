@@ -1496,3 +1496,86 @@ for (const [width, height, phone] of WIDTHS) {
     }
   });
 }
+
+// ---- a picture put up and the page loaded again: its chip shows it small still, from the office's own copy ----
+
+for (const [width, height, phone] of WIDTHS) {
+  test(`${AT} ${width}×${height}: a picture and a text file are up, and the page is loaded again: the picture's chip shows it small (the office's copy, a picture that loaded), the text file's shows its kind; nothing goes up again, and sent, the office has both`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    const { o } = await start();
+    try {
+      const { ctx, page, errors } = await open(b, o, width, height, phone);
+      const went: string[] = [];
+      page.on("request", (q: any) => { if (q.method() === "POST" && q.url().endsWith("/api/uploads")) went.push(q.url()); });
+      const NAME = `留著的圖 ${width}.png`, TEXT = `留著的字 ${width}.txt`;
+      await choose(page, { name: NAME, mimeType: "image/png", buffer: Buffer.from(PNG, "base64") }, { name: TEXT, mimeType: "text/plain", buffer: Buffer.from("留著") });
+      await allUp(page, 2);
+      const pic = () => chips(page).filter({ hasText: NAME }).locator("img"), was = await pic().getAttribute("src");
+      assert.match(was, /^blob:/, "as it goes up: the file itself");
+      const n = went.length;
+      await page.reload(); await hasRead(page);
+      await allUp(page, 2);
+      assert.deepEqual(await chipNames(page), [NAME, TEXT]);
+      assert.match(await pic().getAttribute("src"), /^\/api\/uploads\/[^/]+$/);
+      await soon(() => pic().evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0), "the small picture loaded");
+      const at = await pic().boundingBox();
+      assert.ok(at.width > 0 && at.height > 0 && at.width <= 64 && at.height <= 64, `small: ${JSON.stringify(at)}`);
+      assert.equal(await chips(page).filter({ hasText: TEXT }).locator("img").count(), 0);
+      assert.equal(went.length, n, "nothing went up a second time");
+      assert.ok(await noSideways(page));
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-e13-${width}-kept-picture.png` });
+      await boxOf(page).fill("看這兩個檔");
+      await press(page, phone);
+      await until(() => o.hub.snapshot().tasks.some((x) => x.attachments?.length === 2 && x.attachments.some((a: any) => a.name === NAME)), "the office has both");
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    } finally { await o.close(); }
+  });
+}
+
+// ---- 較早的要求有新回答 while the conversation rests at what the user said last: the row would lie over those words, and the conversation gives way under it ----
+
+for (const [width, height, phone] of WIDTHS) {
+  test(`${AT} ${width}×${height}: 較早的要求有新回答 comes while the conversation rests at what the user said last (a long answer under it): those words are not under the row but 8px below it, on a page loaded again too; before it came they were 8px under the top`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    const { o, desk, answers } = await start();
+    try {
+      const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+      const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id }), rinAgent = o.adapters.at(-1)! as any;
+      const busy = (id: string) => o.hub.snapshot().employees.find((e) => e.id === id)?.currentTaskId;
+      // An earlier request the desk gave to Shop's team, still being done there; something else answered at length after it; then what is said last, answered in forty lines.
+      o.hub.instruct("遠：請 Shop 做遠這件事");
+      await until(() => busy(desk.id), "the desk has it");
+      await o.hub.giveToTeam(desk.id, "shop", "使用者說：做遠這件事");
+      await answers("遠 已轉給 Shop 的團隊。");
+      o.hub.instruct("之後：隨便問一件");
+      await answers(lines(14, "之後的回答"));
+      o.hub.instruct("末：最後說的這一句");
+      await answers(lines(40, "末的回答"));
+
+      const { ctx, page, errors } = await open(b, o, width, height, phone);
+      const under = (m: News) => m.said![0] - m.list[0];
+      const before = await newsSettled(page, (m) => !!m.said && m.fromEnd > 1 && Math.abs(under(m) - 8) <= 2, "rests at what was said last, 8px under the top");
+      assert.equal(before.note, null, "no row yet");
+      // Shop's lead answers the earlier request and the desk puts it to the user: far above, out of sight.
+      await until(() => busy(rin.id), "the lead is on it");
+      const was = busy(rin.id);
+      o.hub.answerUser(rin.id, "遠做好了"); rinAgent.finish();
+      await until(() => busy(rin.id) !== was, "the lead is done with it");
+      await answers("Shop 回報：遠做好了");
+      const m = await newsSettled(page, (x) => x.says === ONE && !!x.said && Math.abs(x.said[0] - x.note![1] - 8) <= 2, "the row is there and what was said last is 8px under it");
+      assert.ok(m.note![0] >= m.list[0] && m.note![1] <= m.said![0], `the row lies over none of those words: ${JSON.stringify(m)}`);
+      assert.ok(under(m) > under(before) + 30, `the conversation gave way by about the row's height: ${JSON.stringify([before, m])}`);
+      // (The conversation itself is higher than before: 現況 lost Shop's line when its lead was done. That is no part of this.)
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-e13-${width}-gives-way.png` });
+      await page.reload(); await hasRead(page);
+      const again = await newsSettled(page, (x) => x.says === ONE && !!x.said && Math.abs(x.said[0] - x.note![1] - 8) <= 2, "loaded again: the same");
+      assert.ok(Math.abs(under(again) - under(m)) <= 2, `the same place, open or loaded again: ${JSON.stringify([m, again])}`);
+      assert.ok(await noSideways(page));
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    } finally { await o.close(); }
+  });
+}

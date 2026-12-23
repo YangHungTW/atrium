@@ -14,6 +14,11 @@ import { unfit, sizeText, extOf, nameOf } from "../ui/files.js";
 
 export const ATTACH = "附檔", STILL_UP = "檔案還在傳，傳完再送出", NOT_UP = "有檔案沒有傳上去：再傳一次，或先拿掉";
 const PICTURES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/**
+ * A picture that is up already and whose file this page does not have (kept from a page before, or put back from what was not
+ * sent): shown small from the office's own copy (GET /api/uploads/<id>). Told by its name, which is all that is kept of its kind.
+ */
+export const shownOf = (f) => (f?.id && /\.(png|jpe?g|gif|webp)$/i.test(String(f.name ?? "")) ? `/api/uploads/${encodeURIComponent(f.id)}` : null);
 /** Before any file is chosen. */
 export const NO_FILES = Object.freeze([]);
 
@@ -35,7 +40,7 @@ export class Files {
   #win; #keep; #list = NO_FILES; #heard = new Set(); #n = 0; #sending = new Map();
   constructor(win, { keep = () => {}, kept = [] } = {}) {
     this.#win = win; this.#keep = keep;
-    this.#list = Object.freeze(kept.map((f) => Object.freeze({ key: `file-${++this.#n}`, name: f.name, size: f.size, state: "done", sent: 1, id: f.id, why: null, url: null, file: null })));
+    this.#list = Object.freeze(kept.map((f) => Object.freeze({ key: `file-${++this.#n}`, name: f.name, size: f.size, state: "done", sent: 1, id: f.id, why: null, url: shownOf(f), file: null })));
   }
   subscribe = (fn) => { this.#heard.add(fn); return () => this.#heard.delete(fn); };
   snapshot = () => this.#list;
@@ -43,7 +48,7 @@ export class Files {
   #put(list, keep = true) { this.#list = Object.freeze(list); if (keep) this.#keep(this.up()); for (const fn of this.#heard) fn(); }
   #set(key, patch, keep = true) { this.#put(this.#list.map((f) => (f.key === key ? Object.freeze({ ...f, ...patch }) : f)), keep); }
   #has(key) { return this.#list.some((f) => f.key === key); }
-  #free(f) { if (f.url) try { this.#win.URL.revokeObjectURL(f.url); } catch {} }
+  #free(f) { if (f.url?.startsWith("blob:")) try { this.#win.URL.revokeObjectURL(f.url); } catch {} }
   /** Sent with nothing, or taken off: the office need not keep it. */
   #drop(id) { try { void this.#win.fetch(`/api/uploads/${id}`, { method: "DELETE" }).catch(() => {}); } catch {} }
 
@@ -114,7 +119,7 @@ export class Files {
   /** Given back with what was not sent: beside what is there already. */
   restore(files) {
     const have = new Set(this.#list.map((f) => f.id));
-    this.#put([...this.#list, ...(files ?? []).filter((f) => f?.id && !have.has(f.id)).map((f) => Object.freeze({ key: `file-${++this.#n}`, name: f.name, size: f.size, state: "done", sent: 1, id: f.id, why: null, url: null, file: null }))]);
+    this.#put([...this.#list, ...(files ?? []).filter((f) => f?.id && !have.has(f.id)).map((f) => Object.freeze({ key: `file-${++this.#n}`, name: f.name, size: f.size, state: "done", sent: 1, id: f.id, why: null, url: shownOf(f), file: null }))]);
   }
 }
 

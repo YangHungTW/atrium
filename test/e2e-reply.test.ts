@@ -661,3 +661,114 @@ for (const [width, height, phone] of WIDTHS.filter((w) => w[2])) {
     }
   });
 }
+
+// ---- what the tests above leave out: one matter and one office shown alone at once; a page loaded again while a matter is shown alone;
+// a reply whose message the office has no more; and all of it in the light theme (the tests above are in the dark one) ----
+
+for (const [width, height, phone] of WIDTHS) {
+  test(`${AT} ${width}×${height}, light: one matter and one office alone at once show the rows that are both; loaded again, every row is shown and nothing is replied to; a reply to a message the office has no more is not sent and says why, and × sends it as it is`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    const o = await office({ noKai: true });
+    try {
+      const desk = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), deskAgent = o.adapters.at(-1)! as any;
+      const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+      const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id }), rinAgent = o.adapters.at(-1)! as any;
+      const busy = (id: string) => o.hub.snapshot().employees.find((e) => e.id === id)?.currentTaskId;
+      const tasks = () => o.hub.snapshot().tasks;
+      const answers = async (who: { id: string }, agent: any, text: string) => {
+        await until(() => busy(who.id), "there is something to answer");
+        const id = busy(who.id)!;
+        o.hub.answerUser(who.id, text); agent.finish();
+        await until(() => tasks().find((x) => x.id === id)?.status === "done", "that turn is over");
+        return id;
+      };
+      // 甲 is the front desk's, 乙 was said to Shop by name: each answered, each taken up again and being done.
+      o.hub.instruct("甲：前台的事");
+      const a = await answers(desk, deskAgent, "甲收到了");
+      o.hub.instruct("乙：請 Shop 做的", "Shop");
+      const bId = await answers(rin, rinAgent, "乙收到了");
+      await o.hub.instructReply("甲的後續", { task: a });
+      await o.hub.instructReply("乙的後續", { task: bId });
+      await until(() => busy(desk.id) && busy(rin.id), "both are at work");
+
+      const ctx = await b.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone, colorScheme: "light" });
+      const page = await ctx.newPage(), errors: string[] = [], sent: any[] = [];
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      page.on("request", (q: any) => { if (q.method() === "POST" && q.url().endsWith("/api/instruct")) sent.push(JSON.parse(q.postData() || "{}")); });
+      await signIn(page, o);
+      await go(page, `${o.url}${AT}${phone ? "#chat" : ""}`); await hasRead(page);
+      const talk = page.getByRole("group", { name: "和前台的對話", exact: true }), box = boxOf(page), line = lineOf(page);
+      const press = (l: any) => (phone ? l.tap() : l.click());
+      const send = () => (phone ? page.getByRole("button", { name: "交辦", exact: true }).tap() : box.press("Enter"));
+      const said = () => talk.locator("[data-asked] .tx").evaluateAll((all: HTMLElement[]) => all.map((e) => e.textContent));
+      const tabs = page.getByRole("tablist", { name: "只看一件事", exact: true }), chosen = () => tabs.getByRole("tab", { selected: true }).allInnerTexts();
+      const ALL = ["甲：前台的事", "乙：請 Shop 做的", "甲的後續", "乙的後續"];
+
+      await t.test("乙's tab, then Shop's line of 現況: the rows that are of both, and both say so; 看全部 leaves 乙 alone shown, 全部 shows every row", async () => {
+        await soon(async () => (await said()).length === 4, "all four things said");
+        assert.deepEqual([...(await said())].sort(), [...ALL].sort());
+        await tabs.evaluate((el: Element) => el.scrollIntoView());
+        await press(tabs.getByRole("tab", { name: "2・乙：請 Shop 做的", exact: true }));
+        await soon(async () => (await said()).length === 2, "乙's alone");
+        assert.deepEqual(await said(), ["乙：請 Shop 做的", "乙的後續"]);
+        const now = page.locator("details.front-now").getByRole("button", { name: /^Shop/ });
+        await press(now);
+        const only = page.getByRole("status").filter({ hasText: "只看 Shop 的對話，其他的沒有顯示" });
+        await only.waitFor();
+        assert.equal(await now.getAttribute("aria-pressed"), "true");
+        assert.deepEqual(await said(), ["乙：請 Shop 做的", "乙的後續"], "of 乙 and of Shop");
+        assert.equal(await talk.getByText("甲收到了", { exact: true }).count(), 0);
+        // (The matters are numbered among what is shown: with Shop alone 乙 is the first of them, and its number is 1 while that holds.)
+        assert.deepEqual(await chosen(), ["1・乙：請 Shop 做的"], "the matter is still the one shown");
+        assert.equal(await line.innerText(), "正在回：乙：請 Shop 做的・給 Rin");
+        assert.ok(await noSideways(page));
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-e13-${width}-both.png` });
+        await press(only.getByRole("button", { name: "看全部", exact: true }));
+        await soon(async () => (await only.count()) === 0, "every office again");
+        assert.deepEqual(await said(), ["乙：請 Shop 做的", "乙的後續"], "and 乙 alone still");
+        assert.deepEqual(await chosen(), ["2・乙：請 Shop 做的"]);
+      });
+
+      await t.test("the page loaded again while 乙 alone is shown: every row is shown, 全部 is the tab chosen, and what is written replies to nothing (which matter is shown is not kept; a reply chosen with 回覆 is, as the test above has it)", async () => {
+        await page.reload(); await hasRead(page);
+        await soon(async () => (await said()).length === 4, "every row");
+        assert.deepEqual(await chosen(), ["全部"]);
+        assert.equal(await line.count(), 0);
+        assert.equal(await page.getByRole("status").filter({ hasText: "只看 Shop 的對話" }).count(), 0);
+      });
+
+      await t.test("a reply to a message the office has no more: not sent, the row says why in Chinese; put back, × pressed and sent again, it goes replying to nothing", async () => {
+        await press(talk.getByRole("article", { name: "Dana 的回答" }).filter({ hasText: "甲收到了" }).getByRole("button", { name: "回覆", exact: true }));
+        await line.waitFor();
+        // The office's own refusal for a message it does not have (instructReply of src/hub/hub.ts), given for this one request.
+        await page.route("**/api/instruct", (route: any) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: `no message ${a} to reply to` }) }));
+        sent.length = 0;
+        const before = tasks().length;
+        await box.pressSequentially("回一則已經不在的"); await send();
+        const why = page.getByText("那一則已經不在了，沒有送出。按 × 改成新的一件事再送。", { exact: true });
+        await why.waitFor();
+        assert.deepEqual(sent, [{ text: "回一則已經不在的", replyTo: { task: a } }]);
+        assert.equal(tasks().length, before, "the office made nothing of it");
+        await page.unroute("**/api/instruct");
+        await press(page.getByRole("button", { name: "放回輸入框", exact: true }));
+        await soon(async () => (await box.inputValue()) === "回一則已經不在的", "the words are back");
+        await line.waitFor();
+        await press(partOf(page).getByRole("button", { name: "取消回覆對象", exact: true }));
+        await soon(async () => (await line.count()) === 0, "nothing is replied to");
+        sent.length = 0;
+        await send();
+        await until(() => sent.length === 1, "sent");
+        assert.equal(sent[0].text, "回一則已經不在的");
+        assert.equal(sent[0].replyTo, undefined);
+        await until(() => tasks().some((x) => /\n回一則已經不在的$/.test(x.body) && !x.replyTo), "the office has it, replying to nothing");
+        assert.equal(await why.count(), 0);
+        assert.ok(await noSideways(page));
+      });
+      assert.deepEqual(errors, [], "nothing of the page broke, in the light theme");
+      await ctx.close();
+    } finally {
+      await o.close();
+    }
+  });
+}

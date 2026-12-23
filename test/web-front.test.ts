@@ -1107,10 +1107,11 @@ test("files and what is asked: sent as attachmentIds; kept with what is being wr
   // Typing on keeps the files; the files changing keeps the words.
   a.store.keepDraft("看這兩個檔", "店");
   assert.equal(a.store.draftFiles().length, 2);
-  // The page loaded again: the same two, up, with no picture of them (the file is not in the page's hands) and nothing sent again.
+  // The page loaded again: the same two, up, and nothing sent again. The file is not in the page's hands: the picture is shown small from the office's own copy, the other has none.
   const b = page(() => ({ status: 500, body: { error: "attachment not found: u1" } }));
   assert.deepEqual(shownFiles(b.files), [["[x](y) <b>粗</b>.txt", "done", "u1"], ["shot.png", "done", "u2"]]);
-  assert.deepEqual([b.files.now[1].url, b.w.up.length, b.store.draft()], [null, 0, { text: "看這兩個檔", office: "店" }]);
+  assert.deepEqual([b.files.now[1].url, b.w.up.length, b.store.draft()], ["/api/uploads/u2", 0, { text: "看這兩個檔", office: "店" }]);
+  assert.equal(b.files.now[0].url, null);
   // Sent, as the box sends it: the ids go with the words; the box has no file any more.
   const r = b.store.send("看這兩個檔", { office: "店", files: b.files.up() });
   b.files.sent();
@@ -1824,4 +1825,14 @@ test("the row of what waits its turn: 收回 and 改 under it; taken back (known
   assert.deepEqual(backTo({ kind: "answer", id: "a", excerpt: `${SQUARE}\n第二行` }, "Dana"), { task: "a", line: firstLine(SQUARE), name: "Dana" });
   assert.equal(backTo({ kind: "question", id: "q1", excerpt: "問過的" }, "Dana"), null, "a question it answered is no longer asked");
   assert.equal(backTo(null, "Dana"), null);
+});
+
+// ---- a picture that is up and whose file the page has no more (kept over a page loaded again, or put back): shown small from the office's copy ----
+const { shownOf } = await import("../src/hub/web/front-files.js");
+
+test("shownOf: a picture by its name is shown from GET /api/uploads/<id>, the id made safe for an address; any other file, and one with no id, has none", () => {
+  assert.equal(shownOf({ id: "u2", name: "shot.png" }), "/api/uploads/u2");
+  assert.deepEqual(["a.PNG", "b.jpg", "c.jpeg", "d.gif", "e.webp"].map((name) => shownOf({ id: "u", name })), Array(5).fill("/api/uploads/u"));
+  assert.equal(shownOf({ id: "a b/c", name: "x.png" }), "/api/uploads/a%20b%2Fc");
+  assert.deepEqual([shownOf({ id: "u1", name: "notes.txt" }), shownOf({ id: "u1", name: "png" }), shownOf({ id: "u1", name: "x.png.txt" }), shownOf({ id: "u1" }), shownOf({ name: "x.png" }), shownOf(null)], [null, null, null, null, null, null]);
 });
