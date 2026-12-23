@@ -449,6 +449,14 @@ dialog.sent-look .btn { min-height: var(--tap); }
 .term-read .sc.way > summary::-webkit-details-marker { display: none; } .term-read .sc.way > summary::before { content: "▸"; } .term-read .sc.way[open] > summary::before { content: "▾"; }
 .term-read .sc.way > .sc { margin-top: 6px; }
 .term-read .sc.told { white-space: normal; border: 1px solid var(--line2); border-radius: 12px; background: var(--card2); padding: 10px 12px; } .term-read .sc.told > .ro { margin-bottom: 4px; font-size: 12px; color: var(--muted); }
+/* The row under the head of a person's panel (shell.js PersonPanel): which view is open, and the buttons that change it. */
+.person-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 18px; border-bottom: 1px solid var(--line); flex: none; }
+.person-tools-now { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person-tools-set { display: inline-flex; gap: 4px; } .person-tools .btn[aria-pressed="true"] { border-color: var(--work); color: var(--text); background: var(--card2); }
+.person-tools ~ .talk-box[hidden] { display: none; }
+@media (max-width: 760px) {
+  .person-tools { padding: 8px 12px; } .person-tools .btn { min-height: var(--tap); min-width: var(--tap); }
+}
 /* 回報 (reports.js): the list of how the routines' runs ended. A line is a button as wide as its column; what can be pressed is 44px tall at least. The frame names the part already (the right column's 回報, a phone's title): the list's own name is not shown a second time, and its head only while something is not read. */
 .reports { display: flex; flex-direction: column; min-width: 0; }
 .report-head { min-height: var(--tap); } .report-head .report-new { color: var(--work); letter-spacing: 0; }

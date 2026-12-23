@@ -535,3 +535,48 @@ test("no screen yet, none at all, not read, not signed in: each said in Chinese 
   for (const rule of mine.split("\n").slice(1).filter(Boolean)) for (const sel of rule.split(/\}\s*/).filter(Boolean)) assert.match(sel.trim(), /^\.term-read/, sel);
   assert.match(mine, /\.term-read \.sc\.way > summary \{[^}]*min-height: var\(--tap\);/);
 });
+
+// ---- the panel in the page's frame (shell.js), tried by the address until all of it is written again ----
+// @ts-ignore a page module, plain JavaScript
+import { Shell, TALK, TERMINAL, VIEWS as VIEWS_ROW, TALK_NOW, READ_NOW } from "../src/hub/web/shell.js";
+// @ts-ignore a page module, plain JavaScript
+import { VIEWS } from "../src/hub/web/views.js";
+// @ts-ignore a page module, plain JavaScript
+import { NOTHING } from "../src/hub/web/office.js";
+// @ts-ignore a page module, plain JavaScript
+import { MOVED } from "../src/hub/web/place.js";
+
+test("in the frame: without `panel` a person's panel is as it was; with it, the head, a row that says the view and changes it, and the terminal where the conversation is, which stays on the page out of sight", () => {
+  assert.ok(!MOVED.includes("person"), "not a switch yet: tried by the address");
+  const on = { go() {}, reload() {}, ask() {}, cancel() {}, toNew() {}, toOld() {}, retry() {}, person() {}, closePerson() {} };
+  const who = { id: "sora", name: "Sora", platform: "claude" }, at = new Date(2027, 0, 15, 9, 5).getTime();
+  const frame = (panel: object | null, phone = false) => renderToStaticMarkup(html`<${Shell} tab="board" at="" wide=${!phone} phone=${phone} office=${{ ...NOTHING, state: {}, lastOk: at }} person=${who} now=${at} two=${{ page: "old", asking: false, busy: null, cannot: null }} on=${on} views=${VIEWS} panel=${panel} />` as any);
+  const focus = (m: string) => /<section class="col focus[^"]*" aria-label="詳情">([\s\S]*?)<\/section>/.exec(m)![1];
+  const was = focus(frame(null));
+  assert.match(was, /^<div class="who-head plain"><div class="nm"><span>Sora<\/span><\/div><button type="button" class="btn sm">關閉<\/button><\/div>\s*<div class="talk-box"><div class="talk" role="log" aria-label="Sora 的對話">/);
+  assert.doesNotMatch(was, /person-head|person-tools|term-read|hidden/);
+  assert.equal(focus(frame(undefined as any)), was, "nothing given is the same as null");
+
+  const pick = (label: string, is: boolean) => `<button type="button" class="btn sm" aria-pressed="${is}">${label}</button>`;
+  const panel = { view: "talk", raw: false, setView() {}, setRaw() {}, say() {} };
+  const talk = focus(frame(panel));
+  assert.match(talk, /^<div class="who-head person-head" data-id="sora">/);
+  assert.ok(talk.includes(`<div class="person-tools" role="group" aria-label="${VIEWS_ROW}"><span class="person-tools-now">${TALK_NOW}</span><span class="person-tools-set">${pick(TALK, true)}${pick(TERMINAL, false)}</span></div>`), talk);
+  assert.match(talk, /<div class="talk-box"><div class="talk" role="log" aria-label="Sora 的對話">/);
+  assert.doesNotMatch(talk, /term-read|即時/);
+  assert.equal((talk.match(/<textarea /g) ?? []).length, 1, "the box that speaks to them");
+
+  const read = focus(frame({ ...panel, view: "read" }));
+  assert.ok(read.includes(`<span class="person-tools-now">${READ_NOW}</span><span class="person-tools-set" role="group" aria-label="${READ_NOW}">${pick("整理過", true)}${pick("原樣", false)}</span><span class="person-tools-set">${pick(TALK, false)}${pick(TERMINAL, true)}</span>`), read);
+  assert.match(read, /<div class="term-read tidy" role="group" aria-label="Sora 的終端機"><div class="term-read-body" tabindex="0"><div class="term-read-none">讀取中…<\/div><\/div><\/div>\s*<div class="talk-box" hidden=""><div class="talk" role="log" aria-label="Sora 的對話">/);
+  assert.equal((read.match(/<textarea /g) ?? []).length, 1, "the box that speaks to them is there under the terminal too");
+  assert.doesNotMatch(read, /即時/, "no live terminal yet");
+  assert.match(focus(frame({ ...panel, view: "read", raw: true })), new RegExp(`${pick("整理過", false)}${pick("原樣", true)}</span>[\\s\\S]*<div class="term-read raw"`));
+  // A phone: the same panel, in the column that comes over the page.
+  assert.match(frame(panel, true), /<section class="col focus open" aria-label="詳情"><div class="who-head person-head" data-id="sora">/);
+  // The row's rules: its own, before the reports', and a finger's height on a phone.
+  const from = CSS.indexOf("/* The row under the head of a person's panel"), mine = CSS.slice(from, CSS.indexOf("\n/* ", from + 1));
+  assert.ok(from > 0 && from < CSS.indexOf("/* 回報 (reports.js)"));
+  for (const sel of mine.match(/^\s*\.[^{]+\{/gm) ?? []) assert.match(sel.trim(), /^\.person-tools/, sel);
+  assert.match(mine, /@media \(max-width: 760px\) \{\n  [^\n]*\.person-tools \.btn \{ min-height: var\(--tap\); min-width: var\(--tap\); \}/);
+});

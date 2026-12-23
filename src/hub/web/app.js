@@ -1,6 +1,7 @@
 // The page: the frame (shell.js) given what the browser knows (the address, the width, the clock), the
 // office as the hub tells it (office.js), and which page /app is with the two presses that change it.
 import { html, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "./lib.js";
+import { firstView } from "./term-model.js";
 import { buildBoard } from "../ui/board-model.js";
 import { Shell } from "./shell.js";
 import { useOffice } from "./office.js";
@@ -66,6 +67,10 @@ export function App({ office, views }) {
   const read = useOffice(office), [who, setWho] = useState(null), [mark, setMark] = useState(null);
   // The report that is opened, by its id: in the column a person's panel opens in, so one of the two at a time.
   const [report, setReport] = useState(null);
+  // A person's panel with its head and its terminal, tried by the address (?person=1) until all of it is written again: which view
+  // is open is kept here with who is open; another person begins at the view a panel opens in (no live terminal yet: it is only read).
+  const tried = useMemo(() => new URLSearchParams(location.search).get("person") === "1", []), [view, setView] = useState("talk"), [raw, setRaw] = useState(false);
+  const say = useCallback(() => document.querySelector(".col.focus .say textarea")?.focus(), []);
   const [two, twoOn] = useTwo(read.signIn);
   // The board of what the hub said, as the old page makes it.
   const board = useMemo(() => (read.state ? onTheFloor(buildBoard({ state: read.state, needs: read.needs })) : null), [read.state, read.needs]);
@@ -77,6 +82,7 @@ export function App({ office, views }) {
     if (!people.some((m) => m.id === found.employeeId)) return false;
     setReport(null);
     setWho(found.employeeId);
+    setView("talk");
     setMark({ who: found.employeeId, item: found.item });
     return true;
   };
@@ -88,6 +94,6 @@ export function App({ office, views }) {
     return null;
   }), []);
   const openReport = useCallback((r) => { setWho(null); setMark(null); setReport(r.id); }, []), reports = useCallback(() => void office.load(["reports"]), [office]);
-  const on = { ...twoOn, toNeed, needs: () => void office.load(["needs"]), reports, go: (tab) => { setWho(null); setMark(null); setReport(null); go(tab); }, reload, retry: () => void office.retry(), person: (m) => { setReport(null); setWho(m.id); setMark(null); }, closePerson: () => { setWho(null); setMark(null); }, report: openReport, closeReport, jump };
-  return html`<${Shell} tab=${tabOf(at)} at=${at} wide=${wide} phone=${phone} office=${read} board=${board} person=${person} report=${report} mark=${mark} now=${useNow()} two=${two} on=${on} views=${views} />`;
+  const on = { ...twoOn, toNeed, needs: () => void office.load(["needs"]), reports, go: (tab) => { setWho(null); setMark(null); setReport(null); go(tab); }, reload, retry: () => void office.retry(), person: (m) => { setReport(null); if (m.id !== who) setView(firstView({ phone, canLive: false })); setWho(m.id); setMark(null); }, closePerson: () => { setWho(null); setMark(null); }, report: openReport, closeReport, jump };
+  return html`<${Shell} tab=${tabOf(at)} at=${at} wide=${wide} phone=${phone} office=${read} board=${board} person=${person} report=${report} mark=${mark} now=${useNow()} two=${two} on=${on} views=${views} panel=${tried ? { view, raw, setView, setRaw, say } : null} />`;
 }
