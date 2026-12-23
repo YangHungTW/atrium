@@ -11,6 +11,8 @@ import { FileTray, ATTACH, STILL_UP, NOT_UP, acceptOf, carried } from "./front-f
 import { enterToSend } from "../ui/dom.js";
 
 export const ASK = "交辦", ASK_HINT = "說一件要做的事…", TO = "交給", DESK = "前台（自動分派）", KEYS = "↵ 送出 · ⇧↵ 換行";
+/** Over the box while what is written replies to something: which message (its first line) and whom the reply goes to; and the way out of it. */
+export const replyingText = (r) => `正在回：${r.line}・給 ${r.name}`, NO_REPLY = "取消回覆對象";
 /** How much of a thing asked is shown while it waits (characters). */
 const SHOWN = 4_000;
 const count = (n) => Number(n).toLocaleString("en-US");
@@ -37,8 +39,10 @@ export function AskedRows({ rows = [], on = {} }) {
  * keepDraft(text, office) }. `give`: a ref the box puts { put(text, office, files) } in, by which what was not sent is given back to it.
  * `files`: the files of the box (front-files.js's Files; without one nothing can be attached), and `rules`: what the office takes
  * (hub.uploads of GET /api/state). With files, on.send is given them too: on.send(text, office, { files: [{ id, name, size }] }).
+ * `reply`: what is written replies to ({ line, name }; null: nothing). Then a line over the box says so, × (on.unreply()) ends it,
+ * and 交給 is not chosen: it shows whom the reply goes to. The button's name stays 交辦. `give` has { focus() } too.
  */
-export function FrontBox({ offices = [], on = {}, give, files = null, rules = null }) {
+export function FrontBox({ offices = [], on = {}, give, files = null, rules = null, reply = null }) {
   const box = useRef(null), doing = useRef(null), picker = useRef(null), names = givenTo(offices).map((o) => o.name);
   // What is said over the box: why a file is not taken, or why nothing was sent. It goes with the next thing done.
   const [note, setNote] = useState(null), [dropping, setDropping] = useState(false), now = useRef(null);
@@ -67,7 +71,7 @@ export function FrontBox({ offices = [], on = {}, give, files = null, rules = nu
     // What was half written is put back; then Enter as on the old page.
     el.value = on.draft?.()?.text ?? "";
     enterToSend(el, () => doing.current(), { touch: touchy });
-    if (give) give.current = { put: (text, office = "", back = []) => { el.value = el.value.trim() && text ? `${el.value}\n${text}` : el.value.trim() ? el.value : text; setWant(office); on.keepDraft?.(el.value, office); now.current.files?.restore(back); el.focus(); } };
+    if (give) give.current = { put: (text, office = "", back = []) => { el.value = el.value.trim() && text ? `${el.value}\n${text}` : el.value.trim() ? el.value : text; setWant(office); on.keepDraft?.(el.value, office); now.current.files?.restore(back); el.focus(); }, focus: () => el.focus() };
     return () => { if (give) give.current = null; };
   }, []);
   const has = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
@@ -77,6 +81,7 @@ export function FrontBox({ offices = [], on = {}, give, files = null, rules = nu
       onDrop=${files ? (e) => { if (!has(e)) return; e.preventDefault(); setDropping(false); add(carried(e.dataTransfer)); } : null}>
     ${note ? html`<div class="fbox-note" role="alert">${note}</div>` : null}
     ${files ? html`<${FileTray} files=${files} />` : null}
+    ${reply ? html`<div class="fbox-reply"><span role="status">${replyingText(reply)}</span><button type="button" class="btn" aria-label=${NO_REPLY} title=${NO_REPLY} onClick=${() => { on.unreply?.(); box.current?.focus(); }}>×</button></div>` : null}
     <div class="fbox-row">
       ${files ? html`<button type="button" class="btn fbox-clip" aria-label=${ATTACH} title=${ATTACH} onClick=${() => { const el = picker.current; const accept = acceptOf(now.current.rules); if (accept) el.accept = accept; el.click(); }}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8" /></svg>
@@ -86,9 +91,10 @@ export function FrontBox({ offices = [], on = {}, give, files = null, rules = nu
       <button type="button" class="btn primary" onClick=${send}>${ASK}</button>
     </div>
     <div class="fbox-foot">
-      <label>${TO}<select value=${to} onChange=${(e) => { setWant(e.currentTarget.value); on.keepDraft?.(box.current?.value ?? "", e.currentTarget.value); }}>
+      <label>${TO}${reply ? html`<select key="reply" disabled value="reply"><option value="reply">${reply.name}</option></select>`
+      : html`<select key="to" value=${to} onChange=${(e) => { setWant(e.currentTarget.value); on.keepDraft?.(box.current?.value ?? "", e.currentTarget.value); }}>
         <option value="">${DESK}</option>${names.map((n) => html`<option key=${n} value=${n}>${n}</option>`)}
-      </select></label>
+      </select>`}</label>
       <span class="fbox-keys" aria-hidden="true">${KEYS}</span>
     </div>
   </div>`;

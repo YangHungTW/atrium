@@ -1357,3 +1357,144 @@ test("a thing said that waits its turn: 排隊中, why (who has it is busy), and
   const kept = keptFor();
   assert.ok(!frontOf({ state: state([]), lastOk: 1 }, { kept }).includes("沒送出"));
 });
+
+// ---- replying to one answer ("reply" in MOVED): the button under it, the line over the box, and what the store keeps and sends ----
+const { replyText, replyTo, REPLY } = await import("../src/hub/web/front-item.js");
+const { replyingText, NO_REPLY } = await import("../src/hub/web/front-box.js");
+const { replyOf, firstLine, REPLY_LINE, REPLY_GONE, FRONT_DRAFT: DRAFT_AT, whyNotAsked: whyNot2 } = await import("../src/hub/web/front-store.js");
+const { leadsOf } = await import("../src/hub/web/front.js");
+
+test("reply: a switch of its own, on a line of its own after the others, with its name in the page's own words", async () => {
+  const { PARTS } = await import("../src/hub/web/place.js");
+  assert.equal(MOVED.at(-1), "reply");
+  assert.equal((PARTS as any).reply, "回覆對象");
+  const src = readFileSync(new URL("../src/hub/web/place.js", import.meta.url), "utf8");
+  assert.equal(src.split("\n").filter((l) => l === 'MOVED.push("reply");').length, 1, "one line, alone");
+  assert.ok(!/export const MOVED = \[[^\]]*reply/.test(src), "not in the line the earlier tests change to the letter");
+});
+
+test("the first line of what is replied to: the first that has anything on it, as written, 40 characters at most; the samples come through to the letter", () => {
+  assert.equal(REPLY_LINE, 40);
+  assert.equal(firstLine(LINES), "第一行");
+  // The sample in square brackets is longer than 40: its first 40 characters, to the letter, and …
+  assert.ok([...SQUARE].length > 40);
+  assert.equal(firstLine(`\n\n  ${SQUARE}  \n第二行`), `${SQUARE.slice(0, 40)}…`);
+  assert.equal(firstLine("[x](y) 和 [[雙層]]"), "[x](y) 和 [[雙層]]");
+  assert.equal(firstLine(ANGLE), ANGLE);
+  assert.equal(firstLine(LONG), `${"長".repeat(40)}…`);
+  assert.equal(firstLine("字".repeat(40)), "字".repeat(40));
+  for (const none of ["", "\n \n", null, undefined]) assert.equal(firstLine(none), "");
+  assert.equal(replyingText({ line: SQUARE, name: "Kai" }), `正在回：${SQUARE}・給 Kai`);
+  assert.equal(NO_REPLY, "取消回覆對象");
+});
+
+test("回覆 under every answer when the rows are given the way to reply, and under nothing else; an answer the desk passed on names the lead; without the way, no button at all", () => {
+  const s = busy();
+  (s.tasks as any[]).find((t) => t.id === "f2").report = { relayOf: "lead" };
+  const talk = talkOf(s, { open: new Set(["q1"]) }), leads = leadsOf(s.tasks);
+  assert.equal(leads.get("lead"), "Kai");
+  const on = { reply: () => {} };
+  const rows = drawnRows(view(talk.rows, { on, leads }));
+  const answers = talk.rows.filter((p: any) => p.kind === "answer").length;
+  assert.ok(answers >= 3);
+  assert.equal(rows.filter((r) => r.includes('class="btn sm reply-to"')).length, answers);
+  for (const r of rows) assert.equal(r.includes("reply-to"), /aria-label="[^"]* 的回答"/.test(r), r.slice(0, 80));
+  // The button is the last thing of the answer, and named as the old page names it.
+  const relayed = rows.find((r) => r.includes("修好了，到待辦合併"))!, plain = rows.find((r) => r.includes("另一件好了"))!;
+  assert.ok(relayed.endsWith('<button type="button" class="btn sm reply-to">回覆 Kai</button></div></article>'), relayed.slice(-120));
+  assert.ok(plain.endsWith('<button type="button" class="btn sm reply-to">回覆</button></div></article>'), plain.slice(-120));
+  assert.deepEqual([REPLY, replyText(null), replyText("Kai")], ["回覆", "回覆", "回覆 Kai"]);
+  // Without the way (no "reply" in MOVED): to the letter what it was before.
+  const none = view(talk.rows, { leads });
+  assert.ok(!none.includes("reply-to") && !none.includes("回覆"));
+  assert.equal(view(talk.rows, { on, leads }).replace(/<button type="button" class="btn sm reply-to">回覆(?: Kai)?<\/button>/g, ""), none);
+  // What a press keeps: the office's id of the answer, its first line, and whom the reply goes to.
+  const p = talk.rows.find((x: any) => x.key === "answer:f2");
+  assert.deepEqual(replyTo(p, "Kai"), { task: "f2", line: "修好了，到待辦合併", name: "Kai" });
+  assert.deepEqual(replyTo(p), { task: "f2", line: "修好了，到待辦合併", name: "Dana" });
+  assert.deepEqual(replyTo({ ...p, t: { ...p.t, summary: "", status: "failed" } }), { task: "f2", line: "沒有做完", name: "Dana" });
+  // A row is drawn again when the lead it names is another, and not otherwise.
+  const props = rowProps(p, { ...NOBODY, on, leads });
+  assert.equal((props as any).lead, "Kai");
+  assert.ok(sameRow(props, rowProps(p, { ...NOBODY, on, leads })));
+  assert.ok(!sameRow(props, rowProps(p, { ...NOBODY, on, leads: new Map([["lead", "Bo"]]) })));
+  assert.ok(!sameRow(props, rowProps(p, { ...NOBODY, on })));
+});
+
+test("the answer being replied to is never folded into 更早的 N 則進度", () => {
+  const s = busy(), folded = talkOf(s).rows.map((p: any) => p.key);
+  assert.ok(!folded.includes("answer:f1"), "folded, as it is");
+  const kept = talkOf(s, { keep: (p: any) => p.kind === "answer" && p.t?.id === "f1" }).rows.map((p: any) => p.key);
+  assert.ok(kept.includes("answer:f1"));
+});
+
+test("the box while replying: a line over it says which message and to whom, × is named 取消回覆對象, 交給 shows who gets it and cannot be chosen, the button is still 交辦; the samples are text", () => {
+  const offices = [{ id: "main", name: "Main" }, { id: "shop", name: "店" }];
+  const plain = drawn(FrontBox, { offices, on: {} });
+  assert.ok(!plain.includes("fbox-reply") && !plain.includes("正在回") && !plain.includes("disabled"));
+  for (const line of [firstLine(LINES), firstLine(SQUARE), firstLine(ANGLE), firstLine(LONG)]) {
+    const box = drawn(FrontBox, { offices, on: {}, reply: { task: "f2", line, name: "Kai" } });
+    const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    assert.ok(box.includes(`<div class="fbox-reply"><span role="status">正在回：${esc(line)}・給 Kai</span><button type="button" class="btn" aria-label="取消回覆對象" title="取消回覆對象">×</button></div>`), box);
+    assert.ok(box.includes('<select disabled=""><option value="reply" selected="">Kai</option></select>'), box);
+    assert.ok(!box.includes("前台（自動分派）"));
+    assert.ok(box.includes('<button type="button" class="btn primary">交辦</button>'));
+    assert.ok(!/<(b|img)[ >]/.test(box), "nothing written becomes an element");
+  }
+});
+
+test("the store: what is replied to is kept with the draft and is there again; sent as replyTo and to no office by name; × sends none; not taken because the message is gone says so, and taken back it replies to it still", async () => {
+  const win = askWindow((n) => (n === 2 ? { status: 400, body: { error: "no message gone-1 to reply to" } } : { status: 200, body: { id: `t${n}` } }));
+  const store = new FrontStore(win as any);
+  assert.equal(store.draftReply(), null);
+  store.keepDraft("寫到一半", "店");
+  store.keepReply({ task: "f2", line: firstLine(SQUARE), name: "Kai" });
+  assert.deepEqual(JSON.parse(win.kept.get(DRAFT_AT)!), { text: "寫到一半", office: "店", reply: { task: "f2", line: `${SQUARE.slice(0, 40)}…`, name: "Kai" } });
+  // Another page of the same tab (loaded again) has it.
+  const again = new FrontStore(win as any);
+  assert.deepEqual(again.draftReply(), { task: "f2", line: `${SQUARE.slice(0, 40)}…`, name: "Kai" });
+  assert.deepEqual(again.draft(), { text: "寫到一半", office: "店" });
+  // Writing on keeps it; only keepReply(null) ends it.
+  store.keepDraft("寫到一半了", "店");
+  assert.equal(store.draftReply()?.task, "f2");
+  // Sent: replyTo with the id alone, and no office.
+  const sent = store.send(`${LINES}\n${ANGLE}`, { office: "店", reply: store.draftReply() });
+  store.keepReply(null);
+  await (sent as any).done;
+  assert.deepEqual(win.calls[0].body, { text: `${LINES}\n${ANGLE}`, replyTo: { task: "f2" } });
+  assert.deepEqual([store.now.rows[0].state, store.now.rows[0].office, store.now.rows[0].reply], ["taken", "", { task: "f2", line: `${SQUARE.slice(0, 40)}…`, name: "Kai" }]);
+  assert.equal(win.kept.get(DRAFT_AT), undefined, "taken: the draft and what it replied to are gone");
+  // The message is not there any more: not sent, and why, with the way on.
+  store.keepReply({ task: "gone-1", line: "不在了的那一則", name: "Dana" });
+  const lost = store.send("再回一次", { reply: store.draftReply() });
+  store.keepReply(null);
+  await (lost as any).done;
+  assert.deepEqual([store.now.rows[1].state, store.now.rows[1].why], ["failed", "那一則已經不在了，沒有送出。按 × 改成新的一件事再送。"]);
+  assert.equal(REPLY_GONE, "那一則已經不在了，沒有送出。按 × 改成新的一件事再送。");
+  assert.equal(whyNot2(400, "no question 12345678 to reply to"), REPLY_GONE);
+  assert.notEqual(whyNot2(400, "no office gone"), REPLY_GONE);
+  // Taken back: the words and what they replied to, in the box again (where × ends it).
+  const back = store.takeBack(store.now.rows[1].key)!;
+  assert.deepEqual(back, { text: "再回一次", office: "", reply: { task: "gone-1", line: "不在了的那一則", name: "Dana" } });
+  assert.equal(store.draftReply()?.task, "gone-1");
+  // ×, then sent: nothing of a reply goes.
+  store.keepReply(null);
+  await (store.send("再回一次", { office: "店", reply: store.draftReply() }) as any).done;
+  assert.deepEqual(win.calls[2].body, { text: "再回一次", office: "店" });
+  // A question is replied to by its own id; what is no reply is none; the same words to another message are another thing sent.
+  assert.deepEqual(replyOf({ question: "q9", line: "問", name: "Kai" }), { question: "q9", line: "問", name: "Kai" });
+  for (const none of [null, undefined, {}, { task: "" }, { task: 7 }, "f2"]) assert.equal(replyOf(none as any), null);
+  const a = store.send("同一句", { reply: { task: "a1", line: "", name: "" } }), b = store.send("同一句", { reply: { task: "b1", line: "", name: "" } }), c = store.send("同一句", { reply: { task: "a1", line: "", name: "" } });
+  assert.notEqual((a as any).key, (b as any).key);
+  assert.equal((a as any).key, (c as any).key, "pressed twice while on its way: sent once");
+  await Promise.all([(a as any).done, (b as any).done]);
+  assert.deepEqual(win.calls.slice(3).map((x) => x.body.replyTo), [{ task: "a1" }, { task: "b1" }]);
+});
+
+test("what was just said in reply, while it is on its way: to whom the reply goes, and the line it replies to over the words", () => {
+  const row = { key: "asked-1", text: "好，就這樣", office: "", state: "sending", reply: { task: "f2", line: ANGLE, name: "Kai" } };
+  const got = drawn(SaidRows, { rows: [row], on: {}, now: 0 });
+  assert.ok(got.includes('<div class="who">你 → Kai · '), got);
+  assert.ok(got.includes(`<div class="quoted">${ANGLE.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div><div class="tx">好，就這樣</div>`), got);
+  assert.ok(!drawn(SaidRows, { rows: [{ ...row, reply: undefined }], on: {}, now: 0 }).includes("quoted"));
+});

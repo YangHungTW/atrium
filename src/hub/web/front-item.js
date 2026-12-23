@@ -11,7 +11,7 @@
 // are need-store.js's, one record for the two of them. The box's content is the browser's, never React's.
 import { html, memo, useEffect, useRef, useSyncExternalStore } from "./lib.js";
 import { sentStateOf } from "./front-model.js";
-import { ASKED_STATE, isLate } from "./front-store.js";
+import { ASKED_STATE, isLate, firstLine } from "./front-store.js";
 import { Md, Answer } from "./md.js";
 import { SentFiles, DocCards } from "./front-files.js";
 import { faceUrl } from "./person.js";
@@ -38,11 +38,17 @@ export const earlierText = (n, open) => (open ? `收起更早的 ${n} 則進度`
 /** What stands where an answer has no words. */
 export const noAnswer = (t) => (t.status === "failed" ? "沒有做完" : "結束了，沒有留下回報");
 
+/** The button under an answer that replies to it: the old page's own names. An answer the front desk passed on names the lead who gave it, to whom the office sends the reply. */
+export const REPLY = "回覆", replyText = (lead) => (lead ? `${REPLY} ${lead}` : REPLY);
+/** What a reply to an answer is kept as (front-store.js's replyOf): the office's id of it, its first line, and whom the reply goes to. */
+export const replyTo = (p, lead = null) => ({ task: p.t.id, line: firstLine(p.t.summary || noAnswer(p.t)), name: lead || p.name });
+
 /**
  * `p`: the row. `face`: { seed, state } of whoever it is of (null: none is drawn), `here`: they are on the floor, so
- * their conversation can be opened. `on`: { person(id), fold(of, open) }, the same object from one drawing to the next.
+ * their conversation can be opened. `on`: { person(id), fold(of, open), reply(what) }, the same object from one drawing to the next:
+ * with on.reply an answer has 回覆 under it. `lead`: the name of the lead whose answer the front desk passed on in this one.
  */
-function Row({ p, face = null, here = false, on = {} }) {
+function Row({ p, face = null, here = false, on = {}, lead = null }) {
   // The row that folds is of no one: it has no task.
   const t = p.t, who = face ? html`<${Face} id=${t.assigneeId} seed=${face.seed} state=${face.state} />` : null;
   if (p.kind === "asked") {
@@ -62,6 +68,7 @@ function Row({ p, face = null, here = false, on = {} }) {
     <div class="who"><span class="nm">${p.name}</span><${When} at=${p.at} /></div>
     ${t.summary ? html`<${Answer} text=${t.summary} report=${t.report} />` : html`<div class="none">${noAnswer(t)}</div>`}
     <${DocCards} docs=${t.report?.docs} />
+    ${on.reply ? html`<button type="button" class="btn sm reply-to" onClick=${() => on.reply(replyTo(p, lead))}>${replyText(lead)}</button>` : null}
   </div></article>`;
   if (p.kind === "relayed") return html`<details class="fi passed relayed"><summary>${p.name} 回報了，前台整理給你 · 看原文</summary><div class="bub"><${Answer} text=${t.summary ?? ""} report=${t.report} /></div></details>`;
   if (p.kind === "going") return html`<div class="fi">${who}<button type="button" class="bub going" disabled=${!here} onClick=${() => on.person?.(t.assigneeId)}>
@@ -80,7 +87,7 @@ function drawnOf(p) {
 }
 /** Drawn again only when what it shows is other than it was: every other row's nodes stay as they are. */
 export function sameRow(a, b) {
-  if (a.on !== b.on || a.here !== b.here || a.face?.seed !== b.face?.seed || a.face?.state !== b.face?.state) return false;
+  if (a.on !== b.on || a.here !== b.here || (a.lead ?? null) !== (b.lead ?? null) || a.face?.seed !== b.face?.seed || a.face?.state !== b.face?.state) return false;
   if (a.p === b.p) return true;
   const x = drawnOf(a.p), y = drawnOf(b.p);
   return x.every((v, i) => v === y[i]);
@@ -154,7 +161,8 @@ export function SaidRows({ rows = [], on = {}, now = 0 }) {
   return rows.map((r) => {
     const late = isLate(r, now);
     return html`<article key=${r.key} class=${`fi me pending s-${r.state}`} aria-label=${JUST_SAID} data-said=${r.key}><div class="bub">
-      <div class="who">你 → ${r.office || "前台"} · <span class=${`chip${r.state === "failed" ? " bad" : ""}`} role="status">${ASKED_STATE[r.state] ?? r.state}</span></div>
+      <div class="who">你 → ${r.reply?.name || r.office || "前台"} · <span class=${`chip${r.state === "failed" ? " bad" : ""}`} role="status">${ASKED_STATE[r.state] ?? r.state}</span></div>
+      ${r.reply?.line ? html`<div class="quoted">${r.reply.line}</div>` : null}
       ${r.text ? html`<div class="tx">${r.text}</div>` : null}
       ${r.files?.length ? html`<div class="asked-files">附了 ${r.files.length} 個檔案：${r.files.map((f) => f.name).join("、")}</div>` : null}
       ${late ? html`<div class="say" role="status">${LATE}</div><div class="asked-acts"><button type="button" class="btn sm" onClick=${() => on.reload?.()}>${RELOAD}</button></div>` : null}

@@ -144,7 +144,7 @@ test("what the hub says changed is what the page draws: another state, another b
 });
 
 test("in the frame: 工作中 is written again, with how many work and the platforms beside its title; a person pressed opens their conversation in the middle", () => {
-  assert.deepEqual(MOVED, ["board", "talk", "say", "cards", "links", "needs", "states", "gates", "chat", "reports", "fresh"]);
+  assert.deepEqual(MOVED, ["board", "talk", "say", "cards", "links", "needs", "states", "gates", "chat", "reports", "fresh", "reply"]);
   assert.equal(VIEWS.board, Board);
   const two = { page: "old", asking: false, busy: null, cannot: null }, on = { go() {}, reload() {}, ask() {}, cancel() {}, toNew() {}, toOld() {}, person() {}, closePerson() {} };
   const b = boardOf(HUB), shell = (props: object) => markup(html`<${Shell} tab="board" at="" wide=${true} phone=${false} office=${office(HUB, { needs: [{ id: "n1" }] })} board=${b} now=${NOW} two=${two} on=${on} views=${VIEWS} ...${props} />`);
@@ -186,7 +186,7 @@ test("in the frame: 工作中 is written again, with how many work and the platf
   assert.match(narrow, /<section class="col focus open" aria-label="詳情"><div class="who-head plain"><div class="nm"><span>Mio<\/span>/);
   assert.match(shell({ wide: false }), /<div class="scrim"><\/div>.*<section class="col focus" aria-label="詳情"><\/section>/s);
   // What changing /app over says is moved: this tab, and a person's conversation.
-  assert.match(askText(), /^現在只搬了「工作中」、「個人對話」、「對一個人說話」、「訊息卡」、「跳到對方的對話」、「待辦」、「人的狀態」、「放行和合併」、「前台」、「回報」、「有新結果」，其他分頁會請你開舊畫面的那一頁。/);
+  assert.match(askText(), /^現在只搬了「工作中」、「個人對話」、「對一個人說話」、「訊息卡」、「跳到對方的對話」、「待辦」、「人的狀態」、「放行和合併」、「前台」、「回報」、「有新結果」、「回覆對象」，其他分頁會請你開舊畫面的那一頁。/);
 });
 
 test("the board is the shared one's, and the old page's own files are as they were", () => {

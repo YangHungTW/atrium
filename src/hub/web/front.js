@@ -18,7 +18,7 @@ import { FrontBox, ASK } from "./front-box.js";
 import { Files } from "./front-files.js";
 import { storeOf } from "./need-store.js";
 import { Boundary } from "./boundary.js";
-import { oldPage } from "./place.js";
+import { oldPage, MOVED } from "./place.js";
 
 /** The old page's names, which the tests of both pages find these by. */
 export const TALK = "和前台的對話", EARLIER = "更早的對話";
@@ -59,25 +59,30 @@ export function terminalRows(needs, { people, only = null } = {}) {
  * What a row is given besides itself: the face of whoever it is of, and whether they are on the floor.
  * `people`: the board's members by id (a Map); `faces`: the faces the office kept of who left (state.faces).
  */
-export function rowProps(p, { people, faces, on } = {}) {
+export function rowProps(p, { people, faces, on, leads } = {}) {
   const id = p.t?.assigneeId, m = people?.get(id);
   const faced = p.kind === "answer" || p.kind === "going" || p.kind === "question";
-  return { p, on, here: !!m, face: faced ? { seed: m?.seed ?? faces?.[id] ?? id, state: m?.state ?? "idle" } : null };
+  // The desk passing on a team's answer: a reply to it goes to the lead who gave it (the office sends it there), and the button says so.
+  const lead = p.kind === "answer" && p.t?.report?.relayOf ? leads?.get(p.t.report.relayOf) ?? null : null;
+  return { p, on, here: !!m, face: faced ? { seed: m?.seed ?? faces?.[id] ?? id, state: m?.state ?? "idle" } : null, ...(lead ? { lead } : {}) };
 }
+/** Who holds each request, by its id: the name the office kept with it (state.tasks). */
+export const leadsOf = (tasks) => new Map((Array.isArray(tasks) ? tasks : []).filter((t) => t?.assigneeName).map((t) => [t.id, t.assigneeName]));
 
 /**
  * `rows`, `more`: talkOf()'s (front-model.js). `on`: { person(id), fold(of, open), earlier() }, the same object from one
  * drawing to the next (a row is drawn again when it is another). `people`, `faces`: see rowProps.
  * `store`: need-store.js's, which a question is answered through (without one it is only read).
  * `tail`: what stands after the rows (what was asked and is not in the conversation yet); `waits`: there is some, so the conversation is not empty.
+ * `leads`: leadsOf(state.tasks), by which an answer the desk passed on names the lead a reply to it goes to.
  */
-export function FrontView({ rows = [], more = false, on = {}, people = null, faces = null, store = null, tail = null, waits = false }) {
+export function FrontView({ rows = [], more = false, on = {}, people = null, faces = null, store = null, tail = null, waits = false, leads = null }) {
   const drawn = rows.filter((p) => DRAWN.has(p.kind));
   return html`<div class="front" role="group" aria-label=${TALK}>
     ${more ? html`<button type="button" class="btn sm front-earlier" onClick=${on.earlier}>${EARLIER}</button>` : null}
     ${drawn.length ? drawn.map((p) => (p.kind === "question"
       ? html`<${AskRow} key=${p.key} p=${p} face=${rowProps(p, { people, faces }).face} store=${store} />`
-      : html`<${FrontRow} key=${p.key} ...${rowProps(p, { people, faces, on })} />`)) : waits ? null : html`<div class="front-empty"><b>${EMPTY[0]}</b><span>${EMPTY[1]}</span></div>`}
+      : html`<${FrontRow} key=${p.key} ...${rowProps(p, { people, faces, on, leads })} />`)) : waits ? null : html`<div class="front-empty"><b>${EMPTY[0]}</b><span>${EMPTY[1]}</span></div>`}
     ${tail}
   </div>`;
 }
@@ -151,7 +156,13 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   const change = (patch) => setView((v) => (kept.view = Object.freeze({ ...v, ...(typeof patch === "function" ? patch(v) : patch) })));
   // One office alone, while the office still has it: one that is gone shows all again.
   const only = view.office ? (state?.offices ?? []).find((o) => o.id === view.office) ?? null : null;
-  const talk = useMemo(() => (state ? talkOf(state, { office: only?.id ?? null, shown: view.shown, open: view.open }) : null), [state, only?.id, view.shown, view.open]);
+  // What is being written replies to (front-store.js's replyOf), kept with the draft: there again on a page loaded again. Without "reply" in MOVED, nothing.
+  const can = MOVED.includes("reply"), [reply, setReply] = useState(() => (can ? store.draftReply() : null)), replying = useRef(null);
+  replying.current = reply;
+  const answer = (r) => { store.keepReply(r); setReply(r ? store.draftReply() : null); };
+  // The answer being replied to is never folded into 更早的 N 則進度.
+  const talk = useMemo(() => (state ? talkOf(state, { office: only?.id ?? null, shown: view.shown, open: view.open, keep: (p) => !!reply?.task && p.kind === "answer" && p.t?.id === reply.task }) : null), [state, only?.id, view.shown, view.open, reply?.task]);
+  const leads = useMemo(() => leadsOf(state?.tasks), [state?.tasks]);
   const people = useMemo(() => new Map(everyone(board).map((m) => [m.id, m])), [board]);
   const lines = useMemo(() => nowLines(board, office?.needs ?? []), [board, office?.needs]);
   const rows = useMemo(() => (talk ? [...talk.rows, ...terminalRows(office?.needs, { people, only: only?.name ?? null })] : []), [talk, office?.needs, people, only?.name]);
@@ -165,8 +176,9 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   // wait to be (`wait`): one of those that is not among the rows shown now (one office alone is shown) waits on, and is said again once it is.
   const [news, setNews] = useState(NO_NEWS), note = useRef(null), chose = useRef(null);
   if (!kept.news) kept.news = { known: null, seen: new Set(), wait: new Set() };
-  live.current = { on, change };
+  live.current = { on, change, answer };
   const rowOn = useMemo(() => ({
+    ...(can ? { reply: (what) => { live.current.answer(what); give.current?.focus(); } } : {}),
     person: (id) => live.current.on.person?.({ id }),
     fold: (of, open) => live.current.change((v) => { const next = new Set(v.open); if (open) next.add(of); else next.delete(of); return { open: next }; }),
     earlier: () => live.current.change((v) => { const shown = Math.min(SHOWN_MOST, v.shown + SHOWN_STEP); try { globalThis.sessionStorage?.setItem(FRONT_SHOWN, String(shown)); } catch {} return { shown }; }),
@@ -174,11 +186,13 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     now: (open) => live.current.change({ nowOpen: open }),
   }), []);
   const boxOn = useMemo(() => ({
-    send: (text, to, more = {}) => store.send(text, { office: to, ...more }),
+    // A reply goes with what it replies to, and to no office by name: the office works out who gets it. Once on its way, the next thing written replies to nothing.
+    send: (text, to, more = {}) => { const at = replying.current, r = store.send(text, { office: at ? "" : to, ...(at ? { reply: at } : {}), ...more }); if (r.ok && at) live.current.answer(null); return r; },
+    unreply: () => live.current.answer(null),
     draft: () => store.draft(),
     keepDraft: (text, to) => store.keepDraft(text, to),
     resend: (key) => void store.resend(key),
-    takeBack: (key) => { const was = store.takeBack(key); if (was) give.current?.put(was.text, was.office, was.files); },
+    takeBack: (key) => { const was = store.takeBack(key); if (!was) return; if (can) setReply(store.draftReply()); give.current?.put(was.text, was.office, was.files); },
     reload: () => globalThis.location?.reload?.(),
   }), [store]);
   // While the office has taken something that is not in the conversation yet, the time is looked at again: a minute on, that is said.
@@ -278,7 +292,7 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     ${only ? html`<${OnlyOne} name=${only.name} on=${rowOn} />` : null}
     ${news.length ? html`<div class="front-news-at"><button ref=${note} type="button" class="btn front-news" onClick=${toNews}>${newsText(news.length)}</button></div>` : null}
     <div class="front-scroll" ref=${box} onScroll=${(e) => { const el = e.currentTarget; if (!el.clientHeight) return; if (Math.abs(el.scrollTop - put.current) < 1) setBelow(fromEnd(el) > 1); else took(el, false); sight(); }}>
-      ${state ? html`<${FrontView} rows=${rows} more=${talk.more} on=${rowOn} people=${people} faces=${state.faces} store=${needStore} waits=${asked.rows.length > 0}
+      ${state ? html`<${FrontView} rows=${rows} more=${talk.more} on=${rowOn} people=${people} faces=${state.faces} leads=${leads} store=${needStore} waits=${asked.rows.length > 0}
           tail=${html`<${SaidRows} rows=${asked.rows} on=${boxOn} now=${clock} />`} />`
       : html`<div class="front" role="group" aria-label=${TALK}><div class="talk-note" role="status">${READING}</div></div>`}
     </div>
@@ -286,7 +300,7 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     <${Boundary} what=${`${ASK}框`} at="chat" instead=${(error, again) => html`<${BoxBroke} again=${again} />`}>
       ${cannot ? html`<div class="fbox-why" role="note">${cannot.text}${cannot.link ? html`<a href=${cannot.link[0]}>${cannot.link[1]}</a>` : null}${cannot.then ?? null}</div>` : null}
       ${failed ? html`<div class="fbox-why" role="status">${notSentText(failed)}<button type="button" class="btn sm" onClick=${toEnd}>${GO_SEE}</button></div>` : null}
-      <fieldset class="fbox-set" disabled=${!!cannot}><${FrontBox} offices=${state?.offices ?? []} on=${boxOn} give=${give} files=${kept.files ?? null} rules=${state?.hub?.uploads ?? null} /></fieldset>
+      <fieldset class="fbox-set" disabled=${!!cannot}><${FrontBox} offices=${state?.offices ?? []} on=${boxOn} give=${give} files=${kept.files ?? null} rules=${state?.hub?.uploads ?? null} reply=${reply} /></fieldset>
     <//>
   </div>`;
 }

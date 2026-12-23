@@ -7,7 +7,10 @@
 
 /** How long the office is waited for (ms). */
 export const ASK_WAIT = 20_000;
-/** Where what is being written is kept: { text, office }, and with files put up for it, { files: [{ id, name, size }] } too. */
+/**
+ * Where what is being written is kept: { text, office }, and with files put up for it, { files: [{ id, name, size }] } too;
+ * and what it replies to, when it replies to something: { reply: { task | question, line, name } } (replyOf below).
+ */
 export const FRONT_DRAFT = "atrium.front.draft";
 /** The states of a thing asked, in the user's words. */
 export const ASKED_STATE = { sending: "送出中…", taken: "辦公室收下了", failed: "沒送出" };
@@ -19,13 +22,27 @@ export const isLate = (row, now) => row?.state === "taken" && now - row.at >= TA
 export const notSent = (rows) => (rows ?? []).filter((r) => r.state === "failed").length;
 /** Before anything is asked. */
 export const NOTHING_ASKED = Object.freeze({ rows: Object.freeze([]) });
-const NO_DRAFT = Object.freeze({ text: "", office: "" });
+/** How much of what is replied to is said over the box: its first line, this many characters at most. */
+export const REPLY_LINE = 40;
+/** What is replied to, as it is kept and sent: the office's id of the message (a request, or a question), its first line, and whom the reply goes to. Null: not that. */
+export function replyOf(r) {
+  const at = typeof r?.task === "string" && r.task ? { task: r.task } : typeof r?.question === "string" && r.question ? { question: r.question } : null;
+  return at ? Object.freeze({ ...at, line: String(r.line ?? "").slice(0, REPLY_LINE + 1), name: String(r.name ?? "").slice(0, 80) }) : null;
+}
+/** The first line of a message that has anything on it, as written, cut to REPLY_LINE characters (then it ends in …). */
+export function firstLine(text) {
+  const line = String(text ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "", all = [...line];
+  return all.length > REPLY_LINE ? `${all.slice(0, REPLY_LINE).join("")}…` : line;
+}
+/** Why the office did not take a reply whose message it has no more: said with the way on. */
+export const REPLY_GONE = "那一則已經不在了，沒有送出。按 × 改成新的一件事再送。";
 
 /** Why the office did not take it, in the user's words: by what it answered (instruct() of src/hub/hub.ts, and the server's own refusals). */
 export function whyNotAsked(status, error) {
   const said = String(error ?? "");
   let m;
   if (status === 401) return "這個瀏覽器還沒有登入，所以沒有送出。先登入，再按「重送」。";
+  if (/^no (message|question) .{0,200} to reply to$/s.test(said)) return REPLY_GONE;
   if (status === 413 || /request body exceeds/.test(said)) return "太長了，辦公室沒有收下。分成幾則再送。";
   if (/^no manager hired/.test(said)) return "還沒有前台，也沒有負責人可以接，沒有送出。先請一位，再按「重送」。";
   if (/^which office\?/.test(said)) return "有好幾間辦公室，要先選交給誰，沒有送出。按「放回輸入框」，在「交給」選一間再交辦。";
@@ -53,14 +70,18 @@ export class FrontStore {
     const j = this.#kept();
     return { text: typeof j?.text === "string" ? j.text : "", office: typeof j?.office === "string" ? j.office : "" };
   }
+  /** What is being written replies to, as kept: { task | question, line, name }, or null. */
+  draftReply() { return replyOf(this.#kept()?.reply); }
+  /** Keeps what is being written replies to (null: nothing, a new matter), beside what is written. */
+  keepReply(reply) { const d = this.draft(); this.#keep(d.text, d.office, this.draftFiles(), replyOf(reply)); }
   /** The files put up for what is being written, as kept: [{ id, name, size }]. */
   draftFiles() {
     const files = this.#kept()?.files;
     return (Array.isArray(files) ? files : []).filter((f) => f && typeof f.id === "string" && f.id && typeof f.name === "string").map((f) => ({ id: f.id, name: f.name, size: Number(f.size) || 0 }));
   }
-  #keep(text, office, files) {
+  #keep(text, office, files, reply = this.draftReply()) {
     try {
-      if (text || office || files.length) this.#win.sessionStorage.setItem(FRONT_DRAFT, JSON.stringify({ text: String(text ?? ""), office: String(office ?? ""), ...(files.length ? { files } : {}) }));
+      if (text || office || files.length || reply) this.#win.sessionStorage.setItem(FRONT_DRAFT, JSON.stringify({ text: String(text ?? ""), office: String(office ?? ""), ...(files.length ? { files } : {}), ...(reply ? { reply } : {}) }));
       else this.#win.sessionStorage.removeItem(FRONT_DRAFT);
     } catch {}
   }
@@ -74,29 +95,32 @@ export class FrontStore {
    * already given to the office (or `files`: the same as [{ id, name, size }], kept with the row so that what is not sent can be taken back with them). Answers { ok: true, key, done } once a row is made for it (the sending goes on behind;
    * `done` ends when the office has answered), or { ok: false, why } when nothing was sent: nothing written.
    * The very same thing asked while it is still on its way is that one, not another: pressed twice, it is sent once.
+   * `reply`: what it replies to (replyOf): sent as replyTo, and the office works out from that message who gets it (no office is named).
    */
-  send(text, { office = "", attachmentIds = null, files: given = [] } = {}) {
+  send(text, { office = "", attachmentIds = null, files: given = [], reply: at = null } = {}) {
     // As written, line ends and all, less the white space around it: what is nothing but white space is nothing.
-    const said = String(text ?? "").trim(), to = String(office ?? ""), files = [...(attachmentIds ?? given.map((f) => f.id))];
+    const reply = replyOf(at), mark = reply ? reply.task ?? `q ${reply.question}` : "";
+    const said = String(text ?? "").trim(), to = reply ? "" : String(office ?? ""), files = [...(attachmentIds ?? given.map((f) => f.id))];
     if (!said && !files.length) return { ok: false, why: "" };
-    const going = this.#now.rows.find((r) => r.state === "sending" && r.text === said && r.office === to && r.attachmentIds.join("\n") === files.join("\n"));
+    const going = this.#now.rows.find((r) => r.state === "sending" && r.text === said && r.office === to && r.attachmentIds.join("\n") === files.join("\n") && (r.reply ? r.reply.task ?? `q ${r.reply.question}` : "") === mark);
     if (going) return { ok: true, key: going.key, done: going.done };
     const key = `asked-${++this.#n}`;
     // Kept as the draft until the office has taken it: a page loaded again meanwhile still has the words.
     this.keepDraft(said, to);
-    const row = { key, text: said, office: to, attachmentIds: Object.freeze(files), files: Object.freeze(given.map(({ id, name, size }) => ({ id, name, size }))), state: "sending", id: null, why: null, signIn: false, unsure: false, at: this.#clock(), done: null };
+    const row = { key, text: said, office: to, attachmentIds: Object.freeze(files), files: Object.freeze(given.map(({ id, name, size }) => ({ id, name, size }))), state: "sending", id: null, why: null, signIn: false, unsure: false, at: this.#clock(), done: null, ...(reply ? { reply } : {}) };
     this.#put([...this.#now.rows, row]);
     const done = this.#post(key, row);
     this.#row(key, { done });
     return { ok: true, key, done };
   }
 
-  async #post(key, { text, office, attachmentIds }) {
+  async #post(key, { text, office, attachmentIds, reply }) {
     const fail = (why, more = {}) => this.#row(key, { state: "failed", why, signIn: false, unsure: false, done: null, ...more });
     let r;
     try {
       const signal = (this.#win.AbortSignal ?? globalThis.AbortSignal)?.timeout?.(ASK_WAIT);
-      const body = { text, ...(office ? { office } : {}), ...(attachmentIds.length ? { attachmentIds } : {}) };
+      const replyTo = reply ? (reply.task ? { task: reply.task } : { question: reply.question }) : null;
+      const body = { text, ...(office ? { office } : {}), ...(attachmentIds.length ? { attachmentIds } : {}), ...(replyTo ? { replyTo } : {}) };
       r = await this.#win.fetch("/api/instruct", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
     } catch (e) {
       // No answer in time: the office may have taken it all the same. It is not sent again by itself: the conversation says whether it was.
@@ -131,6 +155,7 @@ export class FrontStore {
     if (row?.state !== "failed") return undefined;
     this.#put(this.#now.rows.filter((r) => r.key !== key));
     this.keepDraft(row.text, row.office);
-    return { text: row.text, office: row.office, ...(row.files?.length ? { files: [...row.files] } : {}) };
+    if (row.reply) this.keepReply(row.reply);
+    return { text: row.text, office: row.office, ...(row.files?.length ? { files: [...row.files] } : {}), ...(row.reply ? { reply: row.reply } : {}) };
   }
 }

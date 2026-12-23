@@ -603,7 +603,8 @@ for (const [width, height, phone] of WIDTHS) {
       m = await settled(page, (x) => atSaid(x, "緊鄰的第二句"), "rests at the second");
       assert.ok(Math.abs(under(m) - 8) <= 1, `8px under the top: ${JSON.stringify(m)}`);
       // The two are close: only the first one's one-line answer stands between them, not a view of talk. The first is over the list's top (cut by it, or out of sight), nowhere in the view under the second.
-      assert.ok(m.said![0] - m.before![1] < 120, `the two are close: ${JSON.stringify(m)}`);
+      // (With "reply" in MOVED that answer has 回覆 under it, a finger high: 44px and the 4px before it more than the 120 it was within.)
+      assert.ok(m.said![0] - m.before![1] < (MOVED.includes("reply") ? 168 : 120), `the two are close: ${JSON.stringify(m)}`);
       assert.ok(m.before![1] <= m.said![0] && m.before![0] < m.list[0], `the first is over the top: ${JSON.stringify(m)}`);
       assert.ok(m.latest, "最新 is there");
       numbers.two = [under(m), m.fromEnd];
