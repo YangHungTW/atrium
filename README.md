@@ -73,8 +73,10 @@ There is one file for each part of the page:
 | `e2e-app2` | the page written again in React (`/app2`): its frame, changing `/app` over and back, what stands when it fails, and 工作中 beside the old page's while the hub changes |
 | `e2e-talk` | `/app2` only: a person's whole conversation from a made-up record, kept up to date with nothing drawn again; no record, a broken part, a slow load, a browser not signed in |
 | `e2e-say` | saying something to a person from their panel, on both pages: sent once, an input method, a phone; and on `/app2` what became of what was said, what is half written, why it was not sent, the box broken, a colleague offline |
-| `web-front` | not a browser's: the front desk's conversation on `/app2`, drawn in node and pressed through its stores with a window of the test's own. How the conversation is read (row for row as the old page reads it), an answer's Markdown (element for element as the old page's, and nothing written becomes an element), every kind of row, 現況, a question's card and a terminal's choices, the box and what became of what was asked, files, where the conversation rests, 較早的要求有新回答, and the page with and without `chat` in `MOVED` |
-| `e2e-front` | the front desk's conversation and its box, on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `chat` is not in `MOVED`), at 1440×900 and 390×844: a thing said and still there on a page loaded again, the samples as written; what is half written while the office is read again; files chosen, pasted and dropped, and those sent with what was said; a document an answer shared; where the conversation rests and 最新; 較早的要求有新回答; 送出中, 排隊中, 處理中, 沒送出; marked words; 更早的對話; one office alone; a question answered here or in 待辦; a terminal's choices; no front desk; several offices and no one chosen |
+| `web-front` | not a browser's: the front desk's conversation on `/app2`, drawn in node and pressed through its stores with a window of the test's own. How the conversation is read (row for row as the old page reads it), an answer's Markdown (element for element as the old page's, and nothing written becomes an element), every kind of row, 現況, a question's card and a terminal's choices, the box and what became of what was asked, files, where the conversation rests, 較早的要求有新回答, and the page with and without `chat` in `MOVED`; replying to one answer, matters and their names, marks and tabs (`things.js`), what waits on the user and what the box says with nothing chosen, an answer written before what was said next, and taking back what waits its turn |
+| `e2e-front` | the front desk's conversation and its box, on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `chat` is not in `MOVED`), at 1440×900 and 390×844: a thing said and still there on a page loaded again, the samples as written; what is half written while the office is read again; files chosen, pasted and dropped, and those sent with what was said; a document an answer shared; where the conversation rests and 最新; 較早的要求有新回答; 送出中, 排隊中, 處理中, 沒送出; marked words; 更早的對話; one office alone; a question answered here or in 待辦; a terminal's choices; no front desk; several offices and no one chosen; what waits its turn taken back and written again (收回, 改, too late, a hub that does not know how, and without `queue`); a picture that is up shown small on a page loaded again; 較早的要求有新回答 coming while the conversation rests at what was said last |
+| `e2e-reply` | replying to one answer and matters in the front desk's conversation, on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `chat` or `reply` is not in `MOVED`), at 1440×900 and 390×844: 回覆 under an answer, the line over the box, what the office is sent, × , a page loaded again, a lead's answer the desk passed on, and the page without the line that adds `reply`; two matters taken up in turn, their marks and tabs, one shown alone, the six grounds read in both themes; nothing chosen (新的一件事, the one thing that waits, asked which of two or more); an answer written before what was said next (390×844 only); and in the light theme, one matter and one office alone at once, a page loaded again, and a reply to a message the office has no more |
+| `withdraw` | not a browser's: taking back what waits its turn, against a hub with fake agents. What is taken back is cancelled and its words given back; what is being read, has ended, is not the user's or is not there is refused with why and nothing changes; the route answers a signed-in browser alone |
 | `web-reports` | not a browser's: 回報 on `/app2`, in node. How a report is read (`report-model.js`: the list with its earlier pages, who said it, how long ago, what went wrong in a run in three sentences); what is marked, through `report-store.js` with a window of the test's own (read, all read, answered and not answered after all, earlier reports, a press sent once, why one was not taken); how the list and an opened report are drawn, the awkward words as text |
 | `e2e-reports` | 回報 and 有新結果, on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `reports` is not in `MOVED`), at 1440×900 and 390×844: a routine's report in the list and still there on a page loaded again; 全部已讀, 更早的回報, ✓ 標示已回覆; a report opened (read, its text, what went wrong, 待回覆 and back, 找他, a document's card, Esc); what is marked and where the reader is while the office is read again, in both themes; 有新結果 on the floor and without `fresh`; no report at all; the office out of reach; a browser not signed in; two pages of one browser; the number on a phone's tab |
 | `e2e-cards` | `/app2` only: the messages between people in a conversation as cards: found by from whom to whom, kept as the nodes they were, a card that breaks alone, a phone |
@@ -222,13 +224,55 @@ The office's page is being written again in React, a part at a time, beside the 
   ↓ 最新 stands at the lower right while more is under what is in sight. An answer that comes to
   a request that is not the last one, out of sight, is said in a row over the conversation
   (較早的要求有新回答), which goes once it has been in sight.
-  The tab keeps (sessionStorage): what is half written and the files put up for it
-  (`atrium.front.draft`), the answers not seen (`atrium.front.news`) and how many requests are
-  shown after 更早的對話 (`atrium.front.shown`). Which office alone is shown, whether 現況 is
+  The tab keeps (sessionStorage): what is half written, the files put up for it and the answer
+  it replies to (`atrium.front.draft`), the answers not seen (`atrium.front.news`), how many
+  requests are shown after 更早的對話 (`atrium.front.shown`) and which requests were taken back
+  here (`atrium.front.withdrawn`). A picture put up before the page was loaded again is shown
+  small from the office's copy (`GET /api/uploads/<id>`). Which office alone is shown, whether 現況 is
   folded and which rows are unfolded last while the page is open, and are as at first on a page
   loaded again.
-  Not here yet: answering one message in particular (the old page's 回覆) and taking back what
-  still waits its turn.
+  Replying to one answer ("reply" in `MOVED`, added on a line of its own, `MOVED.push("reply")`):
+  every answer has 回覆 under it (回覆 and the lead's name where the front desk passed a lead's
+  answer on). Pressed, a line over the box says 正在回：, the answer's first line and to whom,
+  with × to end it; 交給 shows who gets it and cannot be chosen; what is sent carries `replyTo`
+  and names no office. The line is there again on a page loaded again. A reply to a message the
+  office has no more is not sent, and the row says 那一則已經不在了，沒有送出。按 × 改成新的一件事再送。
+  Matters (一件事, `things.js`; they need "reply") are worked out by the page from
+  `GET /api/state`, and the office knows nothing of them: what the user said replying to nothing
+  begins one, and what was said in reply to a row is of that row's matter, with all that follows
+  from it. A matter is named by the title of a plan that follows from it (the plan's `forTask`),
+  else by the first line of the words it began with, 20 characters at most. Where a matter is
+  taken up again after another, a mark over that row says its number and name. While two or more
+  are under way, a row of tabs at the top of the conversation (全部, 等你 N while any waits on the
+  user, one for each matter under way, 更多 past eight) shows one alone; what is written then
+  replies to that matter's newest answer (to the words it began with while it has none) until ×
+  is pressed. Which matter is shown alone is not
+  kept on a page loaded again. With one office shown alone, the matters are numbered among that
+  office's rows. The old page has no matters: it shows each request with what followed from it,
+  so the two pages group the same conversation differently.
+  With nothing chosen to reply to (this needs "reply" too): when nothing waits on the user, the
+  box says 新的一件事 on its upper edge. When exactly one thing waits and can be replied to (a
+  question; or a card of a plan, or a report marked 待回覆, whose matter is in the conversation),
+  it is replied to before a word is typed (the line ends （只有這一件在等你）), and × makes what is
+  written a new matter. When two or more can be replied to, the box says 還沒選對象 and how many
+  wait, with 新的一件事 beside it, and 交辦 sends nothing and asks 這句話是回哪一件？: five answers at
+  most and then 更多, the last of them 都不是，是新的一件事; Esc or a press outside it sends nothing
+  and the words stay. Nothing is asked when 交給 names an office. Said to be a new matter while
+  something that could be replied to waits, the words are sent with `fresh: true`.
+  Taking back what waits its turn ("queue" in `MOVED`, `MOVED.push("queue")`): what the user said
+  and is 排隊中 has 收回 and 改 under it. 收回 asks once (收回 and 先不要, the latter with the
+  focus); 改 takes it back without asking and puts its words back in the box, after what is
+  written there, with what they replied to when "reply" is on; files are not put back, and the
+  row says how many are to be attached again. Both ask the office with
+  `POST /api/instruct/withdraw`. Taken back, the row stays where it was said and says
+  已收回，沒有送出 in the tab that took it back; in any other tab, and on the old page, it says
+  已取消，沒有做, as any cancelled request does. One that someone began to read says so, and that
+  it cannot be taken back.
+  Two of these are the hub's own code and need it started again: `POST /api/instruct/withdraw`
+  and `fresh`. With a hub not started again since, 收回 and 改 say
+  Atrium 更新後還沒有重開，現在還不能收回。, keep their buttons, and the request waits as it did;
+  `fresh` is ignored, so words said to be a new matter are given to the front desk with the
+  list of what waits on you, as before, and the page says nothing of it.
   Known limits: with "reply" in `MOVED`, an answer is marked 寫於你 HH:MM 那句話之前 when its
   task was made before the user said something more of the same matter and it came after that.
   A task has no time at which it was begun to be read, so the time it was made stands for it:
@@ -286,8 +330,15 @@ The office's page is being written again in React, a part at a time, beside the 
   is not moved yet and leads to `/app1#chat`, on a wide page and on a phone alike; without
   `"reports"` (take out the line `MOVED.push("reports");`) 回報 says it is not moved yet and leads
   to `/app1#reports`, and there are five states again; without `"fresh"` (take out the line
-  `MOVED.push("fresh");`) there are five states and 回報 stays. The whole page
-  goes back with 回舊畫面 (`appPage` `"old"`).
+  `MOVED.push("fresh");`) there are five states and 回報 stays; without `"reply"` (take out the
+  line `MOVED.push("reply");`) no answer has 回覆, the box has no line over it, there are no
+  matters (no mark, no row of tabs, no 新的一件事, nothing asked when sending, no
+  寫於你 HH:MM 那句話之前), and what is said replies to nothing even if the tab kept a reply half
+  written; without `"queue"` (take out the line `MOVED.push("queue");`) what waits its turn has
+  neither 收回 nor 改, and a request that was taken back says 已取消，沒有做. The hub's side of
+  these (`POST /api/instruct/withdraw`, `fresh`) goes back only by reverting its commits and
+  starting the hub again; take `"queue"` out first, or 收回 and 改 say Atrium was not started
+  again. The whole page goes back with 回舊畫面 (`appPage` `"old"`).
 - The browser tests run on either page: `ATRIUM_E2E_PAGE=/app2` (see [Tests](#tests)).
 
 ### The old page, changed where the conversation was lost
@@ -1079,7 +1130,8 @@ them); the request is kept as cancelled, nobody is told it, and what waits behin
 What cannot be taken back answers 409 with `why` and changes nothing: `started` (someone is
 reading it), `ended`, `not-yours` (a colleague's, a routine's, or your wish in the front desk's
 words) or `none`. The old page has no button for it and shows such a request as cancelled
-(`test/withdraw.test.ts`).
+(`test/withdraw.test.ts`). On `/app2` it is 收回 and 改 under what waits its turn, when `queue`
+is in `MOVED` (see [The page, twice for a while](#the-page-twice-for-a-while)).
 
 Words said from the main box can be marked as a new request, answering nothing that waits on
 you: `POST /api/instruct` with `fresh: true` (only `true` counts; with `replyTo` it is 400 and
@@ -1088,7 +1140,9 @@ office's heading and one line saying so, counted among the characters the office
 person's conversation on `/app2` shows your words alone and the line under 看辦公室說明. Nothing
 is kept with the request: `GET /api/state` is as it was, and a hub started again before the desk
 was told gives the list as for unmarked words. To an office's manager, who is given no list, it
-changes nothing (`test/desk.test.ts`, `test/e2e-desk.test.ts`).
+changes nothing (`test/desk.test.ts`, `test/e2e-desk.test.ts`). `/app2` sends it when the user
+says what is written is a new matter while something they could reply to waits (新的一件事, or
+都不是，是新的一件事 when asked which), with `reply` in `MOVED`; the old page never sends it.
 
 ### Signing in on this computer
 
