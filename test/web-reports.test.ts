@@ -2,11 +2,16 @@
 // are not read, what one line says and in which order it looks for its one sentence, who said it, what went wrong in a
 // routine's run (in the old page's own words: ui/duties.js and i18n.js), and what a line is drawn from. Nothing is
 // drawn here and no browser is used. A report's words come back to the letter.
+// And what the user does on them (src/hub/web/report-store.js), with a window and a clock of the test's own: what each
+// press asks of the office, to the letter and once; what is on its way; what is said and put back when the office did
+// not take it; a report just marked that a list on its way does not unmark; earlier pages without the same report twice.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 // @ts-ignore a page module, plain JavaScript
 import { PAGE, NO_WORD, TRY_AGAIN, listOf, partsOf, countsOf, since, rowOf, roleOf, troubleOf, drawnOf } from "../src/hub/web/report-model.js";
+// @ts-ignore a page module, plain JavaScript
+import { DEALT_KEPT, ReportStore, keyOf, storeOf, whyNot } from "../src/hub/web/report-store.js";
 
 // The page loads /i18n.js as a plain script before its modules; here it is run the same way (test/duties-ui.test.ts),
 // and named where a module finds it.
@@ -233,4 +238,308 @@ test("300 reports are worked out in less than 50 ms", () => {
   assert.equal(got.counts.all, 300);
   assert.equal(got.parts.owed.length + got.parts.rest.length, 300);
   assert.ok(took < 50, `took ${took.toFixed(1)} ms`);
+});
+
+// ---- what the user does on them (report-store.js) ----
+
+type Asked = { url: string; method: string; body: string | undefined; headers: unknown };
+type Answer = { status: number; json?: unknown } | "unreachable";
+/** A window whose fetch keeps what was asked and answers when the test says so (`answer`), or at once with what is `next`. */
+function fakeWin() {
+  const asked: Asked[] = [], waiting: ((a: Answer) => void)[] = [];
+  const win = {
+    asked, next: null as Answer | null,
+    fetch(url: string, init: { method?: string; body?: string; headers?: unknown } = {}) {
+      asked.push({ url, method: init.method ?? "GET", body: init.body, headers: init.headers });
+      const give = (a: Answer) => (a === "unreachable" ? Promise.reject(new TypeError("fetch failed")) : Promise.resolve({ ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => a.json ?? {} }));
+      if (win.next) return give(win.next);
+      return new Promise<Answer>((done) => waiting.push(done)).then(give);
+    },
+    /** Answers the oldest request that waits. */
+    answer(a: Answer) { const done = waiting.shift(); assert.ok(done, "a request waits"); done(a); },
+    waits: () => waiting.length,
+  };
+  return win;
+}
+/** Lets what was answered be taken in. */
+const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
+const OK: Answer = { status: 200, json: { ok: true } };
+/** A store with a list read in: a (not read), b (not read, asks something), c (read, asked and answered), d (read). */
+function withList(extra: Record<string, unknown> = {}) {
+  const win = fakeWin(), clock = { t: NOW }, store = new ReportStore(win, { now: () => clock.t });
+  const reports = [rep("a", { at: NOW - 1 * MIN, read: false, marks: ["a", "said:1"] }), rep("b", { at: NOW - 2 * MIN, read: false, needs: "請回信", owed: true }),
+    rep("c", { at: NOW - 3 * MIN, needs: "請付款", owed: false }), rep("d", { at: NOW - 4 * MIN })];
+  store.take({ reports, more: true, unread: 2, ...extra });
+  let drawn = 0;
+  store.subscribe(() => drawn++);
+  const of = (id: string) => store.snapshot().list.find((r: Line) => r.id === id);
+  return { win, clock, store, reports, of, drawn: () => drawn };
+}
+const JSON_HEAD = { "content-type": "application/json" };
+
+test("the store: a list read in is the snapshot; before that it is empty and not ready", () => {
+  const store = new ReportStore(fakeWin());
+  assert.deepEqual(store.snapshot(), { list: [], more: false, unread: 0, busy: {}, why: null, ready: false });
+  const { store: s, reports } = withList();
+  assert.deepEqual(s.snapshot().list, reports);
+  assert.deepEqual({ more: s.snapshot().more, unread: s.snapshot().unread, ready: s.snapshot().ready }, { more: true, unread: 2, ready: true });
+  // one store for one window
+  const win = fakeWin();
+  assert.equal(storeOf(win), storeOf(win));
+  assert.notEqual(storeOf(win), storeOf(fakeWin()));
+});
+
+test("read: shown as read at once, and the office is told once, by what the report is marked with", async () => {
+  const { win, store, of } = withList();
+  const p = store.read(["a"]);
+  assert.equal(of("a").read, true, "at once");
+  assert.equal(store.snapshot().unread, 1);
+  assert.deepEqual(win.asked, [{ url: "/api/read", method: "POST", body: JSON.stringify({ ids: ["a", "said:1"] }), headers: JSON_HEAD }]);
+  win.answer(OK);
+  assert.equal(await p, true);
+  assert.equal(of("a").read, true);
+  assert.equal(store.snapshot().unread, 1);
+  assert.equal(store.snapshot().why, null);
+  assert.equal(win.asked.length, 1, "once");
+  // read already: nothing is sent; no marks: its id is what is sent
+  assert.equal(await store.read(["a", "d", "nobody"]), false);
+  assert.equal(win.asked.length, 1);
+  const { win: w2, store: s2 } = withList({ reports: [rep("x", { read: false, marks: [] }), rep("y", { read: false, marks: undefined, at: NOW - 9 * MIN })], unread: 2 });
+  w2.next = OK;
+  await s2.read(["x", "y"]);
+  assert.deepEqual(w2.asked.map((a) => [a.url, a.method, a.body]), [["/api/read", "POST", JSON.stringify({ ids: ["x", "y"] })]]);
+  assert.equal(s2.snapshot().unread, 0);
+});
+
+test("readAll: every report of the list that is not read, in one request", async () => {
+  const { win, store, of } = withList();
+  const p = store.readAll();
+  assert.deepEqual([of("a").read, of("b").read, store.snapshot().unread, store.busy("all")], [true, true, 0, true]);
+  assert.deepEqual(win.asked, [{ url: "/api/read", method: "POST", body: JSON.stringify({ ids: ["a", "said:1", "b"] }), headers: JSON_HEAD }]);
+  win.answer(OK);
+  assert.equal(await p, true);
+  assert.equal(win.asked.length, 1, "nothing else is not read: the list is not read again");
+  assert.deepEqual([store.snapshot().unread, store.busy("all"), of("b").owed], [0, false, true]);
+  // nothing not read: nothing sent
+  assert.equal(await store.readAll(), false);
+  assert.equal(win.asked.length, 1);
+});
+
+test("readAll: the office has others not read, earlier than the list: the list is read again, once", async () => {
+  const { win, store } = withList({ unread: 5 });
+  const p = store.readAll();
+  assert.equal(store.snapshot().unread, 3);
+  win.answer(OK);
+  await settle();
+  assert.deepEqual(win.asked.map((a) => [a.url, a.method, a.body]), [["/api/read", "POST", JSON.stringify({ ids: ["a", "said:1", "b"] })], ["/api/reports?limit=30", "GET", undefined]]);
+  win.answer({ status: 200, json: { reports: [rep("a", { at: NOW - MIN }), rep("z", { at: NOW - 50 * MIN, read: false })], more: true, unread: 3 } });
+  assert.equal(await p, true);
+  assert.deepEqual(store.snapshot().list.map((r: Line) => r.id), ["a", "z"]);
+  assert.equal(store.snapshot().unread, 3);
+  assert.equal(win.asked.length, 2);
+});
+
+test("dealt and undo: what each sends, to the letter and once; the report changes once the office took it", async () => {
+  const { win, store, of } = withList();
+  const b = of("b"), p = store.dealt(b);
+  assert.deepEqual([of("b").owed, of("b").read, store.busy(keyOf("dealt", b))], [true, false, true], "not before the office took it");
+  assert.deepEqual(win.asked, [{ url: "/api/read", method: "POST", body: JSON.stringify({ ids: ["did:b", "b"] }), headers: JSON_HEAD }]);
+  win.answer(OK);
+  assert.equal(await p, true);
+  assert.deepEqual([of("b").owed, of("b").read, of("b").needs, store.snapshot().unread, store.busy(keyOf("dealt", b))], [false, true, "請回信", 1, false]);
+  assert.equal(win.asked.length, 1);
+
+  const q = store.undo(of("b"));
+  assert.equal(store.busy(keyOf("undo", b)), true);
+  assert.deepEqual(win.asked[1], { url: "/api/read/undo", method: "POST", body: JSON.stringify({ ids: ["did:b"] }), headers: JSON_HEAD });
+  win.answer(OK);
+  assert.equal(await q, true);
+  assert.deepEqual([of("b").owed, of("b").read, store.snapshot().unread, store.busy(keyOf("undo", b))], [true, true, 1, false]);
+  assert.equal(win.asked.length, 2);
+  assert.equal(keyOf("dealt", b), "dealt:b");
+});
+
+test("more: the page before the last report of the list, put after the others; whether there are earlier ones is as that page says", async () => {
+  const { win, store, reports } = withList();
+  const p = store.more();
+  assert.equal(store.busy("more"), true);
+  assert.deepEqual(win.asked, [{ url: `/api/reports?limit=30&before=${reports[3].at}`, method: "GET", body: undefined, headers: undefined }]);
+  win.answer({ status: 200, json: { reports: [rep("e", { at: NOW - 5 * MIN }), rep("f", { at: NOW - 6 * MIN, read: false })], more: false, unread: 2 } });
+  assert.equal(await p, true);
+  assert.deepEqual(store.snapshot().list.map((r: Line) => r.id), ["a", "b", "c", "d", "e", "f"]);
+  assert.deepEqual([store.snapshot().more, store.busy("more"), store.snapshot().unread], [false, false, 2]);
+  assert.equal(win.asked.length, 1);
+  // the newest read again: the earlier page stays, and so does what it said of earlier ones
+  store.take({ reports, more: true, unread: 2 });
+  assert.equal(store.snapshot().list.length, 6);
+  assert.equal(store.snapshot().more, false);
+  // a report named: the page before that one
+  win.next = { status: 200, json: { reports: [], more: false } };
+  await store.more({ id: "q", at: 12345 });
+  assert.equal(win.asked[1].url, "/api/reports?limit=30&before=12345");
+  // an empty list has no page before it
+  const none = new ReportStore(fakeWin());
+  assert.equal(await none.more(), false);
+});
+
+test("more: reports the list has already are not there twice", async () => {
+  const { win, store, of } = withList();
+  win.next = { status: 200, json: { reports: [rep("d", { at: NOW - 4 * MIN, text: "更早那一頁的" }), rep("c", { at: NOW - 3 * MIN }), rep("e", { at: NOW - 5 * MIN }), rep("e", { at: NOW - 5 * MIN })], more: true } };
+  assert.equal(await store.more(), true);
+  assert.deepEqual(store.snapshot().list.map((r: Line) => r.id), ["a", "b", "c", "d", "e"]);
+  assert.equal(of("d").text, "", "the newest reading of it is the one kept");
+  // the same page read in again (pressed again after the list moved): still once each
+  assert.equal(await store.more(of("d")), true);
+  assert.deepEqual(store.snapshot().list.map((r: Line) => r.id), ["a", "b", "c", "d", "e"]);
+});
+
+test("pressed twice, sent once: while one is on its way it is busy and no other is taken; after, it is not busy", async () => {
+  const { win, store, of } = withList();
+  const b = of("b");
+  // 標示已回覆
+  const p1 = store.dealt(b), p2 = store.dealt(b);
+  assert.equal(store.busy("dealt:b"), true);
+  assert.equal(store.snapshot().busy["dealt:b"], true);
+  assert.equal(win.asked.length, 1, "the second press asked nothing");
+  assert.equal(await p2, false);
+  win.answer(OK); await p1;
+  assert.equal(store.busy("dealt:b"), false);
+  assert.deepEqual(store.snapshot().busy, {});
+  // 改回待回覆
+  const u1 = store.undo(b), u2 = store.undo(b);
+  assert.equal(store.busy("undo:b"), true);
+  assert.equal(win.asked.length, 2, "the second press asked nothing");
+  assert.equal(await u2, false);
+  win.answer(OK); await u1;
+  assert.equal(store.busy("undo:b"), false);
+  assert.equal(win.asked.length, 2);
+  // 更早的回報
+  const m1 = store.more(), m2 = store.more();
+  assert.equal(store.busy("more"), true);
+  assert.equal(win.asked.length, 3, "the second press asked nothing");
+  assert.equal(await m2, false);
+  win.answer({ status: 200, json: { reports: [], more: false } }); await m1;
+  assert.equal(store.busy("more"), false);
+  assert.equal(win.asked.length, 3);
+  // 全部已讀
+  const a1 = store.readAll(), a2 = store.readAll();
+  assert.equal(store.busy("all"), true);
+  assert.equal(win.asked.length, 4, "the second press asked nothing");
+  assert.equal(await a2, false);
+  win.answer(OK); await a1;
+  assert.equal(store.busy("all"), false);
+  assert.equal(win.asked.length, 4);
+  // one report opened twice in a row: told to the office once
+  const { win: w, store: s } = withList();
+  const r1 = s.read(["a"]), r2 = s.read(["a"]);
+  assert.equal(s.busy("read:a"), true);
+  assert.equal(w.asked.length, 1, "the second press asked nothing");
+  assert.equal(await r2, false);
+  w.answer(OK); await r1;
+  assert.equal(s.busy("read:a"), false);
+  assert.equal(w.asked.length, 1);
+  assert.equal(w.waits(), 0);
+});
+
+test("not reached, 401, 500: as it was before the press, why is said in Chinese, and nothing is sent again by itself", async () => {
+  const cases: [Answer, RegExp][] = [
+    ["unreachable", /^連不到 Atrium，/],
+    [{ status: 401, json: { error: "sign in first" } }, /^這個瀏覽器還沒有登入，/],
+    [{ status: 500, json: { error: "disk is full" } }, /^辦公室沒有收下（disk is full），/],
+  ];
+  for (const [answer, begins] of cases) {
+    const name = answer === "unreachable" ? answer : String(answer.status);
+    const acts: [string, (s: InstanceType<typeof ReportStore>, of: (id: string) => Line) => Promise<boolean>, string, string][] = [
+      ["read", (s) => s.read(["a"]), "read:a", "沒有標成已讀"], ["readAll", (s) => s.readAll(), "all", "沒有標成已讀"],
+      ["dealt", (s, of) => s.dealt(of("b")), "dealt:b", "沒有標示成已回覆"], ["undo", (s, of) => s.undo(of("c")), "undo:c", "沒有改回待回覆"],
+      ["more", (s) => s.more(), "more", "更早的回報沒有讀到"],
+    ];
+    for (const [what, act, key, not] of acts) {
+      const { win, store, of } = withList(), before = JSON.stringify({ list: store.snapshot().list, more: store.snapshot().more, unread: store.snapshot().unread });
+      const p = act(store, of);
+      win.answer(answer);
+      assert.equal(await p, false, `${what} ${name}`);
+      await settle();
+      const now = store.snapshot();
+      assert.equal(JSON.stringify({ list: now.list, more: now.more, unread: now.unread }), before, `${what} ${name}: as before the press`);
+      assert.deepEqual(now.busy, {}, `${what} ${name}: can be pressed again`);
+      assert.equal(now.why.key, key);
+      assert.match(now.why.text, begins, `${what} ${name}`);
+      assert.ok(now.why.text.includes(not), `${what} ${name}: ${now.why.text}`);
+      assert.match(now.why.text, /\p{Script=Han}/u);
+      assert.ok(!/\bhub\b/i.test(now.why.text));
+      assert.equal(win.asked.length, 1, `${what} ${name}: not sent again by itself`);
+      assert.equal(win.waits(), 0);
+      // pressed again and taken: why is said no longer
+      win.next = what === "more" ? { status: 200, json: { reports: [], more: false } } : OK;
+      assert.equal(await act(store, of), true, `${what} ${name}: again`);
+      assert.equal(store.snapshot().why, null);
+      assert.equal(win.asked.length, 2);
+    }
+  }
+  assert.equal(whyNot("dealt", 500, ""), "辦公室沒有收下（回了 500），沒有標示成已回覆。可以再按一次。");
+  assert.equal(whyNot("read", 0), "連不到 Atrium，沒有標成已讀。連上後再按一次。");
+  assert.match(whyNot("more", -1), /^Atrium 20 秒沒有回應，更早的回報沒有讀到。/);
+});
+
+test("just marked as answered: a list that still says 待回覆 does not unmark it within the minute; after it, the office's word stands", async () => {
+  const { win, clock, store, reports, of } = withList();
+  win.next = OK;
+  assert.equal(await store.dealt(of("b")), true);
+  assert.equal(of("b").owed, false);
+  const stale = { reports: reports.map((r) => ({ ...r })), more: true, unread: 1 };
+  clock.t = NOW + 30_000;
+  store.take(stale);
+  assert.equal(of("b").owed, false, "30 s after: still answered");
+  assert.equal(stale.reports[1].owed, true, "what the office gave is not written on");
+  clock.t = NOW + DEALT_KEPT;
+  store.take(stale);
+  assert.equal(of("b").owed, false, "at the minute: still");
+  clock.t = NOW + 61_000;
+  store.take(stale);
+  assert.equal(of("b").owed, true, "61 s after: as the office says");
+  assert.equal(DEALT_KEPT, 60_000);
+
+  // the other way round: put back to 待回覆, and a list that says answered does not undo that within the minute
+  const o = withList();
+  o.win.next = OK;
+  assert.equal(await o.store.undo(o.of("c")), true);
+  o.clock.t = NOW + 30_000;
+  o.store.take({ reports: o.reports.map((r) => ({ ...r })), more: true, unread: 2 });
+  assert.equal(o.of("c").owed, true);
+  o.clock.t = NOW + 61_000;
+  o.store.take({ reports: o.reports.map((r) => ({ ...r })), more: true, unread: 2 });
+  assert.equal(o.of("c").owed, false);
+  // a list that agrees is left as it is: the very reports the office gave
+  const agree = o.reports.map((r) => ({ ...r }));
+  o.store.take({ reports: agree, more: true, unread: 2 });
+  assert.equal(o.of("c"), agree[2]);
+});
+
+test("a list that comes while a report is being marked read does not show it as not read, and the number is not counted twice", async () => {
+  const { win, store, reports, of } = withList();
+  const p = store.read(["a"]);
+  store.take({ reports: reports.map((r) => ({ ...r })), more: true, unread: 2 });
+  assert.deepEqual([of("a").read, store.snapshot().unread], [true, 1]);
+  win.answer(OK); await p;
+  assert.deepEqual([of("a").read, store.snapshot().unread], [true, 1]);
+  // the office's next list has it read
+  store.take({ reports: reports.map((r) => ({ ...r, read: r.id === "a" ? true : r.read })), more: true, unread: 1 });
+  assert.deepEqual([of("a").read, store.snapshot().unread], [true, 1]);
+});
+
+test("whoever listens is told of each change, and no longer once it stops listening", async () => {
+  const { win, store, drawn } = withList();
+  const heard: number[] = [], stop = store.subscribe(() => heard.push(store.snapshot().unread));
+  const before = store.snapshot();
+  win.next = OK;
+  await store.read(["a"]);
+  assert.ok(drawn() >= 2);
+  assert.deepEqual([...new Set(heard)], [1]);
+  assert.notEqual(store.snapshot(), before);
+  assert.ok(Object.isFrozen(store.snapshot()) && Object.isFrozen(store.snapshot().list));
+  stop();
+  const n = heard.length;
+  await store.readAll();
+  assert.equal(heard.length, n);
 });
