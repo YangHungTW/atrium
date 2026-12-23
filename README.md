@@ -328,9 +328,10 @@ The office's page is being written again in React, a part at a time, beside the 
   Not here yet: answering one report in particular (回覆這一則); 有新結果 for an answer in 前台
   that was not seen (only the reports of 回報 count); an address of a report's own (a page loaded
   again opens none, and the browser's back does not close or open one).
-  Known limits: an office where everyone is free is folded under 待命中的辦公室, so someone who is
-  有新結果 there is seen only once it is unfolded (the board's own model, shared with Herdr's
-  board); in a report's text a link is one only when written `[words](http…)`, as in an answer;
+  An office where everyone is free is folded under 待命中的辦公室, except while someone in it has
+  a report not read: it then stands on the floor after the offices at work, so who is 有新結果 is
+  seen without unfolding, and it is folded again once the reports are read.
+  Known limits: in a report's text a link is one only when written `[words](http…)`, as in an answer;
   the list keeps its place itself when it is drawn again (the first line in sight is put back
   where it was; the tests do it with the browser's scroll anchoring on and with it off), but
   this was not tried in a real Safari. While the reader is down the list, the reports that
