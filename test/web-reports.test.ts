@@ -5,6 +5,8 @@
 // And what the user does on them (src/hub/web/report-store.js), with a window and a clock of the test's own: what each
 // press asks of the office, to the letter and once; what is on its way; what is said and put back when the office did
 // not take it; a report just marked that a list on its way does not unmark; earlier pages without the same report twice.
+// And how the list is drawn (src/hub/web/reports.js), in node from the very file the page is served: its head, 待回覆,
+// the lines, 更早的回報; the awkward words as text and no element of theirs; no line drawn again that did not change.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,6 +14,10 @@ import { readFileSync } from "node:fs";
 import { PAGE, NO_WORD, TRY_AGAIN, listOf, partsOf, countsOf, since, rowOf, roleOf, troubleOf, drawnOf } from "../src/hub/web/report-model.js";
 // @ts-ignore a page module, plain JavaScript
 import { DEALT_KEPT, ReportStore, keyOf, storeOf, whyNot } from "../src/hub/web/report-store.js";
+import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
+import { html } from "../src/hub/web/lib.js";
+// @ts-ignore a page module, plain JavaScript
+import { ReportsView, ReportRow, sameReport, reportProps, NONE, newText, doText } from "../src/hub/web/reports.js";
 
 // The page loads /i18n.js as a plain script before its modules; here it is run the same way (test/duties-ui.test.ts),
 // and named where a module finds it.
@@ -542,4 +548,150 @@ test("whoever listens is told of each change, and no longer once it stops listen
   const n = heard.length;
   await store.readAll();
   assert.equal(heard.length, n);
+});
+
+// ---- how the list is drawn (reports.js) ----
+
+const CSS = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
+type Snap = { list: Line[]; more: boolean; unread: number; busy: Record<string, boolean>; why: { key: string; text: string } | null; ready: boolean };
+const snapOf = (list: Line[], more: Partial<Snap> = {}): Snap => ({ list, more: false, unread: list.filter((r) => !r.read).length, busy: {}, why: null, ready: true, ...more });
+/**
+ * The list drawn, the faces' addresses (a blob: each, made anew every run) cut to their beginning. What React puts before
+ * the markup to have a picture fetched early (a link, when drawn to a string) is no part of the list and is left out.
+ */
+const draw = (snap: Snap | null, more: Record<string, unknown> = {}) =>
+  renderToStaticMarkup(html`<${ReportsView} snap=${snap} state=${STATE} now=${NOW} ...${more} />`).replace(/blob:[^"]*/g, "blob:").replace(/^(<link rel="preload" as="image" href="blob:"\/>)+/, "");
+const tagsOf = (markup: string) => [...markup.matchAll(/<([a-z][a-z0-9]*)/g)].map((m) => m[1]);
+const wordsOf = (markup: string) => markup.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
+/** One line as it is drawn: its dot (not read, or read), the face, who, the sentence, and what follows it. */
+const line = (id: string, { unread = false, name = "Ann", office = "Shop", ago = "5m", at = NOW - 5 * MIN, said = "", after = "", on = false, state = "待命", ring = "idle" } = {}) =>
+  `<button type="button" class="report${on ? " on" : ""}${unread ? " unread" : ""}" data-id="${id}"${on ? ' aria-current="true"' : ""}>`
+  + (unread ? '<span class="report-dot" role="img" aria-label="未讀"></span>' : '<span class="report-dot read"></span>')
+  + `<div class="av s-${ring}" role="img" aria-label="${state}"><img src="blob:" alt="" draggable="false"/></div>`
+  + `<span class="report-who"><span class="nm">${name}</span><span class="ro">${office}</span><span class="ro ago" data-at="${at}">${ago}</span></span>`
+  + `<span class="report-txt">${said}</span>${after}</button>`;
+const HEAD = '<div class="sec report-head"><span>回報</span></div>';
+
+test("drawn: before a list was read, nothing; no report at all, the sentence that says where answers are", () => {
+  assert.equal(draw(null), "");
+  assert.equal(draw({ ...snapOf([]), ready: false }), "");
+  assert.equal(draw(snapOf([])), `<div class="reports">${HEAD}<div class="report-none">還沒有回報。例行工作跑完的結果會出現在這裡；同事回答你的話在前台。</div></div>`);
+  assert.equal(NONE, "還沒有回報。例行工作跑完的結果會出現在這裡；同事回答你的話在前台。");
+});
+
+test("drawn: reports that ask nothing, all read: the head and a button a line, newest first", () => {
+  const list = [rep("a", { gist: "三封新信" }), rep("b", { at: NOW - 3 * 60 * MIN, text: "今天沒有新訂單。", tags: ["Shop", "訂單"] }), rep("c", { at: NOW - 2 * 1440 * MIN, role: "desk", office: "Main", name: "Dana" })];
+  assert.equal(draw(snapOf(list)), `<div class="reports">${HEAD}`
+    + line("a", { said: "三封新信" })
+    + line("b", { said: "今天沒有新訂單。", ago: "3h", at: NOW - 3 * 60 * MIN, after: '<span class="report-tags"><span class="tag">#Shop</span><span class="tag">#訂單</span></span>' })
+    + line("c", { said: "結束了，沒有留下回報", ago: "2d", at: NOW - 2 * 1440 * MIN, name: "Dana", office: "前台" })
+    + "</div>");
+});
+
+test("drawn: reports that still ask something stand first, in 待回覆, each with ✓ 標示已回覆; one answered stands with the rest", () => {
+  const list = [rep("a", { gist: "一般的" }), rep("b", { gist: "客人來信", needs: "請回信給客人", owed: true }), rep("c", { gist: "已經付了", needs: "請付款", owed: false }), rep("d", { gist: "帳單到了", needs: "請看帳單", owed: true })];
+  const owed = (id: string, said: string, needs: string, off = false) => `<div class="report-owedrow">${line(id, { said, after: `<span class="report-txt do">要你做：${needs}</span>` })}<button type="button" class="btn sm"${off ? ' disabled=""' : ""}>✓ 標示已回覆</button></div>`;
+  const head = '<section class="report-owed" aria-label="待回覆"><div class="report-owed-h"><span>待回覆</span><span class="n">2</span></div>';
+  assert.equal(draw(snapOf(list)), `<div class="reports">${HEAD}${head}${owed("b", "客人來信", "請回信給客人")}${owed("d", "帳單到了", "請看帳單")}</section>${line("a", { said: "一般的" })}${line("c", { said: "已經付了" })}</div>`);
+  // the one on its way cannot be pressed again; the other can
+  assert.equal(draw(snapOf(list, { busy: { "dealt:b": true } })), `<div class="reports">${HEAD}${head}${owed("b", "客人來信", "請回信給客人", true)}${owed("d", "帳單到了", "請看帳單")}</section>${line("a", { said: "一般的" })}${line("c", { said: "已經付了" })}</div>`);
+  assert.equal(doText("x"), "要你做：x");
+});
+
+test("drawn: reports not read: N 新 and 全部已讀 in the head, a dot named 未讀 on each; a run that went wrong says what it came to first", () => {
+  const list = [rep("a", { gist: "三封新信", read: false }), rep("b", { read: false, trouble: { kind: "failed", officeLabel: "Shop" } }), rep("c", { gist: "看過的" })];
+  const head = (n: number, off = false) => `<div class="sec report-head"><span>回報</span><span class="report-new">${n} 新</span><button type="button" class="btn sm report-all"${off ? ' disabled=""' : ""}>全部已讀</button></div>`;
+  const lines = line("a", { said: "三封新信", unread: true }) + line("b", { said: '<span class="st bad">執行失敗</span> 它沒做完、也沒說原因就結束了（沒有回報或逾時）。', unread: true }) + line("c", { said: "看過的" });
+  assert.equal(draw(snapOf(list)), `<div class="reports">${head(2)}${lines}</div>`);
+  // the number is the office's (it counts earlier ones too), not the list's
+  assert.equal(draw(snapOf(list, { unread: 7, busy: { all: true } })), `<div class="reports">${head(7, true)}${lines}</div>`);
+  assert.equal(newText(3), "3 新");
+  // the one that is open is marked; someone on the floor has the ring of what they do now, and the face is named by it
+  const people = new Map([["e1", { id: "e1", seed: 7, state: "working" }]]);
+  assert.equal(draw(snapOf([list[2]]), { current: "c", people }), `<div class="reports">${HEAD}${line("c", { said: "看過的", on: true, state: "工作中", ring: "working" })}</div>`);
+  assert.equal(draw(snapOf([list[2]]), { people, states: new Map([["e1", { key: "trouble", word: "出問題" }]]) }), `<div class="reports">${HEAD}${line("c", { said: "看過的", state: "出問題", ring: "trouble" })}</div>`);
+});
+
+test("drawn: earlier ones to read: 更早的回報 after the lines; not read in, why is said under it", () => {
+  const list = [rep("a", { gist: "三封新信" })], more = '<button type="button" class="btn report-more">更早的回報</button>';
+  assert.equal(draw(snapOf(list, { more: true })), `<div class="reports">${HEAD}${line("a", { said: "三封新信" })}${more}</div>`);
+  assert.equal(draw(snapOf(list, { more: true, busy: { more: true } })), `<div class="reports">${HEAD}${line("a", { said: "三封新信" })}<button type="button" class="btn report-more" disabled="">更早的回報</button></div>`);
+  const why = whyNot("more", 0);
+  assert.equal(draw(snapOf(list, { more: true, why: { key: "more", text: why } })),
+    `<div class="reports">${HEAD}${line("a", { said: "三封新信" })}${more}<div class="report-why" role="alert">讀不到更早的回報：${why}</div></div>`);
+  // why something else was not done is said under the head
+  const other = whyNot("dealt", 500, "");
+  assert.equal(draw(snapOf(list, { why: { key: "dealt:a", text: other } })), `<div class="reports">${HEAD}<div class="report-why" role="alert">${other}</div>${line("a", { said: "三封新信" })}</div>`);
+});
+
+test("drawn: the awkward words are text in the sentence, in what is asked and in the tags: every character there, no element of theirs", () => {
+  for (const s of SAMPLES) {
+    const name = s.slice(0, 12);
+    const markup = draw(snapOf([rep("a", { gist: s, needs: s, owed: true, tags: [s], read: false }), rep("b", { text: s, tags: [s, "別的"] })]));
+    assert.doesNotMatch(markup, /<(b|a|script)[\s>/]/i, name);
+    assert.deepEqual([...new Set(tagsOf(markup))].sort(), ["button", "div", "img", "section", "span"], `${name}: the page's own elements and no other`);
+    // The only pictures are the two faces, each the page's own (a blob: address).
+    assert.deepEqual(markup.match(/<img [^>]*>/g), Array(2).fill('<img src="blob:" alt="" draggable="false"/>'), name);
+    const words = wordsOf(markup);
+    // the sentence of a, what it asks, its tag; the text of b, its tag
+    assert.equal(words.split(s).length - 1, 5, `${name}: to the letter, five times`);
+    assert.ok(words.includes(`要你做：${s}`) && words.includes(`#${s}`), name);
+  }
+  // long words wrap where they stand and do not make the column wider
+  assert.match(CSS, /\n\.report-txt \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere; \}/);
+  assert.match(CSS, /\.report-tags \.tag \{[^}]*white-space: normal;[^}]*overflow-wrap: anywhere;/);
+  assert.match(CSS, /\n\.report \{[^}]*grid-template-columns: 8px auto minmax\(0, 1fr\);[^}]*min-width: 0;/);
+});
+
+test("the same list drawn again draws no line again; one report read, that line alone", () => {
+  assert.equal((ReportRow as any).compare, sameReport, "a line is drawn again only when sameReport says it is another");
+  const { type: Row, compare } = ReportRow as any;
+  const on = { open() {} }, people = new Map([["e1", { id: "e1", seed: 7, state: "idle" }]]);
+  const make = () => [rep("a", { gist: "三封新信", read: false }), rep("b", { gist: "客人來信", needs: "請回信", owed: true, read: false }), rep("c", { text: "內文" }), rep("d", { trouble: { kind: "failed", officeLabel: "Shop" } })];
+  const given = (list: Line[], more: Record<string, unknown> = {}) => list.map((r) => reportProps(r, { people, state: STATE, current: null, on, now: NOW, ...more }));
+  /**
+   * The lines drawn when the list given before (`was`) is given so now, counted as React counts them for a memo component:
+   * a line of a key it has is drawn (its function called, here too) unless compare(what it had, what it has) holds.
+   */
+  let renders = 0;
+  const again = (was: any[], now: any[]) => now.filter((n) => { const w = was.find((x) => x.r.id === n.r.id); if (w && compare(w, n)) return false; Row(n); renders++; return !!w; }).map((n) => n.r.id);
+  const first = given(make());
+  assert.deepEqual(again(first, first), []);
+  assert.equal(renders, 0, "the same list a second time: no line's function is called");
+  // the office read again: other objects, the same in them; and a later time
+  const second = given(make(), { now: NOW + 10 * MIN, people: new Map([["e1", { id: "e1", seed: 7, state: "idle" }]]) });
+  assert.ok(second.every((n, i) => n.r !== first[i].r && n.who !== first[i].who), "made anew");
+  assert.deepEqual(again(first, second), []);
+  assert.equal(renders, 0, "nor when the office is read again and says the same, ten minutes on");
+  // one report read: that line, alone
+  const read = make(); read[0] = { ...read[0], read: true };
+  assert.deepEqual(again(first, given(read)), ["a"]);
+  assert.equal(renders, 1);
+  // marked as answered, its words changed, the one opened, its person at work: each its own line
+  const dealt = make(); dealt[1] = { ...dealt[1], owed: false, read: true };
+  assert.deepEqual(again(first, given(dealt)), ["b"]);
+  const said = make(); said[2] = { ...said[2], text: "內文改了" };
+  assert.deepEqual(again(first, given(said)), ["c"]);
+  assert.deepEqual(again(first, given(make(), { current: "d" })), ["d"]);
+  assert.deepEqual(again(first, given(make(), { people: new Map([["e1", { id: "e1", seed: 7, state: "working" }]]) })), ["a", "b", "c", "d"], "all four are of the one person");
+  // a report more: the others are not drawn again
+  renders = 0;
+  assert.deepEqual(again(first, given([rep("n", { at: NOW }), ...make()])), []);
+  assert.equal(renders, 1, "the new line, drawn once");
+  // drawn whole twice, the list is the same to the character
+  assert.equal(draw(snapOf(make())), draw(snapOf(make())));
+});
+
+test("what can be pressed in the list is 44px tall at least, and the page's own colours are used", () => {
+  assert.match(readFileSync(new URL("../src/hub/ui/theme.css", import.meta.url), "utf8"), /--tap: 44px/);
+  for (const rule of [/\n\.report \{[^}]*min-height: var\(--tap\);/, /\n\.report-head \.btn \{[^}]*min-height: var\(--tap\);/, /\.report-owedrow > \.btn \{[^}]*min-height: var\(--tap\); \}/, /\n\.report-more \{[^}]*min-height: var\(--tap\);/]) assert.match(CSS, rule);
+  // every button the list draws is one of those four
+  const markup = draw(snapOf([rep("a", { read: false }), rep("b", { needs: "x", owed: true })], { more: true }));
+  const buttons = (markup.match(/<button [^>]*class="([^"]*)"/g) ?? []).map((b) => /class="([^"]*)"/.exec(b)![1].split(" "));
+  assert.equal(buttons.length, 5);
+  for (const c of buttons) assert.ok(c.includes("report") || c.includes("report-all") || c.includes("report-more") || (c.includes("btn") && c.includes("sm")), c.join(" "));
+  // the rules this part adds all begin with .report, and name no colour of their own
+  const mine = CSS.slice(CSS.indexOf("/* 回報 (reports.js)"));
+  for (const l of mine.split("\n").slice(1).filter(Boolean)) assert.match(l, /^\.reports? ?|^\.report[-.: ]/, l);
+  assert.doesNotMatch(mine, /#[0-9a-f]{3,8}\b/i);
 });
