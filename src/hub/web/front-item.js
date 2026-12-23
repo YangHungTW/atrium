@@ -38,6 +38,12 @@ export const earlierText = (n, open) => (open ? `收起更早的 ${n} 則進度`
 /** What stands where an answer has no words. */
 export const noAnswer = (t) => (t.status === "failed" ? "沒有做完" : "結束了，沒有留下回報");
 
+/**
+ * Over the first of the rows of one matter that stand together: the matter's number and name (things.js), on a ground that is one
+ * of six, so that two matters are told apart by words and not by colour alone. `mine`: it stands over what the user said, at the right.
+ */
+export const ThingTag = ({ x, mine = false }) => html`<div class=${`thing-tag c${x.colour}${mine ? " mine" : ""}`} data-thing=${x.id}><span class="no">${x.no}</span>${x.name}</div>`;
+
 /** The button under an answer that replies to it: the old page's own names. An answer the front desk passed on names the lead who gave it, to whom the office sends the reply. */
 export const REPLY = "回覆", replyText = (lead) => (lead ? `${REPLY} ${lead}` : REPLY);
 /** What a reply to an answer is kept as (front-store.js's replyOf): the office's id of it, its first line, and whom the reply goes to. */

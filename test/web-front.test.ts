@@ -1498,3 +1498,125 @@ test("what was just said in reply, while it is on its way: to whom the reply goe
   assert.ok(got.includes(`<div class="quoted">${ANGLE.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div><div class="tx">好，就這樣</div>`), got);
   assert.ok(!drawn(SaidRows, { rows: [{ ...row, reply: undefined }], on: {}, now: 0 }).includes("quoted"));
 });
+
+// ---- one matter (things.js): which matter a row is of, its name, the marks over the rows and the row that shows one alone ----
+const { thingsOf, thingName, thingTabs, inThing, thingText, underWay, THING_NAME, THINGS_SHOWN, THING_COLOURS, waitsText } = await import("../src/hub/web/things.js");
+const { tagsOf: marksOf, thingOfRow, FrontThings } = await import("../src/hub/web/front.js");
+const { ThingTag } = await import("../src/hub/web/front-item.js");
+
+/** Two matters taken up in turn: 甲, 乙, a reply to 甲's answer, a reply to 乙's (being done), and a reply to that reply of 甲's (waiting). */
+function twoMatters() {
+  return state([
+    task("a", { body: `${OWN}甲：修登入`, createdAt: 10, updatedAt: 20, summary: "甲收到了" }),
+    task("b", { body: `${OWN}乙：另一件`, createdAt: 30, updatedAt: 40, summary: "乙收到了" }),
+    task("a2", { body: `${OWN}甲的後續`, createdAt: 50, updatedAt: 60, summary: "甲後續好了", replyTo: { kind: "answer", id: "a", excerpt: "甲收到了" } }),
+    task("b2", { body: `${OWN}乙的後續`, createdAt: 70, updatedAt: 70, status: "running", summary: undefined, replyTo: { kind: "answer", id: "b", excerpt: "乙收到了" } }),
+    task("a3", { body: `${OWN}甲再一句`, createdAt: 80, updatedAt: 80, status: "queued", summary: undefined, replyTo: { kind: "answer", id: "a2", excerpt: "甲後續好了" } }),
+  ]);
+}
+
+test("thingsOf: what is said in reply to a row of a matter, and the answer to it, are of that matter; what replies to nothing begins one; two things said one right after the other are two", () => {
+  const s = twoMatters(), talk = talkOf(s), sorted = thingsOf(talk.pieces, s);
+  assert.deepEqual(sorted.things.map((x: any) => [x.id, x.no, x.name, x.colour, x.going]), [["a", 1, "甲：修登入", 0, true], ["b", 2, "乙：另一件", 1, true]]);
+  const of = (key: string) => sorted.by.get(key);
+  assert.deepEqual(["asked:a", "answer:a", "asked:a2", "answer:a2", "asked:a3", "going:a3"].map(of), ["a", "a", "a", "a", "a", "a"], "the reply, its answer, and a reply to that reply");
+  assert.deepEqual(["asked:b", "answer:b", "asked:b2", "going:b2"].map(of), ["b", "b", "b", "b"]);
+  assert.equal(sorted.by.size, talk.pieces.length, "every row is of a matter");
+  assert.deepEqual([sorted.group("a2"), sorted.group("b2"), sorted.group("nope")], ["a", "b", null]);
+  // What a reply to the matter replies to: its newest answer and who gave it; with no answer yet, what it began with.
+  assert.deepEqual(sorted.things[0].last, { task: "a2", name: "Dana" });
+  const fresh = state([task("n", { body: `${OWN}新的`, status: "running", summary: undefined })]);
+  assert.deepEqual(thingsOf(talkOf(fresh).pieces, fresh).things[0].last, { task: "n", name: "Dana" });
+  // Without what they reply to, each is a matter of its own: two said one right after the other with nothing between are two.
+  const two = state([task("x", { body: `${OWN}緊鄰的第一句`, createdAt: 1, updatedAt: 1, status: "running", summary: undefined }), task("y", { body: `${OWN}緊鄰的第二句`, createdAt: 2, updatedAt: 2, status: "queued", summary: undefined })]);
+  assert.deepEqual(thingsOf(talkOf(two).pieces, two).things.map((x: any) => [x.id, x.name]), [["x", "緊鄰的第一句"], ["y", "緊鄰的第二句"]]);
+  // A reply to something that is not among the rows (older than what is shown) begins a matter here; a reply to a question does too.
+  const lost = state([task("r", { body: `${OWN}回一則看不到的`, replyTo: { kind: "answer", id: "gone" } }), task("q", { body: `${OWN}答提問`, replyTo: { kind: "question", id: "a" } }), task("a", { body: `${OWN}甲` })]);
+  assert.equal(thingsOf(talkOf(lost).pieces, lost).things.length, 3);
+  // What the desk passed to a lead, and the lead's answer the desk passed on, are of the request they follow from.
+  const b = busy(), passed = thingsOf(talkOf(b, { open: new Set(["q1"]) }).pieces, b);
+  for (const key of ["asked:q1", "passed:lead", "answer:f1", "answer:f2"]) assert.equal(passed.by.get(key), "q1", key);
+  assert.equal(passed.by.get("question:ask1"), undefined, "a question whose asker is at work on none of these is of no matter");
+  assert.deepEqual(thingsOf([], {}).things, []);
+  assert.deepEqual(thingsOf(null as any, null as any).things, []);
+});
+
+test("a matter's name: its plan's title when it has a plan, else the first line of what it began with; 20 characters at most, as written; the samples make no element", () => {
+  assert.equal(THING_NAME, 20);
+  assert.equal(thingName(LINES), "第一行");
+  assert.equal(thingName("[x](y) 和 [[雙層]]"), "[x](y) 和 [[雙層]]");
+  assert.equal(thingName(SQUARE), `${SQUARE.slice(0, 20)}…`);
+  assert.equal(thingName(ANGLE), `${ANGLE.slice(0, 20)}…`);
+  assert.equal(thingName(LONG), `${"長".repeat(20)}…`);
+  assert.equal(thingName("字".repeat(20)), "字".repeat(20));
+  // Named by its plan (the page is given which request a plan follows from: plan.forTask), by the newest when there are two.
+  const s = { ...busy(), plans: [{ id: "p1", title: "登入改版", forTask: "lead", createdAt: 5 }, { id: "p2", title: ANGLE, forTask: "q1", createdAt: 9 }, { id: "p3", title: "別人的", forTask: "nope", createdAt: 10 }] };
+  const sorted = thingsOf(talkOf(s).pieces, s, [{ id: "plan:p2", kind: "plan" }, { id: "land:p2", kind: "land" }, { id: "question:zz", kind: "question" }]);
+  const q1 = sorted.things.find((x: any) => x.id === "q1");
+  assert.deepEqual([q1.name, q1.planned, q1.waits, q1.going], [`${ANGLE.slice(0, 20)}…`, true, 2, true]);
+  assert.equal(sorted.things.find((x: any) => x.id === "q2").name, "另一件");
+  assert.equal(thingText(q1), `1・${ANGLE.slice(0, 20)}…`);
+  const tag = drawn(ThingTag, { x: q1 });
+  const asText = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  assert.equal(ANGLE.slice(0, 20), "<b>粗體</b> 和 <img src");
+  assert.equal(tag, `<div class="thing-tag c0" data-thing="q1"><span class="no">1</span>${asText(ANGLE.slice(0, 20))}…</div>`);
+  assert.ok(!/<(b|img)[ >]/.test(tag), "nothing written becomes an element");
+  assert.ok(drawn(ThingTag, { x: q1, mine: true }).startsWith('<div class="thing-tag c0 mine"'));
+  // Six grounds in turn: the seventh matter has the first's, and its number says which it is.
+  const many = state(Array.from({ length: 8 }, (_, i) => task(`m${i}`, { body: `${OWN}第 ${i + 1} 件`, createdAt: i + 1, updatedAt: i + 1 })));
+  assert.equal(THING_COLOURS, 6);
+  assert.deepEqual(thingsOf(talkOf(many).pieces, many).things.map((x: any) => [x.no, x.colour]), [[1, 0], [2, 1], [3, 2], [4, 3], [5, 4], [6, 5], [7, 0], [8, 1]]);
+});
+
+test("the marks over the rows: where a matter is taken up again after another, and over one named by its plan; not over the words a matter began with, which say it themselves; none with one matter", () => {
+  const s = twoMatters(), talk = talkOf(s), sorted = thingsOf(talk.pieces, s), tags = marksOf(talk.rows, sorted);
+  assert.deepEqual(talk.rows.map((p: any) => p.key), ["asked:a", "answer:a", "asked:b", "answer:b", "asked:a2", "answer:a2", "asked:b2", "going:b2", "asked:a3", "going:a3"]);
+  assert.deepEqual([...tags].map(([key, x]: any) => [key, thingText(x)]), [["asked:a2", "1・甲：修登入"], ["asked:b2", "2・乙：另一件"], ["asked:a3", "1・甲：修登入"]]);
+  // Drawn: each mark is right before its row, and the rows themselves are to the letter what they are without marks.
+  const plain = view(talk.rows), marked = view(talk.rows, { tags });
+  assert.equal(marked.split('<div class="thing-tag').length - 1, 3);
+  assert.equal(marked.replace(/<div class="thing-tag[^>]*>.*?<\/div>/g, ""), plain);
+  assert.ok(marked.includes('<div class="thing-tag c0 mine" data-thing="a"><span class="no">1</span>甲：修登入</div><article class="fi me" aria-label="你說的" data-asked="a2">'));
+  // One matter alone shown: its rows stand together, so only where it is named by other words than its own.
+  const alone = talk.rows.filter((p: any) => inThing(thingOfRow(p, sorted), "a", sorted.things));
+  assert.deepEqual(alone.map((p: any) => p.key), ["asked:a", "answer:a", "asked:a2", "answer:a2", "asked:a3", "going:a3"]);
+  assert.equal(marksOf(alone, sorted).size, 0);
+  // Named by a plan: the mark is over the words it began with too.
+  const planned = { ...s, plans: [{ id: "p", title: "登入改版", forTask: "a", createdAt: 1 }] }, ps = thingsOf(talkOf(planned).pieces, planned);
+  assert.deepEqual([...marksOf(talkOf(planned).rows, ps)].map(([key, x]: any) => [key, x.name]), [["asked:a", "登入改版"], ["asked:a2", "登入改版"], ["asked:b2", "乙：另一件"], ["asked:a3", "登入改版"]]);
+  // One matter in all: nothing to tell apart.
+  const one = state([task("a", { body: `${OWN}甲` }), task("a2", { body: `${OWN}甲的後續`, createdAt: 5, replyTo: { kind: "answer", id: "a" } })]);
+  assert.equal(marksOf(talkOf(one).rows, thingsOf(talkOf(one).pieces, one)).size, 0);
+  // A row that folds is of the request it stands under.
+  const b = busy(), bt = talkOf(b), bs = thingsOf(bt.pieces, b);
+  assert.equal(thingOfRow(bt.rows.find((p: any) => p.kind === "earlier"), bs), "q1");
+});
+
+test("the row that shows one matter alone: a tablist of 全部, 等你 N while any waits, and the matters under way (eight at most, then 更多); the one chosen is marked; nothing while fewer than two are under way", () => {
+  const s = twoMatters(), sorted = thingsOf(talkOf(s).pieces, s);
+  const row = drawn(FrontThings, { things: sorted.things, on: {} });
+  assert.equal(row, '<div class="front-things" role="tablist" aria-label="只看一件事"><button type="button" role="tab" class="thing-tab on" aria-selected="true">全部</button><button type="button" role="tab" class="thing-tab c0" aria-selected="false">1・甲：修登入</button><button type="button" role="tab" class="thing-tab c1" aria-selected="false">2・乙：另一件</button></div>');
+  const chosen = drawn(FrontThings, { things: sorted.things, chosen: "b", on: {} });
+  assert.ok(chosen.includes('class="thing-tab on" aria-selected="false"') === false && chosen.includes('<button type="button" role="tab" class="thing-tab c1 on" aria-selected="true">2・乙：另一件</button>'));
+  assert.ok(chosen.includes('<button type="button" role="tab" class="thing-tab" aria-selected="false">全部</button>'));
+  // 等你 N: how many matters wait on the user.
+  const waiting = sorted.things.map((x: any, i: number) => ({ ...x, waits: i === 0 ? 2 : 0 }));
+  assert.ok(drawn(FrontThings, { things: waiting, on: {} }).includes('<button type="button" role="tab" class="thing-tab waits" aria-selected="false">等你 1</button>'));
+  assert.equal(waitsText(3), "等你 3");
+  assert.equal(inThing("a", "waits", waiting), true);
+  assert.equal(inThing("b", "waits", waiting), false);
+  assert.equal(inThing(null, "waits", waiting), false);
+  assert.deepEqual([inThing("a", null, waiting), inThing(null, null, waiting), inThing("a", "b", waiting), inThing(null, "b", waiting)], [true, true, false, false]);
+  // Fewer than two under way and none chosen: no row. One that ended and is chosen still stands there.
+  const done = sorted.things.map((x: any) => ({ ...x, going: x.id === "a" }));
+  assert.equal(drawn(FrontThings, { things: done, on: {} }), "");
+  assert.ok(drawn(FrontThings, { things: done, chosen: "b", on: {} }).includes("2・乙：另一件"));
+  assert.deepEqual(underWay(done, "b").map((x: any) => x.id), ["a", "b"]);
+  // Eleven under way: the newest eight and 更多 3; the one chosen among the older ones takes a place; 更多 pressed, all.
+  const many = Array.from({ length: 11 }, (_, i) => ({ id: `m${i}`, no: i + 1, name: `第 ${i + 1} 件`, colour: i % 6, going: true, waits: 0 }));
+  assert.equal(THINGS_SHOWN, 8);
+  assert.deepEqual([thingTabs(many).shown.map((x) => x.no), thingTabs(many).more], [[4, 5, 6, 7, 8, 9, 10, 11], 3]);
+  assert.deepEqual([thingTabs(many, { chosen: "m0" }).shown.map((x) => x.no), thingTabs(many, { chosen: "m0" }).more], [[1, 5, 6, 7, 8, 9, 10, 11], 3]);
+  assert.deepEqual([thingTabs(many, { all: true }).shown.length, thingTabs(many, { all: true }).more], [11, 0]);
+  assert.ok(drawn(FrontThings, { things: many, on: {} }).endsWith('<button type="button" class="thing-tab more">更多 3</button></div>'));
+});
