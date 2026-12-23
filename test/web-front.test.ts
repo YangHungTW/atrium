@@ -1620,3 +1620,72 @@ test("the row that shows one matter alone: a tablist of 全部, 等你 N while a
   assert.deepEqual([thingTabs(many, { all: true }).shown.length, thingTabs(many, { all: true }).more], [11, 0]);
   assert.ok(drawn(FrontThings, { things: many, on: {} }).endsWith('<button type="button" class="thing-tab more">更多 3</button></div>'));
 });
+
+// ---- with nothing chosen to reply to: what waits on the user, which of it can be replied to, and what the box says and asks ----
+const { waitingOf, unchosenOf, WAITING_SHOWN } = await import("../src/hub/web/things.js");
+const { NEW_THING, unchosenText, WHICH, NONE_OF, restText } = await import("../src/hub/web/front-box.js");
+
+test("what waits and can be replied to: a question by its own id; a card of a plan, and a report, by the newest row of their matter; what cannot be traced is counted and not offered; two for one row are one", () => {
+  const s = { ...twoMatters(), plans: [{ id: "p1", title: "登入改版", forTask: "a", createdAt: 1 }, { id: "p2", title: "沒有來源的計畫", createdAt: 2 }], questions: [{ id: "q7", employeeId: "kai", text: `${SQUARE}\n第二行`, createdAt: 9 }] };
+  const sorted = thingsOf(talkOf(s).pieces, s);
+  const needs = [{ id: "question:q7", kind: "question", title: "Kai 問你" }, { id: "plan:p1", kind: "plan", title: "核准計畫：登入改版" }, { id: "land:p1", kind: "land", title: "合併" }, { id: "plan:p2", kind: "plan", title: "核准" }, { id: "waiting:kai:5", kind: "waiting", title: "Kai 在終端機裡等你" }, { id: "question:gone", kind: "question", title: "?" }];
+  const reports = [{ id: "r1", owed: true, taskId: "b2", needs: "請回覆乙的日期" }, { id: "r2", owed: true, needs: "追不到的回報" }, { id: "r3", owed: false, taskId: "a" }];
+  const w = waitingOf({ needs, reports, sorted, state: s });
+  assert.equal(w.all, 8, "every card given and every report owed");
+  assert.deepEqual(w.items, [
+    { key: "question:q7", title: "Kai 問你", line: SQUARE, reply: { question: "q7", line: `Kai 問你：${SQUARE}`, name: "Kai" } },
+    { key: "task:a2", title: "登入改版", line: "核准計畫：登入改版", reply: { task: "a2", line: "登入改版", name: "Dana" } },
+    { key: "task:b", title: "乙：另一件", line: "請回覆乙的日期", reply: { task: "b", line: "乙：另一件", name: "Dana" } },
+  ]);
+  assert.equal(w.rest, 4, "the plan from no request, the terminal, the question that is gone, the report of no row (the second card of the same plan is the first's)");
+  assert.equal(WAITING_SHOWN, 5);
+  // What the box makes of it.
+  assert.deepEqual(unchosenOf({ all: 0, items: [], rest: 0 }), { is: "new" });
+  assert.deepEqual(unchosenOf(null as any), { is: "new" });
+  assert.deepEqual(unchosenOf({ all: 1, items: [w.items[0]], rest: 0 }), { is: "one", item: w.items[0] });
+  assert.deepEqual(unchosenOf({ all: 1, items: [], rest: 1 }), { is: "none", n: 1 });
+  assert.deepEqual(unchosenOf({ all: 2, items: [w.items[0]], rest: 1 }), { is: "none", n: 2 }, "one that can be chosen beside one that cannot: nothing to choose among, and not taken for granted");
+  assert.deepEqual(unchosenOf(w), { is: "pick", n: 8 });
+  assert.deepEqual(waitingOf({}), { all: 0, items: [], rest: 0 });
+});
+
+test("the box with nothing chosen: 新的一件事 when nothing waits; none chosen and how many wait, with 新的一件事 to press only when there is something to choose among; one alone says it is the only one", () => {
+  const offices = [{ id: "main", name: "Main" }];
+  assert.ok(!drawn(FrontBox, { offices, on: {} }).includes("fbox-new"), "without the part, nothing");
+  assert.ok(drawn(FrontBox, { offices, on: {}, unchosen: { is: "new" } }).includes('<div class="fbox-new" role="status">新的一件事</div><div class="fbox-row">'));
+  assert.ok(drawn(FrontBox, { offices, on: {}, unchosen: { is: "none", n: 2 } }).includes('<div class="fbox-new" role="status">還沒選對象・2 件在等你</div><div class="fbox-row">'));
+  assert.ok(drawn(FrontBox, { offices, on: {}, unchosen: { is: "pick", n: 3 } }).includes('<div class="fbox-new unchosen"><span role="status">還沒選對象・3 件在等你</span><button type="button" class="btn">新的一件事</button></div><div class="fbox-row">'));
+  assert.deepEqual([NEW_THING, unchosenText(4), WHICH, NONE_OF, restText(1)], ["新的一件事", "還沒選對象・4 件在等你", "這句話是回哪一件？", "都不是，是新的一件事", "另有 1 件在待辦，這裡回不到，請到待辦處理"]);
+  const only = drawn(FrontBox, { offices, on: {}, reply: { question: "q7", line: "Kai 問你：要不要區分大小寫？", name: "Kai", only: true } });
+  assert.ok(only.includes('<span role="status">正在回：Kai 問你：要不要區分大小寫？（只有這一件在等你）</span><button type="button" class="btn" aria-label="取消回覆對象"'), only);
+  assert.ok(!only.includes("fbox-new"));
+});
+
+test("asked which: a dialog named 這句話是回哪一件？ over the box, an answer a line with the matter's name and the first line as written, five at most then 更多, 都不是 last, and under them what cannot be replied to from here", () => {
+  const items = Array.from({ length: 7 }, (_, i) => ({ key: `k${i}`, title: i === 0 ? thingName(ANGLE) : `第 ${i + 1} 件`, line: i === 0 ? SQUARE : `第 ${i + 1} 行` }));
+  const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const box = drawn(FrontBox, { offices: [], on: {}, unchosen: { is: "pick", n: 8 }, ask: { items, shown: 5, rest: 1 } });
+  const which = box.slice(box.indexOf('<div class="fbox-which"'), box.indexOf('<div class="fbox-row">'));
+  assert.ok(which.startsWith('<div class="fbox-which" role="dialog" aria-label="這句話是回哪一件？"><div class="fbox-which-h">這句話是回哪一件？</div>'));
+  assert.equal(which.split('class="btn which"').length - 1, 5);
+  assert.ok(which.includes(`<button type="button" class="btn which"><b>${esc(thingName(ANGLE))}</b><span>${esc(SQUARE)}</span></button>`), which);
+  assert.ok(which.endsWith('<button type="button" class="btn which more">更多 2</button><button type="button" class="btn which new">都不是，是新的一件事</button><a class="fbox-which-rest" href="#needs">另有 1 件在待辦，這裡回不到，請到待辦處理</a></div>'), which.slice(-300));
+  assert.ok(!/<img[ >]/.test(which) && which.split("<b>").length - 1 === 5, "the only elements are the dialog's own");
+  const all = drawn(FrontBox, { offices: [], on: {}, ask: { items, shown: 7, rest: 0 } });
+  assert.equal(all.split('class="btn which"').length - 1, 7);
+  assert.ok(!all.includes("更多") && !all.includes("fbox-which-rest"));
+});
+
+test("the store: marked as a new matter it is sent with fresh: true, never beside what it replies to; unmarked, no fresh at all", async () => {
+  const win = askWindow((n) => ({ status: 200, body: { id: `t${n}` } })), store = new FrontStore(win as any);
+  await (store.send("新的一件", { fresh: true }) as any).done;
+  await (store.send("新的一件給店", { office: "店", fresh: true }) as any).done;
+  await (store.send("回一則", { fresh: true, reply: { task: "a", line: "", name: "" } }) as any).done;
+  await (store.send("沒有標", {}) as any).done;
+  await (store.send("不是 true", { fresh: "yes" as any }) as any).done;
+  assert.deepEqual(win.calls.map((c) => c.body), [{ text: "新的一件", fresh: true }, { text: "新的一件給店", office: "店", fresh: true }, { text: "回一則", replyTo: { task: "a" } }, { text: "沒有標" }, { text: "不是 true" }]);
+  // The same words marked and unmarked are two things sent.
+  const a = store.send("同一句", { fresh: true }), b = store.send("同一句", {});
+  assert.notEqual((a as any).key, (b as any).key);
+  await Promise.all([(a as any).done, (b as any).done]);
+});

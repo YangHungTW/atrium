@@ -15,6 +15,7 @@ import { thingsOf, thingTabs, underWay, inThing, thingText, waitingOf, unchosenO
 import { waiterOf, decides } from "./need-model.js";
 import { talkOf, nowLines, landing, fromEnd, newsOf, inSight, keptNews, newsText, REST, NEWS_MOST, SHOWN, SHOWN_STEP } from "./front-model.js";
 import { FrontStore, notSent, TAKEN_WAIT } from "./front-store.js";
+import { storeOf as reportsOf } from "./report-store.js";
 import { FrontBox, ASK } from "./front-box.js";
 import { Files } from "./front-files.js";
 import { storeOf } from "./need-store.js";
@@ -211,7 +212,9 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   const [not, setNot] = useState(null), ofOne = one?.last && not !== one.id ? { task: one.last.task, line: one.name, name: one.last.name } : null;
   // With none of those: what waits on the user (things.js). Just one thing, which can be replied to: taken for the one meant, until × says it is a new
   // matter (`fresh`). Two or more: asked which when it is sent (`ask`, the answers as they were when asked), unless 新的一件事 was pressed first.
-  const waiting = useMemo(() => (can && sorted ? waitingOf({ needs: (office?.needs ?? []).filter(decides), reports: office?.reports ?? [], sorted, state }) : null), [can, sorted, office?.needs, office?.reports, state]);
+  // The reports are the page's own list where it has one (report-store.js: one marked answered here is so at once), the office's until then.
+  const told = useMemo(() => reportsOf(globalThis), []), reported = useSyncExternalStore(told.subscribe, told.snapshot, told.snapshot), reports = reported.ready ? reported.list : office?.reports;
+  const waiting = useMemo(() => (can && sorted ? waitingOf({ needs: (office?.needs ?? []).filter(decides), reports: reports ?? [], sorted, state }) : null), [can, sorted, office?.needs, reports, state]);
   const [fresh, setFresh] = useState(false), [ask, setAsk] = useState(null), picked = useRef(null), unsure = waiting ? unchosenOf(waiting) : null;
   const mine = reply ?? ofOne ?? (unsure?.is === "one" && !fresh ? { ...unsure.item.reply, only: true } : null);
   const unchosen = !unsure || mine ? undefined : fresh || unsure.is === "new" ? { is: "new" } : unsure;

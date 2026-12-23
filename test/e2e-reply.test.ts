@@ -406,3 +406,168 @@ for (const [width, height, phone] of WIDTHS) {
     }
   });
 }
+
+// ---- with nothing chosen to reply to: a new matter when nothing waits, the one thing that waits taken for the one meant, and asked which when two or more could be ----
+
+for (const [width, height, phone] of WIDTHS) {
+  test(`${AT} ${width}×${height}: nothing chosen. Nothing waits: 新的一件事, sent replying to nothing. One question waits: it is replied to before a word is typed, × makes it a new matter. Two wait: 交辦 sends nothing and asks which; an answer sends it once; 都不是 sends it as new; 新的一件事 pressed first, nothing is asked`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    const o = await office({ noKai: true });
+    try {
+      await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" });
+      const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+      const lead = await o.hub.hire({ platform: "claude", role: "manager", name: "Lead", office: shop.id, cwd: o.shop });
+      await o.hub.hire({ platform: "claude", role: "worker", name: "Wim", office: shop.id, cwd: o.shop });
+      const ctx = await b.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
+      const page = await ctx.newPage(), errors: string[] = [], sent: any[] = [];
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      page.on("request", (q: any) => { if (q.method() === "POST" && q.url().endsWith("/api/instruct")) sent.push(JSON.parse(q.postData() || "{}")); });
+      await signIn(page, o);
+      await go(page, `${o.url}${AT}${phone ? "#chat" : ""}`); await hasRead(page);
+      // The office this test is given has a report that wants an answer: marked answered (as the page's own button does), and the
+      // page opened again, so that nothing waits at first.
+      await page.evaluate(async () => {
+        const { reports } = await (await fetch("/api/reports?limit=30")).json();
+        for (const r of reports) if (r.owed) await fetch("/api/read", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [`did:${r.id}`, ...(r.marks ?? [])] }) });
+      });
+      await page.reload(); await hasRead(page);
+      const box = boxOf(page), part = partOf(page), line = lineOf(page);
+      const fresh = part.getByRole("status").filter({ hasText: /^新的一件事$/ }), unchosen = part.getByRole("status").filter({ hasText: /^還沒選對象/ });
+      const which = page.getByRole("dialog", { name: "這句話是回哪一件？", exact: true });
+      const press = (l: any) => (phone ? l.tap() : l.click());
+      const send = () => (phone ? page.getByRole("button", { name: "交辦", exact: true }).tap() : box.press("Enter"));
+      const say = async (text: string) => { await press(box); await box.pressSequentially(text); await send(); };
+      const questionOf = (words: string) => o.hub.snapshot().questions.find((q) => q.text.startsWith(words))!.id;
+
+      await t.test("nothing waits: 新的一件事 stands on the box's upper edge and takes no room; what is sent replies to nothing", async () => {
+        await fresh.waitFor();
+        assert.equal(await unchosen.count(), 0);
+        assert.equal(await line.count(), 0);
+        const at = await fresh.boundingBox(), row = await box.boundingBox(), group = await part.boundingBox();
+        assert.ok(at.y < row.y && at.y + at.height <= row.y + 1, "over the box");
+        assert.ok(Math.abs(row.y - group.y) < 16, `the box is where it is without it (${row.y - group.y})`);
+        await say("零件在等的時候說的");
+        await until(() => sent.length === 1, "it was sent");
+        assert.deepEqual(sent[0], { text: "零件在等的時候說的" });
+      });
+
+      await t.test("one question waits: before a word is typed the line says it replies to it, the only thing waiting; sent, it carries the question. Another one, and × pressed: a new matter, sent replying to nothing", async () => {
+        o.hub.askManager(lead.id, "優惠碼要不要區分大小寫？\n（第二行）");
+        await line.waitFor();
+        assert.equal(await line.innerText(), "正在回：Lead 問你：優惠碼要不要區分大小寫？（只有這一件在等你）");
+        assert.equal(await box.inputValue(), "", "nothing typed yet");
+        assert.equal(await fresh.count(), 0);
+        const q1 = questionOf("優惠碼");
+        sent.length = 0;
+        await say("不用區分");
+        await until(() => sent.length === 1, "it was sent");
+        assert.deepEqual(sent[0], { text: "不用區分", replyTo: { question: q1 } });
+        await until(() => !o.hub.snapshot().questions.some((q) => q.id === q1), "the question is answered");
+        await fresh.waitFor();
+        // Another question; × says what is written is a new matter.
+        o.hub.askManager(lead.id, "要不要寄確認信？");
+        await line.waitFor();
+        assert.equal(await line.innerText(), "正在回：Lead 問你：要不要寄確認信？（只有這一件在等你）");
+        await press(part.getByRole("button", { name: "取消回覆對象", exact: true }));
+        await fresh.waitFor();
+        assert.equal(await line.count(), 0);
+        sent.length = 0;
+        await say("這是另一件新的事");
+        await until(() => sent.length === 1, "it was sent");
+        assert.equal(sent[0].replyTo, undefined);
+        assert.deepEqual(sent[0], { text: "這是另一件新的事", fresh: true });
+        // Sent: the one question waits still, and is taken for the one meant again.
+        await line.waitFor();
+      });
+
+      const HARD_Q = "<b>粗體</b> [x](y) [[雙層]] 要選哪一個？";
+      await t.test("two questions wait, and a plan that follows from nothing said here: none is chosen; 交辦 sends nothing, asks which, and the words stay; the answers are a line each, a finger high, the first line as written; the plan is not among them and is counted under them", async () => {
+        o.hub.askManager(lead.id, `${HARD_Q}\n第二行 <img src=x>\n\n第四行`);
+        o.hub.submitPlan(lead.id, "結帳頁改版", [{ id: "t1", to: "Wim", title: "Add notes", body: "Add notes.md", accept: ["notes.md exists"] }]);
+        await unchosen.waitFor();
+        await soon(async () => (await unchosen.innerText()) === "還沒選對象・3 件在等你", "three wait");
+        assert.equal(await line.count(), 0);
+        assert.equal(await part.getByRole("button", { name: "新的一件事", exact: true }).count(), 1);
+        sent.length = 0;
+        await say("這句話是回哪一件呢");
+        await which.waitFor();
+        assert.equal(sent.length, 0, "nothing was sent");
+        assert.equal(await box.inputValue(), "這句話是回哪一件呢");
+        const answers = which.getByRole("button");
+        assert.deepEqual(await answers.allInnerTexts().then((all: string[]) => all.map((x) => x.replace(/\s+/g, " "))), ["Lead 問你 要不要寄確認信？", `Lead 問你 ${HARD_Q}`, "都不是，是新的一件事"]);
+        assert.equal(await which.getByText("結帳頁改版").count(), 0, "the plan cannot be replied to from here: not offered");
+        const rest = which.getByRole("link", { name: "另有 1 件在待辦，這裡回不到，請到待辦處理", exact: true });
+        assert.equal(await rest.count(), 1);
+        assert.equal(await rest.getAttribute("href"), "#needs");
+        for (const h of await answers.evaluateAll((all: HTMLElement[]) => all.map((x) => x.getBoundingClientRect().height))) assert.ok(h >= 44, `a finger high (${h})`);
+        assert.equal(await which.evaluate((el: Element) => el.querySelectorAll("img, a:not(.fbox-which-rest), b b").length), 0, "no element of the question's");
+        assert.equal(await which.getByText("第四行").count(), 0, "the first line alone");
+        assert.ok(await noSideways(page), "nothing sideways");
+        if (phone) assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-r3-${width}-which.png` });
+      });
+
+      await t.test("while it is asked, more comes: it stays open, where it was, with the same answers in the same order. Esc, and a press outside, end it: nothing is sent and the words are still there", async () => {
+        const answers = which.getByRole("button"), was = await answers.allInnerTexts(), at = await which.boundingBox();
+        await readsAgain(page, () => o.hub.askManager(lead.id, "又一個新的提問？"), "needs");
+        await readsAgain(page, () => o.hub.updateSettings({ language: "zh-TW" }));
+        assert.equal(await which.count(), 1, "still open");
+        assert.deepEqual(await answers.allInnerTexts(), was);
+        assert.deepEqual(await which.boundingBox(), at);
+        await page.keyboard.press("Escape");
+        await soon(async () => (await which.count()) === 0, "Esc closes it");
+        assert.equal(sent.length, 0);
+        assert.equal(await box.inputValue(), "這句話是回哪一件呢");
+        // Asked again: the answers as they are now. A press outside ends it too.
+        await send();
+        await which.waitFor();
+        assert.equal(await answers.count(), 4, "three questions now, and 都不是");
+        const outside = page.getByRole("group", { name: "和前台的對話", exact: true }), corner = { position: { x: 4, y: 4 } };
+        await (phone ? outside.tap(corner) : outside.click(corner));
+        await soon(async () => (await which.count()) === 0, "a press outside closes it");
+        assert.equal(sent.length, 0);
+        assert.equal(await box.inputValue(), "這句話是回哪一件呢");
+      });
+
+      await t.test("the first answer pressed: sent once, replying to that question; the box is empty and nothing is asked any more. 都不是 pressed: sent as a new matter. 新的一件事 pressed first: nothing is asked", async () => {
+        const q2 = questionOf("要不要寄確認信");
+        await send();
+        await which.waitFor();
+        await press(which.getByRole("button").first());
+        await until(() => sent.length === 1, "it was sent");
+        assert.deepEqual(sent, [{ text: "這句話是回哪一件呢", replyTo: { question: q2 } }]);
+        await soon(async () => (await which.count()) === 0, "the answers are gone");
+        assert.equal(await box.inputValue(), "");
+        await until(() => !o.hub.snapshot().questions.some((q) => q.id === q2), "that question is answered");
+        // Two questions and the plan wait still: asked again, and 都不是.
+        await soon(async () => (await unchosen.innerText().catch(() => "")) === "還沒選對象・3 件在等你", "three wait");
+        sent.length = 0;
+        await say("都不是的那一句");
+        await which.waitFor();
+        assert.equal(sent.length, 0);
+        await press(which.getByRole("button", { name: "都不是，是新的一件事", exact: true }));
+        await until(() => sent.length === 1, "it was sent");
+        assert.deepEqual(sent, [{ text: "都不是的那一句", fresh: true }]);
+        await soon(async () => (await which.count()) === 0, "the answers are gone");
+        // 新的一件事 first: the line says so, and what is sent is not asked about.
+        await unchosen.waitFor();
+        await press(part.getByRole("button", { name: "新的一件事", exact: true }));
+        await fresh.waitFor();
+        assert.equal(await unchosen.count(), 0);
+        sent.length = 0;
+        await say("先按了新的一件事");
+        await until(() => sent.length === 1, "it was sent");
+        assert.equal(await which.count(), 0, "nothing was asked");
+        assert.deepEqual(sent, [{ text: "先按了新的一件事", fresh: true }]);
+        // And after it, none is chosen again.
+        await unchosen.waitFor();
+        assert.ok(await noSideways(page));
+      });
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    } finally {
+      await o.close();
+    }
+  });
+}
