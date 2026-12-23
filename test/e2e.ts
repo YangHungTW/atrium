@@ -341,6 +341,8 @@ export const tabBar = (page: any) => page.getByRole("navigation", { name: "分�
 export const floorOf = (page: any) => page.getByRole("region", { name: "主欄" });
 export const focusOf = (page: any) => page.getByRole("region", { name: "詳情", includeHidden: true });
 export const rightOf = (page: any) => page.getByRole("complementary", { name: /^(待辦|等你的事)$/, includeHidden: true });
+/** The list of the reports on the new page (reports.js), inside `l` (a column): there once the reports are written again, with reports in it or the line that says there are none. */
+export const reportsOf = (l: any) => l.locator(".reports");
 /** The cards of 待辦 that can be seen: a card is an article, named by its title. */
 export const needCards = (page: any) => page.getByRole("article").filter({ visible: true });
 /** One row of 設定, by its label. */

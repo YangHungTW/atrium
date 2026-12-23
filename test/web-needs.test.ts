@@ -576,10 +576,20 @@ test("in the frame: the numbers are how many are the user's to decide (2 of 5); 
   assert.match(markup(html`<${Board} board=${board} office=${office} now=${NOW} phone=${true} />`), /<span style="flex:1">2 件事等你決定<\/span>/);
   assert.doesNotMatch(markup(html`<${Board} board=${board} office=${read(five.slice(2), { state: office.state })} now=${NOW} phone=${true} />`), /件事等你決定/);
 
-  // Wide: the right column is 待辦 (its two parts) and then 回報, which is not moved yet. The column keeps its name for what reads the page aloud.
+  // Wide: the right column is 待辦 (its two parts) and then 回報, the list of the reports. The column keeps its name for what reads the page aloud.
   const right = wide.slice(wide.indexOf('<aside class="col right"'));
   assert.ok(right.startsWith('<aside class="col right" aria-label="待辦"><div class="col-head"><div class="sec">待辦</div></div><div class="col-body" style="gap:10px"><div class="needs"><section class="needs-sec" aria-label="要你決定">'));
-  assert.match(right, /<\/section><\/div><div class="sec">回報<\/div><div class="notyet" role="group" aria-label="回報還沒搬到新畫面">/);
+  assert.match(right, /<\/section><\/div><div class="sec">回報<\/div><div class="reports"><div class="sec report-head"><span>回報<\/span>/);
+  assert.doesNotMatch(right, /回報還沒搬到新畫面/);
+  // Without reports in MOVED the same place says they are not moved yet and leads to the old page. Put back after.
+  const reportsAt = MOVED.indexOf("reports");
+  assert.ok(reportsAt >= 0, "reports is in MOVED");
+  MOVED.splice(reportsAt, 1);
+  try {
+    const off = shell({}), offRight = off.slice(off.indexOf('<aside class="col right"'));
+    assert.match(offRight, /<\/section><\/div><div class="sec">回報<\/div><div class="notyet" role="group" aria-label="回報還沒搬到新畫面">/);
+    assert.ok(offRight.includes('<a class="btn" href="/app1#reports">開舊畫面的這一頁</a>'));
+  } finally { MOVED.splice(reportsAt, 0, "reports"); }
   assert.doesNotMatch(wide, /待辦還沒搬到新畫面/);
   // A phone: the tab 待辦 holds the list, and the right column holds nothing.
   const phone = shell({ wide: false, phone: true, tab: "needs", at: "needs" });
@@ -598,7 +608,7 @@ test("in the frame: the numbers are how many are the user's to decide (2 of 5); 
     assert.ok(backPhone.includes(`<div class="col-body">${NOT_YET}</div>`), "a phone: in its tab");
     for (const page of [back, backPhone]) assert.doesNotMatch(page, /<article |needs-sec|要你決定|讓你知道/);
   } finally { MOVED.splice(at, 0, "needs"); }
-  assert.deepEqual(MOVED, ["board", "talk", "say", "cards", "links", "needs", "states", "gates", "chat"]);
+  assert.deepEqual(MOVED, ["board", "talk", "say", "cards", "links", "needs", "states", "gates", "chat", "reports"]);
   assert.deepEqual([PARTS.states, PARTS.gates], ["人的狀態", "放行和合併"]);
 });
 

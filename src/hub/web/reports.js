@@ -5,10 +5,10 @@
 // What a line says is report-model.js's rowOf(); what was done on the list is report-store.js's. Here it is only
 // drawn: every word of a report is text, and nothing of it is read as markup. A line is drawn again only when what
 // it shows changed (drawnOf); how long ago it was is said by a part of its own, which counts on without the line.
-import { html, memo, useEffect, useState } from "./lib.js";
+import { html, memo, useEffect, useMemo, useSyncExternalStore } from "./lib.js";
 import { Face } from "./person.js";
-import { partsOf, rowOf, drawnOf, since } from "./report-model.js";
-import { keyOf } from "./report-store.js";
+import { listOf, partsOf, rowOf, drawnOf, since } from "./report-model.js";
+import { keyOf, storeOf } from "./report-store.js";
 
 export const TITLE = "回報", OWED = "待回覆", READ_ALL = "全部已讀", DEALT = "✓ 標示已回覆", EARLIER = "更早的回報", UNREAD = "未讀";
 export const NONE = "還沒有回報。例行工作跑完的結果會出現在這裡；同事回答你的話在前台。";
@@ -18,13 +18,22 @@ export const newText = (n) => `${n} 新`;
 /** What the user has to do, as a line says it. */
 export const doText = (needs) => `要你做：${needs}`;
 
-/** How often the time a line says is counted again (ms). */
-const AGO_EVERY = 20_000;
-/** How long ago, counted on in its own place: the line around it is not drawn again for it. `now`: the time it starts from. */
+/** How often the time the lines say is counted again (ms): one timer for all of them, running only while a line is on the page. */
+const AGO_EVERY = 1000;
+const told = new Set();
+let ticking = null;
+function everySecond(fn) {
+  told.add(fn);
+  ticking ??= setInterval(() => { for (const f of told) f(); }, AGO_EVERY);
+  return () => { told.delete(fn); if (!told.size) { clearInterval(ticking); ticking = null; } };
+}
+/**
+ * How long ago, counted on in its own place: only this is drawn again, and only when what it says is another (5m, then 6m);
+ * the line around it stays. `now`: the time it is said at where nothing counts (drawn to a string).
+ */
 function Ago({ at, now }) {
-  const [t, setT] = useState(now ?? Date.now());
-  useEffect(() => { const i = setInterval(() => setT(Date.now()), AGO_EVERY); return () => clearInterval(i); }, []);
-  return html`<span class="ro ago" data-at=${at}>${since(at, t)}</span>`;
+  const said = useSyncExternalStore(everySecond, () => since(at, Date.now()), () => since(at, now ?? Date.now()));
+  return html`<span class="ro ago" data-at=${at}>${said}</span>`;
 }
 
 /** Whoever a line is of, as the floor has them now; someone who left, as the report kept them: at rest. No badge here. */
@@ -79,4 +88,22 @@ export function ReportsView({ snap, state, people, states, current = null, on = 
     ${snap.more ? html`<button type="button" class="btn report-more" disabled=${!!busy.more} onClick=${on.more ?? null}>${EARLIER}</button>` : null}
     ${why?.key === "more" ? html`<div class="report-why" role="alert">${NO_EARLIER}：${why.text}</div>` : null}
   </div>`;
+}
+
+const everyone = (board) => (board ? [...(board.desk ?? []), ...(board.offices ?? []).flatMap((c) => c.members ?? []), ...(board.quiet ?? []).flatMap((c) => c.members ?? [])] : []);
+
+/**
+ * The part of the page: the list, of the reports the office gave (office.js reads the newest every few seconds and when
+ * told of a change) and of what was done on them here (report-store.js). `office`: the office as read; `board`:
+ * buildBoard()'s answer (null: not read); `now`: the time the lines' clocks start from. `store`: a test's own.
+ */
+export function Reports({ office, board = null, now, store: given = null }) {
+  const store = useMemo(() => given ?? storeOf(globalThis), [given]), snap = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  // The newest reports as read now, once the office has answered: before that there is no list, which is not an empty one.
+  useEffect(() => { if (office?.lastOk) store.take({ reports: office.reports, more: office.more, unread: office.unread }); }, [office?.reports, office?.unread, office?.more, !!office?.lastOk]);
+  const people = useMemo(() => new Map(everyone(board).map((m) => [m.id, m])), [board]);
+  const on = useMemo(() => ({ readAll: () => void store.readAll(), dealt: (r) => void store.dealt(r), more: () => void store.more() }), [store]);
+  // Until the store has taken a list (the first drawing, and one drawn to a string), the office's own is shown as it is.
+  const first = useMemo(() => (office?.lastOk ? { list: listOf(office.reports, []), more: !!office.more, unread: office.unread ?? 0, busy: {}, why: null, ready: true } : null), [office?.reports, office?.unread, office?.more, !!office?.lastOk]);
+  return html`<${ReportsView} snap=${snap.ready ? snap : first} state=${office?.state ?? null} people=${people} on=${on} now=${now} />`;
 }

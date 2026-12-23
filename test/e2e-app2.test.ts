@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { officeTitles } from "./office-titles.ts";
 /** How each of the office's English titles begins, the longest first. */
 const STARTS = [...new Set(officeTitles().map((x) => x.start))].sort((a, b) => b.length - a.length);
-import { office, browser, signIn, go, hasRead, noSideways, sideBar, tabBar, floorOf, focusOf, rightOf } from "./e2e.ts";
+import { office, browser, signIn, go, hasRead, noSideways, sideBar, tabBar, floorOf, focusOf, rightOf, reportsOf } from "./e2e.ts";
 
 const WIDTHS = [[1440, 900, false], [390, 844, true]] as const;
 /** A page of its own, signed in (or not), that keeps what goes wrong on it. */
@@ -55,8 +55,9 @@ test("/app2's frame at 1440 and 390: the ways around, the columns or the tabs, b
             assert.ok(Math.abs(floor.width - 288) <= 2 && Math.abs(right.width - 403) <= 2, "the old page's widths at 1440");
             await focusOf(page).getByText("你和前台、各負責人").waitFor();
             await rightOf(page).getByText("待辦", { exact: true }).waitFor();
-            // 回報 is not moved yet and leads to its place in the old page; 待辦 is, and says nothing of the kind.
-            assert.equal(await notYet(rightOf(page), "回報").getByRole("link", { name: "開舊畫面的這一頁" }).getAttribute("href"), "/app1#reports");
+            // 回報 is moved (test/e2e-reports.test.ts): its list is under 待辦. Neither says it is not moved yet. (Without reports in MOVED: the test after this one.)
+            await reportsOf(rightOf(page)).waitFor();
+            assert.equal(await notYet(rightOf(page), "回報").count(), 0);
             assert.equal(await notYet(rightOf(page), "待辦").count(), 0);
           }
           assert.ok(await noSideways(page), "no sideways scroll");
@@ -145,6 +146,46 @@ test("/app2's frame at 1440 and 390: the ways around, the columns or the tabs, b
           await hasRead(page);
           assert.equal(await twoBar(page).count(), 0, "the old page");
           assert.equal(await (phone ? tabBar(page) : sideBar(page)).locator('[aria-current="page"]').innerText().then((x: string) => x.trim()), "計畫");
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2 without reports in MOVED (1440 and 390): 回報 says it is not moved yet and leads to /app1#reports; put back, the list is there again, the hub not started again", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ desk: true });
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await open(b, o, width, height, { phone });
+        try {
+          // place.js as the page gets it, the file untouched: the line that adds reports taken out while `without` holds.
+          const LINE = 'MOVED.push("reports");';
+          let without = true;
+          await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
+            if (!without) return route.continue();
+            const r = await route.fetch(), text = await r.text();
+            assert.ok(text.includes(`\n${LINE}\n`), "the line as place.js has it, on a line of its own");
+            await route.fulfill({ response: r, body: text.replace(`\n${LINE}\n`, "\n\n") });
+          });
+          const part = () => (phone ? floorOf(page) : rightOf(page));
+          await go(page, `${o.url}/app2${phone ? "#reports" : ""}`);
+          await hasRead(page);
+          await notYet(part(), "回報").waitFor();
+          await part().getByText("這一頁還沒搬到新畫面", { exact: true }).waitFor();
+          assert.equal(await notYet(part(), "回報").getByRole("link", { name: "開舊畫面的這一頁" }).getAttribute("href"), "/app1#reports");
+          assert.equal(await reportsOf(page).count(), 0);
+          // Put back: loaded again, the list. The same hub all along.
+          without = false;
+          await page.reload();
+          await hasRead(page);
+          await reportsOf(part()).waitFor();
+          await part().getByRole("button").filter({ hasText: "房東問續約" }).waitFor();
+          assert.equal(await notYet(page, "回報").count(), 0);
+          assert.ok(await noSideways(page));
           assert.deepEqual(errors, []);
         } finally { await ctx.close(); }
       });
@@ -294,7 +335,7 @@ test("/app2 when its program is slow or does not load: after a few seconds a lin
           await twoBar(page).getByText("這是新畫面（改寫中）").waitFor();
           assert.equal(await bar.locator('[aria-current="page"]').innerText().then((x: string) => x.trim()), "計畫");
           if (!phone) {
-            await notYet(rightOf(page), "回報").waitFor();
+            await reportsOf(rightOf(page)).waitFor();
             await rightOf(page).getByRole("region", { name: "要你決定" }).or(rightOf(page).getByText("沒有要你決定的事")).first().waitFor();
           }
           assert.ok(await noSideways(page));

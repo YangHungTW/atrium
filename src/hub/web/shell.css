@@ -378,9 +378,10 @@ dialog.sent-look .btn { min-height: var(--tap); }
 .fi.me .state-why .btn { min-height: var(--tap); }
 .fbox-why .btn { min-height: var(--tap); margin-left: 8px; }
 
-/* 回報 (reports.js): the list of how the routines' runs ended. A line is a button as wide as its column; what can be pressed is 44px tall at least. */
+/* 回報 (reports.js): the list of how the routines' runs ended. A line is a button as wide as its column; what can be pressed is 44px tall at least. The frame names the part already (the right column's 回報, a phone's title): the list's own name is not shown a second time, and its head only while something is not read. */
 .reports { display: flex; flex-direction: column; min-width: 0; }
 .report-head { min-height: var(--tap); } .report-head .report-new { color: var(--work); letter-spacing: 0; }
+.report-head > span:first-child { display: none; } .report-head:not(:has(.report-new)) { display: none; }
 .report-head .btn { margin-left: auto; min-height: var(--tap); font-family: var(--sans, inherit); letter-spacing: 0; }
 .report { display: grid; grid-template-columns: 8px auto minmax(0, 1fr); gap: 2px 8px; align-items: start; width: 100%; min-width: 0; min-height: var(--tap); padding: 8px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .report:hover, .report.on { background: var(--card2); } .report:focus-visible { outline: 2px solid var(--work); outline-offset: -2px; }

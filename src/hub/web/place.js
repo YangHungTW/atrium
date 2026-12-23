@@ -10,6 +10,9 @@ export const MOVED = ["board", "talk", "say", "cards", "links", "needs", "states
 // The front desk's conversation and its box (front.js). On a line of its own: tests of the parts before it give the page
 // the line above with one name taken out, to the letter. Without this line the front desk says it is not moved yet.
 MOVED.push("chat");
+// The reports (reports.js): the list in the right column and under a phone's 回報. On a line of its own, as the one above
+// is. Without this line the reports say they are not moved yet and lead to the old page.
+MOVED.push("reports");
 /**
  * What is written again and is no tab, by its name in MOVED: "talk" is a person's conversation, in their panel (their terminal is "person", not yet);
  * "say" is the box under it that speaks to them. Without "say" the conversation is read only and says where to answer: the old page.

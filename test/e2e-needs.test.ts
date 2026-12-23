@@ -59,9 +59,17 @@ test("待辦 text stays selectable and copyable across 3s heartbeat, unrelated S
     // Now push a REAL new 待辦 (lead asks the user a question): while selection is active, DOM stays untouched; once selection clears, it flushes automatically.
     await readsAgain(desk.page, () => o.hub.askManager(lead.id, "請確認部署順序"), "needs");
     const asked = rightOf(desk.page).getByRole("article").filter({ hasText: "請確認部署順序" });
+    // The new page draws only the cards that changed, so the new one comes at once and the marked words are not touched by it:
+    // it is waited for there, and the card that holds the selection must be the very node it was. The old page draws the whole
+    // list again, so it holds the new card back until nothing is marked.
+    if (PAGE === "/app2") await asked.waitFor({ timeout: 15_000 });
     const duringSel = { sel: await selected(desk.page), connected: await kaiNode.evaluate((n: Element) => n.isConnected), hasNewNeed: await asked.count() > 0 };
     assert.equal(duringSel.sel, initialSel, "selection stays intact even when a real new 待辦 arrives");
     assert.equal(duringSel.connected, true, "card DOM stays intact during selection");
+    if (PAGE === "/app2") {
+      assert.equal(duringSel.hasNewNeed, true, "the new card is there while the words are still marked");
+      assert.equal(await kaiCard.evaluate((n: Element, was: Element) => n === was, kaiNode), true, "the card that holds the selection was not replaced by the new card's coming");
+    } else
     assert.equal(duringSel.hasNewNeed, false, "redraw deferred while user is selecting text");
 
     // Clear selection: selectionchange automatically flushes pendingRedraw and renders the new 待辦.
