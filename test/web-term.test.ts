@@ -585,7 +585,7 @@ test("in the frame: without `panel` a person's panel is as it was; with it, the 
   // the box xterm draws in, by its name, empty, and the nine keys under it; the conversation out of sight and the box that speaks to them.
   const live = focus(frame({ ...panel, view: "live" }));
   assert.ok(live.includes(`<span class="person-tools-now" role="status">連線中…</span><span class="person-tools-set" role="group" aria-label="${TERMINAL}">${pick(LIVE_VIEW, true)}${pick(READ_VIEW, false)}</span><span class="person-tools-set">${pick(TALK, false)}${pick(TERMINAL, true)}</span></div>`), live);
-  assert.ok(live.includes(`<div class="term-live" role="group" aria-label="${LIVE}"></div><div class="term-keys" role="group" aria-label="${KEYS_ROW}">${KEYS.map((k: any) => `<button type="button" class="btn sm">${k.label}</button>`).join("")}</div>`), live);
+  assert.ok(live.includes(`<div class="term-live" role="group" aria-label="${LIVE}"></div><div class="term-keys" role="group" aria-label="${KEYS_ROW}">${KEYS.map((k: any) => `<button type="button" class="btn sm">${k.label}</button>`).join("")}<button type="button" class="btn sm">Shift+Tab</button><button type="button" class="btn sm" aria-pressed="false">Ctrl</button><button type="button" class="btn sm" aria-pressed="false">Alt</button></div>`), live);
   assert.match(live, /<\/div>\s*<div class="talk-box" hidden=""><div class="talk" role="log" aria-label="Sora 的對話">/);
   assert.equal((live.match(/<textarea /g) ?? []).length, 1);
   assert.doesNotMatch(live, new RegExp(`term-read|${AGAIN}`));
@@ -627,4 +627,31 @@ test("the emulator is put on the page when a live terminal is first opened, once
   const from = CSS.indexOf("/* A terminal that is live (term.js)"), mine = CSS.slice(from, CSS.indexOf("\n/* ", from + 1));
   assert.ok(from > 0 && from < CSS.indexOf("/* 回報 (reports.js)"));
   for (const sel of mine.match(/^\s*\.[^{]+\{/gm) ?? []) assert.match(sel.trim(), /^\.term-(live|keys)/, sel);
+});
+
+// ---- the keys under the live terminal (term-keys.js) ----
+// @ts-ignore a page module, plain JavaScript
+import { TermKeys, ROW, LOCKED, KEYS_ROW as ROW_NAME } from "../src/hub/web/term-keys.js";
+
+test("the row of keys: the nine, then Shift+Tab, Ctrl and Alt; a lock says it is locked by aria-pressed and a mark, not by colour alone; each press is told to whoever holds the terminal", () => {
+  assert.equal(ROW_NAME, "終端機按鍵");
+  assert.deepEqual(ROW.map((k: any) => k.label), ["1", "2", "3", "↑", "↓", "⏎", "Esc", "Tab", "Ctrl+C", "Shift+Tab", "Ctrl", "Alt"]);
+  assert.deepEqual(ROW.filter((k: any) => k.bytes).length, 10, "ten send bytes, two are locks");
+  const row = (locks?: object) => renderToStaticMarkup(html`<${TermKeys} locks=${locks} />` as any);
+  const plain = (label: string) => `<button type="button" class="btn sm">${label}</button>`, lock = (label: string, on: boolean) => `<button type="button" class="btn sm" aria-pressed="${on}">${label}${on ? `<span class="term-keys-on" aria-hidden="true">${LOCKED}</span>` : ""}</button>`;
+  const head = `<div class="term-keys" role="group" aria-label="終端機按鍵">${[...KEYS, MORE_KEYS[0]].map((k: any) => plain(k.label)).join("")}`;
+  assert.equal(row(), `${head}${lock("Ctrl", false)}${lock("Alt", false)}</div>`);
+  assert.equal(row({ ctrl: true }), `${head}${lock("Ctrl", true)}${lock("Alt", false)}</div>`);
+  assert.equal(row({ ctrl: true, alt: true }), `${head}${lock("Ctrl", true)}${lock("Alt", true)}</div>`);
+  assert.equal(LOCKED, "●");
+  // What a press does is the holder's (term.js): bytes through withLocks, a lock turned, the focus back in the terminal.
+  const term = readFileSync(new URL("../src/hub/web/term.js", import.meta.url), "utf8"), keys = readFileSync(new URL("../src/hub/web/term-keys.js", import.meta.url), "utf8");
+  assert.match(term, /const sent = withLocks\(bytes, held\.current\);/);
+  assert.match(term, /send: \(bytes\) => \{ live\.current\?\.keys\(bytes\); live\.current\?\.term\?\.focus\(\); \}/);
+  assert.match(term, /lock: \(name\) => \{ hold\(\{ \.\.\.held\.current, \[name\]: !held\.current\[name\] \}\); live\.current\?\.term\?\.focus\(\); \}/);
+  assert.equal((keys.match(/onMouseDown=\$\{keep\}/g) ?? []).length, 2, "no key takes the focus when pressed");
+  assert.doesNotMatch(keys, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|dangerouslySetInnerHTML|\b(alert|confirm|prompt)\(/);
+  // A phone: one line that is slid sideways, each key a finger's size.
+  assert.match(CSS, /\.term-keys \{ flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; \} \.term-keys \.btn\.sm \{ min-height: var\(--tap\); min-width: var\(--tap\); flex: none; \}/);
+  assert.match(CSS, /\.term-keys button\[aria-pressed="true"\] \{[^}]*box-shadow:/);
 });

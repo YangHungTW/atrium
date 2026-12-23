@@ -229,7 +229,7 @@ test("/app2, a live terminal (390, 1024, 1440): what is typed reaches the office
           if (phone) { await focus.getByRole("log", { name: "Menu 的對話" }).waitFor(); assert.deepEqual(await lines(), { made: 0, open: 0 }, "a phone opens at the conversation"); await toLive(); } else { await on.waitFor(); await menu.waitFor(); }
           assert.deepEqual(await lines(), { made: 1, open: 1 }, "opened");
           assert.equal(await focus.getByRole("button", { name: "重新連線" }).count(), 0);
-          assert.equal(await keys.getByRole("button").count(), 9);
+          assert.equal(await keys.getByRole("button").count(), 12);
 
           // Typed: ls and Enter, as the office gets them. A paste of 500 characters is one message, then what is typed after it another.
           await host.click();
@@ -237,13 +237,13 @@ test("/app2, a live terminal (390, 1024, 1440): what is typed reaches the office
           await page.keyboard.press("Enter");
           await soon(async () => sent.join("") === "ls\r", () => `typed: ${JSON.stringify(sent)}`);
           const before = sent.length, pasted = "貼".repeat(500);
-          const taken = page.waitForResponse((r: any) => r.url().endsWith("/api/term/in") && r.status() === 200);
           await host.locator(".xterm-helper-textarea").evaluate((e: Element, text: string) => {
             const data = new DataTransfer();
             data.setData("text/plain", text);
             e.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
           }, pasted);
-          await taken;
+          // Sent (the message before it may still be on its way: it is this one that is waited for), then one thing more typed.
+          await soon(async () => sent.length === before + 1, () => `the paste: ${sent.length - before} messages`);
           await page.keyboard.type("x");
           await soon(async () => sent.at(-1) === "x", () => `after the paste: ${sent.length - before} messages`);
           assert.deepEqual(sent.slice(before), [pasted, "x"], "the paste is one message");
@@ -368,6 +368,101 @@ test("/app2 with the line MOVED.push(\"person\") taken out of place.js: a person
           await floorOf(page).getByRole("button", { name: /Menu/ }).first().click();
           await focus.locator(".person-head").waitFor();
           await focus.getByRole("group", { name: "檢視" }).waitFor();
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2, the keys under the live terminal (390 and 1440): each of the ten that send, as the office gets it; Ctrl and Alt locked for what is typed next and let go by it; the keys stay in the terminal; a phone's row is one line of keys a finger's size, in sight over an open keyboard", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: o.hub.offices.find((x) => x.name === "Shop")!.id, cwd: o.shop });
+  // Their terminal takes every byte as a byte (raw: 3 is not a signal that ends what runs in it) and says READY once it does.
+  for (const a of o.adapters) a.attach = () => ({ argv: ["/bin/sh", "-c", "stty raw -echo; printf READY; exec cat"], env: {} });
+  const TEN: [string, number[]][] = [["1", [49]], ["2", [50]], ["3", [51]], ["↑", [27, 91, 65]], ["↓", [27, 91, 66]], ["⏎", [13]], ["Esc", [27]], ["Tab", [9]], ["Ctrl+C", [3]], ["Shift+Tab", [27, 91, 90]]];
+  try {
+    for (const [width, height, phone] of [[390, 844, true], [1440, 900, false]] as const) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await open(b, o, width, height, phone), got: number[][] = [];
+        page.on("request", (q: any) => { if (q.method() === "POST" && q.url().endsWith("/api/term/in")) got.push([...Buffer.from(JSON.parse(q.postData() || "{}").data || "", "base64")]); });
+        try {
+          await floor(page, `${o.url}/app2`);
+          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          const focus = focusOf(page), host = focus.getByRole("group", { name: "即時終端機" }), keys = focus.getByRole("group", { name: "終端機按鍵" });
+          if (phone) { await focus.getByRole("button", { name: "終端機", exact: true }).click(); await focus.getByRole("button", { name: "即時", exact: true }).click(); }
+          await focus.getByText("即時，可以直接打字", { exact: true }).waitFor();
+          await host.locator(".xterm-rows").filter({ hasText: "READY" }).waitFor();
+          const key = (label: string) => keys.getByRole("button", { name: label, exact: true });
+          const inTerm = () => host.evaluate((e: Element) => e.contains(document.activeElement) && (document.activeElement as Element).classList.contains("xterm-helper-textarea"));
+          /** What the office was sent by `doing`, as bytes: all of it, once it is `want` long (a key's bytes go out together). */
+          const sentBy = async (doing: () => Promise<unknown>, want: number, what = "") => { const from = got.length; await doing(); await soon(async () => got.slice(from).flat().length >= want, () => `${what} sent: ${JSON.stringify(got.slice(from))}`); return got.slice(from).flat(); };
+          assert.deepEqual(await keys.getByRole("button").allInnerTexts(), [...TEN.map(([l]) => l), "Ctrl", "Alt"]);
+          await host.click();
+          assert.ok(await inTerm());
+
+          // The ten that send: each once, the bytes of the table; the keys stay in the terminal after each.
+          for (const [label, bytes] of TEN) {
+            assert.deepEqual(await sentBy(() => key(label).click(), bytes.length, label), bytes, label);
+            assert.ok(await inTerm(), `${label}: the focus is in the terminal`);
+          }
+          // Ctrl locked (said by aria-pressed and a mark), then c typed: 3, and Ctrl lets go by itself.
+          const ctrl = key("Ctrl"), alt = key("Alt");
+          assert.equal(await ctrl.getAttribute("aria-pressed"), "false");
+          const before = got.length;
+          await ctrl.click();
+          assert.equal(await ctrl.getAttribute("aria-pressed"), "true");
+          assert.equal(await ctrl.textContent(), "Ctrl●", "a mark beside the name, not its colour alone");
+          assert.ok(await inTerm(), "Ctrl: the focus is in the terminal");
+          assert.equal(got.length, before, "a lock sends nothing itself");
+          assert.deepEqual(await sentBy(() => page.keyboard.type("c"), 1), [3]);
+          await soon(async () => (await ctrl.getAttribute("aria-pressed")) === "false", "Ctrl lets go once used");
+          assert.equal(await ctrl.textContent(), "Ctrl");
+          assert.deepEqual(await sentBy(() => page.keyboard.type("c"), 1), [99], "let go: the next c is a c");
+          // Alt locked, then b: Escape and b. Both locked, then c: Escape and 3. Locked and pressed again: let go, nothing sent.
+          await alt.click();
+          assert.equal(await alt.getAttribute("aria-pressed"), "true");
+          assert.ok(await inTerm(), "Alt: the focus is in the terminal");
+          assert.deepEqual(await sentBy(() => page.keyboard.type("b"), 2), [27, 98]);
+          await soon(async () => (await alt.getAttribute("aria-pressed")) === "false", "Alt lets go once used");
+          await ctrl.click(); await alt.click();
+          assert.deepEqual(await sentBy(() => page.keyboard.type("c"), 2), [27, 3]);
+          await ctrl.click();
+          assert.equal(await ctrl.getAttribute("aria-pressed"), "true");
+          await ctrl.click();
+          assert.equal(await ctrl.getAttribute("aria-pressed"), "false");
+          assert.deepEqual(await sentBy(() => page.keyboard.type("d"), 1), [100]);
+          // A key pressed while Ctrl is locked is sent as it is (no letter comes first in it), and lets the lock go.
+          await ctrl.click();
+          assert.deepEqual(await sentBy(() => key("2").click(), 1), [50]);
+          await soon(async () => (await ctrl.getAttribute("aria-pressed")) === "false", "a key lets the lock go too");
+          assert.ok(await noSideways(page));
+
+          if (phone) {
+            // One line of keys, each a finger's size; the row is slid sideways by itself, the page is not.
+            const boxes = await keys.getByRole("button").evaluateAll((all: Element[]) => all.map((e) => { const r = e.getBoundingClientRect(); return { w: r.width, h: r.height, top: Math.round(r.top) }; }));
+            assert.ok(boxes.every((r: any) => r.w >= 44 && r.h >= 44), JSON.stringify(boxes));
+            assert.equal(new Set(boxes.map((r: any) => r.top)).size, 1, "one line");
+            assert.ok(await keys.evaluate((e: Element) => e.scrollWidth > e.clientWidth && getComputedStyle(e).overflowX === "auto"), "the row itself is slid");
+            // The keyboard opens (the part that can be seen gets shorter while the terminal takes keys, which is how keyboard.js knows):
+            // the row is in sight above it, whole, with the terminal over it.
+            const SEEN = 480;
+            await page.setViewportSize({ width, height: SEEN });
+            await page.waitForFunction(() => document.documentElement.classList.contains("kb-open"));
+            await frames(page);
+            const row = (await keys.boundingBox())!, box = (await host.boundingBox())!;
+            assert.ok(row.y >= 0 && row.y + row.height <= SEEN, `the row is in sight: ${JSON.stringify(row)}`);
+            assert.ok(box.y >= 0 && box.height >= 80 && box.y + box.height <= row.y + 1, `the terminal over it: ${JSON.stringify(box)}`);
+            assert.ok(await inTerm());
+            assert.deepEqual(await sentBy(() => key("3").click(), 1), [51], "and it still sends");
+            if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g6-keys-kb-${width}.png` });
+            await page.setViewportSize({ width, height });
+            await page.waitForFunction(() => !document.documentElement.classList.contains("kb-open"));
+          }
+          await ctrl.click();
+          if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g6-keys-${width}.png` });
           assert.deepEqual(errors, []);
         } finally { await ctx.close(); }
       });

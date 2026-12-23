@@ -463,6 +463,7 @@ dialog.sent-look .btn { min-height: var(--tap); }
 .term-live .xterm { height: 100%; padding: 6px; }
 .term-keys { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 14px; flex: none; }
 .term-keys button { font: 12px var(--mono); }
+.term-keys button[aria-pressed="true"] { border-color: var(--work); color: var(--text); background: var(--card2); box-shadow: inset 0 0 0 1px var(--work); } .term-keys-on { margin-left: 4px; }
 @media (max-width: 760px) {
   .term-keys { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .term-keys .btn.sm { min-height: var(--tap); min-width: var(--tap); flex: none; }
 }

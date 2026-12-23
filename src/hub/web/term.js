@@ -2,11 +2,13 @@
 // POST /api/term/in and /api/term/size, as the old page uses them). The emulator (xterm, /vendor/xterm/) is put on the
 // page the first time such a terminal is opened, not before: the page itself stays thin. What xterm draws is its own, in
 // the box it is given; React draws the box and the keys under it and does not touch what is inside.
-import { html, useEffect, useRef } from "./lib.js";
-import { KEYS, packed } from "./term-model.js";
+import { html, useEffect, useRef, useState } from "./lib.js";
+import { packed, withLocks } from "./term-model.js";
+import { TermKeys, KEYS_ROW } from "./term-keys.js";
 
 /** The box's name and the keys' (what a person, or a screen reader, is told), and what is said when the emulator did not load. */
-export const LIVE = "即時終端機", KEYS_ROW = "終端機按鍵", NO_PROGRAM = "終端機的程式沒有載到";
+export const LIVE = "即時終端機", NO_PROGRAM = "終端機的程式沒有載到";
+export { KEYS_ROW };
 /** How long what is typed is gathered before it is sent (ms): a paste is one message and not hundreds. */
 export const GATHER = 8;
 const FILES = { css: "/vendor/xterm/xterm.css", scripts: ["/vendor/xterm/xterm.js", "/vendor/xterm/addon-fit.js"] };
@@ -46,17 +48,25 @@ export function loadXterm(win = globalThis) {
  * terminal in it. `on.state(state)`: "connecting", "on", "ended" (term-model.js says them). It does not connect again by
  * itself, since each try would put another viewer on the terminal: the row above has 重新連線, which puts this on the
  * page anew. `on.failed(why)`: the emulator did not load, said in the user's words.
+ * Under it the row of keys (term-keys.js). What is typed, or sent by a key, while Ctrl or Alt is locked there is changed by the lock
+ * and lets it go (term-model.js withLocks).
  */
 export function Term({ id, on = {} }) {
-  const host = useRef(null), live = useRef(null), tell = useRef(on);
+  const host = useRef(null), live = useRef(null), tell = useRef(on), held = useRef({ ctrl: false, alt: false }), [locks, setLocks] = useState(held.current);
   tell.current = on;
+  const hold = (next) => { if (next.ctrl !== held.current.ctrl || next.alt !== held.current.alt) { held.current = next; setLocks(next); } };
   useEffect(() => {
     const win = globalThis, t = { term: null, es: null, stream: null, watch: null, timer: null, pending: [] };
     let gone = false;
     live.current = t;
     const post = (path, body) => void win.fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
     const flush = () => { t.timer = null; const bytes = t.pending; t.pending = []; if (t.stream && bytes.length) post("/api/term/in", { stream: t.stream, data: packed(bytes) }); };
-    t.keys = (bytes) => { t.pending.push(...bytes); t.timer ??= win.setTimeout(flush, GATHER); };
+    t.keys = (bytes) => {
+      const sent = withLocks(bytes, held.current);
+      hold({ ctrl: sent.ctrl, alt: sent.alt });
+      t.pending.push(...sent.bytes);
+      t.timer ??= win.setTimeout(flush, GATHER);
+    };
     tell.current.state?.("connecting");
     loadXterm(win).then(({ Terminal, FitAddon }) => {
       if (gone || !host.current) return;
@@ -90,9 +100,10 @@ export function Term({ id, on = {} }) {
       live.current = null;
     };
   }, [id]);
-  const press = (bytes) => { live.current?.keys(bytes); live.current?.term?.focus(); };
+  const keys = {
+    send: (bytes) => { live.current?.keys(bytes); live.current?.term?.focus(); },
+    lock: (name) => { hold({ ...held.current, [name]: !held.current[name] }); live.current?.term?.focus(); },
+  };
   return html`<div class="term-live" role="group" aria-label=${LIVE} ref=${host} onClick=${() => live.current?.term?.focus()}></div>
-    <div class="term-keys" role="group" aria-label=${KEYS_ROW}>
-      ${KEYS.map((k) => html`<button key=${k.label} type="button" class="btn sm" onMouseDown=${(e) => e.preventDefault()} onClick=${() => press(k.bytes)}>${k.label}</button>`)}
-    </div>`;
+    <${TermKeys} locks=${locks} on=${keys} />`;
 }
