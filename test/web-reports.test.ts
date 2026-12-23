@@ -843,3 +843,22 @@ test("take: once earlier pages were read in, the reports that newer ones push ou
   assert.ok(!ids(plain).includes("r6"));
   assert.equal(plain.snapshot().more, true);
 });
+
+test("take, the reader down the list (keep): the report a new one pushes out of the newest thirty stays though no earlier page was read in, and 更早的回報 is as it was; with thirty and none earlier, there is still none earlier", () => {
+  const at = (n: number) => NOW - n * MIN, ids = (s: InstanceType<typeof ReportStore>) => s.snapshot().list.map((r: Line) => r.id);
+  const newest = Array.from({ length: 30 }, (_, i) => rep(`r${30 - i}`, { at: at(i + 1) })), n1 = rep("n1", { at: at(0) }), n2 = rep("n2", { at: at(-1) });
+  const store = new ReportStore(fakeWin(), { now: () => NOW });
+  store.take({ reports: newest, more: true, unread: 0 }, { keep: true });
+  assert.equal(ids(store).length, 30);
+  store.take({ reports: [n1, ...newest.slice(0, 29)], more: true, unread: 0 }, { keep: true });
+  assert.deepEqual([ids(store).length, ids(store)[0], ids(store).at(-1), store.snapshot().more], [31, "n1", "r1", true]);
+  // The reader back at the top (not kept any more): what was kept stays, and the list goes on as one whose earlier page was read in.
+  store.take({ reports: [n2, n1, ...newest.slice(0, 28)], more: true, unread: 0 });
+  assert.deepEqual([ids(store).length, ids(store)[0], ids(store).at(-1)], [32, "n2", "r1"]);
+  assert.equal(new Set(ids(store)).size, 32);
+  // Exactly thirty and none earlier: the one pushed out is the only earlier one, and it is in the list.
+  const all = new ReportStore(fakeWin(), { now: () => NOW });
+  all.take({ reports: newest, more: false, unread: 0 });
+  all.take({ reports: [n1, ...newest.slice(0, 29)], more: true, unread: 0 }, { keep: true });
+  assert.deepEqual([ids(all).length, all.snapshot().more], [31, false]);
+});

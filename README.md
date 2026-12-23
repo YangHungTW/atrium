@@ -331,8 +331,11 @@ The office's page is being written again in React, a part at a time, beside the 
   Known limits: an office where everyone is free is folded under 待命中的辦公室, so someone who is
   有新結果 there is seen only once it is unfolded (the board's own model, shared with Herdr's
   board); in a report's text a link is one only when written `[words](http…)`, as in an answer;
-  the list keeps its place when a report comes in above by the browser's own scroll anchoring,
-  which the tests' Chromium has and which was not tried in Safari.
+  the list keeps its place itself when it is drawn again (the first line in sight is put back
+  where it was; the tests do it with the browser's scroll anchoring on and with it off), but
+  this was not tried in a real Safari. While the reader is down the list, the reports that
+  newer ones push out of the newest 30 stay in it, so it grows until the page is loaded again;
+  with the head of the list in sight nothing is put back, and what comes new is seen.
   `test/web-reports.test.ts` draws and presses it in node; `test/e2e-reports.test.ts` uses it in a browser.
 - **Going back.** Each part is one name in `MOVED` (`src/hub/web/place.js`), and the page is read
   from disk at every request, so taking a name out needs no restart: without `"states"` a person
