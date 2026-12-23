@@ -30,6 +30,8 @@ const DRAWN = new Set(["asked", "passed", "answer", "relayed", "going", "earlier
 export const NOW = "現況", ALL = "看全部";
 export const nowTitle = (n) => (n ? `${NOW} · ${n} 個地方有事` : `${NOW} · 沒有進行中的工作`);
 export const onlyText = (name) => `只看 ${name} 的對話，其他的沒有顯示`;
+/** One office alone and one matter alone, and that office has no row of the matter: said where the conversation is. */
+export const noneText = (office, thing) => `${office} 沒有「${thing}」的對話`;
 
 /**
  * 現況. `lines`: nowLines()'s (front-model.js). `office`: the id of the one whose conversation alone is shown (null: all).
@@ -117,14 +119,15 @@ export const leadsOf = (tasks) => new Map((Array.isArray(tasks) ? tasks : []).fi
  * `tail`: what stands after the rows (what was asked and is not in the conversation yet); `waits`: there is some, so the conversation is not empty.
  * `leads`: leadsOf(state.tasks), by which an answer the desk passed on names the lead a reply to it goes to.
  * `tags`: for a row's key, the matter whose mark stands over it (tagsOf below); a row with none has no mark.
+ * `none`: why no row is shown though there is a conversation (noneText): said instead of 還沒有對話.
  */
-export function FrontView({ rows = [], more = false, on = {}, people = null, faces = null, store = null, tail = null, waits = false, leads = null, tags = null }) {
+export function FrontView({ rows = [], more = false, on = {}, people = null, faces = null, store = null, tail = null, waits = false, leads = null, tags = null, none = null }) {
   const drawn = rows.filter((p) => DRAWN.has(p.kind)), tag = (p) => (tags?.has(p.key) ? html`<${ThingTag} key=${`tag:${p.key}`} x=${tags.get(p.key)} mine=${p.kind === "asked"} />` : null);
   return html`<div class="front" role="group" aria-label=${TALK}>
     ${more ? html`<button type="button" class="btn sm front-earlier" onClick=${on.earlier}>${EARLIER}</button>` : null}
     ${drawn.length ? drawn.map((p) => [tag(p), p.kind === "question"
       ? html`<${AskRow} key=${p.key} p=${p} face=${rowProps(p, { people, faces }).face} store=${store} />`
-      : html`<${FrontRow} key=${p.key} ...${rowProps(p, { people, faces, on, leads })} />`]) : waits ? null : html`<div class="front-empty"><b>${EMPTY[0]}</b><span>${EMPTY[1]}</span></div>`}
+      : html`<${FrontRow} key=${p.key} ...${rowProps(p, { people, faces, on, leads })} />`]) : none ? html`<div class="front-none" role="status">${none}</div>` : waits ? null : html`<div class="front-empty"><b>${EMPTY[0]}</b><span>${EMPTY[1]}</span></div>`}
     ${tail}
   </div>`;
 }
@@ -209,6 +212,10 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   const sorted = useMemo(() => (can && talk ? thingsOf(talk.pieces, state, office?.needs) : null), [can, talk, state, office?.needs]);
   const chosen = !sorted || !view.thing ? null : view.thing === "waits" || sorted.things.some((x) => x.id === view.thing) ? view.thing : null;
   const one = chosen && chosen !== "waits" ? sorted.things.find((x) => x.id === chosen) : null;
+  // One office alone, and the matter shown alone has no row in it (it is of the others): no row is shown and a line says so,
+  // with both ways back still there. The matters are then those of every office, the one that was chosen among them.
+  const whole = useMemo(() => (can && only && sorted && view.thing && !chosen ? thingsOf(talkOf(state, { shown: view.shown }).pieces, state, office?.needs) : null), [can, only, sorted, view.thing, chosen, state, view.shown, office?.needs]);
+  const absent = whole?.things.find((x) => x.id === view.thing) ?? null;
   // One matter alone: what is written replies to it (its newest answer, else what it began with) unless × said otherwise, or an answer was chosen by its own 回覆.
   const [not, setNot] = useState(null), ofOne = one?.last && not !== one.id ? { task: one.last.task, line: one.name, name: one.last.name } : null;
   // With none of those: what waits on the user (things.js). Just one thing, which can be replied to: taken for the one meant, until × says it is a new
@@ -227,8 +234,8 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   const rows = useMemo(() => {
     if (!talk) return [];
     const all = [...talk.rows, ...terminalRows(office?.needs, { people, only: only?.name ?? null })];
-    return chosen ? all.filter((p) => inThing(thingOfRow(p, sorted), chosen, sorted.things)) : all;
-  }, [talk, office?.needs, people, only?.name, sorted, chosen]);
+    return absent ? [] : chosen ? all.filter((p) => inThing(thingOfRow(p, sorted), chosen, sorted.things)) : all;
+  }, [talk, office?.needs, people, only?.name, sorted, chosen, absent]);
   const tags = useMemo(() => (sorted ? tagsOf(rows, sorted) : null), [rows, sorted]);
   // The rows are given the same ways to be told of a press at every drawing: a row is drawn again only when it is another.
   const live = useRef(null), give = useRef(null), box = useRef(null);
@@ -386,8 +393,8 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     ${only ? html`<${OnlyOne} name=${only.name} on=${rowOn} />` : null}
     ${news.length ? html`<div class="front-news-at"><button ref=${note} type="button" class="btn front-news" onClick=${toNews}>${newsText(news.length)}</button></div>` : null}
     <div class="front-scroll" ref=${box} onScroll=${(e) => { const el = e.currentTarget; if (!el.clientHeight) return; if (Math.abs(el.scrollTop - put.current) < 1) setBelow(fromEnd(el) > 1); else took(el, false); sight(); }}>
-      ${sorted ? html`<${FrontThings} things=${sorted.things} chosen=${chosen} all=${!!view.allThings} on=${rowOn} under=${news.length > 0} />` : null}
-      ${state ? html`<${FrontView} rows=${rows} more=${talk.more} on=${rowOn} people=${people} faces=${state.faces} leads=${leads} tags=${tags} store=${needStore} waits=${asked.rows.length > 0}
+      ${sorted ? html`<${FrontThings} things=${absent ? whole.things : sorted.things} chosen=${absent ? absent.id : chosen} all=${!!view.allThings} on=${rowOn} under=${news.length > 0} />` : null}
+      ${state ? html`<${FrontView} rows=${rows} more=${!absent && talk.more} on=${rowOn} people=${people} faces=${state.faces} leads=${leads} tags=${tags} store=${needStore} waits=${asked.rows.length > 0} none=${absent ? noneText(only.name, absent.name) : null}
           tail=${html`<${SaidRows} rows=${asked.rows} on=${boxOn} now=${clock} />`} />`
       : html`<div class="front" role="group" aria-label=${TALK}><div class="talk-note" role="status">${READING}</div></div>`}
     </div>

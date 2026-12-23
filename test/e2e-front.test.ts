@@ -1595,3 +1595,104 @@ for (const [width, height, phone] of WIDTHS) {
     } finally { await o.close(); }
   });
 }
+
+for (const [width, height, phone] of WIDTHS) {
+  test(`${AT} ${width}×${height}: one matter shown alone, then an office that has no row of it: a line says so where the conversation is, the matter's tab and the office's line are both still there; 看全部 brings the matter's rows back, 全部 the office's`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    if (!MOVED.includes("reply")) return void t.skip("只看一件事的分頁要 MOVED 裡有 reply");
+    const o = await office({ noKai: true });
+    try {
+      const desk = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), deskAgent = o.adapters.at(-1)! as any;
+      const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+      const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id }), rinAgent = o.adapters.at(-1)! as any;
+      const busy = (id: string) => o.hub.snapshot().employees.find((e) => e.id === id)?.currentTaskId;
+      const answers = async (who: { id: string }, agent: any, text: string) => {
+        await until(() => busy(who.id), "there is something to answer");
+        const id = busy(who.id)!;
+        o.hub.answerUser(who.id, text); agent.finish();
+        await until(() => o.hub.snapshot().tasks.find((x) => x.id === id)?.status === "done", "that turn is over");
+        return id;
+      };
+      // 甲 is the front desk's and its name is hard to keep (brackets of both kinds; 20 characters of a name at most); 乙 was said to Shop by name.
+      const A = "<b>甲</b> [x](y) a<b", B = "乙：請 Shop 做的";
+      o.hub.instruct(`${A}\n第二行`);
+      const a = await answers(desk, deskAgent, "甲收到了");
+      o.hub.instruct(B, "Shop");
+      const bId = await answers(rin, rinAgent, "乙收到了");
+      await o.hub.instructReply("甲的後續", { task: a });
+      await o.hub.instructReply("乙的後續", { task: bId });
+      await until(() => busy(desk.id) && busy(rin.id), "both are at work");
+
+      const { ctx, page, errors } = await open(b, o, width, height, phone);
+      const talk = talkOf(page), press = (l: any) => (phone ? l.tap() : l.click());
+      const tabs = page.getByRole("tablist", { name: "只看一件事", exact: true }), chosen = () => tabs.getByRole("tab", { selected: true }).allInnerTexts();
+      const now = page.locator("details.front-now").getByRole("button", { name: /^Shop/ });
+      const only = page.getByRole("status").filter({ hasText: "只看 Shop 的對話，其他的沒有顯示" });
+      const none = talk.getByRole("status").filter({ hasText: "沒有「" });
+      await soon(async () => (await saidIn(page)).length === 4, "all four things said");
+      await tabs.evaluate((el: Element) => el.scrollIntoView());
+      await press(tabs.getByRole("tab", { name: `1・${A}`, exact: true }));
+      await soon(async () => (await saidIn(page)).length === 2, "甲's alone");
+      assert.equal(await none.count(), 0);
+
+      // Shop's line of 現況: Shop has no row of 甲.
+      await press(now);
+      await none.waitFor();
+      assert.equal(await none.innerText(), `Shop 沒有「${A}」的對話`, "the names as written");
+      assert.equal(await none.evaluate((el: Element) => el.childElementCount), 0, "words, no element");
+      assert.deepEqual(await saidIn(page), [], "no row of the conversation");
+      assert.equal(await talk.getByText("乙收到了", { exact: true }).count(), 0, "nor the rows of another matter");
+      assert.equal(await only.count(), 1, "the office's line is there");
+      assert.equal(await now.getAttribute("aria-pressed"), "true");
+      assert.deepEqual(await tabs.getByRole("tab").allInnerTexts(), ["全部", `1・${A}`, `2・${B}`], "the tabs are there");
+      assert.deepEqual(await chosen(), [`1・${A}`], "and the matter is still the one chosen");
+      assert.equal(await page.getByText("還沒有對話", { exact: true }).count(), 0);
+      assert.ok(await noSideways(page), "nothing sideways");
+      if (phone) assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+      const at = await none.boundingBox(), frame = await page.locator(".front-scroll").boundingBox();
+      assert.ok(at && frame && at.y >= frame.y && at.y + at.height <= frame.y + frame.height + 1, "in sight, where the conversation is");
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-x2-${width}-none.png` });
+
+      // The office read again (something else changed): as it was.
+      await readsAgain(page, () => o.hub.updateSettings({ language: "zh-TW" }));
+      assert.equal(await none.count(), 1); assert.deepEqual(await chosen(), [`1・${A}`]);
+
+      // 看全部: every office again, 甲 alone still: its rows are back.
+      await press(only.getByRole("button", { name: "看全部", exact: true }));
+      await soon(async () => (await saidIn(page)).length === 2, "甲's rows again");
+      assert.deepEqual(await saidIn(page), [`${A}\n第二行`, "甲的後續"]);
+      assert.equal(await none.count(), 0); assert.equal(await only.count(), 0);
+      assert.deepEqual(await chosen(), [`1・${A}`]);
+
+      // Again, and 全部 of the matters this time: Shop's rows.
+      await press(now);
+      await none.waitFor();
+      await press(tabs.getByRole("tab", { name: "全部", exact: true }));
+      await soon(async () => (await saidIn(page)).length === 2, "Shop's rows");
+      assert.deepEqual(await saidIn(page), [B, "乙的後續"]);
+      assert.equal(await none.count(), 0); assert.equal(await only.count(), 1, "Shop alone still");
+
+      // 乙's tab while the line is said: the rows that are of both (as test/e2e-reply.test.ts has it), no line.
+      await press(only.getByRole("button", { name: "看全部", exact: true }));
+      await soon(async () => (await saidIn(page)).length === 4, "every row");
+      await press(tabs.getByRole("tab", { name: `1・${A}`, exact: true }));
+      await press(now);
+      await none.waitFor();
+      await press(tabs.getByRole("tab", { name: `2・${B}`, exact: true }));
+      await soon(async () => (await saidIn(page)).length === 2, "乙's rows in Shop");
+      assert.deepEqual(await saidIn(page), [B, "乙的後續"]); assert.equal(await none.count(), 0);
+
+      // Loaded again while the line is said: neither is kept (which matter and which office are shown are the page's, not the tab's): every row.
+      await press(only.getByRole("button", { name: "看全部", exact: true }));
+      await press(tabs.getByRole("tab", { name: `1・${A}`, exact: true }));
+      await press(now);
+      await none.waitFor();
+      await page.reload(); await hasRead(page);
+      await soon(async () => (await saidIn(page)).length === 4, "every row");
+      assert.equal(await none.count(), 0); assert.equal(await only.count(), 0); assert.deepEqual(await chosen(), ["全部"]);
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    } finally { await o.close(); }
+  });
+}

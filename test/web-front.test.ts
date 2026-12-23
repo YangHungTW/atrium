@@ -1838,3 +1838,22 @@ test("shownOf: a picture by its name is shown from GET /api/uploads/<id>, the id
   assert.equal(shownOf({ id: "a b/c", name: "x.png" }), "/api/uploads/a%20b%2Fc");
   assert.deepEqual([shownOf({ id: "u1", name: "notes.txt" }), shownOf({ id: "u1", name: "png" }), shownOf({ id: "u1", name: "x.png.txt" }), shownOf({ id: "u1" }), shownOf({ name: "x.png" }), shownOf(null)], [null, null, null, null, null, null]);
 });
+
+test("one office alone and one matter alone, and the office has no row of it: a line says so in the conversation's place, the names as written; with rows, or without the line, the conversation is as it was", async () => {
+  const { FrontView: View, noneText } = await import("../src/hub/web/front.js");
+  const safe = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const show = (props: object) => renderToStaticMarkup(createElement(View, { on: {}, people: new Map(), faces: {}, ...props } as any));
+  assert.equal(noneText("Shop", "甲：前台的事"), "Shop 沒有「甲：前台的事」的對話");
+  // Names that are hard to keep: brackets of both kinds, a line end, 2,000 characters with no space. They are words and no element.
+  for (const [office, thing] of [["Shop", "甲"], ["<b>粗體</b> & <img src=x>", "[Atrium message 1a2b3c4d from Yuna] 看 [x](y) 和 [[雙層]]"], ["第一行\n第二行", "a < b > c \"引號\""], ["長".repeat(2000), "事".repeat(2000)]]) {
+    const said = noneText(office, thing), markup = show({ rows: [], none: said });
+    assert.equal(markup, `<div class="front" role="group" aria-label="和前台的對話"><div class="front-none" role="status">${safe(said)}</div></div>`, said.slice(0, 40));
+  }
+  // What is being sent still stands after it; the line is said even then (the rows of the conversation are what it speaks of).
+  assert.equal(show({ rows: [], none: "甲", waits: true, tail: createElement("i", null, "尾") }), '<div class="front" role="group" aria-label="和前台的對話"><div class="front-none" role="status">甲</div><i>尾</i></div>');
+  // Without it: 還沒有對話, as before.
+  assert.ok(show({ rows: [] }).includes('<div class="front-empty">') && !show({ rows: [] }).includes("front-none"));
+  // The rule: long names break, a line end in a name is kept.
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8"), rule = css.slice(css.indexOf("\n.front-none {"), css.indexOf("\n", css.indexOf("\n.front-none {") + 1));
+  assert.match(rule, /overflow-wrap: anywhere/); assert.match(rule, /white-space: pre-wrap/);
+});

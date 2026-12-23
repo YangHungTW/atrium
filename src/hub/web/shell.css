@@ -260,6 +260,7 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .front-earlier { align-self: center; min-height: var(--tap); }
 .front-empty { display: flex; flex-direction: column; gap: 4px; text-align: center; color: var(--dim); padding: 40px 16px; font-size: 13.5px; overflow-wrap: anywhere; }
 .front-empty b { color: var(--text); font-size: 15px; }
+.front-none { text-align: center; color: var(--muted); padding: 40px 16px; font-size: 13.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .fi { display: flex; gap: 10px; align-items: flex-start; min-width: 0; max-width: min(92%, 760px); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .fi.me { align-self: flex-end; flex-direction: row-reverse; }
 /* What the user says next stands off what came before it: the row above is of another thing. */
