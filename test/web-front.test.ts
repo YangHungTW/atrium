@@ -1689,3 +1689,60 @@ test("the store: marked as a new matter it is sent with fresh: true, never besid
   assert.notEqual((a as any).key, (b as any).key);
   await Promise.all([(a as any).done, (b as any).done]);
 });
+
+// ---- an answer written before what the user said next of the same matter (things.js's late, front-item.js's note) ----
+const { beforeSaid } = await import("../src/hub/web/things.js");
+const { lateText } = await import("../src/hub/web/front-item.js");
+
+test("late: an answer begun before what the user said next of the same matter, and come after it, is marked with when that was said; begun after it, come before it, of another matter, or with nothing more said: not; of two things said, the later", () => {
+  const reply = (id: string) => ({ kind: "answer", id, excerpt: "" });
+  const lateOf = (tasks: object[]) => { const s = state(tasks), sorted = thingsOf(talkOf(s).pieces, s); return [...sorted.late]; };
+  // Begun at 10, the user said more of it at 50, it came at 60.
+  const early = task("a", { body: `${OWN}甲`, createdAt: 10, updatedAt: 60, summary: "甲的回答" });
+  const more = task("a2", { body: `${OWN}甲補充`, createdAt: 50, updatedAt: 50, status: "queued", summary: undefined, replyTo: reply("a") });
+  assert.deepEqual(lateOf([early, more]), [["a", 50]]);
+  // It came before the user said more: not marked. Nor is the answer to those later words (begun when they were said).
+  assert.deepEqual(lateOf([{ ...early, updatedAt: 40 }, { ...more, status: "done", updatedAt: 70, summary: "補充的回答" }]), []);
+  assert.deepEqual([...thingsOf(talkOf(twoMatters()).pieces, twoMatters()).late], [], "two matters taken up in turn, every answer come before the next words of its own matter");
+  // Nothing more said: not marked.
+  assert.deepEqual(lateOf([early]), []);
+  // What was said in between is of another matter (it replies to nothing): not marked.
+  assert.deepEqual(lateOf([early, task("b", { body: `${OWN}乙`, createdAt: 50, updatedAt: 50, status: "queued", summary: undefined })]), []);
+  // Two things said of the same matter while it was written: the later one's time.
+  const again = task("a3", { body: `${OWN}甲再補充`, createdAt: 55, updatedAt: 55, status: "queued", summary: undefined, replyTo: reply("a") });
+  assert.deepEqual(lateOf([early, more, again]), [["a", 55]]);
+  // An answer of the same matter begun after the last thing said (the answer to it, come later): not marked, beside one that is.
+  assert.deepEqual(lateOf([early, more, { ...again, status: "done", updatedAt: 90, summary: "再補充的回答" }]), [["a", 55]]);
+  // Said after it came: the mark is not taken back, and not moved, by words that came later still.
+  assert.deepEqual(lateOf([early, more, { ...again, createdAt: 80, updatedAt: 80 }]), [["a", 50]]);
+});
+
+test("a late answer is drawn whole, with a note that says so in words (role note) over its text; the others have none; its report does not wait on the user", () => {
+  const said = at(2026, 12, 23, 9, 5);
+  const s = state([
+    task("a", { body: `${OWN}甲`, createdAt: said - 60000, updatedAt: said + 60000, summary: "甲的回答" }),
+    task("a2", { body: `${OWN}甲補充`, createdAt: said, updatedAt: said + 120000, summary: "補充的回答", replyTo: { kind: "answer", id: "a", excerpt: "" } }),
+  ]);
+  const talk = talkOf(s), sorted = thingsOf(talk.pieces, s);
+  assert.equal(beforeSaid(s.tasks[0]), said);
+  assert.equal(beforeSaid(s.tasks[1]), null);
+  assert.equal(beforeSaid(null), null);
+  assert.equal(lateText(said), "寫於你 09:05 那句話之前");
+  const rows = drawnRows(drawn(FrontView, { rows: talk.rows }));
+  const late = rows.filter((r) => r.includes("late"));
+  assert.equal(late.length, 1);
+  assert.ok(late[0].startsWith('<article class="fi late" aria-label="Dana 的回答"'), late[0]);
+  assert.ok(late[0].includes('<div class="late-note" role="note">寫於你 09:05 那句話之前</div>'), late[0]);
+  assert.ok(late[0].includes("甲的回答"), "its words are all there");
+  assert.equal(rows.filter((r) => r.includes("的回答\"")).length, 2, "neither answer is folded away or left out");
+  assert.equal(keys(talk.rows).filter((k) => k.startsWith("answer:")).length, 2);
+  // A report of the late answer that asks something does not wait; one of the other answer does.
+  const w = waitingOf({ reports: [{ id: "r1", owed: true, taskId: "a", needs: "舊的" }, { id: "r2", owed: true, taskId: "a2", needs: "新的" }], sorted, state: s });
+  assert.equal(w.all, 1);
+  assert.deepEqual(w.items.map((x: any) => x.line), ["新的"]);
+  // The same conversation read again with the answer no longer late (the task as the office gives it anew): no note.
+  const s2 = state([task("a", { body: `${OWN}甲`, createdAt: said - 60000, updatedAt: said - 1000, summary: "甲的回答" }), s.tasks[1]]);
+  const talk2 = talkOf(s2);
+  thingsOf(talk2.pieces, s2);
+  assert.ok(!drawn(FrontView, { rows: talk2.rows }).includes("late"));
+});

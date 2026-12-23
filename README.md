@@ -229,6 +229,11 @@ The office's page is being written again in React, a part at a time, beside the 
   loaded again.
   Not here yet: answering one message in particular (the old page's 回覆) and taking back what
   still waits its turn.
+  Known limits: with "reply" in `MOVED`, an answer is marked 寫於你 HH:MM 那句話之前 when its
+  task was made before the user said something more of the same matter and it came after that.
+  A task has no time at which it was begun to be read, so the time it was made stands for it:
+  an answer to what waited its turn for long, and was read only after those later words, is
+  marked although whoever wrote it may have seen them.
   What still leads off this page from 前台: 開舊畫面交辦 when the box itself broke
   (`/app1#chat`), 去登入 (`/login`), and a document's card (`/doc/…`, the hub's own page). 計畫, 文件 and 設定 are not moved:
   each says so and leads to its place in `/app1`.

@@ -8,6 +8,14 @@ export const THING_NAME = 20, THING_COLOURS = 6, THINGS_SHOWN = 8;
 /** The kinds of card of 待辦 that are of a plan, by the plan's id after the colon. */
 const OF_PLAN = /^(plan|land|pr|stuck|held):(.+)$/;
 
+/**
+ * Answers written before what the user said next: the task of each, and when that was said (ms). Kept by the task as the office
+ * gave it, so that a row can ask of its own (front-item.js) without being handed the whole conversation; thingsOf() fills it.
+ */
+const LATE = new WeakMap();
+/** When the user said the thing this answer was written before (see thingsOf's `late`); null: it was not. `t`: the answer's task. */
+export const beforeSaid = (t) => (t && LATE.get(t)) || null;
+
 /** A name as it is shown: the first line that has anything on it, as written, cut to THING_NAME characters (then it ends in …). */
 export function thingName(text) {
   const line = String(text ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "", all = [...line];
@@ -22,6 +30,10 @@ export function thingName(text) {
  * `id` is the id of the request the matter began with; `no` counts from 1 in the order they began; `going`: someone is still
  * at work on it, or it waits on the user; `waits`: how many cards of 待辦 are of it; `last`: its newest answer (else what
  * it began with) and who gave it: what a reply to the matter replies to; `planned`: it is named by its plan, not by its first words.
+ * `late`: for the id of an answer's task, when the user said the thing it was written before: the answer was begun (the task's
+ * createdAt) before the user said something more of the same matter, and came (updatedAt) after that. Where two such things were
+ * said, the later. By the times and the matter alone: a task has no time it was begun to be read at, so an answer to what waited
+ * its turn through such words is marked too.
  */
 export function thingsOf(pieces, state, needs = []) {
   const tasks = new Map((state?.tasks ?? []).map((t) => [t.id, t])), list = Array.isArray(pieces) ? pieces : [];
@@ -38,7 +50,7 @@ export function thingsOf(pieces, state, needs = []) {
     matter.set(of, is);
     return is;
   };
-  const things = new Map(), by = new Map();
+  const things = new Map(), by = new Map(), said = new Map(), answers = [];
   const thing = (id) => {
     if (!things.has(id)) things.set(id, { id, no: things.size + 1, name: "", colour: things.size % THING_COLOURS, going: false, waits: 0, last: null });
     return things.get(id);
@@ -54,6 +66,8 @@ export function thingsOf(pieces, state, needs = []) {
     if (p.kind === "question") x.waits++;
     if (p.kind === "asked" && p.t.id === x.id) { x.name = thingName(p.text) || thingName(p.t.title); x.last = { task: p.t.id, name: p.name }; }
     if (p.kind === "passed" && p.t.id === x.id && !x.name) x.name = thingName(p.t.title);
+    if (p.kind === "asked" && Number.isFinite(p.t.createdAt)) said.set(x.id, [...(said.get(x.id) ?? []), p.t]);
+    if (p.kind === "answer") answers.push([p.t, x.id]);
     if (p.kind === "answer") x.last = { task: p.t.id, name: (p.t.report?.relayOf && tasks.get(p.t.report.relayOf)?.assigneeName) || p.name };
   }
   // A matter that has a plan is named by the plan (the newest of them); and a card of 待辦 that is of its plan is one that waits.
@@ -67,9 +81,14 @@ export function thingsOf(pieces, state, needs = []) {
     if (n) { x.waits += n; x.going = true; }
   }
   for (const x of things.values()) if (!x.name) x.name = `第 ${x.no} 件事`;
+  const late = new Map();
+  for (const [t, id] of answers) {
+    const at = Math.max(0, ...(said.get(id) ?? []).filter((s) => s.id !== t.id && t.createdAt < s.createdAt && s.createdAt < t.updatedAt).map((s) => s.createdAt));
+    if (at) { late.set(t.id, at); LATE.set(t, at); } else LATE.delete(t);
+  }
   const group = (of) => (matter.has(of) && things.has(matter.get(of)) ? matter.get(of) : null);
   // `of(taskId)`: the matter a task is of, whether it is a row or follows from one (a plan's, a report's).
-  return { things: [...things.values()], by, group, of: (taskId) => { const r = requestOf(taskId); return r ? things.get(group(r) ?? matterOf(r)) ?? null : null; } };
+  return { things: [...things.values()], by, group, late, of: (taskId) => { const r = requestOf(taskId); return r ? things.get(group(r) ?? matterOf(r)) ?? null : null; } };
 }
 
 // ---- what waits on the user, and which of it what is written can reply to ----
@@ -83,7 +102,7 @@ const first = (text) => String(text ?? "").split("\n").map((l) => l.trim()).find
  * Answers { all, items, rest }: `all`, how many wait; `items`, those what is written can reply to, as the office takes a reply now,
  * each { key, title, line, reply: { task | question, line, name } }: a question by its own id; a card of a plan, and a report,
  * by the newest row of the matter they are of. `rest`: how many cannot be replied to from here (they are answered under 待辦).
- * Two that would reply to the same row are one.
+ * Two that would reply to the same row are one. A report of an answer written before what the user said next (`sorted.late`) does not wait.
  */
 export function waitingOf({ needs = [], reports = [], sorted = null, state = null } = {}) {
   const items = [], seen = new Set(), emps = new Map((state?.employees ?? []).map((e) => [e.id, e]));
@@ -100,7 +119,7 @@ export function waitingOf({ needs = [], reports = [], sorted = null, state = nul
     else rest++;
   }
   for (const r of Array.isArray(reports) ? reports : []) {
-    if (!r?.owed) continue;
+    if (!r?.owed || sorted?.late?.has(r.taskId)) continue;
     all++;
     ofThing(typeof r.taskId === "string" ? sorted?.of(r.taskId) : null, r.needs || r.gist);
   }

@@ -9,6 +9,7 @@
 // user's own words, or a choice their terminal waits on, which has the buttons alone. The same question
 // has a card in 待辦 (need-card.js); what is half written, what is on its way and why it was not taken
 // are need-store.js's, one record for the two of them. The box's content is the browser's, never React's.
+import { beforeSaid } from "./things.js";
 import { html, memo, useEffect, useRef, useSyncExternalStore } from "./lib.js";
 import { sentStateOf } from "./front-model.js";
 import { ASKED_STATE, isLate, firstLine } from "./front-store.js";
@@ -45,6 +46,8 @@ export const noAnswer = (t) => (t.status === "failed" ? "沒有做完" : "結束
 export const ThingTag = ({ x, mine = false }) => html`<div class=${`thing-tag c${x.colour}${mine ? " mine" : ""}`} data-thing=${x.id}><span class="no">${x.no}</span>${x.name}</div>`;
 
 /** The button under an answer that replies to it: the old page's own names. An answer the front desk passed on names the lead who gave it, to whom the office sends the reply. */
+/** Over an answer that was written before what the user said next of the same matter (things.js): it may not have taken that in. `at`: when that was said. */
+export const lateText = (at) => `寫於你 ${timeOf(at)} 那句話之前`;
 export const REPLY = "回覆", replyText = (lead) => (lead ? `${REPLY} ${lead}` : REPLY);
 /** What a reply to an answer is kept as (front-store.js's replyOf): the office's id of it, its first line, and whom the reply goes to. */
 export const replyTo = (p, lead = null) => ({ task: p.t.id, line: firstLine(p.t.summary || noAnswer(p.t)), name: lead || p.name });
@@ -70,8 +73,10 @@ function Row({ p, face = null, here = false, on = {}, lead = null }) {
     </div></article>`;
   }
   if (p.kind === "passed") return html`<div class="fi passed">→ ${p.name}：${t.title}</div>`;
-  if (p.kind === "answer") return html`<article class="fi" aria-label=${`${p.name} 的回答`} data-piece=${p.key} data-of=${p.of ?? null}>${who}<div class="bub">
+  const late = p.kind === "answer" ? beforeSaid(t) : null;
+  if (p.kind === "answer") return html`<article class=${late ? "fi late" : "fi"} aria-label=${`${p.name} 的回答`} data-piece=${p.key} data-of=${p.of ?? null}>${who}<div class="bub">
     <div class="who"><span class="nm">${p.name}</span><${When} at=${p.at} /></div>
+    ${late ? html`<div class="late-note" role="note">${lateText(late)}</div>` : null}
     ${t.summary ? html`<${Answer} text=${t.summary} report=${t.report} />` : html`<div class="none">${noAnswer(t)}</div>`}
     <${DocCards} docs=${t.report?.docs} />
     ${on.reply ? html`<button type="button" class="btn sm reply-to" onClick=${() => on.reply(replyTo(p, lead))}>${replyText(lead)}</button>` : null}
@@ -89,7 +94,7 @@ function drawnOf(p) {
   const t = p.t ?? {}, said = p.kind === "answer" || p.kind === "relayed";
   // An answer's words are no part of the row of what was asked: that row stays when they come.
   const files = p.kind === "asked" ? (t.attachments ?? []).map((a) => a.id).join("\n") : "", docs = p.kind === "answer" ? (t.report?.docs ?? []).map((d) => `${d.root}\n${d.path}`).join("\n") : "";
-  return [p.key, p.kind, p.name, p.at, p.text, p.also, p.n, p.open, p.cancelled, p.of, t.id, t.assigneeId, t.status, t.title, t.replyTo?.excerpt, files, docs, ...(said ? [t.summary, t.report?.missing, t.report?.spent?.until] : [])];
+  return [p.key, p.kind, p.name, p.at, p.text, p.also, p.n, p.open, p.cancelled, p.of, t.id, t.assigneeId, t.status, t.title, t.replyTo?.excerpt, files, docs, ...(said ? [t.summary, t.report?.missing, t.report?.spent?.until, beforeSaid(p.t)] : [])];
 }
 /** Drawn again only when what it shows is other than it was: every other row's nodes stay as they are. */
 export function sameRow(a, b) {

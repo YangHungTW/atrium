@@ -571,3 +571,93 @@ for (const [width, height, phone] of WIDTHS) {
     }
   });
 }
+
+// ---- an answer written before what the user said next of the same matter: marked in words, paler, and still there ----
+
+for (const [width, height, phone] of WIDTHS.filter((w) => w[2])) {
+  test(`${AT} ${width}×${height}: a late answer. The front desk is at work on 甲 when the user says more of it; its answer, come after that, says 寫於你 HH:MM 那句話之前 in words that can be read, is paler and whole, and is not counted in 等你 N; on a page loaded again it is still so`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    const o = await office({ noKai: true });
+    try {
+      const desk = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), deskAgent = o.adapters.at(-1)! as any;
+      const busy = () => o.hub.snapshot().employees.find((e) => e.id === desk.id)?.currentTaskId;
+      const tasks = () => o.hub.snapshot().tasks, wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const answers = async (text: string) => {
+        await until(busy, "there is something to answer");
+        const id = busy()!;
+        o.hub.answerUser(desk.id, text); deskAgent.finish();
+        await until(() => tasks().find((x) => x.id === id)?.status === "done", "that turn is over");
+        return id;
+      };
+      // 乙 first, answered in time. Then 甲: while the desk is at it the user says more of 甲; only then does the answer to 甲 come.
+      o.hub.instruct("乙：另一件");
+      const bId = await answers("乙準時的回答");
+      o.hub.instruct("甲：要做的事");
+      await until(busy, "the desk is on 甲");
+      const a = busy()!;
+      await wait(20);
+      await o.hub.instructReply("甲補充：改成藍色", { task: a });
+      await wait(20);
+      assert.equal(await answers("甲的回答\n（沒有看到補充）"), a);
+      // Now the desk is on what was said more of 甲, and asks something: 甲 waits on the user. 乙 is taken up again too, so two are under way.
+      await until(busy, "the desk is on what was said more");
+      const more = busy()!;
+      await o.hub.instructReply("乙的後續", { task: bId });
+      o.hub.askManager(desk.id, "藍色要深的還是淺的？");
+      const saidAt = tasks().find((x) => x.id === more)!.createdAt, d = new Date(saidAt), hhmm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+
+      const ctx = await b.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
+      const page = await ctx.newPage(), errors: string[] = [];
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      await signIn(page, o);
+      await go(page, `${o.url}${AT}#chat`); await hasRead(page);
+      const talk = page.getByRole("group", { name: "和前台的對話", exact: true });
+      const late = talk.locator(`[data-piece="answer:${a}"]`), note = talk.getByRole("note");
+      const look = async () => {
+        await late.waitFor();
+        assert.equal(await note.count(), 1, "one answer is late, and only that one says so");
+        assert.equal(await late.getByRole("note").innerText(), `寫於你 ${hhmm} 那句話之前`);
+        await late.scrollIntoViewIfNeeded();
+        assert.ok(await late.getByRole("note").isVisible());
+        // Whole: every line of it, and 回覆 under it; the answer that came in time has no note.
+        assert.ok((await late.innerText()).includes("甲的回答") && (await late.innerText()).includes("（沒有看到補充）"));
+        assert.equal(await late.getByRole("button", { name: "回覆", exact: true }).count(), 1);
+        assert.equal(await talk.locator(`[data-piece="answer:${bId}"]`).getByRole("note").count(), 0);
+        assert.equal(await talk.getByRole("article").filter({ hasText: "甲的回答" }).count(), 1, "not folded away");
+        // Paler than an answer in time, and still read; the note's own words too.
+        const shade = (l: any) => l.evaluate((el: Element) => { const own = getComputedStyle(el), bub = getComputedStyle(el.closest(".bub")!); return [own.color, bub.backgroundColor]; });
+        const [pale, ground] = await shade(late.locator(".tx, .md, .answer, p").first()), [full] = await shade(talk.locator(`[data-piece="answer:${bId}"]`).locator(".tx, .md, .answer, p").first());
+        assert.notEqual(pale, full, "paler");
+        assert.ok(contrast(pale, ground) >= 4.5, `the pale words are read (${contrast(pale, ground).toFixed(2)})`);
+        assert.ok(contrast(pale, ground) < contrast(full, ground));
+        const [noteColour] = await shade(late.getByRole("note"));
+        assert.ok(contrast(noteColour, ground) >= 4.5, `the note is read (${contrast(noteColour, ground).toFixed(2)})`);
+        // 等你 N: the question of 甲 is the one thing that waits; the late answer is not another.
+        const tabs = page.getByRole("tablist", { name: "只看一件事", exact: true });
+        await tabs.evaluate((el: Element) => el.scrollIntoView());
+        assert.equal(await tabs.getByRole("tab", { name: /^等你/ }).innerText(), "等你 1");
+        assert.ok(await noSideways(page));
+      };
+      await t.test("as it comes", look);
+      if (SHOTS) { await late.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${SHOTS}/theo-r4-${width}-late.png` }); }
+      await t.test("light", async () => {
+        await page.emulateMedia({ colorScheme: "light" });
+        await look();
+        await page.emulateMedia({ colorScheme: "dark" });
+      });
+      await t.test("on a page loaded again, and read again: still marked, the same node", async () => {
+        await page.reload(); await hasRead(page);
+        await look();
+        const mark = await late.evaluateHandle((el: Element) => el);
+        await readsAgain(page, () => o.hub.updateSettings({ language: "zh-TW" }));
+        assert.ok(await late.evaluate((el: Element, was: Element) => el === was, mark), "not drawn again");
+        assert.equal(await note.count(), 1);
+      });
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    } finally {
+      await o.close();
+    }
+  });
+}
