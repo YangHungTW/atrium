@@ -1773,6 +1773,8 @@ test("withdraw: POST /api/instruct/withdraw { task }; taken back, the words as t
   assert.equal(await why(409, { ok: false, why: "none" }), "ended");
   assert.equal(await why(404, { error: "not found" }), "old");
   assert.equal(await why(404), "old", "an answer that is no JSON");
+  // An office from before the request was added takes it for words said with nothing in them: 400, in these words.
+  assert.equal(await why(400, { error: "say what you want or attach a file" }), "old");
   assert.equal(await why(401, { error: "sign in" }), "signIn");
   assert.equal(await why(500, {}), "failed");
   assert.equal(await why(200, { id: "t1" }), "failed", "an answer of some other shape took nothing back");

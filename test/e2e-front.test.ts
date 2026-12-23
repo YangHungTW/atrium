@@ -1453,6 +1453,20 @@ for (const [width, height, phone] of WIDTHS) {
         assert.equal(await btn(row, "收回").count(), 1);
         assert.equal(await btn(row, "改").count(), 1);
         assert.equal(taskOf("不認得的一句")[0].status, "queued");
+        // What the office from before this request really answers (it takes it for words said with nothing in them): 400, in these
+        // words. The page loaded again, so that nothing is left of the sentence above: it says the same, by 改 too.
+        await page.unroute("**/api/instruct/withdraw");
+        await page.reload(); await hasRead(page);
+        await btn(row, "改").waitFor();
+        assert.equal(await row.getByRole("alert").count(), 0);
+        await page.route("**/api/instruct/withdraw", (route: any) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "say what you want or attach a file" }) }));
+        await press(btn(row, "改"));
+        await row.getByRole("alert").waitFor();
+        assert.equal(await row.getByRole("alert").innerText(), "Atrium 更新後還沒有重開，現在還不能收回。");
+        assert.equal(await btn(row, "收回").count(), 1);
+        assert.equal(await btn(row, "改").count(), 1);
+        assert.equal(await box.inputValue(), "", "nothing was put in the box");
+        assert.equal(taskOf("不認得的一句")[0].status, "queued");
         assert.ok(await noSideways(page));
         if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-q2-${width}-old.png` });
         await page.unroute("**/api/instruct/withdraw");

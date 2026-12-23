@@ -163,7 +163,12 @@ export class FrontStore {
 
 // ---- taking back what waits its turn ("queue" in MOVED of place.js): asked of the office, remembered here, and the words given back to the box ----
 
-/** Why it was not taken back, said on the row. `name`: who it waits for. "old": the office does not know the request (it was not started again since it was updated). */
+/**
+ * Why it was not taken back, said on the row. `name`: who it waits for. "old": the office does not know the request (it was not
+ * started again since it was updated). Such an office takes the request for words said with nothing in them and answers 400
+ * (say what you want or attach a file); one that does not know the path at all answers 404. An office that knows the request
+ * answers neither to a task's id: 200, or 409 with why.
+ */
 export const NOT_BACK = {
   started: (name) => `${name} 已經開始讀了，收不回。要補充就回覆這一則。`,
   ended: () => "這一則已經結束了，收不回。",
@@ -180,7 +185,7 @@ export async function withdraw(task, win = globalThis) {
     const r = await win.fetch("/api/instruct/withdraw", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ task }) });
     const j = await r.json().catch(() => ({}));
     if (r.ok && j?.ok !== false && typeof j?.text === "string") return { ok: true, text: j.text, replyTo: j.replyTo ?? null, attachments: Number(j.attachments) || 0 };
-    return { ok: false, why: r.status === 404 ? "old" : r.status === 401 ? "signIn" : j?.why === "started" ? "started" : r.status === 409 ? "ended" : "failed" };
+    return { ok: false, why: r.status === 404 || r.status === 400 ? "old" : r.status === 401 ? "signIn" : j?.why === "started" ? "started" : r.status === 409 ? "ended" : "failed" };
   } catch { return { ok: false, why: "failed" }; }
 }
 

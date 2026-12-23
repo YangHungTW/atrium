@@ -772,3 +772,76 @@ for (const [width, height, phone] of WIDTHS) {
     }
   });
 }
+
+// ---- 較早的要求有新回答 and the row of tabs, both at the top of the conversation: the tabs stand under the row that says so, and can be pressed ----
+
+for (const [width, height, phone] of WIDTHS) {
+  test(`${AT} ${width}×${height}: 較早的要求有新回答 lies over the top of the conversation while two matters are under way, and the reader goes to the top: the tabs are under that row, none of them behind it, and one pressed shows its matter alone`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    const o = await office({ noKai: true });
+    try {
+      const desk = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), deskAgent = o.adapters.at(-1)! as any;
+      const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+      const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id }), rinAgent = o.adapters.at(-1)! as any;
+      const busy = (id: string) => o.hub.snapshot().employees.find((e) => e.id === id)?.currentTaskId;
+      const tasks = () => o.hub.snapshot().tasks;
+      const answers = async (who: { id: string }, agent: any, text: string) => {
+        await until(() => busy(who.id), "there is something to answer");
+        const id = busy(who.id)!;
+        o.hub.answerUser(who.id, text); agent.finish();
+        await until(() => tasks().find((x) => x.id === id)?.status === "done", "that turn is over");
+      };
+      const many = (n: number, word: string) => Array.from({ length: n }, (_, i) => `${word}第 ${i + 1} 行`).join("\n\n");
+      // 甲, answered at length. 乙, which the desk gave to Shop's team: still being done there. Something else, answered at greater length.
+      // Then 丙 and 丁, said to Shop by name: they wait for its lead, so two matters are under way whatever becomes of 乙.
+      o.hub.instruct("甲：先問的一件");
+      await answers(desk, deskAgent, many(30, "甲的回答"));
+      o.hub.instruct("乙：請 Shop 做的一件");
+      await until(() => busy(desk.id), "the desk has it");
+      await o.hub.giveToTeam(desk.id, "shop", "使用者說：做乙這件事");
+      await answers(desk, deskAgent, "乙 已轉給 Shop 的團隊。");
+      o.hub.instruct("之後：隨便問一件");
+      await answers(desk, deskAgent, many(40, "之後的回答"));
+      o.hub.instruct("丙：給 Shop 的", "Shop");
+      o.hub.instruct("丁：也給 Shop 的", "Shop");
+
+      const ctx = await b.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
+      const page = await ctx.newPage(), errors: string[] = [];
+      page.on("pageerror", (e: Error) => errors.push(e.message));
+      await signIn(page, o);
+      await go(page, `${o.url}${AT}${phone ? "#chat" : ""}`); await hasRead(page);
+      const talk = page.getByRole("group", { name: "和前台的對話", exact: true });
+      const tabs = page.getByRole("tablist", { name: "只看一件事", exact: true }), note = page.getByRole("button", { name: /^較早的要求有/ });
+      await talk.getByText("丁：也給 Shop 的", { exact: true }).waitFor();
+      assert.equal(await note.count(), 0, "nothing came to an earlier request yet");
+      const plain = await tabs.evaluate((el: Element) => getComputedStyle(el).marginTop);
+      // Shop's lead answers 乙 (and begins 丙); the desk puts that to the user: an answer to an earlier request, far above what is in sight.
+      await answers(rin, rinAgent, "乙做好了");
+      await answers(desk, deskAgent, "Shop 回報：乙做好了");
+      await note.waitFor();
+      // The reader goes to the top of the conversation, where the tabs are.
+      await page.locator(".front-scroll").evaluate((el: HTMLElement) => { el.scrollTop = 0; });
+      await page.evaluate(() => new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f))));
+      assert.equal(await page.locator(".front-scroll").evaluate((el: HTMLElement) => el.scrollTop), 0);
+      assert.equal(await note.count(), 1, "the answer is still out of sight: the row says so");
+      const n = await note.boundingBox(), row = await tabs.boundingBox();
+      assert.ok(row.y >= n.y + n.height, `the tabs are under the row that says so, not behind it: ${JSON.stringify([n, row])}`);
+      assert.notEqual(await tabs.evaluate((el: Element) => getComputedStyle(el).marginTop), plain, "it made room for that row");
+      for (const tab of await tabs.getByRole("tab").all()) { const at = await tab.boundingBox(); assert.ok(at.y >= n.y + n.height && at.height >= 44, `whole, and a finger high: ${JSON.stringify(at)}`); }
+      assert.ok(await noSideways(page));
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-e13-${width}-tabs-under-news.png` });
+      // One pressed (no waiting for what is over it to go: there is nothing over it).
+      const one = tabs.getByRole("tab", { name: /丁：也給 Shop 的$/ });
+      await (phone ? one.tap({ timeout: 3000 }) : one.click({ timeout: 3000 }));
+      await soon(async () => (await talk.locator("[data-asked] .tx").allInnerTexts()).join("|") === "丁：也給 Shop 的", "丁 alone is shown");
+      const all = tabs.getByRole("tab", { name: "全部", exact: true });
+      await (phone ? all.tap({ timeout: 3000 }) : all.click({ timeout: 3000 }));
+      await soon(async () => (await talk.locator("[data-asked] .tx").count()) === 5, "every row again");
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    } finally {
+      await o.close();
+    }
+  });
+}

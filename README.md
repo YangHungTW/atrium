@@ -270,7 +270,9 @@ The office's page is being written again in React, a part at a time, beside the 
   it cannot be taken back.
   Two of these are the hub's own code and need it started again: `POST /api/instruct/withdraw`
   and `fresh`. With a hub not started again since, 收回 and 改 say
-  Atrium 更新後還沒有重開，現在還不能收回。, keep their buttons, and the request waits as it did;
+  Atrium 更新後還沒有重開，現在還不能收回。, keep their buttons, and the request waits as it did
+  (such a hub takes the request for words with nothing said and answers 400; the page says the
+  same of a 404);
   `fresh` is ignored, so words said to be a new matter are given to the front desk with the
   list of what waits on you, as before, and the page says nothing of it.
   Known limits: with "reply" in `MOVED`, an answer is marked 寫於你 HH:MM 那句話之前 when its

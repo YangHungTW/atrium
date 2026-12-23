@@ -52,11 +52,12 @@ export const OnlyOne = ({ name, on = {} }) => html`<div class="front-only" role=
  * chosen: there is nothing to tell apart then. It stands at the top of the conversation and goes up with it: the room the
  * conversation has, and where it rests, are as they are without it.
  */
-export function FrontThings({ things = [], chosen = null, all = false, on = {} }) {
+export function FrontThings({ things = [], chosen = null, all = false, on = {}, under = false }) {
   if (underWay(things).length < 2 && !chosen) return null;
   const { shown, more } = thingTabs(things, { chosen, all }), waits = things.reduce((n, x) => n + (x.waits ? 1 : 0), 0);
   const tab = (key, text, is, cls = "") => html`<button key=${key} type="button" role="tab" class=${`thing-tab${cls}${is ? " on" : ""}`} aria-selected=${String(is)} onClick=${() => on.thing?.(key === "all" ? null : key)}>${text}</button>`;
-  return html`<div class="front-things" role="tablist" aria-label="只看一件事">
+  // `under`: 較早的要求有新回答 lies over the top of the conversation: the row stands under it, not behind it.
+  return html`<div class=${under ? "front-things under-news" : "front-things"} role="tablist" aria-label="只看一件事">
     ${tab("all", ALL_THINGS, !chosen)}
     ${waits || chosen === "waits" ? tab("waits", waitsText(waits), chosen === "waits", " waits") : null}
     ${shown.map((x) => tab(x.id, thingText(x), chosen === x.id, ` c${x.colour}`))}
@@ -385,7 +386,7 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     ${only ? html`<${OnlyOne} name=${only.name} on=${rowOn} />` : null}
     ${news.length ? html`<div class="front-news-at"><button ref=${note} type="button" class="btn front-news" onClick=${toNews}>${newsText(news.length)}</button></div>` : null}
     <div class="front-scroll" ref=${box} onScroll=${(e) => { const el = e.currentTarget; if (!el.clientHeight) return; if (Math.abs(el.scrollTop - put.current) < 1) setBelow(fromEnd(el) > 1); else took(el, false); sight(); }}>
-      ${sorted ? html`<${FrontThings} things=${sorted.things} chosen=${chosen} all=${!!view.allThings} on=${rowOn} />` : null}
+      ${sorted ? html`<${FrontThings} things=${sorted.things} chosen=${chosen} all=${!!view.allThings} on=${rowOn} under=${news.length > 0} />` : null}
       ${state ? html`<${FrontView} rows=${rows} more=${talk.more} on=${rowOn} people=${people} faces=${state.faces} leads=${leads} tags=${tags} store=${needStore} waits=${asked.rows.length > 0}
           tail=${html`<${SaidRows} rows=${asked.rows} on=${boxOn} now=${clock} />`} />`
       : html`<div class="front" role="group" aria-label=${TALK}><div class="talk-note" role="status">${READING}</div></div>`}
