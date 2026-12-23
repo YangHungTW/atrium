@@ -359,6 +359,13 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .thing-tab.on { border-color: var(--work); box-shadow: inset 0 0 0 1px var(--work); font-weight: 600; }
 .thing-tab.waits { color: var(--wait); } .thing-tab:focus-visible { outline: 2px solid var(--work); outline-offset: 1px; }
 @media (max-width: 760px) { .front-things { margin-left: 14px; margin-right: 14px; } }
+/* One matter alone is shown: the row stays at the top of the conversation while it is read, on a ground of its own, as wide as the
+   conversation. It takes the room it took (8px under it are over the conversation's own 14px). Under 較早的要求有新回答 its tabs stay under that row. */
+.front-things.chosen { --ground: var(--bg); position: sticky; top: 0; z-index: 1; margin-left: 0; margin-right: 0; margin-bottom: -8px; padding: 0 18px 8px; background: var(--ground); }
+.col.focus .front-things.chosen { --ground: color-mix(in srgb, var(--card) 50%, var(--bg)); }
+/* (Its ground goes up to the conversation's top, behind that row, so that no row is seen between the two: the room it made for it is its own.) */
+.front-things.chosen.under-news { margin-top: 0; padding-top: calc(16px + var(--tap)); }
+@media (max-width: 760px) { .front-things.chosen { padding-left: 14px; padding-right: 14px; } .kb-open .front-things.chosen { position: static; } }
 .fi.pending .bub { border-style: dashed; } .fi.pending.s-failed .bub { border-color: var(--wait-line); background: var(--wait-card); }
 .fi.pending .chip { color: var(--text); } .fi.pending .chip.bad { color: var(--wait); }
 .asked-acts { display: flex; flex-wrap: wrap; gap: 8px; } .asked-acts .btn { min-height: var(--tap); }

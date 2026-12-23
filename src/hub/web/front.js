@@ -52,14 +52,16 @@ export const OnlyOne = ({ name, on = {} }) => html`<div class="front-only" role=
  * matter under way (更多 for those past eight). `things`: thingsOf()'s; `chosen`: null (all), "waits", or a matter's id;
  * `all`: 更多 was pressed. `on.thing(chosen)`, `on.moreThings()`. Nothing while fewer than two matters are under way and none is
  * chosen: there is nothing to tell apart then. It stands at the top of the conversation and goes up with it: the room the
- * conversation has, and where it rests, are as they are without it.
+ * conversation has, and where it rests, are as they are without it. While a matter is chosen it stays at the top instead
+ * (shell.css .front-things.chosen), but not on a phone whose keyboard is open.
  */
 export function FrontThings({ things = [], chosen = null, all = false, on = {}, under = false }) {
   if (underWay(things).length < 2 && !chosen) return null;
   const { shown, more } = thingTabs(things, { chosen, all }), waits = things.reduce((n, x) => n + (x.waits ? 1 : 0), 0);
   const tab = (key, text, is, cls = "") => html`<button key=${key} type="button" role="tab" class=${`thing-tab${cls}${is ? " on" : ""}`} aria-selected=${String(is)} onClick=${() => on.thing?.(key === "all" ? null : key)}>${text}</button>`;
   // `under`: 較早的要求有新回答 lies over the top of the conversation: the row stands under it, not behind it.
-  return html`<div class=${under ? "front-things under-news" : "front-things"} role="tablist" aria-label="只看一件事">
+  // `chosen`: one matter alone is shown, and the row stays at the top of the conversation while it is read (the way back is always there).
+  return html`<div class=${`front-things${chosen ? " chosen" : ""}${under ? " under-news" : ""}`} role="tablist" aria-label="只看一件事">
     ${tab("all", ALL_THINGS, !chosen)}
     ${waits || chosen === "waits" ? tab("waits", waitsText(waits), chosen === "waits", " waits") : null}
     ${shown.map((x) => tab(x.id, thingText(x), chosen === x.id, ` c${x.colour}`))}

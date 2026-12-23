@@ -1857,3 +1857,16 @@ test("one office alone and one matter alone, and the office has no row of it: a 
   const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8"), rule = css.slice(css.indexOf("\n.front-none {"), css.indexOf("\n", css.indexOf("\n.front-none {") + 1));
   assert.match(rule, /overflow-wrap: anywhere/); assert.match(rule, /white-space: pre-wrap/);
 });
+
+test("the row of matters: marked while one is chosen, and by that alone it stays at the top of the conversation; not marked with none chosen; on a phone with the keyboard open it goes up with the conversation", async () => {
+  const { FrontThings: Row } = await import("../src/hub/web/front.js");
+  const things = [{ id: "a", no: 1, name: "甲", colour: 0, going: true, waits: 0 }, { id: "b", no: 2, name: "乙", colour: 1, going: true, waits: 0 }];
+  const cls = (props: object) => /^<div class="([^"]*)" role="tablist"/.exec(renderToStaticMarkup(createElement(Row, { things, on: {}, ...props } as any)))![1];
+  assert.deepEqual([cls({}), cls({ under: true }), cls({ chosen: "b" }), cls({ chosen: "waits" }), cls({ chosen: "b", under: true })], ["front-things", "front-things under-news", "front-things chosen", "front-things chosen", "front-things chosen under-news"]);
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8"), line = (start: string) => { const at = css.indexOf(`\n${start}`); assert.ok(at >= 0, start); return css.slice(at + 1, css.indexOf("\n", at + 1)); };
+  assert.match(line(".front-things.chosen {"), /position: sticky; top: 0;.* background: var\(--ground\)/);
+  assert.doesNotMatch(line(".front-things {"), /sticky/, "with none chosen it goes up with the conversation");
+  assert.match(css, /@media \(max-width: 760px\) \{[^\n]*\.kb-open \.front-things\.chosen \{ position: static; \}/);
+  // Before the reports' part of the rules, which is theirs alone.
+  assert.ok(css.indexOf("\n.front-things.chosen {") < css.indexOf("/* 回報 (reports.js)"));
+});

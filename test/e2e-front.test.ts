@@ -1696,3 +1696,144 @@ for (const [width, height, phone] of WIDTHS) {
     } finally { await o.close(); }
   });
 }
+
+for (const [width, height, phone] of WIDTHS) {
+  test(`${AT} ${width}×${height}: a long conversation with one matter shown alone: its row of tabs stays at the top of the conversation, read to the middle and to the end, and 全部 can be pressed there; with no matter chosen it goes up with the conversation as before; 只看 Shop 的對話 is over the conversation, not in it; with 較早的要求有新回答 the three do not lie on one another; a phone's keyboard open, none of them takes the conversation's room`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    if (!MOVED.includes("reply")) return void t.skip("只看一件事的分頁要 MOVED 裡有 reply");
+    const o = await office({ noKai: true });
+    try {
+      const desk = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), deskAgent = o.adapters.at(-1)! as any;
+      const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+      const rin = await o.hub.hire({ platform: "claude", role: "manager", name: "Rin", office: shop.id }), rinAgent = o.adapters.at(-1)! as any;
+      const busy = (id: string) => o.hub.snapshot().employees.find((e) => e.id === id)?.currentTaskId;
+      const answers = async (who: { id: string }, agent: any, text: string) => {
+        await until(() => busy(who.id), "there is something to answer");
+        const id = busy(who.id)!;
+        o.hub.answerUser(who.id, text); agent.finish();
+        await until(() => o.hub.snapshot().tasks.find((x) => x.id === id)?.status === "done", "that turn is over");
+        return id;
+      };
+      const many = (n: number, word: string) => Array.from({ length: n }, (_, i) => `${word}第 ${i + 1} 行`).join("\n\n");
+      // 甲, answered. 乙, which the desk gave to Shop's team, and which the user says nineteen things more of, each answered: forty rows of 乙.
+      // Then 丙, 丁 and 戊, said to Shop by name, 丙 and 丁 at length (more than a screen each): they wait for its lead.
+      o.hub.instruct("甲：先問的一件");
+      await answers(desk, deskAgent, "甲好了");
+      o.hub.instruct("乙：請 Shop 做的一件");
+      await until(() => busy(desk.id), "the desk has it");
+      await o.hub.giveToTeam(desk.id, "shop", "使用者說：做乙這件事");
+      const second = await answers(desk, deskAgent, "乙 已轉給 Shop 的團隊。");
+      for (let i = 1; i <= 19; i++) { await o.hub.instructReply(`乙的第 ${i} 句補充`, { task: second }); await answers(desk, deskAgent, many(3, `補充 ${i} 的回答`)); }
+      o.hub.instruct(`丙：給 Shop 的\n\n${many(60, "丙的說明")}`, "Shop");
+      o.hub.instruct(`丁：也給 Shop 的\n\n${many(60, "丁的說明")}`, "Shop");
+      o.hub.instruct("戊：再一件給 Shop", "Shop");
+      // (丙 has more said of it already, so it is still under way once its first answer has come.)
+      await o.hub.instructReply("丙的後續", { task: o.hub.snapshot().tasks.find((x) => x.title.startsWith("丙：給 Shop 的"))!.id });
+
+      const { ctx, page, errors } = await open(b, o, width, height, phone);
+      const talk = talkOf(page), press = (l: any) => (phone ? l.tap() : l.click()), can = (l: any) => (phone ? l.tap({ trial: true, timeout: 3000 }) : l.click({ trial: true, timeout: 3000 }));
+      const scroll = page.locator(".front-scroll"), tabs = page.getByRole("tablist", { name: "只看一件事", exact: true }), all = tabs.getByRole("tab", { name: "全部", exact: true });
+      const two = () => page.evaluate(() => new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f))));
+      const to = async (where: "top" | "middle" | "end") => { await scroll.evaluate((el: HTMLElement, w: string) => { el.scrollTop = w === "top" ? 0 : w === "middle" ? (el.scrollHeight - el.clientHeight) / 2 : el.scrollHeight; }, where); await two(); };
+      await talk.getByText("戊：再一件給 Shop", { exact: true }).waitFor();
+      const box = async (l: any) => (await l.boundingBox())!;
+      const groundOf = (l: any) => l.evaluate((el: Element) => { for (let x: Element | null = el; x; x = x.parentElement) { const c = getComputedStyle(x).backgroundColor; if (c !== "rgba(0, 0, 0, 0)") return c; } return ""; });
+      const saidNow = async () => (await saidIn(page)).length;
+      await soon(async () => (await saidNow()) === 25, "every row: 甲, 乙 and its nineteen, 丙, 丁, 戊, and what was said more of 丙");
+
+      // 1. No matter chosen: the row goes up with the conversation, as before (it is at its top, and out of sight from the middle on).
+      await to("middle");
+      { const row = await box(tabs), frame = await box(scroll); assert.ok(row.y + row.height < frame.y, `gone up: ${JSON.stringify([row, frame])}`); }
+      assert.equal(await tabs.evaluate((el: Element) => getComputedStyle(el).position), "static");
+
+      // 2. 乙 alone (forty rows): at the top the first row is under the tabs, whole.
+      await to("top");
+      await press(tabs.getByRole("tab", { name: "2・乙：請 Shop 做的一件", exact: true }));
+      await soon(async () => (await saidNow()) === 20, "乙's alone");
+      assert.equal(await talk.locator("article").count(), 40, "forty rows");
+      await to("top");
+      { const row = await box(tabs), first = await box(talk.locator("article").first()); assert.ok(first.y >= row.y + row.height, `the first row is under the tabs: ${JSON.stringify([row, first])}`); }
+      const rest = (await box(tabs)).height;
+      // Read to the middle, and to the end: the row is at the conversation's top (within 2px), on a ground of its own, and 全部 can be pressed.
+      for (const where of ["middle", "end"] as const) {
+        await to(where);
+        const row = await box(tabs), frame = await box(scroll);
+        assert.ok(Math.abs(row.y - frame.y) < 2, `${where}: at the top of the conversation: ${JSON.stringify([row, frame])}`);
+        assert.ok(Math.abs(row.x - frame.x) < 1 && Math.abs(row.width - frame.width) < 20, `${where}: as wide as it: ${JSON.stringify([row, frame])}`);
+        assert.equal(row.height, rest, "as high as at the top");
+        assert.equal(await tabs.evaluate((el: Element) => getComputedStyle(el).backgroundColor), await groundOf(scroll), "the ground under it, not seen through");
+        for (const tab of await tabs.getByRole("tab").all()) { const at = await box(tab); assert.ok(at.height >= 44 && at.y >= frame.y, JSON.stringify(at)); }
+        await can(all);
+        assert.ok(await noSideways(page), "nothing sideways");
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-x3-${width}-${where}.png` });
+      }
+      // Where the reader was is not moved by the row staying: the end is the end.
+      assert.ok(await scroll.evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight - el.scrollTop < 2));
+
+      // 3. Shop alone as well: that line is over the conversation, never in it, and 看全部 can be pressed wherever the reader is.
+      const now = page.locator("details.front-now").getByRole("button", { name: /^Shop/ }), only = page.getByRole("status").filter({ hasText: "只看 Shop 的對話，其他的沒有顯示" });
+      await press(now);
+      await only.waitFor();
+      const over = async () => { const line = await box(only), frame = await box(scroll); assert.ok(line.y + line.height <= frame.y + 1, `over the conversation: ${JSON.stringify([line, frame])}`); await can(only.getByRole("button", { name: "看全部", exact: true })); };
+      await over();
+      await press(all);
+      await soon(async () => (await saidNow()) === 4, "Shop's four");
+      for (const where of ["middle", "end"] as const) { await to(where); await over(); }
+
+      // 4. An answer comes to an earlier request, far above what is in sight (丙's, over 丁's sixty lines): 較早的要求有新回答.
+      //    At the top the three are there at once: the office's line over the conversation, that row at its top, the tabs under it, the first row under them.
+      const note = page.getByRole("button", { name: /^較早的要求有/ }), apart = (a: any, b: any) => a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1;
+      assert.equal(await note.count(), 0);
+      await answers(rin, rinAgent, "乙做好了");
+      await answers(desk, deskAgent, "Shop 回報：乙做好了");
+      await answers(rin, rinAgent, "丙好了");
+      await note.waitFor();
+      await to("top");
+      assert.equal(await note.count(), 1, "the answer is under 丙's sixty lines: still out of sight");
+      {
+        const line = await box(only), n = await box(note), row = await box(tabs), first = await box(talk.locator("article").first()), frame = await box(scroll);
+        assert.ok(apart(line, n) && apart(n, row) && apart(line, row), `none on another: ${JSON.stringify([line, n, row])}`);
+        assert.ok(line.y + line.height <= frame.y + 1 && n.y >= frame.y && row.y >= n.y + n.height, `in their order: ${JSON.stringify([line, n, row, frame])}`);
+        assert.ok(first.y >= row.y + row.height, `the first row is under them all: ${JSON.stringify([row, first])}`);
+        for (const tab of await tabs.getByRole("tab").all()) await can(tab);
+        await can(note); await can(only.getByRole("button", { name: "看全部", exact: true }));
+        assert.ok(await noSideways(page));
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-x3-${width}-three.png` });
+      }
+      //    丙 alone, read a little down: the tabs stay under that row, not behind it; the office's line is where it was.
+      await press(tabs.getByRole("tab", { name: /丙：給 Shop 的$/ }));
+      await soon(async () => (await saidNow()) === 2, "丙 alone");
+      await scroll.evaluate((el: HTMLElement) => { el.scrollTop = 300; }); await two();
+      assert.equal(await note.count(), 1);
+      {
+        // (The tabs' ground goes up behind that row, so what is measured is the tabs themselves.)
+        const line = await box(only), n = await box(note), row = await box(tabs.getByRole("tab").first()), frame = await box(scroll);
+        assert.ok(apart(line, n) && apart(n, row) && apart(line, row), `none on another: ${JSON.stringify([line, n, row])}`);
+        assert.ok(row.y >= n.y + n.height && row.y - frame.y < 16 + 44 + 2, `under that row, at the top: ${JSON.stringify([n, row, frame])}`);
+        await can(tabs.getByRole("tab", { name: "全部", exact: true })); await can(note);
+        // No row of the conversation is seen between that row and the tabs, nor beside it: what is there, at each point over the tabs, is no row.
+        const seen = await page.evaluate(([x0, x1, y0, y1]) => { const out: string[] = []; for (let x = x0 + 4; x < x1; x += 24) for (let y = y0 + 1; y < y1; y += 3) { const el = document.elementFromPoint(x, y); if (el?.closest("article")) out.push(`${x},${y}`); } return out; }, [frame.x, frame.x + frame.width, frame.y, row.y]);
+        assert.deepEqual(seen, [], "no row over the tabs");
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-x3-${width}-three-read.png` });
+      }
+
+      // 5. A phone's keyboard open: 現況 and the office's line are not drawn, and the tabs go up with the conversation (as before): its room is the rows'.
+      if (phone) {
+        await boxOf(page).tap();
+        await page.setViewportSize({ width, height: 480 });
+        await page.waitForFunction(() => document.documentElement.classList.contains("kb-open"));
+        await two();
+        assert.equal(await only.isVisible(), false); assert.equal(await page.locator("details.front-now").isVisible(), false);
+        assert.equal(await tabs.evaluate((el: Element) => getComputedStyle(el).position), "static");
+        await to("end");
+        { const row = await box(tabs), frame = await box(scroll); assert.ok(row.y + row.height <= frame.y, `gone up with the conversation: ${JSON.stringify([row, frame])}`); }
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-x3-${width}-keys.png` });
+        await page.setViewportSize({ width, height });
+        await page.waitForFunction(() => !document.documentElement.classList.contains("kb-open"));
+      }
+      await ctx.close();
+      assert.deepEqual(errors, []);
+    } finally { await o.close(); }
+  });
+}
