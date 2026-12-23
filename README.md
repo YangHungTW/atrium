@@ -1067,6 +1067,15 @@ it as `hc attach` puts a terminal on it, so what is typed goes to the agent key 
 takes the page's size. It is drawn with xterm.js (`src/hub/vendor/xterm`, MIT), and needs
 `python3` on the hub's computer for the pseudo-terminal (`src/hub/pty.py`).
 
+What you said and that still waits its turn can be taken back: `POST /api/instruct/withdraw` with
+`{ task }`, for a signed-in browser only, as `/api/instruct` is. It answers `{ ok: true, text,
+replyTo?, attachments }` (your own words, what they replied to, and how many files went with
+them); the request is kept as cancelled, nobody is told it, and what waits behind it goes on.
+What cannot be taken back answers 409 with `why` and changes nothing: `started` (someone is
+reading it), `ended`, `not-yours` (a colleague's, a routine's, or your wish in the front desk's
+words) or `none`. The old page has no button for it and shows such a request as cancelled
+(`test/withdraw.test.ts`).
+
 ### Signing in on this computer
 
 What decides (an approval, an answer, landing, merging, the settings, the password, a

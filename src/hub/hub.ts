@@ -2730,6 +2730,24 @@ export class Hub {
   }
 
   /**
+   * The user takes back something they said that still waits its turn: it is marked cancelled, so nobody is ever told it, and
+   * what waits behind it goes on as it would. Answers with the user's own words (without the line the office put before them),
+   * what it replied to and how many files went with it, for the page to put back in the box. `why`, changing nothing, when it
+   * cannot be taken back: there is no such request, it was not said by the user (a colleague's, a routine's, or the user's wish
+   * in the front desk's words), someone is reading it already, or it has ended.
+   */
+  withdraw(taskId: string): { ok: true; text: string; replyTo?: ReplyTo; attachments: number } | { ok: false; why: "none" | "not-yours" | "started" | "ended"; error: string } {
+    const t = this.#tasks.get(String(taskId ?? "")), no = (why: "none" | "not-yours" | "started" | "ended", error: string) => ({ ok: false as const, why, error });
+    if (!t) return no("none", "no such request");
+    const words = /^# (Instruction|Request) from the user\n/.exec(t.body);
+    if (t.createdBy !== "user" || !words) return no("not-yours", "that is not something the user said");
+    if (t.status === "running" || this.#employees.get(t.assigneeId)?.currentTaskId === t.id) return no("started", `${t.assigneeName ?? "someone"} is reading it already`);
+    if (t.status !== "queued") return no("ended", `it has ended already (${t.status})`);
+    this.#updateTask(t, { status: "cancelled" });
+    return { ok: true, text: t.body.slice(words[0].length), ...(t.replyTo ? { replyTo: t.replyTo } : {}), attachments: t.attachments?.length ?? 0 };
+  }
+
+  /**
    * The user's reply to a message of the conversation (a request, its answer, or a question asked
    * with ask_user): it goes to whoever has to read it now, worked out from that message and not
    * from the page, with the message kept as it was. `office`, when the page names one, must be

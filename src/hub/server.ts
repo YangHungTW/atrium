@@ -1365,6 +1365,11 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
       }
       if (name === "model") { hub.setModel(String(body.id ?? ""), body.model, body.now === true); return json(res, 200, { ok: true }); }
       if (name === "hire") return json(res, 200, await hub.hire({ platform: body.platform, cwd: typeof body.cwd === "string" ? body.cwd : undefined, model: body.model || undefined, name: body.name, role: body.role, office: typeof body.office === "string" ? body.office : undefined }));
+      // Taking back what was said and still waits its turn: 409 with why when it cannot be (read already, ended, not the user's, not there).
+      if (name === "instruct" && id === "withdraw") {
+        const taken = hub.withdraw(typeof body.task === "string" ? body.task : "");
+        return json(res, taken.ok ? 200 : 409, taken);
+      }
       if (name === "instruct") {
         if (body.attachmentIds !== undefined && (!Array.isArray(body.attachmentIds) || !body.attachmentIds.every((x: unknown) => typeof x === "string"))) {
           return json(res, 400, { error: "attachmentIds must be an array of upload ids" });
