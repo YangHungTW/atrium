@@ -6,7 +6,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { office, browser, go, signIn, until, soon, hasRead, floorOf, rightOf, tabBar, reportsOf, noSideways } from "./e2e.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { office, browser, go, signIn, until, soon, hasRead, floorOf, focusOf, rightOf, tabBar, reportsOf, noSideways } from "./e2e.ts";
 import { MOVED } from "../src/hub/web/place.js";
 
 const AT = "/app2";
@@ -130,17 +131,18 @@ async function start() {
   const lead = await o.hub.hire({ platform: "claude", role: "manager", name: "Nadia", office: shop.id, cwd: o.shop }), agent = o.adapters.at(-1)! as any;
   let n = 0;
   /** Runs now and ends with these words (and what goes on its card); answers the run's id, which is its report's. */
-  const runs = async (text: string, card: object = {}) => {
+  const runs = async (text: string, card: object = {}, during: (leadId: string) => unknown = () => {}) => {
     const rt = o.hub.saveRoutine({ name: `巡檢${++n}`, text: "巡檢系統", at: "09:00", office: shop.id });
     o.hub.runRoutines(new Date(), rt.id);
     await until(() => o.hub.snapshot().employees.find((e) => e.id === lead.id)!.currentTaskId, "the routine was given to Nadia");
     const id = o.hub.snapshot().employees.find((e) => e.id === lead.id)!.currentTaskId!;
+    await during(lead.id);
     o.hub.answerUser(lead.id, text, false, card);
     agent.finish();
     await until(() => o.hub.snapshot().tasks.find((x) => x.id === id)?.status === "done", "the run is over");
     return id;
   };
-  return { o, runs };
+  return { o, runs, shop };
 }
 /** What the page sends to mark something read (POST /api/read), as it is sent: kept in the order sent. */
 function marks(page: any) {
@@ -283,8 +285,10 @@ test("/app2 ✓ 標示已回覆 (1440 and 390): pressed twice it is sent once; t
         assert.equal(await unreadDots(page, phone).count(), 0);
         assert.ok(o.hub.read.includes("did:r1"));
         assert.ok(JSON.stringify(o.store.get("read") ?? []).includes("did:r1"), "kept by the office");
-        // The tab's number is the office's own count, read again within half a minute (nothing tells the page that something was read).
+        // The tab's number is the office's own count: the page reads the reports again once the office took the mark, with no wait
+        // (the page's timers stand still here). It still holds after the reading the page does by itself every half a minute.
         if (phone) {
+          await soon(async () => (await tabSays()) === "回報", async () => `at once, the tab says ${await tabSays()}`);
           await page.clock.runFor(31_000);
           await soon(async () => (await tabSays()) === "回報", async () => `the tab says ${await tabSays()}`);
         }
@@ -297,6 +301,150 @@ test("/app2 ✓ 標示已回覆 (1440 and 390): pressed twice it is sent once; t
         assert.ok(await noSideways(page));
         assert.deepEqual(errors, []);
       } finally { await ctx.close(); await o.close(); }
+    });
+  }
+});
+
+// ---- one report, opened (report.js) ----
+
+/** The report that is opened: its head and what it holds, in the column a person's panel opens in. */
+const openedOf = (page: any) => focusOf(page).getByRole("group", { name: "回報內容", exact: true });
+const closeBtn = (page: any) => focusOf(page).getByRole("button", { name: "關閉", exact: true });
+const LINK = "https://example.com/a?b=1";
+
+test("/app2 a report opened (1440 and 390): its text as written and the list's line read; Esc gives the keys back to the line, and wide the front desk with what was half written; 待回覆 marked answered and back; what went wrong in three sentences; 找他; a document's card", async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  for (const [width, height, phone] of WIDTHS) {
+    await t.test(`${width}×${height}`, async () => {
+      const { o, runs } = await start();
+      try {
+        // An office with nobody to lead it: its routine is given to no one, which is a report of what went wrong.
+        mkdirSync(join(o.shop, "..", "lab", ".git"), { recursive: true });
+        const lab = o.hub.saveOffice({ name: "Lab", projects: ["lab"] }) as any;
+        const labId = lab?.id ?? o.hub.offices.find((x) => x.name === "Lab")!.id;
+        o.hub.runRoutines(new Date(), o.hub.saveRoutine({ name: "沒人接", text: "看一下", at: "09:00", office: labId }).id);
+        const DOC = "巡檢 [紀錄].html";
+        const withDoc = await runs("紀錄寫在文件裡", { summary: "帶文件的這一則" }, (leadId) => {
+          mkdirSync(join(o.dir, "docs", "Shop"), { recursive: true });
+          writeFileSync(join(o.dir, "docs", "Shop", DOC), "<title>巡檢紀錄</title><p>紀錄的內文</p>");
+          o.hub.shareDoc(leadId, join(o.dir, "docs", "Shop", DOC));
+        });
+        const asks = await runs("客人來信的內文", { summary: "要你回的這一則", needs: ANGLE });
+        const TEXT = `${ANGLE}\n\n${SQUARE}\n\n${LINES}\n\n${LONG}\n\n看[說明](${LINK})`;
+        const unread = await runs(TEXT, { summary: "未讀的這一則" });
+        const { ctx, page, errors } = await open(b, o, width, height, phone);
+        try {
+          const sent = marks(page), list = listOf(page, phone), row = (words: string) => line(page, phone, words);
+          const news = () => list.getByText(/^\d+ 新$/).innerText().then((x: string) => Number(x.split(" ")[0]));
+          const press = (l: any) => (phone ? l.tap() : l.click());
+          /** A line of the list pressed. On a phone an opened report lies over the list: it is closed first, as a person would. */
+          const openRow = async (words: string) => { if (phone && await closeBtn(page).count()) { await press(closeBtn(page)); await openedOf(page).waitFor({ state: "detached" }); } await press(row(words)); };
+          await row("未讀的這一則").waitFor();
+          const before = await news(), dots = await unreadDots(page, phone).count();
+          assert.ok(before >= 3 && dots === before, `${before} not read, ${dots} dots`);
+          // Wide, something is half written in the front desk's box before a report takes the middle.
+          const box = page.getByRole("textbox", { name: "交辦", exact: true });
+          if (!phone) await box.fill("打到一半的字");
+
+          // 1. A report not read, opened: its text, and it is read.
+          assert.equal(await openedOf(page).count(), 0);
+          await openRow("未讀的這一則");
+          const body = openedOf(page);
+          await body.waitFor();
+          assert.equal(await row("未讀的這一則").getAttribute("aria-current"), "true");
+          await soon(async () => (await news()) === before - 1, "one fewer not read");
+          assert.equal(await row("未讀的這一則").getByRole("img", { name: "未讀", exact: true }).count(), 0);
+          assert.equal(await unreadDots(page, phone).count(), before - 1);
+          assert.deepEqual(sent, [[unread]], "told to the office once");
+          await until(() => o.hub.read.includes(unread), "the office has it as read");
+          // Who said it: Nadia, a routine's run, of Shop; she is on the floor, so 找他 is there.
+          const head = focusOf(page).locator(".report-open");
+          assert.match((await head.innerText()).replace(/\s+/g, " "), /^Nadia 例行工作 \d+m 找他 關閉 Shop \d{4}\/\d{1,2}\/\d{1,2} \d\d:\d\d:\d\d$/);
+          // The awkward words, as written: every character there, nothing of them an element, one link (the address that begins with http).
+          const words = (await body.textContent())!;
+          for (const s of [ANGLE, SQUARE, LONG, ...LINES.split("\n").filter(Boolean)]) assert.ok(words.includes(s), s.slice(0, 16));
+          assert.equal(await body.locator("b, img, script").count(), 0);
+          assert.deepEqual(await body.locator("a").evaluateAll((all: HTMLAnchorElement[]) => all.map((a) => [a.getAttribute("href"), a.target, a.rel, a.textContent])), [[LINK, "_blank", "noopener noreferrer", "說明"]]);
+          assert.ok(await body.evaluate((e: Element) => e.scrollWidth <= e.clientWidth), "the long run wraps inside it");
+          assert.ok(await noSideways(page), "nothing slides sideways");
+          if (!phone) assert.equal(await box.count(), 0, "the front desk gave the middle up");
+          if (SHOTS) await page.screenshot({ path: join(SHOTS, `f6-open-${width}.png`) });
+
+          // Esc: closed, and the keys are on the line it was opened from. Wide, the front desk is back with what was half written.
+          await page.keyboard.press("Escape");
+          await body.waitFor({ state: "detached" });
+          await soon(() => page.evaluate((id: string) => (document.activeElement as HTMLElement | null)?.dataset?.id === id && document.activeElement!.matches(".reports button"), unread), "the keys are on its line");
+          if (!phone) { await page.getByRole("group", { name: "和前台的對話", exact: true }).waitFor(); assert.equal(await box.inputValue(), "打到一半的字"); }
+          await page.reload();
+          await hasRead(page);
+          await row("未讀的這一則").waitFor();
+          assert.equal(await row("未讀的這一則").getByRole("img", { name: "未讀", exact: true }).count(), 0, "read once loaded again");
+          assert.equal(await news(), before - 1);
+          assert.equal(await openedOf(page).count(), 0, "nothing opens by itself");
+
+          // 2. One that asks something: marked answered in the report, and back; the list agrees at each step, loaded again too.
+          const owedList = list.getByRole("region", { name: "待回覆" }), inOwed = () => owedList.getByRole("button").filter({ hasText: "要你回的這一則" }).count();
+          const again = async () => { await page.reload(); await hasRead(page); await row("要你回的這一則").waitFor(); };
+          assert.equal(await inOwed(), 1);
+          await openRow("要你回的這一則");
+          const owes = openedOf(page).getByRole("group", { name: "待回覆", exact: true }), answered = openedOf(page).getByRole("group", { name: "已回覆", exact: true });
+          await owes.waitFor();
+          assert.equal(await owes.locator(".note").textContent(), ANGLE, "what it asks, to the letter");
+          assert.equal(await owes.locator("b, img, script, a").count(), 0);
+          await press(owes.getByRole("button", { name: "✓ 標示已回覆", exact: true }));
+          await answered.getByRole("button", { name: "改回待回覆", exact: true }).waitFor();
+          assert.equal(await owes.count(), 0);
+          await soon(async () => (await inOwed()) === 0, "it left 待回覆 in the list");
+          assert.ok(o.hub.read.includes(`did:${asks}`));
+          await again();
+          assert.equal(await inOwed(), 0, "answered once loaded again");
+          await openRow("要你回的這一則");
+          await press(answered.getByRole("button", { name: "改回待回覆", exact: true }));
+          await owes.getByRole("button", { name: "✓ 標示已回覆", exact: true }).waitFor();
+          await soon(async () => (await inOwed()) === 1, "back in 待回覆 in the list");
+          assert.ok(!o.hub.read.includes(`did:${asks}`));
+          await again();
+          assert.equal(await inOwed(), 1, "it waits again once loaded again");
+
+          // 3. A run that went wrong: what it came to, why, what to do, each in Chinese.
+          await openRow("沒能派出去");
+          const wrong = openedOf(page).getByRole("group", { name: "出錯", exact: true });
+          await wrong.waitFor();
+          const three = await wrong.locator("div").allInnerTexts();
+          assert.deepEqual(three, ["沒能派出去", "「Lab」沒有主管，排程交不出去。", "先替「Lab」雇一位主管，再手動執行一次。"]);
+          assert.equal(await openedOf(page).getByText("結束了，沒有留下回報。").count(), 0);
+          assert.equal(await focusOf(page).getByRole("button", { name: "找他" }).count(), 0, "nobody to find: it was given to no one");
+
+          // 4. Someone who left has no 找他. Someone on the floor has: their panel opens, and the report is closed.
+          await openRow("房東問續約");
+          await openedOf(page).getByRole("group", { name: "待回覆", exact: true }).waitFor();
+          assert.equal(await focusOf(page).getByRole("button", { name: "找他" }).count(), 0);
+          // 5. A report with a document: its card under the text, which opens the document in a tab of its own.
+          await openRow("帶文件的這一則");
+          const card = openedOf(page).getByRole("button", { name: `打開文件 ${DOC}`, exact: true });
+          await card.waitFor();
+          assert.ok(await openedOf(page).evaluate((e: Element) => { const md = e.querySelector(".md"), c = e.querySelector(".doc-cards"); return !!md && !!c && !!(md.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING); }), "under the text");
+          assert.ok((await card.boundingBox())!.height >= 44);
+          const told = page.waitForResponse((r: any) => new URL(r.url()).pathname === "/api/docs/open");
+          const [tab] = await Promise.all([ctx.waitForEvent("page"), press(card)]);
+          const given = (await (await told).json()).url;
+          assert.match(given, /^\/doc\//);
+          await tab.waitForURL((u: URL) => u.pathname.startsWith("/doc/"));
+          await tab.close();
+          await page.bringToFront();
+          if (SHOTS) await page.screenshot({ path: join(SHOTS, `f6-doc-${width}.png`) });
+          assert.ok(o.hub.read.includes(withDoc), "opened, it was read");
+          // 找他, from that report (Nadia's).
+          await press(focusOf(page).getByRole("button", { name: "找他" }));
+          await page.getByRole("log", { name: "Nadia 的對話" }).waitFor();
+          assert.equal(await openedOf(page).count(), 0, "the report gave the column to her panel");
+          assert.equal(await list.locator('button[aria-current="true"]').count(), 0);
+          assert.ok(await noSideways(page));
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      } finally { await o.close(); }
     });
   }
 });
