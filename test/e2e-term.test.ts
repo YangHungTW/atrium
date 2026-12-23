@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { office, browser, signIn, go, hasRead, readsAgain, soon, frames, noSideways, floorOf, focusOf, rightOf, tabBar } from "./e2e.ts";
+import { office, browser, signIn, go, hasRead, readsAgain, answerOf, soon, frames, noSideways, floorOf, focusOf, rightOf, tabBar } from "./e2e.ts";
 
 const WIDTHS = [[390, 844, true], [1024, 768, false], [1440, 900, false]] as const;
 const ESC = String.fromCharCode(27);
@@ -368,7 +368,7 @@ test("/app2 with the line MOVED.push(\"person\") taken out of place.js: a person
           let without = true;
           await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
             if (!without) return route.continue();
-            const r = await route.fetch(), text = await r.text();
+            const r = await answerOf(route), text = await r.text();
             assert.ok(text.includes(`\n${LINE}\n`), "the line as place.js has it, on a line of its own");
             await route.fulfill({ response: r, body: text.replace(`\n${LINE}\n`, "\n\n") });
           });
@@ -507,7 +507,7 @@ test("/app2, the live terminal measured (390 and 1440, dark and light): the offi
         // The office says Sora has been at work for 65 seconds, so that a clock runs in the head of her panel.
         const since = Date.now() - 65_000;
         await ctx.route(/\/api\/state(\?|$)/, async (r: any) => {
-          const res = await r.fetch(), state = await res.json();
+          const res = await answerOf(r), state = await res.json();
           Object.assign(state.employees.find((x: any) => x.id === sora.id), { status: "working", currentTaskId: "tx" });
           state.tasks.push({ id: "tx", title: "盤點庫存", status: "running", assigneeId: sora.id, officeId: shop.id, createdAt: since, updatedAt: since });
           await r.fulfill({ response: res, json: state });
@@ -620,7 +620,7 @@ test("/app2, 停止 in the head (390 and 1440): there for someone at work and fo
         // The office says Sora has been at work for 65 seconds, that Nori waits for the user and that Rin is offline.
         const since = Date.now() - 65_000;
         await ctx.route(/\/api\/state(\?|$)/, async (r: any) => {
-          const res = await r.fetch(), state = await res.json();
+          const res = await answerOf(r), state = await res.json();
           Object.assign(state.employees.find((x: any) => x.id === sora.id), { status: "working", currentTaskId: "tx" });
           Object.assign(state.employees.find((x: any) => x.id === rin.id), { status: "offline" });
           Object.assign(state.employees.find((x: any) => x.id === nori.id), { status: "waiting" });
@@ -632,7 +632,7 @@ test("/app2, 停止 in the head (390 and 1440): there for someone at work and fo
         let without = true;
         await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
           if (!without) return route.continue();
-          const r = await route.fetch(), text = await r.text();
+          const r = await answerOf(route), text = await r.text();
           assert.ok(text.includes(`\n${LINE}\n`), "the line as place.js has it, on a line of its own");
           await route.fulfill({ response: r, body: text.replace(`\n${LINE}\n`, "\n\n") });
         });
@@ -742,19 +742,19 @@ test("/app2, what they are at in their conversation (390 and 1440): 正在做 wi
         let status = "working", card = false, without = false;
         const since = Date.now() - 65_000;
         await ctx.route(/\/api\/state(\?|$)/, async (r: any) => {
-          const res = await r.fetch(), state = await res.json();
+          const res = await answerOf(r), state = await res.json();
           Object.assign(state.employees.find((x: any) => x.id === sora.id), { status, ...(status === "working" ? { currentTaskId: "tx" } : {}) });
           state.tasks.push({ id: "tx", title: "盤點庫存", status: "running", assigneeId: sora.id, officeId: shop.id, createdAt: since, updatedAt: since });
           await r.fulfill({ response: res, json: state });
         });
         await ctx.route(/\/api\/needs(\?|$)/, async (r: any) => {
-          const res = await r.fetch(), j = await res.json();
+          const res = await answerOf(r), j = await res.json();
           if (card) j.needs.push({ id: `waiting:${sora.id}:${since}`, kind: "waiting", title: "Sora 在終端機裡等你", text: "Sora 已經在終端機裡等了 1 分鐘。", options: [], office: "Shop", since });
           await r.fulfill({ response: res, json: j });
         });
         await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
           if (!without) return route.continue();
-          const r = await route.fetch(), text = await r.text(), LINE = 'MOVED.push("person");';
+          const r = await answerOf(route), text = await r.text(), LINE = 'MOVED.push("person");';
           assert.ok(text.includes(`\n${LINE}\n`));
           await route.fulfill({ response: r, body: text.replace(`\n${LINE}\n`, "\n\n") });
         });
@@ -915,7 +915,7 @@ test("/app2, someone who has no terminal (390 and 1440): the live view says 終�
       await t.test(`${width}×${height}`, async () => {
         const { ctx, page, errors, lines } = await counted(b, o, width, height, phone);
         // The office says they are at work, so the conversation would say what they do if their terminal could be read.
-        await ctx.route(/\/api\/state(\?|$)/, async (r: any) => { const res = await r.fetch(), j = await res.json(); Object.assign(j.employees.find((x: any) => x.id === sora.id), { status: "working" }); await r.fulfill({ response: res, json: j }); });
+        await ctx.route(/\/api\/state(\?|$)/, async (r: any) => { const res = await answerOf(r), j = await res.json(); Object.assign(j.employees.find((x: any) => x.id === sora.id), { status: "working" }); await r.fulfill({ response: res, json: j }); });
         try {
           await floor(page, `${o.url}/app2`);
           await floorOf(page).getByRole("button", { name: /Sora/ }).first().click();

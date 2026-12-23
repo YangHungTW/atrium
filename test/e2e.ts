@@ -292,10 +292,53 @@ export async function hasRead(page: any) {
  * looked at after this has been through one more reading and drawing of the page.
  */
 export async function readsAgain(page: any, poke: () => unknown, part: "state" | "needs" | "reports" = "state") {
-  const got = page.waitForResponse((r: any) => new URL(r.url()).pathname === `/api/${part}`);
-  await poke();
-  await (await got).finished();
-  await frames(page);
+  // What is written down while waiting changes nothing of the wait: it is only said when the wait fails (see notRead).
+  const began = Date.now(), seen: string[] = [], at = () => `+${Date.now() - began}`, path = (x: any) => { try { return new URL(x.url()).pathname; } catch { return String(x.url()); } }, ours = (x: any) => path(x).startsWith("/api/");
+  const asked = (q: any) => { if (ours(q)) seen.push(`${at()} asked ${path(q)}`); }, answered = (r: any) => { if (ours(r)) seen.push(`${at()} ${r.status()} ${path(r)}`); };
+  const lost = (q: any) => { if (ours(q)) seen.push(`${at()} failed ${path(q)} ${q.failure()?.errorText ?? ""}`); }, ended = (q: any) => { if (/^\/api\/(live|term\/)/.test(path(q))) seen.push(`${at()} ended ${path(q)}`); };
+  // How long this process (the test and its hub are one) went without a turn: a long gap is the hub not answering anybody, not the page not asking.
+  let last = Date.now(), gap = 0, poked = -1;
+  const beat = setInterval(() => { const now = Date.now(); gap = Math.max(gap, now - last - 100); last = now; }, 100);
+  page.on("request", asked); page.on("response", answered); page.on("requestfailed", lost); page.on("requestfinished", ended);
+  try {
+    const got = page.waitForResponse((r: any) => new URL(r.url()).pathname === `/api/${part}`);
+    got.catch(() => {});
+    await poke();
+    poked = Date.now() - began;
+    await (await got).finished();
+    await frames(page);
+  } catch (e) {
+    if ((e as Error)?.name === "TimeoutError") (e as Error).message += await notRead(page, part, { began, seen, gap, poked });
+    throw e;
+  } finally { clearInterval(beat); page.off("request", asked); page.off("response", answered); page.off("requestfailed", lost); page.off("requestfinished", ended); }
+}
+/**
+ * The hub's own answer to a request of the page that a test holds back to change (inside `route(...)`): `route.fetch()`, asked again
+ * when the asking itself failed, three times at most. A request that is held back and then given no answer leaves the page waiting
+ * for it for good, and it asks the hub nothing more: its next reading waits for this one. The asking fails when the hub closes a
+ * line it kept open that stood idle (5 seconds) just as the request goes out on it, which happens when this process has had no turn
+ * for a while (every test file running at once): a browser asks again by itself then, `route.fetch()` does not. Each failure is said
+ * in the test's output. After the third the request is cut, so the page says it could not reach the hub, and the error is thrown.
+ */
+export async function answerOf(route: any) {
+  for (let n = 1; ; n++) {
+    try { return await route.fetch(); } catch (e) {
+      console.log(`[e2e] route.fetch of ${new URL(route.request().url()).pathname} failed, try ${n}: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 300)}`);
+      if (n >= 3) { await route.abort().catch(() => {}); throw e; }
+    }
+  }
+}
+/**
+ * What is added to the error when readsAgain waited in vain: whether the page was in sight and says LIVE, what it asked of the hub
+ * meanwhile and what came of each, whether its lines (/api/live, a terminal's) ended, how long this process stood still, and how long
+ * after the wait gave up the page did read (looked for for 40 seconds more: the page reads by itself every 30 while its line is live).
+ */
+async function notRead(page: any, part: string, w: { began: number; seen: string[]; gap: number; poked: number }): Promise<string> {
+  const gaveUp = Date.now() - w.began;
+  const now = await page.evaluate(() => ({ hidden: document.hidden, visibility: document.visibilityState, focus: document.hasFocus(), live: !!document.body?.innerText.includes("LIVE"), lines: (performance.getEntriesByType("resource") as PerformanceResourceTiming[]).filter((x) => /\/api\/(live|term\/)/.test(x.name)).map((x) => `${new URL(x.name).pathname} from ${Math.round(x.startTime)} to ${Math.round(x.responseEnd)} of ${Math.round(performance.now())}`) })).catch((x: unknown) => `the page could not be asked: ${String(x).slice(0, 200)}`);
+  const later = await page.waitForResponse((r: any) => new URL(r.url()).pathname === `/api/${part}`, { timeout: 40_000 }).then(() => `${Date.now() - w.began - gaveUp} ms after the wait gave up`, () => "not in 40 s more either");
+  return `\nreadsAgain: /api/${part} was not answered to the page in ${gaveUp} ms (what was to make the hub say so took ${w.poked} ms; -1: it had not come back).`
+    + `\n  it was answered ${later}.\n  the page: ${JSON.stringify(now)}\n  this process stood still for ${w.gap} ms at most.\n  what the page asked of the hub: ${w.seen.join("; ") || "nothing"}`;
 }
 /**
  * Counts what the page asks of the hub, from now on (the streams it keeps open, /api/live and a terminal's,
