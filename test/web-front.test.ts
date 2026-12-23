@@ -950,7 +950,7 @@ test("the front desk on the page: 現況, the conversation and the box under it;
   const page = frontOf({ state: s, lastOk: 1 });
   assert.match(page, /^<div class="front-part"><details class="front-now" open=""><summary>現況 · 沒有進行中的工作<\/summary><\/details><div class="front-scroll"><div class="front" role="group" aria-label="和前台的對話"><article class="fi me" aria-label="你說的" data-asked="q1">/);
   // Under the conversation, and not in it: the box, with the offices that can be named.
-  assert.ok(page.endsWith('</div></div><fieldset class="fbox-set"><div class="fbox" role="group" aria-label="交辦給前台"><div class="fbox-row"><textarea rows="1" placeholder="說一件要做的事…" aria-label="交辦" enterkeyhint="send"></textarea><button type="button" class="btn primary">交辦</button></div>'
+  assert.ok(page.endsWith('</div></div><fieldset class="fbox-set"><div class="fbox" role="group" aria-label="交辦給前台"><div class="fbox-new" role="status">新的一件事</div><div class="fbox-row"><textarea rows="1" placeholder="說一件要做的事…" aria-label="交辦" enterkeyhint="send"></textarea><button type="button" class="btn primary">交辦</button></div>'
     + '<div class="fbox-foot"><label>交給<select><option value="" selected="">前台（自動分派）</option><option value="店">店</option></select></label><span class="fbox-keys" aria-hidden="true">↵ 送出 · ⇧↵ 換行</span></div></div></fieldset></div>'));
   assert.ok(!page.includes("disabled") && !page.includes("fbox-why"));
   // Not read yet.

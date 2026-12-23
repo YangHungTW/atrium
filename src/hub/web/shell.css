@@ -322,6 +322,18 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .fbox-reply span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .fbox-reply .btn { flex: none; width: var(--tap); height: var(--tap); padding: 0; font-size: 18px; line-height: 1; }
 .fbox-foot select:disabled { opacity: .7; }
+/* With nothing replied to (front-box.js): 新的一件事 in a grey dashed box; with two or more waiting, that none is chosen, and the button that says it is a new one.
+   And the answers to 這句話是回哪一件？ over the box: one a line, a finger high, each its first line only. */
+.fbox { position: relative; }
+.fbox-new { position: absolute; top: -10px; left: 18px; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 36px); min-width: 0; padding: 0 8px; border: 1px dashed var(--line2); border-radius: 6px; background: var(--bg); font-size: 11.5px; line-height: 18px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* (That one sits on the box's upper edge and takes no room: the conversation is as tall as it is without it. This one, which has a button, is a line of its own.) */
+.fbox-new.unchosen { position: static; max-width: 100%; padding: 0 0 0 10px; border-color: var(--wait); background: none; color: var(--text); font-size: 12.5px; white-space: normal; } .fbox-new.unchosen span { flex: 1; min-width: 0; }
+@media (max-width: 760px) { .fbox-new { left: 12px; max-width: calc(100% - 24px); } .fbox-new.unchosen { max-width: 100%; } }
+.fbox-which { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-height: 50dvh; overflow-y: auto; padding: 10px; border: 1px solid var(--work); border-radius: 10px; background: var(--card); }
+.fbox-which-h { font-size: 13px; font-weight: 600; }
+.fbox .btn.which { display: flex; justify-content: flex-start; gap: 8px; min-width: 0; width: 100%; min-height: var(--tap); text-align: left; }
+.btn.which b { flex: none; max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .btn.which span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-weight: 400; }
+.btn.which.new { border-style: dashed; } .fbox-which-rest { font-size: 12.5px; color: var(--wait); text-decoration: underline; }
 /* One matter (things.js): the mark over the first of its rows that stand together, and the row over the conversation that shows one alone.
    Six grounds in turn, each a little of a colour in the card's own, under the page's own text colour; the number and the name say which, not the colour alone. */
 .thing-tag, .thing-tab { --hue: var(--line2); }

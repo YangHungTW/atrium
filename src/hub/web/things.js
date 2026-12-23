@@ -67,7 +67,54 @@ export function thingsOf(pieces, state, needs = []) {
     if (n) { x.waits += n; x.going = true; }
   }
   for (const x of things.values()) if (!x.name) x.name = `第 ${x.no} 件事`;
-  return { things: [...things.values()], by, group: (of) => (matter.has(of) && things.has(matter.get(of)) ? matter.get(of) : null) };
+  const group = (of) => (matter.has(of) && things.has(matter.get(of)) ? matter.get(of) : null);
+  // `of(taskId)`: the matter a task is of, whether it is a row or follows from one (a plan's, a report's).
+  return { things: [...things.values()], by, group, of: (taskId) => { const r = requestOf(taskId); return r ? things.get(group(r) ?? matterOf(r)) ?? null : null; } };
+}
+
+// ---- what waits on the user, and which of it what is written can reply to ----
+
+/** How many of what waits are offered at once when the user is asked which they mean, before 更多. */
+export const WAITING_SHOWN = 5;
+const first = (text) => String(text ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+/**
+ * What waits on the user: the cards of 待辦 that are theirs to decide (`needs`, already only those), and the reports marked as
+ * wanting an answer (`reports`: those owed). `sorted`: thingsOf()'s; `state`: GET /api/state.
+ * Answers { all, items, rest }: `all`, how many wait; `items`, those what is written can reply to, as the office takes a reply now,
+ * each { key, title, line, reply: { task | question, line, name } }: a question by its own id; a card of a plan, and a report,
+ * by the newest row of the matter they are of. `rest`: how many cannot be replied to from here (they are answered under 待辦).
+ * Two that would reply to the same row are one.
+ */
+export function waitingOf({ needs = [], reports = [], sorted = null, state = null } = {}) {
+  const items = [], seen = new Set(), emps = new Map((state?.employees ?? []).map((e) => [e.id, e]));
+  let all = 0, rest = 0;
+  const add = (key, title, line, reply) => { if (seen.has(key)) return; seen.add(key); items.push({ key, title: thingName(title), line: first(line), reply }); };
+  const ofThing = (x, line) => (x?.last ? add(`task:${x.last.task}`, x.name, line, { task: x.last.task, line: x.name, name: x.last.name }) : rest++);
+  for (const n of Array.isArray(needs) ? needs : []) {
+    all++;
+    const id = String(n?.id ?? ""), plan = OF_PLAN.exec(id);
+    if (n?.kind === "question" && id.startsWith("question:")) {
+      const q = (state?.questions ?? []).find((x) => x.id === id.slice(9)), name = emps.get(q?.employeeId)?.name ?? "";
+      if (q && name) add(id, `${name} 問你`, q.text, { question: q.id, line: `${name} 問你：${first(q.text)}`, name }); else rest++;
+    } else if (plan) ofThing(sorted?.of((state?.plans ?? []).find((p) => p.id === plan[2])?.forTask), n.title);
+    else rest++;
+  }
+  for (const r of Array.isArray(reports) ? reports : []) {
+    if (!r?.owed) continue;
+    all++;
+    ofThing(typeof r.taskId === "string" ? sorted?.of(r.taskId) : null, r.needs || r.gist);
+  }
+  return { all, items, rest };
+}
+/**
+ * What the box says of whom what is written is for, with nothing chosen: "new" (nothing waits: a new matter), "one" (one thing
+ * waits and can be replied to: it is taken for the one meant, `item`), "pick" (two or more can be: the user is asked which when
+ * they send), or "none" (something waits, and nothing is there to choose among: sent as it is, the front desk tells what it is about).
+ */
+export function unchosenOf(waiting) {
+  if (!waiting?.all) return { is: "new" };
+  if (waiting.all === 1 && waiting.items.length === 1) return { is: "one", item: waiting.items[0] };
+  return waiting.items.length >= 2 ? { is: "pick", n: waiting.all } : { is: "none", n: waiting.all };
 }
 
 /** What a matter's mark says: its number and its name, so that two are told apart by words and not by colour alone. */

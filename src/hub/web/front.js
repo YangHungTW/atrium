@@ -11,8 +11,8 @@
 // (front-box.js, front-store.js), in a boundary of its own.
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "./lib.js";
 import { FrontRow, AskRow, SaidRows, ThingTag } from "./front-item.js";
-import { thingsOf, thingTabs, underWay, inThing, thingText, ALL_THINGS, MORE_THINGS, waitsText } from "./things.js";
-import { waiterOf } from "./need-model.js";
+import { thingsOf, thingTabs, underWay, inThing, thingText, waitingOf, unchosenOf, ALL_THINGS, MORE_THINGS, waitsText, WAITING_SHOWN } from "./things.js";
+import { waiterOf, decides } from "./need-model.js";
 import { talkOf, nowLines, landing, fromEnd, newsOf, inSight, keptNews, newsText, REST, NEWS_MOST, SHOWN, SHOWN_STEP } from "./front-model.js";
 import { FrontStore, notSent, TAKEN_WAIT } from "./front-store.js";
 import { FrontBox, ASK } from "./front-box.js";
@@ -208,8 +208,16 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   const chosen = !sorted || !view.thing ? null : view.thing === "waits" || sorted.things.some((x) => x.id === view.thing) ? view.thing : null;
   const one = chosen && chosen !== "waits" ? sorted.things.find((x) => x.id === chosen) : null;
   // One matter alone: what is written replies to it (its newest answer, else what it began with) unless × said otherwise, or an answer was chosen by its own 回覆.
-  const [not, setNot] = useState(null), mine = reply ?? (one?.last && not !== one.id ? { task: one.last.task, line: one.name, name: one.last.name } : null);
+  const [not, setNot] = useState(null), ofOne = one?.last && not !== one.id ? { task: one.last.task, line: one.name, name: one.last.name } : null;
+  // With none of those: what waits on the user (things.js). Just one thing, which can be replied to: taken for the one meant, until × says it is a new
+  // matter (`fresh`). Two or more: asked which when it is sent (`ask`, the answers as they were when asked), unless 新的一件事 was pressed first.
+  const waiting = useMemo(() => (can && sorted ? waitingOf({ needs: (office?.needs ?? []).filter(decides), reports: office?.reports ?? [], sorted, state }) : null), [can, sorted, office?.needs, office?.reports, state]);
+  const [fresh, setFresh] = useState(false), [ask, setAsk] = useState(null), picked = useRef(null), unsure = waiting ? unchosenOf(waiting) : null;
+  const mine = reply ?? ofOne ?? (unsure?.is === "one" && !fresh ? { ...unsure.item.reply, only: true } : null);
+  const unchosen = !unsure || mine ? undefined : fresh || unsure.is === "new" ? { is: "new" } : unsure;
   replying.current = mine;
+  const asking = useRef(null);
+  asking.current = ask;
   const people = useMemo(() => new Map(everyone(board).map((m) => [m.id, m])), [board]);
   const lines = useMemo(() => nowLines(board, office?.needs ?? []), [board, office?.needs]);
   const rows = useMemo(() => {
@@ -228,7 +236,26 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   // wait to be (`wait`): one of those that is not among the rows shown now (one office alone is shown) waits on, and is said again once it is.
   const [news, setNews] = useState(NO_NEWS), note = useRef(null), chose = useRef(null);
   if (!kept.news) kept.news = { known: null, seen: new Set(), wait: new Set() };
-  live.current = { on, change, answer, unsaid: () => setNot(null), no: () => { if (replying.current && !reply && one) setNot(one.id); else answer(null); } };
+  live.current = {
+    on, change, answer, unsaid: () => setNot(null),
+    // ×: what is written replies to nothing, and is a new matter whatever waits.
+    no: () => { if (ofOne && !reply) setNot(one.id); else if (reply) answer(null); setFresh(true); },
+    fresh: () => { setFresh(true); setAsk(null); },
+    send: (text, to, more = {}) => {
+      const chose = picked.current, at = chose ? chose.reply ?? null : replying.current, isNew = chose ? !!chose.fresh : fresh;
+      picked.current = null;
+      // Two or more wait that this could reply to, and none was chosen: nothing is sent, the user is asked which (once: the answer sends it).
+      if (!chose && !at && !isNew && !to && unsure?.is === "pick" && (String(text ?? "").trim() || more.files?.length)) {
+        setAsk({ items: waiting.items, shown: WAITING_SHOWN, rest: waiting.rest });
+        return { ok: false, asked: true };
+      }
+      const r = store.send(text, { office: at ? "" : to, ...(at ? { reply: at } : {}), ...(!at && isNew && waiting?.items.length ? { fresh: true } : {}), ...more });
+      if (r.ok) { if (reply) answer(null); setFresh(false); setAsk(null); }
+      return r;
+    },
+    pick: (how) => { picked.current = how; setAsk(null); give.current?.send(); },
+    noPick: () => { setAsk(null); give.current?.focus(); },
+  };
   const rowOn = useMemo(() => ({
     ...(can ? { reply: (what) => { live.current.answer(what); give.current?.focus(); } } : {}),
     person: (id) => live.current.on.person?.({ id }),
@@ -241,8 +268,13 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   }), []);
   const boxOn = useMemo(() => ({
     // A reply goes with what it replies to, and to no office by name: the office works out who gets it. Once on its way, the next thing written replies to nothing.
-    send: (text, to, more = {}) => { const at = replying.current, r = store.send(text, { office: at ? "" : to, ...(at ? { reply: at } : {}), ...more }); if (r.ok && at) live.current.answer(null); return r; },
+    send: (text, to, more) => live.current.send(text, to, more),
     unreply: () => live.current.no(),
+    fresh: () => live.current.fresh(),
+    pick: (key) => { const item = asking.current?.items.find((x) => x.key === key); if (item) live.current.pick({ reply: item.reply }); },
+    pickNew: () => live.current.pick({ fresh: true }),
+    noPick: () => live.current.noPick(),
+    morePicks: () => setAsk((a) => (a ? { ...a, shown: a.items.length } : a)),
     draft: () => store.draft(),
     keepDraft: (text, to) => store.keepDraft(text, to),
     resend: (key) => void store.resend(key),
@@ -359,7 +391,7 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
     <${Boundary} what=${`${ASK}框`} at="chat" instead=${(error, again) => html`<${BoxBroke} again=${again} />`}>
       ${cannot ? html`<div class="fbox-why" role="note">${cannot.text}${cannot.link ? html`<a href=${cannot.link[0]}>${cannot.link[1]}</a>` : null}${cannot.then ?? null}</div>` : null}
       ${failed ? html`<div class="fbox-why" role="status">${notSentText(failed)}<button type="button" class="btn sm" onClick=${toEnd}>${GO_SEE}</button></div>` : null}
-      <fieldset class="fbox-set" disabled=${!!cannot}><${FrontBox} offices=${state?.offices ?? []} on=${boxOn} give=${give} files=${kept.files ?? null} rules=${state?.hub?.uploads ?? null} reply=${mine} /></fieldset>
+      <fieldset class="fbox-set" disabled=${!!cannot}><${FrontBox} offices=${state?.offices ?? []} on=${boxOn} give=${give} files=${kept.files ?? null} rules=${state?.hub?.uploads ?? null} reply=${mine} unchosen=${unchosen} ask=${ask} /></fieldset>
     <//>
   </div>`;
 }

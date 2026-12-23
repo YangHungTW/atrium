@@ -12,7 +12,36 @@ import { enterToSend } from "../ui/dom.js";
 
 export const ASK = "交辦", ASK_HINT = "說一件要做的事…", TO = "交給", DESK = "前台（自動分派）", KEYS = "↵ 送出 · ⇧↵ 換行";
 /** Over the box while what is written replies to something: which message (its first line) and whom the reply goes to; and the way out of it. */
-export const replyingText = (r) => `正在回：${r.line}・給 ${r.name}`, NO_REPLY = "取消回覆對象";
+export const replyingText = (r) => (r.only ? `正在回：${r.line}（只有這一件在等你）` : `正在回：${r.line}・給 ${r.name}`), NO_REPLY = "取消回覆對象";
+/** With nothing replied to: a new matter; or, while two or more things wait that can be replied to, that none is chosen yet, with the way to say it is a new one. */
+export const NEW_THING = "新的一件事", unchosenText = (n) => `還沒選對象・${n} 件在等你`;
+/** What is asked when the user sends with none chosen, its last answer, and what stands under the answers for what cannot be replied to from here. */
+export const WHICH = "這句話是回哪一件？", NONE_OF = "都不是，是新的一件事", MORE = "更多", restText = (n) => `另有 ${n} 件在待辦，這裡回不到，請到待辦處理`;
+
+/**
+ * The answers to 這句話是回哪一件？, over the box. `ask`: { items: [{ key, title, line }], shown, rest }, as it was when asked (it
+ * does not change while it is open). `on`: { pick(key), pickNew(), noPick(), morePicks() }. Esc, and a press outside it, is noPick.
+ */
+function Which({ ask, on }) {
+  const at = useRef(null);
+  useEffect(() => {
+    const el = at.current, doc = el?.ownerDocument;
+    if (!doc) return undefined;
+    if (!touchy()) el.querySelector("button")?.focus();
+    const key = (e) => { if (e.key === "Escape") { e.preventDefault(); on.noPick?.(); } };
+    const out = (e) => { if (!el.contains(e.target)) on.noPick?.(); };
+    doc.addEventListener("keydown", key); doc.addEventListener("pointerdown", out, true);
+    return () => { doc.removeEventListener("keydown", key); doc.removeEventListener("pointerdown", out, true); };
+  }, []);
+  const shown = ask.items.slice(0, ask.shown), more = ask.items.length - shown.length;
+  return html`<div ref=${at} class="fbox-which" role="dialog" aria-label=${WHICH}>
+    <div class="fbox-which-h">${WHICH}</div>
+    ${shown.map((x) => html`<button key=${x.key} type="button" class="btn which" onClick=${() => on.pick?.(x.key)}><b>${x.title}</b><span>${x.line}</span></button>`)}
+    ${more > 0 ? html`<button type="button" class="btn which more" onClick=${() => on.morePicks?.()}>${MORE} ${more}</button>` : null}
+    <button type="button" class="btn which new" onClick=${() => on.pickNew?.()}>${NONE_OF}</button>
+    ${ask.rest ? html`<a class="fbox-which-rest" href="#needs">${restText(ask.rest)}</a>` : null}
+  </div>`;
+}
 /** How much of a thing asked is shown while it waits (characters). */
 const SHOWN = 4_000;
 const count = (n) => Number(n).toLocaleString("en-US");
@@ -40,9 +69,12 @@ export function AskedRows({ rows = [], on = {} }) {
  * `files`: the files of the box (front-files.js's Files; without one nothing can be attached), and `rules`: what the office takes
  * (hub.uploads of GET /api/state). With files, on.send is given them too: on.send(text, office, { files: [{ id, name, size }] }).
  * `reply`: what is written replies to ({ line, name }; null: nothing). Then a line over the box says so, × (on.unreply()) ends it,
- * and 交給 is not chosen: it shows whom the reply goes to. The button's name stays 交辦. `give` has { focus() } too.
+ * and 交給 is not chosen: it shows whom the reply goes to. The button's name stays 交辦. `give` has { focus(), send() } too.
+ * `unchosen`: with no reply, what stands in that line's place: { is: "new" } says 新的一件事; { is: "pick" | "none", n } says that
+ * none is chosen and how many wait: "pick" with 新的一件事 to press (on.fresh()), "none" (nothing there can be chosen) without. Undefined: nothing stands there.
+ * `ask`: the user is being asked which thing they mean (Which above); on.send answered { ok: false, asked: true } and sent nothing.
  */
-export function FrontBox({ offices = [], on = {}, give, files = null, rules = null, reply = null }) {
+export function FrontBox({ offices = [], on = {}, give, files = null, rules = null, reply = null, unchosen = undefined, ask = null }) {
   const box = useRef(null), doing = useRef(null), picker = useRef(null), names = givenTo(offices).map((o) => o.name);
   // What is said over the box: why a file is not taken, or why nothing was sent. It goes with the next thing done.
   const [note, setNote] = useState(null), [dropping, setDropping] = useState(false), now = useRef(null);
@@ -60,6 +92,8 @@ export function FrontBox({ offices = [], on = {}, give, files = null, rules = nu
     if (mine?.failed()) return void setNote(NOT_UP);
     const up = mine?.up() ?? [];
     const r = on.send?.(el.value, chosen.current, ...(up.length ? [{ files: up }] : [])) ?? { ok: false, why: "" };
+    // Asked which thing is meant: nothing is sent and the words stay; on a phone the keys go, so that the answers are seen.
+    if (r.asked) return void (touchy() ? el.blur() : null);
     if (!r.ok) return void el.focus();
     el.value = "";
     mine?.sent();
@@ -71,7 +105,7 @@ export function FrontBox({ offices = [], on = {}, give, files = null, rules = nu
     // What was half written is put back; then Enter as on the old page.
     el.value = on.draft?.()?.text ?? "";
     enterToSend(el, () => doing.current(), { touch: touchy });
-    if (give) give.current = { put: (text, office = "", back = []) => { el.value = el.value.trim() && text ? `${el.value}\n${text}` : el.value.trim() ? el.value : text; setWant(office); on.keepDraft?.(el.value, office); now.current.files?.restore(back); el.focus(); }, focus: () => el.focus() };
+    if (give) give.current = { put: (text, office = "", back = []) => { el.value = el.value.trim() && text ? `${el.value}\n${text}` : el.value.trim() ? el.value : text; setWant(office); on.keepDraft?.(el.value, office); now.current.files?.restore(back); el.focus(); }, focus: () => el.focus(), send: () => doing.current() };
     return () => { if (give) give.current = null; };
   }, []);
   const has = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
@@ -81,7 +115,11 @@ export function FrontBox({ offices = [], on = {}, give, files = null, rules = nu
       onDrop=${files ? (e) => { if (!has(e)) return; e.preventDefault(); setDropping(false); add(carried(e.dataTransfer)); } : null}>
     ${note ? html`<div class="fbox-note" role="alert">${note}</div>` : null}
     ${files ? html`<${FileTray} files=${files} />` : null}
-    ${reply ? html`<div class="fbox-reply"><span role="status">${replyingText(reply)}</span><button type="button" class="btn" aria-label=${NO_REPLY} title=${NO_REPLY} onClick=${() => { on.unreply?.(); box.current?.focus(); }}>×</button></div>` : null}
+    ${reply ? html`<div class="fbox-reply"><span role="status">${replyingText(reply)}</span><button type="button" class="btn" aria-label=${NO_REPLY} title=${NO_REPLY} onClick=${() => { on.unreply?.(); box.current?.focus(); }}>×</button></div>`
+    : unchosen?.is === "new" ? html`<div class="fbox-new" role="status">${NEW_THING}</div>`
+    : unchosen?.is === "none" ? html`<div class="fbox-new" role="status">${unchosenText(unchosen.n)}</div>`
+    : unchosen ? html`<div class="fbox-new unchosen"><span role="status">${unchosenText(unchosen.n)}</span><button type="button" class="btn" onClick=${() => { on.fresh?.(); box.current?.focus(); }}>${NEW_THING}</button></div>` : null}
+    ${ask ? html`<${Which} ask=${ask} on=${on} />` : null}
     <div class="fbox-row">
       ${files ? html`<button type="button" class="btn fbox-clip" aria-label=${ATTACH} title=${ATTACH} onClick=${() => { const el = picker.current; const accept = acceptOf(now.current.rules); if (accept) el.accept = accept; el.click(); }}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8" /></svg>

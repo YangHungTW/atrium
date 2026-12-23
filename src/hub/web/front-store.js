@@ -96,31 +96,32 @@ export class FrontStore {
    * `done` ends when the office has answered), or { ok: false, why } when nothing was sent: nothing written.
    * The very same thing asked while it is still on its way is that one, not another: pressed twice, it is sent once.
    * `reply`: what it replies to (replyOf): sent as replyTo, and the office works out from that message who gets it (no office is named).
+   * `fresh`: the user said it is a new matter while something waits on them: sent as fresh: true (never with a reply).
    */
-  send(text, { office = "", attachmentIds = null, files: given = [], reply: at = null } = {}) {
+  send(text, { office = "", attachmentIds = null, files: given = [], reply: at = null, fresh: marked = false } = {}) {
     // As written, line ends and all, less the white space around it: what is nothing but white space is nothing.
-    const reply = replyOf(at), mark = reply ? reply.task ?? `q ${reply.question}` : "";
+    const reply = replyOf(at), fresh = !reply && marked === true, mark = reply ? reply.task ?? `q ${reply.question}` : fresh ? "fresh" : "";
     const said = String(text ?? "").trim(), to = reply ? "" : String(office ?? ""), files = [...(attachmentIds ?? given.map((f) => f.id))];
     if (!said && !files.length) return { ok: false, why: "" };
-    const going = this.#now.rows.find((r) => r.state === "sending" && r.text === said && r.office === to && r.attachmentIds.join("\n") === files.join("\n") && (r.reply ? r.reply.task ?? `q ${r.reply.question}` : "") === mark);
+    const going = this.#now.rows.find((r) => r.state === "sending" && r.text === said && r.office === to && r.attachmentIds.join("\n") === files.join("\n") && (r.reply ? r.reply.task ?? `q ${r.reply.question}` : r.fresh ? "fresh" : "") === mark);
     if (going) return { ok: true, key: going.key, done: going.done };
     const key = `asked-${++this.#n}`;
     // Kept as the draft until the office has taken it: a page loaded again meanwhile still has the words.
     this.keepDraft(said, to);
-    const row = { key, text: said, office: to, attachmentIds: Object.freeze(files), files: Object.freeze(given.map(({ id, name, size }) => ({ id, name, size }))), state: "sending", id: null, why: null, signIn: false, unsure: false, at: this.#clock(), done: null, ...(reply ? { reply } : {}) };
+    const row = { key, text: said, office: to, attachmentIds: Object.freeze(files), files: Object.freeze(given.map(({ id, name, size }) => ({ id, name, size }))), state: "sending", id: null, why: null, signIn: false, unsure: false, at: this.#clock(), done: null, ...(reply ? { reply } : {}), ...(fresh ? { fresh } : {}) };
     this.#put([...this.#now.rows, row]);
     const done = this.#post(key, row);
     this.#row(key, { done });
     return { ok: true, key, done };
   }
 
-  async #post(key, { text, office, attachmentIds, reply }) {
+  async #post(key, { text, office, attachmentIds, reply, fresh }) {
     const fail = (why, more = {}) => this.#row(key, { state: "failed", why, signIn: false, unsure: false, done: null, ...more });
     let r;
     try {
       const signal = (this.#win.AbortSignal ?? globalThis.AbortSignal)?.timeout?.(ASK_WAIT);
       const replyTo = reply ? (reply.task ? { task: reply.task } : { question: reply.question }) : null;
-      const body = { text, ...(office ? { office } : {}), ...(attachmentIds.length ? { attachmentIds } : {}), ...(replyTo ? { replyTo } : {}) };
+      const body = { text, ...(office ? { office } : {}), ...(attachmentIds.length ? { attachmentIds } : {}), ...(replyTo ? { replyTo } : {}), ...(fresh && !replyTo ? { fresh: true } : {}) };
       r = await this.#win.fetch("/api/instruct", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
     } catch (e) {
       // No answer in time: the office may have taken it all the same. It is not sent again by itself: the conversation says whether it was.
