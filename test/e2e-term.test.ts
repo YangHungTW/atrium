@@ -5,6 +5,8 @@
 // the switch's line taken out of place.js: the panel as it was. Things are found by what a person is told.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { appendFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { office, browser, signIn, go, hasRead, readsAgain, soon, frames, noSideways, floorOf, focusOf, rightOf, tabBar } from "./e2e.ts";
 
 const WIDTHS = [[390, 844, true], [1024, 768, false], [1440, 900, false]] as const;
@@ -870,6 +872,259 @@ test("/app2, what they are at in their conversation (390 and 1440): 正在做 wi
           await soon(async () => (await views.getByRole("button", { name: "終端機", exact: true }).getAttribute("aria-pressed")) === "true", "at their terminal");
         } finally { await ctx.close(); }
       });
+    }
+  } finally { await o.close(); }
+});
+
+// ---- What goes wrong around a person's terminal (g10): no terminal, the office out of reach, not signed in, two tabs, let go ----
+/** Only what the page's own program got wrong: a resource the office refused or that could not be fetched is the browser's note of it, not an error of the page. */
+const ofProgram = (errors: string[]) => errors.filter((e) => !/Failed to load resource|net::ERR_/.test(e));
+
+test("/app2, someone who has no terminal (390 and 1440): the live view says 終端機關了 and waits, the read one says 這個人沒有終端機可以看, the conversation is whole and says nothing of what they do", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  // An office whose agents have no terminal to show (the tests' own adapter has none unless it is given one).
+  const o = await office();
+  const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+  const sora = await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
+  const rec = o.record(sora.id);
+  rec.add(rec.line("user", "先數箱子"));
+  rec.add(rec.line("assistant", [{ type: "text", text: "大箱子一共 28 箱。" }]));
+  try {
+    for (const [width, height, phone] of [[390, 844, true], [1440, 900, false]] as const) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors, lines } = await counted(b, o, width, height, phone);
+        // The office says they are at work, so the conversation would say what they do if their terminal could be read.
+        await ctx.route(/\/api\/state(\?|$)/, async (r: any) => { const res = await r.fetch(), j = await res.json(); Object.assign(j.employees.find((x: any) => x.id === sora.id), { status: "working" }); await r.fulfill({ response: res, json: j }); });
+        try {
+          await floor(page, `${o.url}/app2`);
+          await floorOf(page).getByRole("button", { name: /Sora/ }).first().click();
+          const focus = focusOf(page), views = focus.getByRole("group", { name: "檢視" }), log = focus.getByRole("log", { name: "Sora 的對話" });
+          const pick = (name: string) => focus.getByRole("button", { name, exact: true });
+          await focus.locator(".person-head").waitFor();
+          // The conversation: whole, with the box to speak in; no 正在做, since nothing can be read of their terminal.
+          if (!phone) await pick("對話").click();
+          await log.getByText("大箱子一共 28 箱。").waitFor();
+          await page.waitForResponse((r: any) => new URL(r.url()).pathname === `/api/screen/${sora.id}`);
+          await frames(page);
+          assert.equal(await focus.locator(".talk-doing").count(), 0);
+          assert.equal(await focus.getByRole("textbox", { name: "對 Sora 說…" }).isEnabled(), true);
+          assert.equal(await views.getByText("你們的往來", { exact: true }).count(), 1);
+          // Only read: it says there is none, in Chinese, where the screen would be.
+          await pick("終端機").click();
+          if (!phone) await pick("唯讀").click();
+          const term = focus.getByRole("group", { name: "Sora 的終端機" });
+          await term.getByText("這個人沒有終端機可以看", { exact: true }).waitFor();
+          assert.equal(await term.getByRole("alert").count(), 0, "said where the screen would be, not as something gone wrong");
+          assert.equal(await views.getByText("終端機・唯讀", { exact: true }).count(), 1);
+          // Live: the office has no terminal to open, so the line ends at once: 終端機關了, with 重新連線, and it is not tried again by itself.
+          await pick("即時").click();
+          await views.getByText("終端機關了", { exact: true }).waitFor();
+          const again = pick("重新連線");
+          await again.waitFor();
+          const made = (await lines()).made;
+          await readsAgain(page, () => o.hub.hire({ platform: "claude", role: "worker", name: `N${width}`, office: shop.id, cwd: o.shop }));
+          assert.deepEqual(await lines(), { made, open: 0 }, "not tried again by itself");
+          await again.click();
+          await soon(async () => (await lines()).made === made + 1 && (await lines()).open === 0, "asked once more when told to, and ended again");
+          await views.getByText("終端機關了", { exact: true }).waitFor();
+          assert.equal(await focus.getByRole("group", { name: "終端機按鍵" }).getByRole("button").count(), 12, "the keys are there, and send nothing without a line");
+          assert.ok(await noSideways(page));
+          if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g10-none-${width}.png` });
+          assert.deepEqual(ofProgram(errors), []);
+          // The page loaded again: no panel is open (who was open is kept in the page's memory alone), and the address names no person.
+          await page.reload();
+          await hasRead(page);
+          assert.equal(await focus.locator(".person-head").count(), 0);
+          assert.equal(await page.getByRole("group", { name: "檢視" }).count(), 0);
+          assert.doesNotMatch(page.url(), new RegExp(sora.id));
+          assert.deepEqual(await page.evaluate(() => [Object.keys(localStorage).filter((k) => /view|person|term/i.test(k)), Object.keys(sessionStorage).filter((k) => /view|person|term/i.test(k))]), [[], []]);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2, the office goes out of reach while a terminal is open: the read one keeps the screen it had and says 讀不到終端機：連不到辦公室; the live one keeps what it printed, says 終端機關了 and does not connect again by itself", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ liveTerm: true });
+  let closed = false;
+  const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+  const sora = await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
+  Object.assign(o.adapters.at(-1)!, { name: "tmux", screen: async () => screenOf() });
+  try {
+    // Two pages of one browser: a phone at Sora's terminal, only read; a wide one at Menu's, live.
+    const read = await open(b, o, 390, 844, true), live = await counted(b, o, 1440, 900, false);
+    try {
+      await floor(read.page, `${o.url}/app2`);
+      await floorOf(read.page).getByRole("button", { name: /Sora/ }).first().click();
+      const rf = focusOf(read.page), term = rf.getByRole("group", { name: "Sora 的終端機" });
+      await rf.getByRole("button", { name: "終端機", exact: true }).click();
+      await term.getByText("只要數大箱子就好").waitFor();
+      await floor(live.page, `${o.url}/app2`);
+      await floorOf(live.page).getByRole("button", { name: /Menu/ }).first().click();
+      const lf = focusOf(live.page), host = lf.getByRole("group", { name: "即時終端機" }), menu = host.locator(".xterm-rows").filter({ hasText: "2. Option B" });
+      await lf.getByText("即時，可以直接打字", { exact: true }).waitFor();
+      await menu.waitFor();
+      assert.deepEqual(await live.lines(), { made: 1, open: 1 });
+      // The office is gone: its program stops answering, for real.
+      await o.close();
+      closed = true;
+      // Only read: the next reading fails; why is said as an alert and the screen read before stays under it.
+      const why = term.getByRole("alert");
+      await why.waitFor();
+      assert.equal(await why.textContent(), "讀不到終端機：連不到辦公室");
+      assert.equal(await term.getByText("只要數大箱子就好").count(), 1, "the screen it had stays");
+      assert.equal(await term.getByText("第 40 區看完了").count(), 1);
+      assert.ok(await noSideways(read.page));
+      if (process.env.ATRIUM_SHOT) await read.page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g10-unreachable-read-390.png` });
+      // Live: the line ended; it says so, what was printed is still there, 重新連線 waits, and no line was made meanwhile.
+      await lf.getByRole("group", { name: "檢視" }).getByText("終端機關了", { exact: true }).waitFor();
+      await lf.getByRole("button", { name: "重新連線", exact: true }).waitFor();
+      assert.equal(await menu.count(), 1, "what it printed stays");
+      assert.deepEqual(await live.lines(), { made: 1, open: 0 });
+      // Asked to connect again while the office is still away: one more try, ended again, said the same; nothing breaks.
+      await lf.getByRole("button", { name: "重新連線", exact: true }).click();
+      await soon(async () => { const l = await live.lines(); return l.made === 2 && l.open === 0; }, "one more try, which ends");
+      await lf.getByRole("group", { name: "檢視" }).getByText("終端機關了", { exact: true }).waitFor();
+      if (process.env.ATRIUM_SHOT) await live.page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g10-unreachable-live-1440.png` });
+      assert.deepEqual(ofProgram(read.errors), []);
+      assert.deepEqual(ofProgram(live.errors), []);
+    } finally { await read.ctx.close(); await live.ctx.close(); }
+  } finally { if (!closed) await o.close(); }
+});
+
+test("/app2, the browser is signed out while a terminal is open (1440): the read one says 這個瀏覽器還沒有登入 with the way to sign in and keeps its screen; the live one, tried, ends and says 終端機關了; nothing of the page's program fails; signed in again, 再試一次 reads on", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ liveTerm: true });
+  const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+  const sora = await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
+  let more: string[] = [];
+  Object.assign(o.adapters.at(-1)!, { name: "tmux", screen: async () => screenOf(more) });
+  try {
+    const { ctx, page, errors, lines } = await counted(b, o, 1440, 900, false);
+    try {
+      await floor(page, `${o.url}/app2`);
+      await floorOf(page).getByRole("button", { name: /Sora/ }).first().click();
+      const focus = focusOf(page), views = focus.getByRole("group", { name: "檢視" }), term = focus.getByRole("group", { name: "Sora 的終端機" });
+      await focus.getByText("即時，可以直接打字", { exact: true }).waitFor();
+      await focus.getByRole("button", { name: "唯讀", exact: true }).click();
+      await term.getByText("只要數大箱子就好").waitFor();
+      const kept = await ctx.cookies();
+      await ctx.clearCookies();
+      // The next reading is refused: it says so with the way to sign in, the screen it had stays, and it stops asking.
+      const banner = term.getByRole("alert").filter({ hasText: "這個瀏覽器還沒有登入，讀不到終端機。" });
+      await banner.waitFor();
+      assert.equal(await banner.getByRole("link", { name: "去登入" }).getAttribute("href"), "/login?next=%2Fapp2");
+      assert.equal(await term.getByText("只要數大箱子就好").count(), 1, "the screen it had stays");
+      // Live, tried while signed out: the office refuses the line; 終端機關了 and 重新連線, no line left open.
+      const made = (await lines()).made;
+      await focus.getByRole("button", { name: "即時", exact: true }).click();
+      await views.getByText("終端機關了", { exact: true }).waitFor();
+      await focus.getByRole("button", { name: "重新連線", exact: true }).waitFor();
+      assert.deepEqual(await lines(), { made: made + 1, open: 0 });
+      assert.deepEqual(ofProgram(errors), [], "nothing of the page's program failed");
+      if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g10-signed-out-1440.png` });
+      // Signed in again (the same session put back): 再試一次 reads, and what the terminal says now is drawn.
+      await focus.getByRole("button", { name: "唯讀", exact: true }).click();
+      await banner.waitFor();
+      await ctx.addCookies(kept);
+      more = ["登入之後才有的一行"];
+      await banner.getByRole("button", { name: "再試一次" }).click();
+      await term.getByText("登入之後才有的一行").waitFor();
+      assert.equal(await term.getByRole("alert").count(), 0);
+      assert.deepEqual(ofProgram(errors), []);
+    } finally { await ctx.close(); }
+  } finally { await o.close(); }
+});
+
+test("/app2, two tabs of one browser at the same person's live terminal: the office opens a terminal for each, both get what it prints, and one tab closed leaves the other as it was", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ liveTerm: true });
+  const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+  await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
+  // Sora's terminal, as the office opens it for a viewer: each viewer is shown the same thing going on (a file that grows), as two
+  // viewers of one real terminal are. How often the office opened one is counted.
+  const file = join(o.dir, "sora-terminal.txt");
+  writeFileSync(file, "FIRST LINE\n");
+  let attached = 0;
+  o.adapters.at(-1)!.attach = () => { attached++; return { argv: ["/usr/bin/tail", "-n", "+1", "-f", file], env: {} }; };
+  try {
+    const one = await counted(b, o, 1440, 900, false), two = await one.ctx.newPage(), errors2: string[] = [];
+    two.on("pageerror", (e: Error) => errors2.push(String(e)));
+    try {
+      const at = async (page: any) => {
+        await floor(page, `${o.url}/app2`);
+        await floorOf(page).getByRole("button", { name: /Sora/ }).first().click();
+        await focusOf(page).getByText("即時，可以直接打字", { exact: true }).waitFor();
+        return focusOf(page).getByRole("group", { name: "即時終端機" }).locator(".xterm-rows");
+      };
+      const rows1 = await at(one.page), rows2 = await at(two);
+      await rows1.filter({ hasText: "FIRST LINE" }).waitFor();
+      await rows2.filter({ hasText: "FIRST LINE" }).waitFor();
+      assert.equal(attached, 2, "the office opened a terminal for each tab: two viewers");
+      // What the terminal prints next reaches both.
+      appendFileSync(file, "SECOND LINE\n");
+      await rows1.filter({ hasText: "SECOND LINE" }).waitFor();
+      await rows2.filter({ hasText: "SECOND LINE" }).waitFor();
+      // One tab closed: the other is still live and still gets what is printed; no terminal more was opened for it.
+      await one.page.close();
+      appendFileSync(file, "THIRD LINE\n");
+      await rows2.filter({ hasText: "THIRD LINE" }).waitFor();
+      assert.equal(await focusOf(two).getByText("即時，可以直接打字", { exact: true }).count(), 1);
+      assert.equal(await focusOf(two).getByRole("button", { name: "重新連線" }).count(), 0);
+      assert.equal(attached, 2);
+      assert.deepEqual(ofProgram(one.errors), []);
+      assert.deepEqual(errors2, []);
+    } finally { await one.ctx.close(); }
+  } finally { await o.close(); }
+});
+
+test("/app2, the person is let go while their panel is open (390 and 1440), at their live terminal and at their conversation: the panel closes, its line to the office too, the floor is there without them, and nothing of the page's program fails", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ liveTerm: true });
+  const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+  const attach = () => ({ argv: ["/bin/sh", "-c", "printf READY; exec cat"], env: {} });
+  try {
+    for (const [width, height, phone] of [[390, 844, true], [1440, 900, false]] as const) {
+      for (const view of ["即時終端機", "對話"] as const) {
+        await t.test(`${width}×${height}, ${view}`, async () => {
+          const name = `Sora${width}${view === "對話" ? "t" : "l"}`, sora = await o.hub.hire({ platform: "claude", role: "worker", name, office: shop.id, cwd: o.shop });
+          o.adapters.at(-1)!.attach = attach;
+          const { ctx, page, errors, lines } = await counted(b, o, width, height, phone);
+          try {
+            await floor(page, `${o.url}/app2`);
+            await floorOf(page).getByRole("button", { name: new RegExp(name) }).first().click();
+            const focus = focusOf(page), head = focus.locator(".person-head");
+            await head.filter({ hasText: name }).waitFor();
+            if (view === "即時終端機") {
+              if (phone) { await focus.getByRole("button", { name: "終端機", exact: true }).click(); await focus.getByRole("button", { name: "即時", exact: true }).click(); }
+              await focus.getByText("即時，可以直接打字", { exact: true }).waitFor();
+              assert.deepEqual(await lines(), { made: 1, open: 1 });
+            } else {
+              if (!phone) await focus.getByRole("button", { name: "對話", exact: true }).click();
+              await focus.getByRole("textbox", { name: `對 ${name} 說…` }).waitFor();
+            }
+            // Let go, at the office.
+            await o.hub.fire(sora.id);
+            await head.waitFor({ state: "detached" });
+            assert.equal(await focus.getByRole("group", { name: "即時終端機" }).count(), 0);
+            assert.equal(await focus.getByRole("textbox", { name: `對 ${name} 說…` }).count(), 0);
+            assert.equal((await lines()).open, 0, "no line to the office is left open");
+            // The floor is there, without them; someone else can be pressed.
+            assert.equal(await floorOf(page).getByRole("button", { name: new RegExp(name) }).count(), 0);
+            assert.equal(await floorOf(page).isVisible(), true);
+            await floorOf(page).getByRole("button", { name: /Menu/ }).first().click();
+            await head.filter({ hasText: "Menu" }).waitFor();
+            assert.ok(await noSideways(page));
+            assert.deepEqual(ofProgram(errors), []);
+          } finally { await ctx.close(); }
+        });
+      }
     }
   } finally { await o.close(); }
 });

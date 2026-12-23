@@ -61,6 +61,8 @@ There is one file for each part of the page:
 | `e2e-app` | the whole page: one walk through every tab, and its columns at each width |
 | `e2e-desk` | the front desk's box: Enter, an input method, a phone; what waits on you, added for the desk and shown nowhere; an answer to a question, refused from another office, and its card |
 | `e2e-person` | a person's view: the live terminal, on the old page and on `/app2` (there with `person` in `MOVED`; the box and the keys are found by the name each page gives them, what is measured is the same) |
+| `e2e-term` | a person's panel on `/app2` only (it opens `/app2` whatever `ATRIUM_E2E_PAGE` names): the head, the conversation and their terminal changed between, the terminal only read, the terminal live (what is typed as the office gets it, one line to the office, 重新連線), xterm not loading, the keys, a phone with its keyboard open, dark and light, 停止, 正在做 and 到終端機回答 in the conversation and 開終端機 on a card, `MOVED.push("person")` and `MOVED.push("stop")` taken out; and what goes wrong: someone with no terminal, the office out of reach, the browser signed out, two tabs at one person's live terminal, the person let go while their panel is open |
+| `web-term` | not a browser's: the same panel drawn in node (`test/vendor/react-dom-server.js`) and its stores given a window of the test's own. The keys and their bytes (the old page's nine read from `app.html`), Ctrl and Alt locked, base64 as the office takes it, what the head says for each state, the screen made to be read and as it is with the awkward words to the letter, when the screen is asked for and when not, xterm put on the page once, 停止 and its sentences, 正在做, and from `shell.css` that the head's buttons are 44px on a phone |
 | `e2e-needs` | 待辦: selecting a card's text while the page is read again, with a routine's report beside the cards (on either page: it names `needs` and `reports`, and both are in `MOVED`), a refused command's card |
 | `web-gates` | not a browser's: what lets something through, drawn in node and pressed through `need-store.js` with a window of the test's own. Every look of a refused command, a plan to land, a branch and a pull request with its buttons; what is asked once more and that nothing is sent before; what the office says when it does not take a press, every sentence read from its source, each said in Chinese; where 開 GitHub may lead; D1's cards again without `gates` |
 | `e2e-todo` | 待辦 on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `needs` is not in `MOVED`): its two parts and their numbers, every card a real hub makes with what can be pressed on it, a card decided on the old page saying so; answering on a card (a question, a plan, a hand-over, a stuck plan), putting one aside, 知道了 and 看過了, words half written and a selection while the list is read again, a card dealt with elsewhere, a phone; a card's own address (`#needs/<its id>`), one that names no card, and the row in a person's panel that leads to their cards; a plan's gate (換關卡 sends `gate:` and the command once and the plan runs with it, 不用關卡 at the second press, a command half written over a reload, 12 items all there unfolded with 共 12 個項目, a megabyte said to be too long) |
@@ -156,7 +158,8 @@ The office's page is being written again in React, a part at a time, beside the 
 - A person pressed opens their whole conversation (`talk.js`, `talk-item.js`,
   `talk-store.js`; "talk" in `MOVED`), with the box that speaks to them under it (`say.js`,
   `say-store.js`, `keyboard.js`; "say" in `MOVED`): see below. Their terminal, and the button
-  that stops them, are still the old page's ("person", not moved).
+  that stops them, are in the same panel ("person" and "stop" in `MOVED`): see
+  "A person's terminal is written again" further down this list.
 - 待辦 is written again ("needs" in `MOVED`; `needs.js`, `need-card.js`, with `need-model.js` for
   how a card is read and `need-store.js` for what a press does): two parts, 要你決定 (nothing goes on
   until the user acts; only these are counted beside the page's name and on the tab) and 讓你知道.
@@ -184,8 +187,7 @@ The office's page is being written again in React, a part at a time, beside the 
   kind out of `HERE` and only that kind does. Neither needs a restart, and nothing of the hub
   changes: the old page's buttons were never taken away.
   What still leads off this page from a card: 看證明和改動 (the hub's review page,
-  `/review/<id>`), 到舊畫面開終端機 for someone who waits in a terminal (`/app1#board`), and
-  去設定 for an office to set up or a limit that holds work (`/app1#set`).
+  `/review/<id>`), and 去設定 for an office to set up or a limit that holds work (`/app1#set`).
 - A plan to approve is approved with another gate on its card too: 換關卡 opens a box for the
   command (sent as `gate: <command>`; kept half written like any other box, apart from a reason),
   不用關卡 is asked once more (`gate: none`). Beside 核准 the card says how many items the plan
@@ -341,6 +343,64 @@ The office's page is being written again in React, a part at a time, beside the 
   these (`POST /api/instruct/withdraw`, `fresh`) goes back only by reverting its commits and
   starting the hub again; take `"queue"` out first, or 收回 and 改 say Atrium was not started
   again. The whole page goes back with 回舊畫面 (`appPage` `"old"`).
+- A person's terminal is written again ("person" in `MOVED`, added on a line of its own,
+  `MOVED.push("person")`, and "stop" on another, `MOVED.push("stop")`; `person-head.js` the head
+  of a person's panel, `term.js` their terminal live, `term-keys.js` the keys under it,
+  `term-read.js` and `screen-store.js` their terminal only read, `term-model.js` what is worked
+  out for them, `stop.js` 停止). Nothing of the hub was changed.
+  A person's panel has a head (their face, their name, role and state, what they
+  run on and their office, what they are given or 目前沒有工作, their branch; 說話, 關閉, and
+  between them 停止 while they are at work) and under it a row named 檢視 that says the view and
+  changes it: 對話 and 終端機; at their terminal 即時 and 唯讀 as well (where the browser has
+  `EventSource`), and at the one only read 整理過 and 原樣. Pressed on the floor, another
+  person's panel opens at the conversation on a phone and at the live terminal on a wider page
+  (at the one only read, where the browser has no `EventSource` or xterm did not load);
+  opened from a card of 待辦, a report or 前台 it opens at the conversation. The conversation
+  stays on the page under the terminal, out of sight, so where it was scrolled to and what was
+  half typed are there when it is come back to.
+  Live: the page opens `GET /api/term/<id>?cols=&rows=` as an `EventSource`, sends what is typed
+  with `POST /api/term/in` (`{ stream, data }`, the bytes in base64, gathered for 8 ms so that a
+  paste is one message) and its size with `POST /api/term/size`, as the old page does. xterm
+  (`/vendor/xterm/xterm.css`, `xterm.js`, `addon-fit.js`) is put on the page the first time a
+  live terminal is opened: `app2.html` does not name it. When it does not load, the panel says
+  終端機的程式沒有載到 and shows their terminal only read; 即時 tries again. There is one line
+  to the office at a time: it is closed when the view changes, when another person is opened and
+  when the panel is closed. When the line ends (the office closed the terminal, has none to open,
+  refused the browser or cannot be reached) the row says 終端機關了 and nothing connects again by
+  itself; 重新連線 does. Under the terminal is a row of keys named 終端機按鍵: the old page's
+  nine, then Shift+Tab, Ctrl and Alt. Ctrl and Alt send nothing themselves: pressed, they are
+  locked (`aria-pressed`, with a ● beside the name) for what is typed or pressed next, and let go
+  by it or by a second press.
+  Only read: `GET /api/screen/<id>` when it is opened and then every 2.5 seconds while the page
+  is in sight. 整理過 is the screen as pieces to read, made by the old page's own
+  `ui/screen.js`; 原樣 is the screen as it is. Someone with no terminal: 這個人沒有終端機可以看.
+  A reading that fails says why (讀不到終端機：連不到辦公室, for one) over the screen read
+  before, which stays. Answered 401, it says the browser is not signed in, with 去登入, and
+  asks nothing more until 再試一次.
+  In the conversation, the last thing is what they are at now (`talk.js`): for someone who is
+  neither free nor offline the same `GET /api/screen/<id>` is read while the conversation is the
+  view, and the last three lines of what they did since they were last spoken to (the old page's
+  `doingNow`, colour codes taken out) stand under 正在做, or under 等你 with 到終端機回答, which
+  goes to their terminal. A card of someone who waits in their terminal has 開終端機, which opens
+  their panel at their terminal, and the box that speaks to someone offline has
+  看 <name> 的終端機.
+  停止 is `POST /api/interrupt` with `{ employeeId }`, sent when pressed, with no question first.
+  While it is on its way the button cannot be pressed; then the head says 請 <name> 停下來了 (gone
+  after 6 seconds, or when their state changes), or why not, in Chinese (the office not reached,
+  no answer in 20 seconds, not signed in, or what the office said). It is never sent again by
+  itself.
+  What the page keeps of all this is in its memory alone (`app.js`): who is open, which view,
+  and 整理過 or 原樣. None of it is in the address or in the browser's storage, so a page loaded
+  again has no panel open. Not done: changing someone's model (換模型) is still the old page's,
+  and a person's panel has no address of its own.
+  Going back needs no restart. Without "stop" (take out the line `MOVED.push("stop");`) no head
+  has 停止. Without "person" (take out the line `MOVED.push("person");`) a person's panel is
+  their name, 關閉 and their conversation, as it was; the card says 到舊畫面開終端機
+  (`/app1#board`), someone offline's box says 急的話到舊畫面看 <name> 的終端機, the conversation
+  has no 正在做, and "stop" does nothing by itself. `test/web-board.test.ts` and
+  `test/web-needs.test.ts` hold the whole of `MOVED`, and `test/web-board.test.ts` the sentence
+  that says what is moved: they change with either line.
+  `test/web-term.test.ts` draws all of this in node; `test/e2e-term.test.ts` uses it in a browser.
 - The browser tests run on either page: `ATRIUM_E2E_PAGE=/app2` (see [Tests](#tests)).
 
 ### The old page, changed where the conversation was lost
@@ -517,7 +577,8 @@ names (對 <name> 說…, 說): what is typed there goes to that person's termin
   because the words are in the conversation as read (a "you" item that came after the sending,
   with the same text; where there is no record, in what the hub itself kept). 沒送出 says why in
   Chinese (not signed in, changing models, no hub) with 重送 and 放回輸入框; nothing is ever sent
-  again by itself. A minute on and still not seen: it says so, and offers the old page's terminal.
+  again by itself. A minute on and still not seen: it says so, and offers 看 <name> 的終端機, which
+  goes to their terminal in the same panel (without "person" in `MOVED`: a link to the old page).
 - **When nothing can be said** (they are offline or gone, the browser is signed out, the hub
   cannot be reached), the box cannot be used and why and what to do stand right above it.
 - **Going back.** Take `"say"` out of `MOVED` (`src/hub/web/place.js`): the panel is as it was
