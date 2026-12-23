@@ -1870,3 +1870,55 @@ test("the row of matters: marked while one is chosen, and by that alone it stays
   // Before the reports' part of the rules, which is theirs alone.
   assert.ok(css.indexOf("\n.front-things.chosen {") < css.indexOf("/* 回報 (reports.js)"));
 });
+
+test("a new matter, as it is kept: × holds while what it turned down still waits and nothing else came to wait, 新的一件事 until it is sent; kept with what is half written and there on a page loaded again; a reply chosen ends it", async () => {
+  const { FrontStore: Store, freshOf, freshHolds, FRONT_DRAFT: AT } = await import("../src/hub/web/front-store.js");
+  const waits = (...keys: string[]) => ({ all: keys.length, items: keys.map((key) => ({ key })), rest: 0 });
+  // What is kept is one of the two, and nothing else.
+  assert.deepEqual(freshOf({ said: true }), { said: true });
+  assert.deepEqual(freshOf({ no: ["question:a", 3, "", "task:b"] }), { no: ["question:a", "task:b"] });
+  for (const not of [null, undefined, true, "said", {}, { said: 1 }, { no: "question:a" }]) assert.equal(freshOf(not), null, JSON.stringify(not));
+  // Not said: never. 新的一件事: whatever waits.
+  for (const w of [null, waits(), waits("question:a"), waits("question:a", "question:b")]) { assert.equal(freshHolds(null, w), false); assert.equal(freshHolds({ said: true }, w), true); }
+  // × over the one question that waits (a): it holds while a waits, with what waits not known yet, and once nothing waits.
+  const no = freshOf({ no: ["question:a"] });
+  assert.equal(freshHolds(no, waits("question:a")), true, "the same one still waits: not taken up again");
+  assert.equal(freshHolds(no, null), true); assert.equal(freshHolds(no, waits()), true);
+  // a answered and another asked: it holds no more, so the other is taken for the one meant. Another beside a: no more either (the user is asked which).
+  assert.equal(freshHolds(no, waits("question:b")), false, "another came: taken up");
+  assert.equal(freshHolds(no, waits("question:a", "question:b")), false);
+  // × with nothing waiting: the first thing that comes to wait is taken up.
+  assert.equal(freshHolds(freshOf({ no: [] }), waits()), true); assert.equal(freshHolds(freshOf({ no: [] }), waits("task:t1")), false);
+
+  const kept = new Map<string, string>(), win = { sessionStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) } };
+  const store = new Store(win as any);
+  assert.equal(store.draftFresh(), null);
+  // Said with nothing written: it holds here, and the tab keeps none of it.
+  store.keepFresh({ said: true });
+  assert.deepEqual(store.draftFresh(), { said: true }); assert.equal(kept.has(AT), false);
+  // Half a sentence: kept with it, and there for a page loaded again (another store on the same tab).
+  store.keepDraft("寫到一半", "");
+  assert.deepEqual(JSON.parse(kept.get(AT)!), { text: "寫到一半", office: "", fresh: { said: true } });
+  assert.deepEqual(new Store(win as any).draftFresh(), { said: true });
+  assert.deepEqual(new Store(win as any).draft(), { text: "寫到一半", office: "" });
+  // × keeps what waited then.
+  store.keepFresh({ no: ["question:a"] });
+  assert.deepEqual(JSON.parse(kept.get(AT)!).fresh, { no: ["question:a"] });
+  assert.deepEqual(new Store(win as any).draftFresh(), { no: ["question:a"] });
+  // A reply chosen: no new matter any more, here and in the tab.
+  store.keepReply({ task: "t1", line: "甲", name: "Dana" });
+  assert.equal(store.draftFresh(), null); assert.equal("fresh" in JSON.parse(kept.get(AT)!), false);
+  store.keepReply(null);
+  // Said again, then not (it was sent): gone from the tab while the words are still there, and with the words gone nothing is kept.
+  store.keepFresh({ said: true }); store.keepFresh(null);
+  assert.deepEqual(JSON.parse(kept.get(AT)!), { text: "寫到一半", office: "" });
+  store.keepFresh({ said: true }); store.keepDraft("", "");
+  assert.equal(kept.has(AT), false);
+  // What the tab kept that is not this: nothing.
+  kept.set(AT, JSON.stringify({ text: "字", office: "", fresh: "yes" }));
+  assert.equal(new Store(win as any).draftFresh(), null);
+  // A browser that keeps nothing: said for as long as the page is open.
+  const off = new Store({ sessionStorage: { getItem: () => { throw new Error("off"); }, setItem: () => { throw new Error("off"); }, removeItem: () => { throw new Error("off"); } } } as any);
+  off.keepFresh({ said: true });
+  assert.deepEqual(off.draftFresh(), { said: true });
+});

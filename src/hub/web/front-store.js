@@ -34,6 +34,23 @@ export function firstLine(text) {
   const line = String(text ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "", all = [...line];
   return all.length > REPLY_LINE ? `${all.slice(0, REPLY_LINE).join("")}…` : line;
 }
+/**
+ * What is written was said to be a new matter, as it is kept: { said: true } by 新的一件事 itself (it holds until it is sent), or
+ * { no: [keys] } by × over what would be replied to, with what waited then (waitingOf's keys). Null: not said, or not that.
+ */
+export function freshOf(f) {
+  if (f?.said === true) return FRESH_SAID;
+  return Array.isArray(f?.no) ? Object.freeze({ no: Object.freeze(f.no.filter((k) => typeof k === "string" && k).slice(0, 50)) }) : null;
+}
+const FRESH_SAID = Object.freeze({ said: true });
+/**
+ * Whether it still holds, with what waits now (waitingOf's; null: not known yet). × holds while nothing waits that did not wait
+ * when it was pressed: the thing turned down is not taken up again, another that comes after it is.
+ */
+export function freshHolds(f, waiting) {
+  if (!f) return false;
+  return f.said === true || (waiting?.items ?? []).every((i) => f.no.includes(i.key));
+}
 /** Why the office did not take a reply whose message it has no more: said with the way on. */
 export const REPLY_GONE = "那一則已經不在了，沒有送出。按 × 改成新的一件事再送。";
 
@@ -55,7 +72,7 @@ export function whyNotAsked(status, error) {
 }
 
 export class FrontStore {
-  #win; #clock; #now = NOTHING_ASKED; #heard = new Set(); #n = 0;
+  #win; #clock; #now = NOTHING_ASKED; #heard = new Set(); #n = 0; #fresh;
   /** `win`: fetch and sessionStorage (the browser's window, or a test's). `now()`: the time (a test's own). */
   constructor(win, { now = () => Date.now() } = {}) { this.#win = win; this.#clock = now; }
   subscribe = (fn) => { this.#heard.add(fn); return () => this.#heard.delete(fn); };
@@ -72,16 +89,24 @@ export class FrontStore {
   }
   /** What is being written replies to, as kept: { task | question, line, name }, or null. */
   draftReply() { return replyOf(this.#kept()?.reply); }
-  /** Keeps what is being written replies to (null: nothing, a new matter), beside what is written. */
-  keepReply(reply) { const d = this.draft(); this.#keep(d.text, d.office, this.draftFiles(), replyOf(reply)); }
+  /** Keeps what is being written replies to (null: nothing, a new matter), beside what is written. Replying to something, it is no new matter. */
+  keepReply(reply) { const d = this.draft(), r = replyOf(reply); if (r) this.#fresh = null; this.#keep(d.text, d.office, this.draftFiles(), r); }
+  /** That what is being written is a new matter (freshOf), as kept: from the tab the first time, so that it is there on a page loaded again. */
+  draftFresh() { if (this.#fresh === undefined) this.#fresh = freshOf(this.#kept()?.fresh); return this.#fresh; }
+  /**
+   * Keeps it (null: not said any more), beside what is written: with nothing written, no one chosen and no file there is nothing it
+   * is said of, and the tab keeps none of it (it holds for as long as this page is open).
+   */
+  keepFresh(fresh) { this.#fresh = freshOf(fresh); const d = this.draft(); this.#keep(d.text, d.office, this.draftFiles()); }
   /** The files put up for what is being written, as kept: [{ id, name, size }]. */
   draftFiles() {
     const files = this.#kept()?.files;
     return (Array.isArray(files) ? files : []).filter((f) => f && typeof f.id === "string" && f.id && typeof f.name === "string").map((f) => ({ id: f.id, name: f.name, size: Number(f.size) || 0 }));
   }
   #keep(text, office, files, reply = this.draftReply()) {
+    const fresh = reply ? null : this.draftFresh();
     try {
-      if (text || office || files.length || reply) this.#win.sessionStorage.setItem(FRONT_DRAFT, JSON.stringify({ text: String(text ?? ""), office: String(office ?? ""), ...(files.length ? { files } : {}), ...(reply ? { reply } : {}) }));
+      if (text || office || files.length || reply) this.#win.sessionStorage.setItem(FRONT_DRAFT, JSON.stringify({ text: String(text ?? ""), office: String(office ?? ""), ...(files.length ? { files } : {}), ...(reply ? { reply } : {}), ...(fresh ? { fresh } : {}) }));
       else this.#win.sessionStorage.removeItem(FRONT_DRAFT);
     } catch {}
   }

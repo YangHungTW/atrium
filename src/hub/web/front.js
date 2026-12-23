@@ -14,7 +14,7 @@ import { FrontRow, AskRow, SaidRows, ThingTag } from "./front-item.js";
 import { thingsOf, thingTabs, underWay, inThing, thingText, waitingOf, unchosenOf, ALL_THINGS, MORE_THINGS, waitsText, WAITING_SHOWN } from "./things.js";
 import { waiterOf, decides } from "./need-model.js";
 import { talkOf, nowLines, landing, fromEnd, newsOf, inSight, keptNews, newsText, REST, NEWS_MOST, SHOWN, SHOWN_STEP } from "./front-model.js";
-import { FrontStore, notSent, TAKEN_WAIT } from "./front-store.js";
+import { FrontStore, notSent, TAKEN_WAIT, freshHolds } from "./front-store.js";
 import { storeOf as reportsOf } from "./report-store.js";
 import { FrontBox, ASK } from "./front-box.js";
 import { Files } from "./front-files.js";
@@ -206,7 +206,9 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   // What is being written replies to (front-store.js's replyOf), kept with the draft: there again on a page loaded again. Without "reply" in MOVED, nothing.
   const can = MOVED.includes("reply"), [reply, setReply] = useState(() => (can ? store.draftReply() : null)), replying = useRef(null);
   replying.current = reply;
-  const answer = (r) => { store.keepReply(r); setReply(r ? store.draftReply() : null); };
+  const answer = (r) => { store.keepReply(r); setReply(r ? store.draftReply() : null); if (r) setSaid(null); };
+  // That what is written is a new matter (front-store.js's freshOf), kept with the draft too.
+  const [said, setSaid] = useState(() => (can ? store.draftFresh() : null)), setFresh = (f) => { store.keepFresh(f); setSaid(store.draftFresh()); };
   // The answer being replied to is never folded into 更早的 N 則進度.
   const talk = useMemo(() => (state ? talkOf(state, { office: only?.id ?? null, shown: view.shown, open: view.open, keep: (p) => !!reply?.task && p.kind === "answer" && p.t?.id === reply.task }) : null), [state, only?.id, view.shown, view.open, reply?.task]);
   const leads = useMemo(() => leadsOf(state?.tasks), [state?.tasks]);
@@ -225,7 +227,8 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   // The reports are the page's own list where it has one (report-store.js: one marked answered here is so at once), the office's until then.
   const told = useMemo(() => reportsOf(globalThis), []), reported = useSyncExternalStore(told.subscribe, told.snapshot, told.snapshot), reports = reported.ready ? reported.list : office?.reports;
   const waiting = useMemo(() => (can && sorted ? waitingOf({ needs: (office?.needs ?? []).filter(decides), reports: reports ?? [], sorted, state }) : null), [can, sorted, office?.needs, reports, state]);
-  const [fresh, setFresh] = useState(false), [ask, setAsk] = useState(null), picked = useRef(null), unsure = waiting ? unchosenOf(waiting) : null;
+  // × holds while what it turned down still waits and nothing else has come to wait (freshHolds); 新的一件事 itself, until it is sent.
+  const fresh = freshHolds(said, waiting), [ask, setAsk] = useState(null), picked = useRef(null), unsure = waiting ? unchosenOf(waiting) : null;
   const mine = reply ?? ofOne ?? (unsure?.is === "one" && !fresh ? { ...unsure.item.reply, only: true } : null);
   const unchosen = !unsure || mine ? undefined : fresh || unsure.is === "new" ? { is: "new" } : unsure;
   replying.current = mine;
@@ -251,9 +254,9 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
   if (!kept.news) kept.news = { known: null, seen: new Set(), wait: new Set() };
   live.current = {
     on, change, answer, unsaid: () => setNot(null),
-    // ×: what is written replies to nothing, and is a new matter whatever waits.
-    no: () => { if (ofOne && !reply) setNot(one.id); else if (reply) answer(null); setFresh(true); },
-    fresh: () => { setFresh(true); setAsk(null); },
+    // ×: what is written replies to nothing, and is a new matter whatever waits now (not what comes to wait after it).
+    no: () => { if (ofOne && !reply) setNot(one.id); else if (reply) answer(null); setFresh({ no: (waiting?.items ?? []).map((i) => i.key) }); },
+    fresh: () => { setFresh({ said: true }); setAsk(null); },
     send: (text, to, more = {}) => {
       const chose = picked.current, at = chose ? chose.reply ?? null : replying.current, isNew = chose ? !!chose.fresh : fresh;
       picked.current = null;
@@ -263,7 +266,7 @@ export function Front({ office, board = null, on = {}, kept: given = null }) {
         return { ok: false, asked: true };
       }
       const r = store.send(text, { office: at ? "" : to, ...(at ? { reply: at } : {}), ...(!at && isNew && waiting?.items.length ? { fresh: true } : {}), ...more });
-      if (r.ok) { if (reply) answer(null); setFresh(false); setAsk(null); }
+      if (r.ok) { if (reply) answer(null); setFresh(null); setAsk(null); }
       return r;
     },
     pick: (how) => { picked.current = how; setAsk(null); give.current?.send(); },
