@@ -1330,3 +1330,169 @@ test(`${AT} 1440×900: one question's box in the conversation and its box in 待
     await ctx.close();
   } finally { await o.close(); }
 });
+
+// ---- taking back what waits its turn ("queue" in MOVED): 收回 asked once, 改 with the words and what they replied to back in the box, and what is said when it cannot be ----
+
+for (const [width, height, phone] of WIDTHS) {
+  test(`${AT} ${width}×${height}: what waits its turn can be taken back. 收回 asks once and 先不要 leaves it; taken back it is cancelled at the office, stays where it was said and the front desk is never told of it; 改 gives the words and what they replied to back to the box; begun to be read, or an office that does not know how, says so; without the line of place.js, neither button`, async (t) => {
+    const b = await browser(t);
+    if (!b || !here(t)) return;
+    if (!MOVED.includes("queue")) return void t.skip("收回排隊的話關掉了（src/hub/web/place.js 的 MOVED 沒有 queue）");
+    const { o, desk, answers } = await start();
+    try {
+      // What the front desk is told, every time it is given something to read.
+      const agent = o.adapters.at(-1)! as any, told: string[] = [], was = agent.prompt.bind(agent);
+      agent.prompt = async (...all: unknown[]) => { told.push(JSON.stringify(all)); return was(...all); };
+      const tasks = () => o.hub.snapshot().tasks, taskOf = (words: string) => tasks().filter((x) => x.body?.includes(words));
+      o.hub.instruct("先前的事");
+      await answers("先前的回答");
+      o.hub.instruct("忙著的第一句");
+      const { ctx, page, errors, sent } = await open(b, o, width, height, phone);
+      const backs: any[] = [];
+      page.on("request", (q: any) => { if (q.method() === "POST" && q.url().endsWith("/api/instruct/withdraw")) backs.push(JSON.parse(q.postData() || "{}")); });
+      // place.js as the page gets it, the file untouched: the line that adds queue taken out while `without` holds.
+      const LINE = 'MOVED.push("queue");';
+      let without = false;
+      await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
+        if (!without) return route.continue();
+        const r = await route.fetch(), text = await r.text();
+        assert.ok(text.includes(`\n${LINE}\n`), "the line as place.js has it, on a line of its own");
+        await route.fulfill({ response: r, body: text.replace(`\n${LINE}\n`, "\n\n") });
+      });
+      const talk = talkOf(page), box = boxOf(page);
+      const press = (l: any) => (phone ? l.tap() : l.click());
+      const send = () => (phone ? page.getByRole("button", { name: "交辦", exact: true }).tap() : box.press("Enter"));
+      const rowOf = (words: string) => talk.locator("[data-asked]").filter({ hasText: words });
+      const btn = (row: any, name: string) => row.getByRole("button", { name, exact: true });
+      const say = async (text: string) => { await press(box); await type(box, text, phone); await send(); };
+
+      await t.test("收回 pressed once only asks, and nothing is asked of the office; 先不要, which has the focus, leaves it as it was", async () => {
+        await say("排隊的一句");
+        const row = rowOf("排隊的一句");
+        await row.getByRole("status").filter({ hasText: /^排隊中$/ }).waitFor();
+        assert.equal(await btn(row, "收回").count(), 1);
+        assert.equal(await btn(row, "改").count(), 1);
+        for (const l of [btn(row, "收回"), btn(row, "改")]) assert.ok((await l.boundingBox()).height >= 44, "a finger high");
+        await press(btn(row, "收回"));
+        const ask = row.getByRole("group", { name: "收回", exact: true });
+        await ask.waitFor();
+        assert.equal((await ask.innerText()).split("\n")[0].trim(), "收回這一則？Dana 還沒讀到。");
+        assert.deepEqual(await ask.getByRole("button").allInnerTexts(), ["收回", "先不要"]);
+        assert.equal(await btn(row, "改").count(), 0, "only what was asked");
+        assert.equal(backs.length, 0, "nothing was asked of the office");
+        await soon(() => btn(row, "先不要").evaluate((el: Element) => el === document.activeElement), "先不要 has the focus");
+        await press(btn(row, "先不要"));
+        await btn(row, "改").waitFor();
+        assert.equal(await ask.count(), 0);
+        assert.equal(backs.length, 0);
+        assert.equal(taskOf("排隊的一句")[0].status, "queued");
+        assert.ok(await noSideways(page));
+      });
+
+      await t.test("收回 and then 收回: cancelled at the office; the row stays where it was said and says 已收回，沒有送出, on a page loaded again too", async () => {
+        const row = rowOf("排隊的一句"), before = await saidIn(page);
+        await press(btn(row, "收回"));
+        await press(row.getByRole("group", { name: "收回", exact: true }).getByRole("button", { name: "收回", exact: true }));
+        await row.getByRole("status").filter({ hasText: /^已收回，沒有送出$/ }).waitFor();
+        assert.deepEqual(backs, [{ task: taskOf("排隊的一句")[0].id }]);
+        assert.equal(taskOf("排隊的一句")[0].status, "cancelled");
+        assert.equal(await row.getByRole("button", { name: /^(收回|改)$/ }).count(), 0);
+        assert.deepEqual(await saidIn(page), before, "every row where it was");
+        assert.equal(await box.inputValue(), "", "taken back, not put back");
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-q2-${width}-back.png` });
+        await page.reload(); await hasRead(page);
+        await rowOf("排隊的一句").getByRole("status").filter({ hasText: /^已收回，沒有送出$/ }).waitFor();
+        assert.deepEqual(await saidIn(page), before);
+      });
+
+      const HARD = `${LINES}\n${SQUARE}\n${ANGLE}`;
+      await t.test("改: a reply that waits, of several lines and brackets, is back in the box to the letter with what it replied to; written on and sent, the front desk is told that one alone, and never the two taken back", async () => {
+        await press(talk.getByRole("article", { name: "Dana 的回答" }).filter({ hasText: "先前的回答" }).getByRole("button", { name: "回覆", exact: true }));
+        const line = page.getByRole("group", { name: "交辦給前台", exact: true }).getByRole("status").filter({ hasText: /^正在回/ });
+        await line.waitFor();
+        const replying = await line.innerText();
+        await type(box, HARD, phone); await send();
+        const row = talk.locator("[data-asked]").filter({ hasText: "第八行沒有換行" });
+        await row.getByRole("status").filter({ hasText: /^排隊中$/ }).waitFor();
+        const first = taskOf("第八行沒有換行")[0];
+        assert.equal(await line.count(), 0, "sent: nothing is replied to any more");
+        backs.length = 0; sent.length = 0;
+        await press(btn(row, "改"));
+        await soon(async () => (await box.inputValue()) === HARD, "the words are back in the box, to the letter");
+        assert.deepEqual(backs, [{ task: first.id }]);
+        assert.equal(tasks().find((x) => x.id === first.id)!.status, "cancelled");
+        await line.waitFor();
+        assert.equal(await line.innerText(), replying, "and what they replied to");
+        await row.getByRole("status").filter({ hasText: /^已收回，沒有送出$/ }).waitFor();
+        assert.equal(await row.getByRole("status").filter({ hasText: /^改好再送出會排到最後$/ }).count(), 1);
+        assert.equal(await row.getByRole("button", { name: /^(收回|改)$/ }).count(), 0);
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-q2-${width}-edit.png` });
+        await press(box); await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length)); await box.pressSequentially("，改過了"); await send();
+        await until(() => sent.length === 1, "the words written on are sent");
+        assert.equal(sent[0].text, `${HARD}，改過了`);
+        assert.equal(sent[0].replyTo.task, first.replyTo!.id, "replying to what the first did");
+        // The desk's turns: 忙著的第一句 answered, then what waits. Only the words written on are read.
+        await answers("第一句的回答");
+        await until(() => told.some((x) => x.includes("改過了")), "the desk is told the words written on");
+        assert.equal(told.filter((x) => x.includes("第八行沒有換行")).length, 1, "the words taken back were never told as they were");
+        assert.equal(told.filter((x) => x.includes("排隊的一句")).length, 0, "nor what was taken back before");
+        await answers("改過的回答");
+        assert.equal(tasks().filter((x) => x.status === "cancelled").length, 2);
+      });
+
+      await t.test("an office that does not know how (404): it says Atrium was not started again, the buttons stay and the request waits as it did", async () => {
+        o.hub.instruct("又忙著的一句");
+        await say("不認得的一句");
+        const row = rowOf("不認得的一句");
+        await row.getByRole("status").filter({ hasText: /^排隊中$/ }).waitFor();
+        await page.route("**/api/instruct/withdraw", (route: any) => route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "not found" }) }));
+        await press(btn(row, "收回"));
+        await press(row.getByRole("group", { name: "收回", exact: true }).getByRole("button", { name: "收回", exact: true }));
+        await row.getByRole("alert").waitFor();
+        assert.equal(await row.getByRole("alert").innerText(), "Atrium 更新後還沒有重開，現在還不能收回。");
+        assert.equal(await btn(row, "收回").count(), 1);
+        assert.equal(await btn(row, "改").count(), 1);
+        assert.equal(taskOf("不認得的一句")[0].status, "queued");
+        assert.ok(await noSideways(page));
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/theo-q2-${width}-old.png` });
+        await page.unroute("**/api/instruct/withdraw");
+      });
+
+      await t.test("too late: it began to be read as the button was pressed. The row says it cannot be taken back, nothing is put in the box, and it goes on as any other", async () => {
+        const row = rowOf("不認得的一句"), id = taskOf("不認得的一句")[0].id;
+        // The desk ends its turn, and so begins to read this one, between the press and the office hearing of it.
+        await page.route("**/api/instruct/withdraw", async (route: any) => { await answers("又忙著的回答"); await until(() => tasks().find((x) => x.id === id)?.status === "running", "it is being read"); await route.continue(); });
+        await press(btn(row, "改"));
+        await soon(async () => (await row.getByRole("alert").innerText().catch(() => "")) === "Dana 已經開始讀了，收不回。要補充就回覆這一則。", "it says it is too late");
+        await page.unroute("**/api/instruct/withdraw");
+        assert.equal(await box.inputValue(), "");
+        await soon(async () => (await row.getByRole("button", { name: /^(收回|改)$/ }).count()) === 0, "being read: neither button");
+        assert.equal(await row.getByRole("alert").count(), 1, "what was said of it stays");
+        assert.equal(tasks().find((x) => x.id === id)!.status, "running");
+        await answers("不認得那一句的回答");
+        await talk.getByRole("article", { name: "Dana 的回答" }).filter({ hasText: "不認得那一句的回答" }).waitFor();
+        assert.equal(tasks().find((x) => x.id === id)!.status, "done");
+      });
+
+      await t.test("without the line of place.js: what waits has neither button, and waits as before; with it again, both", async () => {
+        o.hub.instruct("最後忙著的一句");
+        o.hub.instruct("沒有開關時排隊的");
+        const row = rowOf("沒有開關時排隊的");
+        await btn(row, "收回").waitFor();
+        without = true;
+        await page.reload(); await hasRead(page);
+        await row.getByRole("status").filter({ hasText: /^排隊中$/ }).waitFor();
+        assert.equal(await talk.getByRole("button", { name: /^(收回|改)$/ }).count(), 0);
+        assert.equal(await rowOf("排隊的一句").getByRole("status").innerText(), "已取消，沒有做", "and one taken back is said as the office has it");
+        without = false;
+        await page.reload(); await hasRead(page);
+        await btn(row, "收回").waitFor();
+        assert.equal(await btn(row, "改").count(), 1);
+      });
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    } finally {
+      await o.close();
+    }
+  });
+}
