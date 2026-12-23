@@ -194,8 +194,13 @@ The office's page is being written again in React, a part at a time, beside the 
   before, that it is decided on the old page, with the way there (`/app1#needs`); or take one
   kind out of `HERE` and only that kind does. Neither needs a restart, and nothing of the hub
   changes: the old page's buttons were never taken away.
-  What still leads off this page from a card: 看證明和改動 (the hub's review page,
-  `/review/<id>`), and 去設定 for an office to set up or a limit that holds work (`/app1#set`).
+  What still leads off this page from a card: 看證明和改動 and, on a plan too long for its card,
+  看完整的計畫 (both the hub's review page, `/review/<id>`; the second in a tab of its own);
+  開 GitHub; 去設定這間辦公室 for an office to set up and 去設定 for a limit that holds work
+  (`/app1#set`); 到舊畫面開終端機 (`/app1#board`) for someone waiting whom the card names without
+  an id, and for anyone waiting while "person" is not in `MOVED`; and 到舊畫面處理
+  (`/app1#needs`) on a card that lets something through while "gates" is not in `MOVED` or its
+  kind is not in `HERE`. The card's own # is an address in this page.
 - A plan to approve is approved with another gate on its card too: 換關卡 opens a box for the
   command (sent as `gate: <command>`; kept half written like any other box, apart from a reason),
   不用關卡 is asked once more (`gate: none`). Beside 核准 the card says how many items the plan
@@ -256,7 +261,12 @@ The office's page is being written again in React, a part at a time, beside the 
   are under way, a row of tabs at the top of the conversation (全部, 等你 N while any waits on the
   user, one for each matter under way, 更多 past eight) shows one alone; what is written then
   replies to that matter's newest answer (to the words it began with while it has none) until ×
-  is pressed. Which matter is shown alone is not
+  is pressed. While one matter is shown alone the row of tabs stays at the upper edge of the
+  conversation as it is scrolled (under 較早的要求有新回答 when that is there; not while a phone's
+  keyboard is open); with 全部 it scrolls away with the conversation. With one office shown
+  alone as well, and no row of that matter in it, the conversation says
+  <office> 沒有「<matter>」的對話 and the tabs stay, so either choice can be undone.
+  Which matter is shown alone is not
   kept on a page loaded again. With one office shown alone, the matters are numbered among that
   office's rows. The old page has no matters: it shows each request with what followed from it,
   so the two pages group the same conversation differently.
@@ -264,7 +274,10 @@ The office's page is being written again in React, a part at a time, beside the 
   box says 新的一件事 on its upper edge. When exactly one thing waits and can be replied to (a
   question; or a card of a plan, or a report marked 待回覆, whose matter is in the conversation),
   it is replied to before a word is typed (the line ends （只有這一件在等你）), and × makes what is
-  written a new matter. When two or more can be replied to, the box says 還沒選對象 and how many
+  written a new matter. That holds while what waited then still waits and nothing new does:
+  once it is answered and another thing waits alone, that one is replied to. With something
+  written, 新的一件事 is kept with the draft (`sessionStorage`) and is there after a load; it is
+  forgotten when the words are sent or something is chosen to reply to. When two or more can be replied to, the box says 還沒選對象 and how many
   wait, with 新的一件事 beside it, and 交辦 sends nothing and asks 這句話是回哪一件？: five answers at
   most and then 更多, the last of them 都不是，是新的一件事; Esc or a press outside it sends nothing
   and the words stay. Nothing is asked when 交給 names an office. Said to be a new matter while
@@ -299,7 +312,9 @@ The office's page is being written again in React, a part at a time, beside the 
   under 待辦 and on the 回報 tab of a phone. Nothing of the hub was changed.
   The list is the newest 30 (`GET /api/reports?limit=30`, read by `office.js` with the rest of the
   office); 更早的回報 asks for the 30 before the last one of the list (the same address with
-  `&before=<its time>`). Who said a report and whether they are still on the floor is read from
+  `&before=<its time>`). Once earlier ones were read in, a report that newer ones push out of
+  the newest 30 stays in the list (it joins the earlier ones); before that the list is the
+  newest 30 alone. Who said a report and whether they are still on the floor is read from
   `GET /api/state`. Those that ask something of the user stand first, under 待回覆, each with
   ✓ 標示已回覆: `POST /api/read` with `did:<id>` and the report's own marks, so a report marked
   answered is read too. 全部已讀, and opening a report that is not read, are `POST /api/read` with
@@ -364,7 +379,10 @@ The office's page is being written again in React, a part at a time, beside the 
   run on and their office, what they are given or 目前沒有工作, their branch; 說話, 關閉, and
   between them 停止 while they are at work) and under it a row named 檢視 that says the view and
   changes it: 對話 and 終端機; at their terminal 即時 and 唯讀 as well (where the browser has
-  `EventSource`), and at the one only read 整理過 and 原樣. Pressed on the floor, another
+  `EventSource`), and at the one only read 整理過 and 原樣. At the conversation the row says
+  nothing of the view (對話, pressed, says it). On a phone what it says is a line of its own,
+  whole, over the buttons; with the keyboard open at a live terminal it is one line with them
+  and may be cut short. Pressed on the floor, another
   person's panel opens at the conversation on a phone and at the live terminal on a wider page
   (at the one only read, where the browser has no `EventSource` or xterm did not load);
   opened from a card of 待辦, a report or 前台 it opens at the conversation. The conversation
@@ -393,7 +411,8 @@ The office's page is being written again in React, a part at a time, beside the 
   by it or by a second press.
   Only read: `GET /api/screen/<id>` when it is opened and then every 2.5 seconds while the page
   is in sight. 整理過 is the screen as pieces to read, made by the old page's own
-  `ui/screen.js`; 原樣 is the screen as it is. Someone with no terminal: 這個人沒有終端機可以看.
+  `ui/screen.js`; 原樣 is the screen's own lines without the control sequences for colours and
+  the cursor (`term-read.js` `plain`), which no page draws. Someone with no terminal: 這個人沒有終端機可以看.
   A reading that fails says why (讀不到終端機：連不到辦公室, for one) over the screen read
   before, which stays. Answered 401, it says the browser is not signed in, with 去登入, and
   asks nothing more until 再試一次.
