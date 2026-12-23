@@ -288,9 +288,9 @@ test("/app2 ✓ 標示已回覆 (1440 and 390): pressed twice it is sent once; t
         // The tab's number is the office's own count: the page reads the reports again once the office took the mark, with no wait
         // (the page's timers stand still here). It still holds after the reading the page does by itself every half a minute.
         if (phone) {
-          await soon(async () => (await tabSays()) === "回報", async () => `at once, the tab says ${await tabSays()}`);
+          await soon(async () => (await tabSays()) === "回報", "at once, the tab has no number");
           await page.clock.runFor(31_000);
-          await soon(async () => (await tabSays()) === "回報", async () => `the tab says ${await tabSays()}`);
+          await soon(async () => (await tabSays()) === "回報", "the tab has no number");
         }
         await page.reload();
         await hasRead(page);
@@ -546,7 +546,7 @@ test("/app2 回報 while the office is read again (1440 and 390, dark and light)
         assert.ok(before.length >= 17 && before.every((x: string) => /^\d+[mhd]$/.test(x)), before.join());
         await page.clock.setFixedTime(Date.now() + 4 * 60_000);
         await passes(page, 1200);
-        await soon(async () => (await said()).every((x: string, i: number) => x !== before[i]), async () => `${before.join()} then ${(await said()).join()}`);
+        await soon(async () => (await said()).every((x: string, i: number) => x !== before[i]), () => `every line's time is other than it was (${before.join()})`);
         const after = await page.evaluate(() => {
           const now = [...document.querySelectorAll(".reports button[data-id]")], was = (window as any).__lines as Element[], agos = (window as any).__agos as Element[];
           return { same: now.length === was.length && now.every((l, i) => l === was[i] && l.querySelector(".ago") === agos[i]), right: now.every((l) => { const a = l.querySelector<HTMLElement>(".ago")!, m = Math.max(0, Math.round((Date.now() - Number(a.dataset.at)) / 60000)); return a.textContent === (m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`); }) };
@@ -612,7 +612,7 @@ test("/app2 有新結果 (1440 and 390): a routine's run over and its person fre
           const says = () => her.locator(":scope > span").allInnerTexts().then((all: string[]) => all.join(" ").replace(/\s+/g, " ").trim());
           const isFresh = async (n: number) => {
             await face("有新結果").waitFor({ timeout: 10_000 });
-            await soon(async () => (await says()) === `Nadia 負責人 ● 有新結果 有 ${n} 則新回報`, async () => `her card says ${await says()}`);
+            await soon(async () => (await says()) === `Nadia 負責人 ● 有新結果 有 ${n} 則新回報`, `her card says 有 ${n} 則新回報`);
             assert.equal(await her.locator(".st-sign").textContent(), "●");
           };
           const isFree = async () => {
@@ -709,4 +709,260 @@ test("/app2 有新結果 (1440 and 390): a routine's run over and its person fre
       } finally { await o.close(); }
     });
   }
+});
+
+// ---- the rest: no report at all, the office out of reach, a browser not signed in, two pages of one browser, a phone's tab ----
+
+const NO_REPORTS = "還沒有回報。例行工作跑完的結果會出現在這裡；同事回答你的話在前台。";
+/** The page asks the office again, as it does when it is come back to (office.js): without waiting for its own next reading. */
+const asksAgain = (page: any) => page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+
+test("/app2 回報 with no report (1440 and 390): the list says so in one sentence, with no number, no button and no line; nothing sideways, no error", async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o } = await start();
+  try {
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const ctx = await b.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
+        try {
+          const page = await ctx.newPage(), errors: string[] = [];
+          page.on("pageerror", (e: Error) => errors.push(e.message));
+          // The test's office always has one report (test/e2e.ts): the office's answer that there is none is given here, in its own shape.
+          let asked = 0;
+          await page.route(/\/api\/reports(\?|$)/, (route: any) => { asked++; return route.fulfill({ json: { reports: [], more: false, unread: 0 } }); });
+          await signIn(page, o);
+          await go(page, `${o.url}${AT}${phone ? "#reports" : ""}`);
+          await hasRead(page);
+          const list = listOf(page, phone);
+          await list.getByText(NO_REPORTS, { exact: true }).waitFor();
+          assert.ok(asked >= 1, "the office was asked");
+          assert.equal((await list.innerText()).trim(), NO_REPORTS, "that sentence and nothing else");
+          assert.equal(await list.getByRole("button").count(), 0);
+          assert.equal(await list.getByText(/^\d+ 新$/).count(), 0);
+          if (phone) assert.equal((await tabBar(page).getByRole("button", { name: /^回報/ }).innerText()).replace(/\s+/g, ""), "回報", "no number on the tab");
+          assert.ok(await noSideways(page));
+          if (SHOTS) await page.screenshot({ path: join(SHOTS, `theo-f9-${width}-none.png`) });
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2 回報 when the office cannot be reached (1440 and 390): the list stays as it was read and a line over the floor says 連不到 Atrium; reached again, the line is gone and a new report comes in", async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  for (const [width, height, phone] of WIDTHS) {
+    await t.test(`${width}×${height}`, async () => {
+      const { o, runs } = await start();
+      try {
+        await runs("第一則的內文", { summary: "連得到時的這一則" });
+        const { ctx, page, errors } = await open(b, o, width, height, phone);
+        try {
+          const list = listOf(page, phone), lines = () => list.locator("button[data-id]").evaluateAll((all: HTMLElement[]) => all.map((x) => x.dataset.id));
+          await line(page, phone, "連得到時的這一則").waitFor();
+          const before = await lines(), words = await list.innerText();
+          assert.equal(before.length, 2);
+          const lost = floorOf(page).getByText("連不到 Atrium：連上後會自己更新。", { exact: true });
+          assert.equal(await lost.count(), 0);
+          // Nothing the page asks of the office gets there.
+          await page.route("**/api/**", (route: any) => route.abort());
+          await asksAgain(page);
+          await lost.waitFor({ timeout: 10_000 });
+          assert.deepEqual(await lines(), before, "the list is as it was read");
+          assert.equal((await list.innerText()).replace(/\d+m/g, ""), words.replace(/\d+m/g, ""), "word for word");
+          assert.equal(await list.getByText("這一塊出錯").count(), 0);
+          assert.ok(await noSideways(page));
+          if (SHOTS) await page.screenshot({ path: join(SHOTS, `theo-f9-${width}-lost.png`) });
+          // A report that comes while the office is out of reach is not on the page yet.
+          await runs("第二則的內文", { summary: "連不到時來的這一則" });
+          await asksAgain(page);
+          await frames(page);
+          assert.deepEqual(await lines(), before);
+          // Reached again: the line over the floor is gone, and the report is there.
+          await page.unroute("**/api/**");
+          await asksAgain(page);
+          await line(page, phone, "連不到時來的這一則").waitFor({ timeout: 15_000 });
+          await lost.waitFor({ state: "detached" });
+          assert.equal((await lines()).length, 3);
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      } finally { await o.close(); }
+    });
+  }
+});
+
+test("/app2 回報 in a browser not signed in (1440 and 390): no error and no report, the page says it is not signed in and where to; signed out while open, the list stays and 全部已讀 says why it was not taken", async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  for (const [width, height, phone] of WIDTHS) {
+    await t.test(`${width}×${height}`, async () => {
+      const { o, runs } = await start();
+      try {
+        const id = await runs("第一則的內文", { summary: "登入時讀到的這一則" });
+        // Never signed in: the page is drawn, says so, and shows no report.
+        const ctx = await b.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
+        try {
+          const page = await ctx.newPage(), errors: string[] = [];
+          page.on("pageerror", (e: Error) => errors.push(e.message));
+          await go(page, `${o.url}${AT}${phone ? "#reports" : ""}`);
+          const says = floorOf(page).getByText("這個瀏覽器還沒有登入，讀不到辦公室。");
+          await says.waitFor({ timeout: 15_000 });
+          assert.equal(await floorOf(page).getByRole("link", { name: "去登入" }).getAttribute("href"), "/login?next=%2Fapp2");
+          await frames(page);
+          assert.equal(await page.locator(".reports button[data-id]").count(), 0, "no report is shown");
+          assert.equal(await page.getByText("登入時讀到的這一則").count(), 0);
+          assert.equal(await page.getByText("這一塊出錯").count(), 0);
+          assert.ok(await noSideways(page));
+          if (SHOTS) await page.screenshot({ path: join(SHOTS, `theo-f9-${width}-signin.png`) });
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+        // Signed in, then signed out while the page is open: what was read stays, and what is pressed says why it was not taken.
+        const { ctx: ctx2, page, errors } = await open(b, o, width, height, phone);
+        try {
+          const list = listOf(page, phone);
+          await line(page, phone, "登入時讀到的這一則").waitFor();
+          await ctx2.clearCookies();
+          await press2(page, phone, allRead(page, phone));
+          const why = list.getByRole("alert");
+          await why.waitFor();
+          assert.equal(await why.innerText(), "這個瀏覽器還沒有登入，沒有標成已讀。到舊畫面登入後再按一次。");
+          assert.equal(await line(page, phone, "登入時讀到的這一則").count(), 1, "the list stays");
+          assert.equal(await unreadDots(page, phone).count(), 1, "not read after all");
+          assert.ok(!o.hub.read.includes(id), "the office has not got it as read");
+          await asksAgain(page);
+          await floorOf(page).getByText("這個瀏覽器還沒有登入，讀不到辦公室。").waitFor({ timeout: 10_000 });
+          assert.equal(await line(page, phone, "登入時讀到的這一則").count(), 1, "still there once the page knows");
+          assert.deepEqual(errors, []);
+        } finally { await ctx2.close(); }
+      } finally { await o.close(); }
+    });
+  }
+});
+const press2 = (_page: any, phone: boolean, l: any) => (phone ? l.tap() : l.click());
+
+test("/app2 回報 in two pages of one browser (1440 and 390): a report opened in one is read in the other at that page's next reading of the office (every 30 s; at once when the page is come back to), not before; loaded again, read in both", async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  for (const [width, height, phone] of WIDTHS) {
+    await t.test(`${width}×${height}`, async () => {
+      const { o, runs } = await start();
+      try {
+        const first = await runs("第一則的內文", { summary: "在另一頁看的第一則" }), second = await runs("第二則的內文", { summary: "在另一頁看的第二則" });
+        const ctx = await b.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
+        try {
+          const errors: string[] = [], pages: any[] = [];
+          for (const clock of [false, true]) {
+            const page = await ctx.newPage();
+            page.on("pageerror", (e: Error) => errors.push(e.message));
+            if (clock) await page.clock.install(); // the second page's time is put forward below, instead of waiting half a minute
+            if (!pages.length) await signIn(page, o);
+            await go(page, `${o.url}${AT}${phone ? "#reports" : ""}`);
+            await hasRead(page);
+            pages.push(page);
+          }
+          const [one, other] = pages;
+          const dot = (page: any, words: string) => line(page, phone, words).getByRole("img", { name: "未讀", exact: true }).count();
+          const news = (page: any) => listOf(page, phone).getByText(/^\d+ 新$/).allInnerTexts();
+          for (const page of pages) { await line(page, phone, "在另一頁看的第一則").waitFor(); assert.deepEqual(await news(page), ["2 新"]); }
+          // Opened in the one page: read there and at the office.
+          await one.bringToFront();
+          await press2(one, phone, line(one, phone, "在另一頁看的第一則"));
+          await openedOf(one).waitFor();
+          await until(() => o.hub.read.includes(first), "the office has it as read");
+          await soon(async () => (await dot(one, "在另一頁看的第一則")) === 0, "read in the page it was opened in");
+          // The other page is not told: it still says not read, until it reads the office again.
+          await frames(other);
+          assert.equal(await dot(other, "在另一頁看的第一則"), 1, "the other page has not read the office since");
+          assert.deepEqual(await news(other), ["2 新"]);
+          // Its own reading, every half a minute while the line is live: read there too.
+          await other.clock.runFor(31_000);
+          await soon(async () => (await dot(other, "在另一頁看的第一則")) === 0, "read in the other page after its next reading");
+          assert.deepEqual(await news(other), ["1 新"]);
+          assert.equal(await dot(other, "在另一頁看的第二則"), 1, "the one not opened is not read");
+          // Come back to, a page reads the office at once: the second, opened in the one page, is read in the other with no wait.
+          if (phone) { await press2(one, phone, closeBtn(one)); await openedOf(one).waitFor({ state: "detached" }); }
+          await press2(one, phone, line(one, phone, "在另一頁看的第二則"));
+          await until(() => o.hub.read.includes(second), "the office has the second as read");
+          await frames(other);
+          assert.equal(await dot(other, "在另一頁看的第二則"), 1);
+          const at = Date.now();
+          await asksAgain(other);
+          await soon(async () => (await dot(other, "在另一頁看的第二則")) === 0, "read in the other page once it is come back to");
+          t.diagnostic(`${width}: read in the other page ${Date.now() - at} ms after it was come back to`);
+          assert.deepEqual(await news(other), []);
+          // Loaded again: read in both.
+          for (const page of pages) {
+            await page.reload();
+            await hasRead(page);
+            await line(page, phone, "在另一頁看的第一則").waitFor();
+            assert.equal(await unreadDots(page, phone).count(), 0);
+            assert.deepEqual(await news(page), []);
+          }
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      } finally { await o.close(); }
+    });
+  }
+});
+
+test("/app2 回報, the number on a phone's tab (390): how many wait for an answer; when none does, how many are not read; when none is, no number; the same once loaded again", async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, runs } = await start();
+  try {
+    await runs("第一則的內文", { summary: "沒讀的第一則" });
+    await runs("第二則的內文", { summary: "沒讀的第二則" });
+    const asks = await runs("第三則的內文", { summary: "要回的第三則", needs: "請回覆" });
+    const { ctx, page, errors } = await open(b, o, 390, 844, true);
+    try {
+      const tab = tabBar(page).getByRole("button", { name: /^回報/ }), says = () => tab.innerText().then((x: string) => x.replace(/\s+/g, ""));
+      const is = async (words: string) => { let last = ""; await soon(async () => (last = await says()) === words, () => `the tab says ${last}, not ${words}`); };
+      const again = async () => { await page.reload(); await hasRead(page); await line(page, true, "沒讀的第一則").waitFor(); };
+      const owed = listOf(page, true).getByRole("region", { name: "待回覆" });
+      await line(page, true, "沒讀的第一則").waitFor();
+      // Two wait for an answer (the one the test's office starts with, and the third); three are not read: the number is who waits.
+      assert.deepEqual(await listOf(page, true).getByText(/^\d+ 新$/).allInnerTexts(), ["3 新"]);
+      await is("回報2");
+      assert.ok((await tab.boundingBox())!.height >= 44);
+      // One marked answered: one waits.
+      await owed.getByRole("button", { name: "✓ 標示已回覆", exact: true }).first().tap();
+      await is("回報1");
+      await again();
+      await is("回報1");
+      // The other marked answered: none waits, so the number is how many are not read. Marked answered, a report is read too
+      // (what is sent is did:<id> with the report's own marks), so two of the three are left.
+      await owed.getByRole("button", { name: "✓ 標示已回覆", exact: true }).tap();
+      await owed.waitFor({ state: "detached" });
+      await is("回報2");
+      assert.ok(o.hub.read.includes(`did:${asks}`) && o.hub.read.includes(asks));
+      assert.deepEqual(await listOf(page, true).getByText(/^\d+ 新$/).allInnerTexts(), ["2 新"]);
+      await again();
+      await is("回報2");
+      // One opened: one not read.
+      await line(page, true, "沒讀的第一則").tap();
+      await openedOf(page).waitFor();
+      await closeBtn(page).tap();
+      await openedOf(page).waitFor({ state: "detached" });
+      await is("回報1");
+      if (SHOTS) await page.screenshot({ path: join(SHOTS, "theo-f9-390-tab.png") });
+      // All read: no number.
+      await allRead(page, true).tap();
+      await is("回報");
+      await again();
+      await is("回報");
+      // The number is on the tab from any other tab too.
+      await tabBar(page).getByRole("button", { name: /^工作中/ }).tap();
+      await runs("第四則的內文", { summary: "後來的第四則" });
+      await is("回報1");
+      assert.ok(await noSideways(page));
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  } finally { await o.close(); }
 });

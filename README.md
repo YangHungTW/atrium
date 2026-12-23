@@ -61,7 +61,7 @@ There is one file for each part of the page:
 | `e2e-app` | the whole page: one walk through every tab, and its columns at each width |
 | `e2e-desk` | the front desk's box: Enter, an input method, a phone; what waits on you, added for the desk and shown nowhere; an answer to a question, refused from another office, and its card |
 | `e2e-person` | a person's view: the live terminal |
-| `e2e-needs` | 待辦: selecting a card's text (the old page's; on `/app2` skipped, saying so, until 回報 is moved: it reads a report beside the cards), a refused command's card |
+| `e2e-needs` | 待辦: selecting a card's text while the page is read again, with a routine's report beside the cards (on either page: it names `needs` and `reports`, and both are in `MOVED`), a refused command's card |
 | `web-gates` | not a browser's: what lets something through, drawn in node and pressed through `need-store.js` with a window of the test's own. Every look of a refused command, a plan to land, a branch and a pull request with its buttons; what is asked once more and that nothing is sent before; what the office says when it does not take a press, every sentence read from its source, each said in Chinese; where 開 GitHub may lead; D1's cards again without `gates` |
 | `e2e-todo` | 待辦 on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `needs` is not in `MOVED`): its two parts and their numbers, every card a real hub makes with what can be pressed on it, a card decided on the old page saying so; answering on a card (a question, a plan, a hand-over, a stuck plan), putting one aside, 知道了 and 看過了, words half written and a selection while the list is read again, a card dealt with elsewhere, a phone; a card's own address (`#needs/<its id>`), one that names no card, and the row in a person's panel that leads to their cards; a plan's gate (換關卡 sends `gate:` and the command once and the plan runs with it, 不用關卡 at the second press, a command half written over a reload, 12 items all there unfolded with 共 12 個項目, a megabyte said to be too long) |
 | `e2e-gates` | what lets something through, on `/app2` only (skipped, saying so, on another page or while `needs` or `gates` is not in `MOVED`), against a real git repository: a finished plan's card (合併 lands in the project folder's main at the second press, 改開 PR says in Chinese why it was not opened when there is no GitHub, 重跑關卡 and 解衝突 are sent once, 略過), a branch's of its own (landed, deleted, one that did not pass sent back or landed anyway, verified again, one being verified, a clash resolved or judged, a clash that came after the page read it, 知道了 and 略過), a pull request's with gh stood in for (在 GitHub 合併 at the second press and once, refused in Chinese when nobody is signed in, the links, one that is stuck); for each, the same card in two tabs done once, a phone, a name that would be markup, D1's card again without `gates`; and a rule half written, a question that waits for its second press, a selection and the scroll kept while the list is read again. Its head says which looks a real hub cannot be brought to and how they are had |
@@ -75,6 +75,8 @@ There is one file for each part of the page:
 | `e2e-say` | saying something to a person from their panel, on both pages: sent once, an input method, a phone; and on `/app2` what became of what was said, what is half written, why it was not sent, the box broken, a colleague offline |
 | `web-front` | not a browser's: the front desk's conversation on `/app2`, drawn in node and pressed through its stores with a window of the test's own. How the conversation is read (row for row as the old page reads it), an answer's Markdown (element for element as the old page's, and nothing written becomes an element), every kind of row, 現況, a question's card and a terminal's choices, the box and what became of what was asked, files, where the conversation rests, 較早的要求有新回答, and the page with and without `chat` in `MOVED` |
 | `e2e-front` | the front desk's conversation and its box, on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `chat` is not in `MOVED`), at 1440×900 and 390×844: a thing said and still there on a page loaded again, the samples as written; what is half written while the office is read again; files chosen, pasted and dropped, and those sent with what was said; a document an answer shared; where the conversation rests and 最新; 較早的要求有新回答; 送出中, 排隊中, 處理中, 沒送出; marked words; 更早的對話; one office alone; a question answered here or in 待辦; a terminal's choices; no front desk; several offices and no one chosen |
+| `web-reports` | not a browser's: 回報 on `/app2`, in node. How a report is read (`report-model.js`: the list with its earlier pages, who said it, how long ago, what went wrong in a run in three sentences); what is marked, through `report-store.js` with a window of the test's own (read, all read, answered and not answered after all, earlier reports, a press sent once, why one was not taken); how the list and an opened report are drawn, the awkward words as text |
+| `e2e-reports` | 回報 and 有新結果, on `/app2` only (skipped, saying so, when `ATRIUM_E2E_PAGE` names another page or `reports` is not in `MOVED`), at 1440×900 and 390×844: a routine's report in the list and still there on a page loaded again; 全部已讀, 更早的回報, ✓ 標示已回覆; a report opened (read, its text, what went wrong, 待回覆 and back, 找他, a document's card, Esc); what is marked and where the reader is while the office is read again, in both themes; 有新結果 on the floor and without `fresh`; no report at all; the office out of reach; a browser not signed in; two pages of one browser; the number on a phone's tab |
 | `e2e-cards` | `/app2` only: the messages between people in a conversation as cards: found by from whom to whom, kept as the nodes they were, a card that breaks alone, a phone |
 
 ```sh
@@ -101,7 +103,7 @@ node --test test/web-shell.test.ts test/web-board.test.ts test/web-talk.test.ts 
   待辦 is moved (its two parts, 要你決定 and 讓你知道, the numbers that count the first, and answering
   on a card), and so are the buttons that allow what was refused and that land ("gates"). A test
   names every part it uses (`moved(t, "needs", "reports")`, see `PARTS`): the first test of
-  `e2e-needs` reads a report beside the cards, so on `/app2` it is skipped until 回報 is moved.
+  `e2e-needs` reads a report beside the cards, so it names both; 回報 is moved too, and it runs on `/app2`.
 
 - `ATRIUM_E2E_PAGE` is the path of the page the tests open on their hub (default `/app`). They
   find things by what a person is told (a part's name, a button's words, the text), not by how
@@ -228,14 +230,58 @@ The office's page is being written again in React, a part at a time, beside the 
   Not here yet: answering one message in particular (the old page's 回覆) and taking back what
   still waits its turn.
   What still leads off this page from 前台: 開舊畫面交辦 when the box itself broke
-  (`/app1#chat`), 去登入 (`/login`), and a document's card (`/doc/…`, the hub's own page). 回報, 計畫, 文件 and 設定 are not moved:
+  (`/app1#chat`), 去登入 (`/login`), and a document's card (`/doc/…`, the hub's own page). 計畫, 文件 and 設定 are not moved:
   each says so and leads to its place in `/app1`.
+- 回報 is written again ("reports" in `MOVED`, added on a line of its own, `MOVED.push("reports")`;
+  `reports.js` the list, `report.js` one report opened, `report-model.js` how a report is read,
+  `report-store.js` what is marked): the routines' reports, in the right column of a wide page
+  under 待辦 and on the 回報 tab of a phone. Nothing of the hub was changed.
+  The list is the newest 30 (`GET /api/reports?limit=30`, read by `office.js` with the rest of the
+  office); 更早的回報 asks for the 30 before the last one of the list (the same address with
+  `&before=<its time>`). Who said a report and whether they are still on the floor is read from
+  `GET /api/state`. Those that ask something of the user stand first, under 待回覆, each with
+  ✓ 標示已回覆: `POST /api/read` with `did:<id>` and the report's own marks, so a report marked
+  answered is read too. 全部已讀, and opening a report that is not read, are `POST /api/read` with
+  the reports' marks; 改回待回覆, in an opened report, is `POST /api/read/undo` with `did:<id>`.
+  What is read is the office's and one record for both pages: read on the old page, a report is
+  read on the new one, and the other way. The office tells no page that something was read, so
+  another page that is open learns it at its next reading of the office: every 30 seconds while
+  its line is live, and at once when the page is come back to.
+  A report pressed opens where a person's panel does (the middle of a wide page, over the page on
+  a narrower one; one of the two at a time): who said it, their role (前台, 例行工作, 值班, 負責人),
+  when, and 找他 while that person is on the floor, which opens their panel; then its tags, what
+  went wrong in a run (what it came to, why, what to do, in the words of `ui/duties.js` and
+  `ui/i18n.js`), what it asks (待回覆 or 已回覆, with the button that changes it), its text, drawn
+  by `md.js` as an answer of the front desk is, and the documents shared with it as cards
+  (`GET /api/docs/open`). 關閉, Esc, and on a narrower page a press beside it close it, and the
+  keys go back to its line of the list.
+  A press the office did not take says why in Chinese beside the button pressed (out of reach,
+  not signed in, no answer in 20 seconds, not taken by the office) and is not sent again by itself.
+  A phone's tab says how many reports wait for an answer; when none does, how many are not read.
+  The tab keeps nothing of 回報: which report is open and the earlier reports asked for are in the
+  page alone, and a page loaded again starts with the newest 30 and none open.
+  有新結果 ("fresh" in `MOVED`, on a line of its own, `MOVED.push("fresh")`; `state.js`) is a
+  sixth state on 工作中: someone free who has a report not read, among those the page has read, is
+  ● 有新結果 with 有 N 則新回報 under it, and is 待命 again once the reports are read (opened, or
+  全部已讀). Opening their panel reads nothing. It needs "reports" in `MOVED` too.
+  Not here yet: answering one report in particular (回覆這一則); 有新結果 for an answer in 前台
+  that was not seen (only the reports of 回報 count); an address of a report's own (a page loaded
+  again opens none, and the browser's back does not close or open one).
+  Known limits: an office where everyone is free is folded under 待命中的辦公室, so someone who is
+  有新結果 there is seen only once it is unfolded (the board's own model, shared with Herdr's
+  board); in a report's text a link is one only when written `[words](http…)`, as in an answer;
+  the list keeps its place when a report comes in above by the browser's own scroll anchoring,
+  which the tests' Chromium has and which was not tried in Safari.
+  `test/web-reports.test.ts` draws and presses it in node; `test/e2e-reports.test.ts` uses it in a browser.
 - **Going back.** Each part is one name in `MOVED` (`src/hub/web/place.js`), and the page is read
   from disk at every request, so taking a name out needs no restart: without `"states"` a person
   is drawn as before, to the letter; without `"needs"` 待辦 says it is not moved yet and leads to
   `/app1#needs` (the numbers stay); without `"gates"` the cards that allow and land are decided
   on the old page again; without `"chat"` (take out the line `MOVED.push("chat");`) 前台 says it
-  is not moved yet and leads to `/app1#chat`, on a wide page and on a phone alike. The whole page
+  is not moved yet and leads to `/app1#chat`, on a wide page and on a phone alike; without
+  `"reports"` (take out the line `MOVED.push("reports");`) 回報 says it is not moved yet and leads
+  to `/app1#reports`, and there are five states again; without `"fresh"` (take out the line
+  `MOVED.push("fresh");`) there are five states and 回報 stays. The whole page
   goes back with 回舊畫面 (`appPage` `"old"`).
 - The browser tests run on either page: `ATRIUM_E2E_PAGE=/app2` (see [Tests](#tests)).
 
