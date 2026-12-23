@@ -5,7 +5,7 @@
 // the switch's line taken out of place.js: the panel as it was. Things are found by what a person is told.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { office, browser, signIn, go, hasRead, soon, frames, noSideways, floorOf, focusOf } from "./e2e.ts";
+import { office, browser, signIn, go, hasRead, readsAgain, soon, frames, noSideways, floorOf, focusOf } from "./e2e.ts";
 
 const WIDTHS = [[390, 844, true], [1024, 768, false], [1440, 900, false]] as const;
 const ESC = String.fromCharCode(27);
@@ -27,8 +27,8 @@ const screenOf = (more: string[] = []) => [
 /** Without the colour's code: what the page draws of it. */
 const plain = (s: string) => s.replaceAll(`${ESC}[31m`, "").replaceAll(`${ESC}[0m`, "");
 
-async function open(b: any, o: { url: string }, width: number, height: number, phone: boolean) {
-  const ctx = await b.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone, colorScheme: "dark" });
+async function open(b: any, o: { url: string }, width: number, height: number, phone: boolean, scheme: "dark" | "light" = "dark") {
+  const ctx = await b.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone, colorScheme: scheme });
   const page = await ctx.newPage(), errors: string[] = [];
   page.on("pageerror", (e: Error) => errors.push(String(e)));
   page.on("console", (m: any) => { if (m.type() === "error" && !/\/favicon\.ico$/.test(m.location()?.url ?? "")) errors.push(`${m.text()} @ ${m.location()?.url}`); });
@@ -193,8 +193,8 @@ test("/app2, a person pressed (390, 1024, 1440): the head says what the floor sa
 });
 
 /** A page that counts the lines it holds to a terminal of the office's (its EventSources to /api/term/): how many were made, how many are open. */
-async function counted(b: any, o: { url: string }, width: number, height: number, phone: boolean) {
-  const got = await open(b, o, width, height, phone), sent: string[] = [];
+async function counted(b: any, o: { url: string }, width: number, height: number, phone: boolean, scheme: "dark" | "light" = "dark") {
+  const got = await open(b, o, width, height, phone, scheme), sent: string[] = [];
   await got.ctx.addInitScript(() => {
     const Real = window.EventSource, all: EventSource[] = [];
     Object.assign(window, { __lines: all, EventSource: class extends Real { constructor(url: string, init?: EventSourceInit) { super(url, init); if (new URL(this.url).pathname.startsWith("/api/term/")) all.push(this); } } });
@@ -463,6 +463,113 @@ test("/app2, the keys under the live terminal (390 and 1440): each of the ten th
           }
           await ctrl.click();
           if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g6-keys-${width}.png` });
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2, the live terminal measured (390 and 1440, dark and light): the office says other things and the terminal is the one it was, its line too; the head's clock goes on in the node it is in; a phone's one tap takes the keys, from the box that speaks too, and over an open keyboard the panel is all that is seen, with the terminal, its keys and that box; a window made narrower and wide again is told to the office", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ liveTerm: true });
+  const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+  const sora = await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
+  let hired = 0;
+  try {
+    for (const scheme of ["dark", "light"] as const) for (const [width, height, phone] of [[390, 844, true], [1440, 900, false]] as const) {
+      await t.test(`${scheme} ${width}×${height}`, async () => {
+        const { ctx, page, errors, lines } = await counted(b, o, width, height, phone, scheme), sizes: { cols: number; rows: number }[] = [];
+        page.on("request", (q: any) => { if (q.method() === "POST" && q.url().endsWith("/api/term/size")) { const said = JSON.parse(q.postData() || "{}"); sizes.push({ cols: said.cols, rows: said.rows }); } });
+        // The office says Sora has been at work for 65 seconds, so that a clock runs in the head of her panel.
+        const since = Date.now() - 65_000;
+        await ctx.route(/\/api\/state(\?|$)/, async (r: any) => {
+          const res = await r.fetch(), state = await res.json();
+          Object.assign(state.employees.find((x: any) => x.id === sora.id), { status: "working", currentTaskId: "tx" });
+          state.tasks.push({ id: "tx", title: "盤點庫存", status: "running", assigneeId: sora.id, officeId: shop.id, createdAt: since, updatedAt: since });
+          await r.fulfill({ response: res, json: state });
+        });
+        try {
+          await floor(page, `${o.url}/app2`);
+          await floorOf(page).getByRole("button", { name: /Sora/ }).click();
+          const focus = focusOf(page), head = focus.locator(".person-head"), host = focus.getByRole("group", { name: "即時終端機" }), keys = focus.getByRole("group", { name: "終端機按鍵" }), say = focus.getByRole("textbox", { name: "對 Sora 說…" });
+          if (phone) { await focus.getByRole("button", { name: "終端機", exact: true }).click(); await focus.getByRole("button", { name: "即時", exact: true }).click(); }
+          await focus.getByText("即時，可以直接打字", { exact: true }).waitFor();
+          const menu = host.locator(".xterm-rows").filter({ hasText: "2. Option B" });
+          await menu.waitFor();
+          const inTerm = () => host.evaluate((e: Element) => e.contains(document.activeElement) && (document.activeElement as Element).classList.contains("xterm-helper-textarea"));
+          const inside = () => host.evaluate((e: Element) => { const h = e.getBoundingClientRect(), s = e.querySelector(".xterm-screen")!.getBoundingClientRect(); return s.width > 0 && s.left >= h.left - 1 && s.right <= h.right + 1 && s.top >= h.top - 1 && s.bottom <= h.bottom + 1; });
+          assert.ok(await inside(), "what xterm draws is inside its box");
+          assert.ok(await noSideways(page));
+          if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g7-live-${scheme}-${width}.png` });
+
+          // The office says two things that are nothing to this terminal (someone is hired, twice): the emulator's element is the one it was,
+          // the line to the office the one it was, what is on its screen and what is half typed to her still there.
+          await host.evaluate((e: Element) => { Object.assign(window, { __xterm: e.querySelector(".xterm"), __host: e }); });
+          await say.fill("打到一半");
+          for (let k = 0; k < 2; k++) {
+            await readsAgain(page, () => o.hub.hire({ platform: "claude", role: "worker", name: `Nova${++hired}`, office: shop.id, cwd: o.shop }));
+            assert.deepEqual(await host.evaluate((e: Element) => ({ host: e === (window as any).__host, xterm: e.querySelector(".xterm") === (window as any).__xterm })), { host: true, xterm: true }, `update ${k + 1}: the same element`);
+            assert.deepEqual(await lines(), { made: 1, open: 1 }, `update ${k + 1}: the same line`);
+            assert.equal(await say.inputValue(), "打到一半");
+            assert.equal(await menu.count(), 1, "what was on its screen is there");
+          }
+          await floorOf(page).getByRole("button", { name: new RegExp(`Nova${hired}`) }).waitFor({ state: "attached" });
+
+          // The head's clock, four minutes on: it says so in the node it was in, and the terminal is not touched by it.
+          const tick = head.locator(".tick"), secs = (text: string) => { const m = /^(\d+):(\d\d)$/.exec(text); assert.ok(m, `a clock: ${text}`); return Number(m![1]) * 60 + Number(m![2]); };
+          const was = secs((await tick.textContent()) ?? "");
+          await tick.evaluate((e: Element) => { Object.assign(window, { __tick: e, __head: e.closest(".person-head") }); });
+          await page.clock.setFixedTime(Date.now() + 4 * 60_000);
+          await soon(async () => secs((await tick.textContent()) ?? "") >= was + 239, () => `the clock went on from ${was}`);
+          assert.deepEqual(await tick.evaluate((e: Element) => ({ tick: e === (window as any).__tick, head: e.closest(".person-head") === (window as any).__head })), { tick: true, head: true });
+          assert.deepEqual(await host.evaluate((e: Element) => e.querySelector(".xterm") === (window as any).__xterm), true);
+          assert.deepEqual(await lines(), { made: 1, open: 1 });
+
+          if (phone) {
+            // One tap on the terminal and it takes the keys: with nothing in focus, and with the cursor in the box that speaks to her.
+            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+            await host.tap();
+            assert.ok(await inTerm(), "one tap, from nothing");
+            await say.tap();
+            assert.equal(await say.evaluate((e: Element) => e === document.activeElement), true);
+            await host.tap();
+            assert.ok(await inTerm(), "one tap, from the box that speaks to her");
+            // The keyboard opens (what can be seen gets shorter while the terminal takes keys): the panel is all of it, its head lower
+            // than it was, the terminal 220 px high at least, and the keys and the box that speaks both in sight under it.
+            const SEEN = 480, headWas = (await head.boundingBox())!.height;
+            await page.setViewportSize({ width, height: SEEN });
+            await page.waitForFunction(() => document.documentElement.classList.contains("kb-open"));
+            await frames(page);
+            const at = async (l: any) => { const r = (await l.boundingBox())!; return { top: Math.round(r.y), bottom: Math.round(r.y + r.height), height: Math.round(r.height), left: Math.round(r.x), right: Math.round(r.x + r.width) }; };
+            const panel = await at(focus), term = await at(host), row = await at(keys), box = await at(say), top = await at(head);
+            const seen = JSON.stringify({ panel, top, term, row, box });
+            assert.deepEqual({ top: panel.top, bottom: panel.bottom, left: panel.left, right: panel.right }, { top: 0, bottom: SEEN, left: 0, right: width }, `the panel is all that is seen: ${seen}`);
+            assert.ok(top.height < headWas, `the head is lower than it was (${headWas}): ${seen}`);
+            assert.ok(term.height >= 220, `the terminal is 220 px high at least: ${seen}`);
+            assert.ok(row.top >= term.bottom && row.bottom <= box.top && box.bottom <= SEEN, `the keys under the terminal, the box under them, all in sight: ${seen}`);
+            assert.ok(await inside());
+            assert.ok(await inTerm(), "the keyboard is the terminal's still");
+            if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g7-keyboard-${scheme}-${width}.png` });
+            await page.setViewportSize({ width, height });
+            await page.waitForFunction(() => !document.documentElement.classList.contains("kb-open"));
+          } else {
+            // The window made narrower (1024) and wide again: the terminal has other columns, the office is told each time, and what it draws stays in its box.
+            const first = Number(new URL(await page.evaluate(() => ((window as any).__lines[0] as EventSource).url)).searchParams.get("cols"));
+            assert.ok(first > 20, `opened ${first} columns wide`);
+            await page.setViewportSize({ width: 1024, height: 768 });
+            await soon(async () => sizes.length > 0 && sizes.at(-1)!.cols !== first, () => `told of 1024: ${JSON.stringify(sizes)}`);
+            await soon(inside, "inside its box at 1024");
+            const narrow = sizes.at(-1)!.cols, told = sizes.length;
+            assert.equal(await host.evaluate((e: Element) => e.querySelector(".xterm") === (window as any).__xterm), true);
+            await page.setViewportSize({ width, height });
+            await soon(async () => sizes.length > told && sizes.at(-1)!.cols === first, () => `told of ${width} again (${first}): ${JSON.stringify(sizes)}`);
+            await soon(inside, "inside its box again");
+            assert.notEqual(narrow, first);
+            assert.ok(await noSideways(page));
+            assert.deepEqual(await lines(), { made: 1, open: 1 }, "the same line through it all");
+          }
           assert.deepEqual(errors, []);
         } finally { await ctx.close(); }
       });

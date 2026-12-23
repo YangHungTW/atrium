@@ -459,13 +459,21 @@ dialog.sent-look .btn { min-height: var(--tap); }
   .person-tools { padding: 8px 12px; } .person-tools .btn { min-height: var(--tap); min-width: var(--tap); }
 }
 /* A terminal that is live (term.js): the box xterm draws in, and the keys under it. */
-.term-live { flex: 1; min-height: 200px; margin: 10px 14px 0; border: 1px solid var(--line); border-radius: 8px; background: #0b0e12; overflow: hidden; cursor: text; }
+.term-live { flex: 1; min-height: 220px; margin: 10px 14px 0; border: 1px solid var(--line); border-radius: 8px; background: #0b0e12; overflow: hidden; cursor: text; }
 .term-live .xterm { height: 100%; padding: 6px; }
 .term-keys { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 14px; flex: none; }
 .term-keys button { font: 12px var(--mono); }
 .term-keys button[aria-pressed="true"] { border-color: var(--work); color: var(--text); background: var(--card2); box-shadow: inset 0 0 0 1px var(--work); } .term-keys-on { margin-left: 4px; }
 @media (max-width: 760px) {
   .term-keys { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .term-keys .btn.sm { min-height: var(--tap); min-width: var(--tap); flex: none; }
+}
+/* A phone's keyboard open while a live terminal is in the panel (keyboard.js: .kb-open): what can be seen is short, so the head is
+   its first line alone and the rows are closer, and the terminal keeps its 220 px with its keys and the box that speaks under it. */
+@media (max-width: 760px) {
+  .kb-open .col.focus:has(.term-live) .person-head { padding: 6px 12px; } .kb-open .col.focus:has(.term-live) .person-head .meta { display: none; }
+  .kb-open .col.focus:has(.term-live) .person-tools { padding: 4px 12px; }
+  .kb-open .col.focus:has(.term-live) .term-live { margin-top: 6px; } .kb-open .col.focus:has(.term-live) .term-keys { margin: 6px 12px; }
+  .kb-open .col.focus:has(.term-live) .say { padding-top: 6px; padding-bottom: 6px; }
 }
 /* 回報 (reports.js): the list of how the routines' runs ended. A line is a button as wide as its column; what can be pressed is 44px tall at least. The frame names the part already (the right column's 回報, a phone's title): the list's own name is not shown a second time, and its head only while something is not read. */
 .reports { display: flex; flex-direction: column; min-width: 0; }
