@@ -4,7 +4,7 @@ import { html, useCallback, useEffect, useMemo, useRef, useState, useSyncExterna
 import { firstView } from "./term-model.js";
 import { canLive } from "./term.js";
 import { buildBoard } from "../ui/board-model.js";
-import { Shell } from "./shell.js";
+import { Shell, escCloses } from "./shell.js";
 import { useOffice } from "./office.js";
 import { tabOf, oldPage, whyNot, onTheFloor, MOVED } from "./place.js";
 
@@ -88,6 +88,22 @@ export function App({ office, views }) {
     setMark({ who: found.employeeId, item: found.item });
     return true;
   };
+  // Esc closes a person's panel as 關閉 does, where the key means nothing else (shell.js escCloses), and the keys go back to that
+  // person on the floor once the page is drawn without the panel. Heard at the window, after whatever on the page takes the key itself.
+  useEffect(() => {
+    if (!who) return undefined;
+    let composing = false;
+    const begins = () => { composing = true; }, ends = () => { composing = false; };
+    const keys = (e) => {
+      if (!escCloses(e, document, composing)) return;
+      e.preventDefault();
+      setWho(null); setMark(null);
+      requestAnimationFrame(() => [...document.querySelectorAll("button.node[data-id]")].find((b) => b.dataset.id === who && !b.closest(".col.focus"))?.focus());
+    };
+    document.addEventListener("compositionstart", begins, true); document.addEventListener("compositionend", ends, true);
+    window.addEventListener("keydown", keys);
+    return () => { document.removeEventListener("compositionstart", begins, true); document.removeEventListener("compositionend", ends, true); window.removeEventListener("keydown", keys); };
+  }, [who]);
   // To a card from a person's panel: wide, 待辦 is beside the panel; narrower it is a tab of its own, under the panel, which closes.
   const toNeed = () => { if (!wide) { setWho(null); setMark(null); } };
   /** Closed: the keys go back to the line of the list it was opened from, once the page is drawn without it. */

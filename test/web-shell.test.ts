@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
 import { html } from "../src/hub/web/lib.js";
-import { Shell } from "../src/hub/web/shell.js";
+import { Shell, escCloses } from "../src/hub/web/shell.js";
 import { NotYet } from "../src/hub/web/not-yet.js";
 import { Boundary, Broke } from "../src/hub/web/boundary.js";
 import { TwoBar, askText } from "../src/hub/web/two-bar.js";
@@ -218,4 +218,35 @@ test("the number on the reports' tab: who waits for an answer, else how many are
   assert.deepEqual([countOf("reports", office, WITHOUT), countOf("reports", { ...office, reports: [] }, WITHOUT), countOf("needs", office, WITHOUT)], [0, 0, 2]);
   // As the page has it (its own MOVED): the same as with the name.
   assert.equal(countOf("reports", office), MOVED.includes("reports") ? 1 : 0);
+});
+
+test("Esc closes a person's panel only where the key means nothing else: not another key or with one held, not while words are composed, not in the live terminal, not in a box with something typed, not while a box, a picture, the front desk's question or a card of 待辦 waits for it", () => {
+  /** A document as the rule asks it: where the keys are, and what of the page's own is open. */
+  const doc = (at: object | null = null, open: string[] = [], buttons: string[] = []) => ({
+    activeElement: at,
+    querySelector: (sel: string) => (sel.split(", ").some((x) => open.includes(x)) ? {} : null),
+    querySelectorAll: (sel: string) => (sel === ".need-acts button" ? buttons.map((textContent) => ({ textContent })) : []),
+  });
+  const el = (tagName: string, more: object = {}) => ({ tagName, value: "", isContentEditable: false, closest: () => null, ...more });
+  const esc = { key: "Escape", defaultPrevented: false, isComposing: false, keyCode: 27, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+  // It closes: the keys nowhere, on the page, on a button, in a box with nothing typed.
+  for (const at of [null, el("BODY"), el("BUTTON"), el("TEXTAREA"), el("INPUT")]) assert.equal(escCloses(esc, doc(at)), true, JSON.stringify(at));
+  assert.equal(escCloses(esc, doc(null, [], ["合併", "略過"])), true, "cards that ask nothing");
+  // It does not: another key; one held with it; taken already; words being composed, said by the key or seen by the page.
+  for (const e of [{ ...esc, key: "Enter" }, { ...esc, key: "Esc" }, { ...esc, shiftKey: true }, { ...esc, ctrlKey: true }, { ...esc, metaKey: true }, { ...esc, altKey: true }, { ...esc, defaultPrevented: true }, { ...esc, isComposing: true }, { ...esc, keyCode: 229 }])
+    assert.equal(escCloses(e, doc()), false, JSON.stringify(e));
+  assert.equal(escCloses(esc, doc(el("TEXTAREA")), true), false, "a composition begun and not ended");
+  // The keys in the live terminal (its own box takes them, in a .term-live): Esc is the terminal's.
+  const asked: string[] = [];
+  assert.equal(escCloses(esc, doc(el("TEXTAREA", { closest: (sel: string) => { asked.push(sel); return {}; } }))), false);
+  assert.deepEqual(asked, [".term-live"]);
+  // Something typed, a space too; a list to choose from; text being edited.
+  for (const at of [el("TEXTAREA", { value: "半句" }), el("TEXTAREA", { value: " " }), el("INPUT", { value: "x" }), el("SELECT"), el("DIV", { isContentEditable: true })]) assert.equal(escCloses(esc, doc(at)), false, JSON.stringify(at));
+  // Something of the page's own waits for the key.
+  for (const open of ["dialog[open]", '[role="dialog"]', '.need-acts[aria-label="確認略過"]']) assert.equal(escCloses(esc, doc(null, [open])), false, open);
+  for (const word of ["先不要", "取消"]) assert.equal(escCloses(esc, doc(null, [], ["合併", word])), false, word);
+  // The words the rule knows a card by are the ones the card says.
+  const card = readFileSync(join(HUB, "web", "need-card.js"), "utf8");
+  for (const word of ["先不要", "取消", 'aria-label="確認略過"']) assert.ok(card.includes(word), word);
+  assert.ok(readFileSync(join(HUB, "web", "front-box.js"), "utf8").includes('role="dialog"'));
 });

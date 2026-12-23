@@ -33,6 +33,26 @@ function Part({ name, at, views, ...given }) {
   if (name !== "board" && given.on?.talkTo) given.on = { ...given.on, person: given.on.talkTo };
   return html`<${Boundary} what=${TITLES[name]} at=${at}>${View ? html`<${View} ...${given} />` : html`<${NotYet} what=${TITLES[name]} at=${at} />`}<//>`;
 }
+/**
+ * Whether Esc closes a person's panel now, as 關閉 does. Not where the key means something else, and when in doubt not:
+ * with another key held; while words are being composed (`composing`: the page saw a composition begin and not end, for the browsers
+ * that do not say it on the key); with the keys in the live terminal (Esc is the terminal's); in a box that has anything typed in it,
+ * a list to choose from or text being edited (nothing typed is lost by a slip; in an empty box it closes); while something of the
+ * page's own waits for the key: a box or a picture opened over the page, the front desk asking which matter is answered, a card of
+ * 待辦 asking again or with its box open. `e`: the key as the browser gives it; `doc`: the document.
+ */
+export function escCloses(e, doc, composing = false) {
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || composing) return false;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+  const at = doc.activeElement ?? null, tag = at?.tagName ?? "";
+  if (at?.closest?.(".term-live")) return false;
+  if (tag === "SELECT" || at?.isContentEditable) return false;
+  if ((tag === "TEXTAREA" || tag === "INPUT") && String(at.value ?? "") !== "") return false;
+  if (doc.querySelector('dialog[open], [role="dialog"], .need-acts[aria-label="確認略過"]')) return false;
+  return ![...doc.querySelectorAll(".need-acts button")].some((b) => ESC_TAKEN.includes(b.textContent));
+}
+/** What a card of 待辦 offers only while it asks again or has its box open (need-card.js): Esc is the card's then. */
+const ESC_TAKEN = ["先不要", "取消"];
 /** A person's panel: their conversation once that is written again (in a boundary of its own: broken, it alone says so), else that it is not yet. */
 function Panel({ person, views, jump, mark, office, now, toNeed }) {
   const View = MOVED.includes("talk") ? views.talk : null, what = `${person.name} 的${View ? PARTS.talk : "面板"}`;

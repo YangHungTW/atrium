@@ -1286,3 +1286,84 @@ test("/app2, the row of views (390 and 1440): what it says of the view is whole 
     }
   } finally { await o.close(); }
 });
+
+test("/app2, Esc and a person's panel (390 and 1440): at the conversation with the keys in no box it closes the panel and the keys are on that person on the floor; in the live terminal it is the terminal's (27 reaches the office) and nothing closes; with half a sentence in the box nothing closes and the words stay, with the box emptied it closes; while words are composed nothing closes; the row's Esc key sends 27 and nothing closes", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ liveTerm: true });
+  try {
+    for (const [width, height, phone] of [[390, 844, true], [1440, 900, false]] as const) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors, sent } = await counted(b, o, width, height, phone);
+        try {
+          await floor(page, `${o.url}/app2`);
+          const focus = focusOf(page), head = focus.locator(".person-head"), views = focus.getByRole("group", { name: "檢視", exact: true });
+          const pick = (name: string) => views.getByRole("button", { name, exact: true }), say = focus.getByRole("textbox", { name: "對 Menu 說…" });
+          const menu = floorOf(page).getByRole("button", { name: /Menu/ }).first(), on = focus.getByText("即時，可以直接打字", { exact: true });
+          const host = focus.getByRole("group", { name: "即時終端機" }), keys = focus.getByRole("group", { name: "終端機按鍵" });
+          /** The panel on the conversation, the keys on the button that says so (in no box). */
+          const atTalk = async () => { await menu.click(); await head.waitFor(); await pick("對話").click(); await focus.getByRole("log", { name: "Menu 的對話" }).waitFor(); await pick("對話").focus(); };
+          const toLive = async () => { await pick("終端機").click(); if (await pick("即時").getAttribute("aria-pressed") !== "true") await pick("即時").click(); await on.waitFor(); await host.locator(".xterm-rows").filter({ hasText: "2. Option B" }).waitFor(); };
+          const closed = async (what: string) => {
+            await head.waitFor({ state: "detached" });
+            await soon(() => menu.evaluate((e: Element) => e === document.activeElement), `${what}: the keys are on that person on the floor`);
+            assert.equal(await menu.isVisible(), true);
+          };
+          const stays = async (what: string) => { await frames(page); await page.waitForTimeout(150); assert.equal(await head.count(), 1, `${what}: the panel is open`); };
+
+          // 1. At the conversation, the keys in no box: Esc closes, and the keys are back on that person.
+          await atTalk();
+          await page.keyboard.press("Escape");
+          await closed("at the conversation");
+          // Another key does not; nor Esc with Shift held.
+          await atTalk();
+          await page.keyboard.press("Enter"); await page.keyboard.press("Shift+Escape");
+          await stays("another key");
+
+          // 2. Half a sentence in the box: nothing closes and the words stay. Emptied: it closes.
+          await say.fill(`打到一半 ${width}`);
+          await say.focus();
+          await page.keyboard.press("Escape");
+          await stays("half a sentence");
+          assert.equal(await say.inputValue(), `打到一半 ${width}`);
+          await pick("對話").focus();
+          await page.keyboard.press("Escape");
+          await closed("the keys out of the box: what is typed is kept by the page, and the panel closes as 關閉 does");
+          await atTalk();
+          assert.equal(await say.inputValue(), `打到一半 ${width}`, "what was typed is there when the panel is opened again");
+          await say.fill(""); await say.focus();
+          // 3. Words being composed in the (empty) box: nothing closes. The composition over: it closes.
+          await say.dispatchEvent("compositionstart", { data: "" });
+          await page.keyboard.press("Escape");
+          await stays("words being composed");
+          await say.dispatchEvent("compositionend", { data: "" });
+          await page.keyboard.press("Escape");
+          await closed("an empty box");
+
+          // 4. The live terminal: Esc is the terminal's. The office gets 27 and nothing closes.
+          await atTalk();
+          await toLive();
+          await host.click();
+          let before = sent.length;
+          await page.keyboard.press("Escape");
+          await soon(async () => sent.slice(before).join("") === "\x1b", () => `the office got ${JSON.stringify(sent.slice(before))}`);
+          await stays("in the live terminal");
+          // 5. The row's Esc key: 27 again, and nothing closes.
+          before = sent.length;
+          await keys.getByRole("button", { name: "Esc", exact: true }).click();
+          await soon(async () => sent.slice(before).join("") === "\x1b", () => `the office got ${JSON.stringify(sent.slice(before))}`);
+          await stays("the row's Esc key");
+          assert.equal(await on.count(), 1);
+          if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/x10-live-${width}.png` });
+          // Out of the terminal (the keys on a button of the row of views): it closes, and the line to the office with it.
+          await pick("終端機").focus();
+          await page.keyboard.press("Escape");
+          await closed("out of the terminal");
+          if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/x10-closed-${width}.png` });
+          assert.ok(await noSideways(page));
+          assert.deepEqual(ofProgram(errors), []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});

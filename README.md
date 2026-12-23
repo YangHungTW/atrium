@@ -382,7 +382,12 @@ The office's page is being written again in React, a part at a time, beside the 
   itself; 重新連線 does. A line that ended before it was ever live also says why under the row
   (這個人沒有終端機可以看, not signed in with 去登入, 連不到辦公室, 這個人已經不在辦公室了): the
   office does not say why on that line, so the page asks `GET /api/screen/<id>` once, never
-  again by itself. A line the office closed after it was live says 終端機關了 alone. Under the terminal is a row of keys named 終端機按鍵: the old page's
+  again by itself. A line the office closed after it was live says 終端機關了 alone. Esc closes
+  the panel as 關閉 does and puts the keys back on that person on the floor, except where the
+  key means something else: in the live terminal (it is sent there), in a box with something
+  typed, while words are composed, with another key held, and while a box, a picture, the front
+  desk's question or a card of 待辦 that asks again is open (the old page closes on Esc on a
+  narrow screen only, and wherever the keys are). Under the terminal is a row of keys named 終端機按鍵: the old page's
   nine, then Shift+Tab, Ctrl and Alt. Ctrl and Alt send nothing themselves: pressed, they are
   locked (`aria-pressed`, with a ● beside the name) for what is typed or pressed next, and let go
   by it or by a second press.
