@@ -570,6 +570,8 @@ test("in the frame: without `panel` a person's panel is as it was; with it, the 
   const talk = focus(frame(panel));
   assert.match(talk, /^<div class="who-head person-head" data-id="sora">/);
   assert.ok(talk.includes(`<div class="person-tools" role="group" aria-label="${VIEWS_ROW}"><span class="person-tools-now">${TALK_NOW}</span><span class="person-tools-set">${pick(TALK, true)}${pick(TERMINAL, false)}</span></div>`), talk);
+  assert.equal(TALK_NOW, "", "at the conversation the row says nothing");
+  assert.ok(talk.includes('<span class="person-tools-now"></span>') && !talk.includes("你們的往來"));
   assert.match(talk, /<div class="talk-box"><div class="talk" role="log" aria-label="Sora 的對話">/);
   assert.doesNotMatch(talk, /term-read|即時/);
   assert.equal((talk.match(/<textarea /g) ?? []).length, 1, "the box that speaks to them");

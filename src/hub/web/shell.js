@@ -38,8 +38,8 @@ function Panel({ person, views, jump, mark, office, now, toNeed }) {
   const View = MOVED.includes("talk") ? views.talk : null, what = `${person.name} 的${View ? PARTS.talk : "面板"}`;
   return html`<${Boundary} key=${person.id} what=${what} at="board">${View ? html`<${View} person=${person} at="board" jump=${jump} mark=${mark} office=${office} now=${now} toNeed=${toNeed} />` : html`<div class="col-body"><${NotYet} what=${what} at="board" /></div>`}<//>`;
 }
-/** The views of a person's panel, as their buttons say them, and the name of the row they stand in. */
-export const TALK = "對話", TERMINAL = "終端機", VIEWS = "檢視", TALK_NOW = "你們的往來", READ_NOW = "終端機・唯讀", LIVE_VIEW = "即時", READ_VIEW = "唯讀", AGAIN = "重新連線";
+/** The views of a person's panel, as their buttons say them, and the name of the row they stand in. At the conversation the row says nothing (TALK_NOW): 對話, pressed, says it. */
+export const TALK = "對話", TERMINAL = "終端機", VIEWS = "檢視", TALK_NOW = "", READ_NOW = "終端機・唯讀", LIVE_VIEW = "即時", READ_VIEW = "唯讀", AGAIN = "重新連線";
 /** What is said when the live terminal's program did not load: why, and that the terminal is only read meanwhile. */
 export const notLive = (why) => `${why}，所以先用唯讀的。按「${LIVE_VIEW}」再試一次。`;
 /** A person's terminal, only read (term-read.js), asked for while it is the view that is open (screen-store.js). */

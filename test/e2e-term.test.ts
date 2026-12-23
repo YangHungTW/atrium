@@ -929,7 +929,8 @@ test("/app2, someone who has no terminal (390 and 1440): the live view says 終�
           await frames(page);
           assert.equal(await focus.locator(".talk-doing").count(), 0);
           assert.equal(await focus.getByRole("textbox", { name: "對 Sora 說…" }).isEnabled(), true);
-          assert.equal(await views.getByText("你們的往來", { exact: true }).count(), 1);
+          assert.equal(await views.locator(".person-tools-now").textContent(), "", "at the conversation the row says nothing: 對話 is pressed, which says it");
+          assert.equal(await page.getByText("你們的往來").count(), 0);
           // Only read: it says there is none, in Chinese, where the screen would be.
           await pick("終端機").click();
           if (!phone) await pick("唯讀").click();
@@ -1145,6 +1146,83 @@ test("/app2, the person is let go while their panel is open (390 and 1440), at t
           } finally { await ctx.close(); }
         });
       }
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2, the row of views (390 and 1440): what it says of the view is whole in each of the five (連線中…, 即時，可以直接打字, 終端機關了, 終端機・唯讀, and the conversation, where it says nothing); a phone's buttons are on the screen and 44px at least; wide, the row is one line; 你們的往來 is nowhere", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ liveTerm: true });
+  try {
+    for (const [width, height, phone] of [[390, 844, true], [1440, 900, false]] as const) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await counted(b, o, width, height, phone);
+        // The line to their terminal, as the test wants it: let through, kept waiting (連線中…), or broken at once (終端機關了).
+        let line: "pass" | "hold" | "end" = "pass";
+        const held: any[] = [];
+        await ctx.route(/\/api\/term\/[^/?]+\?/, (r: any) => (line === "pass" ? r.continue() : line === "end" ? r.abort() : void held.push(r)));
+        try {
+          await floor(page, `${o.url}/app2`);
+          const focus = focusOf(page), views = focus.getByRole("group", { name: "檢視", exact: true }), now = views.locator(".person-tools-now");
+          const pick = (name: string) => views.getByRole("button", { name, exact: true });
+          /** The row measured: what it says and whether that is cut; each button's box; how many lines the row is. */
+          const row = () => views.evaluate((el: HTMLElement) => {
+            const now = el.querySelector<HTMLElement>(".person-tools-now")!, box = (x: Element) => { const r = x.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
+            const buttons = [...el.querySelectorAll("button")].map((x) => ({ name: x.textContent, ...box(x) }));
+            const shown = now.getClientRects().length > 0, mids = [...buttons, ...(shown && now.textContent ? [box(now)] : [])].map((r) => Math.round((r.top + r.bottom) / 2));
+            return { says: now.textContent, shown, cut: now.scrollWidth > now.clientWidth || now.scrollHeight > now.clientHeight, lines: new Set(mids).size, buttons, row: box(el) };
+          });
+          const whole = async (says: string, names: string[]) => {
+            await frames(page);
+            const r = await row();
+            assert.equal(r.says, says);
+            assert.deepEqual(r.buttons.map((x: any) => x.name), names);
+            if (says) assert.ok(r.shown && !r.cut, `「${says}」 is whole: ${JSON.stringify(r)}`);
+            for (const x of r.buttons) {
+              assert.ok(x.left >= 0 && x.right <= width && x.top >= 0 && x.bottom <= height, `${x.name} is on the screen: ${JSON.stringify(x)}`);
+              if (phone) assert.ok(x.height >= 44 && x.width >= 44, `${x.name} is 44px at least: ${JSON.stringify(x)}`);
+            }
+            if (!phone) assert.equal(r.lines, 1, `wide, the row is one line: ${JSON.stringify(r)}`);
+            assert.ok(await noSideways(page));
+            if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/x8-${names.length}-${says ? says.replace(/[^\p{L}]/gu, "") : "對話"}-${width}.png` });
+            return r;
+          };
+          // 1. Kept waiting: 連線中…. A phone opens at the conversation, and its 終端機 is the one only read: 即時 from there.
+          line = "hold";
+          await floorOf(page).getByRole("button", { name: /Menu/ }).first().click();
+          await views.waitFor();
+          if (phone) { await pick("終端機").click(); await pick("即時").click(); }
+          await now.getByText("連線中…", { exact: true }).waitFor();
+          await whole("連線中…", ["即時", "唯讀", "對話", "終端機"]);
+          // 2. Broken at once: 終端機關了, with 重新連線.
+          line = "end";
+          await pick("唯讀").click(); await now.getByText("終端機・唯讀", { exact: true }).waitFor();
+          await pick("即時").click();
+          await now.getByText("終端機關了", { exact: true }).waitFor();
+          await whole("終端機關了", ["重新連線", "即時", "唯讀", "對話", "終端機"]);
+          // 3. Let through: 即時，可以直接打字.
+          line = "pass";
+          await pick("重新連線").click();
+          await now.getByText("即時，可以直接打字", { exact: true }).waitFor();
+          await whole("即時，可以直接打字", ["即時", "唯讀", "對話", "終端機"]);
+          // 4. Only read: 終端機・唯讀, with 整理過 and 原樣.
+          await pick("唯讀").click();
+          await now.getByText("終端機・唯讀", { exact: true }).waitFor();
+          await whole("終端機・唯讀", ["整理過", "原樣", "即時", "唯讀", "對話", "終端機"]);
+          // 5. The conversation: the row says nothing (對話 is pressed, which says it), and its two buttons are at its right.
+          await pick("對話").click();
+          await focus.getByRole("log", { name: "Menu 的對話" }).waitFor();
+          const talk = await whole("", ["對話", "終端機"]);
+          assert.equal(await pick("對話").getAttribute("aria-pressed"), "true");
+          assert.ok(talk.row.right - talk.buttons.at(-1).right < 24, `the buttons are at the right: ${JSON.stringify(talk)}`);
+          assert.ok(talk.row.height <= (phone ? 44 : 36) + 17, `the row with nothing said is one line of buttons: ${talk.row.height}`);
+          // The words the glossary does not use are nowhere on the page, in none of the views that were open.
+          assert.equal(await page.getByText("你們的往來").count(), 0);
+          assert.doesNotMatch(await page.content(), /你們的往來/);
+          assert.deepEqual(ofProgram(errors), []);
+        } finally { for (const r of held) await r.abort().catch(() => {}); await ctx.close(); }
+      });
     }
   } finally { await o.close(); }
 });
