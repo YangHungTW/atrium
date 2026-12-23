@@ -184,3 +184,30 @@ test("the new page's files keep the pages' rules: no markup put in as a string, 
   // The old page's files are not the new page's to change, and do not know of it.
   for (const f of ["app.html", ...readdirSync(join(HUB, "ui")).map((f) => `ui/${f}`)]) assert.doesNotMatch(readFileSync(join(HUB, f), "utf8"), /\/web\/|app2/, f);
 });
+
+test("a report that is opened takes the column a person's panel opens in: the middle wide, a sheet over the page narrower; a person's panel comes before it; not without reports in MOVED", () => {
+  const withReport = { ...office, reports: [{ id: "r9", at: NOW - 60_000, employeeId: "gone", name: "Yusuf", role: "post", seed: 1, office: "Main", text: "三封新信", tags: [], read: true, marks: ["r9"], run: true }] };
+  const focus = (page: string) => part(page, '<section class="col focus', "section");
+  const wide = draw({ office: withReport, report: "r9" });
+  assert.match(focus(wide), /^<section class="col focus" aria-label="詳情"><div class="who-head report-open">.*<span>Yusuf<\/span><span class="chip c-dim">例行工作<\/span>.*<button type="button" class="btn sm">關閉<\/button>.*<div class="col-body report-full" role="group" aria-label="回報內容"><div class="md"><p>三封新信<\/p><\/div><\/div>$/);
+  assert.doesNotMatch(focus(wide), /你和前台、各負責人/, "the front desk gives the middle up while it is open");
+  assert.doesNotMatch(wide, /<div class="scrim open"/);
+  // Nothing opened: the middle is the front desk's, as before.
+  assert.match(focus(draw({ office: withReport })), /你和前台、各負責人/);
+  // Narrower: over the page, with the scrim that closes it.
+  const phone = draw({ office: withReport, report: "r9", wide: false, phone: true, tab: "reports", at: "reports" });
+  assert.match(phone, /<div class="scrim open"><\/div>/);
+  assert.match(focus(phone), /^<section class="col focus open" aria-label="詳情"><div class="who-head report-open">/);
+  assert.match(focus(draw({ office: withReport, wide: false, phone: true, tab: "reports", at: "reports" })), /^<section class="col focus" aria-label="詳情">$/);
+  // One that is not in the list any more says so, and can be closed.
+  assert.match(focus(draw({ office: withReport, report: "nope" })), /<div class="who-head plain report-open"><div class="meta">這則回報不在最近的清單裡了<\/div><button type="button" class="btn sm">關閉<\/button><\/div>$/);
+  // A person's panel is the one shown when both are named.
+  const both = focus(draw({ office: withReport, report: "r9", person: { id: "p1", name: "Mio", state: "idle" } }));
+  assert.match(both, /<span>Mio<\/span>/);
+  assert.doesNotMatch(both, /report-open/);
+  // The switch: without reports in MOVED no report is opened. Put back after.
+  const at = MOVED.indexOf("reports");
+  assert.ok(at >= 0, "reports is in MOVED");
+  MOVED.splice(at, 1);
+  try { assert.doesNotMatch(draw({ office: withReport, report: "r9" }), /report-open/); } finally { MOVED.splice(at, 0, "reports"); }
+});

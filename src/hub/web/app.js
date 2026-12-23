@@ -64,6 +64,8 @@ export function App({ office, views }) {
   const go = useCallback((tab) => { if (tabOf(location.hash) !== tab || location.hash.slice(1) !== tab) location.hash = tab; }, []);
   const reload = useCallback(() => location.reload(), []);
   const read = useOffice(office), [who, setWho] = useState(null), [mark, setMark] = useState(null);
+  // The report that is opened, by its id: in the column a person's panel opens in, so one of the two at a time.
+  const [report, setReport] = useState(null);
   const [two, twoOn] = useTwo(read.signIn);
   // The board of what the hub said, as the old page makes it.
   const board = useMemo(() => (read.state ? onTheFloor(buildBoard({ state: read.state, needs: read.needs })) : null), [read.state, read.needs]);
@@ -73,12 +75,19 @@ export function App({ office, views }) {
   /** From a card to its message where it arrived: that person's panel, with the item to show. False: they are not on the board. */
   const jump = (found) => {
     if (!people.some((m) => m.id === found.employeeId)) return false;
+    setReport(null);
     setWho(found.employeeId);
     setMark({ who: found.employeeId, item: found.item });
     return true;
   };
   // To a card from a person's panel: wide, 待辦 is beside the panel; narrower it is a tab of its own, under the panel, which closes.
   const toNeed = () => { if (!wide) { setWho(null); setMark(null); } };
-  const on = { ...twoOn, toNeed, needs: () => void office.load(["needs"]), go: (tab) => { setWho(null); setMark(null); go(tab); }, reload, retry: () => void office.retry(), person: (m) => { setWho(m.id); setMark(null); }, closePerson: () => { setWho(null); setMark(null); }, jump };
-  return html`<${Shell} tab=${tabOf(at)} at=${at} wide=${wide} phone=${phone} office=${read} board=${board} person=${person} mark=${mark} now=${useNow()} two=${two} on=${on} views=${views} />`;
+  /** Closed: the keys go back to the line of the list it was opened from, once the page is drawn without it. */
+  const closeReport = useCallback(() => setReport((id) => {
+    if (id) requestAnimationFrame(() => [...document.querySelectorAll(".reports button[data-id]")].find((b) => b.dataset.id === id)?.focus());
+    return null;
+  }), []);
+  const openReport = useCallback((r) => { setWho(null); setMark(null); setReport(r.id); }, []), reports = useCallback(() => void office.load(["reports"]), [office]);
+  const on = { ...twoOn, toNeed, needs: () => void office.load(["needs"]), reports, go: (tab) => { setWho(null); setMark(null); setReport(null); go(tab); }, reload, retry: () => void office.retry(), person: (m) => { setReport(null); setWho(m.id); setMark(null); }, closePerson: () => { setWho(null); setMark(null); }, report: openReport, closeReport, jump };
+  return html`<${Shell} tab=${tabOf(at)} at=${at} wide=${wide} phone=${phone} office=${read} board=${board} person=${person} report=${report} mark=${mark} now=${useNow()} two=${two} on=${on} views=${views} />`;
 }

@@ -400,3 +400,11 @@ dialog.sent-look .btn { min-height: var(--tap); }
 .report-none { padding: 12px 4px; font-size: 12.5px; line-height: 1.6; color: var(--dim); }
 .report-more { align-self: center; min-height: var(--tap); margin-top: 8px; }
 .report-why { padding: 6px 4px; font-size: 12.5px; line-height: 1.5; color: var(--wait); overflow-wrap: anywhere; } .report-owedrow > .report-why { align-self: stretch; text-align: right; }
+.report-open { grid-template-columns: auto minmax(0, 1fr) auto; } .report-open .av { grid-row: span 3; align-self: start; } .report-open .nm { flex-wrap: wrap; overflow-wrap: anywhere; }
+.report-open .btns { display: flex; gap: 8px; align-self: start; } .report-open .btn { min-height: var(--tap); } .report-open .btn svg { width: 16px; height: 16px; } .report-open .meta { grid-column: 2 / 4; }
+.report-open.plain { grid-template-columns: minmax(0, 1fr) auto; } .report-open.plain .meta { grid-column: 1; white-space: normal; font-family: inherit; font-size: 13.5px; }
+.report-full { gap: 12px; min-width: 0; overflow-wrap: anywhere; } .report-full .report-tags { margin-top: 0; }
+.report-block { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 12px; }
+.report-block .h { font-size: 13.5px; font-weight: 600; } .report-block .note { font-size: 13.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.report-block .st.bad, .report-block .note.bad { color: var(--wait); } .report-block.owed { border-color: var(--wait-line); background: var(--wait-card); } .report-block.owed .h { color: var(--wait); }
+.report-block .line { display: flex; justify-content: flex-end; } .report-block .btn { min-height: var(--tap); }

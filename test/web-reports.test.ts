@@ -18,6 +18,8 @@ import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
 import { html } from "../src/hub/web/lib.js";
 // @ts-ignore a page module, plain JavaScript
 import { ReportsView, ReportRow, sameReport, reportProps, NONE, newText, doText } from "../src/hub/web/reports.js";
+// @ts-ignore a page module, plain JavaScript
+import { ReportView, wholeTime, NOT_HERE, NO_TEXT } from "../src/hub/web/report.js";
 
 // The page loads /i18n.js as a plain script before its modules; here it is run the same way (test/duties-ui.test.ts),
 // and named where a module finds it.
@@ -699,4 +701,84 @@ test("what can be pressed in the list is 44px tall at least, and the page's own 
   const mine = CSS.slice(CSS.indexOf("/* 回報 (reports.js)"));
   for (const l of mine.split("\n").slice(1).filter(Boolean)) assert.match(l, /^\.reports? ?|^\.report[-.: ]/, l);
   assert.doesNotMatch(mine, /#[0-9a-f]{3,8}\b/i);
+});
+
+// ---- one report, opened (report.js) ----
+
+const opened = (r: Line | null, more: Record<string, unknown> = {}) =>
+  renderToStaticMarkup(html`<${ReportView} r=${r} state=${STATE} now=${NOW} ...${more} />`).replace(/blob:[^"]*/g, "blob:").replace(/^(<link rel="preload" as="image" href="blob:"\/>)+/, "");
+const CLOSE_BTN = '<button type="button" class="btn sm">關閉</button>';
+/** The head of an opened report: the face, who, the role, how long ago, 找他 when they are on the floor, 關閉, the office, the whole time. */
+const headOf = ({ name = "Ann", role = "例行工作", office = "Shop", at = NOW - 5 * MIN, find = false, ring = "idle", state = "待命" } = {}) =>
+  `<div class="who-head report-open"><div class="av s-${ring}" role="img" aria-label="${state}"><img src="blob:" alt="" draggable="false"/></div>`
+  + `<div class="nm"><span>${name}</span><span class="chip c-dim">${role}</span><span class="ro ago" data-at="${at}">5m</span></div>`
+  + `<div class="btns">${find ? '<button type="button" class="btn sm"><svg[^>]*>.*?</svg><span>找他</span></button>' : ""}${CLOSE_BTN}</div>`
+  + `<div class="meta">${office}</div><div class="meta">${wholeTime(at)}</div></div>`;
+const BODY = '<div class="col-body report-full" role="group" aria-label="回報內容">';
+
+test("opened: who said it and when, its tags and its text as written; no 找他 for someone who left; a report gone from the list says so", () => {
+  const r = rep("a", { text: "今天沒有新訂單。\n\n明天再看。", tags: ["Shop", "訂單"] });
+  assert.equal(opened(r), `${headOf()}${BODY}<div class="report-tags"><span class="tag">#Shop</span><span class="tag">#訂單</span></div><div class="md"><p>今天沒有新訂單。</p><p>明天再看。</p></div></div>`);
+  assert.match(wholeTime(NOW), /^2026\/12\/23 \d\d:00:00$/);
+  // on the floor: 找他, and the face as they are now
+  const who = { id: "e1", seed: 7, state: "working" };
+  assert.match(opened(rep("a", { text: "好了" }), { who }), new RegExp(`^${headOf({ find: true, ring: "working", state: "工作中" }).replace(/[()|]/g, "\\$&")}`));
+  assert.doesNotMatch(opened(r), /找他/);
+  // who said it: the front desk, whoever holds a post, an office's manager (not the English word)
+  assert.ok(opened(rep("a", { role: "desk", office: "Main", run: undefined })).startsWith(headOf({ role: "前台", office: "前台" })));
+  assert.ok(opened(rep("a", { run: undefined, officeId: "post", office: "LINE" })).startsWith(headOf({ role: "值班", office: "LINE" })));
+  assert.ok(opened(rep("a", { run: undefined })).startsWith(headOf({ role: "負責人" })));
+  assert.doesNotMatch(opened(rep("a", { run: undefined })), /lead/i);
+  // nothing said, nothing wrong
+  assert.equal(opened(rep("a")), `${headOf()}${BODY}<div class="report-none">結束了，沒有留下回報。</div></div>`);
+  assert.equal(NO_TEXT, "結束了，沒有留下回報。");
+  // not in the list any more
+  assert.equal(opened(null), `<div class="who-head plain report-open"><div class="meta">這則回報不在最近的清單裡了</div>${CLOSE_BTN}</div>`);
+  assert.equal(NOT_HERE, "這則回報不在最近的清單裡了");
+});
+
+test("opened: what went wrong is three sentences before the text; with no text, no line says it left none", () => {
+  const bad = '<div class="report-block bad" role="group" aria-label="出錯"><div class="h st bad">沒能派出去</div><div class="note bad">「Shop」沒有主管，排程交不出去。</div><div class="note">先替「Shop」雇一位主管，再手動執行一次。</div></div>';
+  assert.equal(opened(rep("a", { trouble: { kind: "not_given", officeLabel: "Shop", notGiven: { kind: "no-manager" } } })), `${headOf()}${BODY}${bad}</div>`);
+  const failed = opened(rep("a", { text: "做到一半", trouble: { kind: "failed", officeLabel: "Shop" } }));
+  assert.ok(failed.endsWith('<div class="report-block bad" role="group" aria-label="出錯"><div class="h st bad">執行失敗</div><div class="note bad">它沒做完、也沒說原因就結束了（沒有回報或逾時）。</div><div class="note">到設定的例行工作，可以按「立刻執行」再試一次。</div></div><div class="md"><p>做到一半</p></div></div>'));
+});
+
+test("opened: what it asks of the user is a part of its own, 待回覆 with ✓ 標示已回覆 or 已回覆 with 改回待回覆; on its way the button is off; why it was not taken is said under it", () => {
+  const part = (owed: boolean, off = false, why = "") => `<div class="report-block${owed ? " owed" : ""}" role="group" aria-label="${owed ? "待回覆" : "已回覆"}"><div class="h">${owed ? "待回覆" : "已回覆"}</div><div class="note">請回信給客人</div>`
+    + `<div class="line"><button type="button" class="btn sm${owed ? " primary" : ""}"${off ? ' disabled=""' : ""}>${owed ? "✓ 標示已回覆" : "改回待回覆"}</button></div>${why ? `<div class="report-why" role="alert">${why}</div>` : ""}</div>`;
+  const waits = rep("b", { needs: "請回信給客人", owed: true, text: "客人來信" }), done = { ...waits, owed: false };
+  assert.equal(opened(waits), `${headOf()}${BODY}${part(true)}<div class="md"><p>客人來信</p></div></div>`);
+  assert.equal(opened(done), `${headOf()}${BODY}${part(false)}<div class="md"><p>客人來信</p></div></div>`);
+  assert.ok(opened(waits, { busy: { "dealt:b": true } }).includes(part(true, true)));
+  assert.ok(opened(done, { busy: { "undo:b": true } }).includes(part(false, true)));
+  assert.ok(opened(waits, { busy: { "undo:b": true, "dealt:x": true } }).includes(part(true)), "another's, or the other button's, does not turn this one off");
+  const why = whyNot("dealt", 0);
+  assert.ok(opened(waits, { why: { key: "dealt:b", text: why } }).includes(part(true, false, why)));
+  assert.ok(opened(done, { why: { key: "undo:b", text: whyNot("undo", 500, "") } }).includes(part(false, false, "辦公室沒有收下（回了 500），沒有改回待回覆。可以再按一次。")));
+  assert.ok(!opened(waits, { why: { key: "all", text: why } }).includes('role="alert"'), "why something else was not done is not said here");
+  // the order: tags, what went wrong, what is asked, the text, the documents
+  const all = opened(rep("c", { tags: ["信箱"], trouble: { kind: "failed", officeLabel: "Shop" }, needs: "請看", owed: true, text: "內文", docs: [{ root: "~/docs", path: "Shop/a.md" }] }));
+  const at = ['class="report-tags"', 'aria-label="出錯"', 'aria-label="待回覆"', 'class="md"', 'class="doc-cards"'].map((x) => all.indexOf(x));
+  assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), at.join());
+  assert.match(all, /<button type="button" class="doc-card" aria-label="打開文件 a\.md">/);
+});
+
+test("opened: the awkward words are text, in what is asked and in the text; the only link is an address that begins with http, opened in a tab of its own", () => {
+  for (const s of SAMPLES) {
+    const markup = opened(rep("a", { needs: s, owed: true, text: s, tags: [s] }));
+    assert.doesNotMatch(markup, /<(b|script|a)[\s>/]/i, s.slice(0, 12));
+    assert.deepEqual(markup.match(/<img [^>]*>/g), ['<img src="blob:" alt="" draggable="false"/>'], "the face and no other picture");
+    const words = wordsOf(markup);
+    assert.ok(words.includes(s), `what is asked, to the letter: ${s.slice(0, 12)}`);
+    // The text is written out by md.js (a line end is a break, an empty line a paragraph's end): each line's words are there
+    // three times over, in what is asked, in the text and in the tag.
+    for (const l of s.split("\n").map((x) => x.trim()).filter(Boolean)) assert.equal(words.split(l).length - 1, 3, l.slice(0, 12));
+  }
+  // md.js makes a link of [words](address) only when the address begins with http: any other is left as written.
+  const linked = opened(rep("a", { text: "看 [說明](https://example.com/a?b=1) 和 [別的](javascript:void) 還有 [x](y)" }));
+  assert.ok(wordsOf(linked).includes("[別的](javascript:void) 還有 [x](y)"));
+  assert.deepEqual(linked.match(/<a [^>]*>/g), ['<a href="https://example.com/a?b=1" target="_blank" rel="noopener noreferrer">']);
+  assert.match(CSS, /\n\.report-block \.h \{[^}]*\} \.report-block \.note \{[^}]*white-space: pre-wrap; overflow-wrap: anywhere; \}/);
+  for (const rule of [/\.report-open \.btn \{ min-height: var\(--tap\); \}/, /\.report-block \.btn \{ min-height: var\(--tap\); \}/]) assert.match(CSS, rule);
 });

@@ -31,7 +31,7 @@ function everySecond(fn) {
  * How long ago, counted on in its own place: only this is drawn again, and only when what it says is another (5m, then 6m);
  * the line around it stays. `now`: the time it is said at where nothing counts (drawn to a string).
  */
-function Ago({ at, now }) {
+export function Ago({ at, now }) {
   const said = useSyncExternalStore(everySecond, () => since(at, Date.now()), () => since(at, now ?? Date.now()));
   return html`<span class="ro ago" data-at=${at}>${said}</span>`;
 }
@@ -100,14 +100,19 @@ const everyone = (board) => (board ? [...(board.desk ?? []), ...(board.offices ?
  * The part of the page: the list, of the reports the office gave (office.js reads the newest every few seconds and when
  * told of a change) and of what was done on them here (report-store.js). `office`: the office as read; `board`:
  * buildBoard()'s answer (null: not read); `now`: the time the lines' clocks start from. `store`: a test's own.
+ * `report`: the id of the report that is open (report.js); `on.report(r)` opens one; `on.reports()`: the office's reports
+ * are to be read again (something was marked here: the numbers the frame says are the office's own).
  */
-export function Reports({ office, board = null, now, store: given = null }) {
+export function Reports({ office, board = null, now, on: page = {}, report = null, store: given = null }) {
   const store = useMemo(() => given ?? storeOf(globalThis), [given]), snap = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   // The newest reports as read now, once the office has answered: before that there is no list, which is not an empty one.
   useEffect(() => { if (office?.lastOk) store.take({ reports: office.reports, more: office.more, unread: office.unread }); }, [office?.reports, office?.unread, office?.more, !!office?.lastOk]);
   const people = useMemo(() => new Map(everyone(board).map((m) => [m.id, m])), [board]);
-  const on = useMemo(() => ({ readAll: () => void store.readAll(), dealt: (r) => void store.dealt(r), more: () => void store.more() }), [store]);
+  const on = useMemo(() => {
+    const told = (ok) => { if (ok) page.reports?.(); };
+    return { open: page.report ? (r) => page.report(r) : undefined, readAll: () => void store.readAll().then(told), dealt: (r) => void store.dealt(r).then(told), more: () => void store.more() };
+  }, [store, page.report, page.reports]);
   // Until the store has taken a list (the first drawing, and one drawn to a string), the office's own is shown as it is.
   const first = useMemo(() => (office?.lastOk ? { list: listOf(office.reports, []), more: !!office.more, unread: office.unread ?? 0, busy: {}, why: null, ready: true } : null), [office?.reports, office?.unread, office?.more, !!office?.lastOk]);
-  return html`<${ReportsView} snap=${snap.ready ? snap : first} state=${office?.state ?? null} people=${people} on=${on} now=${now} />`;
+  return html`<${ReportsView} snap=${snap.ready ? snap : first} state=${office?.state ?? null} people=${people} current=${report} on=${on} now=${now} />`;
 }

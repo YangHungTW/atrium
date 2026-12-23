@@ -9,6 +9,7 @@ import { TwoBar } from "./two-bar.js";
 import { NotYet } from "./not-yet.js";
 import { Boundary } from "./boundary.js";
 import { PLATFORMS } from "../ui/people.js";
+import { Report } from "./report.js";
 
 /** The mark of the line to the hub: a light, and LIVE, 連線中…, how long ago, or 離線. */
 function Live({ office, now }) {
@@ -29,6 +30,10 @@ function Panel({ person, views, jump, mark, office, now, toNeed }) {
   const View = MOVED.includes("talk") ? views.talk : null, what = `${person.name} 的${View ? PARTS.talk : "面板"}`;
   return html`<${Boundary} key=${person.id} what=${what} at="board">${View ? html`<${View} person=${person} at="board" jump=${jump} mark=${mark} office=${office} now=${now} toNeed=${toNeed} />` : html`<div class="col-body"><${NotYet} what=${what} at="board" /></div>`}<//>`;
 }
+/** A report that is opened (report.js), in a boundary of its own: broken, it alone says so, with the way to close it. */
+function Opened({ id, office, board, on, now }) {
+  return html`<${Boundary} key=${id} what="這一則回報" at="reports"><${Report} id=${id} office=${office} board=${board} on=${on} now=${now} /><//>`;
+}
 /** The platforms' badges, named: beside 工作中's title. */
 const Legend = () => html`<div class="legend">${["claude", "agy", "pi"].map((pf) => html`<span key=${pf}><span class=${`pf pf-${pf}`}>${PLATFORMS[pf].mark}</span>${PLATFORMS[pf].name}</span>`)}</div>`;
 
@@ -38,15 +43,16 @@ const Legend = () => html`<div class="legend">${["claude", "agy", "pi"].map((pf)
  * `views`: the components of the parts written again, by tab. `board`: buildBoard()'s answer for the office (null: not read).
  * `person`: the person pressed on the floor (a member of the board), whose panel takes the middle; `on.person(m)`, `on.closePerson()`.
  * `on.retry()`: asked again after signing in (signed out, the page asks nothing by itself).
+ * `report`: the id of the report that is opened, in the same column as a person's panel (one of the two at a time); `on.report(r)`, `on.closeReport()`.
  * `on.jump({ employeeId, item })`: from a card to its message in another's conversation (true: their panel is opened); `mark`: { who, item }, what was come to so.
  */
-export function Shell({ tab, at, wide, phone, office, board = null, person = null, mark = null, now, two, on, views = {} }) {
+export function Shell({ tab, at, wide, phone, office, board = null, person = null, report = null, mark = null, now, two, on, views = {} }) {
   const shown = shownTab(tab, wide), place = shown === tab && at ? at : shown;
-  const given = { office, board, now, phone, on, hash: at };
+  const given = { office, board, now, phone, on, hash: at, report }, opened = !person && report && MOVED.includes("reports") ? report : null, over = (person || opened) && !wide;
   return html`<div class="page">
     <${TwoBar} two=${two} on=${on} at=${place} />
     <div class="app" data-tab=${shown}>
-      <div class=${`scrim${person && !wide ? " open" : ""}`} onClick=${on.closePerson}></div>
+      <div class=${`scrim${over ? " open" : ""}`} onClick=${person ? on.closePerson : on.closeReport}></div>
       <header class="phead">
         <img class="mark" src="/icon.svg" alt="" width="28" height="28" /><h1>Atrium</h1>
         <${Live} office=${office} now=${now} /><span class="pcounts"><${Working} board=${board} /><${Waiting} office=${office} /></span>
@@ -59,9 +65,10 @@ export function Shell({ tab, at, wide, phone, office, board = null, person = nul
         ${office.error && !office.signIn ? html`<div class="banner" style=${{ margin: "12px" }}>${office.error}：連上後會自己更新。</div>` : null}
         <div class="col-body"><${Part} key=${shown} name=${shown} at=${place} views=${views} ...${given} /></div>
       </section>
-      <section class=${`col focus${person && !wide ? " open" : ""}`} aria-label="詳情">
+      <section class=${`col focus${over ? " open" : ""}`} aria-label="詳情">
         ${person ? html`<div class="who-head plain"><div class="nm"><span>${person.name}</span></div><button type="button" class="btn sm" onClick=${on.closePerson}>關閉</button></div>
           <${Panel} person=${person} views=${views} jump=${on.jump} mark=${mark && mark.who === person.id ? mark : null} office=${office} now=${now} toNeed=${on.toNeed} />`
+        : opened ? html`<${Opened} id=${opened} office=${office} board=${board} on=${on} now=${now} />`
         : wide ? html`<div class="who-head plain"><div class="nm"><span>前台</span></div><div class="meta">你和前台、各負責人</div></div>
           <div class="col-body"><${Part} name="chat" at="chat" views=${views} ...${given} /></div>` : null}
       </section>
