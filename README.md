@@ -378,7 +378,10 @@ The office's page is being written again in React, a part at a time, beside the 
   to the office at a time: it is closed when the view changes, when another person is opened and
   when the panel is closed. When the line ends (the office closed the terminal, has none to open,
   refused the browser or cannot be reached) the row says 終端機關了 and nothing connects again by
-  itself; 重新連線 does. Under the terminal is a row of keys named 終端機按鍵: the old page's
+  itself; 重新連線 does. A line that ended before it was ever live also says why under the row
+  (這個人沒有終端機可以看, not signed in with 去登入, 連不到辦公室, 這個人已經不在辦公室了): the
+  office does not say why on that line, so the page asks `GET /api/screen/<id>` once, never
+  again by itself. A line the office closed after it was live says 終端機關了 alone. Under the terminal is a row of keys named 終端機按鍵: the old page's
   nine, then Shift+Tab, Ctrl and Alt. Ctrl and Alt send nothing themselves: pressed, they are
   locked (`aria-pressed`, with a ● beside the name) for what is typed or pressed next, and let go
   by it or by a second press.

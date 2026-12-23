@@ -465,6 +465,7 @@ dialog.sent-look .btn { min-height: var(--tap); }
 .person-tools-set { display: inline-flex; gap: 4px; } .person-tools .btn[aria-pressed="true"] { border-color: var(--work); color: var(--text); background: var(--card2); }
 .person-tools ~ .talk-box[hidden] { display: none; }
 .person-tools-why { padding: 8px 18px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line); flex: none; }
+.person-tools-why a { color: var(--text); font-weight: 600; margin-left: 6px; display: inline-flex; align-items: center; min-height: var(--tap); }
 @media (max-width: 760px) {
   .person-tools { padding: 8px 12px; justify-content: flex-end; } .person-tools .btn { min-height: var(--tap); min-width: var(--tap); }
   /* A phone: what the row says of the view is a line of its own, whole (it may wrap), over the buttons; saying nothing (the conversation), it takes no line. */

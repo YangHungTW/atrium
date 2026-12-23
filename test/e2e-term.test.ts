@@ -304,6 +304,8 @@ test("/app2, a live terminal (390, 1024, 1440): what is typed reaches the office
           await again.waitFor();
           await frames(page);
           assert.deepEqual(await lines(), { made: 4, open: 0 }, "closed by the office: not connected again by itself");
+          // It was live when the office closed it: nothing is asked of why, and no reason is said under the row.
+          assert.equal(await focus.locator(".person-tools-why").count(), 0, "closed by the office: 終端機關了 alone");
           assert.equal(await on.count(), 0);
           if (phone) assert.ok((await again.boundingBox())!.height >= 44);
           await again.click();
@@ -939,16 +941,38 @@ test("/app2, someone who has no terminal (390 and 1440): the live view says 終�
           assert.equal(await term.getByRole("alert").count(), 0, "said where the screen would be, not as something gone wrong");
           assert.equal(await views.getByText("終端機・唯讀", { exact: true }).count(), 1);
           // Live: the office has no terminal to open, so the line ends at once: 終端機關了, with 重新連線, and it is not tried again by itself.
+          const asked: string[] = [], whyLine = focus.locator(".person-tools-why");
+          page.on("request", (q: any) => { if (new URL(q.url()).pathname === `/api/screen/${sora.id}`) asked.push(q.method()); });
           await pick("即時").click();
           await views.getByText("終端機關了", { exact: true }).waitFor();
           const again = pick("重新連線");
           await again.waitFor();
+          // Why, under the row: the office is asked once (what the terminal only read asks) and its answer said in the same words.
+          await whyLine.getByText("這個人沒有終端機可以看", { exact: true }).waitFor();
+          assert.equal(await whyLine.count(), 1);
+          assert.equal(await whyLine.getByRole("link").count(), 0);
+          assert.deepEqual(asked, ["GET"], "asked once why");
           const made = (await lines()).made;
           await hiredShows(page, () => o.hub.hire({ platform: "claude", role: "worker", name: `N${width}`, office: shop.id, cwd: o.shop }));
           assert.deepEqual(await lines(), { made, open: 0 }, "not tried again by itself");
+          await page.waitForTimeout(3_000);
+          assert.deepEqual(asked, ["GET"], "why is not asked again by itself (a reading every 2.5 s would have been by now)");
           await again.click();
           await soon(async () => (await lines()).made === made + 1 && (await lines()).open === 0, "asked once more when told to, and ended again");
           await views.getByText("終端機關了", { exact: true }).waitFor();
+          await soon(async () => asked.length === 2, () => `each end asks why once: ${asked.length}`);
+          await whyLine.getByText("這個人沒有終端機可以看", { exact: true }).waitFor();
+          {
+            const at = (await whyLine.boundingBox())!;
+            assert.ok(at.x >= 0 && at.x + at.width <= width && at.y >= 0 && at.y + at.height <= height, `why is on the screen: ${JSON.stringify(at)}`);
+            assert.equal(await whyLine.evaluate((e: HTMLElement) => e.scrollWidth > e.clientWidth), false, "whole");
+          }
+          // The conversation, and the terminal only read: no such line there.
+          await pick("唯讀").click();
+          await views.getByText("終端機・唯讀", { exact: true }).waitFor();
+          assert.equal(await whyLine.count(), 0);
+          await pick("即時").click();
+          await whyLine.getByText("這個人沒有終端機可以看", { exact: true }).waitFor();
           assert.equal(await focus.getByRole("group", { name: "終端機按鍵" }).getByRole("button").count(), 12, "the keys are there, and send nothing without a line");
           assert.ok(await noSideways(page));
           if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g10-none-${width}.png` });
@@ -1005,10 +1029,21 @@ test("/app2, the office goes out of reach while a terminal is open: the read one
       await lf.getByRole("button", { name: "重新連線", exact: true }).waitFor();
       assert.equal(await menu.count(), 1, "what it printed stays");
       assert.deepEqual(await live.lines(), { made: 1, open: 0 });
+      // It was live before it ended: no reason is asked for and none is said.
+      const lwhy = lf.locator(".person-tools-why"), asked: string[] = [];
+      live.page.on("request", (q: any) => { if (new URL(q.url()).pathname.startsWith("/api/screen/")) asked.push(q.url()); });
+      await frames(live.page);
+      assert.equal(await lwhy.count(), 0);
       // Asked to connect again while the office is still away: one more try, ended again, said the same; nothing breaks.
       await lf.getByRole("button", { name: "重新連線", exact: true }).click();
       await soon(async () => { const l = await live.lines(); return l.made === 2 && l.open === 0; }, "one more try, which ends");
       await lf.getByRole("group", { name: "檢視" }).getByText("終端機關了", { exact: true }).waitFor();
+      // This try ended before it was live: why is asked once, cannot be, and that is said.
+      await lwhy.getByText("連不到辦公室", { exact: true }).waitFor();
+      assert.equal(asked.length, 1, "asked once why");
+      await live.page.waitForTimeout(3_000);
+      assert.equal(asked.length, 1, "and not again by itself");
+      assert.deepEqual(await live.lines(), { made: 2, open: 0 }, "no line made by itself");
       if (process.env.ATRIUM_SHOT) await live.page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g10-unreachable-live-1440.png` });
       assert.deepEqual(ofProgram(read.errors), []);
       assert.deepEqual(ofProgram(live.errors), []);
@@ -1046,6 +1081,19 @@ test("/app2, the browser is signed out while a terminal is open (1440): the read
       await views.getByText("終端機關了", { exact: true }).waitFor();
       await focus.getByRole("button", { name: "重新連線", exact: true }).waitFor();
       assert.deepEqual(await lines(), { made: made + 1, open: 0 });
+      // Why: this browser is not signed in, with the way to sign in. Said once on the page: under the row, or (once the page itself
+      // has been refused) over the floor, where the page says it of the whole office.
+      const whyLine = focus.locator(".person-tools-why"), whole = page.getByText("這個瀏覽器還沒有登入，讀不到辦公室。");
+      await whyLine.or(whole).first().waitFor();
+      await frames(page);
+      const said = [await whyLine.count(), await whole.count()];
+      t.diagnostic(`signed out, live: under the row ${said[0]}, of the whole office ${said[1]}`);
+      assert.equal(said[0] + said[1], 1, "that the terminal is not there for want of signing in is said in one place");
+      if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/x9-signed-out-1440.png` });
+      if (said[0]) {
+        assert.equal(await whyLine.textContent(), "這個瀏覽器還沒有登入，讀不到終端機。去登入");
+        assert.equal(await whyLine.getByRole("link", { name: "去登入" }).getAttribute("href"), "/login?next=%2Fapp2");
+      }
       assert.deepEqual(ofProgram(errors), [], "nothing of the page's program failed");
       if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g10-signed-out-1440.png` });
       // Signed in again (the same session put back): 再試一次 reads, and what the terminal says now is drawn.
@@ -1056,6 +1104,18 @@ test("/app2, the browser is signed out while a terminal is open (1440): the read
       await banner.getByRole("button", { name: "再試一次" }).click();
       await term.getByText("登入之後才有的一行").waitFor();
       assert.equal(await term.getByRole("alert").count(), 0);
+      assert.deepEqual(ofProgram(errors), []);
+      // Signed out again, live tried, and then 重整 (the page loaded again, and refused): the page says it of the whole office with
+      // the way to sign in; no panel is open then, so the line under the row is not there too.
+      await ctx.clearCookies();
+      await focus.getByRole("button", { name: "即時", exact: true }).click();
+      await whyLine.getByText("這個瀏覽器還沒有登入，讀不到終端機。").waitFor();
+      await page.getByTitle("重新整理", { exact: true }).click();
+      await whole.waitFor();
+      await frames(page);
+      assert.equal(await whyLine.count(), 0, "said once: by the page, of the whole office");
+      if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/x9-signed-out-whole-1440.png` });
+      assert.equal(await views.count(), 0, "no panel is open on a page loaded again");
       assert.deepEqual(ofProgram(errors), []);
     } finally { await ctx.close(); }
   } finally { await o.close(); }

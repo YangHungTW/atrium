@@ -1,7 +1,7 @@
 // The page's frame, drawn from what it is given and nothing else (a test draws it in node): the row
 // above, the bar at the side, the three columns (wide) or the one column with tabs (a phone), each part
 // in a boundary of its own. A part written again is named in `views`; every other says it is not yet.
-import { html, useMemo, useState } from "./lib.js";
+import { html, useEffect, useMemo, useState } from "./lib.js";
 import { TITLES, MOVED, PARTS, shownTab, liveText, countOf } from "./place.js";
 import { Icon } from "./icon.js";
 import { SideBar, TabBar } from "./nav.js";
@@ -56,20 +56,27 @@ function Screen({ person, office, raw }) {
  * office at a time. 重新連線 puts it on the page anew.
  */
 function PersonPanel({ person, panel, views, on, mark, office, board, now }) {
-  const [line, setLine] = useState("connecting"), [again, setAgain] = useState(0), termOn = useMemo(() => ({ state: setLine, failed: (why) => panel.failed?.(why) }), [panel.failed]);
+  const [line, setLine] = useState("connecting"), [again, setAgain] = useState(0), [ended, setEnded] = useState(null);
+  // Why the live line ended before it was live (term.js whyEnded) is said under the row while it is ended, and forgotten with the next try.
+  const termOn = useMemo(() => ({ state: (s) => { setLine(s); if (s !== "ended") setEnded(null); }, why: setEnded, failed: (why) => panel.failed?.(why) }), [panel.failed]);
   const View = MOVED.includes("talk") ? views.talk : null, lives = panel.view === "live" && !!View, reads = panel.view === "read" && !!View, fresh = MOVED.includes("fresh") && MOVED.includes("reports") ? freshOf(office.reports).get(person.id) ?? 0 : 0;
+  // Another view, or another person: what was said of a line that is no longer there is forgotten, so the next one begins with nothing said.
+  useEffect(() => { if (!lives) { setLine("connecting"); setEnded(null); } }, [lives, person.id]);
+  // Not signed in is said once: where the page says it already (over the floor, with the way to sign in), not here too.
+  const why = lives && line === "ended" && ended && !(ended.signIn && office.signIn) ? ended : null;
   const pick = (is, label, press) => html`<button type="button" class="btn sm" aria-pressed=${is ? "true" : "false"} onClick=${press}>${label}</button>`;
   return html`<${Boundary} key=${`head ${person.id}`} what=${`${person.name} 的面板`} at="board">
       <${PersonHead} m=${person} state=${office.state} board=${board} needs=${office.needs} questions=${office.state?.questions} fresh=${fresh} now=${now} on=${{ say: panel.say, close: on.closePerson }} />
     <//>
     <div class="person-tools" role="group" aria-label=${VIEWS}>
       <span class="person-tools-now" role=${lives ? "status" : null}>${lives ? termState(line) : reads ? READ_NOW : TALK_NOW}</span>
-      ${lives && line === "ended" ? html`<button type="button" class="btn sm" onClick=${() => { setLine("connecting"); setAgain((n) => n + 1); }}>${AGAIN}</button>` : null}
+      ${lives && line === "ended" ? html`<button type="button" class="btn sm" onClick=${() => { setLine("connecting"); setEnded(null); setAgain((n) => n + 1); }}>${AGAIN}</button>` : null}
       ${reads ? html`<span class="person-tools-set" role="group" aria-label=${READ_NOW}>${pick(!panel.raw, TIDY, () => panel.setRaw(false))}${pick(panel.raw, RAW, () => panel.setRaw(true))}</span>` : null}
       ${(lives || reads) && panel.canLive ? html`<span class="person-tools-set" role="group" aria-label=${TERMINAL}>${pick(lives, LIVE_VIEW, () => panel.setView("live"))}${pick(reads, READ_VIEW, () => panel.setView("read"))}</span>` : null}
       <span class="person-tools-set">${pick(!reads && !lives, TALK, () => panel.setView("talk"))}${pick(reads || lives, TERMINAL, () => { if (!reads && !lives) panel.term(); })}</span>
     </div>
     ${reads && panel.why ? html`<div class="person-tools-why" role="status">${notLive(panel.why)}</div>` : null}
+    ${why ? html`<div class="person-tools-why" role="status">${why.why}${why.signIn ? html`<a href="/login?next=%2Fapp2">去登入</a>` : null}</div>` : null}
     <${Boundary} key=${person.id} what=${`${person.name} 的${PARTS.talk}`} at="board">
       ${View ? html`<${View} person=${person} at="board" jump=${on.jump} mark=${mark && mark.who === person.id ? mark : null} office=${office} now=${now} toNeed=${on.toNeed} toTerminal=${panel.terminal}
         screen=${reads ? html`<${Boundary} key=${`screen ${person.id}`} what=${`${person.name} 的${TERMINAL}`} at="board"><${Screen} person=${person} office=${office} raw=${panel.raw} /><//>`

@@ -5,12 +5,31 @@
 import { html, useEffect, useRef, useState } from "./lib.js";
 import { packed, withLocks } from "./term-model.js";
 import { TermKeys, KEYS_ROW } from "./term-keys.js";
+import { NO_TERMINAL, GONE, NOT_SIGNED, noneWhy } from "./screen-store.js";
 
 /** The box's name and the keys' (what a person, or a screen reader, is told), and what is said when the emulator did not load. */
 export const LIVE = "即時終端機", NO_PROGRAM = "終端機的程式沒有載到";
 export { KEYS_ROW };
 /** How long what is typed is gathered before it is sent (ms): a paste is one message and not hundreds. */
 export const GATHER = 8;
+/** Said when the office could not be asked why, and when it answered something else than a screen or its reason. */
+export const NO_OFFICE = "連不到辦公室", saidStatus = (status) => `Atrium 回了 ${status}`;
+/**
+ * Why a line to someone's terminal ended before the office said anything on it: the office does not say on that line (a browser is
+ * told only that it failed), so the reading of their screen is asked once (GET /api/screen/<id>, what the terminal that is only read
+ * asks) and its answer said in the same words (screen-store.js). { why, signIn } (signIn: the way to sign in goes with it), or null
+ * where the screen can be read, and so nothing is known of why. Asked once: never again by itself.
+ */
+export async function whyEnded(win, id) {
+  try {
+    const r = await win.fetch(`/api/screen/${encodeURIComponent(id)}`);
+    if (r.status === 401) return { why: NOT_SIGNED, signIn: true };
+    if (r.status === 404) return { why: GONE, signIn: false };
+    if (!r.ok) return { why: saidStatus(r.status), signIn: false };
+    const s = await r.json();
+    return typeof s?.text === "string" ? null : { why: noneWhy(s?.none), signIn: false };
+  } catch { return { why: NO_OFFICE, signIn: false }; }
+}
 const FILES = { css: "/vendor/xterm/xterm.css", scripts: ["/vendor/xterm/xterm.js", "/vendor/xterm/addon-fit.js"] };
 const FONT = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 
@@ -47,7 +66,8 @@ export function loadXterm(win = globalThis) {
  * another view, the panel closed): one line to the office at a time. Drawn again, it is the same box with the same
  * terminal in it. `on.state(state)`: "connecting", "on", "ended" (term-model.js says them). It does not connect again by
  * itself, since each try would put another viewer on the terminal: the row above has 重新連線, which puts this on the
- * page anew. `on.failed(why)`: the emulator did not load, said in the user's words.
+ * page anew. `on.failed(why)`: the emulator did not load, said in the user's words. `on.why(said)`: the line ended before the
+ * office said anything on it, and why (whyEnded), told once after "ended"; a line the office closed after it was live is told no why.
  * Under it the row of keys (term-keys.js). What is typed, or sent by a key, while Ctrl or Alt is locked there is changed by the lock
  * and lets it go (term-model.js withLocks).
  */
@@ -80,10 +100,17 @@ export function Term({ id, on = {} }) {
       t.watch = new win.ResizeObserver(() => { try { fit.fit(); } catch {} });
       t.watch.observe(host.current);
       const es = (t.es = new win.EventSource(`/api/term/${encodeURIComponent(id)}?${new URLSearchParams({ cols: term.cols, rows: term.rows })}`));
-      es.addEventListener("stream", (e) => { t.stream = e.data; term.reset(); tell.current.state?.("on"); });
+      es.addEventListener("stream", (e) => { t.stream = e.data; t.heard = true; term.reset(); tell.current.state?.("on"); });
       es.onmessage = (e) => term.write(Uint8Array.from(atob(e.data), (c) => c.charCodeAt(0)));
       // No retrying by itself: each try would put another viewer on the terminal.
-      const over = () => { es.close(); if (gone) return; t.stream = null; term.blur(); tell.current.state?.("ended"); };
+      const over = () => {
+        es.close();
+        if (gone || t.over) return;
+        t.over = true;
+        const heard = t.heard;
+        t.stream = null; term.blur(); tell.current.state?.("ended");
+        if (!heard) void whyEnded(win, id).then((said) => { if (!gone && said) tell.current.why?.(said); });
+      };
       es.addEventListener("end", over);
       es.onerror = over;
       term.focus();

@@ -767,3 +767,17 @@ test("正在做: the last three lines of their terminal since they were last spo
   assert.ok(from > 0 && from < CSS.indexOf("/* 回報 (reports.js)") && mine.length > 100);
   for (const rule of mine.split("\n").filter((l: string) => /\{/.test(l) && !/^@media|^\/\*/.test(l))) for (const sel of rule.split(/\}\s*/).filter(Boolean)) assert.match(sel.trim(), /^\.talk-doing/, sel);
 });
+
+test("why a live line ended before it was live: the reading of their screen asked once and its answer said in the words of the terminal only read; nothing known where the screen can be read; in the panel it is a line under the row, with the way to sign in when that is why", async () => {
+  const { whyEnded, NO_OFFICE } = await import("../src/hub/web/term.js");
+  const ask = async (answer: { status: number; body?: object } | Error) => { const win = fakeWin(() => answer), said = await whyEnded(win, "so ra"); assert.deepEqual(win.asked, ["/api/screen/so%20ra"], "asked once, by the person's id"); assert.equal(win.timers.length, 0, "and never again by itself"); return said; };
+  assert.deepEqual(await ask({ status: 200, body: { none: "this agent has no terminal to show" } }), { why: "這個人沒有終端機可以看", signIn: false });
+  assert.deepEqual(await ask({ status: 401 }), { why: "這個瀏覽器還沒有登入，讀不到終端機。", signIn: true });
+  assert.deepEqual(await ask({ status: 404 }), { why: "這個人已經不在辦公室了", signIn: false });
+  assert.deepEqual(await ask(new Error("fetch failed")), { why: "連不到辦公室", signIn: false });
+  assert.equal(NO_OFFICE, "連不到辦公室");
+  assert.deepEqual(await ask({ status: 500 }), { why: "Atrium 回了 500", signIn: false });
+  assert.deepEqual(await ask({ status: 200, body: { none: "<b>壞掉</b>" } }), { why: "讀不到終端機：<b>壞掉</b>", signIn: false }, "another reason, as it is");
+  assert.deepEqual(await ask({ status: 200, body: {} }), { why: "讀不到終端機", signIn: false });
+  assert.equal(await ask({ status: 200, body: { text: "$ ls" } }), null, "the screen can be read: nothing is known of why");
+});
