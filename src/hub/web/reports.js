@@ -5,7 +5,7 @@
 // What a line says is report-model.js's rowOf(); what was done on the list is report-store.js's. Here it is only
 // drawn: every word of a report is text, and nothing of it is read as markup. A line is drawn again only when what
 // it shows changed (drawnOf); how long ago it was is said by a part of its own, which counts on without the line.
-import { html, memo, useEffect, useMemo, useSyncExternalStore } from "./lib.js";
+import { html, memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "./lib.js";
 import { Face } from "./person.js";
 import { listOf, partsOf, rowOf, drawnOf, since } from "./report-model.js";
 import { keyOf, storeOf } from "./report-store.js";
@@ -73,14 +73,15 @@ export const reportProps = (r, { people, states, state, current, on, now } = {})
  * `on.open(r)`, `on.readAll()`, `on.dealt(r)`, `on.more()`: what is pressed. `now`: the time the lines' clocks start from.
  * What is on its way cannot be pressed again. Why the office did not take something is said beside what was pressed
  * (role=alert): under the head for 全部已讀, in its own line of 待回覆 for ✓ 標示已回覆, under 更早的回報 for that.
+ * `at`: a ref the list's own element is put in.
  */
-export function ReportsView({ snap, state, people, states, current = null, on = {}, now }) {
+export function ReportsView({ snap, state, people, states, current = null, on = {}, now, at = null }) {
   const list = snap?.list ?? [], busy = snap?.busy ?? {}, why = snap?.why ?? null;
   if (!snap?.ready) return null;
   const { owed, rest } = partsOf(list), whyAt = (key) => (why?.key === key ? html`<div class="report-why" role="alert">${why.text}</div>` : null);
   const inLine = why && owed.some((r) => keyOf("dealt", r) === why.key);
   const row = (r) => html`<${ReportRow} key=${r.id} ...${reportProps(r, { people, states, state, current, on, now })} />`;
-  return html`<div class="reports">
+  return html`<div class="reports" ref=${at}>
     <div class="sec report-head"><span>${TITLE}</span>${snap.unread ? html`<span class="report-new">${newText(snap.unread)}</span><button type="button" class="btn sm report-all" disabled=${!!busy.all} onClick=${on.readAll ?? null}>${READ_ALL}</button>` : null}</div>
     ${why && why.key !== "more" && !inLine ? html`<div class="report-why" role="alert">${why.text}</div>` : null}
     ${owed.length ? html`<section class="report-owed" aria-label=${OWED}>
@@ -92,6 +93,32 @@ export function ReportsView({ snap, state, people, states, current = null, on = 
     ${snap.more ? html`<button type="button" class="btn report-more" disabled=${!!busy.more} onClick=${on.more ?? null}>${EARLIER}</button>` : null}
     ${why?.key === "more" ? html`<div class="report-why" role="alert">${NO_EARLIER}：${why.text}</div>` : null}
   </div>`;
+}
+
+/** What the list scrolls in: the nearest part around it that scrolls by itself (the right column, a phone's tab). */
+function scrollerOf(el) {
+  for (let x = el?.parentElement; x; x = x.parentElement) { const o = getComputedStyle(x).overflowY; if ((o === "auto" || o === "scroll") && x.scrollHeight > x.clientHeight) return x; }
+  return null;
+}
+/**
+ * Where the reader is in the list, before it is drawn again: the first line in sight (of those after 待回覆: one marked answered
+ * there goes to its own place, and is not followed) and how far it is from the top of what the list scrolls in. Null while the
+ * head of the list is in sight: the reader is at its top, where what comes new is to be seen.
+ */
+export function placeOf(root) {
+  const frame = scrollerOf(root);
+  if (!frame) return null;
+  const top = frame.getBoundingClientRect().top;
+  if (root.getBoundingClientRect().top >= top - 1) return null;
+  for (const row of root.querySelectorAll(":scope > button[data-id]")) { const r = row.getBoundingClientRect(); if (r.bottom > top) return { frame, id: row.dataset.id, at: r.top - top }; }
+  return null;
+}
+/** Puts the reader back there once the list is drawn again: that line is where it was, whatever came over it or went. Not left to the browser (Safari keeps no place). */
+export function putBack(root, place) {
+  const row = place && [...root.querySelectorAll(":scope > button[data-id]")].find((b) => b.dataset.id === place.id);
+  if (!row) return;
+  const moved = row.getBoundingClientRect().top - place.frame.getBoundingClientRect().top - place.at;
+  if (Math.abs(moved) >= 0.5) place.frame.scrollTop += moved;
 }
 
 const everyone = (board) => (board ? [...(board.desk ?? []), ...(board.offices ?? []).flatMap((c) => c.members ?? []), ...(board.quiet ?? []).flatMap((c) => c.members ?? [])] : []);
@@ -106,7 +133,12 @@ const everyone = (board) => (board ? [...(board.desk ?? []), ...(board.offices ?
 export function Reports({ office, board = null, now, on: page = {}, report = null, store: given = null }) {
   const store = useMemo(() => given ?? storeOf(globalThis), [given]), snap = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   // The newest reports as read now, once the office has answered: before that there is no list, which is not an empty one.
-  useEffect(() => { if (office?.lastOk) store.take({ reports: office.reports, more: office.more, unread: office.unread }); }, [office?.reports, office?.unread, office?.more, !!office?.lastOk]);
+  // While the reader is down the list, the reports that newer ones push out of the newest thirty are kept: the list grows over the reader, and the line read stays.
+  const root = useRef(null), place = useRef(null), drawn = useRef(null);
+  useEffect(() => { if (office?.lastOk) store.take({ reports: office.reports, more: office.more, unread: office.unread }, { keep: !!(root.current && placeOf(root.current)) }); }, [office?.reports, office?.unread, office?.more, !!office?.lastOk]);
+  // The list is other than the one on the page: where the reader is in that one is taken before this is drawn, and given back after.
+  if (root.current && snap !== drawn.current) place.current = placeOf(root.current);
+  useLayoutEffect(() => { drawn.current = snap; if (root.current && place.current) putBack(root.current, place.current); place.current = null; });
   const people = useMemo(() => new Map(everyone(board).map((m) => [m.id, m])), [board]);
   const on = useMemo(() => {
     const told = (ok) => { if (ok) page.reports?.(); };
@@ -114,5 +146,5 @@ export function Reports({ office, board = null, now, on: page = {}, report = nul
   }, [store, page.report, page.reports]);
   // Until the store has taken a list (the first drawing, and one drawn to a string), the office's own is shown as it is.
   const first = useMemo(() => (office?.lastOk ? { list: listOf(office.reports, []), more: !!office.more, unread: office.unread ?? 0, busy: {}, why: null, ready: true } : null), [office?.reports, office?.unread, office?.more, !!office?.lastOk]);
-  return html`<${ReportsView} snap=${snap.ready ? snap : first} state=${office?.state ?? null} people=${people} current=${report} on=${on} now=${now} />`;
+  return html`<${ReportsView} snap=${snap.ready ? snap : first} state=${office?.state ?? null} people=${people} current=${report} on=${on} now=${now} at=${root} />`;
 }

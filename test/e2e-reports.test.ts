@@ -314,6 +314,105 @@ test("/app2 更早的回報, then new reports (1440 and 390): with no earlier pa
   } finally { await o.close(); }
 });
 
+for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]] as const) {
+  test(`/app2 回報, where the reader is (${width}×${height}): thirty reports, the reader in the middle of the list, and at its end: a report comes and the line read is where it was (2px); at the top the new one is in sight; the same in a browser that keeps no place by itself (overflow-anchor off); a report opened, one marked answered, 全部已讀: the line read does not jump`, async (t) => {
+    if (!here(t)) return;
+    const b = await browser(t);
+    if (!b) return;
+    const { o, runs } = await start();
+    try {
+      for (let i = 1; i <= 29; i++) { await runs(`第 ${i} 次巡檢的內文`, { summary: `第 ${i} 次巡檢` }); await new Promise((r) => setTimeout(r, 3)); }
+      let n = 0;
+      for (const anchoring of [true, false]) {
+        await t.test(anchoring ? "as the browser is" : "overflow-anchor off, as in Safari", async () => {
+          const { ctx, page, errors } = await open(b, o, width, height, phone);
+          try {
+            if (!anchoring) await page.addStyleTag({ content: "* { overflow-anchor: none !important; }" });
+            const list = listOf(page, phone), rows = list.locator("button[data-id]");
+            await soon(async () => (await rows.count()) === 30, "thirty lines");
+            /** What the list scrolls in, as the page finds it; then: where a line is in it, and the reader put so that a line is `at` px under its top (or at the list's end, or its top). */
+            const inFrame = (what: string, id = "", at = 0) => rows.first().evaluate((el: HTMLElement, [what, id, at]: [string, string, number]) => {
+              const root = el.closest(".reports")!;
+              let frame: HTMLElement | null = null;
+              for (let x = root.parentElement; x; x = x.parentElement) { const o = getComputedStyle(x).overflowY; if ((o === "auto" || o === "scroll") && x.scrollHeight > x.clientHeight) { frame = x; break; } }
+              if (!frame) return null;
+              const top = frame.getBoundingClientRect().top, row = id ? root.querySelector<HTMLElement>(`button[data-id="${id}"]`) : null;
+              if (what === "put") frame.scrollTop += row!.getBoundingClientRect().top - top - at;
+              if (what === "end") frame.scrollTop = frame.scrollHeight;
+              if (what === "top") frame.scrollTop = 0;
+              if (what === "first") { for (const r of root.querySelectorAll<HTMLElement>(":scope > button[data-id]")) if (r.getBoundingClientRect().top >= top) return r.dataset.id!; return null; }
+              return { at: row ? row.getBoundingClientRect().top - top : NaN, scrolled: frame.scrollTop, room: frame.scrollHeight - frame.clientHeight, high: frame.clientHeight, anchor: getComputedStyle(frame).overflowAnchor };
+            }, [what, id, at] as [string, string, number]) as Promise<any>;
+            const comes = async (card: object = {}) => { const words = `後來的第 ${width}-${++n} 則`; await runs(`${words}的內文`, { summary: words, ...card }); await line(page, phone, words).first().waitFor({ state: "attached" }); await frames(page); return words; };
+            const idAt = (i: number) => rows.nth(i).getAttribute("data-id") as Promise<string>;
+            const stays = async (id: string, was: number, what: string) => { const now = (await inFrame("where", id)).at; assert.ok(Math.abs(now - was) < 2, `${what}: the line read moved ${now - was}px`); };
+            assert.equal((await inFrame("where")).anchor, anchoring ? "auto" : "none");
+
+            // 1. In the middle: the fifteenth line 60px under the top of what the list scrolls in. A report comes over it.
+            const mid = await idAt(14);
+            await inFrame("put", mid, 60); await frames(page);
+            let was = await inFrame("where", mid);
+            assert.ok(was.scrolled > 100 && was.room - was.scrolled > 100, `in the middle: ${JSON.stringify(was)}`);
+            assert.ok(Math.abs(was.at - 60) < 2);
+            await comes();
+            await stays(mid, was.at, "in the middle");
+            if (SHOTS) await page.screenshot({ path: join(SHOTS, `x6-middle-${width}-${anchoring ? "on" : "off"}.png`) });
+
+            // 2. At the end: the first line wholly in sight there. A report comes: that line is where it was, and so the reader is not at the end any more by one line.
+            await inFrame("end"); await frames(page);
+            const low = (await inFrame("first")) as string;
+            was = await inFrame("where", low);
+            assert.ok(was.room - was.scrolled < 2, "at the end");
+            await comes();
+            await stays(low, was.at, "at the end");
+            assert.equal(await rows.count() > 30, true, "the lines pushed out of the newest thirty are kept while the reader is down the list");
+
+            // 3. At the top: the new one is in sight.
+            await inFrame("top"); await frames(page);
+            const words = await comes();
+            const at = (await line(page, phone, words).first().boundingBox())!;
+            assert.ok(at.y >= 0 && at.y + at.height <= height, `the new one is in sight: ${JSON.stringify(at)}`);
+
+            if (!anchoring) {
+              // 4. The reader in the middle again. A report opened (wide: beside the list; a phone: over it, then closed): the line read is where it was.
+              const read = await idAt(16);
+              await inFrame("put", read, 60); await frames(page);
+              was = await inFrame("where", read);
+              const other = list.locator(`button[data-id="${await idAt(18)}"]`);
+              await (phone ? other.tap() : other.click());
+              await openedOf(page).waitFor();
+              if (phone) { await closeBtn(page).tap(); await openedOf(page).waitFor({ state: "detached" }); }
+              await frames(page);
+              await stays(read, was.at, "a report opened");
+              // 全部已讀 (pressed where it is, without going to it): the dots go, and the head with them; the line read stays.
+              was = await inFrame("where", read);
+              assert.ok(await unreadDots(page, phone).count() > 0);
+              await allRead(page, phone).evaluate((el: HTMLElement) => el.click());
+              await soon(async () => (await unreadDots(page, phone).count()) === 0, "all read");
+              await frames(page);
+              await stays(read, was.at, "全部已讀");
+              // One that asks something comes (待回覆 gets longer, over the reader), and is marked answered (it goes to its own place): the line read stays both times.
+              was = await inFrame("where", read);
+              const asks = await comes({ needs: "請回覆" });
+              await stays(read, was.at, "one came into 待回覆");
+              was = await inFrame("where", read);
+              const owed = list.getByRole("region", { name: "待回覆", exact: true });
+              const before = await owed.getByRole("button", { name: "✓ 標示已回覆", exact: true }).count();
+              await owed.locator(".report-owedrow").filter({ hasText: asks }).getByRole("button", { name: "✓ 標示已回覆", exact: true }).evaluate((el: HTMLElement) => el.click());
+              await soon(async () => (await owed.getByRole("button", { name: "✓ 標示已回覆", exact: true }).count()) === before - 1, "marked answered");
+              await frames(page);
+              await stays(read, was.at, "✓ 標示已回覆");
+              if (SHOTS) await page.screenshot({ path: join(SHOTS, `x6-after-${width}.png`) });
+            }
+            assert.ok(await noSideways(page));
+            assert.deepEqual(errors, []);
+          } finally { await ctx.close(); }
+        });
+      }
+    } finally { await o.close(); }
+  });
+}
+
 test("/app2 ✓ 標示已回覆 (1440 and 390): pressed twice it is sent once; the report leaves 待回覆 and stays in the list, the same once loaded again; the office keeps did:<id>; a phone's tab says no number once the office is read again", async (t) => {
   if (!here(t)) return;
   const b = await browser(t);

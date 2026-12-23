@@ -93,10 +93,11 @@ export class ReportStore {
    * Once an earlier page was read in, the list goes on past the newest thirty: a report that newer ones pushed out of them (it is
    * not among them any more, and is no newer than the last of them) is kept with the earlier pages, so that it stays where the
    * reader had it. One that is newer than their last and not among them is gone from the office, and from the list.
+   * `keep`: the same though no earlier page was read in (the reader is down the list: reports.js); 更早的回報 is then as it was.
    */
-  take(j) {
+  take(j, { keep = false } = {}) {
     const next = Array.isArray(j?.reports) ? j.reports : [];
-    if (this.#extra.length && next.length) {
+    if ((keep || this.#extra.length) && next.length) {
       const has = new Set(next.map((r) => r?.id)), last = Math.min(...next.map((r) => Number(r?.at) || 0));
       const out = this.#reports.filter((r) => !has.has(r.id) && (Number(r.at) || 0) <= last);
       if (out.length) this.#extra = [...out, ...this.#extra];
