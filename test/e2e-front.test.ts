@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { office, browser, go, signIn, until, soon, hasRead, readsAgain, floorOf, focusOf, rightOf, noSideways, toTalk } from "./e2e.ts";
+import { office, browser, go, signIn, until, soon, hasRead, readsAgain, floorOf, focusOf, rightOf, noSideways, toTalk, answerOf } from "./e2e.ts";
 import { MOVED } from "../src/hub/web/place.js";
 import { needs } from "../src/hub/needs.ts";
 
@@ -341,7 +341,7 @@ test(`${AT}: 交辦 pressed while a file is still going up sends nothing and say
       await soon(async () => (await page.evaluate(() => sessionStorage.getItem("atrium.front.draft"))) === null, "the office took it: nothing of it is kept");
 
       // Too big for the office (it says how much it takes in what the page reads of it; here it is told 100 B): said at once, nothing goes up.
-      await page.route(/\/api\/state(\?|$)/, async (route: any) => { const r = await route.fetch(), j = await r.json(); j.hub.uploads.maxFileBytes = 100; await route.fulfill({ response: r, json: j }); });
+      await page.route(/\/api\/state(\?|$)/, async (route: any) => { const r = await answerOf(route), j = await r.json(); j.hub.uploads.maxFileBytes = 100; await route.fulfill({ response: r, json: j }); });
       await page.reload(); await hasRead(page);
       const before = went.length;
       await choose(page, { name: "太大的 <檔>.txt", mimeType: "text/plain", buffer: Buffer.alloc(101, "x") });
@@ -642,6 +642,7 @@ for (const [width, height, phone] of WIDTHS) {
       await readsAgain(page, () => answers("第一次更新：新的回答"));
       await talkOf(page).getByText("第一次更新：新的回答", { exact: true }).waitFor({ state: "attached" });
       await readsAgain(page, () => o.hub.instruct("第二次更新"));
+      await talkOf(page).getByText("第二次更新", { exact: true }).waitFor({ state: "attached" });
       assert.equal(await page.evaluate(() => getSelection()!.toString()), marked, "the same words are marked");
       await page.evaluate(() => getSelection()!.removeAllRanges());
       await answers("好");
@@ -1109,7 +1110,7 @@ test(`${AT}: a choice someone's terminal waits on is a row of the conversation w
       const ctx = await b.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone }), page = await ctx.newPage(), errors: string[] = [], answered: any[] = [];
       page.on("pageerror", (e: Error) => errors.push(e.message));
       const id = `waiting:${desk.id}:7`;
-      await page.route(/\/api\/needs(\?|$)/, async (route: any) => { const r = await route.fetch(), j = await r.json(); j.needs = [...(j.needs ?? []), { id, kind: "waiting", office: "Main", title: "Dana 在等你選", text: "要套用這個修改嗎？\n1. Yes\n2. No, <b>先不要</b>", options: ["Yes", "No, <b>先不要</b>"], since: Date.now() }]; await route.fulfill({ response: r, json: j }); });
+      await page.route(/\/api\/needs(\?|$)/, async (route: any) => { const r = await answerOf(route), j = await r.json(); j.needs = [...(j.needs ?? []), { id, kind: "waiting", office: "Main", title: "Dana 在等你選", text: "要套用這個修改嗎？\n1. Yes\n2. No, <b>先不要</b>", options: ["Yes", "No, <b>先不要</b>"], since: Date.now() }]; await route.fulfill({ response: r, json: j }); });
       await page.route(/\/api\/needs\/answer$/, async (route: any) => { answered.push(JSON.parse(route.request().postData() || "{}")); await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) }); });
       await signIn(page, o);
       await go(page, `${o.url}${AT}${phone ? "#chat" : ""}`);
@@ -1356,7 +1357,7 @@ for (const [width, height, phone] of WIDTHS) {
       let without = false;
       await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
         if (!without) return route.continue();
-        const r = await route.fetch(), text = await r.text();
+        const r = await answerOf(route), text = await r.text();
         assert.ok(text.includes(`\n${LINE}\n`), "the line as place.js has it, on a line of its own");
         await route.fulfill({ response: r, body: text.replace(`\n${LINE}\n`, "\n\n") });
       });

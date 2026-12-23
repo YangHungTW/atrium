@@ -4,7 +4,7 @@
 // ends it, a page loaded again half way, and the page without the switch.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { office, browser, go, signIn, until, soon, hasRead, noSideways, readsAgain } from "./e2e.ts";
+import { office, browser, go, signIn, until, soon, hasRead, noSideways, readsAgain, answerOf as hubAnswer } from "./e2e.ts";
 import { MOVED } from "../src/hub/web/place.js";
 
 const AT = "/app2";
@@ -64,7 +64,7 @@ for (const [width, height, phone] of WIDTHS) {
       let without = false;
       await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
         if (!without) return route.continue();
-        const r = await route.fetch(), text = await r.text();
+        const r = await hubAnswer(route), text = await r.text();
         assert.ok(text.includes(`\n${LINE}\n`), "the line as place.js has it, on a line of its own");
         await route.fulfill({ response: r, body: text.replace(`\n${LINE}\n`, "\n\n") });
       });
@@ -511,6 +511,7 @@ for (const [width, height, phone] of WIDTHS) {
       await t.test("while it is asked, more comes: it stays open, where it was, with the same answers in the same order. Esc, and a press outside, end it: nothing is sent and the words are still there", async () => {
         const answers = which.getByRole("button"), was = await answers.allInnerTexts(), at = await which.boundingBox();
         await readsAgain(page, () => o.hub.askManager(lead.id, "又一個新的提問？"), "needs");
+        await talkOf(page).getByText("又一個新的提問？").first().waitFor({ state: "attached" });
         await readsAgain(page, () => o.hub.updateSettings({ language: "zh-TW" }));
         assert.equal(await which.count(), 1, "still open");
         assert.deepEqual(await answers.allInnerTexts(), was);

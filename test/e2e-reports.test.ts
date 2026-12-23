@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { office, browser, go, signIn, until, soon, hasRead, readsAgain, frames, passes, floorOf, focusOf, rightOf, tabBar, reportsOf, noSideways, toTalk, withTerminals } from "./e2e.ts";
+import { office, browser, go, signIn, until, soon, hasRead, readsAgain, frames, passes, floorOf, focusOf, rightOf, tabBar, reportsOf, noSideways, toTalk, withTerminals, answerOf } from "./e2e.ts";
 import { MOVED } from "../src/hub/web/place.js";
 
 const AT = "/app2";
@@ -593,7 +593,7 @@ test("/app2 有新結果 (1440 and 390): a routine's run over and its person fre
           let without = false;
           await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
             if (!without) return route.continue();
-            const r = await route.fetch(), text = await r.text();
+            const r = await answerOf(route), text = await r.text();
             assert.ok(text.includes(`\n${LINE}\n`), "the line as place.js has it, on a line of its own");
             await route.fulfill({ response: r, body: text.replace(`\n${LINE}\n`, "\n\n") });
           });

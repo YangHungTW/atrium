@@ -33,7 +33,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commitAll, git, headOf, tryGit } from "../src/hub/git.ts";
 import { MOVED } from "../src/hub/web/place.js";
-import { PAGE, office, browser, signIn, go, hasRead, until, soon, noSideways, floorOf, rightOf, readsAgain, frames, passes } from "./e2e.ts";
+import { PAGE, office, browser, signIn, go, hasRead, until, soon, noSideways, floorOf, rightOf, readsAgain, frames, passes, answerOf } from "./e2e.ts";
 import { tmp } from "./repo.ts";
 
 type O = Awaited<ReturnType<typeof office>>;
@@ -325,7 +325,7 @@ test("/app2 待辦, a finished plan on a phone (390×844) and without gates (144
       const { ctx, page, errors } = await open(b, o, 1440, 900);
       try {
         await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
-          const r = await route.fetch(), text = await r.text(), now = '"states", "gates"];';
+          const r = await answerOf(route), text = await r.text(), now = '"states", "gates"];';
           assert.ok(text.includes(now), "the list as place.js has it");
           await route.fulfill({ response: r, body: text.replace(now, '"states"];') });
         });
@@ -683,7 +683,7 @@ test("/app2 待辦, a branch open in two tabs, on a phone (390×844), with a nam
       const { ctx, page, errors } = await open(b, o, 1440, 900);
       try {
         await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
-          const r = await route.fetch(), text = await r.text(), now = '"states", "gates"];';
+          const r = await answerOf(route), text = await r.text(), now = '"states", "gates"];';
           assert.ok(text.includes(now), "the list as place.js has it");
           await route.fulfill({ response: r, body: text.replace(now, '"states"];') });
         });
@@ -818,7 +818,7 @@ test("/app2 待辦, a pull request (1440×900 and 390×844): 在 GitHub 合併 a
       const { ctx, page, errors } = await open(b, o, 1440, 900);
       try {
         await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
-          const r = await route.fetch(), text = await r.text(), now = '"states", "gates"];';
+          const r = await answerOf(route), text = await r.text(), now = '"states", "gates"];';
           assert.ok(text.includes(now), "the list as place.js has it");
           await route.fulfill({ response: r, body: text.replace(now, '"states"];') });
         });
@@ -1047,7 +1047,7 @@ test("/app2 待辦, from the keyboard (1440×900 and 390×844): Enter on a butto
         const now = Date.now(), sent: { path: string; body: any }[] = [];
         let more = false;
         await page.route(/\/api\/needs(\?|$)/, async (route: any) => {
-          const r = await route.fetch(), all = await r.json();
+          const r = await answerOf(route), all = await r.json();
           await route.fulfill({ response: r, json: { ...all, needs: [...SAMPLES(now), ...(more ? [LATER(now)] : [])] } });
         });
         await page.route(/\/api\/needs\/(answer|dismiss)$/, async (route: any) => {

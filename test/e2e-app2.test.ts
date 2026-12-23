@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { officeTitles } from "./office-titles.ts";
 /** How each of the office's English titles begins, the longest first. */
 const STARTS = [...new Set(officeTitles().map((x) => x.start))].sort((a, b) => b.length - a.length);
-import { office, browser, signIn, go, hasRead, noSideways, sideBar, tabBar, floorOf, focusOf, rightOf, reportsOf, toTalk, withTerminals } from "./e2e.ts";
+import { office, browser, signIn, go, hasRead, noSideways, sideBar, tabBar, floorOf, focusOf, rightOf, reportsOf, toTalk, withTerminals, answerOf } from "./e2e.ts";
 
 const WIDTHS = [[1440, 900, false], [390, 844, true]] as const;
 /** A page of its own, signed in (or not), that keeps what goes wrong on it. */
@@ -167,7 +167,7 @@ test("/app2 without reports in MOVED (1440 and 390): 回報 says it is not moved
           let without = true;
           await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
             if (!without) return route.continue();
-            const r = await route.fetch(), text = await r.text();
+            const r = await answerOf(route), text = await r.text();
             assert.ok(text.includes(`\n${LINE}\n`), "the line as place.js has it, on a line of its own");
             await route.fulfill({ response: r, body: text.replace(`\n${LINE}\n`, "\n\n") });
           });
@@ -374,7 +374,7 @@ test("/app2's 工作中 beside the old page's at the same time (1440 and 390): t
           // Both pages are told the same of the hub: what it says, and (so that a clock runs) that Sora has been at work for 65 seconds.
           const since = Date.now() - 65_000;
           await ctx.route(/\/api\/state(\?|$)/, async (r: any) => {
-            const res = await r.fetch(), state = await res.json();
+            const res = await answerOf(r), state = await res.json();
             const e = state.employees.find((x: any) => x.id === sora.id);
             Object.assign(e, { status: "working", currentTaskId: "tx" });
             state.tasks.push({ id: "tx", title: "盤點庫存", status: "running", assigneeId: sora.id, officeId: shop.id, createdAt: since, updatedAt: since });
@@ -479,7 +479,7 @@ test("/app2's 工作中, a person's state (1440 and 390): five states each said 
           // What the hub says, with each of them put in a state of their own: the hub's words for it, as its own tests make them.
           const at = Date.now();
           await ctx.route(/\/api\/state(\?|$)/, async (r: any) => {
-            const res = await r.fetch(), state = await res.json(), set = (id: string, more: object) => Object.assign(state.employees.find((x: any) => x.id === id), more);
+            const res = await answerOf(r), state = await res.json(), set = (id: string, more: object) => Object.assign(state.employees.find((x: any) => x.id === id), more);
             set(lena.id, { status: "working", currentTaskId: "t-lena" }); set(wim.id, { status: "working", currentTaskId: "t-wim" }); set(kai.id, { status: "working", currentTaskId: "t-kai" });
             set(mika.id, { status: "waiting", currentTaskId: "t-mika" }); set(erin.id, { status: "error" }); set(otto.id, { status: "offline" }); set(vera.id, { status: "idle", currentTaskId: "t-vera" });
             const task = (id: string, title: string, who: string, more: object = {}) => ({ id, title, status: "running", assigneeId: who, officeId: shop.id, createdAt: at - 65_000, updatedAt: at - 65_000, ...more });
@@ -488,7 +488,7 @@ test("/app2's 工作中, a person's state (1440 and 390): five states each said 
             await r.fulfill({ response: res, json: state });
           });
           await ctx.route(/\/api\/needs(\?|$)/, async (r: any) => {
-            const res = await r.fetch(), body = await res.json();
+            const res = await answerOf(r), body = await res.json();
             body.needs.push({ id: `waiting:${mika.id}:${at - 65_000}`, kind: "waiting", title: "Mika 在等你選", text: "要執行 npm test 嗎？", options: ["Yes", "No"], office: "Shop", since: at - 65_000 },
               { id: `held:${hugo.id}:t9:office`, kind: "held", title: "Hugo 的工作沒有開始", text: "Atrium：Hugo 的工作已經排隊，因為同時進行的工作到了上限（整個 office 同時最多 6 個）。", options: [], office: "Shop" });
             await r.fulfill({ response: res, json: body });

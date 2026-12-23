@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PAGE, moved, office, browser, go, signIn, focusOf, setRow, toneOf } from "./e2e.ts";
+import { PAGE, moved, office, browser, go, signIn, focusOf, setRow, toneOf, answerOf } from "./e2e.ts";
 
 /** How long a connection restarted may take to say what came of it: its server is a program started again, which a busy computer holds back. */
 const SLOW = 90_000;
@@ -243,7 +243,7 @@ test("a remote connection restarted: what the service said is in Chinese and mar
           // as it is, and its answer is made that of a remote one, as a remote service would leave it.
           let as: Record<string, unknown> = {};
           await page.route("**/api/connections/restart", async (route: any) => {
-            const res = await route.fetch();
+            const res = await answerOf(route);
             const body = await res.json();
             Object.assign(body.connections.find((c: any) => c.name === "mail"), as);
             await route.fulfill({ response: res, json: body });

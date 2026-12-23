@@ -122,6 +122,14 @@ node --test test/web-shell.test.ts test/web-board.test.ts test/web-talk.test.ts 
   tracked files only; the tests find the Playwright of the checkout it belongs to through git.
 - `ATRIUM_PLAYWRIGHT` names a `playwright-core` folder to use instead; when it is set, it is the
   only place looked in.
+- A browser test that holds back a request of the page to change the hub's answer
+  (`page.route(...)`) gets that answer with `answerOf(route)` of `test/e2e.ts`, never with
+  `route.fetch()` itself: asked once, it is sometimes lost when every test file runs at once
+  (`read ECONNRESET`), the request held back is then never answered and the page reads the hub
+  no more. `answerOf` asks up to three times and says each failure in the output.
+- To wait for the page to show a change, a test waits for what is on the page (an element, its
+  words). `readsAgain` of `test/e2e.ts` is for where nothing on the page says it: the answer it
+  waits for may be one the page had asked for before.
 - The tests wait for what is to happen (a thing on the page, an answer of the hub), not for a
   length of time. On a busy computer (a load of 7 or more) the ones that measure time can still
   run past their limit: look at `uptime` first.

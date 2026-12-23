@@ -5,7 +5,7 @@
 // The old page has no such part: these run on /app2 alone. Things are found by what a person is told.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { office, browser, signIn, go, hasRead, until, soon, frames, noSideways, floorOf, focusOf, toTalk, withTerminals } from "./e2e.ts";
+import { office, browser, signIn, go, hasRead, until, soon, frames, noSideways, floorOf, focusOf, toTalk, withTerminals, answerOf } from "./e2e.ts";
 
 const WIDTHS = [[1440, 900, false], [390, 844, true]] as const;
 /** A page of its own, signed in (or not), that keeps what goes wrong on it. */
@@ -437,7 +437,7 @@ test("/app2, a conversation of 60 requests loaded again (1440 and 390): 看更�
         try {
           // An office that was not restarted answers as before, with no place to ask from: the line as it was, no button, nothing wrong.
           const asIs = "**/api/person/*/talk";
-          await page.route(asIs, async (route: any) => { const r = await route.fetch(), body = await r.json(); delete body.before; await route.fulfill({ response: r, json: body }); });
+          await page.route(asIs, async (route: any) => { const r = await answerOf(route), body = await r.json(); delete body.before; await route.fulfill({ response: r, json: body }); });
           await floor(page, o);
           let log = await person();
           assert.equal(await log.getByRole("button", { name: "看更早的對話" }).count(), 0, "no button without a place to ask from");

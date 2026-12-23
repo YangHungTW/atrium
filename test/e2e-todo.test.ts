@@ -17,7 +17,7 @@
 // land (ready, gate outdated, a clash, being resolved) is test/e2e-gates.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { office, browser, signIn, go, hasRead, until, soon, frames, passes, readsAgain, noSideways, floorOf, rightOf, tabBar } from "./e2e.ts";
+import { office, browser, signIn, go, hasRead, until, soon, frames, passes, readsAgain, noSideways, floorOf, rightOf, tabBar, answerOf } from "./e2e.ts";
 import { answerNeed, needs } from "../src/hub/needs.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -763,7 +763,7 @@ test("/app2 待辦, what is half written on a card (1440×900 and 390×844): aft
         const place = /\/web\/place\.js(\?|$)/;
         // (The file is asked for anew at each loading while this stands, so the same one serves for putting it back: `without` says which.)
         let without = true;
-        await page.route(place, async (route: any) => { if (!without) return route.continue(); const r = await route.fetch(), text = await r.text(); const MOVED_NOW = 'export const MOVED = ["board", "talk", "say", "cards", "links", "needs", "states", "gates"];'; assert.ok(text.includes(MOVED_NOW), "the list as place.js has it"); await route.fulfill({ response: r, body: text.replace(MOVED_NOW, MOVED_NOW.replace('"needs", ', "")) }); });
+        await page.route(place, async (route: any) => { if (!without) return route.continue(); const r = await answerOf(route), text = await r.text(); const MOVED_NOW = 'export const MOVED = ["board", "talk", "say", "cards", "links", "needs", "states", "gates"];'; assert.ok(text.includes(MOVED_NOW), "the list as place.js has it"); await route.fulfill({ response: r, body: text.replace(MOVED_NOW, MOVED_NOW.replace('"needs", ', "")) }); });
         await page.reload();
         await hasRead(page);
         await todo(page, phone).getByRole("group", { name: "待辦還沒搬到新畫面" }).waitFor();
@@ -931,7 +931,7 @@ test("/app2 待辦, a refused command (1440×900): 放行 asks first and a doubl
       const big = "x".repeat(1 << 20), odd = 'Bash(echo "<b id=hit>x</b>" [a-z]* \n&& <img src=x onerror="window.hit=1">)';
       let arrived = 0;
       await page.route(/\/api\/needs(\?|$)/, async (route: any) => {
-        const r = await route.fetch(), j = await r.json();
+        const r = await answerOf(route), j = await r.json();
         j.needs.push({ id: "refused:big", kind: "refused", title: "市場 被擋：big", text: `<i id=hit2>${big}</i>`, options: ["allow"], rules: [`Bash(${big})`, odd], office: "市場", since: Date.now() });
         arrived = Date.now();
         await route.fulfill({ response: r, json: j });
@@ -952,7 +952,7 @@ test("/app2 待辦, a refused command (1440×900): 放行 asks first and a doubl
 
       // Without "gates" (place.js as the page gets it, the file untouched): the two that are left are D1's cards, to the letter.
       await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
-        const r = await route.fetch(), text = await r.text(), now = '"states", "gates"];';
+        const r = await answerOf(route), text = await r.text(), now = '"states", "gates"];';
         assert.ok(text.includes(now), "the list as place.js has it");
         await route.fulfill({ response: r, body: text.replace(now, '"states"];') });
       });
