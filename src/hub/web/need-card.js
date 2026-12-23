@@ -13,9 +13,12 @@ import { gated, gate, whole, decides, shapeOf, actionsOf, waiterOf, textOf, titl
 import { UNTOUCHED, GONE } from "./need-store.js";
 import { Gate } from "./need-gates.js";
 import { touchy } from "./keyboard.js";
+import { MOVED } from "./place.js";
 import { enterToSend } from "../ui/dom.js";
 
 /** A card's kind, in a word. */
+/** The button of a card of someone who waits in their terminal, once their terminal is on this page. */
+export const OPEN_TERMINAL = "開終端機";
 export const KIND = { plan: "計畫", land: "合併", stuck: "卡住", pr: "PR", question: "提問", waiting: "終端機", referral: "轉交", refused: "被擋下", branch: "分支", setup: "設定", doc: "文件", held: "排隊" };
 /** Words longer than this many lines or characters are folded: their beginning, and a button for all of them. */
 export const FOLD_LINES = 3, FOLD_CHARS = 140;
@@ -124,6 +127,7 @@ export function useAsked(ask, cancel) {
 /**
  * What can be done on a card: its buttons, the box one of them opens, what waits for a second press, and what came of a press.
  * Beside what cannot be done here, why and where it can. `s`: the card's state in the store. `on.person({ id })` opens a person's panel.
+ * `on.terminal({ id })` opens it at their terminal, where someone waits to be answered (with "person" in MOVED; without, the old page is where that is).
  */
 function Acts({ need: n, s, store, on = {} }) {
   const shape = shapeOf(n), acts = actionsOf(n), busy = !!s.sending || s.locked, who = n.kind === "waiting" ? waiterOf(n) : null, name = who?.name || "對方";
@@ -155,7 +159,8 @@ function Acts({ need: n, s, store, on = {} }) {
       ${acts.map(button)}
       ${s.open || (s.ask && s.ask !== "skip") ? html`<button ref=${s.open ? null : asking.out} type="button" class="btn" disabled=${busy} onClick=${cancel}>${s.open ? "取消" : "先不要"}</button>` : null}
       ${who?.id ? html`<button type="button" class="btn" onClick=${() => on.person?.({ id: who.id })}>看 ${name} 的對話</button>` : null}
-      ${who ? html`<a class="btn" href=${OLD_TERMINAL}>到舊畫面開終端機</a>` : null}
+      ${who?.id && on.terminal && MOVED.includes("person") ? html`<button type="button" class="btn" onClick=${() => on.terminal({ id: who.id })}>${OPEN_TERMINAL}</button>`
+        : who ? html`<a class="btn" href=${OLD_TERMINAL}>到舊畫面開終端機</a>` : null}
       ${shape === "setup" ? html`<a class="btn" href=${OLD_SETTINGS}>去設定這間辦公室</a>` : null}
       ${shape === "held" ? html`<a class="btn" href=${OLD_SETTINGS}>去設定</a>` : null}
     </div>`}

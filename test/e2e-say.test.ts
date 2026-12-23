@@ -10,6 +10,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PAGE, PAGES, moved, office, browser, signIn, go, hasRead, until, soon, asks, roundTrip, noSideways, floorOf, focusOf, toTalk, withTerminals } from "./e2e.ts";
+// @ts-ignore a page module, plain JavaScript
+import { MOVED } from "../src/hub/web/place.js";
 
 type O = Awaited<ReturnType<typeof office>>;
 const MB = 1024 * 1024;
@@ -375,7 +377,7 @@ test("/app2, what was said (1440 and 390): it waits at the end of the conversati
           // The hub says of Sora that they are offline (its answer is the hub's own, but for that one word).
           await page.route("**/api/state", async (r: any) => { const res = await r.fetch(), j = await res.json(); for (const e of j.employees ?? []) if (e.name === "Sora") e.status = "offline"; await r.fulfill({ response: res, json: j }); });
           await person(page, o, "/app2", "Sora");
-          const box = boxOf(page, "Sora"), why = focusOf(page).getByRole("note").filter({ hasText: "Sora 離線中，現在送不進去。等 Sora 回到待命再說；急的話到舊畫面看 Sora 的終端機。" });
+          const box = boxOf(page, "Sora"), why = focusOf(page).getByRole("note").filter({ hasText: MOVED.includes("person") ? "Sora 離線中，現在送不進去。等 Sora 回到待命再說；急的話可以看 Sora 的終端機。" : "Sora 離線中，現在送不進去。等 Sora 回到待命再說；急的話到舊畫面看 Sora 的終端機。" });
           await why.waitFor();
           assert.ok(await box.isDisabled() && await sayOf(page).isDisabled());
           if (phone) await sheetUp(page, "Sora", height);

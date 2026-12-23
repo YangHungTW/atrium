@@ -5,7 +5,7 @@
 // of its own: broken, the conversation above goes on. What was said and is not in the conversation yet
 // is at its end, with what became of it (say-store.js). Without "say" in MOVED (place.js) there is no
 // box: one line says where to answer, the old page.
-import { html, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "./lib.js";
+import { html, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "./lib.js";
 import { MOVED, PARTS, oldPage } from "./place.js";
 import { needsOf, titleOf, linkOf } from "./need-model.js";
 import { Boundary } from "./boundary.js";
@@ -16,6 +16,9 @@ import { partKey, useTalk, LINK } from "./talk-store.js";
 import { SayStore, NOTHING_SAID, ofTurns } from "./say-store.js";
 import { SayBox, SayBroke, SaidRows, whyNoSay } from "./say.js";
 import { PLATFORMS } from "../ui/people.js";
+import { useScreen } from "./screen-store.js";
+import { nowOf } from "./term-model.js";
+import { plain } from "./term-read.js";
 
 /** Why there is no whole conversation to read, in the user's words. */
 export function whyNone(why, person) {
@@ -44,10 +47,12 @@ function Summary({ summary, name }) {
  * `say`: { rows, on, give }: what was said and is not in the conversation yet (the store's rows), and what the box and those rows do (say.js).
  * With "links" in MOVED: `on.jump(id, ref, name)` a card's way to its message where it arrived; `mark`: { item } the item come to
  * from another's card (item undefined: the hub knows whose conversation, not which item), which is set apart and said to be it.
+ * `doing`: { waiting, lines }, what they are at now as their terminal shows it (its last lines, as text), the last thing of the
+ * conversation; waiting for the user, with `on.terminal()` the button that goes to their terminal to answer there.
  * `screen`: what stands where the conversation is while their terminal is looked at instead (shell.js gives it); the conversation
  * is then out of sight and stays as it is, and the box that speaks to them stays where it is.
  */
-export function TalkView({ person, talk, on = {}, at = "board", box, scrolled, say = {}, mark = null, waits = [], screen = null }) {
+export function TalkView({ person, talk, on = {}, at = "board", box, scrolled, say = {}, mark = null, waits = [], screen = null, doing = null }) {
   const name = person.name, old = html`<a class="btn" href=${oldPage(at)}>開舊畫面的這一頁</a>`;
   const rows = say.rows ?? NOTHING_SAID.rows, speaks = MOVED.includes("say"), Each = MOVED.includes("cards") ? TalkEntry : TalkItem;
   const links = MOVED.includes("cards") && MOVED.includes("links"), Linked = TalkLinked;
@@ -94,11 +99,31 @@ export function TalkView({ person, talk, on = {}, at = "board", box, scrolled, s
       ? html`<div key=${item.id} class="marked" role="group" aria-label="從訊息卡跳過來看的這一則" tabIndex="-1"><div class="marked-note">從訊息卡跳過來看的是這一則</div>${each(item)}</div>`
       : each(item)]) : null}
     ${speaks ? html`<${SaidRows} rows=${rows} person=${person} on=${say.on} at=${at} />` : null}
+    ${doing ? html`<${Doing} name=${name} doing=${doing} go=${on.terminal} />` : null}
   </div></div>
   ${speaks ? html`<${Boundary} what=${`${name} 的${PARTS.say}`} at=${at} instead=${(_, again) => html`<${SayBroke} name=${name} at=${at} again=${again} />`}>
-    <${SayBox} person=${person} cannot=${whyNoSay(person, talk)} failed=${rows.filter((r) => r.state === "failed").length} on=${say.on} give=${say.give} />
+    <${SayBox} person=${person} cannot=${whyNoSay(person, talk, !!say.on?.terminal)} failed=${rows.filter((r) => r.state === "failed").length} on=${say.on} give=${say.give} />
   <//>` : html`<div class="talk-foot" role="note"><span>新畫面還不能回話。要對 ${name} 說話，請到舊畫面。</span>${old}</div>`}`;
 }
+
+/** What heads the last thing of the conversation while they are at something, the button under it while they wait, and how many lines of their terminal it holds. */
+export const DOING = "正在做", WAITS = "等你", ANSWER = "到終端機回答", DOING_LINES = 3;
+/**
+ * What they are at, for the end of their conversation: the last lines of what their terminal shows since they were last spoken to
+ * (term-model.js nowOf, the old page's own; without the screen's colour codes, as the terminal that is read has it), and whether they wait for the user. Null when there is nothing to say: nothing read
+ * yet, or nothing done, of someone who does not wait.
+ */
+export function doingOf(person, text) {
+  const waiting = person?.state === "waiting", lines = text == null ? [] : nowOf(plain(text), person?.platform ?? "", DOING_LINES);
+  return lines.length || waiting ? { waiting, lines } : null;
+}
+export const sameDoing = (a, b) => a.name === b.name && a.doing.waiting === b.doing.waiting && a.doing.lines.join("\n") === b.doing.lines.join("\n") && !a.go === !b.go;
+/** Drawn again only when its words changed: the lines are text and only text, each in its place. */
+export const Doing = memo(({ name, doing, go }) => html`<div class="talk-doing" role="status" aria-label=${`${name} ${doing.waiting ? WAITS : DOING}`}>
+  <b>${doing.waiting ? WAITS : DOING}</b>
+  ${doing.lines.map((l, i) => html`<div key=${i} class="talk-doing-line">${l}</div>`)}
+  ${doing.waiting && go ? html`<button type="button" class="btn sm" onClick=${go}>${ANSWER}</button>` : null}
+</div>`, sameDoing);
 
 /** How near the bottom counts as at the bottom (px): there, what is new is followed. */
 const NEAR = 48;
@@ -108,8 +133,13 @@ const listOf = (talk) => (talk.source === "claude" ? talk.items : talk.source ==
 /** The cards of 待辦 that are this person's, each as its title and its address: the row above their conversation leads to them (the cards are not drawn again here). */
 export const waitsOf = (person, office, now) => needsOf(person?.id, office?.needs, office?.state?.questions).map((n) => ({ id: n.id, title: titleOf(n, now) || "待辦", href: linkOf(n.id) })).filter((w) => w.href);
 
-export function Talk({ person, at, jump, mark = null, office = null, now = 0, toNeed, screen = null }) {
+export function Talk({ person, at, jump, mark = null, office = null, now = 0, toNeed, screen = null, toTerminal = null }) {
   const [talk, store] = useTalk(person.id);
+  // What they are at now, from their terminal: read only while the conversation is the view and they are neither free nor offline.
+  const terms = MOVED.includes("person") && !!toTerminal, watched = terms && !screen && person.state !== "idle" && person.state !== "offline";
+  const [seen] = useScreen(person.id, watched), doing = watched ? doingOf(person, seen.text) : null, doingKey = doing ? doing.lines.join("\n") : "";
+  const toTerm = useRef(toTerminal);
+  toTerm.current = toTerminal;
   const sayStore = useMemo(() => new SayStore(globalThis, person.id, { name: person.name }), [person.id]);
   const said = useSyncExternalStore(sayStore.subscribe, sayStore.snapshot, sayStore.snapshot);
   const box = useRef(null), stuck = useRef(true), give = useRef(null), read = useRef(talk), far = useRef(0), top = useRef(null), pos = useRef(0), filled = useRef(talk.filled), away = useRef(false);
@@ -140,7 +170,8 @@ export function Talk({ person, at, jump, mark = null, office = null, now = 0, to
     draft: () => sayStore.draft(),
     keepDraft: (text) => sayStore.keepDraft(text),
     toEnd,
-  }), [sayStore, store, toEnd]);
+    ...(terms ? { terminal: () => toTerm.current?.() } : {}),
+  }), [sayStore, store, toEnd, terms]);
   // Each time the conversation is read: what was said and is in it now leaves the rows below it.
   useEffect(() => { const list = listOf(talk); if (list) sayStore.settle(list); }, [talk, sayStore]);
   // Back from their terminal: the conversation is where it was left (at its end, for a reader who was there). Out of sight it has no
@@ -148,7 +179,7 @@ export function Talk({ person, at, jump, mark = null, office = null, now = 0, to
   const hid = !!screen;
   useLayoutEffect(() => { const el = box.current; if (el && away.current && !hid) el.scrollTop = stuck.current ? el.scrollHeight : pos.current; away.current = hid; }, [hid]);
   // More was said: followed only by a reader who was at the bottom. One who scrolled up stays where they read, whoever spoke.
-  useLayoutEffect(() => { const el = box.current; if (el && stuck.current && !hid) el.scrollTop = el.scrollHeight; }, [talk.items, talk.summary, said.rows]);
+  useLayoutEffect(() => { const el = box.current; if (el && stuck.current && !hid) el.scrollTop = el.scrollHeight; }, [talk.items, talk.summary, said.rows, doingKey]);
   // An earlier page put before the first item: what was read stays where it was on the screen (as far from the list's end as before).
   // How far that is, is measured at each drawing, after the above: so it is known as it was before the next one.
   // What was missing put in at a gap (fill): the list stays as far down as it was, so the gap's line, or what came in its place, is
@@ -183,5 +214,5 @@ export function Talk({ person, at, jump, mark = null, office = null, now = 0, to
     vv.addEventListener("resize", keep);
     return () => vv.removeEventListener("resize", keep);
   }, []);
-  return html`<${TalkView} person=${person} talk=${talk} on=${{ part, retry, older, fill, jump: go, toNeed }} waits=${MOVED.includes("needs") ? waitsOf(person, office, now) : []} at=${at} box=${box} scrolled=${scrolled} say=${{ rows: said.rows, on: sayOn, give }} mark=${mark} screen=${screen} />`;
+  return html`<${TalkView} person=${person} talk=${talk} on=${{ part, retry, older, fill, jump: go, toNeed, terminal: sayOn.terminal }} doing=${doing} waits=${MOVED.includes("needs") ? waitsOf(person, office, now) : []} at=${at} box=${box} scrolled=${scrolled} say=${{ rows: said.rows, on: sayOn, give }} mark=${mark} screen=${screen} />`;
 }

@@ -662,6 +662,17 @@ test("buttons as drawn: each look's, in the glossary's words; what cannot be don
   assert.match(acting(sample("plan"), store), /<div class="need-acts" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">核准<\/button><button type="button" class="btn" aria-expanded="false">退回<\/button><button type="button" class="btn" aria-expanded="false">換關卡<\/button><button type="button" class="btn">不用關卡<\/button><button type="button" class="btn">略過<\/button><\/div><\/article>$/);
   assert.match(acting(sample("stuck"), store), /<button type="button" class="btn danger">取消計畫<\/button><button type="button" class="btn" aria-expanded="false">用自己的話<\/button>/);
   assert.match(acting(sample("waiting-terminal"), store), /<p class="need-note" role="note">要在 Kai 的終端機裡回答。<\/p><div class="need-acts" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">看 Kai 的對話<\/button><a class="btn" href="\/app1#board">到舊畫面開終端機<\/a><\/div><\/article>$/);
+  // With their terminal on this page ("person" in MOVED, and the page's way to it given): 開終端機 is a button that opens it, and the old page is not named.
+  // Without "person", or without the way to it: to the letter as above.
+  const given = (n: object) => markup(html`<${NeedCard} need=${n} now=${NOW} store=${store} s=${store.of((n as Need).id)} on=${{ person() {}, terminal() {} }} />`);
+  assert.ok(MOVED.includes("person"));
+  assert.match(given(sample("waiting-terminal")), /<p class="need-note" role="note">要在 Kai 的終端機裡回答。<\/p><div class="need-acts" role="group" aria-label="這張卡可以做的事"><button type="button" class="btn">看 Kai 的對話<\/button><button type="button" class="btn">開終端機<\/button><\/div><\/article>$/);
+  assert.deepEqual(pressable(given(sample("waiting-choice"))), ["Yes", "No", "看 Kai 的對話", "開終端機"]);
+  assert.doesNotMatch(given(sample("waiting-terminal")) + given(sample("waiting-choice")), /舊畫面/);
+  for (const shape of ["plan", "stuck", "question", "referral", "doc", "setup", "held"]) assert.equal(given(sample(shape)), acting(sample(shape), store), `${shape}: no other card changes`);
+  const at = MOVED.indexOf("person");
+  MOVED.splice(at, 1);
+  try { for (const [shape, n] of SAMPLES) assert.equal(given(n), acting(n, store), `${shape}: without "person", as it was`); } finally { MOVED.splice(at, 0, "person"); }
   assert.match(acting(sample("setup"), store), /<a class="btn" href="\/app1#set">去設定這間辦公室<\/a><\/div><\/article>$/);
   assert.match(acting(sample("held"), store), /<button type="button" class="btn">知道了<\/button><a class="btn" href="\/app1#set">去設定<\/a><\/div><\/article>$/);
   assert.deepEqual([waiterOf(sample("waiting-terminal")), waiterOf(sample("waiting-choice")).name, waiterOf(need("waiting:e-1:5", "waiting", { title: "別的" })), waiterOf(sample("plan"))],

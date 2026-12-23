@@ -13,7 +13,7 @@ import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
 import { html } from "../src/hub/web/lib.js";
 import { TalkView } from "../src/hub/web/talk.js";
 import { NO_TALK } from "../src/hub/web/talk-store.js";
-import { SayBox, SayBroke, SaidRows, whyNoSay } from "../src/hub/web/say.js";
+import { SayBox, SayBroke, SaidRows, whyNoSay, seeText } from "../src/hub/web/say.js";
 import { keyboardOf, KEYBOARD_MIN } from "../src/hub/web/keyboard.js";
 import { MOVED, PARTS } from "../src/hub/web/place.js";
 import { SayStore, SAY_MAX, LATE, SAID_STATE, NOTHING_SAID, same, whyNotSaid, ofTurns } from "../src/hub/web/say-store.js";
@@ -285,6 +285,11 @@ test("the box: under the conversation, named as on the old page (對 Sora 說…
 });
 
 test("the box when nothing can be said: it cannot be used, and why and what to do stand right above it", () => {
+  // With their terminal a view of the panel ("person" in MOVED): offline, the way to it is a button here, and the old page is not named. The other reasons are the same.
+  assert.deepEqual(whyNoSay({ ...sora, state: "offline" }, read, true), { text: "Sora 離線中，現在送不進去。等 Sora 回到待命再說；急的話可以看 Sora 的終端機。", terminal: true });
+  assert.equal(seeText("Sora"), "看 Sora 的終端機");
+  for (const [talk, person] of [[{ ...read, signIn: true }, sora], [{ gone: true }, sora], [{ source: null, error: "x" }, sora], [read, sora]] as const) assert.deepEqual(whyNoSay(person, talk, true), whyNoSay(person, talk));
+  assert.match(markup(html`<${SayBox} person=${{ ...sora, state: "offline" }} cannot=${whyNoSay({ ...sora, state: "offline" }, read, true)} on=${{ terminal() {} }} />`), /<div class="say-why" role="note">Sora 離線中，現在送不進去。等 Sora 回到待命再說；急的話可以看 Sora 的終端機。<button type="button" class="btn sm">看 Sora 的終端機<\/button><\/div>/);
   const cases: [object, object, string][] = [
     [{ ...read, signIn: true }, sora, '<div class="say-why" role="note">這個瀏覽器還沒有登入，所以不能說話。<a href="/login?next=%2Fapp2">去登入</a>登入後回到這一頁就可以說。</div>'],
     [{ gone: true }, sora, '<div class="say-why" role="note">Sora 已經不在辦公室，沒有人收得到。要找別人，關掉這一頁，在「工作中」點那個人。</div>'],
@@ -312,6 +317,8 @@ test("the box says why what was typed was not sent, and that something said was 
 
 test("what was said and waits is at the end of the conversation, with what became of it; not sent has 重送 and 放回輸入框, and nothing else sends", () => {
   const rows = (list: object[], person: object = sora) => markup(html`<${SaidRows} rows=${list} person=${person} />`);
+  // With their terminal a view of the panel ("person" in MOVED; talk.js gives `on.terminal` then): a button to it, and the old page is not named.
+  assert.equal(markup(html`<${SaidRows} rows=${[{ key: "k", text: "先跑測試", state: "late" }]} person=${sora} on=${{ terminal() {} }} />`), '<article class="ti you pending s-late" aria-label="你剛說的"><div class="who"><b>你</b><span class="chip" role="status">等了一分鐘，還沒在對話裡看到</span></div><div class="tx">先跑測試</div><div class="said-more">可能還在排隊，沒有再送一次。可以看 Sora 的終端機。</div><div class="said-acts"><button type="button" class="btn sm">看 Sora 的終端機</button><button type="button" class="btn sm">清掉這一列</button></div></article>');
   const head = (state: string, bad = "") => `<article class="ti you pending s-${state}" aria-label="你剛說的"><div class="who"><b>你</b><span class="chip${bad}" role="status">`;
   assert.equal(rows([{ key: "k", text: "先跑測試", state: "sending" }]), `${head("sending")}送出中…</span></div><div class="tx">先跑測試</div></article>`);
   assert.equal(rows([{ key: "k", text: "先跑測試", state: "held" }]), `${head("held")}辦公室收下了，還沒進對話</span></div><div class="tx">先跑測試</div></article>`);

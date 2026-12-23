@@ -5,7 +5,7 @@
 // the switch's line taken out of place.js: the panel as it was. Things are found by what a person is told.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { office, browser, signIn, go, hasRead, readsAgain, soon, frames, noSideways, floorOf, focusOf } from "./e2e.ts";
+import { office, browser, signIn, go, hasRead, readsAgain, soon, frames, noSideways, floorOf, focusOf, rightOf, tabBar } from "./e2e.ts";
 
 const WIDTHS = [[390, 844, true], [1024, 768, false], [1440, 900, false]] as const;
 const ESC = String.fromCharCode(27);
@@ -692,6 +692,182 @@ test("/app2, 停止 in the head (390 and 1440): there for someone at work and fo
           assert.equal(asked.length, 3);
           // The only thing that went wrong on the page is the request that was cut.
           assert.ok(errors.length <= 1 && errors.every((e) => /api\/interrupt/.test(e)), JSON.stringify(errors));
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
+test("/app2, what they are at in their conversation (390 and 1440): 正在做 with three lines at most, renewed in place; 等你 with 到終端機回答; a card's 開終端機; the awkward words to the letter; without \"person\" the old page is named as before", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office({ liveTerm: true });
+  const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+  const sora = await o.hub.hire({ platform: "claude", role: "worker", name: "Sora", office: shop.id, cwd: o.shop });
+  // Their terminal as the office reads it: what was said to them, then what they did, the last of it `last`.
+  let last: string[] = [];
+  const reads = () => ["❯ 數一下箱子", "", "⏺ 很早以前做的", "", ...last.flatMap((l) => [`⏺ ${l}`, ""])].join("\n");
+  Object.assign(o.adapters.at(-1)!, { name: "tmux", screen: async () => reads() });
+  const rec = o.record(sora.id);
+  rec.add(rec.line("user", "先數箱子"));
+  for (let i = 1; i <= 30; i++) rec.add(rec.line("assistant", [{ type: "text", text: `對話裡的第 ${i} 句，這一區有 ${i + 1} 箱。` }]));
+  try {
+    for (const [width, height, phone] of [[390, 844, true], [1440, 900, false]] as const) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await open(b, o, width, height, phone), screens: string[] = [];
+        page.on("request", (q: any) => { if (new URL(q.url()).pathname.startsWith("/api/screen/")) screens.push(q.url()); });
+        // What the office says of Sora (its own answer but for these words), and a card of someone who waits in their terminal.
+        let status = "working", card = false, without = false;
+        const since = Date.now() - 65_000;
+        await ctx.route(/\/api\/state(\?|$)/, async (r: any) => {
+          const res = await r.fetch(), state = await res.json();
+          Object.assign(state.employees.find((x: any) => x.id === sora.id), { status, ...(status === "working" ? { currentTaskId: "tx" } : {}) });
+          state.tasks.push({ id: "tx", title: "盤點庫存", status: "running", assigneeId: sora.id, officeId: shop.id, createdAt: since, updatedAt: since });
+          await r.fulfill({ response: res, json: state });
+        });
+        await ctx.route(/\/api\/needs(\?|$)/, async (r: any) => {
+          const res = await r.fetch(), j = await res.json();
+          if (card) j.needs.push({ id: `waiting:${sora.id}:${since}`, kind: "waiting", title: "Sora 在終端機裡等你", text: "Sora 已經在終端機裡等了 1 分鐘。", options: [], office: "Shop", since });
+          await r.fulfill({ response: res, json: j });
+        });
+        await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
+          if (!without) return route.continue();
+          const r = await route.fetch(), text = await r.text(), LINE = 'MOVED.push("person");';
+          assert.ok(text.includes(`\n${LINE}\n`));
+          await route.fulfill({ response: r, body: text.replace(`\n${LINE}\n`, "\n\n") });
+        });
+        try {
+          const focus = focusOf(page), head = focus.locator(".person-head"), views = focus.getByRole("group", { name: "檢視" });
+          const log = focus.getByRole("log", { name: "Sora 的對話" }), list = log.locator("..");
+          const doing = focus.getByRole("status", { name: "Sora 正在做" }), waits = focus.getByRole("status", { name: "Sora 等你" });
+          const lines = (l: any) => l.locator(".talk-doing-line").allTextContents();
+          const live = focus.getByRole("group", { name: "即時終端機" });
+          /** The office is read again by the page (someone is hired, which it tells every page), so what it says of Sora now is drawn. */
+          let hired = 0;
+          const told = () => readsAgain(page, () => o.hub.hire({ platform: "claude", role: "worker", name: `N${width}x${++hired}`, office: shop.id, cwd: o.shop }));
+          const toSora = async () => {
+            await floor(page, `${o.url}/app2`);
+            await floorOf(page).getByRole("button", { name: /Sora/ }).first().click();
+            await head.waitFor();
+            if (!phone) await views.getByRole("button", { name: "對話", exact: true }).click();
+            await log.getByText("對話裡的第 30 句").waitFor();
+          };
+
+          // 1. At work: the last thing of the conversation is 正在做 with the last three lines of their terminal, after every turn.
+          last = ["第一區看完了", "第二區看完了", "第三區看完了", "第四區看完了"];
+          await toSora();
+          await doing.waitFor();
+          assert.equal(await doing.locator("b").textContent(), "正在做");
+          assert.deepEqual(await lines(doing), ["第二區看完了", "第三區看完了", "第四區看完了"]);
+          assert.equal(await doing.evaluate((e: Element) => e.parentElement!.lastElementChild === e && !!e.closest('[role="log"]')), true, "the last thing of the conversation");
+          assert.equal(await doing.getByRole("button").count(), 0, "nothing to answer while at work");
+          assert.ok(await noSideways(page));
+          if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g9-doing-${width}.png` });
+          // The lines change: the block is the same element with other words, the turns are the same elements, and where the reader was stays.
+          await scrollTo(list, 120);
+          const mark = () => log.evaluate((e: Element) => { const all = [...e.querySelectorAll(".talk-doing, article")]; for (const x of all) (x as any).__kept = true; return all.length; });
+          const kept = () => log.evaluate((e: Element) => [...e.querySelectorAll(".talk-doing, article")].filter((x) => (x as any).__kept).length);
+          const marked = await mark(), was = await place(list);
+          assert.ok(marked > 20 && was.top === 120, JSON.stringify({ marked, was }));
+          last = [...last, "第五區看完了"];
+          await soon(async () => (await lines(doing)).join() === "第三區看完了,第四區看完了,第五區看完了", "the block shows the new last lines");
+          assert.equal(await kept(), marked, "no element of the conversation was made again, the block neither");
+          assert.equal((await place(list)).top, was.top, "where the reader was");
+          // At the end of it, it is followed: the block's new line is in sight.
+          await scrollTo(list, "bottom");
+          last = [...last, "第六區看完了"];
+          await soon(async () => (await lines(doing)).at(-1) === "第六區看完了", "the next line");
+          await frames(page);
+          assert.ok((await place(list)).fromBottom <= 2, "followed at the end");
+
+          // 4. The awkward words as the last three lines: to the letter, and nothing of them is run or made an element.
+          for (const three of [SQUARE.slice(0, 3), ANGLE.slice(0, 3), [ANGLE[3], ANGLE[4], COLOUR]]) {
+            last = ["前面的", ...three];
+            const want = three.map((x) => (x === COLOUR ? COLOUR_READ : x));
+            await soon(async () => (await lines(doing)).join("\n") === want.join("\n"), () => `the three lines to the letter: ${want.join(" | ").slice(0, 80)}`);
+            assert.equal(await doing.locator(".talk-doing-line *").count(), 0, "text and only text");
+          }
+          assert.equal(await page.evaluate(() => (window as any).__ran), undefined);
+          assert.ok(await noSideways(page));
+          last = [LONG];
+          await soon(async () => (await lines(doing)).at(-1) === LONG, "a line of 2000 letters, whole");
+          assert.ok(await noSideways(page), "a long line wraps");
+
+          // 2. They wait for the user: 等你, their last lines, and 到終端機回答, which goes to their terminal, live, its keys in sight.
+          last = ["要不要連小箱子一起數？", "1. 要", "2. 不要"];
+          status = "waiting";
+          await told();
+          await waits.waitFor();
+          assert.equal(await doing.count(), 0);
+          await soon(async () => (await lines(waits)).join() === "要不要連小箱子一起數？,1. 要,2. 不要", "what they ask, from their terminal");
+          const answer = waits.getByRole("button", { name: "到終端機回答", exact: true });
+          if (phone) assert.ok((await answer.boundingBox())!.height >= 44);
+          if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g9-waits-${width}.png` });
+          const asked = screens.length;
+          await answer.click();
+          await live.waitFor();
+          assert.equal(await views.getByRole("button", { name: "終端機", exact: true }).getAttribute("aria-pressed"), "true");
+          const keys = focus.getByRole("group", { name: "終端機按鍵" }), kb = (await keys.boundingBox())!;
+          assert.ok(await keys.isVisible() && kb.y >= 0 && kb.y + kb.height <= height, `the keys are in sight: ${JSON.stringify(kb)}`);
+          assert.equal(await log.isVisible(), false);
+          if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g9-answer-${width}.png` });
+          // Under the terminal the conversation does not go on reading their screen.
+          await told();
+          const quiet = screens.length;
+          await told();
+          assert.ok(screens.length === quiet && quiet <= asked + 1, `their screen is not read for the conversation while the terminal is the view: ${asked} ${quiet} ${screens.length}`);
+          // Someone free has no such block.
+          status = "idle";
+          await told();
+          await views.getByRole("button", { name: "對話", exact: true }).click();
+          await log.getByText("對話裡的第 30 句").waitFor();
+          await soon(async () => (await head.locator(".st-word").textContent()) === "待命", "the office says they are free");
+          assert.equal(await focus.locator(".talk-doing").count(), 0);
+
+          // 3. A card of someone who waits in their terminal: 開終端機 opens their panel at their terminal (a phone: from the 待辦 tab).
+          status = "waiting";
+          card = true;
+          await go(page, `${o.url}/app2`);
+          await hasRead(page);
+          if (phone) await tabBar(page).getByText("待辦").click();
+          const need = (phone ? page.getByRole("region", { name: "主欄" }) : rightOf(page)).getByRole("article").filter({ hasText: "Sora 在終端機等你" });
+          await need.waitFor();
+          assert.equal(await need.getByText("到舊畫面開終端機").count(), 0);
+          await need.getByRole("button", { name: "開終端機", exact: true }).click();
+          await head.filter({ hasText: "Sora" }).waitFor();
+          await live.waitFor();
+          assert.equal(await views.getByRole("button", { name: "終端機", exact: true }).getAttribute("aria-pressed"), "true");
+          assert.equal(await focus.isVisible(), true);
+          assert.ok(await noSideways(page));
+          if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g9-card-${width}.png` });
+          assert.deepEqual(errors, []);
+
+          // 5. Without "person" (its line taken out of place.js as the page gets it): the card names the old page as before, an offline
+          // person's box too, and nobody's screen is read for the conversation.
+          without = true;
+          await go(page, `${o.url}/app2`);
+          await hasRead(page);
+          if (phone) await tabBar(page).getByText("待辦").click();
+          await need.waitFor();
+          assert.equal(await need.getByRole("button", { name: "開終端機", exact: true }).count(), 0);
+          assert.equal(await need.getByRole("link", { name: "到舊畫面開終端機", exact: true }).getAttribute("href"), "/app1#board");
+          const before = screens.length;
+          await need.getByRole("button", { name: "看 Sora 的對話", exact: true }).click();
+          await log.getByText("對話裡的第 30 句").waitFor();
+          assert.equal(await focus.locator(".talk-doing").count(), 0, "no block without the switch");
+          status = "offline";
+          await told();
+          await focus.getByRole("note").filter({ hasText: "Sora 離線中，現在送不進去。等 Sora 回到待命再說；急的話到舊畫面看 Sora 的終端機。" }).waitFor();
+          assert.equal(await focus.getByRole("button", { name: "看 Sora 的終端機" }).count(), 0);
+          assert.equal(screens.length, before, "their screen is not asked for");
+          // With it again: the same person, offline, has the button, which goes to their terminal.
+          without = false;
+          await toSora();
+          const why = focus.getByRole("note").filter({ hasText: "Sora 離線中，現在送不進去。等 Sora 回到待命再說；急的話可以看 Sora 的終端機。" });
+          await why.waitFor();
+          assert.equal(await focus.locator(".talk-doing").count(), 0, "nothing is said to be done by someone offline");
+          await why.getByRole("button", { name: "看 Sora 的終端機", exact: true }).click();
+          await soon(async () => (await views.getByRole("button", { name: "終端機", exact: true }).getAttribute("aria-pressed")) === "true", "at their terminal");
         } finally { await ctx.close(); }
       });
     }

@@ -63,9 +63,10 @@ export class ScreenStore {
   retry() { this.#set({ signIn: false }); return this.load(); }
 }
 
-/** The screen of the person with this id, read while the component that asks is on the page. */
-export function useScreen(id) {
+/** The screen of the person with this id, read while the component that asks is on the page; not read at all while `on` is false (nothing is then known of it). */
+export function useScreen(id, on = true) {
   const store = useMemo(() => new ScreenStore(globalThis, id), [id]);
-  useEffect(() => store.start(), [store]);
-  return [useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot), store];
+  useEffect(() => (on ? store.start() : undefined), [store, on]);
+  const snap = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  return [on ? snap : NO_SCREEN, store];
 }

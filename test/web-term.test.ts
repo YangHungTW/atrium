@@ -715,3 +715,53 @@ test("停止 asks the office once, POST /api/interrupt { employeeId }; done, 請
   assert.doesNotMatch(code, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|dangerouslySetInnerHTML|\b(alert|confirm|prompt)\(/);
   assert.match(code, /if \(asking\.current \|\| !id\) return;/, "pressed twice, asked once");
 });
+
+// ---- What they are at now, the last thing of their conversation (talk.js Doing) ----
+// @ts-ignore a page module, plain JavaScript
+import { Doing, DOING, WAITS, ANSWER, DOING_LINES, doingOf, sameDoing } from "../src/hub/web/talk.js";
+
+test("正在做: the last three lines of their terminal since they were last spoken to, as text; 等你 with 到終端機回答; nothing for someone with nothing done", () => {
+  assert.deepEqual([DOING, WAITS, ANSWER, DOING_LINES], ["正在做", "等你", "到終端機回答", 3]);
+  const sora = { id: "sora", name: "Sora", platform: "claude", state: "working" };
+  const screen = (lines: string[]) => ["❯ 數一下箱子", "", ...lines.flatMap((l) => [`⏺ ${l}`, ""])].join("\n");
+  // Three at most, the last ones; what was said to them is not among them.
+  assert.deepEqual(doingOf(sora, screen(["一", "二", "三", "四"])), { waiting: false, lines: ["二", "三", "四"] });
+  assert.deepEqual(doingOf(sora, screen(["一"])), { waiting: false, lines: ["一"] });
+  assert.deepEqual(doingOf(sora, screen(["一", "二", "三", "四"])!.replace("⏺ 三", "❯ 再數一次")), { waiting: false, lines: ["四"] });
+  assert.deepEqual(doingOf(sora, screen(["一"]))!.lines, nowOf(screen(["一"]), "claude", 3), "the old page's own lines");
+  // A colour's code is no word: the line is without it, as in the terminal that is read.
+  assert.deepEqual(doingOf(sora, screen([ANSI]))!.lines, nowOf(plain(screen([ANSI])), "claude", 3));
+  assert.ok(!doingOf(sora, screen([ANSI]))!.lines.join("").includes(String.fromCharCode(27)));
+  // Nothing read yet, or nothing done: nothing is said of someone at work; someone who waits has the button all the same.
+  assert.equal(doingOf(sora, null), null);
+  assert.equal(doingOf(sora, "❯ 數一下箱子\n"), null);
+  assert.deepEqual(doingOf({ ...sora, state: "waiting" }, null), { waiting: true, lines: [] });
+  assert.deepEqual(doingOf({ ...sora, state: "waiting" }, screen(["要刪嗎？"])), { waiting: true, lines: ["要刪嗎？"] });
+  const block = (doing: object, go: unknown = () => {}) => renderToStaticMarkup(html`<${Doing} name="Sora" doing=${doing} go=${go} />` as any);
+  assert.equal(block({ waiting: false, lines: ["二", "三", "四"] }), '<div class="talk-doing" role="status" aria-label="Sora 正在做"><b>正在做</b><div class="talk-doing-line">二</div><div class="talk-doing-line">三</div><div class="talk-doing-line">四</div></div>');
+  assert.equal(block({ waiting: true, lines: ["要刪嗎？"] }), '<div class="talk-doing" role="status" aria-label="Sora 等你"><b>等你</b><div class="talk-doing-line">要刪嗎？</div><button type="button" class="btn sm">到終端機回答</button></div>');
+  assert.doesNotMatch(block({ waiting: true, lines: [] }, null), /<button/, "no way to the terminal given: no button");
+  // The awkward words as the last three lines: to the letter, each one element and no more. (One line of a terminal: a sample of
+  // many lines is its lines; the colour's code is not a letter.)
+  for (const s of SAMPLES) {
+    const lines = doingOf(sora, screen(["前面", ...s.split("\n")]))!.lines, page = block({ waiting: false, lines });
+    assert.ok(lines.length >= 1 && lines.length <= 3);
+    for (const l of lines) assert.ok(inked(plain(s)).includes(inked(l)) || l === "前面", `a line of the sample itself: ${l.slice(0, 30)}`);
+    assert.equal(page, `<div class="talk-doing" role="status" aria-label="Sora 正在做"><b>正在做</b>${lines.map((l: string) => `<div class="talk-doing-line">${esc(l)}</div>`).join("")}</div>`);
+    assert.doesNotMatch(page, /<b>粗|<img|<script|<a /);
+  }
+  // Drawn again only when its words changed.
+  const p = { name: "Sora", doing: { waiting: false, lines: ["一", "二"] }, go() {} };
+  assert.equal(sameDoing(p, { ...p, doing: { waiting: false, lines: ["一", "二"] }, go() {} }), true);
+  assert.equal(sameDoing(p, { ...p, doing: { waiting: false, lines: ["一", "三"] } }), false);
+  assert.equal(sameDoing(p, { ...p, doing: { waiting: true, lines: ["一", "二"] } }), false);
+  // Read only while it is shown: talk.js asks for the screen of someone who is neither free nor offline, with "person" in MOVED.
+  const code = readFileSync(new URL("../src/hub/web/talk.js", import.meta.url), "utf8");
+  assert.match(code, /const terms = MOVED\.includes\("person"\) && !!toTerminal, watched = terms && !screen && person\.state !== "idle" && person\.state !== "offline";/);
+  assert.match(code, /useScreen\(person\.id, watched\)/);
+  assert.doesNotMatch(code, /innerHTML|dangerouslySetInnerHTML/);
+  // Only rules that begin with talk-doing were added for it, before 回報.
+  const from = CSS.indexOf("/* What they are at now, the last thing of their conversation (talk.js Doing)"), mine = CSS.slice(from, CSS.indexOf("\n/* ", from + 1));
+  assert.ok(from > 0 && from < CSS.indexOf("/* 回報 (reports.js)") && mine.length > 100);
+  for (const rule of mine.split("\n").filter((l: string) => /\{/.test(l) && !/^@media|^\/\*/.test(l))) for (const sel of rule.split(/\}\s*/).filter(Boolean)) assert.match(sel.trim(), /^\.talk-doing/, sel);
+});

@@ -102,7 +102,9 @@ export function App({ office, views }) {
     /** 終端機, from the conversation: live where a panel opens live, else only read. */
     term: () => setView(firstView({ phone: false, canLive: canLive() && !phone && !why })),
     failed: (said) => { setWhy(said); setView("read"); },
+    /** To their terminal from their conversation (到終端機回答, 看 X 的終端機): live wherever it can be, a phone too, since that is where it is answered. */
+    terminal: () => setView(canLive() && !why ? "live" : "read"),
   };
-  const on = { ...twoOn, toNeed, needs: () => void office.load(["needs"]), reports, go: (tab) => { setWho(null); setMark(null); setReport(null); go(tab); }, reload, retry: () => void office.retry(), person: (m) => { setReport(null); if (m.id !== who) setView(firstView({ phone, canLive: canLive() && !why })); setWho(m.id); setMark(null); }, talkTo: (m) => { setReport(null); setView("talk"); setWho(m.id); setMark(null); }, closePerson: () => { setWho(null); setMark(null); }, report: openReport, closeReport, jump };
+  const on = { ...twoOn, toNeed, needs: () => void office.load(["needs"]), reports, go: (tab) => { setWho(null); setMark(null); setReport(null); go(tab); }, reload, retry: () => void office.retry(), person: (m) => { setReport(null); if (m.id !== who) setView(firstView({ phone, canLive: canLive() && !why })); setWho(m.id); setMark(null); }, talkTo: (m) => { setReport(null); setView("talk"); setWho(m.id); setMark(null); }, terminal: (m) => { setReport(null); setView(canLive() && !why ? "live" : "read"); setWho(m.id); setMark(null); }, closePerson: () => { setWho(null); setMark(null); }, report: openReport, closeReport, jump };
   return html`<${Shell} tab=${tabOf(at)} at=${at} wide=${wide} phone=${phone} office=${read} board=${board} person=${person} report=${report} mark=${mark} now=${useNow()} two=${two} on=${on} views=${views} panel=${MOVED.includes("person") ? panel : null} />`;
 }

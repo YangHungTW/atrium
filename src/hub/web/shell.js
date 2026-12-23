@@ -71,7 +71,7 @@ function PersonPanel({ person, panel, views, on, mark, office, board, now }) {
     </div>
     ${reads && panel.why ? html`<div class="person-tools-why" role="status">${notLive(panel.why)}</div>` : null}
     <${Boundary} key=${person.id} what=${`${person.name} 的${PARTS.talk}`} at="board">
-      ${View ? html`<${View} person=${person} at="board" jump=${on.jump} mark=${mark && mark.who === person.id ? mark : null} office=${office} now=${now} toNeed=${on.toNeed}
+      ${View ? html`<${View} person=${person} at="board" jump=${on.jump} mark=${mark && mark.who === person.id ? mark : null} office=${office} now=${now} toNeed=${on.toNeed} toTerminal=${panel.terminal}
         screen=${reads ? html`<${Boundary} key=${`screen ${person.id}`} what=${`${person.name} 的${TERMINAL}`} at="board"><${Screen} person=${person} office=${office} raw=${panel.raw} /><//>`
         : lives ? html`<${Boundary} key=${`live ${person.id} ${again}`} what=${`${person.name} 的${TERMINAL}`} at="board"><${Term} id=${person.id} on=${termOn} /><//>` : null} />`
       : html`<div class="col-body"><${NotYet} what=${`${person.name} 的面板`} at="board" /></div>`}

@@ -477,6 +477,11 @@ dialog.sent-look .btn { min-height: var(--tap); }
   .kb-open .col.focus:has(.term-live) .term-live { margin-top: 6px; } .kb-open .col.focus:has(.term-live) .term-keys { margin: 6px 12px; }
   .kb-open .col.focus:has(.term-live) .say { padding-top: 6px; padding-bottom: 6px; }
 }
+/* What they are at now, the last thing of their conversation (talk.js Doing): the last lines of their terminal, as text. */
+.talk-doing { border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+.talk-doing > b { display: block; color: var(--text); font-size: 12px; margin-bottom: 2px; }
+.talk-doing-line { font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.talk-doing .btn { margin-top: 8px; min-height: var(--tap); }
 /* 回報 (reports.js): the list of how the routines' runs ended. A line is a button as wide as its column; what can be pressed is 44px tall at least. The frame names the part already (the right column's 回報, a phone's title): the list's own name is not shown a second time, and its head only while something is not read. */
 .reports { display: flex; flex-direction: column; min-width: 0; }
 .report-head { min-height: var(--tap); } .report-head .report-new { color: var(--work); letter-spacing: 0; }
