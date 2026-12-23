@@ -44,6 +44,26 @@ async function floor(page: any, url: string) {
   const unfold = floorOf(page).getByRole("button", { name: /展開/ });
   if (await unfold.count()) await unfold.first().click();
 }
+/**
+ * The office says something that is nothing to the panel that is open (someone is hired), and the page has read it and drawn it: the
+ * one hired is on the floor. Waited for as what is on the page, and not as one answer of the office caught on its way: an answer to
+ * something the page asked before the hiring would do for that, and one that is missed says nothing of the page. For a page whose
+ * floor is on it (under a phone's panel too). Not drawn in time, it fails as any wait does, and says what the page asked of the office
+ * meanwhile and whether it was in sight, which is what tells a page that did not read from one that read and did not draw.
+ */
+async function hiredShows(page: any, hire: () => Promise<{ name: string }>) {
+  const began = Date.now(), seen: string[] = [], path = (x: any) => new URL(x.url()).pathname, ours = (x: any) => /^\/api\/(state|needs|live)$/.test(path(x));
+  const asked = (q: any) => { if (ours(q)) seen.push(`+${Date.now() - began} asked ${path(q)}`); }, got = (r: any) => { if (ours(r)) seen.push(`+${Date.now() - began} ${r.status()} ${path(r)}`); }, lost = (q: any) => { if (ours(q)) seen.push(`+${Date.now() - began} failed ${path(q)} ${q.failure()?.errorText ?? ""}`); };
+  page.on("request", asked); page.on("response", got); page.on("requestfailed", lost);
+  try {
+    const one = await hire(), there = Date.now() - began;
+    try { await floorOf(page).getByRole("button", { name: new RegExp(one.name) }).first().waitFor({ state: "attached" }); } catch (e) {
+      const now = await page.evaluate(() => ({ hidden: document.hidden, focus: document.hasFocus(), live: !!document.body?.innerText.includes("LIVE") })).catch((x: unknown) => String(x));
+      throw new Error(`${one.name} was hired (${there} ms) and is not on the floor ${Date.now() - began} ms on: ${(e as Error).message}\nthe page meanwhile: ${JSON.stringify(now)}\nwhat it asked of the office: ${seen.join("; ") || "nothing"}`, { cause: e });
+    }
+    await frames(page);
+  } finally { page.off("request", asked); page.off("response", got); page.off("requestfailed", lost); }
+}
 /** The element that scrolls, and where it is. */
 const place = (l: any) => l.evaluate((e: Element) => ({ top: e.scrollTop, fromBottom: e.scrollHeight - e.scrollTop - e.clientHeight }));
 const scrollTo = (l: any, top: number | "bottom") => l.evaluate((e: Element, to: number | "bottom") => { e.scrollTop = to === "bottom" ? e.scrollHeight : to; return new Promise<void>((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok()))); }, top);
@@ -511,7 +531,7 @@ test("/app2, the live terminal measured (390 and 1440, dark and light): the offi
           await host.evaluate((e: Element) => { Object.assign(window, { __xterm: e.querySelector(".xterm"), __host: e }); });
           await say.fill("打到一半");
           for (let k = 0; k < 2; k++) {
-            await readsAgain(page, () => o.hub.hire({ platform: "claude", role: "worker", name: `Nova${++hired}`, office: shop.id, cwd: o.shop }));
+            await hiredShows(page, () => o.hub.hire({ platform: "claude", role: "worker", name: `Nova${++hired}`, office: shop.id, cwd: o.shop }));
             assert.deepEqual(await host.evaluate((e: Element) => ({ host: e === (window as any).__host, xterm: e.querySelector(".xterm") === (window as any).__xterm })), { host: true, xterm: true }, `update ${k + 1}: the same element`);
             assert.deepEqual(await lines(), { made: 1, open: 1 }, `update ${k + 1}: the same line`);
             assert.equal(await say.inputValue(), "打到一半");
@@ -681,7 +701,7 @@ test("/app2, 停止 in the head (390 and 1440): there for someone at work and fo
           assert.equal(await said.count(), 0, "what was done is no longer said");
           assert.equal(stops, before + 1, "nothing reached the office");
           // The office is read again and time passes for the page: still asked twice in all, the second the one that was cut.
-          await readsAgain(page, () => hire(`Nova${width}`));
+          await hiredShows(page, () => hire(`Nova${width}`));
           assert.equal(asked.length, 2, "not sent again by itself");
           assert.equal(stops, before + 1);
           assert.equal(await why.count(), 1, "why stays until pressed again");
@@ -923,7 +943,7 @@ test("/app2, someone who has no terminal (390 and 1440): the live view says 終�
           const again = pick("重新連線");
           await again.waitFor();
           const made = (await lines()).made;
-          await readsAgain(page, () => o.hub.hire({ platform: "claude", role: "worker", name: `N${width}`, office: shop.id, cwd: o.shop }));
+          await hiredShows(page, () => o.hub.hire({ platform: "claude", role: "worker", name: `N${width}`, office: shop.id, cwd: o.shop }));
           assert.deepEqual(await lines(), { made, open: 0 }, "not tried again by itself");
           await again.click();
           await soon(async () => (await lines()).made === made + 1 && (await lines()).open === 0, "asked once more when told to, and ended again");
