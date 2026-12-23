@@ -146,6 +146,15 @@ export const DESK_LISTED = `- What waits on the user is listed for you after the
 /** The last line of what the front desk is shown of the list: every one of them is the user's own to press. */
 export const WAITING_OWN = `Each of these is settled only by the user's own press on its card under 待辦 on the office page. Whatever you pass on, tell the user it is not in effect until they press that card.`;
 
+/**
+ * What the front desk is shown in place of the list when the user said that their words are a new request (instruct's `fresh`):
+ * the office's heading, so that the page takes it for the office's words as it does the list (talk.ts), and this one line.
+ */
+export const WAITING_FRESH = `Nothing is listed: the user marked the words above as a new request, not an answer to anything that waits on them. Take them as something new: do not ask the user which waiting thing they mean, and do not bring up what waits on them.`;
+export function freshNote(): string[] {
+  return [WAITING_HEAD, WAITING_FRESH];
+}
+
 /** A card as the front desk names it to the user: the 8 it is listed by and its title on the user's page. Undefined when no such card waits. */
 export function cardNamed(hub: Hub, id: string): { ref: string; title: string } | undefined {
   const n = needs(hub).find((x) => x.id === id);

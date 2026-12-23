@@ -1376,13 +1376,15 @@ export function createHubHttpServer(deps: HubHttpDeps): Server {
         }
         const text = typeof body.text === "string" ? body.text : "", office = typeof body.office === "string" ? body.office : undefined;
         // A reply names the message it answers: the hub works out from it who gets the reply.
+        // `fresh: true` (nothing else counts) says the words are a new request and answer nothing: never together with what they would answer.
+        if (body.fresh === true && body.replyTo !== undefined) return json(res, 400, { error: "fresh says the words answer nothing: it cannot come with replyTo" });
         if (body.replyTo !== undefined) {
           const r = body.replyTo;
           const ok = r && typeof r === "object" && (typeof r.task === "string" ? r.question === undefined && (r.part === undefined || typeof r.part === "number") : typeof r.question === "string" && r.task === undefined && r.part === undefined);
           if (!ok) return json(res, 400, { error: "replyTo is {task, part?} or {question}" });
           return json(res, 200, publicTask(await hub.instructReply(text, { task: r.task, part: r.part, question: r.question }, office, body.attachmentIds)));
         }
-        return json(res, 200, publicTask(hub.instruct(text, office, false, body.attachmentIds)));
+        return json(res, 200, publicTask(hub.instruct(text, office, false, body.attachmentIds, undefined, body.fresh === true)));
       }
       if (name === "fire") return json(res, 200, await hub.fire(body.id));
       if (name === "assign") return json(res, 200, hub.assign({ assigneeId: body.assigneeId, title: body.title, body: body.body }));

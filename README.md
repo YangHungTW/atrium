@@ -1076,6 +1076,15 @@ reading it), `ended`, `not-yours` (a colleague's, a routine's, or your wish in t
 words) or `none`. The old page has no button for it and shows such a request as cancelled
 (`test/withdraw.test.ts`).
 
+Words said from the main box can be marked as a new request, answering nothing that waits on
+you: `POST /api/instruct` with `fresh: true` (only `true` counts; with `replyTo` it is 400 and
+nothing is sent). The front desk is then given, in place of the list of what waits on you, the
+office's heading and one line saying so, counted among the characters the office added, so a
+person's conversation on `/app2` shows your words alone and the line under 看辦公室說明. Nothing
+is kept with the request: `GET /api/state` is as it was, and a hub started again before the desk
+was told gives the list as for unmarked words. To an office's manager, who is given no list, it
+changes nothing (`test/desk.test.ts`, `test/e2e-desk.test.ts`).
+
 ### Signing in on this computer
 
 What decides (an approval, an answer, landing, merging, the settings, the password, a

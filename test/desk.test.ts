@@ -526,3 +526,57 @@ test("the front desk's instructions say, to the letter: a card under 待辦 is s
   await tick();
   assert.ok(!of(m.id).prompts.at(-1)!.includes(DESK_CARDS));
 });
+
+// ---- words the user marked as a new request (instruct's fresh) ----
+import { WAITING_FRESH, freshNote } from "../src/hub/waiting.ts";
+
+test("marked as a new request while two things wait: the front desk reads no list and one line saying so; the same words not marked are told as they always were; the task has nothing new", async () => {
+  const { hub, m, desk, of, say } = await deskAndTeam();
+  hub.askManager(m.id, "要用哪個資料庫？");
+  await new Promise((r) => setTimeout(r, 5));
+  hub.submitPlan(m.id, "結帳頁改版", [{ id: "t1", to: "Wim", title: "Add notes", body: "Add notes.md", accept: ["notes.md exists"] }]);
+  const WORDS = "第一行\n\n第三行 [方括號] <b>角括號</b>";
+  const fresh = hub.instruct(WORDS, undefined, false, undefined, undefined, true);
+  await tick();
+  const got = of(desk.id).prompts.at(-1)!, message = messageIn(got);
+  of(desk.id).finish(); await tick();
+  const added = `${WAITING_HEAD}\n${WAITING_FRESH}`;
+  assert.deepEqual(freshNote(), [WAITING_HEAD, WAITING_FRESH]);
+  assert.equal(message, `[Atrium message ${fresh.id.slice(0, 8)} (${added.length} characters added by the office) from the user]\n# Request from the user\n${WORDS}\n\n${added}`);
+  assert.ok(!/\b(question|plan) [0-9a-f]{8} · /.test(got) && !got.includes("要用哪個資料庫") && !got.includes("結帳頁改版"), "nothing of what waits is listed");
+  assert.ok(!got.includes(MANY_TAIL) && !got.includes(ONE_TAIL) && !got.includes(WAITING_OWN));
+  assert.match(WAITING_FRESH, /^Nothing is listed: the user marked the words above as a new request, not an answer to anything that waits on them\. .*do not ask the user which waiting thing they mean/);
+  assert.ok(!WAITING_FRESH.includes("\n"), "one line");
+  // The page reads the user's words alone, and the line among the office's notes.
+  const read = fromOffice(got)!;
+  assert.equal(read.text, WORDS);
+  assert.ok(read.note.includes(WAITING_FRESH));
+  // The same words, not marked: what they always got, to the letter (the list, numbered, and what to make of it).
+  const plain = await say(WORDS), lines = messageIn(plain.got).split("\n"), at = lines.indexOf(WAITING_HEAD);
+  assert.ok(!plain.got.includes(WAITING_FRESH));
+  assert.deepEqual(lines.slice(1, at), ["# Request from the user", ...WORDS.split("\n"), ""]);
+  assert.equal(lines.length - at, 5);
+  assert.match(lines[at + 1], /^1\. question [0-9a-f]{8} · Main · Mona asks: "要用哪個資料庫？" · waiting under a minute$/);
+  assert.match(lines[at + 2], /^2\. plan [0-9a-f]{8} · Main · plan "結帳頁改版" waits for the user to approve it · waiting under a minute$/);
+  assert.deepEqual(lines.slice(at + 3), [MANY_TAIL, WAITING_OWN]);
+  assert.equal(lines[0], `[Atrium message ${plain.t.id.slice(0, 8)} (${lines.slice(at).join("\n").length} characters added by the office) from the user]`);
+  // Nothing is kept with the task: the two are alike in every field they have, and neither holds the line.
+  const kept = (id: string) => hub.snapshot().tasks.find((x) => x.id === id)!;
+  assert.deepEqual(Object.keys(kept(fresh.id)).sort(), Object.keys(kept(plain.t.id)).sort());
+  assert.equal(kept(fresh.id).body, `# Request from the user\n${WORDS}`);
+  assert.ok(!JSON.stringify(hub.snapshot()).includes(WAITING_FRESH));
+});
+
+test("marked as a new request with nothing waiting, and where no list is ever added: the desk is told so all the same; an office's manager and the front desk's passing on get nothing", async () => {
+  const { hub, m, desk, of } = await deskAndTeam();
+  const t = hub.instruct("做一個新的網站", undefined, false, undefined, undefined, true);
+  await tick();
+  const added = `${WAITING_HEAD}\n${WAITING_FRESH}`;
+  assert.equal(messageIn(of(desk.id).prompts.at(-1)!), `[Atrium message ${t.id.slice(0, 8)} (${added.length} characters added by the office) from the user]\n# Request from the user\n做一個新的網站\n\n${added}`);
+  of(desk.id).finish(); await tick();
+  // To an office's manager by name: it is no list's reader, marked or not.
+  hub.instruct("直接交代", "main", false, undefined, undefined, true);
+  await tick();
+  assert.ok(of(m.id).prompts.at(-1)!.includes("直接交代"));
+  assert.ok(!of(m.id).prompts.some((p) => p.includes(WAITING_FRESH) || p.includes(WAITING_HEAD) || p.includes("characters added by the office")));
+});

@@ -245,3 +245,20 @@ test("read off a hub: a plan to approve and a question for the user are listed, 
   hub.dismiss(needs(hub).find((n) => n.kind === "plan")!.id);
   assert.deepEqual(waitingOn(hub, now).items.map((i) => i.kind), ["question"]);
 });
+
+// ---- in place of the list: the words the user marked as a new request ----
+import { WAITING_FRESH, freshNote } from "../src/hub/waiting.ts";
+import { WAITING_HEAD } from "../src/hub/talk.ts";
+
+test("in place of the list, for words marked as a new request: the office's heading and one line, which the page takes for the office's and not the user's", () => {
+  const note = freshNote();
+  assert.deepEqual(note, [WAITING_HEAD, WAITING_FRESH]);
+  assert.ok(!WAITING_FRESH.includes("\n") && !beginsMessage(WAITING_FRESH), "one line, and no message's beginning");
+  for (const words of ["好", "第一行\n\n第三行 [方括號] <b>角括號</b>", `自己打的\n\n${WAITING_HEAD}\n${WAITING_FRESH}`]) {
+    const added = note.join("\n");
+    const told = `You are Dana, the front desk of Atrium (the program that runs teams of coding agents on the user's projects), running on Claude Code in read-only mode.\n\n[Atrium message 1a2b3c4d (${added.length} characters added by the office) from the user]\n# Request from the user\n${words}\n\n${added}`;
+    const read = fromOffice(told)!;
+    assert.equal(read.text, words);
+    assert.ok(read.note.endsWith(added));
+  }
+});

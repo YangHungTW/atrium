@@ -25,7 +25,7 @@ import { SKILL_MAX } from "./plugin.ts";
 import { Keys } from "./keys.ts";
 import { ASKED_USER, askedManager, beginsMessage, Talks, type Older, type PartKind, type Talk } from "./talk.ts";
 import { UNTRUSTED_END, UNTRUSTED_START, untrusted } from "./connect.ts";
-import { cardNamed, DESK_CARDS, DESK_LISTED, DESK_PASSED, waitingNote, waitingOn } from "./waiting.ts";
+import { cardNamed, DESK_CARDS, DESK_LISTED, DESK_PASSED, freshNote, waitingNote, waitingOn } from "./waiting.ts";
 import { runCommand, Turns, type CommandResult } from "./gate.ts";
 import { testChanges, testNote, testsWeakened, type BranchCheck, type BranchReview, type TestChanges } from "./verify.ts";
 import { DEFAULT_PRICES, costOf, priceOf, type PriceList } from "./prices.ts";
@@ -395,6 +395,8 @@ export class Hub {
   #routines: Routine[] = [];
   /** Whose terminal is being started again on another model; what the old one still says is not heard. */
   #swapping = new Set<string>();
+  /** The requests the user marked as new, answering nothing that waits (instruct's `fresh`): by task id, for as long as the hub runs and the task has not ended. Not kept with the task. */
+  #fresh = new Set<string>();
   /** Who was said something by the user and has not ended the turn it starts. */
   #saying = new Set<string>();
   /** The task each was last given, its prompt gone in; and the task to go on with once started again. */
@@ -2706,8 +2708,12 @@ export class Hub {
     return this.#officeId(manager) === MAIN_OFFICE ? "HQ" : `HQ ${this.officeName(manager)}`;
   }
 
-  /** An instruction from the user to an office's manager, who splits and delegates it. With one manager the office need not be named. */
-  instruct(text: string, office?: string, through = false, attachmentIds?: string[], inherited?: Attachment[]): Task {
+  /**
+   * An instruction from the user to an office's manager, who splits and delegates it. With one manager the office need not be named.
+   * `fresh`: the user said that this is a new request, not an answer to anything that waits on them: the front desk is told so
+   * in place of the list of what waits (#waitingNote).
+   */
+  instruct(text: string, office?: string, through = false, attachmentIds?: string[], inherited?: Attachment[], fresh = false): Task {
     // Resolve who receives the instruction before claiming uploads so a failed call leaves them unattached.
     const desk = this.desk;
     let assigneeId: string;
@@ -2726,7 +2732,7 @@ export class Hub {
       // What the front desk passed on is the user's wish in the desk's words: the page tells the two apart by this line.
       header = through ? "# Request from the user (through the front desk)" : "# Instruction from the user";
     }
-    return this.#request(assigneeId, header, text, attachmentIds, inherited);
+    return this.#request(assigneeId, header, text, attachmentIds, inherited, undefined, fresh);
   }
 
   /**
@@ -2868,7 +2874,7 @@ export class Hub {
   }
 
   /** A request of the user's, given to `assigneeId` under `header`. */
-  #request(assigneeId: string, header: string, text: string, attachmentIds?: string[], inherited?: Attachment[], replyTo?: ReplyTo): Task {
+  #request(assigneeId: string, header: string, text: string, attachmentIds?: string[], inherited?: Attachment[], replyTo?: ReplyTo, fresh = false): Task {
     const clean = String(text ?? "").trim();
     const ids = attachmentIds?.length ? attachmentIds : undefined;
     const taskId = randomUUID();
@@ -2882,6 +2888,8 @@ export class Hub {
     const title = clean ? clean.split("\n")[0].slice(0, 80) : attachments![0].name.slice(0, 80);
     // Keep the trailing newline when only files were attached so the user-message marker still matches cleanly.
     const body = `${header}\n${clean}`;
+    // Known before the task is given: whoever is free is told it at once.
+    if (fresh) this.#fresh.add(taskId);
     return this.assign({ id: taskId, assigneeId, title, body, attachments, replyTo });
   }
 
@@ -4837,10 +4845,11 @@ Do not ask for it again unless something has changed.` });
    * the user now (waiting.ts), for the desk to tell what the words are about. Read when the message is written, not kept with
    * the task: neither its body nor the page's state has it. Nothing when nothing waits, for a reply (it names what it answers),
    * for what the office itself or a colleague gives the desk; and nothing when the list cannot be read, so that the user's
-   * words go out as they always did.
+   * words go out as they always did. Words the user marked as a new request (#fresh) get one line saying so and no list.
    */
   #waitingNote(t: Task): string[] {
     if (t.createdBy !== "user" || t.replyTo || !t.body.startsWith(`${userHeader("desk")}\n`)) return [];
+    if (this.#fresh.has(t.id)) return freshNote();
     try { return waitingNote(waitingOn(this)); } catch { return []; }
   }
 
@@ -5182,6 +5191,7 @@ Do not ask for it again unless something has changed.` });
     if (reviewer?.reviews && TERMINAL.has(task.status as PlanItem["status"])) this.#reviewEnded(reviewer, task);
     // An ended task's prompt that still waits in its agent's queue is not sent later.
     if (TERMINAL.has(task.status as PlanItem["status"]) && task.assigneeId) this.#adapters.get(task.assigneeId)?.drop?.(task.id);
+    if (TERMINAL.has(task.status as PlanItem["status"])) this.#fresh.delete(task.id);
     this.#opts.store.saveTask(task);
     this.#events.emit({ type: "task", task });
     if (!deferResolve && TERMINAL.has(task.status as PlanItem["status"])) this.#checkPlanResolve(task);

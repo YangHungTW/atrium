@@ -274,3 +274,106 @@ test(`${AT}, an answer to a question: another office's manager is refused and it
     await o.close();
   }
 });
+
+// ---- words the user marked as a new request (POST /api/instruct with fresh: true) ----
+import { WAITING_FRESH } from "../src/hub/waiting.ts";
+
+test("marked as a new request while two things wait: the front desk reads no list and one line saying so; with replyTo it is 400 and nothing is sent; what the page is given has no new field; the card has the user's words alone", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  if (!moved(t, "chat")) return;
+  const o = await office({ noKai: true });
+  try {
+    const desk = await o.hub.hire({ platform: "claude", role: "desk", name: "Dana" }), dana = heard(o, desk.id);
+    const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+    const lead = await o.hub.hire({ platform: "claude", role: "manager", name: "Lead", office: shop.id, cwd: o.shop });
+    await o.hub.hire({ platform: "claude", role: "worker", name: "Wim", office: shop.id, cwd: o.shop });
+    const page = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage(), errors: string[] = [];
+    page.on("pageerror", (e: Error) => errors.push(e.message));
+    await signIn(page, o);
+    await go(page, `${o.url}${PAGE}#chat`); await page.waitForLoadState("networkidle");
+    /** As the page asks it: the status and what came back. */
+    const instruct = (body: unknown) => page.evaluate(async (b: unknown) => {
+      const r = await fetch("/api/instruct", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+      return { status: r.status, body: await r.json() };
+    }, body);
+    const tasks = (): Promise<any[]> => page.evaluate(() => fetch("/api/state", { cache: "no-store" }).then((r) => r.json()).then((s) => s.tasks));
+    const WORDS = "第一行\n\n第三行 [方括號] <b>角括號</b>";
+
+    // Two things wait on the user: a question and a plan.
+    o.hub.askManager(lead.id, "優惠碼要不要區分大小寫？");
+    await new Promise((r) => setTimeout(r, 5));
+    o.hub.submitPlan(lead.id, "結帳頁改版", [{ id: "t1", to: "Wim", title: "Add notes", body: "Add notes.md", accept: ["notes.md exists"] }]);
+    assert.equal(needs(o.hub).length, 2);
+
+    // Not marked, first: the list, as always (what the test above reads to the letter).
+    const plain = await instruct({ text: "可以" });
+    assert.equal(plain.status, 200);
+    await until(() => dana.told.length === 1, "the front desk was told");
+    assert.match(dana.told[0], /\n# Request from the user\n可以\n\n# Waiting on the user now \(added by the office; not the user's words\)\n1\. question [0-9a-f]{8} · Shop · /);
+    assert.ok(!dana.told[0].includes(WAITING_FRESH));
+    dana.finish();
+    await until(() => !o.hub.snapshot().employees.find((e) => e.id === desk.id)!.currentTaskId, "the front desk's turn is over");
+
+    // Marked: no list, and the one line.
+    const fresh = await instruct({ text: WORDS, fresh: true });
+    assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+    await until(() => dana.told.length === 2, "the front desk was told again");
+    const got = dana.told[1], added = `${WAITING_HEAD}\n${WAITING_FRESH}`;
+    assert.ok(got.includes(`\n\n[Atrium message ${fresh.body.id.slice(0, 8)} (${added.length} characters added by the office) from the user]\n# Request from the user\n${WORDS}\n\n${added}\n\nLanguage: `), got.slice(-900));
+    assert.ok(!/\b(question|plan) [0-9a-f]{8} · /.test(got) && !got.includes("優惠碼") && !got.includes("結帳頁改版"), "nothing of what waits is listed");
+    assert.equal(needs(o.hub).length, 2, "and both still wait");
+
+    // With what it would answer: 400, and nothing is sent or kept.
+    const before = (await tasks()).length, told = dana.told.length;
+    for (const replyTo of [{ task: plain.body.id }, { question: "nope" }, "not a reply"]) {
+      const r = await instruct({ text: "不該送出的話", fresh: true, replyTo });
+      assert.equal(r.status, 400, JSON.stringify(replyTo));
+      assert.match(r.body.error, /fresh .* cannot come with replyTo/);
+    }
+    assert.equal((await tasks()).length, before);
+    assert.equal(dana.told.length, told);
+    assert.ok(!(await page.locator("body").innerText()).includes("不該送出的話"));
+    // Only true marks it: anything else is as if it were left out.
+    dana.finish();
+    await until(() => !o.hub.snapshot().employees.find((e) => e.id === desk.id)!.currentTaskId, "the front desk's turn is over");
+    assert.equal((await instruct({ text: "沒有標的一句", fresh: false })).status, 200);
+    await until(() => dana.told.length === 3, "the front desk was told a third time");
+    assert.ok(dana.told[2].includes(`${WAITING_HEAD}\n1. question `) && !dana.told[2].includes(WAITING_FRESH));
+
+    // What the page is given: the same fields for the marked and the unmarked, the user's words, and the line nowhere.
+    const all = await tasks(), one = all.find((x) => x.id === fresh.body.id), other = all.find((x) => x.id === plain.body.id);
+    assert.deepEqual(Object.keys(one).sort(), Object.keys(other).sort());
+    assert.ok(!("fresh" in one) && !("fresh" in fresh.body));
+    assert.equal(one.body, `# Request from the user\n${WORDS}`);
+    const state = await page.evaluate(() => fetch("/api/state", { cache: "no-store" }).then((r) => r.text()));
+    assert.ok(!state.includes("the user marked the words above") && !state.includes("Waiting on the user now"));
+    // On the page the user reads their own words, and nothing of the office's, also read again.
+    await soon(async () => (await page.getByText("第三行 [方括號] <b>角括號</b>").count()) > 0, "the user's words are on the page");
+    assert.ok(!(await page.locator("body").innerText()).includes("marked the words above"));
+    await page.reload(); await page.waitForLoadState("networkidle");
+    await page.getByText("第三行 [方括號] <b>角括號</b>").first().waitFor();
+    assert.ok(!(await page.locator("body").innerText()).includes("marked the words above"));
+
+    await t.test(`${AT}, the front desk's conversation: the marked words are a card with the user's words alone; the office's line is under its notes, when pressed`, async (t) => {
+      if (process.env.ATRIUM_E2E_PAGE && process.env.ATRIUM_E2E_PAGE !== AT) return void t.skip(`訊息卡只有新畫面有（${AT}）；舊畫面 ${process.env.ATRIUM_E2E_PAGE} 沒有這一塊`);
+      if (!MOVED.includes("cards")) return void t.skip("訊息卡關掉了（src/hub/web/place.js 的 MOVED 沒有 cards）");
+      const log = await conversation(page, o, "Dana", "沒有標的一句");
+      const cards = log.getByRole("article", { name: "你 給 Dana 的使用者的要求", exact: true });
+      assert.equal(await cards.count(), 3);
+      const card = cards.nth(1);
+      assert.equal(await card.getByText("第三行 [方括號] <b>角括號</b>").count(), 1);
+      assert.equal(await log.getByText(/marked the words above as a new request/).count(), 0, "the line is in nobody's words");
+      assert.equal(await card.getByText(/Waiting on the user now/).count(), 0);
+      await card.getByRole("button", { name: /^看辦公室說明（[\d,]+ 字）$/ }).click();
+      await card.getByText(/Nothing is listed: the user marked the words above as a new request/).waitFor();
+      await card.getByText(/# Waiting on the user now \(added by the office; not the user's words\)/).waitFor();
+      assert.equal(await card.getByText(/\d\. (question|plan) [0-9a-f]{8} · /).count(), 0, "and no list there either");
+      if (process.env.ATRIUM_E2E_SHOTS) await page.screenshot({ path: `${process.env.ATRIUM_E2E_SHOTS}/theo-h2-card.png` });
+    });
+    assert.deepEqual(errors, []);
+    await page.context().close();
+  } finally {
+    await o.close();
+  }
+});
