@@ -423,6 +423,18 @@ dialog.sent-look .btn { min-height: var(--tap); }
 .fi.me .state-why .btn { min-height: var(--tap); }
 .fbox-why .btn { min-height: var(--tap); margin-left: 8px; }
 
+/* The head of a person's panel (person-head.js): the state beside the name, what they run on, what they are given and their branch. */
+.person-head .nm { flex-wrap: wrap; row-gap: 2px; } .person-head .nm > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.person-head .st { display: inline-flex; align-items: baseline; gap: 5px; font-size: 12px; font-weight: 400; color: var(--dim); white-space: nowrap; }
+.person-head .st .tick:empty { display: none; }
+.person-head .btns { display: flex; gap: 8px; align-items: center; } .person-head .meta { grid-column: 2 / 4; }
+.person-head-task { display: flex; gap: 8px; min-width: 0; } .person-head-task .task { overflow: hidden; text-overflow: ellipsis; min-width: 0; color: var(--text); }
+.person-head-task .task.none { color: var(--muted); } .person-head-task .branch { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+.person-head.gone .meta { grid-column: auto; font: inherit; font-size: 14px; white-space: normal; }
+@media (max-width: 760px) {
+  .person-head .btn { min-height: var(--tap); min-width: var(--tap); justify-content: center; }
+  .person-head .btns .btn .i + span { display: none; }
+}
 /* 回報 (reports.js): the list of how the routines' runs ended. A line is a button as wide as its column; what can be pressed is 44px tall at least. The frame names the part already (the right column's 回報, a phone's title): the list's own name is not shown a second time, and its head only while something is not read. */
 .reports { display: flex; flex-direction: column; min-width: 0; }
 .report-head { min-height: var(--tap); } .report-head .report-new { color: var(--work); letter-spacing: 0; }

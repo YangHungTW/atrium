@@ -2,12 +2,18 @@
 // the keys under the live terminal and their bytes (the nine the old page has, to the byte, read from app.html itself),
 // what a locked Ctrl or Alt does to what is typed next, how bytes are packed for the office, what is said of the
 // connection, which view a panel opens in, what the head says of ten people, and the screen made to be read with the
-// awkward words kept to the letter. Nothing is drawn here and no browser is used.
+// awkward words kept to the letter. Nothing is drawn there and no browser is used.
+// And the head of the panel as it is drawn (src/hub/web/person-head.js), in node from the very file the page is served:
+// one of each state, the awkward words as text, what is not drawn again, and someone who is no longer on the floor.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildBoard } from "../herdr-app/mods/atrium-board/model.js";
 import { onTheFloor } from "../src/hub/web/place.js";
+import { renderToStaticMarkup } from "./vendor/react-dom-server.js";
+import { html } from "../src/hub/web/lib.js";
+// @ts-ignore a page module, plain JavaScript
+import { PersonHead, GONE, SAY, CLOSE, shownOf, sameHead } from "../src/hub/web/person-head.js";
 // @ts-ignore a page module, plain JavaScript
 import { KEYS, MORE_KEYS, NO_TASK, TERM_STATES, withLocks, packed, termState, firstView, headOf, piecesOf, nowOf } from "../src/hub/web/term-model.js";
 
@@ -190,4 +196,103 @@ test("the screen is read by the old page's own functions, only read here; the fi
   const strings = [...shown.matchAll(/"([^"\n]*)"|`([^`\n]*)`/g)].map((m) => m[1] ?? m[2]).filter((s) => /[一-鿿]/.test(s));
   assert.ok(strings.includes("終端機關了"));
   for (const s of strings) assert.doesNotMatch(s, /terminal|hub|office|lead/i, s);
+});
+
+// ---- the head of the panel, drawn (person-head.js) ----
+const CSS = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8"), THEME = readFileSync(new URL("../src/hub/ui/theme.css", import.meta.url), "utf8");
+const markup = (what: unknown) => renderToStaticMarkup(what as any).replace(/<link rel="preload" as="image" href="[^"]*"\/>/g, "").replace(/src="blob:[^"]*"/g, 'src=""');
+const drawn = (m: any, more: object = {}) => markup(html`<${PersonHead} m=${m} state=${STATE_OF} board=${board} now=${NOW} ...${more} />`);
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
+const SAY_ICON = '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"></path><path d="M8 9.5h8M8 12.5h5"></path></svg>';
+/** The head's markup, written out: every element of it, so that one more or one less is seen. */
+const head_ = (x: { id: string; name: string; key: string; word: string; sign: string; clock?: string; chip?: [string, string]; pf: [string, string, string]; runs: string; task?: string; branch?: string }) =>
+  `<div class="who-head person-head" data-id="${x.id}"><div class="av s-${x.key}${x.chip?.[1].startsWith("驗收") ? " check" : ""}" role="img" aria-label="${x.word}"><img src="" alt="" draggable="false"/><span class="pf pf-${x.pf[0]}" title="${x.pf[2]}">${x.pf[1]}</span></div>`
+  + `<div class="nm"><span>${x.name}</span>${x.chip ? `<span class="chip ${x.chip[0]}">${x.chip[1]}</span>` : ""}<span class="st st-${x.key}"><span class="st-sign" aria-hidden="true">${x.sign}</span><span class="st-word">${x.word}</span><b class="tick">${x.clock ?? ""}</b></span></div>`
+  + `<div class="btns"><button type="button" class="btn sm" aria-label="說話">${SAY_ICON}<span>說話</span></button><button type="button" class="btn sm">關閉</button></div>`
+  + `<div class="meta person-head-runs">${x.runs}</div>`
+  + `<div class="meta person-head-task">${x.task ? `<span class="task">› ${x.task}</span>` : '<span class="task none">目前沒有工作</span>'}${x.branch ? `<span class="branch">${x.branch}</span>` : ""}</div></div>`;
+const CLAUDE: [string, string, string] = ["claude", "C", "Claude Code"];
+
+test("the head, one of each state: 工作中, 等你, 待命, 出問題, 離線, 有新結果; the face is named by the state's word; the clock only where one runs", () => {
+  assert.deepEqual([GONE, SAY, CLOSE], ["這個人已經不在辦公室了", "說話", "關閉"]);
+  assert.equal(drawn(members.get("Wim")), head_({ id: "wim", name: "Wim", key: "working", word: "工作中", sign: "◠", clock: "5:00", chip: ["c-work", "開發 · 臨時"], pf: CLAUDE, runs: "Claude Code · shop", task: "Kai 的回報：輸入框", branch: "atrium/item-p1-i1" }));
+  assert.equal(drawn(members.get("Mika")), head_({ id: "mika", name: "Mika", key: "waiting", word: "等你", sign: "?", clock: "4:00", chip: ["c-wait", "開發 · 臨時"], pf: ["agy", "G", "Antigravity"], runs: "Antigravity · shop", task: "要不要刪 &lt;b&gt;舊資料&lt;/b&gt;" }));
+  assert.equal(drawn(members.get("Ida")), head_({ id: "ida", name: "Ida", key: "idle", word: "待命", sign: "–", pf: CLAUDE, runs: "Claude Code · shop" }));
+  assert.equal(drawn(members.get("Erin")), head_({ id: "erin", name: "Erin", key: "error", word: "出問題", sign: "!", pf: CLAUDE, runs: "Claude Code · shop" }));
+  assert.equal(drawn(members.get("Otto")), head_({ id: "otto", name: "Otto", key: "offline", word: "離線", sign: "×", pf: ["pi", "π", "Pi · provider openrouter · model qwen-3"], runs: "Pi · openrouter/qwen-3 · shop" }));
+  assert.equal(drawn(members.get("Ida"), { fresh: 2 }), head_({ id: "ida", name: "Ida", key: "fresh", word: "有新結果", sign: "●", pf: CLAUDE, runs: "Claude Code · shop" }));
+  // The lead and the checker: the board's words are not shown.
+  assert.match(drawn(members.get("Lena")), /<span class="chip c-dim">負責人<\/span>/);
+  assert.match(drawn(members.get("Kai")), /<span class="chip c-check">驗收 #2<\/span>/);
+  for (const m of members.values()) assert.doesNotMatch(drawn(m).replace(/<[^>]*>/g, " "), /lead|Report from|檢查 #|terminal/);
+  // Vera, free in her terminal while the office verifies what she handed in: at work, as on the floor.
+  assert.match(drawn(members.get("Vera")), /aria-label="工作中".*<span class="st st-working">/);
+});
+
+test("the head, the awkward words as a title and as a branch: to the letter, and not one element more", () => {
+  const plain = drawn({ ...members.get("Wim"), task: { title: "字" } }, { state: { employees: [{ id: "wim", branch: "枝" }] } });
+  const tags = (page: string) => (page.match(/<[a-z]+/g) ?? []).join(" ");
+  for (const s of SAMPLES) {
+    const page = drawn({ ...members.get("Wim"), task: { title: s } }, { state: { employees: [{ id: "wim", branch: s }] } });
+    // A title is one line (sayOf keeps the first 200 characters of it, state.js); a branch is whole.
+    const title = shownOf({ m: { ...members.get("Wim"), task: { title: s } }, state: {}, board, now: NOW }).task;
+    // (Its control characters apart: a title is said in one line, and the Escape of a colour code is no letter of it.)
+    const letters = (x: string) => inked(x).split(String.fromCharCode(27)).join("");
+    assert.ok(title.length > 0 && letters(s).startsWith(letters(title).replace(/…$/, "")), `the title's words are the sample's own: ${title.slice(0, 30)}`);
+    assert.ok(page.includes(`<span class="task">› ${esc(title)}</span><span class="branch">${esc(s)}</span>`), s.slice(0, 20));
+    assert.equal(tags(page), tags(plain), "the same elements as with a plain word");
+    assert.doesNotMatch(page, /<b>|<img src=x|<a /);
+  }
+});
+
+test("the head's buttons on a phone are 44px high at least (read from the styles)", () => {
+  assert.match(THEME, /--tap: 44px;/);
+  const phone = [...CSS.matchAll(/@media \(max-width: 760px\) \{\n((?:  .*\n)+)\}/g)].map((m) => m[1]).find((b) => b.includes(".person-head"));
+  assert.ok(phone, "person-head has its rules for a phone");
+  assert.match(phone!, /\.person-head \.btn \{[^}]*min-height: var\(--tap\);[^}]*min-width: var\(--tap\);/);
+  // The word of 說話 goes on a phone and the button keeps its name.
+  assert.match(phone!, /\.person-head \.btns \.btn \.i \+ span \{ display: none; \}/);
+  assert.match(drawn(members.get("Ida")), /<button type="button" class="btn sm" aria-label="說話">/);
+  // Only rules that begin with person-head were added for it.
+  const from = CSS.indexOf("/* The head of a person's panel (person-head.js)"), mine = CSS.slice(from, CSS.indexOf("\n/* ", from + 1));
+  assert.ok(from > 0 && mine.length > 200);
+  for (const rule of mine.split("\n").filter((l) => /\{/.test(l) && !/^@media|^\/\*/.test(l))) for (const sel of rule.split(/\}\s*/).filter(Boolean)) assert.match(sel.trim(), /^\.person-head/, sel);
+});
+
+test("the head is not drawn again while it shows the same; a clock that moved is the same elements with other digits", () => {
+  const on = { say() {}, close() {} };
+  const of = (name: string, more: object = {}) => ({ m: members.get(name), state: STATE_OF, board, needs: [], questions: [], fresh: 0, now: NOW, on, stop: null, ...more });
+  for (const name of members.keys()) assert.equal(sameHead(of(name), of(name)), true, name);
+  // The same data read again from the office: other objects, the same words.
+  const again = JSON.parse(JSON.stringify(STATE_OF)), board2 = onTheFloor(buildBoard({ state: again, needs: [], now: NOW }));
+  const m2 = (name: string) => [...board2.offices, ...board2.quiet].flatMap((c: any) => c.members).find((m: any) => m.name === name);
+  for (const name of members.keys()) {
+    assert.equal(sameHead(of(name), of(name, { m: m2(name), state: again, board: board2 })), true, name);
+    assert.equal(drawn(members.get(name)), markup(html`<${PersonHead} m=${m2(name)} state=${again} board=${board2} now=${NOW} />`), name);
+  }
+  // Someone free: later is the same head. Someone at work: the clock reads otherwise, and that is all that differs.
+  assert.equal(sameHead(of("Ida"), of("Ida", { now: NOW + 5 * MIN })), true);
+  assert.equal(sameHead(of("Wim"), of("Wim", { now: NOW + 400 })), true, "within the same second of the clock");
+  assert.equal(sameHead(of("Wim"), of("Wim", { now: NOW + MIN })), false);
+  const before = drawn(members.get("Wim")), after = drawn(members.get("Wim"), { now: NOW + MIN });
+  assert.notEqual(before, after);
+  const noClock = (page: string) => page.replace(/<b class="tick">[^<]*<\/b>/, '<b class="tick"></b>');
+  assert.equal(noClock(before), noClock(after));
+  assert.match(after, /<b class="tick">6:00<\/b>/);
+  // The clock's element is there whether or not one runs: none is put in or taken out when it starts.
+  for (const m of members.values()) assert.equal((drawn(m).match(/<b class="tick">/g) ?? []).length, 1);
+  // What does change it: another person, another state, another title, another button.
+  assert.equal(sameHead(of("Ida"), of("Hugo")), false);
+  assert.equal(sameHead(of("Ida"), of("Ida", { fresh: 1 })), false);
+  assert.equal(sameHead(of("Wim"), of("Wim", { m: { ...members.get("Wim"), task: { title: "別的" } } })), false);
+  assert.equal(sameHead(of("Ida"), of("Ida", { on: { ...on, close() {} } })), false);
+  assert.equal(sameHead(of("Ida", { m: null }), of("Ida", { m: null })), true);
+  assert.equal(sameHead(of("Ida"), of("Ida", { m: null })), false);
+});
+
+test("someone who is no longer on the floor: 這個人已經不在辦公室了 and 關閉, nothing else", () => {
+  const gone = '<div class="who-head plain person-head gone"><div class="meta">這個人已經不在辦公室了</div><button type="button" class="btn sm">關閉</button></div>';
+  assert.equal(markup(html`<${PersonHead} m=${null} state=${STATE_OF} board=${board} now=${NOW} />`), gone);
+  assert.equal(markup(html`<${PersonHead} />`), gone);
+  assert.equal(markup(html`<${PersonHead} m=${undefined} fresh=${3} on=${{ close() {}, say() {} }} />`), gone);
 });
