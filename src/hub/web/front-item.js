@@ -10,9 +10,10 @@
 // has a card in 待辦 (need-card.js); what is half written, what is on its way and why it was not taken
 // are need-store.js's, one record for the two of them. The box's content is the browser's, never React's.
 import { beforeSaid } from "./things.js";
-import { html, memo, useEffect, useRef, useSyncExternalStore } from "./lib.js";
+import { html, memo, useEffect, useRef, useState, useSyncExternalStore } from "./lib.js";
 import { sentStateOf } from "./front-model.js";
-import { ASKED_STATE, isLate, firstLine } from "./front-store.js";
+import { ASKED_STATE, isLate, firstLine, withdraw, takenBack, keepTakenBack, giveBack, NOT_BACK } from "./front-store.js";
+import { MOVED } from "./place.js";
 import { Md, Answer } from "./md.js";
 import { SentFiles, DocCards } from "./front-files.js";
 import { faceUrl } from "./person.js";
@@ -57,12 +58,50 @@ export const replyTo = (p, lead = null) => ({ task: p.t.id, line: firstLine(p.t.
  * their conversation can be opened. `on`: { person(id), fold(of, open), reply(what) }, the same object from one drawing to the next:
  * with on.reply an answer has 回覆 under it. `lead`: the name of the lead whose answer the front desk passed on in this one.
  */
+/** Under what the user said that still waits its turn ("queue" in MOVED): the two buttons, what is asked before it is taken back, and what stands there once it is. */
+export const TAKE_BACK = "收回", EDIT = "改", NOT_NOW = "先不要", TAKEN_BACK = "已收回，沒有送出", EDIT_NOTE = "改好再送出會排到最後";
+export const takeBackAsk = (name) => `收回這一則？${name} 還沒讀到。`, filesAgain = (n) => `原本附的 ${n} 個檔要重新附`;
+/** What a request taken back replied to, as the box takes a reply (front-store.js's replyOf): null when it replied to nothing that is still there to reply to. */
+export const backTo = (replyTo, name) => (!replyTo || typeof replyTo.id !== "string" || replyTo.kind === "question" ? null : { task: replyTo.id, line: firstLine(replyTo.excerpt ?? ""), name });
+
+/**
+ * `p`: the row of what the user said. While it waits its turn: 收回 (asked once: 收回 and 先不要, the latter focused) and 改 (taken
+ * back, and its words given back to the box with what it replied to: on.reply). What the office answered when it could not be is
+ * said here and stays; so does what is said of one taken back to be written again. Nothing is drawn of a row that never waited.
+ */
+function Queued({ p, on = {} }) {
+  const t = p.t, [ask, setAsk] = useState(false), [busy, setBusy] = useState(false), [why, setWhy] = useState(null), [done, setDone] = useState(null), no = useRef(null);
+  useEffect(() => { if (ask) no.current?.focus(); }, [ask]);
+  const take = async (edit) => {
+    setAsk(false); setBusy(true);
+    const r = await withdraw(t.id);
+    setBusy(false);
+    if (!r.ok) return void setWhy((NOT_BACK[r.why] ?? NOT_BACK.failed)(p.name));
+    setWhy(null);
+    const kept = { edit, files: edit ? r.attachments : 0 };
+    keepTakenBack(t.id, kept); setDone(kept);
+    if (!edit) return;
+    giveBack({ text: r.text, officeId: t.assigneeRole === "desk" || r.replyTo ? "" : t.officeId });
+    const to = backTo(r.replyTo, p.name);
+    if (to) on.reply?.(to);
+  };
+  const was = done ?? (t.status === "cancelled" ? takenBack()[t.id] ?? null : null), waits = t.status === "queued" && !done;
+  if (!waits && !why && !was?.edit) return null;
+  return html`<div class="queued">
+    ${why ? html`<div class="queued-why" role="alert">${why}</div>` : null}
+    ${was?.edit ? html`<div class="queued-note" role="status">${EDIT_NOTE}${was.files ? `；${filesAgain(was.files)}` : ""}</div>` : null}
+    ${!waits ? null : ask ? html`<div class="queued-ask" role="group" aria-label=${TAKE_BACK}><span>${takeBackAsk(p.name)}</span>
+        <button type="button" class="btn sm" onClick=${() => take(false)}>${TAKE_BACK}</button><button ref=${no} type="button" class="btn sm" onClick=${() => setAsk(false)}>${NOT_NOW}</button></div>`
+      : html`<div class="queued-acts"><button type="button" class="btn sm" disabled=${busy} onClick=${() => setAsk(true)}>${TAKE_BACK}</button><button type="button" class="btn sm" disabled=${busy} onClick=${() => take(true)}>${EDIT}</button></div>`}
+  </div>`;
+}
+
 function Row({ p, face = null, here = false, on = {}, lead = null }) {
   // The row that folds is of no one: it has no task.
   const t = p.t, who = face ? html`<${Face} id=${t.assigneeId} seed=${face.seed} state=${face.state} />` : null;
   if (p.kind === "asked") {
     // Being done, who does it stands under it (a row of its own): only what waits its turn, or was cancelled, is said here.
-    const state = t.status === "running" ? null : sentStateOf(t);
+    const queue = MOVED.includes("queue"), state = t.status === "running" ? null : queue && t.status === "cancelled" && takenBack()[t.id] ? TAKEN_BACK : sentStateOf(t);
     return html`<article class="fi me" aria-label="你說的" data-asked=${t.id}><div class="bub">
       <div class="who">你 → ${p.name} · <${When} at=${p.at} /></div>
       ${t.replyTo?.excerpt ? html`<div class="quoted">${t.replyTo.excerpt}</div>` : null}
@@ -70,6 +109,7 @@ function Row({ p, face = null, here = false, on = {}, lead = null }) {
       <${SentFiles} list=${t.attachments} />
       ${state ? html`<div class=${`state${p.cancelled ? " off" : ""}`} role="status">${state}</div>` : null}
       ${t.status === "queued" ? html`<div class="state-why">${busyText(p.name)}${here ? html`<button type="button" class="btn sm" onClick=${() => on.person?.(t.assigneeId)}>${seeText(p.name)}</button>` : null}</div>` : null}
+      ${queue ? html`<${Queued} p=${p} on=${on} />` : null}
     </div></article>`;
   }
   if (p.kind === "passed") return html`<div class="fi passed">→ ${p.name}：${t.title}</div>`;

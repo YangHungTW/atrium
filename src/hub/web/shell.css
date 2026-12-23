@@ -267,6 +267,11 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .fi .av { width: 30px; height: 30px; }
 .fi .bub { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); text-align: left; font: inherit; }
 .fi.me .bub { background: var(--card2); }
+/* Under what waits its turn (front-item.js, "queue"): 收回 and 改, a finger high; what is asked before it is taken back; why it was not. */
+.queued { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.queued-acts, .queued-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; }
+.queued .btn { min-height: var(--tap); min-width: var(--tap); } .queued-ask span { flex: 1 1 100%; }
+.queued-why { font-size: 12.5px; color: var(--wait); } .queued-note { font-size: 12.5px; color: var(--muted); }
 /* An answer written before what the user said next (front-item.js): said in words, and the whole of it paler (still read: over 4.5:1). */
 .fi.late .bub { color: color-mix(in srgb, var(--text) 72%, var(--card)); border-style: dashed; }
 .late-note { align-self: flex-start; padding: 0 6px; border: 1px solid var(--wait-line); border-radius: 6px; font-size: 11.5px; line-height: 18px; color: var(--text); }

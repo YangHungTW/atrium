@@ -6,7 +6,7 @@
 // phone Enter is a new line and the button sends.
 import { html, useEffect, useRef, useState } from "./lib.js";
 import { touchy } from "./keyboard.js";
-import { ASKED_STATE } from "./front-store.js";
+import { ASKED_STATE, listenBack } from "./front-store.js";
 import { FileTray, ATTACH, STILL_UP, NOT_UP, acceptOf, carried } from "./front-files.js";
 import { enterToSend } from "../ui/dom.js";
 
@@ -78,7 +78,7 @@ export function FrontBox({ offices = [], on = {}, give, files = null, rules = nu
   const box = useRef(null), doing = useRef(null), picker = useRef(null), names = givenTo(offices).map((o) => o.name);
   // What is said over the box: why a file is not taken, or why nothing was sent. It goes with the next thing done.
   const [note, setNote] = useState(null), [dropping, setDropping] = useState(false), now = useRef(null);
-  now.current = { files, rules };
+  now.current = { files, rules, offices };
   const add = (list) => { const { files, rules } = now.current; if (!files || !list.length) return; const no = files.add(list, rules); setNote(no.length ? no.join("；") : null); };
   // Whom it is given to, as chosen (or as a page before this one left it): shown once the office's list has that name.
   const [want, setWant] = useState(() => on.draft?.()?.office ?? ""), to = names.includes(want) ? want : "", chosen = useRef(to);
@@ -106,7 +106,9 @@ export function FrontBox({ offices = [], on = {}, give, files = null, rules = nu
     el.value = on.draft?.()?.text ?? "";
     enterToSend(el, () => doing.current(), { touch: touchy });
     if (give) give.current = { put: (text, office = "", back = []) => { el.value = el.value.trim() && text ? `${el.value}\n${text}` : el.value.trim() ? el.value : text; setWant(office); on.keepDraft?.(el.value, office); now.current.files?.restore(back); el.focus(); }, focus: () => el.focus(), send: () => doing.current() };
-    return () => { if (give) give.current = null; };
+    // Words taken back from the queue (front-item.js's 改) come here, after what is written already.
+    const off = listenBack((w) => give?.current?.put(w.text, now.current.offices?.find((o) => o.id === w.officeId)?.name ?? ""));
+    return () => { off(); if (give) give.current = null; };
   }, []);
   const has = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
   return html`<div class=${`fbox${dropping ? " dropping" : ""}`} role="group" aria-label="交辦給前台"

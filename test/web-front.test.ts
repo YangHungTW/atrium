@@ -1346,8 +1346,8 @@ test("a thing said that waits its turn: 排隊中, why (who has it is busy), and
   const rows = talkOf(state([first, second])).rows, people = new Map([["dana", { id: "dana", seed: 1, state: "working" }]]);
   const here = drawnRows(view(rows, { people })), away = drawnRows(view(rows));
   const of = (list: string[], id: string) => list.find((r) => r.includes(`data-asked="${id}"`))!;
-  assert.match(of(here, "q2"), /<div class="tx">第二句<\/div><div class="state" role="status">排隊中<\/div><div class="state-why">Dana 正在忙，輪到這一則才會讀<button type="button" class="btn sm">看 Dana 的對話<\/button><\/div><\/div><\/article>$/);
-  assert.match(of(away, "q2"), /<div class="state-why">Dana 正在忙，輪到這一則才會讀<\/div><\/div><\/article>$/, "not on the floor: no way to their conversation");
+  assert.match(of(here, "q2"), /<div class="tx">第二句<\/div><div class="state" role="status">排隊中<\/div><div class="state-why">Dana 正在忙，輪到這一則才會讀<button type="button" class="btn sm">看 Dana 的對話<\/button><\/div><div class="queued"><div class="queued-acts"><button type="button" class="btn sm">收回<\/button><button type="button" class="btn sm">改<\/button><\/div><\/div><\/div><\/article>$/);
+  assert.match(of(away, "q2"), /<div class="state-why">Dana 正在忙，輪到這一則才會讀<\/div><div class="queued"><div class="queued-acts"><button type="button" class="btn sm">收回<\/button><button type="button" class="btn sm">改<\/button><\/div><\/div><\/div><\/article>$/, "not on the floor: no way to their conversation");
   assert.ok(!of(here, "q1").includes("state"), "being done: no mark on what was said; who is at it stands under it");
   assert.ok(here.some((r) => r.includes("Dana · 處理中…")));
   // Its turn come: the mark and the why are gone.
@@ -1366,7 +1366,7 @@ const { leadsOf } = await import("../src/hub/web/front.js");
 
 test("reply: a switch of its own, on a line of its own after the others, with its name in the page's own words", async () => {
   const { PARTS } = await import("../src/hub/web/place.js");
-  assert.equal(MOVED.at(-1), "reply");
+  assert.equal(MOVED.at(-2), "reply");
   assert.equal((PARTS as any).reply, "回覆對象");
   const src = readFileSync(new URL("../src/hub/web/place.js", import.meta.url), "utf8");
   assert.equal(src.split("\n").filter((l) => l === 'MOVED.push("reply");').length, 1, "one line, alone");
@@ -1745,4 +1745,83 @@ test("a late answer is drawn whole, with a note that says so in words (role note
   const talk2 = talkOf(s2);
   thingsOf(talk2.pieces, s2);
   assert.ok(!drawn(FrontView, { rows: talk2.rows }).includes("late"));
+});
+
+// ---- taking back what waits its turn ("queue" in MOVED): the switch, what the office is asked and what its answers come to, what is kept, and the words given back ----
+const { withdraw, NOT_BACK, takenBack, keepTakenBack, listenBack, giveBack } = await import("../src/hub/web/front-store.js");
+const { TAKE_BACK, EDIT, NOT_NOW, TAKEN_BACK, EDIT_NOTE, takeBackAsk, filesAgain, backTo } = await import("../src/hub/web/front-item.js");
+
+test("queue: a switch of its own, on a line of its own after the others, with its name in the page's own words", async () => {
+  const { PARTS } = await import("../src/hub/web/place.js");
+  assert.equal(MOVED.at(-1), "queue");
+  assert.equal((PARTS as any).queue, "收回排隊的話");
+  const src = readFileSync(new URL("../src/hub/web/place.js", import.meta.url), "utf8");
+  assert.equal(src.split("\n").filter((l) => l === 'MOVED.push("queue");').length, 1, "one line, alone");
+  assert.ok(!/export const MOVED = \[[^\]]*queue/.test(src), "not in the line the earlier tests change to the letter");
+});
+
+test("withdraw: POST /api/instruct/withdraw { task }; taken back, the words as they were said, what they replied to and how many files; refused, why by what the office answered (404: it was not started again)", async () => {
+  const win = (status: number, body: unknown) => { const calls: any[] = []; return { calls, fetch: async (path: string, init: any) => { calls.push([path, init.method, JSON.parse(init.body)]); return { ok: status < 300, status, json: async () => { if (body === undefined) throw new Error("not JSON"); return body; } }; } }; };
+  const ok = win(200, { ok: true, text: `${SQUARE}\n${ANGLE}`, replyTo: { kind: "answer", id: "a", excerpt: "甲收到了\n第二行" }, attachments: 2 });
+  assert.deepEqual(await withdraw("t9", ok as any), { ok: true, text: `${SQUARE}\n${ANGLE}`, replyTo: { kind: "answer", id: "a", excerpt: "甲收到了\n第二行" }, attachments: 2 });
+  assert.deepEqual(ok.calls, [["/api/instruct/withdraw", "POST", { task: "t9" }]]);
+  assert.deepEqual(await withdraw("t9", win(200, { ok: true, text: "", attachments: 0 }) as any), { ok: true, text: "", replyTo: null, attachments: 0 });
+  const why = async (status: number, body?: unknown) => (await withdraw("t9", win(status, body) as any) as any).why;
+  assert.equal(await why(409, { ok: false, why: "started", error: "Dana is reading it already" }), "started");
+  assert.equal(await why(409, { ok: false, why: "ended" }), "ended");
+  assert.equal(await why(409, { ok: false, why: "none" }), "ended");
+  assert.equal(await why(404, { error: "not found" }), "old");
+  assert.equal(await why(404), "old", "an answer that is no JSON");
+  assert.equal(await why(401, { error: "sign in" }), "signIn");
+  assert.equal(await why(500, {}), "failed");
+  assert.equal(await why(200, { id: "t1" }), "failed", "an answer of some other shape took nothing back");
+  assert.deepEqual(await withdraw("t9", { fetch: async () => { throw new Error("offline"); } } as any), { ok: false, why: "failed" });
+  assert.equal(NOT_BACK.started("Dana"), "Dana 已經開始讀了，收不回。要補充就回覆這一則。");
+  assert.equal(NOT_BACK.old(), "Atrium 更新後還沒有重開，現在還不能收回。");
+  for (const say of Object.values(NOT_BACK)) assert.ok(/[\u4e00-\u9fff]/.test((say as any)("Dana")));
+});
+
+test("what was taken back is kept for the tab by its task; storage off or broken, nothing is and nothing throws. Words given back go to the box that listens, and to none once it stopped", () => {
+  const kept = new Map<string, string>(), win = { sessionStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) } };
+  assert.deepEqual(takenBack(win as any), {});
+  keepTakenBack("t1", { edit: true, files: 2 }, win as any);
+  keepTakenBack("t2", { edit: false }, win as any);
+  assert.deepEqual(takenBack(win as any), { t1: { edit: true, files: 2 }, t2: { edit: false, files: 0 } });
+  kept.set("atrium.front.withdrawn", "[not json");
+  assert.deepEqual(takenBack(win as any), {});
+  const off = { sessionStorage: { getItem: () => { throw new Error("off"); }, setItem: () => { throw new Error("off"); } } };
+  assert.deepEqual(takenBack(off as any), {});
+  keepTakenBack("t1", { edit: true }, off as any);
+  const got: any[] = [], stop = listenBack((w: any) => got.push(w));
+  assert.equal(giveBack({ text: LINES, officeId: "shop" }), true);
+  stop();
+  assert.equal(giveBack({ text: "沒有人聽" }), false);
+  assert.deepEqual(got, [{ text: LINES, officeId: "shop" }]);
+});
+
+test("the row of what waits its turn: 收回 and 改 under it; taken back (known in this tab) it stays and says 已收回，沒有送出, with what to do when it was to be written again; cancelled otherwise, as before; what it replied to comes back as the box takes it", () => {
+  const kept = new Map<string, string>(), had = (globalThis as any).sessionStorage;
+  (globalThis as any).sessionStorage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
+  try {
+    const s = state([
+      task("busy", { body: `${OWN}第一句`, status: "running", summary: undefined, createdAt: 1 }),
+      task("w", { body: `${OWN}還在排隊`, status: "queued", summary: undefined, createdAt: 2 }),
+      task("back", { body: `${OWN}收回的`, status: "cancelled", summary: undefined, createdAt: 3 }),
+      task("edit", { body: `${OWN}要改的`, status: "cancelled", summary: undefined, createdAt: 4 }),
+      task("gone", { body: `${OWN}別處取消的`, status: "cancelled", summary: undefined, createdAt: 5 }),
+    ]);
+    keepTakenBack("back", { edit: false });
+    keepTakenBack("edit", { edit: true, files: 3 });
+    const rows = drawnRows(drawn(FrontView, { rows: talkOf(s).rows })), of = (id: string) => rows.find((r) => r.includes(`data-asked="${id}"`))!;
+    assert.ok(of("w").endsWith('<div class="queued"><div class="queued-acts"><button type="button" class="btn sm">收回</button><button type="button" class="btn sm">改</button></div></div></div></article>'), of("w"));
+    assert.ok(!of("busy").includes("queued"), "being read: neither button");
+    assert.ok(of("back").includes('<div class="state off" role="status">已收回，沒有送出</div>') && !of("back").includes("queued"), of("back"));
+    assert.ok(of("edit").includes('<div class="state off" role="status">已收回，沒有送出</div><div class="queued"><div class="queued-note" role="status">改好再送出會排到最後；原本附的 3 個檔要重新附</div></div>'), of("edit"));
+    assert.ok(of("gone").includes('<div class="state off" role="status">已取消，沒有做</div>') && !of("gone").includes("queued"), of("gone"));
+    assert.equal(rows.filter((r) => r.includes("data-asked=")).length, 5, "every one is still a row, where it was said");
+  } finally { (globalThis as any).sessionStorage = had; }
+  assert.deepEqual([TAKE_BACK, EDIT, NOT_NOW, TAKEN_BACK, EDIT_NOTE, takeBackAsk("Dana"), filesAgain(2)], ["收回", "改", "先不要", "已收回，沒有送出", "改好再送出會排到最後", "收回這一則？Dana 還沒讀到。", "原本附的 2 個檔要重新附"]);
+  assert.deepEqual(backTo({ kind: "answer", id: "a", excerpt: `${SQUARE}\n第二行` }, "Dana"), { task: "a", line: firstLine(SQUARE), name: "Dana" });
+  assert.equal(backTo({ kind: "question", id: "q1", excerpt: "問過的" }, "Dana"), null, "a question it answered is no longer asked");
+  assert.equal(backTo(null, "Dana"), null);
 });

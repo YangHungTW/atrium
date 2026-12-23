@@ -19,6 +19,9 @@ MOVED.push("fresh");
 // Replying to one answer of the front desk's conversation (front.js): 回覆 under each answer, and over the box the line that
 // says which one is being replied to. On a line of its own, as the three above are. Without this line there is neither.
 MOVED.push("reply");
+// Taking back what the user said and nobody has begun to read (front-item.js): 收回 and 改 under what waits its turn in the
+// front desk's conversation. On a line of its own, as the four above are. Without this line there is neither button.
+MOVED.push("queue");
 /**
  * What is written again and is no tab, by its name in MOVED: "talk" is a person's conversation, in their panel (their terminal is "person", not yet);
  * "say" is the box under it that speaks to them. Without "say" the conversation is read only and says where to answer: the old page.
@@ -29,8 +32,9 @@ MOVED.push("reply");
  * (need-model.js HERE). Without "gates", and for a kind not there yet, such a card says it is decided on the old page and leads there.
  * "fresh" is the sixth state, 有新結果: someone free who has a report not read, on the floor only (it needs "reports" too). Without "fresh" there are five.
  * "reply" is 回覆 under an answer of the front desk's conversation and 正在回 over its box (it needs "chat"). Without "reply" what is said there replies to nothing.
+ * "queue" is 收回 and 改 under what the user said there that still waits its turn (it needs "chat"). Without "queue" it waits and cannot be taken back here.
  */
-export const PARTS = { talk: "個人對話", say: "對一個人說話", cards: "訊息卡", links: "跳到對方的對話", states: "人的狀態", gates: "放行和合併", fresh: "有新結果", reply: "回覆對象" };
+export const PARTS = { talk: "個人對話", say: "對一個人說話", cards: "訊息卡", links: "跳到對方的對話", states: "人的狀態", gates: "放行和合併", fresh: "有新結果", reply: "回覆對象", queue: "收回排隊的話" };
 
 /** The tab an address names (#plan/<id> is 計畫; #ask is the front desk's, as on the old page); 工作中 when it names none. */
 export function tabOf(hash) {

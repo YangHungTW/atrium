@@ -160,3 +160,44 @@ export class FrontStore {
     return { text: row.text, office: row.office, ...(row.files?.length ? { files: [...row.files] } : {}), ...(row.reply ? { reply: row.reply } : {}) };
   }
 }
+
+// ---- taking back what waits its turn ("queue" in MOVED of place.js): asked of the office, remembered here, and the words given back to the box ----
+
+/** Why it was not taken back, said on the row. `name`: who it waits for. "old": the office does not know the request (it was not started again since it was updated). */
+export const NOT_BACK = {
+  started: (name) => `${name} 已經開始讀了，收不回。要補充就回覆這一則。`,
+  ended: () => "這一則已經結束了，收不回。",
+  old: () => "Atrium 更新後還沒有重開，現在還不能收回。",
+  signIn: () => "要先登入才能收回。",
+  failed: () => "沒有收回：連不到辦公室，再按一次。",
+};
+/**
+ * POST /api/instruct/withdraw { task }. Answers { ok: true, text, replyTo?, attachments } (the words as they were said, what they
+ * replied to, how many files were attached), or { ok: false, why } with a name of NOT_BACK. Never throws. `win`: fetch.
+ */
+export async function withdraw(task, win = globalThis) {
+  try {
+    const r = await win.fetch("/api/instruct/withdraw", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ task }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j?.ok !== false && typeof j?.text === "string") return { ok: true, text: j.text, replyTo: j.replyTo ?? null, attachments: Number(j.attachments) || 0 };
+    return { ok: false, why: r.status === 404 ? "old" : r.status === 401 ? "signIn" : j?.why === "started" ? "started" : r.status === 409 ? "ended" : "failed" };
+  } catch { return { ok: false, why: "failed" }; }
+}
+
+const BACK = "atrium.front.withdrawn";
+/**
+ * What was taken back in this tab, by its task: { edit, files }, `edit` when it was to write it again (改), `files` how many were
+ * attached. The office keeps such a request as cancelled, like any other: that it was taken back here is known here alone, while the tab is.
+ */
+export function takenBack(win = globalThis) {
+  try { const all = JSON.parse(win.sessionStorage?.getItem(BACK) ?? "{}"); return all && typeof all === "object" && !Array.isArray(all) ? all : {}; } catch { return {}; }
+}
+export function keepTakenBack(task, what, win = globalThis) {
+  try { win.sessionStorage?.setItem(BACK, JSON.stringify({ ...takenBack(win), [task]: { edit: !!what.edit, files: Number(what.files) || 0 } })); } catch { /* not kept: it says cancelled, as the office has it */ }
+}
+
+/** The box that is on the page takes words given back (front-box.js listens; a row of the conversation gives: front-item.js). */
+const BOXES = new Set();
+export const listenBack = (fn) => { BOXES.add(fn); return () => BOXES.delete(fn); };
+/** `what`: { text, officeId } (the office it was given to; none: the front desk). True when a box took it. */
+export const giveBack = (what) => { for (const fn of BOXES) fn(what); return BOXES.size > 0; };
