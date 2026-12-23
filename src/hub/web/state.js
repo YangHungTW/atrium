@@ -1,7 +1,7 @@
 // The state a person is in, as the page says it: one of five, each a sign of its own shape and a word
 // (never the colour alone), and a line in Chinese of what they are at. Worked out from a member of the
 // board (buildBoard's) and the cards of 待辦; no drawing here, and nothing of the browser's: a test asks
-// these directly. (A sixth, 有新結果, comes with the reports.)
+// these directly. A sixth, 有新結果, comes with the reports: free, with a report of theirs that the user has not read.
 //
 // The board's own words and the office's English titles are put in the user's words here, when shown:
 // the board is Herdr's too and is not changed.
@@ -15,6 +15,16 @@ export const STATES = {
   idle: { word: "待命", sign: "–" },
   offline: { word: "離線", sign: "×" },
 };
+/** The sixth (with "fresh" and "reports" in MOVED, place.js): free, and a report of theirs is not read. A filled circle: no other sign is one. */
+export const FRESH = { word: "有新結果", sign: "●" };
+/** All six, in the order they matter to the user: 有新結果 after who waits on them and what went wrong, before who is at work. */
+export const ORDER = ["waiting", "error", "fresh", "working", "idle", "offline"];
+/** How many reports of each person's are not read, by the person's id: a Map. `reports`: the list as the office gave it. */
+export function freshOf(reports) {
+  const n = new Map();
+  for (const r of Array.isArray(reports) ? reports : []) if (r && !r.read && r.employeeId) n.set(r.employeeId, (n.get(r.employeeId) ?? 0) + 1);
+  return n;
+}
 /** From how many minutes free it is said for how long. */
 export const LONG_FREE = 10;
 const SAYS_MAX = 200;
@@ -74,8 +84,9 @@ export function freeFor(minutes) {
  *   出問題: the board's error, or work of theirs that has not started (a held card): says why.
  *   工作中: at work, or free in their terminal while the office verifies what they handed in.
  *   離線: their terminal is gone. 待命: everything else.
+ *   有新結果: 待命, with `fresh` reports of theirs not read (0, as when it is not given: never; the page gives it only with the sixth state on).
  */
-export function stateOf(m, needs = [], questions = [], now = Date.now()) {
+export function stateOf(m, needs = [], questions = [], now = Date.now(), fresh = 0) {
   const mine = needsOf(m?.id, needs, questions), is = (key, more = {}) => ({ key, ...STATES[key], says: "", since: null, free: "", ...more });
   if (m?.state === "waiting") {
     const card = mine.find((n) => n.kind !== "held");
@@ -87,6 +98,7 @@ export function stateOf(m, needs = [], questions = [], now = Date.now()) {
   if (m?.state === "working") return is("working", { says: sayOf(m.activity), since: m.since ?? null });
   if (m?.checking) return is("working", { says: `辦公室驗證中：${sayOf(m.checking.what ?? m.activity)}`, since: m.checking.since ?? null });
   if (m?.state === "offline") return is("offline");
+  if (fresh > 0) return { key: "fresh", ...FRESH, says: `有 ${fresh} 則新回報`, since: null, free: "" };
   const minutes = m?.since ? Math.max(0, Math.floor((now - m.since) / 60000)) : null;
   return is("idle", { free: freeFor(minutes) });
 }

@@ -197,3 +197,98 @@ test("without \"states\" among what is written again, a person is drawn to the l
   const src = readFileSync(new URL("../src/hub/web/person.js", import.meta.url), "utf8");
   assert.match(src, /export function Person\(\{ states = MOVED\.includes\("states"\), \.\.\.given \}\) \{\n  return states \? html`<\$\{PersonNow\} \.\.\.\$\{given\} \/>` : html`<\$\{PersonWas\} \.\.\.\$\{given\} \/>`;\n\}/);
 });
+
+// ---- the sixth state, 有新結果: free, with a report of theirs not read ("fresh" in MOVED, with "reports") ----
+
+// @ts-ignore a page module, plain JavaScript
+import { FRESH, ORDER, freshOf } from "../src/hub/web/state.js";
+// @ts-ignore a page module, plain JavaScript
+import { Fresh } from "../src/hub/web/person.js";
+
+const report = (id: string, employeeId: string, read = false) => ({ id, at: NOW - MIN, employeeId, name: employeeId, officeId: "o1", office: "shop", text: "好了", read, marks: [id], run: true });
+// Not read: two of Ida's, one of Lena's, and one each of everyone who is not free. Read: one of Hugo's (without his card he is free).
+const REPORTS = [report("r1", "ida"), report("r2", "ida"), report("r3", "ida", true), report("r4", "lena"), report("r5", "hugo", true),
+  ...["stella", "wim", "kai", "vera", "mika", "erin", "otto"].map((id, i) => report(`w${i}`, id))];
+
+test("有新結果: a sixth sign of a shape no other has, after who waits and what is wrong and before who works; the five are as they were", () => {
+  assert.deepEqual(FRESH, { word: "有新結果", sign: "●" });
+  assert.deepEqual(ORDER, ["waiting", "error", "fresh", "working", "idle", "offline"]);
+  assert.deepEqual(ORDER.filter((k) => k !== "fresh"), Object.keys(STATES), "the five, in their order");
+  const signs = [...Object.values(STATES).map((s) => s.sign), FRESH.sign], words = [...Object.values(STATES).map((s) => s.word), FRESH.word];
+  assert.deepEqual([new Set(signs).size, new Set(words).size, [...FRESH.sign].length], [6, 6, 1]);
+  // Another shape, not another colour of one: the only filled circle among them, and no letter or digit.
+  assert.deepEqual(signs.filter((s) => /[●○•◉◯]/u.test(s)), ["●"]);
+  assert.doesNotMatch(FRESH.sign, /[\p{L}\p{N}]/u);
+  assert.ok(MOVED.includes("fresh") && MOVED.indexOf("fresh") > MOVED.indexOf("reports"));
+  assert.equal(PARTS.fresh, "有新結果");
+  // The switch is a line of its own, after the reports'.
+  const place = readFileSync(new URL("../src/hub/web/place.js", import.meta.url), "utf8");
+  assert.match(place, /\nMOVED\.push\("reports"\);\n(\/\/[^\n]*\n)+MOVED\.push\("fresh"\);\n/);
+});
+
+test("freshOf and stateOf: free with reports not read is 有新結果 and says how many; whoever is not free stays as they are; none not read, or none given, is as before", () => {
+  const n = freshOf(REPORTS);
+  assert.deepEqual([n.get("ida"), n.get("lena"), n.get("hugo"), n.get("wim"), n.size], [2, 1, undefined, 1, 9]);
+  for (const x of [null, undefined, "x", {}, [null, 3, {}, { read: false }]]) assert.equal(freshOf(x as never).size, 0);
+  const st = (name: string, fresh?: number, needs: object[] = NEEDS) => { const s = stateOf(members.get(name), needs, STATE_OF.questions, NOW, fresh); return [s.key, s.sign, s.word, s.says, s.since, s.free]; };
+  // Free, with reports not read.
+  assert.deepEqual(st("Ida", 2), ["fresh", "●", "有新結果", "有 2 則新回報", null, ""]);
+  assert.deepEqual(st("Lena", 1), ["fresh", "●", "有新結果", "有 1 則新回報", null, ""]);
+  assert.deepEqual(st("Hugo", 3, []), ["fresh", "●", "有新結果", "有 3 則新回報", null, ""], "free once his card is gone");
+  // Not free: at work (three ways), verified by the office, waiting, wrong (two ways), gone. Each is what it is without the count.
+  for (const name of ["Stella", "Wim", "Kai", "Vera", "Mika", "Erin", "Hugo", "Otto"]) assert.deepEqual(st(name, 4), st(name), name);
+  assert.deepEqual(["Wim", "Vera", "Mika", "Erin", "Hugo", "Otto"].map((x) => st(x, 4)[0]), ["working", "working", "waiting", "error", "error", "offline"]);
+  // None not read, or a count that is none: the five, to the letter.
+  for (const name of members.keys()) for (const none of [0, undefined, null, NaN, -1]) assert.deepEqual(st(name, none as never), [of(name).key, of(name).sign, of(name).word, of(name).says, of(name).since, of(name).free], `${name} ${none}`);
+  // Free for long, with a report not read: the report is what is said.
+  assert.deepEqual(stateOf({ ...members.get("Ida"), since: NOW - 75 * MIN }, [], [], NOW, 1).free, "");
+});
+
+test("drawn: on the floor, someone free with reports not read says ● 有新結果 and how many, their face named so; read, they are 待命 again; everyone else is as without the reports", () => {
+  const withReports = { ...read, reports: REPORTS }, page = markup(html`<${Board} board=${board} office=${withReports} now=${NOW} />`), all = people(page);
+  const plain = people(markup(html`<${Board} board=${board} office=${read} now=${NOW} />`));
+  assert.equal(textOf(all.get("Ida")!), "Ida ● 有新結果 有 2 則新回報");
+  assert.equal(textOf(all.get("Lena")!), "Lena 負責人 ● 有新結果 有 1 則新回報");
+  for (const name of ["Ida", "Lena"]) {
+    const card = all.get(name)!;
+    assert.match(card, new RegExp(`^<button type="button" class="node k-idle st-fresh" data-id="${name.toLowerCase()}"><div class="av s-fresh" role="img" aria-label="有新結果">`));
+    assert.ok(card.includes('<span class="st st-fresh"><span class="st-sign" aria-hidden="true">●</span><span class="st-word">有新結果</span></span><span class="act">有 '));
+    assert.equal(card.match(/aria-label="/g)?.length, 1);
+  }
+  // Whoever is not free, with a report not read all the same: the very markup as without the reports.
+  for (const name of ["Stella", "Wim", "Kai", "Vera", "Mika", "Erin", "Hugo", "Otto"]) assert.equal(all.get(name), plain.get(name), name);
+  // Read (the one opened, or all of them): free again, the very markup as without the reports.
+  const read1 = people(markup(html`<${Board} board=${board} office=${{ ...read, reports: REPORTS.map((r) => (r.employeeId === "ida" ? { ...r, read: true } : r)) }} now=${NOW} />`));
+  assert.equal(read1.get("Ida"), plain.get("Ida"));
+  assert.equal(textOf(read1.get("Lena")!), "Lena 負責人 ● 有新結果 有 1 則新回報");
+  const readAll = markup(html`<${Board} board=${board} office=${{ ...read, reports: REPORTS.map((r) => ({ ...r, read: true })) }} now=${NOW} />`);
+  assert.equal(readAll, markup(html`<${Board} board=${board} office=${read} now=${NOW} />`));
+  // The styles: a rule for the sign's line and one for the face's ring.
+  const css = readFileSync(new URL("../src/hub/web/shell.css", import.meta.url), "utf8");
+  assert.match(css, /\n\.st\.st-fresh \{ color: var\(--check\); \} \.node\.st-fresh \{ opacity: 1; \}\n\.av\.s-fresh \{[^}]*\} \.av\.s-fresh img \{[^}]*border-color: var\(--check\); \}\n/);
+});
+
+test("without \"fresh\" or without \"reports\" among what is written again, the floor is to the letter as it is with no report: five states", () => {
+  const withReports = { ...read, reports: REPORTS }, draw = (o: object) => markup(html`<${Board} board=${board} office=${o} now=${NOW} />`);
+  const five = draw(read);
+  assert.match(draw(withReports), /有新結果/);
+  for (const name of ["fresh", "reports"]) {
+    const at = MOVED.indexOf(name);
+    assert.ok(at >= 0, name);
+    MOVED.splice(at, 1);
+    try {
+      // The room's own mark that a report of its office is not read (room.js, there before this state) is all the reports add.
+      const page = draw(withReports), ROOM_MARK = '<span class="ro new">● 新回報</span>';
+      assert.equal(page.split(ROOM_MARK).length - 1, 1);
+      assert.equal(page.replace(ROOM_MARK, ""), five, `without ${name}`);
+      assert.doesNotMatch(page, /有新結果|st-fresh|s-fresh/);
+      assert.deepEqual([...people(page)], [...people(five)], "every person, to the letter");
+    } finally { MOVED.splice(at, 0, name); }
+  }
+  assert.match(draw(withReports), /有新結果/, "put back");
+  // A person drawn outside the floor (nothing gives the counts) is in one of the five; given them, in the sixth.
+  const alone = markup(html`<${Person} m=${members.get("Ida")} now=${NOW} />`);
+  assert.equal(textOf(alone), "Ida – 待命");
+  assert.equal(textOf(markup(html`<${Fresh} value=${new Map([["ida", 1]])}><${Person} m=${members.get("Ida")} now=${NOW} /><//>`)), "Ida ● 有新結果 有 1 則新回報");
+  assert.equal(markup(html`<${Fresh} value=${new Map([["ida", 1]])}><${Person} m=${members.get("Ida")} now=${NOW} states=${false} /><//>`), markup(html`<${Person} m=${members.get("Ida")} now=${NOW} states=${false} />`), "without \"states\" a person is as before all the same");
+});

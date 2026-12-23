@@ -13,6 +13,9 @@ MOVED.push("chat");
 // The reports (reports.js): the list in the right column and under a phone's 回報. On a line of its own, as the one above
 // is. Without this line the reports say they are not moved yet and lead to the old page.
 MOVED.push("reports");
+// The sixth state, 有新結果 (state.js): someone free with a report of theirs not read. On a line of its own, as the two above
+// are. Without this line, or without the one above, a person is in one of the five states, as before.
+MOVED.push("fresh");
 /**
  * What is written again and is no tab, by its name in MOVED: "talk" is a person's conversation, in their panel (their terminal is "person", not yet);
  * "say" is the box under it that speaks to them. Without "say" the conversation is read only and says where to answer: the old page.
@@ -21,8 +24,9 @@ MOVED.push("reports");
  * "states" says the state a person on the floor is in as state.js has it (a sign and a word, and a line in Chinese). Without "states" a person is drawn as before.
  * "gates" gives the cards that let something through (allowing what was refused, landing, a pull request) their buttons, kind by kind as each is written again
  * (need-model.js HERE). Without "gates", and for a kind not there yet, such a card says it is decided on the old page and leads there.
+ * "fresh" is the sixth state, 有新結果: someone free who has a report not read, on the floor only (it needs "reports" too). Without "fresh" there are five.
  */
-export const PARTS = { talk: "個人對話", say: "對一個人說話", cards: "訊息卡", links: "跳到對方的對話", states: "人的狀態", gates: "放行和合併" };
+export const PARTS = { talk: "個人對話", say: "對一個人說話", cards: "訊息卡", links: "跳到對方的對話", states: "人的狀態", gates: "放行和合併", fresh: "有新結果" };
 
 /** The tab an address names (#plan/<id> is 計畫; #ask is the front desk's, as on the old page); 工作中 when it names none. */
 export function tabOf(hash) {

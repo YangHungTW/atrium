@@ -250,6 +250,9 @@ svg.i { width: 18px; height: 18px; flex: none; }
 .node.st-waiting, .node.st-error { margin-top: 0; }
 .node[class*=" st-"] .act { font-family: inherit; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .av.s-error { color: var(--wait); } .av.s-error img { border-color: var(--wait); }
+/* 有新結果 (state.js FRESH): free, with a report not read. Its sign is a filled circle; the colour is the one of work that passed. */
+.st.st-fresh { color: var(--check); } .node.st-fresh { opacity: 1; }
+.av.s-fresh { color: var(--check); } .av.s-fresh img { background: var(--check-face); border-color: var(--check); }
 
 /* The front desk's conversation (front.js, front-item.js): a row each, as the old page has them. Whatever is written
    in a row breaks where it must: a long run with no space never makes the page wider. */

@@ -567,3 +567,146 @@ test("/app2 回報 while the office is read again (1440 and 390, dark and light)
     });
   }
 });
+
+// ---- the sixth state on the floor, 有新結果: someone free with a report of theirs not read (state.js, "fresh" in MOVED) ----
+
+test("/app2 有新結果 (1440 and 390): a routine's run over and its person free, the floor says ● 有新結果 of them; it stays through a load, their panel opened and closed and one office's talk alone; the report opened, they are 待命 within 3 s and after a load; without the line that adds fresh, five states again", async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  for (const [width, height, phone] of WIDTHS) {
+    await t.test(`${width}×${height}`, async () => {
+      const { o, runs } = await start();
+      try {
+        const nadia = o.hub.snapshot().employees.find((e) => e.name === "Nadia")!.id;
+        const first = await runs("第一次的內文", { summary: "第一次的結果" });
+        const ctx = await b.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
+        try {
+          const page = await ctx.newPage(), errors: string[] = [];
+          page.on("pageerror", (e: Error) => errors.push(e.message));
+          // place.js as the page gets it, the file untouched: the line that adds fresh taken out while `without` holds.
+          const LINE = 'MOVED.push("fresh");';
+          let without = false;
+          await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
+            if (!without) return route.continue();
+            const r = await route.fetch(), text = await r.text();
+            assert.ok(text.includes(`\n${LINE}\n`), "the line as place.js has it, on a line of its own");
+            await route.fulfill({ response: r, body: text.replace(`\n${LINE}\n`, "\n\n") });
+          });
+          await signIn(page, o);
+          const press = (l: any) => (phone ? l.tap() : l.click()), sent = marks(page);
+          /** The floor, loaded: on a phone it is the first tab. Her office is free, so it is among the ones folded: unfolded. */
+          const floor = async () => {
+            await go(page, `${o.url}${AT}`);
+            await hasRead(page);
+            await unfold();
+          };
+          const unfold = async () => {
+            const fold = floorOf(page).getByRole("button", { name: /待命中的辦公室/ });
+            await fold.waitFor();
+            if ((await fold.getAttribute("aria-expanded")) !== "true") await press(fold);
+            await her.waitFor();
+          };
+          const her = floorOf(page).locator(`button.node[data-id="${nadia}"]`), face = (word: string) => her.getByRole("img", { name: word, exact: true });
+          /** What her card says, without the platform's badge on her face. */
+          const says = () => her.locator(":scope > span").allInnerTexts().then((all: string[]) => all.join(" ").replace(/\s+/g, " ").trim());
+          const isFresh = async (n: number) => {
+            await face("有新結果").waitFor({ timeout: 10_000 });
+            await soon(async () => (await says()) === `Nadia 負責人 ● 有新結果 有 ${n} 則新回報`, async () => `her card says ${await says()}`);
+            assert.equal(await her.locator(".st-sign").textContent(), "●");
+          };
+          const isFree = async () => {
+            await face("待命").waitFor({ timeout: 10_000 });
+            assert.match(await says(), /^Nadia 負責人 – 待命/);
+            assert.equal(await floorOf(page).getByText("有新結果").count(), 0);
+          };
+
+          // 1. Her run is over and she is free, its report not read: 有新結果, said by a sign of its own and the word, and how many.
+          await floor();
+          await isFresh(1);
+          assert.ok(await noSideways(page));
+          if (SHOTS) await page.screenshot({ path: join(SHOTS, `theo-f8-${width}-fresh.png`) });
+          // Loaded again without having read it: still so.
+          await floor();
+          await isFresh(1);
+          // Her panel opened and closed: still so, and nothing was said to the office about reading.
+          await press(her);
+          await page.getByRole("log", { name: "Nadia 的對話" }).waitFor();
+          await press(focusOf(page).getByRole("button", { name: "關閉", exact: true }));
+          await page.getByRole("log", { name: "Nadia 的對話" }).waitFor({ state: "detached" });
+          await isFresh(1);
+          // Another office, Lab, with a lead of its own at work: 現況 has a line. Wide, the front desk's talk narrowed to that office
+          // alone and back to all: she is still so, both ways.
+          mkdirSync(join(o.shop, "..", "lab", ".git"), { recursive: true });
+          o.hub.saveOffice({ name: "Lab", projects: ["lab"] });
+          await o.hub.hire({ platform: "claude", role: "manager", name: "Lena", office: o.hub.offices.find((x) => x.name === "Lab")!.id });
+          o.hub.instruct("請 Lab 看一件事", "Lab");
+          if (!phone) {
+            const narrow = page.locator(".nowline").filter({ hasText: "Lab" });
+            await narrow.waitFor({ timeout: 15_000 });
+            await narrow.click();
+            await page.locator(".front-only").waitFor();
+            assert.equal(await narrow.getAttribute("aria-pressed"), "true");
+            await isFresh(1);
+            await narrow.click();
+            await page.locator(".front-only").waitFor({ state: "detached" });
+            await isFresh(1);
+          }
+          // A second report of hers: two. Nothing here was read.
+          const second = await runs("第二次的內文", { summary: "第二次的結果" });
+          await isFresh(2);
+          assert.deepEqual(sent, [], "nothing was marked read by any of this");
+          assert.ok(!o.hub.read.includes(first) && !o.hub.read.includes(second));
+
+          // 2. One of the two opened: one is left. The other opened: she is 待命, within 3 s of the press.
+          const openReport = async (words: string) => {
+            if (phone) await press(tabBar(page).getByRole("button", { name: /^回報/ }));
+            await line(page, phone, words).waitFor();
+            const at = Date.now();
+            await press(line(page, phone, words));
+            await openedOf(page).waitFor();
+            if (phone) { await press(closeBtn(page)); await openedOf(page).waitFor({ state: "detached" }); await press(tabBar(page).getByRole("button", { name: /^工作中/ })); await unfold(); }
+            return at;
+          };
+          await openReport("第一次的結果");
+          await isFresh(1);
+          const at = await openReport("第二次的結果");
+          await face("待命").waitFor({ timeout: 3_000 });
+          const took = Date.now() - at;
+          assert.ok(took < 3_000, `待命 ${took} ms after the report was pressed`);
+          t.diagnostic(`${width}: 待命 ${took} ms after the report was pressed`);
+          await isFree();
+          await until(() => o.hub.read.includes(first) && o.hub.read.includes(second), "the office has both as read");
+          if (SHOTS) await page.screenshot({ path: join(SHOTS, `theo-f8-${width}-read.png`) });
+          // Loaded again: still 待命.
+          await floor();
+          await isFree();
+
+          // 3. 全部已讀 reads too: a third report, 有新結果; all marked read, 待命.
+          await runs("第三次的內文", { summary: "第三次的結果" });
+          await isFresh(1);
+          if (phone) await press(tabBar(page).getByRole("button", { name: /^回報/ }));
+          await press(allRead(page, phone));
+          if (phone) { await press(tabBar(page).getByRole("button", { name: /^工作中/ })); await unfold(); }
+          await isFree();
+
+          // 4. Without the line that adds fresh, loaded again (the office not started again): the five states, with a report of hers not read.
+          await runs("第四次的內文", { summary: "第四次的結果" });
+          await isFresh(1);
+          without = true;
+          await floor();
+          await face("待命").waitFor();
+          assert.match(await says(), /^Nadia 負責人 – 待命/);
+          assert.equal(await floorOf(page).getByText("有新結果").count(), 0);
+          assert.equal(await floorOf(page).locator(".st-fresh, .s-fresh").count(), 0);
+          assert.equal(await line(page, phone, "第四次的結果").count(), phone ? 0 : 1, "the reports are as they were (on a phone, in their tab)");
+          // Put back, loaded again: the sixth is back.
+          without = false;
+          await floor();
+          await isFresh(1);
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      } finally { await o.close(); }
+    });
+  }
+});

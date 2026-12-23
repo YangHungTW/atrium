@@ -1,13 +1,19 @@
 // A person on the floor, as the old page draws one (ui/kit.js, ui/avatar.js): the face with its ring and
 // the platform's badge, the name and the role's chip, what they do now, and their clock. What is shown
 // is worked out by the files the old page and Herdr's board share (ui/signals.js, ui/people.js).
-import { html } from "./lib.js";
+import { html, createContext, useContext } from "./lib.js";
 import { avatar } from "../vendor/dicebear/dicebear.js";
 import { tone, restOf } from "../ui/signals.js";
 import { PLATFORMS, platformTitle, tagClass } from "../ui/people.js";
 import { clock } from "../ui/needs.js";
 import { MOVED } from "./place.js";
 import { stateOf, tagOf } from "./state.js";
+
+/**
+ * How many reports of each person's are not read (state.js freshOf: a Map by id), for the people drawn inside: the floor gives it
+ * (board.js) when the sixth state is on. Nothing given: nobody has any, and a person is in one of the five states.
+ */
+export const Fresh = createContext(null);
 
 const urls = new Map();
 /** The face's picture as a blob: URL (the pages' policy allows no data: images), made once a seed. */
@@ -48,7 +54,7 @@ function Readout({ m, now }) {
  * where one runs, and under them a line in Chinese of what they are at. The board's own words (lead, 檢查 #n) are put in the glossary's.
  */
 function PersonNow({ m, now, open, needs, questions }) {
-  const st = stateOf(m, needs, questions, now), r = restOf(m, now), time = st.since ? clock(st.since, now) : "";
+  const st = stateOf(m, needs, questions, now, useContext(Fresh)?.get(m.id) ?? 0), r = restOf(m, now), time = st.since ? clock(st.since, now) : "";
   return html`<button type="button" class=${`node k-${tone(m)} st-${st.key}${r.asleep ? " asleep" : ""}`} data-id=${m.id} onClick=${open ? () => open(m) : null}>
     <${Face} m=${m} st=${st} />
     <span class="nm"><span>${m.name}</span>${m.tag ? html`<span class=${`chip ${tagClass(m)}`}>${tagOf(m.tag)}</span>` : null}</span>
