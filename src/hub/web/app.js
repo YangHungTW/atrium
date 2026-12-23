@@ -75,7 +75,7 @@ export function App({ office, views }) {
   const say = useCallback(() => document.querySelector(".col.focus .say textarea")?.focus(), []);
   const [two, twoOn] = useTwo(read.signIn);
   // The board of what the hub said, as the old page makes it.
-  const board = useMemo(() => (read.state ? onTheFloor(buildBoard({ state: read.state, needs: read.needs })) : null), [read.state, read.needs]);
+  const board = useMemo(() => (read.state ? onTheFloor(buildBoard({ state: read.state, needs: read.needs }), { reports: read.reports }) : null), [read.state, read.needs, read.reports]);
   // The person pressed, as the board has them now (gone from it: their panel closes).
   const person = who && board ? [...board.desk, ...board.offices.flatMap((c) => c.members), ...board.quiet.flatMap((c) => c.members)].find((m) => m.id === who) ?? null : null;
   const people = board ? [...board.desk, ...board.offices.flatMap((c) => c.members), ...board.quiet.flatMap((c) => c.members)] : [];

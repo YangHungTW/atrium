@@ -211,3 +211,11 @@ test("a report that is opened takes the column a person's panel opens in: the mi
   MOVED.splice(at, 1);
   try { assert.doesNotMatch(draw({ office: withReport, report: "r9" }), /report-open/); } finally { MOVED.splice(at, 0, "reports"); }
 });
+
+test("the number on the reports' tab: who waits for an answer, else how many are not read, while the reports are here; without reports in MOVED, none (待辦 keeps its own)", () => {
+  const WITH = [...MOVED.filter((x) => x !== "reports"), "reports"], WITHOUT = MOVED.filter((x) => x !== "reports");
+  assert.deepEqual([countOf("reports", office, WITH), countOf("reports", { ...office, reports: [] }, WITH), countOf("needs", office, WITH)], [1, 2, 2]);
+  assert.deepEqual([countOf("reports", office, WITHOUT), countOf("reports", { ...office, reports: [] }, WITHOUT), countOf("needs", office, WITHOUT)], [0, 0, 2]);
+  // As the page has it (its own MOVED): the same as with the name.
+  assert.equal(countOf("reports", office), MOVED.includes("reports") ? 1 : 0);
+});

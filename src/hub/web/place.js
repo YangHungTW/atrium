@@ -58,10 +58,14 @@ export function oldPage(hash) {
   const at = String(hash ?? "").replace(/^#/, "");
   return at ? `/app1#${at}` : "/app1";
 }
-/** How many wait on a tab: the cards of 待辦 that are the user's to decide (what only tells is not counted); the reports that want an answer, else the unread ones. */
-export function countOf(tab, office) {
+/**
+ * How many wait on a tab: the cards of 待辦 that are the user's to decide (what only tells is not counted); the reports that want an
+ * answer, else the unread ones. Without "reports" in `moved` the reports are not here to be read or answered, and their tab has no
+ * number (待辦 keeps its own without "needs": its cards still wait, on the old page).
+ */
+export function countOf(tab, office, moved = MOVED) {
   if (tab === "needs") return office.needs.filter(decides).length;
-  if (tab === "reports") return office.reports.filter((r) => r.owed).length || office.unread;
+  if (tab === "reports") return moved.includes("reports") ? office.reports.filter((r) => r.owed).length || office.unread : 0;
   return 0;
 }
 /** What the mark at the top says of the line to the hub. */
@@ -78,5 +82,18 @@ export function whyNot(status) {
   return `Atrium 回了 ${status}，沒有改。再按一次；還是不行就先用舊畫面。`;
 }
 
-/** The board as the floor shows it. Main is the hub's own fallback and no office of the user's: on the floor only while someone works there. */
-export const onTheFloor = (board) => ({ ...board, quiet: board.quiet.filter((c) => c.id !== "main" || c.members.length) });
+/**
+ * The board as the floor shows it. Main is the hub's own fallback and no office of the user's: on the floor only while someone works there.
+ * `reports`: the office's reports as read. With the sixth state on ("fresh" and "reports" in `moved`), an office where everyone is free
+ * and someone has a report not read (they are 有新結果) is not among the folded ones: it stands after the offices at work, so that who
+ * has something new is seen without unfolding. Once the reports are read it is folded again.
+ */
+/** The states in which someone is not free (state.js stateOf): one of these, or work of theirs being verified, and they are not 有新結果. */
+const BUSY = new Set(["waiting", "error", "working", "offline"]);
+export function onTheFloor(board, { reports = null, moved = MOVED } = {}) {
+  const quiet = board.quiet.filter((c) => c.id !== "main" || c.members.length);
+  if (!moved.includes("fresh") || !moved.includes("reports")) return { ...board, quiet };
+  const news = new Set((Array.isArray(reports) ? reports : []).filter((r) => r && !r.read && r.employeeId).map((r) => r.employeeId));
+  const up = news.size ? quiet.filter((c) => c.members.some((m) => news.has(m.id) && !BUSY.has(m.state) && !m.checking)) : [];
+  return up.length ? { ...board, offices: [...board.offices, ...up], quiet: quiet.filter((c) => !up.includes(c)) } : { ...board, quiet };
+}

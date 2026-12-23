@@ -202,3 +202,34 @@ test("the board is the shared one's, and the old page's own files are as they we
   assert.match(web("person.js"), /import \{ tone, restOf \} from "\.\.\/ui\/signals\.js";\nimport \{ PLATFORMS, platformTitle, tagClass \} from "\.\.\/ui\/people\.js";\nimport \{ clock \} from "\.\.\/ui\/needs\.js";/);
   assert.match(web("room.js"), /import \{ tone, planSegments, heartbeat, flat \} from "\.\.\/ui\/signals\.js";/);
 });
+
+test("an office where everyone is free and someone has a report not read: with the sixth state on it is not among the folded ones, so who is 有新結果 is seen; without it, with no such report, or once it is read, it is folded as before", () => {
+  const base = buildBoard({ state: HUB, needs: [], now: NOW }), shop = base.quiet.find((c: any) => c.name === "shop")!, lead = shop.members[0];
+  const ALL = [...MOVED.filter((x) => x !== "fresh" && x !== "reports"), "reports", "fresh"], names = (b: any) => [b.offices.map((c: any) => c.name), b.quiet.map((c: any) => c.name)];
+  const two = [{ id: "r1", employeeId: lead.id, read: false }, { id: "r2", employeeId: lead.id, read: false }, { id: "r3", employeeId: "someone-else", read: false }];
+  const folded = [base.offices.map((c: any) => c.name), ["shop"]];
+  // The four: the sixth state on or not, someone with a report not read or not.
+  assert.deepEqual(names(onTheFloor(base, { reports: two, moved: ALL })), [[...folded[0], "shop"], []], "on, and someone has: after the offices at work, not folded");
+  assert.deepEqual(names(onTheFloor(base, { reports: two.map((r) => ({ ...r, read: true })), moved: ALL })), folded, "on, and all are read: folded");
+  assert.deepEqual(names(onTheFloor(base, { reports: two, moved: ALL.filter((x) => x !== "fresh") })), folded, "without fresh: folded");
+  assert.deepEqual(names(onTheFloor(base, { reports: [], moved: ALL.filter((x) => x !== "fresh") })), folded, "without fresh, and no report: folded");
+  // Without reports in MOVED there is no sixth state either; with no list of reports given (as the tests of the other parts draw the floor), as before.
+  assert.deepEqual(names(onTheFloor(base, { reports: two, moved: ALL.filter((x) => x !== "reports") })), folded);
+  assert.deepEqual(names(onTheFloor(base, { moved: ALL })), folded); assert.deepEqual(names(onTheFloor(base)), folded);
+  // A report of someone who is not in a folded office changes nothing; nor one of someone whose terminal is gone (they are 離線, not 有新結果).
+  assert.deepEqual(names(onTheFloor(base, { reports: [two[2]], moved: ALL })), folded);
+  const gone = { ...base, quiet: base.quiet.map((c: any) => (c === shop ? { ...c, members: c.members.map((m: any) => ({ ...m, state: "offline" })) } : c)) };
+  assert.deepEqual(names(onTheFloor(gone, { reports: two, moved: ALL })), folded);
+  // The office is the very card it was, and Main with nobody in it is still left out.
+  assert.equal(onTheFloor(base, { reports: two, moved: ALL }).offices.at(-1), shop);
+  const withMain = { ...base, quiet: [...base.quiet, { id: "main", name: "Main", kind: "team", members: [] }] };
+  assert.deepEqual(names(onTheFloor(withMain, { reports: two, moved: ALL })), [[...folded[0], "shop"], []]);
+  // Drawn (the page's own MOVED has both): the lead is on the floor with 有 2 則新回報, and no line of folded offices; read, the line is back and they are under it.
+  if (MOVED.includes("fresh") && MOVED.includes("reports")) {
+    const page = (reports: object[]) => markup(html`<${Board} board=${onTheFloor(base, { reports })} office=${office(HUB, { reports })} now=${NOW} />`);
+    const shown = page(two);
+    assert.match(shown, new RegExp(`data-id="${lead.id}"`)); assert.ok(shown.includes("有 2 則新回報")); assert.doesNotMatch(shown, /quietbtn/);
+    const read = page(two.map((r) => ({ ...r, read: true })));
+    assert.doesNotMatch(read, new RegExp(`data-id="${lead.id}"`)); assert.match(read, /待命中的辦公室：shop/);
+  }
+});
