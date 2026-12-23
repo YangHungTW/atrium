@@ -576,3 +576,124 @@ test("/app2, the live terminal measured (390 and 1440, dark and light): the offi
     }
   } finally { await o.close(); }
 });
+
+test("/app2, 停止 in the head (390 and 1440): there for someone at work and for nobody free, waiting for the user or offline; pressed, the office is asked once (twice at once too) and the head says so; not reached, why, and nothing is sent again by itself; without its line in place.js it is not there and the rest is", async (t) => {
+  const b = await browser(t);
+  if (!b) return;
+  const o = await office();
+  const shop = o.hub.offices.find((x) => x.name === "Shop")!;
+  const hire = (name: string) => o.hub.hire({ platform: "claude", role: "worker", name, office: shop.id, cwd: o.shop });
+  const sora = await hire("Sora"), mio = await hire("Mio"), nori = await hire("Nori"), rin = await hire("Rin");
+  // The office's side: how often Sora's agent was told to stop.
+  let stops = 0;
+  const agent = o.adapters.find((a, i) => i === o.adapters.length - 4)!, was = agent.interrupt.bind(agent);
+  agent.interrupt = async () => { stops++; await was(); };
+  // Every one has a terminal the office can show.
+  for (const a of o.adapters) a.attach = () => ({ argv: ["/bin/sh", "-c", "exec cat"], env: {} });
+  try {
+    for (const [width, height, phone] of [[390, 844, true], [1440, 900, false]] as const) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await open(b, o, width, height, phone), asked: string[] = [];
+        page.on("request", (q: any) => { if (q.method() === "POST" && q.url().endsWith("/api/interrupt")) asked.push(JSON.parse(q.postData() || "{}").employeeId); });
+        // The office says Sora has been at work for 65 seconds, that Nori waits for the user and that Rin is offline.
+        const since = Date.now() - 65_000;
+        await ctx.route(/\/api\/state(\?|$)/, async (r: any) => {
+          const res = await r.fetch(), state = await res.json();
+          Object.assign(state.employees.find((x: any) => x.id === sora.id), { status: "working", currentTaskId: "tx" });
+          Object.assign(state.employees.find((x: any) => x.id === rin.id), { status: "offline" });
+          Object.assign(state.employees.find((x: any) => x.id === nori.id), { status: "waiting" });
+          state.tasks.push({ id: "tx", title: "盤點庫存", status: "running", assigneeId: sora.id, officeId: shop.id, createdAt: since, updatedAt: since });
+          await r.fulfill({ response: res, json: state });
+        });
+        // place.js as the page gets it, the file untouched: the line that adds 停止 taken out while `without` holds.
+        const LINE = 'MOVED.push("stop");';
+        let without = true;
+        await page.route(/\/web\/place\.js(\?|$)/, async (route: any) => {
+          if (!without) return route.continue();
+          const r = await route.fetch(), text = await r.text();
+          assert.ok(text.includes(`\n${LINE}\n`), "the line as place.js has it, on a line of its own");
+          await route.fulfill({ response: r, body: text.replace(`\n${LINE}\n`, "\n\n") });
+        });
+        try {
+          const focus = focusOf(page), head = focus.locator(".person-head"), stop = head.getByRole("button", { name: "停止", exact: true });
+          /** Their panel, from the floor (the one that is open is closed first where it covers the floor). */
+          const press = async (name: string) => {
+            if (await head.count() && width < 1280) { await head.getByRole("button", { name: "關閉" }).click(); await head.waitFor({ state: "detached" }); }
+            await floorOf(page).getByRole("button", { name: new RegExp(name) }).first().click();
+            await head.filter({ hasText: name }).waitFor();
+            return (await head.locator(".st-word").textContent()) ?? "";
+          };
+          // Without the line: someone at work has no 停止, and the head is there with all else: the state and its clock, 說話, 關閉, the views.
+          await floor(page, `${o.url}/app2`);
+          assert.equal(await press("Sora"), "工作中");
+          assert.match((await head.locator(".tick").textContent()) ?? "", /^\d+:\d\d$/);
+          assert.equal(await stop.count(), 0, "no 停止 without its line");
+          assert.equal(await page.getByText("停止").count(), 0);
+          assert.deepEqual(await head.getByRole("button").evaluateAll((all: Element[]) => all.map((e) => e.getAttribute("aria-label") ?? e.textContent)), ["說話", "關閉"]);
+          await focus.getByRole("group", { name: "檢視" }).getByRole("button", { name: "終端機", exact: true }).waitFor();
+          await focus.getByRole("textbox", { name: "對 Sora 說…" }).waitFor();
+
+          // With it (the page loaded again, the same office): 停止 between 說話 and 關閉 for Sora, who is at work.
+          without = false;
+          await floor(page, `${o.url}/app2`);
+          await page.reload();
+          await hasRead(page);
+          const unfold = floorOf(page).getByRole("button", { name: /展開/ });
+          if (await unfold.count()) await unfold.first().click();
+          // Nobody who is free, waits for the user or is offline has it.
+          for (const [name, word] of [["Mio", "待命"], ["Nori", "等你"], ["Rin", "離線"]] as const) {
+            assert.equal(await press(name), word, name);
+            assert.equal(await stop.count(), 0, `${name} (${word}) has no 停止`);
+          }
+          assert.equal(await press("Sora"), "工作中");
+          await stop.waitFor();
+          assert.deepEqual(await head.getByRole("button").evaluateAll((all: Element[]) => all.map((e) => e.getAttribute("aria-label") ?? e.textContent)), ["說話", "停止", "關閉"]);
+          const box = (await stop.boundingBox())!;
+          if (phone) {
+            // A finger's size; its word is not shown and the button is named all the same.
+            assert.ok(box.height >= 44 && box.width >= 44, JSON.stringify(box));
+            assert.equal(await stop.getByText("停止", { exact: true }).isVisible(), false, "only the sign on a phone");
+            assert.equal(await stop.getAttribute("aria-label"), "停止");
+          } else assert.equal(await stop.getByText("停止", { exact: true }).isVisible(), true);
+          assert.ok(await noSideways(page));
+
+          // Pressed twice at once: the office is asked once, Sora's agent is told once, and the head says so (a status, not an alert).
+          const before = stops;
+          await stop.dblclick();
+          const said = head.getByRole("status").filter({ hasText: "請 Sora 停下來了" });
+          await said.waitFor();
+          assert.equal(await said.textContent(), "請 Sora 停下來了");
+          assert.deepEqual(asked, [sora.id], "asked once, for Sora");
+          assert.equal(stops, before + 1, "her agent was told once");
+          assert.equal(await stop.isEnabled(), true);
+          assert.ok(await noSideways(page));
+          if (process.env.ATRIUM_SHOT) await page.screenshot({ path: `${process.env.ATRIUM_SHOT}/g8-stop-${width}.png` });
+
+          // The office cannot be reached for this (the request is cut): why, in Chinese, as an alert; nothing sent again by itself.
+          let cut = true;
+          await page.route(/\/api\/interrupt$/, (r: any) => (cut ? r.abort() : r.continue()));
+          await stop.click();
+          const why = head.getByRole("alert");
+          await why.waitFor();
+          assert.equal(await why.textContent(), "連不到 Atrium，沒有請他停下來。連上後再按一次。");
+          assert.equal(await said.count(), 0, "what was done is no longer said");
+          assert.equal(stops, before + 1, "nothing reached the office");
+          // The office is read again and time passes for the page: still asked twice in all, the second the one that was cut.
+          await readsAgain(page, () => hire(`Nova${width}`));
+          assert.equal(asked.length, 2, "not sent again by itself");
+          assert.equal(stops, before + 1);
+          assert.equal(await why.count(), 1, "why stays until pressed again");
+          // Reached again: pressed, done.
+          cut = false;
+          await stop.click();
+          await said.waitFor();
+          assert.equal(await why.count(), 0);
+          assert.equal(stops, before + 2);
+          assert.equal(asked.length, 3);
+          // The only thing that went wrong on the page is the request that was cut.
+          assert.ok(errors.length <= 1 && errors.every((e) => /api\/interrupt/.test(e)), JSON.stringify(errors));
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});

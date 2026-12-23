@@ -211,10 +211,12 @@ const drawn = (m: any, more: object = {}) => markup(html`<${PersonHead} m=${m} s
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
 const SAY_ICON = '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"></path><path d="M8 9.5h8M8 12.5h5"></path></svg>';
 /** The head's markup, written out: every element of it, so that one more or one less is seen. */
+/** 停止, as the head of someone at work has it ("stop" in MOVED). */
+const STOP_BTN = '<button type="button" class="btn sm person-head-stop" aria-label="停止"><span class="person-head-stop-i" aria-hidden="true">■</span><span>停止</span></button>';
 const head_ = (x: { id: string; name: string; key: string; word: string; sign: string; clock?: string; chip?: [string, string]; pf: [string, string, string]; runs: string; task?: string; branch?: string }) =>
   `<div class="who-head person-head" data-id="${x.id}"><div class="av s-${x.key}${x.chip?.[1].startsWith("驗收") ? " check" : ""}" role="img" aria-label="${x.word}"><img src="" alt="" draggable="false"/><span class="pf pf-${x.pf[0]}" title="${x.pf[2]}">${x.pf[1]}</span></div>`
   + `<div class="nm"><span>${x.name}</span>${x.chip ? `<span class="chip ${x.chip[0]}">${x.chip[1]}</span>` : ""}<span class="st st-${x.key}"><span class="st-sign" aria-hidden="true">${x.sign}</span><span class="st-word">${x.word}</span><b class="tick">${x.clock ?? ""}</b></span></div>`
-  + `<div class="btns"><button type="button" class="btn sm" aria-label="說話">${SAY_ICON}<span>說話</span></button><button type="button" class="btn sm">關閉</button></div>`
+  + `<div class="btns"><button type="button" class="btn sm" aria-label="說話">${SAY_ICON}<span>說話</span></button>${x.key === "working" ? STOP_BTN : ""}<button type="button" class="btn sm">關閉</button></div>`
   + `<div class="meta person-head-runs">${x.runs}</div>`
   + `<div class="meta person-head-task">${x.task ? `<span class="task">› ${x.task}</span>` : '<span class="task none">目前沒有工作</span>'}${x.branch ? `<span class="branch">${x.branch}</span>` : ""}</div></div>`;
 const CLAUDE: [string, string, string] = ["claude", "C", "Claude Code"];
@@ -550,7 +552,7 @@ import { MOVED, PARTS } from "../src/hub/web/place.js";
 const PLACE = readFileSync(new URL("../src/hub/web/place.js", import.meta.url), "utf8");
 
 test("in the frame: without `panel` a person's panel is as it was; with it, the head, a row that says the view and changes it, and the terminal where the conversation is, which stays on the page out of sight", () => {
-  assert.equal(MOVED.at(-1), "person", "the switch, after the others");
+  assert.equal(MOVED[MOVED.indexOf("queue") + 1], "person", "the switch, after the others");
   assert.equal(PARTS.person, "終端機");
   assert.equal(PLACE.split("\n").filter((l: string) => l === 'MOVED.push("person");').length, 1, "one line, alone");
   assert.ok(!/export const MOVED = \[[^\]]*person/.test(PLACE), "not in the line the earlier tests change to the letter");
@@ -654,4 +656,62 @@ test("the row of keys: the nine, then Shift+Tab, Ctrl and Alt; a lock says it is
   // A phone: one line that is slid sideways, each key a finger's size.
   assert.match(CSS, /\.term-keys \{ flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; \} \.term-keys \.btn\.sm \{ min-height: var\(--tap\); min-width: var\(--tap\); flex: none; \}/);
   assert.match(CSS, /\.term-keys button\[aria-pressed="true"\] \{[^}]*box-shadow:/);
+});
+
+// ---- 停止 (stop.js), in the head of a person's panel ----
+// @ts-ignore a page module, plain JavaScript
+import { STOP, STOP_WAIT, STOP_SHOWN, stopped, whyNotStopped, askStop } from "../src/hub/web/stop.js";
+
+test("停止: a switch of its own after the others; in the head of someone at work and of nobody else; without the switch no head has it and the rest is as it was", () => {
+  assert.equal(MOVED[MOVED.indexOf("person") + 1], "stop");
+  assert.equal(PARTS.stop, "停止");
+  assert.equal(PLACE.split("\n").filter((l: string) => l === 'MOVED.push("stop");').length, 1, "one line, alone");
+  assert.ok(!/export const MOVED = \[[^\]]*stop/.test(PLACE), "not in the line the earlier tests change to the letter");
+  assert.equal(STOP, "停止");
+  const has = (name: string, more: object = {}) => drawn(members.get(name), more).includes(STOP_BTN);
+  assert.deepEqual(["Wim", "Vera", "Mika", "Ida", "Erin", "Otto"].map((n) => [n, has(n)]), [["Wim", true], ["Vera", true], ["Mika", false], ["Ida", false], ["Erin", false], ["Otto", false]], "at work: yes; waiting for the user, free, gone wrong, offline: no");
+  assert.equal(has("Ida", { fresh: 2 }), false, "有新結果 is someone free");
+  assert.equal((drawn(members.get("Wim")).match(/<button /g) ?? []).length, 3, "說話, 停止, 關閉");
+  assert.ok(drawn(members.get("Wim")).indexOf("說話") < drawn(members.get("Wim")).indexOf("停止") && drawn(members.get("Wim")).indexOf("停止") < drawn(members.get("Wim")).indexOf("關閉"), "between the two");
+  // What is given in its place stands there instead.
+  assert.ok(!drawn(members.get("Wim"), { stop: html`<i>x</i>` }).includes("person-head-stop"));
+  // Without the switch: nobody has it, and the head of someone at work is to the letter the head with the button taken out.
+  const with_ = drawn(members.get("Wim")), at = MOVED.indexOf("stop");
+  MOVED.splice(at, 1);
+  try {
+    for (const m of members.values()) assert.doesNotMatch(drawn(m), /停止|person-head-stop/);
+    assert.equal(drawn(members.get("Wim")), with_.replace(STOP_BTN, ""));
+  } finally { MOVED.splice(at, 0, "stop"); }
+  // A phone: its word goes and the button keeps its name and a finger's size (the head's buttons all have it).
+  assert.match(CSS, /@media \(max-width: 760px\) \{\n(?:  .*\n)*  \.person-head \.btns \.btn \.person-head-stop-i \+ span \{ display: none; \}\n/);
+});
+
+test("停止 asks the office once, POST /api/interrupt { employeeId }; done, 請 X 停下來了; not done, why in the user's words by what the office answered, and nothing is sent again", async () => {
+  assert.equal(stopped("Sora"), "請 Sora 停下來了");
+  assert.deepEqual([STOP_WAIT, STOP_SHOWN], [20_000, 6_000]);
+  assert.equal(whyNotStopped(0), "連不到 Atrium，沒有請他停下來。連上後再按一次。");
+  assert.equal(whyNotStopped(-1), "Atrium 20 秒沒有回應，沒有請他停下來。可以再按一次。");
+  assert.equal(whyNotStopped(401), "這個瀏覽器還沒有登入，沒有請他停下來。到舊畫面登入後再按一次。");
+  assert.equal(whyNotStopped(404, "unknown employee x"), "辦公室沒有收下（unknown employee x），沒有請他停下來。可以再按一次。");
+  assert.equal(whyNotStopped(500), "辦公室沒有收下（回了 500），沒有請他停下來。可以再按一次。");
+  for (const s of SAMPLES) assert.ok(whyNotStopped(400, s).includes(s.slice(0, 300)), "what the office said is text, as it said it");
+  const win = (answer: () => unknown) => { const calls: any[] = []; return { calls, fetch: async (path: string, init: any) => { calls.push([path, init.method, init.headers["content-type"], JSON.parse(init.body)]); return answer(); } }; };
+  const ok = win(() => ({ ok: true, status: 200, json: async () => ({}) }));
+  assert.deepEqual(await askStop("so ra", ok as any), { ok: true });
+  assert.deepEqual(ok.calls, [["/api/interrupt", "POST", "application/json", { employeeId: "so ra" }]]);
+  const lost = win(() => { throw new TypeError("Failed to fetch"); });
+  assert.deepEqual(await askStop("sora", lost as any), { ok: false, why: whyNotStopped(0) });
+  assert.equal(lost.calls.length, 1, "not sent again by itself");
+  const slow = win(() => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); });
+  assert.deepEqual(await askStop("sora", slow as any), { ok: false, why: whyNotStopped(-1) });
+  const out = win(() => ({ ok: false, status: 401, json: async () => ({ error: "sign in" }) }));
+  assert.deepEqual(await askStop("sora", out as any), { ok: false, why: whyNotStopped(401) });
+  const no = win(() => ({ ok: false, status: 404, json: async () => ({ error: "unknown employee sora" }) }));
+  assert.deepEqual(await askStop("sora", no as any), { ok: false, why: whyNotStopped(404, "unknown employee sora") });
+  const odd = win(() => ({ ok: false, status: 502, json: async () => { throw new Error("not JSON"); } }));
+  assert.deepEqual(await askStop("sora", odd as any), { ok: false, why: whyNotStopped(502) });
+  // It does not ask first (the old page does not either), and holds to the pages' rules.
+  const code = readFileSync(new URL("../src/hub/web/stop.js", import.meta.url), "utf8");
+  assert.doesNotMatch(code, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|dangerouslySetInnerHTML|\b(alert|confirm|prompt)\(/);
+  assert.match(code, /if \(asking\.current \|\| !id\) return;/, "pressed twice, asked once");
 });

@@ -431,9 +431,11 @@ dialog.sent-look .btn { min-height: var(--tap); }
 .person-head-task { display: flex; gap: 8px; min-width: 0; } .person-head-task .task { overflow: hidden; text-overflow: ellipsis; min-width: 0; color: var(--text); }
 .person-head-task .task.none { color: var(--muted); } .person-head-task .branch { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
 .person-head.gone .meta { grid-column: auto; font: inherit; font-size: 14px; white-space: normal; }
+.person-head-stop-i { font-size: 10px; line-height: 1; } .person-head-said { grid-column: 1 / 4; font-size: 12.5px; color: var(--muted); } .person-head-said[role="alert"] { color: var(--text); border-left: 2px solid var(--wait); padding-left: 8px; }
 @media (max-width: 760px) {
   .person-head .btn { min-height: var(--tap); min-width: var(--tap); justify-content: center; }
   .person-head .btns .btn .i + span { display: none; }
+  .person-head .btns .btn .person-head-stop-i + span { display: none; }
 }
 /* A terminal that is only read (term-read.js): made to be read, or as it is. */
 .term-read { flex: 1; min-height: 120px; display: flex; flex-direction: column; min-width: 0; }

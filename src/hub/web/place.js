@@ -25,6 +25,9 @@ MOVED.push("queue");
 // A person's panel with its head, and their terminal in it, live and only read (person-head.js, term.js, term-read.js). On a line
 // of its own, as the five above are. Without this line the panel is a name, 關閉 and their conversation, as it was.
 MOVED.push("person");
+// 停止 in the head of that panel, while the person is at work (stop.js). On a line of its own, as the six above are. Without this
+// line the head has 說話 and 關閉 alone.
+MOVED.push("stop");
 /**
  * What is written again and is no tab, by its name in MOVED: "talk" is a person's conversation, in their panel;
  * "say" is the box under it that speaks to them. Without "say" the conversation is read only and says where to answer: the old page.
@@ -37,8 +40,9 @@ MOVED.push("person");
  * "reply" is 回覆 under an answer of the front desk's conversation and 正在回 over its box (it needs "chat"). Without "reply" what is said there replies to nothing.
  * "queue" is 收回 and 改 under what the user said there that still waits its turn (it needs "chat"). Without "queue" it waits and cannot be taken back here.
  * "person" is the head of a person's panel and their terminal in it, live and only read (it needs "talk"). Without "person" the panel is their conversation alone.
+ * "stop" is 停止 in that head, which asks the office to have someone at work stop (it needs "person"). Without "stop" there is no such button.
  */
-export const PARTS = { talk: "個人對話", say: "對一個人說話", cards: "訊息卡", links: "跳到對方的對話", states: "人的狀態", gates: "放行和合併", fresh: "有新結果", reply: "回覆對象", queue: "收回排隊的話", person: "終端機" };
+export const PARTS = { talk: "個人對話", say: "對一個人說話", cards: "訊息卡", links: "跳到對方的對話", states: "人的狀態", gates: "放行和合併", fresh: "有新結果", reply: "回覆對象", queue: "收回排隊的話", person: "終端機", stop: "停止" };
 
 /** The tab an address names (#plan/<id> is 計畫; #ask is the front desk's, as on the old page); 工作中 when it names none. */
 export function tabOf(hash) {
