@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { office, browser, go, signIn, until, soon, hasRead, floorOf, focusOf, rightOf, tabBar, reportsOf, noSideways } from "./e2e.ts";
+import { office, browser, go, signIn, until, soon, hasRead, readsAgain, frames, passes, floorOf, focusOf, rightOf, tabBar, reportsOf, noSideways } from "./e2e.ts";
 import { MOVED } from "../src/hub/web/place.js";
 
 const AT = "/app2";
@@ -445,6 +445,125 @@ test("/app2 a report opened (1440 and 390): its text as written and the list's l
           assert.deepEqual(errors, []);
         } finally { await ctx.close(); }
       } finally { await o.close(); }
+    });
+  }
+});
+
+// ---- what the page keeps while it reads the office again: what is marked, where the reader is, the lines' own nodes ----
+
+test("/app2 回報 while the office is read again (1440 and 390, dark and light): words marked in an opened report and in a line stay marked, in the same nodes; where the reader is stays; the lines' clocks count on in place; on a phone everything pressed is a finger high and the opened report covers the page and closes", async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  for (const [width, height, phone] of WIDTHS) for (const colorScheme of ["dark", "light"] as const) {
+    await t.test(`${width}×${height} ${colorScheme}`, async () => {
+      const { o, runs } = await start();
+      const ctx = await b.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone, colorScheme });
+      try {
+        // Enough reports for the list to be longer than its column, and one long enough to be read by scrolling.
+        for (let i = 1; i <= 14; i++) { await runs(`第 ${i} 次的內文`, { summary: `巡檢結果第 ${i} 次，一切正常`, tags: ["巡檢"] }); await new Promise((r) => setTimeout(r, 3)); }
+        const PARAS = Array.from({ length: 40 }, (_, i) => `第 ${i + 1} 段：這一段是回報的內文，用來把詳情撐到要捲動才看得完。`);
+        await runs(PARAS.join("\n\n"), { summary: "要打開來讀的這一則" });
+        const page = await ctx.newPage(), errors: string[] = [];
+        page.on("pageerror", (e: Error) => errors.push(e.message));
+        await page.clock.install(); // time goes on as it does; the test puts the page's clock forward later
+        await signIn(page, o);
+        await go(page, `${o.url}${AT}${phone ? "#reports" : ""}`);
+        await hasRead(page);
+        const list = listOf(page, phone), row = (words: string) => line(page, phone, words), press = (l: any) => (phone ? l.tap() : l.click());
+        const selected = () => page.evaluate(() => getSelection()?.toString() ?? "");
+        /** Marks the first `n` characters of the first text inside `l`, as a drag over them does; answers what is marked. */
+        const mark = (l: any, n: number) => l.evaluate((el: Element, n: number) => {
+          const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!, r = document.createRange();
+          r.setStart(text, 0); r.setEnd(text, Math.min(n, text.textContent!.length));
+          const s = getSelection()!; s.removeAllRanges(); s.addRange(r);
+          return s.toString();
+        }, n);
+        /** Two readings of the office: one for something that has nothing to do with the reports, one for a report that just came. */
+        let n = 0;
+        const twice = async () => {
+          await readsAgain(page, () => o.hub.updateSettings({ language: "zh-TW" }));
+          const words = `剛來的第 ${++n} 則`;
+          await runs("新來的內文", { summary: words });
+          await row(words).waitFor({ state: "attached", timeout: 15_000 });
+          await frames(page);
+        };
+
+        // 1. An opened report: words marked in its text, and the reader 300px down. Two readings later both are as they were.
+        await row("要打開來讀的這一則").waitFor();
+        await press(row("要打開來讀的這一則"));
+        const body = focusOf(page).getByRole("group", { name: "回報內容", exact: true }), para = body.locator(".md p").nth(6);
+        await para.waitFor();
+        const paraNode = await para.elementHandle(), marked = await mark(para, 12);
+        assert.ok(marked.length >= 8, JSON.stringify(marked));
+        await body.evaluate((e: Element) => { e.scrollTop = 300; });
+        await frames(page);
+        assert.equal(await body.evaluate((e: Element) => e.scrollTop), 300, "it is long enough to be 300px down");
+        await twice();
+        assert.equal(await selected(), marked, "the words marked in the report are still marked");
+        assert.equal(await para.evaluate((e: Element, was: Element) => e === was && was.isConnected, paraNode), true, "in the very node");
+        assert.equal(await body.evaluate((e: Element) => e.scrollTop), 300, "the reader is where they were");
+
+        // 5 (a phone). The opened report covers the page from under the top to the bottom, side to side; what is pressed in it is a finger high; it closes.
+        if (phone) {
+          // It covers the page as a person's panel does: side to side and down to the bottom, from under the frame's own top
+          // (its bar, and the strip that says which page this is); every line of the list is under it.
+          const sheet = (await focusOf(page).boundingBox())!, top = (await page.locator(".phead").boundingBox())!;
+          assert.ok(sheet.x === 0 && sheet.width === width && Math.abs(sheet.y + sheet.height - height) <= 1 && sheet.y > top.y && sheet.y <= top.y + top.height + 1, `${JSON.stringify(sheet)} under ${JSON.stringify(top)}`);
+          const under = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".reports button")].filter((x) => { const r = x.getBoundingClientRect(); if (r.bottom <= 0 || r.top >= innerHeight) return false; const at = document.elementFromPoint(r.left + r.width / 2, Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2))); return !at?.closest(".col.focus, .scrim, .phead, .twobar"); }).length);
+          assert.equal(under, 0, "no line of the list can be pressed past it");
+          for (const name of ["找他", "關閉"]) assert.ok((await focusOf(page).getByRole("button", { name }).boundingBox())!.height >= 44, name);
+          assert.ok(await noSideways(page));
+        }
+        if (SHOTS && !phone) await page.screenshot({ path: join(SHOTS, `theo-f7-${width}-${colorScheme}.png`) });
+        await press(focusOf(page).getByRole("button", { name: "關閉", exact: true }));
+        await body.waitFor({ state: "detached" });
+        // The keys go back to its line, which the browser brings into sight: waited for, so that it does not move the list later.
+        await soon(() => page.evaluate(() => !!document.activeElement?.matches(".reports button[data-id]")), "the keys are back on its line");
+        await page.evaluate(() => getSelection()?.removeAllRanges());
+
+        // 2 and 3. A line of the list, some way down: words marked in it. Two readings later (a new report came in above it) they are
+        // still marked, the line is the node it was, and it is where it was in the window.
+        const tenth = await list.locator("button[data-id]").nth(9).getAttribute("data-id");
+        const mine = list.locator(`button[data-id="${tenth}"]`), text = mine.locator(".report-txt").first();
+        await mine.evaluate((el: Element) => { const sc = el.closest(".col-body")!; sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top - 60; });
+        await frames(page);
+        const scrolled = await mine.evaluate((el: Element) => el.closest(".col-body")!.scrollTop);
+        assert.ok(scrolled > 200, `the list is long enough to be scrolled (${scrolled})`);
+        const mineNode = await mine.elementHandle(), inLine = await mark(text, 10), top = (await mine.boundingBox())!.y;
+        assert.ok(inLine.length >= 8, JSON.stringify(inLine));
+        await twice();
+        assert.equal(await selected(), inLine, "the words marked in the line are still marked");
+        assert.equal(await mine.evaluate((e: Element, was: Element) => e === was && was.isConnected, mineNode), true, "the line is the very node");
+        const moved = Math.abs((await mine.boundingBox())!.y - top);
+        assert.ok(moved <= 2, `the line the reader was at moved ${moved}px when a report came in above it`);
+        await page.evaluate(() => getSelection()?.removeAllRanges());
+
+        // 4. The page's clock four minutes on: every line says so in its own place, and no line is another node.
+        await page.evaluate(() => { (window as any).__lines = [...document.querySelectorAll(".reports button[data-id]")]; (window as any).__agos = (window as any).__lines.map((l: Element) => l.querySelector(".ago")); });
+        const said = () => list.locator("button[data-id] .ago").allTextContents();
+        const before = await said();
+        assert.ok(before.length >= 17 && before.every((x: string) => /^\d+[mhd]$/.test(x)), before.join());
+        await page.clock.setFixedTime(Date.now() + 4 * 60_000);
+        await passes(page, 1200);
+        await soon(async () => (await said()).every((x: string, i: number) => x !== before[i]), async () => `${before.join()} then ${(await said()).join()}`);
+        const after = await page.evaluate(() => {
+          const now = [...document.querySelectorAll(".reports button[data-id]")], was = (window as any).__lines as Element[], agos = (window as any).__agos as Element[];
+          return { same: now.length === was.length && now.every((l, i) => l === was[i] && l.querySelector(".ago") === agos[i]), right: now.every((l) => { const a = l.querySelector<HTMLElement>(".ago")!, m = Math.max(0, Math.round((Date.now() - Number(a.dataset.at)) / 60000)); return a.textContent === (m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`); }) };
+        });
+        assert.deepEqual(after, { same: true, right: true }, "each line's time is right by the page's clock, in the node it was in");
+        assert.ok((await said()).some((x: string) => x === "4m" || x === "5m"), (await said()).join());
+
+        // 5 (a phone). Every line and every button of the list is a finger high; nothing slides sideways.
+        if (phone) {
+          const low = await list.locator("button").evaluateAll((all: HTMLElement[]) => all.map((x) => [x.textContent!.slice(0, 16), Math.round(x.getBoundingClientRect().height)] as const).filter(([, h]) => h < 44));
+          assert.deepEqual(low, [], "lower than 44px");
+          assert.ok(await list.locator("button").count() >= 18);
+        }
+        assert.ok(await noSideways(page), "nothing slides sideways");
+        if (SHOTS && phone) await page.screenshot({ path: join(SHOTS, `theo-f7-${width}-${colorScheme}.png`) });
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); await o.close(); }
     });
   }
 });
