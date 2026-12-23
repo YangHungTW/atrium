@@ -90,9 +90,18 @@ export class ReportStore {
   /**
    * The newest reports, as GET /api/reports?limit=30 answered: { reports, more, unread }. Whether there are earlier ones is the
    * office's word only while no earlier page was read in (after that the last page read says so).
+   * Once an earlier page was read in, the list goes on past the newest thirty: a report that newer ones pushed out of them (it is
+   * not among them any more, and is no newer than the last of them) is kept with the earlier pages, so that it stays where the
+   * reader had it. One that is newer than their last and not among them is gone from the office, and from the list.
    */
   take(j) {
-    this.#reports = Array.isArray(j?.reports) ? j.reports : [];
+    const next = Array.isArray(j?.reports) ? j.reports : [];
+    if (this.#extra.length && next.length) {
+      const has = new Set(next.map((r) => r?.id)), last = Math.min(...next.map((r) => Number(r?.at) || 0));
+      const out = this.#reports.filter((r) => !has.has(r.id) && (Number(r.at) || 0) <= last);
+      if (out.length) this.#extra = [...out, ...this.#extra];
+    }
+    this.#reports = next;
     this.#unread = Math.max(0, Number(j?.unread) || 0);
     if (!this.#extra.length) this.#more = !!j?.more;
     this.#ready = true;

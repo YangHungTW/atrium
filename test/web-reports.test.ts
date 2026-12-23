@@ -782,3 +782,64 @@ test("opened: the awkward words are text, in what is asked and in the text; the 
   assert.match(CSS, /\n\.report-block \.h \{[^}]*\} \.report-block \.note \{[^}]*white-space: pre-wrap; overflow-wrap: anywhere; \}/);
   for (const rule of [/\.report-open \.btn \{ min-height: var\(--tap\); \}/, /\.report-block \.btn \{ min-height: var\(--tap\); \}/]) assert.match(CSS, rule);
 });
+
+test("take: once earlier pages were read in, the reports that newer ones push out of the newest thirty stay in the list; with no earlier page read in, the list is the newest thirty as before", async () => {
+  const at = (n: number) => NOW - n * MIN, ids = (s: InstanceType<typeof ReportStore>) => s.snapshot().list.map((r: Line) => r.id);
+  // 35 reports, r35 the newest: the office gives the newest 30 (r35…r6), then the 5 before them.
+  const all = Array.from({ length: 35 }, (_, i) => rep(`r${35 - i}`, { at: at(i + 1) })), newest = all.slice(0, 30), earlier = all.slice(30);
+  const win = fakeWin(), store = new ReportStore(win, { now: () => NOW });
+  store.take({ reports: newest, more: true, unread: 0 });
+  win.next = { status: 200, json: { reports: earlier, more: false } };
+  assert.equal(await store.more(), true);
+  assert.equal(ids(store).length, 35);
+  const whole = (s: InstanceType<typeof ReportStore>, n: number, what: string) => {
+    const list = s.snapshot().list;
+    assert.equal(list.length, n, what);
+    assert.equal(new Set(list.map((r: Line) => r.id)).size, n, `${what}: none twice`);
+    assert.deepEqual(list.map((r: Line) => r.at), list.map((r: Line) => r.at).sort((x: number, y: number) => y - x), `${what}: newest first`);
+  };
+  // One new report: the office's newest 30 are n1 and r35…r7. r6, which was the 30th, is still in the list, 31st now.
+  const n1 = rep("n1", { at: at(0), read: false });
+  store.take({ reports: [n1, ...newest.slice(0, 29)], more: true, unread: 1 });
+  whole(store, 36, "one new");
+  assert.deepEqual(ids(store).slice(0, 2), ["n1", "r35"]);
+  assert.equal(ids(store)[30], "r6", "the one pushed out is where it was, one further down");
+  assert.deepEqual(ids(store).slice(31), ["r5", "r4", "r3", "r2", "r1"]);
+  assert.equal(store.snapshot().more, false, "what the last page read in said of earlier ones still holds");
+  // Three more at once: r7, r8 and r9 are pushed out, and stay.
+  const three = [rep("n4", { at: at(-3) }), rep("n3", { at: at(-2) }), rep("n2", { at: at(-1) })];
+  store.take({ reports: [...three, n1, ...newest.slice(0, 26)], more: true, unread: 1 });
+  whole(store, 39, "three more");
+  assert.deepEqual(ids(store).slice(0, 5), ["n4", "n3", "n2", "n1", "r35"]);
+  for (const id of ["r9", "r8", "r7", "r6", "r1"]) assert.ok(ids(store).includes(id), id);
+  // The same thirty read again (nothing new): nothing more, nothing less.
+  store.take({ reports: [...three, n1, ...newest.slice(0, 26)], more: true, unread: 1 });
+  whole(store, 39, "read again");
+  // One that was pushed out is marked read: it is the kept one that is marked, and it stays so when the newest are read again.
+  const r7 = { ...all.find((r) => r.id === "r7")!, read: false };
+  const mwin = fakeWin(), marked = new ReportStore(mwin, { now: () => NOW });
+  marked.take({ reports: newest.map((r) => (r.id === "r7" ? r7 : r)), more: true, unread: 1 });
+  mwin.next = { status: 200, json: { reports: earlier, more: false } };
+  await marked.more();
+  marked.take({ reports: [...three, n1, ...newest.slice(0, 26)], more: true, unread: 2 });
+  assert.equal(marked.snapshot().list.find((r: Line) => r.id === "r7")!.read, false);
+  mwin.next = { status: 200, json: {} };
+  assert.equal(await marked.read(["r7"]), true);
+  marked.take({ reports: [...three, n1, ...newest.slice(0, 26)], more: true, unread: 1 });
+  assert.equal(marked.snapshot().list.find((r: Line) => r.id === "r7")!.read, true, "still read");
+  // A report the office has no more (it is not in the newest thirty, and is newer than the last of them) is not kept: it was not pushed out, it is gone.
+  store.take({ reports: [...three, n1, ...newest.slice(1, 27)], more: true, unread: 1 });
+  assert.ok(!ids(store).includes("r35"), "gone from the office, gone from the list");
+  whole(store, 38, "one gone");
+  // The office has none at all: none of the newest is kept.
+  store.take({ reports: [], more: false, unread: 0 });
+  assert.ok(!ids(store).includes("n4") && !ids(store).includes("r20"));
+
+  // No earlier page read in: the newest thirty, and the thirtieth goes when a new one comes (更早的回報 has it).
+  const plain = new ReportStore(fakeWin(), { now: () => NOW });
+  plain.take({ reports: newest, more: true, unread: 0 });
+  plain.take({ reports: [n1, ...newest.slice(0, 29)], more: true, unread: 1 });
+  whole(plain, 30, "no earlier page");
+  assert.ok(!ids(plain).includes("r6"));
+  assert.equal(plain.snapshot().more, true);
+});

@@ -257,6 +257,63 @@ test("/app2 更早的回報 (1440 and 390): of 35 reports the newest 30 are show
   } finally { await o.close(); }
 });
 
+test("/app2 更早的回報, then new reports (1440 and 390): with no earlier page read in, a new report leaves thirty in the list; once 更早的回報 was pressed, the report that was the thirtieth is still in the list after one new report, and after three more; none twice, newest first", async (t) => {
+  if (!here(t)) return;
+  const b = await browser(t);
+  if (!b) return;
+  const { o, runs } = await start();
+  try {
+    for (let i = 1; i <= 34; i++) { await runs(`第 ${i} 次巡檢的內文`, { summary: `第 ${i} 次巡檢` }); await new Promise((r) => setTimeout(r, 3)); }
+    let total = 35, n = 0;
+    for (const [width, height, phone] of WIDTHS) {
+      await t.test(`${width}×${height}`, async () => {
+        const { ctx, page, errors } = await open(b, o, width, height, phone);
+        try {
+          const more = listOf(page, phone).getByRole("button", { name: "更早的回報", exact: true });
+          /** A report comes, and is in the list. */
+          const comes = async () => { const words = `後來的第 ${++n} 則`; await runs(`${words}的內文`, { summary: words }); total++; await line(page, phone, words).first().waitFor({ state: "attached" }); return words; };
+          const whole = async (count: number, what: string) => {
+            const all = await linesOf(page, phone);
+            assert.equal(all.length, count, what);
+            assert.equal(new Set(all.map((l) => l.id)).size, count, `${what}: none twice`);
+            const rest = all.filter((l) => l.id !== "r1");
+            assert.deepEqual(rest.map((l) => l.at), rest.map((l) => l.at).sort((x, y) => y - x), `${what}: newest first`);
+            return all;
+          };
+          await more.waitFor();
+          // No earlier page read in: a new report, and the list is thirty still (the thirtieth went; 更早的回報 has it).
+          const was = await whole(30, "the newest thirty");
+          await comes();
+          const then = await whole(30, "thirty still");
+          assert.ok(!then.some((l) => l.id === was.at(-1)!.id), "the thirtieth is not shown any more");
+          // 更早的回報: all of them.
+          await more.click();
+          await more.waitFor({ state: "detached" });
+          const all = await whole(total, "all of them");
+          const thirtieth = then.at(-1)!.id;
+          // One new report: the one that was the thirtieth is still there, and the list is one longer.
+          await comes();
+          const one = await whole(total, "one new");
+          assert.ok(one.some((l) => l.id === thirtieth), "the thirtieth is still in the list");
+          for (const l of all) assert.ok(one.some((x) => x.id === l.id), `still there: ${l.id}`);
+          // Three more.
+          await comes(); await comes(); await comes();
+          const three = await whole(total, "three more");
+          for (const l of all) assert.ok(three.some((x) => x.id === l.id), `still there: ${l.id}`);
+          assert.equal(await more.count(), 0, "no earlier ones: no button");
+          if (SHOTS) { await listOf(page, phone).locator(`button[data-id="${thirtieth}"]`).first().scrollIntoViewIfNeeded().catch(() => {}); await page.screenshot({ path: join(SHOTS, `x5-kept-${width}.png`) }); }
+          // Loaded again: the newest thirty, as on any page just opened.
+          await page.reload(); await hasRead(page);
+          await more.waitFor();
+          await whole(30, "loaded again");
+          assert.ok(await noSideways(page));
+          assert.deepEqual(errors, []);
+        } finally { await ctx.close(); }
+      });
+    }
+  } finally { await o.close(); }
+});
+
 test("/app2 ✓ 標示已回覆 (1440 and 390): pressed twice it is sent once; the report leaves 待回覆 and stays in the list, the same once loaded again; the office keeps did:<id>; a phone's tab says no number once the office is read again", async (t) => {
   if (!here(t)) return;
   const b = await browser(t);
